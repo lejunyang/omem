@@ -1,6 +1,6 @@
 # Code Wiki / Code Knowledge 开源技术 landscape 与 omem 适配判断
 
-调研日期：2026-09-28。方法：只读公开官方文档 / GitHub README / 规范文件的网页检索，**未安装任何外部服务、未下载模型权重、未克隆被测仓库、未向外部发送 omem 数据**。本文所有 URL 访问日期均为 2026-09-28；凡标注「未实测」的结论都没有在本机跑过，不写成既有保证。
+调研日期：2026-09-28。方法：第 1–5 节为只读公开官方文档 / GitHub README / 规范文件的网页检索。**未安装任何外部服务、未下载模型权重、未克隆被测仓库、未向外部发送 omem 数据**。本文所有 URL 访问日期均为 2026-09-28；凡标注「未实测」的结论都没有在本机跑过，不写成既有保证。
 
 评估对象对齐 omem 当前约束（见 [implementation/status.md](../implementation/status.md) 与仓库 AGENTS.md）：
 
@@ -204,7 +204,7 @@
 
 ---
 
-## 6. 横向对比总表
+## 7. 横向对比总表
 
 | 维度 | DeepWiki/SaaS | deepwiki-open | OpenDeepWiki | SCIP | Tree-sitter | CodeQL | Joern | Cody | Continue | Aider repo-map | Docusaurus/VitePress/MkDocs | GraphRAG |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -220,7 +220,7 @@
 
 ---
 
-## 7. PoC 门与风险（按执行顺序）
+## 8. PoC 门与风险（按执行顺序）
 
 所有 PoC 都在本机 node/python 进程内跑，不起 Docker、不连外部 LLM 做证据写入。
 
@@ -241,7 +241,7 @@
 
 ---
 
-## 8. 来源清单（访问日期均为 2026-09-28）
+## 9. 来源清单（访问日期均为 2026-09-28）
 
 - DeepWiki SaaS：https://deepwiki.com/
 - deepwiki-open 概述：https://deepwiki.com/AsyncFuncAI/deepwiki-open/1-deepwiki-open-overview ；Quick Start：https://deepwiki.com/AsyncFuncAI/deepwiki-open/1.3-quick-start-guide
