@@ -51,7 +51,7 @@ def main():
             tmp = folder / "pid.new"
             tmp.write_text(str(os.getppid()))
             tmp.replace(folder / "pid")
-        elif action == "finish":
+        elif action == "finish" or action == "cancel" and (folder / "pid").read_text() == str(os.getppid()):
             release(folder)
     finally:
         os.close(lock)
