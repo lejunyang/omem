@@ -15,14 +15,18 @@
  * so the host is not a child of omem (a supervisor stopping omem's process tree leaves it alone).
  * Node builtins only, so it starts fast and does not load omem.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer as netServer, type Socket } from "node:net";
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
-import { openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { FRAME, frame, frameReader, lineReader } from "./host-frames.ts";
 
+type HostCommand = { file: string; args: string[] };
+export type HostLifecycle = { adopt: HostCommand; finish: HostCommand; statusFile: string; runId: string };
+
 export type HostSpec = {
+  lifecycle?: HostLifecycle;
   file: string;
   args: string[];
   cwd: string;
@@ -65,9 +69,16 @@ function launcher(specPath: string) {
   process.exit(0);
 }
 
+function execute(command: HostCommand) {
+  const result = spawnSync(command.file, command.args, { encoding: "utf8", windowsHide: true });
+  if (result.status !== 0) throw new Error(result.error?.message ?? (result.stderr?.trim() || `退出码 ${result.status}`));
+  return result.stdout.trim();
+}
+
 async function host(specPath: string) {
   const spec = JSON.parse(readFileSync(specPath, "utf8")) as HostSpec;
   rmSync(specPath, { force: true });
+  if (spec.lifecycle) execute(spec.lifecycle.adopt);
   let client: Socket | null = null;
   let hadClient = false;
   /** live: omem is attached and the agent's output goes to it; attaching: omem is taking the turn back; detached: no omem. */
@@ -137,25 +148,21 @@ async function host(specPath: string) {
     } catch { try { agent.kill("SIGTERM"); } catch { /* gone */ } }
     setTimeout(() => { try { if (!win && !agentGone) process.kill(-agent.pid!, "SIGKILL"); } catch { /* gone */ } }, 2000).unref();
   };
+  const shutdown = () => {
+    client?.end();
+    server.close();
+    proxy?.close();
+    if (!win) rmSync(spec.socket, { force: true });
+    setTimeout(() => process.exit(0), 200).unref();
+  };
   const finish = (why: string) => {
     if (exiting) return;
     exiting = true;
     say(`结束：${why}`);
     clearTimeout(grace);
     for (const w of liveWaiters.splice(0)) w.reject(new Error("gone"));
-    killAgent();
-    const done = () => {
-      client?.end();
-      server.close();
-      proxy?.close();
-      if (!win) rmSync(spec.socket, { force: true });
-      setTimeout(() => process.exit(0), 200).unref();
-    };
-    if (agentGone) done();
-    else {
-      agent.once("exit", done);
-      setTimeout(done, 3000).unref();
-    }
+    if (earlyExit) shutdown();
+    else killAgent(); // exited() releases resources and drains stderr before closing the connection.
   };
   // The exit goes out after what the agent wrote to stderr (it says why), so wait for the pipe to drain:
   // `exit` can come first, and a grandchild holding the pipe open must not keep the host waiting long.
@@ -163,8 +170,21 @@ async function host(specPath: string) {
   const exited = (info: { code?: number | null; signal?: string | null; error?: string }) => {
     if (agentGone) return;
     agentGone = true;
+    if (spec.lifecycle) {
+      const { finish, statusFile, runId } = spec.lifecycle;
+      let text;
+      try { text = execute(finish); }
+      catch (e) { text = "沙箱收尾失败：" + (e as Error).message; }
+      if (text) {
+        say(text);
+        try {
+          writeFileSync(statusFile + ".tmp", JSON.stringify({ runId, text }), { mode: 0o600 });
+          renameSync(statusFile + ".tmp", statusFile);
+        } catch (e) { say("写收尾状态失败：" + (e as Error).message); }
+      }
+    }
     void Promise.race([drained, new Promise((r) => setTimeout(r, 1000))]).then(() => {
-      if (!hadClient) {
+      if (!hadClient && !exiting) {
         // The agent quit before omem connected (a sandbox that could not start): keep its last words and
         // exit for the omem that is connecting, until FIRST_CONNECT_MS gives up on it.
         earlyExit = info;
@@ -172,7 +192,10 @@ async function host(specPath: string) {
         return;
       }
       client?.write(frame(FRAME.exit, JSON.stringify(info)));
-      finish(`Agent 退出 ${JSON.stringify(info)}`);
+      say(`Agent 退出 ${JSON.stringify(info)}`);
+      exiting = true;
+      clearTimeout(grace);
+      shutdown();
     });
   };
   agent.once("exit", (code, signal) => exited({ code, signal }));
