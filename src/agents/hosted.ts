@@ -13,7 +13,7 @@
  * The table `agent_hosts` lists the hosts of this machine. `owner` is the omem (App) that talks to
  * one now; a row owned by an omem that is gone waits to be taken back or cleaned up.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -27,9 +27,8 @@ import type { AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { now } from "../core/util.ts";
 import type { HostLifecycle, HostSpec } from "./agent-host.ts";
-import { addRunEvent } from "./runs.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
-import { egressRequested, egressSupport } from "./sandbox.ts";
+import { egressRequested, egressSupport, omemInstallDir } from "./sandbox.ts";
 
 const hostScript = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./agent-host.ts" : "./agent-host.js", import.meta.url));
 
@@ -46,7 +45,7 @@ export type HostHello = {
   turn?: { sessionId: string | null; log: string[]; first: number; delivered: number; done: boolean } | null;
 };
 /** Where a host is started from inside spawn.ts launch: the process's own id, hold and omem's address. */
-export type HostLaunch = { home: string; id: string; graceMs: number; upstream?: string; token?: string };
+export type HostLaunch = { home: string; runId: string; id: string; graceMs: number; upstream?: string; token?: string };
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const owners = new WeakMap<App, string>();
@@ -62,6 +61,25 @@ export function setHostGraceForTests(ms: number | null) { graceForTests = ms; }
 export const hostGraceMs = (app: App) => graceForTests ?? Math.round(app.config.agents.restartHold.minutes * 60_000);
 
 export const hostDir = (home: string) => join(home, "agent-hosts");
+
+function lifecycleCommand(action: string, dir: string) {
+  return { file: "/usr/bin/python3", args: ["-I", join(omemInstallDir(), "scripts/sandbox-lifecycle.py"), action, dir] };
+}
+
+/** The private directory is shared by the layer's pid link and the two optional FUSE mounts. */
+export function prepareHostedSandbox(h: HostLaunch) {
+  const dir = join(hostDir(h.home), h.id + ".sandbox");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "pid"), String(process.pid), { flag: "wx", mode: 0o600 });
+  const lifecycle: HostLifecycle = { adopt: lifecycleCommand("adopt", dir), finish: lifecycleCommand("finish", dir),
+    runId: h.runId, statusFile: join(hostDir(h.home), h.id + ".status") };
+  return { dir, lifecycle, cancel: () => {
+    // Startup failed before the host could adopt. Once it has adopted, only the host releases it.
+    const command = lifecycleCommand("cancel", dir);
+    spawnSync(command.file, command.args);
+  } };
+}
+
 function socketPath(dir: string, id: string) {
   if (process.platform === "win32") return `\\\\.\\pipe\\omem-host-${id}`;
   const path = join(dir, `${id}.sock`);
@@ -222,7 +240,7 @@ export function hostPlan(app: App, profile: AgentProfile, o: { host?: { runId: s
   if (profile.keyRelay) return null;
   if (egressRequested(app.config, profile, !!o.ownSandbox) && egressSupport().ok) return null;
   if (o.mcp && !/^http:\/\//.test(o.mcp.baseUrl)) return null;
-  const launch: HostLaunch = { home: app.home, id: `h${Date.now().toString(36)}${randomBytes(5).toString("hex")}`, graceMs: hostGraceMs(app), upstream: o.mcp?.baseUrl, token: o.mcp?.token };
+  const launch: HostLaunch = { home: app.home, runId: o.host.runId, id: `h${Date.now().toString(36)}${randomBytes(5).toString("hex")}`, graceMs: hostGraceMs(app), upstream: o.mcp?.baseUrl, token: o.mcp?.token };
   return launch;
 }
 
@@ -244,16 +262,19 @@ export function protectSession(app: App, sessionId: string, hostPid: number | un
   if (hostPid) run(app.db, "update session_cleanup set owner_pid = ? where session_id = ? and transport = 'acp'", hostPid, sessionId);
 }
 
-function collectHostStatus(app: App, path: string) {
+async function collectHostStatus(app: App, path: string) {
+  // spawn.ts is also a standalone entry. Loading runs during module initialization would pull in config recursively.
+  const { addRunEvent } = await import("./runs.ts");
   if (!existsSync(path)) return;
   const { runId, text } = JSON.parse(readFileSync(path, "utf8")) as { runId: string; text: string };
   addRunEvent(app, runId, "status", { text });
   rmSync(path);
 }
 
-export function forgetHost(app: App, id: string) {
+export async function forgetHost(app: App, id: string) {
   try {
-    collectHostStatus(app, join(hostDir(app.home), id + ".status"));
+    const status = join(hostDir(app.home), id + ".status");
+    if (existsSync(status)) await collectHostStatus(app, status);
     run(app.db, "delete from agent_hosts where id = ?", id);
   } catch { return; /* a restarted omem collects the report if the database has closed */ }
   for (const ext of [".json", ".log"]) rmSync(join(hostDir(app.home), id + ext), { force: true });
@@ -267,7 +288,7 @@ function alive(pid: number | null) {
 
 /** Ask a host to stop its agent and exit, through its socket (never by a pid that may have been reused). */
 async function stopHost(app: App, row: HostRow) {
-  forgetHost(app, row.id);
+  await forgetHost(app, row.id);
   if (!alive(row.host_pid)) return;
   await new Promise<void>((resolve) => {
     const s = connect(row.socket);
@@ -302,12 +323,12 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   let hello: HostHello;
   try { hello = await child.ready; }
   catch {
-    forgetHost(app, pick.id);
+    await forgetHost(app, pick.id);
     return null;
   }
   if (!hello.turn) {
     child.hostedStop();
-    forgetHost(app, pick.id);
+    await forgetHost(app, pick.id);
     return null;
   }
   const { aliasToolToken, toolContextForToken } = await import("./tools.ts");
@@ -336,7 +357,7 @@ export async function sweepAgentHosts(app: App) {
   const rows = all<HostRow & { status: string | null }>(app.db,
     "select h.*, r.status from agent_hosts h left join runs r on r.id = h.run_id where h.owner != ?", ownerId(app));
   for (const r of rows) {
-    if (!alive(r.host_pid)) forgetHost(app, r.id);
+    if (!alive(r.host_pid)) await forgetHost(app, r.id);
     else if (r.status !== "queued" && r.status !== "running") await stopHost(app, r);
   }
   // Files of hosts no row knows any more (a host that never got a session), after a day.
@@ -344,7 +365,7 @@ export async function sweepAgentHosts(app: App) {
     const dir = hostDir(app.home);
     const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
     for (const f of readdirSync(dir)) {
-      if (f.endsWith(".status")) { collectHostStatus(app, join(dir, f)); continue; }
+      if (f.endsWith(".status")) { await collectHostStatus(app, join(dir, f)); continue; }
       const id = f.replace(/\.(json|log|sock)$/, "");
       if (known.has(id)) continue;
       const path = join(dir, f);
