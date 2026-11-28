@@ -183,7 +183,7 @@ async function main() {
     z,
     tool(t) {
       tools.set(t.name, t as PluginTool);
-      declared.tools.push({ name: t.name, description: t.description, jsonSchema: z.toJSONSchema(t.schema), write: !!t.write, page: !!t.page, approval: !!t.approval, whenConnected: !!t.whenConnected, members: !!t.members });
+      declared.tools.push({ name: t.name, description: t.description, jsonSchema: z.toJSONSchema(t.schema), write: !!t.write, page: !!t.page, approval: !!t.approval, whenConnected: !!t.whenConnected, members: !!t.members, ...(typeof t.group === "string" ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     channel: unsupported("聊天渠道"),
     block: unsupported("内容块"),
