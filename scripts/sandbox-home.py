@@ -63,6 +63,19 @@ def publish(path, value):
     os.replace(tmp, path)
 
 
+def collect(folder, head):
+    keep = {head.read_text()} if head.exists() else set()
+    for run in folder.glob("run-*"):
+        pid = run / "pid"
+        if pid.exists() and Path("/proc", pid.read_text()).exists():
+            keep.add((run / "base").read_text())
+        else:
+            discard(run)
+    for gen in folder.glob("gen-*"):
+        if gen.name not in keep:
+            discard(gen)
+
+
 def main():
     req = json.load(sys.stdin)
     root = Path(req["root"])
@@ -109,12 +122,18 @@ def main():
         if action == "clear":
             head.unlink(missing_ok=True)
         elif action == "begin":
+            collect(folder, head)
             run = Path(tempfile.mkdtemp(prefix="run-", dir=folder))
             for name in ("upper", "work", "mask"):
                 (run / name).mkdir()
             (run / "epoch").write_text(epoch.read_text())
             (run / "base").write_text(current)
-            (run / "pid").write_text(str(os.getppid()))
+            if req.get("ownerDir"):
+                owner = Path(req["ownerDir"])
+                (run / "pid").symlink_to(owner / "pid")
+                publish(owner / "layer.json", json.dumps(dict(root=str(root), identity=req["identity"], run=str(run))))
+            else:
+                (run / "pid").write_text(str(os.getppid()))
             # Above the real HOME and the immutable base. An opaque directory or
             # an empty file also covers a login first created after launch.
             mask = run / "mask"
@@ -145,15 +164,7 @@ def main():
                 merge(run / "upper", target)
                 publish(head, new)
             discard(run)
-        keep = {head.read_text()} if head.exists() else set()
-        for run in folder.glob("run-*"):
-            if (run / "pid").exists() and Path("/proc", (run / "pid").read_text()).exists():
-                keep.add((run / "base").read_text())
-            else:
-                discard(run)
-        for gen in folder.glob("gen-*"):
-            if gen.name not in keep:
-                discard(gen)
+        collect(folder, head)
         return concurrent if action == "finish" else True
 
 

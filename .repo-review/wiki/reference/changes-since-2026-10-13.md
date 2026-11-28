@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Linux 本人沙箱随托管轮次接回（2026-11-29）
+
+- **断线后继续读写**：HOME 层的 `run/pid` 链到持有者文件，初值为 omem PID。宿主在起 Agent 前持锁将文件原子替换为宿主 PID。FUSE 在独立会话中运行，不监视宿主 PID，直到显式卸载。
+- **正常退出与强杀**：Agent 正常退出时，宿主合回层并卸载视图。无论连接是否还在，非空收尾提示都以 JSON `{runId,text}` 写入 `agent-hosts/<id>.status`；omem 接回后处理退出或扫描时记入运行的 `status`，退出帧格式照旧。启动和每分钟扫描只回收持有者 PID 已消失的资源，卸载遗留视图并丢弃未合回的层。新开层时也会回收死 PID 的层。
+- **验收与入口**：`test/hosted-sandbox.test.ts` 在本机 Linux 的临时 HOME/store 用真实挂载验证了接回后退出、断线期间退出和宿主被 `SIGKILL`。交接与回收见 `scripts/sandbox-lifecycle.py`，状态读写见 `src/agents/agent-host.ts`、`src/agents/hosted.ts`。[重启保持](../../../docs/v2/restart-hold.md) · [日常沙箱](../../../docs/v2/sandbox-everyday.md) · [三条验收用例](../../../docs/v2/acceptance.md#linux-本人沙箱)。
+
 ## 受保护的命令装在数据目录里时，沙箱运行起不来（2026-11-29）
 
 - 数据目录在 HOME 里、本人运行进沙箱（数据只读视图）时，`commandMounts` 要把受保护命令的真实程序换成包装脚本，那个程序如果装在数据目录里（例如工具管理器装在 `<数据目录>/service/tools/…` 的桌面工具），只读视图里没有这个文件，bubblewrap 建不了挂载点，报 “Can't mkdir parents … Read-only file system”，所有后端都在开始前失败。`spawn.ts` 现在先算出命令的挂载，把落在数据目录里的目标（`command-mounts.ts` 的 `mountTargets`）一起交给 `openDataView`，视图给它们留空的挂载点（不可读）。测试：`test/sandbox-data.test.ts`“受保护的命令装在数据目录里时…”（Linux）、`test/own-sandbox.test.ts`。
@@ -91,7 +97,8 @@ updated: 2026-11-29
 - `omem serve` 退出前先把宿主交出去（`detachHostsForShutdown`），再给正在回答的工具调用最多 5 秒（`src/server/http.ts` 的 `drainToolCalls`）。宿主在 omem 不在时让 Agent 照常跑：记下这一轮的 `session/update`，压着 Agent 问的权限，它对 omem 的调用在宿主的本机代理里等（MCP 地址和 `OMEM_URL` 都改成代理）；到时没人回来就取消这一轮、停掉 Agent。
 - 重启后运行的处理函数照常重跑，`openAcpOnce` 先按运行、角色或检查（`AgentRequest.hostSlot`，runner 填）、AI 和目录找留着的宿主（`claimHost`）：接回后重放输出（重启前已上报的只拼回复），发 `_omem/await_turn` 等原来那个 `session/prompt` 的结果，不重发提示。Agent 的旧工具令牌核对哈希后代表新的一轮（`tools.ts` 的 `aliasToolToken`），沙箱的 `/tmp` 沿用启动时那个。对不上的宿主停掉。
 - 表 `agent_hosts`（本机，不同步）。宿主持有的后端会话在清理账上记成宿主的 pid，活着时不会被清理；启动时和每分钟清一遍（`sweepAgentHosts`），只经套接字让宿主停，不按 pid 杀。
-- 不走宿主：API key 中转的后端、出网隔离的运行、云端 HTTP 工具的一轮、对话和后台复用的会话、探测，以及用了 HOME 写时复制层或数据只读视图的本人沙箱运行（层和视图随 omem 进程结束，`src/agents/spawn.ts`）。
+- Linux 本人沙箱的资源交接、正常退出与强杀回收见[托管沙箱](#linux-本人沙箱随托管轮次接回2026-11-29)。直接启动仍由 omem 收尾。
+- API key 中转、出网隔离、云端 HTTP 工具、对话和后台复用会话、探测沿用原有启动方式。
 - Agent 在 omem 第一次连上宿主之前就退出时（沙箱挂载失败、命令没登录），宿主留着它的 stderr（最多 64 KiB）和退出码，等 stderr 读完、omem 连上后按顺序交出（`src/agents/agent-host.ts`）。以前宿主只转发给已连上的 omem，启动失败的原因丢掉，运行只报“Agent 进程退出（1）”或 10 秒没有活动。
 - 测试：`test/agent-host.test.ts`，`test/fake-acp-agent.ts` 加 `FAKE_MODE=gap`；`OMEM_TEST_HOSTED=1` 让任何测试经宿主跑（`test/helpers.ts` 默认关）。设计在 `docs/v2/restart-hold.md`。
 

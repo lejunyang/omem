@@ -11,7 +11,7 @@ import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "./own-sandbox.ts";
 import { bwrapArgs, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "./sandbox.ts";
-import { HostedChild, startHosted, type HostLaunch } from "./hosted.ts";
+import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
 
 /**
  * Find an executable on PATH. On Windows npm installs `.cmd` shims, which
@@ -88,6 +88,8 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
   let homeView: ReturnType<typeof openDataView> | undefined;
   let view: ReturnType<typeof openDataView> | undefined;
   let layer: ReturnType<typeof openHomeLayer> | undefined;
+  const host = opts.host;
+  const resources = host && (opts.ownSandbox?.homeStore || opts.ownSandbox?.dataView) ? prepareHostedSandbox(host) : undefined;
   try {
     let boxed;
     if (opts.ownSandbox) {
@@ -101,15 +103,15 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       }
       if (box.homeStore && !plan.ro.includes(box.home)) {
         try {
-          if (box.isolatedNetwork) homeView = openDataView({ data: box.home, socketsHidden: true }, []);
-          layer = openHomeLayer(box.homeStore, [...plan.hide, ...(box.masked ?? [])], [...plan.ro, ...plan.rw]);
+          if (box.isolatedNetwork) homeView = openDataView({ data: box.home, socketsHidden: true }, [], undefined, resources && join(resources.dir, "home-view"));
+          layer = openHomeLayer(box.homeStore, [...plan.hide, ...(box.masked ?? [])], [...plan.ro, ...plan.rw], resources?.dir);
           if (homeView) layer.overlay.sources[0] = homeView.dir;
         } catch (error) { box.onSandboxStatus?.("本轮 HOME 回退到只读挂载：" + (error as Error).message); }
       }
       const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH);
       if (box.dataView) {
         // A guarded command installed under the data directory is covered by its wrapper: the view needs a mount point there.
-        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands)], plan.links); }
+        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands)], plan.links, resources && join(resources.dir, "data-view")); }
         catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
       }
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
@@ -117,11 +119,6 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Read-only config pipes start at fd 3. Pinned mount descriptors follow them.
     const configs = (boxed?.configs ?? []).map(path => path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));
-    // The HOME layer and the data view are tied to this omem process: their helpers discard a run's layer
-    // and stop the view once it is gone. A run that would outlive a restart under an agent host would then
-    // lose its HOME changes and its view mid-turn, so such a run starts directly instead.
-    const host = opts.host && !layer && !view && !homeView ? opts.host : undefined;
-    if (opts.host && !host) opts.ownSandbox?.onSandboxStatus?.("本轮用了 HOME 层或数据视图，不交给 Agent 宿主：omem 重启时这一轮会中断。");
     const start = (argv: string[], fds: number[]) => {
       const feed = (child: { stdio: unknown[] }) => configs.forEach((config, i) => {
         const input = child.stdio[3 + i] as Writable;
@@ -130,7 +127,8 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       });
       if (host) {
         if (opts.stdin !== undefined && opts.stdin !== "pipe") throw new Error("Agent 宿主只接管 stdin 是管道的进程");
-        const child = startHosted(boxed?.file ?? resolved.file, argv, { cwd: opts.cwd, env: boxed?.env ?? env, extra: [...configs.map(() => "pipe" as const), ...fds] }, host);
+        const child = startHosted(boxed?.file ?? resolved.file, argv, { cwd: opts.cwd, env: boxed?.env ?? env, lifecycle: resources?.lifecycle, extra: [...configs.map(() => "pipe" as const), ...fds] }, host);
+        if (resources) void child.ready.catch(resources.cancel);
         feed(child);
         return child as unknown as ChildProcess;
       }
@@ -139,24 +137,27 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         stdio: [opts.stdin ?? "pipe", "pipe", "pipe", ...configs.map(() => "pipe" as const), ...fds],
         shell: false, windowsHide: true, detached: process.platform !== "win32",
       });
+      if (homeView) child.once("close", homeView.close);
+      if (view) child.once("close", view.close);
+      const saveHome = layer?.close;
+      if (saveHome) child.once("close", () => {
+        try {
+          if (saveHome()) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
+        } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
+      });
       feed(child);
       return child;
     };
     const child = boxed?.pinned.size ? withPinnedBinds(boxed.args, boxed.pinned, start, 3 + configs.length) : start(boxed?.args ?? [...resolved.prefix, ...args], []);
-    if (homeView) child.once("close", homeView.close);
-    if (view) child.once("close", view.close);
-    const saveHome = layer?.close;
-    if (saveHome) child.once("close", () => {
-      try {
-        if (saveHome()) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
-      } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
-    });
     child.stdin?.on("error", () => {});
     return child;
   } catch (error) {
-    homeView?.close();
-    view?.close();
-    layer?.close();
+    if (resources) resources.cancel();
+    else {
+      homeView?.close();
+      view?.close();
+      layer?.close();
+    }
     throw error;
   }
 }
