@@ -56,6 +56,8 @@ describe("complete portable pulls", () => {
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
+      // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
+      "ci_watches",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
       // The archive recheck queue and the evidence each source was judged with (sources/homing.ts): rebuilt by the nightly check.
       "archive_recheck", "archive_evidence",

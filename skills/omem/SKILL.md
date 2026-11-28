@@ -90,7 +90,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `coding` | 编码交办、评审、修改项、应用改动 | [references/code.md](references/code.md) |
 | `improve` | 改进循环：度量、留下或回退 | [编码](references/code.md) |
 | `design` | 方案：读方案、跟进别人的技术方案（评估、重新评估）、转达本人对自己方案的确认、标意见状态 | 同上 |
-| `git` | 分支、工作区、Git 同步与提交 | 同上 |
+| `git` | 分支、工作区、Git 同步与提交、推送后的 CI | 同上 |
 | `code-handin` | 编码与评审角色交结果（只给对应角色） | 同上 |
 | `code-results` | 编码的验证结果：截图、报告与测试结果（只给编码、评审角色和设备的外部 Agent） | 同上 |
 | `lark-msg` | 飞书消息、卡片、表情、文件 | [references/lark.md](references/lark.md) |
@@ -103,6 +103,9 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `data` | 数据：指标的定义、采集、读数和报表，变化超过门槛时告诉本人 | [references/data.md](references/data.md) |
 | `plugins` | 插件档案读写插件自己的记录；插件的内容块工具（如 `english_quiz`）按插件 id 成组 | [references/plugins.md](references/plugins.md) |
 | `connect` | 以本人的身份读已连接的平台（Notion、GitHub、Figma、Google、Slack……），存成原件、盯着同步；本人连了平台才有 | [references/connect.md](references/connect.md) |
+| `github` | GitHub：读仓库、分支、提交、PR 全貌和 issue 列表，搜索；连了 GitHub 才能用 | [references/github.md](references/github.md) |
+| `github-write` | GitHub：开改 PR 和 issue、请求评审、提交评审、评论、建删分支、发布；关闭、删除、发布默认每次先问本人 | [references/github.md](references/github.md) |
+| `github-ci` | GitHub：检查结论、Actions 运行和失败日志、重跑、取消、手动触发工作流 | [references/github.md](references/github.md) |
 | `object-actions` | 对事项上挂的平台对象做事（如 `github_merge_pull_request` 合并 PR）：插件声明的动作工具，和事项页卡片上的按钮是同一个；默认每次先问本人 | [references/flows.md](references/flows.md) |
 
 以前的分组名（`sources`、`items`、`agents`、`owner`、`code`、`lark`）仍可写在档案的 `tools:` 里，等于它们拆成的那几组。

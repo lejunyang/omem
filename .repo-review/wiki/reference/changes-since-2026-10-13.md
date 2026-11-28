@@ -5,6 +5,26 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## GitHub 的日常开发工具、插件工具分组和补授权（2026-11-29）
+
+- **工具**：`plugins/github/` 拆成 `api.ts`（调用、错误、`issueRef` / `repoRef`、功能表）、`access.ts`（`accessProblem`）、`checks.ts`（`commitChecks`、`verdictOf`，PR 对象的“检查”也用它）、`actions.ts`（`failedRunSummary`、日志的 302 和裁剪）、`read-tools.ts` / `write-tools.ts` / `ci-tools.ts`；`server.ts` 只做登记。共 25 个 `github_*` 工具，分进 `github`、`github-write`、`github-ci` 三组（`TOOL_GROUPS` 里先留空的静态条目，`doc: "github"`），合并仍在 `object-actions`，多了 `title` / `message` / `sha` / `delete_branch`。主助手 `tools:` 加了三组。说明页 `skills/omem/references/github.md`。
+- **插件工具的 `group` 和 `rung`**（`src/plugins/types.ts`）：`group` 是插件 id 或 `<id>-<用途>`，不能占已经有别的工具的组；`registry.ts` 的 `groupTools` 按组填、记在 `LoadedPlugin.groups`，`releaseGroups` 卸载时清空（有 `doc` 的留空条目）或移除；隔离进程的工具声明同样带这两项。`rung` 由 `seedActionRungs(app, plugin, declared)` 种一次，和对象动作共用 kv `object_action_rung:<工具>`。GitHub 的合并、关闭、删分支、发布、删发布、手动触发、提交评审是 ask，取消运行是 report。
+- **审计**：`withObjectActions` 多一个参数，内置插件的 `write` 工具（不是对象动作的）每次调用写 `plugin.tool.write`（`auditArgs` 只留短参数，正文记长度）。
+- **补授权**：`connect-wait.ts` 的 `needConnection` 带 `provider`（默认飞书，飞书的文字和测试不变），等待记录按 provider 分；`connectionGranted` 对非飞书的 provider 也让本人接着做；新增 `needOutsideAccess`（只发平台页面，不登记）。插件上下文 `ctx.needAccess`（`registry.ts` 的 `asPlugin`，校验 provider 存在、link 是 https）。登录页对只能连接的平台（`connect-github`）从 `/api/auth/connections` 取功能，补授权的勾选照样出现。
+- GitHub 平台包的功能改成：读公开仓库、读私有仓库、写：PR、issue、合并和 Actions（id 仍是 `merge`）、改工作流文件（`workflow`）、组织和团队（`read:org`）。补授权的链接带上已经有的功能。
+## 推送后盯 CI，没过交回同一次交办接着修（2026-11-29）
+
+**起因**：交办确认推送后就结束了，没有人看这个提交的 CI。GitHub 上的仓库推上去以后，CI 没过要本人自己发现再交办一次。
+
+**改了什么**：
+
+- **通用的 CI 提供者**：SDK 加 `CiProvider`（`match(remoteUrl)` 返回仓库键，`status(ctx, { repo, sha, branch })` 返回总状态、各项检查和失败摘要 `{ summary, signature, cause }`），`api.ciProvider`、清单 `permissions.ciProvider`；只在进程内运行。GitHub 插件的实现在 `plugins/github/ci.ts`：认 https、scp 式和 `ssh://` 三种远端，check runs 和 commit statuses 合起来判断（全是 skipped / neutral 算通过，没有检查时看排队的工作流），失败时读失败的 Actions 任务日志（302 的地址用宿主 fetch、不带令牌），去掉时间戳和颜色，每个任务留失败步骤附近和末尾，总长约 12,000 字符；取消、超时、起不来、网络错误、缺密钥算 `infra`。
+- **宿主盯**（`src/agents/code-ci.ts`，表 `ci_watches`，不进同步）：确认推送、先推送验证、研究推送、接收目录手动推送之后建 watch；同一提交不重复，同一交办同一仓库同一分支是一条线（`lineage`），新推送取代旧的。每 30 秒看到点的四个，退避到 5 分钟，出错指数退避到 15 分钟；没检查 10 分钟记“没有 CI”，三小时没结果放弃并通知；重启后表里的接着盯。结果写进那一轮的运行事件和交办根运行的 `output.ci`。
+- **没过怎么办**（`agents.codeCi`）：交办开着就加修改项（`ownerNote`，`by: "supervisor"`），已确认就在同一分支发起“修 CI：原标题”（`ciOf`、`ciLineage`，沿用 AI 和评审档位，该分支已有开着的交办时加到它上面）；像环境问题、同一签名修过还失败、到了 `maxFixRounds` 时出卡片“再修一轮 / 我自己处理”。手动推送的只通知。`redeliver: auto` 在交办完成出确认卡后，对 CI 修复的接续交办自动确认推送、对本人推送过的开着的交办自动再推送，失败留卡片。发起修复、自动推送、放弃都记审计。
+- **入口**：工具 `code_ci`（status / recheck / stop / fix，`git` 组，受限运行的禁用清单里都加了）、`GET/POST /api/runs/:id/ci`、运行页分支栏的 CI 一行和“重新检查”、设置 → 推进工作 → 推送后盯 CI。
+
+**没验**：没连真实 GitHub 仓库、没用真实交办跑过；自动再推送只测了条件和失败的路，没测成功推送。
+
 ## 托管运行的视图不放在 HOME 里（2026-11-29）
 
 - 合并“沙箱运行跨重启”后，托管运行的沙箱目录（层的 pid 链接、两个 FUSE 视图）放在 `<数据目录>/agent-hosts/<id>.sandbox`。数据目录在 HOME 里时，HOME 下就挂着 FUSE；沙箱在无特权用户命名空间里把 HOME 挂成 overlay，内核拒绝下层里带挂载点的目录（`Can't make overlay mount … Invalid argument`），所有进沙箱的运行都起不来。`hosted.ts` 新增 `hostedSandboxRoot`：数据目录在 HOME 里时放到 `/tmp/omem-hosts-<uid>/<数据目录摘要>/`（本账号私有，不是就报错），否则仍在 `agent-hosts/`；`sweepAgentHosts` 两处都扫。`test/hosted-sandbox.test.ts` 加了数据目录在 HOME 里的一例，并在视图挂着时另起一个沙箱运行。

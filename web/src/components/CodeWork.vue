@@ -9,6 +9,7 @@ import UiSelect from "./UiSelect.vue";
 import AskAboutRun from "./AskAboutRun.vue";
 import ChangeView from "./ChangeView.vue";
 import CodeDiffList from "./CodeDiffList.vue";
+import CodeCiLine from "./CodeCiLine.vue";
 import CodeLanding, { type ApplyTarget } from "./CodeLanding.vue";
 import CodeSteer from "./CodeSteer.vue";
 import CodeTasks from "./CodeTasks.vue";
@@ -436,6 +437,7 @@ const ctx = computed(() => detail.value?.context ?? null);
             </div>
             <div v-if="!work.repos.length" class="line muted">还没有工作区</div>
           </template>
+          <CodeCiLine v-if="work.branchWork" :root-id="work.rootId" :rounds="work.roundList.map((r) => r.id)" :editable="canEdit" :multi-repo="multiRepo" :space-name="spaceName" />
         </dd>
       </dl>
 

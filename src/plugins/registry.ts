@@ -41,7 +41,8 @@ import { pluginSpaceSchema, pluginSpaces, ensurePluginSpaces, describeSpaces } f
 import { registerPluginChannel, type ChannelState } from "./channels.ts";
 import { checkSlot, type SlotEntry } from "./slots.ts";
 import { readLinks } from "./links.ts";
-import type { PluginApi, PluginBlock, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
+import { needConnection, needOutsideAccess } from "../auth/connect-wait.ts";
+import type { AccessNeed, PluginApi, PluginBlock, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
 
 /**
  * Plugins (docs/v2/plugins.md): a directory with plugin.yaml, agent specs, skills, an optional
@@ -113,6 +114,8 @@ export const manifestSchema = z.object({
       reranker: z.boolean().default(false),
       embedder: z.boolean().default(false),
       metricProvider: z.boolean().default(false),
+      /** CI status of pushed commits (`api.ciProvider`, agents/code-ci.ts). */
+      ciProvider: z.boolean().default(false),
       write: z.boolean().default(false),
       connectors: z.array(z.string()).default([]),
       platforms: z.array(z.string()).default([]),
@@ -121,7 +124,7 @@ export const manifestSchema = z.object({
       credential: z.boolean().default(false),
       agentLogin: z.array(z.string()).default([]),
     })
-    .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
+    .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, ciProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
 }).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {
@@ -148,7 +151,9 @@ export type LoadedPlugin = {
   enabled: boolean;
   specs: AgentSpec[];
   /** Tools the plugin registered; `page` ones its page may call. */
-  tools: { name: string; page: boolean; write: boolean; approval: boolean; members?: boolean }[];
+  tools: { name: string; page: boolean; write: boolean; approval: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
+  /** The tool groups its tools went into (groupTools), emptied or dropped when it unloads. */
+  groups: string[];
   /** Connectors and platform packs its code registered, for the permissions it shows. */
   providers: string[];
   platforms: string[];
@@ -199,7 +204,23 @@ export const connectedTo = (plugin: string) => (app: App, userId: string) => lis
 function asPlugin(env: PluginEnv, call: ToolContext) {
   // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
   const ctx = asActing(call);
-  return { ...pluginContext(ctx.app, env, { userId: ctx.userId ?? OWNER, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }), saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx) };
+  const userId = ctx.userId ?? OWNER;
+  return { ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }), saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
+}
+
+/**
+ * A plugin tool ran into missing access (PluginContext.needAccess): the person is told, and for what
+ * authorizing again fixes, the conversation waits for it (src/auth/connect-wait.ts).
+ */
+function needAccessFor(app: App, userId: string, runId: string | null, need: AccessNeed) {
+  if (!need || typeof need.provider !== "string" || !loginProvider(need.provider)) throw new Error(`needAccess：没有这个平台 ${need?.provider}`);
+  const reason = String(need.reason ?? "").trim().slice(0, 300) || "这一步缺少权限";
+  if (need.link) {
+    if (!/^https:\/\//.test(need.link)) throw new Error("needAccess 的 link 要是 https 链接");
+    return needOutsideAccess(app, userId, { provider: need.provider, reason, link: need.link.slice(0, 500) });
+  }
+  const clean = (list: unknown) => Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && /^[\w:.\-/]{1,80}$/.test(s)).slice(0, 20) : [];
+  return needConnection(app, userId, runId, { provider: need.provider, features: clean(need.features), scopes: clean(need.scopes), reason });
 }
 
 async function importServer(dir: string, m: PluginManifest, source: LoadedPlugin["source"]): Promise<PluginRegister | null> {
@@ -234,6 +255,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
     enabled: !app.config.plugins.disabled.includes(manifest.id),
     specs: [],
     tools: own,
+    groups: [],
     providers: [],
     platforms: [],
     logins: [],
@@ -296,8 +318,12 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     tool(t: PluginTool<any>) {
       if (!t.name.startsWith(prefix)) throw new Error(`插件 ${manifest.id} 的工具名要以 ${prefix} 开头：${t.name}`);
       if (p.source === "data" && t.write && !manifest.permissions.write) throw new Error(`插件 ${manifest.id} 的工具 ${t.name} 会写入，但清单没有声明 permissions.write`);
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(asPlugin(p.env, ctx), args)) }, { approval: t.approval });
-      p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members });
+      checkToolGroup(p, t.name, t.group);
+      if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${manifest.id} 的工具 ${t.name}：rung 只能是 ask 或 report`);
+      // A built-in plugin's write tools are audited by the host, once for all of them (objects.ts).
+      const audited = p.source === "builtin" && !!t.write;
+      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(asPlugin(p.env, ctx), args), audited) }, { approval: t.approval });
+      p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     block(b: PluginBlock<any>) {
       if (!/^[a-z][a-z0-9_]{0,23}$/.test(b.kind)) throw new Error(`内容块类型不合法：${b.kind}`);
@@ -372,12 +398,25 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     }
     for (const def of credentials) p.connectors.push(registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app));
   }
-  await actionRungs(app, manifest.id);
+  await actionRungs(app, p);
   groupTools(p);
 }
 
 /**
- * A plugin's tools go into its own group; those its object kinds name as actions go into the shared
+ * A tool's `group`: the plugin's own id or `<id>-<purpose>`, and not a group another part of omem
+ * already fills (a plugin named like a host area cannot take over that area's group).
+ */
+function checkToolGroup(p: LoadedPlugin, tool: string, group: string | undefined) {
+  if (group === undefined) return;
+  const plugin = p.manifest.id;
+  if (group !== plugin && !new RegExp(`^${plugin}-[a-z][a-z0-9-]{0,30}$`).test(group)) throw new Error(`插件 ${plugin} 的工具 ${tool}：group 要写 ${plugin} 或 ${plugin}-<用途>：${group}`);
+  const own = new Set(p.tools.map((t) => t.name));
+  const taken = TOOL_GROUPS.find((g) => g.id === group)?.tools.some((n) => !own.has(n));
+  if (taken) throw new Error(`插件 ${plugin} 的工具 ${tool}：分组 ${group} 已经有别的工具`);
+}
+
+/**
+ * A plugin's tools go into its own group (or the groups they name, `<id>-<purpose>`); those its object kinds name as actions go into the shared
  * `object-actions` group instead, which the main assistant has: an agent in a flow stage can then use
  * the same tool as the button (under the tool's approval rung), whichever plugin brings it.
  */
@@ -407,9 +446,28 @@ function groupTools(p: LoadedPlugin) {
   if (p.source === "builtin") setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name)));
   // A data plugin's tool marked `members`: anyone who may use the assistant, as themselves.
   else setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name) && t.members).map((t) => ({ ...t, capability: "ask.send" as const })));
-  const group = TOOL_GROUPS.find((g) => g.id === p.manifest.id);
-  if (group) group.tools = own;
-  else if (own.length) TOOL_GROUPS.push({ capability: "owner", id: p.manifest.id, label: p.manifest.name, tools: own });
+  const byGroup = new Map<string, string[]>([[p.manifest.id, []]]);
+  for (const t of p.tools) if (own.includes(t.name)) {
+    const id = t.group ?? p.manifest.id;
+    byGroup.set(id, [...(byGroup.get(id) ?? []), t.name]);
+  }
+  releaseGroups(p);
+  for (const [id, tools] of byGroup) {
+    const group = TOOL_GROUPS.find((g) => g.id === id);
+    if (group) group.tools = tools;
+    else if (tools.length) TOOL_GROUPS.push({ capability: "owner", id, label: id === p.manifest.id ? p.manifest.name : `${p.manifest.name}（${id.slice(p.manifest.id.length + 1)}）`, tools });
+    if (group || tools.length) p.groups.push(id);
+  }
+}
+
+/** The groups a plugin filled: a reserved one (with a reference page) is emptied, one it brought goes away. */
+function releaseGroups(p: LoadedPlugin) {
+  for (const id of p.groups.splice(0)) {
+    const i = TOOL_GROUPS.findIndex((g) => g.id === id);
+    if (i < 0) continue;
+    if (TOOL_GROUPS[i].doc) TOOL_GROUPS[i].tools = [];
+    else TOOL_GROUPS.splice(i, 1);
+  }
 }
 
 /**
@@ -436,20 +494,32 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     services: (name) => manifest.services.find((s) => s.name === name),
   });
   p.connectors.push(() => sb.stop());
-  for (const t of sb.tools) p.tools.push({ name: t.name, page: t.page, write: t.write, approval: t.approval, members: t.members });
+  for (const t of sb.tools) {
+    try {
+      checkToolGroup(p, t.name, t.group);
+      if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${manifest.id} 的工具 ${t.name}：rung 只能是 ask 或 report`);
+    } catch (e) {
+      unloadCode(p);
+      throw e;
+    }
+    p.tools.push({ name: t.name, page: t.page, write: t.write, approval: t.approval, members: t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
+  }
   p.platforms.push(...sb.platforms);
   const extra = [...sb.tools.filter((t) => t.write && !manifest.permissions.write).map((t) => `会写入的工具 ${t.name}（permissions.write）`), ...sb.platforms.filter((x) => !manifest.permissions.platforms.includes(x)).map((x) => `平台包 ${x}（permissions.platforms）`)];
   if (extra.length) {
     unloadCode(p);
     throw new Error(`插件 ${manifest.id} 做了清单没有声明的事：${extra.join("、")}`);
   }
-  await actionRungs(app, manifest.id);
+  await actionRungs(app, p);
   groupTools(p);
 }
 
-/** An object action's tool starts on “ask every time” the first time omem sees it (src/flows/object-actions.ts). */
-async function actionRungs(app: App, plugin: string) {
-  (await import("../flows/object-actions.ts")).seedActionRungs(app, plugin);
+/**
+ * A tool's first rung, the first time omem sees it: what the tool declares (`rung`), and “ask every
+ * time” for an object action's tool that declares none (src/flows/object-actions.ts).
+ */
+async function actionRungs(app: App, p: LoadedPlugin) {
+  (await import("../flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
 }
 
 /** The owner confirms a data plugin's code (as it is now): it runs from here on, no restart. */
@@ -509,6 +579,8 @@ function unloadCode(p: LoadedPlugin) {
   p.blocks.clear();
   p.slots.splice(0);
   stopPluginServices(p.manifest.id);
+  releaseGroups(p);
+  // The plugin's own group, also when an earlier load filled it before groups were recorded.
   const group = TOOL_GROUPS.findIndex((g) => g.id === p.manifest.id);
   if (group >= 0) {
     if (TOOL_GROUPS[group].doc) TOOL_GROUPS[group].tools = [];
