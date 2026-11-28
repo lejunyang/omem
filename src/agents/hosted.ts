@@ -13,7 +13,7 @@
  * The table `agent_hosts` lists the hosts of this machine. `owner` is the omem (App) that talks to
  * one now; a row owned by an omem that is gone waits to be taken back or cleaned up.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
@@ -360,18 +361,31 @@ export async function sweepAgentHosts(app: App) {
     if (!alive(r.host_pid)) await forgetHost(app, r.id);
     else if (r.status !== "queued" && r.status !== "running") await stopHost(app, r);
   }
-  // Files of hosts no row knows any more (a host that never got a session), after a day.
-  try {
-    const dir = hostDir(app.home);
-    const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
-    for (const f of readdirSync(dir)) {
-      if (f.endsWith(".status")) { await collectHostStatus(app, join(dir, f)); continue; }
-      const id = f.replace(/\.(json|log|sock)$/, "");
-      if (known.has(id)) continue;
-      const path = join(dir, f);
-      if (Date.now() - statSync(path).mtimeMs > 86400_000) rmSync(path, { force: true });
+  const dir = hostDir(app.home);
+  if (!existsSync(dir)) return;
+  const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    try {
+      if (entry.isDirectory() && entry.name.endsWith(".sandbox")) {
+        // A host can die before registering its session, or while omem still owns the row.
+        const pid = Number(readFileSync(join(path, "pid"), "utf8"));
+        if (pid > 0 && !alive(pid)) {
+          const command = lifecycleCommand("sweep", path);
+          const { stdout } = await promisify(execFile)(command.file, command.args);
+          if (stdout.trim()) console.warn(stdout.trim());
+        }
+      } else if (entry.name.endsWith(".status")) {
+        await collectHostStatus(app, path);
+      } else {
+        // Unregistered launch specs, logs and sockets expire after a day.
+        const id = entry.name.replace(/\.(json|log|sock)$/, "");
+        if (!known.has(id) && Date.now() - statSync(path).mtimeMs > 86400_000) rmSync(path, { force: true });
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("清理 Agent 宿主记录失败：", (e as Error).message);
     }
-  } catch { /* no hosts yet */ }
+  }
 }
 
 /** How many hosts hold a turn for this omem to take back (diagnostics, tests). */
