@@ -72,6 +72,22 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 插件写平台包用 `api.platform({ provider, features, readers, syncMinutes, guide })`，见 docs/v2/plugins.md。
 
+## GitHub 的日常开发工具
+
+GitHub 平台包除了读取器，还以连接的这个人的身份给助手一套工具（`plugins/github/`：`read-tools.ts`、`write-tools.ts`、`ci-tools.ts`，`server.ts` 只做登记；用法在 `skills/omem/references/github.md`）。
+
+| 分组 | 工具 | 第一次出现时的档位 |
+|---|---|---|
+| `github` | `github_repo`、`github_pulls`、`github_pull`、`github_issues`、`github_search` | 不问 |
+| `github-write` | PR（建、改、评审人、评审、关闭）、评论、issue（建、改、关闭）、分支（建、删）、发布（草稿、发布、删除） | 关闭、删除、发布、`github_pr_review` 每次问，其余不问 |
+| `github-ci` | `github_checks`、`github_runs`、`github_run`、`github_run_rerun`、`github_run_cancel`、`github_workflow_dispatch` | 手动触发每次问，取消做完告诉 |
+| `object-actions` | `github_merge_pull_request`（事项页的“合并”按钮） | 每次问 |
+
+- **检查的判断**：check runs 和 commit statuses 合起来给出“通过 / 未通过 / 进行中 / 没有检查”（`checks.ts` 的 `commitChecks`、`verdictOf`），PR 对象的“检查”字段和 `github_checks` 用同一个。
+- **Actions 日志**：`/actions/jobs/{id}/logs` 回 302 到带签名、不要令牌的地址；连接只到 api.github.com，所以取到 `location` 后用宿主的 `api.fetch` 下载。日志去掉时间戳和颜色码，只留出错行附近和末尾，总长有上限。`actions.ts` 的 `failedRunSummary` 给 CI 跟进复用。
+- **权限不够**（`access.ts` 的 `accessProblem`）：比对 `x-accepted-oauth-scopes` 和 `x-oauth-scopes` 认缺的 scope；403 提到 OAuth App access restrictions 或 SAML 的是组织限制（`x-github-sso` 或正文里的链接）；404 而连接没有 `repo` 的多半是私有仓库；“Resource not accessible by integration” 是应用没装或没给权限；带 `x-ratelimit-remaining: 0` 或 `retry-after` 的是限流。缺 scope 和私有仓库走 `ctx.needAccess` 发补授权通知、授权回来接着做；组织限制和应用没装发 GitHub 的页面；其余 403 告诉模型去找仓库管理员，不发卡片。写工具在连接报了 scopes 且没有 `repo` / `public_repo` 时先走 `needAccess`，不发请求。
+- **功能**：读公开仓库（`read:user`）、读私有仓库（`repo`）、写：PR、issue、合并和 Actions（`repo`，id 仍是 `merge`）、改工作流文件（`workflow`）、组织和团队（`read:org`）。补授权的链接带上已经有的功能，新令牌不会少掉原来的权限。
+
 ## 宿主为此加的
 
 - 平台包：`src/plugins/platforms.ts`（注册表、盯着、同步），`api.platform` / `api.platforms` / `api.text.html`，`ctx.watches`；功能可以被平台包覆盖（`overrideFeatures`）。平台没返回授了哪些 scope 时，按申请的记（`auth_states.scopes`）。
@@ -92,6 +108,11 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
   - `api.fetch`：宿主的 fetch，测试时可以替换。
   - 功能可以是函数：随主人的设置变化。
   - `ctx.saveSource`：插件工具存原件。
+  - `ctx.needAccess({ provider, features?, scopes?, reason, link? })`：调用时权限不够。没有 `link` 时走 `src/auth/connect-wait.ts` 的 `needConnection`（任意 provider，飞书照旧）：发带链接的通知，记下会话，授权回来 scopes 够了由 `connectionGranted` 接着做（非飞书的 provider 本人也接着做）；有 `link` 时只发那个平台页面（`needOutsideAccess`），不登记。登录页认得只能连接、不能登录的平台（`#/login?provider=connect-github&features=…`）。
+- 插件工具：
+  - `group`：分进 `<插件 id>` 或 `<插件 id>-<用途>` 组，不能占别人已经有工具的组；`TOOL_GROUPS` 可以先留空的静态条目（带 `doc`），插件加载时填、卸载时清空。
+  - `rung`：第一次见到时的审批档位，只种一次（kv `object_action_rung:<工具>`，和对象动作共用，已经种过的不再动）。
+  - 内置插件的 `write` 工具每次调用宿主记一条 `audit_events`（`plugin.tool.write`：谁、工具、短参数、结果一句话，正文只记长度）；对象动作照旧记 `object.action`，不重复记。
 
 ## 限制
 
