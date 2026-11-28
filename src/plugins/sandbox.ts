@@ -7,6 +7,7 @@ import type { App } from "../core/app.ts";
 import { pluginConnection } from "../auth/connections.ts";
 import { registerTool, saveSourceFor, watchesFor, type ToolContext } from "../agents/tools.ts";
 import { OWNER } from "../core/users.ts";
+import { asActing } from "../rules/acting.ts";
 import { platformList, registerPlatform } from "./platforms.ts";
 import { registerObject, withObjectActions } from "./objects.ts";
 import { registerHook } from "./hooks.ts";
@@ -41,7 +42,7 @@ type Declared = {
   subscriptions: Pick<import("./types.ts").Subscription, "id" | "events">[];
   objects: Omit<PluginObject, "match" | "read">[];
   hooks?: (import("./types.ts").PluginHookOptions & { accepts: boolean })[];
-  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean }[];
+  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
 type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("./types.ts").CallContext; timer: NodeJS.Timeout };
@@ -144,6 +145,10 @@ export async function startSandbox(
         const patch = a.patch;
         if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("设置要写成对象");
         return opts.saveSettings(need().userId ?? OWNER, patch);
+      }
+      case "runAs": {
+        const runId = need().runId;
+        return runId ? (await import("../rules/run-as.ts")).runAsForRun(app, runId) : null;
       }
       case "saveSource":
         return saveSourceFor(need(), a.input);
@@ -287,7 +292,8 @@ export async function startSandbox(
         jsonSchema: t.jsonSchema,
         write: t.write,
         available: t.whenConnected ? opts.connected : undefined,
-        handler: withObjectActions(plugin.id, t.name, (ctx, args) => ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId ?? OWNER, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId ?? OWNER) } }, ctx).then(String)),
+        // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
+        handler: withObjectActions(plugin.id, t.name, (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId ?? OWNER, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId ?? OWNER) } }, ctx).then(String); }),
       },
       { approval: t.approval },
     );

@@ -48,8 +48,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
  * (the object-actions group).
  */
 const pluginTools = new Map<string, ToolCapability>();
-export function setPluginToolCapabilities(tools: { name: string; write: boolean }[]) {
-  for (const t of tools) pluginTools.set(t.name, t.write ? "sources.edit" : "ask.send");
+export function setPluginToolCapabilities(tools: { name: string; write: boolean; capability?: ToolCapability }[]) {
+  for (const t of tools) pluginTools.set(t.name, t.capability ?? (t.write ? "sources.edit" : "ask.send"));
 }
 export function forgetPluginToolCapabilities(names: string[]) {
   for (const name of names) pluginTools.delete(name);

@@ -198,10 +198,13 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     }
     // Whose identity it may use is the owner's to list (each person still agrees on a card): a member's
     // agent cannot add anyone; the owner's own agent may, in the turn the owner asked for it.
-    const listed = (before ? JSON.parse(before.actions) as RuleAction[] : []).flatMap((a) => (a.type === "agent" ? a.runAs ?? [] : []));
+    const prior = before ? JSON.parse(before.actions) as RuleAction[] : [];
+    const listed = prior.flatMap((a) => (a.type === "agent" ? a.runAs ?? [] : []));
+    const anyone = prior.some((a) => a.type === "agent" && a.runAsAnyone);
     for (const a of r.actions) {
-      if (a.type !== "agent" || !a.runAs) continue;
-      if (a.runAs.some((u) => !listed.includes(u)) && (actor !== OWNER || input.temporary)) throw new HttpError(403, "以谁的身份运行只能由本人指定（规则页，或本人在对话里要求的这一轮）");
+      if (a.type !== "agent") continue;
+      const added = (a.runAs ?? []).some((u) => !listed.includes(u)) || (a.runAsAnyone && !anyone);
+      if (added && (actor !== OWNER || input.temporary)) throw new HttpError(403, "以谁的身份运行只能由本人指定（规则页，或本人在对话里要求的这一轮）");
     }
     // Where a rule forwards to (and may add the bot or make a group as the owner) is the owner's pick too.
     const target = (a: Extract<RuleAction, { type: "forward" }>) => (a.to.kind === "origin" ? "origin" : a.to.chatId);

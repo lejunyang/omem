@@ -28,7 +28,7 @@ import { remoteGit } from "./git-command.ts";
 import { stop } from "./spawn.ts";
 import { onToolTokenRevoked, toolContextForToken, type ToolContext } from "./tools.ts";
 import { larkCliInstallation } from "../channels/lark-cli-path.ts";
-import { actingAs } from "../rules/run-as.ts";
+import { actingAs } from "../rules/acting.ts";
 
 export type CommandSandbox = { profile: AgentProfile; workspace: WorkspaceMounts; own?: OwnSandbox };
 type Call = { command: string; args: string[]; cwd: string; desktopPort?: number };

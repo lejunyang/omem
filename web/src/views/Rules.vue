@@ -29,7 +29,7 @@ import { fmtTime, relTime, state, toast } from "../store";
 type Reply = "none" | "draft" | "auto";
 type Unless = "owner-engaged" | "answered";
 type Action =
-  | { type: "agent"; spec: string; space?: string; task: string; ownTopic: boolean; reply: Reply | "silent"; hideThinking?: boolean; failureTo?: "owner" | "chat"; allowUrgent?: boolean; allowPrivate?: boolean; merge?: boolean; mergeReply?: "combined" | "separate"; ai?: { profile: string; model?: string; effort?: string }; fullAccess?: boolean; runAs?: string[] } & FirstLook
+  | { type: "agent"; spec: string; space?: string; task: string; ownTopic: boolean; reply: Reply | "silent"; hideThinking?: boolean; failureTo?: "owner" | "chat"; allowUrgent?: boolean; allowPrivate?: boolean; merge?: boolean; mergeReply?: "combined" | "separate"; ai?: { profile: string; model?: string; effort?: string }; fullAccess?: boolean; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } & FirstLook
   | { type: "watch"; spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: Reply }
   | { type: "context"; context: string; adopt?: boolean }
   | { type: "invite-bot" }
@@ -105,9 +105,12 @@ const RUN_AS_LABEL: Record<RunAsPerson["status"], string> = { pending: "等他�
 const runAsOptions = computed(() => runAsCandidates.value.map((u) => ({ value: u.id, label: u.name, hint: u.blocker ?? undefined })));
 async function loadRunAs(id: string) {
   runAsState.value = [];
-  if (form.value?.actions.some((a) => a.type === "agent" && a.runAs?.length)) runAsState.value = await get<RunAsPerson[]>(`/api/rules/${id}/run-as`).catch(() => []);
+  if (form.value?.actions.some((a) => a.type === "agent" && (a.runAs?.length || a.runAsAnyone))) runAsState.value = await get<RunAsPerson[]>(`/api/rules/${id}/run-as`).catch(() => []);
 }
 const runAsOf = (userId: string) => runAsState.value.find((p) => p.userId === userId);
+/** Those listed, then (with 任何同意过的成员) everyone the rule has asked so far. */
+const runAsPeople = (a: { runAs?: string[]; runAsAnyone?: boolean }) =>
+  [...new Set([...(a.runAs ?? []), ...(a.runAsAnyone ? runAsState.value.map((p) => p.userId) : [])])];
 async function reaskRunAs(userId: string) {
   try {
     runAsState.value = await post<RunAsPerson[]>(`/api/rules/${form.value!.id}/run-as/${userId}/ask`, {});
@@ -1110,7 +1113,15 @@ function startFrom(text: string) {
                   <UiSelect :model-value="a.runAs ?? []" multiple size="sm" width="260px" :options="runAsOptions" :search-at="6" placeholder="本人（默认）" aria-label="以谁的身份运行" @update:model-value="(v) => ((a.runAs = v.length ? v : undefined), touch())" />
                 </div>
                 <small class="muted">选了成员时，这一次运行会依次换成每个人：插件登记过的命令行（比如研发平台的）用他的登录跑，飞书以他的身份读。保存后机器人会问每个人同不同意，规则是在群里设的就在群里问，不然私聊问；没同意的人运行时跳过。</small>
-                <div v-for="u in a.runAs ?? []" :key="u" class="row wrap run-as">
+                <div class="row wrap">
+                  <UiCheckbox :model-value="!!a.runAsAnyone" size="sm" @change="(v) => ((a.runAsAnyone = v || undefined), touch())">任何同意过的成员</UiCheckbox>
+                  <small class="muted">不用逐个列名：运行第一次要以某位成员的身份做时（比如卡片点了他的名），机器人私聊问他，他同意后才用。</small>
+                </div>
+                <div v-if="a.runAs?.length || a.runAsAnyone" class="row wrap">
+                  <UiCheckbox :model-value="a.runAsFor === 'member'" size="sm" @change="(v) => ((a.runAsFor = v ? 'member' : undefined), touch())">为这位成员做</UiCheckbox>
+                  <small class="muted">{{ a.runAsFor === "member" ? "换成谁，这一段就是在为谁做：只查他能看的空间，要批准的命令和通知都给他，结果你只在运行记录里看到。" : "不勾时只借他的登录查，结果和通知仍给你（比如汇总大家的周报）。" }}</small>
+                </div>
+                <div v-for="u in runAsPeople(a)" :key="u" class="row wrap run-as">
                   <span>{{ runAsOf(u)?.name ?? runAsCandidates.find((c) => c.id === u)?.name ?? u }}</span>
                   <span class="badge" :class="{ ok: runAsOf(u)?.status === 'granted' }">{{ runAsOf(u) ? RUN_AS_LABEL[runAsOf(u)!.status] : "保存后问他" }}</span>
                   <small v-if="runAsOf(u)?.reason" class="muted">{{ runAsOf(u)!.reason }}</small>
