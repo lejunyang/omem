@@ -16,7 +16,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,8 @@ import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { now } from "../core/util.ts";
-import type { HostSpec } from "./agent-host.ts";
+import type { HostLifecycle, HostSpec } from "./agent-host.ts";
+import { addRunEvent } from "./runs.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
 import { egressRequested, egressSupport } from "./sandbox.ts";
 
@@ -190,13 +191,13 @@ export function detachHostsForShutdown() {
 }
 
 /** Start an agent under a new host (spawn.ts launch). Returns at once; the socket connects in the background. */
-export function startHosted(file: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; extra: ("pipe" | number)[] }, h: HostLaunch): HostedChild {
+export function startHosted(file: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; extra: ("pipe" | number)[]; lifecycle?: HostLifecycle }, h: HostLaunch): HostedChild {
   const dir = hostDir(h.home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const socket = socketPath(dir, h.id);
   const key = randomBytes(24).toString("base64url");
   const env = Object.fromEntries(Object.entries(o.env).filter((e): e is [string, string] => typeof e[1] === "string"));
-  const spec: HostSpec = { file, args, cwd: o.cwd, env, socket, key, graceMs: h.graceMs, upstream: h.upstream, token: h.token, fds: o.extra.length, log: join(dir, `${h.id}.log`) };
+  const spec: HostSpec = { lifecycle: o.lifecycle, file, args, cwd: o.cwd, env, socket, key, graceMs: h.graceMs, upstream: h.upstream, token: h.token, fds: o.extra.length, log: join(dir, `${h.id}.log`) };
   const specPath = join(dir, `${h.id}.json`);
   writeFileSync(specPath, JSON.stringify(spec), { mode: 0o600 });
   const launcher = spawn(process.execPath, [hostScript, "launch", specPath], { cwd: dir, stdio: ["ignore", "ignore", "ignore", ...o.extra], detached: true, windowsHide: true });
@@ -243,8 +244,18 @@ export function protectSession(app: App, sessionId: string, hostPid: number | un
   if (hostPid) run(app.db, "update session_cleanup set owner_pid = ? where session_id = ? and transport = 'acp'", hostPid, sessionId);
 }
 
+function collectHostStatus(app: App, path: string) {
+  if (!existsSync(path)) return;
+  const { runId, text } = JSON.parse(readFileSync(path, "utf8")) as { runId: string; text: string };
+  addRunEvent(app, runId, "status", { text });
+  rmSync(path);
+}
+
 export function forgetHost(app: App, id: string) {
-  try { run(app.db, "delete from agent_hosts where id = ?", id); } catch { /* the database is closed */ }
+  try {
+    collectHostStatus(app, join(hostDir(app.home), id + ".status"));
+    run(app.db, "delete from agent_hosts where id = ?", id);
+  } catch { return; /* a restarted omem collects the report if the database has closed */ }
   for (const ext of [".json", ".log"]) rmSync(join(hostDir(app.home), id + ext), { force: true });
 }
 
@@ -333,6 +344,7 @@ export async function sweepAgentHosts(app: App) {
     const dir = hostDir(app.home);
     const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
     for (const f of readdirSync(dir)) {
+      if (f.endsWith(".status")) { collectHostStatus(app, join(dir, f)); continue; }
       const id = f.replace(/\.(json|log|sock)$/, "");
       if (known.has(id)) continue;
       const path = join(dir, f);
