@@ -4,7 +4,7 @@ import { sandboxNpmrc } from "./sandbox-npmrc.ts";
 import { openDataView } from "./sandbox-view.ts";
 import { openHomeLayer } from "./sandbox-home.ts";
 import { withPinnedBinds } from "./bwrap-spawn.ts";
-import { commandMounts } from "./command-mounts.ts";
+import { commandMounts, mountTargets } from "./command-mounts.ts";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
@@ -106,12 +106,14 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
           if (homeView) layer.overlay.sources[0] = homeView.dir;
         } catch (error) { box.onSandboxStatus?.("本轮 HOME 回退到只读挂载：" + (error as Error).message); }
       }
+      const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH);
       if (box.dataView) {
-        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path)], plan.links); }
+        // A guarded command installed under the data directory is covered by its wrapper: the view needs a mount point there.
+        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands)], plan.links); }
         catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
       }
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
-        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, commandMounts: commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH), network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
+        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Read-only config pipes start at fd 3. Pinned mount descriptors follow them.
     const configs = (boxed?.configs ?? []).map(path => path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));

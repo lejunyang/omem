@@ -23,6 +23,19 @@ function pythonPackages(file: string, module: string) {
 
 export const sandboxGate = (dir?: string): dir is string => !!dir?.endsWith("/bin/sandbox/bin/guarded");
 
+/**
+ * The paths `commandMounts` mounts over (a bind's destination, a hidden package directory). A read-only data
+ * view (sandbox-view.ts) must list the ones under the data directory, or bubblewrap has no mount point there.
+ */
+export function mountTargets(args: string[]) {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--tmpfs") out.push(args[++i]);
+    else if (args[i] === "--ro-bind") out.push(args[(i += 2)]);
+  }
+  return out;
+}
+
 export function commandMounts(guarded: string | undefined, path: string | undefined) {
   if (!sandboxGate(guarded)) return [];
   const binds = new Map<string, string>([["/tmp/.omem-programs/node", process.execPath]]);
