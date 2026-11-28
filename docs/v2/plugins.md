@@ -309,6 +309,9 @@ api.agentLogin(login);
 - 主人要填的应用配置写 `appFields`（client id、secret、站点），在设置 → 采集 → 其他平台里填，存在 `secrets/connector-apps.json`，插件用 `api.appConfig(id)` 读；接口地址依赖它时 `apiBase` 写成函数。令牌不是 Bearer 时用 `sign(app, { url, headers }, secret)` 放进请求头或 query。插件自己发的请求（换令牌、查账号）用 `api.fetch`。
 - 工具写 `whenConnected: true`：只在这次运行的人连了本插件的某个连接器（`<插件 id>-…`）时给出。
 - 工具写 `members: true`：数据目录插件的工具默认只给本人；标了它的成员也能调，按调用者运行（他的设置、存储和连接），插件自己保证只动调用者的东西（比如成员在对话里改自己的设置）。
+- 工具写 `group: "<插件 id>-<用途>"`：进这个分组，不写就进和插件同名的组。角色用 `group:<id>` 按用途拿工具；分组不能占已经有别的工具的组。
+- 工具写 `rung: "ask"` 或 `"report"`：第一次见到时放到这一档（每次问 / 做完告诉），只种一次，之后以本人在 设置 → 安全 → 工具审批 改的为准。
+- 工具里权限不够时调 `ctx.needAccess({ provider, features?, scopes?, reason, link? })`，把返回的话当错误交给模型：宿主给这个人发补授权的通知，授权回来后原会话接着做；`link` 是平台自己的页面（组织审批之类），只发通知不等。隔离进程里没有它。
 - `ctx.runAs()`：在本人的、能以成员身份运行的规则运行里，返回能换成谁（列过或问过的人、各自状态、`act_as` 认不认、主机器人应用下的飞书 open_id）、现在换成了谁、是不是为成员做（`forMember`）；其他调用返回 null。为成员做的规则 `act_as` 之后，工具看到的 `ctx.userId` 就是那位成员。
 - 工具里 `ctx.saveSource({ uri, title, text, space? })` 存原件：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
 - 内置的 `connect` 插件就是这样接入几百个平台的，见 docs/v2/connectors.md。
@@ -530,6 +533,15 @@ Content-Type: application/json
 `GET /api/metrics/providers` 返回数据源 id、显示名和查询的 JSON Schema。定义指标时通过 `metric_define` 或 `PUT /api/metrics/:id` 填写 `providerId` 和 `providerQuery`。宿主校验查询，到期后按数据源、空间和连接用户合批采集，沿用指标点、维度和越线提醒。采集失败记下错误及时间，连续失败只提醒一次。普通指标继续走 Agent 采集。
 
 服务端类型从 `@omem-ai/plugin-sdk/server` 导入。两类提供者在宿主进程运行。三种接口的 `CallContext` 只含 `userId`、`spaceId`、`signal` 和 `connection(provider)`。连接须列在插件清单的 `connectors` 中，并属于当前用户。回写专用的 `WriteContext` 还含 `idempotencyKey`。
+
+## 推送后的 CI
+
+插件声明 `permissions.ciProvider: true`，用 `api.ciProvider({ id, label, match, status })` 注册（只在进程内运行；隔离运行时调用会报不支持）。宿主在 omem 推送交办的工作分支后调用它，盯 CI 的逻辑在 `src/agents/code-ci.ts`，宿主不认具体平台。
+
+- `match(remoteUrl)`：git remote 的地址归它管就返回仓库的键（如 `owner/repo`），否则 `null`；可以是异步的。
+- `status(ctx, { repo, sha, branch })`：返回 `{ state: "none" | "pending" | "success" | "failure", checks: [{ name, state, url? }], url?, failure? }`。`none` 是这个提交上还没有任何检查；`failure` 带 `{ summary, signature, cause }`：`summary` 是给修的人看的失败任务、步骤和日志片段（宿主截在约 12,000 字符），`signature` 是失败位置的稳定指纹（任务名加步骤名，不含时间和运行号，宿主用它认“同一处又失败了”），`cause` 是 `code` / `infra` / `unknown`（`infra`：运行器、启动、取消、超时、拉依赖的网络错误、缺密钥或权限）。这个人没有可用的连接时抛 `code: "CI_NOT_CONNECTED"` 的错误，宿主停下并在交办里说明。
+
+内置的 GitHub 插件（`plugins/github/ci.ts`）合并 check runs 和 commit statuses，没有检查时看 `actions/runs?head_sha=` 有没有排队的运行；失败时读失败的 Actions 任务日志（接口 302 到的地址用宿主的 `api.fetch` 取，不带令牌），每个任务留失败步骤附近和末尾几十行。
 
 ## 接进检索
 

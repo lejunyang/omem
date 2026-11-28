@@ -47,7 +47,32 @@ export type ReviewProvider = {
   readThread(ctx: CallContext, ref: CommentRef): Promise<ThreadState>;
   resolve?(ctx: WriteContext, ref: CommentRef, note?: string): Promise<ThreadState>;
 };
-export type RetrievalKind = "chunk" | "page" | "memory";
+export type CiCheck = { name: string; state: "pending" | "success" | "failure" | "skipped"; url?: string };
+export type CiStatus = {
+  /** none: no check or run on this commit at all (yet). */
+  state: "none" | "pending" | "success" | "failure";
+  checks: CiCheck[];
+  url?: string;
+  /**
+   * On failure, for whoever fixes it: the failed jobs, steps and the parts of their logs that went wrong,
+   * kept short (the host cuts it at about 12,000 characters). `signature`: a stable mark of where it failed
+   * (job and step names, no times or run numbers), to tell the same place failing again. `cause`: `infra`
+   * when it does not look like the code (no runner, start-up failure, cancelled, timed out, network errors
+   * fetching dependencies, a missing secret or permission); `unknown` when unsure.
+   */
+  failure?: { summary: string; signature: string; cause: "code" | "infra" | "unknown" };
+};
+/**
+ * Continuous integration on a pushed commit (the host watches it after omem pushes a work branch). `match`:
+ * whether a git remote URL is this provider's, and the repository's key (`owner/repo`) when it is. `status`
+ * throws an Error with `code: "CI_NOT_CONNECTED"` when the person has no usable connection.
+ */
+export type CiProvider = {
+  id: string; label: string;
+  match(remoteUrl: string): string | null | Promise<string | null>;
+  status(ctx: CallContext, req: { repo: string; sha: string; branch?: string }): Promise<CiStatus>;
+};
+export type RetrievalKind ="chunk" | "page" | "memory";
 export type RetrievalRef = { type: RetrievalKind | "source"; id: string; score?: number };
 export type Retriever = {
   id: string; label: string;
@@ -141,4 +166,5 @@ export type ProcessApi = {
   reviewProvider(def: ReviewProvider): void;
   itemProvider(def: ItemProvider): void;
   metricProvider(def: MetricProvider): void;
+  ciProvider(def: CiProvider): void;
 };

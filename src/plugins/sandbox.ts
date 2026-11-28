@@ -42,7 +42,7 @@ type Declared = {
   subscriptions: Pick<import("./types.ts").Subscription, "id" | "events">[];
   objects: Omit<PluginObject, "match" | "read">[];
   hooks?: (import("./types.ts").PluginHookOptions & { accepts: boolean })[];
-  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean }[];
+  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
 type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("./types.ts").CallContext; timer: NodeJS.Timeout };
@@ -54,7 +54,7 @@ const CALL_MS = 5 * 60_000;
 export async function startSandbox(
   app: App,
   plugin: { id: string; dir: string; server: string; services: { name: string }[] },
-  opts: Omit<import("./types.ts").ProcessApi, "metricProvider"> & { prefix: string; packageRoot: string; connected: (app: App, userId: string) => boolean; settings: (userId: string) => Record<string, unknown>; saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown>; services: (name: string) => Parameters<typeof ensureService>[2] | undefined },
+  opts: Omit<import("./types.ts").ProcessApi, "metricProvider" | "ciProvider"> & { prefix: string; packageRoot: string; connected: (app: App, userId: string) => boolean; settings: (userId: string) => Record<string, unknown>; saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown>; services: (name: string) => Parameters<typeof ensureService>[2] | undefined },
 ): Promise<Sandbox> {
   const data = join(app.home, "plugin-data", plugin.id);
   mkdirSync(data, { recursive: true });

@@ -1,6 +1,6 @@
 id: github
 name: GitHub 平台包
-description: 把 GitHub 的 issue、PR 和文件读成原件，盯着的定时同步改动；挂在事项上的 PR 跟着状态走，可以在事项页合并（先在账号页连接 GitHub）
+description: 把 GitHub 的 issue、PR 和文件读成原件，盯着的定时同步改动；助手能读仓库、开改 PR 和 issue、评审评论、管分支和发布、看检查和 Actions 日志（关闭、删除、发布、合并默认每次先问你）；挂在事项上的 PR 跟着状态走，可以在事项页合并（先在账号页连接 GitHub）
 icon: link
 connectors: [{ provider: connect-github }]
-permissions: { reviewProvider: true, itemProvider: true, write: true, platforms: [connect-github] }
+permissions: { reviewProvider: true, ciProvider: true, itemProvider: true, write: true, platforms: [connect-github] }

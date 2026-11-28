@@ -7,7 +7,7 @@ import type { App } from "../core/app.ts";
 import { git, GIT_ENV } from "../core/git.ts";
 import { findSpace } from "../core/spaces.ts";
 import { HttpError } from "../core/util.ts";
-import { addRunEvent, getRun, setRunOutput } from "./runs.ts";
+import { addRunEvent, getRun, runUser, setRunOutput } from "./runs.ts";
 
 export const codeGitActionSchema = z.object({
   space: z.string().min(1),
@@ -159,6 +159,8 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
     }
     if (operation.pushed) {
       (await import("../flows/delivery.ts")).recordFlowPush(app, t.first.id, actor === "user" || actor === "owner" ? "owner" : actor);
+      // Pushed by hand from the receiving checkout: a failed CI is told, not handed back to the delegation.
+      (await import("./code-ci.ts")).watchPushLater(app, { userId: runUser(app, t.first.id), runId: t.first.id, pushed: [{ space: a.space, branch: dest, head: operation.head }], manual: true });
       await (await import("../flows/signals.ts")).checkGitSignalsAfterPush(app);
     }
     return operation;

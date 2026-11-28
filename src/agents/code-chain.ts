@@ -265,7 +265,7 @@ export function trySettleCodeChain(app: App, runId: string): boolean {
 }
 
 /** Tools the assistant does not get when it is woken by a coding result: no new rounds behind the owner's back. */
-export const CODE_HANDOFF_DENY = ["delegate_code", "review_branch", "continue_code_run", "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action"];
+export const CODE_HANDOFF_DENY = ["delegate_code", "review_branch", "continue_code_run", "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci"];
 
 /**
  * Why a task-driven delegation stopped and who it waits on, said by the host for the assistant's
