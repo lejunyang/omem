@@ -1,3 +1,4 @@
+import { githubCi } from "./ci.ts";
 import type { CallContext, PlatformDoc, PluginApi, PluginConnection, ReviewProvider, ThreadState } from "../../src/plugins/types.ts";
 
 /**
@@ -150,6 +151,7 @@ export const githubReview: ReviewProvider = {
 };
 export default function register(api: PluginApi) {
   api.reviewProvider(githubReview);
+  api.ciProvider(githubCi(api));
   api.itemProvider({
     id: "issues", label: "GitHub Issues", statuses: { open: "active", closed: "done" }, targetHint: "仓库，写成 owner/repo",
     async pull(ctx, { target, cursor }) {

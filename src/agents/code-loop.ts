@@ -429,6 +429,8 @@ function completed(app: App, rootId: string, run: Run) {
   // Named after the delegation, not its last round (“交办第 4 轮：修改项 T2”).
   const ask = askConfirm(app, run, chain, `交办完成：${getRun(app, rootId).title}`, digest);
   setRunOutput(app, run.id, { reviewAskId: ask.id });
+  // A fix of the CI may go out again by itself (agents.codeCi.redeliver); otherwise the card waits.
+  void import("./code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message));
 }
 
 const DELIVER = ["先推送验证", "剩下的以后再做"] as const;
@@ -476,6 +478,7 @@ export async function deliverWork(app: App, rootId: string, opts: { force?: bool
   if (res.pushed.length) {
     setWorkState(app, rootId, { delivered: [...(w.delivered ?? []), { at: new Date().toISOString(), branches: res.pushed.map((p) => ({ space: p.space, branch: p.branch, head: p.head })) }] });
     (await import("../flows/delivery.ts")).recordFlowPush(app, last.id, "owner");
+    (await import("./code-ci.ts")).watchPushLater(app, { userId: workOwner(app, rootId), runId: last.id, pushed: res.pushed });
     await (await import("../flows/signals.ts")).checkGitSignalsAfterPush(app).catch(err => console.warn("推送后核对流程信号失败", err));
   }
   return res;

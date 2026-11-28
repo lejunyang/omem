@@ -215,6 +215,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       setTimeout(tick, 20_000).unref();
       setInterval(tick, 60_000).unref();
     }
+    // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
+    void import("./agents/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
     // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/wiki/upkeep.ts).
     void import("./wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
     // The agents' own skill folders (agents/agent-skills.ts): nothing while the takeover is off.

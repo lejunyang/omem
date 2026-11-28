@@ -44,6 +44,17 @@ async function saveDesign(patch: { mode?: string; confirm?: string }) {
   await saveConfig({ agents: { ...config.value.agents, design: next } }, patch.mode ? `方案先行：${({ auto: "按编码前检查的判断", always: "每次交办都先写方案", never: "不写方案" } as Record<string, string>)[next.mode]}` : next.confirm === "assistant" ? "没有要你定的问题时由助手确认方案" : "方案都由你确认");
   void load();
 }
+/** agents.codeCi (agents/code-ci.ts): watching the CI after a delegation's branch is pushed. */
+async function saveCi(patch: Record<string, unknown>, note: string) {
+  const cur = config.value.agents?.codeCi ?? { enabled: true, maxFixRounds: 3, redeliver: "ask", timeoutMinutes: 180, noneAfterMinutes: 10 };
+  await saveConfig({ agents: { ...config.value.agents, codeCi: { ...cur, ...patch } } }, note);
+  void load();
+}
+function saveCiRounds(raw: string) {
+  const n = Math.round(Number(raw));
+  const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(0, Math.min(10, n)) : 3;
+  void saveCi({ maxFixRounds: v }, v ? `CI 没过时最多自动修 ${v} 轮` : "CI 没过时先问你，不自动修");
+}
 const itemKinds = [["todo", "待办"], ["decision", "待决定"], ["watch", "关注"], ["waiting", "等待回复"], ["reminder", "提醒过后"]] as const;
 async function saveItems(patch: Record<string, unknown>) {
   await saveConfig({ items: { ...config.value.items, ...patch } }, "已保存事项收尾设置");
@@ -88,6 +99,22 @@ async function saveItemDays(kind: string, raw: string) {
       <SetRow label="谁来确认">
         <UiSegmented :model-value="config.agents?.design?.confirm ?? 'owner'" size="sm" aria-label="谁来确认方案" :options="[{ value: 'owner', label: '我确认' }, { value: 'assistant', label: '没有要我定的就由助手确认' }]" @change="(v) => saveDesign({ confirm: v })" />
       </SetRow>
+    </SetCard>
+
+    <SetCard id="set-code-ci" title="推送后盯 CI" :keys="['agents.codeCi']">
+      <template #help>交办的分支推上去以后，omem 隔一会儿查一次这个提交的 CI（要有认得这个仓库的插件，比如 GitHub，并且你连接过）。没过就把失败的检查和日志交回那次交办接着修；看起来不是代码的问题、同一处修了还失败、或到了轮数上限时先问你。</template>
+      <SetRow label="推送后盯 CI">
+        <UiCheckbox :model-value="config.agents?.codeCi?.enabled !== false" switch aria-label="推送后盯 CI" @change="(v) => saveCi({ enabled: v }, v ? '推送后盯 CI' : '推送后不再盯 CI')" />
+      </SetRow>
+      <template v-if="config.agents?.codeCi?.enabled !== false">
+        <SetRow label="没过时最多自动修几轮" hint="同一次交办同一条分支上累计，0–10；0 表示每次都先问你">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="10" aria-label="CI 没过时最多自动修几轮" :value="config.agents?.codeCi?.maxFixRounds ?? 3" @change="saveCiRounds(($event.target as HTMLInputElement).value)" />
+        </SetRow>
+        <SetRow label="修好以后怎么推送">
+          <template #hint>{{ (config.agents?.codeCi?.redeliver ?? 'ask') === 'auto' ? "你推送过的分支，CI 修复评审通过后自动再推一次；推不上去时还是问你" : "照常出确认卡片，等你推送" }}</template>
+          <UiSegmented :model-value="config.agents?.codeCi?.redeliver ?? 'ask'" size="sm" aria-label="CI 修好以后怎么推送" :options="[{ value: 'ask', label: '等我确认' }, { value: 'auto', label: '自动再推送' }]" @change="(v) => saveCi({ redeliver: v }, v === 'auto' ? 'CI 修好后自动再推送' : 'CI 修好后等你确认推送')" />
+        </SetRow>
+      </template>
     </SetCard>
 
     <SetCard v-if="config.items" id="set-item-expiry" title="事项自动收尾" :keys="['items']">
