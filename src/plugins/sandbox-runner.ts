@@ -62,6 +62,7 @@ function contextOf(c: { call: number; userId: string; spaceId: string; runId: st
     conversationId: c.conversationId,
     settings: () => c.settings,
     saveSettings: (patch: unknown) => rpc("settings.save", { patch, call }),
+    runAs: () => rpc("runAs", { call }),
     store: { get: store("get"), put: store("put"), list: store("list"), delete: store("delete") },
     block: unsupported("内容块"),
     setBlockResult: unsupported("内容块"),
@@ -182,7 +183,7 @@ async function main() {
     z,
     tool(t) {
       tools.set(t.name, t as PluginTool);
-      declared.tools.push({ name: t.name, description: t.description, jsonSchema: z.toJSONSchema(t.schema), write: !!t.write, page: !!t.page, approval: !!t.approval, whenConnected: !!t.whenConnected });
+      declared.tools.push({ name: t.name, description: t.description, jsonSchema: z.toJSONSchema(t.schema), write: !!t.write, page: !!t.page, approval: !!t.approval, whenConnected: !!t.whenConnected, members: !!t.members });
     },
     channel: unsupported("聊天渠道"),
     block: unsupported("内容块"),

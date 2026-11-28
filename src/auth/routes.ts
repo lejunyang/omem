@@ -463,7 +463,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "DELETE /api/agents/:id/logins": "owner",
   "GET /api/agent-registry": cap("settings.ai.view"),
   "GET /api/agents/load": cap("settings.ai.view"),
-  "PUT /api/plugins/:id/settings": cap("settings.ai.edit"),
+  // Values are kept per person (plugins/settings.ts): anyone saves their own, as a tool can with ctx.saveSettings.
+  "PUT /api/plugins/:id/settings": "self",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
   "GET /api/skills": cap("agents.view"),

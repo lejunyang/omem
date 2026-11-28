@@ -18,6 +18,7 @@ import type { App } from "../core/app.ts";
 import { saveConfig } from "../core/config.ts";
 import { commitLibrary } from "../core/git.ts";
 import { OWNER } from "../core/users.ts";
+import { asActing } from "../rules/acting.ts";
 import { HttpError } from "../core/util.ts";
 import { agentSpecSchema, canUpdateSeededSkill, setPluginSpecSource, splitFrontmatter, type AgentSpec } from "../agents/specs.ts";
 import { CORE_TOOLS, TOOL_GROUPS, expandTools } from "../agents/tool-help.ts";
@@ -147,7 +148,7 @@ export type LoadedPlugin = {
   enabled: boolean;
   specs: AgentSpec[];
   /** Tools the plugin registered; `page` ones its page may call. */
-  tools: { name: string; page: boolean; write: boolean; approval: boolean }[];
+  tools: { name: string; page: boolean; write: boolean; approval: boolean; members?: boolean }[];
   /** Connectors and platform packs its code registered, for the permissions it shows. */
   providers: string[];
   platforms: string[];
@@ -195,7 +196,9 @@ export function pluginSourceSpaces(app: App, id: string, userId: string): string
 export const connectedTo = (plugin: string) => (app: App, userId: string) => listConnections(app, userId).some((c) => c.status === "active" && c.provider.startsWith(`${plugin}-`));
 
 /** The ToolContext of a plugin tool's call, narrowed to what server.ts may see. */
-function asPlugin(env: PluginEnv, ctx: ToolContext) {
+function asPlugin(env: PluginEnv, call: ToolContext) {
+  // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
+  const ctx = asActing(call);
   return { ...pluginContext(ctx.app, env, { userId: ctx.userId ?? OWNER, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }), saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx) };
 }
 
@@ -294,7 +297,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       if (!t.name.startsWith(prefix)) throw new Error(`插件 ${manifest.id} 的工具名要以 ${prefix} 开头：${t.name}`);
       if (p.source === "data" && t.write && !manifest.permissions.write) throw new Error(`插件 ${manifest.id} 的工具 ${t.name} 会写入，但清单没有声明 permissions.write`);
       registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(asPlugin(p.env, ctx), args)) }, { approval: t.approval });
-      p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval });
+      p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members });
     },
     block(b: PluginBlock<any>) {
       if (!/^[a-z][a-z0-9_]{0,23}$/.test(b.kind)) throw new Error(`内容块类型不合法：${b.kind}`);
@@ -402,6 +405,8 @@ function groupTools(p: LoadedPlugin) {
   if (shared) shared.tools = [...new Set([...shared.tools, ...actions])];
   const own = names.filter((n) => !shared || !actions.has(n));
   if (p.source === "builtin") setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name)));
+  // A data plugin's tool marked `members`: anyone who may use the assistant, as themselves.
+  else setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name) && t.members).map((t) => ({ ...t, capability: "ask.send" as const })));
   const group = TOOL_GROUPS.find((g) => g.id === p.manifest.id);
   if (group) group.tools = own;
   else if (own.length) TOOL_GROUPS.push({ capability: "owner", id: p.manifest.id, label: p.manifest.name, tools: own });
@@ -431,7 +436,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     services: (name) => manifest.services.find((s) => s.name === name),
   });
   p.connectors.push(() => sb.stop());
-  for (const t of sb.tools) p.tools.push({ name: t.name, page: t.page, write: t.write, approval: t.approval });
+  for (const t of sb.tools) p.tools.push({ name: t.name, page: t.page, write: t.write, approval: t.approval, members: t.members });
   p.platforms.push(...sb.platforms);
   const extra = [...sb.tools.filter((t) => t.write && !manifest.permissions.write).map((t) => `会写入的工具 ${t.name}（permissions.write）`), ...sb.platforms.filter((x) => !manifest.permissions.platforms.includes(x)).map((x) => `平台包 ${x}（permissions.platforms）`)];
   if (extra.length) {

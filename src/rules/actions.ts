@@ -442,7 +442,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       task,
       ...(threadId && reply === "auto" ? { threadId } : {}),
       ...(replyAt && reply === "auto" ? { replyAt } : {}),
-      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...(a.runAs ? { runAs: a.runAs } : {}) },
+      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       lark,
@@ -460,8 +460,27 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   return { action: "agent", ok: true, detail: `交给 ${spec.name}${replyAt && reply === "auto" ? replyAt.inThread === false ? "，回复本条消息" : "，在消息的话题里处理" : ""}${a.merge !== false && a.mergeReply === "separate" ? "，每次触发分别处理" : ""}`, runId: r.id };
 }
 
+/** What a run carries of whose identity it may take (act_as reads it back). */
+const runAsInput = (a: AgentAction) => ({ ...(a.runAs ? { runAs: a.runAs } : {}), ...(a.runAsAnyone ? { runAsAnyone: true } : {}), ...(a.runAsFor ? { runAsFor: a.runAsFor } : {}) });
+
+/** What a switch to a member means for the rest of the run: only their logins, or working for them. */
+const switched = (a: AgentAction) => a.runAsFor === "member"
+  ? "切换后这一段是在为他做：只查他能看的空间，命令要批准时由他批准，notify 发给他（私聊），本人看不到这些结果，只在运行记录里。"
+  : "切换后只是用他的登录查，结果仍是给本人的。";
+
 /** Whose identity this run may take, one after another (run-as.ts), and who cannot be used this time. */
 function runAsNote(app: App, rule: Rule, a: AgentAction) {
+  const SWITCHED = switched(a);
+  if (a.runAsAnyone) {
+    const agreed = runAsOf(app, { id: rule.id, actions: [a] }).filter((p) => consented(app, rule.id, p.userId));
+    return [
+      "\n# 以成员的身份做",
+      "",
+      "这条规则可以以任何同意过的成员的身份做，不用本人逐个列名。要以某位成员的身份做时先调用 act_as(user=他的 id、飞书 open_id 或名字)。他还没被问过时，宿主会在私聊里请他同意并告诉你这次跳过他；没同意、撤回或用不了的同样跳过，不要用本人的身份替他做。" +
+        SWITCHED + "插件登记过的命令行用他的登录，飞书个人工具用他的连接；发消息仍用机器人，拉人进群前要 act_as(user=null)。做完换回本人。",
+      agreed.length ? `已经同意的：${agreed.map((p) => `${p.name}（${p.userId}）`).join("、")}。` : "",
+    ].filter((x) => x !== "").join("\n");
+  }
   if (!a.runAs?.length) return "";
   const people = runAsOf(app, { id: rule.id, actions: [a] });
   const ok = people.filter((p) => consented(app, rule.id, p.userId));
@@ -471,7 +490,7 @@ function runAsNote(app: App, rule: Rule, a: AgentAction) {
     "\n# 以成员的身份做",
     "",
     ok.length
-      ? `这条规则要依次以这些人的身份做：${ok.map((p) => `${p.name}（${p.userId}）`).join("、")}。轮到谁就先调用 act_as(user=他的 id)，再运行要用他登录的命令（插件登记过的命令行会用他的登录在他的账号环境里跑）。飞书个人工具也用他的连接读写，他自己的文件直接写，其他文件和任务由他在私聊卡片上批准。发消息仍用机器人，拉人进群前要 act_as(user=null)。做完一个再换下一个，最后换回本人。遇到没登录、过期或没权限，记下原因、跳过他继续，不要替他重试别人的登录。结果里按人分开写。`
+      ? `这条规则要依次以这些人的身份做：${ok.map((p) => `${p.name}（${p.userId}）`).join("、")}。轮到谁就先调用 act_as(user=他的 id)，${SWITCHED}再运行要用他登录的命令（插件登记过的命令行会用他的登录在他的账号环境里跑）。飞书个人工具也用他的连接读写，他自己的文件直接写，其他文件和任务由他在私聊卡片上批准。发消息仍用机器人，拉人进群前要 act_as(user=null)。做完一个再换下一个，最后换回本人。遇到没登录、过期或没权限，记下原因、跳过他继续，不要替他重试别人的登录。结果里按人分开写。`
       : "这条规则列了要以哪些成员的身份做，但这次没有一个人可用。",
     skipped.length ? `这次不能用：${skipped.map((p) => `${p.name}（${p.reason ?? why[p.status]}）`).join("、")}；在结果里说明，不要用本人的身份替他们做。` : "",
   ].filter((x) => x !== "").join("\n");
@@ -505,6 +524,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
     !follow ? separateReplyNote(a) : "",
     ruleFiles(app, rule),
     powerNote(a),
+    runAsNote(app, rule, a),
     "",
     "# 怎么做",
     "",
@@ -527,7 +547,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       spec: spec.name,
       ...assistantScope(spec.name, space, lark),
       task,
-      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot },
+      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       silent: { chatId, messageId: e.message.id, topicId: e.message.topicId ?? null },

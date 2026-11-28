@@ -4,7 +4,8 @@ import { getThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
-import { activeUser, findUser, larkOpenIdOf, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, OWNER, userName } from "../core/users.ts";
+import { actingAs, endActing, setActing } from "./acting.ts";
 import { HttpError, now } from "../core/util.ts";
 import type { Rule } from "./types.ts";
 
@@ -14,7 +15,8 @@ import type { Rule } from "./types.ts";
  * their private chat with the bot — and only those who agreed can be switched to. In one run the agent
  * goes through them in turn with `act_as`: the commands a plugin declares (credential-registry.ts) then
  * run on that person's login in their own account sandbox, and personal Feishu tools use their connection. A person can
- * withdraw on their account page; the owner sees each one's state on the rules page.
+ * withdraw on their account page; the owner sees each one's state on the rules page. With `runAsAnyone`
+ * nobody is listed: a member is asked the first time the run wants to act as them (in their private chat).
  */
 export type RunAsStatus = "pending" | "granted" | "declined" | "revoked" | "unavailable";
 export type RunAsEntry = { userId: string; name: string; status: RunAsStatus; reason: string | null; updatedAt: string | null };
@@ -34,6 +36,8 @@ export function runAsBlocker(app: App, userId: string): string | null {
 
 export const runAsMembers = (rule: Pick<Rule, "actions">) =>
   [...new Set(rule.actions.flatMap((a) => (a.type === "agent" ? a.runAs ?? [] : [])))];
+/** An action that may act as any member who agrees (types.ts runAsAnyone). */
+export const runAsAnyone = (rule: Pick<Rule, "actions">) => rule.actions.some((a) => a.type === "agent" && !!a.runAsAnyone);
 
 const rowOf = (app: App, ruleId: string, userId: string) =>
   one<Row>(app.db, "select * from rule_run_as where rule_id = ? and user_id = ?", ruleId, userId);
@@ -46,7 +50,9 @@ function put(app: App, ruleId: string, userId: string, status: RunAsStatus, reas
 
 /** Each listed person's state, in the rule's order. */
 export function runAsOf(app: App, rule: Pick<Rule, "id" | "actions">): RunAsEntry[] {
-  return runAsMembers(rule).map((userId) => {
+  // Anyone: those listed, then everyone this rule has asked so far.
+  const asked = runAsAnyone(rule) ? all<{ user_id: string }>(app.db, "select user_id from rule_run_as where rule_id = ? order by updated_at", rule.id).map((r) => r.user_id) : [];
+  return [...new Set([...runAsMembers(rule), ...asked])].map((userId) => {
     const r = rowOf(app, rule.id, userId);
     const blocked = r?.status === "granted" ? runAsBlocker(app, userId) : null;
     // The card lapsed unanswered (ask-expiry.ts): still waiting, and the owner can ask again.
@@ -71,13 +77,14 @@ function askIn(app: App, rule: Pick<Rule, "conversationId">) {
   }
 }
 
-function ask(app: App, rule: Rule, userId: string) {
+function ask(app: App, rule: Rule, userId: string, privately = false) {
   const blocked = runAsBlocker(app, userId);
   if (blocked) return put(app, rule.id, userId, "unavailable", blocked);
-  const task = rule.actions.flatMap((a) => (a.type === "agent" && a.runAs?.includes(userId) && a.task ? [a.task] : [])).join("\n");
+  const task = rule.actions.flatMap((a) => (a.type === "agent" && (a.runAs?.includes(userId) || a.runAsAnyone) && a.task ? [a.task] : [])).join("\n");
   const q = createAsk(app, {
     runId: null,
-    conversationId: askIn(app, rule),
+    // Asked when first needed (runAsAnyone): the owner's group is not theirs, so in their private chat.
+    conversationId: privately ? null : askIn(app, rule),
     userId,
     question: [
       `${userName(app, OWNER)}的规则「${rule.name}」想在运行时用你的身份做事：${rule.description}`,
@@ -96,9 +103,9 @@ function ask(app: App, rule: Rule, userId: string) {
  * the ones taken off. Someone who said no or withdrew is not asked again until the owner asks (reask).
  */
 export function syncRunAs(app: App, rule: Rule) {
-  const listed = runAsMembers(rule);
+  const listed = runAsMembers(rule), anyone = runAsAnyone(rule);
   for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ?", rule.id)) {
-    if (listed.includes(r.user_id)) continue;
+    if (listed.includes(r.user_id) || anyone) continue;
     if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "规则不再以他的身份运行");
     run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", rule.id, r.user_id);
   }
@@ -110,11 +117,11 @@ export function syncRunAs(app: App, rule: Rule) {
 
 /** The owner asks someone again (after a no, a withdrawal, or once they can be reached). */
 export function reaskRunAs(app: App, rule: Rule, userId: string) {
-  if (!runAsMembers(rule).includes(userId)) throw new HttpError(400, "这条规则没有列这个人");
   const r = rowOf(app, rule.id, userId);
+  if (!runAsMembers(rule).includes(userId) && !(runAsAnyone(rule) && r)) throw new HttpError(400, "这条规则没有列这个人");
   if (r?.status === "granted" && !runAsBlocker(app, userId)) throw new HttpError(409, "他已经同意了");
   if (r?.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "重新问了一次");
-  ask(app, rule, userId);
+  ask(app, rule, userId, !runAsMembers(rule).includes(userId));
   return runAsOf(app, rule);
 }
 
@@ -158,22 +165,69 @@ registerAskHandler("rule-run-as", async (app, q, context) => {
 
 // ---- Who a running rule acts as ------------------------------------------------------------
 
-/** By run: the person the agent switched to (absent: the owner). Process memory: a restarted run starts as the owner. */
-const acting = new Map<string, string>();
-export const actingAs = (runId: string | null | undefined) => (runId ? acting.get(runId) ?? null : null);
+export { actingAs, endActing };
+type RunRule = { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" };
 
-export function switchIdentity(app: App, runId: string, rule: { id: string; runAs?: string[] }, to: string | null) {
+/** A person the run names: an id, a Feishu open_id of theirs, or a name only one active member has. */
+function resolvePerson(app: App, rule: RunRule, to: string): string | null {
+  const listed = (rule.runAs ?? []).find((id) => id === to || userName(app, id) === to);
+  if (listed || !rule.runAsAnyone) return listed ?? null;
+  if (findUser(app, to)) return to;
+  const byLark = /^ou_[A-Za-z0-9]+$/.test(to) ? identityOwner(app, "lark", to) : null;
+  if (byLark) return byLark;
+  const named = listUsers(app).filter((u) => u.id !== OWNER && activeUser(u) && u.name === to);
+  if (named.length > 1) throw new HttpError(409, `有 ${named.length} 个成员叫 ${to}：用 id 或飞书 open_id 指明是谁`);
+  return named[0]?.id ?? null;
+}
+
+export function switchIdentity(app: App, runId: string, rule: RunRule, to: string | null) {
   if (!to) {
-    acting.delete(runId);
+    endActing(runId);
     return null;
   }
-  const userId = (rule.runAs ?? []).find((id) => id === to || userName(app, id) === to);
-  if (!userId) throw new HttpError(403, `这条规则没有列 ${to}：只能换成规则页“以谁的身份运行”里的人`);
+  const userId = resolvePerson(app, rule, to);
+  if (!userId || userId === OWNER) throw new HttpError(403, rule.runAsAnyone ? `找不到成员 ${to}：跳过他，继续下一个` : `这条规则没有列 ${to}：只能换成规则页“以谁的身份运行”里的人`);
   if (!consented(app, rule.id, userId)) {
     const r = rowOf(app, rule.id, userId);
+    // Anyone: someone not asked yet (or who could not be reached before) is asked now, privately.
+    if (rule.runAsAnyone && (!r || r.status === "unavailable")) {
+      ask(app, storedRule(app, rule.id), userId, true);
+      const after = rowOf(app, rule.id, userId);
+      throw new HttpError(403, after?.status === "pending"
+        ? `已在私聊里请${userName(app, userId)}同意这条规则用他的身份；这次跳过他，他同意后下次就能用`
+        : `${userName(app, userId)}${after?.reason ?? "现在不能用"}：跳过他，继续下一个`);
+    }
     throw new HttpError(403, `${userName(app, userId)}${r?.status === "pending" ? "还没同意" : r?.status === "declined" ? "没有同意" : r?.status === "revoked" ? "撤回了同意" : runAsBlocker(app, userId) ?? "不能用"}：跳过他，继续下一个`);
   }
-  acting.set(runId, userId);
+  setActing(runId, userId, rule.runAsFor === "member");
   return userId;
 }
-export const endActing = (runId: string) => acting.delete(runId);
+
+/** The rule as saved, for the consent card (the run's input carries only its id and who it may act as). */
+function storedRule(app: App, id: string): Rule {
+  const r = one<{ id: string; name: string; description: string; actions: string; conversation_id: string | null }>(app.db,
+    "select id, name, description, actions, conversation_id from rules where id = ?", id);
+  if (!r) throw new HttpError(404, "规则已删除");
+  return { id: r.id, name: r.name, description: r.description, actions: JSON.parse(r.actions), conversationId: r.conversation_id } as Rule;
+}
+
+/**
+ * For the run's agent and its plugin code: whom this rule's run may act as (listed, or asked so far
+ * under runAsAnyone), each with their state as act_as judges it and their Feishu open_id of the bot's
+ * app. Null outside an owner's rule run that may act as members.
+ */
+export type RunAsView = { ruleId: string; anyone: boolean; forMember: boolean; acting: string | null; members: (RunAsEntry & { usable: boolean; larkOpenId: string | null })[] };
+
+export function runAsForRun(app: App, runId: string): RunAsView | null {
+  const r = one<{ input: string; user_id: string }>(app.db, "select input, user_id from runs where id = ?", runId);
+  const rule = r && r.user_id === OWNER ? (JSON.parse(r.input) as { rule?: RunRule }).rule : undefined;
+  if (!rule?.id || !(rule.runAs?.length || rule.runAsAnyone)) return null;
+  const actions = [{ type: "agent", runAs: rule.runAs, runAsAnyone: rule.runAsAnyone }] as Rule["actions"];
+  return {
+    ruleId: rule.id,
+    anyone: !!rule.runAsAnyone,
+    forMember: rule.runAsFor === "member",
+    acting: actingAs(runId),
+    members: runAsOf(app, { id: rule.id, actions }).map((p) => ({ ...p, usable: consented(app, rule.id, p.userId), larkOpenId: larkOpenIdOf(app, p.userId) ?? null })),
+  };
+}

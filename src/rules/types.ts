@@ -174,6 +174,17 @@ export const actionSchema = z.discriminatedUnion("type", [
      */
     runAs: z.array(z.string().trim().min(1)).max(20).optional().transform((v) => (v?.length ? [...new Set(v)] : undefined)),
     /**
+     * Any member may be switched to, not only those listed: someone the run first wants (a card naming
+     * them, say) is asked then, and is used once they agree. Only the owner turns it on.
+     */
+    runAsAnyone: z.boolean().optional().transform((v) => v || undefined),
+    /**
+     * Whom the run works for once it switched to a member. `owner` (default): it only uses their logins
+     * and gathers for the owner (results, approvals and notices stay the owner's). `member`: it works for
+     * that member — only their spaces, approvals for the caller and notices go to them, plugins see them.
+     */
+    runAsFor: z.enum(["owner", "member"]).optional().transform((v) => (v === "member" ? v : undefined)),
+    /**
      * 快速通道 (rules/first-look.ts, docs/v2/first-look.md): `firstLook` runs the named `probes`, then a
      * fast model, and this agent only when that asks to look deeper. `firstTo`: where the first look's
      * message goes (the chat, the owner's private chat, a card in the group only the owner sees);

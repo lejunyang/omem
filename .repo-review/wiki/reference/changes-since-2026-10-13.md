@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 规则以成员身份运行：任何同意过的成员、为成员做（2026-11-29）
+
+- **不用列名**：Agent 动作的 `runAsAnyone`（只有本人能打开）不预先问人；运行第一次 `act_as` 某人（id、飞书 open_id 或唯一的名字）时私聊发同意卡片并跳过他，问过的人进规则页名单。`src/rules/run-as.ts` 的 `switchIdentity`、`runAsOf`、`syncRunAs`。
+- **为谁做**：`runAsFor: member` 时换成谁就为谁做：工具调用的空间按他收窄（`callTool`），`operationWho` 的调用者是他（命令规则和 `approver: caller`），`notify` 发给他，插件工具看到的调用者是他（`asActing`）。默认仍是借登录给本人汇总，原有用法不变。换人状态放到 `src/rules/acting.ts`（`actingMember` 只管登录，`actingFor` 管为谁做）。
+- **插件和静默动作**：插件 `ctx.runAs()` 返回名单、状态、`usable` 和主机器人下的 open_id（隔离插件经 `runAs` 调用）；工具可标 `members: true` 给成员用；`PUT /api/plugins/:id/settings` 改为人人改自己的值。静默排查的 Agent 动作也带上 `runAs`、`runAsAnyone`、`runAsFor` 和说明。规则页加了两个勾选项。`test/rule-run-as-member.test.ts`。[以成员的身份运行](../../../docs/v2/rules.md)
+
 ## Linux 本人沙箱随托管轮次接回（2026-11-29）
 
 - **断线后继续读写**：HOME 层的 `run/pid` 链到持有者文件，初值为 omem PID。宿主在起 Agent 前持锁将文件原子替换为宿主 PID。FUSE 在独立会话中运行，不监视宿主 PID，直到显式卸载。
