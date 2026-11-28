@@ -308,6 +308,8 @@ api.agentLogin(login);
 - 插件自己的配置（应用标识、站点、接口地址这类）写成清单的 `settings`，本人在 设置 → 插件 里填；`login`、`refresh`、`logout` 从 `ctx.settings` 读到本人填的值。登录方式以外的代码（鉴权方式的 `verify` 等）用 `api.settings()` 读，每次用时读，改了不用重新加载；只有在 omem 里运行的插件有 `api.settings()`，隔离运行的在工具的 `ctx.settings()` 里读。
 - 主人要填的应用配置写 `appFields`（client id、secret、站点），在设置 → 采集 → 其他平台里填，存在 `secrets/connector-apps.json`，插件用 `api.appConfig(id)` 读；接口地址依赖它时 `apiBase` 写成函数。令牌不是 Bearer 时用 `sign(app, { url, headers }, secret)` 放进请求头或 query。插件自己发的请求（换令牌、查账号）用 `api.fetch`。
 - 工具写 `whenConnected: true`：只在这次运行的人连了本插件的某个连接器（`<插件 id>-…`）时给出。
+- 工具写 `members: true`：数据目录插件的工具默认只给本人；标了它的成员也能调，按调用者运行（他的设置、存储和连接），插件自己保证只动调用者的东西（比如成员在对话里改自己的设置）。
+- `ctx.runAs()`：在本人的、能以成员身份运行的规则运行里，返回能换成谁（列过或问过的人、各自状态、`act_as` 认不认、主机器人应用下的飞书 open_id）、现在换成了谁、是不是为成员做（`forMember`）；其他调用返回 null。为成员做的规则 `act_as` 之后，工具看到的 `ctx.userId` 就是那位成员。
 - 工具里 `ctx.saveSource({ uri, title, text, space? })` 存原件：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
 - 内置的 `connect` 插件就是这样接入几百个平台的，见 docs/v2/connectors.md。
 
@@ -749,7 +751,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 表 `plugin_blocks`：插件自己的内容块（含答案）、提交的答案、判分结果、状态（open / submitted / shown）。提问和展示在 `asks` 和 `ui_views`。
 
-本人的设置存在插件记录的保留集合 `_settings` 里，按清单 `settings` 校验（单选只能是列出的值，数字在范围内），插件代码用 `ctx.settings()` 读、工具用 `ctx.saveSettings()` 改，Agent 和 `plugin_query` 读写不到这个集合。
+设置按人存（每人改的只是自己的值，`PUT /api/plugins/:id/settings` 谁都能改自己的），存在插件记录的保留集合 `_settings` 里，按清单 `settings` 校验（单选只能是列出的值，数字在范围内），插件代码用 `ctx.settings()` 读、工具用 `ctx.saveSettings()` 改，Agent 和 `plugin_query` 读写不到这个集合。
 
 插件升级或重新加载时，宿主刷新仍与最初播种或上次更新一致的技能（每个文件都还是插件那次放进去的样子，按技能库的 Git 记录判断），本人编辑过的继续用本人的版本。刷新只对内置插件和信任状态是“已信任”的插件（含永久信任、按目录信任的链接插件）：代码改了还没重新确认的插件、不带代码的场景包只补缺。技能库里同名但不是这个插件播种的副本（比如以前手动放进去的）不会被刷新，要让它跟随插件，先把整个目录移出，再重新加载插件让它补进来。
 

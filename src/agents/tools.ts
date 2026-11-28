@@ -57,7 +57,7 @@ import { audit, can, canAccessRun, canReadRun, runAudience, requirePerm } from "
 import { asLarkUser, asRuleLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { larkActor } from "../channels/lark-cli.ts";
 import { commandPath } from "../channels/lark-cli-tools.ts";
-import { actingAs } from "../rules/run-as.ts";
+import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
@@ -4734,7 +4734,7 @@ def({
 
 def({
   name: "notify",
-  description: "通知本人（站内 + 已绑定的机器人）。只用于需要本人知道或决定的变化，不要发送“无变化”。",
+  description: "通知本人（站内 + 已绑定的机器人；为成员做的规则里 act_as 换成成员后，发给这位成员）。只用于需要本人知道或决定的变化，不要发送“无变化”。",
   write: true,
   schema: z.object({
     title: z.string(),
@@ -4749,20 +4749,22 @@ def({
     tone: z.enum(["warning", "done"]).optional().describe("warning：要本人去做的事（授权、登录、审批），飞书卡片是橙色；done：那件事已经办好（配合 replaces 更新原卡片），卡片变绿色（更新一张 warning 卡片时不传也按 done；还在等就再传 warning）。普通通知不传"),
   }),
   handler: (ctx, a) => {
+    // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
+    const to = actingFor(ctx) ?? ctx.userId ?? OWNER;
     if (a.entity_id) {
-      const item = requireItem(ctx.app, a.entity_id, ctx.userId ?? OWNER, "write");
+      const item = requireItem(ctx.app, a.entity_id, to, "write");
       inScope(ctx, item.spaceId, "事项通知");
-      if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能通知他人的事项");
+      if (item.userId !== to) throw new HttpError(403, "不能通知他人的事项");
       const event = a.event_id === undefined ? itemEvents(ctx.app, item.id).at(-1) : itemEvents(ctx.app, item.id).find((e) => e.id === a.event_id);
-      validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], ctx.userId ?? OWNER, ctx.spaces);
-    } else validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces);
+      validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
+    } else validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
     const n = notify(ctx.app, {
       title: a.title,
       body: a.body,
       link: a.link ?? (ctx.runId ? `#/runs/${ctx.runId}` : null),
       entity: a.entity,
       entityId: a.entity_id,
-      userId: ctx.userId ?? OWNER,
+      userId: to,
       sourceRefs: a.source_refs,
       eventId: a.event_id,
       runId: ctx.runId,
@@ -5008,8 +5010,8 @@ def({
   handler: async (ctx, a) => {
     if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 omem 的规则运行里换身份");
     if (runUser(ctx.app, ctx.runId) !== OWNER || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的规则运行能换成成员的身份");
-    const rule = (getRun(ctx.app, ctx.runId).input as { rule?: { id: string; runAs?: string[] } }).rule;
-    if (!rule?.runAs?.length) throw new HttpError(403, "这条规则没有列“以谁的身份运行”");
+    const rule = (getRun(ctx.app, ctx.runId).input as { rule?: { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } }).rule;
+    if (!rule?.runAs?.length && !rule?.runAsAnyone) throw new HttpError(403, "这条规则没有列“以谁的身份运行”");
     const { switchIdentity } = await import("../rules/run-as.ts");
     const who = switchIdentity(ctx.app, ctx.runId, rule, a.user);
     const text = who ? `现在以${userName(ctx.app, who)}的身份做` : "换回本人的身份";
@@ -7853,9 +7855,7 @@ export const LARK_TOOL_IDENTITIES: Readonly<Partial<Record<string, "user" | "bot
   propose_knowledge_mapping: "owner", save_rule: "owner",
 };
 
-function ruleLarkMember(ctx: ToolContext) {
-  return ctx.actor === "agent" && (ctx.userId ?? OWNER) === OWNER ? actingAs(ctx.runId) : null;
-}
+const ruleLarkMember = (ctx: ToolContext) => actingMember(ctx);
 
 function larkToolIdentity(name: string, args: Record<string, unknown>) {
   if ((name === "lark_doc_fetch" || name === "lark_doc_update") && args.identity === "bot") return "bot";
@@ -7977,6 +7977,22 @@ export async function callTool(ctx: ToolContext, name: string, args: unknown): P
   }
   mark(`tool ${name}`);
   ctx = { ...ctx, ...scope };
+  // A rule's run working for the member it switched to (act_as, runAsFor member): what the call reads and
+  // writes is bounded by their spaces and permissions too. The run's own mechanics (act_as, notify, posting with the bot) stay.
+  const member = actingFor(ctx);
+  if (member) {
+    const as = memberToolAccess(ctx.app, member, ctx)(name);
+    if ("deniedCapability" in as && as.deniedCapability !== "owner") return {
+      text: `工具 ${name} 不可用：以${userName(ctx.app, member)}的身份${as.reason}（${as.deniedCapability}）。请勿重试。`,
+      deniedCapability: as.deniedCapability, isError: true,
+    };
+    const spaces = "deniedCapability" in as ? scopeFor(ctx.app, member, ctx.spaces) : as.spaces;
+    const within = (id: string) => !spaces || spaces.includes(id);
+    const writable = "deniedCapability" in as || !as.writable
+      ? (ctx.writable ?? spaces ?? undefined)?.filter((id) => within(id) && canWrite(ctx.app, member, id))
+      : as.writable;
+    ctx = { ...ctx, spaces, writable, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
+  }
   const parsed = tool.schema.safeParse(args ?? {});
   if (!parsed.success) return { text: `参数错误：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`, isError: true };
   if (ctx.itemStepOperation) {

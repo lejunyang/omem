@@ -47,6 +47,13 @@ export type PluginContext = {
    * values after the change. For a tool that edits its own lists when the person asks in a conversation.
    */
   saveSettings(patch: Record<string, unknown>): Promise<PluginSettings>;
+  /**
+   * In an owner's rule run that may act as members (rules/run-as.ts): the rule, whether any member may
+   * be used (`anyone`), who the run acts as now, and each person listed or asked so far with their state
+   * as act_as judges it (`usable`) and their Feishu open_id of omem's bot. Null in any other call.
+   * When the action works for the member (`forMember`), after act_as the call's `userId` is that member.
+   */
+  runAs(): Promise<import("../rules/run-as.ts").RunAsView | null>;
   /** Resolve source metadata in the material spaces this user granted to this call. */
   materialSources(ids: string[]): Map<string, { title: string; lines: number }>;
   /** One of this plugin's blocks for this user (null when missing or someone else's). */
@@ -166,6 +173,11 @@ export type PluginTool<S extends z.ZodObject = z.ZodObject> = {
   approval?: boolean;
   /** Offered to a run only when its person has connected one of this plugin's connectors (`<plugin id>-…`). */
   whenConnected?: boolean;
+  /**
+   * Members may call it too, not only the owner (a data plugin's tools are the owner's otherwise): it
+   * runs as the caller — their settings, store and connections — and must touch only what is theirs.
+   */
+  members?: boolean;
   handler: (ctx: PluginContext, args: z.infer<S>) => string | Promise<string>;
 };
 

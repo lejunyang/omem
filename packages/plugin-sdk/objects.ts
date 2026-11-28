@@ -10,6 +10,17 @@ export type PluginObjectContext = {
   settings(): Record<string, string | number | boolean | string[]>;
   /** Save some of this user's values of the plugin's settings (checked against the manifest's fields; null resets one). Tool calls only. */
   saveSettings(patch: Record<string, unknown>): Promise<Record<string, string | number | boolean | string[]>>;
+  /**
+   * In the owner's rule run that may act as members: whom it may act as, each person's state as act_as
+   * judges it (`usable`) and their Feishu open_id of omem's bot; `acting` is whose login it uses now.
+   * `forMember` (the action's runAsFor is member): after act_as the call's `userId` is that member.
+   * Null in any other call. Tool calls only.
+   */
+  runAs?(): Promise<PluginRunAs | null>;
+};
+export type PluginRunAs = {
+  ruleId: string; anyone: boolean; forMember: boolean; acting: string | null;
+  members: { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null; updatedAt: string | null; usable: boolean; larkOpenId: string | null }[];
 };
 export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response> };
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
