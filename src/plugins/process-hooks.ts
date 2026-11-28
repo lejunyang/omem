@@ -3,7 +3,7 @@ import { z } from "zod";
 import { run } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { pluginConnection } from "../auth/connections.ts";
-import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription } from "../../packages/plugin-sdk/server.ts";
+import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider } from "../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "./registry.ts";
 
 import { registerFormats } from "./formats.ts";
@@ -39,6 +39,8 @@ export const embedders = new Map<string, Entry<EmbedderProvider>>();
 export type RegisteredReranker = Entry<Reranker>;
 export const rerankers = new Map<string, RegisteredReranker>();
 export const metricProviders = new Map<string, Entry<MetricProvider>>();
+/** CI on pushed commits (agents/code-ci.ts), keyed `plugin:id`. */
+export const ciProviders = new Map<string, Entry<CiProvider>>();
 
 export function registerProcessHooks(manifest: PluginManifest, undo: (() => void)[], version = manifest.version): Omit<ProcessApi, "answerAsk"> {
   const spaces = pluginSpaces(manifest).map(s => s.id);
@@ -137,6 +139,11 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     metricProvider(def) {
       if (!manifest.permissions.metricProvider) throw new Error("缺少 permissions.metricProvider");
       add(metricProviders, def);
+    },
+    ciProvider(def) {
+      if (!manifest.permissions.ciProvider) throw new Error("缺少 permissions.ciProvider");
+      if (!def.label?.trim() || typeof def.match !== "function" || typeof def.status !== "function") throw new Error("CI 提供者声明无效");
+      add(ciProviders, def);
     },
   };
 }

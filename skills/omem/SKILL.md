@@ -90,7 +90,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `coding` | 编码交办、评审、修改项、应用改动 | [references/code.md](references/code.md) |
 | `improve` | 改进循环：度量、留下或回退 | [编码](references/code.md) |
 | `design` | 方案：读方案、跟进别人的技术方案（评估、重新评估）、转达本人对自己方案的确认、标意见状态 | 同上 |
-| `git` | 分支、工作区、Git 同步与提交 | 同上 |
+| `git` | 分支、工作区、Git 同步与提交、推送后的 CI | 同上 |
 | `code-handin` | 编码与评审角色交结果（只给对应角色） | 同上 |
 | `code-results` | 编码的验证结果：截图、报告与测试结果（只给编码、评审角色和设备的外部 Agent） | 同上 |
 | `lark-msg` | 飞书消息、卡片、表情、文件 | [references/lark.md](references/lark.md) |

@@ -8,7 +8,7 @@ import { findSpace, getSpace, type Space } from "../core/spaces.ts";
 import { HttpError } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
-import { getRun, setRunOutput } from "./runs.ts";
+import { getRun, runUser, setRunOutput } from "./runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "./code-check-state.ts";
@@ -571,7 +571,7 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
       requireCheckEvidence(app, first, wt.space, command, path ? tipOf(path, wt.branch) ?? "" : "");
     }
   }
-  const pushed: { space: string; branch: string; at: string; forced?: boolean }[] = [];
+  const pushed: { space: string; branch: string; at: string; head: string; forced?: boolean }[] = [];
   const notes: string[] = every.filter((w) => !wts.includes(w)).map((w) => `${w.space}：没动（分支 ${w.branch} 保留，没有推送）`);
   if (opts.squash?.trim()) for (const wt of wts) squashRange(targetOf(app, runId, wt.space));
   for (const wt of wts) {
@@ -606,6 +606,7 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
   });
   for (const id of new Set([first, runId])) setRunOutput(app, id, { appliedAt, appliedTo, pushed, confirmNotes: notes });
   if (pushed.length) void import("../flows/delivery.ts").then(({ recordFlowPush }) => recordFlowPush(app, runId, "owner")).catch(err => console.warn("推送后记录流程进展失败", err));
+  if (pushed.length) void import("./code-ci.ts").then(({ watchPushLater }) => watchPushLater(app, { userId: runUser(app, first), runId, pushed })).catch(err => console.warn("推送后开始盯 CI 失败", err));
   for (const r of rounds(app, first)) cancelHostAsks(app, r.id, [...ROUND_ASKS, "work-deliver"]);
   return { applied: true, spaces: wts.map((w) => w.space), targets: appliedTo, pushed, notes };
 }
