@@ -78,6 +78,13 @@ export type PluginContext = {
     remove(id: string): boolean;
     list(provider?: string): PlatformWatch[];
   };
+  /**
+   * The call needs more access than this person's connection gives (a scope, an organization's
+   * approval): tell them (a notice with a link that fixes it) and get the words for the agent — who
+   * was told, the link, that the conversation goes on by itself once they authorize. Tool calls in
+   * omem's process only (an isolated plugin has none).
+   */
+  needAccess?(need: AccessNeed): string;
 };
 
 /** What a reader makes of one thing on a platform: its text as a source. */
@@ -178,8 +185,28 @@ export type PluginTool<S extends z.ZodObject = z.ZodObject> = {
    * runs as the caller — their settings, store and connections — and must touch only what is theirs.
    */
   members?: boolean;
+  /**
+   * Which tool group it goes into (src/agents/tool-help.ts TOOL_GROUPS): the plugin id itself or
+   * `<plugin id>-<purpose>` (`github-ci`); left out, the plugin's own group. Roles take a group with
+   * `group:<id>`, so a plugin with many tools splits them by purpose instead of one long list.
+   */
+  group?: string;
+  /**
+   * The approval rung the tool starts on the first time omem sees it (`ask`: every call by an agent
+   * waits for the owner's OK; `report`: done, then the owner is told). Seeded once: what the owner
+   * picks in 设置 → 安全 → 工具审批 afterwards stays. Left out, no rung (an object action's tool: `ask`).
+   */
+  rung?: "ask" | "report";
   handler: (ctx: PluginContext, args: z.infer<S>) => string | Promise<string>;
 };
+
+/**
+ * What a tool call was refused for that the person can fix (docs/v2/connectors.md, “权限不够”):
+ * `features` / `scopes` of `provider` to authorize (the link opens the login page with them ticked,
+ * and once the authorization comes back the conversation goes on by itself), or `link`: a page on the
+ * platform itself for what authorizing again cannot fix (an organization that restricts the app).
+ */
+export type AccessNeed = { provider: string; features?: string[]; scopes?: string[]; reason: string; link?: string };
 
 export type BlockGrade = {
   /** Kept with the block and shown on the page (it may reveal the answers now). */

@@ -21,18 +21,22 @@ import { actionsFor, assertObjectItem, linkedItems, objectId, objectRow, objectV
  * a token: its tool reaches the platform through ctx.connection, as the person the call is for.
  */
 
+/** One mark per tool, whichever way its first rung came (the name is older than declared rungs). */
 const seededKey = (tool: string) => `object_action_rung:${tool}`;
 /**
- * An action's tool starts on the first rung (ask every time) the first time omem sees it: an agent
- * merging on its own is the owner's decision, made in 设置 → 安全 → 工具审批 like any other tool's.
- * Seeded once per tool; what the owner picks afterwards stays.
+ * A plugin tool starts on the rung it declares (`PluginTool.rung`) the first time omem sees it, and an
+ * action's tool that declares none on the first rung (ask every time): an agent merging on its own is
+ * the owner's decision, made in 设置 → 安全 → 工具审批 like any other tool's. Seeded once per tool;
+ * what the owner picks afterwards stays, also when the plugin loads again.
  */
-export function seedActionRungs(app: App, plugin: string) {
-  const tools = new Set(pluginObjectKinds().filter((d) => d.plugin === plugin).flatMap((d) => (d.actions ?? []).map((a) => a.tool)));
-  for (const tool of tools) {
+export function seedActionRungs(app: App, plugin: string, declared: { name: string; rung: "ask" | "report" }[] = []) {
+  const rungs = new Map<string, "ask" | "report">();
+  for (const d of pluginObjectKinds()) if (d.plugin === plugin) for (const a of d.actions ?? []) rungs.set(a.tool, "ask");
+  for (const t of declared) rungs.set(t.name, t.rung);
+  for (const [tool, rung] of rungs) {
     if (one(app.db, "select 1 from kv where key=?", seededKey(tool))) continue;
     run(app.db, "insert or ignore into kv(key,value) values(?,?)", seededKey(tool), now());
-    if (rungOf(app, tool) === "free") setRung(app, tool, "ask");
+    if (rungOf(app, tool) === "free") setRung(app, tool, rung);
   }
 }
 

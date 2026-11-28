@@ -309,6 +309,9 @@ api.agentLogin(login);
 - 主人要填的应用配置写 `appFields`（client id、secret、站点），在设置 → 采集 → 其他平台里填，存在 `secrets/connector-apps.json`，插件用 `api.appConfig(id)` 读；接口地址依赖它时 `apiBase` 写成函数。令牌不是 Bearer 时用 `sign(app, { url, headers }, secret)` 放进请求头或 query。插件自己发的请求（换令牌、查账号）用 `api.fetch`。
 - 工具写 `whenConnected: true`：只在这次运行的人连了本插件的某个连接器（`<插件 id>-…`）时给出。
 - 工具写 `members: true`：数据目录插件的工具默认只给本人；标了它的成员也能调，按调用者运行（他的设置、存储和连接），插件自己保证只动调用者的东西（比如成员在对话里改自己的设置）。
+- 工具写 `group: "<插件 id>-<用途>"`：进这个分组，不写就进和插件同名的组。角色用 `group:<id>` 按用途拿工具；分组不能占已经有别的工具的组。
+- 工具写 `rung: "ask"` 或 `"report"`：第一次见到时放到这一档（每次问 / 做完告诉），只种一次，之后以本人在 设置 → 安全 → 工具审批 改的为准。
+- 工具里权限不够时调 `ctx.needAccess({ provider, features?, scopes?, reason, link? })`，把返回的话当错误交给模型：宿主给这个人发补授权的通知，授权回来后原会话接着做；`link` 是平台自己的页面（组织审批之类），只发通知不等。隔离进程里没有它。
 - `ctx.runAs()`：在本人的、能以成员身份运行的规则运行里，返回能换成谁（列过或问过的人、各自状态、`act_as` 认不认、主机器人应用下的飞书 open_id）、现在换成了谁、是不是为成员做（`forMember`）；其他调用返回 null。为成员做的规则 `act_as` 之后，工具看到的 `ctx.userId` 就是那位成员。
 - 工具里 `ctx.saveSource({ uri, title, text, space? })` 存原件：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
 - 内置的 `connect` 插件就是这样接入几百个平台的，见 docs/v2/connectors.md。

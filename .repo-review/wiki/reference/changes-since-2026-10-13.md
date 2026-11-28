@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## GitHub 的日常开发工具、插件工具分组和补授权（2026-11-29）
+
+- **工具**：`plugins/github/` 拆成 `api.ts`（调用、错误、`issueRef` / `repoRef`、功能表）、`access.ts`（`accessProblem`）、`checks.ts`（`commitChecks`、`verdictOf`，PR 对象的“检查”也用它）、`actions.ts`（`failedRunSummary`、日志的 302 和裁剪）、`read-tools.ts` / `write-tools.ts` / `ci-tools.ts`；`server.ts` 只做登记。共 25 个 `github_*` 工具，分进 `github`、`github-write`、`github-ci` 三组（`TOOL_GROUPS` 里先留空的静态条目，`doc: "github"`），合并仍在 `object-actions`，多了 `title` / `message` / `sha` / `delete_branch`。主助手 `tools:` 加了三组。说明页 `skills/omem/references/github.md`。
+- **插件工具的 `group` 和 `rung`**（`src/plugins/types.ts`）：`group` 是插件 id 或 `<id>-<用途>`，不能占已经有别的工具的组；`registry.ts` 的 `groupTools` 按组填、记在 `LoadedPlugin.groups`，`releaseGroups` 卸载时清空（有 `doc` 的留空条目）或移除；隔离进程的工具声明同样带这两项。`rung` 由 `seedActionRungs(app, plugin, declared)` 种一次，和对象动作共用 kv `object_action_rung:<工具>`。GitHub 的合并、关闭、删分支、发布、删发布、手动触发、提交评审是 ask，取消运行是 report。
+- **审计**：`withObjectActions` 多一个参数，内置插件的 `write` 工具（不是对象动作的）每次调用写 `plugin.tool.write`（`auditArgs` 只留短参数，正文记长度）。
+- **补授权**：`connect-wait.ts` 的 `needConnection` 带 `provider`（默认飞书，飞书的文字和测试不变），等待记录按 provider 分；`connectionGranted` 对非飞书的 provider 也让本人接着做；新增 `needOutsideAccess`（只发平台页面，不登记）。插件上下文 `ctx.needAccess`（`registry.ts` 的 `asPlugin`，校验 provider 存在、link 是 https）。登录页对只能连接的平台（`connect-github`）从 `/api/auth/connections` 取功能，补授权的勾选照样出现。
+- GitHub 平台包的功能改成：读公开仓库、读私有仓库、写：PR、issue、合并和 Actions（id 仍是 `merge`）、改工作流文件（`workflow`）、组织和团队（`read:org`）。补授权的链接带上已经有的功能。
+
 ## 托管运行的视图不放在 HOME 里（2026-11-29）
 
 - 合并“沙箱运行跨重启”后，托管运行的沙箱目录（层的 pid 链接、两个 FUSE 视图）放在 `<数据目录>/agent-hosts/<id>.sandbox`。数据目录在 HOME 里时，HOME 下就挂着 FUSE；沙箱在无特权用户命名空间里把 HOME 挂成 overlay，内核拒绝下层里带挂载点的目录（`Can't make overlay mount … Invalid argument`），所有进沙箱的运行都起不来。`hosted.ts` 新增 `hostedSandboxRoot`：数据目录在 HOME 里时放到 `/tmp/omem-hosts-<uid>/<数据目录摘要>/`（本账号私有，不是就报错），否则仍在 `agent-hosts/`；`sweepAgentHosts` 两处都扫。`test/hosted-sandbox.test.ts` 加了数据目录在 HOME 里的一例，并在视图挂着时另起一个沙箱运行。
