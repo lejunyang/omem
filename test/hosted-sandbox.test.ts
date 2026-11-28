@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claimHost, hostDir, hostPlan, HostedChild, recordHost, sweepAgentHosts } from "../src/agents/hosted.ts";
+import { claimHost, hostDir, hostedSandboxRoot, hostPlan, HostedChild, recordHost, sweepAgentHosts } from "../src/agents/hosted.ts";
 import { ownRun } from "../src/agents/own-run.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { openHomeLayer } from "../src/agents/sandbox-home.ts";
@@ -16,14 +16,16 @@ import { testApp } from "./helpers.ts";
 const wait = (check: () => void) => vi.waitFor(check, { interval: 30, timeout: 10000 });
 const mounted = (dir: string) => readFileSync("/proc/self/mountinfo", "utf8").split("\n").some(line => line.split(" ")[4] === dir);
 
-for (const ending of ["接回后退出", "断线期间退出", "宿主被强杀"] as const) {
-  it.skipIf(process.platform !== "linux" || !sandboxSupport().ok || !existsSync("/dev/fuse"))("真实托管沙箱：" + ending, async ctx => {
+// The last case keeps the data directory inside HOME (a common install): the views must then stay out of HOME,
+// or the next sandbox cannot mount HOME as an overlay.
+for (const [ending, inside] of [["接回后退出", false], ["断线期间退出", false], ["宿主被强杀", false], ["接回后退出", true]] as const) {
+  it.skipIf(process.platform !== "linux" || !sandboxSupport().ok || !existsSync("/dev/fuse"))("真实托管沙箱：" + ending + (inside ? "（数据目录在 HOME 里）" : ""), async ctx => {
     const root = mkdtempSync(join(tmpdir(), "hosted-sandbox-"));
     const home = join(root, "home"), cwd = join(root, "work");
     mkdirSync(home);
     mkdirSync(cwd);
     vi.stubEnv("HOME", home);
-    const first = testApp(join(root, "data"));
+    const first = testApp(inside ? join(home, ".omem") : join(root, "data"));
     let second: typeof first | undefined;
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     first.config.agents.restartHold.enabled = true;
@@ -32,7 +34,9 @@ for (const ending of ["接回后退出", "断线期间退出", "宿主被强杀"
     const slot = { runId: run.id, slot: "fixture" };
     const { box, note } = ownRun(first, profile, cwd, false, run.id);
     const host = hostPlan(first, profile, { host: slot, ownSandbox: box })!;
-    const dir = join(hostDir(first.home), host.id + ".sandbox");
+    const dir = join(hostedSandboxRoot(first.home), host.id + ".sandbox");
+    expect(dir.startsWith(home + "/")).toBe(false);
+    if (!inside) expect(dir.startsWith(hostDir(first.home))).toBe(true);
     const view = join(dir, "data-view");
     const filename = "0123456789abcdef.txt";
     mkdirSync(join(first.home, "files"), { recursive: true });
@@ -59,6 +63,10 @@ for (const ending of ["接回后退出", "断线期间退出", "宿主被强杀"
       const layer = JSON.parse(readFileSync(join(dir, "layer.json"), "utf8")).run as string;
       expect(Number(readFileSync(join(layer, "pid"), "utf8"))).toBe(child.hostPid);
       expect(mounted(view)).toBe(true);
+      // Another sandbox starts while this one's views are mounted.
+      const beside = launch("/bin/sh", ["-ec", 'echo ok > "$HOME/beside"'], { cwd, ownSandbox: box });
+      let besideErr = ""; beside.stderr.on("data", b => besideErr += b);
+      expect((await once(beside, "close"))[0], besideErr).toBe(0);
       child.detach();
       first.db.close();
 
