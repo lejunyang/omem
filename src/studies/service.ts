@@ -8,7 +8,7 @@ import { getItem } from "../items/store.ts";
 import { describeStage } from "../flows/definitions.ts";
 import { answerAsk, getAsk, registerAskHandler } from "../agents/asks.ts";
 import { artifactInbox, artifactsByIds, attachPath, attachText } from "../agents/artifacts.ts";
-import { getRun } from "../agents/runs.ts";
+import { getRun, setRunOutput } from "../agents/runs.ts";
 import { changeStage, getStage, itemFlow, type FlowActor } from "../flows/store.ts";
 import { studyOperation } from "../flows/engine.ts";
 import { assertOwner, confirmDirection, direction, findings, idleRounds, isOpenDirection, isStudy, normalize, saveProposals, trial, trials, directions, type Direction, type PlannedTrial, type Trial } from "./store.ts";
@@ -145,14 +145,17 @@ export async function recordFollowTrial(app: App, superviseRunId: string, a: Fol
       values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, itemId, d.id, f.round, seq, a.object, a.check, d.env, "reported", a.result,
       `${a.summary}\n\n跟进补跑，运行 ${r.id}`, r.id, at, at);
     const summary = f.definition.stages.find((s) => s.tools?.includes("record_finding"));
-    const state = summary ? getStage(app, itemId, summary.id).state : null;
-    return { id, round: f.round, summary: summary && (state === "done" || state === "skipped") ? summary : null, waiting: !!summary && !(state === "done" || state === "skipped") };
+    const stage = summary ? getStage(app, itemId, summary.id) : null;
+    const finished = stage?.state === "done" || stage?.state === "skipped";
+    // Still writing, but it read the record before this trial was there: start it again with the trial in.
+    const read = stage?.state === "doing" && !!stage.control.runId && !!getRun(app, stage.control.runId).output.ledgerReadAt;
+    return { id, round: f.round, summary: summary && (finished || read) ? summary : null, restarted: read, waiting: !!summary && !finished };
   });
   if (filed.summary) {
     const { reopenStage } = await import("../flows/engine.ts");
     await reopenStage(app, itemId, filed.summary.id, `跟进补记了试验 ${filed.id}（运行 ${r.id}）。只归并这一轮还没进发现的试验，已有发现用 same_as 合并依据，不要重记。`,
       [`run:${r.id}`], { actor: "supervisor", runId: superviseRunId, userId: getItem(app, itemId).userId }, { feedback: true });
-    return `已记成第 ${filed.round} 轮的试验 ${filed.id}；「${filed.summary.name}」已重开，会把它归并进发现。`;
+    return `已记成第 ${filed.round} 轮的试验 ${filed.id}；「${filed.summary.name}」${filed.restarted ? "已经读过记录，重新开始" : "已重开"}，会把它归并进发现。`;
   }
   return `已记成第 ${filed.round} 轮的试验 ${filed.id}${filed.waiting ? "；这一轮的小结还没写完，写时会一起归并" : ""}。`;
 }
@@ -175,6 +178,8 @@ function ledgerDirection(d: Direction, history: Trial[]) {
 }
 export function readLedger(app: App, input: { item: string; direction?: string; object?: string; result?: string; round?: number; limit?: number }, runId: string | null) {
   assertLedgerReader(app, runId);
+  // A summary that already read the record misses a trial filed afterwards (recordFollowTrial restarts it).
+  if (runId) setRunOutput(app, runId, { ledgerReadAt: now() });
   const history = trials(app, input.item);
   const currentRound = !input.direction && input.round === undefined ? itemFlow(app, input.item)?.round : undefined;
   const related = directions(app, input.item).filter((d) => {
