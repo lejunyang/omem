@@ -21,7 +21,7 @@ updated: 2026-11-29
 
 **改了什么**：
 
-- **`record_follow_trial`**（跟进角色专用，在 `supervise` 分组，`ROLE_TOOLS`）：把本长任务里派出、已经结束的 `agent` 运行记成研究的试验，带对象、检查、结果和摘要（摘要末尾加“跟进补跑，运行 r…”，`run_id` 指向那次运行）。试验归到研究最近的方向（先找进行中的，再找做完的，都没有就用最后一个），轮次是当前轮。这一轮的小结已经写完或跳过时，宿主以 `supervisor` 身份重开小结，原因写明补记的试验、要求只归并新的。没结束的运行、别的长任务的运行、已经记过的运行都拒绝。实现在 `src/studies/service.ts` 的 `recordFollowTrial`。
+- **`record_follow_trial`**（跟进角色专用，在 `supervise` 分组，`ROLE_TOOLS`）：把本长任务里派出、已经结束的 `agent` 运行记成研究的试验，带对象、检查、结果和摘要（摘要末尾加“跟进补跑，运行 r…”，`run_id` 指向那次运行）。试验归到研究最近的方向（先找进行中的，再找做完的，都没有就用最后一个），轮次是当前轮。这一轮的小结已经写完或跳过时，宿主以 `supervisor` 身份重开小结，原因写明补记的试验、要求只归并新的。小结正在写、但已经读过研究记录（`read_ledger` 时宿主在它的运行上记下 `ledgerReadAt`）时再记的试验，会让小结重新开始；还没读的照常等它读。没结束的运行、别的长任务的运行、已经记过的运行都拒绝。实现在 `src/studies/service.ts` 的 `recordFollowTrial`。
 - **等你确认的方案**：`plansForOwner`（`src/agents/supervisor-report.ts`）找出待答的 `design-confirm` 卡里属于这件长任务的交办（按 `longTaskForRun`），进度卡多一段“等你确认的方案”，带方案链接。方案卡发出和方案被确认或退回时，`src/designs/work.ts` 当场刷新进度卡；跟进下一轮的材料里也多一段“等本人确认的方案”。
 - **角色说明**：跟进研究时计划外的试验派出后，读报告核实，再用 `record_follow_trial` 记进研究。
 
