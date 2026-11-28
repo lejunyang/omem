@@ -46,14 +46,14 @@ export function clearHomeLayer(store: HomeStore) {
   if (existsSync(store.root)) call(store.root, "clear", { identity: store.identity });
 }
 
-export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string[]) {
+export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string[], ownerDir?: string) {
   const inside = (p: string) => p.startsWith(store.home + "/");
   const roots = [...new Set(hidden.filter(inside))].sort((a, b) => a.length - b.length);
   const masks = roots.filter(p => !roots.some(q => p.startsWith(q + "/"))).map(p =>
     [relative(store.home, p), !!statSync(p, { throwIfNoEntry: false })?.isDirectory() || mounts.some(q => q.startsWith(p + "/"))]);
   // Real directories in this highest lower layer prevent an old symlink from redirecting a grant.
   const parents = [...new Set(mounts.filter(inside).map(p => relative(store.home, dirname(p))).filter(Boolean))];
-  const { run, base } = call<{ run: string; base?: string }>(store.root, "begin", { identity: store.identity, masks, parents });
+  const { run, base } = call<{ run: string; base?: string }>(store.root, "begin", { identity: store.identity, masks, parents, ownerDir });
   return { overlay: { home: store.home, sources: [realpathSync(store.home), ...(base ? [base] : []), join(run, "mask")],
     upper: join(run, "upper"), work: join(run, "work") }, close: () => call<boolean>(store.root, "finish", { identity: store.identity, run }) };
 }

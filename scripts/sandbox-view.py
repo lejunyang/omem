@@ -15,8 +15,13 @@ import sys
 import fuse
 
 fuse.fuse_python_api = (0, 2)
-host = os.pidfd_open(os.getppid())
 policy = json.load(sys.stdin)
+if policy.get("hosted"):
+    # FUSE daemonizes before the mounting helper returns. Its lifetime then ends at explicit unmount.
+    os.setsid()
+    host = None
+else:
+    host = os.pidfd_open(os.getppid())
 root = os.open(policy["data"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 home = policy.get("socketsHidden", False)
 owner = not home and policy["spaces"] is None
@@ -169,7 +174,8 @@ class View(fuse.Fuse):
             poll.register(host, select.POLLIN)
             poll.poll()
             os.kill(os.getpid(), signal.SIGTERM)
-        threading.Thread(target=stop_with_host, daemon=True).start()
+        if host is not None:
+            threading.Thread(target=stop_with_host, daemon=True).start()
 
     @access
     def getattr(self, path):
