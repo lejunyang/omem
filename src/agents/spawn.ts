@@ -137,18 +137,18 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         stdio: [opts.stdin ?? "pipe", "pipe", "pipe", ...configs.map(() => "pipe" as const), ...fds],
         shell: false, windowsHide: true, detached: process.platform !== "win32",
       });
+      if (homeView) child.once("close", homeView.close);
+      if (view) child.once("close", view.close);
+      const saveHome = layer?.close;
+      if (saveHome) child.once("close", () => {
+        try {
+          if (saveHome()) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
+        } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
+      });
       feed(child);
       return child;
     };
     const child = boxed?.pinned.size ? withPinnedBinds(boxed.args, boxed.pinned, start, 3 + configs.length) : start(boxed?.args ?? [...resolved.prefix, ...args], []);
-    if (homeView) child.once("close", homeView.close);
-    if (view) child.once("close", view.close);
-    const saveHome = layer?.close;
-    if (saveHome) child.once("close", () => {
-      try {
-        if (saveHome()) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
-      } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
-    });
     child.stdin?.on("error", () => {});
     return child;
   } catch (error) {
