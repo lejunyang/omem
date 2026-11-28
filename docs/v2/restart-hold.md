@@ -33,9 +33,11 @@
 
 ### 本人沙箱的 HOME 层和只读视图
 
-符合托管条件的 Linux ACP 轮次可以带着沙箱一起接回。Agent 宿主在启动 Agent 前接手本轮资源。HOME 层以宿主 PID 标识使用者，FUSE 视图监视同一个 PID，并在独立的系统会话中运行。omem 重启后，接回的 Agent 可以继续写入本轮的 HOME 层、读取原来的资料视图。
+符合托管条件的 Linux ACP 轮次在 omem 重启后继续使用原来的 HOME 层和只读视图。
 
-无论是正常结束、主动停止还是等待接回超时，都由宿主等 Agent 停止后合回 HOME 层、卸载 FUSE 视图，然后退出。还有 omem 连接时，宿主把并发合并、保存失败等收尾状态传给它，写入运行记录。
+- **启动交接**：omem 先把自己的 PID 写入 `agent-hosts/<id>.sandbox/pid`，HOME 层的 `run/pid` 符号链接指向它。宿主在启动 Agent 前锁住沙箱目录，原子替换持有者文件，写入宿主 PID。托管的 FUSE 进程在独立会话中运行，不监视宿主 PID；挂载持续到显式卸载。
+- **Agent 退出**：宿主先合回 HOME 层、显式卸载视图。无论此时是否连着 omem，只要收尾有提示，就把 JSON `{runId,text}` 写入 `agent-hosts/<id>.status`。已连接或接回的 omem 在处理退出时读取该文件；断线期间退出则由扫描补读。提示记入对应运行的 `status` 事件，退出帧格式不变。
+- **宿主被强杀**：omem 启动时和之后每分钟扫描托管资源，在锁内复核持有者 PID。只在该 PID 已消失时卸载遗留视图、丢弃未合回的层；持有者还活着时保留资源供接回。新开 HOME 层时（`begin`）也会回收同一身份下持有者已消失的层。
 
 直接启动时，由 omem 在 Agent 退出后合回层、卸载视图。身份层的合并规则和资料的可见范围见[日常沙箱](sandbox-everyday.md)。
 
@@ -54,9 +56,11 @@
 - Agent 自己对工具调用有超时：Codex 调 MCP 工具默认 60 秒，Node 的 fetch（stdio 桥）等响应头 5 分钟。omem 重启加上接回超过这个时间，那一次工具调用在 Agent 那边就算失败了，和以前一样由模型自己决定重试。重启越快越好：构建在重启之前做完，接回发生在运行重新开始的那一刻。
 - 机器重启、`systemctl` 重启整个服务单元，会连宿主一起停掉；这时回到以前的做法。
 - 每一轮多一个 Node 进程（宿主，几十 MB 内存），起一轮多一两百毫秒。
-- Linux 上 bubblewrap 沙箱、固定挂载的描述符、npm 源配置的管道经启动器和宿主原样传给 Agent（同样的描述符号），这部分只在 Linux 上有，开发机（Windows）跑不到，要在常驻服务器上验。
+- Linux 上 bubblewrap 沙箱、固定挂载的描述符、npm 源配置的管道经启动器和宿主原样传给 Agent（同样的描述符号）。
 
 ## 测试
+
+`test/hosted-sandbox.test.ts` 在本机 Linux 用临时 HOME 和 store 运行真实 overlay、FUSE 挂载，三条用例均通过：接回后退出、断线期间退出、宿主被 `SIGKILL`。三种情况下的文件、挂载和运行记录预期见[沙箱验收](acceptance.md#linux-本人沙箱)。
 
 `test/agent-host.test.ts` 用两个 App 实例开同一个数据目录，代表重启前后的两个 omem（第一个交出宿主、停掉 HTTP 服务、忘掉工具令牌），用 `test/fake-acp-agent.ts` 的 `FAKE_MODE=gap`（说一段、等一个文件、再调 omem 的搜索、可以先问一次权限）和 `FAKE_MODE=thread`（`FAKE_DELAY` 拖长一轮）：
 
