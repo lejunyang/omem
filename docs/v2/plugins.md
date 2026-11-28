@@ -531,6 +531,15 @@ Content-Type: application/json
 
 服务端类型从 `@omem-ai/plugin-sdk/server` 导入。两类提供者在宿主进程运行。三种接口的 `CallContext` 只含 `userId`、`spaceId`、`signal` 和 `connection(provider)`。连接须列在插件清单的 `connectors` 中，并属于当前用户。回写专用的 `WriteContext` 还含 `idempotencyKey`。
 
+## 推送后的 CI
+
+插件声明 `permissions.ciProvider: true`，用 `api.ciProvider({ id, label, match, status })` 注册（只在进程内运行；隔离运行时调用会报不支持）。宿主在 omem 推送交办的工作分支后调用它，盯 CI 的逻辑在 `src/agents/code-ci.ts`，宿主不认具体平台。
+
+- `match(remoteUrl)`：git remote 的地址归它管就返回仓库的键（如 `owner/repo`），否则 `null`；可以是异步的。
+- `status(ctx, { repo, sha, branch })`：返回 `{ state: "none" | "pending" | "success" | "failure", checks: [{ name, state, url? }], url?, failure? }`。`none` 是这个提交上还没有任何检查；`failure` 带 `{ summary, signature, cause }`：`summary` 是给修的人看的失败任务、步骤和日志片段（宿主截在约 12,000 字符），`signature` 是失败位置的稳定指纹（任务名加步骤名，不含时间和运行号，宿主用它认“同一处又失败了”），`cause` 是 `code` / `infra` / `unknown`（`infra`：运行器、启动、取消、超时、拉依赖的网络错误、缺密钥或权限）。这个人没有可用的连接时抛 `code: "CI_NOT_CONNECTED"` 的错误，宿主停下并在交办里说明。
+
+内置的 GitHub 插件（`plugins/github/ci.ts`）合并 check runs 和 commit statuses，没有检查时看 `actions/runs?head_sha=` 有没有排队的运行；失败时读失败的 Actions 任务日志（接口 302 到的地址用宿主的 `api.fetch` 取，不带令牌），每个任务留失败步骤附近和末尾几十行。
+
 ## 接进检索
 
 在 `plugin.yaml` 中声明 `permissions.retriever: true` 或 `permissions.reranker: true`。召回、重排和向量提供者都支持进程内和隔离运行。注册方法及请求类型见 `@omem-ai/plugin-sdk/server`。下面以插件 `demo` 为例。

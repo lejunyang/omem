@@ -24,7 +24,7 @@ export const settingSections = {
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
-  "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant",
+  "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
   "agents.workBoard": "assistant", "lark.capture": "knowledge", "lark.knowledge": "knowledge",
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant",
   "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security",
