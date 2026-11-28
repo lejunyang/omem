@@ -211,6 +211,14 @@ function narrow(fetched: Fetched) {
   writeFileSync(join(fetched.dbDir, "pull-manifest.json"), JSON.stringify(manifest));
 }
 
+/**
+ * For a merge's `insert … select … from r.<table> x`: a row this side already has under another key
+ * (the same `sync_key`) is not taken a second time. The index on `sync_key` leaves out the empty
+ * ones (`where sync_key != ''`), so the lookup says so too: without it the index is not used and the
+ * whole table is read for every row taken (hundreds of thousands of chat messages took a day).
+ */
+export const knownBySyncKey = (table: string) => ` and (x.sync_key = '' or not exists(select 1 from main.${table} k where k.sync_key = x.sync_key and k.sync_key != ''))`;
+
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
   const log = opts.log ?? (() => {});
   if (typeof fetched !== "string") narrow(fetched);
@@ -318,7 +326,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         const sourceCheck = cols.includes("source_id") ? " and (x.source_id is null or x.source_id in (select id from main.sources))" : "";
         const values = cols.map((c) => (t.name === "digest_jobs" || t.name === "listen_contexts") && c === "status" ? (`case when x.status = 'active'${t.name === "listen_contexts" ? " and x.kind = 'situation'" : ""} then 'paused' else x.status end`) : `x.${quoted(c)}`);
         // A row this side already has under another key (the same `sync_key`) is not taken a second time.
-        const known = cols.includes("sync_key") ? ` and (x.sync_key = '' or not exists(select 1 from main.${t.name} k where k.sync_key = x.sync_key))` : "";
+        const known = cols.includes("sync_key") ? knownBySyncKey(t.name) : "";
         const added = run(db, `insert into main.${t.name}(${cols.map(quoted).join(",")}) select ${values.join(",")} from r.${t.name} x where not exists(select 1 from main.${t.name} l where ${match})${sourceCheck}${known}`).changes;
         let updated = 0;
         if (t.newer) {
