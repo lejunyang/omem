@@ -3601,7 +3601,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // `omem peer pull` (core/pull-transfer.ts): the snapshot with the parts asked for; a newer puller
   // fetches attachments separately (files=separate), only the ones it lacks.
-  server.get("/api/peer/snapshot", async (req, reply) => {
+  // None of these archives goes through the response compression (`compress: false`): it takes a stream
+  // whose first two bytes read as a zlib header for one compressed already and passes it on under a
+  // header that says gzip (core/pull-transfer.ts `readsAsZlib`), and a tar starts with a file name.
+  server.get("/api/peer/snapshot", { compress: false }, async (req, reply) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
     const { snapshotStream, parseParts } = await import("../core/pull.ts");
     const q = req.query as { parts?: string; strip?: string; files?: string; since?: string };
@@ -3628,7 +3631,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!h) throw new HttpError(404, "没有这份快照（放了半小时没人取，或服务重启过）：重新要一份");
     return { id: h.id, state: h.state, size: h.size, error: h.error };
   });
-  server.get("/api/peer/snapshot/:id/data", async (req, reply) => {
+  server.get("/api/peer/snapshot/:id/data", { compress: false }, async (req, reply) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
     const { heldSnapshot, byteRange } = await import("../core/pull-held.ts");
     const h = heldSnapshot((req.params as { id: string }).id);
@@ -3649,7 +3652,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { FILE_NAME } = await import("../core/pull-transfer.ts");
     return { names: existsSync(app.filesDir) ? readdirSync(app.filesDir).filter((n) => FILE_NAME.test(n)) : [] };
   });
-  server.post("/api/peer/files", async (req, reply) => {
+  server.post("/api/peer/files", { compress: false }, async (req, reply) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
     const names = (req.body as { names?: unknown })?.names;
     if (!Array.isArray(names) || names.length > 1000 || names.some((n) => typeof n !== "string")) throw new HttpError(400, "names 是最多 1000 个文件名");
@@ -3785,6 +3788,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       const v = res.headers.get(h);
       if (v) reply.header(h, v);
     }
+    // Archives, images and other files are passed on as they come: the response compression would
+    // take one whose first bytes read as a zlib header for compressed already (see /api/peer/snapshot).
+    if (type && !/^text\/|json|javascript|xml/.test(type)) req.headers["x-no-compression"] = "1";
     return reply.send(res.body ? (await import("node:stream")).Readable.fromWeb(res.body as never) : "");
   });
 

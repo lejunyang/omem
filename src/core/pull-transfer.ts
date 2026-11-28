@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -111,14 +111,44 @@ async function pullMissingFiles(fetched: Fetched, names: string[], opts: FetchOp
   fetched.reused = valid.filter((n) => opts.haveFile?.(n));
   log(`附件：对方 ${names.length} 个，本机缺 ${missing.length} 个${opts.dryRun ? "（预览，不下载）" : ""}`);
   if (opts.dryRun || !missing.length) return missing.length;
-  const size = 500;
-  for (let i = 0; i < missing.length; i += size) {
+  let done = 0;
+  for (const [i, names] of fileBatches(missing, fetched.reused).entries()) {
     const archive = `files-${i}.tar`;
-    await batch(missing.slice(i, i + size), join(filesDir, archive));
+    await batch(names, join(filesDir, archive));
     untar(filesDir, archive);
-    if (missing.length > size) log(`  已拉 ${Math.min(i + size, missing.length)}/${missing.length}`);
+    done = Math.min(missing.length, done + names.length);
+    if (missing.length > names.length) log(`  已拉 ${done}/${missing.length}`);
   }
   return missing.length;
+}
+
+/**
+ * Two bytes that read as the start of a zlib stream (RFC 1950). The response compression of a device
+ * (and of every device that forwards for it) looks at the first bytes of a stream to see whether it is
+ * compressed already; one that looks so is passed on as it is under a header that says gzip, and the
+ * puller cannot read it. An archive begins with the name of its first file, and "80" reads that way:
+ * a batch of attachments whose first name starts with it failed every time it was asked for.
+ */
+export const readsAsZlib = (a: number, b: number) => (a & 0x8f) === 0x08 && ((a << 8) + b) % 31 === 0;
+const risky = (name: string) => readsAsZlib(name.charCodeAt(0), name.charCodeAt(1));
+
+/**
+ * The missing attachments in batches whose first name does not read as compressed data (`readsAsZlib`).
+ * When every missing one does, a file this machine already has (`spare`) is asked for again, only to
+ * come first.
+ */
+export function fileBatches(missing: string[], spare: string[] = [], size = 500): string[][] {
+  const plain = missing.filter((n) => !risky(n));
+  const odd = missing.filter(risky);
+  const lead = odd.length ? spare.find((n) => !risky(n)) : undefined;
+  const batches: string[][] = [];
+  while (plain.length || odd.length) {
+    const first = plain.shift() ?? lead;
+    const rest = odd.splice(0, size - 1);
+    rest.push(...plain.splice(0, size - 1 - rest.length));
+    batches.push(first ? [first, ...rest] : rest);
+  }
+  return batches;
 }
 
 /** SSH and HTTP use the same snapshot program; attachments travel separately, only the missing ones. */
@@ -263,7 +293,7 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
       return (await res.json()) as { id: string };
     });
     if (!made) return false;
-    const fd = openSync(to, "w");
+    const fd = openSync(to, "w+");
     try {
       let size = 0;
       for (const since = Date.now(); ; await sleep(opts.pollMs ?? 2000)) {
@@ -285,12 +315,23 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
         const before = offset;
         let problem: unknown;
         try {
-          const res = await peerFetch(app, peerId, `${at(made.id)}/data`, { headers: { range: `bytes=${offset}-${Math.min(size, offset + chunk) - 1}` }, timeoutMs: 5 * 60_000 });
+          // A device on the way may take a piece for compressed data by its first two bytes
+          // (`readsAsZlib`) and spoil it, the same way each time it is asked. So a piece starts a little
+          // before the first byte wanted, at one already here that cannot begin such a header.
+          let start = offset;
+          if (offset > 0) {
+            const back = Buffer.alloc(Math.min(offset, 64));
+            readSync(fd, back, 0, back.length, offset - back.length);
+            let k = back.length - 1;
+            while (k > 0 && ((back[k] & 0x8f) === 0x08 || back[k] === 0x1f)) k--;
+            start = offset - (back.length - k);
+          }
+          const res = await peerFetch(app, peerId, `${at(made.id)}/data`, { headers: { range: `bytes=${start}-${Math.min(size, offset + chunk) - 1}` }, timeoutMs: 5 * 60_000 });
           if (res.status === 404) throw new SnapshotGone("对方已经没有这份快照");
           if ((res.status !== 206 && res.status !== 200) || !res.body) throw new Error(`拉取失败：${res.status}`);
           // 200: something on the way dropped the `Range`, and this is the whole of it from the start.
           let pos = res.status === 200 ? 0 : Number(/^bytes (\d+)-/.exec(res.headers.get("content-range") ?? "")?.[1] ?? NaN);
-          if (pos !== 0 && pos !== offset) throw new Error(`对方发来的不是要的那一段（${res.headers.get("content-range")}）`);
+          if (pos !== 0 && pos !== start) throw new Error(`对方发来的不是要的那一段（${res.headers.get("content-range")}）`);
           for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
             writeSync(fd, part, 0, part.length, pos);
             pos += part.length;

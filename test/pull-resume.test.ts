@@ -92,10 +92,16 @@ describe("pulling a snapshot over a link that breaks", async () => {
       expect(titles(fetched.dbDir)).toHaveLength(40);
       expect(existsSync(join(fetched.libraryDir, ".git"))).toBe(true);
     } finally { cleanupFetched(fetched); }
-    // Every piece broke after 100 KB: the next one starts where it stopped, never again from nothing.
+    // Every piece broke after 100 KB: the next one starts where it stopped (a byte or a few before it,
+    // at one that cannot begin a zlib header), never again from nothing.
     const starts = seen.filter((s) => s.includes("/data ")).map((s) => Number(/bytes=(\d+)-/.exec(s)![1]));
     expect(starts.length).toBeGreaterThan(3);
-    expect(starts).toEqual(starts.map((_, i) => i * 100 * 1024));
+    expect(starts[0]).toBe(0);
+    for (let i = 1; i < starts.length; i++) {
+      const got = starts[i - 1] + 100 * 1024;
+      expect(starts[i]).toBeLessThan(got);
+      expect(starts[i]).toBeGreaterThanOrEqual(got - 64);
+    }
     expect(seen.filter((s) => s === "POST /api/peer/snapshot")).toHaveLength(1);
     expect(said.join("\n")).toMatch(/分块取/);
     expect(said.join("\n")).toMatch(/时断了.*接着传/);
@@ -160,6 +166,23 @@ describe("pulling a snapshot over a link that breaks", async () => {
     await new Promise((r) => setTimeout(r, 300));
     sweepHeldSnapshotsForTests(Date.now());
   }, 60_000);
+
+  it("never starts a batch of attachments with a name that reads as compressed data", async () => {
+    const { fileBatches, readsAsZlib } = await import("../src/core/pull-transfer.ts");
+    // "80" is the one pair of hex digits that reads as a zlib header.
+    expect(readsAsZlib("8".charCodeAt(0), "0".charCodeAt(0))).toBe(true);
+    const hex = "0123456789abcdef";
+    expect([...hex].flatMap((a) => [...hex].map((b) => a + b)).filter((p) => readsAsZlib(p.charCodeAt(0), p.charCodeAt(1)))).toEqual(["80"]);
+    const odd = ["80a1b2c3d4e5f607.webp", "80aa000000000000.png", "80bb000000000000.png"];
+    const plain = ["1111111111111111.png", "9999999999999999.pdf", "aaaaaaaaaaaaaaaa.jpg"];
+    const batches = fileBatches([...odd, ...plain], [], 3);
+    expect(batches.flat().sort()).toEqual([...odd, ...plain].sort());
+    expect(batches.every((b) => b.length <= 3 && !b[0].startsWith("80"))).toBe(true);
+    // Only such names are missing: one this machine already has is asked for again, to come first.
+    expect(fileBatches(odd, ["80cc000000000000.png", "2222222222222222.png"], 3)).toEqual([["2222222222222222.png", odd[0], odd[1]], ["2222222222222222.png", odd[2]]]);
+    expect(fileBatches(odd, [], 3)).toEqual([[odd[0], odd[1]], [odd[2]]]);
+    expect(fileBatches(plain, [], 500)).toEqual([plain]);
+  });
 
   it("reads a Range header", () => {
     expect(byteRange(undefined, 100)).toEqual({ start: 0, end: 99, partial: false });

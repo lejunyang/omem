@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -54,6 +54,16 @@ describe("peers", () => {
     expect(q.result[0].n).toBe(1);
     await expect(peerJson(laptop, "server", "/api/peer/exec", { command: "sql", args: { query: "delete from memories" } })).rejects.toThrow(/只允许/);
     await expect(peerJson(laptop, "server", "/api/peer/exec", { command: "rm", args: {} })).rejects.toThrow(/没有命令/);
+
+    // An archive whose first file name reads as the start of a zlib stream ("80…") comes through both
+    // devices as it is: the response compression took it for compressed already and sent it on under a
+    // header that said gzip, which nothing could read.
+    writeFileSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"), "RIFF".repeat(600));
+    const { peerFetch } = await import("../src/core/peers.ts");
+    const archive = await peerFetch(laptop, "server", "/api/peer/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["80a1b2c3d4e5f607.webp"] }) });
+    expect(archive.status).toBe(200);
+    expect(Buffer.from(await archive.arrayBuffer()).subarray(0, 21).toString()).toBe("80a1b2c3d4e5f607.webp");
+    rmSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"));
 
     // The peer's web UI through the middle node, served locally without a token.
     const ui = await openPeerUi(laptop, "server");
