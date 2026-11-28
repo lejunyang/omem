@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 托管运行的视图不放在 HOME 里（2026-11-29）
+
+- 合并“沙箱运行跨重启”后，托管运行的沙箱目录（层的 pid 链接、两个 FUSE 视图）放在 `<数据目录>/agent-hosts/<id>.sandbox`。数据目录在 HOME 里时，HOME 下就挂着 FUSE；沙箱在无特权用户命名空间里把 HOME 挂成 overlay，内核拒绝下层里带挂载点的目录（`Can't make overlay mount … Invalid argument`），所有进沙箱的运行都起不来。`hosted.ts` 新增 `hostedSandboxRoot`：数据目录在 HOME 里时放到 `/tmp/omem-hosts-<uid>/<数据目录摘要>/`（本账号私有，不是就报错），否则仍在 `agent-hosts/`；`sweepAgentHosts` 两处都扫。`test/hosted-sandbox.test.ts` 加了数据目录在 HOME 里的一例，并在视图挂着时另起一个沙箱运行。
+
 ## 命令审批卡片显示完整调用，插件判定可选“以后不再审批”（2026-11-29）
 
 - 原来插件判定（`judge`）的命令，卡片上的命令行用的是规则匹配到的子命令，判定类规则没有子命令，于是只剩程序名和参数摘要，审批人看不到在调什么。现在 `gateOperation` 把 `shownArgv(op.argv)`（`src/agents/command-args.ts`：沿用 `remote/redact.ts` 的敏感名，再加 jwt、accesskey 等；参数、请求头、赋值、JSON、地址、JWT、像密钥的长串）放进授权上下文的 `shown`，网页问题、飞书卡片、`command.ask` / `command.approve` 运行事件和唤醒提示都用它；有 `shown` 时不再显示参数摘要。
