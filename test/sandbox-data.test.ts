@@ -120,6 +120,7 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
 it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视图给它留挂载点，运行照常启动 " + (support.reason ?? ""), async () => {
   const { prepareRun } = await import("../src/agents/runner.ts");
   const { revokeToolToken } = await import("../src/agents/tools.ts");
+  const { startServer } = await import("../src/server/http.ts");
   const home = mkdtempSync(join(tmpdir(), "data-gate-"));
   const app = testApp(join(home, ".omem"));
   const cwd = join(home, "project"), tools = join(app.home, "service", "tools", "sample-1");
@@ -129,6 +130,8 @@ it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视�
   app.config.agents.ownSandbox.mode = "require";
   app.config.security.operationRules = [{ id: "sample", revision: 1, enabled: true, action: "deny", match: { kind: "command", executable: "sample-guard" } }];
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  // The run's tools (and the command gate the wrapper asks) need omem listening.
+  const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
     const box = prep.isolation.box!;
@@ -139,5 +142,5 @@ it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视�
     const [code] = await once(child, "close");
     expect(errors).not.toMatch(/Can't mkdir parents/);
     expect(code, errors).toBe(126);
-  } finally { revokeToolToken(prep.token); vi.unstubAllEnvs(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
+  } finally { revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
 }, 45000);
