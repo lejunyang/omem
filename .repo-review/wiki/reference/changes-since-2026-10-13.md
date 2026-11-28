@@ -19,7 +19,8 @@ updated: 2026-11-28
 - `omem serve` 退出前先把宿主交出去（`detachHostsForShutdown`），再给正在回答的工具调用最多 5 秒（`src/server/http.ts` 的 `drainToolCalls`）。宿主在 omem 不在时让 Agent 照常跑：记下这一轮的 `session/update`，压着 Agent 问的权限，它对 omem 的调用在宿主的本机代理里等（MCP 地址和 `OMEM_URL` 都改成代理）；到时没人回来就取消这一轮、停掉 Agent。
 - 重启后运行的处理函数照常重跑，`openAcpOnce` 先按运行、角色或检查（`AgentRequest.hostSlot`，runner 填）、AI 和目录找留着的宿主（`claimHost`）：接回后重放输出（重启前已上报的只拼回复），发 `_omem/await_turn` 等原来那个 `session/prompt` 的结果，不重发提示。Agent 的旧工具令牌核对哈希后代表新的一轮（`tools.ts` 的 `aliasToolToken`），沙箱的 `/tmp` 沿用启动时那个。对不上的宿主停掉。
 - 表 `agent_hosts`（本机，不同步）。宿主持有的后端会话在清理账上记成宿主的 pid，活着时不会被清理；启动时和每分钟清一遍（`sweepAgentHosts`），只经套接字让宿主停，不按 pid 杀。
-- 不走宿主：API key 中转的后端、出网隔离的运行、云端 HTTP 工具的一轮、对话和后台复用的会话、探测，以及用了 HOME 写时复制层或数据只读视图的本人沙箱运行（层和视图随 omem 进程结束，`src/agents/spawn.ts`）。
+- Linux 本人沙箱可以随托管轮次接回。Agent 启动前，宿主接手 HOME 层和 FUSE 视图，两者均以宿主 PID 判断是否仍在使用。FUSE 在独立会话中运行，服务重启期间沿用原挂载。宿主退出前合回层、卸载视图，把收尾状态交给连接的 omem。直接启动仍由 omem 收尾。
+- API key 中转、出网隔离、云端 HTTP 工具、对话和后台复用会话、探测沿用原有启动方式。
 - Agent 在 omem 第一次连上宿主之前就退出时（沙箱挂载失败、命令没登录），宿主留着它的 stderr（最多 64 KiB）和退出码，等 stderr 读完、omem 连上后按顺序交出（`src/agents/agent-host.ts`）。以前宿主只转发给已连上的 omem，启动失败的原因丢掉，运行只报“Agent 进程退出（1）”或 10 秒没有活动。
 - 测试：`test/agent-host.test.ts`，`test/fake-acp-agent.ts` 加 `FAKE_MODE=gap`；`OMEM_TEST_HOSTED=1` 让任何测试经宿主跑（`test/helpers.ts` 默认关）。设计在 `docs/v2/restart-hold.md`。
 
