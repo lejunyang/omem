@@ -85,6 +85,10 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   // before the plugin is there, and its tools come with it.
   { id: "english", capability: "owner", label: "英语练习与今日学习", doc: "learning", tools: [] },
   { id: "connect", capability: "owner", label: "已连接平台的读取与同步", doc: "connect", tools: [] },
+  // The built-in GitHub plugin's tools by purpose (PluginTool.group), as the person who connected GitHub.
+  { id: "github", capability: "owner", label: "GitHub：读仓库、PR、issue 和搜索", doc: "github", tools: [] },
+  { id: "github-write", capability: "owner", label: "GitHub：开改 PR 和 issue、评审、评论、分支和发布", doc: "github", tools: [] },
+  { id: "github-ci", capability: "owner", label: "GitHub：检查和 Actions 运行（看日志、重跑、手动触发）", doc: "github", tools: [] },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
   // the buttons on an item's object cards, each under its own approval rung (src/flows/object-actions.ts).
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },

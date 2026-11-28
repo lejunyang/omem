@@ -54,9 +54,10 @@ export function objectActionOf(plugin: string, tool: string): { def: RegisteredO
  * audit_events and the object is read again right after (src/flows/object-actions.ts). Which
  * tools are actions is looked up at call time, so an object declared after its tool still counts.
  */
-export function withObjectActions(plugin: string, tool: string, handler: (ctx: ToolContext, args: Record<string, unknown>) => string | Promise<string>) {
+export function withObjectActions(plugin: string, tool: string, handler: (ctx: ToolContext, args: Record<string, unknown>) => string | Promise<string>, audited = false) {
   return async (ctx: ToolContext, args: Record<string, unknown>) => {
     const found = objectActionOf(plugin, tool);
+    if (!found && audited) return auditedCall(plugin, tool, ctx, args, handler);
     if (!found) return handler(ctx, args);
     const { actionTarget, afterAction } = await import("../flows/object-actions.ts");
     const target = await actionTarget(ctx, found.def, found.action, args);
@@ -71,4 +72,55 @@ export function withObjectActions(plugin: string, tool: string, handler: (ctx: T
     if (error) throw error;
     return text + note;
   };
+}
+
+/** Arguments that carry prose (a body, a comment, notes): left out of the audit row, only their length kept. */
+const PROSE = /^(body|text|message|content|notes?|comments?|description|inputs)$/i;
+
+/**
+ * What a write call was about, for its audit row: the short arguments (the repository, the pull
+ * request, the branch), never the prose it wrote.
+ */
+export function auditArgs(args: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (v === undefined || v === null) continue;
+    if (PROSE.test(k)) { out[k] = typeof v === "string" ? `（${v.length} 字）` : Array.isArray(v) ? `（${v.length} 项）` : "（略）"; continue; }
+    if (typeof v === "string") out[k] = v.length > 120 ? `${v.slice(0, 119)}…` : v;
+    else if (typeof v === "number" || typeof v === "boolean") out[k] = v;
+    else if (Array.isArray(v) && v.every((x) => typeof x === "string" || typeof x === "number")) out[k] = v.slice(0, 20);
+  }
+  return out;
+}
+
+/**
+ * A built-in plugin's write tool (a pull request opened, a branch deleted on a platform as the
+ * caller): every call, done or refused, is one audit_events row — who, which tool, what it was
+ * about, the result in a line. Object actions are audited as such instead (object-actions.ts).
+ */
+async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args: Record<string, unknown>, handler: (ctx: ToolContext, args: Record<string, unknown>) => string | Promise<string>) {
+  let text = "";
+  let error: unknown = null;
+  try {
+    text = String(await handler(ctx, args));
+  } catch (e) {
+    error = e;
+  }
+  try {
+    const { audit } = await import("../auth/permissions.ts");
+    const { OWNER } = await import("../core/users.ts");
+    const said = (error ? (error as Error).message ?? String(error) : text).replace(/\s+/g, " ").trim();
+    audit(ctx.app, ctx.userId ?? OWNER, "plugin.tool.write", tool, {
+      plugin,
+      by: ctx.actor,
+      ...(ctx.actor === "agent" ? { agent: ctx.spec ?? ctx.role ?? "assistant", run: ctx.runId, approved: !!ctx.approved } : {}),
+      args: auditArgs(args),
+      ok: !error,
+      result: said.length > 200 ? `${said.slice(0, 199)}…` : said,
+    });
+  } catch (e) {
+    console.warn(`[omem] ${tool} 没有写进审计：${(e as Error).message}`);
+  }
+  if (error) throw error;
+  return text;
 }
