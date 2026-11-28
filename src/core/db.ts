@@ -2598,6 +2598,19 @@ export const migrations: readonly string[] = [
    );
    create index if not exists agent_hosts_run on agent_hosts(run_id, slot);`,
   PULLED_REPOSITORIES_MIGRATION,
+  // CI of pushed commits being watched (agents/code-ci.ts): this machine's runs and connections, never pulled.
+  `create table if not exists ci_watches (
+     id text primary key, user_id text not null, root_run_id text, run_id text, space_id text not null,
+     provider text not null, repo text not null, branch text not null, sha text not null,
+     state text not null, attempt integer not null default 0, lineage text not null,
+     checks text, failure text, url text, note text, ask_id text, errors integer not null default 0,
+     next_check_at text not null, checked integer not null default 0,
+     created_at text not null, updated_at text not null, ended_at text
+   );
+   create index if not exists ci_watches_due on ci_watches(next_check_at) where state = 'watching';
+   create index if not exists ci_watches_root on ci_watches(root_run_id);
+   create index if not exists ci_watches_lineage on ci_watches(lineage, created_at);
+   create index if not exists ci_watches_commit on ci_watches(repo, sha);`,
 ];
 
 export type Db = DatabaseSync;
