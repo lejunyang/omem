@@ -254,22 +254,10 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         tally("spaces").added++;
       }
       registerPulledRepositories(db, copies);
-      for (const s of prepared.sources) {
-        const id = prepared.ids.get(s.id)!;
-        const have = db.prepare("select text, updated_at, deleted_at from sources where id = ?").get(id) as { text: string; updated_at: string; deleted_at: string | null } | undefined;
-        const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
-        const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
-        if (!wins) { tally("sources").kept++; continue; }
-        const cols = columns(db, "sources").filter((c) => c !== "id");
-        const vals = cols.map((c) => s[c]);
-        if (have) db.prepare(`update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`).run(...vals, id);
-        else db.prepare(`insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`).run(id, ...vals);
-        if (!opts.dryRun) reindexSource(app, id);
-        tally("sources")[have ? "updated" : "added"]++;
-      }
       // Sources the other side has since put in another space. Moving one leaves its text and its time
-      // alone, so nothing above took it. This side's own later move stands; before the move history
-      // below is merged, `main.source_moves` holds what this side did and what earlier pulls brought.
+      // alone, so the sources below do not carry it. This side's own later move stands; before the move
+      // history below is merged, `main.source_moves` holds what this side did and what earlier pulls
+      // brought. First of all: the place one left may be where a new source of theirs goes.
       let moved = 0;
       for (const m of prepared.moves) {
         const cur = db.prepare("select space_id, uri, deleted_at from sources where id = ?").get(m.id) as { space_id: string; uri: string; deleted_at: string | null } | undefined;
@@ -283,6 +271,24 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         for (const table of ["chunks", "symbols", "code_refs"]) run(db, `update ${table} set space_id = ? where source_id = ?`, m.to, m.id);
         moved++;
       }
+      let blocked = 0;
+      for (const s of prepared.sources) {
+        const id = prepared.ids.get(s.id)!;
+        const have = db.prepare("select text, updated_at, deleted_at from sources where id = ?").get(id) as { text: string; updated_at: string; deleted_at: string | null } | undefined;
+        const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
+        const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
+        if (!wins) { tally("sources").kept++; continue; }
+        // One source at an address in a space. Another one of this side's is there (it could not follow
+        // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
+        if (db.prepare("select 1 from sources where space_id = ? and uri = ? and id != ?").get(s.space_id, s.uri, id)) { blocked++; continue; }
+        const cols = columns(db, "sources").filter((c) => c !== "id");
+        const vals = cols.map((c) => s[c]);
+        if (have) db.prepare(`update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`).run(...vals, id);
+        else db.prepare(`insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`).run(id, ...vals);
+        if (!opts.dryRun) reindexSource(app, id);
+        tally("sources")[have ? "updated" : "added"]++;
+      }
+      if (blocked) log(`${blocked} 份原件没有合并：它的地址上本机已有另一份原件`);
       if (moved) {
         tally("sources").updated += moved;
         tally("sources").kept = Math.max(0, tally("sources").kept - moved);

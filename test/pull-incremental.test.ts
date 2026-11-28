@@ -8,6 +8,7 @@ import { addPeer, invite } from "../src/core/peers.ts";
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
 import { readManifest } from "../src/core/pull-repos.ts";
 import { createSpace } from "../src/core/spaces.ts";
+import { createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
 import { remember } from "../src/memory/store.ts";
@@ -105,6 +106,25 @@ describe("the snapshot a pull takes", async () => {
     expect(JSON.parse(one<{ source_refs: string }>(B.db, "select source_refs from items where id = ?", item.id)!.source_refs)).toEqual([`src:${mine.id}#L3`]);
   }, 60_000);
 
+  it("rewrites what refers to sources in a table of thousands of rows, read a few thousand at a time", async () => {
+    // Two weeks of run events did not fit in memory in one piece: the merge reads them in pages.
+    const patrol = createRun(A, { kind: "heartbeat", title: "巡检" });
+    const add = A.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)");
+    A.db.exec("begin");
+    for (let i = 0; i < 4500; i++) add.run(patrol.id, 1000 + i, new Date().toISOString(), "tool", JSON.stringify({ name: "read_source", ref: `src:${travel.id}#L3` }));
+    A.db.exec("commit");
+    const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: again } });
+    try {
+      mergeLibrary(B, fetched);
+    } finally {
+      cleanupFetched(fetched);
+    }
+    const got = all<{ data: string }>(B.db, "select data from run_events where run_id = ? and seq >= 1000", patrol.id);
+    expect(got).toHaveLength(4500);
+    // Every one cites the travel document by the laptop's id of it.
+    expect(got.filter((e) => JSON.parse(e.data).ref !== `src:${mine.id}#L3`)).toEqual([]);
+  }, 120_000);
+
   it("follows a source the other side has moved to another space, unless it was moved here later", async () => {
     await new Promise((r) => setTimeout(r, 20));
     createSpace(A, { id: "finance", name: "财务" });
@@ -166,5 +186,35 @@ describe("the snapshot a pull takes", async () => {
     expect(all<{ source_id: string }>(B.db, "select source_id from digest_done where job_id = 'dj1'")).toEqual([{ source_id: rules.id }]);
     expect(one<{ source_id: string }>(B.db, "select source_id from source_aliases where alias_id = ?", copy.id)?.source_id).toBe(rules.id);
     expect(one<{ deleted_at: string | null }>(B.db, "select deleted_at from sources where id = ?", copy.id)!.deleted_at).toBeTruthy();
+  }, 60_000);
+
+  it("keeps apart a source the other side moved away and a new one that came to the place it left", async () => {
+    const duty = importText(A, "handbook", { title: "值班表", text: "# 值班表\n\n周一小王，周二小林。", kind: "doc" });
+    const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
+    let taken = "";
+    try {
+      taken = readManifest(first.dbDir)!.takenAt!;
+      mergeLibrary(B, first);
+    } finally {
+      cleanupFetched(first);
+    }
+    expect(getSource(B, duty.id).spaceId).toBe("handbook");
+    await new Promise((r) => setTimeout(r, 20));
+    // The server files the old one elsewhere, and a new document is captured at the same address.
+    createSpace(A, { id: "ops", name: "运维" });
+    moveSource(A, duty.id, "ops", "旧表归运维");
+    A.db.exec("create temp table fresh_duty as select * from sources where id = '" + duty.id + "'");
+    run(A.db, "update temp.fresh_duty set id = 's0newdutyroster000001', space_id = 'handbook', title = '值班表（新）', text = '# 值班表（新）', updated_at = ?", new Date().toISOString());
+    A.db.exec("insert into sources select * from temp.fresh_duty; drop table temp.fresh_duty");
+    // One row per source in this table: taken for one source, the two collided.
+    for (const id of [duty.id, "s0newdutyroster000001"]) run(A.db, "insert into source_routes(source_id, origin_space, mode, reason) values(?, 'handbook', 'manual', '测试') on conflict(source_id) do nothing", id);
+    const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: taken } });
+    try {
+      mergeLibrary(B, fetched);
+    } finally {
+      cleanupFetched(fetched);
+    }
+    expect(all<{ id: string; space_id: string }>(B.db, "select id, space_id from sources where id in (?, 's0newdutyroster000001') and deleted_at is null order by title", duty.id)).toEqual([{ id: duty.id, space_id: "ops" }, { id: "s0newdutyroster000001", space_id: "handbook" }]);
+    expect(all<{ source_id: string }>(B.db, "select source_id from source_routes where source_id in (?, 's0newdutyroster000001') order by source_id", duty.id).map((r) => r.source_id).sort()).toEqual([duty.id, "s0newdutyroster000001"].sort());
   }, 60_000);
 });
