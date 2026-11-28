@@ -207,8 +207,23 @@ it("跟进派普通运行补跑的试验记进研究，小结已写完就重开�
   expect(filed.summary).toContain(worker.id);
   expect(s("summary").state).toBe("doing");
   expect(stageLog(app, item.id).some((l) => l.stageId === "summary" && l.toState === "pending" && l.note.includes(filed.id))).toBe(true);
-  expect(readLedger(app, { item: item.id, round: 1 }, s("summary").control.runId!)).toContain(filed.id);
   await expect(tool("supervisor", input)).rejects.toThrow("已经记成试验");
+
+  // A second one filed before the summary read the record waits for it; one filed after it read starts it again.
+  const late = async () => {
+    const w = createRun(app, { kind: "agent", title: "assistant：再补一个", input: { longTaskId: task.id }, userId: "owner" });
+    run(app.db, "update runs set status='done' where id=?", w.id);
+    return { w, text: await tool("supervisor", { ...input, run: w.id, object: `样本 ${w.id}` }) };
+  };
+  const summaryRun = s("summary").control.runId!;
+  expect((await late()).text).toContain("写时会一起归并");
+  expect(s("summary").control.runId).toBe(summaryRun);
+  expect(readLedger(app, { item: item.id, round: 1 }, summaryRun)).toContain(filed.id);
+  const after = await late();
+  expect(after.text).toContain("已经读过记录，重新开始");
+  expect(s("summary").state).toBe("doing");
+  expect(s("summary").control.runId).not.toBe(summaryRun);
+  expect(getRun(app, summaryRun).status).not.toBe("running");
 });
 
 it("跟进选了这一轮不跑以后补记的试验，归到研究最近的方向，跳过的小结照样重开", async () => {
