@@ -323,15 +323,30 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
       let next = Number((local.prepare(`select coalesce(max(id), 0) n from ${t.name}`).get() as { n: number }).n);
       const idMap = new Map<number, number>();
       idMaps.set(t.name, idMap);
+      // One lookup after another, each by an index: the row with the same sync key (the index on it
+      // leaves out the empty ones, so the lookup says so too), the one an earlier pull paired it with,
+      // then the natural key, which also recognises copies made before portable identities were
+      // introduced. As one statement joined with "or" none of the indexes was used, and every row
+      // taken read the whole table here: a hundred and fifty thousand recall records took hours.
+      const bySync = local.prepare(`select id, sync_key from ${t.name} where sync_key = ? and sync_key != '' limit 1`);
+      const paired = local.prepare("select local_key from pull_aliases where table_name = ? and remote_key = ?");
+      const natural = t.natural!.length === 1 && t.natural![0] === "sync_key" ? null : local.prepare(`select id, sync_key from ${t.name} where ${t.natural!.map((k) => `${k} is ?`).join(" and ")} limit 1`);
+      const renumber = remote.prepare(`update ${t.name} set id = ?, sync_key = ? where id = ?`);
       for (const row of all<Row>(remote, `select * from ${t.name} order by id`)) {
-        // Natural keys also recognise copies made before portable identities were introduced.
-        const have = local.prepare(`select id, sync_key from ${t.name} where sync_key = ? or sync_key = (select local_key from pull_aliases where table_name = ? and remote_key = ?) or (${t.natural!.map((k) => `${k} is ?`).join(" and ")}) limit 1`).get(row.sync_key, t.name, row.sync_key, ...t.natural!.map((k) => row[k])) as { id: number; sync_key: string } | undefined;
+        const key = String(row.sync_key ?? "");
+        let have = (key ? bySync.get(key) : undefined) as { id: number; sync_key: string } | undefined;
+        if (!have && key) {
+          const local_key = (paired.get(t.name, key) as { local_key: string } | undefined)?.local_key;
+          if (local_key) have = bySync.get(local_key) as typeof have;
+        }
+        have ??= natural?.get(...t.natural!.map((k) => row[k] as SQLInputValue)) as typeof have;
         if (have && have.sync_key !== row.sync_key) prepared.aliases.push([t.name, row.sync_key as string, have.sync_key]);
         const id = have?.id ?? ++next;
         idMap.set(Number(row.id), id);
-        remote.prepare(`update ${t.name} set id = ?, sync_key = ? where id = ?`).run(-Number(row.id), have?.sync_key ?? row.sync_key, row.id);
+        renumber.run(-Number(row.id), have?.sync_key ?? (row.sync_key as string), row.id as number);
       }
-      for (const [from, to] of idMap) remote.prepare(`update ${t.name} set id = ? where id = ?`).run(to, -from);
+      const settle = remote.prepare(`update ${t.name} set id = ? where id = ?`);
+      for (const [from, to] of idMap) settle.run(to, -from);
       if (t.name === "code_tasks") {
         // A finding's task, and a task's findings (already renumbered above), in local ids.
         for (const row of all<Row>(remote, "select id, task_id from review_findings where task_id is not null"))
