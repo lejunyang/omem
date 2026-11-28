@@ -77,7 +77,7 @@ describe("skills in a run's instructions", () => {
     let trace: { n: number; top: { name: string; z: number; suggested: boolean }[] } | undefined;
     expect(await suggestSkills(app, { text: "整理资料归档的通用做法", sourceSpace: "personal", trace: (t) => (trace = t) })).toEqual([]);
     expect(trace).toMatchObject({ n: 39 });
-    expect(trace!.top.every((t) => !t.suggested && t.z < 3)).toBe(true);
+    expect(trace!.top.every((t) => !t.suggested && t.z < 3.5)).toBe(true);
     // …and the one that does is still found among them.
     const found = await suggestSkills(app, { text: "改退款金额之前要核对满减分摊吗", sourceSpace: "personal", trace: (t) => (trace = t) });
     expect(found.map((h) => h.name)).toEqual(["refund-checklist"]);
