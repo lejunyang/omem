@@ -196,6 +196,21 @@ export function pauseImportedLongTasks(db: DatabaseSync) {
 }
 
 /** Mutate only the private snapshot, never the peer or existing local evidence. */
+/**
+ * The rows of a table a few thousand at a time, in rowid order. Two weeks of run events are millions of
+ * rows and more than a gigabyte of text: read in one piece, the merge ran out of memory. The caller may
+ * change the rows it was given (by rowid); it does not add any.
+ */
+function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): Generator<Row> {
+  const page = db.prepare(`select rowid as _rowid, ${fields} from ${table} where rowid > ? order by rowid limit ${size}`);
+  for (let last = Number.MIN_SAFE_INTEGER; ; ) {
+    const rows = page.all(last) as Row[];
+    if (!rows.length) return;
+    yield* rows;
+    last = Number(rows.at(-1)!._rowid);
+  }
+}
+
 export function prepareData(local: DatabaseSync, dir: string, paths: Map<string, string>): Prepared {
   const original = openDb(join(dir, "omem.db"));
   const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
@@ -218,9 +233,15 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
     for (const p of all<{ source_id: string; origin_space: string }>(remote, "select source_id, origin_space from source_locations")) earlier.set(p.source_id, [...(earlier.get(p.source_id) ?? []), p.origin_space]);
     const other = remote.prepare(`select 1 from sources where space_id = ? and uri = ? and id != ? and deleted_at is null${named ? " union all select 1 from pull_source_keys where space_id = ? and uri = ? and id != ?" : ""} limit 1`);
     const byId = local.prepare("select * from sources where id = ?");
+    // A source here that the other side has too, under the same id, is that one. It does not stand for
+    // another of theirs that now sits at its place: they moved it elsewhere and something new came
+    // there, and matched by place the two would become one source here (and collide wherever a table
+    // holds one row per source).
+    const theirs = remote.prepare(`select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""} limit 1`);
+    const taken = (s: Source, id: string) => s.id !== id && !!theirs.get(...(named ? [s.id, s.id] : [s.id]));
     const find = (id: string, space: string, uri: string) => {
       const here = lookup.get(space, uri) as Source | undefined;
-      if (here) return here;
+      if (here && !taken(here, id)) return here;
       // The same id first: that is certain. A place it left may by now hold the remains of another
       // source that was deleted there, which is not it.
       const same = byId.get(id) as Source | undefined;
@@ -229,7 +250,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         for (const origin of earlier.get(id) ?? []) {
           if (origin === space || other.get(...(named ? [origin, uri, id, origin, uri, id] : [origin, uri, id]))) continue;
           const there = lookup.get(origin, uri) as Source | undefined;
-          if (there && !there.deleted_at) { was = there; break; }
+          if (there && !there.deleted_at && !taken(there, id)) { was = there; break; }
         }
       if (was && !was.deleted_at) prepared.moves.push({ id: was.id, to: space });
       return was;
@@ -282,7 +303,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
     for (const t of pullTables) {
       const fields = columns(remote, t.name).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c));
       if (!fields.length) continue;
-      for (const row of all<Row>(remote, `select rowid as _rowid, ${fields.map((c) => `"${c.replaceAll('"', '""')}"`).join(",")} from ${t.name}`)) {
+      for (const row of paged(remote, t.name, fields.map((c) => `"${c.replaceAll('"', '""')}"`).join(","))) {
         const changes: [string, SQLInputValue][] = [];
         for (const c of fields) {
           const v = row[c];
@@ -343,7 +364,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         };
         for (const table of ["runs", "asks", "run_events"]) {
           const fields = columns(remote, table).filter((c) => ["input", "output", "context", "args", "data"].includes(c));
-          for (const row of all<Row>(remote, `select rowid as _rowid, ${fields.join(",")} from ${table}`))
+          for (const row of paged(remote, table, fields.join(",")))
             for (const field of fields) {
               if (typeof row[field] !== "string") continue;
               try {
