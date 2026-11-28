@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { normalizeSandbox, ownMounts, ownSandboxEnv } from "../src/agents/own-sandbox.ts";
 import { bwrapArgs } from "../src/agents/sandbox.ts";
+import { mountTargets } from "../src/agents/command-mounts.ts";
 
 it("normalizes grants and rejects ancestors, private data and system roots", () => {
   const dirs = (...writable: string[]) => normalizeSandbox({ mode: "prefer", writable, hidden: [] }, "/home/me", "/store/data", p => p);
@@ -34,4 +35,10 @@ it("reserves the temporary root and keeps its explicit child mounts", () => {
 it("retains login variables and replaces service credentials with turn-scoped access", () => {
   const env = ownSandboxEnv({ OPENAI_API_KEY: "login", OMEM_SERVICE_TOKEN: "service", CHAT_SECRET: "service", OMEM_TOKEN: "stale" }, { OMEM_TOKEN: "turn" }, ["CHAT_SECRET"]);
   expect(env).toEqual({ OPENAI_API_KEY: "login", TMPDIR: "/tmp", OMEM_TOKEN: "turn" });
+});
+
+it("lists where the command wrappers are mounted, so a read-only data view can give them mount points", () => {
+  expect(mountTargets(["--tmpfs", "/data/node_modules/sample", "--ro-bind", "/gate/sample", "/data/tools/sample", "--ro-bind", "/usr/bin/node", "/tmp/.omem-programs/node"]))
+    .toEqual(["/data/node_modules/sample", "/data/tools/sample", "/tmp/.omem-programs/node"]);
+  expect(mountTargets([])).toEqual([]);
 });

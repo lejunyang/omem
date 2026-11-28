@@ -116,3 +116,28 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
     }
   } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
+
+it.skipIf(!support.ok)("受保护的命令装在数据目录里时，只读视图给它留挂载点，运行照常启动 " + (support.reason ?? ""), async () => {
+  const { prepareRun } = await import("../src/agents/runner.ts");
+  const { revokeToolToken } = await import("../src/agents/tools.ts");
+  const home = mkdtempSync(join(tmpdir(), "data-gate-"));
+  const app = testApp(join(home, ".omem"));
+  const cwd = join(home, "project"), tools = join(app.home, "service", "tools", "sample-1");
+  for (const dir of [cwd, tools]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(tools, "sample-guard"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", tools + ":" + process.env.PATH);
+  app.config.agents.ownSandbox.mode = "require";
+  app.config.security.operationRules = [{ id: "sample", revision: 1, enabled: true, action: "deny", match: { kind: "command", executable: "sample-guard" } }];
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
+  try {
+    const box = prep.isolation.box!;
+    expect(box.dataView).toBeTruthy();
+    const child = launch("/bin/sh", ["-c", "sample-guard"], { cwd, ownSandbox: box, env: prep.mcp.env });
+    let errors = ""; child.stderr.on("data", b => errors += b);
+    // Before: bubblewrap could not make the wrapper's mount point inside the read-only view and nothing started.
+    const [code] = await once(child, "close");
+    expect(errors).not.toMatch(/Can't mkdir parents/);
+    expect(code, errors).toBe(126);
+  } finally { revokeToolToken(prep.token); vi.unstubAllEnvs(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
+}, 45000);
