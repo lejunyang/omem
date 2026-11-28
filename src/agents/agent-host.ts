@@ -69,8 +69,8 @@ function launcher(specPath: string) {
   process.exit(0);
 }
 
-function execute(command: HostCommand) {
-  const result = spawnSync(command.file, command.args, { encoding: "utf8", windowsHide: true });
+function execute(command: HostCommand, ...extra: string[]) {
+  const result = spawnSync(command.file, [...command.args, ...extra], { encoding: "utf8", windowsHide: true });
   if (result.status !== 0) throw new Error(result.error?.message ?? (result.stderr?.trim() || `退出码 ${result.status}`));
   return result.stdout.trim();
 }
@@ -78,7 +78,7 @@ function execute(command: HostCommand) {
 async function host(specPath: string) {
   const spec = JSON.parse(readFileSync(specPath, "utf8")) as HostSpec;
   rmSync(specPath, { force: true });
-  if (spec.lifecycle) execute(spec.lifecycle.adopt);
+  if (spec.lifecycle) execute(spec.lifecycle.adopt, String(process.pid));
   let client: Socket | null = null;
   let hadClient = false;
   /** live: omem is attached and the agent's output goes to it; attaching: omem is taking the turn back; detached: no omem. */
