@@ -218,6 +218,7 @@ function precheckSubject(app: App, user: string, kind: string) {
 const verdictSchema = z.object({
   action: z.enum(["allow", "approve", "deny", "log"]), title: z.string().max(300).optional(),
   reason: z.string().max(1000).optional(), approver: z.enum(["caller", "owner"]).optional(), key: z.string().min(1).max(1024).optional(),
+  remember: z.object({ setting: z.string().min(1).max(64), value: z.string().min(1).max(300).regex(/^\S+$/), label: z.string().min(1).max(40).optional() }).strict().optional(),
 }).strict().nullable();
 
 export async function judgeCredential(app: App, method: CredentialMethod, judge: NonNullable<CredentialCommand["judge"]>, call: CommandJudgeCall): Promise<CommandVerdict | null> {

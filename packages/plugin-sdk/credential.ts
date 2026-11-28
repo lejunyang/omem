@@ -48,7 +48,15 @@ type CommandMatch = {
   options?: Record<string, string | boolean>;
 };
 export type CommandJudgeCall = { command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null };
-export type CommandVerdict = { action: "allow" | "approve" | "deny" | "log"; title?: string; reason?: string; approver?: "caller" | "owner"; key?: string };
+export type CommandVerdict = {
+  action: "allow" | "approve" | "deny" | "log"; title?: string; reason?: string; approver?: "caller" | "owner"; key?: string;
+  /**
+   * With `approve`: the approval card also offers "以后不再审批" (or `label`). Choosing it adds `value` (one word,
+   * no spaces) on its own line to this plugin's text setting `setting` of the person whose call was judged, so
+   * the judge can let such calls through from then on; the person sees and edits the list in the plugin's settings.
+   */
+  remember?: { setting: string; value: string; label?: string };
+};
 /** One command-line tool the credential provides. */
 export type CredentialCommand = {
   name: string;

@@ -47,6 +47,18 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
     for (const answer of [null, { action: "allow" }, { action: "log" }] as const) {
       judge.mockReturnValue(answer); expect((await call("read", "fixture")).decision).toBe("allow");
     }
+    // The card shows the call (secrets masked) and offers "以后不再审批" when the judge says where to remember it.
+    judge.mockReturnValue({ action: "approve", key: "Update", approver: "caller", remember: { setting: "interfaceWhitelist", value: "sample.Update" } });
+    const remembered = commandGate(app, ctx, { command: name, args: ["call", "Update", "--token", "abc123"], cwd: app.home });
+    const card = await pending();
+    expect(card.question).toContain("sample call Update --token '[REDACTED]'");
+    expect(card.question).not.toContain("abc123");
+    expect(card.question).not.toContain("参数摘要");
+    expect(card.options.map(o => o.label)).toEqual(["只这一次", "本轮对同一对象放行", "以后不再审批"]);
+    await answerAsk(app, card.id, { by: "owner", approved: true, choice: 2 });
+    expect((await remembered).decision).toBe("allow");
+    // The fixture is not a loaded plugin: the entry cannot be saved, and the run says so.
+    await vi.waitFor(() => expect(JSON.stringify(app.db.prepare("select data from run_events where run_id=?").all(runId))).toContain("没记住"));
     judge.mockRejectedValue(new Error("test"));
     const failed = call("other", "one");
     const fallback = await pending();
