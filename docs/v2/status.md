@@ -6,6 +6,7 @@
 | 能力 | 状态 | 入口 |
 | --- | --- | --- |
 | 本机登录沙箱的身份 HOME 层和资料视图 | 已实现。缓存随身份层保留；允许清空指定层，网页在 设置 → 安全 → 运行的沙箱 的“主目录的改动”列出各层大小、可清空。跨设备拉取的仓库副本单独登记空间归属。资料按空间、运行及原件授权只读开放，能力不足时记录回退原因。 | `agents/sandbox-home.ts`、`agents/sandbox-data.ts`、`scripts/sandbox-view.py` |
+| Linux 本人沙箱随 ACP 一轮接回 | 本机 Linux 临时 HOME/store 真实挂载验收 3/3 通过：接回后退出、断线退出、宿主被 SIGKILL。前两种由宿主合回 HOME、显式卸载独立会话中的 FUSE 视图，非空收尾提示经 `.status` 文件记入运行。强杀后扫描只卸载持有者 PID 已消失的视图，丢弃未合回的层。 | `test/hosted-sandbox.test.ts` · [沙箱验收](acceptance.md#linux-本人沙箱) · [重启保持](restart-hold.md) · [日常沙箱](sandbox-everyday.md) |
 | 长任务自动跟进。研究、达到门槛的编码交办和多 Agent 工作按来源接入固定 AI。原会话可退出，进度卡可编辑任务书，设置按三类分别控制。 | 已实现；研究正常完成后可按新目标再开跟进；退出过或开关关着时，研究可在流程块“交给跟进”（`POST /api/items/:id/flow/follow`，`test/studies.test.ts`）。研究与编码均已用真实 Agent 跑完隔离样例（2026-11-28） | `src/agents/auto-follow.ts`、`src/agents/supervisor-report.ts` |
 | 跟进研究时计划外的试验和等本人确认的方案。跟进派普通运行做的试验用 `record_follow_trial` 记进研究（归最近的方向和当前轮次），这一轮小结已写完或跳过时宿主重开小结归并；交办的方案在等本人确认时列在进度卡“等你确认的方案”，方案卡发出和确认时进度卡更新，跟进下一轮的材料里也有。 | 已实现（2026-11-29），`test/studies.test.ts`、`test/supervisor.test.ts`；没用真实模型跑过 | `src/studies/service.ts`、`src/agents/supervisor-report.ts`、`src/designs/work.ts` |
 | 长任务跟进入口：斜杠命令和主助手共用创建接口。创建任务和更换 AI 的命令与 /topic 共用 AI 解析，按发起人识别别名、密钥、设备和组。可在任务话题查看进展、暂停、继续、加时、换 AI 和结束，也可从其他会话转达补充。发起人在飞书群工作话题可直接发命令和补充，斜杠开头的接口路径也会逐字记入并立即唤醒。话题命令、HTTP 和卡片按钮共用进度卡刷新，暂停后可在原卡继续，结束后收起按钮。 | 已实现（2026-11-28） | `src/agents/supervisor-command.ts`、`src/agents/tools.ts`、`test/supervisor-entry.test.ts` |
