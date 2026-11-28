@@ -167,6 +167,7 @@ async function main() {
       declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, writable: !!def.setStatus });
     },
     metricProvider: unsupported("指标数据源"),
+    ciProvider: unsupported("CI 提供者"),
     object(def) {
       validateObject(def);
       if (objects.has(def.kind)) throw new Error(`对象类型重复注册：${def.kind}`);
