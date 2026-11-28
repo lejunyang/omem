@@ -81,7 +81,9 @@ function connect(p: Provider) {
   location.href = `/api/auth/${p.id}/start?${q}`;
 }
 const granted = computed(() => route.query.granted === "1");
-const askedProviderOf = (sess: Session) => [...sess.login.providers, ...(sess.login.primary ? [sess.login.primary] : [])].find((p) => p.id === askedProvider.value) ?? null;
+// A platform people only connect (GitHub through the connect plugin) is not on the login list: the account page's list has it.
+const connectable = ref<Provider | null>(null);
+const askedProviderOf = (sess: Session) => [...sess.login.providers, ...(sess.login.primary ? [sess.login.primary] : [])].find((p) => p.id === askedProvider.value) ?? connectable.value;
 async function useToken() {
   const t = (await promptDialog("使用访问令牌", { message: "在运行 omem 的机器上执行 omem user token <用户>，把令牌粘贴到这里。", placeholder: "令牌", okText: "保存" }))?.trim();
   if (!t) return;
@@ -97,6 +99,15 @@ onMounted(async () => {
     for (const p of [...s.value.login.providers, ...(s.value.login.primary ? [s.value.login.primary] : [])]) {
       const known = new Set((p.features ?? []).map((f) => f.id));
       picked.value[p.id] ??= p.id === askedProvider.value ? askedFeatures.value.filter((f) => known.has(f)) : [];
+    }
+    if (asking.value && s.value.user?.status === "active" && !picked.value[askedProvider.value]) {
+      const c = await get<{ available: Provider[] }>("/api/auth/connections").catch(() => null);
+      const p = c?.available.find((x) => x.id === askedProvider.value) ?? null;
+      if (p) {
+        connectable.value = p;
+        const known = new Set((p.features ?? []).map((f) => f.id));
+        picked.value[p.id] = askedFeatures.value.filter((f) => known.has(f));
+      }
     }
     // Already in (and allowed): nothing to do here, unless a link asks for an authorization or reports one.
     if (s.value.user?.status === "active" && !s.value.restricted && !error.value && !asking.value && !granted.value) await router.replace(back.value);
@@ -134,7 +145,7 @@ onMounted(async () => {
 
       <template v-else-if="s.user && s.user.status === 'active' && granted">
         <h2>已授权</h2>
-        <p class="muted">新授权的功能已经生效。助手刚才因为没有授权没做成的事会自动接着做，回到飞书看结果就行。</p>
+        <p class="muted">新授权的功能已经生效。助手刚才因为没有授权没做成的事会自动接着做，回到原来的对话看结果就行。</p>
         <div class="row"><router-link class="btn primary" to="/">进入 omem</router-link></div>
       </template>
 
