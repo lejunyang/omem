@@ -104,15 +104,15 @@ export function skillSuggestReady(app: App): boolean {
 
 export type SkillHit = { name: string; description: string; group?: string; score: number };
 /** How the skills scored against one text, kept on the run (a `skills` event) to see why something was or was not suggested. */
-export type SkillTrace = { n: number; mean: number; sd: number; threshold: number; top: { name: string; score: number; z: number; suggested: boolean }[] };
+export type SkillTrace = { n: number; mean: number; sd: number; threshold: number; standout: number; top: { name: string; score: number; z: number; suggested: boolean }[] };
 
 /**
  * With dozens of skills some description is always the least far from any text, and a model that
  * scores everything high (bge-m3) puts that one past any fixed threshold. So a skill must also stand
- * out from the others for this text: this many standard deviations above the mean score of all of
- * them. Fewer skills than STANDOUT_MIN have no distribution to stand out from; the threshold decides.
+ * out from the others for this text: `agents.skillSuggest.standout` standard deviations above the
+ * mean score of all of them. Fewer skills than STANDOUT_MIN have no distribution to stand out from;
+ * the threshold decides.
  */
-const STANDOUT = 3;
 const STANDOUT_MIN = 30;
 
 /**
@@ -144,11 +144,11 @@ export async function suggestSkills(app: App, input: { text: string; sourceSpace
   const sd = Math.sqrt(scored.reduce((a, x) => a + (x.score - mean) ** 2, 0) / scored.length);
   for (const x of scored) x.z = sd > 0 ? (x.score - mean) / sd : 0;
   scored.sort((a, b) => b.score - a.score);
-  const stands = (x: { z: number }) => scored.length < STANDOUT_MIN || x.z >= STANDOUT;
+  const stands = (x: { z: number }) => scored.length < STANDOUT_MIN || x.z >= cfg.standout;
   const hits = scored.filter((x) => !input.exclude?.has(x.name) && x.score >= cfg.threshold && stands(x)).slice(0, cfg.limit);
   const picked = new Set(hits.map((h) => h.name));
   const round = (n: number) => Math.round(n * 1000) / 1000;
-  input.trace?.({ n: scored.length, mean: round(mean), sd: round(sd), threshold: cfg.threshold, top: scored.slice(0, 6).map((x) => ({ name: x.name, score: round(x.score), z: Math.round(x.z * 10) / 10, suggested: picked.has(x.name) })) });
+  input.trace?.({ n: scored.length, mean: round(mean), sd: round(sd), threshold: cfg.threshold, standout: cfg.standout, top: scored.slice(0, 6).map((x) => ({ name: x.name, score: round(x.score), z: Math.round(x.z * 10) / 10, suggested: picked.has(x.name) })) });
   return hits.map(({ z: _z, ...h }) => h);
 }
 

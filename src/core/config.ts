@@ -650,8 +650,11 @@ export const configSchema = z.object({
        * standing instructions list the others by name only (agents/skill-suggest.ts). Needs a vector
        * model; without one, or while off, every run gets the whole directory. `threshold`: the cosine a
        * skill's description must reach (0.55 on bge-small-zh keeps about nine in ten related ones).
+       * `standout`: with thirty skills or more, how many standard deviations above the mean score of all
+       * of them it must also be (some description is always the least far; 3.5 lets a chance one through
+       * for about one text in ten among a few hundred skills).
        */
-      skillSuggest: z.object({ enabled: z.boolean().default(true), limit: z.number().int().min(1).max(10).default(4), threshold: z.number().min(0).max(1).default(0.55) }).default({ enabled: true, limit: 4, threshold: 0.55 }),
+      skillSuggest: z.object({ enabled: z.boolean().default(true), limit: z.number().int().min(1).max(10).default(4), threshold: z.number().min(0).max(1).default(0.55), standout: z.number().min(0).max(8).default(3.5) }).default({ enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }),
       /**
        * Members' runs on a backend that can use their own account (docs/v2/agent-accounts.md), when
        * they have not logged in to it: `owner` borrows the owner's login (as before), `own` fails the
@@ -662,7 +665,7 @@ export const configSchema = z.object({
       accountsDefault: z.enum(["owner", "own", "own-or-other"]).default("owner"),
       accounts: z.record(z.string(), z.enum(["owner", "own", "own-or-other"])).default({}),
     })
-    .default(() => ({ cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55 }, accountsDefault: "owner" as const, accounts: {}, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.

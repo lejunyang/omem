@@ -116,6 +116,9 @@ function removeCompare(i: number) {
       <SetRow label="技能的相似度门槛" hint="0.3–0.9；越高带得越少。名字看着对得上的技能，Agent 仍可以自己去读" :off="!config.agents.skillSuggest.enabled">
         <input class="input set-num" type="number" inputmode="decimal" min="0.3" max="0.9" step="0.025" aria-label="技能的相似度门槛" :value="config.agents.skillSuggest.threshold" @change="(e) => saveSkillSuggest({ threshold: num(e, 0.3, 0.9, 0.55) })" />
       </SetRow>
+      <SetRow label="要比别的技能明显更近" hint="0–8；技能有 30 个以上时，分数还要比全部技能的平均分高出这么多个标准差，越高带得越少，0 是只看门槛" :off="!config.agents.skillSuggest.enabled">
+        <input class="input set-num" type="number" inputmode="decimal" min="0" max="8" step="0.25" aria-label="要比别的技能明显更近" :value="config.agents.skillSuggest.standout" @change="(e) => saveSkillSuggest({ standout: num(e, 0, 8, 3.5) })" />
+      </SetRow>
       <SetRow label="每次最多带几个技能" hint="1–10" :off="!config.agents.skillSuggest.enabled">
         <input class="input set-num" type="number" min="1" max="10" aria-label="每次最多带几个技能" :value="config.agents.skillSuggest.limit" @change="(e) => saveSkillSuggest({ limit: intIn(e, 1, 10, 4) })" />
       </SetRow>
