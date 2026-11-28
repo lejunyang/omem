@@ -67,6 +67,23 @@ describe("skills in a run's instructions", () => {
     expect(await prepareSkillVectors(app)).toBe(true);
     expect(skillSuggestReady(app)).toBe(true);
 
+    // A long description is cut in the suggestion: the whole text is one read_skill away.
+    expect(skillBlock([{ name: "long-one", description: "很".repeat(200), score: 0.9 }])).toContain(`- long-one：${"很".repeat(120)}…`);
+
+    // With dozens of skills one is always the least far: a suggestion must also stand out from the rest.
+    for (let i = 10; i < 45; i++) saveSkill(app, { name: `filing-${i}`, description: `整理资料归档的通用做法 ${i}`, body: "1. 归档。" }, "user");
+    expect(await prepareSkillVectors(app)).toBe(true);
+    app.config.agents.skillSuggest.threshold = 0.3;
+    let trace: { n: number; top: { name: string; z: number; suggested: boolean }[] } | undefined;
+    expect(await suggestSkills(app, { text: "整理资料归档的通用做法", sourceSpace: "personal", trace: (t) => (trace = t) })).toEqual([]);
+    expect(trace).toMatchObject({ n: 39 });
+    expect(trace!.top.every((t) => !t.suggested && t.z < 3)).toBe(true);
+    // …and the one that does is still found among them.
+    const found = await suggestSkills(app, { text: "改退款金额之前要核对满减分摊吗", sourceSpace: "personal", trace: (t) => (trace = t) });
+    expect(found.map((h) => h.name)).toEqual(["refund-checklist"]);
+    expect(trace!.top[0]).toMatchObject({ name: "refund-checklist", suggested: true });
+    app.config.agents.skillSuggest.threshold = 0.55;
+
     app.config.agents.skillSuggest.enabled = false;
     expect(skillSuggestReady(app)).toBe(false);
     expect(await suggestSkills(app, { text: "改退款金额之前要核对满减分摊吗", sourceSpace: "personal" })).toEqual([]);
