@@ -103,36 +103,62 @@ export function skillSuggestReady(app: App): boolean {
 }
 
 export type SkillHit = { name: string; description: string; group?: string; score: number };
+/** How the skills scored against one text, kept on the run (a `skills` event) to see why something was or was not suggested. */
+export type SkillTrace = { n: number; mean: number; sd: number; threshold: number; top: { name: string; score: number; z: number; suggested: boolean }[] };
 
 /**
- * The skills closest to `text`, at most `agents.skillSuggest.limit`, each at or above its threshold;
- * empty when nothing is close (an unrelated message costs nothing). `exclude`: skills the run was
- * already told about with their descriptions, or suggested earlier in the same session.
+ * With dozens of skills some description is always the least far from any text, and a model that
+ * scores everything high (bge-m3) puts that one past any fixed threshold. So a skill must also stand
+ * out from the others for this text: this many standard deviations above the mean score of all of
+ * them. Fewer skills than STANDOUT_MIN have no distribution to stand out from; the threshold decides.
  */
-export async function suggestSkills(app: App, input: { text: string; sourceSpace: string; exclude?: ReadonlySet<string>; outside?: ReadonlySet<string> }): Promise<SkillHit[]> {
+const STANDOUT = 3;
+const STANDOUT_MIN = 30;
+
+/**
+ * The skills closest to `text`, at most `agents.skillSuggest.limit`, each at or above its threshold
+ * and standing out from the rest; empty when nothing is (an unrelated message costs nothing).
+ * `exclude`: skills the run was already told about with their descriptions, or suggested earlier in
+ * the same session.
+ */
+export async function suggestSkills(app: App, input: { text: string; sourceSpace: string; exclude?: ReadonlySet<string>; outside?: ReadonlySet<string>; trace?: (t: SkillTrace) => void }): Promise<SkillHit[]> {
   const cfg = app.config.agents.skillSuggest;
   const model = cfg.enabled ? embeddingId(app.config) : null;
   const text = input.text.trim();
   if (!model || text.length < 4) return [];
   const st = stateOf(app, model);
-  const list = candidates(app, input.outside).filter((c) => !input.exclude?.has(c.name) && st.vectors.has(c.hash));
-  if (!list.length) return [];
+  const list = candidates(app, input.outside).filter((c) => st.vectors.has(c.hash));
+  if (!list.some((c) => !input.exclude?.has(c.name))) return [];
   const q = await embedQuery(app, text, "query", undefined, [input.sourceSpace]);
   if (!q) return [];
-  const hits: SkillHit[] = [];
+  const scored: (SkillHit & { z: number })[] = [];
   for (const c of list) {
     const v = st.vectors.get(c.hash)!;
     if (v.length !== q.length) continue;
     let s = 0;
     for (let i = 0; i < v.length; i++) s += v[i] * q[i];
-    if (s >= cfg.threshold) hits.push({ name: c.name, description: c.description, group: c.group, score: s });
+    scored.push({ name: c.name, description: c.description, group: c.group, score: s, z: 0 });
   }
-  return hits.sort((a, b) => b.score - a.score).slice(0, cfg.limit);
+  if (!scored.length) return [];
+  const mean = scored.reduce((a, x) => a + x.score, 0) / scored.length;
+  const sd = Math.sqrt(scored.reduce((a, x) => a + (x.score - mean) ** 2, 0) / scored.length);
+  for (const x of scored) x.z = sd > 0 ? (x.score - mean) / sd : 0;
+  scored.sort((a, b) => b.score - a.score);
+  const stands = (x: { z: number }) => scored.length < STANDOUT_MIN || x.z >= STANDOUT;
+  const hits = scored.filter((x) => !input.exclude?.has(x.name) && x.score >= cfg.threshold && stands(x)).slice(0, cfg.limit);
+  const picked = new Set(hits.map((h) => h.name));
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  input.trace?.({ n: scored.length, mean: round(mean), sd: round(sd), threshold: cfg.threshold, top: scored.slice(0, 6).map((x) => ({ name: x.name, score: round(x.score), z: Math.round(x.z * 10) / 10, suggested: picked.has(x.name) })) });
+  return hits.map(({ z: _z, ...h }) => h);
 }
+
+/** A suggestion says what the skill is for; the whole description is one read_skill away. */
+const DESCRIPTION_CHARS = 120;
+const brief = (text: string) => (text.length > DESCRIPTION_CHARS ? `${text.slice(0, DESCRIPTION_CHARS)}…` : text);
 
 /** The block a turn (or a task) carries; empty when nothing was close. */
 export function skillBlock(hits: SkillHit[], about: "这条消息" | "这次任务" = "这条消息"): string {
   if (!hits.length) return "";
-  const lines = hits.map((h) => `- ${h.name}${h.group ? `（分组 ${h.group}）` : ""}：${h.description}`);
+  const lines = hits.map((h) => `- ${h.name}${h.group ? `（分组 ${h.group}）` : ""}：${brief(h.description)}`);
   return `## 可能用得上的技能\n\n按${about}自动找到的，只供参考：不相关就忽略；要用就先 read_skill 读全文再照做。\n\n${lines.join("\n")}`;
 }

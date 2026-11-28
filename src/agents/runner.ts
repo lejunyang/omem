@@ -1187,7 +1187,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   }
   // …and the skills close to it, whose descriptions its instructions left out (skill-suggest.ts).
   const skillHits = base.skillSuggest
-    ? await suggestSkills(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpace: base.skillSuggest.sourceSpace, exclude: new Set(base.skillSuggest.told), outside: base.skillSuggest.outside }).catch((e) => {
+    ? await suggestSkills(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpace: base.skillSuggest.sourceSpace, exclude: new Set(base.skillSuggest.told), outside: base.skillSuggest.outside,
+        trace: (t) => { if (input.runId && !input.shadow) addRunEvent(app, input.runId, "skills", { about: "task", ...(input.checkName || input.spec?.name ? { who: input.checkName ?? input.spec?.name } : {}), ...t }); } }).catch((e) => {
         console.warn("[omem] 给任务带上相近的技能失败：", (e as Error).message);
         return [];
       })
