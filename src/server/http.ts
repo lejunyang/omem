@@ -2267,6 +2267,18 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
     return (await import("../agents/code.ts")).queueMoveToTarget(app, id, who(req), body.mode);
   });
+  // CI of what the delegation pushed (agents/code-ci.ts): its watches, and look again / stop / fix once more.
+  server.get("/api/runs/:id/ci", async (req) => {
+    const m = await import("../agents/code-ci.ts");
+    const user = who(req);
+    return { watches: m.ciWatchesFor(app, user, { runId: (req.params as { id: string }).id }, scopeFor(app, user, null)) };
+  });
+  server.post("/api/runs/:id/ci", async (req) => {
+    const b = q(z.object({ action: z.enum(["recheck", "stop", "fix"]), watch: z.string().optional() }), req.body);
+    const m = await import("../agents/code-ci.ts");
+    const user = who(req);
+    return m.ciAction(app, user, { runId: (req.params as { id: string }).id }, b.action, scopeFor(app, user, null), b.watch);
+  });
   server.post("/api/runs/:id/discard", async (req) => {
     discardCodeRun(app, (req.params as { id: string }).id);
     return { ok: true };

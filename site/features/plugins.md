@@ -85,7 +85,7 @@ settings:
 
 - **接收外部 Webhook 事件**：插件声明回调后，在 **设置 → 插件** 一键生成密钥与回调地址。支持“先落库再按发送方协议返回固定应答”、按投递 ID 自动幂等去重（同一 ID 正文不同报 `409` 冲突）以及失败有限重试。
 - **自定义通知出口与聊天渠道**：插件可注册新的**通知出口**（按紧急程度投递提问、提醒或审批，并将用户的点选带回原会话）和新的**聊天渠道**（如 Matrix，走 omem 统一收件箱与身份绑定）。
-- **外部事项、评审同步与语音流**：通过 `api.subscribe` / `api.itemProvider` / `api.reviewProvider` / `api.metricProvider` 双向同步外部 Issue、把代码评审问题发为 PR 行内评论、定时推送业务指标；声明 `voice: true` 或 `streams` 即可在页面内调用全双工语音模型或通过 WebSocket 实时推流。
+- **外部事项、评审同步与语音流**：通过 `api.subscribe` / `api.itemProvider` / `api.reviewProvider` / `api.metricProvider` / `api.ciProvider` 双向同步外部 Issue、把代码评审问题发为 PR 行内评论、定时推送业务指标、在交办推送后读 CI 结果；声明 `voice: true` 或 `streams` 即可在页面内调用全双工语音模型或通过 WebSocket 实时推流。
 
 ## 4. 开发调试与安全隔离边界
 

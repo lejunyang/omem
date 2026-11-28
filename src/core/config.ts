@@ -573,6 +573,21 @@ export const configSchema = z.object({
       workBoard: z.object({ concurrency: z.number().int().min(1).max(6).default(3), deadlineMinutes: z.number().int().positive().default(30) }).default({ concurrency: 3, deadlineMinutes: 30 }),
       autoAdvance: z.object({ turns: z.number().int().min(0).max(50).default(6), codeRounds: z.number().int().min(1).max(20).default(3), codeRoundsMax: z.number().int().min(1).max(50).default(12), taskLoop: z.boolean().default(true), parallelCoders: z.number().int().min(0).max(8).default(3), preCheck: z.boolean().default(true) }).default({ turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }),
       /**
+       * After a delegation's branch is pushed (agents/code-ci.ts): watch the commit's CI through a
+       * plugin's CI provider. A failure goes back to the same work as a task (or a follow-on delegation on
+       * the same branch once it was confirmed), at most `maxFixRounds` times on one line of pushes; then,
+       * or when it does not look like the code, the owner is asked. `redeliver`: `ask` leaves the fixed
+       * work to the owner's confirm as usual; `auto` pushes a CI fix again by itself, only on a branch the
+       * owner already had pushed. `timeoutMinutes`: give up waiting; `noneAfterMinutes`: no checks this long, no CI.
+       */
+      codeCi: z.object({
+        enabled: z.boolean().default(true),
+        maxFixRounds: z.number().int().min(0).max(10).default(3),
+        redeliver: z.enum(["ask", "auto"]).default("ask"),
+        timeoutMinutes: z.number().int().min(5).max(1440).default(180),
+        noneAfterMinutes: z.number().int().min(1).max(120).default(10),
+      }).default({ enabled: true, maxFixRounds: 3, redeliver: "ask", timeoutMinutes: 180, noneAfterMinutes: 10 }),
+      /**
        * How many runs one model of one source takes at a time (`perModel`, or a `limits` entry for a
        * source / model; 0 = do not use it). A role run whose model is full takes the first free one of
        * its other configured backends (roleModels) and the fallbacks, else waits.
@@ -665,7 +680,7 @@ export const configSchema = z.object({
       accountsDefault: z.enum(["owner", "own", "own-or-other"]).default("owner"),
       accounts: z.record(z.string(), z.enum(["owner", "own", "own-or-other"])).default({}),
     })
-    .default(() => ({ cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.

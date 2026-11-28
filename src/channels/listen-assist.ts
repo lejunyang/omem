@@ -33,7 +33,7 @@ const lane = (id: string) => `listen-assist:${id}`;
 const key = (id: string) => `listen_assist:${id}`;
 
 /** What the run may not use: no coding, posting, rules or watches of its own, and no notifications (the host keeps what it hands in). */
-export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "save_rule", "set_chat_watch", "lark_send", "lark_card", "lark_write", "lark_invite", "run_agent", "notify", ...(mode === "suggest" ? ["metric_define", "metric_record"] : [])];
+export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "lark_write", "lark_invite", "run_agent", "notify", ...(mode === "suggest" ? ["metric_define", "metric_record"] : [])];
 
 /** The latest change on the line or under it, as the item's own `updated_at` does not move when a work item does. */
 function lastMoved(app: App, item: Item) {

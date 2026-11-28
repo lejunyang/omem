@@ -113,6 +113,8 @@ export const manifestSchema = z.object({
       reranker: z.boolean().default(false),
       embedder: z.boolean().default(false),
       metricProvider: z.boolean().default(false),
+      /** CI status of pushed commits (`api.ciProvider`, agents/code-ci.ts). */
+      ciProvider: z.boolean().default(false),
       write: z.boolean().default(false),
       connectors: z.array(z.string()).default([]),
       platforms: z.array(z.string()).default([]),
@@ -121,7 +123,7 @@ export const manifestSchema = z.object({
       credential: z.boolean().default(false),
       agentLogin: z.array(z.string()).default([]),
     })
-    .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
+    .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, ciProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
 }).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {

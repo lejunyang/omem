@@ -400,10 +400,10 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "POST code-here", "GET review-sync", "POST review-sync/publish", "POST review-sync/resolve", "POST review-sync/refresh", "GET apply-targets", "POST apply", "GET branch", "POST branch", "POST sync", "GET git", "POST git", "POST move-to-target", "POST discard",
       "GET tasks", "POST tasks", "POST review-again", "POST tasks/:seq", "POST revert", "POST work", "GET file-at", "GET task-diff", "GET reviews", "GET latest-state",
       "PUT findings/:fid", "PUT findings/:fid/suggestion", "PUT findings/:fid/external", "POST rereview", "GET prior", "GET inherited-split", "PUT findings-fixed", "POST change-points", "GET same-branch", "POST fix", "POST notes",
-      "PUT round-review", "GET file", "GET file/raw", "GET blob",
+      "PUT round-review", "GET file", "GET file/raw", "GET blob", "GET ci", "POST ci",
     ].map((r) => {
       const [m, p] = r.split(" ");
-      const read = m === "GET" && (p === "tasks" ? "code.work.view" : ["reviews", "task-diff"].includes(p) ? "code.review.view" : null);
+      const read = m === "GET" && (p === "tasks" || p === "ci" ? "code.work.view" : ["reviews", "task-diff"].includes(p) ? "code.review.view" : null);
       return [`${m} /api/runs/:id/${p}`, read ? cap(read, "run:p.id") : CODE];
     }),
   ),
