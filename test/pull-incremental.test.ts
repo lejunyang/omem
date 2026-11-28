@@ -188,6 +188,16 @@ describe("the snapshot a pull takes", async () => {
     expect(one<{ deleted_at: string | null }>(B.db, "select deleted_at from sources where id = ?", copy.id)!.deleted_at).toBeTruthy();
   }, 60_000);
 
+  it("looks a row's sync key up by its index, not by reading the whole table for every row", async () => {
+    const { knownBySyncKey } = await import("../src/core/pull.ts");
+    // The tables whose rows carry a sync key and are large on a real library.
+    for (const table of ["lark_messages", "source_routes", "memory_recalls"]) {
+      const plan = all<{ detail: string }>(B.db, `explain query plan select 1 from ${table} x where 1${knownBySyncKey(table)}`).map((p) => p.detail);
+      expect(plan.some((p) => /^SEARCH k USING .*INDEX/.test(p)), `${table}: ${plan.join(" | ")}`).toBe(true);
+      expect(plan.some((p) => /^SCAN k/.test(p)), `${table}: ${plan.join(" | ")}`).toBe(false);
+    }
+  });
+
   it("keeps apart a source the other side moved away and a new one that came to the place it left", async () => {
     const duty = importText(A, "handbook", { title: "值班表", text: "# 值班表\n\n周一小王，周二小林。", kind: "doc" });
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
