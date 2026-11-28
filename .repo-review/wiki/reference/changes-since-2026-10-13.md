@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 命令审批卡片显示完整调用，插件判定可选“以后不再审批”（2026-11-29）
+
+- 原来插件判定（`judge`）的命令，卡片上的命令行用的是规则匹配到的子命令，判定类规则没有子命令，于是只剩程序名和参数摘要，审批人看不到在调什么。现在 `gateOperation` 把 `shownArgv(op.argv)`（`src/agents/command-args.ts`：沿用 `remote/redact.ts` 的敏感名，再加 jwt、accesskey 等；参数、请求头、赋值、JSON、地址、JWT、像密钥的长串）放进授权上下文的 `shown`，网页问题、飞书卡片、`command.ask` / `command.approve` 运行事件和唤醒提示都用它；有 `shown` 时不再显示参数摘要。
+- 判定新增 `remember: { setting, value, label? }`（`credentials.ts` 的 schema、SDK 的 `CommandVerdict`）。卡片在“只这一次”“本轮对同一对象放行”之后加“以后不再审批”，`rememberChoice` 记它的序号，飞书按钮的值按序号对应 approve / run / always。选它：本次按 once 放行，`rememberJudged` 用 `withEntry` 把 value 加进被判定者的插件文字设置（`savePluginSettings`），写审计 `operation.remember`；失败只记运行事件。审批人或本人才能选。
+
 ## 规则以成员身份运行：任何同意过的成员、为成员做（2026-11-29）
 
 - **不用列名**：Agent 动作的 `runAsAnyone`（只有本人能打开）不预先问人；运行第一次 `act_as` 某人（id、飞书 open_id 或唯一的名字）时私聊发同意卡片并跳过他，问过的人进规则页名单。`src/rules/run-as.ts` 的 `switchIdentity`、`runAsOf`、`syncRunAs`。
