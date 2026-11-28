@@ -67,6 +67,7 @@ export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>
     await checked(cwd, ["-c", "remote." + scope.pushRemote + ".mirror=false", "-c", "push.followTags=false", "push", "--no-force", "--no-follow-tags", "--recurse-submodules=no", scope.pushRemote, `${commit}:refs/heads/${branch}`]);
     run(app.db, `insert into study_pushes(id,item_id,trial_id,repo,remote,branch,"commit",note,run_id,round,flow_started_at,at) values(?,?,?,?,?,?,?,?,?,?,?,?)`, newId("sp"), item.id, t.id, repo, scope.pushRemote, branch, commit, input.note, r.id, f.round, f.startedAt, now());
     run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), user, "study.push", item.id, JSON.stringify({ item: item.id, trial: t.id, repo, remote: scope.pushRemote, branch, commit, run: runId, note: input.note, success: true }));
+    (await import("../agents/code-ci.ts")).watchPushLater(app, { userId: user, runId, pushed: [{ space: repo, branch, head: commit, remote: scope.pushRemote }], manual: true });
     return `已推送到 ${scope.pushRemote} ${branch}，提交 ${commit}`;
   } catch (e) {
     run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), user, "study.push", item.id, JSON.stringify({ item: item.id, trial: t.id, repo, remote: scope.pushRemote, branch, commit, run: runId, note: input.note, success: false, error: (e as Error).message }));

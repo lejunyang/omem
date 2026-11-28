@@ -6686,6 +6686,32 @@ def({
   },
 });
 
+def({
+  name: "code_ci",
+  description: "推送之后的 CI（宿主在交办推送后自动盯，结果也写在交办的运行事件和 read_run 里）。按 run_id（交办的任一轮）或 space + branch 定位。action：status 看现在的状态、各项检查和失败摘要；recheck 马上再查一次（没盯上的推送开始盯）；stop 不再盯；fix 失败后再交回去修一轮（交办开着就加修改项，已确认推送就在同一分支发起修复交办）。fix 和 stop 只在本人要求，或你负责跟进这次交办时用。",
+  write: true,
+  schema: z.object({
+    action: z.enum(["status", "recheck", "stop", "fix"]),
+    run_id: z.string().optional().describe("交办的运行 id（任一轮都行）"),
+    space: z.string().optional().describe("仓库空间 id；不给 run_id 时和 branch 一起用"),
+    branch: z.string().max(200).optional(),
+    watch_id: z.string().optional().describe("只处理这一条（status 列出的 ci 开头的 id）"),
+  }),
+  handler: async (ctx, a) => {
+    const m = await import("./code-ci.ts");
+    const user = ctx.userId ?? OWNER;
+    const target = a.run_id ? { runId: a.run_id.replace(/^run:/, "") } : a.space && a.branch ? { space: space(ctx, a.space), branch: a.branch } : null;
+    if (!target) throw new HttpError(400, "给 run_id，或者 space 和 branch");
+    const spaces = scopeFor(ctx.app, user, ctx.spaces);
+    if (a.action === "status") {
+      const list = m.ciWatchesFor(ctx.app, user, target, spaces);
+      return list.length ? list.map(m.describeWatch).join("\n") : "没有盯过这里推送后的 CI（仓库的远端没有可用的 CI 提供者、没推送过，或者 CI 设置关着）。推送过的可以用 action=recheck 开始盯。";
+    }
+    const res = await m.ciAction(ctx.app, user, target, a.action, spaces, a.watch_id);
+    return [res.text, ...res.watches.slice(-6).map(m.describeWatch)].join("\n");
+  },
+});
+
 // ---------------------------------------------------------------- requirements (items/requirements.ts)
 
 const reqFields = {
