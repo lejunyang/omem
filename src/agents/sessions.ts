@@ -21,7 +21,7 @@ import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetrya
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
 import { contextForTurn, explicitItemFocus, type ResolvedTurn } from "./turn-context.ts";
-import { createRun, runsInLane, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, runsInLane, type RunContext } from "./runs.ts";
 import { findAgentSpec } from "./specs.ts";
 import { chatSettings, describeThread, findThread, getThread, guestSender, handedReportAgent, threadMessages, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
 import { retargetToolToken, revokeToolToken } from "./tools.ts";
@@ -70,12 +70,12 @@ const passiveSeen = new Map<string, Set<string>>();
 const skillSeen = new Map<string, Set<string>>();
 
 /** Skills close to what the person just said, when the instructions list skills by name only (skill-suggest.ts). */
-async function skillsForTurn(app: App, threadId: string, prep: ReturnType<typeof prepareRun>, text: string, continuing: boolean) {
+async function skillsForTurn(app: App, runId: string, threadId: string, prep: ReturnType<typeof prepareRun>, text: string, continuing: boolean) {
   if (!prep.skillSuggest || !text.trim()) return [];
   const seen = (continuing && skillSeen.get(threadId)) || new Set<string>(prep.skillSuggest.told);
   skillSeen.set(threadId, seen);
   try {
-    const hits = await suggestSkills(app, { text, sourceSpace: prep.skillSuggest.sourceSpace, exclude: seen, outside: prep.skillSuggest.outside });
+    const hits = await suggestSkills(app, { text, sourceSpace: prep.skillSuggest.sourceSpace, exclude: seen, outside: prep.skillSuggest.outside, trace: (t) => addRunEvent(app, runId, "skills", { about: "turn", ...t }) });
     for (const h of hits) seen.add(h.name);
     return hits;
   } catch (e) {
@@ -519,7 +519,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const people = ownerTurn && chatId ? peopleInChat(app, chatId) : [];
   const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(people.length ? [`## 这个群里常和本人打交道的人\n\n${people.join("\n")}`] : [])];
   const hits = await passiveForTurn(app, ctx.run.id, threadId, prep, said, canResume || live.has(threadId));
-  const skillHits = await skillsForTurn(app, threadId, prep, said, canResume || live.has(threadId));
+  const skillHits = await skillsForTurn(app, ctx.run.id, threadId, prep, said, canResume || live.has(threadId));
   // `promptOverride`: one more turn in the same run (the check before a background turn posts, awareness.ts).
   const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved) : null;
   // Someone @-ed the bot in a group a 关注 reads: that 关注's cases and lessons on the question, as this
