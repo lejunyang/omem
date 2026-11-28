@@ -16,9 +16,9 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -67,9 +67,29 @@ function lifecycleCommand(action: string, dir: string) {
   return { file: "/usr/bin/python3", args: ["-I", join(omemInstallDir(), "scripts/sandbox-lifecycle.py"), action, dir] };
 }
 
+/**
+ * Where hosted runs keep their sandbox directories (the layer's pid link and the FUSE views). Not inside HOME:
+ * a sandbox mounts HOME as an overlay from an unprivileged user namespace, and the kernel refuses a lower layer
+ * with a mount under it (EINVAL), so one run's view there would stop every other sandbox from starting. When
+ * the data directory is inside HOME they go to a private directory under /tmp, one per data directory.
+ */
+export function hostedSandboxRoot(home: string) {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+  const data = real(home), user = real(homedir());
+  if (process.platform === "win32" || (data !== user && !data.startsWith(user + "/"))) return hostDir(home);
+  const uid = process.getuid!();
+  const base = join("/tmp", `omem-hosts-${uid}`);
+  mkdirSync(base, { mode: 0o700, recursive: true });
+  const st = lstatSync(base);
+  if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o077)) throw new Error("托管沙箱的目录不是本账号私有的：" + base);
+  const dir = join(base, createHash("sha256").update(data).digest("hex").slice(0, 16));
+  mkdirSync(dir, { mode: 0o700, recursive: true });
+  return dir;
+}
+
 /** The private directory is shared by the layer's pid link and the two optional FUSE mounts. */
 export function prepareHostedSandbox(h: HostLaunch) {
-  const dir = join(hostDir(h.home), h.id + ".sandbox");
+  const dir = join(hostedSandboxRoot(h.home), h.id + ".sandbox");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "pid"), String(process.pid), { flag: "wx", mode: 0o600 });
   const lifecycle: HostLifecycle = { adopt: lifecycleCommand("adopt", dir), finish: lifecycleCommand("finish", dir),
@@ -362,10 +382,14 @@ export async function sweepAgentHosts(app: App) {
     else if (r.status !== "queued" && r.status !== "running") await stopHost(app, r);
   }
   const dir = hostDir(app.home);
-  if (!existsSync(dir)) return;
+  let sandboxes: string;
+  try { sandboxes = hostedSandboxRoot(app.home); } catch (e) { console.warn("清理 Agent 宿主记录失败：", (e as Error).message); sandboxes = dir; }
+  const entries = (folder: string) => existsSync(folder) ? readdirSync(folder, { withFileTypes: true }).map(entry => ({ entry, folder })) : [];
+  const listed = [...entries(dir), ...(sandboxes !== dir ? entries(sandboxes).filter(e => e.entry.name.endsWith(".sandbox")) : [])];
+  if (!listed.length) return;
   const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
+  for (const { entry, folder } of listed) {
+    const path = join(folder, entry.name);
     try {
       if (entry.isDirectory() && entry.name.endsWith(".sandbox")) {
         // A host can die before registering its session, or while omem still owns the row.
