@@ -161,8 +161,10 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
         } else if (message.type === "omem-bridge:unsupported") {
           if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
         } else if (message.type === "omem-bridge:hook-ready") {
-          if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId && message.documentId === sender.documentId) {
-            lease.documents.add(sender.documentId); await guard.ready(tabId);
+          if (lease && lease.epoch === message.epoch && sender.documentId && message.documentId === sender.documentId) {
+            // 所有握手文档都能报告内部失败；只有主文档握手可解除标签页的启动保护。
+            lease.documents.add(sender.documentId);
+            if (sender.frameId === 0) await guard.ready(tabId);
           }
         } else if (message.type === "omem-bridge:judge") {
           const input = parseGateRequest(message.raw);

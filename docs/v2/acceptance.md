@@ -3019,6 +3019,7 @@ TraeX 与其他 ACP 的清理补验：
 | 任务 XHR 使用 open 显式凭据、upload API、overrideMimeType、document 响应或 XML 文档正文 | 发送前明确拒绝，网站写请求零收件；不借原生 XHR 绕过重定向判定。 |
 | 未授权页面只经 DevTools 补注入调用栈钩子，CDP 关闭、没有隔离桥；手动 fetch / 异步和同步 XHR POST | 三笔请求正常送达，零 judge，调用栈仍可读取；后续同文档接入任务升级为握手模式，任务写请求先 judge 再送达。无头测试用真实 panel.html，仅 inspectedWindow API 为替身；移除自动脚本模拟未授权入口。 |
 | 页面初始化立即 fetch POST，分别让任务状态 / Mock 配置先返回；助手导航、新开页及无任务各测一次 | 任务写请求在服务器收件前先 judge，绑定原任务和文档。无任务正常初始化，零 judge。握手超时和文档改变由单测验证不发送。 |
+| 同源 iframe 的写请求在登记判定前抛内部错误；主文档与子文档分别握手 | 当前步骤失败并保留子文档原因，网站零收件；子文档握手不解除主文档启动保护，旧文档不能替当前文档报错。 |
 | 写请求含敏感 URL 查询和嵌套 JSON 字段，规则分别匹配被遮盖字段和普通字段 | judge 不带密钥原值；被遮盖字段转单次审批，remember=false；普通字段仍匹配规则。pending 有界 body、reason、remember，记录有 rule / skill 依据。 |
 | 普通任务歧义或结束后查询 state，运行有发起会话 | candidates、runTitle、initiator 和 finishedAt 可读；完成及失败状态保留 30 秒，之后退出 tasks，最近记录仍保留。 |
 | 页面正文写入 pwd、ticket、credential 和回跳字段，另让 browser_fetch 读取同类 JSON 字段 | 页面正文与录制共用敏感键判定，普通文字保留；两种回传均没有原敏感值，HTTP 非安全上下文 e2e 覆盖。 |

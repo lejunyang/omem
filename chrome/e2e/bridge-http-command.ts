@@ -54,6 +54,36 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       assert.deepEqual(output.result?.steps, []);
       assert.match(output.error!, mode === "deny" ? /规则拒绝/ : /测试判定内部错误/);
     }
+    await page.evaluate(origin => {
+      const frame = document.createElement("iframe"); frame.id = "internal-frame"; frame.src = origin + "/frame"; document.body.append(frame);
+    }, origin);
+    const frame = page.frameLocator("#internal-frame");
+    await frame.locator("#allow").waitFor();
+    const child = page.frames().find(frame => frame.url() === origin + "/frame")!;
+    await child.evaluate(() => {
+      (window as any).taskActive = false;
+      document.addEventListener("omem:gate-state", event => { (window as any).taskActive = JSON.parse((event as CustomEvent).detail).active; });
+      window.Headers = class { constructor() { throw new Error("子文档判定内部错误"); } } as typeof Headers;
+    });
+    await page.locator("#allow").evaluate(el => el.setAttribute("onclick", `
+      const child=document.querySelector('#internal-frame').contentWindow;
+      const send=()=>child.write('allow');
+      if(child.taskActive) send();
+      else child.document.addEventListener('omem:gate-state',function ready(event){
+        if(!JSON.parse(event.detail).active)return;
+        child.document.removeEventListener('omem:gate-state',ready);send();
+      });
+    `));
+    const childTask = fixture.task("act", tabId, { origin, steps: [{ id: "child-internal", action: "click", locator: { css: "#allow" } }] });
+    const childDeadline = Date.now() + 25_000;
+    while (!fixture.results.has(childTask.taskId)) {
+      if (Date.now() > childDeadline) throw new Error("子文档失败回传超时");
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const childResult = fixture.results.get(childTask.taskId)!;
+    assert.equal(childResult.ok, false, JSON.stringify(childResult));
+    assert.deepEqual(childResult.result?.steps, []);
+    assert.match(childResult.error!, /子文档判定内部错误/);
     assert.equal(fixture.judges.length, 1);
     assert.equal(new URL(fixture.judges[0]!.url).searchParams.get("token"), "[REDACTED]");
     assert.equal(JSON.parse(fixture.judges[0]!.body!).token, "[REDACTED]");
