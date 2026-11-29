@@ -4,13 +4,14 @@ import { type OmemConnection, resolveEndpoint } from "./connections";
 // 不靠 cookie：omem 对带 cookie 的写请求要求同源（防 CSRF），扩展的请求过不了这一关。
 
 export class OmemError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly revision?: number
-  ) {
+  readonly status: number;
+  readonly revision?: number;
+  constructor(message: string, status: number, revision?: number) {
+
     super(message);
     this.name = "OmemError";
+    this.status = status;
+    this.revision = revision;
   }
 }
 
