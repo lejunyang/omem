@@ -104,7 +104,7 @@ aad 的执行点在 Agent 操作的浏览器里（`src/agents/http-gate.ts`）�
 
 本人的 Chrome 扩展使用 `/api/browser/bridge/watch` 和 `judge`。GET、HEAD 放行；写请求按同一套 HTTP 匹配顺序执行。没有规则或仅记录时，无人在场默认审批。在场需要同一浏览器最近 30 秒的在场心跳和请求自己的在场报告。拒绝和放行规则在两种状态下都生效。加入站点名单的飞书网页同样按这些规则处理。
 
-设置 → 安全 → 操作规则中，HTTP「要批准」规则提供「在场也要问」开关。开启保存 `whenPresent: "ask"`，在场写请求也要批准；关闭保存 `whenPresent: "default"`，恢复默认在场行为。加载已有规则和切换匹配类型、处理方式时保留开关值。`PUT /api/security/operation-rules` 仍按规则 id 保留旧客户端省略的在场审批标记。
+HTTP 审批规则（`action: "approve"`）可配置 `whenPresent: "ask"`，在场写请求也要批准；`"default"` 恢复默认在场行为。`log` 只记录，`whenPresent` 不改变它的在场行为；离场仍按默认审批。`PUT /api/security/operation-rules` 按规则 id 保留旧客户端省略的在场审批标记。固定步骤回放交办只实现宿主能力，沿用现有操作规则接口。
 
 卡片记住的放行规则限定本人、browser 来源、方法、主机和路径；有原规则时保留其范围和正文条件。具体轮询与审批协议见[扩展调用约定](browser-extension.md#扩展调用约定)。
 
