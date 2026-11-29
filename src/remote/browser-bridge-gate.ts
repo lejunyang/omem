@@ -47,9 +47,10 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   if ((req.taskId || req.runId) && !job)
     return finish({ decision: "deny", reason: "default", message: "任务已失效，请停止操作" });
   if (req.method === "GET" || req.method === "HEAD") return finish({ decision: "allow", reason: "default" });
-  if (browserLarkHost(app, url.hostname) || (req.page && browserLarkHost(app, new URL(req.page.url).hostname)))
-    return finish({ decision: "deny", reason: "rule", message: larkBrowserMessage });
+  const excluded = excludedBrowserHosts(app);
   const page = req.page ? new URL(req.page.url) : null;
+  if (browserLarkHost(excluded, url.hostname) || (page && browserLarkHost(excluded, page.hostname)))
+    return finish({ decision: "deny", reason: "rule", message: larkBrowserMessage });
   const requestKey = digest([req.browserId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, req.body]);
   const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req), bodyTruncated: req.bodyTruncated },
     { page: page ? page.origin + page.pathname : "", browser: { browserId: req.browserId, present, requestKey, askId: req.askId,

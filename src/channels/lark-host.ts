@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
+import { all, one } from "../core/db.ts";
 
-/** Origin shared by knowledge-base links and the browser's fixed Feishu exclusions. */
+/** Default origin for links generated during knowledge-base capture. */
 export function knowledgeOrigin(app: App) {
   const set = app.config.lark.knowledge?.origin;
   if (set) return set.replace(/\/+$/, "");
@@ -22,16 +22,26 @@ function under(hostname: string, suffix: string) {
   return host === suffix || host.endsWith("." + suffix);
 }
 export const publicLarkHost = (host: string) => publicSuffixes.some(s => under(host, s));
-function tenantHost(app: App) {
-  return URL.parse(knowledgeOrigin(app))?.hostname.replace(/\.$/, "");
-}
 export function excludedBrowserHosts(app: App) {
-  const tenant = tenantHost(app);
-  return tenant && !publicLarkHost(tenant) ? [...publicSuffixes, tenant] : publicSuffixes;
+  const configured = app.config.lark.knowledge?.origin;
+  // Seek to the next origin in sources_lark_doc_origin, regardless of how many pages each contains.
+  const origins = configured ? [{ origin: configured }] : all<{ origin: string }>(app.db, `
+    with recursive docs(origin) as not materialized (
+      select substr(uri, 1, instr(substr(uri, 9), '/') + 7) from sources indexed by sources_lark_doc_origin
+      where kind='doc' and deleted_at is null and json_extract(meta,'$.via')='lark-cli'
+      and (uri glob 'https://*/*' or uri glob 'http://*/*')
+    ), origins(origin) as (
+      values ('') union all
+      select (select min(origin) from docs where origin > o.origin) from origins o where o.origin is not null
+    ) select origin from origins where origin > ''`);
+  const custom = new Set<string>();
+  for (const { origin } of origins) {
+    const host = URL.parse(origin)?.hostname.replace(/\.$/, "");
+    if (host && !publicLarkHost(host)) custom.add(host);
+  }
+  return [...publicSuffixes, ...[...custom].sort()];
 }
-export function browserLarkHost(app: App, host: string) {
-  if (publicLarkHost(host)) return true;
-  const tenant = tenantHost(app);
-  return !!tenant && under(host, tenant);
+export function browserLarkHost(excluded: string[], host: string) {
+  return excluded.some(suffix => under(host, suffix));
 }
 export const larkBrowserMessage = "飞书的消息、文档走现有的工具";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostMatches } from "../agents/operation-policy.ts";
 import type { ToolContext } from "../agents/tools.ts";
-import { browserLarkHost, larkBrowserMessage } from "../channels/lark-host.ts";
+import { browserLarkHost, excludedBrowserHosts, larkBrowserMessage } from "../channels/lark-host.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
@@ -85,19 +85,20 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: A
   const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
   if (targetTab === undefined && (kind !== "fetch" || !targetUrl)) return "请用 browser_tabs 选择标签页，调用时带 tabId";
   const otherTabs = "steps" in params ? params.steps.flatMap(s => typeof s.tab === "object" && s.tab.tabId !== targetTab ? [s.tab.tabId] : []) : [];
-  if (!targetUrl || otherTabs.length) {
-    const list = await getTabs(ctx, b, deadline);
+  const list = !targetUrl || otherTabs.length ? await getTabs(ctx, b, deadline) : null;
+  const excluded = kind === "read" ? [] : excludedBrowserHosts(ctx.app);
+  if (list) {
     if (!list.ok) return list.error ?? "无法读取标签页清单，请刷新扩展";
     targetUrl ??= list.tabs.find(t => t.tabId === targetTab)?.url;
     for (const id of otherTabs) {
       const tab = list.tabs.find(t => t.tabId === id);
       if (!tab) return siteHint;
-      if (browserLarkHost(ctx.app, new URL(tab.url).hostname)) return larkBrowserMessage;
+      if (browserLarkHost(excluded, new URL(tab.url).hostname)) return larkBrowserMessage;
     }
   }
   if (!targetUrl) return "标签页已关闭或站点不在名单里，请本人允许站点后重新调用 browser_tabs";
   const page = new URL(targetUrl);
-  const check = (u: URL) => kind !== "read" && browserLarkHost(ctx.app, u.hostname) ? larkBrowserMessage : !allowed(b, u) ? siteHint : null;
+  const check = (u: URL) => browserLarkHost(excluded, u.hostname) ? larkBrowserMessage : !allowed(b, u) ? siteHint : null;
   let error = check(page);
   if (!error && "steps" in params) {
     let base = page;

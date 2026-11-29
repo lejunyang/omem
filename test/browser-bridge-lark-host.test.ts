@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
+import { knowledgeOrigin } from "../src/channels/lark-host.ts";
 import { run } from "../src/core/db.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { bridgeWatch, judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
@@ -10,17 +11,20 @@ import { testApp } from "./helpers.ts";
 const tenant = "docs.example.test";
 const publicHosts = ["feishu.cn", "larksuite.com", "larkoffice.com"];
 
-it("watch 从已采集文档识别租户，配置优先，清空后重新取当前文档", () => {
+function capture(app: ReturnType<typeof testApp>, host: string, path: string) {
+  return upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://${host}/${path}`,
+    title: "说明", text: "说明", meta: { via: "lark-cli" } }).id;
+}
+
+it("watch 列出每个已采集的租户，随配置和文档删除更新", () => {
   const app = testApp();
   expect(bridgeWatch(app).excludedHosts).toEqual(publicHosts);
-  const capture = (host: string, path: string) => upsertSource(app, {
-    spaceId: "personal", kind: "doc", uri: `https://${host}/${path}`, title: "说明", text: "说明",
-  }).id;
-  const first = capture(tenant, "wiki/first");
-  const second = capture(tenant, "docx/second");
-  capture("other.example.test", "docx/third");
+  const first = capture(app, tenant, "wiki/first");
+  const second = capture(app, tenant, "docx/second");
+  capture(app, "other.example.test", "docx/third");
+  upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://ordinary.example.test/wiki/page", title: "普通文档", text: "正文" });
   const inferred = bridgeWatch(app);
-  expect(inferred.excludedHosts).toEqual([...publicHosts, tenant]);
+  expect(inferred.excludedHosts).toEqual([...publicHosts, tenant, "other.example.test"]);
 
   app.config.lark.knowledge.origin = "https://fixed.example.test/";
   const configured = bridgeWatch(app);
@@ -33,9 +37,17 @@ it("watch 从已采集文档识别租户，配置优先，清空后重新取当�
   expect(bridgeWatch(app).excludedHosts).toEqual([...publicHosts, "other.example.test"]);
 });
 
-it("租户已在扩展名单和放行规则中时，仍拒绝写请求及浏览器工具操作", async () => {
+it("公共域文档占多数时仍固定排除自定义租户，知识库链接沿用公共域", async () => {
   const app = testApp();
-  upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://${tenant}/wiki/first`, title: "说明", text: "说明" });
+  capture(app, tenant, "wiki/first");
+  const recent = capture(app, "tenant.larkoffice.com", "wiki/page");
+  // Fill the 500-document link-selection window without reindexing identical fixture bodies.
+  run(app.db, `with recursive pages(n) as (values(1) union all select n+1 from pages where n<500)
+    insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at)
+    select s.id || n, space_id, kind, uri || n, title, hash, text, meta, captured_at, updated_at
+    from sources s cross join pages where s.id=?`, recent);
+  expect(knowledgeOrigin(app)).toBe("https://tenant.larkoffice.com");
+  expect(bridgeWatch(app).excludedHosts).toEqual([...publicHosts, tenant]);
   const browserId = "desk";
   const bridge = browserBridge(app);
   bridge.hello({ browserId, name: "Chrome", version: "1", sites: ["*.example.test"],
