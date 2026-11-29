@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 无备选时保留模型的每日排队避让（2026-11-30）
+
+到每日排队放弃阈值的模型，在没有可用备选时仍跳过。后台容量分配返回明确的暂不可用错误，对话结束该轮并说明恢复时间；两条路径都不再向避让中的模型发提示。手动清除和重置到期后恢复，短时故障沿用原来的排序。
+
+从 `src/agents/capacity.ts` 的 queueUnavailableReason / acquire 读起；`sessions.ts` 在逐个尝试时保持每日避让，`runner.ts` 的编码续轮可接着尝试备选。`test/queue-policy.test.ts` 用假 ACP 的提示日志覆盖无备选、清除与到期恢复，读数和接口继续见 `docs/v2/ai-models.md`。
+
 ## 按后端配置自身完全访问（2026-11-30）
 
 `agents.backendFullAccess` 列出 source，只有本人和成员的可写 ACP 运行跟随；访客、影子、复盘与只读检查保持原模式。此设置由本人管理，不改变 omem 的命令审批、操作规则、工具权限或沙箱挂载。状态沿用“完全访问”。

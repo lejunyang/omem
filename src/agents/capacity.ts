@@ -287,6 +287,19 @@ const accountScope = (p: AgentProfile) => {
 export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
   return outOfQuotaEntry(app, p, at)?.until ?? null;
 }
+/** Daily queue avoidance is binding even when no other candidate is available. */
+export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
+  const e = quotaState(app)[accountScope(p) + keyOf(p)];
+  if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
+  const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `${label(p)}：${e.message}（${until} 恢复）`;
+}
+export class ModelUnavailableError extends Error {
+  constructor(app: App, profiles: AgentProfile[]) {
+    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, p)).filter(Boolean).join("；")}`);
+    this.name = "ModelUnavailableError";
+  }
+}
 function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
   // The owner's account being spent says nothing about a user's own, nor the other way round.
   const scope = accountScope(p);
@@ -371,7 +384,7 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
  * Take a slot on the first option with room (options in order of preference: the run's own choice
  * first, then its alternatives). With none free, wait until one frees up. An account whose plan limit
  * is nearly used (quota.ts quotaAvoid) goes after the others, and a backend that just broke down (markDown) after those. Excluded options (limit 0) are skipped; when every option is excluded — the run was pinned to one by the owner — the first
- * runs anyway, uncounted against anything else.
+ * runs anyway, uncounted against anything else. Daily queue avoidance still applies to this fallback.
  */
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number }) {
   const allowed = options.filter((p) => !excluded(app, p));
@@ -379,9 +392,11 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   const rank = (p: AgentProfile) => (downReason(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
   const usable = [0, 1, 2].flatMap((r) => allowed.filter((p) => rank(p) === r));
   if (!usable.length) {
-    const reason = networkReason(app, options[0]);
+    const index = options.findIndex(p => !queueUnavailableReason(app, p));
+    if (index < 0) throw new ModelUnavailableError(app, options);
+    const reason = networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
-    return { index: 0, release: take(app, options[0], opts.runId) };
+    return { index, release: take(app, options[index], opts.runId) };
   }
   const s = state(app);
   const marker: Slot = { key: keyOf(usable[0]), runId: opts.runId, waiting: true };
@@ -389,7 +404,9 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   try {
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
-      const free = usable.find((p) => hasRoom(app, p));
+      const candidates = usable.filter(p => !queueUnavailableReason(app, p));
+      if (!candidates.length) throw new ModelUnavailableError(app, usable);
+      const free = candidates.find((p) => hasRoom(app, p));
       if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId) };
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {

@@ -22,6 +22,8 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 计数写进 kv 的 `agent_queue_abandoned`，用来源与模型区分，成员自有账号再按持有人隔离。到 `dailyAfter` 时复用 `markOutOfQuota`，只排除该模型；有该模型的每日额度窗口时按其重置时间，否则按配置时区的下一次 0 点恢复。其他模型保持可用。
 
+每日排队避让在没有可用备选时仍生效。后台和对话会结束这次尝试，说明当前无可用模型及恢复时间，不再给避让中的模型发提示或增加放弃次数；到期或手动清除后恢复。短时故障仍按原来的排序和兜底规则处理。
+
 ### 设置页需要的读数
 
 `GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。默认模型未指定时 `model` 为 `""`。仅本人返回这份读数。
