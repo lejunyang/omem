@@ -21,7 +21,7 @@ export function defaultBrowserName(os: string): string {
 export function bridgeJournal(raw: unknown): BridgeJournalEntry[] {
   return normalizeStoredList(raw).filter((v): v is BridgeJournalEntry => {
     const x = v as BridgeJournalEntry | null;
-    return !!x && typeof x.taskId === "string" && typeof x.owner === "string" && Number.isFinite(x.expiresAt) &&
+    return !!x && typeof x.taskId === "string" && !!x.taskId && typeof x.owner === "string" && !!x.owner && Number.isFinite(x.expiresAt) &&
       !!x.state && Array.isArray(x.state.steps) && Array.isArray(x.state.results) && ["running", "outbox", "sent"].includes(x.delivery);
   }).slice(-100);
 }

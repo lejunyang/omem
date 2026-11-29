@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createActuatorService, type ActuatorGate } from "./actuator-service.ts";
+import type { TaskControl } from "./bridge-client.ts";
+import type { BrowserTask } from "../shared/bridge-protocol.ts";
+import { replayTaskFields } from "../shared/bridge-replay.ts";
+import { actuatorScene, invokeActuator } from "./actuator-page.ts";
+
+vi.mock("./actuator-page.ts", () => ({ invokeActuator: vi.fn(), actuatorScene: vi.fn(), actuatorScreenshot: vi.fn(), actuatorFetch: vi.fn() }));
+const invoke = vi.mocked(invokeActuator);
+const scene = vi.mocked(actuatorScene);
+let gate: ActuatorGate;
+let task: BrowserTask;
+let control: TaskControl;
+beforeEach(() => {
+  const area = { get: async () => ({ "omem.assistant.sites": ["example.test"] }), set: async () => {} };
+  vi.stubGlobal("chrome", { runtime: {}, storage: { local: area, session: area }, tabs: {
+    get: async (id: number) => ({ id, url: "https://example.test/orders/17", windowId: 1, status: "complete" }),
+    update: vi.fn(async () => ({})), query: async () => []
+  }, windows: { update: vi.fn(async () => ({})) } });
+  invoke.mockReset().mockResolvedValue({ ok: true }); scene.mockReset().mockResolvedValue("项目 A token=hidden");
+  gate = { prepare: vi.fn(async () => {}), suspend: vi.fn(async () => {}), finish: vi.fn(async () => {}), settle: vi.fn(async () => {}), assert: vi.fn(), receipts: () => [], observed: vi.fn(() => true) };
+  task = { kind: "replay", taskId: "task", runId: "run", skill: "order-save", tabId: 1, expiresAt: Date.now() + 10_000,
+    args: { origin: "https://example.test", site: "example.test", from: "save", startStep: 2, totalSteps: 3, steps: [
+      { id: "save", action: "click", locator: { css: "#save" } }, { id: "read", action: "extract", extract: { text: "#result" } }
+    ] } };
+  const state = { taskId: task.taskId, runId: task.runId, kind: task.kind, phase: "running" as const, index: 0, results: [], ...replayTaskFields(task) };
+  control = { state, signal: new AbortController().signal, checkpoint: async () => {}, update: async patch => { Object.assign(state, patch); } };
+});
+afterEach(() => vi.unstubAllGlobals());
+test("从中间开始只执行下发步骤，每一步回报 actionDone 并复用正则预期", async () => {
+  control.state.steps[0]!.expect = { urlPattern: "^https://example\\.test/orders/\\d+$", request: { method: "POST", urlPattern: "/orders/\\d+$" } };
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: true, result: { steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: true, actionDone: true }] } });
+  expect(invoke.mock.calls.filter(([, command]) => command.kind === "step").map(([, command]) => command.kind === "step" && command.step.id)).toEqual(["save", "read"]);
+  expect(gate.observed).toHaveBeenCalledWith(1, expect.any(Number), expect.any(Object), "regex");
+});
+test("预期不满足时当前动作已执行，后一步不执行", async () => {
+  control.state.steps[0]!.expect = { appears: { css: "#missing" } }; control.state.steps[0]!.timeoutMs = 20;
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" && command.step.action === "wait_for" ? { ok: false, reason: "missing" } : { ok: true });
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, result: { reason: "expectation", stoppedAt: "save", text: "项目 A token=[REDACTED]", steps: [{ id: "save", ok: false, actionDone: true }] } });
+  expect(invoke.mock.calls.some(([, c]) => c.kind === "step" && c.step.id === "read")).toBe(false);
+});
+test.each(["missing", "ambiguous", "page"])("执行器 %s 失败时交回当前步骤，动作没有成功", async reason => {
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" ? { ok: false, reason, error: "页面失败",
+    candidates: reason === "ambiguous" ? [{ role: "button", name: "保存", text: "保存", css: "#save" }] : undefined } : { ok: true });
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, result: { reason: reason === "page" ? "page_error" : reason, stoppedAt: "save", steps: [{ id: "save", ok: false, actionDone: false }] } });
+});
+test("登录框停下并解除任务范围，交现场，不等待继续或重试点击", async () => {
+  invoke.mockResolvedValue({ ok: false, reason: "login", login: { reason: "页面要求登录", css: "#password" } });
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, result: { reason: "login", text: "项目 A token=[REDACTED]", steps: [{ id: "save", ok: false, actionDone: false }] } });
+  expect(gate.suspend).toHaveBeenCalled();
+});
+test("写请求在最后一步被拒也标该步失败；名单外站点直接拒绝", async () => {
+  vi.mocked(gate.settle).mockImplementation(async () => { if (control.state.actionDone) throw new Error("写请求已拒绝"); });
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, result: { stoppedAt: "save", reason: "page_error", steps: [{ id: "save", ok: false, actionDone: true }] } });
+  task.args.origin = "https://outside.test";
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("名单"), result: { reason: "page_error" } });
+});

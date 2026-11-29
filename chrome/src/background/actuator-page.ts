@@ -16,6 +16,13 @@ export async function actuatorScreenshot(tab: chrome.tabs.Tab & { id: number; ur
   try { return await captureVisible(tab.id, tab.windowId, { format: "png" }, tab.url); }
   finally { await invokeActuator(tab, { kind: "capture-restore" }, sites).catch(() => undefined); }
 }
+/** 现场查询不走任务检查点或登录接管；失败时如实交空摘要，不沿用上一页的正文。 */
+export async function actuatorScene(tabId: number, sites: string[]): Promise<string> {
+  const page = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (page?.id === undefined || !page.url) return "";
+  const reply = await invokeActuator(page as chrome.tabs.Tab & { id: number; url: string }, { kind: "scene" }, sites).catch(() => undefined);
+  return reply?.ok ? reply.text ?? "" : "";
+}
 /** 请求留在 MAIN world 用页面登录；后台不会读取 Cookie、Storage 或生成凭据头。 */
 export async function actuatorFetch(tabId: number, input: PageFetchInput, signal: AbortSignal): Promise<PageFetchResult> {
   const [injected] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["inject/browser-fetch.js"] });

@@ -14,6 +14,8 @@ import { injectPageBridge } from "./page-hook-registration.ts";
 import { awaitBridgeJudgment } from "./bridge-judgment.ts";
 import { createBridgeNetworkGuard } from "./bridge-network-guard.ts";
 import { createBridgeRequests } from "./bridge-requests.ts";
+import { actuatorScene } from "./actuator-page.ts";
+import { replayProgress } from "../shared/bridge-replay.ts";
 
 export const BRIDGE_LEASES_KEY = "omem.bridge.leases";
 export const BRIDGE_TAIL_MS = 2500;
@@ -95,10 +97,11 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手的写请求判定未实现，请求未发送");
     const c = await refreshWatch();
     const body = redactBody(input.body);
+    const progress = task.kind === "replay" ? replayProgress(control.state, await actuatorScene(tabId, sites)) : undefined;
     const work = awaitBridgeJudgment({ browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
       method: input.method, url: input.url, ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
       contentType: input.contentType, page: { url: page.url!, title: page.title?.slice(0, 500) },
-      ...(task.kind === "act" && { progress: { stoppedAt: control.state.steps[control.state.index]!.id, steps: control.state.results } }) }, task.expiresAt, {
+      ...(progress ? { progress } : task.kind === "act" ? { progress: { stoppedAt: control.state.steps[control.state.index]!.id, steps: control.state.results } } : {}) }, task.expiresAt, {
       judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal, timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),
       async pending() { await bridge.refreshPending(); return (await c.request<{ pending: BridgePending[] }>(BRIDGE_PATH + "/pending?browser=" + encodeURIComponent(c.identity.id), { timeoutMs: 7000, signal: control.signal })).pending; },
       presence: async () => (await bridge.presence(tabId)).present,
@@ -113,11 +116,19 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
         await bridge.journal.record({ at: Date.now(), kind: "judgment", taskId: task.taskId, runId: task.runId,
           description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision }); bridge.broadcast();
       },
-      async pendingState() { await control.update({ phase: "pending", message: "等本人批准写请求" }); await bridge.refreshPending(); }
+      async pendingState() {
+        const index = control.state.index;
+        const { value: _value, ...step } = control.state.steps[index] ?? {};
+        await control.update({ phase: "pending", message: "等本人批准写请求", ...(progress && { scene: {
+          stoppedAt: progress.stoppedAt, reason: "pending", text: progress.text, stepNumber: control.state.startStep! + index,
+          step: step as typeof control.state.steps[number], actionDone: progress.steps.at(-1)!.actionDone
+        } }) });
+        await bridge.refreshPending();
+      }
     });
     try {
       await work;
-      if (control.state.phase === "pending") await control.update({ phase: "running", message: undefined });
+      if (control.state.phase === "pending") await control.update({ phase: "running", message: undefined, scene: undefined });
     } catch (error) { lease.error = (error as Error).message; throw error; }
 
   }
@@ -224,7 +235,8 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   return { install, prepare, suspend, finish, settle, assert,
     receipts: taskId => [...leases.values()].filter(l => l.task.taskId === taskId).flatMap(l => l.requests.receipts()).map(r => ({ ...r, url: redactUrl(r.url) })),
-    observed(tabId, since, request) {
-    return !!request && (observations.get(tabId) ?? []).some(r => r.at >= since && r.method === request.method.toUpperCase() && actuatorPattern(request.urlPattern, r.url) && (request.status === undefined || r.status === request.status));
+    observed(tabId, since, request, patternKind) {
+    return !!request && (observations.get(tabId) ?? []).some(r => r.at >= since && r.method === request.method.toUpperCase() &&
+      (patternKind === "regex" ? new RegExp(request.urlPattern).test(r.url) : actuatorPattern(request.urlPattern, r.url)) && (request.status === undefined || r.status === request.status));
   } };
 }

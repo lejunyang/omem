@@ -1,4 +1,4 @@
-import { normalizeStoredList } from "./stored-list";
+import { normalizeStoredList } from "./stored-list.ts";
 
 // 主机模式：管理页里“允许助手使用的站点”和“「这一页」排除的站点”两份名单共用的写法和匹配。
 // 只收主机（可带 `*.` 前缀和端口），不收协议和路径：名单管的是“哪个站点”，路径级别的细分以后真有需要再加，
