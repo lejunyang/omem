@@ -598,7 +598,7 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
     const root = getSpace(app, wt.space).rootPath!;
     releaseWorktree(root, first, wt);
   }
-  for (const s of worktreeSpacesOf(app, first)) dropWorktreeSpace(app, s.id);
+  for (const s of worktreeSpacesOf(app, first)) void dropWorktreeSpace(app, s.id);
   const appliedAt = new Date().toISOString();
   const appliedTo = wts.map((wt) => {
     const root = getSpace(app, wt.space).rootPath!;
@@ -627,7 +627,7 @@ export function releaseBranchRun(app: App, runId: string, opts: { discard?: bool
     const pushed = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).ok;
     if (!pushed && !checkedOutAt(root, wt.branch) && git(root, ["branch", "-D", wt.branch]).ok) deleted.push(wt.branch);
   }
-  if (opts.discard) for (const s of worktreeSpacesOf(app, first)) dropWorktreeSpace(app, s.id);
+  if (opts.discard) for (const s of worktreeSpacesOf(app, first)) void dropWorktreeSpace(app, s.id);
   return { deleted };
 }
 
@@ -688,7 +688,7 @@ export async function settleCodeWorks(app: App) {
         cancelHostAsks(app, id, SETTLE_ASKS);
       }
       releaseBranchRun(app, r.id);
-      for (const s of worktreeSpacesOf(app, r.id)) dropWorktreeSpace(app, s.id);
+      for (const s of worktreeSpacesOf(app, r.id)) void dropWorktreeSpace(app, s.id);
     };
     const pushed = await pushedOutside(app, first.output, wts);
     if (pushed) {

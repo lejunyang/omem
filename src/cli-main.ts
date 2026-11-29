@@ -1438,7 +1438,7 @@ program
     if (o.drop) {
       const s = branchIndexes(app, sp).find((x) => x.settings.branch === o.drop);
       if (!s) throw new Error(`没有分支 ${o.drop} 的索引`);
-      dropWorktreeSpace(app, s.id);
+      await dropWorktreeSpace(app, s.id);
       return void console.log(`已删除分支 ${o.drop} 的索引`);
     }
     const indexed = new Set(branchIndexes(app, sp).map((s) => s.settings.branch));

@@ -242,6 +242,25 @@ export function purgeSource(app: App, id: string) {
   });
 }
 
+/**
+ * Purge several, in one transaction, until `budgetMs` is spent: how many went (at least one). On a
+ * large library with vectors whose pages are not cached, one source's rows take a few hundred ms to
+ * delete, so the caller purges thousands a batch at a time and lets the event loop run between.
+ */
+export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
+  const start = performance.now();
+  let n = 0;
+  tx(app.db, () => {
+    for (const id of ids) {
+      clearIndex(app, id);
+      run(app.db, "delete from sources where id = ?", id);
+      n++;
+      if (performance.now() - start >= budgetMs) break;
+    }
+  });
+  return n;
+}
+
 /** A source by id; an id merged into another source (sources/duplicates.ts) gives that source. */
 export function getSource(app: App, id: string): Source {
   const r = one<Row>(app.db, `select ${COLS} from sources where id = ?`, aliasTarget(app, id) ?? id);

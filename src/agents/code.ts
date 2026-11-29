@@ -1266,7 +1266,7 @@ function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = 
     }
     if (wt.branch) git(root, ["branch", "-D", wt.branch]);
   }
-  for (const s of worktreeSpacesOf(app, runId)) dropWorktreeSpace(app, s.id);
+  for (const s of worktreeSpacesOf(app, runId)) void dropWorktreeSpace(app, s.id);
 }
 
 /**

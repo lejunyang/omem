@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { App } from "./app.ts";
 import { saveConfig } from "./config.ts";
 import { one, run } from "./db.ts";
-import { notify } from "./notify.ts";
-import { findPeer, peerJson } from "./peers.ts";
+import { notify, pushesToOwner } from "./notify.ts";
+import { findPeer, listPeers, nodeId, peerJson } from "./peers.ts";
 import { HttpError, json, now } from "./util.ts";
 
 /**
@@ -151,7 +151,8 @@ const FAILS_TO_TELL = 3;
 /**
  * The owner hears when a backup is not getting through: after three pulls in a row that started and
  * failed, or after days without one (a device that is only away says nothing until then), and then
- * every few days while it stays that way. Through this device's own notifications.
+ * every few days while it stays that way. Through this device's own notifications, and when this
+ * device has no Feishu bot (a laptop keeping a copy of the server), through a paired device that has.
  */
 function tellIfFailing(app: App, b: Backup, s: BackupState): BackupState {
   // Counted from the last good pull; for a backup that never got through, from its first failed look.
@@ -160,12 +161,31 @@ function tellIfFailing(app: App, b: Backup, s: BackupState): BackupState {
   const stale = Date.now() - from >= STALE_MS;
   if (!(stale || (s.fails ?? 0) >= FAILS_TO_TELL) || Date.now() - told < STALE_MS) return s;
   const title = !stale ? `${b.peer} 的备份连续 ${s.fails} 次没拉下来` : s.okAt ? `${b.peer} 的备份已经 ${Math.floor((Date.now() - Date.parse(s.okAt)) / 86400_000)} 天没更新` : `${b.peer} 的备份一直没成功`;
-  notify(app, {
-    title,
-    body: `${s.away ? "这几天一直连不上它" : "连得上，但拉取出错"}：${s.problem ?? ""}\n\n备份目录：${b.to}。${s.away ? "连上后会自动再拉" : "之后隔得越来越久再试（最久 6 小时一次）"}；也可以运行 omem peer backup ${b.peer} --now。`,
-    link: "#/settings?tab=peers",
-  });
+  const body = `${s.away ? "这几天一直连不上它" : "连得上，但拉取出错"}：${s.problem ?? ""}\n\n备份目录：${b.to}。${s.away ? "连上后会自动再拉" : "之后隔得越来越久再试（最久 6 小时一次）"}；也可以运行 omem peer backup ${b.peer} --now。`;
+  notify(app, { title, body, link: "#/settings?tab=peers" });
+  if (!pushesToOwner(app)) void tellElsewhere(app, b.peer, s.away === true, title, body);
   return { ...s, toldAt: now() };
+}
+
+/**
+ * The same notice from a paired device that reaches the owner's phone: the device backed up first
+ * (unless it is the one not answering), then the others. A device on an older version, away, or
+ * without a Feishu bot is skipped. Which one sent it, or null.
+ */
+export async function tellElsewhere(app: App, peer: string, away: boolean, title: string, body: string) {
+  const from = app.config.node.id || nodeId(app);
+  const order = [...(away ? [] : [peer]), ...listPeers(app).map((p) => p.id).filter((id) => id !== peer)];
+  for (const id of order) {
+    try {
+      const r = await peerJson<{ result?: { pushed?: boolean } }>(app, id, "/api/peer/exec", { command: "backup-alert", args: { from, title, body: body.slice(0, 1500) } }, 30_000);
+      if (r.result?.pushed) {
+        console.log(`[omem] 备份 ${peer} 没成功的提醒已经由 ${id} 发出`);
+        return id;
+      }
+    } catch { /* away, an older version without the command: the next one */ }
+  }
+  console.warn(`[omem] 备份 ${peer} 没成功的提醒只留在了这台的通知里：配对的设备都发不出`);
+  return null;
 }
 
 /**

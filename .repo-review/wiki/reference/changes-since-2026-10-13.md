@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 删交办索引不再卡住主线程；备份失败经别的设备发到飞书（2026-11-29）
+
+- **起因**：常驻服务器的服务日志里，确认交办（`POST /api/asks/:id/answer`）时“事件循环卡了”187 秒、97 秒，清理过期索引时 112 秒，每条 `delete from chunks where source_id = ?` 0.4 秒。是 `dropWorktreeSpace` 在一个调用里逐个 `purgeSource` 整个 `wt-` / `br-` 空间（插件仓库的交办几千个文件）。那台库大、有向量，页面不在缓存里时每份原件的删除都要读盘；本机 SSD 上同样的删除 30 份只要 19 毫秒，所以只改成批量语句不够。
+- **改法**：`store.ts` 加 `purgeSources(app, ids, budgetMs)`（一个事务删到时间用完）。`dropWorktreeSpace` 返回 Promise、不会 reject：清掉成员和关联，设置换成 `{ repo, base, dropping }`，当场删 150 毫秒，没删完的每 10 毫秒再来一批，删完删空间；同一个空间再调用拿到同一个 Promise。`expireOverlays` 把带 `dropping` 的当作要删（重启后接着删），`sweepWorktreeSpaces` 跳过它，`codeIndexView` 不列它；`indexBranch` 重建同一分支时设置被覆盖，删除随之停下。`indexFiles` 的写入和删旧也每 150 毫秒让一次。调用处都是 `void`，命令行 `--drop` 等它删完。测试钩子 `setIndexSliceForTests`。
+- **备份通知**：`notify.ts` 加 `setPushChannel(app, name, live)` / `pushesToOwner(app)`，主飞书机器人登记 `lark`。备份通知在这台推不出去时 `tellElsewhere` 依次问被备份的设备（连不上时跳过）和其他配对设备的远程命令 `backup-alert`（`from`、`title`、`body`，只通知本人，返回 `pushed`）。
+- **没改**：日志里另外几处长卡顿不是这件事：更新命令前后约 50 秒（`POST /api/peer/exec`，接着就重启）、确认推送时同步的 `git fetch` / `git push` 约 18 秒、`scan` 的一条查询约 19 秒。
+
 ## 没有会话的提问变成通知时，点开就是能回答的页面（2026-11-29）
 
 - 命令审批这类没有会话的提问，宿主发成通知，原来正文是给聊天渠道写的“回复‘批准’或‘拒绝 + 理由’”，链接却是首页（只有带表单的才去 `#/ui/<id>`），网页通知里既没按钮也没输入框。现在 `asks.ts` 的通知一律链到 `#/ui/<id>`（那里用 AskCard 回答，审批可写理由），正文用新的 `askNotice`：问题、选项和“打开这条通知……”，不再叫人回复。测试 `test/asks.test.ts`。

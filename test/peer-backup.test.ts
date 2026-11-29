@@ -1,8 +1,9 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { all } from "../src/core/db.ts";
+import { setPushChannel } from "../src/core/notify.ts";
 import { App } from "../src/core/app.ts";
 import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupPullerForTests } from "../src/core/peer-backup.ts";
 import { addPeer, invite } from "../src/core/peers.ts";
@@ -91,6 +92,9 @@ describe("backing up another device by itself", async () => {
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
     const notices = () => all<{ title: string; body: string }>(B.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
     const before = notices().length;
+    // The laptop has no Feishu bot; the server has: the notice goes out from there too.
+    setPushChannel(A, "lark", true);
+    const sent = () => all<{ title: string; body: string }>(A.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
     let pulls = 0;
     setBackupPullerForTests(async () => (pulls++, { ok: false, output: "从设备 server 拉取…\n快照传到 300 MB / 2000 MB 后 15 分钟没再收到数据：terminated" }));
     // As if each look came after the wait the one before it asked for.
@@ -110,6 +114,12 @@ describe("backing up another device by itself", async () => {
     await backupTick(B);
     expect(listBackups(B)[0]).toMatchObject({ fails: 3 });
     expect(notices().slice(before)).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来", body: expect.stringContaining("没再收到数据") })]);
+    await vi.waitFor(() => expect(sent()).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来（laptop 上的备份）", body: expect.stringContaining("没再收到数据") })]));
+    // A device that cannot push says so, and nothing is stored there.
+    setPushChannel(A, "lark", false);
+    const { runPeerCommand } = await import("../src/core/peer-exec.ts");
+    expect(await runPeerCommand(A, "backup-alert", { from: "laptop", title: "server 的备份一直没成功" })).toEqual({ pushed: false });
+    expect(sent().length).toBe(1);
     // Told once: the fourth failure says nothing new.
     later();
     await backupTick(B);

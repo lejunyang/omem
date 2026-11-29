@@ -109,6 +109,19 @@ export type Notification = {
 
 type Sink = (n: Notification, app: App, originalUrgency: NotifyUrgency) => Promise<void> | void;
 const sinks = new Set<Sink>();
+/**
+ * Channels that reach the owner's phone from this device (the Feishu bot once connected). Another of
+ * the owner's devices with none asks one that has (peer-backup.ts).
+ */
+const pushChannels = new WeakMap<App, Set<string>>();
+export function setPushChannel(app: App, name: string, live: boolean) {
+  const set = pushChannels.get(app) ?? new Set<string>();
+  if (live) set.add(name);
+  else set.delete(name);
+  pushChannels.set(app, set);
+}
+export const pushesToOwner = (app: App) => (pushChannels.get(app)?.size ?? 0) > 0;
+
 /** External channels (Feishu bot, Telegram, a plugin's channel…) register here to receive notifications; the returned function takes the sink out again. */
 export function addNotificationSink(sink: Sink) {
   sinks.add(sink);

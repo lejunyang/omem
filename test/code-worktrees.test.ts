@@ -6,8 +6,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../src/agents/code.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { indexWorktree, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/agents/worktree-index.ts";
-import { run as sql } from "../src/core/db.ts";
+import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/agents/worktree-index.ts";
+import { expireOverlays } from "../src/sources/code-index.ts";
+import { one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../src/core/spaces.ts";
 import { search } from "../src/search/search.ts";
 import { startServer } from "../src/server/http.ts";
@@ -203,5 +204,38 @@ describe("delegated coding across repositories", () => {
     expect(worktreeSpacesOf(app, b.id)).toEqual([]);
     expect(existsSync(b.worktrees[0].path)).toBe(false);
     expect(sh(api, "branch", "--list", `omem/${b.id}`).trim()).toBe("");
+  });
+
+  it("drops a large index a slice at a time, and a restart finishes a drop cut short", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 6; i++) files[`f${i}.ts`] = `export const v${i} = ${i};
+`;
+    const a = finishedRun({ "shop-web": files });
+    const { space } = await indexWorktree(app, a.id, a.worktrees[0]);
+    const count = () => one<{ n: number }>(app.db, "select count(*) n from sources where space_id = ?", space)!.n;
+    expect(count()).toBe(6);
+    setIndexSliceForTests(0);
+    try {
+      const done = dropWorktreeSpace(app, space);
+      // Nothing more at once: the space is no longer the run's index, its rows go later.
+      expect(findSpace(app, space)).not.toBeNull();
+      expect(worktreeSpacesOf(app, a.id)).toEqual([]);
+      expect(dropWorktreeSpace(app, space)).toBe(done);
+      await done;
+      expect(findSpace(app, space)).toBeNull();
+      expect(count()).toBe(0);
+
+      // A drop the service did not finish (restarted halfway): the hourly look picks it up.
+      const b = finishedRun({ "shop-api": files });
+      const wt = await indexWorktree(app, b.id, b.worktrees[0]);
+      sql(app.db, "update spaces set settings = json(?) where id = ?", JSON.stringify({ repo: "shop-api", base: "", dropping: new Date().toISOString() }), wt.space);
+      expect((await expireOverlays(app)).dropped).toContain(wt.space);
+      await dropWorktreeSpace(app, wt.space);
+      expect(findSpace(app, wt.space)).toBeNull();
+      discardCodeRun(app, a.id);
+      discardCodeRun(app, b.id);
+    } finally {
+      setIndexSliceForTests(null);
+    }
   });
 });
