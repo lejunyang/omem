@@ -22,9 +22,9 @@ const modelKey = (model?: string) => model?.trim().toLowerCase();
 const atLeastEffort = (candidate?: string, required?: string) => candidate === required || !required ||
   (!!candidate && efforts.includes(required) && efforts.indexOf(candidate) >= efforts.indexOf(required));
 
-export function codingCandidateFloor(original: AgentProfile, tiers: (AgentProfile | undefined)[]) {
+export function codingCandidateFloor(original: AgentProfile, tiers: AgentProfile[][]) {
   const sameModel = (left: AgentProfile, right: AgentProfile) => left.id === right.id && modelKey(left.model) === modelKey(right.model);
-  const rank = (profile: AgentProfile) => tiers.findLastIndex(tier => tier && sameModel(profile, tier) && atLeastEffort(profile.effort, tier.effort));
+  const rank = (profile: AgentProfile) => tiers.findLastIndex(tier => tier.some(member => sameModel(profile, member) && atLeastEffort(profile.effort, member.effort)));
   const minimum = rank(original);
   return (candidate: AgentProfile) => {
     if (sameModel(candidate, original)) return atLeastEffort(candidate.effort, original.effort);

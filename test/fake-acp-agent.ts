@@ -59,6 +59,10 @@ const inTurn = new Set<string>();
 const steeredIn = new Map<string, string[]>();
 // FAKE_LEGACY=1: models via session.models + session/set_model, gemini-style mode ids.
 const legacy = process.env.FAKE_LEGACY === "1";
+// FAKE_CONFIG_MODE=1: advertise permissions only as a category=mode config option.
+const configMode = process.env.FAKE_CONFIG_MODE === "1";
+const permissionOptions = () => [{ id: "permission", name: "Permission", category: "mode", type: "select", currentValue: state.mode,
+  options: ["default", "read-only", "autoEdit", ...(process.env.FAKE_CONFIG_NO_FULL ? [] : ["bypass_permissions"])].map(value => ({ value, name: value })) }];
 // FAKE_STALL=before: print the traex skills notice, then never answer (provider not starting).
 // FAKE_STALL=after: answer one chunk, then hang (a stalled turn).
 const stall = process.env.FAKE_STALL;
@@ -67,9 +71,11 @@ const queueMs = Number(process.env.FAKE_QUEUE ?? 0);
 // FAKE_TRAE=1: traex-style queue status (session_info_update._meta.trae.queueStatus) and a
 // reasoning_effort option that only exists while a model that has it is selected.
 const trae = process.env.FAKE_TRAE === "1";
+const modelNames: Record<string, string> = JSON.parse(process.env.FAKE_MODEL_NAMES ?? "{}");
 /** A fixed answer for every prompt (a judge that always says the same thing). */
 const fixed = process.env.FAKE_SAY;
-const TRAE_EFFORTS: Record<string, string[]> = { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] };
+const TRAE_EFFORTS: Record<string, string[]> = process.env.FAKE_MODEL_EFFORTS ? JSON.parse(process.env.FAKE_MODEL_EFFORTS)
+  : { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] };
 // FAKE_LATE_EFFORT=ms: the effort option is missing until ms after start (an adapter that opens sessions
 // before its model list is loaded); it is then announced with a config_option_update.
 const lateEffort = Number(process.env.FAKE_LATE_EFFORT ?? 0);
@@ -79,12 +85,12 @@ const startedAt = Date.now();
 const cutUntil = Number(process.env.FAKE_CUT_UNTIL ?? 0);
 const cut = () => (Date.now() < cutUntil ? process.env.FAKE_CUT ?? "effort" : "");
 const traeOptions = (model: string) => [
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: Object.keys(TRAE_EFFORTS).filter((v) => cut() !== "model" || v !== "m2").map((v) => ({ value: v, name: v })) },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: Object.keys(TRAE_EFFORTS).filter((v) => cut() !== "model" || v !== "m2").map((v) => ({ value: v, name: modelNames[v] ?? v })) },
   ...(TRAE_EFFORTS[model].length && Date.now() - startedAt >= lateEffort && cut() !== "effort" ? [{ id: "reasoning_effort", name: "Effort", category: "thought_level", type: "select", currentValue: TRAE_EFFORTS[model][0], options: TRAE_EFFORTS[model].map((v) => ({ value: v, name: v })) }] : []),
 ];
 const reviewModels = process.env.FAKE_REVIEW_MODELS?.split(",");
 const reviewModelOptions = (model: string) => [{ id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: reviewModels!.map((value) => ({ value, name: value })) }];
-const state = { model: reviewModels?.[0] ?? "m1", mode: "default" };
+const state = { model: process.env.FAKE_DEFAULT_MODEL ?? reviewModels?.[0] ?? "m1", mode: "default" };
 new AgentSideConnection(
   (conn) => ({
     async initialize() {
@@ -100,11 +106,14 @@ new AgentSideConnection(
       cwds.set(id, p.cwd);
       const system = newSystems.shift();
       if (system !== undefined) systems.set(id, system);
+      if (configMode) return { sessionId: id, configOptions: permissionOptions(), ...(process.env.FAKE_CONFIG_WITH_MODES ? {
+        modes: { currentModeId: state.mode, availableModes: ["default", "read-only", "yolo"].map(value => ({ id: value, name: value })) }
+      } : {}) } as never;
       if (legacy)
         return {
           sessionId: id,
           modes: { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo"].map((m) => ({ id: m, name: m })) },
-          models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "M1" }, { modelId: "m2", name: "M2" }] },
+          models: { currentModelId: process.env.FAKE_CURRENT_MODEL ?? state.model, availableModels: (JSON.parse(process.env.FAKE_LEGACY_MODELS ?? '["m1","m2"]') as string[]).map(modelId => ({ modelId, name: modelNames[modelId] ?? modelId.toUpperCase() })) },
         } as never;
       if (reviewModels) return { sessionId: id, configOptions: reviewModelOptions(state.model) } as never;
       if (trae && lateEffort && process.env.FAKE_LATE_EFFORT_ANNOUNCE)
@@ -115,10 +124,14 @@ new AgentSideConnection(
         state.model = launched[0];
         return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, models: { currentModelId: launched[0] + "[" + launched[1] + "]", availableModels: [] }, configOptions: traeOptions(launched[0]) } as never;
       }
-      if (trae) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions("m1") } as never;
+      if (trae && !process.env.FAKE_NO_MODELS) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions(state.model) } as never;
       return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }, { id: "read-only", name: "ro" }] } };
     },
     async setSessionConfigOption(p: { configId: string; value: unknown }) {
+      if (configMode && p.configId === "permission") {
+        state.mode = String(p.value);
+        return { configOptions: permissionOptions() } as never;
+      }
       if (p.configId === "model") state.model = String(p.value);
       return { configOptions: reviewModels ? reviewModelOptions(state.model) : traeOptions(state.model) } as never;
     },
@@ -1098,7 +1111,7 @@ ${JSON.stringify({ check, tools })}`);
         const part = prompt.slice(prompt.lastIndexOf("# 本人新消息"));
         const msgs = [...part.matchAll(/本人（[^）]*）：([^\n]*)/g)].map((m) => m[1]);
         const role = /# 角色：([^\n]*)/.exec(prompt)?.[1] ?? "";
-        const text = JSON.stringify({ session: p.sessionId, turn: n, resumed: resumed.has(p.sessionId), cold: prompt.includes("# 会话背景"), msgs, role, summary: /## 本会话到目前为止的摘要\n\n([^\n]*)/.exec(prompt)?.[1] ?? null, context: prompt.includes("的上下文，"), memories: [...part.matchAll(/- mem:(\w+)/g)].map((m) => m[1]), woken: prompt.includes("# 唤醒\n"), ...(steered.length ? { steered } : {}), ...(legacy ? state : {}) });
+        const text = JSON.stringify({ session: p.sessionId, turn: n, resumed: resumed.has(p.sessionId), cold: prompt.includes("# 会话背景"), msgs, role, summary: /## 本会话到目前为止的摘要\n\n([^\n]*)/.exec(prompt)?.[1] ?? null, context: prompt.includes("的上下文，"), memories: [...part.matchAll(/- mem:(\w+)/g)].map((m) => m[1]), woken: prompt.includes("# 唤醒\n"), ...(steered.length ? { steered } : {}), ...(legacy || configMode ? state : {}) });
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
         return { stopReason: "end_turn" };
       }
