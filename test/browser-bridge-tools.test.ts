@@ -61,8 +61,7 @@ it("离线、旧扩展、越站、飞书和跨源的调用都有可操作的反�
 it("仅本人的主助手有浏览器工具", async () => {
   const { app, ctx } = fixture();
   const member = { ...ctx, userId: createUser(app, { name: "成员" }).id };
-  for (const k of info.capabilities) {
-    const name = "browser_" + k.split(":")[1];
+  for (const name of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait"]) {
     expect(loadRole("assistant", app).tools).toContain(name);
     expect(loadRole("ingest", app).tools).not.toContain(name);
     expect(contextToolNames(member).has(name)).toBe(false);
