@@ -9,6 +9,7 @@ function setup(origins: string[], consoleSetting?: unknown) {
   const scripts = new Map<string, Script>([["other", { id: "other", matches: ["https://other.example/*"] }]]);
   const executeScript = vi.fn().mockResolvedValue([{ documentId: "first-document" }]);
   vi.stubGlobal("chrome", {
+    runtime: {},
     permissions: { getAll: async () => ({ origins }) },
     storage: { local: { get: async () => ({ [DIAGNOSTIC_CONSOLE_STORAGE_KEY]: consoleSetting }) } },
     scripting: {
