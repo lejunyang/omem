@@ -110,7 +110,7 @@ aad 的执行点在 Agent 操作的浏览器里（`src/agents/http-gate.ts`）�
 
 修改 `writes` 时保留仍在清单中的授权，删除移除接口的放行规则，新增接口重新确认。删除技能或 `browser/steps.json` 清理该技能规则及待确认卡；文件编辑和 `save_skill` 使用同一个处理入口。确认旧清单时会再次核对当前文件，过期清单不会生效。
 
-`PUT /api/security/operation-rules` 按规则 ID 保留旧客户端省略的 `scope.skill`，避免保存其他设置时把技能授权扩大成通用授权。要改为通用规则，需要删除旧规则后另建。设置页可从 GET 结果的 `scope.skill` 显示“只在技能〈名字〉回放时生效”。
+`PUT /api/security/operation-rules` 按规则 ID 保留旧客户端省略的 `scope.skill`。以 `browser-skill/` 或 `browser/` 开头的 ID 由宿主签发；当前规则里已撤销的 ID 会从整表保存负载中跳过，旧页面不会恢复授权。要改为通用规则，需要另建普通规则。设置页可从 GET 结果的 `scope.skill` 显示“只在技能〈名字〉回放时生效”。
 
 aad 的边界只覆盖经 aad 开的浏览器发出的请求。会话没有带着运行令牌的调用方驱动过就不拦；aad 问不到 omem（服务没起、令牌失效、超时）时，在范围里的请求不发。沙箱内的命令行请求由出网代理处理。
 
