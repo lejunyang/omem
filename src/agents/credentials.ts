@@ -273,7 +273,7 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
  * service said no permission, send the application link. Never waits for them.
  */
 export function inviteCredential(app: App, id: string, m: CredentialMethod, reason: "none" | "unauthenticated" | "expired" | "denied",
-  detail: { command: string; applyUrl: string | null; covered: boolean }) {
+  detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean }) {
   if (!member(app, id) || m.signal.aborted || (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
   const key = reason === "denied" ? `denied:${detail.applyUrl!.slice(0, 300)}` : "invite";
@@ -281,6 +281,12 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
   const covered = detail.covered ? `这次先用${userName(app, OWNER)}的登录查了；` : "";
+  if (reason === "denied" && detail.ownerDenied) {
+    notify(app, { userId: id, title: `${m.name}：这个资源要申请权限`,
+      body: `运行 ${detail.command} 时，用${userName(app, OWNER)}的账号也没有这个资源的权限。可前往 ${detail.applyUrl} 用你自己的账号申请` +
+        `${detail.loggedIn ? "" : `（申请前先在 omem 授权${m.name}，登录链接另外发给你了）`}；申请下来后 omem 就用你自己的账号查。`, link: "#/account" });
+    return;
+  }
   if (reason === "denied") {
     notify(app, { userId: id, title: `${m.name}：你没有这个资源的权限`,
       body: `运行 ${detail.command} 时资源服务说你没有权限。${covered}需要以后用你自己的账号查，可前往 ${detail.applyUrl} 申请。`, link: "#/account" });
