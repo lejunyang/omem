@@ -11,6 +11,14 @@ HTTP 字段规则读取包含遮盖字段的父对象时，按信息缺失转单
 
 从 `src/agents/operation-policy.ts` 的字段规则判定读起。`test/operation-policy.test.ts` 覆盖父子路径、数组与同级字段，`test/browser-bridge-gate.test.ts` 检查在场也转单次审批。
 
+## 浏览器回归的连接、注册和预期等待边界（2026-11-30）
+
+本地 Mock 集测试隔离扩展里共享的连接：旧假连接没有 Mock 接口时，标签页先加载远端列表会得到 404。用例明确复现这个错误，建集、选集和清理期间切为本地，结束后恢复。观察入口测试先等内容脚本注册队列完成，再移除自动脚本；CDP 状态回复也等待这条队列，迟到的注册不会覆盖测试前提。
+
+审批超时用例先等原任务的 pending，再让假服务将审批过期。回放动作完成后，预期探测跨过截止时间归为 expectation；动作执行超时仍为 timeout。
+
+从 `chrome/e2e/mock-local-set.ts`、`pick-browser-commands.ts`、`bridge-observer-command.ts`、`bridge-browser-commands.ts` 和 `chrome/src/background/actuator-service.ts` 读起。`actuator-replay.test.ts` 用慢响应分别检查两个阶段的分类。
+
 ## 操作状态补齐来源、失败现场和审批依据（2026-11-30）
 
 任务状态提供歧义候选、运行标题、发起人及会话来源，结束状态保留 30 秒。记录提供在场、规则、技能、批准和默认依据；待批请求带有界的遮盖后正文、原因和能否记住批准。
@@ -392,97 +400,3 @@ instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的
 
 - 扩展后台保存「盯住」任务并定时检查。页面关闭后可跳过或后台打开，变化交给 omem 的规则。每项离线保留最新变化；连续三次定位不到后停止检查。
 - 从 `chrome/src/background/watch-service.ts` 读起。HTTP 契约在 `watch-omem.ts`，界面协议在 `chrome/src/shared/watch-messages.ts`，浏览器验收见 `chrome/e2e/watch.e2e.test.ts`。侧边栏、选择入口和常驻标记待接。
-
-## 规则合并触发保留网页变化全文（2026-11-29）
-
-- **材料保存**：从 `src/rules/actions.ts` 的触发登记读起。触发记录保留最多 600 字符的展示摘要，同时保存与新建助手任务相同的事件材料；网页变化的新旧文字各最多 8000 字符，包含外来材料标记和原文换行。
-- **统一读取**：`src/agents/steer.ts` 的 `triggerNote` 同时供 `jobs.ts` 的排队启动和当前运行的追加读取使用，合并回复与分别回复都能拿到后续变化正文。升级前的旧排队记录继续读已有摘要。
-- **回归**：`test/browser-watches.test.ts` 用模型、运行桩覆盖排队合并、分别回复及运行中接收多次追加，检查长正文末尾；接口和事件字段沿用原约定。
-
-## 浏览器盯住区域的登记、变化事件与规则（2026-11-29）
-
-- **登记与权限**：从 `src/browser/watches.ts`、`src/browser/http.ts` 读起。六个接口只给本人，按用户和空间登记，每人最多 50 条；同 id 更新，URL 经 `redactUrl` 遮盖，列表仅取基线前 200 字符。迁移追加在 `src/core/db.ts` 末尾；登记属于设备连接，列入本机表清单。
-- **规则与事件**：创建时用 `saveRule` 直接建启用的 `code+ai` 规则，`omem.watchId equals` 先筛，再沿用默认 `judgeWith` 判断。`src/rules/types.ts`、`conditions.ts` 增加字段，`omem-events.ts` 按新文字哈希去重；`compile.ts` 将新旧文字标成外来材料，模型和助手可读全文，通知和日志截短。改任务保留本人改的规则动作与启停，删任务连同规则；独立停用或删除规则时任务显示“规则已停”。
-- **页面上下文**：`src/search/browser-context.ts` 在 GET 与原 POST 的最后追加 `watches` 组，最多五条，含标签、状态、暂停、上次变化、空间和规则 id；只给本人，不把基线或条件带进上下文。查询走用户与地址索引，列表联查规则状态，不逐行查规则。
-- **对接**：接口、状态、ISO 时间、完整事件字段见 `docs/v2/browser-extension.md` 第五节；回归在 `test/browser-watches.test.ts`，模型用桩。
-
-## 名单内的飞书网页按通用写请求规则审批（2026-11-29）
-
-从 `src/remote/browser-bridge-gate.ts` 的 `judgeBrowser` 读起。本人将飞书主机加入扩展名单后，可以用网页登录操作。宿主按通用规则处理写请求，主机设为“在场也要问”时也会向在场的本人发审批卡片。扩展从 watch 读取操作规则和写方法。
-
-## 保存其他操作规则时保留在场审批（2026-11-29）
-
-从 `src/server/http.ts` 的操作规则 PUT 接口读起。旧客户端保存整份规则时，已有 HTTP 规则保留“在场也要问”。客户端可显式传 `whenPresent: "default"` 恢复默认。
-
-## 提问标签页导航后的默认目标（2026-11-29）
-
-从 `src/remote/browser-tools.ts` 的 `perform` 读起。助手省略地址时，宿主按提问的浏览器和标签页编号查当前站点；跳到另一允许站点后可以直接继续读页或发同源请求。
-
-## 浏览器审批后的执行结果（2026-11-29）
-
-从 `src/remote/browser-bridge.ts` 的 `hold` 和 `wait` 读起。首次挂起交回审批号与任务号。扩展执行后，同一轮助手用任务号领取最终响应、后续步骤或失败原因；结束运行时清理。
-## Chrome 扩展的「诊断」页和管理页（2026-11-29）
-
-- **诊断页**：侧边栏第三页（id `diagnostic`，`chrome/src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`）跟着当前标签页，导航角标是这一页攒的条数；同一处报错合成一条带 ×N，点开看调用栈和出错处前后几行，条目可去掉、撤销，发送时重取快照（含截图）再剔掉去掉的。纯函数在 `chrome/src/shared/diagnostic-view.ts`。后台补了两处：摘要带 `siteGranted`，`omem-diag:snapshot` 可带 `screenshot: false`（列条目时不占截图配额）。
-- **发送共用**：「选择」「诊断」两页的发送和发送后的显示抽成 `chrome/src/sidepanel/use-clip-send.ts`、`SendResult.vue`。
-- **管理页**：`chrome/src/options/`（manifest 的 `options_page`）：omem 连接（从侧边栏搬来，侧边栏只留快速切换 `ConnectionMenu.vue` 和齿轮）、允许助手使用的站点（`omem.assistant.sites`，主机模式，校验在 `chrome/src/shared/host-patterns.ts`；助手操作浏览器上线前没有功能读它）、这一页和诊断（`omem.here.settings`：侧边栏关着也查并在图标上按标签页标数、排除的站点、搜索结果页不查，后台 `context-service.ts` 读；console 采集）、其他（CDP 增强、快捷键、版本）。
-- **合 main 之后**：管理页的设置行换成 `chrome/src/shared/ui/UiSetRow.vue`（加了 `bare`、`wrap` 两个默认关的选项）；诊断的失败请求不记浏览器自己的 `/favicon.ico`，每条带发生时的页面地址 `page`（发给 omem 前去掉），同标签页同源换页后上一页的折成一组；“侧边栏关着也查”在录制中不标数（REC 优先）。popup 和 DevTools 面板的「管理页」入口、报错胶囊在 `admin.e2e.test.ts` 里点过。
-- **测试和截图**：e2e `chrome/e2e/diagnostic-panel.e2e.test.ts`、`admin.e2e.test.ts` 起真实 omem；原来经侧边栏连接 omem 的用例改经管理页（`e2e/admin-browser-commands.ts` 的 `connectViaAdmin`）。`chrome/scripts/shots.mjs` 加诊断页三种状态和管理页各类。和稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
-
-## Chrome popup 可暂停当前标签页的 Mock（2026-11-29）
-
-`chrome/src/popup/use-mock-switch.ts` 经 `omem-mock:command` 读写标签页总开关。关闭时暂停 Mock 集和旧规则，打开后继续使用已有规则和场景。新标签页沿用引擎的同站点继承设置。
-
-## Mock 异步脚本回包前可以取消请求（2026-11-29）
-
-从 `chrome/src/inject/hook-mock-engine.ts` 读响应处理的取消边界。页面钩子解除脚本回调和超时定时器，fetch 随即以调用方的原因拒绝。沙箱稍后交回的结果不参与命中和流程流转。
-
-## 取消或超时的延迟 Mock 保持原流程状态（2026-11-29）
-
-从 `chrome/src/inject/hook-mock-engine.ts` 和 `chrome/src/background/mock-cdp.ts` 读命中上报。fetch 取消和 XHR 终止或超时都保留已有流程及记值，成功交付的响应才触发流转。
-
-## DevTools 和录制同时开启时保留补丁响应（2026-11-29）
-
-`chrome/src/shared/recording.ts` 合并同一请求时优先保留页面收到的 Mock 正文、来源和截断标记。普通请求仍优先采用 HAR 正文。
-
-## Chrome 扩展可在保存前试用提议新增的场景和变体（2026-11-29）
-
-从 `chrome/src/background/mock-tab-service.ts` 读本标签页的集。试用时，场景列表、详情、选择校验和请求编译都读取提议内容。预留集可以直接试，结束后恢复原组合。两条执行路径见 `chrome/e2e/mock-trial.e2e.test.ts`。
-
-## Chrome 扩展执行 omem 的 Mock 集（2026-11-29）
-
-扩展按接口选择变体，授权站点用页面钩子执行，开启 CDP 后改由 Fetch 域接管。同一标签页可切换场景、推进流程、试用提议和采样。复现链接按页面主机与当前连接校验集的可读性。
-
-从 `chrome/src/shared/mock-messages.ts` 读界面契约，`mock-compile.ts` 读选择顺序，`chrome/src/background/mock-sync-service.ts` 读版本和缓存。两条路径及旧规则共存的验证见 `chrome/docs/changes/mock-sets/design.md` 和 `chrome/e2e/mock-sets.e2e.test.ts`。
-
-## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
-
-- **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
-- **DevTools 面板**：左栏导航 `panel/components/PanelNav.vue`（网络、Mock、登录态、设备模拟、资源搜索，底部 CDP 增强，manifest 有 options 页时显示管理页入口）；网络页拆成 `NetworkPage.vue`，工具条收进“更多”，详情节标题改中文，删除筛选方案用 `confirmDialog`；登录态（`UserStatePanel.vue`，纯函数 `panel/login-state-view.ts`）和设备模拟从 `shared/components/` 挪到 `panel/components/` 并换新组件。Mock 页是原来的 `MockManagerPanel` 原样放进来（`canCloseMockManager` 改 false）。
-- **样式**：面板先引 `shared/ui/base.css`，版式在 `panel/panel-pages.css`；`panel.css` 去掉 `:root` 别名和不再用的规则，剩下的分四块标明谁在用（Mock 页、居中模拟器、资源搜索布局、请求表和详情）。居中模拟器也改为先引 `base.css`。
-- **检查**：`scripts/overflow-check.ts` 修了漏报：没有 doctype 的页面在 quirks 模式下 `body.clientWidth` 是视口宽，比视口宽的 body 看起来像在视口边上裁掉，什么都不报。`chrome/scripts/shots.mjs` 加 popup（在线、切换登录态、没连上且在录）和面板各页，溢出检查改严格，只有 Mock 页只报告。e2e 新增 `popup.e2e.test.ts`，`e2e/panel-page.ts` 给真实扩展里的 `panel.html` 补 `chrome.devtools` 替身；原来三个 popup 的 e2e 改名为 `panel-mock`、`panel-user-state`、`panel-device-emulation`。设计与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
-
-## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
-
-- **组件**：`chrome/src/shared/ui/` 一套组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），token 在 `tokens.css`，和 `web/src/styles.css` 同名同值，`tokens.test.ts` 比对两边。有逻辑的部分（键盘移动、弹层位置、胶囊规则、JSON 着色、差异折叠、对话框还焦点）是纯函数，配单元测试。组件一览 `chrome/src/ui-gallery.html` 不打进扩展。
-- **侧边栏**：不再引 `panel.css`。壳从上到下是连接行（空间是行内下拉，「演示」按钮挪到这里）、演示横幅、「这一页」、六格导航（`SideNav.vue`，不到六页按六格宽度靠左排）、当前页；「选择」「录制」两页和连接管理换成新组件，原生控件清零，输入框和按钮固定在底部。
-- **这一页**：侧边栏开着时经长连接 `omem-here:side` 告诉后台窗口和连接，`background/context-service.ts` 在当前网页停留 3 秒后查 `POST /api/browser/context`，规范化地址 15 分钟缓存在 `chrome.storage.session`。纯函数在 `shared/page-context.ts`；e2e `chrome/e2e/here.e2e.test.ts` 用假 omem。
-- **截图**：`chrome/scripts/shots.mjs` 起假 omem、在 e2e 测试页上真的选元素和录制，截侧边栏 320 / 400 宽各状态和组件一览，用 `scripts/overflow-check.ts` 检查溢出，有就失败（`--report-only` 只报告）。设计和与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 10、11 节。
-
-## 本人浏览器的服务端通道与审批（2026-11-29）
-
-- **运行与工具**：从 `src/remote/browser-bridge.ts` 看轮询、按页排队与运行取消。`browser-tools.ts` 将本轮提问的标签页作为默认目标。
-- **写请求**：从 `browser-bridge-gate.ts` 看在场心跳和审计。审批使用原有操作规则与卡片，按 askId 核销。扩展所需字段在 `docs/v2/browser-extension.md` 第三节。
-
-## Chrome 录制补采状态回包前的首屏 fetch（2026-11-29）
-
-- **修复**：fetch 在新文档状态待确认时也保留正文。fetch / XHR 共用握手队列和录制区间筛选，确认开启才上报，关闭、超时和停止统一清理。
-- **上限**：队列合计最多 128 项、等待五秒。fetch 每份预留现有 512 KiB 读取上限，预算合计 4 MiB，最多八份；立即限量读克隆并暂存最多 32K 字符，避免未读 tee 随原响应消费持续积压。XHR 只保留引用和监听。确认关闭后不再 clone。
-- **入口**：从 `chrome/src/inject/hook-bodies.ts` 的共用队列读起，边界测试在 `hook-bodies.test.ts`。已开页面的开始消息等桥同步完成；新标签页首屏走同一握手；worker 先恢复持久状态再处理第一条请求。浏览器回归记录见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
-- **验证**：无头 Chromium 录制文件连续十次通过，每次 2 项；共用钩子和登录态五文件 17 项通过。驱动等待关闭回包、请求合并和 worker 状态事件；worker 恢复由第一条页面请求触发。驱动在 `chrome/e2e/record-body-browser-commands.ts`，`chrome/scripts/run-e2e.mjs` 支持从仓库根调用。
-
-## Chrome 录制补采开关回包前发出的首屏 XHR（2026-11-29）
-
-- **行为**：区分新文档的状态待确认与后台已确认关闭。XHR 在状态待确认时保留有界元信息及完成监听，确认开启后只采当前连续录制区间内的请求，确认关闭或停止时清理；明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒清理，不延迟页面请求。
-- **区间**：`omem-record:hook-state` 增加 `since`，接着录时更新起点，存入本地录制的 `bodyStartedAt`，worker 重醒后恢复；旧录制沿用 `startedAt`。
-- **入口**：从 `chrome/src/inject/hook-bodies.ts` 读起，再看 `page-bridge.ts`、`shared/page-hook-protocol.ts`、`background/recording-service.ts`。单元测试覆盖回包在 send 之后、loadend 前后，以及关闭、区间筛选、数量上限、超时和停止清理；`chrome/e2e/record.e2e.test.ts` 覆盖导航和子标签页解析 HTML 时立即发出的 XHR。

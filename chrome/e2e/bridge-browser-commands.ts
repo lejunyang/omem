@@ -109,7 +109,11 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     const answer = await ext.evaluate(askId => chrome.runtime.sendMessage({ type: "omem-bridge:answer", askId, approved: true, choice: 0 }), askId);
     assert.equal(answer.ok, true, JSON.stringify(answer)); assert.equal((await result(pendingTask)).ok, true);
     const prior = fixture.writes.length;
-    const timed = await result(fixture.task("act", tabId, { steps: [step("timeout", "click", { locator: { css: "#timeout" } })] }, 1500));
+    const timedTask = fixture.task("act", tabId, { steps: [step("timeout", "click", { locator: { css: "#timeout" } })] });
+    await fixture.waitApproval(timedTask.taskId);
+    fixture.expireApproval(timedTask.taskId);
+    const timed = await result(timedTask);
+    assert.match(timed.error!, /审批已超时/);
     assert.equal(timed.ok, false); assert.equal(fixture.writes.length, prior);
     const fetched = await result(fixture.task("fetch", tabId, { path: "/write/allow", method: "POST", body: '{"value":3}', headers: { "content-type": "application/json" } }));
     assert.equal(fetched.ok, true, JSON.stringify(fetched)); assert.ok(String(fetched.result?.text).includes("[REDACTED]"));

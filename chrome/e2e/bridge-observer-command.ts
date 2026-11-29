@@ -20,6 +20,8 @@ const runBridgeObserver: BrowserCommand<[], void> = async ctx => {
       "omem.connections": [{ id: "bridge-observer", name: "测试连接", url: origin, token: "om_fixture", kind: "local", createdAt: 1 }],
       "omem.connection.active": "bridge-observer", "omem.assistant.sites": ["127.0.0.1"], "omem.cdpMode": "off",
     }), fixture.origin);
+    // 等后台的注册队列完成；否则设置触发的迟到注册会把刚移除的 MAIN 钩子装回来。
+    assert.equal((await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-net:get-cdp-status" }))).mode, "off");
     // 测试启动器给截图授予 all_urls。移除这对自动脚本，复现未授权站点只有面板 MAIN 注入、没有隔离桥的入口。
     scripts = await ext.evaluate(async () => {
       const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: ["omem-page-hook", "omem-page-bridge"] });
