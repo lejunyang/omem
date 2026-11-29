@@ -99,7 +99,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
 
   if (input.mode === "source") {
     const title = input.title.trim() || text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页拾取";
-    const note = importText(app, input.space, { title, text, kind: "note", uri: `clip/${clip}` });
+    const note = importText(app, input.space, { title, text, kind: "note", uri: `clip/${clip}`, meta: input.pageUrl ? { pageUrl: input.pageUrl } : undefined });
     const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };
   }

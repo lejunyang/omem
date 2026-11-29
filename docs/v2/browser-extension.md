@@ -254,18 +254,61 @@ interface WatchTask {
 
 ### 接口
 
-`POST /api/browser/context`，正文 `{ url, title, heading? }`，权限同搜索（`search.use`），只在调用者能读的空间里找。
+`POST /api/browser/context`，正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
 
 | 返回的一组 | 怎么找 | 最多 |
 | --- | --- | --- |
-| 这个地址的原件 | `sources.uri` 等于或以这个地址为前缀；「选择」存下的看 `meta.pageUrl`（加索引） | 5 |
-| 同站点的原件 | 同一个主机的地址，按最近 | 5 |
-| 引用了它们的 Wiki 页 | `page_cites` | 5 |
-| 内容相近的页面和记忆 | 用标题和一级标题调 `search()`，类型限 `page`、`memory` | 5 |
-| 这个站点上的技能 | `remote_recordings` 里 `skill` 不空、`target` 是这个主机的 | 5 |
-| 这个地址上的盯住任务 | `browser_watches`（第五期） | 全部 |
+| 这个地址的原件（`url-sources`） | `sources.uri` 原样或规范化后相等；剪藏图片、笔记的 `meta.pageUrl` 规范化后相等 | 5 |
+| 同站点的原件（`site-sources`） | 同一 hostname，http/https 和不同端口都算，排除上一组，按最近 | 5 |
+| 引用了它们的 Wiki 页（`wiki`） | 两组全部可见原件经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
+| 内容相近的页面和记忆（`related`） | 标题加一级标题调 `search()`，仅全文、仅 `page`/`memory`，排除已展示的引用页 | 5 |
+| 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
 
-没有任何一组有内容时返回空，侧边栏不显示这一条。
+地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
+
+原件查询在读进程中执行，URI 和 `meta.pageUrl` 都用索引范围缩小到站点候选，再做规范化比较。索引带上结果所需的元数据，避免逐条回读原件大行；只有同路径候选才做完整规范化。
+
+`pageUrl` 用表达式索引，已有剪藏无需回填；剪藏笔记从这一版开始也保存 `pageUrl`。历史笔记没有这个字段时，仍可通过同次剪藏的图片找到来源。
+
+标题为空、少于四个非空白字符或为“首页”“登录”“Welcome”等通用标题时跳过相关组。相关组最多等待 800 ms，超时或检索失败就省略；关闭向量、重排和插件检索，全程不调模型。
+
+返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
+
+```json
+{
+  "groups": [
+    { "id": "url-sources", "total": 1, "items": [
+      { "type": "source", "id": "s-example", "ref": "src:s-example", "title": "退款操作说明", "kind": "web", "spaceId": "project-a", "updatedAt": "2026-11-29T00:00:00Z" }
+    ] },
+    { "id": "site-sources", "total": 1, "items": [
+      { "type": "source", "id": "s-other", "ref": "src:s-other", "title": "订单说明", "kind": "note", "spaceId": "project-a", "updatedAt": "2026-11-28T00:00:00Z" }
+    ] },
+    { "id": "wiki", "total": 1, "items": [
+      { "type": "page", "id": "project-a/refund/guide", "slug": "refund/guide", "title": "退款指南", "spaceId": "project-a" }
+    ] },
+    { "id": "related", "total": 2, "items": [
+      { "type": "page", "id": "project-a/orders/guide", "slug": "orders/guide", "title": "订单指南", "spaceId": "project-a", "snippet": "提交退款前核对订单状态。" },
+      { "type": "memory", "id": "m-example", "ref": "mem:m-example", "title": "退款约定", "spaceId": "project-a", "snippet": "退款前核对订单状态。" }
+    ] },
+    { "id": "skills", "total": 1, "items": [
+      { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
+    ] }
+  ]
+}
+```
+
+扩展按 `group.id` 选择组名，按条目的 `type` 选择链接；显示 `title` 或技能的 `name`/`description`。`ref` 是 omem 引用，`id` 是接口和网页使用的原始 id。网页用 hash 路由，动态值需 URL 编码：
+
+| 条目 | 网页地址 |
+| --- | --- |
+| 原件 | `#/sources/<id>` |
+| Wiki（含相关组里的 page） | `#/wiki/<spaceId>/<slug>`，slug 的每一段分别编码，保留分隔 `/` |
+| 技能 | `#/agents?tab=skills&name=<name>` |
+| 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
+
+盯住任务留到第五期表存在后再增加组；这版不建表、不返回该组。扩展应忽略不认识的 `group.id`，方便后续加组。
+
+没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏不显示这一条。接口已做，扩展侧边栏未接。
 
 ### 侧边栏
 
