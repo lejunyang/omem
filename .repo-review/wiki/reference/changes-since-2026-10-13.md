@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 持续跟进接管绑定群的提问（2026-11-29）
+
+从 `src/situations/chat.ts` 的 claimSituationQuestion 读起。本人建的规则打开 claimChat 后，绑定群内真人 @ 都进本人的实例会话，沿用档案和空间；本人是指令，其他人是材料。非成员和普通访客合用小时限额，超限静默，关闭后照旧。
+
+回复锚点存在当轮消息上，lark_send 固定回复到该消息并 @ 提问人，不允许改发其他群或私聊。`test/situation-claim.test.ts` 覆盖入口、身份、限额和发送；新限额记录属于本机表。
+
 ## 持续跟进结束条件与安静期限（2026-11-29）
 
 从 `src/situations/instances.ts` 的 endSituationSignal、queueClose 和 closeDueSituations 读起。绑定群的结束条件在规则开始判断前处理，不受开始条件约束，不交普通处理。endWhen 复用规则条件树；chat.event 提供 updated/disbanded，机器人订阅群变化入口。

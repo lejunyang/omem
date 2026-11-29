@@ -3900,6 +3900,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 运行 `pnpm exec vitest run test/situation-rules.test.ts`（规则页那一面）：生成的规则名没有前缀；`PUT /api/rules/situation:<id>` 直接改条件后记 `origin.manual`，之后换一句话（`save_situation` 或关注接口）返回 `conditionsKept` 且条件不变，`regenerate: true` 才重编并清掉 `manual`；带 `fromSentence` 保存的不算手改；规则页改名、关开关同步到持续跟进，定时触发 422，传别的动作被忽略；规则页删除连同持续跟进一起删；新建可只给条件不写那句话，但选 AI 判断时必须写；成员改、停、删、重编都被拒；启动迁移只去掉 `origin.kind = situation` 的规则名里的“情境：”。
 
+运行 `npx vitest run test/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
+
 运行 `pnpm exec vitest run test/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群原件挂到事项；确认改回复档后生效，结束不往群里发小结。
 
 网页（`pnpm run build && node scripts/doc-screens.ts --serve` 的演示数据）：

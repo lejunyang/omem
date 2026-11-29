@@ -855,6 +855,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // Another omem bot's post is material here; a hand-off to this bot comes through relayMentions.
       if (postedByOmem(m.messageId)) return;
       if (!m.fromApp) personSpoke(m.chatId, m.topicId);
+      if (asksBot && !m.fromApp) {
+        const { claimSituationQuestion } = await import("../situations/chat.ts");
+        if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
+          markAddressed(app, `lark:${m.messageId}`);
+          if (keeps) answeredDirectly(app, m.chatId, m.messageId);
+          return;
+        }
+      }
       supervisorThreadId = supervisorTopic(m);
       const addressed = asksBot || !!supervisorThreadId;
       // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):

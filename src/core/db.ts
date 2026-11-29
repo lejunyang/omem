@@ -2696,6 +2696,9 @@ export const migrations: readonly string[] = [
        where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||
        (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days'));
    end;`,
+  `create table situation_guest_asks (message_id text primary key, sender_id text not null, at text not null);
+   create index situation_guest_sender_at on situation_guest_asks(sender_id,at);
+   create index guest_run_sender_at on runs(json_extract(input,'$.senderId'),created_at) where kind='guest';`,
 ];
 
 export type Db = DatabaseSync;

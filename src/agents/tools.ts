@@ -15,7 +15,7 @@ import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior } from "./behavior-changes.ts";
 import { saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
-import { allowSituationInvite, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
+import { allowSituationInvite, situationQuestionOfRun, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
 import { changeSchema, stepReportSchema, type StepOperation } from "../items/change-step-store.ts";
 import { boardLarkCommand, boardLarkDocument, requireBoardLarkMessages } from "./board-lark-read.ts";
 import { knownKind, checkKind } from "../plugins/formats.ts";
@@ -3591,6 +3591,13 @@ const deliveryNote = (d: import("../channels/lark-send.ts").Delivery) =>
 
 async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../channels/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   const send = await import("../channels/lark-send.ts");
+  const situationQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
+  const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  if (situationQuestion && questionInstance?.chatId) {
+    if ((t.chat_id && t.chat_id !== questionInstance.chatId) || t.user_id) throw new HttpError(403, "这次提问只能回复在绑定群里");
+    t = { ...t, chat_id: questionInstance.chatId, reply_to: situationQuestion.messageId, in_thread: !!situationQuestion.topicId };
+    ctx = { ...ctx, larkBot: situationQuestion.bot };
+  }
   const chat = await larkGuard(ctx, t);
   const delivery = await larkDelivery(ctx, t, chat);
   const { resolveCitations, resolveCardCitations } = await import("../channels/common.ts");
@@ -3598,6 +3605,12 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
   if ("text" in content) content = { text: await resolveCitations(ctx.app, content.text, cite) };
   else if ("markdown" in content) content = { ...content, markdown: await resolveCitations(ctx.app, content.markdown, cite) };
   else if ("card" in content) content = { card: await resolveCardCitations(ctx.app, content.card, cite) };
+  if (situationQuestion && !("card" in content) && !("image" in content) && !("file" in content)) {
+    const prefix = `<at id=${situationQuestion.senderId}></at> `;
+    if ("text" in content) content = { ...content, text: prefix + content.text };
+    else if ("markdown" in content) content = { ...content, markdown: prefix + content.markdown };
+    else if ("post" in content) content = { post: { ...content.post, markdown: prefix + content.post.markdown } };
+  }
   const skipped: string[] = [];
   if (t.mentions?.length) {
     // Real @-mentions using IDs verified for the sending bot (see lark-people.ts).

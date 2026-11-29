@@ -28,6 +28,7 @@ const knobsSchema = z
     instanceKey: z.enum(["chat"]).nullable(),
     endWhen: conditionSchema.nullable(),
     quietDays: z.number().int().min(1).max(365).nullable(),
+    claimChat: z.boolean().nullable(),
     listen: z.enum(["addressed", "relevant", "all"]).nullable(),
     pattern: z.string().max(200).nullable(),
     depth: z.enum(["answer", "investigate"]).nullable(),
