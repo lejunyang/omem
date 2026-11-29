@@ -2723,6 +2723,8 @@ export const migrations: readonly string[] = [
    create index situation_marks_context_at on situation_marks(context_id,at);
    create index situation_marks_instance_kind on situation_marks(instance_id,kind,seq);
    create unique index situation_first_response on situation_marks(instance_id) where kind='first-response';`,
+  `alter table browser_watches add column last_event_id text;
+   alter table browser_watches add column last_result text;`,
 ];
 
 export type Db = DatabaseSync;
