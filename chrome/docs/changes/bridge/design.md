@@ -77,7 +77,7 @@
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
 
-原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成；旧页先抛出 fetch 错误也保留请求记录。
+原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成。旧页报错时，已关联网络或同址归属不明的请求都保留到核对结束；归属不明逐笔返回 gate / unverified，页面错误作为补充。
 
 原生入口前通过 `omem:gate-sending` → `omem-bridge:request-sending` 登记原请求，收到后台确认后重查许可再调用网络。仅登记发送入口的请求参与归属，仍在 Mock 中的批准不参与。后台用原 documentId、frameId、方法、URL 唯一关联 `onSendHeaders` 的 requestId，再按该编号核对响应头。
 

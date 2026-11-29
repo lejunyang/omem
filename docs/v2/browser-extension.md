@@ -157,7 +157,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 结果可附 `requests:[{id,method,url,source:"webRequest"|"gate",outcome:"response"|"unknown"|"not_sent"|"unverified",status?}]`，URL 按录制规则遮盖。`response` 表示核对到响应头；旧文档的正文接收与 Mock 后处理不在该结果内。
 
-原生入口前先登记发送状态并等待后台确认，仅已进入发送入口的请求参与网络归属。同址并发无法唯一对应时用 gate / unverified 报告“发送状态未核对”；仍在 Mock 中且已撤销的请求用 gate / not_sent 报告“请求未发出”。只有唯一核对到 onSendHeaders 才用“已发出、结果未知”。文档离开会撤销尚未发送的许可。
+原生入口前先登记发送状态并等待后台确认，仅已进入发送入口的请求参与网络归属。同址并发无法唯一对应时用 gate / unverified 报告“发送状态未核对”；旧页报错仍保留逐笔核对，错误作为补充。仍在 Mock 中且已撤销的请求用 gate / not_sent 报告“请求未发出”。只有唯一核对到 onSendHeaders 才用“已发出、结果未知”。文档离开会撤销尚未发送的许可。
 
 回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。单步 timeoutMs 到期即停止，同时受任务 expiresAt 限制。
 
