@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { absentPresence, bridgeIdentity, bridgeJournal, bridgePresence, bridgeRecords, defaultBrowserName, needsBridgeJudge, registrationSites } from "./bridge-state.ts";
 import { normalizeAssistantSites } from "./assistant-sites.ts";
-import { matchesAnyHost } from "./host-patterns.ts";
+import { hostPatternUrlRegex, matchesAnyHost } from "./host-patterns.ts";
 
 test("在场三项缺一不可，锁屏或后台标签页都不在场", () => {
   for (const idle of ["active", "idle", "locked"]) for (const focused of [true, false]) for (const active of [true, false]) for (const sidepanelOpen of [true, false]) {
@@ -35,4 +35,13 @@ test("缺省和旧 storage 形状不会生成空身份或丢掉数字键历史",
   const record = { at: 1, kind: "task", description: "读取", outcome: "完成" };
   expect(bridgeRecords({ 0: record })).toEqual([record]);
   expect(bridgeRecords(Array(60).fill(record))).toHaveLength(50);
+});
+
+test("DNR 与本地名单对默认端口、子域和欺骗后缀的匹配一致", () => {
+  const patterns = ["example.test", "*.example.test:443", "example.test:80", "example.test:8443", "[::1]:8080"];
+  const urls = ["http://example.test/", "https://example.test/", "https://a.example.test/", "http://example.test:443/", "https://example.test:80/", "https://example.test:8443/", "https://fakeexample.test/", "http://[::1]:8080/"];
+  for (const pattern of patterns) for (const raw of urls) {
+    const url = new URL(raw);
+    expect(new RegExp(hostPatternUrlRegex(pattern), "i").test(url.href), pattern + " " + raw).toBe(matchesAnyHost([pattern], url));
+  }
 });

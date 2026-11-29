@@ -114,7 +114,7 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
     chrome.runtime.onMessage.addListener((raw, sender, reply) => {
       const commands = ["omem-bridge:state", "omem-bridge:rename", "omem-bridge:control", "omem-bridge:answer", "omem-bridge:context"];
       if (!commands.includes(raw?.type)) return;
-      if (sender.tab || !sender.url?.startsWith(chrome.runtime.getURL(""))) { reply({ ok: false, error: "只有扩展页面可以管理浏览器通道" }); return; }
+      if (!sender.url?.startsWith(chrome.runtime.getURL(""))) { reply({ ok: false, error: "只有扩展页面可以管理浏览器通道" }); return; }
       void message(raw as BridgeMessage).then(reply, error => reply({ ok: false, error: (error as Error).message }));
       return true;
     });
@@ -122,14 +122,15 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
       if (![BRIDGE_PORT, PAGE_CONTEXT_PORT].includes(port.name) || !port.sender?.url?.startsWith(chrome.runtime.getURL("sidepanel.html"))) return;
       port.onMessage.addListener(raw => {
         if (["omem-bridge:watch", "omem-here:watch"].includes(raw?.type) && Number.isInteger(raw.windowId)) {
+          if (panels.get(port) !== raw.windowId) client.interruptPoll();
           panels.set(port, raw.windowId); wake();
         }
       });
-      port.onDisconnect.addListener(() => { panels.delete(port); void presence().then(p => { state.presence = p; broadcast(); }); });
+      port.onDisconnect.addListener(() => { panels.delete(port); void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
     });
-    chrome.idle.onStateChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); }); });
-    chrome.windows.onFocusChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); }); });
-    chrome.tabs.onActivated.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); }); });
+    chrome.idle.onStateChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
+    chrome.windows.onFocusChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
+    chrome.tabs.onActivated.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
     void configure();
   }
   return { install, message, client, journal, presence, refreshPending, snapshot, broadcast };

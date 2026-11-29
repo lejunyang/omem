@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的助手通道与写请求判定（2026-11-29）
+
+- **从这里读起**：`chrome/docs/changes/bridge/design.md`；通道在 `background/bridge-service.ts`，步骤循环在 `actuator-service.ts`，唯一判定入口在 `bridge-gate.ts`。
+- **行为**：管理页名单非空且连上 omem 才登记和轮询。名单逐任务、逐请求检查；内容脚本执行点击、填写、预期和提取，MAIN fetch 借同源登录。领取和结果存在 session，worker 重启回报中断，不重做已执行步骤。
+- **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
+- **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
+
+
 ## Chrome 扩展的页面浮层、录制控制条和居中模拟器（2026-11-29）
 
 - **浮层小库**：`chrome/src/inject/overlay-kit.ts`，注入网页的界面都用它：`omem-` 开头的宿主（行内 `all: initial`）加 open 的 Shadow DOM（e2e 能找到里面的按钮，按钮只认 `isTrusted` 的点击）；token 构建时从 `shared/ui/tokens.css` 以 `?raw` 读进来、`:root` 换成 `:host`（`overlay-tokens.ts`），深浅跟着系统；`hideForCapture` 截图前把同一页上所有浮层的 `data-capture="hide"` 藏起来、`data-capture="mark"` 按需留下；`isOverlayNode` 让录制和「选择」认出浮层，点在上面的不记、不拦；`follow`、`highlightElement`（高亮一个元素配一句话）、`markRegion`（虚线框加小胶囊）给以后的“助手在操作”“盯住”用；摆放的纯函数 `overlay-place.ts`（单元测试）。演示页 `chrome/src/overlay-demo.html`（假的商家后台，`?bg=dark`、`?agent=1`），不打进扩展。

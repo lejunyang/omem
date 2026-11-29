@@ -1,3 +1,4 @@
+import { gateBody, type HookGate } from "./hook-gate.ts";
 import type { MockRule } from "../shared/mock-rules.ts";
 import type { HeaderPair } from "../shared/network.ts";
 import type { MockScriptOutput } from "../shared/mock-script.ts";
@@ -18,7 +19,7 @@ interface XhrMeta {
  * 再在页面持有的那个 XHR 实例上覆盖 readyState / status / response 等只读属性并派发事件。
  * 没有候选规则的请求完全走原生实现。同步 XHR 不接管。
  */
-export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch): void {
+export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch, gate: HookGate): void {
   const Xhr = window.XMLHttpRequest;
   if (typeof Xhr !== "function") return;
   const metas = new WeakMap<XMLHttpRequest, XhrMeta>();
@@ -62,8 +63,11 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
   Xhr.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const meta = metas.get(this);
     if (!meta) return send.call(this, body);
-    tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
-    if (!meta.async) return send.call(this, body);
+    const tapRequest = () => tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
+    if (!meta.async) {
+      if (gate.needed(meta.method, meta.url)) { gate.unsupported("sync-xhr"); finishError(this, "error"); throw new Error("助手任务内的同步 XHR 无法等待审批，请求未发送"); }
+      tapRequest(); return send.call(this, body);
+    }
     remember(meta.method, meta.url);
     const xhr = this;
     const controller = new AbortController();
@@ -78,7 +82,13 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
     }
     controllers.set(xhr, controller);
     controller.signal.addEventListener("abort", stopped, { once: true });
-    void candidatesFor(meta.url).then(async candidates => {
+    const authorize = async () => {
+      if (gate.needed(meta.method, meta.url)) await gate.before({ method: meta.method, url: meta.url,
+        ...await gateBody(body), contentType: Object.entries(meta.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] }, controller.signal);
+      controller.signal.throwIfAborted(); tapRequest();
+      return candidatesFor(meta.url);
+    };
+    void authorize().then(async candidates => {
       if (controller.signal.aborted) { release(); return; }
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
@@ -112,6 +122,9 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
         return;
       }
       takeOver(xhr, meta, candidates, body);
+    }).catch(error => {
+      release();
+      if (!controller.signal.aborted) { finishError(xhr, "error"); xhr.dispatchEvent(new CustomEvent("omem:request-denied", { detail: String(error) })); }
     });
   };
 
