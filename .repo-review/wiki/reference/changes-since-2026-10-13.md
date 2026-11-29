@@ -18,6 +18,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展用本地登录站复验用户状态（2026-11-29）
+
+- **捕获和切换**。停用档案可以直接捕获顶层 Web Storage。应用按来源取 `localStorage`，按标签页取 `sessionStorage`。切换成功才写启用标记，刷新或重启后给匹配新文档重装监听。入口 `chrome/src/background/user-state-service.ts`。
+- **Cookie 和规则**。保留 host-only、路径和第一方分区。清空按完整身份删除多余项。父域 Cookie 需授权父域。标签页规则保留端口和路径大小写，Cookie 仍由浏览器跨同主机端口共享。从 `chrome/src/background/user-state-cookies.ts` 和 `chrome/src/shared/user-state-profiles.ts` 读起。
+- **验证**。本地登录 e2e 核对 A/B 服务端身份、刷新前后账号、两种覆盖方式、同源 iframe、停用和浏览器重启。限制及界面待办见 `chrome/docs/changes/user-state-profiles/validation.md`。
+
 ## 浏览器上下文：飞书拒绝缓存参与原件计数和 Wiki 关联（2026-11-29）
 
 - **修复**：成员浏览同地址或同站点时，空间开启 `larkAccess` 或文档设为 `lark-access`，一天内的拒绝缓存会在原件计数和 Wiki 关联前排除该文档。仅引用它的 Wiki 不再由它引出。本人仍可见；允许缓存、过期缓存和权限未知沿用搜索的标题可见行为。

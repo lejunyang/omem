@@ -28,7 +28,7 @@ import {
 } from "./shared/mock-rules";
 import { normalizeFilterPresets } from "./shared/filter-presets";
 import { getStorageItems } from "./shared/extension-storage";
-import { handleUserStateCookieChange, handleUserStateMessage } from "./background/user-state-service";
+import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state-service.ts";
 import { createResourceSearchService } from "./background/resource-search-service";
 import { isUserStateMessage } from "./shared/user-state-messages";
 import { isResourceSearchMessage } from "./shared/resource-search-messages";
@@ -334,7 +334,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     return true;
   }
   if (isUserStateMessage(message)) {
-    void handleUserStateMessage(message)
+    void handleUserStateMessage(message, sender)
       .then((result) => sendResponse(result))
       .catch((error) => sendResponse(toMessageResponse(error)));
     return true;
@@ -403,6 +403,12 @@ chrome.debugger.onDetach.addListener((source) => {
 
 chrome.cookies.onChanged.addListener((changeInfo) => {
   void handleUserStateCookieChange(changeInfo).catch(() => undefined);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "complete" && tab.url) {
+    void observeUserStateTab(tabId, tab.url).catch(() => undefined);
+  }
 });
 
 async function handleMessage(message: MockMessage): Promise<MessageResponse> {

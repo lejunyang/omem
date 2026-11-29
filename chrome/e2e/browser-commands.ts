@@ -3,6 +3,7 @@ import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
+import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
 import type { Page, BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import {
@@ -157,6 +158,7 @@ export const browserCommands = {
   ...recordBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
+  ...userStateBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
     try {
