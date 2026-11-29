@@ -32,9 +32,9 @@ it.each([true, false])("钩子先到 %s：与 webRequest 合并且带正文计�
   expect(session).toMatchObject({ requests: 1, bodies: 1 });
   const record = [...storage.records.values()][0];
   expect(record).toMatchObject({ source: "hook", status: 201, durationMs: 200, responseMocked: true, responseBody: '{"amount":300,"token":"[REDACTED]"}' });
-  await network.takeHar(1, [{ ...record, id: "dt-1", source: "devtools", responseBody: '{"from":"devtools"}' }]);
+  await network.takeHar(1, [{ ...record, id: "dt-1", source: "devtools", responseBody: '{"from":"devtools"}', responseMocked: undefined }]);
   expect(storage.records.size).toBe(1); expect(session.bodies).toBe(1);
-  expect([...storage.records.values()][0]).toMatchObject({ source: "devtools", responseBody: '{"from":"devtools"}' });
+  expect([...storage.records.values()][0]).toMatchObject({ source: "hook", responseBody: record.responseBody, responseMocked: true });
 });
 
 it("worker 醒来恢复最近记录，后到的 hook 合并；没有 partner 单独记", async () => {
@@ -58,12 +58,12 @@ it("后台再次拒绝错误形状、超长、录制 ID、时间和非录制标�
   expect(storage.putRequest).not.toHaveBeenCalled();
 });
 
-it("并发到达串行落库，DevTools 最后覆盖 hook，计数一致", async () => {
+it("并发到达串行落库，DevTools 最后到也保留空 Mock 正文，计数一致", async () => {
   listeners.onBeforeRequest(before); listeners.onCompleted(completed);
-  const body = network.takeHook(1, hook());
+  const body = network.takeHook(1, hook({ body: "" }));
   const dev = network.takeHar(1, [{ id: "d", tabId: 1, at: 1000, method: "GET", url: "https://example.test/api?token=%5BREDACTED%5D", type: "Fetch", source: "devtools", responseBody: '{}' }]);
   await Promise.all([body, dev]);
   expect(storage.records.size).toBe(1);
-  expect([...storage.records.values()][0]).toMatchObject({ source: "devtools", responseBody: '{}' });
+  expect([...storage.records.values()][0]).toMatchObject({ source: "hook", responseBody: "", responseMocked: true });
   expect(session).toMatchObject({ requests: 1, bodies: 1 });
 });

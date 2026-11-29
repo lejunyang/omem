@@ -117,21 +117,24 @@ describe("webRequest 和 DevTools 记录的合并", () => {
     expect(findPartner([mergeRequests(web, dev)], { ...dev, id: "dt-2" })).toBeUndefined();
   });
 
-  it("钩子、webRequest、DevTools 六种到达顺序都只留一条，DevTools 正文优先", () => {
+  it.each([true, false])("三来源六种到达顺序保留同一正文，页面有 Mock %s", mocked => {
     const web = request({ id: "w", status: 200, requestHeaders: { a: "1" }, requestBody: '{"from":"web"}' });
-    const hook = request({ id: "h", source: "hook", responseBody: '{"from":"hook"}', responseMocked: true, status: 201 });
-    const dev = request({ id: "d", source: "devtools", responseBody: '{"from":"dev"}', requestBody: '{"from":"dev"}', status: 201 });
+    const hook = request({ id: "h", source: "hook", responseBody: '{"from":"hook"}', responseMocked: mocked, responseBodyTruncated: true, status: 201 });
+    const dev = request({ id: "d", source: "devtools", responseBody: '{"from":"dev"}', requestBody: '{"from":"dev"}', responseBodyTruncated: false, status: 200 });
     for (const order of [[web, hook, dev], [web, dev, hook], [hook, web, dev], [hook, dev, web], [dev, web, hook], [dev, hook, web]]) {
       let merged = order[0];
       for (const incoming of order.slice(1)) {
         expect(findPartner([merged], incoming)).toBe(merged);
         merged = mergeRequests(merged, incoming);
       }
-      expect(merged).toMatchObject({ id: order[0].id, requestHeaders: { a: "1" }, requestBody: '{"from":"dev"}', responseBody: '{"from":"dev"}', source: "devtools", responseMocked: true });
+      const expected = mocked ? hook : dev;
+      expect(merged).toMatchObject({ id: order[0].id, requestHeaders: { a: "1" }, requestBody: dev.requestBody,
+        responseBody: expected.responseBody, responseBodyTruncated: expected.responseBodyTruncated, source: expected.source,
+        responseMocked: mocked || undefined, status: mocked ? hook.status : web.status });
       for (const incoming of order) expect(findPartner([merged], incoming)).toBeUndefined();
     }
     for (const merged of [mergeRequests(web, hook), mergeRequests(hook, web)]) {
-      expect(merged).toMatchObject({ source: "hook", responseBody: '{"from":"hook"}', status: 201, responseMocked: true });
+      expect(merged).toMatchObject({ source: "hook", responseBody: '{"from":"hook"}', status: mocked ? hook.status : web.status, responseMocked: mocked || undefined });
     }
   });
 

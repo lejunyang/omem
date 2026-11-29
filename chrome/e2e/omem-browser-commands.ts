@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY } from "../src/s
 import { connectViaAdmin } from "./admin-browser-commands";
 import { clearPickRecords } from "./pick-browser-commands";
 
-// 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在侧边栏里连接它（真实确认页点「允许」），
+// 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在扩展管理页连接它（真实确认页点「允许」），
 // 记一条元素，存为原件、再问 omem，回到 omem 的接口核对内容。需要先构建 omem 的网页（web/dist）。
 
 export interface OmemSendScenarioResult {
@@ -38,7 +38,17 @@ function freePort(): Promise<number> {
 
 export async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
   const home = mkdtempSync(join(tmpdir(), "omem-chrome-e2e-"));
+  // 就算定时任务或对话被测试唤醒，也只允许启动仓库里的假 ACP。
+  writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [
+    { id: "fake", transport: "acp", command: process.execPath, args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } },
+  ] }, sessions: { background: { enabled: false } } }));
   const port = await freePort();
+  // 提问走真实的 omem 接口，执行后端固定为测试 ACP，不发现或启动本机的 Agent。
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    agents: { default: "fixture", profiles: [{ id: "fixture", transport: "acp", command: process.execPath,
+      args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+    sessions: { mergeMs: 0 }
+  }));
   const child = spawn(process.execPath, [join(repoRoot, "src/cli.ts"), "serve", "--port", String(port)], {
     cwd: repoRoot,
     env: { ...process.env, OMEM_HOME: home, OMEM_PORT: String(port) },
@@ -136,7 +146,7 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
   const side = await context.newPage();
   const page = await context.newPage();
   try {
-    // 1. 连接：侧栏里添加本机连接，确认页点「允许」
+    // 1. 连接：管理页添加本机连接，确认页点「允许」，再回到侧边栏。
     const userName = await connectSidepanel(context, side, extensionId, omem.url);
 
     // 2. 在页面上记一条元素

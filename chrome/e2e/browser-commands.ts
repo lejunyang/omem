@@ -1,9 +1,13 @@
+import { runMockTrial } from "./mock-trial-browser-command.ts";
+import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
+import { watchBrowserCommands } from "./watch-browser-commands.ts";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
+import { recordOverlayBrowserCommands } from "./record-overlay-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
 import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
 import type { Page, BrowserContext } from "playwright";
@@ -172,12 +176,16 @@ export const browserCommands = {
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
+  ...recordOverlayBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
+  ...mockSetsBrowserCommands,
+  runMockTrial,
   ...diagnosticBrowserCommands,
   ...diagnosticPanelCommands,
   ...adminBrowserCommands,
   ...hereBrowserCommands,
+  ...watchBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
@@ -645,9 +653,8 @@ export const browserCommands = {
     }
   }),
   runMockPanelScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPanel(context);
+    const page = await openCleanMockPanel(context);
     try {
-      await clearExtensionStorage(page);
       await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-group").click();
@@ -685,9 +692,8 @@ export const browserCommands = {
     }
   }),
   runMockCancelDraftScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPanel(context);
+    const page = await openCleanMockPanel(context);
     try {
-      await clearExtensionStorage(page);
       await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
@@ -706,9 +712,8 @@ export const browserCommands = {
     }
   }),
   runMockJsonBodyScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPanel(context);
+    const page = await openCleanMockPanel(context);
     try {
-      await clearExtensionStorage(page);
       await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
@@ -747,9 +752,8 @@ export const browserCommands = {
     }
   }),
   runMockScriptScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPanel(context);
+    const page = await openCleanMockPanel(context);
     try {
-      await clearExtensionStorage(page);
       await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
@@ -919,6 +923,13 @@ export async function setCdpModeForTest(page: Page, mode: "on" | "off"): Promise
 async function getExtensionId(context: BrowserContext): Promise<string> {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   return new URL(worker.url()).host;
+}
+
+/** 面板启动时会修复并回写规则组，先清理存储，避免它把上一用例的规则写回来。 */
+async function openCleanMockPanel(context: BrowserContext): Promise<Page> {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  await worker.evaluate(() => chrome.storage.local.clear());
+  return openExtensionPanel(context);
 }
 
 async function clearExtensionStorage(page: Page): Promise<void> {

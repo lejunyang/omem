@@ -1,16 +1,17 @@
 import { captureVisible } from "./capture-visible.ts";
 import { createRecordingNetwork } from "./recording-network.ts";
-import { PAGE_HOOK_FILE, PAGE_BRIDGE_FILE } from "./page-hook-registration.ts";
+import { injectPageBridge } from "./page-hook-registration.ts";
 import { HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
 import {
-  mergesWith,
+  mergesWith, wantsBody, BODY_LIMIT,
   redactUrl,
   type RecordedStep,
   type RecordingSession,
   type StepAction,
 } from "../shared/recording";
 import { isRecordMessage, RECORD_CHANGED_MESSAGE, type RecordMessage, type RecordResponse } from "../shared/recording-messages";
+import { RECORD_CAPTURE_MESSAGE, RECORD_PAGE_STATE_MESSAGE, type RecordPageState } from "../shared/recording-messages";
 import * as store from "../shared/recording-store";
 
 // 录制的后台部分：在被录的标签页里注入记录脚本、把动作写成步骤、用 chrome.webRequest 记请求（只观察，不拦截，
@@ -62,8 +63,7 @@ export function createRecordingService() {
   async function prepareHook(tabId: number): Promise<void> {
     if (await loadCdpMode() === "on") return;
     // 注册的内容脚本只影响后续导航；已打开的授权页面从这里补注入，两个脚本各自去重。
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", files: [PAGE_HOOK_FILE] }).catch(() => undefined);
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "ISOLATED", files: [PAGE_BRIDGE_FILE] }).catch(() => undefined);
+    await injectPageBridge(tabId).catch(() => undefined);
     await syncBodies(tabId);
   }
 
@@ -73,7 +73,35 @@ export function createRecordingService() {
     changedTimer = setTimeout(() => {
       changedTimer = undefined;
       void chrome.runtime.sendMessage({ type: RECORD_CHANGED_MESSAGE }).catch(() => undefined);
+      void pushPageState();
     }, 300);
+  }
+
+  // ---------- 页面上的控制条（inject/recorder.ts 画，设置在 shared/record-overlay.ts） ----------
+
+  /** 控制条要的状态：在不在录、开始时间、记了几步（步数读库，和侧边栏数的是同一份）。 */
+  async function pageState(tabId?: number): Promise<RecordPageState> {
+    const live = !!recording(tabId);
+    const steps = live ? (await store.listSteps().catch(() => [])).length : 0;
+    return { recording: live, startedAt: live ? session!.startedAt : null, steps };
+  }
+
+  /** 录制状态变了：推给每个被录的标签页（录制脚本没注入的页面收不到，忽略）。和侧边栏的通知一样 300 毫秒合一次。 */
+  async function pushPageState(): Promise<void> {
+    const tabs = session?.tabIds ?? [];
+    if (!tabs.length) return;
+    const state = await pageState();
+    for (const tabId of tabs) {
+      void chrome.tabs.sendMessage(tabId, { type: RECORD_PAGE_STATE_MESSAGE, ...state, recording: state.recording && !!recording(tabId) }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * 截一步的图之前让页面把控制条和红框藏起来（录制脚本藏好、等两帧才回复），截完放回来。
+   * 页面没回（脚本没注入、页面在换）也照样截；放回来的消息丢了，录制脚本自己 2 秒后放回。
+   */
+  async function setPageOverlayHidden(tabId: number, hidden: boolean): Promise<void> {
+    await chrome.tabs.sendMessage(tabId, { type: RECORD_CAPTURE_MESSAGE, hidden }).catch(() => undefined);
   }
 
   async function setBadge(on: boolean): Promise<void> {
@@ -144,7 +172,10 @@ export function createRecordingService() {
     if (wait > 3000) return;
     lastShot = Math.max(Date.now(), lastShot + SHOT_INTERVAL_MS);
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    // 页面上的控制条和红框不进步骤截图
+    await setPageOverlayHidden(tabId, true);
     const dataUrl = await captureVisible(tabId, tab.windowId, { format: "jpeg", quality: 72 }, tab.url);
+    void setPageOverlayHidden(tabId, false);
     const blob = await shrink(dataUrl);
     // 截图期间这一步可能被删了
     const step = await store.getStep(stepId);
@@ -343,6 +374,9 @@ export function createRecordingService() {
       case "omem-record:har":
         await network.takeHar(message.tabId, message.entries);
         return { ok: true };
+      case "omem-record:page-state":
+        // 只答被录的标签页的顶层页面
+        return { ok: true, ...(await pageState(sender.frameId ? -1 : sender.tab?.id ?? -1)) };
       default:
         return { ok: false, error: "未知的录制消息。" };
     }
@@ -371,6 +405,14 @@ export function createRecordingService() {
   }
 
   return {
+    async recordMock(tab: number, req: { method: string; url: string }, output: { status: number; headers: Record<string, string>; body: string }, resource?: string) {
+      await ready;
+      if (!session || !recording(tab) || (resource !== "XHR" && resource !== "Fetch")) return;
+      const mimeType = new Headers(output.headers).get("content-type") ?? "";
+      if (!wantsBody(resource, mimeType)) return;
+      await network.takeHook(tab, JSON.stringify({ sessionId: session.id, method: req.method, url: req.url, at: Date.now(),
+        status: output.status, mimeType, type: resource, body: output.body.slice(0, BODY_LIMIT), truncated: output.body.length > BODY_LIMIT, mocked: true }));
+    },
     install,
     isMessage: isRecordMessage,
     handleMessage: (message: unknown, sender: chrome.runtime.MessageSender) => handleMessage(message as RecordMessage, sender)

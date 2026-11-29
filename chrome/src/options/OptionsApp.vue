@@ -13,7 +13,7 @@ import { useAdminSettings } from "./use-admin-settings";
 
 // 扩展的管理页（manifest 的 options_page，设计说明第 6 节，稿子 admin-*）：照 omem 设置页的骨架，
 // 页头一句话；左边按事分组，右边一类的几张卡片，一张卡一件事；窄屏（≤760）分类变成一行横向滚动。
-// 这一版只放有后台的几类：连接、允许助手使用的站点、这一页和诊断、其他。Mock 集、登录态档案等各自的功能，不放入口。
+// 这一版只放有后台的几类：连接、允许助手使用的站点、这一页和诊断、其他（录制时页面上的控制条、CDP、快捷键）。Mock 集、登录态档案等各自的功能，不放入口。
 // 分类记在地址的 # 里（#sites），刷新、从别处带 # 打开都落在那一类；侧边栏「管理连接」用 openOptionsPage 打开，落在第一类。
 
 interface Category {
@@ -26,7 +26,7 @@ const CATEGORIES: Category[] = [
   { id: "connections", group: "连接", title: "omem 连接", icon: "plug" },
   { id: "sites", group: "助手", title: "允许助手使用的站点", icon: "globe" },
   { id: "page", group: "助手", title: "这一页和诊断", icon: "page" },
-  { id: "other", group: "其他", title: "CDP、快捷键", icon: "gear" }
+  { id: "other", group: "其他", title: "录制、CDP、快捷键", icon: "gear" }
 ];
 
 const omem = useOmem();
@@ -85,7 +85,7 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", fromHash));
         <ConnectionsSection v-if="current === 'connections'" :omem="omem" />
         <SitesSection v-else-if="current === 'sites'" :settings="settings" />
         <PageSection v-else-if="current === 'page'" :settings="settings" />
-        <OtherSection v-else />
+        <OtherSection v-else :settings="settings" />
       </main>
     </div>
     <UiDialogHost />

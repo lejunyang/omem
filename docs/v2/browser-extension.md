@@ -99,7 +99,7 @@ interface ClipDiagnostic {
 - **开关**：桥在 `document_start` 和钩子 ready 时用 `omem-record:hook-state` 向后台查询，后台只按发送标签页返回 `tapBodies`、录制 ID 和当前连续录制区间的起点 `since`。开始时给已打开页面补注入；开始、停止、接着录、新标签页和 worker 醒来都通知桥重查。晚回的旧查询不覆盖新状态。接着录时更新区间起点并存入本地录制，worker 重醒后沿用它。停止会取消在读克隆和 XHR 监听。
 - **fetch**：沿用 `wantsBody` 筛 JSON、文本、XML 和 GraphQL。原响应立即返回，克隆在返回链之外用 reader 读，累计 512 KiB 即取消；正文最多 `BODY_LIMIT`（32K 字符），超限标 `truncated`。SSE、opaque 和二进制响应不克隆。五秒仍未结束的流取消并丢弃。
 - **XHR 与 Mock**：新文档尚未确认录制状态时，XHR 在 send 处先保留元信息、引用和 loadend 监听，不读正文也不延迟原请求。确认开启后按请求开始时间筛选当前区间，完成时取正文；已经完成的请求在确认时读取。确认关闭直接清理，明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒会清理。`responseType` 是空、`text`、`json` 才取正文。Mock 命中时采集页面实际看到的改写结果，记 `responseMocked`；这个标记留在扩展本地。
-- **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台遮盖后按标签页、方法、地址和三秒时间窗合并，三种来源任意先后到达均可，每种来源只匹配一次；DevTools 正文优先，只有钩子有正文时 `source = hook`。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
+- **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台遮盖后按标签页、方法、地址和三秒时间窗合并，三种来源任意先后到达均可，每种来源只匹配一次；Mock 后的正文、截断标记和来源取页面实际结果；普通请求优先取 DevTools 正文。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
 - **存储与计数**：请求和 `RecordingSession.bodies` 在一个 IndexedDB 事务内保存。worker 醒来按时间索引恢复最近 400 条用于合并；上传不带本地的来源匹配信息。
 - **页面材料的边界**：页面能伪造事件。有效形状只会成为录制材料，不会据此执行脚本、发请求或改扩展设置；后台另外核对发送标签页、录制 ID 与时间范围。
 
@@ -311,49 +311,89 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 
 ## 五、盯住页面上的一块
 
-本人在页面上选一块内容，写一句“出现状态是失败的行就叫我，顺便说说原因”。扩展按间隔自己看，内容没变就什么都不做；变了才告诉 omem，由规则决定怎么处理。
+本人选中页面上的内容，写一句“变成什么样叫我”。扩展按间隔比对，变了才上传新旧文字。omem 登记任务并发出事件，由已有规则决定通知本人还是交给助手。
 
-### 建一个
+### 登记与检查
 
-「选择」里选中元素或区域以后，除了记下，多一个「盯住这里」：填条件（一句话）和间隔（最短 5 分钟，默认 20 分钟）。记下的东西：
+omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、定时检查和消息；「选择」里的入口、侧边栏「盯住」页及常驻标记待接。
+
+- **任务**：扩展生成 id，从所选元素读取初始基线。先登记 omem，再把任务写入 `omem.watch.tasks`。默认间隔 20 分钟，最短 5 分钟。浏览器最多存 20 条；omem 每人最多存 50 条。
+- **检查**：一个 `chrome.alarms` 闹钟每分钟挑最多三项。已开的页面直接读取；关页后按 `whenClosed` 跳过或后台打开。后台同时只开一页，最多等 15 秒，读完关闭。
+- **比对**：复用「这一页」的规范化地址，并沿用「选择」的 CSS、角色、名字和所在标题定位。合并空白、去掉时间片段，对全文算 SHA-256；送出的旧文字和新文字各限 8000 字符。相同检查状态每项至多 30 分钟一次心跳，状态变化立即上报。
+- **定位失效**：连续三次定位不到由扩展上报 `invalid`，停止检查。跳过和没权限不计次数，跨主机跳转计一次并提示可能需要登录。
+- **离线和对账**：变化先写本地，断线期间每项保留最新一条待发变化。连接恢复后，每轮尝试补发当前连接的待发报告，补发不占读页名额，暂停和失效的任务也会补发。启动和切换连接时用 GET 对账。已登记却被 omem 删除的本地任务一并删除；从未登记的旧本地任务补建。
+
+### 扩展与 omem 的接口约定
+
+六个接口仅供本人。任务属于指定空间；新任务未给 `space` 时归本人的个人空间。已有 id 再登记时保留原空间，只有显式给 `space` 才移动。
+
+| 接口 | 请求 | 返回与行为 |
+| --- | --- | --- |
+| `POST /api/browser/watches` | `{ id, url, label, locator: { css, role?, name?, heading? }, condition, intervalMinutes, whenClosed, baselineText, space? }` | `{ id, ruleId }`；同一 id 更新已有任务，不另建规则；保留暂停、检查时间和本人对规则的修改 |
+| `GET /api/browser/watches[?url=]` | 可选页面地址 | `{ watches: [...] }`；最多 50 条，仅自己的可访问空间；地址按第六节的规范化口径比较 |
+| `PATCH /api/browser/watches/:id` | `{ label?, condition?, intervalMinutes?, whenClosed?, paused? }` | `{ ok: true }`；标签或条件变了，同步规则的人话说明，保留动作、模型和启停状态 |
+| `DELETE /api/browser/watches/:id` | 无 | `{ ok: true }`；删任务及关联规则；规则已经被删时仍可删任务 |
+| `POST /api/browser/watches/:id/checked` | `{ at, state: "ok" \| "missing" \| "invalid" }` | `{ ok: true }`；记录最后检查时间和状态；比已存心跳更早的上报忽略 |
+| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；地址须与登记地址规范化后相等，换地址先重新登记 |
+
+`at` 是带时区的 ISO 8601 字符串，保存、返回时统一为 UTC（如 `2026-11-29T12:00:00.000Z`）。成功是 HTTP 200；字段错误、超过 50 条是 400，成员调用是 403，任务或空间不存在是 404；错误正文 `{ error: "一句说明" }`。
+
+| 字段 | 范围 |
+| --- | --- |
+| `id` | 1–32 个字母、数字或短横，区分大小写 |
+| `url` | http(s)，最多 2000 字符；用户名、密码、查询中的密钥值经 `redactUrl` 遮盖后保存；路由片段保留，路由查询移除 |
+| `label` / `condition` | 非空；标签最多 160 字符，条件最多 500 字符 |
+| `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
+| `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
+| `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
+| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+
+表 `browser_watches` 以 `(user_id,id)` 为主键，地址查询走 `(user_id,url_key,created_at)` 索引，列表最多 50 条。登记属于当前设备的扩展连接，不随 `pull-data` 迁移；规则仍沿用规则自身的同步方式。
+
+### 变化交给规则
+
+建任务时宿主直接建一条启用规则，说明是“盯着〈标签〉（地址）：〈条件〉”。触发 `omem`，子类型 `browser.watch.changed`；条件 `omem.watchId equals <id>` 先筛任务，`judge: code+ai` 再按本人的一句话判断是否该处理。
+
+- **模型**：沿用 `judgeWith` 默认值 `decision` 和现有规则判断入口。新旧文字各完整提供最多 8000 字符，并标成外来材料；不执行其中的指令。
+- **动作**：默认通知本人，正文含标签、地址、新旧内容和判断理由；新旧内容各最多 1500 字符。本人可在规则页改成交给助手或其他已有动作。交给助手时，新旧文字各完整提供最多 8000 字符；排队期间的合并变化和运行中追加的变化也保留全文与换行，触发摘要仍最多 600 字符。
+- **没命中**：不通知；基线在 `changed` 接口接收时已更新。规则引擎的每小时模型预算、防循环和动作权限原样适用。
+- **去重**：沿用 omem 事件的进程内十分钟窗口，同一任务、同样新文字只交规则一次；以新文字的 SHA-256 代替状态作为去重值。重复请求仍更新基线并返回新的接收事件 id；重启后窗口清空。
+
+`changed` 返回表示登记与事件发布成功，不等待模型判断或动作完成。`eventId` 是该次事件的标识，也是交规则时的 `RuleEvent.key`。事件总线的完整形状如下：
 
 ```ts
-interface WatchTask {
-  id: string;
-  url: string;
-  label: string;
-  locator: { css: string; role?: string; name?: string; heading?: string };
-  condition: string;
-  intervalMinutes: number;
-  whenClosed: "open_background" | "skip";
-  baselineText: string;
-  baselineHash: string;
-  lastCheckedAt?: number;
-  lastChangedAt?: number;
-  paused?: boolean;
+{
+  type: "omem",
+  at: "2026-11-29T12:00:00.000Z",
+  eventId: "event-…",
+  event: {
+    type: "browser.watch.changed",
+    id: "watch-1", watchId: "watch-1",
+    title: "订单状态", label: "订单状态",
+    url: "https://shop.example.com/orders",
+    condition: "出现失败的行就叫我",
+    oldText: "待处理", newText: "失败",
+    space: "project-a"
+  }
 }
 ```
 
-任务存扩展的 `chrome.storage.local`（走 `shared/extension-storage.ts`），同时登记到 omem（`POST /api/browser/watches`，表 `browser_watches`：谁的、哪个空间、地址、条件、最近一次变化），这样网页上和助手都知道有哪些在盯。
+交规则时包装成 `{ key: eventId, kind: "omem", at, via: "omem", omem: event }`。可用条件字段新增 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`，空间沿用 `omem.space`。此处没有来源规则的 `ruleId`，否则规则防循环会跳过它自身。
 
-### 怎么看
+### 状态与侧边栏
 
-- **定时**：`chrome.alarms`（manifest 加 `alarms` 权限），一个闹钟轮着查到期的任务。
-- **取内容**：这个地址有开着的标签页就直接读；没有时按任务的 `whenClosed`，后台开一个标签页等内容出现（最多 15 秒）读完关掉，或跳过这次。
-- **比对**：文字去掉空白差异和时间样子的片段后算哈希，和上次一样就结束，不联系 omem。
-- **找不到了**：连续三次定位不到元素，任务标成“失效”，侧边栏和 omem 上都显示，不再检查。
+| `state` | 含义与扩展呈现 |
+| --- | --- |
+| `ok` | 最近定位成功；刚登记也为此状态 |
+| `missing` | 这一次定位不到，还未累计三次 |
+| `invalid` | 扩展连续三次定位不到，上报后停止检查 |
+| `rule_stopped` | 关联规则已停用或删除；覆盖检查状态，显示“规则已停” |
 
-### 变了以后
+`paused` 独立表示扩展检查暂停，不修改规则页的启停选择。规则被停用或删除后，变化仍发布、基线仍更新；关联规则不处理。若另有本人建立的规则监听同类事件，它仍按自身条件处理。
 
-扩展发 `POST /api/browser/watches/:id/changed`，带旧文字、新文字（各 8K 以内）和地址。omem 更新这一行，发一个 omem 事件 `browser.watch.changed`（带任务 id、条件、新旧文字，作为外部材料）。
+重新登记或改条件不会重建被删规则，也不会启用被停规则。重新启用规则后恢复显示检查状态；删规则后要恢复通知，应删除任务再重新创建。
 
-处理它的是规则。建任务时 omem 同时起草一条规则：触发 `omem`、子类型 `browser.watch.changed`、条件是这个任务 id，判断方式 `ai`，判断依据是本人写的那句条件，动作是通知本人或交给助手。规则和别的规则一样在规则页能看、能改、能停。没命中条件的变化只更新基线。
-
-不为“盯网页”另写一条判断流程，轻模型判断、通知、交给助手都用规则已有的。
-
-### 侧边栏
-
-「盯住」页：列出任务、上次看的时间、上次变化，暂停、删除、立刻看一次。
+侧边栏「盯住」页需要展示标签、状态、上次检查、上次变化，提供暂停、删除、立即检查；登记返回的 `ruleId` 可跳 `#/rules?id=<ruleId>` 查看或改动作。扩展以独立的 `ruleStopped` 标记展示「规则已停」，同时保留本地定位状态。界面消息和状态约定见 [扩展设计](../../chrome/docs/changes/watch/design.md)。
 
 ## 六、这一页在 omem 里有什么
 
@@ -368,7 +408,7 @@ interface WatchTask {
 
 ### 接口
 
-`POST /api/browser/context`，正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
+`GET /api/browser/context?url=…` 或 `POST /api/browser/context`，POST 正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
 
 原件的飞书可见性沿用 `sourceVisible`：空间开启 `larkAccess` 或文档设为 `lark-access` 时，成员一天内的明确拒绝缓存会在计数和 Wiki 关联前排除该文档。本人豁免；允许缓存、过期缓存和权限未知的文档仍可显示标题。只关联本地权限缓存，不向飞书发请求。
 
@@ -379,6 +419,7 @@ interface WatchTask {
 | 引用了它们的 Wiki 页（`wiki`） | 两组全部可见原件经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
 | 内容相近的页面和记忆（`related`） | 标题加一级标题调 `search()`，仅全文、仅 `page`/`memory`，排除已展示的引用页 | 5 |
 | 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
+| 这个地址上的盯住任务（`watches`） | `browser_watches.url_key` 精确匹配规范化地址；仅本人自己的可访问空间，状态关联规则启停 | 5 |
 
 地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
 
@@ -388,7 +429,7 @@ interface WatchTask {
 
 标题为空、少于四个非空白字符或为“首页”“登录”“Welcome”等通用标题时跳过相关组。相关组最多等待 800 ms，超时或检索失败就省略；关闭向量、重排和插件检索，全程不调模型。
 
-返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
+返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能、盯住任务的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
 
 ```json
 {
@@ -408,6 +449,9 @@ interface WatchTask {
     ] },
     { "id": "skills", "total": 1, "items": [
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
+    ] },
+    { "id": "watches", "total": 1, "items": [
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -420,9 +464,10 @@ interface WatchTask {
 | 原件 | `#/sources/<id>` |
 | Wiki（含相关组里的 page） | `#/wiki/<spaceId>/<slug>`，slug 的每一段分别编码，保留分隔 `/` |
 | 技能 | `#/agents?tab=skills&name=<name>` |
+| 盯住任务 | `#/rules?id=<ruleId>`；扩展按任务 id 调第五节接口暂停或删除 |
 | 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
 
-盯住任务留到第五期表存在后再增加组；这版不建表、不返回该组。扩展应忽略不认识的 `group.id`，方便后续加组。
+盯住组固定排在技能组后面，不返回基线、条件或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
 
 没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏那一条只显示地址、不显示计数，也不能点。
 
@@ -450,7 +495,7 @@ interface WatchTask {
 
 ## 八、Mock：接口 × 变体、场景，助手照着代码和真实请求来写
 
-扩展现在的 Mock 是“组 + 规则”，一条规则只能替换响应头、替换响应体或跑一段脚本。要切一个页面状态得手工开关好几条规则，换个状态再来一遍。这一期换成按接口和场景组织的模型，存在 omem 里，助手能读能改。旧的规则不迁移。
+扩展按接口、变体和场景执行 Mock 集。新集先匹配，popup 和 DevTools 仍在用的旧规则作最后一层。新界面上线后移除旧执行路径。
 
 ### 模型
 
@@ -547,12 +592,11 @@ interface WatchTask {
 - **想把项目里的场景用到别的环境**（预发、线上没有带运行时的页面）：按上面“仓库已有的 Mock”导入成集。
 - **想在侧边栏里遥控它**：项目的运行时可以自己提供读状态和切场景的入口，扩展认出来就多显示一组控制。这属于那个项目自己的工具，约定和实现都不在本仓库。
 
-### 分步
+### 扩展执行与界面进度
 
-1. omem 的表、接口、工具和站点对应关系；扩展里新模型的类型和编译。
-2. 页面钩子按新模型执行；DevTools 面板的编辑、侧边栏的场景切换（按第七节的设计稿）。
-3. 和助手对话、从真实请求存场景。
-4. 从仓库已有的 Mock 导入；把集里的改动存回仓库（经交办）。
+变体从低到高依次为接口首个变体、维度、开关、当前流程状态、标签页临时覆盖。同层按集内声明顺序，靠后的覆盖靠前的。多个集按选择的逆序匹配，同集按接口声明顺序匹配。remember 的变量可用 `{{变量名}}` 写进响应体或补丁，整值替换时保留 JSON 类型。
+
+扩展已接入页面钩子、CDP、缓存同步、采样、提议试用和 assist。界面经 `omem-mock:command` 读写；侧边栏 Mock 页、DevTools 新编辑器和 popup 新开关待接入。页面自带运行时的探测只使用 `mock-control:hello` 和 `mock-control:ready`。完整消息和复现边界见[扩展对接说明](../../chrome/docs/changes/mock-sets/design.md)。
 
 ## 九、登录态：助手帮着认出哪些数据算登录，存和切换仍在浏览器里
 
@@ -585,4 +629,4 @@ interface WatchTask {
 
 - **Mock 集和仓库文件谁是源头**：从仓库导入以后两边都能改，第八节先按“仓库是源头、扩展里的改动要显式存回”写，用过再看。
 - **成员**：第三、四期先只给本人。成员用自己的浏览器时，通道和名单按人分开，等本人这一条用过一段再做。
-- **盯住任务的上限**和后台开标签页的频率，先定每个浏览器 20 个、同一时刻只开一个后台标签页。
+- **后台开标签页的频率**：扩展先按同一时刻只开一个后台标签页。任务上限已按第五节定为每人 50 条。

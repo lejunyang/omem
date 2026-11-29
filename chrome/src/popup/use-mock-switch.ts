@@ -1,56 +1,46 @@
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
-import { getStorageItems, setStorageItems } from "../shared/extension-storage";
-import { MOCK_GROUP_STORAGE_KEY, MOCK_RULE_STORAGE_KEY, type MockGroup, type MockRule } from "../shared/mock-rules";
-import { loadMockStateFromStorage, persistMockStateToStorage } from "../panel/persistent-state";
-import { MOCK_PAUSED_GROUPS_KEY, mockSwitchState, mockSwitchSummary, pauseMockGroups, resumeMockGroups } from "./mock-switch";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
+import { MOCK_CHANGED, mockCommand, type MockChangedMessage, type MockPageView } from "../shared/mock-messages";
+import type { PopupTab } from "./use-popup-page";
 
-/** popup 的 Mock 总开关和一句现状（做法见 mock-switch.ts）。DevTools 面板开着时它从 storage 变化里跟着刷新。 */
-export function useMockSwitch() {
-  const rules = shallowRef<MockRule[]>([]);
-  const groups = shallowRef<MockGroup[]>([]);
-  const loaded = ref(false);
+/** 读写引擎的标签页总开关。规则组和所选场景继续由引擎管理。 */
+export function useMockSwitch(tab: Ref<PopupTab | null>) {
+  const view = shallowRef<MockPageView | null>(null);
   const busy = ref(false);
-  const state = computed(() => mockSwitchState(rules.value, groups.value));
-  const summary = computed(() => mockSwitchSummary(state.value));
+  const on = computed(() => view.value?.state.enabled ?? false);
+  const loaded = computed(() => view.value !== null);
+  const summary = computed(() => {
+    if (!view.value) return "Mock 状态暂不可用";
+    if (!view.value.state.enabled) return "已暂停";
+    const active = view.value.compiled.filter(entry => !entry.variant.passthrough).length;
+    return active ? `${active} 条接口规则生效` : "已开启";
+  });
 
   async function load(): Promise<void> {
-    const stored = await loadMockStateFromStorage().catch(() => null);
-    if (!stored) return;
-    rules.value = stored.rules;
-    groups.value = stored.groups;
-    loaded.value = true;
+    const tabId = tab.value?.id;
+    if (tabId === undefined) return;
+    const reply = await mockCommand(tabId, "state", {}).catch(() => null);
+    view.value = reply?.ok ? reply.value : null;
   }
 
-  const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-    if (area === "local" && (MOCK_RULE_STORAGE_KEY in changes || MOCK_GROUP_STORAGE_KEY in changes)) void load();
+  const onChanged = (message: MockChangedMessage) => {
+    if (message?.type === MOCK_CHANGED && message.tabId === tab.value?.id) void load();
   };
-  onMounted(async () => {
-    chrome.storage.onChanged.addListener(onChanged);
-    await load();
-  });
-  onBeforeUnmount(() => chrome.storage.onChanged.removeListener(onChanged));
+  watch(tab, load, { immediate: true });
+  onMounted(() => chrome.runtime.onMessage.addListener(onChanged));
+  onBeforeUnmount(() => chrome.runtime.onMessage.removeListener(onChanged));
 
-  async function setOn(on: boolean): Promise<void> {
-    if (busy.value || !loaded.value) return;
+  async function setOn(value: boolean): Promise<void> {
+    const tabId = tab.value?.id;
+    if (tabId === undefined || busy.value || !loaded.value) return;
     busy.value = true;
     try {
-      // 写之前重读一次：DevTools 面板可能刚改过组，不能拿 popup 打开时读到的旧组整份写回去。
-      await load();
-      const now = Date.now();
-      if (on) {
-        const paused = (await getStorageItems(chrome.storage.local, [MOCK_PAUSED_GROUPS_KEY]))[MOCK_PAUSED_GROUPS_KEY];
-        groups.value = resumeMockGroups(groups.value, paused, now);
-      } else {
-        const next = pauseMockGroups(groups.value, now);
-        groups.value = next.groups;
-        await setStorageItems(chrome.storage.local, { [MOCK_PAUSED_GROUPS_KEY]: next.paused });
-      }
-      // 响应式数组直接存会变成 {"0": …}，先转成普通对象。
-      await persistMockStateToStorage(JSON.parse(JSON.stringify({ rules: rules.value, groups: groups.value })));
+      const reply = await mockCommand(tabId, "change", { mutation: { kind: "enabled", value } }).catch(() => null);
+      if (reply?.ok) view.value = reply.value;
+      else await load(); // 后台可能已经存下开关，只在应用到页面时失败。
     } finally {
       busy.value = false;
     }
   }
 
-  return { state, summary, loaded, busy, setOn };
+  return { on, summary, loaded, busy, setOn };
 }

@@ -1,3 +1,7 @@
+import { matchMockInterface } from "./shared/mock-compile.ts";
+import { createMockTabService } from "./background/mock-tab-service.ts";
+import { createCdpMock, mockFetchPatterns } from "./background/mock-cdp.ts";
+import { scriptKey } from "./shared/mock-hook-wire.ts";
 import { createDiagnosticService } from "./background/diagnostic-service.ts";
 import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
 import { createDeviceSimulatorService } from "./background/device-simulator-service";
@@ -7,6 +11,7 @@ import { clearSimulatorFallback, configureSimulatorFallback } from "./background
 import { createPickService } from "./background/pick-service";
 import { createRecordingService } from "./background/recording-service";
 import { createContextService } from "./background/context-service";
+import { createWatchService } from "./background/watch-service.ts";
 import { createSidepanelService } from "./background/sidepanel-service";
 import { isSidepanelMessage } from "./shared/sidepanel";
 import {
@@ -161,7 +166,7 @@ const tabDeviceEmulations = new Map<number, DeviceEmulationState>();
 const attachedTabs = new Set<number>();
 const debuggerAttachments = new Map<number, Promise<void>>();
 const runDeviceOperation = createTabOperationQueue();
-const simulatorService = createDeviceSimulatorService({ attachDebugger, sendDebuggerCommand });
+const simulatorService = createDeviceSimulatorService({ attachDebugger, sendDebuggerCommand, fetchPatterns: tab => mockFetchPatterns(mockTabs.entries(tab).length > 0) });
 const observedTabs = new Set<number>();
 const deviceEmulationReplayTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const devtoolsPanelPorts = new Map<number, Set<chrome.runtime.Port>>();
@@ -185,6 +190,7 @@ const diagnosticService = createDiagnosticService();
 diagnosticService.install();
 // 侧边栏顶部的「这一页」：侧边栏开着时，当前网页停留 3 秒后查 omem 里有什么（同样要同步注册监听）。
 createContextService().install();
+createWatchService().install();
 const fallbackSimulatorTabs = new Set<number>();
 
 // 「CDP 增强」开关：默认关闭。必须在第一次 attach 前读到，所以 attachDebugger 会等 cdpModeReady。
@@ -192,16 +198,30 @@ let cdpMode: CdpMode = "off";
 const cdpModeReady = loadCdpMode().then((mode) => {
   cdpMode = mode;
 });
+const mockTabs = createMockTabService({
+  isCdp: async () => { await cdpModeReady; return cdpMode === "on"; },
+  configure: configureMockDebugger,
+});
+mockTabs.install();
+const cdpMocks = createCdpMock({
+  entries: mockTabs.entries, hit: mockTabs.cdpHit, encode: encodeBase64, decode: decodeBody,
+  script: (script, input) => runMockScript({ script }, input),
+  record: async (tab, event, result) => {
+    rememberMockedRequest(tab, event.request.method, event.request.url);
+    await recordingService.recordMock(tab, event.request, result, event.resourceType);
+  },
+});
 let pageHookRefresh = Promise.resolve();
-void cdpModeReady.then(() => refreshPageHooks());
+void refreshPageHooks();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   if (CDP_MODE_STORAGE_KEY in changes) {
     cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
     if (cdpMode === "off") void detachAllDebuggers();
-  } else if (!(DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes)) return;
-  void refreshPageHooks();
+    mockTabs.invalidate();
+  }
+  if (DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes) void refreshPageHooks();
 });
 
 chrome.permissions.onAdded.addListener(() => void refreshPageHooks());
@@ -258,6 +278,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   simulatorService.clear(tabId);
+  cdpMocks.clear(tabId);
   if (fallbackSimulatorTabs.delete(tabId)) void clearSimulatorFallback(tabId);
   pickService.clearTab(tabId);
   tabDeviceEmulations.delete(tabId);
@@ -314,7 +335,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     return false;
   }
   if (messageType === "omem-mock:hook-run-script") {
-    void runHookScript(message as { ruleId?: string; input?: MockScriptInput })
+    void runHookScript(sender, message as { ruleId?: string; input?: MockScriptInput })
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     return true;
@@ -405,6 +426,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source) => {
   if (typeof source.tabId === "number") {
+    cdpMocks.clear(source.tabId);
     attachedTabs.delete(source.tabId);
     tabDeviceEmulations.delete(source.tabId);
     if (simulatorService.has(source.tabId)) {
@@ -492,12 +514,10 @@ async function handleMessage(message: MockMessage): Promise<MessageResponse> {
       // 页面钩子（内容脚本或面板注入）直接读 storage 里的规则，后台不需要连接调试器。
       return { ok: true, mode: "hook" };
     }
-    if (rules.length) {
+    if (rules.length || mockTabs.entries(message.tabId).length) {
       await attachDebugger(message.tabId);
       await sendDebuggerCommand(message.tabId, "Network.enable");
-      await sendDebuggerCommand(message.tabId, "Fetch.enable", {
-        patterns: [{ urlPattern: "*", requestStage: "Response" }]
-      });
+      await sendDebuggerCommand(message.tabId, "Fetch.enable", mockFetchPatterns(mockTabs.entries(message.tabId).length > 0));
     } else {
       await maybeDetachDebugger(message.tabId);
     }
@@ -826,7 +846,9 @@ async function handleFetchPaused(tabId: number, event: FetchPausedEvent, session
   const resume = () => continueRequest(tabId, event.requestId, sessionId);
   const embeddingHeaders = await simulatorService.responseHeaders(tabId, event, sessionId).catch(() => undefined);
   if (embeddingHeaders) event = { ...event, responseHeaders: embeddingHeaders };
-  const rules = tabRules.get(tabId) ?? [];
+  if (await cdpMocks.paused(tabId, event, sessionId, send)) return;
+  // 新界面上线后删除：旧规则依赖真实响应头和状态码，只在新集没有接管时执行。
+  const rules = mockTabs.enabled(tabId) ? tabRules.get(tabId) ?? [] : [];
   const groups = tabGroups.get(tabId) ?? [];
   const groupsById = new Map(groups.map((group) => [group.id, group]));
   const pageUrl = tabPageUrls.get(tabId) ?? "";
@@ -901,7 +923,7 @@ async function getMockResponse(rule: MockRule, input: MockScriptInput): Promise<
   return applyStaticMock(rule, input);
 }
 
-async function runMockScript(rule: MockRule, input: MockScriptInput): Promise<MockScriptOutput> {
+async function runMockScript(rule: Pick<MockRule, "script">, input: MockScriptInput): Promise<MockScriptOutput> {
   await ensureMockOffscreenDocument();
 
   const response = (await chrome.runtime.sendMessage({
@@ -982,7 +1004,7 @@ async function detachDebugger(tabId: number): Promise<void> {
 async function maybeDetachDebugger(tabId: number): Promise<void> {
   const controls = tabNetworkControls.get(tabId);
   if (
-    (tabRules.get(tabId)?.length ?? 0) > 0 ||
+    mockTabs.entries(tabId).length > 0 || (mockTabs.enabled(tabId) && (tabRules.get(tabId)?.length ?? 0) > 0) ||
     observedTabs.has(tabId) ||
     tabDeviceEmulations.has(tabId) ||
     simulatorService.has(tabId) ||
@@ -1064,7 +1086,10 @@ function rememberInitiator(tabId: number, event: NetworkRequestWillBeSentEvent):
 
 function rememberMockedRequest(tabId: number, method: string, url: string): void {
   const mockedRequests = tabMockedRequests.get(tabId) ?? new Set<string>();
-  mockedRequests.add(requestKey(method, url));
+  const key = requestKey(method, url);
+  mockedRequests.delete(key);
+  mockedRequests.add(key);
+  if (mockedRequests.size > 400) mockedRequests.delete(mockedRequests.values().next().value!);
   tabMockedRequests.set(tabId, mockedRequests);
 }
 
@@ -1171,15 +1196,36 @@ async function detachAllDebuggers(): Promise<void> {
 function refreshPageHooks(): Promise<void> {
   // 设置和授权可能接连变化。串行读最新状态，旧注册不会在新注册之后写回。
   pageHookRefresh = pageHookRefresh.then(async () => {
-    await syncPageHookRegistration(cdpMode === "on", await loadDiagnosticConsole());
+    await syncPageHookRegistration(await loadDiagnosticConsole());
   }).catch(() => undefined);
   return pageHookRefresh;
 }
 
-async function runHookScript(message: { ruleId?: string; input?: MockScriptInput }): Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }> {
+async function runHookScript(sender: chrome.runtime.MessageSender, message: { ruleId?: string; input?: MockScriptInput }): Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }> {
   // 只按 id 取 storage 里的规则：页面能伪造这条消息，但只能跑本人写好的脚本。
+  const tab = sender.tab?.id;
+  if (tab == null || !message.input || !mockTabs.enabled(tab)) return { ok: false };
+  if (sender.url && sender.tab?.url && new URL(sender.url).origin === new URL(sender.tab.url).origin) {
+    const entry = matchMockInterface(mockTabs.entries(tab), message.input.request);
+    if (entry?.variant.script && scriptKey(entry) === message.ruleId) return { ok: true, result: await runMockScript({ script: entry.variant.script }, message.input) };
+  }
   const items = await getStorageItems(chrome.storage.local, [MOCK_RULE_STORAGE_KEY]);
   const rule = normalizeMockRules(items[MOCK_RULE_STORAGE_KEY]).find((item) => item.id === message.ruleId && item.enabled && item.action === "script");
   if (!rule || !message.input) return { ok: false, error: "Mock 规则不存在或已停用。" };
   return { ok: true, result: await runMockScript(rule, message.input) };
+}
+
+/** 切换总开关、场景或 CDP 时重配 Fetch，不要求 DevTools 面板常驻。 */
+async function configureMockDebugger(tab: number) {
+  await cdpModeReady;
+  if (cdpMode !== "on") return;
+  const selected = mockTabs.entries(tab).length > 0;
+  const legacy = mockTabs.enabled(tab) && !!tabRules.get(tab)?.length;
+  if (selected || legacy) {
+    await attachDebugger(tab);
+    await sendDebuggerCommand(tab, "Fetch.enable", mockFetchPatterns(selected));
+  } else if (attachedTabs.has(tab)) {
+    if (!simulatorService.has(tab)) await sendDebuggerCommand(tab, "Fetch.disable").catch(() => undefined);
+    await maybeDetachDebugger(tab);
+  }
 }

@@ -5,6 +5,7 @@ import { buildClip } from "../shared/pick-clip";
 import type { PickStartMode } from "../shared/pick-messages";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiButtonGroup from "../shared/ui/UiButtonGroup.vue";
+import { confirmDialog } from "../shared/ui/dialog";
 import UiEmpty from "../shared/ui/UiEmpty.vue";
 import UiNotice from "../shared/ui/UiNotice.vue";
 import UiSkeleton from "../shared/ui/UiSkeleton.vue";
@@ -41,8 +42,6 @@ const sender = useClipSend(props.omem, props.demo);
 const sendState = sender.state;
 const expandedId = ref<string | null>(null);
 const flashId = ref<string | null>(null);
-const confirmClear = ref(false);
-const confirmRemove = ref<string | null>(null);
 const copyState = ref("");
 const composer = ref<InstanceType<typeof PickComposer>>();
 
@@ -59,7 +58,6 @@ const modes: Array<{ value: PickStartMode; label: string; title: string; icon: "
 
 function toggle(id: string): void {
   expandedId.value = expandedId.value === id ? null : id;
-  confirmRemove.value = null;
 }
 
 function cite(id: string): void {
@@ -75,23 +73,17 @@ async function focusRecord(id: string): Promise<void> {
 }
 
 async function remove(id: string): Promise<void> {
-  // 删除前在按钮上再确认一次，不弹系统对话框。
-  if (confirmRemove.value !== id) {
-    confirmRemove.value = id;
-    return;
-  }
-  confirmRemove.value = null;
+  // 删除前用扩展自己的确认框（shared/ui/dialog.ts）问一次：删掉的截图和备注找不回来。
+  const record = records.value.find((item) => item.id === id);
+  const ok = await confirmDialog(record ? `删除 #${record.seq}？` : "删除这一条？", { message: "截图和备注会一起删掉，不能恢复。", okText: "删除", danger: true });
+  if (!ok) return;
   expandedId.value = null;
   await pick.remove([id]);
 }
 
 async function clearAll(): Promise<void> {
-  if (!confirmClear.value) {
-    confirmClear.value = true;
-    setTimeout(() => (confirmClear.value = false), 3000);
-    return;
-  }
-  confirmClear.value = false;
+  const ok = await confirmDialog(`清空记下的 ${items.value.length} 条？`, { message: "截图、备注和输入框里的引用会一起清掉，不能恢复。", okText: "清空", danger: true });
+  if (!ok) return;
   composer.value?.clear();
   await pick.clearAll();
 }
@@ -166,7 +158,7 @@ function time(value: number): string {
         <div v-if="items.length" class="side-ph">
           <h2>记下的</h2>
           <span class="ui-grow">{{ items.length }} 条</span>
-          <UiButton size="xs" :variant="confirmClear ? 'danger' : 'ghost'" @click="clearAll">{{ confirmClear ? "确认清空全部" : "清空" }}</UiButton>
+          <UiButton size="xs" variant="ghost" data-testid="pick-clear" @click="clearAll">清空</UiButton>
         </div>
         <UiSkeleton v-if="loading" kind="row" :count="3" label="正在读记下的内容" />
         <UiEmpty v-else-if="!items.length" icon="select" title="还没有选中的内容">
@@ -196,7 +188,6 @@ function time(value: number): string {
           <PickRecordDetail
             v-if="expandedId === item.record.id"
             :record="item.record"
-            :confirm-remove="confirmRemove === item.record.id"
             @save-note="(note) => pick.saveNote(item.record.id, note)"
             @cite="cite(item.record.id)"
             @remove="remove(item.record.id)"
