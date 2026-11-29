@@ -1,0 +1,91 @@
+import { gateForm, submitGateForm } from "./gate-form.ts";
+import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { needsBridgeJudge } from "../shared/bridge-state.ts";
+
+/** 页面事件只申请判定本页的一次请求。任务与运行编号始终由后台按 sender 绑定。 */
+export function installGateBridge() {
+  let state = inactiveGate();
+  let generation = 0;
+  const push = () => document.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
+  async function sync() {
+    const turn = ++generation;
+    const response = await chrome.runtime.sendMessage({ type: "omem-bridge:hook-state" });
+    if (turn !== generation) return;
+    const next: HookGateState = response?.state ?? inactiveGate();
+    // 只有后台按实际 documentId 确认的文档才能解除启动闸并下发可发送状态。
+    if (!response?.ok || !next.documentId) throw new Error("页面握手失败，请求未发送");
+    if (next.active) {
+      const ready = await chrome.runtime.sendMessage({ type: "omem-bridge:hook-ready", epoch: next.epoch, documentId: next.documentId });
+      if (!ready?.ok) throw new Error("页面握手失败，请求未发送");
+    }
+    if (turn !== generation) return;
+    state = next; push();
+  }
+  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message?.type !== GATE_SYNC) return;
+    void sync().then(() => reply({ ok: true }), error => reply({ ok: false, error: String(error) }));
+    return true;
+  });
+  document.addEventListener("omem:hook-ready", () => { push(); });
+  document.addEventListener("omem:gate-unsupported", event => {
+    const reason = (event as CustomEvent).detail;
+    if (state.active && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason });
+  });
+  document.addEventListener(GATE_REQUEST, event => {
+    const raw = (event as CustomEvent).detail;
+    const request = parseGateRequest(raw);
+    if (!request) return;
+    const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error }) }));
+    if (!state.active || request.epoch !== state.epoch) { respond(false, "任务已结束，请求未发送"); return; }
+    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw, completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+  });
+  document.addEventListener(GATE_COMPLETE, event => {
+    const raw = (event as CustomEvent).detail;
+    if (parseGateCompletion(raw)) void chrome.runtime.sendMessage({ type: "omem-bridge:request-complete", raw }).catch(() => undefined);
+  });
+  document.addEventListener(GATE_SENDING, event => {
+    const raw = (event as CustomEvent).detail; const value = parseGateSending(raw);
+    if (!value) return;
+    const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_SEND_REPLY, { detail: JSON.stringify({ id: value.id, ok, error }) }));
+    void chrome.runtime.sendMessage({ type: "omem-bridge:request-sending", raw }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+  });
+  document.addEventListener(GATE_OBSERVED, event => {
+    const raw = (event as CustomEvent).detail;
+    if (state.active && parseGateObservation(raw)) void chrome.runtime.sendMessage({ type: "omem-bridge:observed", raw }).catch(() => undefined);
+  });
+  /** 已拦下的表单只恢复原生提交，不再派一次 submit 给页面框架。 */
+  async function sendForm(form: HTMLFormElement, submitter: HTMLButtonElement | HTMLInputElement | null, value: ReturnType<typeof gateForm>) {
+    const scope = state.documentId ? state : undefined;
+    await initialization;
+    if (scope && (scope.active !== state.active || scope.epoch !== state.epoch || scope.documentId !== state.documentId)) throw new Error("页面或任务范围已变化，请求未发送");
+    if (!state.documentId) throw new Error("页面握手失败，请求未发送");
+    if (JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("等待期间表单已变化，请重新提交");
+    if (!state.active || (matchesAnyHost(state.sites, value.url) && !needsBridgeJudge(value.method, value.url, state.watch))) {
+      submitGateForm(form, value, submitter, HTMLFormElement.prototype.submit); return;
+    }
+    if (value.file || (value.target && value.target !== "_self")) {
+      void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason: "form" });
+      throw new Error("需要开启 CDP 增强：文件或跨标签页表单无法安全等待审批");
+    }
+    const { epoch, documentId, expiresAt } = state;
+    const raw = JSON.stringify({ id: crypto.randomUUID(), epoch, method: value.method, url: value.url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType });
+    const response = await chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw });
+    if (!response?.ok) throw new Error(response?.error ?? "请求未获批准");
+    if (!state.active || state.epoch !== epoch || state.documentId !== documentId || Date.now() >= expiresAt || JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("审批期间表单或任务已变化，请重新提交");
+    submitGateForm(form, value, submitter, HTMLFormElement.prototype.submit);
+  }
+  // 冒泡时框架已 preventDefault 的表单仍交给它自己的 fetch / XHR。
+  window.addEventListener("submit", event => {
+    if (event.defaultPrevented || !(event.target instanceof HTMLFormElement)) return;
+    const form = event.target;
+    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | HTMLInputElement | null;
+    const value = gateForm(form, submitter);
+    if (state.documentId && (!state.active || (matchesAnyHost(state.sites, value.url) && !needsBridgeJudge(value.method, value.url, state.watch)))) return;
+    if (!state.documentId && !/^(POST|PUT|PATCH|DELETE)$/.test(value.method)) return;
+    event.preventDefault();
+    void sendForm(form, submitter, value).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+  });
+  const initialization = sync();
+  void initialization.catch(() => { /* 握手失败时未初始化的写请求由各入口明确拒绝。 */ });
+}

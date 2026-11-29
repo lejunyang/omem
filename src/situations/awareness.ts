@@ -96,6 +96,7 @@ export async function tickSituations(app: App) {
   if (ticking.has(app)) return;
   ticking.add(app);
   try {
+    await (await import("./escalations.ts")).tickEscalations(app);
     await closeDueSituations(app);
     const active = listSituations(app, OWNER, { status: "active", limit: 1000 });
     // Cap simultaneous model work across instances; no active situations means no message scans.

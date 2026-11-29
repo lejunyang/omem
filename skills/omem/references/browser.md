@@ -5,7 +5,7 @@
 | 工具 | 参数与结果 |
 | --- | --- |
 | `browser_tabs` | 可给 `browserId`。列出在线浏览器的名字、在场状态、站点名单，以及名单内标签页的 `tabId, title, url, active`。 |
-| `browser_read` | `browserId?, tabId?, url?, start?, limit?, selectors?, screenshot?`。正文用 `nextStart` 接着读。selectors 是字段名到 CSS 选择器的映射。截图随结果作为图像返回。 |
+| `browser_read` | `browserId?, tabId?, url?, start?, limit?, selectors?, screenshot?`。用 `nextStart` 作为下一页的 `start`，直到结果没有 `nextStart`。每页最多返回 `limit` 个 UTF-16 单位和 200,000 个 UTF-8 字节。若 `limit: 1` 读到占两个单位的字符，用同一 `start` 和 `limit: 2` 重读。selectors 是字段名到 CSS 选择器的映射。截图随结果作为图像返回。 |
 | `browser_act` | 目标同上，`steps` 依次写 `id, description, action`。定位用 `locator: {role,name,text,css}`，输入用 `value`。从结果的 `steps, stoppedAt, reason, candidates` 看做到哪一步。出现登录或验证码时交给本人。 |
 | `browser_fetch` | `url` 可选定站点；`path` 以 / 开头，可加 `method, query, body, headers`。只请求同源地址，头只支持小写的 accept、content-type、if-match、if-none-match。 |
 | `browser_wait` | 用挂起时返回的 `taskId` 在本轮领取最终结果。每次最多等 15 秒，提示还在等待时用同一 taskId 继续等。 |

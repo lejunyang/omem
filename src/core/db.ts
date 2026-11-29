@@ -2692,6 +2692,37 @@ export const migrations: readonly string[] = [
      source_key text not null, year integer not null, fetched_at text, count integer not null default 0,
      attempted_at text not null, error text, primary key(source_key,year)
    );`,
+  `create index situation_active_chat on situation_instances(chat_id,context_id,started_at desc)
+    where status='active' and chat_id is not null;`,
+  `create index lark_chat_human_time on lark_messages(chat_id,create_ms desc)
+    where sender_kind in ('owner','user');
+   alter table situation_instances add column quiet_until text;
+   create index situation_quiet_due on situation_instances(user_id,quiet_until) where status='active' and quiet_until is not null;
+   create trigger situation_human_insert after insert on lark_messages when new.sender_kind in ('owner','user') begin
+     update situation_instances set quiet_until=strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||
+       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')
+       where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||
+       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days'));
+   end;`,
+  `create table situation_guest_asks (message_id text primary key, sender_id text not null, at text not null);
+   create index situation_guest_sender_at on situation_guest_asks(sender_id,at);
+   create index guest_run_sender_at on runs(json_extract(input,'$.senderId'),created_at) where kind='guest';`,
+  `alter table situation_instances add column mode text not null default 'lead' check(mode in ('lead','assist'));
+   create table situation_escalations (
+     id text primary key, instance_id text not null, context_id text not null, scene text not null, note text not null,
+     step integer not null default 0, status text not null, due_at text not null, started_at text not null,
+     step_at text, targets text not null default '[]', responders text not null default '[]', steps text not null default '[]', run_id text not null
+   );
+   create unique index situation_escalation_pending on situation_escalations(instance_id) where status='waiting';
+   create index situation_escalation_due on situation_escalations(status,due_at);
+   create index situation_escalation_instance on situation_escalations(instance_id,started_at);`,
+  `create table situation_marks (
+     seq integer primary key, instance_id text not null, context_id text not null, kind text not null, at text not null, data text not null, run_id text
+   );
+   create index situation_marks_context_kind_at on situation_marks(context_id,kind,at);
+   create index situation_marks_context_at on situation_marks(context_id,at);
+   create index situation_marks_instance_kind on situation_marks(instance_id,kind,seq);
+   create unique index situation_first_response on situation_marks(instance_id) where kind='first-response';`,
 ];
 
 export type Db = DatabaseSync;

@@ -50,7 +50,6 @@ import { setMentionResolver } from "./lark-send.ts";
 const QUIET_EVENTS = [
   "vc.bot.meeting_activity_v1",
   "vc.bot.meeting_ended_v1",
-  "im.chat.member.user.added_v1",
   "im.chat.member.user.deleted_v1",
   "im.chat.member.bot.added_v1",
   "im.chat.member.bot.deleted_v1",
@@ -403,6 +402,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   const client = new lark.Client({ appId, appSecret, domain: lark.Domain.Feishu, logger: sdkLogger });
   const handlers = await setupLarkBot(app, ref, client);
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
+    "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
+    "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
+    "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
     "card.action.trigger": handlers.cardAction,
     // Reactions on what the bots sent (lark-feedback.ts); the app must subscribe to both (lark-setup.ts does).
@@ -852,7 +854,19 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
       // Another omem bot's post is material here; a hand-off to this bot comes through relayMentions.
       if (postedByOmem(m.messageId)) return;
-      if (!m.fromApp) personSpoke(m.chatId, m.topicId);
+      if (!m.fromApp) {
+        personSpoke(m.chatId, m.topicId);
+        const { endSituationSignal } = await import("../situations/instances.ts");
+        await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
+      }
+      if (asksBot && !m.fromApp) {
+        const { claimSituationQuestion } = await import("../situations/chat.ts");
+        if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
+          markAddressed(app, `lark:${m.messageId}`);
+          if (keeps) answeredDirectly(app, m.chatId, m.messageId);
+          return;
+        }
+      }
       supervisorThreadId = supervisorTopic(m);
       const addressed = asksBot || !!supervisorThreadId;
       // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):
@@ -1167,6 +1181,19 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       } catch (e) {
         console.warn(`[omem] 飞书机器人 ${ref} 记录表情失败：${(e as Error).message}`);
       }
+      return {};
+    },
+    memberAdded: async (data: any) => {
+      if (!data.chat_id) return {};
+      const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "" })).filter((p: { id: string }) => p.id);
+      (await import("../situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
+      return {};
+    },
+    chatEvent: async (data: any, event: "updated" | "disbanded") => {
+      const { dispatchRuleEvent } = await import("../rules/engine.ts");
+      if (!data.chat_id) return {};
+      await dispatchRuleEvent(app, { kind: "chat-new", key: `chat:${data.chat_id}:${event}:${data.event_id ?? data.update_time ?? data.name ?? ""}`, at: new Date().toISOString(), via: "bot", bot: ref,
+        chat: { id: data.chat_id, name: data.after_change?.name ?? data.name ?? groupName(data.chat_id), kind: "group", event } });
       return {};
     },
     /** The handling of the last message (tests wait for it). */

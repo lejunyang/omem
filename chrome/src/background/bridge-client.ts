@@ -1,0 +1,142 @@
+import type { ActuatorStep, BridgeHttp, BrowserCancel, BrowserResult, BrowserTask } from "../shared/bridge-protocol.ts";
+import { BRIDGE_PATH } from "../shared/bridge-protocol.ts";
+import type { BridgeIdentity, BridgeJournalEntry, BridgePresence, BridgeTaskState } from "../shared/bridge-messages.ts";
+import { registrationSites } from "../shared/bridge-state.ts";
+import { OmemError } from "../shared/omem-client.ts";
+import { createTabOperationQueue } from "./tab-operation-queue.ts";
+import type { createBridgeJournal } from "./bridge-journal.ts";
+
+export interface TaskControl {
+  signal: AbortSignal;
+  state: BridgeTaskState;
+  update(patch: Partial<BridgeTaskState>): Promise<void>;
+  checkpoint(): Promise<void>;
+}
+export interface BridgeConfig { identity: BridgeIdentity; owner: string; sites: string[]; version: string; request: BridgeHttp }
+export interface BridgeClientDeps {
+  journal: ReturnType<typeof createBridgeJournal>;
+  presence(tabId?: number): Promise<BridgePresence>;
+  execute(task: BrowserTask, control: TaskControl): Promise<BrowserResult>;
+  changed(connected: boolean, error?: string): void;
+}
+
+/** 一个通道只有一个 poll；取消先处理，任务独立运行，审批期间仍能接收取消。 */
+export function createBridgeClient(deps: BridgeClientDeps) {
+  let config: BridgeConfig | null = null;
+  let connected = false;
+  let epoch = 0;
+  let polling: Promise<void> | undefined;
+  let pollAbort: AbortController | undefined;
+  let failures = 0;
+  let nextAttempt = 0;
+  const queue = createTabOperationQueue();
+  const active = new Map<string, { abort: AbortController; waiters: Set<() => void>; state: BridgeTaskState }>();
+  function publish(error?: string) { deps.changed(connected, error); }
+
+  function configure(next: BridgeConfig | null) {
+    epoch++;
+    config = next?.sites.length ? next : null;
+    connected = false; nextAttempt = 0; failures = 0;
+    pollAbort?.abort();
+    for (const task of active.values()) task.abort.abort(new Error("连接或站点名单已改变，任务已停止"));
+    publish();
+  }
+  function control(taskId: string, action: "pause" | "resume" | "stop") {
+    const task = active.get(taskId);
+    if (!task) throw new Error("任务已经结束");
+    if (action === "stop") task.abort.abort(new Error("本人已停下任务"));
+    else if (action === "pause") task.state.phase = "paused";
+    else { task.state.phase = "running"; for (const resume of task.waiters) resume(); }
+    void deps.journal.save().then(() => publish());
+  }
+  async function deliver(c: BridgeConfig, entry: BridgeJournalEntry) {
+    try {
+      await c.request(BRIDGE_PATH + "/result", { body: { taskId: entry.taskId, ...entry.result }, timeoutMs: 10_000 });
+    } catch (error) {
+      if (!(error instanceof OmemError && error.status === 409)) throw error;
+    }
+    entry.delivery = "sent";
+    await deps.journal.save();
+  }
+  async function accept(c: BridgeConfig, packet: BrowserTask, generation: number) {
+    if (deps.journal.entries().some(e => e.taskId === packet.taskId && e.owner === c.owner)) return;
+    const state: BridgeTaskState = { taskId: packet.taskId, runId: packet.runId, kind: packet.kind, tabId: packet.tabId,
+      phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [] };
+    const entry: BridgeJournalEntry = { taskId: packet.taskId, owner: c.owner, expiresAt: packet.expiresAt, state, delivery: "running" };
+    await deps.journal.add(entry);
+    const abort = new AbortController();
+    const running = { abort, state, waiters: new Set<() => void>() };
+    active.set(packet.taskId, running);
+    const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), Math.max(0, packet.expiresAt - Date.now()));
+    const update = async (patch: Partial<BridgeTaskState>) => { Object.assign(state, patch); await deps.journal.save(); publish(); };
+    const checkpoint = async () => {
+      abort.signal.throwIfAborted();
+      if (generation !== epoch) throw new Error("连接已切换");
+      if (state.phase === "paused" || state.phase === "login") await new Promise<void>((resolve, reject) => {
+        // 页面可能并发发出多个待批请求；继续必须唤醒每个等待点，不能覆盖单个回调。
+        const resume = () => { abort.signal.removeEventListener("abort", stop); running.waiters.delete(resume); resolve(); };
+        const stop = () => { running.waiters.delete(resume); reject(abort.signal.reason); };
+        running.waiters.add(resume);
+        abort.signal.addEventListener("abort", stop, { once: true });
+        if (abort.signal.aborted) stop();
+      });
+      abort.signal.throwIfAborted();
+    };
+    // 宿主已串行跨页任务；本地仍给未指定页面的任务一条队列，实际页面的锁由执行器持有。
+    void queue(packet.tabId ?? -1, async () => {
+      try {
+        await checkpoint();
+        await update({ phase: "running" });
+        entry.result = await deps.execute(packet, { signal: abort.signal, state, update, checkpoint });
+      } catch (error) {
+        entry.result = { ok: false, error: (error as Error).message, result: { steps: state.results, stoppedAt: state.steps[state.index]?.id } };
+      } finally {
+        clearTimeout(timer); active.delete(packet.taskId);
+      }
+      state.phase = entry.result.ok ? "done" : "failed";
+      state.message = entry.result.error;
+      entry.delivery = "outbox";
+      await deps.journal.record({ at: Date.now(), kind: "task", taskId: packet.taskId, runId: packet.runId,
+        description: packet.kind, outcome: entry.result.ok ? "完成" : entry.result.error ?? "失败" });
+      publish();
+      // 切换连接后保留原归属，不能把旧结果发给新服务器。
+      if (config?.owner === c.owner) await deliver(c, entry);
+    }).catch(() => { /* 交结果失败保留 outbox，下次轮询先补交。 */ });
+  }
+  async function pollOnce() {
+    await deps.journal.ready;
+    const c = config;
+    const generation = epoch;
+    if (!c || Date.now() < nextAttempt) return;
+    pollAbort = new AbortController();
+    try {
+      if (!connected) {
+        await c.request(BRIDGE_PATH + "/hello", { body: { browserId: c.identity.id, name: c.identity.name,
+          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
+        if (epoch !== generation) return;
+        connected = true; publish();
+      }
+      for (const entry of deps.journal.entries().filter(e => e.owner === c.owner && e.delivery === "outbox")) await deliver(c, entry);
+      const presence = await deps.presence();
+      const reply = await c.request<{ tasks: (BrowserTask | BrowserCancel)[] }>(BRIDGE_PATH + "/poll?" + new URLSearchParams({ browser: c.identity.id, presence: presence.present ? "1" : "0" }), { signal: pollAbort.signal, timeoutMs: 28_000 });
+      if (epoch !== generation) return;
+      const cancelled = new Set(reply.tasks.filter(p => p.kind === "cancel").map(p => p.taskId));
+      for (const id of cancelled) active.get(id)?.abort.abort(new Error("运行或任务已结束"));
+      for (const packet of reply.tasks) if (packet.kind !== "cancel" && !cancelled.has(packet.taskId)) await accept(c, packet, generation);
+      failures = 0; nextAttempt = 0;
+    } catch (error) {
+      if (epoch !== generation || pollAbort?.signal.aborted) return;
+      connected = false;
+      nextAttempt = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(failures++, 5));
+      publish((error as Error).message);
+    }
+  }
+  function tick(): Promise<void> {
+    if (polling) return polling;
+    polling = pollOnce().finally(() => { polling = undefined; });
+    return polling;
+  }
+  return { configure, control, tick, config: () => config, connected: () => connected,
+    delay: () => Math.max(100, nextAttempt - Date.now()), active: () => active,
+    interruptPoll: () => pollAbort?.abort() };
+}
