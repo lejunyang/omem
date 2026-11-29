@@ -7,8 +7,10 @@ import type { Origins } from "../core/message-origins.ts";
 import type { Config } from "../core/config.ts";
 import { vectorChanges, type VectorChange } from "./vectors.ts";
 import { searchPhases, searchStage } from "./trace.ts";
+import type { BrowserContextJob } from "./browser-context-worker.ts";
 
 export type ReadJob =
+  | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
   | { op: "watch-origins"; runId: string; granted?: readonly string[] }
   | { op: "prepare"; spaces?: string[] }
