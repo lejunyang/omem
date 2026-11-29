@@ -25,9 +25,9 @@ export function webOriginPatterns(origins: readonly string[] | undefined): strin
 
 /**
  * 按当前授权和 CDP 开关重新注册内容脚本。
- * CDP 开启时 Mock 走 Fetch 域，页面钩子必须撤掉，否则同一个请求会被改两次；模拟器环境脚本只在模拟器 frame 名带参数时才生效，两种模式都保留。
+ * CDP 开启时桥只下发采样开关，页面钩子不执行 Mock；模拟器环境脚本只在模拟器 frame 名带参数时才生效，两种模式都保留。
  */
-export async function syncPageHookRegistration(cdpEnabled: boolean): Promise<string[]> {
+export async function syncPageHookRegistration(): Promise<string[]> {
   const granted = await chrome.permissions.getAll().catch(() => ({ origins: [] as string[] }));
   const matches = webOriginPatterns(granted.origins);
   const registered = await chrome.scripting.getRegisteredContentScripts().catch(() => [] as chrome.scripting.RegisteredContentScript[]);
@@ -36,14 +36,17 @@ export async function syncPageHookRegistration(cdpEnabled: boolean): Promise<str
   if (!matches.length) return [];
 
   const scripts: chrome.scripting.RegisteredContentScript[] = [
-    { id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true }
+    { id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true },
+    { id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true },
+    { id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], matches, allFrames: true, runAt: "document_start", world: "ISOLATED", persistAcrossSessions: true }
   ];
-  if (!cdpEnabled) {
-    scripts.push(
-      { id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true },
-      { id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], matches, allFrames: true, runAt: "document_start", world: "ISOLATED", persistAcrossSessions: true }
-    );
-  }
   await chrome.scripting.registerContentScripts(scripts);
   return matches;
+}
+
+/** 授权只会给后续文档注册脚本。已有标签页在开始录制、采样或选集时补注入，脚本自身去重。 */
+export async function injectPageBridge(tabId: number) {
+  const target = { tabId, allFrames: true };
+  await chrome.scripting.executeScript({ target, world: "MAIN", files: [PAGE_HOOK_FILE] });
+  await chrome.scripting.executeScript({ target, world: "ISOLATED", files: [PAGE_BRIDGE_FILE] });
 }

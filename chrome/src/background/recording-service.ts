@@ -1,9 +1,9 @@
 import { createRecordingNetwork } from "./recording-network.ts";
-import { PAGE_HOOK_FILE, PAGE_BRIDGE_FILE } from "./page-hook-registration.ts";
+import { injectPageBridge } from "./page-hook-registration.ts";
 import { HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
 import {
-  mergesWith,
+  mergesWith, wantsBody, BODY_LIMIT,
   redactUrl,
   type RecordedStep,
   type RecordingSession,
@@ -61,8 +61,7 @@ export function createRecordingService() {
   async function prepareHook(tabId: number): Promise<void> {
     if (await loadCdpMode() === "on") return;
     // 注册的内容脚本只影响后续导航；已打开的授权页面从这里补注入，两个脚本各自去重。
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", files: [PAGE_HOOK_FILE] }).catch(() => undefined);
-    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "ISOLATED", files: [PAGE_BRIDGE_FILE] }).catch(() => undefined);
+    await injectPageBridge(tabId).catch(() => undefined);
     await syncBodies(tabId);
   }
 
@@ -370,6 +369,14 @@ export function createRecordingService() {
   }
 
   return {
+    async recordMock(tab: number, req: { method: string; url: string }, output: { status: number; headers: Record<string, string>; body: string }, resource?: string) {
+      await ready;
+      if (!session || !recording(tab) || (resource !== "XHR" && resource !== "Fetch")) return;
+      const mimeType = new Headers(output.headers).get("content-type") ?? "";
+      if (!wantsBody(resource, mimeType)) return;
+      await network.takeHook(tab, JSON.stringify({ sessionId: session.id, method: req.method, url: req.url, at: Date.now(),
+        status: output.status, mimeType, type: resource, body: output.body.slice(0, BODY_LIMIT), truncated: output.body.length > BODY_LIMIT, mocked: true }));
+    },
     install,
     isMessage: isRecordMessage,
     handleMessage: (message: unknown, sender: chrome.runtime.MessageSender) => handleMessage(message as RecordMessage, sender)
