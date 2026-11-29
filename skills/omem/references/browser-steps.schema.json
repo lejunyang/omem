@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "固定浏览器步骤，JSON 文件最多 256K 字符；步骤和输入名唯一，模板只引用声明的输入；密钥不保存，受保护填写只能引用一个输入。",
+  "type": "object",
+  "properties": {
+    "site": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "recording": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "inputs": {
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[\\p{L}\\p{N}_-]+$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "example": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "steps": {
+      "minItems": 1,
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "navigate",
+              "open_tab",
+              "close_tab",
+              "click",
+              "fill",
+              "press_key",
+              "select_option",
+              "wait_for",
+              "extract"
+            ]
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "current",
+                  "new_active",
+                  "new_background"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "tabId": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "tabId"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "locator": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 60000
+          },
+          "extract": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          "expect": {
+            "type": "object",
+            "properties": {
+              "urlPattern": {
+                "$ref": "#/$defs/__schema3"
+              },
+              "appears": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "request": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "GET",
+                      "HEAD",
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE"
+                    ]
+                  },
+                  "urlPattern": {
+                    "$ref": "#/$defs/__schema3"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599
+                  }
+                },
+                "required": [
+                  "method",
+                  "urlPattern"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 600000
+          },
+          "sourceStep": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "writes": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "host": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "pathRegex": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "method",
+          "host",
+          "pathRegex"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "site",
+    "recording",
+    "inputs",
+    "steps",
+    "writes"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "__schema1": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "css": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    }
+  }
+}

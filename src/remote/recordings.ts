@@ -6,6 +6,7 @@ import { HttpError, now, truncate } from "../core/util.ts";
 import type { ParameterSource } from "./correlate.ts";
 import { readRecordingEvidence, type RecordingEndpoint, type RecordingEvidence, type RecordingRequest } from "./recording-evidence.ts";
 import { endpoints, isWrite, noiseNote } from "./requests.ts";
+import { draftBrowserSteps, validateBrowserSteps, verifyBrowserRecording } from "./browser-steps.ts";
 
 /**
  * Recordings made in remote sessions (docs/v2/remote.md): what someone did in a browser page or a
@@ -186,7 +187,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
       ext
         ? `动作 ${s.actions ?? 0} 个，本人加的标记 ${s.marks ?? 0} 处，请求 ${s.requests ?? 0} 个（带响应体的 ${s.responseBodies ?? 0} 个），截图 ${s.screenshots ?? 0} 张`
         : `动作 ${s.actions ?? 0} 个，可回放 ${s.replayable ?? 0} 步，跳过 ${s.skipped ?? 0} 个，请求 ${s.requests ?? 0} 个，截图 ${s.screenshots ?? 0} 张${s.workflow ? "；有 workflow.yaml" : ""}`,
-      ext ? "本人在自己的 Chrome 里用 omem 扩展录的：标记是本人说明那里看的是什么；没有可回放的步骤。" + (s.requests && !s.responseBodies ? "这次录制的请求里没有响应体。" : "") : "",
+      ext ? "本人在自己的 Chrome 里用 omem 扩展录的：标记是本人说明那里看的是什么；part=replay 可以读固定步骤草稿。" + (s.requests && !s.responseBodies ? "这次录制的请求里没有响应体。" : "") : "",
       r.skill ? `已整理成技能：${r.skill}` : "",
       walkthrough
         ? `\n## aad 写的操作说明\n\n${truncate(walkthrough, 12_000)}`
@@ -201,6 +202,13 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
     ].filter(Boolean).join("\n");
   }
   if (part === "replay") {
+    if (fromExtension(r)) {
+      const evidence = await readRecordingEvidence(r.dir, r.status !== "recording");
+      const draft = draftBrowserSteps(r.id, URL.parse(r.target)?.hostname ?? "", evidence);
+      const steps = draft.browser_steps.steps;
+      return JSON.stringify({ ...draft, browser_steps: { ...draft.browser_steps, steps: steps.slice(from - 1, from - 1 + limit) },
+        totalSteps: steps.length, ...(steps.length > from - 1 + limit ? { nextFrom: from + limit } : {}) }, null, 2);
+    }
     const replay = readJson(join(r.dir, "record.json"));
     const steps: any[] = replay?.steps ?? [];
     if (!steps.length) return "这次录制没有可回放的步骤。";
@@ -229,6 +237,16 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
     ...page.map((e, i) => endpointText(e, from + i, !!o.bodies, context, selection?.get(e) ?? [])),
     shown.length > from - 1 + limit ? `……from=${from + limit} 接着看` : "",
   ].filter(Boolean).join("\n");
+}
+
+/** Source checks use the bounded worker evidence, never scan a recording on the main thread. */
+export async function verifySkillBrowserSteps(app: App, id: string, userId: string, value: unknown) {
+  const r = getRecording(app, id, userId);
+  if (r.kind !== "browser" || r.status === "recording") throw new HttpError(400, "请用已停止的浏览器录制整理步骤");
+  const data = validateBrowserSteps(value);
+  const evidence = await readRecordingEvidence(r.dir, true);
+  verifyBrowserRecording(data, r.id, URL.parse(r.target)?.hostname ?? "", evidence);
+  return data;
 }
 
 /** What a filter or a pick is matched against: "POST /api/x", the host-qualified endpoint, any address or request id. */
