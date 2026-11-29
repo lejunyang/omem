@@ -65,6 +65,24 @@ describe("绑定群 claimChat", () => {
     app.db.close();
   });
 
+  it("合并的多条提问按本轮reply_to分别回复，不能改回其他消息", async () => {
+    const { app, i } = await setup();
+    for (const [messageId, senderId] of [["om_a", "ou_a"], ["om_b", "ou_b"]]) {
+      await claimSituationQuestion(app, { chatId: "oc_demo", messageId, senderId, senderName: "小王", userId: "member", text: "提问", bot: "main" });
+      run(app.db, "insert into lark_messages(message_id,chat_id,content,create_ms) values(?,'oc_demo','提问',?)", messageId, Date.now());
+    }
+    const messages = all<{ id: string }>(app.db, "select id from messages where conversation_id=? and json_type(meta,'$.situationQuestion')='object' order by rowid", i.conversationId);
+    const r = createRun(app, { kind: "ask", userId: "owner", title: "合并处理", lane: i.conversationId, input: { conversationId: i.conversationId, messageIds: messages.map(m => m.id) } });
+    const reply = vi.fn(async () => ({ code: 0, data: { message_id: "om_reply", chat_id: "oc_demo" } }));
+    setLarkClient({ im: { message: { reply } } } as never);
+    const ctx = { app, userId: "owner", actor: "agent" as const, role: "assistant" as const, runId: r.id, spaceId: "personal", spaces: null, tools: null };
+    expect((await callTool(ctx, "lark_send", { reply_to: "om_a", text: "查到了 A" })).isError).toBe(false);
+    expect((await callTool(ctx, "lark_send", { reply_to: "om_b", text: "查到了 B" })).isError).toBe(false);
+    expect(reply.mock.calls).toMatchObject([[{ path: { message_id: "om_a" }, data: { content: expect.stringContaining("ou_a") } }], [{ path: { message_id: "om_b" }, data: { content: expect.stringContaining("ou_b") } }]]);
+    expect((await callTool(ctx, "lark_send", { reply_to: "om_other", text: "其他" })).isError).toBe(true);
+    app.db.close();
+  });
+
   it("机器人入口接管成员和访客，不创建访客运行或提问人会话", async () => {
     const { app, i } = await setup();
     createUser(app, { id: "member", name: "小林" });
