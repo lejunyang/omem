@@ -4,6 +4,7 @@
 
 - omem 仓库里的 Chrome 扩展（pnpm workspace 包 `omem-chrome`，目录 `chrome/`）。仓库根目录的 AGENTS.md 同样适用（公开仓库、不写真实信息、提交约定）；这里只写扩展自己的约定。
 - 核心能力：DevTools 的「omem」面板（请求观测、高级筛选、筛选方案、响应搜索、Mock、Initiator、Network 控制项）、资源搜索、用户状态、设备模拟，以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
+- 报错诊断在已授权的主文档保留最近的异常，后台按标签页保留失败请求。侧边栏经 `omem-diag:` 消息取摘要和快照，接口见 `docs/changes/diagnostics/design.md`。
 - 界面上的名字：扩展叫「omem 助手」，DevTools 面板和侧边栏都叫 omem；指侧边栏时用 Chrome 自己的叫法「侧边栏」。「选择」是功能名，单独出现、可能被读成普通动词时加「」。不再用「拾取」「拾取篮」和扩展最早的旧名。
 - 需求、设计、任务和验证记录维护在 `docs/` 下；「不用 CDP 的默认模式」和「选择」（pick）的设计在 `docs/changes/no-cdp-and-pick/`。
 
@@ -14,13 +15,13 @@
 - 安装依赖：`pnpm install --filter omem-chrome`
 - 类型、单元测试、构建：`pnpm --filter omem-chrome run check`
 - e2e 测试：`pnpm --filter omem-chrome run test:e2e`（无头 Chromium 加载真实构建；首次 `test:e2e:install-browser`）
-- 截图检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark]`
+- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态和组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告
 - 本地测试页：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/test-page.html`
 
 ## 代码组织规则
 
 - `src/panel/App.vue` 只负责组合页面、绑定顶层状态和协调子模块，不允许继续把新功能完整堆进单文件。
-- 侧边栏（`src/sidepanel/`）：`SidepanelApp.vue` 只是壳（omem 连接、演示横幅、页面导航、放页面的位置），每一页是独立组件，在 `pages.ts` 注册（id、标题、组件、是否常驻）。新页面不要写进壳里；跨页的状态（omem 连接、演示）由壳传给各页。打开侧边栏走 `omem-side:open`（`src/shared/sidepanel.ts`），可带 `view` 指定页面，不要在别的服务里各自调 `chrome.sidePanel.open`（popup 里有用户手势，可以直接调）。
+- 侧边栏（`src/sidepanel/`）：`SidepanelApp.vue` 只是壳（连接行、演示横幅、「这一页」、六格导航 `SideNav.vue`、放页面的位置），每一页是独立组件，在 `pages.ts` 注册（id、标题、图标、组件、是否常驻）；不放点不开的占位页。「这一页」的查询在后台 `background/context-service.ts`（侧边栏经 `omem-here:side` 长连接告诉它窗口和连接，断开就不再查），纯函数在 `shared/page-context.ts`。新页面不要写进壳里；跨页的状态（omem 连接、演示）由壳传给各页。打开侧边栏走 `omem-side:open`（`src/shared/sidepanel.ts`），可带 `view` 指定页面，不要在别的服务里各自调 `chrome.sidePanel.open`（popup 里有用户手势，可以直接调）。
 - 新增功能优先拆分到独立文件：
   - 可复用业务模型放入 `src/shared/`。
   - 面板状态和副作用放入 `src/panel/` 的 composable 或服务模块。
@@ -35,6 +36,8 @@
 
 ## 样式规则
 
+- 新界面和动到的界面一律用 `src/shared/ui/` 的组件和 token（设计在 `docs/changes/surfaces/design.md`）：不用浏览器原生的 select、checkbox、radio、`window.confirm` / `prompt`（用 `UiSelect`、`UiCheckbox`、`UiSegmented`、`UiChips`、`confirmDialog`）。token 只在 `shared/ui/tokens.css` 一处，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对）；不要再起 `--border`、`--text-muted` 这类别名，`panel.css` 里旧的别名在动到的文件里换掉。组件样式写在各自的 `.vue` 里，类名带 `ui-` 前缀。
+- 组件要有键盘和读屏的基本支持：焦点可见、`aria-*`、Esc 关闭并把焦点还回去。有逻辑的部分（键盘移动、弹层位置、选择规则）放纯函数（`shared/ui/keys.ts`、`code.ts`、`dialog.ts`）配单元测试。
 - 除非明确允许或按钮文本过多，否则按钮宽度不得被压缩；普通文本按钮应保持完整可读，图标按钮需显式使用对应的紧凑样式。
 
 ## CDP（chrome.debugger）
@@ -59,12 +62,13 @@
 - `debugger`、`offscreen` 等权限变更后，需要重新加载扩展，并在 Chrome 权限提示中允许。
 - 依赖 CDP 的 Mock、Initiator、禁用缓存和限速功能，都必须处理 debugger 不可用和 CDP 未开启两种回复。
 - 「选择」的截图走 `chrome.tabs.captureVisibleTab`（只认 activeTab 或 `<all_urls>`，单个站点权限不够；每秒最多 2 次），记录存 IndexedDB `omem-pick`（`src/shared/pick-store.ts`），不放 `chrome.storage.local`。
+- 诊断的页面缓冲按不可信 JSON 校验并限长，存储只读键名；console 包装会改变 DevTools 来源行，默认关闭。
 - 录制的请求只用 `chrome.webRequest` 观察（不拦截、不连调试器），监听在 service worker 启动时同步注册（`recording-service.ts` 的 `install`），读回当前录制之前到的事件先排队；录制数据存 IndexedDB `omem-record`（`src/shared/recording-store.ts`），每个事件直接写库，不依赖 service worker 的内存。遮盖规则改了要和仓库的 `src/remote/redact.ts` 一起改。
 
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台，监听 `omem-mock:changed`。类型在 `src/shared/mock-messages.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
@@ -74,6 +78,7 @@
   - `omem.mockGroups`
   - `omem.networkControls`
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
+  - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台读写）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。
 - Chrome storage 或 DevTools 展示中可能出现 `{ "0": item }` 这种数字键对象，列表 normalizer 必须兼容。
@@ -81,7 +86,7 @@
 
 ## 验证规则
 
-- 每次代码变更后至少运行 `pnpm --filter omem-chrome run check`；动了界面用 `scripts/shots.mjs` 截浅色和深色看一遍。
+- 每次代码变更后至少运行 `pnpm --filter omem-chrome run check`；动了界面用 `scripts/shots.mjs` 截浅色和深色看一遍，溢出检查要过。
 - 新增功能或修复问题时，必须优先评估是否能补 e2e；涉及 Chrome API、DevTools API、Mock、storage、用户状态、popup/devtools UI、跨页面同步或真实浏览器行为时，应尽量新增或更新 e2e。
 - 单元测试用于覆盖纯函数、normalizer、解析器和边界算法；不能用单元测试替代可以稳定自动化的关键用户路径。
 - 无法新增 e2e 时，需要在 `validation.md` 说明原因、风险和替代验证方式。

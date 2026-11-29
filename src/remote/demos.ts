@@ -180,12 +180,16 @@ export function noteTarget(app: App, userId: string, conversationId: string | un
  * A clip kept in a conversation without a turn (POST /api/clips with `turn: false`): in a
  * demonstration it is a pick on the timeline; elsewhere a note the owner adds for later.
  */
-export function notePick(app: App, userId: string, conversationId: string, clip: { title: string; text: string; pageUrl: string }) {
+export function notePick(app: App, userId: string, conversationId: string, clip: { title: string; text: string; pageUrl: string; kind?: "diagnostic" }) {
   const t = noteTarget(app, userId, conversationId);
   const title = clip.title.trim() || clip.text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页上选中的内容";
-  const text = `我指给你看（页面上选中的内容${clip.pageUrl ? `，${clip.pageUrl}` : ""}）：\n\n${clip.text}`;
-  if (t.channel === DEMO_CHANNEL && t.settings.demo) return addEntry(app, t, "pick", text, { title, ...(clip.pageUrl ? { pageUrl: clip.pageUrl } : {}), line: `选中的内容：${truncate(title, 50)}` });
-  return addMessage(app, t.id, "user", text, null, { clip: { title, pageUrl: clip.pageUrl } });
+  const text = clip.kind ? clip.text : `我指给你看（页面上选中的内容${clip.pageUrl ? `，${clip.pageUrl}` : ""}）：\n\n${clip.text}`;
+  const details = { title, pageUrl: clip.pageUrl, ...(clip.kind ? { kind: clip.kind } : {}) };
+  if (t.channel === DEMO_CHANNEL && t.settings.demo) {
+    const demo = { kind: "pick", title, ...(clip.pageUrl ? { pageUrl: clip.pageUrl } : {}), line: `${clip.kind ? "网页诊断" : "选中的内容"}：${truncate(title, 50)}` };
+    return addMessage(app, t.id, "user", text, null, { demo, ...(clip.kind ? { clip: details } : {}) });
+  }
+  return addMessage(app, t.id, "user", text, null, { clip: details });
 }
 
 type LarkRow = { message_id: string; chat_id: string; thread_id: string | null; content: string; create_ms: number };
