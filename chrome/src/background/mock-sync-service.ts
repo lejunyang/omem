@@ -149,17 +149,17 @@ export class MockSync {
     return this.saveRemote(setPath(id), "PUT", snapshot, { baseRevision, note });
   }
 
-  async remove(id: string, baseRevision?: number) {
+  async remove(id: string, baseRevision: number) {
     if (isLocal(id)) return local.exclusive(async () => {
-      if (baseRevision !== undefined && (await localSet(id)).revision !== baseRevision) throw new OmemError("集已更新", 409);
+      const current = await localSet(id);
+      if (current.revision !== baseRevision) throw new OmemError("集已更新", 409, current.revision);
       await local.remove(id);
     });
     return this.connected(async cache => {
-      if (baseRevision !== undefined) {
-        const latest = await this.request<MockSet>(setPath(id));
-        if (latest.revision !== baseRevision) throw new OmemError("集已更新", 409, latest.revision);
-      }
-      await this.request(setPath(id), { method: "DELETE", body: baseRevision === undefined ? undefined : { baseRevision } });
+      // 宿主删除时尚未原子校验版本，先用最新详情发现已发生的冲突。
+      const latest = await this.request<MockSet>(setPath(id));
+      if (latest.revision !== baseRevision) throw new OmemError("集已更新", 409, latest.revision);
+      await this.request(setPath(id), { method: "DELETE", body: { baseRevision } });
       await cache.remove(id);
     });
   }
