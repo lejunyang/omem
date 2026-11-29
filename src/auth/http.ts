@@ -360,7 +360,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   // Which Feishu documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts); everyone their own.
   server.get("/api/lark/doc-capture", async (req) => ({ capture: docCaptureOf(app, who(req)) }));
   server.put("/api/lark/doc-capture", async (req) => {
-    const patch = parse(z.object({ on: z.boolean().optional(), skipLibrary: z.boolean().optional(), add: z.string().max(500).optional(), remove: z.string().max(100).optional() }), req.body);
+    const patch = parse(z.object({ on: z.boolean().optional(), skipLibrary: z.boolean().optional(), teamHoming: z.boolean().optional(), add: z.string().max(500).optional(), remove: z.string().max(100).optional() }), req.body);
     const capture = await setDocCapture(app, who(req), patch);
     audit(app, who(req), "connection.doc-capture", who(req), { ...patch });
     return { capture };

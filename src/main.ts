@@ -95,6 +95,8 @@ registerScheduleKind("lark-kb-discover", (app) => {
 registerScheduleKind("quality-audit", (app) => void import("./quality/audit.ts").then((m) => m.scheduleAudit(app)).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
 registerScheduleKind("archive-sweep", (app) => {
   import("./sources/homing.ts").then((m) => m.startSweep(app)).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", e.message));
+  // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
+  import("./sources/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
 registerScheduleKind("review-thread-sync", app => void import("./agents/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("item-provider-sync", (app) => void import("./items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));

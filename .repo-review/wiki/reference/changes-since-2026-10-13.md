@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 成员的飞书文档归入团队空间（2026-11-29）
+
+- **起因**：成员个人空间里的原件一进来就记成“采集入口指定空间”，不进归属判断；每晚的归位只看本人的个人空间。成员读到的团队文档到不了团队空间，团队用不上。
+- **做法**：`src/sources/member-homing.ts`。`prepareArchive` 对成员个人空间里的飞书文档（`promotable`：有 `documentId`、不是 `perReader` 副本），在 `memberHomingOn` 时记 `fallback` + 待判并排进 `archive` 运行；候选带 `member` / `stay` / `allowed`。`classify_source` 改成异步：成员的原件目标是个人空间时当成留下，目标不在成员 `capture.route` 的空间里拒绝，移之前过 `teamMayView`。本人的归档规则不对成员的空间生效。
+- **权限核对**：`visibility.ts` 加 `feishuMayView`（不看空间设置，直接问飞书这个人能不能看，结果留一天；问不了返回 null）。目标空间开了 `larkAccess` 不用核对；没开时每个能读空间的人都要核对通过，否则不移并记原因。
+- **开关**：`archive.members`（默认开，规则 → 归档规则 → 从个人空间归位）；成员自己的 `settings.larkDocs.teamHoming`（默认开，账号页，`PUT /api/lark/doc-capture` 的 `teamHoming`，`GET` 在成员有可写团队空间时返回 `teamHoming: { on, active, spaces }`）。
+- **以前的文档**：`sweepMemberHoming` 跟在每晚的归位任务后面，把成员空间里没判断过的飞书文档按 `archive.nightly` 交一批。
+- **没验的**：真实飞书上的权限核对；真实 archivist 对成员文档的判断。
+
 ## 做完的交办同步到目标分支后能再确认（2026-11-29）
 
 - 按修改项推进的交办在工作分支上做完、确认卡已经发出后，本人再让它同步到目标分支（`POST /api/runs/:id/sync` 或“移到目标分支最新提交”）：排上这一轮会撤回原确认卡，而只做 Git 的一轮以“同步完成”结束，不跑检查也不发新卡，确认时又因“当前提交还没有完整的仓库检查依据”被拒，交办卡在那里。没有 origin 的仓库只能快进落地，别的交办先落地时一定会碰上。
