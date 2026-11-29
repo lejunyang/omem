@@ -49,7 +49,6 @@ export function observeWatch(task: StoredWatchTask, read: WatchRead, at: number)
     queueCheck(next, at, next.state);
     return { task: next, outcome: next.state === "invalid" ? "invalid" : "checked" };
   }
-  if (read.kind !== "read") return { task: next, outcome: "deferred" };
   next.state = "ok";
   next.stateReason = undefined;
   next.missingCount = 0;
@@ -69,7 +68,7 @@ export function observeWatch(task: StoredWatchTask, read: WatchRead, at: number)
 
 export function watchOffline(task: StoredWatchTask): StoredWatchTask {
   if (task.state === "invalid" || task.state === "no_permission" || task.state === "offline") return task;
-  return { ...task, state: "offline", stateReason: "没连上 omem，上报会在连接恢复后补发" };
+  return { ...task, state: "offline", stateReason: task.stateReason ?? "没连上 omem，上报会在连接恢复后补发" };
 }
 
 export function watchOnline(task: StoredWatchTask): StoredWatchTask {

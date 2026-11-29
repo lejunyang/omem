@@ -1,11 +1,11 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY } from "../shared/connections.ts";
 import { isWatchMessage, WATCH_CHANGED, type WatchCreateInput, type WatchMessage, type WatchOutcome, type WatchResponse } from "../shared/watch-messages.ts";
 import {
-  locatorFromElement, publicWatchTask, WATCH_MAX_TASKS, watchInterval, watchTaskStore, watchUrl,
+  locatorFromElement, publicWatchTask, WATCH_CONDITION_MAX, WATCH_LABEL_MAX, WATCH_MAX_TASKS, watchAddress, watchInterval, watchTaskStore, watchUrl,
   type StoredWatchTask, type WatchPatch
 } from "../shared/watch-task.ts";
 import { observeWatch, reportWatch, selectWatchBatch, watchOffline, watchOnline, type WatchTicket } from "./watch-checks.ts";
-import { activeWatchConnection, belongsToWatchConnection, reconcileWatches, type WatchConnection } from "./watch-omem.ts";
+import { activeWatchConnection, belongsToWatchConnection, newWatchId, reconcileWatches, type WatchConnection } from "./watch-omem.ts";
 import { createWatchPageReader } from "./watch-page.ts";
 
 export const WATCH_ALARM = "omem.watch.minute";
@@ -22,8 +22,8 @@ export interface WatchServiceDeps {
 
 function validatedPatch(patch: WatchPatch | undefined): WatchPatch {
   const next: WatchPatch = {};
-  if (typeof patch?.label === "string" && patch.label.trim()) next.label = patch.label.trim().slice(0, 300);
-  if (typeof patch?.condition === "string" && patch.condition.trim()) next.condition = patch.condition.trim().slice(0, 2000);
+  if (typeof patch?.label === "string" && patch.label.trim()) next.label = patch.label.trim().slice(0, WATCH_LABEL_MAX);
+  if (typeof patch?.condition === "string" && patch.condition.trim()) next.condition = patch.condition.trim().slice(0, WATCH_CONDITION_MAX);
   if (typeof patch?.intervalMinutes === "number" && Number.isFinite(patch.intervalMinutes)) next.intervalMinutes = watchInterval(patch.intervalMinutes);
   if (patch?.whenClosed === "skip" || patch?.whenClosed === "open_background") next.whenClosed = patch.whenClosed;
   if (typeof patch?.paused === "boolean") next.paused = patch.paused;
@@ -88,6 +88,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     const current = replace(observed.map(({ task }) => task));
     await save(tasks, current);
     const settled = await Promise.all(observed.map(({ task }) => reportWatch(task, needsSync ? undefined : connection.api)));
+    if (settled.some((task) => task.pendingChange || task.pendingCheck)) needsSync = true;
     await save(current, replace(settled));
     return settled.map((task, index) => ({ task: publicWatchTask(task), outcome: observed[index].outcome }));
   }
@@ -112,9 +113,9 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
   async function create(input: WatchCreateInput, tasks: StoredWatchTask[], connection: WatchConnection): Promise<WatchResponse> {
     if (!connection.api || !connection.owner) throw new Error("请先连接 omem，再盯住这里");
     if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多盯住 20 块内容");
-    const url = watchUrl(typeof input?.url === "string" ? input.url : undefined);
+    const url = watchAddress(typeof input?.url === "string" ? input.url : undefined);
     const locator = locatorFromElement(input?.element);
-    const condition = typeof input?.condition === "string" ? input.condition.trim().slice(0, 2000) : "";
+    const condition = typeof input?.condition === "string" ? input.condition.trim().slice(0, WATCH_CONDITION_MAX) : "";
     if (!url || !locator) throw new Error("请在网页上重新选择要盯的元素");
     if (!condition) throw new Error("请写一句什么变化值得提醒");
     if (input.whenClosed !== "skip" && input.whenClosed !== "open_background") throw new Error("请选择页面关闭后的检查方式");
@@ -124,7 +125,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     const at = deps.now();
     const task: StoredWatchTask = {
       id: deps.newId(), url, locator, condition,
-      label: typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, 300) : locator.name ?? locator.css.slice(0, 300),
+      label: typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, WATCH_LABEL_MAX) : (locator.name ?? locator.css).slice(0, WATCH_LABEL_MAX),
       intervalMinutes: watchInterval(input.intervalMinutes),
       whenClosed: input.whenClosed,
       space: typeof input.space === "string" && input.space.trim() ? input.space.trim().slice(0, 100) : connection.space,
@@ -145,7 +146,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     if (message.type === "omem-watch:list") {
       if (message.tabId === undefined) return { ok: true, tasks: current.map(publicWatchTask) };
       const url = watchUrl(await deps.reader.tabUrl(message.tabId));
-      return { ok: true, tasks: current.filter((task) => task.url === url).map(publicWatchTask) };
+      return { ok: true, tasks: current.filter((task) => watchUrl(task.url) === url).map(publicWatchTask) };
     }
     if (message.type === "omem-watch:create") return create(message.input, tasks, connection);
     const task = current.find((item) => item.id === message.id);
@@ -210,7 +211,7 @@ function chromeDeps(): WatchServiceDeps {
     reader: createWatchPageReader(),
     connection: activeWatchConnection,
     now: () => Date.now(),
-    newId: () => crypto.randomUUID(),
+    newId: newWatchId,
     broadcast: () => { void chrome.runtime.sendMessage({ type: WATCH_CHANGED }).catch(() => undefined); }
   };
 }

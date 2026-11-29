@@ -6,19 +6,22 @@ import { WATCH_TEXT_MAX, type WatchText } from "../shared/watch-text.ts";
 export type WatchRead =
   | { kind: "read"; value: WatchText }
   | { kind: "missing"; reason: string }
-  | { kind: "skipped" | "no_permission" | "deferred" };
+  | { kind: "skipped" }
+  | { kind: "no_permission" }
+  | { kind: "deferred" };
 
 const PAGE_WAIT_MS = 15_000;
 const PAGE_POLL_MS = 250;
 const MISSING = { kind: "missing", reason: "找不到要盯的元素" } as const;
 const REDIRECTED = { kind: "missing", reason: "页面跳到了其他站点，可能需要登录" } as const;
+const TIMED_OUT = { kind: "missing", reason: "后台页面在 15 秒内没有加载出要盯的元素" } as const;
 
 function hasPermission(url: string): Promise<boolean> {
   return chrome.permissions.contains({ origins: [originPattern(url)] });
 }
 
 function matchesTab(tab: chrome.tabs.Tab | undefined, url: string): tab is chrome.tabs.Tab & { id: number } {
-  return !!tab && typeof tab.id === "number" && !tab.incognito && watchUrl(tab.url) === url;
+  return !!tab && typeof tab.id === "number" && !tab.incognito && watchUrl(tab.url) === watchUrl(url);
 }
 
 function isWatchText(raw: unknown): raw is WatchText {
@@ -68,30 +71,40 @@ export function createWatchPageReader() {
       return matchesTab(tab, url) && tabId !== temporaryTabId ? tab : undefined;
     }
     const tabs = await chrome.tabs.query({});
-    return tabs.find((tab) => tab.id !== temporaryTabId && matchesTab(tab, url)) as (chrome.tabs.Tab & { id: number }) | undefined;
+    return tabs.find((tab): tab is chrome.tabs.Tab & { id: number } => tab.id !== temporaryTabId && matchesTab(tab, url));
+  }
+
+  async function waitForElement(id: number, task: WatchTask, deadline: number): Promise<WatchRead> {
+    while (Date.now() < deadline) {
+      const tab = await chrome.tabs.get(id).catch(() => undefined);
+      if (!tab) return MISSING;
+      if (tab.status === "complete") {
+        if (foreignHost(tab, task.url)) return REDIRECTED;
+        if (matchesTab(tab, task.url)) {
+          const result = await readTab(id, task);
+          if (result.kind !== "missing" || result.reason === REDIRECTED.reason) return result;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(PAGE_POLL_MS, Math.max(0, deadline - Date.now()))));
+    }
+    return TIMED_OUT;
   }
 
   async function readBackground(task: WatchTask): Promise<WatchRead> {
     opening = true;
     const deadline = Date.now() + PAGE_WAIT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const { id } = await chrome.tabs.create({ url: task.url, active: false });
       if (id === undefined) return MISSING;
       temporaryTabId = id;
-      while (Date.now() < deadline) {
-        const tab = await chrome.tabs.get(id).catch(() => undefined);
-        if (!tab) return MISSING;
-        if (tab.status === "complete") {
-          if (foreignHost(tab, task.url)) return REDIRECTED;
-          if (matchesTab(tab, task.url)) {
-            const result = await readTab(id, task);
-            if (result.kind !== "missing" || result.reason === REDIRECTED.reason) return result;
-          }
-        }
-        await new Promise((resolve) => setTimeout(resolve, Math.min(PAGE_POLL_MS, Math.max(0, deadline - Date.now()))));
-      }
-      return { kind: "missing", reason: "后台页面在 15 秒内没有加载出要盯的元素" };
+      // chrome.scripting 的回包也可能挂住。到时间先关临时页，迟到的结果不会作为观测使用。
+      const timeout = new Promise<WatchRead>((resolve) => {
+        timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, deadline - Date.now()));
+      });
+      return await Promise.race([waitForElement(id, task, deadline), timeout]);
     } finally {
+      clearTimeout(timer);
       if (temporaryTabId !== undefined) await chrome.tabs.remove(temporaryTabId).catch(() => undefined);
       temporaryTabId = undefined;
       opening = false;

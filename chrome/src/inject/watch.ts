@@ -1,5 +1,4 @@
-import type { WatchLocator } from "../shared/watch-task.ts";
-import { watchUrl } from "../shared/watch-task.ts";
+import { watchUrl, type WatchLocator } from "../shared/watch-task.ts";
 import { fingerprintWatchText } from "../shared/watch-text.ts";
 import { locateWatchElement } from "./watch-locator.ts";
 
@@ -9,7 +8,7 @@ export type WatchPageAction = "read" | "highlight";
 (self as typeof self & { __omemWatch?: typeof runWatch }).__omemWatch = runWatch;
 
 async function runWatch(locator: WatchLocator, action: WatchPageAction, url: string) {
-  if (watchUrl(location.href) !== url) return null;
+  if (watchUrl(location.href) !== watchUrl(url)) return null;
   const element = locateWatchElement(document, locator);
   if (!element) return null;
   if (action === "highlight") {
