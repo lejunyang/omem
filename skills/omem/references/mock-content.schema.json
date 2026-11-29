@@ -163,6 +163,9 @@
                 },
                 "variants": {
                   "$ref": "#/$defs/__schema9"
+                },
+                "loginProfile": {
+                  "$ref": "#/$defs/__schema1"
                 }
               },
               "required": [
@@ -230,6 +233,9 @@
               "properties": {
                 "id": {
                   "$ref": "#/$defs/__schema0"
+                },
+                "label": {
+                  "$ref": "#/$defs/__schema1"
                 },
                 "variants": {
                   "$ref": "#/$defs/__schema9"

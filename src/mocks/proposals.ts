@@ -85,11 +85,21 @@ function applyChanges(base: Snapshot | null, changes: Change[], expected?: strin
   return { result: parseMock(snapshotSchema, draft), guards };
 }
 
-function publish(app: App, setId: string, proposalId: string, space: string, runId: string | null) {
-  app.emit({ type: "changed", entity: "mock-proposal", id: setId, proposalId, spaceId: space, runId });
+function publish(app: App, setId: string, proposalId: string, space: string, runId: string | null, conversationId: string | null) {
+  app.emit({ type: "changed", entity: "mock-proposal", id: setId, proposalId, spaceId: space, runId, conversationId });
+}
+
+/** Work conversations belong to the Mock dialogue that opened them. Follow primary keys, at most 32 levels. */
+function proposalConversation(app: App, conversationId: string | null) {
+  if (!conversationId) return null;
+  return one<{ id: string }>(app.db, `with recursive parents(id,parent_id,channel,depth) as (
+    select id,parent_id,channel,0 from conversations where id=?
+    union all select c.id,c.parent_id,c.channel,p.depth+1 from parents p join conversations c on c.id=p.parent_id where p.depth<31
+  ) select id from parents where channel='mock-assist' order by depth limit 1`, conversationId)?.id ?? conversationId;
 }
 
 export function proposeMockChange(app: App, input: Draft, space: string, runId: string | null, conversationId: string | null) {
+  conversationId = proposalConversation(app, conversationId);
   const changes = parseMock(changesSchema, input.changes);
   const id = newId("mp");
   const setId = input.setId ?? newId("ms");
@@ -106,24 +116,24 @@ export function proposeMockChange(app: App, input: Draft, space: string, runId: 
       JSON.stringify(result), runId, conversationId, now());
     return revision;
   });
-  publish(app, setId, id, space, runId);
-  return { id, setId, space, baseRevision, status: "pending" };
+  publish(app, setId, id, space, runId, conversationId);
+  return { id, setId, space, baseRevision, status: "pending", conversationId };
 }
 
-type Meta = { id: string; setId: string; baseRevision: number; status: string; runId: string | null; createdAt: string };
-const metaColumns = "id,set_id setId,base_revision baseRevision,status,run_id runId,created_at createdAt";
+type Meta = { id: string; setId: string; baseRevision: number; status: string; runId: string | null; conversationId: string | null; createdAt: string };
+const metaColumns = "id,set_id setId,base_revision baseRevision,status,run_id runId,conversation_id conversationId,created_at createdAt";
 export function listProposals(app: App, setId: string, after = "") {
   return all<Meta>(app.db, `select ${metaColumns} from mock_proposals where set_id=? and status='pending' and id>? order by id limit 100`, setId, after);
 }
 
 function proposalRow(app: App, setId: string, pid: string) {
-  const row = one<Meta & { space: string; changes: string; guards: string; result: string; conversation: string | null }>(app.db,
-    `select ${metaColumns},space_id space,changes,guards,result,conversation_id conversation from mock_proposals where id=? and set_id=?`, pid, setId);
+  const row = one<Meta & { space: string; changes: string; guards: string; result: string }>(app.db,
+    `select ${metaColumns},space_id space,changes,guards,result from mock_proposals where id=? and set_id=?`, pid, setId);
   if (!row) throw new HttpError(404, "提议不存在");
   return row;
 }
 export function previewProposal(app: App, setId: string, pid: string) {
-  const { guards, conversation, changes, result, ...meta } = proposalRow(app, setId, pid);
+  const { guards, changes, result, ...meta } = proposalRow(app, setId, pid);
   return { ...meta, changes: JSON.parse(changes) as Change[], result: JSON.parse(result) as Snapshot };
 }
 
@@ -149,13 +159,13 @@ export function decideProposal(app: App, setId: string, pid: string, user: strin
         }
       }
       revision = saveMockSet(app, result, { id: setId, space: row.space, baseRevision: latest, user,
-        note: changes[0].reason, conversationId: row.conversation }).revision;
+        note: changes[0].reason, conversationId: row.conversationId }).revision;
     }
     const status = accept ? "accepted" : "rejected";
     run(app.db, "update mock_proposals set status=? where id=?", status, pid);
-    return { id: pid, setId, space: row.space, runId: row.runId, status, revision };
+    return { id: pid, setId, space: row.space, runId: row.runId, conversationId: row.conversationId, status, revision };
   });
   if (accept) publishMockSet(app, setId, outcome.space);
-  publish(app, setId, pid, outcome.space, outcome.runId);
+  publish(app, setId, pid, outcome.space, outcome.runId, outcome.conversationId);
   return outcome;
 }

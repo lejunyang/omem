@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask } from "../src/agents/jobs.ts";
-import { getThread } from "../src/agents/threads.ts";
+import { addMessage, getThread, threadMessages } from "../src/agents/threads.ts";
 import { one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
@@ -111,9 +111,46 @@ describe("Mock 采样和对话", () => {
     expect(vi.mocked(ask).mock.calls[0][1].text).toContain("还没有集");
   });
 
+  it("fresh 新建当前对话，后续续接新的，旧对话和其他成员的当前对话保留", async () => {
+    const isolated = saveMockSet(app, {
+      name: "新对话样本", repo: null, sites: [], content: { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] },
+    }, { space, user: "owner", baseRevision: 0, note: "新建" });
+    const first = (await post({ setId: isolated.id })).json().conversationId;
+    const other = (await post({ setId: isolated.id }, "member-b")).json().conversationId;
+    const oldMessage = addMessage(app, first, "user", "保留这条旧需求");
+    const fresh = await post({ setId: isolated.id, fresh: true });
+    expect(fresh.statusCode).toBe(200);
+    const current = fresh.json().conversationId;
+    expect(current).not.toBe(first);
+    expect(current).not.toBe(other);
+    expect((await post({ setId: isolated.id })).json().conversationId).toBe(current);
+    expect((await post({ setId: isolated.id, fresh: false })).json().conversationId).toBe(current);
+    expect((await post({ setId: isolated.id }, "member-b")).json().conversationId).toBe(other);
+    expect(getThread(app, current)).toMatchObject({ userId: "member-a", spaceId: "personal-member-a", status: "active" });
+    expect(getThread(app, first)).toMatchObject({ userId: "member-a", status: "archived" });
+    expect(threadMessages(app, first).map(m => m.id)).toContain(oldMessage);
+    const next = (await post({ setId: isolated.id, fresh: true })).json().conversationId;
+    expect(next).not.toBe(current);
+    expect((await post({ setId: isolated.id })).json().conversationId).toBe(next);
+    expect(getThread(app, current).id).toBe(current);
+    expect(one(app.db, "select conversation_id from mock_sets where id=?", isolated.id)).toEqual({ conversation_id: first });
+  });
+
+  it("从无集对话接受的新集，fresh 后也优先续接新的而非最初对话", async () => {
+    const original = (await post({})).json().conversationId;
+    const draft = proposeMockChange(app, { changes: [
+      { kind: "create", name: "旧对话创建", sites: [], repo: null, from: { kind: "manual" }, reason: "新增" },
+    ] }, space, null, original);
+    decideProposal(app, draft.setId, draft.id, "member-a", true);
+    const fresh = (await post({ setId: draft.setId, fresh: true })).json().conversationId;
+    expect(fresh).not.toBe(original);
+    expect((await post({ setId: draft.setId })).json().conversationId).toBe(fresh);
+    expect(getThread(app, original).id).toBe(original);
+  });
+
   it("拒绝超量样本、超长正文和线索，数量与长度的上限仍可用", async () => {
     const before = sourceCount();
-    for (const body of [{ samples: Array(61).fill(sample) }, { samples: [{ ...sample, requestBody: "a".repeat(32769) }] },
+    for (const body of [{ fresh: "true" }, { samples: Array(61).fill(sample) }, { samples: [{ ...sample, requestBody: "a".repeat(32769) }] },
       { samples: [{ ...sample, responseBody: "b".repeat(32769) }] }, { clues: { scripts: Array(61).fill("a.js") } },
       { clues: { apiPaths: ["/" + "a".repeat(2048)] } }]) expect((await post(body)).statusCode).toBe(400);
     expect(ask).not.toHaveBeenCalled();
