@@ -54,10 +54,12 @@ describe("complete portable pulls", () => {
     const derived = new Set(["mock_set_sites", "stored_file_refs", "stored_file_backfill", "vector_log", "chunks", "symbols", "code_refs", "pages", "page_rowids", "page_links", "page_cites", "page_aliases", "memory_rowids", "req_rowids", "lark_message_lines", "source_viewers", "source_access"]);
     // Mock previews and pending decisions belong to this device. Accepted sets travel via pullTables.
     // Browser registrations belong to the extension connection on this device.
-    const device = new Set(["holiday_days", "holiday_fetches", "browser_watches", "mock_proposals", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
+    const device = new Set(["browser_watches", "mock_proposals", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
+      // Public holiday cache is refreshed with this device's work-hour settings and network exit.
+      "holiday_days", "holiday_fetches",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
       "ci_watches",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
@@ -80,6 +82,23 @@ describe("complete portable pulls", () => {
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
+  });
+
+  it.each([false, true])("holiday caches stay local in snapshots and merges (strip=%s)", async strip => {
+    const local = testApp(), remote = testApp();
+    for (const [app, key] of [[local, "local-cache"], [remote, "remote-cache"]] as const) {
+      run(app.db, "insert into holiday_days values(?,?,?,?,?)", key, "2026-01-01", 1, "新年", "2026-11-29");
+      run(app.db, "insert into holiday_fetches values(?,?,?,?,?,?)", key, 2026, "2026-11-29", 1, "2026-11-29", null);
+    }
+    const copy = await snapshot(remote, { parts: ["files"], strip });
+    try {
+      const opened = App.open(copy.dbDir);
+      try { expect(all(opened.db, "select * from holiday_days")).toEqual([]); expect(all(opened.db, "select * from holiday_fetches")).toEqual([]); }
+      finally { opened.db.close(); }
+      mergeLibrary(local, copy);
+      expect(all(local.db, "select source_key from holiday_days")).toEqual([{ source_key: "local-cache" }]);
+      expect(all(local.db, "select source_key from holiday_fetches")).toEqual([{ source_key: "local-cache" }]);
+    } finally { cleanupFetched(copy); local.db.close(); remote.db.close(); }
   });
 
   it.each([{ legacy: false, strip: true }, { legacy: true, strip: false }])(

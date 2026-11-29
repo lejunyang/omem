@@ -35,6 +35,7 @@ export function holidayYear(app: App, calendar: string, year: number): YearDays 
     missing = keys.filter(k => !fetched.some(r => r.source_key === k));
   }
   const value = { days, missing };
+  if (cache.years.size >= 100) cache.years.clear();
   cache.years.set(key, value);
   return value;
 }
@@ -61,7 +62,7 @@ function parseIcs(text: string): ParsedDay[] {
       event = undefined;
     } else if (event) {
       const colon = line.indexOf(":"), key = line.slice(0, colon), value = line.slice(colon + 1);
-      if (/^DTSTART(?:;[^:]*)?;VALUE=DATE(?:;[^:]*)?$/.test(key) || key === "DTSTART;VALUE=DATE") event.start = icsDate(value);
+      if (key.split(";")[0] === "DTSTART" && key.split(";").includes("VALUE=DATE")) event.start = icsDate(value);
       else if (/^DTEND(?:;[^:]*)?$/.test(key) && /^\d{8}$/.test(value)) event.end = icsDate(value);
       else if (key === "SUMMARY") event.name = value.replace(/\\[nN]/g, "\n").replace(/\\([,;\\])/g, "$1");
     }
