@@ -1,5 +1,20 @@
 # 验证记录
 
+## 本轮扩展整体回归（2026-11-29）
+
+- **全套 e2e**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/扩展全套浏览器回归.json"`：28 文件 63 项通过，0 失败、0 跳过。报告交作运行产物。
+- **覆盖**：通道、初始化写请求、延迟透传、站内重定向，及 Mock、录制、侧边栏、DevTools、popup、登录态和真实 omem 接口。真实 omem 对话使用假 ACP，浏览器为隔离的无头测试 Chromium。
+- **最后两处检查的补验**：全套后补上后台确认失败校验和表单等待期间的范围校验。`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/inject/page-bridge.test.ts --maxWorkers=2`：3 文件 13 项通过；`pnpm --filter omem-chrome run check`：73 文件 509 项单测、类型与构建通过。
+- **最终相关 e2e**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts bridge-initialize.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/最终相关浏览器回归.json"`：初始化 6 项通过，通道 1 项失败。
+- **导航恢复用例**：通道单独重跑仍在名单外登录接管时遇到导航中断，测试需等 Chromium 的失败导航提交与加载完成后再返回页面。修正等待条件后，`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/通道导航修正回归.json"`：1 文件 1 项通过。站点拦截与恢复断言保留。
+
+## 新文档的初始化写请求（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、73 文件 509 项单测、构建通过，0 失败、0 跳过。
+- **握手单测**：`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/inject/page-bridge.test.ts --maxWorkers=2`：3 文件 13 项通过。覆盖默认 inactive 不解锁、握手超时与取消、文档切换使旧许可和旧范围失效、后台确认后才下发 MAIN 状态，确认失败不下发可发送状态。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-initialize.e2e.test.ts`：1 文件 6 项通过。页面在头部立即发普通 POST，延迟交付真实的状态与 Mock 消息，分别控制谁先返回；导航和新开页的服务器事件均为 judge → write，无任务初始化只有 write。
+- **接口变化**：仅扩展内部 hook-state / hook-ready 增加 documentId；来自 Chrome sender，和任务批次一起核对。没有新增权限或 storage 键。初始握手等待最多 7 秒，同步 XHR 无法等待时明确失败。
+
 ## 页面写请求重定向（2026-11-29）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 503 项单测、构建通过，0 失败、0 跳过。

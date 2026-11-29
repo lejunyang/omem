@@ -4,7 +4,7 @@ export const GATE_REQUEST = "omem:gate-request";
 export const GATE_REPLY = "omem:gate-reply";
 export const GATE_OBSERVED = "omem:gate-observed";
 export const GATE_SYNC = "omem-bridge:gate-sync";
-export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string }
+export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string }
 export const inactiveGate = (): HookGateState => ({ active: false, expiresAt: 0, sites: [], watch: { revision: "", watch: [], siteWriteMethods: [] }, epoch: "" });
 export interface HookGateRequest extends BridgeRequest { id: string; epoch: string }
 export interface GateObservation { method: string; url: string; status: number; at: number }
