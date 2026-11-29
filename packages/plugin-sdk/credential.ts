@@ -35,6 +35,12 @@ export type CredentialContext = {
   secret: { get(): Promise<string | null>; set(value: string | null): Promise<void> };
   /** The plugin's own settings (the owner's values from 设置 → 插件, defaults filled in). */
   settings: Record<string, string | number | boolean | string[]>;
+  /**
+   * This person's own values of the plugin's settings (each person keeps their own; for the owner the
+   * same as `settings`). A command judge's context is the caller's: their choices (skip approval for
+   * their own replies, say) are here, while `settings` stays the owner's plugin-wide configuration.
+   */
+  userSettings: Record<string, string | number | boolean | string[]>;
   /** Aborted when the login times out (11 minutes) or the person cancels or logs out. */
   signal: AbortSignal;
 };

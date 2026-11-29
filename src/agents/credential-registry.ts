@@ -17,6 +17,8 @@ export type CredentialMethod = Omit<CredentialDef, "provides"> & {
   plugin: string; kind: string;
   provides: { backends: string[]; commands: CredentialCommand[] };
   settings(): Record<string, string | number | boolean | string[]>;
+  /** One person's own values of the plugin's settings (plugin settings are kept per person). */
+  userSettings(userId: string): Record<string, string | number | boolean | string[]>;
   signal: AbortSignal;
 };
 const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(),
@@ -107,7 +109,8 @@ setBackendStateCheck(checkBackendCommandState);
 
 export const defaultSharingScope = (id: string) => id === OWNER ? "all" : "self";
 
-export function registerCredential(plugin: string, def: CredentialDef, settings = () => ({} as Record<string, string | number | boolean | string[]>), app?: App) {
+type Values = Record<string, string | number | boolean | string[]>;
+export function registerCredential(plugin: string, def: CredentialDef, settings = () => ({} as Values), app?: App, userSettings: (userId: string) => Values = (userId) => (userId === OWNER ? settings() : {})) {
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
@@ -124,7 +127,7 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   const kind = `${plugin}:${def.id}`;
   if (registry.has(kind)) throw new Error("凭据重复注册：" + kind);
   const lifetime = new AbortController();
-  const m = { ...def, provides, kind, plugin, settings, signal: lifetime.signal };
+  const m = { ...def, provides, kind, plugin, settings, userSettings, signal: lifetime.signal };
   if (app) {
     declaredPaths(app, m.provides.commands);
     run(app.db, "insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration",

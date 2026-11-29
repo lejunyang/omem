@@ -396,7 +396,8 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.trust = "changed";
       return;
     }
-    for (const def of credentials) p.connectors.push(registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app));
+    for (const def of credentials) p.connectors.push(registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app,
+      (userId) => pluginSettings(app, manifest.id, manifest.settings, userId)));
   }
   await actionRungs(app, p);
   groupTools(p);
