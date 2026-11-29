@@ -27,5 +27,8 @@ describe("DevTools Mock 页 e2e", () => {
     expect(result.rebasedHasBoth).toBe(true);
     expect(result.revertedRevision).toBe(5);
     expect(result.revertedVariants).toEqual(["real"]);
+    // 流程某一步让哪个接口用哪个变体：都是下拉选的
+    expect(result.flowBind).toContain("GET /api/items");
+    expect(result.flowBind).toContain("真实");
   });
 });

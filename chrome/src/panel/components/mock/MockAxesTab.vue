@@ -148,6 +148,18 @@ function addStep(state: Flow["states"][number]): void {
     state.on = [...(state.on ?? []), { interface: api.id, variant: api.variants[0]?.id ?? "" }];
   });
 }
+/** 流程的某一步让一个接口用某个变体；变体空着就是这一步不管它 */
+function setStateVariant(state: Flow["states"][number], apiId: string, variantId: string): void {
+  if (!apiId) return;
+  editor.edit(() => {
+    const next = { ...state.variants };
+    if (variantId) next[apiId] = variantId;
+    else delete next[apiId];
+    if (Object.keys(next).length) state.variants = next;
+    else delete state.variants;
+  });
+}
+
 /** 流程记住的值在响应体里的写法 */
 const PLACEHOLDER = "{{名字}}";
 const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" }, ...target.states.map((state) => ({ value: state.id, label: state.id }))];
@@ -275,14 +287,23 @@ const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" },
               <UiButton size="xs" variant="ghost" icon="trash" :label="`删掉状态 ${state.id}`" :disabled="flow.states.length < 2" @click="removeState(flow, index)" />
             </div>
             <span class="mke-match-label">这一步让接口用</span>
-            <MockPairs
-              :model-value="state.variants"
-              key-label="接口 id"
-              value-label="变体 id"
-              key-placeholder="接口 id"
-              value-placeholder="变体 id"
-              add-text="一个接口"
-              @change="(value) => editor.edit(() => (value ? (state.variants = value) : delete state.variants))"
+            <ul class="mke-binds" :data-testid="`mock-flow-binds-${state.id}`">
+              <li v-for="(variantId, apiId) in state.variants ?? {}" :key="apiId">
+                <span class="mk-mono ui-ellipsis" :title="apiTitle(String(apiId))">{{ apiTitle(String(apiId)) }}</span>
+                <UiSelect size="sm" :model-value="variantId" :options="variantOptions(String(apiId), false)" :aria-label="`这一步 ${apiTitle(String(apiId))} 用哪个变体`" @change="(id) => setStateVariant(state, String(apiId), String(id))" />
+                <UiButton size="xs" variant="ghost" icon="x" :label="`这一步不管 ${apiTitle(String(apiId))}`" @click="setStateVariant(state, String(apiId), '')" />
+              </li>
+            </ul>
+            <UiSelect
+              class="mke-auto"
+              size="sm"
+              icon="plus"
+              placeholder="加一个接口"
+              :model-value="''"
+              :options="apiOptions.filter((item) => !(item.value in (state.variants ?? {})))"
+              aria-label="这一步再让一个接口换变体"
+              :data-testid="`mock-flow-add-${state.id}`"
+              @change="(id) => setStateVariant(state, String(id), variantOptions(String(id), false)[0]?.value ?? '')"
             />
             <span class="mke-match-label">流转</span>
             <div v-for="(step, at) in state.on ?? []" :key="at" class="mke-step">

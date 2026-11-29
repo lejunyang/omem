@@ -240,6 +240,7 @@ const runSidepanelMockScenario: BrowserCommand<[], SidepanelMockResult> = async 
 };
 
 export interface PanelMockResult {
+  flowBind: string;
   addedInterface: string;
   dirtyBadge: string;
   savedNote: string;
@@ -339,7 +340,18 @@ const runPanelMockScenario: BrowserCommand<[], PanelMockResult> = async (command
     await panel.getByRole("alertdialog").getByRole("button", { name: "回到这一版" }).click();
     await panel.getByTestId("mock-editor-saved").getByText(/回到第 1 版/).waitFor();
     const reverted = await command("get", { id: setId });
+
+    // 流程：新建一个，开头那一步从下拉里选“退款列表”，变体也是下拉（不手填 id）
+    await panel.getByTestId("mock-tab-axes").click();
+    await panel.getByRole("button", { name: "流程", exact: true }).click();
+    await panel.getByRole("dialog").locator("input").fill("退款申请");
+    await panel.getByRole("dialog").getByRole("button", { name: "加上" }).click();
+    await panel.getByTestId("mock-flow-add-start").click();
+    await panel.getByRole("option", { name: /\/api\/items/ }).click();
+    const flowBind = (await panel.getByTestId("mock-flow-binds-start").innerText()).replace(/\s+/g, " ");
+    await panel.getByTestId("mock-editor-discard").click();
     return {
+      flowBind,
       addedInterface, dirtyBadge, savedNote, savedRevision, savedVariant, previewText, conflictShown, rebasedRevision, rebasedHasBoth, issueText,
       revertedRevision: reverted.revision,
       revertedVariants: (reverted.content as MockContent).interfaces.flatMap((item) => item.variants.map((variant) => variant.id))
