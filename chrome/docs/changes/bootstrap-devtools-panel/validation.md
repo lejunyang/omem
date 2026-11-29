@@ -187,6 +187,20 @@
 - 2026-07-04 已在 Mock 规则面板 “JS 脚本” 标题旁新增问号说明弹窗，解释入参、返回对象和示例脚本；`pnpm exec vitest run src/shared/mock-script.test.ts src/shared/mock-rules.test.ts` 通过，覆盖 query/header/status 归一化。
 - 2026-07-04 最终验证：`pnpm test` 通过，12 个测试文件、69 个用例；`pnpm typecheck` 通过；`pnpm build` 通过；`pnpm test:e2e` 通过，2 个 e2e 文件、8 个用例；`dist/manifest.json` 在 e2e 后已还原为仅包含 `optional_host_permissions`；`git diff --check` 通过。
 
+### 按站点同步 Mock 集
+
+- **浏览器存储**。在 Chromium 中运行 `pnpm --filter omem-chrome run test:e2e -- e2e/mock-sync.e2e.test.ts`，7 项通过。用真实 IndexedDB 和 Web Locks 验证连接、转发设备和登录凭据隔离，以及本地并发保存和发布。
+- **请求与订阅**。浏览器用例用可控的 HTTP 应答复现断网、403、409 和提议处理。`pnpm --filter omem-chrome run check` 的 261 项单测通过，涵盖 SSE 鉴权、分块和取消。宿主的 `test/mocks-*.test.ts` 共 47 项通过。
+
+### 按场景在页面钩子与 CDP 执行 Mock 集
+
+- **真实页面**。无头测试 Chromium 使用独立配置，连接本地 omem 和回环测试站。两条路径均验证切场景、透传补丁、补丁失败、脚本、延迟、断网、流程记值、标签页覆盖、复现链接和关闭总开关。录制读到页面实际看到的正文。补交同请求的原始 HAR 后，仍保留页面收到的补丁正文和 Mock 标记。
+- **取消请求**。分别用 Request 自带的信号、已取消的信号、XHR abort 和 timeout 访问会记住请求值的延迟接口。页面钩子的异步脚本用例记录 fetch 拒绝和沙箱回包的先后，核对原取消原因及迟到回包后的命中。后台保留原流程状态，后续完成的提交才推进流程。
+- **提议试用**。`e2e/mock-trial.e2e.test.ts` 通过扩展消息分别试用已有集和预留集。在页面钩子和 CDP 下检查列表、详情和页面响应，刷新后结束试用并核对原组合。
+- **回归命令**。`pnpm --filter omem-chrome run test:e2e e2e/mock-sets.e2e.test.ts e2e/mock-sync.e2e.test.ts e2e/popup-mock.e2e.test.ts e2e/record.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/user-state-login.e2e.test.ts`，7 文件 25 项通过。测试只使用缓存的 Playwright Chromium 和假 ACP。
+- **单元与构建**。`pnpm --filter omem-chrome run check`，40 文件 291 项通过，扩展类型和构建通过。运行 `npm run typecheck` 及宿主的 Mock 契约、schema 和六个共用测试文件，8 文件 102 项通过。
+- **界面边界**。现有 popup 的手工规则仍由旧路径匹配。新的侧边栏、面板编辑器和 popup 开关另行接入。复现链接和版本冲突的处理见[执行与对接说明](../mock-sets/design.md)。
+
 ## 发现问题
 
 - `@types/chrome` 中 `chrome.devtools.network.getHAR()` 仍表现为旧回调签名，官方文档已显示 Promise 形式；当前实现使用局部类型适配。
@@ -310,8 +324,8 @@
 
 ## 2026-11-29 popup 重写、DevTools 面板的新外壳
 
-- 改动：popup 只剩状态和开关；Mock 的编辑、登录态档案、设备模拟的细项都在 DevTools 面板（左栏导航）。新增 storage 键 `omem.popup.mockPausedGroups`（local，popup 的 Mock 总开关关掉时记下开着的组，打开时只恢复这几组；读的时候只认字符串数组，数字键对象也认，没有记录或记的组都删了时打开全部组，单元测试 `src/popup/mock-switch.test.ts`）。popup 只读「这一页」的缓存 `omem.here.cache`（session），不写。
-- e2e：`popup.e2e.test.ts`（总开关关了再开、登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
+- 改动：popup 只剩状态和开关；Mock 的编辑、登录态档案、设备模拟的细项都在 DevTools 面板（左栏导航）。popup 的 Mock 总开关通过 `omem-mock:command` 读写当前标签页状态，沿用引擎的同站点继承。popup 只读「这一页」的缓存 `omem.here.cache`（session），不写。
+- e2e：`popup.e2e.test.ts`（总开关关闭时收到真实响应，开启后恢复原规则的 Mock 响应，规则组和规则保存内容一致；登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
 - 边界：面板 e2e 不是真实停靠的 DevTools 窗口（被检查页面是替身里的 `https://example.com/`），popup 也是在普通标签页里打开、截图脚本和 e2e 把“当前标签页”指到测试页上。真实 DevTools 和真实 popup 弹窗待真机看。
 
 ## 2026-11-29 侧边栏「诊断」页和管理页
