@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 固定浏览器技能步骤与回放范围（2026-11-29）
+
+从 `src/remote/browser-steps.ts`、`browser-replay.ts` 和 `browser-skill-rules.ts` 读起。固定流程可以带 `browser/steps.json`，最多 200 步、256K 字符。扩展录制的 replay 读法返回草稿和变量线索。save_skill 核对步骤编号、定位、受保护输入与写接口出处。其余技能继续按 Markdown 做法由助手操作。
+
+`browser_replay` 替换输入、按步骤 id 续放，派独立 replay 任务。扩展逐步核对预期，停下时返回页面文字、原因和候选。宿主补步骤信息和接手提示。未批准写请求仍走审批及 browser_wait，原任务不因审批暂停而结束。
+
+技能写接口经本人确认后生成 scope.skill 范围的放行规则。判定从宿主已领取任务取技能名，browser_act、其他技能和扩展谎报的名字不命中。删技能或步骤文件清理授权，变更 writes 保留仍有效的接口并重新确认新增项。旧设置页省略技能范围时，宿主保存接口保留已有范围。
+
+扩展任务、逐步结果和停止现场协议在 `docs/v2/browser-extension.md` 第三节。自动验证使用 `test/browser-replay*.test.ts` 的假扩展，执行器与侧栏由扩展交办接入。
+
+
 ## 名单内的飞书网页按通用写请求规则审批（2026-11-29）
 
 从 `src/remote/browser-bridge-gate.ts` 的 `judgeBrowser` 读起。本人将飞书主机加入扩展名单后，可以用网页登录操作。宿主按通用规则处理写请求，主机设为“在场也要问”时也会向在场的本人发审批卡片。扩展从 watch 读取操作规则和写方法。

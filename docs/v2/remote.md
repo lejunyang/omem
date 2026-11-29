@@ -100,7 +100,7 @@
 - 请求：不用调试器（扩展默认不连 `chrome.debugger`），用 `chrome.webRequest` 只观察：方法、地址、类型、状态、耗时、请求头和请求体（JSON 和表单）。CDP 关闭时由页面钩子采集 fetch / XHR 的文字响应体，CDP 开启时仍靠 DevTools。扩展的 DevTools 页面（不用切到 omem 面板）把 `onRequestFinished` 的 HAR 连同接口和文档的文字响应体（每个最多 32K）送给后台，和 webRequest 记的同一个请求合并。cookie、令牌、密码按 aad 的 `redact_network` 规则在扩展里就换成占位（`chrome/src/shared/recording.ts`），omem 收到后再遮一次（`src/remote/redact.ts`，两边规则相同，遮两次不变）；另外 `pwd` 也算密钥名，片段只留前端路由。
 - 存在哪：录制中的数据在扩展的 IndexedDB `omem-record`（service worker 随时会被回收，每个事件直接写库，醒来读回）；上传成功或放弃后清空。
 
-上传走 `POST /api/remote/recordings/import`（只有本人，`src/remote/import.ts`）：目标、起始页、步骤、请求和截图（base64，最多 80 张、每张 3 MB；请求最多 5000 个，体合计 16M 字，超出时扩展先丢静态资源）。omem 照 aad 浏览器录制的样子写文件：`steps.jsonl`（第 0 步是起始页，之后每步带 `action`、`control`、`locator.css`、`screenshots`、关联的 `network`）、`evidence/network.jsonl`（`request`、`response`、`body`、`step_id` 按时间归到同一个标签页里之前最近的一步）、`images/`，`remote_recordings` 记一行（`kind` 为 browser，`summary.source` 为 `chrome-extension`，另有标记数、带响应体的请求数）。没有 aad 写的操作说明和可回放步骤，`read_recording` 的概要直接列步骤（带截图的文件路径）。之后和远程页的录制一样：选「整理成技能」时以本人名义发整理的消息；`contextId` 给了一个关注时发到它的对话，`itemId` 给了一个事项时消息里写明是这个事项里的事；「只保存」不发消息，之后可以 `POST /api/remote/recordings/:id/organize`。没有响应体时 `requests.ts` 不再把同一个 GET 调了五次当成轮询（没有响应可比，翻页和轮询看起来一样）。
+上传走 `POST /api/remote/recordings/import`（只有本人，`src/remote/import.ts`）：目标、起始页、步骤、请求和截图（base64，最多 80 张、每张 3 MB；请求最多 5000 个，体合计 16M 字，超出时扩展先丢静态资源）。omem 照 aad 浏览器录制的样子写文件：`steps.jsonl`（第 0 步是起始页，之后每步带 `action`、`control`、`locator.css`、`screenshots`、关联的 `network`）、`evidence/network.jsonl`（`request`、`response`、`body`、`step_id` 按时间归到同一个标签页里之前最近的一步）、`images/`，`remote_recordings` 记一行（`kind` 为 browser，`summary.source` 为 `chrome-extension`，另有标记数、带响应体的请求数）。没有 aad 写的操作说明和 workflow，`read_recording` 的概要直接列步骤，`part="replay"` 返回固定浏览器步骤草稿（带截图的文件路径）。之后和远程页的录制一样：选「整理成技能」时以本人名义发整理的消息；`contextId` 给了一个关注时发到它的对话，`itemId` 给了一个事项时消息里写明是这个事项里的事；「只保存」不发消息，之后可以 `POST /api/remote/recordings/:id/organize`。没有响应体时 `requests.ts` 不再把同一个 GET 调了五次当成轮询（没有响应可比，翻页和轮询看起来一样）。
 
 ## 交给助手
 
@@ -108,7 +108,7 @@
 
 - `list_recordings`：最近的录制。
 - **`read_recording`** 让助手读摘要、步骤、截图和请求。摘要统计多少接口的参数都有单一候选、多少处页面内容找到了响应字段。请求按接口合并，有对应关系时列出触发步骤、参数来源和页面用到的字段。选中完整请求编号并用 `bodies=true`，就能核对那次调用的查询参数、请求体和响应体开头。
-- **`save_skill` 的 `from_recording`** 把接口示例和上述对应关系写进技能目录的 `recording/requests.md`。`recording_requests` 可以按接口挑选，也可以用完整请求编号保留成功的那次调用。正文由助手写，可回放步骤和 aad 的完整操作说明留在录制里。
+- **`save_skill` 的 `from_recording`** 把接口示例和上述对应关系写进技能目录的 `recording/requests.md`。`recording_requests` 可以按接口挑选，也可以用完整请求编号保留成功的那次调用。正文由助手写，aad 的完整操作说明留在录制里；步骤固定时另传 `browser_steps`，经宿主核对后保存为 `browser/steps.json`。
 
 Chrome 扩展和 aad 共用同一套计算。后台 Worker 在首次读取录制时，从已遮盖的步骤和请求中找匹配，并把已结束录制的结果缓存为 `correlations.json`。步骤或网络文件变化时重算。没有响应体时仍能看触发步骤，并从先前的输入和页面地址找参数来源。扫描有上限，达到上限时会显示扫描量。
 
@@ -130,7 +130,13 @@ Chrome 扩展和 aad 共用同一套计算。后台 Worker 在首次读取录制
 
 ## 回放
 
-页面上没有回放按钮，技能也不再带 `workflow.yaml`（2026-11-14 去掉）：录的多是每次内容不同的操作，回放意义不大。录制目录里仍有 aad 转出的 `workflow.yaml`，`read_recording(part="replay")` 能看。
+2026-11-14 去掉的是直接把 aad 的 `workflow.yaml` 搬进技能和页面回放按钮。固定步骤的技能现在可以附 `browser/steps.json`，在一次助手运行里调用 `browser_replay`；每次内容不同的技能仍按 Markdown 由助手判断和操作。
+
+- **生成步骤**：扩展录制的 `read_recording(part="replay")` 返回草稿和变量线索。助手删试错、声明输入、补预期和写接口，用 `save_skill(browser_steps, from_recording)` 保存。宿主核对每步定位和写接口出处。aad 录制仍从 `record.json` 返回转出的步骤摘要，workflow 留在录制目录。
+- **执行与接手**：宿主把替换好输入的步骤派给扩展，扩展逐步核对预期。对不上就停，交回步骤编号、原因、页面文字和候选；助手用 `browser_act` 处理，再按 from 指定的步骤 id 续放。动作已执行但预期未满足时先检查结果，避免重复提交。
+- **写接口授权**：本人确认过的技能接口只在该技能回放时放行。临场操作和其他技能沿用通用规则；未确认的写请求在不在场时照通用审批。删除技能或步骤文件会清理授权，增加接口重新确认。
+
+宿主回放工具和协议已实现，扩展执行器待接。任务与结果的字段见 [browser-extension.md 的扩展调用约定](browser-extension.md#扩展调用约定)。
 
 ## 边界
 
