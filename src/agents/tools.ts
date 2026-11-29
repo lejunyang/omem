@@ -15,7 +15,7 @@ import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior } from "./behavior-changes.ts";
 import { getContext } from "../channels/listen.ts";
-import { markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
+import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
 import { escalateSituationArgs, escalateFromTurn, saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
 import { allowSituationInvite, situationQuestionOfRun, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
 import { changeSchema, stepReportSchema, type StepOperation } from "../items/change-step-store.ts";
@@ -3592,6 +3592,7 @@ const deliveryNote = (d: import("../channels/lark-send.ts").Delivery) =>
   d.onlyTo?.length ? `（只给 ${d.onlyTo.map((p) => p.name).join("、")} 看）` : d.urgent?.length ? `（加急 ${d.urgent.map((p) => p.name).join("、")}）` : "";
 
 async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../channels/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
+  const originalContent = content;
   const send = await import("../channels/lark-send.ts");
   const situationQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
   const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
@@ -3678,7 +3679,7 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     ctx = { ...ctx, larkDraft: draft };
   }
   if (situation && getContext(ctx.app, situation.contextId)?.knobs.reply === "shadow") {
-    recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in content ? content.text : "markdown" in content ? content.markdown : "") }, ctx.runId);
+    recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
     return "已记录为影子回复，没有发到群里。";
   }
   if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
@@ -4355,6 +4356,14 @@ def({ name: "save_situation", write: true, schema: saveSituationArgs,
 def({ name: "start_situation", write: true, schema: startSituationArgs,
   description: "本人明确说某件事已经开始或现在要开始时，用已有持续跟进规则的名字或 id 和这次的范围手动开一次跟进。不要把假设或询问当开始。",
   handler: (ctx, a) => startFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
+def({ name: "read_situation_review", schema: readSituationReviewArgs,
+  description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
+  handler: (ctx, a) => {
+    const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+    if (!i) throw new HttpError(403, "只能读取本次持续跟进的复查材料");
+    space(ctx, i.spaceId);
+    return JSON.stringify(readSituationReview(ctx.app, i, a));
+  } });
 def({ name: "mark_situation", write: true, schema: markSituationArgs,
   description: "这一次跟进记录业务归属、结局或影子回复判定；判断必须带依据，shadow填本次影子编号。",
   handler: (ctx, a) => {

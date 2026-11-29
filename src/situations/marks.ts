@@ -28,7 +28,7 @@ export function situationMarks(app: App, userId: string, contextId: string, from
 }
 export function noteSituationHuman(app: App, i: SituationInstance, person: { id: string; name: string }, at: number, owner = false) {
   if (at <= Date.parse(i.startedAt)) return;
-  const helped = one<{ id: string; started_at: string; scene: string }>(app.db, "select id,started_at,scene from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or json_extract(value,'$.name')=?) order by started_at desc limit 1", i.id, person.id, person.name);
+  const helped = one<{ id: string; started_at: string; scene: string }>(app.db, "select id,started_at,scene from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or ? in (select value from json_each(json_extract(value,'$.ids')))) order by started_at desc limit 1", i.id, person.id, person.id);
   if (helped && !one(app.db, "select 1 from situation_marks where instance_id=? and kind='escalation' and json_extract(data,'$.escalationId')=? and json_extract(data,'$.status')='responded' limit 1", i.id, helped.id)) {
     const scene = JSON.parse(helped.scene);
     recordSituationMark(app, i, "escalation", { escalationId: helped.id, scene: scene.scene, reason: scene.reason, role: scene.role, status: "responded", person, elapsedMs: at - Date.parse(helped.started_at) }, null, at);
@@ -36,9 +36,24 @@ export function noteSituationHuman(app: App, i: SituationInstance, person: { id:
   if (owner || helped) recordSituationMark(app, i, "first-response", { person, elapsedMs: at - Date.parse(i.startedAt) }, null, at);
 }
 
+export const readSituationReviewArgs = z.object({ kind: z.enum(["shadow", "human"]), after: z.number().int().nonnegative().optional(), message: z.string().optional(), limit: z.number().int().min(1).max(50).default(20) });
+export function readSituationReview(app: App, i: SituationInstance, input: z.infer<typeof readSituationReviewArgs>) {
+  const limit = input.limit;
+  if (input.kind === "shadow") {
+    const rows = all<{ seq: number; at: string; data: string; runId: string | null }>(app.db, "select seq,at,data,run_id runId from situation_marks where instance_id=? and kind='shadow' and seq>? order by seq limit ?", i.id, input.after ?? 0, limit + 1);
+    return { rows: rows.slice(0, limit).map(s => ({ ...s, data: JSON.parse(s.data) })), more: rows.length > limit, next: rows[limit - 1]?.seq };
+  }
+  const first = one<{ at: string }>(app.db, "select at from situation_marks where instance_id=? and kind='shadow' order by seq limit 1", i.id);
+  if (!i.chatId || !first) return { rows: [], more: false };
+  const after = input.after ?? Date.parse(first.at), message = input.message ?? "";
+  const rows = all<{ messageId: string; sender: string; content: string; at: number }>(app.db, `select message_id messageId,sender_name sender,content,create_ms at from lark_messages
+    where chat_id=? and sender_kind in ('owner','user') and create_ms>=? and (create_ms,message_id)>(?,?) order by create_ms,message_id limit ?`, i.chatId, after, after, message, limit + 1);
+  const last = rows[limit - 1];
+  return { rows: rows.slice(0, limit), more: rows.length > limit, next: last?.at, message: last?.messageId };
+}
 export function shadowReviewMaterial(app: App, i: SituationInstance) {
-  const shadows = all<{ seq: number; at: string; data: string; run_id: string | null }>(app.db, "select seq,at,data,run_id from situation_marks where instance_id=? and kind='shadow' order by seq limit 1000", i.id);
-  if (!shadows.length) return "";
-  const human = i.chatId ? all<{ sender_name: string; content: string; create_ms: number }>(app.db, "select sender_name,content,create_ms from lark_messages where chat_id=? and sender_kind in ('owner','user') and create_ms>=? order by create_ms limit 1000", i.chatId, Date.parse(shadows[0].at)) : [];
-  return `## 影子回复复查\n逐条用 mark_situation(kind=shadow-verdict, shadow=编号, verdict=correct/wrong/should-not-answer, evidence=依据) 判答对、答错或不该答。\n${shadows.map(s => `- 影子 ${s.seq}（${s.at}，运行 ${s.run_id}）：${s.data}`).join("\n")}\n\n群里真人后来的答复（材料）：\n${human.map(m => `- ${new Date(m.create_ms).toISOString()} ${m.sender_name}：${m.content}`).join("\n")}`;
+  const shadows = readSituationReview(app, i, { kind: "shadow", limit: 20 });
+  if (!shadows.rows.length) return "";
+  const human = readSituationReview(app, i, { kind: "human", limit: 20 });
+  return `## 影子回复复查\n逐条用 mark_situation(kind=shadow-verdict, shadow=编号, verdict=correct/wrong/should-not-answer, evidence=依据) 判答对、答错或不该答。\n${JSON.stringify(shadows)}\n\n群里真人后来的答复（材料）：\n${JSON.stringify(human)}\n分页未完时用 read_situation_review(kind=shadow/human, after=next, message=message) 接着读，more=false 才读完；判完全部影子再交小结。`;
 }
