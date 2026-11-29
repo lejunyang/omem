@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 按后端配置自身完全访问（2026-11-30）
+
+`agents.backendFullAccess` 列出 source，只有本人和成员的可写 ACP 运行跟随；访客、影子、复盘与只读检查保持原模式。此设置由本人管理，不改变 omem 的命令审批、操作规则、工具权限或沙箱挂载。状态沿用“完全访问”。
+
+从 `src/agents/runner.ts` 的后端模式选择读起；`src/agents/acp.ts` 优先选择 category=mode 配置，旧后端用 session modes，统一经 pickMode 别名匹配。边界矩阵和假 ACP 在 `test/full-access.test.ts`，设置权限在 `test/settings-sections.test.ts`。`docs/v2/ai-models.md` 写明字段、接口及 TraeX 实机权限核对。
+
 ## 按模型限制排队和每日避让（2026-11-30）
 
 `agents.queue` 按 profile/source 与可选 model 设置等待秒数、位置阈值和当天放弃次数。位置或时间超限用 queue 错误交给既有备选链；次数与单模型停用写入 kv，成员自有账号分开计数，按本人时区或提供方的每日重置时间恢复。负载接口和 AI 列表返回次数及恢复时间，原额度清除接口可按模型恢复。设置保存整个数组。
