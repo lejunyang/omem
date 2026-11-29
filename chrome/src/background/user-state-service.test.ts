@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { planUserStateCookies } from "./user-state-cookies.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
   USER_STATE_PROFILE_STORAGE_KEY,
@@ -9,6 +10,20 @@ describe("user state background service", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
+  });
+
+  it("plans to clear only extra cookie identities and skips expired snapshots", () => {
+    const active = createCookie("A");
+    const expired = { ...createCookie("A"), name: "expired", expirationDate: 10 };
+    const plainB = createCookie("B");
+    const partitionB = { ...plainB, partitionKey: { topLevelSite: "https://example.com" } };
+    const expiredNameB = { ...plainB, name: expired.name };
+    const profile = createProfile({ cookieJar: [active, expired] });
+    const current = [plainB, partitionB, expiredNameB];
+    expect(planUserStateCookies(profile, current, 20)).toEqual({ apply: [active], expire: [] });
+    expect(planUserStateCookies({ ...profile, applyMode: "clear-then-apply" }, current, 20)).toEqual({
+      apply: [active], expire: [partitionB, expiredNameB]
+    });
   });
 
   it("ignores cookie changes caused by applying a profile", async () => {
@@ -43,7 +58,7 @@ describe("user state background service", () => {
     ]);
   });
 
-  it("ignores web storage messages emitted by extension writes", async () => {
+  it("ignores web storage messages without a matching top-level sender", async () => {
     const profile = createProfile({
       controls: { cookie: false, webStorage: true },
       enabled: true,
@@ -58,16 +73,11 @@ describe("user state background service", () => {
     await handleUserStateMessage({
       type: "omem-user-state:storage-changed",
       profileId: profile.id,
-      source: "extension",
-      url: "https://example.com/account",
-      origin: "https://example.com",
-      topLevelSite: "https://example.com",
-      frameUrl: "https://example.com/account",
       area: "localStorage",
       action: "setItem",
       key: "token",
-      value: "extension-write"
-    });
+      value: "ignored"
+    }, { frameId: 1, tab: { id: 2 } as chrome.tabs.Tab, url: "https://example.com/account" });
 
     expect(chromeMock.storageSetCalls).toHaveLength(0);
     expect(chromeMock.data[USER_STATE_PROFILE_STORAGE_KEY]).toEqual([profile]);
@@ -88,22 +98,17 @@ describe("user state background service", () => {
     await handleUserStateMessage({
       type: "omem-user-state:storage-changed",
       profileId: profile.id,
-      source: "browser",
-      url: "https://example.com/account",
-      origin: "https://example.com",
-      topLevelSite: "https://example.com",
-      frameUrl: "https://example.com/account",
       area: "localStorage",
       action: "setItem",
       key: "token",
       value: "browser-write"
-    });
+    }, { frameId: 0, tab: { id: 2 } as chrome.tabs.Tab, url: "https://example.com/account" });
 
     expect(chromeMock.storageSetCalls).toHaveLength(1);
     expect(chromeMock.data[USER_STATE_PROFILE_STORAGE_KEY]).toEqual([
       expect.objectContaining({
         storageByScope: {
-          ["https://example.com\u0000https://example.com\u0000https://example.com/account"]: expect.objectContaining({
+          ["https://example.com\u0000https://example.com\u0000https://example.com"]: expect.objectContaining({
             localStorage: { token: "browser-write" }
           })
         }

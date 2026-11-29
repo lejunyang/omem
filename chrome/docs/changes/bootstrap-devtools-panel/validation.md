@@ -263,6 +263,11 @@
 - 截图：浅色、深色下侧边栏 320 和 400 宽（选择页带两条记录、录制页）、popup、页面工具条和「已记下」提示看过；在导航里临时加到六个标签，320 宽时横向滚动，标签不被压窄。
 - 没自动化的：`chrome.sidePanel.open` 要用户手势，e2e 里没有手势，没测从页面工具条的「侧边栏」按钮和快捷键真正打开侧边栏；那条路只测了打开之后“显示哪一页”的部分。替代验证：在真实 Chrome 里选一个元素，点工具条的「侧边栏」和提示里的「去侧边栏看」，看侧边栏打开并停在「选择」页；先切到「录制」再点一次，看是否切回「选择」。
 
+## 2026-11-29 用户状态本地登录复验
+
+- 扩展从授权主机捕获普通及第一方分区 Cookie，把标签页的 Web Storage 快照一并写进档案。Chrome 的三条用户操作消息继续可从 popup 和 DevTools 面板发出。
+- 本地登录 e2e 覆盖 A/B 往返、两种覆盖方式、不同主机、同主机不同端口、同源 iframe、停用和浏览器重启。完整结果见[用户状态验证记录](../user-state-profiles/validation.md#2026-11-29-chromium-本地登录复验)。
+
 ## 2026-11-29 页面钩子录制响应体
 
 - **实现检查**：`npm run typecheck` 通过。`npx vitest run test/remote-import.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：7 文件、76 项通过，0 失败、0 跳过。
