@@ -1,5 +1,12 @@
 # 验证记录
 
+## 正常收尾等待保存请求完成（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 512 项单测、类型和构建通过。随后补入完成事件形状校验，`pnpm --filter omem-chrome exec vitest run src/shared/bridge-hook.test.ts --maxWorkers=2`：1 文件 3 项通过。
+- **生命周期单测**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/shared/bridge-hook.test.ts --maxWorkers=2`：4 文件 17 项通过，覆盖许可与完成分开、原文档匹配、错误结果、取消与迟到完成。
+- **浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/请求完成与撤销回归.json"`：1 文件 8 项通过，0 失败、0 跳过。单步保存的 fetch / XHR 均使用 4 秒延迟的透传后改，网站收件先于任务成功；取消、CDP、到期的六项仍无写入。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+
 ## 本轮扩展整体回归（2026-11-29）
 
 - **全套 e2e**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/扩展全套浏览器回归.json"`：28 文件 63 项通过，0 失败、0 跳过。报告交作运行产物。

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseGateObservation, parseGateRequest } from "./bridge-hook.ts";
+import { parseGateCompletion, parseGateObservation, parseGateRequest } from "./bridge-hook.ts";
 
 test("页面请求只收固定有界材料，页面不能指定运行、任务或执行脚本", () => {
   const request = { id: "one", epoch: "lease", method: "POST", url: "https://example.test/api", body: '{"value":1}' };
@@ -14,4 +14,12 @@ test("页面响应观察仅作为状态码预期材料，丢掉其他属性", ()
   expect(parseGateObservation(JSON.stringify({ ...input, action: "click" }))).toEqual(input);
   expect(parseGateObservation(JSON.stringify({ ...input, status: 900 }))).toBeNull();
   expect(parseGateObservation(JSON.stringify({ ...input, at: "now" }))).toBeNull();
+});
+
+test("完成事件只含原请求范围和有界结果，坏形状不结束请求", () => {
+  const value = { id: "request", epoch: "task", ok: false, error: "网络失败" };
+  expect(parseGateCompletion(JSON.stringify({ ...value, taskId: "forged", action: "click" }))).toEqual(value);
+  for (const patch of [{ id: [] }, { ok: "yes" }, { error: "x".repeat(2001) }])
+    expect(parseGateCompletion(JSON.stringify({ ...value, ...patch }))).toBeNull();
+  expect(parseGateCompletion("not-json")).toBeNull();
 });

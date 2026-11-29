@@ -75,10 +75,10 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     let permit: GatePermit | undefined;
     let scope: ReturnType<HookGate["scope"]> | undefined;
     const stopped = () => {
-      if (metas.get(xhr) === meta) finishError(xhr, timedOut ? "timeout" : "abort");
+      if (metas.get(xhr) === meta) { release(new Error("XHR 请求已取消")); finishError(xhr, timedOut ? "timeout" : "abort"); }
     };
-    function release() {
-      permit?.release();
+    function release(error?: unknown) {
+      permit?.release(error);
       controller.signal.removeEventListener("abort", stopped);
       if (controllers.get(xhr) === controller) controllers.delete(xhr);
     }
@@ -120,7 +120,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
           release();
           engine.report(entry, request, true, patchMiss);
           finish(xhr, response.statusText, response.url, result, bytes);
-        } catch {
+        } catch (error) {
+          release(error);
           engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
           if (!controller.signal.aborted) finishError(xhr, "error");
         } finally { clearTimeout(timer); release(); }
@@ -128,10 +129,12 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       }
       permit?.assert();
       scope?.assert();
-      release();
+      // 原生 XHR 的完成由 loadend 确认；发起 send 不能提前结束后台的请求跟踪。
+      controller.signal.removeEventListener("abort", stopped); controllers.delete(xhr);
+      xhr.addEventListener("loadend", () => release(xhr.status === 0 ? new Error("XHR 请求失败") : undefined), { once: true });
       send.call(xhr, body);
     }).catch(error => {
-      release();
+      release(error);
       if (!controller.signal.aborted) { finishError(xhr, "error"); xhr.dispatchEvent(new CustomEvent("omem:request-denied", { detail: String(error) })); }
     });
   };

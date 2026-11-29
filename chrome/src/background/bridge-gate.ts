@@ -1,5 +1,5 @@
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
-import { GATE_SYNC, inactiveGate, parseGateObservation, parseGateRequest, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
@@ -13,10 +13,11 @@ import { actuatorDelay, type ActuatorGate } from "./actuator-service.ts";
 import { injectPageBridge } from "./page-hook-registration.ts";
 import { awaitBridgeJudgment } from "./bridge-judgment.ts";
 import { createBridgeNetworkGuard } from "./bridge-network-guard.ts";
+import { createBridgeRequests } from "./bridge-requests.ts";
 
 export const BRIDGE_LEASES_KEY = "omem.bridge.leases";
 export const BRIDGE_TAIL_MS = 2500;
-type Lease = { task: BrowserTask; control: TaskControl; sites: string[]; epoch: string; pending: Set<Promise<unknown>>; error?: string; documents: Set<string> };
+type Lease = { task: BrowserTask; control: TaskControl; sites: string[]; epoch: string; pending: Set<Promise<unknown>>; requests: ReturnType<typeof createBridgeRequests>; error?: string; documents: Set<string> };
 
 /** 唯一判定入口：hook 和表单只报请求材料，任务身份从后台的实际 tab 绑定取得。 */
 export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>): ActuatorGate & { install(): void } {
@@ -59,7 +60,8 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     if (leases.get(tabId)?.task.taskId === task.taskId) return;
     await refreshWatch();
     const sites = await loadAssistantSites(chrome.storage.local);
-    const lease: Lease = { task, control, sites, epoch: crypto.randomUUID(), pending: new Set(), documents: new Set() };
+    const lease: Lease = { task, control, sites, epoch: crypto.randomUUID(), pending: new Set(), documents: new Set(),
+      requests: createBridgeRequests(control.signal, error => { lease.error = error; }) };
     leases.set(tabId, lease); observations.delete(tabId);
     await save();
     await guard.arm(tabId, sites);
@@ -70,6 +72,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   async function suspend(taskId: string) {
     for (const [tabId, lease] of leases) if (lease.task.taskId === taskId) {
       leases.delete(tabId);
+      lease.requests.close();
       await sync(tabId).catch(() => undefined);
       await guard.remove(tabId); observations.delete(tabId);
     }
@@ -120,19 +123,20 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   async function settle(taskId: string) {
     const held = [...leases.values()].filter(l => l.task.taskId === taskId);
-    while (held.some(l => l.pending.size)) await Promise.all(held.flatMap(l => [...l.pending]));
+    while (held.some(l => l.pending.size || l.requests.pending().length)) await Promise.all(held.flatMap(l => [...l.pending, ...l.requests.pending()]));
+    for (const lease of held) lease.control.signal.throwIfAborted();
     assert(taskId);
   }
   async function finish(taskId: string) {
     const held = [...leases.values()].filter(l => l.task.taskId === taskId);
     if (!held.length) return;
-    // 最后一步之后的 2.5 秒也算助手引起；仍在等审批时原任务一直保持有效。
+    // 2.5 秒用于接住点击后的新请求；已登记的请求等到 Mock 和发送完成，受原任务期限约束。
     await actuatorDelay(BRIDGE_TAIL_MS, held[0]!.control.signal);
     await settle(taskId);
   }
   function install() {
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
+      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-complete", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
       const tabId = sender.tab.id;
       const work = async () => {
         if (message.type === "omem-bridge:hook-state") return { ok: true, state: { ...await state(tabId, sender), documentId: sender.documentId } };
@@ -144,8 +148,14 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
           if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId && message.documentId === sender.documentId) {
             lease.documents.add(sender.documentId); await guard.ready(tabId);
           }
-        } else if (message.type === "omem-bridge:judge") await judge(message.raw, sender);
-        else {
+        } else if (message.type === "omem-bridge:judge") {
+          const input = parseGateRequest(message.raw);
+          if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.start(input.id, sender);
+          await judge(message.raw, sender);
+        } else if (message.type === "omem-bridge:request-complete") {
+          const value = parseGateCompletion(message.raw);
+          if (lease && value?.epoch === lease.epoch) lease.requests.finish(value, sender);
+        } else {
           const value = parseGateObservation(message.raw);
           if (lease && value) observations.set(tabId, [...(observations.get(tabId) ?? []), { ...value, at: Date.now() }].slice(-200));
         }
@@ -155,7 +165,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       const current = leases.get(tabId);
       if (message.type === "omem-bridge:judge") current?.pending.add(result);
       void result.then(reply, error => {
-        const lease = leases.get(tabId); if (lease && message.type === "omem-bridge:judge") lease.error = (error as Error).message;
+        const lease = leases.get(tabId);
+        if (lease && message.type === "omem-bridge:judge") {
+          lease.error = (error as Error).message;
+          const input = parseGateRequest(message.raw);
+          if (input?.epoch === lease.epoch) lease.requests.finish({ id: input.id, epoch: input.epoch, ok: false, error: lease.error }, sender);
+        }
         reply({ ok: false, error: (error as Error).message });
       }).finally(() => current?.pending.delete(result));
       return true;
@@ -167,7 +182,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
         void loadAssistantSites(chrome.storage.local).then(sites => guard.arm(tabId, sites));
       }
     });
-    chrome.tabs.onRemoved.addListener(tabId => { leases.delete(tabId); observations.delete(tabId); void guard.remove(tabId); void save(); });
+    chrome.tabs.onRemoved.addListener(tabId => { leases.get(tabId)?.requests.close(); leases.delete(tabId); observations.delete(tabId); void guard.remove(tabId); void save(); });
     chrome.webRequest.onErrorOccurred.addListener(details => {
       const lease = leases.get(details.tabId);
       if (!lease || details.error !== "net::ERR_BLOCKED_BY_CLIENT") return;

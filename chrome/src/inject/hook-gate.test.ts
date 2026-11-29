@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createHookGate } from "./hook-gate.ts";
-import { GATE_REQUEST, GATE_REPLY, GATE_STATE, inactiveGate } from "../shared/bridge-hook.ts";
+import { GATE_COMPLETE, GATE_REQUEST, GATE_REPLY, GATE_STATE, inactiveGate } from "../shared/bridge-hook.ts";
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 test("没有任务时所有写请求零判定、零事件", () => {
   const doc = new EventTarget(); vi.stubGlobal("document", doc);
@@ -94,4 +94,16 @@ test("许可与无许可请求的发送范围都绑定原文档", async () => {
   expect(() => scope.assert()).toThrow("页面或任务范围已变化");
   expect(() => permit!.assert()).toThrow("已停止");
   permit!.release();
+});
+
+test("获准不报告完成，发送结果只交一次并带原请求与任务范围", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc); const gate = createHookGate();
+  const complete: unknown[] = []; let id = "";
+  doc.addEventListener(GATE_COMPLETE, e => complete.push(JSON.parse((e as CustomEvent).detail)));
+  doc.addEventListener(GATE_REQUEST, e => { id = JSON.parse((e as CustomEvent).detail).id; doc.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id, ok: true }) })); });
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ active: true, epoch: "task", sites: ["example.test"], expiresAt: Date.now() + 5000, watch: { revision: "1", watch: [], siteWriteMethods: [] } }) }));
+  const permit = await gate.before({ method: "POST", url: "https://example.test/api" });
+  expect(complete).toEqual([]);
+  permit!.release(new Error("发送失败")); permit!.release();
+  expect(complete).toEqual([{ id, epoch: "task", ok: false, error: "发送失败" }]);
 });

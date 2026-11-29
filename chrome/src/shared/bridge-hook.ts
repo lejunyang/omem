@@ -2,11 +2,22 @@ import type { BridgeRequest, BridgeWatch } from "./bridge-protocol.ts";
 export const GATE_STATE = "omem:gate-state";
 export const GATE_REQUEST = "omem:gate-request";
 export const GATE_REPLY = "omem:gate-reply";
+export const GATE_COMPLETE = "omem:gate-complete";
 export const GATE_OBSERVED = "omem:gate-observed";
 export const GATE_SYNC = "omem-bridge:gate-sync";
 export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string }
 export const inactiveGate = (): HookGateState => ({ active: false, expiresAt: 0, sites: [], watch: { revision: "", watch: [], siteWriteMethods: [] }, epoch: "" });
 export interface HookGateRequest extends BridgeRequest { id: string; epoch: string }
+export interface GateCompletion { id: string; epoch: string; ok: boolean; error?: string }
+/** 完成事件只核对已登记请求，不接受页面传来的任务身份或动作。 */
+export function parseGateCompletion(raw: unknown): GateCompletion | null {
+  if (typeof raw !== "string" || raw.length > 5000) return null;
+  let v: GateCompletion;
+  try { v = JSON.parse(raw); } catch { return null; }
+  if (!v || typeof v.id !== "string" || v.id.length > 128 || typeof v.epoch !== "string" || v.epoch.length > 128 ||
+    typeof v.ok !== "boolean" || (v.error !== undefined && (typeof v.error !== "string" || v.error.length > 2000))) return null;
+  return { id: v.id, epoch: v.epoch, ok: v.ok, ...(v.error !== undefined && { error: v.error }) };
+}
 export interface GateObservation { method: string; url: string; status: number; at: number }
 /** MAIN world 的事件只含固定形状的材料，不收任务、标签页或审批指令。 */
 export function parseGateRequest(raw: unknown): HookGateRequest | null {

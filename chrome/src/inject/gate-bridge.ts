@@ -1,5 +1,5 @@
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_STATE, GATE_SYNC, inactiveGate, parseGateObservation, parseGateRequest, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_STATE, GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
@@ -38,7 +38,11 @@ export function installGateBridge() {
     if (!request) return;
     const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error }) }));
     if (!state.active || request.epoch !== state.epoch) { respond(false, "任务已结束，请求未发送"); return; }
-    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw, completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+  });
+  document.addEventListener(GATE_COMPLETE, event => {
+    const raw = (event as CustomEvent).detail;
+    if (parseGateCompletion(raw)) void chrome.runtime.sendMessage({ type: "omem-bridge:request-complete", raw }).catch(() => undefined);
   });
   document.addEventListener(GATE_OBSERVED, event => {
     const raw = (event as CustomEvent).detail;
