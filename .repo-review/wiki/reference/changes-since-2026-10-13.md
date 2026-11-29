@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展「盯住」的界面（2026-11-29）
+
+- **入口**：「选择」工具条上「记下」前面的「盯住这里」（`chrome/src/inject/pick-overlay.ts`）：选中一个元素，或框了一块且能落到包住它、又不比它大太多的元素上（`overlay-place.ts` 的 `pickRegionCandidate`）。点了在样式卡的位置出表单（`inject/watch-form.ts`、`watch-form-style.ts`）：要盯的是什么（元素名字，太长用所在标题）、变成什么样叫我（必填，三个例子）、间隔（5 / 20 / 60 / 自定）、没开着时（后台打开 / 跳过）。打开前问后台 `omem-watch:prepare`：没连 omem、满 20 个、站点没授权、定位不唯一时直接说并给出路（打开管理页、去侧边栏授权或管理）；归一化后字太少、全是时间时提醒（`shared/watch-view.ts` 的 `watchWeakness`）。表单开着时「选择」的悬停和快捷键停掉，Esc 收起表单；`onKey` 改成看 `composedPath()[0]`，Shadow DOM 里的输入框打字不再触发快捷键。
+- **后台加的消息**（`shared/watch-messages.ts`、`background/watch-service.ts`）：内容脚本发的 `omem-watch:prepare`、`create-here`（地址和标签页取 `sender.tab`）、`relocate`（失效后换定位、重读基线、同一 id 重新登记、补报 `ok`，只认原页面）、`open-side`（打开侧边栏「盯住」页，`focus` 定位一条、`grant` 请侧边栏授权站点，写 session 的 `omem.watch.request`）、`open-admin`。`omem-pick:start` 可带 `relocate: { id, label }`，工具条上的按钮变成「换成这一块」。原有消息的语义没改。
+- **侧边栏「盯住」页**：`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`，页面 id `watch`（常驻，排在「诊断」之后）。这一页上的 / 别的页面；立刻看一次、暂停继续、就地改、删（`confirmDialog`）、在页面上看（别的页面先打开）、「规则」链到 `#/rules?id=`；变化按词比对一行摘要，展开 `UiDiff`；失效的虚线框和「重新选一块」，没权限的「授权这个站点」；导航角标：失效、没权限的提醒色数字，否则这一页上有任务时一个蓝点。
+- **页面上的标记**：`background/watch-marks.ts` + `inject/watch-marks.ts`（宿主 `omem-watch-marks`），侧边栏的「盯住」页经 `omem-watch:marks` 端口报窗口，后台在那个窗口当前网页上用 `markRegion` 画虚线框和胶囊（标签 + 状态点，`markRegion` 加了 `dot`、`onClick`、`title` 选项）；端口断了就撤。管理页「这一页、诊断和盯住」（原「这一页和诊断」）的 `omem.watch.overlay` 打开后侧边栏关着也画。标记 `data-capture="hide"`，任何截图都不带。
+- **「这一页」和 popup**：`shared/page-context.ts` 认得 `watches` 组（`type: "watch"`，链到规则页），但不算进原件 / Wiki / 技能的计数；那一行另写“N 盯住”、单子最后一组可暂停和跳转（`sidepanel/use-here-watches.ts`）；popup 的“盯住 N”（`popup/use-popup-page.ts`），“omem 里有 N 项”不再算盯住组。数以本地为准，omem 返回的本地没有的再加上（`hereWatchCount`）。
+- **验证**：e2e `chrome/e2e/watch-ui.e2e.test.ts`（假 omem），单元测试 `watch-view.test.ts`、`watch-service.test.ts`、`page-context.test.ts`、`overlay-place.test.ts`；`here.e2e.test.ts` 的期望改成认得盯住组。截图 `overlay-watch-*`、`side-watch-*`、`side-here-watch-*`。
+
 ## Chrome 扩展的页面浮层、录制控制条和居中模拟器（2026-11-29）
 
 - **浮层小库**：`chrome/src/inject/overlay-kit.ts`，注入网页的界面都用它：`omem-` 开头的宿主（行内 `all: initial`）加 open 的 Shadow DOM（e2e 能找到里面的按钮，按钮只认 `isTrusted` 的点击）；token 构建时从 `shared/ui/tokens.css` 以 `?raw` 读进来、`:root` 换成 `:host`（`overlay-tokens.ts`），深浅跟着系统；`hideForCapture` 截图前把同一页上所有浮层的 `data-capture="hide"` 藏起来、`data-capture="mark"` 按需留下；`isOverlayNode` 让录制和「选择」认出浮层，点在上面的不记、不拦；`follow`、`highlightElement`（高亮一个元素配一句话）、`markRegion`（虚线框加小胶囊）给以后的“助手在操作”“盯住”用；摆放的纯函数 `overlay-place.ts`（单元测试）。演示页 `chrome/src/overlay-demo.html`（假的商家后台，`?bg=dark`、`?agent=1`），不打进扩展。
