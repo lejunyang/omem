@@ -260,8 +260,9 @@ export function createActuatorService(gate: ActuatorGate) {
         if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites()).catch(() => undefined);
       }
     }
-    const limit = task.kind === "replay" ? limitReplayResult : limitBrowserResult;
-    return limit(requests.length ? { ...result, result: { ...result.result, requests } } : result);
+    // 宿主回放协议不接收 requests；不要让无用的大请求清单挤掉必须保留的步骤账本。
+    if (task.kind === "replay") return limitReplayResult(result);
+    return limitBrowserResult(requests.length ? { ...result, result: { ...result.result, requests } } : result);
   }
   return { execute, runSteps };
 }

@@ -26,12 +26,19 @@ export function limitReplayResult(input: BrowserResult): BrowserResult {
     if (cleaned.truncated?.length) truncated.push("steps.data");
     const data = "data" in safe ? safe.data : safe;
     const json = JSON.stringify(data);
-    const prefix = utf8Prefix(json, budget);
-    if (prefix === json) return { ...s, data };
+    if (new TextEncoder().encode(json).length <= budget) return { ...s, data };
     truncated.push("steps.data");
-    return { ...s, data: { jsonPrefix: prefix } };
+    // 前缀放进 JSON 字符串后会再转义，留一半预算给引号和反斜杠，确保最终账本仍能交回。
+    return { ...s, data: { jsonPrefix: utf8Prefix(json, Math.floor((budget - 20) / 2)) } };
   });
-  return limitBrowserResult({ ...input, result: { ...input.result, steps: compact }, ...(truncated.length && { truncated }) });
+  let candidateBytes = 0;
+  const candidates = (input.result?.candidates as ReplayCandidate[] | undefined)?.map(candidate =>
+    limitBrowserResult({ ok: true, result: { candidate } }).result!.candidate as ReplayCandidate).filter(candidate => {
+      candidateBytes += new TextEncoder().encode(JSON.stringify(candidate)).length;
+      if (candidateBytes <= 20_000) return true;
+      truncated.push("candidates"); return false;
+    });
+  return limitBrowserResult({ ...input, result: { ...input.result, steps: compact, ...(candidates && { candidates }) }, ...(truncated.length && { truncated }) });
 }
 
 /** 等审批时当前动作可能已经派发；不能把它算成成功，也不能据此推断请求已发送。 */
@@ -64,6 +71,10 @@ export function replayFailure(state: BridgeTaskState, error: Error, text = state
 export function interruptedReplay(state: BridgeTaskState): BrowserResult {
   const completed = state.results.filter(s => s.ok).length;
   const after = (state.startStep ?? 1) - 1 + completed;
+  // 成功账本可能已落盘，而循环尚未写入下一步下标；以连续前缀决定停止位置，保留已确认的结果。
+  const index = Math.min(completed, state.steps.length - 1);
+  if (index !== state.index) state.actionDone = state.results[index]?.actionDone === true;
+  state.index = index;
   const result = replayFailure(state, new Error(`扩展后台已重启，在第 ${after} 步之后中断；当前步骤的动作和请求状态请先核对，再指定 from 续放`));
   state.scene!.interruptedAfter = after;
   return result;

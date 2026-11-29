@@ -72,7 +72,8 @@ test("回放领取带完整技能步号，恢复后只交中断现场，同一�
   const packet: BrowserTask = { ...f.task("replay"), kind: "replay", skill: "order-save", args: { origin: "https://example.test", site: "example.test",
     from: "save", startStep: 2, totalSteps: 3, steps: [{ id: "save", action: "click", locator: { css: "#save" } }, { id: "read", action: "extract" }] } };
   await f.journal.add({ taskId: packet.taskId, owner: f.config.owner, expiresAt: packet.expiresAt, delivery: "running", state: {
-    taskId: packet.taskId, runId: packet.runId, kind: "replay", tabId: 1, phase: "running", index: 1, results: [{ id: "save", ok: true, actionDone: true }], ...replayTaskFields(packet)
+    taskId: packet.taskId, runId: packet.runId, kind: "replay", tabId: 1, phase: "running", index: 0, actionDone: true,
+    results: [{ id: "save", ok: true, actionDone: true }], ...replayTaskFields(packet)
   } });
   const restored = createBridgeJournal({ get: async () => f.values, set: f.set }, {});
   const client = createBridgeClient({ journal: restored, execute: f.execute, changed: () => {}, presence: async () => absentPresence() });

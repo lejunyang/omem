@@ -44,6 +44,13 @@ test("worker 在步骤中或最后一步的收尾期中断，保留可交回的�
   expect(interruptedReplay(s)).toMatchObject({ result: { stoppedAt: "read", steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: false, actionDone: true }] } });
   expect(s.scene?.interruptedAfter).toBe(3);
 });
+test("成功账本已保存但下一步下标未保存时，恢复从下一步交回，不降级已完成步骤", () => {
+  const s = state(); s.results = [{ id: "save", ok: true, actionDone: true }]; s.actionDone = true;
+  expect(interruptedReplay(s)).toMatchObject({ result: { stoppedAt: "read", steps: [
+    { id: "save", ok: true, actionDone: true }, { id: "read", ok: false, actionDone: false }
+  ] } });
+  expect(s.scene?.interruptedAfter).toBe(2); expect(s.index).toBe(1);
+});
 test("大提取结果逐行压缩，200 步账本不丢，正文和候选先遮盖", () => {
   const result = limitReplayResult({ ok: true, result: { steps: Array.from({ length: 200 }, (_, i) => ({ id: String(i), ok: true, actionDone: true,
     data: { text: "字".repeat(3000), token: "hidden" } })) } });
@@ -51,4 +58,13 @@ test("大提取结果逐行压缩，200 步账本不丢，正文和候选先遮�
   expect(result.result?.jsonPrefix).toBeUndefined();
   expect(result.truncated).toContain("steps.data");
   expect(JSON.stringify(result)).not.toContain("hidden");
+});
+test("长中文步骤 id、需转义的提取值和候选同时达到上限时，结构预算仍保留全部账本", () => {
+  const result = limitReplayResult({ ok: false, result: {
+    steps: Array.from({ length: 200 }, (_, i) => ({ id: "字".repeat(120) + i, ok: true, actionDone: true, data: "\\\"".repeat(3000) })),
+    candidates: Array.from({ length: 20 }, () => ({ locator: { css: "字".repeat(2000) }, description: "字".repeat(500) })), text: "现场"
+  } });
+  expect(result.result?.steps).toHaveLength(200); expect(result.result?.jsonPrefix).toBeUndefined();
+  expect((result.result?.candidates as unknown[]).length).toBeGreaterThan(0);
+  expect(result.truncated).toEqual(expect.arrayContaining(["steps.data", "candidates"]));
 });
