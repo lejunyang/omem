@@ -3,6 +3,7 @@ import { getOrientedDeviceSize, normalizeDeviceProfile, toUserAgentOverrideParam
 import { allowSimulatorEmbedding } from "../shared/device-simulator";
 
 interface Dependencies {
+  fetchPatterns?: (tab: number) => Record<string, unknown>;
   attachDebugger: (tabId: number) => Promise<void>;
   sendDebuggerCommand: <T = unknown>(tabId: number, method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<T>;
 }
@@ -29,7 +30,7 @@ export function createDeviceSimulatorService(deps: Dependencies) {
     // 外壳保持桌面原生坐标系，避免顶层触摸代理在 OOPIF 中产生错位或吞掉鼠标事件。
     await send(tabId, "Emulation.setUserAgentOverride", { ...toUserAgentOverrideParams(profile) });
     // 使用同样的 Response 拦截范围，避免与用户在模拟器 tab 中开启 Mock 时互相覆盖 Fetch patterns。
-    await send(tabId, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
+    await send(tabId, "Fetch.enable", deps.fetchPatterns?.(tabId) ?? { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
     // 跨域 iframe 会进入独立 renderer；在首个脚本执行前配置子 session，否则 UA/touch 只作用于外壳。
     await send(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe", exclude: false }, { exclude: true }] });
     return { ok: true };
@@ -74,7 +75,7 @@ export function createDeviceSimulatorService(deps: Dependencies) {
         const size = getOrientedDeviceSize(state.profile, state.orientation);
         const source = `(${installSimulatorEnvironment.toString()})(${JSON.stringify({ ...size, deviceScaleFactor: state.profile.deviceScaleFactor, touchEnabled: state.profile.touchEnabled, maxTouchPoints: state.profile.maxTouchPoints, landscape: state.orientation === "landscape" })})`;
         await send(tabId, "Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true }, sessionId);
-        await send(tabId, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] }, sessionId);
+        await send(tabId, "Fetch.enable", deps.fetchPatterns?.(tabId) ?? { patterns: [{ urlPattern: "*", requestStage: "Response" }] }, sessionId);
       } catch (error) {
         void chrome.runtime.sendMessage({ type: "omem-device:simulator-error", tabId, error: String(error) }).catch(() => undefined);
       } finally {

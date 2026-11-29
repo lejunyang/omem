@@ -85,7 +85,7 @@ const runSimulatorScenario: BrowserCommand<[], SimulatorScenarioResult> = async 
     await tap("a");
     await frame.locator("#path").filter({ hasText: "下一页已到达" }).waitFor();
     await page.getByTestId("simulator-touch").uncheck();
-    await page.getByTestId("simulator-landscape").click();
+    await page.getByTestId("simulator-orientation").getByRole("radio", { name: "横屏" }).click();
     await page.getByTestId("simulator-apply").click();
     await frame.getByLabel("测试输入").waitFor();
     await page.waitForFunction(() => !document.querySelector('[data-testid="simulator-apply"]')?.hasAttribute("disabled"));

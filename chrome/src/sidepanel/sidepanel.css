@@ -235,10 +235,6 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.record-confirm {
-  color: var(--danger);
-  font-size: 12px;
-}
 
 /* ---------- 「选择」页 ---------- */
 .pick-list {

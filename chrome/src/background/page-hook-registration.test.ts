@@ -26,10 +26,10 @@ function setup(origins: string[], consoleSetting?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("页面诊断脚本注册", () => {
-  it("只在授权网页注册，CDP 开关分别保留诊断和桥，撤权后移除", async () => {
+  it("只在授权网页注册，切换 console 时保留采样钩子和桥，撤权后移除", async () => {
     const origins = ["https://shop.example/*", "file:///*"];
     const { scripts } = setup(origins);
-    await syncPageHookRegistration(false, false);
+    await syncPageHookRegistration(false);
     expect(scripts.has("omem-page-hook")).toBe(true);
     expect(scripts.get("omem-runtime-buffer")).toMatchObject({
       world: "MAIN", runAt: "document_start", js: ["inject/runtime-buffer.js"], matches: [origins[0]]
@@ -37,12 +37,13 @@ describe("页面诊断脚本注册", () => {
     expect(scripts.get("omem-diagnostic-bridge")).toMatchObject({
       world: "ISOLATED", runAt: "document_start", js: ["inject/diagnostic-bridge.js"], matches: [origins[0]]
     });
-    await syncPageHookRegistration(true, true);
-    expect(scripts.has("omem-page-hook")).toBe(false);
+    await syncPageHookRegistration(true);
+    expect(scripts.has("omem-page-hook")).toBe(true);
+    expect(scripts.has("omem-page-bridge")).toBe(true);
     expect(scripts.has("omem-diagnostic-bridge")).toBe(true);
     expect(scripts.get("omem-runtime-buffer")?.js).toEqual(["inject/runtime-buffer.js", "inject/runtime-console.js"]);
     origins.shift();
-    await syncPageHookRegistration(true, true);
+    await syncPageHookRegistration(true);
     expect([...scripts.keys()]).toEqual(["other"]);
   });
 

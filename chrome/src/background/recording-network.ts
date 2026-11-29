@@ -125,7 +125,7 @@ export function createRecordingNetwork(
     if (!body || body.sessionId !== session.id || body.at < session.startedAt || body.at > Date.now() + 3000) return false;
     const clipped = clipBody(body.body);
     await keep({ id: `hook-${crypto.randomUUID()}`, tabId, at: body.at, method: body.method, url: redactUrl(body.url), type: body.type,
-      status: body.status, mimeType: body.mimeType, responseBody: clipped.body, responseBodyTruncated: clipped.truncated || body.truncated,
+      status: body.status, mimeType: body.mimeType, responseBody: body.mocked && body.body === "" ? "" : clipped.body, responseBodyTruncated: clipped.truncated || body.truncated,
       responseMocked: body.mocked, source: "hook" });
     return true;
   }

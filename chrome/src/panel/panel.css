@@ -1,14 +1,14 @@
 /*
  * DevTools 面板里还没换成 shared/ui 的旧样式（设计说明 chrome/docs/changes/surfaces/design.md 第 11 节）。
- * token 由 shared/ui/base.css 提供（面板和居中模拟器都先引它），这里不再起别名；新页面的版式写在 panel-pages.css。
+ * token 由 shared/ui/base.css 提供（面板先引它），这里不再起别名；新页面的版式写在 panel-pages.css。
  * 留着的有四块，各自标了谁在用；那一块的界面换成新组件以后，整块删掉：
- *   1. 旧控件（.button、.filter-input、.preset-select……）：Mock 页（MockManagerPanel）和居中模拟器（simulator/）
+ *   1. 旧控件（.button、.filter-input、.preset-select……）：Mock 页（MockManagerPanel）；居中模拟器已换成新组件，不再引这个文件
  *   2. Mock 页：MockManagerPanel 和它的对话框，这批不改，等 Mock 新模型的编辑界面
  *   3. 资源搜索：布局沿用，控件已换成新组件
  *   4. 网络页的请求表、详情、JSON 树、右键菜单：数据和虚拟列表这批不重写，只换了 token
  */
 
-/* ---------- 1. 旧控件：Mock 页和居中模拟器在用 ---------- */
+/* ---------- 1. 旧控件：Mock 页在用 ---------- */
 .filter-input,
 .preset-select {
   min-width: 0;
@@ -83,15 +83,6 @@
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.toolbar-check {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  height: 28px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
 .button-icon {
   padding: 4px 8px;
 }
@@ -99,42 +90,6 @@
 .button-danger:hover:not(:disabled) {
   color: var(--danger);
   border-color: var(--danger);
-}
-
-/* ---------- 1b. 居中模拟器（simulator/SimulatorApp.vue）的设置项 ---------- */
-.device-emulation-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.device-field {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.device-field span {
-  color: var(--muted);
-}
-
-.device-emulation-note {
-  margin: 0;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-.device-two-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.device-user-agent {
-  height: 72px;
-  resize: vertical;
-  white-space: normal;
 }
 
 /* ---------- 2. Mock 页（MockManagerPanel.vue）：原样留着 ---------- */

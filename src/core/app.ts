@@ -21,7 +21,7 @@ export type AppEvent =
   | { type: "ui"; id: string; conversationId: string }
   | { type: "plugin"; plugin: string; conversationId: string; blockId?: string; settings?: boolean }
   /** Something inside omem a rule may be about (rules/omem-events.ts); not sent to pages. */
-  | { type: "omem"; event: import("../rules/types.ts").OmemFacts };
+  | { type: "omem"; event: import("../rules/types.ts").OmemFacts; at?: string; eventId?: string };
 
 /** Shared process context. Services take it instead of importing globals. */
 export class App {

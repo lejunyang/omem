@@ -29,7 +29,7 @@ const { status, active, activeId } = omem;
 const page = usePopupPage(activeId);
 const { tab, diag, hereCount, recording, recordingSeconds } = page;
 const cdp = useCdpMode();
-const mock = useMockSwitch();
+const mock = useMockSwitch(tab);
 const pickError = ref("");
 const shortcut = ref<string[]>([]);
 
@@ -149,8 +149,8 @@ function openManagePage(): void {
         <template #sub><span data-testid="popup-mock-summary" title="规则在 DevTools 的 omem 面板「Mock」页里编辑">{{ mock.summary.value }} · 去 DevTools 里编辑</span></template>
         <UiCheckbox
           switch
-          :model-value="mock.state.value.on"
-          :disabled="!mock.loaded.value || mock.busy.value || !mock.state.value.totalRules"
+          :model-value="mock.on.value"
+          :disabled="!mock.loaded.value || mock.busy.value"
           aria-label="Mock 总开关"
           data-testid="popup-mock-toggle"
           @change="mock.setOn"
