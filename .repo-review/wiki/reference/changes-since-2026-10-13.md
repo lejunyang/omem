@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 没有会话的提问变成通知时，点开就是能回答的页面（2026-11-29）
+
+- 命令审批这类没有会话的提问，宿主发成通知，原来正文是给聊天渠道写的“回复‘批准’或‘拒绝 + 理由’”，链接却是首页（只有带表单的才去 `#/ui/<id>`），网页通知里既没按钮也没输入框。现在 `asks.ts` 的通知一律链到 `#/ui/<id>`（那里用 AskCard 回答，审批可写理由），正文用新的 `askNotice`：问题、选项和“打开这条通知……”，不再叫人回复。测试 `test/asks.test.ts`。
+
 ## GitHub 的日常开发工具、插件工具分组和补授权（2026-11-29）
 
 - **工具**：`plugins/github/` 拆成 `api.ts`（调用、错误、`issueRef` / `repoRef`、功能表）、`access.ts`（`accessProblem`）、`checks.ts`（`commitChecks`、`verdictOf`，PR 对象的“检查”也用它）、`actions.ts`（`failedRunSummary`、日志的 302 和裁剪）、`read-tools.ts` / `write-tools.ts` / `ci-tools.ts`；`server.ts` 只做登记。共 25 个 `github_*` 工具，分进 `github`、`github-write`、`github-ci` 三组（`TOOL_GROUPS` 里先留空的静态条目，`doc: "github"`），合并仍在 `object-actions`，多了 `title` / `message` / `sha` / `delete_branch`。主助手 `tools:` 加了三组。说明页 `skills/omem/references/github.md`。

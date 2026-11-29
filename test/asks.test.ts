@@ -363,3 +363,17 @@ describe("an answer to a background run that already ended", () => {
     expect(one(app.db, "select 1 from notifications where title = '已记下你的回答'")).toBeUndefined();
   });
 });
+
+it("an approval with no conversation becomes a notification that opens its page with the buttons, not one asking for a reply", async () => {
+  const { vi } = await import("vitest");
+  const app = testApp();
+  try {
+    const ask = createAsk(app, { runId: null, userId: "owner", kind: "approval", question: "Agent 要执行受保护的命令：sample update", options: [{ label: "只这一次" }] });
+    await vi.waitFor(() => expect(one(app.db, "select 1 from notifications where title = '有操作等你批准'")).toBeTruthy());
+    const n = one<{ body: string; link: string }>(app.db, "select body, link from notifications where title = '有操作等你批准'")!;
+    expect(n.link).toBe(`#/ui/${ask.id}`);
+    expect(n.body).toContain("sample update");
+    expect(n.body).toContain("打开这条通知，批准或拒绝");
+    expect(n.body).not.toContain("回复");
+  } finally { app.db.close(); }
+});
