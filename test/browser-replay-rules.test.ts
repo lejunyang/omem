@@ -117,3 +117,23 @@ it("旧设置页保存时省略技能范围，宿主保留已有范围，临场�
     expect(await f.gate()).toMatchObject({decision:'pending'});
   } finally { await server.close(); }
 });
+
+it.each(['file', 'skill', 'writes'])("旧设置草稿在 %s 撤销技能授权后保存，不恢复放行", async mode => {
+  const f = fixture(); f.save();
+  await answerAsk(f.app, listAsks(f.app, { status: 'pending' })[0]!.id, { by: 'owner', choice: 0 });
+  const server = await startServer(f.app, { port: 0, quiet: true });
+  try {
+    const draft = (await server.inject({ method: 'GET', url: '/api/security/operation-rules' })).json().rules
+      .map((r: any) => ({ ...r, scope: { members: ['owner'] } }));
+    if (mode === 'file') deleteSkillFile(f.app, f.name, BROWSER_STEPS_FILE);
+    else if (mode === 'skill') deleteSkill(f.app, f.name);
+    else saveSkillFile(f.app, f.name, BROWSER_STEPS_FILE, JSON.stringify({ ...f.data, writes: [] }));
+    expect(currentRules(f.app)).toEqual([]);
+    const ordinary = { id: 'ordinary', revision: 1, enabled: true, action: 'deny', title: '其他站点', match: { kind: 'http', host: 'other.example.test' } };
+    const reply = await server.inject({ method: 'PUT', url: '/api/security/operation-rules', payload: { rules: [...draft, ordinary] } });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json().rules.map((r: any) => r.id)).toEqual(['ordinary']);
+    expect(await f.gate()).toMatchObject({ decision: 'pending', reason: 'default' });
+    expect(await f.gate(f.name)).toMatchObject({ decision: 'pending', reason: 'default' });
+  } finally { await server.close(); }
+});

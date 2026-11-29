@@ -569,16 +569,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/security/operation-rules", async () => rulesView());
   server.put("/api/security/operation-rules", async (req) => {
     const b = q(z.object({ rules: operationRulesSchema }), req.body);
+    const existing = new Map(currentRules(app).map(r => [r.id, r]));
+    // Host-issued grants cannot be recreated by an old settings draft after revocation.
+    const rules = b.rules.filter(r => !/^(browser-skill|browser)\//.test(r.id) || existing.has(r.id));
     // Older settings clients rebuild every rule and omit the presence setting.
     const askWhenPresent = new Set(currentRules(app).filter(r => r.whenPresent === "ask").map(r => r.id));
     const skillScopes = new Map(currentRules(app).filter(r => r.scope?.skill).map(r => [r.id, r.scope!.skill!]));
-    saveOperationRules(app, b.rules.map(rule =>
+    saveOperationRules(app, rules.map(rule =>
       ({ ...rule,
         ...(rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id) ? { whenPresent: "ask" as const } : {}),
         ...(rule.scope?.skill === undefined && skillScopes.has(rule.id) ? { scope: { ...rule.scope, skill: skillScopes.get(rule.id)! } } : {}),
       })));
     commandGateDir(app);
-    audit(app, who(req), "operation.rules", "security", { count: b.rules.length });
+    audit(app, who(req), "operation.rules", "security", { count: rules.length });
     return rulesView();
   });
   // The command rules: the owner's own, never an agent's (no tool writes them).

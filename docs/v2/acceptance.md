@@ -2962,6 +2962,7 @@ TraeX 与其他 ACP 的清理补验：
 | 在本人不在场时，对已批准技能回放、browser_act、另一个技能及扩展自报技能名分别发同接口请求 | 只有对应宿主 replay 任务享有技能放行；临场或其他技能逐次审批。无 taskId、错误运行或失效任务不能借技能名授权。已有通用拒绝和在场审批保持优先。 |
 | 改 writes 的 note、新增接口、移除接口；再删除步骤文件或技能 | note 不触发重问；新增只确认新接口，移除撤销其规则。删除清理技能规则和待确认卡；普通规则保留。文件编辑走同一生命周期。 |
 | 旧设置页 PUT 整份规则，省略 scope.skill | 宿主按规则 ID 保留已有技能范围，临场请求仍逐次审批。 |
+| 设置页 GET 规则后，另行删除技能、步骤文件或清空 writes，再提交省略 scope.skill 的旧整表负载 | 已撤销的宿主授权不恢复，无关普通规则正常保存。临场和原技能的离场请求仍需审批。 |
 | browser_replay 缺必填输入、带未知输入、无效 from；再提供字符串、数值、布尔以及可选空值 | 错误在派任务前指出。合法输入按字面替换；example 不作默认值，可选缺值为空。旧扩展收到更新提示，成员无回放工具。 |
 | from 指向第二步，用假扩展领取任务并逐步返回 | kind=replay，skill 在任务顶层，steps 只带后半段，startStep/totalSteps 保留全流程位置。from 包含指定步骤。 |
 | 分别返回 missing、ambiguous、expectation、page_error、login、timeout；模拟动作执行后预期失败 | 结果带 stoppedAt、整份技能里的 stepNumber、宿主生成的 step 和 hint、页面 text，多个匹配带候选，可附截图。actionDone=true 时提醒核实并避免重复提交。 |

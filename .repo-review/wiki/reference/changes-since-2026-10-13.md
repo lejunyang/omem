@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 旧设置草稿保持浏览器授权撤销结果（2026-11-29）
+
+从 `src/server/http.ts` 的操作规则整表保存入口读起。宿主签发的 `browser-skill/`、`browser/` 授权 ID 在当前规则里已不存在时，从提交列表中跳过；仍存在的规则继续保留旧页面省略的技能范围。
+
+`test/browser-replay-rules.test.ts` 覆盖先读取规则、再删除技能或步骤文件或清空 writes、最后保存旧负载。无关规则正常保存，临场和原技能的离场请求继续审批。
+
 ## 表单提交草稿关联实际动作（2026-11-29）
 
 从 `src/remote/recording-submissions.ts` 和 `recording-worker.ts` 读起。宿主把同页同框架、一秒内且 CSS 可确认同一表单的 submit 关联到提交按钮点击或回车。草稿只保留实际动作，回车引起的默认点击也去重；保存时提交请求认可这个动作的 sourceStep。
