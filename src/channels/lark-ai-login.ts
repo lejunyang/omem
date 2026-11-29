@@ -30,7 +30,7 @@ export async function sendAiLoginStatus(app: App, where: LoginDestination, text:
   return false;
 }
 
-export async function sendAiLoginCard(app: App, where: LoginDestination, name: string, text: string, reply: AccountLoginReply) {
+export async function sendAiLoginCard(app: App, where: LoginDestination, name: string, text: string, reply: AccountLoginReply, meanwhile = false) {
   const { chatId, bot, recipient, group } = loginDestination(app, where);
   const blocks: CardBlock[] = [{ markdown: text }];
   if (reply.code) blocks.push({ fields: [{ label: "设备码", value: reply.code }] });
@@ -46,7 +46,7 @@ export async function sendAiLoginCard(app: App, where: LoginDestination, name: s
     if (!recipient) throw new Error("找不到你在当前飞书机器人的身份");
     // Login challenges are usable by whoever sees them. Feishu's member-only cards are group-level.
     await sendEphemeral(chatId, recipient, card, bot);
-    if (where.inThread) await sendAiLoginStatus(app, where, "需要发起人登录 " + name + "。授权卡片已在本群单独发给你，完成后这次运行会继续。").catch(() => {});
+    if (where.inThread) await sendAiLoginStatus(app, where, "需要发起人登录 " + name + (meanwhile ? "。授权卡片已在本群单独发给你，这次先尝试其他可用 AI。" : "。授权卡片已在本群单独发给你，完成后这次运行会继续。")).catch(() => {});
   } else if (chatId) {
     await sendLark({ chatId, replyTo: where.replyTo, inThread: where.inThread, bot }, { card });
   } else if (recipient) {
