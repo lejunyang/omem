@@ -38,7 +38,36 @@
 
 管理页接受带端口的主机，宿主 hello 只接受主机名。登记时移除端口，本地执行仍使用管理页原名单逐次核对端口。IPv6 主机暂时无法向宿主登记（hello 校验不接受方括号）；本地不会因此扩大名单。
 
-后台启动时同步注册通道、执行器与判定监听。侧边栏「操作」页由独立界面任务接入上述消息。
+后台启动时同步注册通道、执行器与判定监听。
+
+## 界面接线
+
+界面只读上面的消息，不改后台。纯函数在 `shared/bridge-view.ts`（单元测试 `bridge-view.test.ts`），状态读法在 `shared/use-bridge-state.ts`。
+
+| 地方 | 读什么 | 发什么 |
+| --- | --- | --- |
+| 侧边栏「操作」页（`sidepanel/ActPanel.vue` 和 `Act*.vue`） | state：在场三条、任务步骤、pending、最近 50 条 | control（暂停、继续、停下）、answer（批准 choice 0、“以后不再问” choice 1、拒绝） |
+| 侧边栏的壳（`SidepanelApp.vue`、`ActBanner.vue`） | 同一份 state：等批准 + 等登录的数 | 只切页 |
+| popup | state（不连长连接，popup 开着不算侧边栏开着） | 无，点胶囊打开侧边栏的 `act` 页 |
+| 管理页「允许助手使用的站点」 | enabled、connected、error、browser、recent | rename |
+| 页面顶部的胶囊（`background/agent-capsule-service.ts`、`inject/agent-capsule.ts`） | 后台里 `snapshot().tasks`，听 `omem.bridge.session` 的变化重画 | `omem-act:capsule`（pause / resume / stop），后台核对发消息的标签页就是任务的标签页再调 `client.control` |
+
+- **一条长连接**：侧边栏的壳里 `provideBridge` 连一次 `connectBridgeSide`，横幅和「操作」页共用。长连接只在侧边栏建（它就是“侧边栏开着”这条依据）。
+- **页面状态**：名单为空是功能关着；有任务或待批准就画任务；通道连上是空闲；没连上时看侧边栏自己的 omem 连接，没有能用的连接写“没连 omem”，有连接且后台给了 error 写“在重连”。
+- **胶囊**：只画在任务的 tabId 上，而且那一页要在名单里（登录跳到名单外时不画）；任务离开进行中列表就撤；页面跳转后 `tabs.onUpdated` 完成时重画。胶囊整块 `data-capture="hide"`，选择、录制和助手自己的截图都不带；按钮只认 isTrusted 的点击，只能暂停、继续、停下，不能批准写请求。
+
+### 界面在用、后台还没给的字段
+
+界面按“有就显示”读这些字段，后台加上后自动生效，不用再改界面：
+
+| 类型 | 字段 | 界面怎么用 |
+| --- | --- | --- |
+| BridgeTaskState | `kind: "replay"`、`skill`、`startStep`、`totalSteps` | 写“照技能〈名字〉回放”，步号从 startStep 起，总数是 totalSteps |
+| BridgeTaskState | `candidates`（同 act 结果的候选） | 停在“对上多个元素”时在任务卡里列出 |
+| BridgeTaskState | 结束后留一会儿（phase done / failed、message） | 现在任务结束就从 tasks 里消失，失败原因只在最近的记录里 |
+| BridgeRecord | `reason`（presence / rule / approval / default）、`rule`、`skill` | 记录后面的依据：你在场、规则〈名字〉、你批准的、技能〈名字〉、默认 |
+| BridgePending | `body`（遮盖后的请求内容摘要）、`reason`、`remember` | 展开看请求内容；没有规则名时的原因；卡片没有“以后不再审批”时藏掉那个链接 |
+| BridgeState | 发起这次运行的人和来源（“小王在飞书里说的”） | 任务卡第二行 |
 
 ## 步骤执行与读取
 
@@ -119,5 +148,6 @@ pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒�
 
 - **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
 - **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
-- **界面接线**：「操作」页尚未实现，应呈现任务步骤、pending、登录接管、在场三项依据和最近 50 条。管理页“助手操作浏览器的功能上线后生效”由界面任务改。回放任务 kind 尚未接入。
+- **界面接线**：见上面「界面接线」。回放任务 kind 尚未接入，界面已按上表的字段名准备好。
+- **http 站点（待修）**：`inject/hook-gate.ts` 和 `gate-bridge.ts` 给写请求编号用 `crypto.randomUUID()`，它只在安全上下文里有。名单里的站点是 http 而且不是本机（例如内网的 `http://admin.example.test`）时，任务里的写请求在判定前就报 “crypto.randomUUID is not a function”、不发出，页面自己的 fetch 收到这个错误；点击那一步照样算成功，任务交回成功，助手不知道请求没发。界面那一批截图时发现，截图改用 https 的假站点；`hook-mock-engine.ts` 已有退路写法可照抄。
 - **权限变化**：新增 idle，用于一分钟内的活动状态；alarms 已有。升级扩展时 Chrome 可能提示新增权限。

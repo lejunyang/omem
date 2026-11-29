@@ -69,10 +69,10 @@ const transition = z.strictObject({
     { required: ["remember"], properties: { remember: { minProperties: 1 } } },
   ],
 });
-const state = z.strictObject({ id, variants: variants.optional(), on: z.array(transition).max(256).optional() });
+const state = z.strictObject({ id, label: label.optional(), variants: variants.optional(), on: z.array(transition).max(256).optional() });
 const content = z.strictObject({
   interfaces: z.array(z.strictObject({ ...sourced, match, variants: z.array(variant).max(256) })).max(1024),
-  dimensions: z.array(z.strictObject({ ...named, values: z.array(z.strictObject({ ...sourced, variants })).max(256) })).max(256),
+  dimensions: z.array(z.strictObject({ ...named, values: z.array(z.strictObject({ ...sourced, variants, loginProfile: label.optional() })).max(256) })).max(256),
   switches: z.array(z.strictObject({ ...named, variants })).max(256),
   flows: z.array(z.strictObject({ ...named, initial: id, states: z.array(state).min(1).max(256) })).max(256),
   scenes: z.array(z.strictObject({

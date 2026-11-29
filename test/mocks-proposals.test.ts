@@ -6,6 +6,8 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { getMockSet, listMockSets } from "../src/mocks/store.ts";
 import type { AppEvent } from "../src/core/app.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/agents/threads.ts";
 
 describe("Mock 提议", () => {
   const app = testApp();
@@ -94,5 +96,40 @@ describe("Mock 提议", () => {
     }
     expect((await server.inject({ url: `/api/mocks/${p.setId}/proposals` })).json().proposals).toEqual([]);
     expect(getMockSet(app, p.setId).revision).toBe(1);
+  });
+  it("不同运行和后续轮的提议以原 Mock 对话关联，列表、预览、处理结果和事件一致", async () => {
+    const original = createThread(app, { spaceId: "personal", channel: "mock-assist" });
+    const work = createThread(app, { spaceId: "demo", channel: "web", parentId: original.id });
+    const child = createThread(app, { spaceId: "demo", channel: "web", parentId: work.id });
+    const assistRun = createRun(app, { kind: "ask", title: "Mock 提问", input: { conversationId: original.id } });
+    const delegated = createRun(app, { kind: "agent", title: "Mock 草拟", parentId: assistRun.id, input: { threadId: child.id } });
+    const proposed = await callTool({ ...ctx, runId: delegated.id }, "propose_mock_change", {
+      changes: [{ ...evidence, kind: "create", name: "对话关联", sites: [] }, scene("new")],
+    });
+    expect(proposed.isError, proposed.text).toBe(false);
+    const p = JSON.parse(proposed.text);
+    expect(p.conversationId).toBe(original.id);
+    const meta = { conversationId: original.id, runId: delegated.id };
+    expect(delegated.id).not.toBe(assistRun.id);
+    expect((await server.inject(`/api/mocks/${p.setId}/proposals`)).json().proposals[0]).toMatchObject(meta);
+    expect((await server.inject(`/api/mocks/${p.setId}/proposals?proposal=${p.id}`)).json()).toMatchObject(meta);
+    expect(events).toContainEqual(expect.objectContaining({ entity: "mock-proposal", proposalId: p.id, ...meta }));
+    expect((await accept(p)).json()).toMatchObject({ status: "accepted", ...meta });
+    const later = createRun(app, { kind: "ask", title: "Mock 续改", input: { conversationId: original.id } });
+    const proposal = await callTool({ ...ctx, runId: later.id }, "propose_mock_change", { setId: p.setId, changes: [scene("later")] });
+    const next = JSON.parse(proposal.text);
+    expect(next.conversationId).toBe(original.id);
+    expect((await server.inject({ method: "POST", url: url(next) + "/reject" })).json()).toMatchObject({
+      status: "rejected", conversationId: original.id, runId: later.id,
+    });
+    expect(events.filter(e => e.type === "changed" && e.entity === "mock-proposal" && e.proposalId === next.id)).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ entity: "mock-proposal", proposalId: next.id, conversationId: original.id, runId: later.id });
+  });
+
+  it("没有对话来源的提议显式返回 conversationId=null", async () => {
+    const p = await make();
+    expect((await server.inject(`/api/mocks/${p.setId}/proposals`)).json().proposals[0].conversationId).toBeNull();
+    expect((await server.inject(`/api/mocks/${p.setId}/proposals?proposal=${p.id}`)).json().conversationId).toBeNull();
+    expect(events.at(-1)).toMatchObject({ entity: "mock-proposal", proposalId: p.id, conversationId: null });
   });
 });
