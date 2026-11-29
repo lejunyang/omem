@@ -1,5 +1,5 @@
 // 改界面后截图并检查溢出：侧边栏（加载真实构建，320 和 400 宽，几种状态）、组件一览（src/ui-gallery.html）、
-// popup（真实构建，360 宽）和 DevTools 面板（e2e 的 harness 模拟 DevTools API，1280×600 和 560 宽）。
+// 管理页（options.html，1440 和 390 宽，各分类）、popup（真实构建，360 宽）和 DevTools 面板（e2e 的 harness 模拟 DevTools API，1280×600 和 560 宽）。
 // 用法：pnpm run build && node scripts/shots.mjs <输出目录> [--dark] [--only=名字前缀,…] [--report-only]
 //
 // 溢出检查用仓库的 scripts/overflow-check.ts（和网页的 scripts/screens.ts 同一套规则）：列出超出视口、伸出自己的框、
@@ -7,7 +7,8 @@
 // 例外：DevTools 的 Mock 页里还是旧的 MockManagerPanel（等 Mock 新模型的编辑界面），它那一张只报告、不算失败。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
-// 在 e2e 的测试页上真的选两个元素、真的录一段，所以截到的是真实的组件和状态。
+// 在 e2e 的测试页上真的选两个元素、真的录一段、真的出几次错（诊断页），所以截到的是真实的组件和状态。
+// 诊断页“站点没授权”那一张要换一个没有主机权限的浏览器：最后另起一个，只给 omem 的地址授权，测试页用 localhost 打开。
 // 侧边栏在这里是一个普通标签页：后台的「这一页」不把它自己当成一页，显示的是它前一个网页的（context-service.ts）。
 import { createServer as createHttpServer } from "node:http";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,6 +17,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+
+/** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
+async function routeDiagnosticFixture(page) {
+  await page.route("**/e2e/api/refunds/batch-approve", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"批量通过失败"}' }));
+  await page.route("**/e2e/api/merchants/**", (route) => route.fulfill({ status: 403, contentType: "application/json", body: '{"error":"没有权限"}' }));
+  await page.route("**/e2e/static/img/**", (route) => route.fulfill({ status: 404, body: "" }));
+}
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
@@ -234,7 +242,62 @@ try {
   await side.reload();
   await side.getByTestId("side-tab-record").click();
   await sideShots("record-{w}-empty");
+
+  // 诊断页：测试页上点一下（同一处异常三次、console.warn、两个失败的接口、一张图 404），展开那条异常，去掉一条
+  await side.evaluate(() => chrome.storage.local.set({ "omem.diagnostic.console": true }));
+  const diagPage = await browser.newPage();
+  await routeDiagnosticFixture(diagPage);
+  await diagPage.goto(`${origin}/e2e/diagnostic-page-fixture.html`);
+  await diagPage.click("#trigger");
+  await diagPage.waitForTimeout(3800);
+  await side.bringToFront();
+  await side.getByTestId("side-tab-diagnostic").click();
+  await side.waitForFunction(() => document.querySelectorAll("[data-testid=diag-item]").length >= 5, undefined, { timeout: 15_000 });
+  await side.getByTestId("diag-item").filter({ hasText: "TypeError" }).first().getByTestId("diag-toggle").click();
+  await side.getByTestId("diag-item").filter({ hasText: "merchant-logo" }).filter({ hasText: "GET" }).getByTestId("diag-remove").click();
+  await side.getByTestId("diag-text").fill("点批量通过以后抽屉白屏");
+  await sideShots("diag-{w}", () => side.evaluate(() => (document.querySelector("[data-page=diagnostic] .side-scroll").scrollTop = 0)));
+
+  // 诊断页：另一个标签页，没有报错
+  const quiet = await browser.newPage();
+  await quiet.goto(`${origin}/e2e/diagnostic-fixture.html`);
+  await quiet.waitForTimeout(600);
+  await side.bringToFront();
+  await side.locator(".diag-empty").waitFor({ timeout: 10_000 });
+  await sideShots("diag-{w}-empty");
+  await side.evaluate(() => chrome.storage.local.remove("omem.diagnostic.console"));
+  await quiet.close();
+  await diagPage.close();
   await side.close();
+
+  // ---------- 管理页：1440 和 390，各分类（整页） ----------
+  {
+    const page = await browser.newPage();
+    await page.goto(extUrl("options.html"));
+    await page.evaluate(() =>
+      chrome.storage.local.set({
+        "omem.assistant.sites": ["*.example.test", "admin.example.test:8080"],
+        "omem.here.settings": { background: false, excluded: ["*.internal.example.test"], skipSearch: true }
+      })
+    );
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width > 400 ? 900 : 844 });
+      for (const category of ["connections", "sites", "page", "other"]) {
+        await page.goto(extUrl(`options.html#${category}`));
+        await page.reload();
+        await page.locator(".adm-card").first().waitFor();
+        if (category === "connections") await page.locator(".adm-conn-status").filter({ hasText: "已连上" }).waitFor({ timeout: 10_000 }).catch(() => console.log("管理页没有等到连上"));
+        if (category === "sites") {
+          await page.getByTestId("admin-sites-input").fill("https://finance.example.test/admin");
+          await page.getByTestId("admin-sites-add").click();
+        }
+        await page.waitForTimeout(300);
+        await shoot(page, `admin-${category}-${width}`, { fullPage: true });
+      }
+    }
+    await page.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.here.settings"]));
+    await page.close();
+  }
 
   // ---------- popup（360 宽） ----------
   // popup 在普通标签页里打开时，“当前标签页”就是它自己。截图时把 tabs.query 的 active+currentWindow 指到测试页上
@@ -406,6 +469,50 @@ try {
     await page.waitForTimeout(200);
     await shoot(page, "panel-network-560");
     await page.close();
+  }
+
+  // ---------- 诊断页：站点没授权（另起一个浏览器，只给 omem 的地址授权） ----------
+  if (wanted("side-diag-320-ungranted") || wanted("side-diag-400-ungranted")) {
+    const limited = JSON.parse(originalManifest);
+    limited.host_permissions = ["http://127.0.0.1/*"];
+    await writeFile(manifestPath, `${JSON.stringify(limited, null, 2)}\n`);
+    const profile2 = `${profile}-ungranted`;
+    const browser2 = await chromium.launchPersistentContext(profile2, {
+      headless: true,
+      channel: "chromium",
+      colorScheme: dark ? "dark" : "light",
+      reducedMotion: "reduce",
+      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, "--no-first-run"]
+    });
+    try {
+      const worker2 = browser2.serviceWorkers()[0] ?? (await browser2.waitForEvent("serviceworker"));
+      const id2 = new URL(worker2.url()).host;
+      const side2 = await browser2.newPage();
+      await side2.goto(`chrome-extension://${id2}/sidepanel.html`);
+      await side2.evaluate(
+        async (url) =>
+          chrome.storage.local.set({
+            "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url, token: "om_demo", space: "refund", createdAt: 1 }],
+            "omem.connection.active": "c-demo",
+            "omem.sidepanel.view": "diagnostic"
+          }),
+        omemUrl
+      );
+      const page2 = await browser2.newPage();
+      await page2.goto(`${origin.replace("127.0.0.1", "localhost")}/e2e/diagnostic-fixture.html`);
+      await page2.waitForTimeout(500);
+      await side2.bringToFront();
+      await side2.reload();
+      await side2.getByTestId("diag-grant").waitFor({ timeout: 10_000 }).catch(() => console.log("没授权的诊断页没有出现授权提示"));
+      for (const width of widths) {
+        await side2.setViewportSize({ width, height: 760 });
+        await side2.waitForTimeout(300);
+        await shoot(side2, `side-diag-${width}-ungranted`);
+      }
+    } finally {
+      await browser2.close();
+      await rm(profile2, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 } finally {
   await browser.close();

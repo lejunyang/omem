@@ -34,7 +34,7 @@ const pickError = ref("");
 const shortcut = ref<string[]>([]);
 
 const manifest = chrome.runtime.getManifest() as chrome.runtime.Manifest & { options_page?: string; options_ui?: unknown };
-/** 管理页由另一批做：manifest 里还没有 options_page 时不放齿轮，免得点了没反应。 */
+/** 管理页是 manifest 的 options_page（src/options/）；manifest 里没有时不放齿轮，免得点了没反应。 */
 const hasManagePage = !!(manifest.options_page || manifest.options_ui);
 
 const connection = computed(() => {
