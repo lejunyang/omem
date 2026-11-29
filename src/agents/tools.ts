@@ -4,6 +4,8 @@ import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
+import { actTool, fetchTool, readTool, tabsTool, type BrowserOrigin } from "../remote/browser-tools.ts";
+import type { ImageToolOutput } from "./mcp-server.ts";
 import { linkSiteTool } from "../mocks/sites.ts";
 import { siteQuerySchema } from "../mocks/hosts.ts";
 import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../remote/operation-rule.ts";
@@ -119,6 +121,7 @@ import { reportSchema as supervisorReportSchema } from "./supervisor-schema.ts";
 import type { SearchOptions } from "../search/search.ts";
 
 export type ToolContext = {
+  browser?: BrowserOrigin;
   /** The request came from a sandbox with no access to this host's files. */
   via?: "cloud-http";
   /** Host-only identity of the ACP prompt currently using this token and the command wrappers. */
@@ -224,11 +227,11 @@ type Tool = {
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
   available?: (app: App, userId: string) => boolean;
   write?: boolean;
-  handler: (ctx: ToolContext, args: any) => Promise<string> | string;
+  handler: (ctx: ToolContext, args: any) => Promise<string | ImageToolOutput> | string;
 };
 
 const tools: Tool[] = [];
-const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string> | string }) => {
+const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
   tools.push(t as unknown as Tool);
 };
 
@@ -1738,6 +1741,10 @@ def({
 });
 
 def(linkSiteTool);
+def(tabsTool);
+def(readTool);
+def(actTool);
+def(fetchTool);
 def({
   name: "list_mock_sets", description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",
   schema: siteQuerySchema.extend({ space: z.string().max(100).optional() }),
@@ -8039,7 +8046,7 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
   return { tool: op.tool, args };
 }
 
-export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; deniedCapability?: string }> {
+export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (name === "omem_help" || name === "omem_call") {
     const parsed = metaArgs[name].safeParse(args ?? {});
     if (!parsed.success) return { text: `参数错误：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`, isError: true };
@@ -8175,7 +8182,7 @@ function followWork(ctx: ToolContext, args: Record<string, unknown>): string {
   return moved ? "\n这件事之后的结果、唤醒和汇报都发在这个会话。" : "";
 }
 
-async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown): Promise<{ text: string; isError: boolean }> {
+async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"] }> {
   const parsed = { data };
   try {
     // A background run about to post, and the owner spoke in its scope since it began: its words go back to it first (awareness.ts).
@@ -8188,11 +8195,12 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
         ctx = { ...ctx, larkChats: scope.chats, larkDraft: scope.draft, larkBot: "main", larkPowers: undefined };
       }
     }
-    const text = await runWithLarkIdentity(ctx, tool, parsed.data as Record<string, unknown>);
+    const output = await runWithLarkIdentity(ctx, tool, parsed.data as Record<string, unknown>);
+    const text = typeof output === "string" ? output : output.text;
     if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "tool-write", { name, args: parsed.data, result: String(text).slice(0, 400) });
     const moved = STEERS_CODE.has(name) ? await followFrom(ctx, (parsed.data as { run_id?: string }).run_id) : tool.write ? followWork(ctx, parsed.data as Record<string, unknown>) : "";
     const linked = await afterToolCall(ctx.app, ctx.runId, ctx.userId, name, parsed.data as Record<string, unknown>, String(text));
-    return { text: text + moved + linked + (await steering(ctx)), isError: false };
+    return { text: text + moved + linked + (await steering(ctx)), isError: false, ...(typeof output !== "string" && { image: output.image }) };
   } catch (error) {
     return { text: (error as Error).message + (await steering(ctx)), isError: true };
   }
@@ -8359,6 +8367,7 @@ export function retargetToolToken(token: string, runId: string | null, turn?: st
   ctx.runId = runId;
   const next = turn && turn !== token ? tokens.get(turn) : undefined;
   if (next) {
+    ctx.browser = next.browser;
     ctx.browserProfilesRoot = next.browserProfilesRoot;
     ctx.tools = next.tools;
     ctx.sourceSpaces = next.sourceSpaces;
