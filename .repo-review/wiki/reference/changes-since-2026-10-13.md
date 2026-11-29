@@ -23,6 +23,51 @@ updated: 2026-11-30
 
 从 `src/agents/acp.ts` 的 prompt 队列处理、`capacity.ts` 的 queuePolicyOf / noteQueueAbandoned / queueReport 读起。`quota-command.ts` 提供目录声明的只读额度命令及字段映射，TraeX 每日窗口与插件均接入既有 quotaAvoid。实机队列字段、额度读取和界面读数契约见 `docs/v2/ai-models.md`。测试在 `test/queue-policy.test.ts`、`test/quota-command.test.ts`。
 
+## 扩展侧边栏的「操作」页：看着助手在本人的浏览器里做事（2026-11-30）
+
+- **行为**：侧边栏多了「操作」页（在诊断和盯住之间）：在不在场和三条依据、任务的步骤和进度、暂停 / 继续 / 停下、等批准的写请求（批准、拒绝、以后不再问，和飞书卡片同一个提问）、登录接管的继续、最近 50 条记录；功能没开、没连 omem、在重连、空闲各有样子。有事等本人时别的页顶上出横幅、导航和 popup 上有数；被操作的标签页顶上一个胶囊写第几步，可暂停、停下，不进截图。管理页「允许助手使用的站点」写真实状态、每个站点最近用过几次，能改这台浏览器的名字。
+- **入口**：从 `chrome/src/sidepanel/ActPanel.vue` 和 `shared/bridge-view.ts` 读起；壳的长连接在 `sidepanel/use-bridge.ts`；页面胶囊是 `background/agent-capsule-service.ts` 加 `inject/agent-capsule.ts`（消息 `omem-act:capsule`）。后台三个文件没动；界面在用、后台还没给的字段（回放的技能和步号、记录的依据、待批准的请求内容）列在 `chrome/docs/changes/bridge/design.md`「界面接线」。
+- **回归**：`chrome/e2e/act-ui.e2e.test.ts`（假 omem 驱动真实通道）、`bridge-view.test.ts`；截图在 `chrome/scripts/shots-act.mjs`。
+## 成员贴码登录的文档区分（2026-11-30）
+
+从 `docs/v2/agent-accounts.md` 第 3 节和 `site/features/devices.md` 的成员 AI 小节读起。两处说明补齐贴码登录的提示方式：需要贴回授权码时不发授权卡，直接通知成员到「账号 → 我的 AI 账号」完成。后台模式仍先用下一项，等待模式仍保留原运行。
+
+## 成员后台授权与等待共用登录发起逻辑（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 beginBackendLogin 读起。后台授权提醒与等待授权共用凭据、插件和原生登录的选择、发卡判断及超时配置。需要贴回授权码的原生登录统一引导到账号页，meanwhile 继续尝试下一项，并沿用每天一次的提醒；wait 保留原运行等待。`test/member-ai.test.ts` 覆盖两种模式下不启动贴码登录、不发卡和账号页通知。
+
+## 成员 AI 顺序与后台授权（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 memberRunOrder / selectMemberRunAccount 读起。agents.members.order 逐项配置 own、owner、shared 及模型、强度；运行和对话共用实际账号的可用性检查。成员个人选择、明确指定、编码评审及本人选型沿用原规则。故障切换保持成员配置顺序。
+
+login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一项；kv 按成员、后端和本人时区日期去重，无飞书或发卡失败用账号页通知。授权只影响后续运行；wait 保留原轮等待和恢复。accounts.ts 的 owner 项只借已知且充足的本人额度，最近读取失败即使保留旧窗口也跳过，并遵守账号策略、隔离和凭据出借限制。test/member-ai.test.ts 用假 ACP、登录插件桩和假飞书覆盖。
+
+本人通过 GET/PUT /api/agent-accounts/members 完整读写 order / login，整页设置也返回并保存同一配置。src/auth/settings-sections.ts 的 ownerControls 统一登记权限；成员获授设置编辑权也不能改。list_ai_backends 的 memberAccount 标出成员自己的登录状态和顺序里的借用方式。接口从 src/server/agent-accounts-http.ts 读起；设置页需要接排序清单、模型强度、用途备注和登录策略，测试在 test/member-ai-settings.test.ts。
+
+## Mock 内容增加状态名称和维度登录态档案（2026-11-30）
+
+从 `src/mocks/schema.ts` 和 `skills/omem/references/mock-content.schema.json` 读起。流程每个状态可带 `label`，维度每个取值可带 `loginProfile`，均为可选的 1–200 字符名称；后者与场景的同名字段同义。旧内容仍合法，宿主只保存登录态档案名。第八节与 Mock 工具说明同步；schema 一致性和现有扩展编译兼容见 `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts`。
+
+
+## Mock 助手切换新对话，提议按对话关联（2026-11-30）
+
+从 `src/mocks/assist.ts` 和 `proposals.ts` 读起。`POST /api/mocks/assist` 支持 `fresh:true` 新建个人当前对话，默认续接新的；旧对话保留，其他成员不受影响。提议的 `conversationId` 返回到列表、预览、接受/拒绝结果、工具返回和 `changed/mock-proposal` 事件；独立工作会话按最多 32 层父链归到原 Mock 对话。扩展用对话 id 对，不要用实际提议运行的 `runId`。
+
+第八节列出接口与事件约定，`test/mocks-assist.test.ts`、`test/mocks-proposals.test.ts` 用桩及工具接口验证。
+
+
+## 页面上下文的盯住组返回任务配置（2026-11-30）
+
+从 `src/search/browser-context.ts` 和 `browser-context-query.ts` 读起。`watches.items` 增加已遮盖的 `url`、完整 `condition` 和 `intervalMinutes`，保留任务 `id`、`paused`、状态、上次变化和规则链接。每组最多五条，计数和字段仍只返回本人的可访问空间；成员即使能读所属空间也看不到任务。接口约定见 `docs/v2/browser-extension.md` 第六节。
+
+
+## 浏览器盯住任务返回异步规则处理结果（2026-11-30）
+
+从 `src/browser/watches.ts` 的 `lastResult` 读起，再看 `src/rules/engine.ts` 和 `omem-events.ts`。每次变化记录命中、单行理由（最多 300 字符）、通知和交助手动作以及时间；规则停用或删除记“没有规则处理”。`changed` 立即返回，结果写入后发仅本人可见的 `changed/browser-watch` 事件。事件 id 防止旧判断覆盖新变化，延时动作保留已完成的动作标记。
+
+接口字段见 `docs/v2/browser-extension.md` 第五节，模型桩与事件回归见 `test/browser-watches.test.ts`。
+
+
 ## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
 
 从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。
@@ -53,7 +98,8 @@ updated: 2026-11-30
 
 - **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
 - **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
-- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+- **终端不带令牌**：常驻服务器上两个同时的豆包提问里，MCP 调用各落在自己的运行，但终端里的 `omem tool` 报“无效的工具令牌”：豆包的终端命令在共用的后台服务里执行，环境是先启动它的那个进程的（过期了就 401，还活着就会落到别人的运行；命令拦截的垫片也读这个令牌）。现在豆包进程的环境里不放 `OMEM_TOKEN`（`withoutRunToken`，ACP 和 `-p` 两条路都是），ACP 会话的说明里加一段（`DOUBAO_ACP_NOTE`）：omem 工具只用 MCP，受保护的命令行在豆包里不执行。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）、`doubao-cli.test.ts` 一条（环境去掉令牌）。
 
 ## 保存后换文档按原请求核对网络结果（2026-11-30）
 
