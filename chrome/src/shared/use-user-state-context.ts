@@ -77,7 +77,7 @@ export function useUserStateContext(): UserStateContext {
     const matchPatterns = normalizeDraftPatterns([...profileDraftPatterns.value, profileDraftPattern.value]);
     const profile = createUserStateProfile({
       id: crypto.randomUUID(),
-      name: `用户配置 ${profiles.value.length + 1}`,
+      name: `档案 ${profiles.value.length + 1}`,
       matchPatterns,
       now
     });
@@ -86,7 +86,7 @@ export function useUserStateContext(): UserStateContext {
     profileDraftPattern.value = "";
     profileDraftPatterns.value = ["*.example.com"];
     await persistProfiles(profiles.value);
-    userStateMessage.value = "已创建用户配置。";
+    userStateMessage.value = "已新建档案。";
   }
 
   function addProfileDraftPattern(): void {
@@ -129,7 +129,7 @@ export function useUserStateContext(): UserStateContext {
       selectedProfileId.value = profiles.value[0]?.id || "";
     }
     await persistProfiles(profiles.value);
-    userStateMessage.value = "已删除用户配置。";
+    userStateMessage.value = "已删除档案。";
   }
 
   async function applyProfile(profileId: string): Promise<void> {
@@ -140,7 +140,7 @@ export function useUserStateContext(): UserStateContext {
     if (!profile) {
       return;
     }
-    if (!(await authorizeProfile(profile, "用户拒绝域名权限，配置未开启。"))) return;
+    if (!(await authorizeProfile(profile, "没有拿到这些站点的权限，档案没有应用。"))) return;
     // 先让编辑落盘。启用标记由后台在应用成功后更新，避免操作失败时界面显示已开启。
     await profileWriteQueue;
     const result = await sendUserStateMessage({
@@ -149,15 +149,15 @@ export function useUserStateContext(): UserStateContext {
     });
     await loadProfiles();
     userStateMessage.value = result.ok
-      ? `已开启配置并应用到 ${result.matchedTabs ?? 0} 个匹配标签页。`
-      : result.error ?? "开启配置失败。";
+      ? `已应用到 ${result.matchedTabs ?? 0} 个匹配的标签页。`
+      : result.error ?? "应用失败。";
   }
 
   async function disableProfile(): Promise<void> {
     await profileWriteQueue;
     const result = await sendUserStateMessage({ type: "omem-user-state:disable-profile" });
     await loadProfiles();
-    userStateMessage.value = result.ok ? "已停用用户状态配置。" : result.error ?? "停用配置失败。";
+    userStateMessage.value = result.ok ? "已停用登录态档案。" : result.error ?? "停用失败。";
   }
 
   async function captureProfile(profileId: string): Promise<void> {
@@ -169,22 +169,22 @@ export function useUserStateContext(): UserStateContext {
       return;
     }
     // 第一次使用往往先捕获再开启。域名授权同样要从这次点击发起。
-    if (!(await authorizeProfile(profile, "捕获状态失败。"))) return;
+    if (!(await authorizeProfile(profile, "没有拿到这些站点的权限，没能存下现在的登录。"))) return;
     await profileWriteQueue;
     const result = await sendUserStateMessage({
       type: "omem-user-state:capture",
       profile
     });
     userStateMessage.value = result.ok
-      ? `已从 ${result.matchedTabs ?? 0} 个匹配标签页捕获状态。`
-      : result.error ?? "捕获状态失败。";
+      ? `已从 ${result.matchedTabs ?? 0} 个匹配的标签页存下现在的登录。`
+      : result.error ?? "存下现在的登录失败。";
     await loadProfiles();
   }
 
   async function authorizeProfile(profile: UserStateProfile, deniedMessage: string): Promise<boolean> {
     const origins = originsFromMatchPatterns(profile.matchPatterns, profile.controls.cookie);
     if (!origins.length) {
-      userStateMessage.value = "请先填写有效的域名通配符规则。";
+      userStateMessage.value = "先填一个有效的站点（例如 *.example.com）。";
       return false;
     }
     if ((profile.controls.cookie || profile.controls.webStorage) && !(await ensureHostPermissions(origins))) {

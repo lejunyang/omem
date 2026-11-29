@@ -1,27 +1,22 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import FeatureNavigation from "./components/FeatureNavigation.vue";
-import DeviceEmulationPanel from "../shared/components/DeviceEmulationPanel.vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import { useDeviceEmulationContext } from "../shared/use-device-emulation-context";
-import UserStatePanel from "../shared/components/UserStatePanel.vue";
 import { useUserStateContext } from "../shared/use-user-state-context";
-import DebuggerWarning from "./components/DebuggerWarning.vue";
-import FilterBuilderDialog from "./components/FilterBuilderDialog.vue";
-import FilterManagerPanel from "./components/FilterManagerPanel.vue";
-import FilterSyntaxDialog from "./components/FilterSyntaxDialog.vue";
+import DeviceEmulationPanel from "./components/DeviceEmulationPanel.vue";
 import MockManagerPanel from "./components/MockManagerPanel.vue";
-import MoreActionsPanel from "./components/MoreActionsPanel.vue";
-import PanelToolbar from "./components/PanelToolbar.vue";
+import NetworkPage from "./components/NetworkPage.vue";
+import PanelNav, { type PanelPage } from "./components/PanelNav.vue";
 import RequestContextMenu from "./components/RequestContextMenu.vue";
-import RequestDetail from "./components/RequestDetail.vue";
 import ResourceSearchPanel from "./components/ResourceSearchPanel.vue";
-import RequestTable from "./components/RequestTable.vue";
-import SavePresetDialog from "./components/SavePresetDialog.vue";
+import UserStatePanel from "./components/UserStatePanel.vue";
 import { useInspectedViewportWatcher } from "./use-inspected-viewport-watcher";
 import { provideMockContext } from "./use-mock-context";
 import { providePanelContext, usePanelContext } from "./use-panel-context";
 import { useResourceSearchContext } from "./use-resource-search-context";
 
+// DevTools 的 omem 面板（设计说明第 4 节）：左边导航，右边当前页。App 只组合页面、绑定顶层状态（chrome/AGENTS.md）。
+// 网络页的记录在 usePanelContext 里，切到别的页也一直在记，所以它放在这里而不是网络页里。
 const panel = usePanelContext();
 const userState = useUserStateContext();
 const resourceSearch = useResourceSearchContext();
@@ -34,24 +29,39 @@ useInspectedViewportWatcher({
   resolveTabId: () => chrome.devtools.inspectedWindow.tabId,
   isEnabled: () => deviceEmulation.enabled.value
 });
-const activeFeatureTab = ref<"network" | "resource-search" | "user-state" | "device-emulation">("network");
 providePanelContext(panel);
 provideMockContext(panel);
 
-const {
-  closeRequestMenu,
-  enabledMockCount,
-  footerMessage,
-  footerMessageIsError,
-  grantSitePermission,
-  hookMode,
-  selectedStatusFilter,
-  selectedTypeFilter,
-  sitePermission,
-  statsText,
-  statusFilters,
-  typeFilters
-} = panel;
+const { cdpEnabled, closeRequestMenu, enabledMockCount, setCdpMode, showMockManager } = panel;
+const page = ref<PanelPage>("network");
+/** 被检查页面的地址：「登录态」新建档案时默认用它的站点 */
+const inspectedUrl = ref("");
+
+// Mock 页就是原来网络页上那块“全部 Mock”（MockManagerPanel，这次不改它的内容）：它靠 showMockManager 显示。
+// 进 Mock 页时打开它；右键菜单“从这条请求建 Mock”会把它打开，这时跳到 Mock 页。
+watch(page, (value) => (showMockManager.value = value === "mock"), { immediate: true });
+watch(showMockManager, (open) => {
+  if (open && page.value !== "mock") page.value = "mock";
+});
+
+function readInspectedUrl(): void {
+  chrome.devtools.inspectedWindow.eval("location.href", (result) => {
+    if (typeof result === "string") inspectedUrl.value = result;
+  });
+}
+const onNavigated = (url: string) => (inspectedUrl.value = url);
+onMounted(() => {
+  readInspectedUrl();
+  chrome.devtools.network?.onNavigated?.addListener(onNavigated);
+});
+onBeforeUnmount(() => chrome.devtools.network?.onNavigated?.removeListener(onNavigated));
+
+/** 切换登录态以后“刷新这个标签页”：刷新的是被检查的那个标签页。 */
+function reloadInspected(): void {
+  const reload = chrome.devtools.inspectedWindow.reload as ((options?: object) => void) | undefined;
+  if (reload) reload({});
+  else void chrome.tabs?.reload(chrome.devtools.inspectedWindow.tabId).catch(() => undefined);
+}
 
 async function getInspectedViewportSize(): Promise<{ width: number; height: number } | undefined> {
   // 自适应窗口需要目标页当前可用 viewport；DevTools 面板只能通过 inspectedWindow.eval 读取，读取失败时回退为不缩放。
@@ -76,66 +86,27 @@ async function getInspectedViewportSize(): Promise<{ width: number; height: numb
 </script>
 
 <template>
-  <div class="app" @click="closeRequestMenu">
-    <FeatureNavigation v-model="activeFeatureTab" />
+  <div class="pn-app" @click="closeRequestMenu">
+    <PanelNav v-model="page" :mock-on="enabledMockCount > 0" :cdp-on="cdpEnabled" @cdp="(on) => setCdpMode(on ? 'on' : 'off')" />
 
-    <div class="panel-feature-content">
-      <template v-if="activeFeatureTab === 'network'">
-        <PanelToolbar />
-        <!-- “更多”是全局低频操作面板，必须紧跟工具栏展示在所有业务展开面板之前，避免后续面板把它挤到下方。 -->
-        <MoreActionsPanel />
-        <DebuggerWarning />
-        <!-- 不用 CDP 时 Mock 靠页面钩子：站点没授权就只能在面板打开后注入，页面最早的请求赶不上。 -->
-        <section v-if="hookMode && enabledMockCount > 0 && sitePermission === 'missing'" class="notice-bar">
-          <span class="grow">Mock 由页面钩子处理（只改 fetch / XHR）。授权此站点后，刷新页面时从第一个请求开始生效，不开 DevTools 也生效。</span>
-          <button class="button" type="button" @click="grantSitePermission">授权此站点</button>
-        </section>
-        <FilterManagerPanel />
-        <FilterSyntaxDialog />
-        <FilterBuilderDialog />
-        <SavePresetDialog />
-        <MockManagerPanel />
-
-        <section class="filterbar">
-          <div class="filter-group">
-            <button
-              v-for="typeFilter in typeFilters"
-              :key="typeFilter.value"
-              class="filter-chip"
-              type="button"
-              :class="{ 'is-active': selectedTypeFilter === typeFilter.value }"
-              @click="selectedTypeFilter = typeFilter.value"
-            >
-              {{ typeFilter.label }}
-            </button>
-          </div>
-          <select v-model="selectedStatusFilter" class="preset-select" title="状态筛选">
-            <option
-              v-for="statusFilter in statusFilters"
-              :key="statusFilter.value"
-              :value="statusFilter.value"
-            >
-              {{ statusFilter.label }}
-            </option>
-          </select>
-        </section>
-
-        <main class="content">
-          <RequestTable />
-          <RequestDetail />
-        </main>
-
-        <footer class="footer">
-          <span>{{ statsText }}</span>
-          <span class="message" :class="{ 'is-error': footerMessageIsError }" :title="footerMessage">{{ footerMessage }}</span>
-        </footer>
-      </template>
-
-      <ResourceSearchPanel v-else-if="activeFeatureTab === 'resource-search'" :context="resourceSearch" />
-      <UserStatePanel v-else-if="activeFeatureTab === 'user-state'" :context="userState" />
-      <DeviceEmulationPanel v-else :context="deviceEmulation" />
+    <div class="pn-main">
+      <NetworkPage v-if="page === 'network'" />
+      <section v-else-if="page === 'mock'" class="pn-page mock-page" data-testid="panel-mock-page">
+        <header class="pn-bar">
+          <strong>Mock</strong>
+          <span class="ui-muted pn-bar-note ui-ellipsis">按组管理规则：命中的请求换响应头、换响应体或用脚本改；网络页右键一条请求也能直接建</span>
+        </header>
+        <!-- 旧的 Mock 编辑器原样放进来（里面还有原生控件）；新的接口 × 变体编辑等 Mock 新模型合进来以后再换 -->
+        <div class="mock-page-body legacy-mock">
+          <MockManagerPanel />
+        </div>
+      </section>
+      <UserStatePanel v-else-if="page === 'user-state'" :context="userState" :inspected-url="inspectedUrl" :reload-tab="reloadInspected" />
+      <DeviceEmulationPanel v-else-if="page === 'device-emulation'" :context="deviceEmulation" />
+      <ResourceSearchPanel v-else :context="resourceSearch" />
     </div>
 
     <RequestContextMenu />
+    <UiDialogHost />
   </div>
 </template>
