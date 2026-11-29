@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { shouldHandleEnterKey } from "../../shared/keyboard";
-import type {
-  AdvancedFilterField,
-  AdvancedFilterOperator
-} from "../../shared/network-filters";
+import { computed } from "vue";
+import type { AdvancedFilterField, AdvancedFilterOperator } from "../../shared/network-filters";
+import UiButton from "../../shared/ui/UiButton.vue";
+import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
+import UiInput from "../../shared/ui/UiInput.vue";
+import UiSegmented from "../../shared/ui/UiSegmented.vue";
+import UiSelect from "../../shared/ui/UiSelect.vue";
 import type { AppendMode } from "../panel-types";
 import { useInjectedPanelContext } from "../use-panel-context";
 
+// 「添加筛选条件」：字段、对比方式、值，拼成一个筛选词追加到输入框。
 const {
   addVisualFilterCondition,
   builderAppendMode,
@@ -23,72 +26,54 @@ const {
   visualConditionToken
 } = useInjectedPanelContext();
 
-function handleBuilderValueKeyup(event: KeyboardEvent): void {
-  if (shouldHandleEnterKey(event)) {
-    addVisualFilterCondition();
-  }
-}
+const fieldOptions = computed(() => filterFieldOptions.map((option) => ({ value: option.value, label: option.label })));
+const operatorOptions = computed(() => builderOperatorOptions.value.map((option) => ({ value: option.value, label: option.label })));
+const appendOptions: Array<{ value: AppendMode; label: string; title: string }> = [
+  { value: "and", label: "同时满足", title: "AND：追加在后面" },
+  { value: "or", label: "满足其一", title: "OR：和已有的条件分组" }
+];
 </script>
 
 <template>
-  <div v-if="showFilterBuilderDialog" class="dialog-backdrop" @click.self="showFilterBuilderDialog = false">
-    <section class="dialog dialog-wide">
-      <header class="dialog-header">
+  <div v-if="showFilterBuilderDialog" class="pn-dialog-backdrop" @click.self="showFilterBuilderDialog = false" @keydown.esc="showFilterBuilderDialog = false">
+    <section class="pn-dialog is-wide" role="dialog" aria-modal="true" aria-label="添加筛选条件">
+      <header class="pn-dialog-head">
         <strong>添加筛选条件</strong>
-        <button class="button" type="button" @click="showFilterBuilderDialog = false">关闭</button>
+        <UiButton size="sm" variant="ghost" icon="x" label="关闭" @click="showFilterBuilderDialog = false" />
       </header>
 
-      <div class="filter-builder filter-builder-dialog">
-        <label class="builder-field">
-          字段
-          <select class="preset-select" :value="builderField" @change="updateBuilderField(($event.target as HTMLSelectElement).value as AdvancedFilterField)">
-            <option v-for="option in filterFieldOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
+      <div class="pn-form-grid">
+        <label class="pn-field">
+          <span>字段</span>
+          <UiSelect :model-value="builderField" :options="fieldOptions" aria-label="字段" @change="(value) => updateBuilderField(value as AdvancedFilterField)" />
         </label>
-        <label class="builder-field builder-operator-field">
-          <span class="builder-label-row">
-            <span>对比方式</span>
-            <label class="builder-check builder-check-inline">
-              <input :checked="builderNegative" type="checkbox" @change="builderNegative = ($event.target as HTMLInputElement).checked" />
-              否定
-            </label>
+        <div class="pn-field">
+          <span class="pn-field-row">
+            对比方式
+            <UiCheckbox size="sm" :model-value="builderNegative" @change="(on) => (builderNegative = on)">取反</UiCheckbox>
           </span>
-          <select class="preset-select" :value="builderOperator" @change="builderOperator = (($event.target as HTMLSelectElement).value as AdvancedFilterOperator)">
-            <option v-for="option in builderOperatorOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
+          <UiSelect :model-value="builderOperator" :options="operatorOptions" aria-label="对比方式" @change="(value) => (builderOperator = value as AdvancedFilterOperator)" />
+        </div>
+        <label class="pn-field is-wide">
+          <span>值</span>
+          <UiInput :model-value="builderValue" :placeholder="builderPlaceholder()" @update:model-value="(value) => (builderValue = value)" @enter="addVisualFilterCondition()" />
         </label>
-        <label class="builder-field builder-field-wide">
-          值
-          <input
-            class="filter-input"
-            :value="builderValue"
-            :placeholder="builderPlaceholder()"
-            @input="builderValue = ($event.target as HTMLInputElement).value"
-            @keyup="handleBuilderValueKeyup"
-          />
-        </label>
-        <label class="builder-field">
-          追加方式
-          <select class="preset-select" :value="builderAppendMode" @change="builderAppendMode = (($event.target as HTMLSelectElement).value as AppendMode)">
-            <option value="and">AND 追加</option>
-            <option value="or">OR 分组追加</option>
-          </select>
-        </label>
-        <button class="button" type="button" @click="addVisualFilterCondition()">添加条件</button>
+        <div class="pn-field">
+          <span>和已有条件</span>
+          <UiSegmented :model-value="builderAppendMode" :options="appendOptions" aria-label="和已有条件" @change="(value) => (builderAppendMode = value as AppendMode)" />
+        </div>
       </div>
 
-      <div class="filter-preview">
-        <span>将添加：</span>
-        <code>{{ visualConditionToken || "(等待输入)" }}</code>
-      </div>
-      <div v-if="filterValidation.errors.length" class="filter-validation">
-        <strong>校验提示</strong>
+      <p class="pn-dialog-preview">
+        <span class="ui-muted">会加上：</span><code>{{ visualConditionToken || "（还没填值）" }}</code>
+      </p>
+      <div v-if="filterValidation.errors.length" class="pn-dialog-errors" role="alert">
         <span v-for="error in filterValidation.errors" :key="error">{{ error }}</span>
       </div>
+      <footer class="pn-dialog-foot">
+        <UiButton @click="showFilterBuilderDialog = false">取消</UiButton>
+        <UiButton variant="primary" @click="addVisualFilterCondition()">添加条件</UiButton>
+      </footer>
     </section>
   </div>
 </template>

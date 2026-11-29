@@ -1,0 +1,699 @@
+/*
+ * DevTools 面板的版式（设计说明第 4 节，稿子 panel-network / panel-login）：左边 136px 导航，右边一页。
+ * 只用 shared/ui 的 token；类名 pn-（各页共用）、net-（网络）、login-（登录态）、device-（设备模拟）。
+ * 旧样式（Mock 页、请求表和详情、居中模拟器）还在 panel.css。
+ */
+html,
+body,
+#app {
+  height: 100%;
+}
+body {
+  overflow: hidden;
+  background: var(--panel);
+  font-size: 12.5px;
+}
+
+.pn-app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  height: 100vh;
+  min-width: 0;
+}
+.pn-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.pn-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 页头：名字、一句说明、右边的动作 */
+.pn-bar {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.pn-bar > strong {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.pn-bar-note {
+  min-width: 0;
+  font-size: 12px;
+}
+
+/* 左列表右编辑 */
+.pn-cols {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pn-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.pn-pane:last-child {
+  border-right: 0;
+}
+.pn-pane > * {
+  flex: none;
+}
+.pn-pane-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px 6px;
+}
+.pn-pane-head strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.pn-ed {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 10px 14px 14px;
+}
+.pn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.pn-col {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+.pn-lbl {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.pn-grp {
+  padding: 8px 10px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.pn-help {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pn-small {
+  font-size: 11.5px;
+}
+.pn-msg {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.pn-msg.is-error {
+  color: var(--danger);
+}
+.pn-empty-page {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+}
+
+/* 键值表（登录态“存了什么”） */
+.pn-kvt {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  table-layout: fixed;
+}
+.pn-kvt td {
+  padding: 4px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+.pn-kvt td.is-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.pn-kvt td:last-child {
+  text-overflow: clip;
+}
+.pn-kvt .ui-badge + .ui-badge {
+  margin-left: 4px;
+}
+
+/* 表单 */
+.pn-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+.pn-form-grid.is-3 {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+.pn-form-grid.is-5 {
+  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+}
+.pn-field {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+}
+.pn-field > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pn-field.is-wide {
+  grid-column: 1 / -1;
+}
+.pn-field.is-inline {
+  grid-template-columns: auto minmax(60px, 120px);
+  align-items: center;
+  gap: 8px;
+}
+.pn-field-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 面板自己的对话框（筛选条件、存筛选方案、筛选语法）。z-index 低于 UiSelect 的弹层（50），对话框里的下拉才浮得上来 */
+.pn-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(20, 22, 26, 0.32);
+}
+.pn-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  padding: 14px 16px 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+.pn-dialog.is-wide {
+  width: min(760px, 100%);
+}
+.pn-dialog-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.pn-dialog-head strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+.pn-dialog-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.pn-dialog-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.pn-dialog-preview code {
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+  border-radius: 5px;
+  background: var(--sunken);
+}
+.pn-dialog-errors {
+  display: grid;
+  gap: 2px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.pn-dialog-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.pn-dialog-summary dt {
+  color: var(--muted);
+}
+.pn-dialog-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* UiSelect 默认铺满一行；放在一排按钮里时按内容宽 */
+.net-toolbar .ui-select,
+.net-strip .ui-select,
+.resource-search-toolbar .ui-select,
+.resource-ignore-form .ui-select {
+  flex: none;
+  width: auto;
+  min-width: 96px;
+}
+/* UiInput 的 class 落在 <input> 上（它把 $attrs 给了 input），要定宽度就在外面包一层 span */
+.login-name,
+.device-name,
+.login-chip-input,
+.resource-search-input,
+.resource-ignore-input {
+  display: flex;
+  min-width: 0;
+}
+
+/* ---------- 网络页 ---------- */
+.net-page {
+  container-type: inline-size;
+}
+.net-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.net-rec.is-recording {
+  color: var(--ink);
+}
+.net-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.net-rec.is-recording .net-rec-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.net-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+}
+.net-filter {
+  display: flex;
+  flex: 1 1 180px;
+  gap: 2px;
+  align-items: center;
+  min-width: 150px;
+  max-width: 380px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.net-filter:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.net-filter.is-invalid {
+  border-color: var(--danger);
+}
+.net-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  color: var(--ink);
+  font-size: 12.5px;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+.net-filter-input::placeholder {
+  color: var(--muted);
+}
+.net-filter .ui-btn {
+  color: var(--muted);
+}
+/* 工具条下面展开的两块：更多操作、筛选方案 */
+.net-strip,
+.net-presets {
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+.net-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.net-strip-title {
+  font-size: 12.5px;
+}
+.net-strip-field {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.net-strip-note {
+  font-size: 12px;
+}
+.net-presets {
+  display: grid;
+  gap: 8px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.net-presets-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.net-presets-head .ui-muted {
+  font-size: 12px;
+}
+.net-presets .ui-empty {
+  padding: 8px;
+}
+.net-presets-list {
+  display: grid;
+  gap: 4px;
+}
+.net-preset-row {
+  display: grid;
+  grid-template-columns: auto minmax(100px, 160px) minmax(160px, 1fr) minmax(96px, 120px) minmax(96px, 120px) auto auto auto;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.net-preset-row .ui-input-wrap {
+  min-width: 0;
+}
+.net-notice {
+  flex: none;
+  margin: 6px 10px 0;
+}
+.net-content {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 44%);
+  min-width: 0;
+  min-height: 0;
+}
+.net-footer {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.net-footer-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.net-footer-msg.is-error {
+  color: var(--danger);
+}
+/* 详情的页签换成 UiTabs */
+.detail .detail-tabs {
+  margin: 0 -12px 10px;
+  padding: 0 12px;
+}
+
+/* ---------- Mock 页（里面是旧的 MockManagerPanel，见 panel.css 第 2 块） ---------- */
+.mock-page-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.mock-page-body .mock-panel {
+  flex: 1;
+  max-height: none;
+  border-bottom: 0;
+}
+
+/* ---------- 登录态 ---------- */
+.login-cols {
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+.login-list {
+  padding-bottom: 8px;
+}
+.login-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.login-row:hover {
+  background: var(--hover);
+}
+.login-row.is-on {
+  background: var(--accent-soft);
+}
+.login-row > .ui-icon {
+  margin-top: 2px;
+  color: var(--muted);
+}
+.login-row.is-on > .ui-icon {
+  color: var(--accent);
+}
+.login-row > .ui-dot {
+  margin-top: 6px;
+}
+.login-row-main {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+.login-row-main span {
+  font-weight: 600;
+}
+.login-row-main small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.login-name {
+  flex: 0 1 240px;
+  min-width: 140px;
+}
+.login-name .ui-input {
+  font-weight: 600;
+}
+.login-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.login-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.login-chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+}
+.login-chip button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.login-chip button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.login-chip-input {
+  flex: 1 1 160px;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+/* ---------- 设备模拟 ---------- */
+.device-status {
+  flex: none;
+  margin: 8px 10px 0;
+}
+.device-cols {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.device-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.device-row:hover {
+  background: var(--hover);
+}
+.device-row.is-on {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+.device-row small {
+  flex: none;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.device-name {
+  flex: 0 1 260px;
+  min-width: 140px;
+}
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.device-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.device-card.is-wide {
+  grid-column: 1 / -1;
+}
+.device-advanced {
+  display: grid;
+  gap: 10px;
+}
+.device-advanced summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.device-advanced[open] {
+  gap: 10px;
+}
+
+/* ---------- 资源搜索（布局在 panel.css 第 3 块） ---------- */
+.resource-search-input {
+  flex: 1 1 240px;
+  min-width: 160px;
+}
+.resource-ignore-input {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+.resource-toggles {
+  display: grid;
+  gap: 4px;
+}
+
+/* ---------- 窄的面板（DevTools 停在侧边、或者被拖窄） ---------- */
+@media (max-width: 900px) {
+  .net-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .login-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .pn-bar-note {
+    display: none;
+  }
+  .pn-bar {
+    flex-wrap: wrap;
+  }
+  .login-cols,
+  .device-cols {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(120px, 34%) minmax(0, 1fr);
+  }
+  .login-cols > .pn-pane,
+  .device-cols > .pn-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .net-preset-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  }
+  .net-preset-row .net-preset-query,
+  .net-preset-row .ui-select {
+    grid-column: 2 / -1;
+  }
+}
