@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
+import type { MockReply } from "../src/shared/mock-messages";
 import { openExtensionPanel, showPanelPage } from "./panel-page";
 
 // popup 的几个开关（Mock 总开关、登录态切换）和“界面里没有原生控件”。popup 和 DevTools 面板都加载真实构建。
@@ -8,9 +9,9 @@ import { openExtensionPanel, showPanelPage } from "./panel-page";
 export interface PopupSwitchesScenarioResult {
   mockSummaryOn: string;
   mockSummaryOff: string;
-  groupsAfterOff: boolean[];
-  pausedGroups: unknown;
-  groupsAfterOn: boolean[];
+  enabledAfterOff: boolean;
+  enabledAfterOn: boolean;
+  legacyMockUnchanged: boolean;
   loginSub: string;
   activeAfterSwitch: unknown;
   reloadHintVisible: boolean;
@@ -44,12 +45,11 @@ async function storageGet<T>(page: Page, key: string): Promise<T> {
   return page.evaluate(async (name) => (await chrome.storage.local.get(name))[name], key) as Promise<T>;
 }
 
-async function waitStorage(page: Page, key: string, check: (value: unknown) => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (check(await storageGet(page, key))) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`storage ${key} 没有等到预期的值`);
+async function mockEnabled(page: Page, tabId: number): Promise<boolean> {
+  const reply: MockReply<"state"> = await page.evaluate(id =>
+    chrome.runtime.sendMessage({ type: "omem-mock:command", tabId: id, op: "state" }), tabId);
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.value.state.enabled;
 }
 
 export const popupBrowserCommands = {
@@ -57,14 +57,16 @@ export const popupBrowserCommands = {
     const context = commandContext(command);
     const target = await context.newPage();
     const url = `${origin}/e2e/pick-fixture.html`;
+    const apiPath = "/e2e/popup-mock-fixture";
+    await target.route(`**${apiPath}`, route => route.fulfill({ json: { real: true } }));
     await target.goto(url);
     const page = await openPopupFor(context, url);
     try {
       const pattern = `${new URL(origin).protocol}//${new URL(origin).host}/*`;
       await page.evaluate(
-        async ({ pattern }) => {
+        async ({ pattern, apiPath }) => {
           const now = Date.now();
-          const rule = (id: string, groupId: string, enabled = true) => ({ id, groupId, name: id, enabled, scope: "global", domain: "", matcherQuery: "url:/x", method: "", url: "/x", action: "replace-body", responseHeaders: [], responseBody: "{}", script: "", createdAt: now, updatedAt: now });
+          const rule = (id: string, groupId: string, enabled = true) => ({ id, groupId, name: id, enabled, scope: "global", domain: "", matcherQuery: `url:${apiPath}`, method: "", url: apiPath, action: "replace-body", responseHeaders: [], responseBody: '{"real":false}', script: "", createdAt: now, updatedAt: now });
           const profile = (id: string, name: string) => ({ id, name, enabled: false, matchPatterns: [pattern], controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: now, updatedAt: now });
           await chrome.storage.local.clear();
           await chrome.storage.local.set({
@@ -78,23 +80,33 @@ export const popupBrowserCommands = {
             "omem.activeUserStateProfileId": null
           });
         },
-        { pattern }
+        { pattern, apiPath }
       );
       await page.reload();
+      const tabId = await page.evaluate(async targetUrl => (await chrome.tabs.query({ url: targetUrl }))[0].id!, url);
+      const legacyMock = () => page.evaluate(() => chrome.storage.local.get(["omem.mockGroups", "omem.mockRules"]));
+      const legacyBefore = await legacyMock();
+      const waitForResponse = (real: boolean) => target.waitForFunction(async ({ apiPath, real }) => {
+        const response = await fetch(apiPath);
+        return (await response.json()).real === real;
+      }, { apiPath, real }, { polling: 100, timeout: 10_000 });
       const summary = page.getByTestId("popup-mock-summary");
-      await summary.getByText("2 条规则生效").waitFor();
+      await summary.getByText("已开启").waitFor();
       const mockSummaryOn = await summary.innerText();
+      await waitForResponse(false);
 
-      // Mock 总开关：关掉记下开着的组，再打开只恢复那几组（组二本来就关着）
+      // 用同一条旧规则验证真实请求随标签页总开关变化，组与规则的保存内容保持原样。
       await page.getByTestId("popup-mock-toggle").click();
-      await waitStorage(page, "omem.mockGroups", (groups) => (groups as Array<{ enabled: boolean }>).every((group) => !group.enabled));
       await summary.getByText("已暂停").waitFor();
       const mockSummaryOff = await summary.innerText();
-      const groupsAfterOff = (await storageGet<Array<{ enabled: boolean }>>(page, "omem.mockGroups")).map((group) => group.enabled);
-      const pausedGroups = await storageGet(page, "omem.popup.mockPausedGroups");
+      const enabledAfterOff = await mockEnabled(page, tabId);
+      const legacyAfterOff = await legacyMock();
+      await waitForResponse(true);
       await page.getByTestId("popup-mock-toggle").click();
-      await waitStorage(page, "omem.mockGroups", (groups) => (groups as Array<{ enabled: boolean }>).some((group) => group.enabled));
-      const groupsAfterOn = (await storageGet<Array<{ enabled: boolean }>>(page, "omem.mockGroups")).map((group) => group.enabled);
+      await summary.getByText("已开启").waitFor();
+      const enabledAfterOn = await mockEnabled(page, tabId);
+      const legacyAfterOn = await legacyMock();
+      await waitForResponse(false);
 
       // 登录态：下拉切到 B，后台应用成功后才算切过去，给出“已打开的页面要刷新”
       const loginSub = await page.getByTestId("popup-login").locator("small").innerText();
@@ -106,9 +118,9 @@ export const popupBrowserCommands = {
       return {
         mockSummaryOn,
         mockSummaryOff,
-        groupsAfterOff,
-        pausedGroups,
-        groupsAfterOn,
+        enabledAfterOff,
+        enabledAfterOn,
+        legacyMockUnchanged: [legacyAfterOff, legacyAfterOn].every(value => JSON.stringify(value) === JSON.stringify(legacyBefore)),
         loginSub,
         activeAfterSwitch,
         reloadHintVisible: await page.getByText("已经打开的页面要刷新才会显示这个账号").isVisible(),
