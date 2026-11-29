@@ -1,6 +1,7 @@
 import type { Component } from "vue";
 import type { IconName } from "../shared/ui/icons";
 import DiagnosticPanel from "./DiagnosticPanel.vue";
+import MockPanel from "./MockPanel.vue";
 import PickPanel from "./PickPanel.vue";
 import RecordPanel from "./RecordPanel.vue";
 
@@ -71,6 +72,16 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     hint: "这一页攒下的报错和失败的请求，写一句话交给 omem",
     component: DiagnosticPanel,
     // 导航上的报错数要跟着当前标签页一直更新
+    persistent: true
+  },
+  // 最终顺序：选择、录制、诊断、操作、盯住、Mock（操作、盯住两页由各自的功能加在这之前）
+  {
+    id: "mock",
+    title: "Mock",
+    icon: "mock",
+    hint: "这个标签页的 Mock：切场景、维度和开关，看命中了哪些接口，跟助手说要什么数据",
+    component: MockPanel,
+    // 开着时导航上的绿点要跟着当前标签页一直更新；页面看得见时才采样（见 MockPanel.vue）
     persistent: true
   }
 ];

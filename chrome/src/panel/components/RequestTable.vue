@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { formatDuration, formatSize, formatStatus, getProtocol, statusClass } from "../formatters";
 import { useInjectedPanelContext } from "../use-panel-context";
 
-const { enabledMockCount, filteredRecords, isRecording, openRequestMenu, selectedId, selectRecord } = useInjectedPanelContext();
+const { filteredRecords, isRecording, openRequestMenu, selectedId, selectRecord } = useInjectedPanelContext();
+// “Mock”一列只在有请求是 Mock 返回的时候出现（Mock 集命中的请求由后台或页面钩子标出来）
+const anyMocked = computed(() => filteredRecords.value.some((record) => record.isMocked));
 </script>
 
 <template>
@@ -14,7 +17,7 @@ const { enabledMockCount, filteredRecords, isRecording, openRequestMenu, selecte
           <th style="width: 10%">状态</th>
           <th style="width: 10%">方法</th>
           <th style="width: 12%">类型</th>
-          <th v-if="enabledMockCount > 0" style="width: 8%">Mock</th>
+          <th v-if="anyMocked" style="width: 8%">Mock</th>
           <th style="width: 12%">大小</th>
           <th style="width: 12%">耗时</th>
           <th style="width: 6%">协议</th>
@@ -34,7 +37,7 @@ const { enabledMockCount, filteredRecords, isRecording, openRequestMenu, selecte
           <td :class="statusClass(record.status)">{{ formatStatus(record) }}</td>
           <td>{{ record.method }}</td>
           <td :title="record.mimeType">{{ record.resourceType }}</td>
-          <td v-if="enabledMockCount > 0"><span v-if="record.isMocked" class="mock-badge">Mock</span></td>
+          <td v-if="anyMocked"><span v-if="record.isMocked" class="mock-badge">Mock</span></td>
           <td>{{ formatSize(record.size) }}</td>
           <td>{{ formatDuration(record.duration) }}</td>
           <td>{{ getProtocol(record.url) }}</td>

@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的 Mock 新界面（2026-11-29）
+
+- **侧边栏「Mock」页**（`chrome/src/sidepanel/MockPanel.vue`，页面 id `mock`）：这个标签页的总开关、用哪个集、复制复现链接；场景卡（场景、维度胶囊、开关胶囊、流程小段、临时覆盖）、命中记录、“把这一页现在的接口存成一个场景”（`MockSampleCard.vue`，存进当前集或新建集）；底部“和助手说”（`use-mock-assist.ts`：按集分对话，提议经后台转来的 `omem-mock:changed` 事件认出，改动卡的试试 / 存下来 / 不要，409 让助手在新版本上重交）。页面看得见时开采样。
+- **DevTools「Mock」页**（`chrome/src/panel/components/mock/`、`use-mock-editor.ts`）替掉旧的 `MockManagerPanel`：接口 → 变体 → 变体编辑三列（固定返回、透传后改带真实响应的差异预览、脚本）、维度表、开关、流程、场景、历史；草稿按集留在面板里，保存带 baseRevision，409 后 `rebaseDraft` 重新套。网络页右键“加到 Mock 集”。
+- **popup** 的 Mock 一行加场景下拉；**管理页**加「Mock 集」（`options/MockSetsSection.vue`，导入校验、导出、删除、本地集存到 omem），后台新消息 `omem-mock:library`（`background/mock-library-service.ts`，`MockSync.listAll`、`MockCache.all`）。
+- **共用**：`chrome/src/shared/use-mock-tab.ts`（三处读同一份标签页状态）、`shared/mock-view.ts`（纯函数，测试 `mock-view.test.ts`）；`shared/mock-connection.ts` 的 `mockEventBus` 让扩展页面收到 run 事件。
+- **删掉的**：旧编辑器和 `use-mock-context.ts`、面板上下文里的旧规则、后台的 `omem-mock:sync-rules` / `omem-mock:disable` 和 CDP 里的旧分支、`omem.mockRules` / `omem.mockGroups`（安装或更新时删）；页面钩子里读旧键的分支还在。
+- **测试和截图**：e2e `mock-ui.e2e.test.ts`（侧边栏连真实 omem，提议经 `propose_mock_change` 工具接口交；管理页导入导出）、`panel-mock.e2e.test.ts`（编辑、保存、冲突、回退）、`popup.e2e.test.ts`（场景下拉）；「选择」和录制的 e2e 改用本地集做固定响应（`e2e/mock-local-set.ts`）。截图在 `chrome/scripts/shots-mock.mjs`，溢出检查严格。设计说明 `chrome/docs/changes/surfaces/design.md` 第 11.9 节。
+
 ## Chrome 扩展的页面浮层、录制控制条和居中模拟器（2026-11-29）
 
 - **浮层小库**：`chrome/src/inject/overlay-kit.ts`，注入网页的界面都用它：`omem-` 开头的宿主（行内 `all: initial`）加 open 的 Shadow DOM（e2e 能找到里面的按钮，按钮只认 `isTrusted` 的点击）；token 构建时从 `shared/ui/tokens.css` 以 `?raw` 读进来、`:root` 换成 `:host`（`overlay-tokens.ts`），深浅跟着系统；`hideForCapture` 截图前把同一页上所有浮层的 `data-capture="hide"` 藏起来、`data-capture="mark"` 按需留下；`isOverlayNode` 让录制和「选择」认出浮层，点在上面的不记、不拦；`follow`、`highlightElement`（高亮一个元素配一句话）、`markRegion`（虚线框加小胶囊）给以后的“助手在操作”“盯住”用；摆放的纯函数 `overlay-place.ts`（单元测试）。演示页 `chrome/src/overlay-demo.html`（假的商家后台，`?bg=dark`、`?agent=1`），不打进扩展。

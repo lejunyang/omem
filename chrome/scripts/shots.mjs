@@ -7,7 +7,8 @@
 //
 // 溢出检查用仓库的 scripts/overflow-check.ts（和网页的 scripts/screens.ts 同一套规则）：列出超出视口、伸出自己的框、
 // 被裁掉又不是省略号的元素。有问题就失败（退出码 1）；--report-only 或 OVERFLOW_REPORT_ONLY=1 只报告。
-// 例外：DevTools 的 Mock 页里还是旧的 MockManagerPanel（等 Mock 新模型的编辑界面），它那一张只报告、不算失败。
+// Mock 的几张（侧边栏 side-mock-*、DevTools panel-mock-*、popup-mock、admin-mocks-*）在 shots-mock.mjs：假的 omem 上一个演示集，
+// 一个用 route 接住的假网站 shop.example.test，在上面真的选集、切场景、和助手说、试用、冲突。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
 // 在 e2e 的测试页上真的选两个元素、真的录一段、真的出几次错（诊断页），所以截到的是真实的组件和状态。
@@ -20,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { createMockApi, shootMock } from "./shots-mock.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
@@ -76,14 +78,15 @@ const context = {
     ] }
   ]
 };
+const mockApi = createMockApi();
 const fake = createHttpServer(async (req, res) => {
+  if (mockApi.handle(req, res)) return;
   const path = new URL(req.url ?? "/", "http://x").pathname;
   const answers = {
     "/api/me": { id: "owner", name: "小王", writes: null },
-    "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "personal", name: "个人" }],
+    "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "refund-web", name: "退款前端" }, { id: "personal", name: "个人" }],
     "/api/demos": { current: demo.on ? { id: "d-1", goal: "给商户开通退款权限", spaceId: "refund", startedAt, entries: { pick: 2, recording: 1 } } : null, recent: [] },
     "/api/browser/context": context,
-    "/api/mocks": { sets: [] },
     "/api/listen": [],
     "/api/items": []
   };
@@ -369,6 +372,9 @@ try {
   await diagPage.close();
   await side.close();
 
+  // ---------- Mock：侧边栏、DevTools 面板、popup、管理页（shots-mock.mjs） ----------
+  await shootMock({ browser, extUrl, shoot, wanted, omemUrl, api: mockApi });
+
   // ---------- 管理页：1440 和 390，各分类（整页） ----------
   {
     const page = await browser.newPage();
@@ -413,18 +419,12 @@ try {
     }, diagUrl);
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(extUrl("popup.html"));
-    // 演示数据：两组 Mock 规则、这个站点的三份登录态档案（第二份在用）、「这一页」查过的结果
+    // 演示数据：这个站点的三份登录态档案（第二份在用）、「这一页」查过的结果（Mock 那一行带集和场景的样子见 popup-mock）
     await page.evaluate(
       async ({ url, context }) => {
         const now = Date.now();
-        const rule = (id, groupId, name, enabled = true) => ({ id, groupId, name, enabled, scope: "global", domain: "", matcherQuery: "url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [], responseBody: "{}", script: "", createdAt: now, updatedAt: now });
         const profile = (id, name, enabled) => ({ id, name, enabled, matchPatterns: ["http://127.0.0.1:*/*"], controls: { cookie: true, webStorage: true }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: now, updatedAt: now });
         await chrome.storage.local.set({
-          "omem.mockGroups": [
-            { id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now },
-            { id: "g-2", name: "列表超时", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now }
-          ],
-          "omem.mockRules": [rule("r-1", "default", "多条退款，其中一条失败"), rule("r-2", "default", "批量通过 500"), rule("r-3", "g-2", "列表慢 3 秒"), rule("r-4", "g-2", "汇总超时", false)],
           "omem.userStateProfiles": [profile("p-a", "测试账号 A", false), profile("p-b", "测试账号 B · 代理商", true), profile("p-c", "平台运营（只读）", false)],
           "omem.activeUserStateProfileId": "p-b"
         });
@@ -460,7 +460,7 @@ try {
     await shoot(page, "popup-offline", { element: ".popup" });
     await page.evaluate(async () => {
       await chrome.runtime.sendMessage({ type: "omem-record:discard" });
-      await chrome.storage.local.remove(["omem.mockGroups", "omem.mockRules", "omem.userStateProfiles", "omem.activeUserStateProfileId"]);
+      await chrome.storage.local.remove(["omem.userStateProfiles", "omem.activeUserStateProfileId"]);
     });
     await target.close();
     await page.close();
@@ -472,11 +472,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.goto(`${origin}/e2e/panel-network-harness.html`);
     await page.getByTestId("panel-tab-network").waitFor();
-    // 网络页：几条请求（一条 500、一条走了 Mock），点开第一条看响应
-    await page.evaluate(() => chrome.storage.local.set({
-      "omem.mockGroups": [{ id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: 1, updatedAt: 1 }],
-      "omem.mockRules": [{ id: "r-1", groupId: "default", name: "多条退款，其中一条失败", enabled: true, scope: "global", domain: "", matcherQuery: "method:GET url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [{ name: "content-type", value: "application/json" }], responseBody: JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 2 }, null, 2), script: "", createdAt: 1, updatedAt: 1 }]
-    }));
+    // 网络页：几条请求（一条 500），点开第一条看响应
     for (const [method, url, body] of [
       ["GET", "https://shop.example.test/api/refunds?status=pending&page=2", JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88117", amount: 300, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 3 })],
       ["POST", "https://shop.example.test/api/refunds/batch-approve", JSON.stringify({ ok: false, message: "余额不足" })],
@@ -514,11 +510,6 @@ try {
     await shoot(page, "panel-network-builder");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "添加筛选条件" }).getByRole("button", { name: "取消" }).click();
-
-    // Mock 页：旧的编辑器原样放进来（只报告：里面还是原生控件和旧样式）
-    await page.getByTestId("panel-tab-mock").click();
-    await page.waitForTimeout(300);
-    await shoot(page, "panel-mock", { strict: false });
 
     // 登录态：空的，再放三份档案（第二份在用、存了几样）
     await page.getByTestId("panel-tab-user-state").click();

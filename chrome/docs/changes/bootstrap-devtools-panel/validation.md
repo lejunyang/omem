@@ -351,3 +351,11 @@
 - **隔离**：浮层的 Shadow DOM 从 closed 改成 open（Playwright 只穿透 open 的，e2e 要点里面的按钮）；按钮只认 `isTrusted` 的点击。网页的脚本读得到浮层里的字（它自己元素的选择器、样式、计时），没有别的页面的内容和令牌。
 - **e2e**：`record-overlay.e2e.test.ts`：控制条出现、计时在走、步数跟着变；在扩展页里解开步骤截图，量控制条“停止”按钮和左边红框的位置是页面的浅色底（同一位置在页面上是深色和红色）；控制条上加标记（指元素、写说明、回车）记成一条带选择器的标记；点控制条的几下都不算一步；点停止能停、出提示；开关关掉不出现，打开立刻出现。`pick-and-hook` 多查浮层带上 token（工具条白底、勾选框蓝底）和底部提示；`admin` 多查 `omem.record.overlay`；`device-simulator` 的方向改点分段。
 - **没验的**：真实 Chrome 窗口里的浮层（e2e 和截图是无头 Chromium）；网页自己用 `<dialog>` 一类进了 top layer 的弹层会盖住浮层（以前就这样）；“去侧边栏整理”打开侧边栏要用户手势，经消息转到后台后可能不算数。
+
+## 2026-11-29 Mock 的新界面
+
+- **改动**：侧边栏「Mock」页、DevTools 的 Mock 编辑器（替掉 `MockManagerPanel`）、popup 的场景下拉、管理页「Mock 集」；三处经 `omem-mock:command` 读同一份标签页状态（`shared/use-mock-tab.ts`），管理页的清单走新消息 `omem-mock:library`。
+- **删掉的 Chrome API 和消息**：后台的 `omem-mock:sync-rules`、`omem-mock:disable`，CDP 的 `Fetch.requestPaused` 里按旧规则改写的分支，`runHookScript` 里按旧规则找脚本的退路，工具栏图标按旧规则变色；面板不再经 `inspectedWindow.eval` 给页面钩子下发旧规则。`omem-mock:get-status`（这一条是不是 Mock）留着，Mock 集也在用。
+- **storage**：`omem.mockRules`、`omem.mockGroups` 在 `runtime.onInstalled` 时删掉，不迁移（本人说过旧规则不用兼容）。新集的存储不变（IndexedDB `omem-mock`，加了一个只读的 `MockCache.all()` 给管理页列本地集）。
+- **e2e**：`mock-ui.e2e.test.ts`（侧边栏连真实 omem：选集、切场景、维度、开关、临时覆盖、命中、存成场景、和助手说到存下来、409；管理页导入导出删除）、`panel-mock.e2e.test.ts`（从请求里加接口、新变体、补丁预览、校验报错、保存、冲突后重新套、回退）、`popup.e2e.test.ts`（场景下拉、总开关）。旧的四个 DevTools Mock 用例和后台 CDP 旧规则改写用例删了：编辑由新的用例覆盖，CDP 改写由 `mock-sets.e2e`（CDP 开）覆盖；`pick-and-hook`、`record` 里原来靠旧规则造的固定响应改成本地 Mock 集（`e2e/mock-local-set.ts`）。
+- **没验的**：真实的侧边栏面板和停靠的 DevTools 窗口（e2e 和截图都是当成普通标签页打开的）；真实 Agent 交提议（e2e 直接调 `propose_mock_change` 工具接口）。
