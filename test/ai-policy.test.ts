@@ -84,3 +84,32 @@ it("后端按 Agent 程序认，没指定模型时只用已知的默认模型族
   expect(matchesSelector("model:gemini", { id: "unknown-gemini-wrapper" })).toBe(false);
   expect(matchesSelector("model:gemini", { id: "antigravity-acp", model: "custom-model" })).toBe(false);
 });
+it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同档的几个挑空位多的，其余排在换后端的前面", async () => {
+  const app = testApp();
+  const strong = { ...profile("strongcli", "big"), source: "claude" }, a = profile("alpha", "sol"), b = profile("beta", "sol"), c = profile("gamma", "astra");
+  app.config.agents.profiles.push(strong, a, b, c);
+  app.config.agents.groups.push({ id: "lead", name: "评审主力", spread: true, items: [{ profile: "strongcli", model: "big", quota: "ok" }, { profile: "alpha" }, { profile: "beta" }] });
+  app.config.agents.roleGroups = { "review-lead": "lead" };
+  app.config.agents.roles["review-lead"] = "gamma";
+  app.config.agents.capacity.limits = [{ profile: "alpha", model: "sol", max: 2 }, { profile: "beta", model: "sol", max: 4 }];
+  const { resolveRunProfile } = await import("../src/agents/runner.ts");
+  // The quota of the strong one is unknown: not used; beta has more free room than alpha.
+  expect(resolveRunProfile(app, { actor: { role: "review-lead" } }).id).toBe("beta");
+  // A run's own named backend still wins.
+  expect(resolveRunProfile(app, { actor: { role: "review-lead" }, profileId: "gamma" }).id).toBe("gamma");
+  // Known and ample: the strong one first; nearly spent: not used at all.
+  const { run } = await import("../src/core/db.ts");
+  const later = new Date(Date.now() + 86400000).toISOString();
+  const setQuota = (used: number) => run(app.db, "insert into kv(key, value) values('agent_quota', ?) on conflict(key) do update set value = excluded.value",
+    JSON.stringify({ claude: { at: new Date().toISOString(), via: "event", windows: [{ name: "7d", usedPercent: used, windowMinutes: 10080, resetsAt: later }] } }));
+  const { catalogEntry } = await import("../src/agents/catalog.ts");
+  if (catalogEntry("claude")?.quota) {
+    setQuota(20);
+    expect(resolveRunProfile(app, { actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });
+    setQuota(97);
+    expect(resolveRunProfile(app, { actor: { role: "review-lead" } }).id).toBe("beta");
+  }
+  // Moving on: the group's other usable items before the role's own backend.
+  const order = failoverProfiles(app, { role: "review-lead" }, resolveRunProfile(app, { actor: { role: "review-lead" } })).map(p => p.id);
+  expect(order.slice(0, 2)).toEqual(["beta", "alpha"]);
+});
