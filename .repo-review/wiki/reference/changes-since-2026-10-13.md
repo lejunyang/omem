@@ -41,6 +41,14 @@ quietDays 以群里最后真人说话续期，quiet_until 存在实例上，消�
 
 instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的进行中实例，不走决策模型，没有就新建并自动绑定。未设保持原行为。保存接口在 `src/channels/listen-http.ts`，回归在 `test/situation-instances.test.ts`，网页待接入。
 
+## 工作时间口径、公开节假日与用时接口（2026-11-29）
+
+从 `src/core/config.ts` 的 workHours 设置、`src/core/work-hours.ts` 的 workedMs / breakdown 读起。默认值班和自然时间，多个工作时段扣掉休息，手动放假和调休覆盖订阅；时区与夏令时按实际 UTC 时段算。节假日按口径和年缓存，设置或刷新后作废，单次跨度最多 400 天。
+
+`src/core/holidays.ts` 解析 holiday-cn、list、全天 ICS 和 Nager.Date，当年、下一年每日刷新到本机 holiday_days / holiday_fetches。请求复用 `src/agents/network-request.ts` 的 HTTP(S) 代理与 CONNECT，每次 15 秒、2 MB 上限，失败留上次结果和错误。
+
+`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。数据库迁移保留 main 的节假日版本位置，跟进迁移接在其后；已有跟进分支库先补节假日表，再续迁移，`test/pull-complete.test.ts` 覆盖两边旧库和数据保留。网页、统计调用方和离线规则库在后续交办接入。
+
 ## 固定步骤回放恢复宿主实现范围（2026-11-29）
 
 从 `src/agents/command-gate.ts` 的 `browserDecision` 读起。在场审批条件限定为 `action: approve` 且 `whenPresent: ask`；`log` 保持记录，在场默认放行，离场仍按默认审批。自动技能放行晚于普通规则的优先级保持。
@@ -92,6 +100,12 @@ instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的
 技能写接口经本人确认后生成 scope.skill 范围的放行规则。判定从宿主已领取任务取技能名，browser_act、其他技能和扩展谎报的名字不命中。删技能或步骤文件清理授权，变更 writes 保留仍有效的接口并重新确认新增项。旧设置页省略技能范围时，宿主保存接口保留已有范围。
 
 扩展任务、逐步结果和停止现场协议在 `docs/v2/browser-extension.md` 第三节。自动验证使用 `test/browser-replay*.test.ts` 的假扩展，执行器与侧栏由扩展交办接入。
+## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
+
+- **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
+- **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+
 ## 成员借用本人登录时的命令和登录引导（2026-11-29）
 
 - **沙箱里借用本人 AI 登录的成员运行**：后端不能按成员隔离（这一轮借本人的 AI 登录、在本人沙箱里跑）时，带登录的命令只能经执行器，执行器要求命令身份和运行身份一致，声明为只读的命令一直被拒（d42 起）。现在打开“本人的登录兜底”时，宿主用本人的登录跑完再交回（`credentialExecution` 的 `executor` 参数，即垫片要了执行器流）；其余命令的拒绝原因说清是“借的只是 AI 登录”（`command-executor.ts`）。

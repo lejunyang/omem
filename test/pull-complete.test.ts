@@ -5,6 +5,7 @@ import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtemp
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { ownRun } from "../src/agents/own-run.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
@@ -14,7 +15,7 @@ import { addMember, createUser } from "../src/core/users.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { App } from "../src/core/app.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { all, migrations, one, openDb, run } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../src/core/pull.ts";
 import { backfillPulledRepositories } from "../src/core/pull-repos.ts";
@@ -48,6 +49,34 @@ function repo() {
 }
 
 describe("complete portable pulls", () => {
+  it.each(["main", 0, 1, 2, 3, 4, 5] as const)("upgrades both sides of the ticket-follow/holiday migration slot (%s)", branch => {
+    const home = mkdtempSync(join(tmpdir(), "omem-merge-migration-")), path = join(home, "omem.db");
+    const holidayIndex = migrations.findIndex(sql => sql.includes("create table holiday_days"));
+    expect(holidayIndex).toBeGreaterThan(0);
+    const oldMigrations = branch === "main" ? migrations.slice(0, holidayIndex + 1)
+      : [...migrations.slice(0, holidayIndex), ...migrations.slice(holidayIndex + 1, holidayIndex + 1 + branch)];
+    try {
+      const old = new DatabaseSync(path);
+      try {
+        for (const sql of oldMigrations) old.exec(sql);
+        old.exec(`pragma user_version = ${oldMigrations.length}`);
+        if (branch === "main") old.exec("insert into holiday_days values('demo','2026-01-01',1,'新年','2026-11-29')");
+        if (branch === 5) old.exec("insert into situation_marks(instance_id,context_id,kind,at,data) values('demo','demo','shadow','2026-11-29','{}')");
+      } finally { old.close(); }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const db = openDb(path);
+        try {
+          expect(one(db, "pragma user_version")).toEqual({ user_version: migrations.length });
+          const names = all<{ name: string }>(db, "select name from sqlite_schema").map(row => row.name);
+          expect(names).toEqual(expect.arrayContaining(["holiday_days", "holiday_fetches", "situation_active_chat", "situation_human_insert", "situation_quiet_due", "situation_guest_asks", "situation_escalations", "situation_marks"]));
+          expect(all<{ name: string }>(db, "pragma table_info(situation_instances)").map(row => row.name)).toEqual(expect.arrayContaining(["quiet_until", "mode"]));
+          expect(one(db, "select count(*) n from holiday_days")).toEqual({ n: branch === "main" ? 1 : 0 });
+          expect(one(db, "select count(*) n from situation_marks")).toEqual({ n: branch === 5 ? 1 : 0 });
+        } finally { db.close(); }
+      }
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
   it("accounts for every business table explicitly", () => {
     const app = testApp();
     // lark_message_lines: a pulled chat keeps its first copy in lark_messages.source_id / line; source_viewers is what this device saw.
@@ -58,6 +87,8 @@ describe("complete portable pulls", () => {
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
+      // Public holiday cache is refreshed with this device's work-hour settings and network exit.
+      "holiday_days", "holiday_fetches",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
       "ci_watches",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
@@ -110,6 +141,23 @@ describe("complete portable pulls", () => {
       remote.db.close();
       cleanupFetched(f);
     }
+  });
+
+  it.each([false, true])("holiday caches stay local in snapshots and merges (strip=%s)", async strip => {
+    const local = testApp(), remote = testApp();
+    for (const [app, key] of [[local, "local-cache"], [remote, "remote-cache"]] as const) {
+      run(app.db, "insert into holiday_days values(?,?,?,?,?)", key, "2026-01-01", 1, "新年", "2026-11-29");
+      run(app.db, "insert into holiday_fetches values(?,?,?,?,?,?)", key, 2026, "2026-11-29", 1, "2026-11-29", null);
+    }
+    const copy = await snapshot(remote, { parts: ["files"], strip });
+    try {
+      const opened = App.open(copy.dbDir);
+      try { expect(all(opened.db, "select * from holiday_days")).toEqual([]); expect(all(opened.db, "select * from holiday_fetches")).toEqual([]); }
+      finally { opened.db.close(); }
+      mergeLibrary(local, copy);
+      expect(all(local.db, "select source_key from holiday_days")).toEqual([{ source_key: "local-cache" }]);
+      expect(all(local.db, "select source_key from holiday_fetches")).toEqual([{ source_key: "local-cache" }]);
+    } finally { cleanupFetched(copy); local.db.close(); remote.db.close(); }
   });
 
   it.each([{ legacy: false, strip: true }, { legacy: true, strip: false }])(
