@@ -30,6 +30,18 @@ export function requireReviewModel(model: string | null | undefined, excluded?: 
   if (!reviewModelAllowed(model, excluded)) throw new Error(`编码评审的模型限制不允许使用 ${model || "未指定的默认模型"}`);
 }
 
+/** The offered ID first, then the display name, using the same matching for cached and live choices. */
+export function resolveModelChoice(typed: string, values: string[], names: Map<string, string>, excluded?: readonly string[]) {
+  const byValue = resolveModelOption(typed, values);
+  const name = byValue.matched ? null : resolveModelOption(typed, [...names.keys()]);
+  const chosen = name?.matched ? { value: names.get(name.value)!, matched: true } : byValue;
+  if (chosen.matched && excluded?.length) {
+    requireReviewModel(chosen.value, excluded);
+    for (const [label, id] of names) if (id === chosen.value) requireReviewModel(label, excluded);
+  }
+  return chosen;
+}
+
 /** Very loose key for fuzzy matching: letters and digits only. */
 function loose(value: string): string {
   return normalizeModel(value).replace(/[^a-z0-9]/g, "");

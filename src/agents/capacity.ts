@@ -6,6 +6,8 @@ import { backendAvailable } from "./availability.ts";
 import { quotaAvoid, quotaOf } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
+import { probeFor } from "./probe.ts";
+import { resolveModelChoice } from "./models.ts";
 
 /**
  * How many runs each model takes at a time. A provider's quota is per account (the source: an ACP
@@ -28,10 +30,22 @@ export function sourceOf(p: AgentProfile) {
 }
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
 
-/** Model rules override backend rules field by field; omitted fields keep the backend default. */
-export function queuePolicyOf(app: App, p: AgentProfile) {
+function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
+  if (!p.model) return p;
+  const known = probeFor(app, p);
+  if (!known || known.error) return p;
+  const names = new Map(Object.entries(known.modelNames ?? {}).map(([id, name]) => [name, id]));
+  const chosen = resolveModelChoice(p.model, known.models, names);
+  return chosen.matched ? { ...p, model: chosen.value } : p;
+}
+
+function queueRulesOf(app: App, p: AgentProfile) {
   const rules = app.config.agents.queue.filter(r => r.profile === p.id || r.profile === sourceOf(p));
   return { ...rules.find(r => !r.model), ...rules.find(r => r.model === p.model) };
+}
+/** Model rules override backend rules field by field; omitted fields keep the backend default. */
+export function queuePolicyOf(app: App, p: AgentProfile) {
+  return queueRulesOf(app, queueProfileOf(app, p));
 }
 
 const QUEUE_KEY = "agent_queue_abandoned";
@@ -47,6 +61,7 @@ const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { t
 
 /** Called once when a prompt's provider queue budget or position threshold is exceeded. */
 export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
+  p = queueProfileOf(app, p);
   const day = localDay(app, now);
   const quotas = quotaState(app);
   const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
@@ -55,7 +70,7 @@ export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) 
   entry.abandonedToday++;
   counts[key] = entry;
   saveQueueCounts(app, counts);
-  const threshold = queuePolicyOf(app, p).dailyAfter;
+  const threshold = queueRulesOf(app, p).dailyAfter;
   if (threshold !== undefined && entry.abandonedToday >= threshold) {
     const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
     const model = p.model?.toLowerCase();
@@ -69,6 +84,7 @@ export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) 
 
 /** Counters for this account only; other members' accounts never appear in settings or tools. */
 export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
+  if (p) p = queueProfileOf(app, p);
   const day = localDay(app, now), scope = p ? accountScope(p) : "";
   const quotas = quotaState(app);
   return Object.entries(queueCounts(app)).filter(([key, c]) => {
@@ -223,9 +239,9 @@ const downMap = (app: App) => {
   if (!m) { m = new Map(); downs.set(app, m); }
   return m;
 };
-const queueDownKey = (p: AgentProfile) => `queue:${accountScope(p)}${keyOf(p)}`;
+const queueDownKey = (app: App, p: AgentProfile) => `queue:${accountScope(p)}${keyOf(queueProfileOf(app, p))}`;
 export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
-  downMap(app).set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+  downMap(app).set(scope === "queue" ? queueDownKey(app, p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -254,16 +270,16 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
-  for (const k of [sourceOf(p), keyOf(p), queueDownKey(p)]) {
+  for (const k of [sourceOf(p), keyOf(p), queueDownKey(app, p)]) {
     const e = m?.get(k);
     if (e && e.until > now) return e.why;
   }
   return null;
 }
-export function clearDown(app: App, p: AgentProfile) {
+export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
   downs.get(app)?.delete(sourceOf(p));
   downs.get(app)?.delete(keyOf(p));
-  downs.get(app)?.delete(queueDownKey(p));
+  downs.get(app)?.delete(queueDownKey(app, { ...p, model: queueModel }));
   strikes.get(app)?.delete(keyOf(p));
 }
 
@@ -291,6 +307,7 @@ export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): str
 }
 /** Daily queue avoidance is binding even when no other candidate is available. */
 export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
+  p = queueProfileOf(app, p);
   const e = quotaState(app)[accountScope(p) + keyOf(p)];
   if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
   const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -306,7 +323,7 @@ function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
   // The owner's account being spent says nothing about a user's own, nor the other way round.
   const scope = accountScope(p);
   const st = quotaState(app);
-  for (const k of [sourceOf(p), keyOf(p)]) {
+  for (const k of [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))]) {
     const e = st[scope + k];
     if (e && Date.parse(e.until) > at.getTime()) return e;
   }

@@ -123,7 +123,7 @@ new AgentSideConnection(
         state.model = launched[0];
         return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, models: { currentModelId: launched[0] + "[" + launched[1] + "]", availableModels: [] }, configOptions: traeOptions(launched[0]) } as never;
       }
-      if (trae) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions("m1") } as never;
+      if (trae && !process.env.FAKE_NO_MODELS) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions("m1") } as never;
       return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }, { id: "read-only", name: "ro" }] } };
     },
     async setSessionConfigOption(p: { configId: string; value: unknown }) {

@@ -130,6 +130,8 @@ export type AgentProbe = {
 /** `catalog`: the agent listed fewer models or thinking levels than it is known to have (acp.ts openAcp): openAcp tries fresh sessions itself; the runner does not move a named run elsewhere for it. */
 export type AgentFailureKind = "queue" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
 export type AgentResult = {
+  /** Actual model ID when confirmed by the backend. */
+  model?: string;
   /** Latest measured context occupancy, not cumulative billed tokens. */
   contextUsage?: { used: number; size: number };
   /** Everything the agent said this turn, narration between tool calls included. */
@@ -175,13 +177,14 @@ export function replyFromSegments(segments: string[]): string | undefined {
   return last.length < 80 ? `${parts[parts.length - 2]}\n\n${last}` : last;
 }
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
-export function agentRunError(message: string, kind: AgentFailureKind, queued = false): Error & { kind: AgentFailureKind; queued: boolean } {
-  const e = new Error(message) as Error & { kind: AgentFailureKind; queued: boolean; name: string };
+export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {
+  const e = new Error(message) as Error & { kind: AgentFailureKind; queued: boolean; name: string; model?: string };
   e.name = "AgentRunError";
   e.kind = kind;
   e.queued = queued;
+  e.model = model;
   return e;
 }
-export function isAgentRunError(e: unknown): e is Error & { kind: AgentFailureKind; queued?: boolean } {
+export function isAgentRunError(e: unknown): e is Error & { kind: AgentFailureKind; queued?: boolean; model?: string } {
   return e instanceof Error && (e as { name?: string }).name === "AgentRunError";
 }
