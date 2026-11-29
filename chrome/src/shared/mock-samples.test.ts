@@ -44,14 +44,14 @@ it("先遮盖再按 32K 截断，保留采集时的标记", () => {
   expect(mockContentFromSamples([requestOnly]).interfaces[0].variants[0]).toHaveProperty("body", false);
 });
 
-it("归并动态路径和查询，区分主机、方法和静态路径，按事件时间取最新", () => {
+it("归并动态路径和查询，按方法和路径保留最新样本及其主机，按事件时间取最新", () => {
   const later = sample({ url: "https://api.example.test/orders/cdefbeef-1234-4567-abcd-0123456789ab?x=1", at: event.at + 5 });
   const others = [
     sample({ method: "POST" }), sample({ url: "https://other.example.test/orders/42" }),
     sample({ url: "https://api.example.test/orders/search" })
   ];
   const recent = recentMockSamples([later, sample(), ...others]);
-  expect(recent).toEqual([later, ...others]);
+  expect(recent).toEqual([later, others[0], others[2]]);
   expect(recent[0].path).toBe("/orders/:id");
 });
 

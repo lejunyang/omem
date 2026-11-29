@@ -1,4 +1,9 @@
-import { isPathId } from "../../../src/remote/requests.ts";
+/** 与宿主录制的接口归并一致；扩展构建不依赖宿主的录制处理模块。 */
+function isPathId(segment: string) {
+  return /^\d+$/.test(segment) || /^[0-9a-f]{8,}(-[0-9a-f]{4,})*$/i.test(segment) ||
+    (segment.length >= 20 && /^[A-Za-z0-9_-]+$/.test(segment) && /\d/.test(segment));
+}
+
 import type { HookBodyPayload } from "./page-hook-protocol.ts";
 import { clipBody, OPAQUE, redactUrl } from "./recording.ts";
 
@@ -65,7 +70,7 @@ export function sampleFromEvent(event: MockSampleEvent, pageUrl: string): MockSa
 export function recentMockSamples(samples: readonly MockSample[]): MockSample[] {
   const recent = new Map<string, MockSample>();
   for (const sample of samples) {
-    const key = `${sample.method} ${sample.host}${sample.path}`;
+    const key = `${sample.method} ${sample.path}`;
     const previous = recent.get(key);
     if (!previous || sample.at >= previous.at) recent.set(key, sample);
   }
