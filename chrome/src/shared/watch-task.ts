@@ -1,12 +1,16 @@
 import type { ElementContext } from "./element-context.ts";
 import { getStorageItems, setStorageItems, type RuntimeLike, type StorageAreaLike } from "./extension-storage.ts";
 import { PAGE_CONTEXT_URL_MAX, pageContextUrl } from "./page-context.ts";
+import { redactUrl } from "./recording.ts";
 import { normalizeStoredList } from "./stored-list.ts";
 import { clipWatchText } from "./watch-text.ts";
 
 export const WATCH_TASKS_KEY = "omem.watch.tasks";
 export const WATCH_MAX_TASKS = 20;
 export const WATCH_MIN_INTERVAL = 5;
+export const WATCH_MAX_INTERVAL = 1440;
+export const WATCH_LABEL_MAX = 160;
+export const WATCH_CONDITION_MAX = 500;
 export const WATCH_DEFAULT_INTERVAL = 20;
 export const WATCH_MISSING_LIMIT = 3;
 
@@ -37,6 +41,7 @@ export interface WatchTask {
   stateReason?: string;
   missingCount: number;
   ruleId?: string;
+  ruleStopped?: boolean;
   space?: string;
   lastCheckedAt?: number;
   lastChangedAt?: number;
@@ -69,8 +74,17 @@ export function watchUrl(raw: string | undefined): string | undefined {
   return url && url.length <= PAGE_CONTEXT_URL_MAX ? url : undefined;
 }
 
+/** 比对键会剪掉末尾斜杠；后台导航保留原路径和路由的斜杠，以免打开另一页。 */
+export function watchAddress(raw: string | undefined): string | undefined {
+  const key = watchUrl(raw);
+  if (!raw || !key) return;
+  const url = new URL(redactUrl(raw));
+  url.search = new URL(key).search;
+  return url.href.length <= PAGE_CONTEXT_URL_MAX ? url.href : undefined;
+}
+
 export function watchInterval(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(WATCH_MIN_INTERVAL, Math.round(value)) : WATCH_DEFAULT_INTERVAL;
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(WATCH_MAX_INTERVAL, Math.max(WATCH_MIN_INTERVAL, Math.round(value))) : WATCH_DEFAULT_INTERVAL;
 }
 
 export function normalizeWatchLocator(raw: unknown): WatchLocator | undefined {
@@ -78,7 +92,7 @@ export function normalizeWatchLocator(raw: unknown): WatchLocator | undefined {
   if (!value || typeof value.css !== "string") return;
   const css = value.css.trim();
   if (!css || css.length > 2000) return;
-  return { css, role: optionalText(value.role, 80), name: optionalText(value.name, 160), heading: optionalText(value.heading, 300) };
+  return { css, role: optionalText(value.role, 300), name: optionalText(value.name, 300), heading: optionalText(value.heading, 300) };
 }
 
 /** 「选择」的快照只取定位锚点，初始基线仍须从页面读取完整文字。 */
@@ -94,7 +108,7 @@ function normalizeCheck(raw: unknown): WatchCheck | undefined {
 
 function normalizeChange(raw: unknown): WatchChange | undefined {
   const value = record(raw);
-  const url = typeof value?.url === "string" ? watchUrl(value.url) : undefined;
+  const url = typeof value?.url === "string" ? watchAddress(value.url) : undefined;
   const at = time(value?.at);
   if (url && at !== undefined && typeof value?.oldText === "string" && typeof value.newText === "string") {
     return { at, url, oldText: clipWatchText(value.oldText), newText: clipWatchText(value.newText) };
@@ -106,15 +120,15 @@ export function normalizeWatchTask(raw: unknown): StoredWatchTask | undefined {
   const value = record(raw);
   if (!value) return;
   const id = optionalText(value.id, 100);
-  const url = typeof value.url === "string" ? watchUrl(value.url) : undefined;
+  const url = typeof value.url === "string" ? watchAddress(value.url) : undefined;
   const locator = normalizeWatchLocator(value.locator);
-  const condition = optionalText(value.condition, 2000);
+  const condition = optionalText(value.condition, WATCH_CONDITION_MAX);
   if (!id || !url || !locator || !condition || typeof value.baselineText !== "string") return;
   const state = value.state;
   const baselineText = clipWatchText(value.baselineText);
   return {
     id, url, locator, condition,
-    label: optionalText(value.label, 300) ?? locator.name ?? locator.css.slice(0, 300),
+    label: optionalText(value.label, WATCH_LABEL_MAX) ?? (locator.name ?? locator.css).slice(0, WATCH_LABEL_MAX),
     intervalMinutes: watchInterval(value.intervalMinutes),
     whenClosed: value.whenClosed === "open_background" ? "open_background" : "skip",
     baselineText,
@@ -125,6 +139,7 @@ export function normalizeWatchTask(raw: unknown): StoredWatchTask | undefined {
     missingCount: Math.min(WATCH_MISSING_LIMIT, Math.floor(time(value.missingCount) ?? 0)),
     paused: value.paused === true,
     ruleId: optionalText(value.ruleId, 100),
+    ruleStopped: value.ruleStopped === true || undefined,
     space: optionalText(value.space, 100),
     owner: optionalText(value.owner, 1000),
     lastAttemptAt: time(value.lastAttemptAt),
