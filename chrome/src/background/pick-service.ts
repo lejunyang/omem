@@ -20,16 +20,19 @@ export const PICK_COMMAND_ELEMENT = "pick-element";
 
 export function createPickService(deps: Dependencies) {
   const frames = new Map<number, Array<{ scrollY: number; dataUrl: string }>>();
-  async function start(mode: PickStartMode, tabId?: number): Promise<PickResponse> {
+  async function start(mode: PickStartMode, tabId?: number, relocate?: { id: string; label: string }): Promise<PickResponse> {
     const tab = typeof tabId === "number" ? await chrome.tabs.get(tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
     if (typeof tab?.id !== "number") return { ok: false, error: "没有找到当前标签页。" };
     if (tab.url && !/^(https?|file):/.test(tab.url)) return { ok: false, error: "浏览器内置页面和扩展商店里不能选择元素和截图。" };
+    // 「重新选一块」只带任务 id 和标签（给工具条上的提示用），定位怎么换由后台的 omem-watch:relocate 决定
+    const target = relocate && typeof relocate.id === "string" ? { id: relocate.id.slice(0, 100), label: String(relocate.label ?? "").slice(0, 160) } : null;
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [OVERLAY_FILE] });
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: (startMode: string) => (window as unknown as { __omemPick?: { activate(mode: string): void } }).__omemPick?.activate(startMode),
-        args: [mode]
+        func: (startMode: string, relocating: { id: string; label: string } | null) =>
+          (window as unknown as { __omemPick?: { activate(mode: string, relocate?: unknown): void } }).__omemPick?.activate(startMode, relocating),
+        args: [mode, target]
       });
       return { ok: true };
     } catch {
@@ -95,7 +98,7 @@ export function createPickService(deps: Dependencies) {
   async function handleMessage(message: PickMessage, sender: chrome.runtime.MessageSender): Promise<PickResponse | { ok: boolean; cdp?: boolean }> {
     switch (message.type) {
       case "omem-pick:start":
-        return start(message.mode, message.tabId);
+        return start(message.mode, message.tabId, message.relocate);
       case "omem-pick:grab-begin":
         if (typeof sender.tab?.id === "number") frames.set(sender.tab.id, []);
         return { ok: true, cdp: deps.isCdpEnabled() };
