@@ -1,6 +1,6 @@
 import type { BrowserRecordedStep } from "./browser-steps.ts";
 
-export type Submission = { submitStep: number; sourceStep: number; redundantSteps: number[] };
+export type Submission = { submitStep: number; sourceStep: number };
 const SUBMIT_MS = 1000;
 
 function inForm(step: BrowserRecordedStep, form: BrowserRecordedStep) {
@@ -15,28 +15,23 @@ function inForm(step: BrowserRecordedStep, form: BrowserRecordedStep) {
 
 /** Link duplicate submit notifications to the recorded action that actually submits the form. */
 export function recordingSubmissions(steps: BrowserRecordedStep[]): Submission[] {
-  const previous = new Map<string, BrowserRecordedStep[]>();
+  const previous = new Map<string, BrowserRecordedStep>();
   const links: Submission[] = [];
   for (const step of steps) {
     if (step.kind !== "action") continue;
     const page = JSON.stringify([step.page_id, step.frame_id]);
-    const recent = previous.get(page) ?? [];
     const a = step.action;
     if (a?.kind === "submit") {
-      const trigger = recent.at(-1);
+      const trigger = previous.get(page);
       const near = (s: BrowserRecordedStep) => step.at_ms != null && s.at_ms != null && step.at_ms >= s.at_ms && step.at_ms - s.at_ms <= SUBMIT_MS;
       const submits = (s: BrowserRecordedStep) => s.action?.kind === "enter" || s.action?.kind === "click" &&
         (s.action.type === "submit" || s.action.tag === "button" && !s.action.type);
       if (trigger && near(trigger) && submits(trigger) && inForm(trigger, step)) {
-        const enter = recent.at(-2);
-        // Enter can cause the browser's default button click before submit.
-        const implicitClick = trigger.action?.kind === "click" && enter?.action?.kind === "enter" && near(enter) && inForm(enter, step);
-        links.push({ submitStep: step.id, sourceStep: implicitClick ? enter.id : trigger.id,
-          redundantSteps: implicitClick ? [trigger.id] : [] });
+        links.push({ submitStep: step.id, sourceStep: trigger.id });
       }
       previous.delete(page);
     } else {
-      previous.set(page, [...recent.slice(-1), step]);
+      previous.set(page, step);
     }
   }
   return links;
