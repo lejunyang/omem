@@ -11,6 +11,7 @@ import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import UiDot from "../shared/ui/UiDot.vue";
 import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
+import UiSelect from "../shared/ui/UiSelect.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import { useCdpMode } from "../shared/use-cdp-mode";
 import { useOmem } from "../sidepanel/use-omem";
@@ -149,15 +150,32 @@ function openManagePage(): void {
     <section class="pop-toggles" aria-label="开关">
       <UiSetRow title="Mock" data-testid="popup-mock">
         <template #icon><UiIcon name="mock" /></template>
-        <template #sub><span data-testid="popup-mock-summary" title="规则在 DevTools 的 omem 面板「Mock」页里编辑">{{ mock.summary.value }} · 去 DevTools 里编辑</span></template>
+        <template #sub><span data-testid="popup-mock-summary" :title="mock.summary.value">{{ mock.summary.value }}</span></template>
         <UiCheckbox
           switch
-          :model-value="mock.on.value"
-          :disabled="!mock.loaded.value || mock.busy.value"
+          :model-value="mock.on.value && !!mock.set.value"
+          :disabled="!mock.loaded.value || mock.busy.value || !mock.set.value"
           aria-label="Mock 总开关"
           data-testid="popup-mock-toggle"
           @change="mock.setOn"
         />
+        <template v-if="mock.set.value || mock.noSet.value" #under>
+          <UiSelect
+            v-if="mock.set.value"
+            size="sm"
+            :model-value="mock.scene.value"
+            :options="mock.sceneOptions.value"
+            :disabled="mock.busy.value || !mock.set.value.scenes.length"
+            aria-label="这个标签页用哪个场景"
+            data-testid="popup-mock-scene"
+            @change="(id) => mock.setScene(String(id))"
+          />
+          <div v-else class="pop-mock-none">
+            <span>在侧边栏把这一页的接口存成场景，或跟助手说要什么数据</span>
+            <UiButton size="xs" data-testid="popup-mock-side" @click="openSide('mock')">去侧边栏</UiButton>
+          </div>
+          <p v-if="mock.error.value" class="pop-error" role="alert">{{ mock.error.value }}</p>
+        </template>
       </UiSetRow>
       <PopupLoginState :tab="tab" />
       <PopupDevice :tab="tab" :cdp-on="cdp.mode.value === 'on'" />
