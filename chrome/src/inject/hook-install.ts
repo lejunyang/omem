@@ -179,19 +179,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
       await candidatesFor(url);
       scope?.assert();
       permit?.assert();
-      const real = async () => {
-        await permit?.sending();
-        scope?.assert();
-        permit?.assert();
-        // 批准只覆盖原地址；非 CDP 无法拦住浏览器内部的 307/308 再判定。
-        const write = !!permit && /^(POST|PUT|PATCH|DELETE)$/.test(method);
-        const response = await originalFetch.call(this as typeof globalThis, input, write ? { ...init, redirect: "manual" } : init);
-        if (write && (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400))) {
-          // 通过这笔请求的完成结果交回原任务；不依赖响应到达时页面的当前任务状态。
-          throw new Error("写请求发生重定向，新地址需要单独判定，请求已停下");
-        }
-        return response;
-      };
+      const real = () => sendHookRequest(originalFetch, input, init, method, permit, scope);
       if (engine.mayMatch(method, url)) {
         const request = { method, url, headers: Object.fromEntries(new Headers(init?.headers ?? (isRequest ? input.headers : undefined))),
           body: typeof init?.body === "string" ? init.body : isRequest && input.body && !init?.body ? await input.clone().text() : "" };
@@ -221,3 +209,4 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
   Object.defineProperty(patched, "name", { value: "fetch" });
   window.fetch = patched as typeof window.fetch;
 }
+import { sendHookRequest } from "./hook-send.ts";

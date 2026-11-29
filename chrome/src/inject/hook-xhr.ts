@@ -3,6 +3,7 @@ import type { MockScriptOutput } from "../shared/mock-script.ts";
 import type { BodyTap } from "./hook-bodies.ts";
 import type { HookEngine } from "./hook-mock-engine.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
+import { sendHookRequest } from "./hook-send.ts";
 
 interface XhrMeta {
   method: string;
@@ -10,12 +11,14 @@ interface XhrMeta {
   async: boolean;
   headers: Record<string, string>;
   mocked: boolean;
+  credentials: boolean;
+  mimeOverride: boolean;
 }
 
 /**
- * XHR 只在命中 Mock 集的接口时接管：用原生 fetch 真正发请求（或直接给出变体），
+ * 命中 Mock 或取得任务许可的异步 XHR 用原生 fetch 真正发请求（或直接给出变体），
  * 再在页面持有的那个 XHR 实例上覆盖 readyState / status / response 等只读属性并派发事件。
- * 没命中的请求完全走原生实现。同步 XHR 不接管。
+ * 任务许可走同一个禁止重定向的入口；本人手动且未命中 Mock 的请求保留原生实现。
  */
 export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch, gate: HookGate): void {
   const Xhr = window.XMLHttpRequest;
@@ -24,6 +27,17 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
   const controllers = new WeakMap<XMLHttpRequest, AbortController>();
   const inners = new WeakMap<XMLHttpRequest, XMLHttpRequest>();
   const { open, send, setRequestHeader, abort } = Xhr.prototype;
+  const uploadUsed = new WeakSet<XMLHttpRequest>();
+  const upload = Object.getOwnPropertyDescriptor(Xhr.prototype, "upload")!;
+  // Fetch 无法提供 XHR 上传事件。任务中使用 upload API 的实例明确拒绝，手动请求原样工作。
+  Object.defineProperty(Xhr.prototype, "upload", { ...upload, get(this: XMLHttpRequest) {
+    uploadUsed.add(this); return upload.get!.call(this);
+  } });
+  const overrideMimeType = Xhr.prototype.overrideMimeType;
+  Xhr.prototype.overrideMimeType = function (mime) {
+    const meta = metas.get(this); if (meta) meta.mimeOverride = true;
+    return overrideMimeType.call(this, mime);
+  };
 
   // 用 arguments 原样转交：两参数调用时不能补成五个参数（user/password 传 undefined 会被当成显式凭据）。
   Xhr.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL) {
@@ -36,7 +50,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       }
       inners.delete(this);
     }
-    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {}, mocked: false });
+    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {}, mocked: false,
+      credentials: arguments.length > 3, mimeOverride: false });
     // eslint-disable-next-line prefer-rest-params
     return (open as (...args: unknown[]) => void).apply(this, Array.from(arguments));
   } as typeof Xhr.prototype.open;
@@ -96,34 +111,35 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       if (controller.signal.aborted) { release(); return; }
       scope?.assert();
       permit?.assert();
+      if (permit && (meta.credentials || meta.mimeOverride || uploadUsed.has(xhr) || xhr.responseType === "document" || body instanceof Document)) {
+        throw new Error("助手任务内的 XHR 不支持 open 凭据、upload、文档响应/正文或 overrideMimeType，请求未发送");
+      }
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
-      if (entry) {
+      // 无 Mock 的任务写请求也必须接管；原生 XHR 无法关闭 307/308 自动重定向。
+      if (entry || permit) {
         const timer = xhr.timeout ? setTimeout(() => {
           timedOut = true;
           controller.abort();
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
-          const { response, mocked, patchMiss } = await engine.execute(entry, request, async () => {
-            await permit?.sending();
-            scope?.assert();
-            permit?.assert();
-            return nativeFetch(meta.url, {
+          const real = () => sendHookRequest(nativeFetch, meta.url, {
               method: meta.method, headers: meta.headers, body: body as BodyInit | null,
               credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
-            });
-          }, controller.signal);
+            }, meta.method, permit, scope);
+          const { response, mocked, patchMiss } = entry ? await engine.execute(entry, request, real, controller.signal)
+            : { response: await real(), mocked: false, patchMiss: false };
           const bytes = await response.arrayBuffer();
           controller.signal.throwIfAborted();
           meta.mocked = mocked;
           if (mocked) mark(meta.method, meta.url);
           const result = { status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(bytes) };
           release();
-          engine.report(entry, request, true, patchMiss);
+          if (entry) engine.report(entry, request, true, patchMiss);
           finish(xhr, response.statusText, response.url, result, bytes);
         } catch (error) {
           release(error);
-          engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
+          if (entry) engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
           if (!controller.signal.aborted) finishError(xhr, "error");
         } finally { clearTimeout(timer); release(); }
         return;
