@@ -2684,6 +2684,14 @@ export const migrations: readonly string[] = [
    );
    create index browser_watches_url on browser_watches(user_id,url_key,created_at);
    create index browser_watches_rule on browser_watches(rule_id);`,
+  `create table holiday_days (
+     source_key text not null, date text not null, off integer not null check(off in (0,1)),
+     name text, fetched_at text not null, primary key(source_key,date)
+   );
+   create table holiday_fetches (
+     source_key text not null, year integer not null, fetched_at text, count integer not null default 0,
+     attempted_at text not null, error text, primary key(source_key,year)
+   );`,
   `create index situation_active_chat on situation_instances(chat_id,context_id,started_at desc)
     where status='active' and chat_id is not null;`,
   `create index lark_chat_human_time on lark_messages(chat_id,create_ms desc)
@@ -2733,6 +2741,23 @@ export function openDb(path: string): Db {
   if (version === migrations.indexOf(CHANGE_LEDGER_MIGRATION) + 1 &&
       !db.prepare("select 1 from sqlite_schema where type='table' and name='owner_choices'").get()) {
     version--;
+  }
+  // The ticket-follow branch appended its migrations before main's holiday cache.
+  // Apply the missing main slot once, then continue after the branch's last applied slot.
+  const holidayVersion = migrations.findIndex(sql => sql.includes("create table holiday_days")) + 1;
+  if (version >= holidayVersion && version < migrations.length &&
+      !db.prepare("select 1 from sqlite_schema where type='table' and name='holiday_days'").get() &&
+      db.prepare("select 1 from sqlite_schema where type='index' and name='situation_active_chat'").get()) {
+    db.exec("begin");
+    try {
+      db.exec(migrations[holidayVersion - 1]);
+      db.exec(`pragma user_version = ${version + 1}`);
+      db.exec("commit");
+      version++;
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
   }
   for (let i = version; i < migrations.length; i++) {
     db.exec("begin");

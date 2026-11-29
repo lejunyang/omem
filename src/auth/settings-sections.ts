@@ -20,7 +20,7 @@ export const settingSections = {
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", onebot: "channels", ingest: "knowledge",
-  firstLook: "assistant", longTasks: "assistant",
+  firstLook: "assistant", longTasks: "assistant", workHours: "assistant",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
@@ -32,6 +32,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [
     "GET /api/lark/doubao-send",
     "POST /api/lark/doubao-send/test",
@@ -200,7 +201,7 @@ export const ownerControls: Record<string, string[]> = {
   "lark.knowledge": [],
 };
 export const ownerSettings = Object.keys(ownerControls);
-const publicOwnerFields = new Set(["shares.expiryDays", "lark.defaultSpace", "port", "agents.accountIsolation", "auth", "mentions.reply", "lark.guests", "lark.commands", "lark.invite"]);
+const publicOwnerFields = new Set(["workHours", "shares.expiryDays", "lark.defaultSpace", "port", "agents.accountIsolation", "auth", "mentions.reply", "lark.guests", "lark.commands", "lark.invite"]);
 const splitRoots = new Set([...Object.keys(sectionByPath), ...ownerSettings].filter(p => p.includes(".")).map(p => p.split(".")[0]));
 type Values = Record<string, unknown>;
 const object = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);

@@ -37,7 +37,7 @@ export function proxyTunnel(proxy: URL, authority: string, signal?: AbortSignal)
 }
 
 /** Native HTTP(S) on every platform. An address override keeps the original Host and TLS identity. */
-export async function networkRequest(connection: NetworkPolicy["connection"], href: string, signal: AbortSignal, options: { address?: string; accept?: string } = {}): Promise<string> {
+export async function networkRequest(connection: NetworkPolicy["connection"], href: string, signal: AbortSignal, options: { address?: string; accept?: string; maxBytes?: number } = {}): Promise<string> {
   const url = new URL(href);
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const address = options.address;
@@ -66,11 +66,13 @@ export async function networkRequest(connection: NetworkPolicy["connection"], hr
         headers: { host: url.host, "user-agent": "omem-network-check", "accept-encoding": "identity", ...(options.accept ? { accept: options.accept } : {}) },
       }, (res) => {
         if (res.statusCode !== 200) { res.resume(); reject(new NetworkHttpError(res.statusCode ?? 0, res.headers["retry-after"])); return; }
-        let body = "";
+        const maxBytes = options.maxBytes ?? 65536;
+        let body = "", bytes = 0;
         res.setEncoding("utf8");
         res.on("data", (chunk: string) => {
+          bytes += Buffer.byteLength(chunk);
+          if (bytes > maxBytes) { req.destroy(new Error(options.maxBytes === undefined ? "出口检测响应超过 64 KB" : `响应超过 ${maxBytes} 字节`)); return; }
           body += chunk;
-          if (body.length > 65536) req.destroy(new Error("出口检测响应超过 64 KB"));
         });
         res.once("end", () => resolve(body));
         res.once("error", reject);
