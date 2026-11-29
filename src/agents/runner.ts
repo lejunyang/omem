@@ -511,7 +511,7 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const choice = selectedMemberAccount(profile);
   if (choice) {
     if (!isAiMember(app, userId)) throw new Error("成员已停用");
-    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason || choice.use === "owner" && !quotaPressure(app, profile).known))
+    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
       throw new MemberOwnerQuotaChanged("本人额度刚变紧张，需要改用成员的 AI 账号");
     if (runId) addRunEvent(app, runId, "status", { text: choice.reason, account: { ...choice, profile: profile.id } });
   }
