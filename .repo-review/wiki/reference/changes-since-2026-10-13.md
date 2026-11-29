@@ -11,7 +11,7 @@ updated: 2026-11-29
 - **DevTools「Mock」页**（`chrome/src/panel/components/mock/`、`use-mock-editor.ts`）替掉旧的 `MockManagerPanel`：接口 → 变体 → 变体编辑三列（固定返回、透传后改带真实响应的差异预览、脚本）、维度表、开关、流程、场景、历史；草稿按集留在面板里，保存带 baseRevision，409 后 `rebaseDraft` 重新套。网络页右键“加到 Mock 集”。
 - **popup** 的 Mock 一行加场景下拉；**管理页**加「Mock 集」（`options/MockSetsSection.vue`，导入校验、导出、删除、本地集存到 omem），后台新消息 `omem-mock:library`（`background/mock-library-service.ts`，`MockSync.listAll`、`MockCache.all`）。
 - **共用**：`chrome/src/shared/use-mock-tab.ts`（三处读同一份标签页状态）、`shared/mock-view.ts`（纯函数，测试 `mock-view.test.ts`）；`shared/mock-connection.ts` 的 `mockEventBus` 让扩展页面收到 run 事件。
-- **删掉的**：旧编辑器和 `use-mock-context.ts`、面板上下文里的旧规则、后台的 `omem-mock:sync-rules` / `omem-mock:disable` 和 CDP 里的旧分支、`omem.mockRules` / `omem.mockGroups`（安装或更新时删）；页面钩子里读旧键的分支还在。
+- **删掉的**：旧编辑器和 `use-mock-context.ts`、面板上下文里的旧规则、后台的 `omem-mock:sync-rules` / `omem-mock:disable` 和 CDP 里的旧分支、`omem.mockRules` / `omem.mockGroups`（安装或更新时删）；随后也删了页面钩子和桥里读旧键的分支（`inject/page-hook.ts`、`hook-xhr.ts`、`hook-request.ts`、`page-bridge.ts`）和 `shared/mock-rules.ts`、`mock-response.ts`。
 - **测试和截图**：e2e `mock-ui.e2e.test.ts`（侧边栏连真实 omem，提议经 `propose_mock_change` 工具接口交；管理页导入导出）、`panel-mock.e2e.test.ts`（编辑、保存、冲突、回退）、`popup.e2e.test.ts`（场景下拉）；「选择」和录制的 e2e 改用本地集做固定响应（`e2e/mock-local-set.ts`）。截图在 `chrome/scripts/shots-mock.mjs`，溢出检查严格。设计说明 `chrome/docs/changes/surfaces/design.md` 第 11.10 节。
 
 ## Chrome 扩展「盯住」的界面（2026-11-29）
