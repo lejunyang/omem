@@ -185,6 +185,10 @@ new AgentSideConnection(
         } else await say("已检查演练范围，依据记录在当前会话。");
         return { stopReason: "end_turn" };
       }
+      if (process.env.FAKE_MODE === "mcp-names") {
+        await say(JSON.stringify((sessions.get(p.sessionId) ?? []).map((server) => server.name)));
+        return { stopReason: "end_turn" };
+      }
       if (process.env.FAKE_MODE === "peer-gate") {
         let status = 0;
         try { runAcme(); } catch (e) { status = (e as { status: number }).status; }

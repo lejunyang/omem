@@ -54,3 +54,19 @@ it("retires a thread's replaced ACP session through a connection of its own", as
   // Waiting will not make the backend support it: no retries, but the row stays for a manual retry.
   expect(all(app.db, "select attempts, failed_at is not null failed from session_cleanup")).toEqual([{ attempts: 1, failed: 1 }]);
 });
+
+it("names the omem tool server as asked, and one name per run token for the Doubao CLI", async () => {
+  const { doubaoMcpName } = await import("../src/agents/doubao-cli.ts");
+  expect(doubaoMcpName("token-a")).toMatch(/^omem_[0-9a-f]{8}$/);
+  expect(doubaoMcpName("token-a")).toBe(doubaoMcpName("token-a"));
+  expect(doubaoMcpName("token-a")).not.toBe(doubaoMcpName("token-b"));
+  const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "mcp-names" } });
+  const mcp = { url: "http://127.0.0.1:1/mcp", baseUrl: "http://127.0.0.1:1", token: "token-a", stdio: { command: process.execPath, args: [] } };
+  for (const [name, expected] of [[undefined, "omem"], [doubaoMcpName("token-a"), doubaoMcpName("token-a")]] as const) {
+    const handle = await openAcp(profile, { cwd: process.cwd(), mcp: { ...mcp, ...(name ? { name } : {}) } }, () => {});
+    let text = "";
+    try { text = (await handle.prompt("hi", (e) => { if (e.type === "text") text += e.text; })).text || text; }
+    finally { handle.close(); }
+    expect(JSON.parse(text)).toEqual([expected]);
+  }
+});
