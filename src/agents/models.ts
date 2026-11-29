@@ -73,7 +73,10 @@ function tokens(n: string) {
  */
 export function resolveModelOption(typed: string, offered: string[]): { value: string; matched: boolean } {
   if (offered.includes(typed)) return { value: typed, matched: true };
-  const hit = offered.find((o) => modelMatches(typed, o));
+  const normalized = normalizeModel(typed), compact = loose(typed);
+  const hit = offered.find(o => normalizeModel(o) === normalized)
+    ?? offered.find(o => loose(o) === compact)
+    ?? offered.find(o => modelMatches(typed, o));
   return hit ? { value: hit, matched: true } : { value: typed, matched: false };
 }
 

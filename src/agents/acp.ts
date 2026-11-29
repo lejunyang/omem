@@ -697,6 +697,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     }
     selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || selectedModel;
     profile = { ...profile, model: profile.keyModels ? profile.model : selectedModel ?? profile.model };
+    if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
     opts.signal?.removeEventListener("abort", onSetupAbort);
