@@ -864,7 +864,8 @@ export function usePanelContext() {
     activeDetailTab,
     addMockGroup,
     cancelMockDraft,
-    canCloseMockManager: true,
+    // Mock 现在是 DevTools 面板导航里的一页，不再是网络页上可关的一块：不显示「关闭」。
+    canCloseMockManager: false,
     cdpEnabled,
     cdpMode,
     footerMessageIsError,

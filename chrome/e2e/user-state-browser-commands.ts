@@ -14,6 +14,7 @@ import {
   type UserStateProfile
 } from "../src/shared/user-state-profiles.ts";
 import { loginHost, startLoginSite } from "./fixtures/user-state-login.ts";
+import { installDevtoolsStub, showPanelPage } from "./panel-page.ts";
 
 type Scenario = "switch" | "tabs" | "restart";
 
@@ -157,16 +158,20 @@ async function verifyTabs(
 ) {
   await second.evaluate(() => sessionStorage.setItem("marker", "second-tab"));
   await otherPort.evaluate(() => localStorage.setItem("token", "other-port"));
-  await extension.getByTestId("popup-tab-user-state").click();
-  await extension.getByRole("button", { name: "捕获状态" }).click();
-  await extension.getByText("已从 2 个匹配标签页捕获状态。", { exact: true }).waitFor();
+  // 档案的编辑在 DevTools 的「登录态」页：把扩展页换成面板（带 chrome.devtools 替身）
+  await extension.addInitScript(installDevtoolsStub, -1);
+  await extension.goto(extension.url().replace("popup.html", "panel.html"));
+  await showPanelPage(extension, "user-state");
+  await extension.getByTestId("user-state-capture").click();
+  await extension.getByText("已从 2 个匹配的标签页存下现在的登录。", { exact: true }).waitFor();
   await main.evaluate(() => {
     localStorage.setItem("token", "local-drift");
     sessionStorage.setItem("marker", "session-drift");
   });
 
-  await extension.getByRole("button", { name: "开启并应用" }).click();
-  await extension.getByText("已开启配置并应用到 2 个匹配标签页。", { exact: true }).waitFor();
+  await extension.getByTestId("user-state-apply").click();
+  // 应用以后给的是验证时留给界面的那句话：已打开的页面要刷新
+  await extension.getByTestId("user-state-applied").getByText("已经打开的页面要刷新才会显示这个账号").waitFor();
   assert.deepEqual(await storageState(main), ["token-A", "marker-A"]);
   assert.deepEqual(await storageState(second), ["token-A", "second-tab"]);
   const frame = main.frame({ url: new URL("/frame", main.url()).href })!;

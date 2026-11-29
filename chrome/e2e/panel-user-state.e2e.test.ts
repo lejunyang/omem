@@ -3,30 +3,35 @@ import { commands } from "vitest/browser";
 import type {
   UserStateCookieStorageSyncScenarioResult,
   UserStateDeleteScenarioResult,
-  UserStatePopupScenarioResult
+  UserStatePanelScenarioResult
 } from "./browser-commands";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
     runUserStateCookieStorageSyncScenario: (origin: string) => Promise<UserStateCookieStorageSyncScenarioResult>;
     runUserStateDeleteScenario: () => Promise<UserStateDeleteScenarioResult>;
-    runUserStatePopupScenario: () => Promise<UserStatePopupScenarioResult>;
+    runUserStatePanelScenario: () => Promise<UserStatePanelScenarioResult>;
   }
 }
 
-describe("popup user state e2e", () => {
-  test("creates a profile with default controls and persists edits", async () => {
-    const result = await commands.runUserStatePopupScenario();
+// 登录态档案的编辑从 popup 搬到了 DevTools 的 omem 面板「登录态」页（popup 只剩切换，见 popup.e2e.test.ts）。
+describe("DevTools 登录态页 e2e", () => {
+  test("creates a profile for the inspected site with default controls and persists edits", async () => {
+    const result = await commands.runUserStatePanelScenario();
 
     expect(result).toMatchObject({
       activeProfileId: null,
+      createdPatterns: ["https://example.com/*"],
       cookieEnabled: true,
       profileCount: 1,
-      profileName: "E2E 用户状态",
+      profileName: "E2E 登录态",
       profilePatterns: ["http://127.0.0.1:*/*", "https://sso.example.com/*"],
-      reloadedName: "E2E 用户状态",
-      reloadedPatterns: "http://127.0.0.1:*/*\nhttps://sso.example.com/*",
+      applyMode: "clear-then-apply",
+      reloadedName: "E2E 登录态",
+      reloadedPatterns: ["http://127.0.0.1:*/*", "https://sso.example.com/*"],
       reloadedStorageEnabled: true,
+      reloadedApplyMode: "先清空再覆盖",
+      invalidPatternRejected: true,
       storageEnabled: true
     });
   });
@@ -37,6 +42,7 @@ describe("popup user state e2e", () => {
     expect(result).toMatchObject({
       emptyStateVisible: true,
       profileCountAfterCreate: 1,
+      profileCountAfterCancel: 1,
       profileCountAfterDelete: 0
     });
   });
