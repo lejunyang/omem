@@ -1,7 +1,7 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections, resolveEndpoint } from "../shared/connections.ts";
 import { ASSISTANT_SITES_STORAGE_KEY, loadAssistantSites } from "../shared/assistant-sites.ts";
 import { BRIDGE_CHANGED, BRIDGE_IDENTITY_KEY, BRIDGE_PORT, type BridgeMessage, type BridgeReply, type BridgeState } from "../shared/bridge-messages.ts";
-import { absentPresence, bridgeIdentity, bridgePresence, defaultBrowserName } from "../shared/bridge-state.ts";
+import { visibleBridgeTasks, absentPresence, bridgeIdentity, bridgePresence, defaultBrowserName } from "../shared/bridge-state.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { omemRequest } from "../shared/omem-client.ts";
@@ -40,7 +40,7 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
     return bridgePresence({ idle, focused: window.focused, active: tab.active, sidepanelOpen: [...panels.values()].includes(tab.windowId) });
   }
   function snapshot(): BridgeState {
-    return { ...state, tasks: journal.entries().filter(e => e.owner === client.config()?.owner && e.delivery === "running").map(e => e.state), recent: journal.recent() };
+    return { ...state, tasks: visibleBridgeTasks(journal.entries(), client.config()?.owner), recent: journal.recent() };
   }
   function broadcast() {
     void chrome.runtime.sendMessage({ type: BRIDGE_CHANGED, state: snapshot() }).catch(() => undefined);

@@ -13,7 +13,7 @@ import type { ToolContext } from "./tools.ts";
 export type HttpSource = NonNullable<Extract<OperationRule["match"], { kind: "http" }>["source"]>;
 export type Operation =
   | { kind: "command"; executable: string; argv?: string[]; cwd?: string }
-  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; tunnel?: boolean }
+  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; redactedBodyPaths?: string[]; tunnel?: boolean }
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
 export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string };
@@ -120,6 +120,8 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
     if (op.tunnel && (m.methods || m.pathRegex || m.body)) return undefined;
     if ((m.methods && !m.methods.some(v => v.toUpperCase() === op.method.toUpperCase())) ||
         (m.pathRegex && !matches(m.pathRegex, u.pathname))) return false;
+    // 遮盖父字段后其子路径也未知，不能当作“不匹配”继续放行。
+    if (m.body && op.redactedBodyPaths?.some(path => m.body!.jsonPath === path || m.body!.jsonPath.startsWith(path + ".") || m.body!.jsonPath.startsWith(path + "["))) return undefined;
     if (m.body && op.bodyTruncated) return undefined;
     return !m.body || jsonMatches(op.body, m.body);
   }

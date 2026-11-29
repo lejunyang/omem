@@ -1,3 +1,4 @@
+import { redactBody } from "../remote/redact.ts";
 /**
  * Command rules (docs/v2/command-gate.md): before an agent's process runs a protected command, a
  * wrapper of the same name in front of its PATH asks omem (`POST /api/command-gate`), which lets
@@ -534,10 +535,10 @@ type GateContext = Partial<OperationGrant> & {
 
 type BrowserGrant = {
   browserId: string; method: string; host: string; path: string; rule: string;
-  requestKey: string; rulesVersion: string; allowRule: OperationRule;
+  body?: string; reason?: string; requestKey: string; rulesVersion: string; allowRule: OperationRule;
 };
-export type BrowserCheck = { browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
-export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string };
+export type BrowserCheck = { body?: string; browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
+export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; rule?: string; skill?: string; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string };
 
 /** Gate requests waiting for an ask's answer (in this process). */
 const waiting = new Map<string, Set<(a: Ask) => void>>();
@@ -729,23 +730,26 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   const url = new URL(op.url);
   const rules = currentRules(app);
   const rulesVersion = digest(rules.map(r => [r.id, r.revision]));
-  if (action === "unavailable") return { decision: "deny", reason: "rule", message: "正文已截断，无法核对这条请求体规则" };
+  // 原值留在浏览器：字段未知须单次审批，在场和记住规则都不能跳过它。
+  const maskedRule = action === "unavailable" && !!op.redactedBodyPaths?.length && !op.bodyTruncated;
+  const finish = (value: Decision): Decision => ({ ...value, ...(rule && { rule: rule.title ?? rule.id }), ...(rule?.scope?.skill && { skill: check.skill }) });
+  if (action === "unavailable" && !maskedRule) return finish({ decision: "deny", reason: "rule", message: "正文已截断，无法核对这条请求体规则" });
   if (check.askId) {
     const row = one<{ context: string; status: string; approved: number }>(app.db, "select context,status,approved from asks where id=?", check.askId);
     const grant = row && (safeJson(row.context) as GateContext);
     if (!grant?.browser || grant.browser.requestKey !== check.requestKey || grant.expiresAt <= now()
         || row?.status === "cancelled" || (row?.status === "answered" && !row.approved))
-      return { decision: "deny", reason: "approval", message: "这个请求的审批已拒绝、失效或不匹配" };
-    if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
-    if (row!.status === "pending") return { decision: "pending", reason: "approval", askId: check.askId };
+      return finish({ decision: "deny", reason: "approval", message: "这个请求的审批已拒绝、失效或不匹配" });
+    if (action === "deny") return finish({ decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" });
+    if (row!.status === "pending") return finish({ decision: "pending", reason: "approval", askId: check.askId });
     const remembered = rule?.id === grant.browser.allowRule.id && action === "allow";
     if ((!remembered && grant.browser.rulesVersion !== rulesVersion) || !useGrant(app, check.askId, null))
-      return { decision: "deny", reason: "approval", message: "规则已变化或一次授权已使用" };
-    return { decision: "allow", reason: "approval" };
+      return finish({ decision: "deny", reason: "approval", message: "规则已变化或一次授权已使用" });
+    return finish({ decision: "allow", reason: "approval" });
   }
-  if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
-  if (rule && action === "allow") return { decision: "allow", reason: "rule" };
-  if (check.present && !(action === "approve" && rule?.whenPresent === "ask")) return { decision: "allow", reason: "presence" };
+  if (action === "deny") return finish({ decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" });
+  if (rule && action === "allow") return finish({ decision: "allow", reason: "rule" });
+  if (!maskedRule && check.present && !(action === "approve" && rule?.whenPresent === "ask")) return finish({ decision: "allow", reason: "presence" });
   const command = requestLine(op);
   const index = rule ? rules.indexOf(rule) : -1;
   const approverRule: CommandRule = { command, args: "", note: rule?.title ?? rule?.id ?? "未配置放行规则",
@@ -760,12 +764,13 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
       pathRegex: "^" + url.pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", body: match?.body },
   };
   const browser = { browserId: check.browserId, requestKey: check.requestKey, rulesVersion, method: op.method,
-    host: url.host, path: url.pathname, rule: approverRule.note, allowRule };
+    host: url.host, path: url.pathname, rule: approverRule.note,
+    body: redactBody(check.body ?? JSON.stringify(op.body))?.slice(0, 4000), reason: maskedRule ? "规则匹配字段已遮盖，需要本人批准" : rule ? "按操作规则审批" : "没见过的写接口", allowRule };
   const ask = await openAsk(app, { runId: ctx.runId, key: check.requestKey, chain: check.browserId, command, args: [], cwd: page,
     rule: approverRule, index, approver, reason: "", grant: { browser, member: OWNER, kind: "http", ruleId: rule?.id ?? "",
-      revision: rule?.revision ?? 0, runKey: check.requestKey, ownerChoices: approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app, "main"))
+      revision: rule?.revision ?? 0, runKey: check.requestKey, ownerChoices: !maskedRule && approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app, "main"))
         && rules.length < 200 && operationRuleSchema.safeParse(allowRule).success } });
-  return { decision: "pending", reason: rule ? "rule" : "default", askId: ask.id, message: "在等本人批准" };
+  return finish({ decision: "pending", reason: rule ? "rule" : "default", askId: ask.id, message: "在等本人批准" });
 }
 
 async function openAsk(

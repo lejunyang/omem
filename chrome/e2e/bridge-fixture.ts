@@ -102,7 +102,7 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
       if (url.pathname === "/api/browser/bridge/judge") {
         const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
         if (disconnected || input.url.endsWith("/offline")) return json({ error: "测试断线" }, 503);
-        if (input.url.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
+        if (new URL(input.url).pathname.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
         if (input.askId) {
           const answer = asks.get(input.askId);
           if (answer?.approved !== undefined) return json({ decision: answer.approved ? "allow" : "deny", reason: "approval" });
