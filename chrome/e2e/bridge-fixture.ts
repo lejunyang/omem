@@ -23,13 +23,14 @@ async function jsonBody(req: IncomingMessage, allowText = false) {
   const text = Buffer.concat(chunks).toString() || "{}";
   try { return JSON.parse(text); } catch (error) { if (allowText) return text; throw error; }
 }
-export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean } = {}) {
+export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean } = {}) {
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
   const judges: JudgeInput[] = [];
   const hellos: unknown[] = [];
   const writes: string[] = [];
   const writeBodies: unknown[] = [];
+  const writeHeaders: IncomingMessage["headers"][] = [];
   const events: string[] = [];
   const writeResults: { path: string; taskIds: string[] }[] = [];
   const redirectResults: { path: string; taskIds: string[] }[] = [];
@@ -43,6 +44,10 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
     id: operationName, label: operationName, match: { method: "POST", path: "/write/pending", operationName },
     variants: [{ id: "patched", label: "透传后改", delayMs: i === 0 ? 1800 : 6000, patch: { patched: true } }],
   }));
+  if (options.redirectMock) mockSet.content.interfaces = [{
+    id: "redirect", label: "跳转透传", match: { method: "POST", path: "/redirect/:status" },
+    variants: [{ id: "real", label: "真实", passthrough: true, delayMs: options.delayMs }],
+  }];
   let origin = "";
   let disconnected = false;
   const server = createServer(async (req, res) => {
@@ -82,7 +87,7 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
       }
       if (url.pathname.startsWith("/write/")) {
-        writeBodies.push(await jsonBody(req, true));
+        writeBodies.push(await jsonBody(req, true)); writeHeaders.push(req.headers);
         writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname);
         if (options.writeDelayMs) await new Promise(r => setTimeout(r, options.writeDelayMs));
         if (res.destroyed) return;
@@ -116,7 +121,7 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, judges, hellos, writes, writeBodies, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, results, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     task(kind: BrowserTask["kind"], tabId?: number, args: Record<string, unknown> = {}, ms = 20_000) {
       const task: BrowserTask = { kind, taskId: randomUUID(), runId: "test-run", tabId, args: { origin, ...args }, expiresAt: Date.now() + ms }; queue.push(task); return task;
     }, async close() { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }

@@ -4,6 +4,7 @@ import type { BodyTap } from "./hook-bodies.ts";
 import type { HookEngine } from "./hook-mock-engine.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { sendHookRequest } from "./hook-send.ts";
+import { readXhrResponse } from "./hook-xhr-response.ts";
 
 interface XhrMeta {
   method: string;
@@ -123,17 +124,18 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
           controller.abort();
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
+          xhr.dispatchEvent(new ProgressEvent("loadstart")); controller.signal.throwIfAborted();
           const real = () => sendHookRequest(nativeFetch, meta.url, {
               method: meta.method, headers: meta.headers, body: body as BodyInit | null,
               credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
             }, meta.method, permit, scope);
           const { response, mocked, patchMiss } = entry ? await engine.execute(entry, request, real, controller.signal)
             : { response: await real(), mocked: false, patchMiss: false };
-          const bytes = await response.arrayBuffer();
+          const { bytes, text } = await readXhrResponse(xhr, response, controller.signal);
           controller.signal.throwIfAborted();
           meta.mocked = mocked;
           if (mocked) mark(meta.method, meta.url);
-          const result = { status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(bytes) };
+          const result = { status: response.status, headers: Object.fromEntries(response.headers), body: text };
           release();
           if (entry) engine.report(entry, request, true, patchMiss);
           finish(xhr, response.statusText, response.url, result, bytes);
@@ -144,8 +146,6 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         } finally { clearTimeout(timer); release(); }
         return;
       }
-      await permit?.sending();
-      permit?.assert();
       scope?.assert();
       // 原生 XHR 的完成由 loadend 确认；发起 send 不能提前结束后台的请求跟踪。
       controller.signal.removeEventListener("abort", stopped); controllers.delete(xhr);
@@ -174,7 +174,10 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     define("status", result.status);
     define("statusText", statusText);
     define("responseURL", url);
-    define("responseText", result.body);
+    Object.defineProperty(xhr, "responseText", { configurable: true, get: () => {
+      if (xhr.responseType !== "" && xhr.responseType !== "text") throw new DOMException("responseText 只适用于文本响应", "InvalidStateError");
+      return result.body;
+    } });
     define("response", bytes && xhr.responseType === "arraybuffer" ? bytes : bytes && xhr.responseType === "blob" ? new Blob([bytes], { type: lookup.get("content-type") }) : convertBody(result.body, xhr.responseType, lookup.get("content-type") ?? ""));
     Object.defineProperty(xhr, "getAllResponseHeaders", { configurable: true, value: () => headerLines.join("\r\n") + (headerLines.length ? "\r\n" : "") });
     Object.defineProperty(xhr, "getResponseHeader", { configurable: true, value: (name: string) => lookup.get(String(name).toLowerCase()) ?? null });

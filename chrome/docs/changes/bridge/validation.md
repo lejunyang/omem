@@ -1,5 +1,14 @@
 # 验证记录
 
+## 任务异步 XHR 的重定向与响应语义（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、75 文件 534 项单测、构建通过，零失败、零跳过。首跑在移除原生分支中已不可能存在的许可调用后通过；发送入口六项单测覆盖发送确认期间撤销、四种写方法的跳转与无任务参数保留。
+- **定向浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-redirect.e2e.test.ts bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/XHR重定向与语义.json"`：2 文件 16 项通过，零失败、零跳过。fetch、普通 XHR 与 Mock 透传 XHR 分别测试立即及延迟 4 秒的 307 / 308，原地址一次、新地址零收件、原任务失败；无任务仍正常跟随。文本 / JSON / ArrayBuffer / Blob、响应头、下载事件、页面凭据、请求头、实例复用、timeout、abort 与五种不支持语义的发送前拒绝通过。完整回归另检查 Mock 的实际命中记录。
+- **完整浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/扩展完整回归.json"`：31 文件 83 项通过，零失败、零跳过，耗时 462 秒。包括原有 71 项、新增 XHR 重定向与语义，以及合并后 fetch / XHR 六种撤销零收件、同址并发换页、单笔换页、Mock / 录制 / 判定共存、真实 omem 接口和 worker 恢复。
+- **独立拒绝条件**：`pnpm --filter omem-chrome run test:e2e -- bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/XHR独立拒绝条件回归.json"`：1 文件 4 项通过，零失败、零跳过。五种拒绝项各用新实例，避免前一个 upload 标记掩盖其余条件；响应类型仍复用实例核对清理。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 90 项通过，零失败、零跳过。
+- **边界**：任务内使用过 upload API 的 XHR 实例、open 显式凭据、overrideMimeType、文档响应和 XML 文档正文直接拒绝；页面普通异步 XHR 及 Mock 透传共享取消和重定向保护。操作窗口仍为任务全程加最后一步后的 2.5 秒，CDP 开启拒绝任务。没有新增权限、消息或 storage 键；真实账号、日常浏览器和 Windows 未验，根目录全量测试按交办要求未跑。
+
 ## 同址歧义请求保留完成错误（2026-11-30）
 
 - **失败复现**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/歧义完成错误修复前.json"`：11 通过、2 失败。旧页错误早于、晚于 documentLeft 都提前清空两笔歧义记录。
