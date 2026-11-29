@@ -22,6 +22,7 @@ type SupervisorState = {
   branchHeads?: [string, string][];
   pausedEvents?: WakeEvent[];
   briefAsk?: string; cardId?: string; lastPush?: string; pendingPush?: string; pendingHighlights?: string[]; lastReport?: string;
+  reportedAt?: string;
 };
 
 export function supervisorState(app: App, id: string): SupervisorState {
@@ -85,11 +86,15 @@ export function scheduleSupervisorTimer(app: App, task: LongTask, purpose: "chec
 }
 
 // The lane and parent edges both have indexes; never enumerate the installation's run history.
-const workers = `with recursive task as (select id,source_kind,source_id,status from long_tasks where id=?), related(id) as (
+const workers = `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as (
   select id from runs where lane=?
   union select r.id from task t join runs r on json_extract(r.input,'$.longTaskId')=t.id
     where r.kind='code' and json_extract(r.input,'$.longTaskId') is not null
   union select r.id from task t join runs r on r.id=t.source_id where t.source_kind='code'
+  -- A study's fix delegations started while it is followed (the queue, the flow's “改”, the page): their first
+  -- round has no parent to inherit the task from. Older ones count from their first round started since.
+  union select r.id from task t join study_findings f indexed by study_findings_item on f.item_id=t.source_id and f.work_id is not null
+    join runs r on r.id=f.work_id and r.created_at>=t.created_at where t.source_kind='study'
   union select r.id from task t join runs r on r.parent_id=t.source_id
     where t.source_kind='agentWork' and r.kind='agent' and json_extract(r.input,'$.agentWorkId')=t.source_id
   union select child.id from related cross join runs child indexed by runs_parent on child.parent_id=related.id
@@ -108,6 +113,19 @@ export function supervisorRounds(app: App, task: LongTask, rootId?: string) {
     from workers where charged`, task.id, laneOf(task.id), rootId ?? null, rootId ?? null)!;
 }
 
+/**
+ * Hours spent on the task: the run time of the follow-up's own rounds and of the work it follows, since it started.
+ * Waiting (for the owner, a slot, the next night) costs nothing, so a study followed over days is not out of time
+ * by the same evening. Runs side by side each count.
+ */
+export function supervisorHours(app: App, task: LongTask) {
+  const row = one<{ ms: number | null }>(app.db, workers + `
+    select sum(max(0, (julianday(coalesce(r.finished_at, ?)) - julianday(max(r.started_at, t.created_at))) * 86400000)) ms
+    from related cross join runs r on r.id=related.id cross join task t
+    where r.kind in ('agent','code','review','supervise') and r.started_at is not null`, task.id, laneOf(task.id), now());
+  return (row?.ms ?? 0) / 3600_000;
+}
+
 export function supervisorUsage(app: App, task: LongTask) {
   // Providers emit cumulative split token counts; use the last such event for each run.
   return all<{ kind: string; tokens: number }>(app.db, workers + `
@@ -119,8 +137,12 @@ export function supervisorUsage(app: App, task: LongTask) {
     group by 1`, task.id, laneOf(task.id));
 }
 
+/**
+ * `lastProgress`: the work moved (run events, tasks, checkpoints, the study's trials and findings). `lastChange` adds
+ * the study flow's own bookkeeping, which also moves while nothing is done, so only an active task is woken for it.
+ */
 export function supervisorFacts(app: App, task: LongTask) {
-  return one<{ active: number; rounds: number; total: number; done: number; openItems: number; pendingQuestions: number; lastChange: string | null }>(app.db, workers + `, study as (
+  const row = one<{ active: number; rounds: number; total: number; done: number; openItems: number; pendingQuestions: number; lastProgress: string; flowChange: string }>(app.db, workers + `, study as (
       select ended_at,round_closed_at,next_round_at,updated_at from item_flows
       where item_id in (select source_id from task where source_kind='study' and status not in ('done','ended'))
     ), items as (
@@ -136,8 +158,13 @@ export function supervisorFacts(app: App, task: LongTask) {
       count(case when open then 1 end) openItems,
       max(coalesce(max(updated_at),''),coalesce((select max((select at from run_events e where e.run_id=w.id order by seq desc limit 1)) from workers w),''),
         coalesce((select max(created_at) from code_checkpoints where work_id in (select id from workers)),''),
-        coalesce((select updated_at from study),'')) lastChange
+        coalesce((select max(updated_at) from study_findings indexed by study_findings_item where item_id in (select source_id from task where source_kind='study')),''),
+        coalesce((select max(updated_at) from study_trials indexed by study_trials_item where item_id in (select source_id from task where source_kind='study')),'')) lastProgress,
+      coalesce((select updated_at from study),'') flowChange
     from items`, task.id, laneOf(task.id), task.id)!;
+  const { flowChange, ...facts } = row;
+  const lastChange = [facts.lastProgress, flowChange].sort().at(-1) || null;
+  return { ...facts, lastChange };
 }
 
 export async function checkSupervisorTimer(app: App, id: string, purpose: string) {
@@ -157,8 +184,13 @@ export async function checkSupervisorTimer(app: App, id: string, purpose: string
   const due = Date.parse(state.lastWake ?? task.createdAt) + interval;
   if (Date.now() >= due) {
     const facts = supervisorFacts(app, task);
-    if (facts.active && facts.lastChange && facts.lastChange > (state.lastWake ?? task.createdAt))
+    const woke = state.lastWake ?? task.createdAt;
+    // Idle (coding stopped, the study between rounds): what moved since its last report, not what it did itself.
+    const seen = [woke, state.reportedAt ?? ""].sort().at(-1)!;
+    if (facts.active && facts.lastChange && facts.lastChange > woke)
       wakeSupervisor(app, id, "定时检查发现新的运行事件、提交或修改项变化", { immediate: true });
+    else if (!facts.active && facts.lastProgress && facts.lastProgress > seen)
+      wakeSupervisor(app, id, "定时检查：工作停下来了，或研究有新的试验和发现", { immediate: true });
   }
   scheduleSupervisorTimer(app, task, "check", new Date(Math.max(due, Date.now() + interval)).toISOString());
   return { quiet: true };
@@ -203,6 +235,26 @@ async function ensureTopic(app: App, task: LongTask) {
   if (!thread.channel.startsWith("lark") || thread.key?.includes("#") || !thread.parentId) return;
   const anchor = thread.settings.lastMessageId;
   if (anchor) await (await import("./inbox.ts")).deliverToThread(app, task.threadId, `跟进中 · ${task.goal}`, { openTopicFrom: anchor });
+}
+
+/** A followed study's findings that wait on a decision: judged, handed over to be fixed, or neither yet. */
+function studyFindingsBrief(app: App, task: LongTask) {
+  if (task.sourceKind !== "study") return [];
+  const rows = all<{ kind: string; state: string; queued: number; n: number }>(app.db, `select kind, state, fix_queued_at is not null queued, count(*) n
+    from study_findings indexed by study_findings_item where item_id=? and fixed_at is null and work_id is null and state in ('new','confirmed')
+    group by 1,2,3`, task.sourceId);
+  const kinds: Record<string, string> = { defect: "缺陷", gap: "缺口", idea: "想法" };
+  const count = (pick: (r: typeof rows[number]) => boolean) => {
+    const picked = rows.filter(pick), total = picked.reduce((n, r) => n + r.n, 0);
+    const by = Object.entries(kinds).map(([k, label]) => [label, picked.filter(r => r.kind === k).reduce((n, r) => n + r.n, 0)] as const).filter(([, n]) => n);
+    return total ? `${total} 条（${by.map(([label, n]) => label + " " + n).join("、")}）` : "";
+  };
+  const lines = [
+    count(r => r.state === "new") && `待判定：${count(r => r.state === "new")}`,
+    count(r => r.state === "confirmed" && !r.queued) && `已认可、还没交给改：${count(r => r.state === "confirmed" && !r.queued)}`,
+    count(r => !!r.queued) && `排队等改：${count(r => !!r.queued)}`,
+  ].filter(Boolean) as string[];
+  return lines.length ? ["# 研究的发现（read_ledger 读全文）", ...lines] : [];
 }
 
 export async function runSupervisor(ctx: RunContext) {
@@ -262,6 +314,12 @@ export async function runSupervisor(ctx: RunContext) {
       const plans = (await import("./supervisor-report.ts")).plansForOwner(app, task);
       return plans.length ? ["# 等本人确认的方案（卡片已在话题里，你不能替本人确认，报告里照实写在等谁）", ...plans.map(p => `${p.id} ${p.title}（交办 ${p.root}）`)] : [];
     })(),
+    ...await (async () => {
+      const waiting = (await import("./supervisor-report.ts")).deliveriesForOwner(app, task);
+      return waiting.length ? ["# 等本人确认推送的交付（评审已通过；推送由本人定。核对后在 askOwner 合成一问，deliveries 填这些 ask id）",
+        ...waiting.map(d => `${d.id} ${d.title}（交办 ${d.runId}）`)] : [];
+    })(),
+    ...studyFindingsBrief(app, task),
     `当前状态：${task.status}；上轮阶段：${state.stage ?? "起草任务书"}。`,
   ].join("\n\n");
   const previous = state.session;

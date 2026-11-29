@@ -6,7 +6,7 @@ import { HttpError, now, truncate, webLink } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "./runs.ts";
-import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorUsage, supervisorState } from "./supervisor.ts";
+import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
 import { getThread } from "./threads.ts";
 import type { UiField } from "./ui-blocks.ts";
@@ -21,8 +21,19 @@ export function plansForOwner(app: App, task: LongTask) {
     .filter(p => longTaskForRun(app, p.root)?.id === task.id);
 }
 
+/**
+ * Changes of this task that passed review and wait for the owner to confirm the push (the “交办完成” card). Pushing is
+ * the owner's call: the follow-up checks them and asks once for all; the owner's “confirm” answers each card.
+ */
+export function deliveriesForOwner(app: App, task: LongTask) {
+  return all<{ id: string; run_id: string; question: string }>(app.db, `select id, run_id, question from asks
+    where status='pending' and user_id=? and json_extract(context,'$.handler')='review-done' order by created_at`, task.userId)
+    .filter(a => longTaskForRun(app, a.run_id)?.id === task.id)
+    .map(a => ({ id: a.id, runId: a.run_id, title: (/交办完成：([^*\n]+)/.exec(a.question)?.[1] ?? a.question.split("\n")[0]).trim() }));
+}
+
 export function supervisorProgressText(app: App, task: LongTask, report: Report, facts = supervisorFacts(app, task), usage = supervisorUsage(app, task)) {
-  const hours = Math.max(0, Date.now() - Date.parse(task.createdAt)) / 3600_000;
+  const hours = supervisorHours(app, task);
   const section = (name: string, entries: string[]) => entries.length ? `**${name}**\n${entries.map(text => "- " + text).join("\n")}` : "";
   const status = task.status === "paused" ? "已暂停" : task.status === "ended" ? "已结束" : labels[report.status];
   const brief = task.sourceKind ? [
@@ -30,12 +41,13 @@ export function supervisorProgressText(app: App, task: LongTask, report: Report,
     section("约束", task.brief.constraints), section("必须问本人的事", task.brief.mustAsk),
   ] : [];
   return [task.goal, ...brief, `${report.stage} · ${status}`,
-    `修改项 ${facts.done}/${facts.total} · 工作轮次 ${facts.rounds}/${task.budget.codeRounds} · 用时 ${hours.toFixed(1)}/${task.budget.hours} 小时`,
+    `修改项 ${facts.done}/${facts.total} · 工作轮次 ${facts.rounds}/${task.budget.codeRounds} · 工作用时 ${hours.toFixed(1)}/${task.budget.hours} 小时`,
     usage.length ? "已上报用量：" + usage.map(row => row.kind + " " + row.tokens + " tokens").join(" · ") : "用量待后端上报",
     section("已完成", report.progress.done), section("在做", report.progress.doing), section("下一步", report.progress.next),
     section("目标核对", report.goalCheck), section("跟进的判断与依据", report.decisions.map(d => d.what + "：" + d.why)),
     section("纠偏", report.actions), section("要你定", report.askOwner.map(q => q.question + "（倾向：" + q.prefer + "）")),
     section("等你确认的方案", plansForOwner(app, task).map(p => `[${p.title}](${webLink(app, `#/design/${p.id}`)})：确认后才开始编码，跟进不能替你确认`)),
+    section("等你确认推送的交付", deliveriesForOwner(app, task).map(d => `[${d.title}](${webLink(app, `#/code/${d.runId}?tab=change`)})：评审已通过，确认后推到 origin`)),
   ].filter(Boolean).join("\n\n");
 }
 
@@ -101,12 +113,36 @@ export function sendSupervisorSummary(app: App, task: LongTask) {
 }
 
 function offerOwnerQuestions(app: App, task: LongTask, runId: string, qs: Report["askOwner"]) {
+  const waiting = new Map(deliveriesForOwner(app, task).map(d => [d.id, d]));
+  const label = (q: Report["askOwner"][number]) => q.deliveries?.length
+    ? `${q.question}\n\n${q.deliveries.map(id => `- ${waiting.get(id)?.title ?? id}`).join("\n")}\n\n选「${q.options[0]}」就逐个确认推送到 origin。` : q.question;
   createAsk(app, { runId, userId: task.userId, conversationId: task.threadId,
     question: `「${truncate(task.goal, 80)}」有 ${qs.length} 个问题要你定。`,
-    allowText: false, ui: { submitLabel: "确认选择", fields: qs.map((q, i) => ({ id: `q${i}`, type: "choice", label: q.question,
+    allowText: false, ui: { submitLabel: "确认选择", fields: qs.map((q, i) => ({ id: `q${i}`, type: "choice", label: label(q),
       options: q.options, default: q.prefer, required: true, help: `跟进的判断：建议选「${q.prefer}」。${q.why}` })) },
     context: { handler: "supervisor-questions", longTaskId: task.id, questions: qs, larkApprover: task.userId },
   });
+}
+
+/** The owner chose to push: answer each delivery's own card as they would (“确认并推送”). */
+async function confirmDeliveries(app: App, task: LongTask, ids: string[], by: string) {
+  const { getAsk, answerAsk } = await import("./asks.ts");
+  const done: string[] = [], skipped: string[] = [];
+  for (const id of ids) {
+    let title = id;
+    try {
+      const card = getAsk(app, id);
+      title = (/交办完成：([^*\n]+)/.exec(card.question)?.[1] ?? id).trim();
+      if (card.status !== "pending" || card.handler !== "review-done" || longTaskForRun(app, card.runId)?.id !== task.id) { skipped.push(`${title}（已经处理过）`); continue; }
+      const confirm = card.options.findIndex(o => o.label.startsWith("确认"));
+      if (confirm < 0) { skipped.push(`${title}（卡片上没有确认）`); continue; }
+      await answerAsk(app, id, { by, choice: confirm });
+      done.push(title);
+    } catch (error) {
+      skipped.push(`${title}（${(error as Error).message}）`);
+    }
+  }
+  return [done.length ? `已确认推送：${done.join("；")}` : "", skipped.length ? `没有推送：${skipped.join("；")}` : ""].filter(Boolean).join("\n");
 }
 
 registerAskHandler("supervisor-questions", async (app, ask, context) => {
@@ -127,6 +163,7 @@ registerAskHandler("supervisor-questions", async (app, ask, context) => {
       moved = true;
     }
     choices.push(q.question + "：" + picked + (moved ? "（回答时这一项已经处理过，请按这个选择接着做）" : ""));
+    if (q.deliveries?.length && picked === q.options[0]) choices.push(await confirmDeliveries(app, task, q.deliveries, ask.answeredBy!));
   }
   await changeLongTask(app, task.id, { action: "supplement", text: choices.join("\n") });
 });
@@ -156,6 +193,9 @@ export async function submitSupervisorReport(app: App, runId: string, report: Re
     if (ref && row && (row.state !== "assistant" || JSON.parse(row.origin).questionId !== ref[2]))
       throw new HttpError(400, `askOwner 里的 ${q.questionId}（T${row.seq}）已经处理过，本人回答不了。要本人决定的另一件事（比如给交办追加轮次）不带 questionId 问。`);
   }
+  const waiting = new Set(deliveriesForOwner(app, task).map(d => d.id));
+  for (const id of report.askOwner.flatMap(q => q.deliveries ?? []))
+    if (!waiting.has(id)) throw new HttpError(400, `deliveries 里的 ${id} 不是本任务等本人确认推送的交付，按“等本人确认推送的交付”一节填`);
   const prior = supervisorState(app, task.id);
   const text = withinTx(app.db, () => {
     if (autoDraft && report.brief) {
@@ -171,7 +211,7 @@ export async function submitSupervisorReport(app: App, runId: string, report: Re
         throw new HttpError(409, "仍有运行、修改项、任务书提案或问题待处理");
     }
     saveLongTaskReport(app, task.id, runId, report, text);
-    patchSupervisorState(app, task.id, { lastReport: runId, stage: report.stage });
+    patchSupervisorState(app, task.id, { lastReport: runId, stage: report.stage, reportedAt: now() });
     if (report.brief && !autoDraft) proposeBrief(app, task, runId, report.brief);
     if (report.askOwner.length) offerOwnerQuestions(app, task, runId, report.askOwner);
     return text;

@@ -14,7 +14,7 @@ import { testApp } from "./helpers.ts";
 // Re-measured affected roles after integrating quiet outcomes, change receipts and the new role sections.
 const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number]> = {
   // 实测 2026-11-28：加了“确认跑偏后先停下这一轮再发话”之后。
-  supervisor: ["supervise", 5220, 5220, 2177, 2177],
+  supervisor: ["supervise", 5420, 5420, 2377, 2377],
   "commit-claim": ["commit-claim", 4630, 4735, 2206, 2206],
   // The item-follow role now classifies actual next steps and records their completion conditions.
   "item-follow": ["item-follow", 6004, 6109, 3602, 3602],

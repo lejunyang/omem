@@ -219,8 +219,21 @@ describe("助手的编码交办", () => {
     run(app.db, "update runs set status='done' where id=?", first.id);
     expect(() => queueNextCodeRound(app, chain, "继续", { manual: true })).toThrow(/单个交办/);
     run(app.db, "update long_tasks set budget=json_set(budget,'$.hours',0) where id=?", task.id);
-    expect(() => delegate()).toThrow(/总时长/);
+    expect(() => delegate()).toThrow(/工作时长/);
     expect(all(app.db, "select id from runs where kind='code'")).toHaveLength(1);
+  });
+
+  it("时长预算按干活的时间算：开跟进以来过了两天、没人干活时照样能派", async () => {
+    const { app, task, delegate } = await setup(10);
+    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    run(app.db, "update long_tasks set created_at=?, budget=json_set(budget,'$.hours',1) where id=?", ago(48), task.id);
+    const first = delegate();
+    run(app.db, "update runs set status='done', started_at=?, finished_at=? where id=?", ago(3), ago(2.5), first.id);
+    expect(() => delegate()).not.toThrow();
+    // Two runs side by side both count: half an hour each, plus one still running for 40 minutes.
+    const running = delegate();
+    run(app.db, "update runs set status='running', started_at=? where id=?", ago(0.7), running.id);
+    expect(() => delegate()).toThrow(/1 小时的工作时长/);
   });
 
   it("三次尝试或回退立刻带上原项，普通完成合批", async () => {
