@@ -13,7 +13,7 @@ export const bridgeHtml = `<!doctype html><html><head><meta charset="utf-8"><tit
 <div id="login"></div><script>
 window.writes=[]; window.errors=[];
 window.write=async function(kind){try { const r=await fetch('/write/'+kind,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({value:1,token:'private'})}); window.writes.push(await r.json()); } catch(e){window.errors.push(e.message)} };
-window.xhr=function(){const x=new XMLHttpRequest();x.open('POST','/write/allow');x.setRequestHeader('content-type','application/json');x.onload=()=>window.writes.push(JSON.parse(x.responseText));x.onerror=()=>window.errors.push('xhr error');x.send(JSON.stringify({value:2}))};
+window.xhr=function(kind='allow'){const x=new XMLHttpRequest();x.open('POST','/write/'+kind);x.setRequestHeader('content-type','application/json');x.onload=()=>window.writes.push(JSON.parse(x.responseText));x.onerror=()=>window.errors.push('xhr error');x.send(JSON.stringify({value:2}))};
 const input=document.querySelector('#controlled');let tracked='';const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
 Object.defineProperty(input,'value',{get(){return Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').get.call(this)},set(v){tracked=v;setter.call(this,v)}});
 input.addEventListener('input',()=>{if(input.value!==tracked){tracked=input.value;document.querySelector('#controlled-result').textContent=tracked}});
