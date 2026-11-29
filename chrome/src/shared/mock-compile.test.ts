@@ -41,6 +41,19 @@ it("按场景、维度、开关、流程、临时覆盖选变体，过期覆盖�
   expect(compile({ ...done, overrides: { orders: { id: "draft", label: "试用", body: false } } })[0].variant.body).toBe(false);
 });
 
+it("同层后声明的开关胜出，命中原因随开关和维度选择更新", () => {
+  const data = content();
+  data.switches.push({ id: "retry", label: "重试", variants: { orders: "review" } });
+  const selection = { scene: "seller", switches: { retry: true } };
+  expect(compile(selection, data)[0]).toMatchObject({ variant: { id: "review" }, reason: { kind: "switch", id: "retry" } });
+  expect(compile({ ...selection, switches: { retry: false } }, data)[0]).toMatchObject({
+    variant: { id: "offline" }, reason: { kind: "switch", id: "error" },
+  });
+  expect(compile({ ...selection, switches: { retry: false, error: false } }, data)[0]).toMatchObject({
+    variant: { id: "member" }, reason: { kind: "dimension", id: "account", value: "user" },
+  });
+});
+
 it("跨集同名接口各取自己的变体，重叠请求按集顺序，窄匹配落空再用前集", () => {
   const a = content(), b = content();
   b.interfaces[0].match.query = { view: "b" };
