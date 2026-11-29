@@ -5,6 +5,9 @@ import { registrationSites } from "../shared/bridge-state.ts";
 import { OmemError } from "../shared/omem-client.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { createBridgeJournal } from "./bridge-journal.ts";
+import { replayFailure, replayTaskFields } from "../shared/bridge-replay.ts";
+import { ActuatorError } from "../shared/actuator.ts";
+import { actuatorScene } from "./actuator-page.ts";
 
 export interface TaskControl {
   signal: AbortSignal;
@@ -50,6 +53,13 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     void deps.journal.save().then(() => publish());
   }
   async function deliver(c: BridgeConfig, entry: BridgeJournalEntry) {
+    if (entry.recoverScene) {
+      const text = entry.state.tabId === undefined ? "" : await actuatorScene(entry.state.tabId, c.sites);
+      entry.result!.result!.text = text;
+      entry.state.scene!.text = text;
+      entry.recoverScene = false;
+      await deps.journal.save();
+    }
     try {
       await c.request(BRIDGE_PATH + "/result", { body: { taskId: entry.taskId, ...entry.result }, timeoutMs: 10_000 });
     } catch (error) {
@@ -61,7 +71,8 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   async function accept(c: BridgeConfig, packet: BrowserTask, generation: number) {
     if (deps.journal.entries().some(e => e.taskId === packet.taskId && e.owner === c.owner)) return;
     const state: BridgeTaskState = { taskId: packet.taskId, runId: packet.runId, kind: packet.kind, tabId: packet.tabId,
-      phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [] };
+      phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
+      ...(packet.kind === "replay" && replayTaskFields(packet)) };
     const entry: BridgeJournalEntry = { taskId: packet.taskId, owner: c.owner, expiresAt: packet.expiresAt, state, delivery: "running" };
     await deps.journal.add(entry);
     const abort = new AbortController();
@@ -72,6 +83,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     const checkpoint = async () => {
       abort.signal.throwIfAborted();
       if (generation !== epoch) throw new Error("连接已切换");
+      if (state.kind === "replay" && state.phase === "login") throw new ActuatorError("login", state.message ?? "页面要求登录，回放已停下");
       if (state.phase === "paused" || state.phase === "login") await new Promise<void>((resolve, reject) => {
         // 页面可能并发发出多个待批请求；继续必须唤醒每个等待点，不能覆盖单个回调。
         const resume = () => { abort.signal.removeEventListener("abort", stop); running.waiters.delete(resume); resolve(); };
@@ -89,7 +101,8 @@ export function createBridgeClient(deps: BridgeClientDeps) {
         await update({ phase: "running" });
         entry.result = await deps.execute(packet, { signal: abort.signal, state, update, checkpoint });
       } catch (error) {
-        entry.result = { ok: false, error: (error as Error).message, result: { steps: state.results, stoppedAt: state.steps[state.index]?.id } };
+        entry.result = packet.kind === "replay" ? replayFailure(state, error as Error)
+          : { ok: false, error: (error as Error).message, result: { steps: state.results, stoppedAt: state.steps[state.index]?.id } };
       } finally {
         clearTimeout(timer); active.delete(packet.taskId);
       }
@@ -97,7 +110,8 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       state.message = entry.result.error;
       entry.delivery = "outbox";
       await deps.journal.record({ at: Date.now(), kind: "task", taskId: packet.taskId, runId: packet.runId,
-        description: packet.kind, outcome: entry.result.ok ? "完成" : entry.result.error ?? "失败" });
+        description: packet.kind, outcome: entry.result.ok ? "完成" : entry.result.error ?? "失败",
+        ...(packet.kind === "replay" && { taskKind: "replay", skill: state.skill, scene: state.scene }) });
       publish();
       // 切换连接后保留原归属，不能把旧结果发给新服务器。
       if (config?.owner === c.owner) await deliver(c, entry);
@@ -112,7 +126,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     try {
       if (!connected) {
         await c.request(BRIDGE_PATH + "/hello", { body: { browserId: c.identity.id, name: c.identity.name,
-          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
+          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch", "replay"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
         if (epoch !== generation) return;
         connected = true; publish();
       }
