@@ -13,6 +13,7 @@ function open(index: number): void {
   opened.value = new Set([...opened.value, index]);
 }
 const sign = { same: " ", add: "+", del: "−" } as const;
+// 读屏用的“加：/删：”藏在 1px 的框里（ui-sr-only），标 data-overflow-ok：截图的溢出检查不把它当成被裁掉的字
 const said = { same: "", add: "加：", del: "删：" } as const;
 </script>
 
@@ -22,7 +23,7 @@ const said = { same: "", add: "加：", del: "删：" } as const;
     <template v-for="(segment, index) in segments" :key="index">
       <button v-if="segment.type === 'fold' && !opened.has(index)" type="button" class="ui-diff-fold" @click="open(index)">{{ segment.count }} 行没变 · 展开</button>
       <div v-for="(line, at) in segment.lines" v-else :key="at" class="ui-diff-line" :class="`is-${line.kind}`">
-        <span class="ui-diff-sign" aria-hidden="true">{{ sign[line.kind] }}</span><span class="ui-sr-only">{{ said[line.kind] }}</span><span>{{ line.text }}</span>
+        <span class="ui-diff-sign" aria-hidden="true">{{ sign[line.kind] }}</span><span class="ui-sr-only" data-overflow-ok>{{ said[line.kind] }}</span><span>{{ line.text }}</span>
       </div>
     </template>
   </div>

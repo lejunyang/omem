@@ -1,12 +1,10 @@
 import { installGateBridge } from "./gate-bridge.ts";
 // 页面桥：ISOLATED world 内容脚本，和页面钩子成对注册（只在已授权站点）。
-// 读 storage 里的 Mock 规则交给钩子；规则变了重发；把「JS 修改响应」和「已 Mock」转给后台。
+// 从后台取 Mock 集的编译结果交给钩子；变了重发；把脚本变体和「已 Mock」转给后台。
 import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
 import { readProjectRuntime, reproductionParam } from "../shared/mock-session.ts";
 import { createMockScriptRequest } from "../shared/mock-script.ts";
 import { CDP_MODE_STORAGE_KEY } from "../shared/cdp-mode.ts";
-import { getStorageItems } from "../shared/extension-storage.ts";
-import { normalizeMockGroups, normalizeMockRules, MOCK_GROUP_STORAGE_KEY, MOCK_RULE_STORAGE_KEY } from "../shared/mock-rules";
 import {
   HOOK_EVENT_BODY,
   HOOK_EVENT_RECORDING,
@@ -29,7 +27,6 @@ function installBridge(): void {
   if (target.__omemPageBridge) return;
   target.__omemPageBridge = true;
   installGateBridge();
-  let payload: string | null = null;
   let query = 0;
   let engine: MockEnginePayload | undefined;
   let revision = 0;
@@ -102,18 +99,9 @@ function installBridge(): void {
     void chrome.runtime.sendMessage({ type: "omem-record:hook-body", json }).catch(() => undefined);
   });
 
-  async function loadRules(): Promise<void> {
-    const items = await getStorageItems(chrome.storage.local, [MOCK_RULE_STORAGE_KEY, MOCK_GROUP_STORAGE_KEY]);
-    const groups = normalizeMockGroups(items[MOCK_GROUP_STORAGE_KEY]);
-    const enabledGroups = new Set(groups.filter((group) => group.enabled).map((group) => group.id));
-    const rules = normalizeMockRules(items[MOCK_RULE_STORAGE_KEY]).filter((rule) => rule.enabled && enabledGroups.has(rule.groupId));
-    const next: HookRulesPayload = { rules, groups, scriptBridge: true };
-    payload = JSON.stringify(next);
-    push();
-  }
-
   function push(): void {
-    if (payload) document.dispatchEvent(new CustomEvent(HOOK_EVENT_RULES, { detail: JSON.stringify({ ...JSON.parse(payload), engine }) }));
+    const next: HookRulesPayload = { engine };
+    if (engine) document.dispatchEvent(new CustomEvent(HOOK_EVENT_RULES, { detail: JSON.stringify(next) }));
   }
 
   // 两段脚本都在 document_start，但先后不保证：钩子先到时它发 ready，桥收到后补发规则。
@@ -148,9 +136,8 @@ function installBridge(): void {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && CDP_MODE_STORAGE_KEY in changes) void syncRecording();
-    if (area === "local" && (MOCK_RULE_STORAGE_KEY in changes || MOCK_GROUP_STORAGE_KEY in changes)) void loadRules();
   });
 
-  void loadEngine().finally(loadRules);
+  void loadEngine();
   void syncRecording();
 }

@@ -1,274 +1,14 @@
 /*
  * DevTools 面板里还没换成 shared/ui 的旧样式（设计说明 chrome/docs/changes/surfaces/design.md 第 11 节）。
  * token 由 shared/ui/base.css 提供（面板先引它），这里不再起别名；新页面的版式写在 panel-pages.css。
- * 留着的有四块，各自标了谁在用；那一块的界面换成新组件以后，整块删掉：
- *   1. 旧控件（.button、.filter-input、.preset-select……）：Mock 页（MockManagerPanel）；居中模拟器已换成新组件，不再引这个文件
- *   2. Mock 页：MockManagerPanel 和它的对话框，这批不改，等 Mock 新模型的编辑界面
+ * 留着的有三块，各自标了谁在用；那一块的界面换成新组件以后，整块删掉（旧的 Mock 页和它的旧控件已经随新编辑器删了）：
+ *   2. 资源搜索借用的几个小标题样式（名字还带 mock- 前缀，是从旧 Mock 页沿用来的）
  *   3. 资源搜索：布局沿用，控件已换成新组件
  *   4. 网络页的请求表、详情、JSON 树、右键菜单：数据和虚拟列表这批不重写，只换了 token
  */
 
-/* ---------- 1. 旧控件：Mock 页在用 ---------- */
-.filter-input,
-.preset-select {
-  min-width: 0;
-  height: 28px;
-  padding: 4px 8px;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  outline: none;
-  transition: border-color 0.12s, box-shadow 0.12s;
-}
+/* ---------- 2. 资源搜索借用的小标题（从旧 Mock 页沿用的名字） ---------- */
 
-.filter-input:focus,
-.preset-select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.filter-input::placeholder {
-  color: var(--muted);
-}
-
-/* 原生下拉去掉系统外观，统一成和输入框一样的样子 */
-.preset-select {
-  appearance: none;
-  padding-right: 24px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2380858d' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  cursor: pointer;
-}
-
-.filter-input.is-invalid {
-  border-color: var(--danger);
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex-shrink: 0;
-  height: 28px;
-  min-width: max-content;
-  padding: 4px 10px;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
-}
-
-.button:hover {
-  background-image: linear-gradient(var(--hover), var(--hover));
-}
-
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.button:disabled:hover {
-  background-image: none;
-}
-
-.button.is-active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-}
-
-.button-icon {
-  padding: 4px 8px;
-}
-
-.button-danger:hover:not(:disabled) {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-/* ---------- 2. Mock 页（MockManagerPanel.vue）：原样留着 ---------- */
-.mock-panel {
-  container-type: inline-size;
-  display: grid;
-  gap: 10px;
-  width: 100%;
-  max-width: 100%;
-  max-height: 44vh;
-  padding: 10px;
-  overflow: auto;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.mock-manager-layout {
-  display: grid;
-  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
-  gap: 10px;
-  min-width: 0;
-}
-
-.mock-group-sidebar,
-.mock-rule-pane,
-.mock-group-detail {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-
-.mock-group-sidebar {
-  position: relative;
-  align-content: start;
-  padding: 8px;
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.mock-group-sidebar-header,
-.mock-group-row,
-.mock-group-detail-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.mock-group-sidebar-header {
-  justify-content: space-between;
-}
-
-.mock-group-header-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.mock-group-sidebar-header .mock-group-toggle-button {
-  display: none;
-}
-
-.mock-group-icon-list {
-  display: none;
-}
-
-.mock-group-list {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.mock-group-row {
-  flex-wrap: nowrap;
-  width: 100%;
-  padding: 6px;
-  text-align: left;
-  background: var(--panel);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.mock-group-row.is-active {
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  background: var(--accent-soft);
-}
-
-.mock-group-row .button-icon {
-  display: grid;
-  flex: 0 0 28px;
-  place-items: center;
-  width: 28px;
-  padding: 0;
-}
-
-.mock-group-row-text {
-  display: grid;
-  flex: 1 1 96px;
-  min-width: 0;
-}
-
-.mock-group-row-text strong,
-.mock-group-row-text span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mock-group-row-text span {
-  color: var(--muted);
-}
-
-.mock-group-enabled,
-.mock-group-status {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  background: var(--danger);
-  border-radius: 999px;
-}
-
-.mock-group-enabled.is-enabled,
-.mock-group-status.is-enabled {
-  background: var(--ok);
-}
-
-.mock-group-avatar {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  color: #ffffff;
-  background: color-mix(in srgb, var(--accent) 80%, #000000 8%);
-  border: 2px solid transparent;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.mock-group-avatar.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
-.mock-group-status {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--sunken);
-}
-
-.mock-rule-pane {
-  align-content: start;
-}
-
-.mock-group-detail {
-  padding: 8px;
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.mock-group-detail-grid {
-  align-items: end;
-}
-
-.mock-group-detail-grid .builder-field-wide {
-  flex: 1 1 280px;
-}
-
-.mock-panel-header,
-.mock-rule-title,
 .mock-section-header {
   display: flex;
   flex-wrap: wrap;
@@ -280,60 +20,10 @@
 
 .mock-section-header {
   justify-content: space-between;
-}
-
-.mock-field-title {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: flex-start;
-  min-height: 28px;
-}
-
-.mock-panel-summary {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.mock-panel-header strong {
-  flex: 0 0 auto;
-  margin-right: 8px;
 }
 
 .mock-empty {
   color: var(--muted);
-}
-
-.mock-rule-card {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--sunken);
-}
-
-.mock-rule-draft {
-  border-style: dashed;
-  border-color: var(--accent);
-}
-
-.mock-rule-draft .mock-rule-title {
-  justify-content: flex-start;
-}
-
-.mock-rule-title .filter-input {
-  flex: 1 1 240px;
-  max-width: 480px;
-}
-
-.mock-matcher-input {
-  width: 100%;
-  max-width: 100%;
 }
 
 /* ---------- 3. 资源搜索（ResourceSearchPanel.vue）：布局沿用 ---------- */
@@ -543,121 +233,13 @@
   white-space: pre;
 }
 
-/* Mock 页在窄面板里把组列表收成头像 */
-@container (max-width: 720px) {
-  .mock-manager-layout {
-    grid-template-columns: 48px minmax(0, 1fr);
-  }
-
-  .mock-manager-layout.is-group-menu-expanded {
-    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
-  }
-
-  .mock-group-sidebar {
-    justify-items: center;
-    padding: 6px 4px;
-  }
-
-  .mock-manager-layout.is-group-menu-expanded .mock-group-sidebar {
-    justify-items: stretch;
-    padding: 8px;
-  }
-
-  .mock-group-sidebar-header,
-  .mock-group-list {
-    display: none;
-  }
-
-  .mock-group-icon-list {
-    display: grid;
-    gap: 8px;
-    justify-items: center;
-  }
-
-  .mock-group-avatar {
-    width: 34px;
-    height: 34px;
-  }
-
-  .mock-group-status {
-    width: 12px;
-    height: 12px;
-  }
-
-  .mock-manager-layout.is-group-menu-expanded .mock-group-icon-list {
-    display: none;
-  }
-
-  .mock-manager-layout.is-group-menu-expanded .mock-group-sidebar-header {
-    display: flex;
-    width: 100%;
-  }
-
-  .mock-manager-layout.is-group-menu-expanded .mock-group-sidebar-header .mock-group-toggle-button {
-    display: inline-block;
-  }
-
-  .mock-manager-layout.is-group-menu-expanded .mock-group-list {
-    display: grid;
-    width: 100%;
-  }
-}
-
 @media (max-width: 820px) {
   .resource-search-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* ---------- 2. Mock 页（续） ---------- */
-.mock-rule-meta {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.text-ellipsis {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mock-rule-collapsed {
-  padding: 8px;
-  color: var(--muted);
-  background: var(--panel);
-  border: 1px dashed var(--line);
-  border-radius: 6px;
-}
-
-.mock-headers-editor {
-  display: grid;
-  gap: 8px;
-}
-
-.mock-header-row {
-  display: grid;
-  grid-template-columns: minmax(160px, 220px) minmax(220px, 1fr) max-content;
-  gap: 8px;
-  align-items: center;
-}
-
-.code-input {
-  min-height: 96px;
-  padding: 8px;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  resize: vertical;
-}
-
-/* ---------- 筛选语法对话框（FilterSyntaxDialog）和 Mock 页的脚本说明共用 ---------- */
+/* ---------- 筛选语法对话框（FilterSyntaxDialog） ---------- */
 .filter-help {
   display: grid;
   gap: 8px;
@@ -697,65 +279,6 @@
 
 .example-token:hover {
   border-color: var(--accent);
-}
-
-/* ---------- 2. Mock 页（续）：表单和对话框 ---------- */
-.builder-field {
-  display: grid;
-  gap: 4px;
-  color: var(--muted);
-}
-
-.builder-field-wide {
-  min-width: 0;
-}
-
-.builder-check {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  height: 28px;
-  color: var(--muted);
-}
-
-.dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgb(0 0 0 / 28%);
-}
-
-.dialog {
-  display: grid;
-  gap: 12px;
-  width: min(520px, 100%);
-  padding: 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
-}
-
-.dialog-wide {
-  width: min(760px, 100%);
-  max-height: min(80vh, 720px);
-  overflow: auto;
-}
-
-.dialog-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.dialog-filter-help {
-  padding: 0;
-  border-bottom: 0;
 }
 
 .syntax-section {
@@ -1033,20 +556,9 @@
   border-top: 1px solid var(--line);
 }
 
-/* 居中模拟器的主按钮 */
-.button-primary { background: var(--ink); border-color: var(--ink); color: var(--panel); }
-.button-primary:hover { opacity: 0.88; background-image: none; }
-/* Mock 页里还是原生的按钮和勾选框 */
-button:disabled { opacity: .5; cursor: not-allowed; }
-input[type="checkbox"] { accent-color: var(--accent); }
 .request-empty { display: grid; justify-items: center; gap: 10px; padding: 72px 20px; color: var(--muted); text-align: center; }
 .request-empty svg { width: 36px; height: 36px; opacity: .55; margin-bottom: 8px; }
 .request-empty strong { color: var(--ink); font-size: 14px; font-weight: 550; }
-
-.dialog {
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg);
-}
 
 .kv-table td:first-child {
   color: var(--muted);

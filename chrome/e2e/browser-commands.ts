@@ -1,10 +1,12 @@
 import { realBridgeCommands } from "./bridge-real-browser-command.ts";
 import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
+import { mockUiBrowserCommands } from "./mock-ui-browser-commands.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
 import { watchBrowserCommands } from "./watch-browser-commands.ts";
+import { watchUiBrowserCommands } from "./watch-ui-browser-commands.ts";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
@@ -16,15 +18,6 @@ import type { Page, BrowserContext } from "playwright";
 import { openExtensionPanel, showPanelPage } from "./panel-page";
 import { popupBrowserCommands } from "./popup-browser-commands";
 import type { BrowserCommand } from "vitest/node";
-import {
-  DEFAULT_MOCK_GROUP_ID,
-  MOCK_GROUP_STORAGE_KEY,
-  MOCK_RULE_STORAGE_KEY,
-  type MockGroup,
-  type MockRule,
-  normalizeMockGroups,
-  normalizeMockRules
-} from "../src/shared/mock-rules";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
   createUserStateProfile,
@@ -80,41 +73,6 @@ export interface UserStateCookieStorageSyncScenarioResult {
   matchedTabs: number;
   secondTabStorageValue: string | null;
   storageProfileValue: string;
-}
-
-export interface MockPanelScenarioResult {
-  groupName: string;
-  groupPageUrlContains: string;
-  ruleName: string;
-  ruleMatcherQuery: string;
-  reloadedGroupVisible: boolean;
-  reloadedRulePersisted: boolean;
-}
-
-export interface MockJsonBodyScenarioResult {
-  ruleName: string;
-  action: string;
-  responseBody: string;
-  reloadedRulePersisted: boolean;
-}
-
-export interface MockScriptScenarioResult {
-  ruleName: string;
-  action: string;
-  script: string;
-  reloadedRulePersisted: boolean;
-}
-
-export interface MockCancelDraftScenarioResult {
-  draftVisibleBeforeCancel: boolean;
-  draftVisibleAfterCancel: boolean;
-  ruleCount: number;
-}
-
-export interface CdpMockResponseRewriteScenarioResult {
-  outputText: string;
-  responseBody: string;
-  syncOk: boolean;
 }
 
 export interface PanelNetworkPreserveLogScenarioResult {
@@ -184,12 +142,14 @@ export const browserCommands = {
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   ...mockSetsBrowserCommands,
+  ...mockUiBrowserCommands,
   runMockTrial,
   ...diagnosticBrowserCommands,
   ...diagnosticPanelCommands,
   ...adminBrowserCommands,
   ...hereBrowserCommands,
   ...watchBrowserCommands,
+  ...watchUiBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
@@ -655,222 +615,6 @@ export const browserCommands = {
       await firstPage.close();
       await secondPage.close();
     }
-  }),
-  runMockPanelScenario: createPlaywrightCommand(async (context) => {
-    const page = await openCleanMockPanel(context);
-    try {
-      await showPanelPage(page, "mock");
-
-      await page.getByTestId("mock-add-group").click();
-      await page.getByTestId("mock-group-name").fill("E2E Mock 组");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-group-page-url").fill("test-page.html");
-      await blurFocusedElement(page);
-
-      await page.getByTestId("mock-add-rule").click();
-      await page.getByTestId("mock-draft-name").fill("E2E Mock 规则");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-draft-matcher").fill("method:GET url:/fixtures/users.json");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-confirm-draft").click();
-
-      const persisted = await waitForMockRule(page, "E2E Mock 组", "E2E Mock 规则");
-
-      await page.reload();
-      await showPanelPage(page, "mock");
-      const reloadedGroup = page.locator(".mock-group-row").filter({ hasText: "E2E Mock 组" });
-      await reloadedGroup.waitFor();
-      const reloadedGroupVisible = await reloadedGroup.isVisible();
-      const reloadedRulePersisted = Boolean(await findMockRule(page, "E2E Mock 组", "E2E Mock 规则"));
-
-      return {
-        groupName: persisted.group.name,
-        groupPageUrlContains: persisted.group.pageUrlContains,
-        ruleName: persisted.rule.name,
-        ruleMatcherQuery: persisted.rule.matcherQuery,
-        reloadedGroupVisible,
-        reloadedRulePersisted
-      };
-    } finally {
-      await page.close();
-    }
-  }),
-  runMockCancelDraftScenario: createPlaywrightCommand(async (context) => {
-    const page = await openCleanMockPanel(context);
-    try {
-      await showPanelPage(page, "mock");
-
-      await page.getByTestId("mock-add-rule").click();
-      const draftVisibleBeforeCancel = await page.locator(".mock-rule-draft").isVisible();
-      await page.getByTestId("mock-cancel-draft").click();
-      const draftVisibleAfterCancel = await page.locator(".mock-rule-draft").isVisible();
-      const rules = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY));
-
-      return {
-        draftVisibleBeforeCancel,
-        draftVisibleAfterCancel,
-        ruleCount: rules.length
-      };
-    } finally {
-      await page.close();
-    }
-  }),
-  runMockJsonBodyScenario: createPlaywrightCommand(async (context) => {
-    const page = await openCleanMockPanel(context);
-    try {
-      await showPanelPage(page, "mock");
-
-      await page.getByTestId("mock-add-rule").click();
-      await page.getByTestId("mock-draft-name").fill("E2E JSON Mock");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-draft-matcher").fill("method:GET url:/fixtures/users.json");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-draft-action").selectOption("replace-body");
-      const responseBody = JSON.stringify({ users: [{ id: 1, name: "Mocked" }] }, null, 2);
-      await page.getByTestId("mock-draft-response-body").fill(responseBody);
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-confirm-draft").click();
-
-      await waitForExtensionStorage(page, [MOCK_RULE_STORAGE_KEY], (items) =>
-        normalizeMockRules(items[MOCK_RULE_STORAGE_KEY]).some(
-          (rule) => rule.name === "E2E JSON Mock" && rule.action === "replace-body" && rule.responseBody === responseBody
-        )
-      );
-
-      const rule = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY)).find(
-        (item) => item.name === "E2E JSON Mock"
-      );
-      await page.reload();
-      const reloadedRulePersisted = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY)).some(
-        (item) => item.name === "E2E JSON Mock" && item.action === "replace-body" && item.responseBody === responseBody
-      );
-
-      return {
-        ruleName: rule?.name ?? "",
-        action: rule?.action ?? "",
-        responseBody: rule?.responseBody ?? "",
-        reloadedRulePersisted
-      };
-    } finally {
-      await page.close();
-    }
-  }),
-  runMockScriptScenario: createPlaywrightCommand(async (context) => {
-    const page = await openCleanMockPanel(context);
-    try {
-      await showPanelPage(page, "mock");
-
-      await page.getByTestId("mock-add-rule").click();
-      await page.getByTestId("mock-draft-name").fill("E2E JS Mock");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-draft-matcher").fill("method:GET url:/fixtures/users.json");
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-draft-action").selectOption("script");
-      const script = [
-        "function mock({ request, response }) {",
-        "  return {",
-        "    status: response.status,",
-        "    headers: { ...response.headers, 'x-e2e-script': request.headers['x-omem-demo'] || '1' },",
-        "    body: JSON.stringify({ scripted: true, path: request.pathname, originalLength: response.body.length })",
-        "  };",
-        "}"
-      ].join("\n");
-      await page.getByTestId("mock-draft-script").fill(script);
-      await blurFocusedElement(page);
-      await page.getByTestId("mock-confirm-draft").click();
-
-      await waitForExtensionStorage(page, [MOCK_RULE_STORAGE_KEY], (items) =>
-        normalizeMockRules(items[MOCK_RULE_STORAGE_KEY]).some(
-          (rule) => rule.name === "E2E JS Mock" && rule.action === "script" && rule.script === script
-        )
-      );
-
-      const rule = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY)).find(
-        (item) => item.name === "E2E JS Mock"
-      );
-      await page.reload();
-      const reloadedRulePersisted = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY)).some(
-        (item) => item.name === "E2E JS Mock" && item.action === "script" && item.script === script
-      );
-
-      return {
-        ruleName: rule?.name ?? "",
-        action: rule?.action ?? "",
-        script: rule?.script ?? "",
-        reloadedRulePersisted
-      };
-    } finally {
-      await page.close();
-    }
-  }),
-  runCdpMockResponseRewriteScenario: createPlaywrightCommand(async (context, origin: string) => {
-    const testPage = await context.newPage();
-    const extensionPage = await openExtensionPopup(context);
-    let tabId: number | undefined;
-    // 这个场景验证后台 Fetch 域改写，需要先开启「CDP 增强」；不开启时的页面钩子 Mock 见 pick-and-hook 场景。
-    await setCdpModeForTest(extensionPage, "on");
-
-    try {
-      const testPageUrl = await openTestPage(testPage, origin);
-      tabId = await getTabIdForPage(extensionPage, testPageUrl);
-      const responseBody = JSON.stringify({ e2eMocked: true, source: "cdp-fetch" }, null, 2);
-      const now = Date.now();
-      const group: MockGroup = {
-        id: DEFAULT_MOCK_GROUP_ID,
-        name: "默认组",
-        enabled: true,
-        pageUrlContains: "test-page.html",
-        createdAt: now,
-        updatedAt: now
-      };
-      const rule: MockRule = {
-        id: `e2e-cdp-${now}`,
-        groupId: DEFAULT_MOCK_GROUP_ID,
-        name: "E2E CDP Mock",
-        enabled: true,
-        scope: "global",
-        domain: "",
-        matcherQuery: "method:GET url:/fixtures/users.json",
-        method: "GET",
-        url: "/fixtures/users.json",
-        action: "replace-body",
-        responseHeaders: [{ name: "content-type", value: "application/json" }],
-        responseBody,
-        script: "",
-        createdAt: now,
-        updatedAt: now
-      };
-
-      const syncResult = await sendExtensionMessage(extensionPage, {
-        type: "omem-mock:sync-rules",
-        tabId,
-        pageUrl: testPageUrl,
-        rules: [rule],
-        groups: [group]
-      });
-      if (!syncResult.ok) {
-        throw new Error(`Failed to sync CDP mock rules: ${syncResult.error ?? "unknown error"}`);
-      }
-
-      await testPage.getByRole("button", { name: "Fetch users" }).click();
-      await testPage.waitForFunction(() => document.querySelector("#output")?.textContent?.includes("e2eMocked"));
-
-      return {
-        outputText: (await testPage.locator("#output").textContent()) ?? "",
-        responseBody,
-        syncOk: syncResult.ok
-      };
-    } finally {
-      if (tabId !== undefined) {
-        await sendExtensionMessage(extensionPage, {
-          type: "omem-mock:disable",
-          tabId
-        }).catch(() => undefined);
-      }
-      await setCdpModeForTest(extensionPage, "off").catch(() => undefined);
-      await extensionPage.close();
-      await testPage.close();
-    }
   })
 };
 
@@ -930,12 +674,6 @@ async function getExtensionId(context: BrowserContext): Promise<string> {
 }
 
 /** 面板启动时会修复并回写规则组，先清理存储，避免它把上一用例的规则写回来。 */
-async function openCleanMockPanel(context: BrowserContext): Promise<Page> {
-  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
-  await worker.evaluate(() => chrome.storage.local.clear());
-  return openExtensionPanel(context);
-}
-
 async function clearExtensionStorage(page: Page): Promise<void> {
   await page.evaluate(
     () =>
@@ -1081,33 +819,6 @@ async function blurFocusedElement(page: Page): Promise<void> {
       document.activeElement.blur();
     }
   });
-}
-
-async function waitForMockRule(page: Page, groupName: string, ruleName: string) {
-  await waitForExtensionStorage(page, [MOCK_GROUP_STORAGE_KEY, MOCK_RULE_STORAGE_KEY], (items) =>
-    Boolean(findMockRuleInStorage(items, groupName, ruleName))
-  );
-  const match = await findMockRule(page, groupName, ruleName);
-  if (!match) {
-    throw new Error(`Cannot find persisted mock rule ${ruleName}.`);
-  }
-  return match;
-}
-
-async function findMockRule(page: Page, groupName: string, ruleName: string) {
-  const groups = normalizeMockGroups(await getExtensionStorage<unknown>(page, MOCK_GROUP_STORAGE_KEY));
-  const rules = normalizeMockRules(await getExtensionStorage<unknown>(page, MOCK_RULE_STORAGE_KEY));
-  const group = groups.find((item) => item.name === groupName);
-  const rule = rules.find((item) => item.groupId === group?.id && item.name === ruleName);
-  return group && rule ? { group, rule } : null;
-}
-
-function findMockRuleInStorage(items: Record<string, unknown>, groupName: string, ruleName: string) {
-  const groups = normalizeMockGroups(items[MOCK_GROUP_STORAGE_KEY]);
-  const rules = normalizeMockRules(items[MOCK_RULE_STORAGE_KEY]);
-  const group = groups.find((item) => item.name === groupName);
-  const rule = rules.find((item) => item.groupId === group?.id && item.name === ruleName);
-  return group && rule ? { group, rule } : null;
 }
 
 async function waitForUserStateProfile(
