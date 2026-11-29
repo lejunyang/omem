@@ -503,7 +503,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     const use = selectedCredential(p);
     return `${p.id}|${label}|${cwd}|${p.model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
   };
-  const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.acpWritable ? "|write" : ""}`;
+  const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
   const cloudKey = (selected: typeof prep) => selected.capabilities.omemAccess === "http"
     ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
   const sessionKey = keyOf(prep) + cloudKey(prep);
@@ -676,7 +676,7 @@ ${WAKE_NOTE}`
             ...turnMessage(prep, !resume),
             workspace: prep.workspace, ownSandbox: prep.isolation.box, allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
             modes: prep.modes,
-            fullAccess: prep.fullAccess, acpWritable: prep.acpWritable,
+            fullAccess: prep.fullAccess, backendFull: prep.backendFull, acpWritable: prep.acpWritable,
             signal: ctx.signal,
             mcp: prep.mcp,
             extraMcp: prep.extraMcp,
@@ -780,7 +780,7 @@ ${WAKE_NOTE}`
             ...turnMessage(curPrep, true, carry),
             workspace: curPrep.workspace, ownSandbox: curPrep.isolation.box, allowWrites: curPrep.allowWrites, doubaoPermission: curPrep.doubaoPermission,
             modes: curPrep.modes,
-            fullAccess: curPrep.fullAccess, acpWritable: curPrep.acpWritable,
+            fullAccess: curPrep.fullAccess, backendFull: curPrep.backendFull, acpWritable: curPrep.acpWritable,
             signal: ctx.signal,
             mcp: curPrep.mcp,
             persistSession: member,
@@ -806,7 +806,7 @@ ${WAKE_NOTE}`
             app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
             cleanup: await sessionCleanup(app, profile, { cwd, runId: ctx.run.id, persistSession: true }, emit),
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
-            allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess,
+            allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
           }, emit);
           const session = { threadId, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true };

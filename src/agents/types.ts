@@ -83,6 +83,8 @@ export type AgentRequest = {
    * omem's own tools are still checked on every call.
    */
   fullAccess?: boolean;
+  /** This run matched the per-backend full-access setting. */
+  backendFull?: boolean;
   /** Host decision on ACP mutation requests, independent of the selected backend mode. */
   acpWritable?: boolean;
   env?: Record<string, string>;
