@@ -1,0 +1,141 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StorageAreaLike } from "../shared/extension-storage";
+import { PAGE_CONTEXT_DWELL_MS, PAGE_CONTEXT_TTL_MS, type PageContextStateMessage } from "../shared/page-context";
+import { type ContextServiceDeps, createContextService, type TabInfo } from "./context-service";
+
+/** 假的 chrome.storage.session（Promise 风格）。 */
+function memoryArea(): StorageAreaLike {
+  const data: Record<string, unknown> = {};
+  return {
+    get: async (keys) => Object.fromEntries((Array.isArray(keys) ? keys : [keys as string]).filter((k) => k in data).map((k) => [k, data[k]])),
+    set: async (items) => void Object.assign(data, items)
+  } as StorageAreaLike;
+}
+
+const answer = { groups: [{ id: "url-sources", total: 2, items: [{ type: "source", id: "s-1", title: "退款操作说明", kind: "web", spaceId: "p", updatedAt: "" }] }] };
+
+function setup(tabs: TabInfo[]) {
+  let active = tabs[0];
+  let now = 1_000_000;
+  const fetchContext = vi.fn(async (_connectionId: string, _body: { url: string; title?: string; heading?: string }): Promise<unknown> => answer);
+  const deps: ContextServiceDeps = {
+    activeTab: async () => active,
+    heading: async () => "退款管理",
+    fetchContext,
+    cache: memoryArea(),
+    runtime: {},
+    now: () => now,
+    ownPageUrl: "chrome-extension://ext/sidepanel.html"
+  };
+  const service = createContextService(deps);
+  const messages: PageContextStateMessage[] = [];
+  let onMessage: (message: unknown) => void = () => undefined;
+  let onDisconnect: () => void = () => undefined;
+  service.connect({
+    postMessage: (message) => messages.push(message as PageContextStateMessage),
+    onMessage: { addListener: (fn) => (onMessage = fn) },
+    onDisconnect: { addListener: (fn) => (onDisconnect = fn) }
+  });
+  return {
+    fetchContext,
+    messages,
+    statuses: () => messages.map((m) => m.state?.status ?? "none"),
+    watch: (connected = true) => onMessage({ type: "omem-here:watch", windowId: 1, connected, connectionId: "c1" }),
+    switchTo: async (tab: TabInfo) => {
+      active = tab;
+      await service.refresh(1);
+    },
+    close: () => onDisconnect(),
+    advance: (ms: number) => (now += ms)
+  };
+}
+
+const tab = (id: number, url: string, extra: Partial<TabInfo> = {}): TabInfo => ({ id, windowId: 1, url, title: "退款管理 · 示例商城后台", incognito: false, ...extra });
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("「这一页」的查询", () => {
+  it("侧边栏连上后先显示地址，停留 3 秒才查，带上标题和 h1", async () => {
+    const t = setup([tab(7, "https://shop.example.test/admin/refunds?utm_source=x")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.statuses()).toEqual(["waiting"]);
+    expect(t.messages[0].state?.url).toBe("shop.example.test/admin/refunds");
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.statuses()).toEqual(["waiting", "loading", "ready"]);
+    expect(t.fetchContext).toHaveBeenCalledWith("c1", { url: "https://shop.example.test/admin/refunds", title: "退款管理 · 示例商城后台", heading: "退款管理" });
+    expect(t.messages[2].state?.result?.groups[0].total).toBe(2);
+  });
+
+  it("3 秒内又换了页：前一页不查", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(1000);
+    await t.switchTo(tab(8, "https://shop.example.test/b"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledTimes(1);
+    expect(t.fetchContext.mock.calls[0][1]).toMatchObject({ url: "https://shop.example.test/b" });
+  });
+
+  it("15 分钟内回到同一页用缓存，不再查；过了 15 分钟重查", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    await t.switchTo(tab(8, "https://shop.example.test/a/?utm_medium=y"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledTimes(1);
+    expect(t.statuses().at(-1)).toBe("ready");
+    t.advance(PAGE_CONTEXT_TTL_MS);
+    await t.switchTo(tab(7, "https://shop.example.test/a"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("不是网页、无痕窗口、没连上 omem：只显示地址，不查", async () => {
+    const t = setup([tab(7, "chrome://extensions")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    await t.switchTo(tab(8, "https://shop.example.test/a", { incognito: true }));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    // 连接断了：侧边栏再发一次 watch，后台马上重看；紧接着又换页，只留最后一次的结果
+    t.watch(false);
+    await t.switchTo(tab(9, "https://shop.example.test/b"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+    const skips = t.messages.map((m) => m.state?.skip);
+    expect(skips.slice(0, 2)).toEqual(["not-web", "incognito"]);
+    expect(skips.at(-1)).toBe("offline");
+  });
+
+  it("侧边栏关了（连接断开）就不再查", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(1000);
+    t.close();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+  });
+
+  it("查询失败：报 error（侧边栏只显示地址），不缓存，下次再查", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.fetchContext.mockRejectedValueOnce(new Error("连不上"));
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.statuses().at(-1)).toBe("error");
+    await t.switchTo(tab(7, "https://shop.example.test/a"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledTimes(2);
+    expect(t.statuses().at(-1)).toBe("ready");
+  });
+
+  it("切到侧边栏自己的页面（当成标签页打开时）不算换页", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    const before = t.messages.at(-1);
+    await t.switchTo(tab(3, "chrome-extension://ext/sidepanel.html"));
+    expect(t.messages.at(-1)).toEqual(before);
+    expect(t.messages.at(-1)?.state?.url).toBe("shop.example.test/a");
+  });
+});
