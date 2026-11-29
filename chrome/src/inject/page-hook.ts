@@ -2,7 +2,7 @@
 // 不用 CDP 时由它记录请求发起时的调用栈（面板的 Initiator）、按 Mock 规则改写响应，录制时采集页面实际看到的响应体。
 // 两种注入方式：已授权站点由内容脚本在 document_start 注入；否则由 DevTools 面板 eval 注入（较晚，最早的几个请求赶不上）。
 // 构建为独立 IIFE（scripts/build-inject.mjs），不能依赖扩展页面的模块闭包。
-import { createHookGate, gateBody, patchDirectSubmit, type HookGate } from "./hook-gate.ts";
+import { createHookGate, gateBody, patchDirectSubmit, type HookGate, type GatePermit } from "./hook-gate.ts";
 import { patchXhr } from "./hook-xhr.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { createHookEngine, type HookEngine } from "./hook-mock-engine.ts";
@@ -154,6 +154,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
     signal?.throwIfAborted();
     const at = Date.now();
     // 先问再取 Mock 候选；没有任务时不读取 body，也不多等一次异步判定。
+    let permit: GatePermit | undefined;
     if (gate.needed(method, url)) {
       let body = await gateBody(init?.body);
       if (isRequest && init?.body === undefined && input.body) {
@@ -168,32 +169,39 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
         } finally { void reader.cancel().catch(() => undefined); }
         body = { body: text.slice(0, 65536), bodyTruncated: truncated };
       }
-      await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
+      permit = await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
     }
-    remember(method, url);
-    await candidatesFor(url);
-    const real = () => originalFetch.call(this as typeof globalThis, input, init);
-    if (engine.mayMatch(method, url)) {
-      const request = { method, url, headers: Object.fromEntries(new Headers(init?.headers ?? (isRequest ? input.headers : undefined))),
-        body: typeof init?.body === "string" ? init.body : isRequest && input.body && !init?.body ? await input.clone().text() : "" };
-      const entry = engine.match(request);
-      if (entry) {
-        try {
-          const { response, mocked, patchMiss } = await engine.execute(entry, request, real, signal);
-          signal?.throwIfAborted();
-          if (mocked) mark(method, url);
-          tap.fetch(response, method, url, at, mocked, request.body);
-          engine.report(entry, request, true, patchMiss);
-          return response;
-        } catch (error) {
-          engine.report(entry, request, false, !signal?.aborted && entry.variant.patch !== undefined);
-          throw error;
+    try {
+      remember(method, url);
+      await candidatesFor(url);
+      permit?.assert();
+      const real = () => {
+        permit?.assert();
+        return originalFetch.call(this as typeof globalThis, input, init);
+      };
+      if (engine.mayMatch(method, url)) {
+        const request = { method, url, headers: Object.fromEntries(new Headers(init?.headers ?? (isRequest ? input.headers : undefined))),
+          body: typeof init?.body === "string" ? init.body : isRequest && input.body && !init?.body ? await input.clone().text() : "" };
+        permit?.assert();
+        const entry = engine.match(request);
+        if (entry) {
+          try {
+            const { response, mocked, patchMiss } = await engine.execute(entry, request, real, signal);
+            signal?.throwIfAborted();
+            if (mocked) mark(method, url);
+            tap.fetch(response, method, url, at, mocked, request.body);
+            engine.report(entry, request, true, patchMiss);
+            return response;
+          } catch (error) {
+            engine.report(entry, request, false, !signal?.aborted && entry.variant.patch !== undefined);
+            throw error;
+          }
         }
       }
-    }
-    const response = await real();
-    tap.fetch(response, method, url, at, false, typeof init?.body === "string" ? init.body : undefined);
-    return response;
+      const response = await real();
+      tap.fetch(response, method, url, at, false, typeof init?.body === "string" ? init.body : undefined);
+      return response;
+    } finally { permit?.release(); }
   };
   // 保留 fetch.toString() 等探测的观感，避免个别站点检测到被改写后降级。
   Object.defineProperty(patched, "name", { value: "fetch" });

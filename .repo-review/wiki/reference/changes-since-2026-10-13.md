@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 延迟透传中的写请求批准随任务失效（2026-11-29）
+
+从 `chrome/src/inject/hook-gate.ts` 读起。批准绑定任务批次与原截止时间，保留到 fetch / XHR 的真实发送入口。进入 Mock 和发送前重查范围；取消、登录接管、开启 CDP 或任务到期后，尚未发送的许可失效。
+
+`bridge-delayed-write.e2e.test.ts` 使用 4 秒透传延迟，分别验证取消、CDP 和到期，覆盖 fetch 与 XHR，断言网站没有收到写请求。
+
 ## Chrome 扩展的助手通道与写请求判定（2026-11-29）
 
 - **从这里读起**：`chrome/docs/changes/bridge/design.md`；通道在 `background/bridge-service.ts`，步骤循环在 `actuator-service.ts`，唯一判定入口在 `bridge-gate.ts`。
