@@ -8,6 +8,7 @@ import { allProfiles } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
 import { resolveModelOption } from "./models.ts";
 import { excluded, excludedReason } from "./capacity.ts";
+import { entryForProfile } from "./catalog.ts";
 
 /** A temporary choice, recorded with the task, never written back to a profile. */
 export const executionSchema = z.object({
@@ -55,7 +56,9 @@ export function validateExecution(app: App, choice?: Execution, userId?: string,
   if (!recorded && e.source === "auto" && (plan?.kind === "blocked" || (plan?.kind !== "login" && excluded(app, effective))))
     throw new HttpError(400, `${e.profile}${e.model ? ` · ${e.model}` : ""} 当前不可自动使用：${plan?.kind === "blocked" ? plan.reason : excludedReason(app, effective) ?? "不可用"}，换一个`);
   const levels = e.model ? effortsFor(probe, e.model) : [];
-  const knownEmpty = e.model && probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, e.model ?? backend.model ?? "") && !levels.length;
+  // A backend that takes the level at launch (catalog launchConfig: Codex) runs on it even when its stale model
+  // catalog lists none for the model: an empty list there says nothing, only a list without the level does.
+  const knownEmpty = e.model && probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, e.model ?? backend.model ?? "") && !levels.length && !entryForProfile(backend)?.launchConfig?.effort;
   if (e.effort && (knownEmpty || (levels.length && !levels.includes(e.effort)))) throw new HttpError(400, `思考强度 ${e.effort} 不适用于该模型`);
   return e;
 }
