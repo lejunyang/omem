@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { createActApi, shootAct } from "./shots-act.mjs";
 import { createMockApi, shootMock } from "./shots-mock.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
@@ -79,6 +80,8 @@ const context = {
   ]
 };
 const mockApi = createMockApi();
+/** 助手浏览器通道的几个接口（shots-act.mjs）：「操作」页那几张用 */
+const actApi = createActApi();
 /** 盯住的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
 const watches = { rows: new Map(), down: false };
 async function answerWatch(req, res, path) {
@@ -110,6 +113,7 @@ const fake = createHttpServer(async (req, res) => {
     return res.end(JSON.stringify({ error: "omem 没有响应" }));
   }
   if (mockApi.handle(req, res)) return;
+  if (actApi.handle(req, res)) return;
   if (path.startsWith("/api/browser/watches")) return answerWatch(req, res, path);
   const answers = {
     "/api/me": { id: "owner", name: "小王", writes: null },
@@ -132,7 +136,8 @@ const manifest = JSON.parse(originalManifest);
 manifest.host_permissions = [...new Set([...(manifest.host_permissions ?? []), "http://127.0.0.1/*", "<all_urls>"])];
 await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-const server = await createServer({ root, configFile: false, plugins: [vue()], server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
+// 依赖预构建的缓存按进程分开：node_modules 和别的检出共用（worktree 的联接）时，别处的 vite 动了同一份缓存会让这里的服务重启
+const server = await createServer({ root, configFile: false, cacheDir: join(root, "node_modules", ".cache", `vite-shots-${process.pid}`), plugins: [vue()], server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
 await server.listen();
 const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
 const profile = join(root, "node_modules", ".cache", `shots-${process.pid}`);
@@ -278,11 +283,16 @@ try {
       await shoot(page, `overlay-record-stopped${tag}`);
       await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
 
-      // 浮层小库的两种现成画法：助手正在点的元素、盯住的那一块（还没有对应的功能，演示页自己调）
+      // 助手在操作：正在点的元素、盯住的那一块、页面顶部的胶囊（演示页自己调同一套画法）
       await page.goto(`${url}${bg ? "&" : "?"}agent=1`);
       await page.locator("omem-agent-demo .callout").waitFor({ state: "visible" });
       await page.waitForTimeout(200);
       await shoot(page, `overlay-agent${tag}`);
+      // 顶部胶囊在等你批准时的样子（扩展里由后台按任务状态画，演示页自己调）
+      await page.goto(`${url}${bg ? "&" : "?"}agent=1&capsule=pending`);
+      await page.locator("omem-agent-capsule .capsule").waitFor({ state: "visible" });
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-agent-pending${tag}`);
     }
 
     // 居中模拟器：1280 和 640 宽
@@ -548,6 +558,9 @@ try {
   // ---------- Mock：侧边栏、DevTools 面板、popup、管理页（shots-mock.mjs） ----------
   await shootMock({ browser, extUrl, shoot, wanted, omemUrl, api: mockApi });
 
+  // ---------- 「操作」：侧边栏各状态、横幅、popup 的胶囊（shots-act.mjs） ----------
+  await shootAct({ browser, extUrl, shoot, wanted, omemUrl, api: actApi });
+
   // ---------- 管理页：1440 和 390，各分类（整页） ----------
   {
     const page = await browser.newPage();
@@ -794,6 +807,7 @@ try {
   fake.close();
   await writeFile(manifestPath, originalManifest);
   await rm(profile, { recursive: true, force: true }).catch(() => undefined);
+  await rm(join(root, "node_modules", ".cache", `vite-shots-${process.pid}`), { recursive: true, force: true }).catch(() => undefined);
 }
 
 console.log(`截图已写入 ${outDir}`);

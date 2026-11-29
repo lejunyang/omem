@@ -13,6 +13,8 @@ import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
+import { attentionCount, operating } from "../shared/bridge-view";
+import { useBridgeState } from "../shared/use-bridge-state";
 import { useCdpMode } from "../shared/use-cdp-mode";
 import { useOmem } from "../sidepanel/use-omem";
 import PopupDevice from "./PopupDevice.vue";
@@ -31,6 +33,14 @@ const page = usePopupPage(activeId);
 const { tab, diag, hereCount, watchCount, recording, recordingSeconds } = page;
 const cdp = useCdpMode();
 const mock = useMockSwitch(tab);
+/** 助手在这台浏览器里操作（后台 bridge-service.ts）：有等批准、等登录的写“等你批准 N”，在做的写“助手在操作”；都没有不出。 */
+const bridge = useBridgeState();
+const assistant = computed(() => {
+  const count = attentionCount(bridge.state.value);
+  if (count) return { tone: "warn" as const, text: `等你批准 ${count}`, title: "助手有写请求等你批准或停在登录框 · 在侧边栏的「操作」里处理" };
+  if (operating(bridge.state.value)) return { tone: "accent" as const, text: "助手在操作", title: "助手正在这台浏览器里操作 · 在侧边栏的「操作」里看、暂停或停下" };
+  return null;
+});
 const pickError = ref("");
 const shortcut = ref<string[]>([]);
 
@@ -118,7 +128,10 @@ function openManagePage(): void {
           <small class="ui-ellipsis" :title="tab?.display">{{ tab?.display ?? "" }}</small>
         </div>
       </div>
-      <div v-if="diagTotal || hereCount || watchCount" class="pop-facts">
+      <div v-if="assistant || diagTotal || hereCount || watchCount" class="pop-facts">
+        <button v-if="assistant" type="button" class="pop-fact" :title="assistant.title" data-testid="popup-assistant" @click="openSide('act')">
+          <UiBadge :tone="assistant.tone"><UiIcon name="hand" size="xs" />{{ assistant.text }}</UiBadge>
+        </button>
         <button v-if="diagTotal" type="button" class="pop-fact" :title="diagTitle" data-testid="popup-diag" @click="openSide('diagnostic')">
           <UiBadge tone="danger"><UiIcon name="diag" size="xs" />{{ diagTotal }} 条报错</UiBadge>
         </button>
