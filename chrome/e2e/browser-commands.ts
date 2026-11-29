@@ -1,4 +1,6 @@
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
+import { replayBridgeCommands } from "./bridge-replay-command.ts";
+import { realReplayCommands } from "./bridge-replay-real-command.ts";
 import { bridgeSafetyCommands } from "./bridge-safety-commands.ts";
 import { bridgeDocumentCommands } from "./bridge-document-command.ts";
 import { bridgeRedirectCommands } from "./bridge-redirect-command.ts";
@@ -138,6 +140,8 @@ interface PanelHarnessRequest {
 }
 
 export const browserCommands = {
+  ...replayBridgeCommands,
+  ...realReplayCommands,
   ...bridgeBrowserCommands,
   ...bridgeSafetyCommands,
   ...bridgeObserverCommands,
