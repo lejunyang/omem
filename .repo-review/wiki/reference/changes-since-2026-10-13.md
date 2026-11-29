@@ -10,6 +10,7 @@ updated: 2026-11-29
 - **从这里读起**：`chrome/docs/changes/bridge/design.md`；通道在 `background/bridge-service.ts`，步骤循环在 `actuator-service.ts`，唯一判定入口在 `bridge-gate.ts`。
 - **行为**：管理页名单非空且连上 omem 才登记和轮询。名单逐任务、逐请求检查；内容脚本执行点击、填写、预期和提取，MAIN fetch 借同源登录。领取和结果存在 session，worker 重启回报中断，不重做已执行步骤。
 - **新标签页动作**：`runSteps` 创建目标页后继续执行原动作；只有 `open_tab` 只开页。`bridge-browser-commands.ts` 用真实扩展检查新后台页的输入值与提取数据、新前台页的点击结果。
+- **元素预期失败**：`expect.appears` 保留执行器完整回复，只在 `missing` 时重试；歧义等明确错误经 `requireSuccess` 返回原因和候选，停止后续步骤。检查使用当前步骤的截止时间。
 - **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
 - **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
 

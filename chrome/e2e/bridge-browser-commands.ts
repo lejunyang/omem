@@ -53,6 +53,20 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     assert.deepEqual(actions.result?.steps, [{ id: "fill", ok: true }, { id: "show", ok: true }, { id: "extract", ok: true, data: { value: ["A123"], detail: ["详情已加载"] } }]);
     const ambiguous = await result(fixture.task("act", tabId, { steps: [step("ambiguous", "click", { locator: { role: "button", name: "重复" } })] }));
     assert.equal(ambiguous.result?.reason, "ambiguous"); assert.equal((ambiguous.result?.candidates as unknown[]).length, 2);
+    const expectStarted = Date.now();
+    const ambiguousExpect = await result(fixture.task("act", tabId, { steps: [
+      step("before-expect", "extract", { extract: { text: "#text" } }),
+      step("ambiguous-expect", "click", { locator: { css: "#show" }, expect: { appears: { role: "button", name: "重复" } }, timeoutMs: 15_000 }),
+      step("after-expect", "fill", { locator: { css: "#controlled" }, value: "不应执行" })
+    ] }));
+    assert.ok(Date.now() - expectStarted < 5000, "歧义应立即停止，不等待 15 秒预期超时");
+    assert.equal(ambiguousExpect.ok, false);
+    assert.equal(ambiguousExpect.result?.reason, "ambiguous");
+    assert.match(ambiguousExpect.error!, /多个元素/);
+    assert.deepEqual(ambiguousExpect.result?.candidates, ambiguous.result?.candidates);
+    assert.equal(ambiguousExpect.result?.stoppedAt, "ambiguous-expect");
+    assert.deepEqual(ambiguousExpect.result?.steps, [{ id: "before-expect", ok: true, data: { text: ["订单列表"] } }]);
+    assert.equal(await page.locator("#controlled").inputValue(), "A123");
     const failedExpect = await result(fixture.task("act", tabId, { steps: [step("expect", "click", { locator: { css: "#show" }, expect: { appears: { css: "#absent" } }, timeoutMs: 300 })] }));
     assert.equal(failedExpect.result?.reason, "timeout"); assert.ok(String(failedExpect.result?.text).includes("项目 A"));
     const opened = await result(fixture.task("act", tabId, { steps: [step("open", "open_tab", { tab: "new_background", value: fixture.origin + "/page" }), step("close", "close_tab")] }));
