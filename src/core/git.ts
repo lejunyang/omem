@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { noteSync } from "./loop-monitor.ts";
 
 export type GitResult = { ok: boolean; stdout: string; stderr: string };
@@ -161,16 +162,19 @@ export function resolveRef(dir: string, name: string): { ref: string; commit: st
  */
 export function fetchBranch(dir: string, name: string, timeoutMs = 120_000): GitResult {
   if (!git(dir, ["remote", "get-url", "origin"]).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
-  const start = performance.now();
-  const r = spawnSync("git", fetchArgs(name), {
-    cwd: dir,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    env: { ...process.env, ...GIT_ENV },
-    windowsHide: true,
-  });
-  noteSync("git fetch", start);
-  return { ok: r.status === 0, stdout: r.stdout ?? "", stderr: r.stderr || (r.error ? String(r.error) : "") };
+  for (let attempt = 0; ; attempt++) {
+    const start = performance.now();
+    const r = spawnSync("git", fetchArgs(name), {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: timeoutMs,
+      env: { ...process.env, ...GIT_ENV },
+      windowsHide: true,
+    });
+    noteSync("git fetch", start);
+    const result = { ok: r.status === 0, stdout: r.stdout ?? "", stderr: r.stderr || (r.error ? String(r.error) : "") };
+    if (result.ok || attempt === 1 || !result.stderr.includes("cannot lock ref")) return result;
+  }
 }
 
 const fetchArgs = (name: string) => {
@@ -178,10 +182,33 @@ const fetchArgs = (name: string) => {
   return ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--refmap=", "origin", `+refs/heads/${short}:refs/remotes/origin/${short}`];
 };
 
-/** `fetchBranch` off the main thread (prefer it wherever the caller can wait). */
+const fetchQueues = new Map<string, Promise<void>>();
+
+/** Worktrees share refs, including when the caller reached the repository through a symlink. */
+async function fetchQueueKey(dir: string, timeoutMs: number): Promise<string> {
+  const common = await gitAsync(dir, ["rev-parse", "--git-common-dir"], { timeoutMs });
+  const path = common.ok ? resolve(dir, common.stdout.trim()) : resolve(dir);
+  return realpath(path).catch(() => path);
+}
+
+/** `fetchBranch` off the main thread, serialized by shared Git directory within this process. */
 export async function fetchBranchAsync(dir: string, name: string, timeoutMs = 120_000): Promise<GitResult> {
-  if (!(await gitAsync(dir, ["remote", "get-url", "origin"])).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
-  return gitAsync(dir, fetchArgs(name), { timeoutMs });
+  const key = await fetchQueueKey(dir, timeoutMs);
+  const pending = (fetchQueues.get(key) ?? Promise.resolve()).then(async () => {
+    if (!(await gitAsync(dir, ["remote", "get-url", "origin"], { timeoutMs })).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
+    for (let attempt = 0; ; attempt++) {
+      const result = await gitAsync(dir, fetchArgs(name), { timeoutMs });
+      // Another process can still update the same ref while our fetch is running.
+      if (result.ok || attempt === 1 || !result.stderr.includes("cannot lock ref")) return result;
+    }
+  });
+  const settled = pending.then(() => {}, () => {});
+  fetchQueues.set(key, settled);
+  try {
+    return await pending;
+  } finally {
+    if (fetchQueues.get(key) === settled) fetchQueues.delete(key);
+  }
 }
 
 /** Read origin's advertised default branch; supports arbitrary branch names. */
