@@ -1,3 +1,4 @@
+import type { QuotaCommand } from "./quota-command.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -48,7 +49,7 @@ export type CatalogEntry = {
    * local `/usage` command in an ACP session; `antigravity-usage` reads the CLI's structured /usage.
    * Accounts behind an API key have none.
    */
-  quota?: "codex-app-server" | "claude-usage" | "antigravity-usage";
+  quota?: "codex-app-server" | "claude-usage" | "antigravity-usage" | QuotaCommand;
   /**
    * Where the agent finds its own skills (agent-skills.ts takes them over when the owner turns that
    * on): `read` every folder it loads, `write` the one omem puts the omem guide and the group hubs in
@@ -102,6 +103,10 @@ export const acpCatalog: CatalogEntry[] = [
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
     id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    quota: { command: "traex", args: ["debug", "models", "--remote"], mapping: {
+      items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
+      resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
+    } },
     // Its socket folder and temp folder must be private (0700) and not links.
     account: { env: { TRAE_HOME: "{home}/.trae", XDG_RUNTIME_DIR: "{home}/.run", TMPDIR: "{home}/.tmp" }, dirs: [".trae", ".run", ".tmp"], owns: [".trae"], login: { args: ["login", "--sso-device"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|user:?|account:?)\\s+([^\\s()]+)" }, logout: { args: ["logout"] } },
   },
