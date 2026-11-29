@@ -1,0 +1,197 @@
+import { rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import type { App, AppEvent } from "../src/core/app.ts";
+import { all, one } from "../src/core/db.ts";
+import { createApiToken, createUser } from "../src/core/users.ts";
+import { createSpace } from "../src/core/spaces.ts";
+import { closeVault } from "../src/auth/vault.ts";
+import { startServer } from "../src/server/http.ts";
+import { testApp } from "./helpers.ts";
+import { attachOmemEvents, dispatchOmemEvent } from "../src/rules/omem-events.ts";
+import { deleteRule, getRule, listFirings, listRules, saveRule } from "../src/rules/store.ts";
+import * as decision from "../src/core/decision.ts";
+import { changedBrowserWatch, listBrowserWatches, saveBrowserWatch } from "../src/browser/watches.ts";
+
+let app: App;
+let server: Awaited<ReturnType<typeof startServer>>;
+let judge: MockInstance<typeof decision.judgeYesNo>;
+const task = (id = "watch-1", extra = {}) => ({ id, url: "https://shop.example.com/orders?token=secret", label: "订单状态",
+  locator: { css: "#orders", role: "table", name: "订单", heading: "订单列表" }, condition: "出现失败的行就叫我",
+  intervalMinutes: 20, whenClosed: "skip", baselineText: "待处理", ...extra });
+const post = (url: string, payload: Record<string, unknown>) => server.inject({ method: "POST", url, payload });
+const create = async (id = "watch-1", extra = {}) => {
+  const response = await post("/api/browser/watches", task(id, extra));
+  expect(response.statusCode).toBe(200);
+  return response.json() as { id: string; ruleId: string };
+};
+const changed = (newText: string, at = "2026-11-29T12:00:00Z", id = "watch-1") =>
+  post(`/api/browser/watches/${id}/changed`, { at, url: task().url, oldText: "待处理", newText });
+beforeEach(async () => {
+  app = testApp();
+  app.config.auth.enabled = true;
+  attachOmemEvents(app);
+  judge = vi.spyOn(decision, "judgeYesNo").mockResolvedValue({ yes: true, by: "general", reason: "出现了失败的行" });
+  server = await startServer(app, { port: 0, quiet: true });
+});
+afterEach(async () => {
+  await server.close();
+  app.events.emit("close");
+  app.db.close();
+  closeVault(app.home);
+  rmSync(app.home, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+describe("browser watches", () => {
+  it("登记、幂等更新、字段摘要与地址遮盖；只建一条启用的规则", async () => {
+    createSpace(app, { id: "project-a", name: "项目 A" });
+    const first = await create("watch-1", { space: "project-a", baselineText: "文".repeat(8000) });
+    let watches = (await server.inject("/api/browser/watches")).json().watches;
+    expect(watches).toHaveLength(1);
+    expect(watches[0]).toMatchObject({ ...task(), url: "https://shop.example.com/orders?token=%5BREDACTED%5D", baselineText: "文".repeat(200), space: "project-a", ruleId: first.ruleId, state: "ok", paused: false, lastCheckedAt: null, lastChangedAt: null });
+    const r = getRule(app, first.ruleId);
+    expect(r).toMatchObject({ enabled: true, judge: "code+ai", judgeWith: "decision", trigger: { event: "omem", omemTypes: ["browser.watch.changed"] },
+      conditions: { field: "omem.watchId", op: "equals", value: "watch-1" }, actions: [{ type: "notify" }] });
+    expect(r.description).toContain("出现失败的行就叫我");
+    expect(r.description).not.toContain("secret");
+    expect(await create("watch-1", { condition: "状态成功时叫我" })).toEqual(first);
+    expect(listRules(app)).toHaveLength(1);
+    watches = listBrowserWatches(app, "owner");
+    expect(watches[0].space).toBe("project-a");
+    expect(getRule(app, first.ruleId).description).toContain("状态成功时叫我");
+    expect((await server.inject(`/api/browser/watches?url=${encodeURIComponent("https://shop.example.com/orders?token=another&utm_source=x")}`)).json().watches).toHaveLength(1);
+    expect((await server.inject("/api/browser/watches?url=https://other.example.com")).json().watches).toEqual([]);
+  });
+  it("修改条件同步规则并保留本人改的动作、模型与停用；删除时连同规则", async () => {
+    const w = await create();
+    saveRule(app, { ...getRule(app, w.ruleId), temporary: undefined, actions: [{ type: "agent", spec: "assistant", reply: "none" }], judgeWith: "general", enabled: false }, "user", "owner");
+    const response = await server.inject({ method: "PATCH", url: `/api/browser/watches/${w.id}`, payload: { label: "退款状态", condition: "退款失败时叫我", intervalMinutes: 5, whenClosed: "open_background", paused: true } });
+    expect(response.statusCode).toBe(200);
+    expect(listBrowserWatches(app, "owner")[0]).toMatchObject({ label: "退款状态", condition: "退款失败时叫我", intervalMinutes: 5, whenClosed: "open_background", paused: true, state: "rule_stopped" });
+    expect(getRule(app, w.ruleId)).toMatchObject({ enabled: false, judgeWith: "general", actions: [{ type: "agent", spec: "assistant" }] });
+    expect(getRule(app, w.ruleId).description).toContain("退款失败时叫我");
+    expect((await server.inject({ method: "DELETE", url: `/api/browser/watches/${w.id}` })).json()).toEqual({ ok: true });
+    expect(listBrowserWatches(app, "owner")).toEqual([]);
+    expect(listRules(app)).toEqual([]);
+  });
+  it("每人最多 50 条；达到上限仍可更新，删除后可再建", async () => {
+    for (let i = 0; i < 50; i++) await create(`watch-${i}`);
+    const response = await post("/api/browser/watches", task("watch-50"));
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toContain("50");
+    await create("watch-0");
+    expect(listBrowserWatches(app, "owner")).toHaveLength(50);
+    await server.inject({ method: "DELETE", url: "/api/browser/watches/watch-0" });
+    await create("watch-50");
+    expect(listRules(app)).toHaveLength(50);
+  });
+  it.each(["ok", "missing", "invalid"])("checked 心跳保存 %s 与 ISO 时间，不调用模型", async state => {
+    await create();
+    const response = await post("/api/browser/watches/watch-1/checked", { at: "2026-11-29T20:00:00+08:00", state });
+    expect(response.statusCode).toBe(200);
+    expect(listBrowserWatches(app, "owner")[0]).toMatchObject({ state, lastCheckedAt: "2026-11-29T12:00:00.000Z" });
+    await post("/api/browser/watches/watch-1/checked", { at: "2026-11-29T11:59:00Z", state: "ok" });
+    expect(listBrowserWatches(app, "owner")[0].state).toBe(state);
+    expect(judge).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("changed 发出完整事件、更新基线；模型命中=%s 时决定通知", async match => {
+    judge.mockResolvedValue({ yes: match, by: "general", reason: match ? "出现失败行" : "还在处理" });
+    const w = await create();
+    await create("other-task");
+    const received: AppEvent[] = [];
+    app.events.on("event", e => { if (e.type === "omem") received.push(e); });
+    const newText = "文".repeat(7990) + "最后是失败";
+    const response = await changed(newText);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ ok: true, eventId: expect.any(String) });
+    await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(1));
+    if (match) await vi.waitFor(() => expect(listFirings(app, w.ruleId)).toHaveLength(1));
+    expect(received).toEqual([{ type: "omem", at: "2026-11-29T12:00:00.000Z", eventId: response.json().eventId,
+      event: { type: "browser.watch.changed", id: w.id, watchId: w.id, title: "订单状态", label: "订单状态", url: "https://shop.example.com/orders?token=%5BREDACTED%5D", condition: task().condition, oldText: "待处理", newText, space: "personal" } }]);
+    expect(one<{ baseline_text: string }>(app.db, "select baseline_text from browser_watches where id=?", w.id)?.baseline_text).toBe(newText);
+    expect(listBrowserWatches(app, "owner").find(x => x.id === w.id)?.lastChangedAt).toBe("2026-11-29T12:00:00.000Z");
+    const material = judge.mock.calls[0][1].material;
+    expect(JSON.stringify(material)).toContain("最后是失败");
+    expect(JSON.stringify(material)).toContain("变化前");
+    expect(JSON.stringify(material)).toContain("外来材料");
+    const notifications = all<{ body: string; user_id: string }>(app.db, "select body,user_id from notifications");
+    expect(notifications).toHaveLength(match ? 1 : 0);
+    if (match) {
+      expect(notifications[0].user_id).toBe("owner");
+      expect(notifications[0].body).toContain("订单状态");
+      expect(notifications[0].body).toContain("https://shop.example.com/orders");
+      expect(notifications[0].body).toContain("变化后");
+      expect(notifications[0].body.length).toBeLessThan(6000);
+      expect(listFirings(app, w.ruleId)[0].eventKey).toBe(response.json().eventId);
+    }
+  });
+  it("同一任务十分钟内同样的新文字只交一次；不同内容或超过十分钟继续交", async () => {
+    const w = await create();
+    const facts = { type: "browser.watch.changed" as const, id: w.id, watchId: w.id, title: "订单状态", newText: "失败", space: "personal" };
+    const at = new Date("2026-11-29T12:00:00Z");
+    expect(await dispatchOmemEvent(app, facts, at)).toBe(true);
+    expect(await dispatchOmemEvent(app, facts, new Date("2026-11-29T12:09:00Z"))).toBe(false);
+    expect(await dispatchOmemEvent(app, { ...facts, newText: "成功" }, new Date("2026-11-29T12:09:00Z"))).toBe(true);
+    expect(await dispatchOmemEvent(app, facts, new Date("2026-11-29T12:11:00Z"))).toBe(true);
+    expect(judge).toHaveBeenCalledTimes(3);
+  });
+  it.each(["stopped", "deleted"])("规则 %s 后显示规则已停；变化仍更新并发出，扩展重登记不恢复规则", async state => {
+    const w = await create();
+    if (state === "stopped") saveRule(app, { ...getRule(app, w.ruleId), temporary: undefined, enabled: false }, "user", "owner");
+    else deleteRule(app, w.ruleId);
+    expect(listBrowserWatches(app, "owner")[0].state).toBe("rule_stopped");
+    const bus = vi.fn(); app.events.on("event", bus);
+    expect((await changed("失败")).statusCode).toBe(200);
+    expect(bus).toHaveBeenCalledWith(expect.objectContaining({ type: "omem", event: expect.objectContaining({ newText: "失败" }) }));
+    expect(judge).not.toHaveBeenCalled();
+    expect(listBrowserWatches(app, "owner")[0].baselineText).toBe("失败");
+    await create();
+    expect(listBrowserWatches(app, "owner")[0].state).toBe("rule_stopped");
+    if (state === "stopped") {
+      saveRule(app, { ...getRule(app, w.ruleId), temporary: undefined, enabled: true }, "user", "owner");
+      expect(listBrowserWatches(app, "owner")[0].state).toBe("ok");
+    }
+    expect((await server.inject({ method: "DELETE", url: `/api/browser/watches/${w.id}` })).statusCode).toBe(200);
+  });
+  it("任务 id 大小写不同不会串到另一条规则", async () => {
+    await create("Watch"); await create("watch");
+    await changed("失败", undefined, "Watch");
+    await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(1));
+  });
+  it("成员读不到、改不了本人任务；不能登记自己的任务", async () => {
+    await create();
+    createUser(app, { id: "member-a", name: "小王" });
+    const token = createApiToken(app, "member-a", "browser");
+    for (const [method, url, payload] of [
+      ["GET", "/api/browser/watches", undefined], ["POST", "/api/browser/watches", task("other")],
+      ["PATCH", "/api/browser/watches/watch-1", { paused: true }], ["DELETE", "/api/browser/watches/watch-1", undefined],
+      ["POST", "/api/browser/watches/watch-1/checked", { at: "2026-11-29T12:00:00Z", state: "ok" }],
+      ["POST", "/api/browser/watches/watch-1/changed", { at: "2026-11-29T12:00:00Z", url: task().url, oldText: "待处理", newText: "失败" }],
+    ] as const) {
+      const r = await server.inject({ method, url, payload, headers: { authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" } });
+      expect(r.statusCode).toBe(403);
+    }
+    expect(() => listBrowserWatches(app, "member-a")).toThrow("只有本人");
+    expect(() => changedBrowserWatch(app, "member-a", "watch-1", {})).toThrow("只有本人");
+    expect(() => saveBrowserWatch(app, "member-a", task())).toThrow("只有本人");
+  });
+  it.each([
+    { id: "bad_id" }, { id: "a".repeat(33) }, { url: "file:///page" }, { condition: "字".repeat(501) },
+    { baselineText: "字".repeat(8001) }, { intervalMinutes: 4 }, { intervalMinutes: 1441 }, { whenClosed: "ignore" },
+    { locator: { css: "" } }, { space: "unknown" },
+  ].map(extra => [Object.keys(extra)[0], extra] as const))("拒绝不合约定的登记 %s，不留下规则或任务", async (_field, extra) => {
+    const r = await post("/api/browser/watches", task("watch-1", extra));
+    expect(r.statusCode).toBe(extra.space ? 404 : 400);
+    expect(listRules(app)).toEqual([]);
+    expect(listBrowserWatches(app, "owner")).toEqual([]);
+  });
+  it("changed 拒绝其他地址、超长文本和坏时间；不存在任务返回 404", async () => {
+    await create();
+    for (const extra of [{ url: "https://other.example.com" }, { oldText: "文".repeat(8001) }, { newText: "文".repeat(8001) }, { at: "yesterday" }]) {
+      expect((await post("/api/browser/watches/watch-1/changed", { at: "2026-11-29T12:00:00Z", url: task().url, oldText: "待处理", newText: "失败", ...extra })).statusCode).toBe(400);
+    }
+    expect((await changed("失败", undefined, "missing")).statusCode).toBe(404);
+    expect(listBrowserWatches(app, "owner")[0].baselineText).toBe("待处理");
+    expect(judge).not.toHaveBeenCalled();
+  });
+});
