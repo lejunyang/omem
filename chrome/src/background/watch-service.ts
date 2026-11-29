@@ -74,7 +74,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     });
   }
 
-  /** 每批最多三个并行查询。上报前先存所有结果，随后按任务各自确认。 */
+  /** 读页按批次限并发。先存新观测，再一起发新报告和此前的待发报告，按任务各自确认。 */
   async function runBatch(tasks: StoredWatchTask[], batch: WatchTicket[], connection: WatchConnection) {
     const observed = await Promise.all(batch.map(async ({ task, check }) => {
       if (!check) return { task, outcome: "skipped" as WatchOutcome };

@@ -18,8 +18,8 @@ function dueAt(task: StoredWatchTask): number {
 export function selectWatchBatch(tasks: StoredWatchTask[], now: number): WatchTicket[] {
   const due = tasks.filter((task) => !task.paused && task.state !== "invalid" && dueAt(task) <= now)
     .sort((a, b) => dueAt(a) - dueAt(b)).slice(0, WATCH_PARALLEL);
-  const pending = tasks.filter((task) => !due.includes(task) && (task.pendingChange || task.pendingCheck))
-    .slice(0, WATCH_PARALLEL - due.length);
+  // 三项上限只限制读页。到期任务持续占满时，失效和暂停任务仍要有机会补报。
+  const pending = tasks.filter((task) => !due.includes(task) && (task.pendingChange || task.pendingCheck));
   return [...due.map((task) => ({ task, check: true })), ...pending.map((task) => ({ task, check: false }))];
 }
 
