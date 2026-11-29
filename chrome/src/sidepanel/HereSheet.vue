@@ -13,7 +13,8 @@ import type { HereWatches } from "./use-here-watches";
 /**
  * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的原件、Wiki、相近的页面和记忆、技能，
  * 每项链到 omem 网页上对应的地方（webUrl 由连接算；经配对设备转的连接没有网页地址，就只列不链）。
- * 盯着这一页的任务放在最后：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；别的浏览器建的只链到规则页。
+ * 盯着这一页的任务放在最后，每条写条件那句话（长了省略）：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；
+ * 别的浏览器建的标出来，链到规则页（「盯住」页里可以接手）。
  * 技能后面的「在这一页上用」要等后面的功能，这一版不放按钮。
  */
 const props = defineProps<{ open: boolean; result: PageContextResult | null; webUrl: (hash: string) => string | null; watches?: HereWatches }>();
@@ -53,7 +54,7 @@ function sub(item: ContextItem): string {
   if (item.type === "source") return [SOURCE_KINDS[item.kind] ?? item.kind, day(item.updatedAt)].filter(Boolean).join(" · ");
   if (item.type === "page") return item.snippet || "Wiki";
   if (item.type === "memory") return item.snippet || "记忆";
-  if (item.type === "watch") return "别的浏览器在盯 · 在规则页里看";
+  if (item.type === "watch") return ["另一台浏览器上建的", item.condition ? item.title : "", item.paused ? "已暂停" : item.state === "rule_stopped" ? "规则已停" : ""].filter(Boolean).join(" · ");
   return item.description;
 }
 
@@ -102,7 +103,7 @@ const groups = computed(() =>
       <div v-for="task in localWatches" :key="task.id" class="here-item here-watch" data-testid="here-watch">
         <UiDot :tone="watchStateTone(watchShownState(task))" :label="WATCH_STATE_LABELS[watchShownState(task)]" />
         <button type="button" class="here-item-main here-watch-open" title="在「盯住」页里看这一条" @click="emit('open-watch', task.id)">
-          <span>{{ task.condition }}</span>
+          <span :title="task.condition">{{ task.condition }}</span>
           <small>{{ task.label }} · {{ WATCH_STATE_LABELS[watchShownState(task)] }}</small>
         </button>
         <UiButton
@@ -121,9 +122,10 @@ const groups = computed(() =>
         :href="props.webUrl(pageContextHash(item)) ?? undefined"
         target="_blank"
         rel="noreferrer"
+        data-testid="here-watch-elsewhere"
       >
         <UiIcon name="watch" size="sm" />
-        <span class="here-item-main"><span>{{ item.title }}</span><small>{{ sub(item) }}</small></span>
+        <span class="here-item-main"><span :title="item.condition ?? item.title">{{ item.condition ?? item.title }}</span><small>{{ sub(item) }}</small></span>
       </component>
       <p v-if="watchError" class="here-hint" role="alert">{{ watchError }}</p>
     </section>

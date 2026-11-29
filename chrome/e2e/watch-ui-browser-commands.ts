@@ -47,11 +47,14 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
 }
 
-async function startFake() {
+/** 假的 omem：盯住的六个接口、侧边栏会问的几个，加上事件流（/api/events，测试里用 emit 推处理结果）和「这一页」的返回 */
+export async function startFake() {
   const fixture = await readFile(new URL("watch-ui-fixture.html", import.meta.url));
   let state: { text: string | null; id: string } = { text: "6", id: "status" };
   const rows = new Map<string, Row>();
   const changes: unknown[] = [];
+  const streams = new Set<import("node:http").ServerResponse>();
+  let contextGroups: unknown[] = [];
   const server = createServer(async (req, res) => {
     const json = (status: number, value: unknown) => {
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -68,7 +71,14 @@ async function startFake() {
       if (path === "/api/me") return json(200, { id: "owner", name: "小王", writes: null });
       if (path === "/api/spaces") return json(200, [{ id: "project-a", name: "项目 A" }]);
       if (path === "/api/demos") return json(200, { current: null, recent: [] });
-      if (path === "/api/browser/context") return json(200, { groups: [] });
+      if (path === "/api/browser/context") return json(200, { groups: contextGroups });
+      if (path === "/api/events") {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        res.write(": hello\n\n");
+        streams.add(res);
+        req.on("close", () => streams.delete(res));
+        return;
+      }
       if (path === "/api/browser/watches" && req.method === "GET") return json(200, { watches: [...rows.values()] });
       if (path === "/api/browser/watches" && req.method === "POST") {
         const data = await readJson(req);
@@ -104,7 +114,14 @@ async function startFake() {
     rows,
     changes,
     setState: (next: Partial<typeof state>) => (state = { ...state, ...next }),
+    setContext: (groups: unknown[]) => (contextGroups = groups),
+    /** 有几条事件流连着（侧边栏订阅上了没有） */
+    streams: () => streams.size,
+    emit: (event: unknown) => {
+      for (const stream of streams) stream.write(`data: ${JSON.stringify(event)}\n\n`);
+    },
     close: () => new Promise<void>((resolve) => {
+      for (const stream of streams) stream.end();
       server.closeAllConnections();
       server.close(() => resolve());
     })

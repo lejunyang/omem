@@ -477,6 +477,25 @@
 .mke-state > .ui-btn {
   justify-self: start;
 }
+/* 状态的 id（流转里用）和名字（侧边栏显示）并排 */
+.mke-state-id {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mke-state-name {
+  flex: 0 1 220px;
+  min-width: 0;
+}
+/* 维度表最后一行：每个取值用哪份登录态 */
+.mke-login-row td {
+  border-bottom: 0;
+}
+.mke-login-head {
+  color: var(--muted);
+}
 
 /* 历史 */
 .mke-history {

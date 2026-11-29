@@ -12,7 +12,7 @@ import {
   type WatchOutcome,
   type WatchResponse
 } from "../shared/watch-messages";
-import type { WatchPatch, WatchTask } from "../shared/watch-task";
+import type { ElsewhereWatch, WatchPatch, WatchTask } from "../shared/watch-task";
 import { groupWatchTasks, watchNavStatus } from "../shared/watch-view";
 
 // 侧边栏「盯住」页的数据和动作（后台 background/watch-service.ts，消息 shared/watch-messages.ts）：
@@ -44,6 +44,8 @@ async function waitForTab(tabId: number): Promise<void> {
 
 export function useWatch() {
   const tasks = ref<WatchTask[]>([]);
+  /** omem 上有、这台浏览器没有的（别的浏览器建的）：只读，可以接手 */
+  const elsewhere = ref<ElsewhereWatch[]>([]);
   const hereIds = ref<Set<string>>(new Set());
   const target = ref<Target>(null);
   const loaded = ref(false);
@@ -61,7 +63,8 @@ export function useWatch() {
   let seq = 0;
   const ownPrefix = chrome.runtime.getURL("");
 
-  const groups = computed(() => groupWatchTasks(tasks.value, hereIds.value));
+  // 别处建的按地址一样分进“这一页上的”“别的页面”，排在本地的后面
+  const groups = computed(() => groupWatchTasks<WatchTask | ElsewhereWatch>([...tasks.value, ...elsewhere.value], hereIds.value));
   const navStatus = computed(() => watchNavStatus(tasks.value, groups.value.here.length));
 
   async function findTarget(): Promise<Target> {
@@ -84,7 +87,8 @@ export function useWatch() {
       if (my !== seq) return;
       target.value = next;
       tasks.value = "tasks" in all ? all.tasks : [];
-      hereIds.value = new Set("tasks" in here ? here.tasks.map((task) => task.id) : []);
+      elsewhere.value = "tasks" in all ? all.elsewhere ?? [] : [];
+      hereIds.value = new Set("tasks" in here ? [...here.tasks, ...(here.elsewhere ?? [])].map((task) => task.id) : []);
       error.value = "";
     } catch (failure) {
       if (my === seq) error.value = (failure as Error).message;
@@ -114,7 +118,7 @@ export function useWatch() {
   }
 
   /** 这一页上的直接用当前标签页；别的页面的先打开那一页（新标签页，切过去），等它加载完。 */
-  async function tabFor(task: WatchTask): Promise<number> {
+  async function tabFor(task: Pick<WatchTask, "id" | "url">): Promise<number> {
     if (target.value && hereIds.value.has(task.id)) return target.value.id;
     const opened = await chrome.tabs.create({ url: task.url, active: true, ...(windowId === undefined ? {} : { windowId }) });
     if (opened.id === undefined) throw new Error("没能打开那个页面");
@@ -123,7 +127,7 @@ export function useWatch() {
   }
 
   /** 看看盯的是哪一块：在页面上闪一下那块的虚线框（后台 omem-watch:highlight） */
-  async function highlight(task: WatchTask): Promise<void> {
+  async function highlight(task: Pick<WatchTask, "id" | "url">): Promise<void> {
     const tabId = await tabFor(task);
     // 刚打开的页面，内容可能还在加载：找不到就隔一会儿再试几次
     let last: unknown;
@@ -139,8 +143,28 @@ export function useWatch() {
     throw last;
   }
 
+  /**
+   * 也在这台浏览器上盯（别处建的任务）：在原页面上按 omem 登记的定位读一次基线，接成本地任务。
+   * omem 没给定位、或者这台浏览器上的页面里找不到唯一的那一块：转成「重新选一块」，返回 "pick"（本人在页面上选好就接手）。
+   */
+  async function adopt(task: ElsewhereWatch): Promise<"adopted" | "pick"> {
+    if (!task.locator) {
+      await relocate(task);
+      return "pick";
+    }
+    const tabId = await tabFor(task);
+    try {
+      await ask({ type: "omem-watch:adopt", id: task.id, tabId });
+      return "adopted";
+    } catch (failure) {
+      if (!/重新选一块/.test((failure as Error).message)) throw failure;
+      await relocate(task);
+      return "pick";
+    }
+  }
+
   /** 重新选一块：在原页面上进入「选择」，工具条上的按钮变成「换成这一块」 */
-  async function relocate(task: WatchTask): Promise<void> {
+  async function relocate(task: Pick<WatchTask, "id" | "url" | "label">): Promise<void> {
     const tabId = await tabFor(task);
     const response = (await chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId, relocate: { id: task.id, label: task.label } }).catch(() => undefined)) as PickResponse | undefined;
     if (!response?.ok) throw new Error(response?.needsPermission ? "没有这个页面的权限：先授权这个站点" : response?.error || "这个页面上不能选元素");
@@ -235,7 +259,7 @@ export function useWatch() {
     (chrome.permissions.onAdded as unknown as chrome.events.Event<() => void> | undefined)?.removeListener(onPermissions);
   });
 
-  return { tasks, groups, hereIds, target, loaded, error, now, focus, grantOrigin, navStatus, reload, check, setPaused, update, remove, highlight, relocate, startPick, grant };
+  return { tasks, elsewhere, groups, hereIds, target, loaded, error, now, focus, grantOrigin, navStatus, reload, check, setPaused, update, remove, highlight, relocate, adopt, startPick, grant };
 }
 
 /** 任务所在站点的授权模式（和后台检查用的同一个：协议 + 主机，不带端口） */

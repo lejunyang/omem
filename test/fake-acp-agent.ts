@@ -987,6 +987,24 @@ ${JSON.stringify({ check, tools })}`);
         return { stopReason: "end_turn" as const };
       }
       if (echo) {
+        // FAKE_MOCK_PROPOSE=<file>: a JSON array of propose_mock_change arguments; each turn takes the first one and
+        // proposes it from inside this run, so the proposal belongs to the run's Mock conversation (extension e2e).
+        const queueFile = process.env.FAKE_MOCK_PROPOSE;
+        const queued = queueFile && existsSync(queueFile) ? (JSON.parse(readFileSync(queueFile, "utf8")) as Record<string, unknown>[]) : [];
+        if (queueFile && queued.length) {
+          const args = queued.shift()!;
+          writeFileSync(queueFile, JSON.stringify(queued));
+          const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+          const client = new Client({ name: "fake-mock", version: "1" });
+          await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
+          try {
+            const direct = new Set((await client.listTools()).tools.map((t) => t.name));
+            const r = await client.callTool(direct.has("propose_mock_change") ? { name: "propose_mock_change", arguments: args } : { name: "omem_call", arguments: { tool: "propose_mock_change", args } });
+            if (r.isError) throw new Error("propose_mock_change failed: " + JSON.stringify(r.content));
+          } finally {
+            await client.close();
+          }
+        }
         await say(JSON.stringify({ session: p.sessionId, resumed: resumed.has(p.sessionId), system: systems.get(p.sessionId) ?? null, prompt }));
         return { stopReason: "end_turn" };
       }
