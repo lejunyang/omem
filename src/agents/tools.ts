@@ -1845,7 +1845,7 @@ def({
     const targetSkill = { kind: "skill", id: a.name } as const;
     const fileNames = Object.keys(files ?? {});
     const before = beforeBehavior(ctx, targetSkill, fileNames);
-    const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: a.draft ? "draft" : "active" }, ctx.actor);
+    const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: a.draft ? "draft" : "active", runId: ctx.runId }, ctx.actor);
     noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
     if (a.from_recording) (await import("../remote/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
     // Skills are reusable global files; "belonging to" an agent means being listed in
