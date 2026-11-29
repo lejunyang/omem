@@ -134,6 +134,14 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/plugins/:id/hooks/:name/deliveries": "owner",
   "GET /api/plugins/:id/hooks/:name/refused": "owner",
 
+  "GET /api/mocks": "self",
+  "GET /api/mocks/:id": s("space.read", "mock:p.id"),
+  "POST /api/mocks": cap("sources.edit", "b.space"),
+  "PUT /api/mocks/:id": cap("sources.edit", "mock:p.id"),
+  "DELETE /api/mocks/:id": cap("sources.edit", "mock:p.id"),
+  "GET /api/mocks/:id/revisions": s("space.read", "mock:p.id"),
+  "POST /api/mocks/:id/revert": cap("sources.edit", "mock:p.id"),
+
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
   "GET /api/sources/parsers": cap("sources.view", "list"),
@@ -618,6 +626,7 @@ function locate(app: App, req: FastifyRequest, at: string): string | null {
   if (!through) return value;
   if (through === "src") return one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", aliasTarget(app, value) ?? value)?.space_id ?? null;
   if (through === "mem") return one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", value)?.space_id ?? null;
+  if (through === "mock") return one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;
   if (through === "metric") return one<{space_id:string}>(app.db,"select space_id from metrics where id=? or name=? order by created_at limit 1",value,value)?.space_id ?? null;
   const table = { req: "req_nodes", design: "designs", item: "items" }[through as "req" | "design" | "item"];
   if (table) return one<{ space_id: string }>(app.db, `select space_id from ${table} where id=?`, value)?.space_id ?? null;
