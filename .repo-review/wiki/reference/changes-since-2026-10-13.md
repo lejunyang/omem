@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 扩展侧边栏的「操作」页：看着助手在本人的浏览器里做事（2026-11-30）
+
+- **行为**：侧边栏多了「操作」页（在诊断和盯住之间）：在不在场和三条依据、任务的步骤和进度、暂停 / 继续 / 停下、等批准的写请求（批准、拒绝、以后不再问，和飞书卡片同一个提问）、登录接管的继续、最近 50 条记录；功能没开、没连 omem、在重连、空闲各有样子。有事等本人时别的页顶上出横幅、导航和 popup 上有数；被操作的标签页顶上一个胶囊写第几步，可暂停、停下，不进截图。管理页「允许助手使用的站点」写真实状态、每个站点最近用过几次，能改这台浏览器的名字。
+- **入口**：从 `chrome/src/sidepanel/ActPanel.vue` 和 `shared/bridge-view.ts` 读起；壳的长连接在 `sidepanel/use-bridge.ts`；页面胶囊是 `background/agent-capsule-service.ts` 加 `inject/agent-capsule.ts`（消息 `omem-act:capsule`）。后台三个文件没动；界面在用、后台还没给的字段（回放的技能和步号、记录的依据、待批准的请求内容）列在 `chrome/docs/changes/bridge/design.md`「界面接线」。
+- **回归**：`chrome/e2e/act-ui.e2e.test.ts`（假 omem 驱动真实通道）、`bridge-view.test.ts`；截图在 `chrome/scripts/shots-act.mjs`。
 ## 成员贴码登录的文档区分（2026-11-30）
 
 从 `docs/v2/agent-accounts.md` 第 3 节和 `site/features/devices.md` 的成员 AI 小节读起。两处说明补齐贴码登录的提示方式：需要贴回授权码时不发授权卡，直接通知成员到「账号 → 我的 AI 账号」完成。后台模式仍先用下一项，等待模式仍保留原运行。
