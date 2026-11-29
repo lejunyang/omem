@@ -23,6 +23,10 @@ export interface DiagnosticPanelResult {
   askRequests: string;
   hasScreenshot: boolean;
   emptyTitle: string;
+  /** 同标签页同源换页以后 */
+  previousText: string;
+  currentRowsAfterNav: number;
+  rowsWithPrevious: number;
 }
 
 type CommandContext = { context: BrowserContext };
@@ -94,6 +98,17 @@ const runDiagnosticPanelScenario: BrowserCommand<[string], DiagnosticPanelResult
     const askText = conversation.messages.find((message) => message.role === "user")?.text ?? "";
     await side.screenshot({ path: "e2e/__screenshots__/diag-sent.png" });
 
+    // 同一个标签页里同源换页：后台留着上一页的失败请求，列表里折到“上一页的”一组（默认收起）
+    await page.goto(`${origin}/e2e/diagnostic-fixture.html`);
+    await page.bringToFront();
+    await page.waitForTimeout(500);
+    await side.bringToFront();
+    await side.getByTestId("diag-previous").waitFor({ timeout: 10_000 });
+    const previousText = ((await side.getByTestId("diag-previous-toggle").textContent()) ?? "").trim();
+    const currentRowsAfterNav = await items.count();
+    await side.getByTestId("diag-previous-toggle").click();
+    const rowsWithPrevious = await items.count();
+
     // 切到另一个标签页（没有报错的页面）：列表跟着换成空状态。同一个标签页里同源换页会保留失败的请求（后台的设计），所以开新标签页
     const other = await context.newPage();
     // diagnostic-fixture.html 带了 data: 图标，不会因为 favicon.ico 404 多出一条失败请求；不点按钮就没有报错
@@ -119,7 +134,10 @@ const runDiagnosticPanelScenario: BrowserCommand<[string], DiagnosticPanelResult
       askText,
       askRequests: askText.split("### 失败请求")[1] ?? "",
       hasScreenshot: /omem-file:/.test(askText),
-      emptyTitle
+      emptyTitle,
+      previousText,
+      currentRowsAfterNav,
+      rowsWithPrevious
     };
   } catch (error) {
     await side.screenshot({ path: "e2e/__screenshots__/diag-failure.png" }).catch(() => undefined);

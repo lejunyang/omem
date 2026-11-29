@@ -5,6 +5,7 @@ import {
   errorKey,
   errorLabel,
   filterCounts,
+  isPreviousPage,
   formatDuration,
   requestKey,
   requestPath,
@@ -92,5 +93,15 @@ describe("「诊断」页的列表", () => {
     expect(samePage("https://shop.example.test/a?x=1", "https://shop.example.test/a?x=2#top")).toBe(true);
     expect(samePage("https://shop.example.test/a", "https://shop.example.test/b")).toBe(false);
     expect(samePage(undefined, "https://shop.example.test/a")).toBe(false);
+  });
+});
+
+describe("同一个标签页里换页前的失败请求", () => {
+  it("记着的页面地址和当前地址（按同样的遮盖）不一样才算上一页；没记地址的算当前页", () => {
+    const entry = (page?: string) => ({ key: "k", group: "requests" as const, at: 1, times: 1, request: { at: 1, method: "GET", url: "https://shop.example.test/api", type: "xmlhttprequest", status: 500, ...(page ? { page } : {}) } });
+    expect(isPreviousPage(entry("https://shop.example.test/list"), "https://shop.example.test/detail")).toBe(true);
+    expect(isPreviousPage(entry("https://shop.example.test/list?token=%5BREDACTED%5D"), "https://shop.example.test/list?token=abc")).toBe(false);
+    expect(isPreviousPage(entry(), "https://shop.example.test/detail")).toBe(false);
+    expect(isPreviousPage({ key: "e", group: "errors", at: 1, times: 1, error: { type: "error", at: 1, message: "x" } }, "https://shop.example.test/detail")).toBe(false);
   });
 });
