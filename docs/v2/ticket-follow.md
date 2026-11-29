@@ -111,36 +111,46 @@
 
 ### 8. 工作时间：可以有几种口径
 
-用时要扣掉非工作时间，但怎么扣本身要能对比，所以工作时间是一组命名的口径（新增设置 `workHours.calendars`），数据页可以换着看、并排看。
+工作用时按命名口径计算，宿主设置为 `workHours: { default, calendars }`。计算函数和接口已实现；数据页切换、并排看口径由后续网页交办接入。
 
-| 字段 | 说明 |
+| 字段 | 实现与限制 |
 | --- | --- |
-| **名字** | 例如“值班时间”“自然时间”（不扣，用来对照） |
-| **时区** | 默认用 omem 的时区 |
-| **每周哪几天** | 默认周一到周五 |
-| **时段** | 一天里算工作的时段，例如 10:00–21:00 |
-| **扣掉的时段** | 可以有几段，例如午休 12:00–14:00、晚饭 18:00–19:00 |
-| **节假日** | 一个或几个来源，加上本人手动加减的日子 |
+| **编号、名字** | `id` 为 1–80 个英文字母、数字、下划线或连字符；名字最多 80 字；口径 1–10 个，编号唯一，默认编号必须存在 |
+| **时区** | `timeZone` 可选，须为有效 IANA 名称；省略沿用 `config.timezone` |
+| **每周哪几天** | `days` 用 1–7 表示周一到周日，不能重复；值班默认周一到周五 |
+| **工作时段** | `hours` 最多 24 段，格式 `HH:mm`，开始早于结束；`24:00` 只作结束；重叠部分只算一次 |
+| **扣掉的时段** | `breaks` 最多 24 段，从工作时段的交集扣除；可选名字最多 80 字，重叠休息只扣一次 |
+| **节假日** | `holidays.sources` 最多 10 个；`add` 手动放假、`remove` 手动上班，各最多 1000 个有效日期 |
 
-节假日的来源：
+| 来源 | 输入与行为 |
+| --- | --- |
+| **JSON · holiday-cn** | `{ kind: "json", url, format: "holiday-cn" }`；地址须带 `{year}`，文件的 `days: [{ name, date, isOffDay }]` 中 `false` 表示调休上班 |
+| **JSON · list** | `{ kind: "json", url, format: "list" }`；内容 `[{ date, off, name? }]`，日期为 `YYYY-MM-DD` |
+| **ICS** | `{ kind: "ics", url }`；只读 VEVENT 的 `DTSTART;VALUE=DATE`、`DTEND` 和 `SUMMARY`，全天事件算放假，结束日不包含；不展开重复规则 |
+| **Nager.Date** | `{ kind: "nager", country: "US" }`；两位大写国家代码，调用公开 PublicHolidays 接口，不带 key |
+| **手动** | 手动优先于订阅；同一天同时在 add 和 remove 时按 remove 上班；订阅冲突按 sources 后项优先，明细保留命中的来源键 |
 
-| 来源 | 适合 | 说明 |
+- **默认口径**：`duty`“值班时间”，10:00–21:00，扣午休 12:00–14:00、晚饭 18:00–19:00，订阅 `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json`；`natural`“自然时间”，每天 00:00–24:00，不扣休息、节假日。
+- **刷新与存储**：`holiday-refresh` 每天按宿主时区 01:00 刷新各口径当年、下一年，默认开启。日期在本机 `holiday_days`，逐年刷新状态在 `holiday_fetches`；失败保留旧数据，记录尝试时间与错误，成功整年替换。两表列为本机表，不随 pull 合并。
+- **出网**：复用 `networkRequest` 的 HTTP(S) 请求与 CONNECT，读取宿主 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY 环境；不带本人、成员、登录或库内容。每次请求 15 秒、响应最多 2 MB、解析最多 10000 个日期，并行两次请求。不支持的代理协议记失败，不改成直连。
+- **计算**：`workedMs(app, calendarId, from, to)` 返回工作毫秒数；`breakdown` 按天给 `work`、`deducted`、`holiday`、`workingDay`、`sources`、`missingSources` 和 `workedMs`。时段按 UTC 实际交集计，夏令时跳过的小时不计、重复的小时都计；倒序、无效时刻、缺口径或超过 400 天拒绝，零跨度为零。首次没取到某年的来源时按星期算，并列缺失来源；旧值仍可用。
+- **批量计算**：节假日按口径和年缓存，首次走 `(source_key,date)` 主键范围查询；设置变化或刷新后作废。每天的时区时段也缓存，最多 4000 份，批量跟进不重复读表或转换时区。
+- **后续**：离线规则库 `date-holidays` 留待另做，这次不增加依赖。
+
+| 接口 | 请求与返回 | 权限 |
 | --- | --- | --- |
-| **内置规则库**（npm `date-holidays`，ISC，数据 CC-BY-3.0） | 节日按固定规则算的国家和地区（约两百个） | 离线计算，不用联网；算不出每年临时公布的调休 |
-| **按链接订阅的 JSON** | 每年由政府公布的，例如中国的放假和调休 | 例如 `holiday-cn`（MIT，按国务院公告每天更新，每年一个文件，`isOffDay: false` 是调休上班） |
-| **按链接订阅的日历（ICS）** | 各类公开的节假日日历 | 通用格式，全天事件算放假 |
-| **公开接口**（例如 Nager.Date） | 一百多个国家 | 免费、不要 key；商用条款要先看 |
-| **手动** | 公司自己的假、临时调整 | 在口径上直接加减日子，优先级最高 |
-
-- 订阅的来源每天刷新一次，存进库里并记下来源和时间；取不到时沿用上次的，并在设置页标出来。请求里不带任何本人或成员的信息。
-- 先建两个口径：“值班时间”（10:00–21:00，扣午休 12:00–14:00 和晚饭 18:00–19:00，节假日用中国的订阅）和“自然时间”（不扣）。
+| `GET /api/work-hours` | 返回 default、calendars、宿主 timeZone 和 refresh；每个来源有 key、fetchedAt、attemptedAt、count、error、最近 10 年状态 | `settings.assistant.view` |
+| `PUT /api/work-hours` | 整份 `{ default, calendars }`，严格校验后按现有配置合并保存，返回同 GET | 本人；普通 settings 接口也限制本人改 workHours |
+| `POST /api/work-hours/refresh` | `{ calendar: <id> }`，立即刷新该口径，返回 refresh | 本人 |
+| `POST /api/work-hours/preview` | `{ calendar, from, to }`，两个时刻须为带时区的 ISO；返回 `{ workedMs, breakdown }` | `settings.assistant.view`，只计算 |
+| `GET /api/work-hours/days?calendar&year` | 返回该年 `{ days: [{ date, off, name, sources }] }`，包括放假和调休、手动来源 | `settings.assistant.view` |
 
 ## 四、拆成几件
 
 | 件 | 内容 | 谁做 |
 | --- | --- | --- |
 | **t1 宿主：按单跟进** | 按群分次、结束信号、`claimChat`（含访客例外和 AGENTS.md）、升级场景（群指令、拉人、@，依次尝试）、协助状态、影子档位、`situation_marks` 和 `mark_situation` | 远端编码 |
-| **t2 宿主：工作时间** | `workHours.calendars`、节假日来源（规则库、JSON、ICS、公开接口、手动）和每天刷新、按口径算工作用时的函数和接口 | 远端编码，和 t1 并行 |
+| **t2 宿主：工作时间** | 命名口径、JSON / ICS / Nager 来源和手动假日、每天刷新、按口径算工作用时的函数和接口；离线规则库后续做 | 宿主已实现，网页待接 |
 | **t3 宿主：数据页那一块** | 按规则的统计接口，读 `situation_marks` 和工作时间 | t1、t2 合并后 |
 | **网页** | 规则页的新开关和升级场景、设置里的工作时间口径、数据页那一块 | 本机，t1–t3 之后 |
 | **数据目录** | 起草处理档案（本人确认）；停用“被 @ 时拉机器人”；把“收进关注”改成持续跟进的开始条件，常驻答疑群留在关注；在真实工单群里试机器人发的群指令 | 本机，在常驻服务器上 |

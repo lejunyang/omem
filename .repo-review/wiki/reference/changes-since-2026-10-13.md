@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 工作时间口径、公开节假日与用时接口（2026-11-29）
+
+从 `src/core/config.ts` 的 workHours 设置、`src/core/work-hours.ts` 的 workedMs / breakdown 读起。默认值班和自然时间，多个工作时段扣掉休息，手动放假和调休覆盖订阅；时区与夏令时按实际 UTC 时段算。节假日按口径和年缓存，设置或刷新后作废，单次跨度最多 400 天。
+
+`src/core/holidays.ts` 解析 holiday-cn、list、全天 ICS 和 Nager.Date，当年、下一年每日刷新到本机 holiday_days / holiday_fetches。请求复用 `src/agents/network-request.ts` 的 HTTP(S) 代理与 CONNECT，每次 15 秒、2 MB 上限，失败留上次结果和错误。
+
+`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。网页、统计调用方和离线规则库在后续交办接入。
+
 ## 固定步骤回放恢复宿主实现范围（2026-11-29）
 
 从 `src/agents/command-gate.ts` 的 `browserDecision` 读起。在场审批条件限定为 `action: approve` 且 `whenPresent: ask`；`log` 保持记录，在场默认放行，离场仍按默认审批。自动技能放行晚于普通规则的优先级保持。
