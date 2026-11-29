@@ -5,6 +5,22 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 成员贴码登录的文档区分（2026-11-30）
+
+从 `docs/v2/agent-accounts.md` 第 3 节和 `site/features/devices.md` 的成员 AI 小节读起。两处说明补齐贴码登录的提示方式：需要贴回授权码时不发授权卡，直接通知成员到「账号 → 我的 AI 账号」完成。后台模式仍先用下一项，等待模式仍保留原运行。
+
+## 成员后台授权与等待共用登录发起逻辑（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 beginBackendLogin 读起。后台授权提醒与等待授权共用凭据、插件和原生登录的选择、发卡判断及超时配置。需要贴回授权码的原生登录统一引导到账号页，meanwhile 继续尝试下一项，并沿用每天一次的提醒；wait 保留原运行等待。`test/member-ai.test.ts` 覆盖两种模式下不启动贴码登录、不发卡和账号页通知。
+
+## 成员 AI 顺序与后台授权（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 memberRunOrder / selectMemberRunAccount 读起。agents.members.order 逐项配置 own、owner、shared 及模型、强度；运行和对话共用实际账号的可用性检查。成员个人选择、明确指定、编码评审及本人选型沿用原规则。故障切换保持成员配置顺序。
+
+login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一项；kv 按成员、后端和本人时区日期去重，无飞书或发卡失败用账号页通知。授权只影响后续运行；wait 保留原轮等待和恢复。accounts.ts 的 owner 项只借已知且充足的本人额度，最近读取失败即使保留旧窗口也跳过，并遵守账号策略、隔离和凭据出借限制。test/member-ai.test.ts 用假 ACP、登录插件桩和假飞书覆盖。
+
+本人通过 GET/PUT /api/agent-accounts/members 完整读写 order / login，整页设置也返回并保存同一配置。src/auth/settings-sections.ts 的 ownerControls 统一登记权限；成员获授设置编辑权也不能改。list_ai_backends 的 memberAccount 标出成员自己的登录状态和顺序里的借用方式。接口从 src/server/agent-accounts-http.ts 读起；设置页需要接排序清单、模型强度、用途备注和登录策略，测试在 test/member-ai-settings.test.ts。
+
 ## Mock 内容增加状态名称和维度登录态档案（2026-11-30）
 
 从 `src/mocks/schema.ts` 和 `skills/omem/references/mock-content.schema.json` 读起。流程每个状态可带 `label`，维度每个取值可带 `loginProfile`，均为可选的 1–200 字符名称；后者与场景的同名字段同义。旧内容仍合法，宿主只保存登录态档案名。第八节与 Mock 工具说明同步；schema 一致性和现有扩展编译兼容见 `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts`。
