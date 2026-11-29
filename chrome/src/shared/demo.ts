@@ -1,6 +1,6 @@
 // 演示：本人把一件事做给助手看，不写说明（omem 的 src/remote/demos.ts，设计在仓库 docs/v2/remote.md「演示」）。
 // 同一时间只有一个演示，状态只在 omem 那边：扩展、网页的关注页和事项页、飞书的 /演示 命令都能开始和结束，
-// 所以扩展不把它存进 storage，每次从 GET /api/demos 读。演示进行中时，拾取发到演示的对话里（turn: false，不起一轮），
+// 所以扩展不把它存进 storage，每次从 GET /api/demos 读。演示进行中时，在页面上选中的内容发到演示的对话里（turn: false，不起一轮），
 // 录制上传时带上 demoId（不单独整理）；演示结束时 omem 再把本人在飞书里发的消息和远程页的录制收进来，交给助手整理。
 // 这里只放纯数据和规则（可单元测试），请求和界面在 sidepanel/use-demo.ts、DemoBar.vue。
 
@@ -11,7 +11,7 @@ export interface DemoInfo {
   id: string;
   conversationId: string;
   goal: string;
-  /** 拾取的截图存到哪个空间：演示所在的空间（关注或事项的空间） */
+  /** 选中内容的截图存到哪个空间：演示所在的空间（关注或事项的空间） */
   spaceId: string;
   context: { id: string; name: string } | null;
   item: { id: string; title: string } | null;
@@ -76,10 +76,10 @@ export function demoAbout(demo: Pick<DemoInfo, "context" | "item">): string {
   return [demo.context ? `关注「${demo.context.name}」` : "", demo.item ? `事项「${demo.item.title}」` : ""].filter(Boolean).join(" · ");
 }
 
-/** 已经记进演示的：录制（含远程页）、拾取、飞书消息；飞书消息和远程录制在结束时才收。 */
+/** 已经记进演示的：录制（含远程页）、在页面上选中的内容、飞书消息；飞书消息和远程录制在结束时才收。 */
 export function demoCountsText(demo: Pick<DemoInfo, "entries">): string {
   const e = demo.entries;
-  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote}` : "", e.pick ? `拾取 ${e.pick}` : "", e.lark ? `飞书 ${e.lark} 段` : ""].filter(Boolean);
+  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote}` : "", e.pick ? `选中 ${e.pick}` : "", e.lark ? `飞书 ${e.lark} 段` : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : "还没有记下东西";
 }
 
@@ -101,7 +101,7 @@ export function parseDemoTarget(value: string): { contextId?: string; itemId?: s
 }
 
 /**
- * 演示中拾取篮的发送：发到演示的对话里，只记下、不起一轮（turn: false）；截图存进演示所在的空间。
+ * 演示中侧边栏「选择」页的发送：发到演示的对话里，只记下、不起一轮（turn: false）；截图存进演示所在的空间。
  * 不在演示中时原样返回（问 omem / 存为原件照旧）。
  */
 export function clipForDemo<T extends { mode: "ask" | "source"; space: string }>(clip: T, demo: Pick<DemoInfo, "conversationId" | "spaceId"> | null): T & { conversationId?: string; turn?: boolean } {

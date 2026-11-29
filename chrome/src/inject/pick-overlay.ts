@@ -1,4 +1,4 @@
-// 拾取：页面上的选取界面。ISOLATED world 内容脚本，由后台按需注入（activeTab 或站点授权）。
+// 「选择」（代码里叫 pick）：页面上选元素、框区域、截图的界面。ISOLATED world 内容脚本，由后台按需注入（activeTab 或站点授权）。
 // 界面全部放在 Shadow DOM 里：不受页面样式影响，也不改页面样式。截图由后台做，这里只负责选取、测量和整页滚动。
 import {
   describeMeasures,
@@ -17,6 +17,7 @@ import {
   unionRect
 } from "../shared/pick";
 import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/pick-messages";
+import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
 import { elementContext, pageContext } from "./dom-context";
 import { OVERLAY_CSS } from "./pick-overlay-style";
 
@@ -50,7 +51,7 @@ function createPicker(): PickApi {
     <div class="layer marks"></div>
     <div class="layer hover"></div>
     <div class="region-catcher" hidden></div>
-    <div class="toolbar" role="toolbar" aria-label="拾取">
+    <div class="toolbar" role="toolbar" aria-label="选择">
       <div class="seg">
         <button data-mode="element" title="单击选中元素（E）">元素</button>
         <button data-mode="region" title="拖动框选区域（R）">区域</button>
@@ -60,7 +61,7 @@ function createPicker(): PickApi {
       <label class="check" title="截图里保留高亮和距离线"><input type="checkbox" checked data-role="marks" />标注</label>
       <span class="hint"></span>
       <button class="primary" data-action="commit" disabled title="Enter">记下</button>
-      <button data-action="basket" title="打开拾取篮">拾取篮</button>
+      <button data-action="sidepanel" title="打开侧边栏，看记下的内容（Alt+Shift+S）">侧边栏</button>
       <button class="icon" data-action="close" title="退出（Esc）" aria-label="退出">✕</button>
     </div>
     <aside class="card" hidden></aside>
@@ -83,7 +84,7 @@ function createPicker(): PickApi {
     if (action === "viewport") void commit("viewport");
     if (action === "page") void commit("page");
     if (action === "commit") void commit(mode === "region" ? "region" : "element");
-    if (action === "basket") openBasket();
+    if (action === "sidepanel") openSidepanel();
     if (action === "close") deactivate();
   });
   $<HTMLInputElement>('[data-role="marks"]').addEventListener("change", (event) => {
@@ -461,9 +462,10 @@ function createPicker(): PickApi {
     }
   }
 
-  function openBasket(): void {
-    void chrome.runtime.sendMessage({ type: "omem-pick:open-basket" }).then((response: PickResponse | undefined) => {
-      if (!response?.ok) showToast("请按 Alt+Shift+S 或在扩展菜单中打开拾取篮", false);
+  // 打开侧边栏并落在「选择」那一页（pick）。手势经消息转到后台后可能不算数，打不开时提示改用快捷键。
+  function openSidepanel(): void {
+    void chrome.runtime.sendMessage({ type: SIDEPANEL_OPEN_MESSAGE, view: "pick" }).then((response: PickResponse | undefined) => {
+      if (!response?.ok) showToast("请按 Alt+Shift+S 或在扩展菜单里打开侧边栏", false);
     });
   }
 
@@ -471,8 +473,8 @@ function createPicker(): PickApi {
   function showToast(text: string, ok: boolean): void {
     toast.hidden = false;
     toast.className = `toast ${ok ? "ok" : "error"}`;
-    toast.innerHTML = ok ? `<span>${esc(text)}</span><button data-action="basket">打开拾取篮</button>` : `<span>${esc(text)}</span>`;
-    toast.querySelector("button")?.addEventListener("click", openBasket);
+    toast.innerHTML = ok ? `<span>${esc(text)}</span><button data-action="sidepanel">去侧边栏看</button>` : `<span>${esc(text)}</span>`;
+    toast.querySelector("button")?.addEventListener("click", openSidepanel);
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toast.hidden = true), 4000);
   }

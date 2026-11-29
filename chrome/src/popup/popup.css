@@ -231,6 +231,9 @@ body {
   border: 0;
 }
 .popup-brand { display: flex; align-items: center; gap: 8px; }
+/* 侧边栏的入口放在顶部，和 CDP 开关并排：侧边栏里不只有「选择」，不从属于下面那一栏 */
+.popup-header-actions { display: flex; flex-shrink: 0; gap: 6px; align-items: center; }
+.popup-header-actions .button { height: 26px; padding: 0 10px; white-space: nowrap; }
 .popup-brand span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--panel); background: var(--ink); font-weight: 700; font-size: 13px; }
 .popup-brand strong { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 

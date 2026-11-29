@@ -76,7 +76,7 @@
 ## 状态独立与同步
 
 - 设备预设列表应持久化到 `chrome.storage.local`：
-  - `advancedNetwork.deviceProfiles`
+  - `omem.deviceProfiles`
 - 当前 tab 的设备模拟运行态不建议全局持久化为“所有页面自动恢复”，避免再次引入全局污染。
 - 关闭 DevTools 后仍保持启用，需要后台保存运行态：
   - `tabDeviceEmulations: Map<number, DeviceEmulationState>`

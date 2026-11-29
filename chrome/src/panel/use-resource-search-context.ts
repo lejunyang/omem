@@ -80,7 +80,7 @@ export function useResourceSearchContext() {
     isIndexing.value = true;
     try {
       const response = await sendMessage({
-        type: "advanced-network:resource-search-refresh",
+        type: "omem-resources:refresh",
         tabId: chrome.devtools.inspectedWindow.tabId,
         ignoredRules: ignoredRules.value
       });
@@ -95,7 +95,7 @@ export function useResourceSearchContext() {
 
   async function searchResources(): Promise<void> {
     const response = await sendMessage({
-      type: "advanced-network:resource-search-search",
+      type: "omem-resources:search",
       tabId: chrome.devtools.inspectedWindow.tabId,
       options: {
         query: query.value,
@@ -263,12 +263,12 @@ export function useResourceSearchContext() {
     if (!response?.needsIngest) return response;
     // 不用 CDP：后台没法自己读页面资源，由面板从 DevTools 读好送过去，再重发原请求。
     const refreshed = (await chrome.runtime.sendMessage({
-      type: "advanced-network:resource-search-refresh",
+      type: "omem-resources:refresh",
       tabId: chrome.devtools.inspectedWindow.tabId,
       ignoredRules: ignoredRules.value,
       ingest: await readInspectedResources()
     } satisfies ResourceSearchMessage)) as ResourceSearchResponse;
-    if (!refreshed?.ok || message.type === "advanced-network:resource-search-refresh" || message.type === "advanced-network:resource-search-start") {
+    if (!refreshed?.ok || message.type === "omem-resources:refresh" || message.type === "omem-resources:start") {
       return refreshed;
     }
     return chrome.runtime.sendMessage(message) as Promise<ResourceSearchResponse>;

@@ -44,10 +44,11 @@ async function startPick(mode: PickStartMode): Promise<void> {
     window.close();
     return;
   }
-  pickError.value = response?.error || "无法在这个页面上拾取。";
+  pickError.value = response?.error || "这个页面上不能选元素和截图。";
 }
 
-async function openBasket(): Promise<void> {
+// 打开 omem 的侧边栏（不指定页面：侧边栏接着显示上次那一页）。popup 里直接调，点击的手势还在。
+async function openSidepanel(): Promise<void> {
   const current = await chrome.windows.getCurrent();
   if (typeof current.id === "number") await chrome.sidePanel.open({ windowId: current.id });
   window.close();
@@ -58,22 +59,25 @@ async function openBasket(): Promise<void> {
   <main class="popup-app">
     <header class="popup-header">
       <div class="popup-brand"><span aria-hidden="true">o</span><strong>omem 助手</strong></div>
-      <button
-        class="cdp-chip"
-        type="button"
-        data-testid="popup-cdp-toggle"
-        :class="{ 'is-on': cdp.mode.value === 'on' }"
-        :title="cdp.mode.value === 'on' ? 'CDP 增强已开启：Chrome 顶部会显示调试提示条。点击关闭。' : 'CDP 增强已关闭：不连接调试接口，部分高级功能不可用。点击开启。'"
-        @click="cdp.setMode(cdp.mode.value === 'on' ? 'off' : 'on')"
-      >
-        CDP 增强 {{ cdp.mode.value === "on" ? "开" : "关" }}
-      </button>
+      <div class="popup-header-actions">
+        <button class="button" type="button" data-testid="popup-open-sidepanel" title="打开侧边栏（Alt+Shift+S）" @click="openSidepanel">打开侧边栏</button>
+        <button
+          class="cdp-chip"
+          type="button"
+          data-testid="popup-cdp-toggle"
+          :class="{ 'is-on': cdp.mode.value === 'on' }"
+          :title="cdp.mode.value === 'on' ? 'CDP 增强已开启：Chrome 顶部会显示调试提示条。点击关闭。' : 'CDP 增强已关闭：不连接调试接口，部分高级功能不可用。点击开启。'"
+          @click="cdp.setMode(cdp.mode.value === 'on' ? 'off' : 'on')"
+        >
+          CDP 增强 {{ cdp.mode.value === "on" ? "开" : "关" }}
+        </button>
+      </div>
     </header>
 
-    <section class="pick-strip" aria-label="拾取">
+    <section class="pick-strip" aria-label="选择">
       <div class="pick-strip-text">
-        <strong>拾取</strong>
-        <span>截图、看样式、量间距，记进拾取篮</span>
+        <strong>选择</strong>
+        <span>选元素看样式、量间距，或者截图；记下的在侧边栏里看</span>
       </div>
       <div class="pick-strip-actions">
         <button
@@ -87,7 +91,6 @@ async function openBasket(): Promise<void> {
         >
           {{ item.label }}
         </button>
-        <button class="button button-primary" type="button" data-testid="popup-open-basket" title="Alt+Shift+S" @click="openBasket">拾取篮</button>
       </div>
       <p v-if="pickError" class="pick-error">{{ pickError }}</p>
     </section>

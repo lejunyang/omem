@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import type { DeviceViewportSnapshot } from "../shared/device-emulation-messages";
 
-const DEVTOOLS_PANEL_PORT_NAME = "advanced-network-devtools-panel";
+const DEVTOOLS_PANEL_PORT_NAME = "omem-devtools-panel";
 const VIEWPORT_POLL_INTERVAL_MS = 250;
 const VIEWPORT_STABLE_NOTIFY_DELAY_MS = 350;
 
@@ -31,7 +31,7 @@ export function useInspectedViewportWatcher(options: UseInspectedViewportWatcher
     // runtime port 是 DevTools 面板生命周期信号；port 断开比 windows.onBoundsChanged 更接近“用户关闭 DevTools”。
     port = chrome.runtime.connect({ name: DEVTOOLS_PANEL_PORT_NAME });
     port.postMessage({
-      type: "advanced-network:devtools-panel-connected",
+      type: "omem-net:devtools-panel-connected",
       tabId: options.resolveTabId()
     });
   }
@@ -86,7 +86,7 @@ export function useInspectedViewportWatcher(options: UseInspectedViewportWatcher
     notifyTimer = setTimeout(() => {
       notifyTimer = null;
       void chrome.runtime.sendMessage({
-        type: "advanced-network:device-viewport-changed",
+        type: "omem-device:viewport-changed",
         tabId: options.resolveTabId(),
         viewport: snapshot
       }).catch(() => undefined);
