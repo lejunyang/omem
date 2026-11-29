@@ -13,7 +13,9 @@ import { playbookPath } from "../channels/listen-cases.ts";
 import { workUri, writeWorkFile } from "../sources/work.ts";
 import { deleteSource } from "../sources/store.ts";
 import { addMessage, findThread } from "./threads.ts";
-import { listSkillFiles } from "./specs.ts";
+import { listSkillFiles, readSkillFile } from "./specs.ts";
+import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../remote/browser-steps.ts";
+import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, uiLink } from "./asks.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -442,6 +444,11 @@ async function restore(app: App, { target, files }: Change) {
     paths.push(p);
   }
   commitLibrary(app.libraryDir, `user: undo agent change to ${target.kind} ${target.id}`, paths);
+  if (target.kind === "skill") {
+    const prefix = `_skills/${target.id}/`;
+    const hasSteps = existsSync(libraryPath(app, prefix + "SKILL.md")) && existsSync(libraryPath(app, prefix + BROWSER_STEPS_FILE));
+    reconcileSkillBrowserRules(app, target.id, hasSteps ? validateBrowserSteps(readSkillFile(app, target.id, BROWSER_STEPS_FILE)) : undefined);
+  }
   if (target.kind === "skill-groups") (await import("./agent-skills.ts")).refreshAgentEntries(app);
 }
 
