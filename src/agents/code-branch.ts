@@ -522,8 +522,7 @@ export function deliverBranchWork(app: App, runId: string, opts: { force?: boole
  * checkout that has it (`merge --ff-only`, which refuses to touch uncommitted changes in the same
  * files), else by moving the ref. What happened, for the confirmation's notes.
  */
-export function landLocally(root: string, wt: WorktreeRef): string {
-  const target = wt.cutFrom;
+export function landLocally(root: string, wt: WorktreeRef, target = wt.cutFrom): string {
   const tip = tipOf(root, wt.branch);
   if (!target || target === wt.branch || !tip) return "没有 origin，只在本地";
   const base = tipOf(root, target);
@@ -536,6 +535,40 @@ export function landLocally(root: string, wt: WorktreeRef): string {
     if (!ff.ok) return `没有 origin；${elsewhere} 检出的 ${target} 没能快进（${(ff.stderr || ff.stdout).trim().slice(0, 200)}），改动留在分支 ${wt.branch}`;
   } else if (!git(root, ["update-ref", `refs/heads/${target}`, tip, base]).ok) return `没有 origin；${target} 刚被移动过，没能合进去，改动留在分支 ${wt.branch}`;
   return `没有 origin，已快进合进本地的 ${target}`;
+}
+
+/**
+ * The branch a repository without origin takes the work onto: the one the work branch was cut from.
+ * A delegation that carries on a branch an earlier one cut (to land it after that one could not) has
+ * no such branch of its own and lands where that one would have.
+ */
+export function landingBranch(app: App, first: string, wt: WorktreeRef): string | undefined {
+  if (wt.cutFrom || wt.newBranch) return wt.cutFrom;
+  const spaces = [...new Set([wt.space, getRun(app, first).spaceId].filter((x): x is string => !!x))];
+  return one<{ cut: string }>(app.db, `select json_extract(w.value, '$.cutFrom') cut from runs r, json_each(r.output, '$.worktrees') w
+    where r.kind = 'code' and r.space_id in (${spaces.map(() => "?").join(",")}) and r.id != ?
+      and json_extract(w.value, '$.space') = ? and json_extract(w.value, '$.branch') = ?
+      and json_extract(w.value, '$.newBranch') and json_extract(w.value, '$.cutFrom') is not null
+    order by r.created_at desc limit 1`, ...spaces, first, wt.space, wt.branch)?.cut ?? undefined;
+}
+
+/**
+ * Repositories without origin whose landing branch has commits the work branch does not: confirming
+ * now would leave the work beside it, so the branch is synced onto it first (then checked, and the
+ * confirmation card comes again: code-loop.ts `confirmAfterSync`).
+ */
+export function behindLanding(app: App, runId: string, spaces?: string[]): { space: string; onto: string }[] {
+  const first = String(getRun(app, runId).input.continueFrom ?? runId);
+  const out: { space: string; onto: string }[] = [];
+  for (const wt of ((getRun(app, first).output.worktrees ?? []) as WorktreeRef[]).filter((w) => w.commits && (!spaces || spaces.includes(w.space)))) {
+    const root = findSpace(app, wt.space)?.rootPath;
+    if (!root || git(root, ["remote", "get-url", "origin"]).ok) continue;
+    const onto = landingBranch(app, first, wt);
+    const at = onto && onto !== wt.branch ? tipOf(root, onto) : null;
+    const tip = tipOf(root, wt.branch);
+    if (at && tip && !ancestor(root, at, tip)) out.push({ space: wt.space, onto: onto! });
+  }
+  return out;
 }
 
 /**
@@ -571,6 +604,11 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
       requireCheckEvidence(app, first, wt.space, command, path ? tipOf(path, wt.branch) ?? "" : "");
     }
   }
+  // Nothing is confirmed (or given back) when the work cannot land: it would stay beside the branch with nothing left to confirm.
+  if (opts.push !== false) {
+    const behind = behindLanding(app, runId, wts.map((w) => w.space));
+    if (behind.length) throw new HttpError(409, behind.map((b) => `${b.space}：没有 origin，${b.onto} 上有这次交办之外的新提交，现在确认合不进去。先把 ${b.onto} 同步进工作分支，没冲突、检查通过会再发确认卡`).join("\n"));
+  }
   const pushed: { space: string; branch: string; at: string; head: string; forced?: boolean }[] = [];
   const notes: string[] = every.filter((w) => !wts.includes(w)).map((w) => `${w.space}：没动（分支 ${w.branch} 保留，没有推送）`);
   if (opts.squash?.trim()) for (const wt of wts) squashRange(targetOf(app, runId, wt.space));
@@ -588,7 +626,7 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
       continue;
     }
     if (!git(t.root, ["remote", "get-url", "origin"]).ok) {
-      notes.push(`${wt.space}：${landLocally(t.root, wt)}`);
+      notes.push(`${wt.space}：${landLocally(t.root, wt, landingBranch(app, first, wt))}`);
       continue;
     }
     pushed.push(pushWorkBranch(t.root, wt, force, pushed));
