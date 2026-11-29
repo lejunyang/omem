@@ -1,112 +1,108 @@
 <script setup lang="ts">
-import type { ThrottlingProfileId } from "../../shared/network-controls";
+import { computed } from "vue";
+import type { StatusFilter, TypeFilter } from "../../shared/network-filters";
+import UiButton from "../../shared/ui/UiButton.vue";
+import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
+import UiCountDot from "../../shared/ui/UiCountDot.vue";
+import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
+import UiSegmented from "../../shared/ui/UiSegmented.vue";
+import UiSelect from "../../shared/ui/UiSelect.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
+// 网络页的工具条（设计说明第 8 节那一行）：留 记录中、清空、筛选输入、筛选方案、类型、状态、保留日志；
+// 读取响应、禁用缓存、限速、HAR、筛选语法收进“更多”（MoreActionsPanel）；Mock 按钮去掉（导航里有 Mock 页），CDP 开关在导航底部。
 const {
-  cdpEnabled,
   clearRecords,
-  disableCache,
   enabledFilterSummaryText,
-  enabledMockCount,
   enabledPresets,
   filter,
   filterValidation,
   isRecording,
-  loadAllVisibleResponses,
   preserveLog,
-  saveCurrentPreset,
-  setCdpMode,
+  selectedStatusFilter,
+  selectedTypeFilter,
   showFilterBuilderDialog,
   showFilterSyntaxDialog,
   showMoreActions,
   showPresetManager,
-  throttlingProfile,
-  throttlingProfiles,
-  toggleMockManager,
-  updateDisableCache,
-  updatePreserveLog,
-  updateThrottlingProfile
+  statusFilters,
+  typeFilters,
+  updatePreserveLog
 } = useInjectedPanelContext();
 
-const CDP_ONLY_TITLE = "需要开启「CDP 增强」。也可以用 DevTools 自带 Network 面板的同名开关，效果一样。";
+const typeOptions = computed(() => typeFilters.map((item) => ({ value: item.value, label: item.label })));
+const statusOptions = computed(() => statusFilters.map((item) => ({ value: item.value, label: item.label })));
 </script>
 
 <template>
-  <header class="toolbar">
-    <button
-      class="button button-ghost"
-      type="button"
+  <header class="net-toolbar">
+    <UiButton
+      size="sm"
+      variant="ghost"
+      class="net-rec"
       :class="{ 'is-recording': isRecording }"
-      :title="isRecording ? '点击暂停记录' : '点击继续记录'"
+      :title="isRecording ? '点一下暂停记录' : '点一下继续记录'"
+      data-testid="panel-recording-toggle"
       @click="isRecording = !isRecording"
     >
-      <span class="record-dot" aria-hidden="true" />
-      {{ isRecording ? "录制中" : "已暂停" }}
-    </button>
-    <button class="button button-ghost" type="button" title="清空当前列表" @click="clearRecords">清空</button>
-    <label class="toolbar-check">
+      <span class="net-rec-dot" aria-hidden="true" />{{ isRecording ? "记录中" : "已暂停" }}
+    </UiButton>
+    <UiButton size="sm" variant="ghost" icon="trash" label="清空列表" data-testid="panel-clear" @click="clearRecords" />
+    <span class="net-divider" aria-hidden="true" />
+
+    <div class="net-filter" :class="{ 'is-invalid': !filterValidation.valid }">
+      <UiExtraIcon name="filter" size="sm" />
       <input
-        :checked="preserveLog"
-        data-testid="panel-preserve-log"
-        type="checkbox"
-        @change="updatePreserveLog(($event.target as HTMLInputElement).checked)"
-      />
-      保留日志
-    </label>
-    <span class="toolbar-divider" aria-hidden="true" />
-    <div class="toolbar-filter-group">
-      <input
-        class="filter-input"
+        class="net-filter-input"
         :value="filter"
-        :class="{ 'is-invalid': !filterValidation.valid }"
-        placeholder='筛选，例如：/api/users method:POST status:2xx keyword:traceId url~/api\/users/i'
+        placeholder="筛选：/api/ method:POST status:2xx"
+        aria-label="筛选请求"
+        data-testid="panel-filter"
+        :title="'例如：/api/users method:POST status:2xx keyword:traceId url~/api\\/users/i'"
         @input="filter = ($event.target as HTMLInputElement).value"
       />
-      <button class="button toolbar-filter-addon" type="button" title="点击查看筛选语法" @click="showFilterSyntaxDialog = true">?</button>
-      <button class="button toolbar-filter-addon" type="button" title="添加筛选条件" @click="showFilterBuilderDialog = true">+</button>
+      <UiButton size="xs" variant="ghost" icon="plus" label="添加筛选条件" @click="showFilterBuilderDialog = true" />
+      <UiButton size="xs" variant="ghost" icon="info" label="筛选语法" @click="showFilterSyntaxDialog = true" />
     </div>
-    <button class="button" type="button" @click="saveCurrentPreset">保存筛选</button>
-    <button class="button" type="button" :title="enabledFilterSummaryText || '还没有启用的筛选方案'" @click="showPresetManager = !showPresetManager">
-      全部筛选
-      <span v-if="enabledPresets.length > 0" class="button-badge">{{ enabledPresets.length }}</span>
-    </button>
-    <button class="button" type="button" @click="toggleMockManager">
-      Mock
-      <span v-if="enabledMockCount > 0" class="button-badge">{{ enabledMockCount }}</span>
-    </button>
-    <button class="button" type="button" title="读取当前列表里所有响应体，之后可用 keyword: 搜索正文" @click="loadAllVisibleResponses">读取响应</button>
-    <span class="toolbar-divider" aria-hidden="true" />
-    <label class="toolbar-check" :class="{ 'is-cdp-only': !cdpEnabled }" :title="cdpEnabled ? '' : CDP_ONLY_TITLE">
-      <input
-        :checked="disableCache && cdpEnabled"
-        :disabled="!cdpEnabled"
-        type="checkbox"
-        @change="updateDisableCache(($event.target as HTMLInputElement).checked)"
-      />
-      禁用缓存
-    </label>
-    <select
-      class="preset-select"
-      :class="{ 'is-cdp-only': !cdpEnabled }"
-      :value="cdpEnabled ? throttlingProfile : 'none'"
-      :disabled="!cdpEnabled"
-      :title="cdpEnabled ? '网络限速' : CDP_ONLY_TITLE"
-      @change="updateThrottlingProfile(($event.target as HTMLSelectElement).value as ThrottlingProfileId)"
+
+    <UiButton
+      size="sm"
+      :aria-expanded="showPresetManager"
+      :title="enabledFilterSummaryText || '还没有开着的筛选方案'"
+      data-testid="panel-presets"
+      @click="showPresetManager = !showPresetManager"
     >
-      <option v-for="profile in throttlingProfiles" :key="profile.id" :value="profile.id">
-        {{ profile.label }}
-      </option>
-    </select>
-    <button
-      class="cdp-chip"
-      type="button"
-      data-testid="panel-cdp-toggle"
-      :class="{ 'is-on': cdpEnabled }"
-      :title="cdpEnabled ? 'CDP 增强已开启：Chrome 顶部会显示调试提示条。点击关闭。' : 'CDP 增强已关闭：Mock 只改 fetch / XHR，禁用缓存和限速不可用。点击开启（Chrome 会显示调试提示条）。'"
-      @click="setCdpMode(cdpEnabled ? 'off' : 'on')"
-    >
-      CDP {{ cdpEnabled ? "开" : "关" }}
-    </button>
-    <button class="button button-ghost" type="button" @click="showMoreActions = !showMoreActions">更多</button>
+      筛选方案
+      <UiCountDot v-if="enabledPresets.length" :count="enabledPresets.length" label="个开着" data-testid="panel-presets-count" />
+      <span v-else class="ui-muted">没开</span>
+    </UiButton>
+
+    <UiSegmented
+      size="xs"
+      :model-value="selectedTypeFilter"
+      :options="typeOptions"
+      aria-label="请求类型"
+      @change="(value) => (selectedTypeFilter = value as TypeFilter)"
+    />
+    <UiSelect
+      size="sm"
+      :model-value="selectedStatusFilter"
+      :options="statusOptions"
+      aria-label="状态码"
+      data-testid="panel-status-filter"
+      @change="(value) => (selectedStatusFilter = value as StatusFilter)"
+    />
+
+    <span class="ui-grow" />
+    <UiCheckbox :model-value="preserveLog" data-testid="panel-preserve-log" @change="updatePreserveLog">保留日志</UiCheckbox>
+    <UiButton
+      size="sm"
+      variant="ghost"
+      icon="more"
+      label="更多"
+      :aria-expanded="showMoreActions"
+      data-testid="panel-more"
+      @click="showMoreActions = !showMoreActions"
+    />
   </header>
 </template>
