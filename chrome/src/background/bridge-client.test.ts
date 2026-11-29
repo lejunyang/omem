@@ -20,7 +20,7 @@ function fixture() {
   let packets: unknown[] = [];
   const request = vi.fn(async (path: string) => path.includes("/poll?") ? { tasks: packets.splice(0) } : { ok: true });
   const client = createBridgeClient({ journal, execute, changed, presence: async () => absentPresence() });
-  const config: BridgeConfig = { identity: { id: "browser", name: "测试 Chrome" }, owner: "test", sites: ["example.test"], version: "1", request: request as BridgeConfig["request"] };
+  const config: BridgeConfig = { identity: { id: "browser", name: "测试 Chrome" }, owner: "test", sites: ["example.test"], version: "1", endpoint: { base: "https://omem.example.test", token: "om_fixture" }, request: request as BridgeConfig["request"] };
   const task = (id: string): BrowserTask => ({ taskId: id, runId: "run", kind: "read", tabId: 1, args: {}, expiresAt: Date.now() + 5000 });
   return { client, config, journal, values, set, execute, request, task, packets };
 }
@@ -127,4 +127,20 @@ test("任务来源和歧义候选随结束状态保留", async () => {
   f.client.configure(f.config); f.packets.push({ ...f.task("ambiguous"), runTitle: "核对项目 A", initiator: { channel: "web", conversationTitle: "项目 A" } });
   await f.client.tick(); await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
   expect(f.journal.entries()[0]?.state).toMatchObject({ phase: "failed", finishedAt: expect.any(Number), message: "对上多个元素", candidates: [candidate], runTitle: "核对项目 A", initiator: { channel: "web" } });
+});
+
+test("领取落盘期间开启 CDP，代次变化仍优先返回 CDP 拒绝", async () => {
+  const f = fixture(); await f.journal.ready;
+  let release!: () => void;
+  const add = f.journal.add.bind(f.journal);
+  vi.spyOn(f.journal, "add").mockImplementationOnce(async entry => {
+    await new Promise<void>(resolve => { release = resolve; }); await add(entry);
+  });
+  f.client.configure(f.config); f.packets.push(f.task("cdp-race"));
+  const tick = f.client.tick();
+  await vi.waitFor(() => expect(release).toBeDefined());
+  f.client.configure({ ...f.config, endpoint: { ...f.config.endpoint, token: "om_new" } }, "on");
+  release(); await tick;
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.result?.error).toMatch(/CDP/));
+  expect(f.execute).not.toHaveBeenCalled();
 });
