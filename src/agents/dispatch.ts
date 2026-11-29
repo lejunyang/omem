@@ -6,7 +6,7 @@ import { runCli } from "./cli.ts";
 import { doubaoAppFor, doubaoApps, runDoubao } from "./doubao.ts";
 import { retireRecordedSession, sessionCleanup } from "./session-cleanup.ts";
 import { backendCapabilities } from "./capabilities.ts";
-import { doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli } from "./doubao-cli.ts";
+import { DOUBAO_ACP_NOTE, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "./doubao-cli.ts";
 import { probeFor } from "./probe.ts";
 import { requireReviewModel, resolveModelOption, reviewProfileAllowed } from "./models.ts";
 import { afterTurn, quotaEvents } from "./quota.ts";
@@ -68,8 +68,11 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
     return doubaoRetry(() => runAcp(acpProfile, {
       ...req, app,
       // The CLI's sessions share one background service that keeps tool servers by name: two runs at
-      // once must not share "omem", or one would call omem with the other's token.
-      ...(req.mcp ? { mcp: { ...req.mcp, name: doubaoMcpName(req.mcp.token) } } : {}),
+      // once must not share "omem", or one would call omem with the other's token. Its shells run with
+      // that service's environment, so the token stays out of the process (`withoutRunToken`).
+      ...(req.mcp ? { mcp: { ...req.mcp, name: doubaoMcpName(req.mcp.token), env: withoutRunToken(req.mcp.env) } } : {}),
+      env: withoutRunToken(req.env),
+      system: [req.system, DOUBAO_ACP_NOTE].filter(Boolean).join("\n\n"),
       resumeSessionId,
       cleanup: { ...cleanup, discard: (id) => cleanup.discard(id) },
     }, emit), req.signal, () => emit({ type: "status", text: "豆包 CLI 的后台服务正在退出，稍后重新连接" }));

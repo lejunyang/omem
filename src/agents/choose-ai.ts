@@ -180,7 +180,7 @@ export async function chooseAI(
     const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
-      const entries = profilesFor(app, g.items, catalog).filter(x => x.available && usable(x.p));
+      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread).filter(x => x.available && usable(x.p));
       return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
     });
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {

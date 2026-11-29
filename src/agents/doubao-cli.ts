@@ -143,6 +143,22 @@ export function doubaoAcpProfile(profile: AgentProfile, platform = process.platf
   return { ...profile, transport: "acp", command: "/bin/sh", args: ["-c", 'cat | "$0" "$@"', exe, ...args] };
 }
 
+/**
+ * The environment a Doubao CLI process gets, without omem's run token. Its shells run in the CLIs'
+ * shared background service, whose environment is the one of whichever process started it: a token
+ * there belongs to another turn, live or ended, so `omem tool` and the command gate in a Doubao shell
+ * would act for that turn (or fail with an invalid token). Without one they cannot: omem's tools go
+ * through MCP (ACP) or the turn's own bound command (-p), and a protected command is refused there.
+ */
+export function withoutRunToken(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!env || !("OMEM_TOKEN" in env)) return env;
+  const { OMEM_TOKEN: _token, ...rest } = env;
+  return rest;
+}
+
+/** Told to a Doubao CLI agent in ACP mode (see `withoutRunToken`). */
+export const DOUBAO_ACP_NOTE = "【omem 工具】这个后端的终端里没有本轮的 omem 令牌：omem 的工具只用 MCP 里那组（名字以 omem_ 开头的服务），不要在终端里跑 `omem tool`。受保护的命令行（插件声明的内部命令）在这里不会执行；要用它们就照实说明，或用 run_agent / ask_agent 交给别的 Agent。";
+
 /** The omem tool server's name in a Doubao CLI session: one per run token (see `McpAccess.name`). */
 export function doubaoMcpName(token: string) {
   return `omem_${createHash("sha256").update(token).digest("hex").slice(0, 8)}`;
@@ -194,7 +210,7 @@ export async function runDoubaoCli(profile: AgentProfile, req: AgentRequest, emi
     const extra = [file, toolsDir].filter((path): path is string => !!path && !box?.hidden.some(hidden => under(path, hidden)));
     const ownSandbox = box ? { ...box, plan: { ...box.plan, ro: [...box.plan.ro, ...extra] } } : box;
     const { args, permission } = doubaoCommand(profile, req, prompt, doubaoFeatures(profile).cwdOption);
-    const child = await (await import("./egress-run.ts")).launchRun(profile, { ...req, ownSandbox }, (sandbox, box) => emptyStdin(stdin => launch(exe, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox: box, env: { ...profile.env, ...req.mcp?.env, ...req.env }, stdin, sandbox })));
+    const child = await (await import("./egress-run.ts")).launchRun(profile, { ...req, ownSandbox }, (sandbox, box) => emptyStdin(stdin => launch(exe, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox: box, env: withoutRunToken({ ...profile.env, ...req.mcp?.env, ...req.env }), stdin, sandbox })));
     emit({ type: "status", text: aiUsageText(profile, permission === "always_allow" ? "完全访问" : "风险审批", req.selection) });
     emit({ type: "status", text: "豆包 CLI 在本机执行，整轮结束后才输出回复；过程里只看得到它调用的 omem 工具" });
     if (req.runId) shellToolRuns.add(req.runId);
