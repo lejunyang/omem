@@ -53,7 +53,7 @@ it("四个工具经真实工具入口交给扩展，默认对准提问的标签�
   bridge.result(req.taskId, { ok: true, result: { status: 200, text: "响应正文" } });
   expect((await fetch).text).toContain("响应正文");
 });
-it("离线、旧扩展、越站、飞书和跨源的调用都有可操作的反馈", async () => {
+it("离线、旧扩展、越站和跨源的调用都有可操作的反馈", async () => {
   const { bridge, invoke } = fixture();
   expect((await invoke("browser_tabs")).text).toContain("打开 Chrome");
   bridge.hello({ ...info, capabilities: [] });
@@ -62,11 +62,11 @@ it("离线、旧扩展、越站、飞书和跨源的调用都有可操作的反�
   expect((await invoke("browser_read", { url: "https://outside.test/" })).text).toContain("站点名单");
   expect((await invoke("browser_fetch", { url: "https://shop.example.test", path: "//other.test/path" })).text).toContain("同源");
   expect((await invoke("browser_fetch", { path: "/", headers: { cookie: "x" } })).isError).toBe(true);
-  expect((await invoke("browser_fetch", { url: "https://tenant.larkoffice.com", path: "/" })).text).toContain("飞书");
+  expect((await invoke("browser_fetch", { url: "https://tenant.larkoffice.com", path: "/" })).text).toContain("站点名单");
   const steps = [{ id: "go", action: "navigate", description: "打开网页", value: "https://tenant.larkoffice.com/" }];
   const act = invoke("browser_act", { steps });
   await reportCurrentTab(bridge);
-  expect((await act).text).toContain("飞书");
+  expect((await act).text).toContain("站点名单");
 });
 it("仅本人的主助手有浏览器工具", async () => {
   const { app, ctx } = fixture();
@@ -95,8 +95,8 @@ it("显式选择别的标签页时先确认所在站点，成功的步骤按 id 
 
 it("提问页跳转后默认读取和同源请求都使用原标签页的新站点", async () => {
   const { bridge, invoke } = fixture();
-  bridge.hello(info);
-  const next = "https://reports.example.test/today";
+  bridge.hello({ ...info, sites: [...info.sites, "tenant.larkoffice.com"] });
+  const next = "https://tenant.larkoffice.com/today";
   const navigate = invoke("browser_act", { steps: [{ id: "open", description: "打开报表", action: "navigate", value: next }] });
   await reportCurrentTab(bridge);
   const [action] = (await bridge.poll("desk", true)).tasks;
@@ -108,7 +108,7 @@ it("提问页跳转后默认读取和同源请求都使用原标签页的新站�
     const reading = invoke("browser_" + kind, kind === "fetch" ? { path: "/summary" } : {});
     await reportCurrentTab(bridge, next);
     const [task] = (await bridge.poll("desk", true)).tasks;
-    expect(task).toMatchObject({ kind, tabId: 42, args: { origin: "https://reports.example.test" } });
+    expect(task).toMatchObject({ kind, tabId: 42, args: { origin: "https://tenant.larkoffice.com" } });
     bridge.result(task.taskId, { ok: true, result: { text: "当前报表" } });
     expect((await reading).text).toContain("当前报表");
   }
