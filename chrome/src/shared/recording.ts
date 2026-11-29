@@ -57,7 +57,11 @@ export interface RecordedRequest {
   responseBody?: string;
   responseBodyTruncated?: boolean;
   error?: string;
-  source: "webRequest" | "devtools";
+  source: "webRequest" | "devtools" | "hook";
+  /** 页面实际看到的是 Mock 改写后的响应。 */
+  responseMocked?: boolean;
+  /** 仅本地合并用，上传时去掉：每个来源已经对应过哪一条，避免重复请求串到一起。 */
+  partners?: Partial<Record<RecordedRequest["source"], string>>;
 }
 
 export interface RecordingSession {
@@ -66,6 +70,8 @@ export interface RecordingSession {
   /** 录哪些标签页：开始时选的，加上从它们打开的新标签页和本人中途加的 */
   tabIds: number[];
   startedAt: number;
+  /** 仅本地采集开关使用：当前连续录制区间的起点，旧记录沿用 startedAt。 */
+  bodyStartedAt?: number;
   stoppedAt?: number;
   status: "recording" | "stopped";
   startUrl: string;
@@ -220,20 +226,17 @@ export const devtoolsType = (type: string | undefined) => DEVTOOLS_TYPES[(type ?
 
 /** 值得读响应体的请求：接口和文档，文字类内容。 */
 export function wantsBody(type: string, mimeType: string): boolean {
-  return ["XHR", "Fetch", "Document", "Other"].includes(type) && /json|text|xml|javascript|x-www-form-urlencoded/i.test(mimeType) && !/text\/(css|javascript)/i.test(mimeType);
+  return ["XHR", "Fetch", "Document", "Other"].includes(type) && /json|text|xml|javascript|x-www-form-urlencoded|graphql/i.test(mimeType) && !/text\/(css|javascript|event-stream)/i.test(mimeType);
 }
 
 // ---------- webRequest 和 DevTools 记录的合并 ----------
 
-/**
- * 同一个请求可能各记一次：webRequest（总有）和 DevTools 面板（开着时，带响应体）。两边哪个先到不一定，
- * 后到的找先到的：方法和地址相同、开始时间差 3 秒内、来源不同、还没合并过。
- */
+/** 方法、地址、标签页与开始时间对齐；每种来源只匹配一次，避免连续同地址请求互相吞掉。 */
 export function findPartner(recent: RecordedRequest[], incoming: RecordedRequest): RecordedRequest | undefined {
   let best: RecordedRequest | undefined;
   for (const candidate of recent) {
-    if (candidate.source === incoming.source || candidate.method !== incoming.method || candidate.url !== incoming.url || candidate.tabId !== incoming.tabId) continue;
-    if (incoming.source === "devtools" && candidate.responseBody !== undefined) continue;
+    if ((candidate.partners?.[incoming.source] ?? (candidate.source === incoming.source ? candidate.id : undefined)) !== undefined) continue;
+    if (candidate.method !== incoming.method || candidate.url !== incoming.url || candidate.tabId !== incoming.tabId) continue;
     const gap = Math.abs(candidate.at - incoming.at);
     if (gap > 3000) continue;
     if (!best || gap < Math.abs(best.at - incoming.at)) best = candidate;
@@ -241,23 +244,31 @@ export function findPartner(recent: RecordedRequest[], incoming: RecordedRequest
   return best;
 }
 
-/** 合并：保留先到那条的 id；webRequest 的类型、请求头、计时为准，DevTools 补上请求体和响应体。 */
+/** 保留先到的 id；webRequest 提供请求信息，有正文的一方提供正文及其来源，DevTools 正文优先。 */
 export function mergeRequests(first: RecordedRequest, second: RecordedRequest): RecordedRequest {
-  const web = first.source === "webRequest" ? first : second;
-  const dev = first.source === "devtools" ? first : second;
+  const rank = (r: RecordedRequest) => r.responseBody === undefined ? 0 : r.source === "devtools" ? 2 : 1;
+  const body = rank(second) > rank(first) ? second : first;
+  const visible = second.responseMocked ? second : first.responseMocked ? first : body;
+  const web = second.source === "webRequest" ? second : first;
+  const extra = web === first ? second : first;
+  // 请求体沿用已有 DevTools 优先规则；来源合并后用 partners 认出带过 HAR 的那一方。
+  const sentRank = (r: RecordedRequest) => r.requestBody === undefined ? 0 : (r.source === "devtools" || r.partners?.devtools !== undefined) ? 2 : 1;
+  const sent = sentRank(second) > sentRank(first) ? second : first;
   return {
-    ...dev,
-    ...web,
+    ...extra, ...web,
     id: first.id,
-    status: web.status ?? dev.status,
-    durationMs: web.durationMs ?? dev.durationMs,
-    mimeType: web.mimeType || dev.mimeType,
-    requestHeaders: web.requestHeaders ?? dev.requestHeaders,
-    requestBody: dev.requestBody ?? web.requestBody,
-    requestBodyTruncated: dev.requestBody !== undefined ? dev.requestBodyTruncated : web.requestBodyTruncated,
-    responseBody: dev.responseBody,
-    responseBodyTruncated: dev.responseBodyTruncated,
-    source: "devtools"
+    status: visible.responseMocked ? visible.status : web.status ?? extra.status,
+    durationMs: web.durationMs ?? extra.durationMs,
+    mimeType: visible.responseMocked ? visible.mimeType : web.mimeType || extra.mimeType,
+    requestHeaders: web.requestHeaders ?? extra.requestHeaders,
+    responseHeaders: web.responseHeaders ?? extra.responseHeaders,
+    requestBody: sent.requestBody,
+    requestBodyTruncated: sent.requestBodyTruncated,
+    responseBody: body.responseBody,
+    responseBodyTruncated: body.responseBodyTruncated,
+    responseMocked: first.responseMocked || second.responseMocked || undefined,
+    source: body.responseBody !== undefined ? body.source : web.source,
+    partners: { ...{ [first.source]: first.id }, ...first.partners, [second.source]: second.id, ...second.partners }
   };
 }
 
@@ -353,7 +364,7 @@ export function planUpload(session: RecordingSession, steps: RecordedStep[], req
       startTitle: session.startTitle,
       startedAt: session.startedAt,
       steps: ordered.map((s) => ({ at: Math.round(s.at), tab: s.tabId, kind: s.kind, action: s.action, ...(s.screenshot && picked.has(s.screenshot) ? { screenshot: s.screenshot } : {}) })),
-      network: kept.map(({ id: _id, tabId, ...rest }) => ({ ...rest, at: Math.round(rest.at), tab: tabId }))
+      network: kept.map(({ id: _id, partners: _partners, tabId, ...rest }) => ({ ...rest, at: Math.round(rest.at), tab: tabId }))
     },
     imageKeys: [...picked]
   };
