@@ -82,6 +82,16 @@ export function probeFor(app: App, p: AgentProfile): ProbeInfo | null {
   return (a ? cachedProbe(app, p.id, a.userId) : null) ?? cachedProbe(app, p.id);
 }
 
+/** Add a live session's confirmed ID to an older cached model catalog. */
+export function recordModelId(app: App, p: AgentProfile, model: string) {
+  const known = probeFor(app, p);
+  if (!known || known.error || known.models.includes(model)) return;
+  saveProbe(app, p.id, {
+    ...known,
+    models: [...known.models, model],
+  }, accountOf(p)?.userId);
+}
+
 /** The models a user sees for a backend: their own account's when they are logged in to it, else the machine's. */
 export function userProbe(app: App, userId: string | undefined, profileId: string): ProbeInfo | null {
   if (userId && userId !== OWNER) {
