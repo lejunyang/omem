@@ -103,7 +103,7 @@ export function createHookGate() {
     if (!active()) return;
     document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
   }
-  const unsupported = (reason: "form" | "beacon" | "sync-xhr" | "redirect") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
+  const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
   return { active, initialized, ready, scope, needed, before, observed, unsupported };
 }
 
