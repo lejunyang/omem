@@ -14,7 +14,7 @@ import { workUri, writeWorkFile } from "../sources/work.ts";
 import { deleteSource } from "../sources/store.ts";
 import { addMessage, findThread } from "./threads.ts";
 import { listSkillFiles, readSkillFile } from "./specs.ts";
-import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../remote/browser-steps.ts";
+import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, uiLink } from "./asks.ts";
 import type { ToolContext } from "./tools.ts";
@@ -447,7 +447,15 @@ async function restore(app: App, { target, files }: Change) {
   if (target.kind === "skill" && paths.includes(`_skills/${target.id}/${BROWSER_STEPS_FILE}`)) {
     const prefix = `_skills/${target.id}/`;
     const hasSteps = existsSync(libraryPath(app, prefix + "SKILL.md")) && existsSync(libraryPath(app, prefix + BROWSER_STEPS_FILE));
-    reconcileSkillBrowserRules(app, target.id, hasSteps ? validateBrowserSteps(readSkillFile(app, target.id, BROWSER_STEPS_FILE)) : undefined);
+    let data: BrowserSteps | undefined;
+    if (hasSteps) {
+      try { data = validateBrowserSteps(readSkillFile(app, target.id, BROWSER_STEPS_FILE)); }
+      catch (error) {
+        // Adopted skills may have had an ordinary attachment at this path before replay existed.
+        if (!(error instanceof HttpError) || error.status !== 400) throw error;
+      }
+    }
+    reconcileSkillBrowserRules(app, target.id, data);
   }
   if (target.kind === "skill-groups") (await import("./agent-skills.ts")).refreshAgentEntries(app);
 }

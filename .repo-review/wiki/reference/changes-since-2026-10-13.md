@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 通知撤回固定步骤升级可恢复普通历史附件（2026-11-29）
+
+从 `src/agents/behavior-changes.ts` 的文件恢复读起。撤回文件包含 `browser/steps.json` 时，恢复后的有效步骤同步写接口授权；恢复的是普通历史附件时按无有效清单清理授权和未回答卡片，原文件字节完整保留，通知正常报告撤回成功。只撤回正文仍保留接口确认和授权。
+
+回归在 `test/browser-replay-undo.test.ts`，覆盖普通 JSON、非 JSON 和非 UTF-8 历史附件升级、批准、撤回后的文件、授权、卡片与通知结果。
+
 ## 自动技能放行晚于普通操作规则（2026-11-29）
 
 从 `src/agents/operation-policy.ts` 的 `decide` 读起。自动生成的 `browser-skill/` 放行规则最后参与判定，普通规则之间保留保存顺序。先批准技能、后加到列表末尾的通用拒绝和“在场也要问”仍生效。
