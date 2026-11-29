@@ -1,5 +1,6 @@
 import { bridgeSafetyCommands } from "./bridge-safety-commands.ts";
 import { bridgeRedirectCommands } from "./bridge-redirect-command.ts";
+import { bridgeInitializeCommands } from "./bridge-initialize-command.ts";
 import { realBridgeCommands } from "./bridge-real-browser-command.ts";
 import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
@@ -137,6 +138,7 @@ export const browserCommands = {
   ...bridgeBrowserCommands,
   ...bridgeSafetyCommands,
   ...bridgeRedirectCommands,
+  ...bridgeInitializeCommands,
   ...realBridgeCommands,
   runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
