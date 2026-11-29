@@ -3010,7 +3010,7 @@ TraeX 与其他 ACP 的清理补验：
 | 保存带 writes 的技能，同一清单再存一次，随后在卡片选择批准或暂不批准 | 技能先保存，未回答的同一清单复用卡片。只有本人能确认；批准才生成本人、browser 来源、scope.skill 的放行规则，暂不批准沿用原审批。 |
 | 在本人不在场时，对已批准技能回放、browser_act、另一个技能及扩展自报技能名分别发同接口请求 | 只有对应宿主 replay 任务享有技能放行；临场或其他技能逐次审批。无 taskId、错误运行或失效任务不能借技能名授权。已有通用拒绝和在场审批保持优先。 |
 | 先批准技能接口，再经现有操作规则 PUT 接口在列表末尾新增同站点通用拒绝或审批规则（action: approve、whenPresent: ask），用假扩展领取宿主回放任务后发起写请求 | 自动技能放行最后匹配，新拒绝在场、离场都返回 deny；在场审批返回 pending 和审批 ID。whenPresent: default 恢复默认在场放行。普通规则之间仍按保存顺序判定。 |
-| 将同站点规则改为 log，分别带 whenPresent: ask 和 default，用假扩展在场回放；再切换为离场 | 在场放行并记录请求判定，不创建审批卡；离场仍按默认审批。固定步骤回放交办只实现宿主能力，网页组件和类型与同步的 main 保持一致，专为新增开关写的页面脚本已撤除。 |
+| 将同站点规则改为 log，分别带 whenPresent: ask 和 default，用假扩展在场回放；再切换为离场 | 在场放行并记录请求判定，不创建审批卡；离场仍按默认审批。宿主与扩展执行器均已接入；网页设置与侧边栏由各自交办处理。 |
 | 改 writes 的 note、新增接口、移除接口；再删除步骤文件或技能 | note 不触发重问；新增只确认新接口，移除撤销其规则。删除清理技能规则和待确认卡；普通规则保留。文件编辑走同一生命周期。 |
 | 暂不批准整份清单，在离场回放的逐次卡上记住一个订单路径；只改步骤说明保存，再移除对应接口或收窄到另一个订单 | 改说明保留原具体路径授权，同一订单免审批；其他订单和临场请求仍审批。移除或不再覆盖具体路径时才撤销；清单接口模式按字面核对，具体路径中的正则特殊字符正确还原。 |
 | 旧设置页 PUT 整份规则，省略 scope.skill | 宿主按规则 ID 保留已有技能范围，临场请求仍逐次审批。 |
@@ -3025,7 +3025,7 @@ TraeX 与其他 ACP 的清理补验：
 | 提交缺步、乱序的成功结果，或停止现场缺字段；再改正确重交 | result 返回 400，任务仍可正确重交。合法结果保留每步结果，超大提取字段单独截断。 |
 | 未批准接口在不在场时问 judge，带原 taskId 与 progress；本人批一次后复判，执行完交 result | 先给助手 pending、askId、taskId 和停止现场；原任务、请求仍保留。复判只发原请求一次，browser_wait 领取完整结果。 |
 
-验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。固定步骤回放尚未用真实扩展或真实模型验收，待扩展回放任务类型接入后执行；普通执行器的实测结果见上节的扩展验证文档。
+验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。扩展回放使用 chrome/e2e/bridge-replay.e2e.test.ts 的假服务和 bridge-real.e2e.test.ts 的真实 omem HTTP 服务验证；真实模型及日常浏览器未验。实测结果见上节的扩展验证文档。
 
 ## Chrome 扩展：默认不连 CDP 与「选择」（2026-11-10）
 
