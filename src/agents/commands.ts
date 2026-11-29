@@ -519,7 +519,7 @@ const commands: Record<string, Command> = {
   },
   演示: {
     usage: "/演示 <要教什么>",
-    help: "开始一次演示：之后在 Chrome 扩展里拾取、录制，和你在飞书里发的消息都记进这次演示，/演示结束 后交给助手整理（在关注的群里发会连上那个关注）；不带内容看现在的演示",
+    help: "开始一次演示：之后在 Chrome 扩展里选中页面上的内容、录制，和你在飞书里发的消息都记进这次演示，/演示结束 后交给助手整理（在关注的群里发会连上那个关注）；不带内容看现在的演示",
     run: async ({ app, thread, args, inb }) => {
       if ((inb.userId ?? OWNER) !== OWNER) return "只有本人可以演示。";
       const demos = await import("../remote/demos.ts");
@@ -535,7 +535,7 @@ const commands: Record<string, Command> = {
       const d = demos.startDemo(app, OWNER, { goal, contextId: context?.id ?? null });
       return [
         `开始演示「${d.goal}」（${d.id}${d.context ? `，关注「${d.context.name}」` : ""}）。`,
-        "在 Chrome 扩展里拾取和录制会记进这次演示，你在飞书里发的消息结束时一起收。",
+        "在 Chrome 扩展里选中的页面内容和录制会记进这次演示，你在飞书里发的消息结束时一起收。",
         `做完发 /演示结束（默认整理成${d.context ? "这个关注的经验" : "技能"}；也可以 /演示结束 技能、/演示结束 经验、/演示结束 不整理）。`,
       ].join("\n");
     },
@@ -615,7 +615,7 @@ export function parseDemoOrganize(args: string, linked: boolean): "skill" | "les
 
 const demoCounts = (d: { entries: { recording: number; pick: number; lark: number; remote: number } }) => {
   const e = d.entries;
-  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote} 个` : "", e.pick ? `拾取 ${e.pick} 条` : "", e.lark ? `飞书消息 ${e.lark} 段` : ""].filter(Boolean);
+  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote} 个` : "", e.pick ? `选中的内容 ${e.pick} 条` : "", e.lark ? `飞书消息 ${e.lark} 段` : ""].filter(Boolean);
   return parts.length ? `记下${parts.join("、")}` : "还没记下东西";
 };
 

@@ -39,7 +39,7 @@ const runSimulatorScenario: BrowserCommand<[], SimulatorScenarioResult> = async 
   page.on("requestfailed", (request) => logs.push(`${request.url()} ${request.failure()?.errorText}`));
   page.on("pageerror", (error) => errors.push(error.message));
   // 这个场景验证 CDP 路径（UA 子 session、只去掉 frame-ancestors）；不用 CDP 的模拟器另有场景。
-  await worker.evaluate(() => chrome.storage.local.set({ "advancedNetwork.cdpMode": "on" }));
+  await worker.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "on" }));
   await new Promise((resolve) => setTimeout(resolve, 300));
   try {
     await original.goto(url);
@@ -49,7 +49,7 @@ const runSimulatorScenario: BrowserCommand<[], SimulatorScenarioResult> = async 
     await page.getByTestId("simulator-frame").waitFor();
     const frame = page.frameLocator('[data-testid="simulator-frame"]');
     await frame.getByRole("button", { name: "测试点击与触摸" }).waitFor({ timeout: 10000 });
-    const metrics = await page.frames().find((item) => item.name() === "advanced-network-device-frame")!.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, touchPoints: navigator.maxTouchPoints, coarse: matchMedia("(pointer: coarse)").matches, userAgentMobile: navigator.userAgent.includes("iPhone"), cspPreserved: !(window as unknown as { inlineScriptRan?: boolean }).inlineScriptRan }));
+    const metrics = await page.frames().find((item) => item.name() === "omem-device-frame")!.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, touchPoints: navigator.maxTouchPoints, coarse: matchMedia("(pointer: coarse)").matches, userAgentMobile: navigator.userAgent.includes("iPhone"), cspPreserved: !(window as unknown as { inlineScriptRan?: boolean }).inlineScriptRan }));
     const box = await page.getByTestId("simulator-frame").boundingBox();
     const stage = await page.locator(".simulator-stage").boundingBox();
     const centered = !!box && !!stage && Math.abs(box.x + box.width / 2 - stage.x - stage.width / 2) < 2;
@@ -66,13 +66,13 @@ const runSimulatorScenario: BrowserCommand<[], SimulatorScenarioResult> = async 
     };
     await tap("button");
     await frame.locator("output").filter({ hasText: "已点击" }).waitFor({ timeout: 8000 });
-    const touchEvents = await page.frames().find((item) => item.name() === "advanced-network-device-frame")!.evaluate(() => (window as unknown as { touchEvents: number }).touchEvents);
+    const touchEvents = await page.frames().find((item) => item.name() === "omem-device-frame")!.evaluate(() => (window as unknown as { touchEvents: number }).touchEvents);
     await mkdir("e2e/__screenshots__", { recursive: true });
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     if (await page.locator(".simulator-header").count() !== 1) throw new Error("Simulator shell mounted twice");
     await page.waitForTimeout(200);
     await page.screenshot({ scale: "css", path: "e2e/__screenshots__/simulator-desktop.png" });
-    const businessFrame = () => page.frames().find((item) => item.name() === "advanced-network-device-frame")!;
+    const businessFrame = () => page.frames().find((item) => item.name() === "omem-device-frame")!;
     const initialDpr = await businessFrame().evaluate(() => (window as unknown as { initialDpr: number }).initialDpr);
     const touchIsSynthetic = await businessFrame().evaluate(() => (window as unknown as { lastTouchTrusted: boolean }).lastTouchTrusted === false);
     const host = await page.getByTestId("simulator-frame").boundingBox();
@@ -114,7 +114,7 @@ const runSimulatorScenario: BrowserCommand<[], SimulatorScenarioResult> = async 
     await Promise.race([
       reset
         .goto(`chrome-extension://${extensionId}/popup.html`)
-        .then(() => reset.evaluate(() => chrome.storage.local.set({ "advancedNetwork.cdpMode": "off" }))),
+        .then(() => reset.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }))),
       new Promise((resolve) => setTimeout(resolve, 5000))
     ]).catch(() => undefined);
     await reset.close();

@@ -1,4 +1,4 @@
-export const RESOURCE_IGNORE_STORAGE_KEY = "advancedNetwork.resourceSearchIgnoredResources";
+export const RESOURCE_IGNORE_STORAGE_KEY = "omem.resourceSearchIgnoredResources";
 export const RESOURCE_CONTENT_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
 export const RESOURCE_SEARCH_RESULT_LIMIT = 500;
 export const RESOURCE_SEARCH_RESULT_LIMIT_PER_FILE = 50;

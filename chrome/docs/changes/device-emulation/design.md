@@ -67,7 +67,7 @@ export interface DeviceEmulationState {
 
 ## Storage
 
-- `advancedNetwork.deviceProfiles`
+- `omem.deviceProfiles`
   - 持久化设备列表。
   - DevTools 和 PopUp 都监听 `chrome.storage.onChanged`。
 - 当前 tab 是否启用不写入全局 storage，避免其他页面自动继承。
@@ -77,16 +77,16 @@ export interface DeviceEmulationState {
 
 新增消息：
 
-- `advanced-network:get-device-emulation-state`
+- `omem-device:get-state`
   - 输入：`tabId`
   - 输出：当前 tab 运行态和设备列表摘要。
-- `advanced-network:set-device-emulation`
+- `omem-device:set`
   - 输入：`tabId`、`settings`、`profile`、`source`
   - 行为：attach debugger 并应用 CDP 覆盖。
-- `advanced-network:disable-device-emulation`
+- `omem-device:disable`
   - 输入：`tabId`
   - 行为：清除 Emulation 覆盖并更新运行态。
-- `advanced-network:refresh-device-emulation`
+- `omem-device:refresh`
   - 输入：`tabId`、可选 `availableSize`
   - 行为：在方向、缩放、自适应窗口变化后重放 CDP 覆盖。
 

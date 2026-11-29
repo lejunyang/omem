@@ -19,24 +19,24 @@ const storageOperationGuard = new Set<string>();
 let storageWriteQueue: Promise<void> = Promise.resolve();
 
 export async function handleUserStateMessage(message: UserStateMessage): Promise<UserStateMessageResponse> {
-  if (message.type === "advanced-network:user-state-disable-profile") {
+  if (message.type === "omem-user-state:disable-profile") {
     await persistProfiles((profiles) => withSingleActiveProfile(profiles, null));
     return { ok: true };
   }
 
-  if (message.type === "advanced-network:user-state-apply-profile") {
+  if (message.type === "omem-user-state:apply-profile") {
     const operationId = createOperationId();
     const matchedTabs = await applyProfileToMatchingTabs(message.profile, operationId);
     await persistProfiles((profiles) => withSingleActiveProfile(upsertProfile(profiles, message.profile), message.profile.id));
     return { ok: true, matchedTabs };
   }
 
-  if (message.type === "advanced-network:user-state-capture") {
+  if (message.type === "omem-user-state:capture") {
     const matchedTabs = await captureProfileFromMatchingTabs(message.profile);
     return { ok: true, matchedTabs };
   }
 
-  if (message.type === "advanced-network:user-state-storage-changed") {
+  if (message.type === "omem-user-state:storage-changed") {
     await handleStorageChangedMessage(message);
     return { ok: true };
   }
@@ -157,7 +157,7 @@ async function installStorageBridgeAndHook(profile: UserStateProfile, tabId: num
   });
 }
 
-async function handleStorageChangedMessage(message: Extract<UserStateMessage, { type: "advanced-network:user-state-storage-changed" }>) {
+async function handleStorageChangedMessage(message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>) {
   if (message.source === "extension" || (message.operationId && storageOperationGuard.has(message.operationId))) {
     return;
   }
@@ -167,7 +167,7 @@ async function handleStorageChangedMessage(message: Extract<UserStateMessage, { 
 }
 
 async function updateProfileStorage(
-  message: Extract<UserStateMessage, { type: "advanced-network:user-state-storage-changed" }>
+  message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>
 ): Promise<void> {
   const profiles = await loadProfiles();
   const profile = profiles.find((item) => item.id === message.profileId && item.enabled && item.controls.webStorage);
@@ -208,7 +208,7 @@ async function updateProfileStorage(
 function applyStorageMutation(
   storage: StoredWebStorage,
   tabKey: string,
-  message: Extract<UserStateMessage, { type: "advanced-network:user-state-storage-changed" }>
+  message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>
 ): StoredWebStorage {
   const isLocal = message.area === "localStorage";
   const target = isLocal ? storage.localStorage : storage.sessionStorageByTab[tabKey] ?? {};
@@ -369,13 +369,13 @@ function createOperationId(): string {
 }
 
 function installUserStateBridge(profileId: string): void {
-  const marker = "__advancedNetworkUserStateBridgeInstalled";
+  const marker = "__omemUserStateBridgeInstalled";
   if ((window as unknown as Record<string, unknown>)[marker]) {
     return;
   }
   (window as unknown as Record<string, unknown>)[marker] = true;
   window.addEventListener("message", (event) => {
-    if (event.source !== window || !event.data || event.data.type !== "advanced-network:user-state-storage-changed") {
+    if (event.source !== window || !event.data || event.data.type !== "omem-user-state:storage-changed") {
       return;
     }
     chrome.runtime.sendMessage({
@@ -386,7 +386,7 @@ function installUserStateBridge(profileId: string): void {
 }
 
 function installUserStateStorageHook(profileId: string): void {
-  const stateKey = "__advancedNetworkUserStateHook";
+  const stateKey = "__omemUserStateHook";
   const windowState = window as unknown as Record<string, { profileId?: string; applyingOperationId?: string } | undefined>;
   if (windowState[stateKey]) {
     windowState[stateKey] = { ...windowState[stateKey], profileId };
@@ -415,7 +415,7 @@ function installUserStateStorageHook(profileId: string): void {
     }
     window.postMessage(
       {
-        type: "advanced-network:user-state-storage-changed",
+        type: "omem-user-state:storage-changed",
         profileId: state?.profileId ?? profileId,
         source: "browser",
         url: location.href,
@@ -450,7 +450,7 @@ function installUserStateStorageHook(profileId: string): void {
   [window.localStorage, window.sessionStorage].forEach((storage) => {
     window.postMessage(
       {
-        type: "advanced-network:user-state-storage-changed",
+        type: "omem-user-state:storage-changed",
         profileId,
         source: "browser",
         url: location.href,
@@ -483,7 +483,7 @@ function applyWebStorageState(
     Object.entries(nextValues).forEach(([key, value]) => storage.setItem(key, value));
   }
 
-  const stateKey = "__advancedNetworkUserStateHook";
+  const stateKey = "__omemUserStateHook";
   const windowState = window as unknown as Record<string, { applyingOperationId?: string } | undefined>;
   windowState[stateKey] = { ...windowState[stateKey], applyingOperationId: operationId };
   try {

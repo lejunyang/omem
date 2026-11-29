@@ -114,10 +114,10 @@ describe("demonstrations", async () => {
     expect(lark.text).toMatch(/我在飞书「退款值班群」里发了：\n- \d\d:\d\d:\d\d 看了下，订单 9 的可退金额是 0[^]*\n- \d\d:\d\d:\d\d @小李 这单不用再退$/);
     expect(lark.text).not.toMatch(/午饭|退款失败了|早上好|演示结束/);
     expect(lark.at).toBe(new Date(at).toISOString());
-    expect(list.find((e) => e.demo?.kind === "pick")!.text).toMatch(/^我指给你看（拾取，https:\/\/admin\.example\.test\/orders\/9）：\n\n就是这个[^]*omem-file:[^]*src:/);
+    expect(list.find((e) => e.demo?.kind === "pick")!.text).toMatch(/^我指给你看（页面上选中的内容，https:\/\/admin\.example\.test\/orders\/9）：\n\n就是这个[^]*omem-file:[^]*src:/);
     const organize = list.at(-1)!.text;
     expect(organize).toContain(`我演示完了：值班群里有人报退款失败时怎么查（演示 ${d.id}`);
-    expect(organize).toMatch(/时间线（4 条[^]*录制 \S+（Chrome 扩展）：查订单的退款状态[^]*飞书「退款值班群」我发了 2 条[^]*拾取：可退金额[^]*录制 rec_remote_demo（远程 · 浏览器）/);
+    expect(organize).toMatch(/时间线（4 条[^]*录制 \S+（Chrome 扩展）：查订单的退款状态[^]*飞书「退款值班群」我发了 2 条[^]*选中的内容：可退金额[^]*录制 rec_remote_demo（远程 · 浏览器）/);
     expect(organize).toContain("skill-from-demo");
     expect(organize).toContain("write_file 写到 关注/值班群/演示/值班群里有人报退款失败时怎么查.md（space personal");
 

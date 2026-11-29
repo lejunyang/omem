@@ -6,7 +6,7 @@
 
 真实 tab 设备模拟基于 `Emulation.setDeviceMetricsOverride` 可以修改页面可感知的宽高、DPR、UA 和 touch 能力，但无法稳定复刻 Chrome DevTools Device Toolbar 的外层设备画布。实际在 `https://shop.example.com/enterprise/index` 验证时，真实 tab 路线出现空白区域、滚动条错位、页面内容覆盖 DevTools 等问题。
 
-方案 B 改为在「高级网络」DevTools 面板内渲染设备预览画布。业务页面不注入 DOM、不包裹 wrapper、不改写页面 CSS；设备预览、居中、缩放和输入代理都发生在扩展 DevTools 面板中。
+方案 B 改为在 DevTools 的「omem」面板内渲染设备预览画布。业务页面不注入 DOM、不包裹 wrapper、不改写页面 CSS；设备预览、居中、缩放和输入代理都发生在扩展 DevTools 面板中。
 
 ## 目标
 
@@ -45,13 +45,13 @@ interface DevicePreviewSession {
 
 Background 新增消息：
 
-- `advanced-network:start-device-preview`
+- `omem-device:start-preview`
   - 输入：`tabId`
   - 行为：attach debugger、`Page.enable`、`Runtime.enable`、`Page.startScreencast`
-- `advanced-network:stop-device-preview`
+- `omem-device:stop-preview`
   - 输入：`tabId`
   - 行为：`Page.stopScreencast`，清理预览会话，并调用 `maybeDetachDebugger`
-- `advanced-network:dispatch-device-preview-input`
+- `omem-device:dispatch-preview-input`
   - 输入：`tabId`、输入事件 payload
   - 行为：转发到 CDP `Input.dispatchMouseEvent`、`Input.dispatchTouchEvent`、`Input.dispatchKeyEvent` 或 `Input.insertText`
 
@@ -83,13 +83,13 @@ Background 监听 `chrome.debugger.onEvent`：
 
 1. 用户进入 DevTools「设备模拟」。
 2. 点击“启动预览画布”。
-3. DevTools 面板发送 `advanced-network:start-device-preview`。
+3. DevTools 面板发送 `omem-device:start-preview`。
 4. Background 下发：
    - `Page.enable`
    - `Page.startScreencast({ format: "jpeg", quality: 80, everyNthFrame: 1 })`
 5. Background 收到 `Page.screencastFrame` 后：
    - ack 当前帧
-   - 广播 `advanced-network:device-preview-frame`
+   - 广播 `omem-device:preview-frame`
 6. DevTools 面板使用 `data:image/jpeg;base64,...` 渲染画面。
 7. 面板根据设备尺寸和容器尺寸计算 CSS scale，让设备画布居中显示。
 
@@ -157,7 +157,7 @@ const y = (event.clientY - rect.top) / displayScale;
 
 - 输入框仅用于把文本发送到目标页面，不保存业务内容。
 - 用户输入文本后点击“发送文本”或按 Enter。
-- DevTools 面板发送 `advanced-network:dispatch-device-preview-input`，background 调用 `Input.insertText({ text })`。
+- DevTools 面板发送 `omem-device:dispatch-preview-input`，background 调用 `Input.insertText({ text })`。
 
 这样可以覆盖普通文本输入路径，也避免复杂 IME composition 直接映射到 `dispatchKeyEvent` 的不稳定问题。
 

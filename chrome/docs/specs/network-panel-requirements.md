@@ -1,4 +1,4 @@
-# 高级网络需求与验收清单
+# omem 扩展：网络面板需求与验收清单
 
 更新时间：2026-07-02
 
@@ -24,7 +24,7 @@
 
 | ID | 需求 | 优先级 | 实现路线 | 验收标准 |
 | --- | --- | --- | --- | --- |
-| R-001 | DevTools 新增「高级网络」Tab | P0 | `chrome.devtools.panels.create` | 打开 DevTools 后可见面板 |
+| R-001 | DevTools 新增「omem」Tab | P0 | `chrome.devtools.panels.create` | 打开 DevTools 后可见面板 |
 | R-002 | 实时展示请求列表 | P0 | `chrome.devtools.network.onRequestFinished` | fetch/XHR 请求完成后出现在列表 |
 | R-003 | 展示核心字段 | P0 | HAR entry 解析 | 展示名称、URL、方法、状态、类型、大小、耗时 |
 | R-004 | 请求详情页 | P0 | Headers/Payload/Response/Timing tabs | 点击请求可查看详情 |

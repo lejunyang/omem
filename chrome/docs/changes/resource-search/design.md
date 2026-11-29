@@ -25,7 +25,7 @@
 
 ## 忽略规则
 
-存储 key：`advancedNetwork.resourceSearchIgnoredResources`。
+存储 key：`omem.resourceSearchIgnoredResources`。
 
 规则模型：
 
@@ -166,11 +166,11 @@ interface ResourceSearchResult {
 
 Panel -> Background：
 
-- `advanced-network:resource-search-start`
-- `advanced-network:resource-search-refresh`
-- `advanced-network:resource-search-get-index`
-- `advanced-network:resource-search-search`
-- `advanced-network:resource-search-open`
+- `omem-resources:start`
+- `omem-resources:refresh`
+- `omem-resources:get-index`
+- `omem-resources:search`
+- `omem-resources:open`
 
 Background -> Panel 响应：
 
