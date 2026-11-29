@@ -75,6 +75,10 @@ describe("绑定群 claimChat", () => {
       await h.message({ sender: { sender_type: "user", sender_id: { open_id: sender } }, message: { message_id: `om_${sender}`, chat_id: "oc_demo", chat_type: "group", message_type: "text", content: JSON.stringify({ text: "@_user_1 追问" }), create_time: String(Date.now()), mentions: [{ key: "@_user_1", name: "助手", id: { open_id: "ou_bot" } }] } });
       await h.settled();
     }
+    await h.chatEvent({ chat_id: "oc_demo", event_id: "changed", after_change: { name: "项目 A 已完结" } }, "updated");
+    saveContext(app, { id: i.contextId, kind: "situation", knobs: { endWhen: { field: "chat.name", op: "contains", value: "已完结" } } });
+    await h.chatEvent({ chat_id: "oc_demo", event_id: "changed-next", after_change: { name: "项目 A 已完结" } }, "updated");
+    expect(one(app.db, "select closing_run from situation_instances where id=?", i.id)).toMatchObject({ closing_run: expect.any(String) });
     expect(all(app.db, "select id from runs where kind='guest'")).toEqual([]);
     expect(all(app.db, "select id from conversations where channel='lark'")).toEqual([]);
     expect(vi.mocked(receive).mock.calls.slice(-3).every(([, input]) => input.conversationId === i.conversationId)).toBe(true);
