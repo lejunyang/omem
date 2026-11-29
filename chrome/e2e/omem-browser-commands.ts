@@ -43,6 +43,12 @@ export async function startOmem(): Promise<{ url: string; stop: () => void; chil
     { id: "fake", transport: "acp", command: process.execPath, args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } },
   ] }, sessions: { background: { enabled: false } } }));
   const port = await freePort();
+  // 提问走真实的 omem 接口，执行后端固定为测试 ACP，不发现或启动本机的 Agent。
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    agents: { default: "fixture", profiles: [{ id: "fixture", transport: "acp", command: process.execPath,
+      args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+    sessions: { mergeMs: 0 }
+  }));
   const child = spawn(process.execPath, [join(repoRoot, "src/cli.ts"), "serve", "--port", String(port)], {
     cwd: repoRoot,
     env: { ...process.env, OMEM_HOME: home, OMEM_PORT: String(port) },
