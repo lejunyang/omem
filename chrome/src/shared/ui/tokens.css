@@ -1,0 +1,136 @@
+/*
+ * 扩展的 token：和 omem 网页（web/src/styles.css）同名同值，浅色、深色各一份。
+ * 改网页的 token 时同步这里；同目录的 tokens.test.ts 逐个比对两边，漂了会失败。
+ * 深色跟随系统（prefers-color-scheme），也可以用 <html data-theme="dark|light"> 强制（组件一览、截图用）。
+ * 扩展只补了自己的几个，写在每块末尾，带“扩展补的”注释。
+ */
+:root {
+  --bg: #f7f6f3;
+  --panel: #ffffff;
+  --sunken: #f0eee9;
+  --hover: rgba(31, 35, 40, 0.05);
+  --line: #e4e1da;
+  --line-strong: #d2cec5;
+  --ink: #1f2328;
+  --ink-2: #4b5059;
+  --muted: #7a7f88;
+  --accent: #2f5bd3;
+  --accent-ink: #ffffff;
+  --accent-soft: #e9effd;
+  --ok: #2c7a4b;
+  --ok-soft: #e6f3eb;
+  --warn: #9a6200;
+  --warn-soft: #fbf1dc;
+  --danger: #b4322e;
+  --danger-soft: #fbe9e8;
+  --mark: #fff1b8;
+  --chart-1: #2e6a48;
+  --chart-2: #c4922c;
+  --chart-3: #3f66a3;
+  --chart-4: #c27650;
+  --chart-5: #1f7480;
+  --chart-6: #9a7cb5;
+  --chart-7: #7a8b3a;
+  --chart-8: #a3506f;
+  --chart-seq-1: #c3cde3;
+  --chart-seq-2: #9eb0d8;
+  --chart-seq-3: #4a6aab;
+  --chart-seq-4: #2a4682;
+  --chart-accent: #d9481f;
+  --chart-grid: #e8e5dd;
+  --chart-axis: #c6c1b6;
+  --shadow: 0 1px 2px rgba(20, 20, 20, 0.04), 0 4px 16px rgba(20, 20, 20, 0.06);
+  --shadow-lg: 0 8px 40px rgba(20, 20, 20, 0.16);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif;
+  --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  /* 扩展补的：代码块着色，取图表的分类色，深浅跟着走 */
+  --code-key: var(--chart-3);
+  --code-str: var(--chart-1);
+  --code-num: var(--chart-4);
+  --code-lit: var(--chart-6);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171a;
+    --panel: #1c1f23;
+    --sunken: #121417;
+    --hover: rgba(255, 255, 255, 0.06);
+    --line: #2b2f35;
+    --line-strong: #3a3f46;
+    --ink: #e8e6e1;
+    --ink-2: #b9b6ae;
+    --muted: #8b8f96;
+    --accent: #7ea2ff;
+    --accent-ink: #0f1320;
+    --accent-soft: #1f2a44;
+    --ok: #6cc391;
+    --ok-soft: #18291f;
+    --warn: #e2b45a;
+    --warn-soft: #2d2412;
+    --danger: #f08a85;
+    --danger-soft: #331a19;
+    --mark: #4a3f12;
+    --chart-1: #5ea883;
+    --chart-2: #c2882a;
+    --chart-3: #6d8cd0;
+    --chart-4: #a95c3b;
+    --chart-5: #2e8c96;
+    --chart-6: #9d82ca;
+    --chart-7: #86963f;
+    --chart-8: #c66a8a;
+    --chart-seq-1: #2f3a52;
+    --chart-seq-2: #3f5482;
+    --chart-seq-3: #7d9be0;
+    --chart-seq-4: #b4c8f5;
+    --chart-accent: #f06a43;
+    --chart-grid: #262a30;
+    --chart-axis: #4a4f57;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171a;
+  --panel: #1c1f23;
+  --sunken: #121417;
+  --hover: rgba(255, 255, 255, 0.06);
+  --line: #2b2f35;
+  --line-strong: #3a3f46;
+  --ink: #e8e6e1;
+  --ink-2: #b9b6ae;
+  --muted: #8b8f96;
+  --accent: #7ea2ff;
+  --accent-ink: #0f1320;
+  --accent-soft: #1f2a44;
+  --ok: #6cc391;
+  --ok-soft: #18291f;
+  --warn: #e2b45a;
+  --warn-soft: #2d2412;
+  --danger: #f08a85;
+  --danger-soft: #331a19;
+  --mark: #4a3f12;
+  --chart-1: #5ea883;
+  --chart-2: #c2882a;
+  --chart-3: #6d8cd0;
+  --chart-4: #a95c3b;
+  --chart-5: #2e8c96;
+  --chart-6: #9d82ca;
+  --chart-7: #86963f;
+  --chart-8: #c66a8a;
+  --chart-seq-1: #2f3a52;
+  --chart-seq-2: #3f5482;
+  --chart-seq-3: #7d9be0;
+  --chart-seq-4: #b4c8f5;
+  --chart-accent: #f06a43;
+  --chart-grid: #262a30;
+  --chart-axis: #4a4f57;
+  color-scheme: dark;
+  /* 扩展补的：网页这一块没写阴影，深色下沿用跟随系统那一块的值 */
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.5);
+}
