@@ -61,6 +61,20 @@ function effectivePick(item: PickAI, base: AgentProfile | undefined): PickAI {
   };
 }
 
+function itemProfiles(items: AiGroup["items"], profiles: AgentProfile[]) {
+  return items.flatMap((item, index) => {
+    const base = profiles.find(p => p.id === item.profile);
+    if (!base) return [];
+    const { model, effort } = effectivePick(item, base);
+    return [{ p: { ...base, model, effort }, item, index }];
+  });
+}
+
+/** All configured members, without availability filtering or ordering. */
+export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfile[] {
+  return itemProfiles(groupItems(app, id), allProfiles(app.config)).map(x => x.p);
+}
+
 /**
  * A group's items in the order to try them now: usable ones first, then those that are full, out of
  * their hours, nearly spent or just broke down, then the unusable. An item marked `quota: ok` is usable
@@ -70,15 +84,11 @@ function effectivePick(item: PickAI, base: AgentProfile | undefined): PickAI {
 export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false) {
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
-  return items.flatMap((item, index) => {
-    const base = profiles.find(p => p.id === item.profile);
-    if (!base) return [];
-    const { model, effort } = effectivePick(item, base);
-    const p = { ...base, model, effort };
+  return itemProfiles(items, profiles).map(({ p, item, index }) => {
     const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.reason; })();
     const available = ample && backendAvailable(p, app.home) && !excluded(app, p);
     const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p) || !!downReason(app, p);
-    return [{ p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index }];
+    return { p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
   }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
 }
 /**
