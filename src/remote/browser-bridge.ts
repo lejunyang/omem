@@ -127,10 +127,12 @@ export class BrowserBridge {
       const stop = () => finish(false);
       const timer = setTimeout(stop, 25_000);
       const finish = (deliver = true) => {
+        const tasks = deliver ? this.take(b) : [];
+        if (deliver && !tasks.length) return;
         clearTimeout(timer);
         signal?.removeEventListener("abort", stop);
         delete b.wake;
-        resolve({ tasks: deliver ? this.take(b) : [] });
+        resolve({ tasks });
       };
       b.wake = finish;
       signal?.addEventListener("abort", stop, { once: true });
@@ -162,6 +164,10 @@ export class BrowserBridge {
     const b = this.browsers.get(id);
     const job = taskId ? this.jobs.get(taskId) : [...this.jobs.values()].find(j => j.claimed && j.browser === b && j.task.runId === runId);
     return job?.claimed && job.task.expiresAt > Date.now() && job.browser === b && (!runId || job.task.runId === runId) ? job : undefined;
+  }
+  hold(job: Job, askId: string, cancel: () => void, progress?: Record<string, unknown>) {
+    job.cleanup.set(askId, cancel);
+    job.resolve({ ...limited({ ok: false, error: "在等本人批准", result: { ...progress, reason: "pending" } }), askId });
   }
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
