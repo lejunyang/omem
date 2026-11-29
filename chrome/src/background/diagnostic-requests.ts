@@ -1,10 +1,11 @@
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import { redactUrl } from "../shared/recording.ts";
-import { redactDiagnosticText } from "../shared/diagnostic-data.ts";
+import { isBrowserIconRequest, redactDiagnosticText } from "../shared/diagnostic-data.ts";
 import type { FailedRequest } from "../shared/diagnostic-messages.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 
-interface TabFailures { origin: string; requests: FailedRequest[] }
+/** page：这个标签页现在的页面地址（遮盖后）；同源换页（含单页应用改地址）时更新，记到之后的每条请求上。 */
+interface TabFailures { origin: string; page?: string; requests: FailedRequest[] }
 const key = (tabId: number) => "omem.diagnostic.requests." + tabId;
 const site = (url: string) => URL.canParse(url) ? new URL(url).origin : "";
 
@@ -58,11 +59,12 @@ export function createDiagnosticRequests(changed: (tabId: number) => void) {
     // 先保存旧请求的引用；结束事件可能在异步读回旧站点之前就到达。
     const previous = [...inflight.values()].filter(start => start.tabId === tabId);
     void queue(tabId, async () => {
-      const state = await load(tabId);
-      if (state.origin && state.origin !== origin) {
+      const current = await load(tabId);
+      if (current.origin && current.origin !== origin) {
         for (const start of previous) start.stale = true;
       }
-      await navigate(tabId, origin);
+      const state = await navigate(tabId, origin);
+      if (/^https?:/i.test(url)) state.page = redactUrl(url).slice(0, 2000);
     }).catch(() => undefined);
   }
 
@@ -71,17 +73,25 @@ export function createDiagnosticRequests(changed: (tabId: number) => void) {
     const start = inflight.get(details.requestId);
     inflight.delete(details.requestId);
     if (details.tabId < 0 || (!("error" in details) && details.statusCode < 400)) return;
+    if (isBrowserIconRequest(details.url, details.type)) return;
     const { tabId } = details;
     void queue(tabId, async () => {
       if (start?.stale) return;
       const state = await load(tabId);
       // 扩展可能刚装好，或从休眠中只收到请求结束事件，仍记失败，耗时可缺省。
-      if (!state.origin) state.origin = site((await chrome.tabs.get(tabId)).url ?? "");
+      if (!state.origin || !state.page) {
+        const url = (await chrome.tabs.get(tabId)).url ?? "";
+        if (!state.origin) state.origin = site(url);
+        if (!state.page && /^https?:/i.test(url)) state.page = redactUrl(url).slice(0, 2000);
+      }
+      // 主文档自己失败时，它就是“这一页”
+      const page = details.type === "main_frame" ? redactUrl(details.url).slice(0, 2000) : state.page;
       const request: FailedRequest = {
         at: Math.floor(details.timeStamp), method: details.method.slice(0, 32), type: details.type,
         url: redactUrl(details.url).slice(0, 2000),
         ...("error" in details ? { error: redactDiagnosticText(details.error).slice(0, 256) } : { status: details.statusCode }),
-        ...(start ? { durationMs: Math.max(0, Math.round(details.timeStamp - start.at)) } : {})
+        ...(start ? { durationMs: Math.max(0, Math.round(details.timeStamp - start.at)) } : {}),
+        ...(page ? { page } : {})
       };
       state.requests.push(request);
       if (state.requests.length > 30) state.requests.shift();

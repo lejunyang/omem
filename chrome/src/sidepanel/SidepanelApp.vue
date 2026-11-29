@@ -8,7 +8,8 @@ import UiSelect from "../shared/ui/UiSelect.vue";
 import DemoBar from "./DemoBar.vue";
 import HereRow from "./HereRow.vue";
 import HereSheet from "./HereSheet.vue";
-import OmemConnections from "./OmemConnections.vue";
+import ConnectionMenu from "./ConnectionMenu.vue";
+import LoginPending from "./LoginPending.vue";
 import { type PageStatus, SIDEPANEL_PAGE_IDS, SIDEPANEL_PAGES, type SidepanelPage } from "./pages";
 import SideNav from "./SideNav.vue";
 import { useDemo } from "./use-demo";
@@ -16,7 +17,8 @@ import { useOmem } from "./use-omem";
 import { usePageContext } from "./use-page-context";
 
 // omem 的侧边栏：这里只是壳（设计说明 chrome/docs/changes/surfaces/design.md 3.1）。从上到下：
-// 连接行（连哪个 omem、发到哪个空间、演示）→ 横幅（演示中）→「这一页」→ 六格导航 → 当前页。
+// 连接行（连哪个 omem、发到哪个空间、演示、管理页）→ 横幅（演示中）→「这一页」→ 六格导航 → 当前页。
+// 连接的增删、登录在管理页（options/）；这里点连接名只弹出快速切换。
 // 各页是什么、有几页在 pages.ts，页面自己的内容和状态在各自的组件里；有输入框的页自己把输入框固定在底部。
 
 const omem = useOmem();
@@ -101,6 +103,23 @@ function choose(id: string): void {
   show(id, true);
 }
 
+/** 扩展的管理页（manifest 的 options_page）：已经开着就切过去，不再开一个。 */
+function openAdmin(): void {
+  showConnections.value = false;
+  void chrome.runtime.openOptionsPage();
+}
+
+/** 点连接名：没有连接时直接去管理页加一条；有就弹出快速切换。 */
+function onChip(): void {
+  if (!omem.connections.value.length) return openAdmin();
+  showConnections.value = !showConnections.value;
+}
+
+function closeMenu(): void {
+  showConnections.value = false;
+  document.querySelector<HTMLElement>("[data-testid=omem-connection]")?.focus();
+}
+
 function relogin(): void {
   const status = omemStatus.value;
   if (status.state === "error" && status.relogin && omemActive.value) void omem.login(omemActive.value.id).catch(() => undefined);
@@ -113,7 +132,15 @@ function relogin(): void {
     <!-- 连接行：品牌、连接（点开管理）、发到哪个空间、演示。320 宽时藏掉人名和“发到”两个字 -->
     <header class="side-head">
       <span class="side-brand" aria-hidden="true" title="omem">o</span>
-      <button class="omem-chip" type="button" data-testid="omem-connection" :aria-expanded="showConnections" :title="omemActive ? '切换或管理连接' : '连接 omem'" @click="showConnections = !showConnections">
+      <button
+        class="omem-chip"
+        type="button"
+        data-testid="omem-connection"
+        :aria-expanded="omem.connections.value.length ? showConnections : undefined"
+        :aria-haspopup="omem.connections.value.length ? 'menu' : undefined"
+        :title="omemActive ? '切换连接' : '在管理页连接 omem'"
+        @click="onChip"
+      >
         <UiDot class="omem-dot" :class="`is-${omemStatus.state}`" :tone="dotTone" />
         <span class="omem-chip-name">{{ omemActive ? omemActive.name : "连接 omem" }}</span>
         <small v-if="omemStatus.state === 'ok'">{{ omemStatus.me.name }}</small>
@@ -137,8 +164,10 @@ function relogin(): void {
       >
         <span class="side-demo-label">演示</span>
       </UiButton>
+      <UiButton size="sm" variant="ghost" icon="gear" label="管理页：连接、站点、设置" data-testid="open-admin" @click="openAdmin" />
     </header>
-    <OmemConnections v-if="showConnections" :omem="omem" @close="showConnections = false" />
+    <ConnectionMenu v-if="showConnections" :omem="omem" @close="closeMenu" @manage="openAdmin" />
+    <LoginPending :omem="omem" />
     <DemoBar v-model:opening="demoOpening" :omem="omem" :demo="demo" />
 
     <HereRow :state="here" :open="hereOpen" @toggle="hereOpen = !hereOpen" />

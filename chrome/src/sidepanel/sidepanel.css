@@ -108,6 +108,11 @@ body {
   }
 }
 
+/* 连接行上点了「登录」：确认码的提示放在连接行下面 */
+.side > .login-pending {
+  margin: 8px 10px 0;
+}
+
 /* 当前页的位置：「这一页」的单子盖在这上面，所以要 relative */
 .side-pages {
   position: relative;
