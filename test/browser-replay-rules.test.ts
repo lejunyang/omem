@@ -7,6 +7,7 @@ import { deleteSkill, deleteSkillFile, readSkillFile, saveSkill, saveSkillFile }
 import { operationRulesSchema } from "../src/core/config.ts";
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
+import { startServer } from "../src/server/http.ts";
 
 function fixture() {
   const f = replayFixture();
@@ -101,4 +102,18 @@ it("save_skill 用原运行建立确认卡，写入不会等待确认", async ()
   expect(result).toMatchObject({isError:false});
   expect(listAsks(f.app,{status:'pending'})).toHaveLength(1);
   expect(currentRules(f.app)).toEqual([]);
+});
+
+it("旧设置页保存时省略技能范围，宿主保留已有范围，临场请求仍逐次审批", async () => {
+  const f=fixture(); f.save();
+  await answerAsk(f.app,listAsks(f.app,{status:'pending'})[0]!.id,{by:'owner',choice:0});
+  const server=await startServer(f.app,{port:0,quiet:true});
+  try {
+    const rules=currentRules(f.app).map(r=>({...r,scope:{members:['owner']}}));
+    const reply=await server.inject({method:'PUT',url:'/api/security/operation-rules',payload:{rules}});
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json().rules[0].scope).toMatchObject({skill:f.name,members:['owner']});
+    expect(await f.gate(f.name)).toMatchObject({decision:'allow',reason:'rule'});
+    expect(await f.gate()).toMatchObject({decision:'pending'});
+  } finally { await server.close(); }
 });

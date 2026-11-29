@@ -570,9 +570,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const b = q(z.object({ rules: operationRulesSchema }), req.body);
     // Older settings clients rebuild every rule and omit the presence setting.
     const askWhenPresent = new Set(currentRules(app).filter(r => r.whenPresent === "ask").map(r => r.id));
+    const skillScopes = new Map(currentRules(app).filter(r => r.scope?.skill).map(r => [r.id, r.scope!.skill!]));
     saveOperationRules(app, b.rules.map(rule =>
-      rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id)
-        ? { ...rule, whenPresent: "ask" } : rule));
+      ({ ...rule,
+        ...(rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id) ? { whenPresent: "ask" as const } : {}),
+        ...(rule.scope?.skill === undefined && skillScopes.has(rule.id) ? { scope: { ...rule.scope, skill: skillScopes.get(rule.id)! } } : {}),
+      })));
     commandGateDir(app);
     audit(app, who(req), "operation.rules", "security", { count: b.rules.length });
     return rulesView();
