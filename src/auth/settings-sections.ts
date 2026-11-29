@@ -27,7 +27,7 @@ export const sectionByPath: Record<string, Section> = {
   "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
   "agents.workBoard": "assistant", "lark.capture": "knowledge", "lark.knowledge": "knowledge",
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant",
-  "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security",
+  "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security", "agents.backendFullAccess": "security",
 };
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
@@ -92,6 +92,7 @@ export const ownerControls: Record<string, string[]> = {
     "PUT /api/security/sandbox",
   ],
   "agents.fullAccess": [],
+  "agents.backendFullAccess": [],
   "ai.providers": [
     "PUT /api/ai/keys/:id",
     "POST /api/ai/providers/:id/test",

@@ -59,6 +59,10 @@ const inTurn = new Set<string>();
 const steeredIn = new Map<string, string[]>();
 // FAKE_LEGACY=1: models via session.models + session/set_model, gemini-style mode ids.
 const legacy = process.env.FAKE_LEGACY === "1";
+// FAKE_CONFIG_MODE=1: advertise permissions only as a category=mode config option.
+const configMode = process.env.FAKE_CONFIG_MODE === "1";
+const permissionOptions = () => [{ id: "permission", name: "Permission", category: "mode", type: "select", currentValue: state.mode,
+  options: ["default", "read-only", "autoEdit", "bypass_permissions"].map(value => ({ value, name: value })) }];
 // FAKE_STALL=before: print the traex skills notice, then never answer (provider not starting).
 // FAKE_STALL=after: answer one chunk, then hang (a stalled turn).
 const stall = process.env.FAKE_STALL;
@@ -100,6 +104,7 @@ new AgentSideConnection(
       cwds.set(id, p.cwd);
       const system = newSystems.shift();
       if (system !== undefined) systems.set(id, system);
+      if (configMode) return { sessionId: id, configOptions: permissionOptions() } as never;
       if (legacy)
         return {
           sessionId: id,
@@ -119,6 +124,10 @@ new AgentSideConnection(
       return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }, { id: "read-only", name: "ro" }] } };
     },
     async setSessionConfigOption(p: { configId: string; value: unknown }) {
+      if (configMode && p.configId === "permission") {
+        state.mode = String(p.value);
+        return { configOptions: permissionOptions() } as never;
+      }
       if (p.configId === "model") state.model = String(p.value);
       return { configOptions: reviewModels ? reviewModelOptions(state.model) : traeOptions(state.model) } as never;
     },
@@ -1098,7 +1107,7 @@ ${JSON.stringify({ check, tools })}`);
         const part = prompt.slice(prompt.lastIndexOf("# 本人新消息"));
         const msgs = [...part.matchAll(/本人（[^）]*）：([^\n]*)/g)].map((m) => m[1]);
         const role = /# 角色：([^\n]*)/.exec(prompt)?.[1] ?? "";
-        const text = JSON.stringify({ session: p.sessionId, turn: n, resumed: resumed.has(p.sessionId), cold: prompt.includes("# 会话背景"), msgs, role, summary: /## 本会话到目前为止的摘要\n\n([^\n]*)/.exec(prompt)?.[1] ?? null, context: prompt.includes("的上下文，"), memories: [...part.matchAll(/- mem:(\w+)/g)].map((m) => m[1]), woken: prompt.includes("# 唤醒\n"), ...(steered.length ? { steered } : {}), ...(legacy ? state : {}) });
+        const text = JSON.stringify({ session: p.sessionId, turn: n, resumed: resumed.has(p.sessionId), cold: prompt.includes("# 会话背景"), msgs, role, summary: /## 本会话到目前为止的摘要\n\n([^\n]*)/.exec(prompt)?.[1] ?? null, context: prompt.includes("的上下文，"), memories: [...part.matchAll(/- mem:(\w+)/g)].map((m) => m[1]), woken: prompt.includes("# 唤醒\n"), ...(steered.length ? { steered } : {}), ...(legacy || configMode ? state : {}) });
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
         return { stopReason: "end_turn" };
       }
