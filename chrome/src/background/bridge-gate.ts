@@ -142,7 +142,6 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
         if (message.type === "omem-bridge:hook-state") return { ok: true, state: { ...await state(tabId, sender), documentId: sender.documentId } };
         const lease = leases.get(tabId);
         if (message.type === "omem-bridge:unsupported") {
-          if (lease && message.reason === "redirect") lease.error = "写请求发生重定向，新地址需要单独判定，任务已停下";
           if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
         } else if (message.type === "omem-bridge:hook-ready") {
           if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId && message.documentId === sender.documentId) {

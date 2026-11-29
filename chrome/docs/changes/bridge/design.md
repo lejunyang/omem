@@ -73,7 +73,7 @@
 2. **后 Mock**：allow 后才取 Mock 候选并执行；批准绑定任务批次和原截止时间，进入 Mock 与原生发送前重查。延迟透传期间取消、到期、登录接管或开启 CDP 会撤销尚未发送的许可；deny、断线、判定超时使 fetch reject / XHR error，原生表单不导航。被拒的请求不会进入 Mock。
 3. **最后采集**：录制与采样看到页面实际收到的响应，包括 Mock 后的正文。后台 webRequest 仅观察，用于请求 expect；不连接 debugger。
 
-任务内获准的 fetch 写请求禁止自动跳转。非 CDP 无法再次拦截浏览器内部重定向，收到重定向就失败并报告任务；无任务保留页面的 fetch 参数。
+任务内获准的 fetch 写请求禁止自动跳转。非 CDP 无法再次拦截浏览器内部重定向，收到重定向就以原请求 id 和 epoch 报告完成错误，后台核对原文档后再交任务结果；无任务保留页面的 fetch 参数。
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
 

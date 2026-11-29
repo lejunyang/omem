@@ -3,9 +3,9 @@ import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
-const runBridgeRedirect: BrowserCommand<[307 | 308], void> = async (ctx, status) => {
+const runBridgeRedirect: BrowserCommand<[307 | 308, number], void> = async (ctx, status, delayMs) => {
   const { context } = ctx as unknown as { context: BrowserContext };
-  const fixture = await startBridgeFixture();
+  const fixture = await startBridgeFixture({ redirectDelayMs: delayMs });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
   await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
@@ -27,6 +27,7 @@ const runBridgeRedirect: BrowserCommand<[307 | 308], void> = async (ctx, status)
     }
     const result = fixture.results.get(task.taskId)!;
     assert.equal(result.ok, false, JSON.stringify(result)); assert.match(result.error!, /重定向/);
+    assert.equal(fixture.redirectResults[0]!.taskIds.includes(task.taskId), false, "响应头返回前不能交回任务成功");
     assert.deepEqual(fixture.writes, [`/redirect/${status}`]);
     assert.equal(fixture.judges.length, 1); assert.equal(new URL(fixture.judges[0]!.url).pathname, `/redirect/${status}`);
     assert.equal(fixture.judges[0]!.taskId, task.taskId);
