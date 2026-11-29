@@ -58,6 +58,8 @@ export function observeWatch(task: StoredWatchTask, read: WatchRead, at: number)
     next.lastChangedAt = at;
     next.lastChange = change;
     next.pendingChange = change;
+    // 上一次变化的处理结果不属于这一次：清掉，界面改说“还在判断”，等 omem 的新结果
+    next.lastResult = undefined;
   }
   next.baselineHash = hash;
   next.baselineText = text;
@@ -87,7 +89,10 @@ export async function reportWatch(task: StoredWatchTask, api: WatchApi | undefin
   const next = { ...task };
   if (task.pendingChange) {
     try {
-      await api.changed(task.id, task.pendingChange);
+      const eventId = (await api.changed(task.id, task.pendingChange))?.eventId;
+      // 记下 omem 给这次变化的事件 id：处理结果（lastResult.eventId）按它对上“上次变化”那一块；
+      // 补发的是更早的一次（lastChange 已经是更新的那次）时不挂到新的上面
+      if (eventId && next.lastChange?.at === task.pendingChange.at) next.lastChange = { ...next.lastChange, eventId };
       next.pendingChange = undefined;
     } catch {
       // 保留最新一条；下次唤醒仍有机会补发。
