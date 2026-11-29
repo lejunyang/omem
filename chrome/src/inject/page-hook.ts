@@ -103,6 +103,7 @@ function install(): void {
       // 规则还没送到时最多等 300 ms，超时放行，不能卡住页面。
       await Promise.race([rulesArrived, new Promise((resolve) => setTimeout(resolve, RULES_WAIT_MS))]);
     }
+    await engine.waitForReports();
     if (!engine.legacyEnabled() || !rules.length) return [];
     let host = "";
     try {
@@ -180,6 +181,8 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
     const isRequest = typeof Request !== "undefined" && input instanceof Request;
     const method = (init?.method ?? (isRequest ? (input as Request).method : "GET")).toUpperCase();
     const url = absoluteUrl(isRequest ? (input as Request).url : (input as string | URL));
+    const signal = init?.signal === undefined && isRequest ? input.signal : init?.signal;
+    signal?.throwIfAborted();
     const at = Date.now();
     remember(method, url);
     const candidates = await candidatesFor(url);
@@ -189,10 +192,17 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
         body: typeof init?.body === "string" ? init.body : isRequest && input.body && !init?.body ? await input.clone().text() : "" };
       const entry = engine.match(request);
       if (entry) {
-        const { response, mocked } = await engine.execute(entry, request, real);
-        if (mocked) mark(method, url);
-        tap.fetch(response, method, url, at, mocked, request.body);
-        return response;
+        try {
+          const { response, mocked, patchMiss } = await engine.execute(entry, request, real, signal);
+          signal?.throwIfAborted();
+          if (mocked) mark(method, url);
+          tap.fetch(response, method, url, at, mocked, request.body);
+          engine.report(entry, request, true, patchMiss);
+          return response;
+        } catch (error) {
+          engine.report(entry, request, false, !signal?.aborted && entry.variant.patch !== undefined);
+          throw error;
+        }
       }
     }
     const response = await real();

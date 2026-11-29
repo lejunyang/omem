@@ -12,8 +12,17 @@ export function needsUpstream(v: MockVariant): boolean {
   return v.patch !== undefined || !!v.passthrough || !!v.script;
 }
 
-export async function delayVariant(v: MockVariant): Promise<void> {
-  if (v.delayMs) await new Promise(resolve => setTimeout(resolve, v.delayMs));
+export async function delayVariant(v: MockVariant, signal?: AbortSignal | null): Promise<void> {
+  signal?.throwIfAborted();
+  if (!v.delayMs) return;
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(signal!.reason); };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, v.delayMs);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /** 仅在替换正文时去掉传输层的长度和编码；透传必须把原响应（包括二进制/流）直接交还。 */
