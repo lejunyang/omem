@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, openSync, statSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -141,6 +141,11 @@ export function doubaoAcpProfile(profile: AgentProfile, platform = process.platf
   const args = [...profile.args, "acp", "serve"], exe = doubaoExecutable(profile);
   if (platform === "win32") return { ...profile, transport: "acp", command: exe, args };
   return { ...profile, transport: "acp", command: "/bin/sh", args: ["-c", 'cat | "$0" "$@"', exe, ...args] };
+}
+
+/** The omem tool server's name in a Doubao CLI session: one per run token (see `McpAccess.name`). */
+export function doubaoMcpName(token: string) {
+  return `omem_${createHash("sha256").update(token).digest("hex").slice(0, 8)}`;
 }
 
 /** A session id from `-p` (the conversation number) as ACP names it, so a thread started before the update resumes. */

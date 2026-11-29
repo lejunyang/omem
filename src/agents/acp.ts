@@ -459,10 +459,10 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const system = opts.system && caps?.sessionCapabilities?.systemPrompt ? { systemPrompt: { mode: "append", content: [{ type: "text", text: opts.system }] } } : {};
     const mcpServers: McpServer[] = opts.mcp
       ? httpMcp
-        ? [{ type: "http", name: "omem", url: opts.mcp.url, headers: [{ name: "authorization", value: `Bearer ${opts.mcp.token}` }] }]
+        ? [{ type: "http", name: opts.mcp.name ?? "omem", url: opts.mcp.url, headers: [{ name: "authorization", value: `Bearer ${opts.mcp.token}` }] }]
         : [
             {
-              name: "omem",
+              name: opts.mcp.name ?? "omem",
               command: opts.mcp.stdio.command,
               args: opts.mcp.stdio.args,
               env: Object.entries({ OMEM_URL: opts.mcp.baseUrl, OMEM_TOKEN: opts.mcp.token }).map(([name, value]) => ({ name, value })),
