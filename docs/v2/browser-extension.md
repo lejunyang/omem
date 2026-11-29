@@ -508,7 +508,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
     ] },
     { "id": "watches", "total": 1, "items": [
-      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -524,7 +524,16 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | 盯住任务 | `#/rules?id=<ruleId>`；扩展按任务 id 调第五节接口暂停或删除 |
 | 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
 
-盯住组固定排在技能组后面，不返回基线、条件或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
+| `watches.items` 字段 | 含义 |
+| --- | --- |
+| `id` / `ruleId` | 盯住任务 id / 关联规则 id；操作任务用 `id` |
+| `url` | 登记地址，密钥值已经遮盖；别的浏览器建的任务也返回 |
+| `condition` / `intervalMinutes` | 本人写的条件（最多 500 字符）/ 检查间隔分钟数（5–1440） |
+| `title` / `label` | 任务标签，最多 160 字符 |
+| `state` / `paused` | 关联规则启停后的状态 / 是否暂停检查，含义同第五节 |
+| `lastChangedAt` / `spaceId` | 上次变化的 UTC 时间（未发生为 null）/ 所属空间 |
+
+盯住组固定排在技能组后面，不返回基线或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
 
 没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏那一条只显示地址、不显示计数，也不能点。
 
