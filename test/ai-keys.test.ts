@@ -108,6 +108,9 @@ describe("API-key providers", () => {
     // An endpoint ID is shown as the model behind it, and says what that model reads.
     expect(modelDisplayName("ep-9")).toBe("glm-5");
     expect(modelDisplayName("other")).toBe("other");
+    // An endpoint whose model the listing does not name still shows what answered.
+    noteModelAccess(home, "ark", { served: [["ep-new", "seed-next-261130"]] });
+    expect(JSON.parse(readFileSync(join(home, "cache", "ai-models.json"), "utf8")).ark.endpoints["ep-new"]).toBe("seed-next-261130");
     const cache = JSON.parse(readFileSync(join(home, "cache", "ai-models.json"), "utf8"));
     cache.ark.info["glm-5"].inputs = ["text", "image"];
     writeFileSync(join(home, "cache", "ai-models.json"), JSON.stringify(cache));
