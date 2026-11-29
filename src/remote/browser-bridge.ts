@@ -1,0 +1,169 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { ToolContext } from "../agents/tools.ts";
+import type { App, AppEvent } from "../core/app.ts";
+import { HttpError } from "../core/util.ts";
+
+export const browserId = z.string().min(1).max(128);
+export const helloSchema = z.object({
+  browserId, name: z.string().min(1).max(160), version: z.string().min(1).max(80),
+  sites: z.array(z.string().max(255).regex(/^(?:\*\.)?[\w.-]+$/)).max(256),
+  capabilities: z.array(z.string().min(1).max(64)).max(64),
+});
+export type BrowserInfo = z.infer<typeof helloSchema>;
+export type TaskKind = "tabs" | "read" | "act" | "fetch";
+export interface BrowserTask {
+  taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number;
+}
+export type Cancel = { kind: "cancel"; runId: string; taskId: string };
+type Packet = BrowserTask | Cancel;
+export interface BrowserResult {
+  ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string;
+}
+type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: () => void };
+type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout };
+export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
+const online = (b: Browser) => Date.now() - b.seen <= 90_000;
+const present = (b: Browser) => b.presentAt !== null && Date.now() - b.presentAt <= 30_000;
+
+function prefix(text: string, limit: number) {
+  const buf = Buffer.from(text);
+  if (buf.length <= limit) return text;
+  let end = limit;
+  while ((buf[end]! & 0xc0) === 0x80) end--;
+  return buf.toString("utf8", 0, end);
+}
+
+// Text and structured fields have separate budgets. A partial encoded image is unusable.
+function limited(input: BrowserResult): BrowserResult {
+  const { text, screenshot, ...fields } = input.result ?? {};
+  const truncated = [...(input.truncated ?? [])];
+  const json = JSON.stringify(fields);
+  const data = prefix(json, 200_000);
+  const result: Record<string, unknown> = data === json ? fields : { jsonPrefix: data };
+  if (data !== json) truncated.push("data");
+  if (typeof text === "string") {
+    result.text = prefix(text, 200_000);
+    if (result.text !== text) truncated.push("text");
+  }
+  if (typeof screenshot === "string") {
+    if (screenshot.length <= 4 * 1024 * 1024 && /^[\w+/]*={0,2}$/.test(screenshot)) result.screenshot = screenshot;
+    else truncated.push("screenshot");
+  }
+  const error = input.error && prefix(input.error, 200_000);
+  if (error !== input.error) truncated.push("error");
+  return { ok: input.ok, ...(input.result && { result }), ...(error && { error }), ...(truncated.length && { truncated }) };
+}
+
+export class BrowserBridge {
+  private browsers = new Map<string, Browser>();
+  private jobs = new Map<string, Job>();
+
+  constructor(app: App) {
+    const onEvent = (event: AppEvent) => {
+      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status)) this.cancelRun(event.runId);
+    };
+    app.events.on("event", onEvent);
+    app.events.once("close", () => {
+      app.events.off("event", onEvent);
+      for (const job of this.jobs.values()) this.end(job, { ok: false, error: "服务已关闭" });
+      for (const b of this.browsers.values()) b.wake?.();
+    });
+  }
+
+  hello(info: BrowserInfo) {
+    // Re-announcing settings does not extend presence or discard outstanding tasks.
+    const old = this.browsers.get(info.browserId);
+    if (old) Object.assign(old, { info, seen: Date.now(), presentAt: null });
+    else this.browsers.set(info.browserId, { info, seen: Date.now(), presentAt: null, cancels: [] });
+    for (const [id, b] of this.browsers) if (!online(b) && !this.hasJobs(b)) this.browsers.delete(id);
+    return { ok: true };
+  }
+  private hasJobs(b: Browser) { return [...this.jobs.values()].some(j => j.browser === b); }
+  list() {
+    return [...this.browsers.values()].filter(online).map(b => ({ ...b.info, presence: present(b) }));
+  }
+  isPresent(id: string) { return present(this.connected(id)); }
+  private connected(id: string) {
+    const b = this.browsers.get(id);
+    if (!b || !online(b)) throw new HttpError(409, offlineMessage);
+    return b;
+  }
+  private take(b: Browser): Packet[] {
+    const packets: Packet[] = b.cancels.splice(0);
+    const busy = new Set<number>();
+    for (const j of this.jobs.values()) {
+      if (j.browser !== b) continue;
+      const tab = j.task.tabId;
+      if (tab !== undefined && busy.has(tab)) continue;
+      if (tab !== undefined) busy.add(tab);
+      if (j.claimed) continue;
+      j.claimed = true;
+      packets.push(j.task);
+    }
+    return packets;
+  }
+  async poll(id: string, presence: boolean) {
+    const b = this.connected(id);
+    b.wake?.();
+    b.seen = Date.now();
+    b.presentAt = presence ? b.seen : null;
+    const tasks = this.take(b);
+    if (tasks.length) return { tasks };
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => b.wake?.(), 25_000);
+      b.wake = () => { clearTimeout(timer); delete b.wake; resolve(); };
+    });
+    return { tasks: this.take(b) };
+  }
+
+  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number): Promise<BrowserResult> {
+    const browser = this.browsers.get(id);
+    if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
+    if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
+    if (!browser.info.capabilities.includes("bridge-v1:" + kind))
+      return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
+    const ms = ctx.app.config.browserBridge.timeoutSeconds * 1000;
+    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt: Date.now() + ms };
+    return new Promise(resolve => {
+      const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
+      const job = { task, ctx, browser, resolve, timer, claimed: false };
+      this.jobs.set(task.taskId, job);
+      browser.wake?.();
+    });
+  }
+  claimed(id: string, taskId: string) {
+    const job = this.jobs.get(taskId);
+    return job?.claimed && job.browser === this.connected(id) ? job : undefined;
+  }
+  result(taskId: string, value: BrowserResult) {
+    const job = this.jobs.get(taskId);
+    if (!job?.claimed) throw new HttpError(409, "任务已失效，请丢弃结果");
+    this.end(job, limited(value));
+    return { ok: true };
+  }
+  private end(job: Job, value: BrowserResult) {
+    clearTimeout(job.timer);
+    this.jobs.delete(job.task.taskId);
+    job.resolve(value);
+    job.browser.wake?.();
+  }
+  private cancel(job: Job, error: string) {
+    if (job.claimed) {
+      const { runId, taskId } = job.task;
+      job.browser.cancels.push({ kind: "cancel", runId, taskId });
+    }
+    this.end(job, { ok: false, error });
+  }
+  cancelRun(id: string) {
+    for (const job of this.jobs.values()) if (job.task.runId === id) this.cancel(job, "这次运行已结束，请停止浏览器操作");
+  }
+}
+
+const bridges = new WeakMap<App, BrowserBridge>();
+export function browserBridge(app: App) {
+  let bridge = bridges.get(app);
+  if (!bridge) { bridge = new BrowserBridge(app); bridges.set(app, bridge); }
+  return bridge;
+}
+export function cancelBrowserRun(app: App, id: string) { bridges.get(app)?.cancelRun(id); }

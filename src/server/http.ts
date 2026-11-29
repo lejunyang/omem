@@ -52,6 +52,7 @@ import { attachPreviewUpgrade, registerPreviewRoutes } from "./preview-http.ts";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../items/providers.ts";
 import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
+import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerSiteRoutes } from "../mocks/sites.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
@@ -2143,6 +2144,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
   registerMockRoutes(server, app, who);
+  registerBrowserBridge(server, app);
   registerSiteRoutes(server, app, who);
   registerMockAssistRoute(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).
