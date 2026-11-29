@@ -28,6 +28,7 @@
   "permissions": [
     "storage",
     "alarms",
+    "idle",
     "debugger",
     "offscreen",
     "cookies",
