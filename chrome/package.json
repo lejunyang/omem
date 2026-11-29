@@ -2,7 +2,7 @@
   "name": "omem-chrome",
   "version": "0.1.0",
   "private": true,
-  "description": "omem 的 Chrome 扩展：高级网络面板、设备模拟、用户状态和页面走查。",
+  "description": "omem 的 Chrome 扩展：DevTools 里的网络面板和 Mock、设备模拟、用户状态，在页面上选内容发给 omem，把操作录给助手；默认不连接调试接口。",
   "type": "module",
   "scripts": {
     "build": "vite build && node scripts/build-inject.mjs",

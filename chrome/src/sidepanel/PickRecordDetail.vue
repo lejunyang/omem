@@ -37,7 +37,7 @@ async function copyImage(): Promise<void> {
 function download(): void {
   const link = document.createElement("a");
   link.href = imageUrl.value;
-  link.download = `拾取-${props.record.seq}.png`;
+  link.download = `omem-选中-${props.record.seq}.png`;
   link.click();
 }
 

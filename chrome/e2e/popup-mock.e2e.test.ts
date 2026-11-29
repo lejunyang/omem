@@ -51,7 +51,7 @@ describe("popup mock e2e", () => {
       reloadedRulePersisted: true,
       ruleName: "E2E JS Mock"
     });
-    expect(result.script).toContain("request.headers['x-advanced-network-demo']");
+    expect(result.script).toContain("request.headers['x-omem-demo']");
     expect(result.script).toContain("scripted: true");
   });
 

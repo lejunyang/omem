@@ -2,8 +2,8 @@ import type { HeaderPair, NetworkRecord } from "./network";
 import { matchesAdvancedQuery } from "./network-filters";
 import { normalizeStoredList } from "./stored-list";
 
-export const MOCK_RULE_STORAGE_KEY = "advancedNetwork.mockRules";
-export const MOCK_GROUP_STORAGE_KEY = "advancedNetwork.mockGroups";
+export const MOCK_RULE_STORAGE_KEY = "omem.mockRules";
+export const MOCK_GROUP_STORAGE_KEY = "omem.mockGroups";
 export const DEFAULT_MOCK_GROUP_ID = "default";
 
 export type MockScope = "domain" | "global";

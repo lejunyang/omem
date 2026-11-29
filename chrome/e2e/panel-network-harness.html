@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Advanced Network Panel E2E Harness</title>
+    <title>omem Panel E2E Harness</title>
     <script>
       const requestListeners = [];
       const navigatedListeners = [];
@@ -114,7 +114,7 @@
         }
       };
 
-      window.__advancedNetworkHarness = {
+      window.__omemHarness = {
         emitRequest(input) {
           const request = typeof input === "string" ? { url: input } : input;
           const responseBody = request.responseBody ?? "{}";

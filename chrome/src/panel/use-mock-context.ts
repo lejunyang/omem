@@ -47,7 +47,7 @@ export interface MockManagerContext {
 
 export type MockHeaderPatch = Partial<HeaderPair>;
 
-const mockContextKey: InjectionKey<MockManagerContext> = Symbol("AdvancedNetworkMockContext");
+const mockContextKey: InjectionKey<MockManagerContext> = Symbol("OmemMockContext");
 
 export function provideMockContext(context: MockManagerContext): void {
   provide(mockContextKey, context);
@@ -56,7 +56,7 @@ export function provideMockContext(context: MockManagerContext): void {
 export function useInjectedMockContext(): MockManagerContext {
   const context = inject(mockContextKey);
   if (!context) {
-    throw new Error("Advanced Network mock context is not provided.");
+    throw new Error("omem mock context is not provided.");
   }
   return context;
 }

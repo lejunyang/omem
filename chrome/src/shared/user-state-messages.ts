@@ -8,18 +8,18 @@ export interface UserStateMessageResponse {
 
 export type UserStateMessage =
   | {
-      type: "advanced-network:user-state-apply-profile";
+      type: "omem-user-state:apply-profile";
       profile: UserStateProfile;
     }
   | {
-      type: "advanced-network:user-state-disable-profile";
+      type: "omem-user-state:disable-profile";
     }
   | {
-      type: "advanced-network:user-state-capture";
+      type: "omem-user-state:capture";
       profile: UserStateProfile;
     }
   | {
-      type: "advanced-network:user-state-storage-changed";
+      type: "omem-user-state:storage-changed";
       profileId: string;
       operationId?: string;
       source: "browser" | "extension";
@@ -42,9 +42,9 @@ export function isUserStateMessage(value: unknown): value is UserStateMessage {
   }
   const type = (value as { type?: unknown }).type;
   return (
-    type === "advanced-network:user-state-apply-profile" ||
-    type === "advanced-network:user-state-disable-profile" ||
-    type === "advanced-network:user-state-capture" ||
-    type === "advanced-network:user-state-storage-changed"
+    type === "omem-user-state:apply-profile" ||
+    type === "omem-user-state:disable-profile" ||
+    type === "omem-user-state:capture" ||
+    type === "omem-user-state:storage-changed"
   );
 }

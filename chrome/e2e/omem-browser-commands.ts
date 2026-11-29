@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY } from "../src/shared/connections";
-import { clearPickBasket } from "./pick-browser-commands";
+import { clearPickRecords } from "./pick-browser-commands";
 
-// 拾取篮 → omem：起一个真实的 omem（仓库源码，临时数据目录），在侧栏里连接它（真实确认页点「允许」），
+// 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在侧边栏里连接它（真实确认页点「允许」），
 // 记一条元素，存为原件、再问 omem，回到 omem 的接口核对内容。需要先构建 omem 的网页（web/dist）。
 
 export interface OmemSendScenarioResult {
@@ -85,14 +85,14 @@ async function waitRecords(ext: Page, expected: number): Promise<void> {
     if (count >= expected) return;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new Error("拾取记录没有写进去");
+  throw new Error("记下的内容没有写进去");
 }
 
-/** 打开侧栏、清空拾取篮，添加本机连接，确认页点「允许」，等到连上；返回侧栏里显示的用户名。 */
+/** 打开侧边栏、清空记下的内容，添加本机连接，确认页点「允许」，等到连上；返回侧边栏里显示的用户名。 */
 async function connectSidepanel(context: BrowserContext, side: Page, extensionId: string, url: string): Promise<string> {
   await side.setViewportSize({ width: 420, height: 900 });
   await side.goto(`chrome-extension://${extensionId}/sidepanel.html`);
-  await clearPickBasket(side);
+  await clearPickRecords(side);
   // 同一次运行里的几个用例共用一个扩展 profile：先删掉上一个用例连过的 omem（它已经停了）。
   await side.evaluate((keys) => chrome.storage.local.remove(keys), [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY]);
   await side.reload();
@@ -111,7 +111,7 @@ async function connectSidepanel(context: BrowserContext, side: Page, extensionId
   return userName;
 }
 
-/** 在测试页上用「元素」拾取记一条 #submit（拾取篮里有 expected 条为止）。 */
+/** 在测试页上用「元素」选中 #submit 记下一条（记下的内容有 expected 条为止）。 */
 async function pickSubmit(side: Page, page: Page, origin: string, expected: number): Promise<void> {
   const fixture = `${origin}/e2e/pick-fixture.html`;
   await page.goto(fixture);
@@ -197,7 +197,7 @@ export interface OmemDemoScenarioResult {
 }
 
 /**
- * 演示：侧栏顶部开始一次演示 → 横幅出现 → 拾取篮只剩「记进演示」→ 记进去的拾取是演示对话里的一条消息（不起一轮）
+ * 演示：侧边栏顶部开始一次演示 → 横幅出现 →「选择」页只剩「记进演示」→ 记进去的内容是演示对话里的一条消息（不起一轮）
  * → 结束演示选「整理成技能」→ 对话里多一条整理的消息，演示不再进行。
  */
 const runOmemDemoScenario: BrowserCommand<[string], OmemDemoScenarioResult> = async (commandContext, origin) => {
