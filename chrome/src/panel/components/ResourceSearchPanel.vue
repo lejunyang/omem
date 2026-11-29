@@ -2,7 +2,31 @@
 import { computed, ref } from "vue";
 import { shouldHandleEnterKey } from "../../shared/keyboard";
 import { buildResourceTree, type ResourceTreeFileRef, type ResourceTreeNode } from "../../shared/resource-tree";
+import UiBadge from "../../shared/ui/UiBadge.vue";
+import UiButton from "../../shared/ui/UiButton.vue";
+import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
+import UiCountDot from "../../shared/ui/UiCountDot.vue";
+import UiInput from "../../shared/ui/UiInput.vue";
+import UiSelect from "../../shared/ui/UiSelect.vue";
 import type { ResourceSearchContext } from "../use-resource-search-context";
+
+// 「资源搜索」页：这次只把原生的下拉和勾选框换成 shared/ui 的组件，布局沿用（设计说明第 9 节第 2 步）。
+const scopeOptions = [
+  { value: "all" as const, label: "全部" },
+  { value: "generated" as const, label: "解析前" },
+  { value: "source-mapped" as const, label: "解析后" }
+];
+const matchTypeOptions = [
+  { value: "contains" as const, label: "包含" },
+  { value: "exact" as const, label: "完全匹配" },
+  { value: "regex" as const, label: "正则" }
+];
+const targetOptions = [
+  { value: "both" as const, label: "两种都算" },
+  { value: "generated-url" as const, label: "解析前的地址" },
+  { value: "source-path" as const, label: "解析后的路径" }
+];
+const labelOf = (list: Array<{ value: string; label: string }>, value: string) => list.find((item) => item.value === value)?.label ?? value;
 
 const { context } = defineProps<{
   context: ResourceSearchContext;
@@ -117,81 +141,61 @@ function handleSearchKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <section class="resource-search-panel">
-    <header class="resource-search-header">
-      <div>
-        <strong>资源搜索</strong>
-        <span>搜索当前 Tab 的静态资源、脚本、样式和 Source Map 原始源码。</span>
-      </div>
-      <div class="resource-search-actions">
-        <button class="button" type="button" :disabled="context.isIndexing.value" @click="context.refreshResourceIndex()">
-          {{ context.isIndexing.value ? "索引中" : "刷新索引" }}
-        </button>
-        <button class="button" type="button" @click="context.showIgnoreManager.value = !context.showIgnoreManager.value">
-          忽略资源
-          <span v-if="context.ignoredRuleCount.value" class="button-badge">{{ context.ignoredRuleCount.value }}</span>
-        </button>
-      </div>
+  <section class="pn-page resource-search-panel">
+    <header class="pn-bar">
+      <strong>资源搜索</strong>
+      <span class="ui-muted pn-bar-note ui-ellipsis">搜这个标签页的脚本、样式等资源，也搜 Source Map 里的原始源码</span>
+      <span class="ui-grow" />
+      <UiButton size="sm" icon="refresh" :busy="context.isIndexing.value" @click="context.refreshResourceIndex()">
+        {{ context.isIndexing.value ? "索引中" : "刷新索引" }}
+      </UiButton>
+      <UiButton size="sm" :aria-expanded="context.showIgnoreManager.value" @click="context.showIgnoreManager.value = !context.showIgnoreManager.value">
+        忽略的资源
+        <UiCountDot v-if="context.ignoredRuleCount.value" :count="context.ignoredRuleCount.value" label="条规则" />
+      </UiButton>
     </header>
 
+    <!-- 页头下面这一块沿用原来的布局（panel.css 第 3 块） -->
+    <div class="resource-search-body">
     <section class="resource-search-toolbar">
-      <input
-        class="filter-input"
-        :value="context.query.value"
-        placeholder="输入要搜索的内容"
-        @input="context.query.value = ($event.target as HTMLInputElement).value"
+      <span class="resource-search-input"><UiInput
+        size="sm"
+        icon="search"
+        :model-value="context.query.value"
+        placeholder="要搜的内容"
+        aria-label="要搜的内容"
+        @update:model-value="(value) => (context.query.value = value)"
         @keydown="handleSearchKeydown"
-      />
-      <select v-model="context.scope.value" class="preset-select" title="搜索范围">
-        <option value="all">全部</option>
-        <option value="generated">解析前</option>
-        <option value="source-mapped">解析后</option>
-      </select>
-      <label class="builder-check">
-        <input v-model="context.caseSensitive.value" type="checkbox" />
-        区分大小写
-      </label>
-      <label class="builder-check">
-        <input v-model="context.regexEnabled.value" type="checkbox" />
-        正则
-      </label>
-      <button class="button" type="button" @click="context.searchResources()">搜索</button>
+      /></span>
+      <UiSelect size="sm" :model-value="context.scope.value" :options="scopeOptions" aria-label="搜索范围" @change="(value) => (context.scope.value = value as typeof context.scope.value)" />
+      <UiCheckbox v-model="context.caseSensitive.value">区分大小写</UiCheckbox>
+      <UiCheckbox v-model="context.regexEnabled.value">正则</UiCheckbox>
+      <UiButton size="sm" variant="primary" @click="context.searchResources()">搜索</UiButton>
     </section>
 
     <section v-if="context.showIgnoreManager.value" class="resource-ignore-panel">
-      <div class="mock-section-header">
-        <strong>忽略资源规则</strong>
-      </div>
+      <strong>忽略的资源</strong>
       <div class="resource-ignore-form">
-        <input
-          class="filter-input"
-          :value="context.newIgnorePattern.value"
-          placeholder="输入 URL、路径或正则"
-          @input="context.newIgnorePattern.value = ($event.target as HTMLInputElement).value"
-        />
-        <select v-model="context.newIgnoreMatchType.value" class="preset-select">
-          <option value="contains">包含</option>
-          <option value="exact">完全匹配</option>
-          <option value="regex">正则</option>
-        </select>
-        <select v-model="context.newIgnoreTarget.value" class="preset-select">
-          <option value="both">全部</option>
-          <option value="generated-url">解析前 URL</option>
-          <option value="source-path">解析后路径</option>
-        </select>
-        <button class="button" type="button" @click="context.addIgnoreRule()">新增忽略</button>
+        <span class="resource-ignore-input"><UiInput
+          size="sm"
+          :model-value="context.newIgnorePattern.value"
+          placeholder="地址、路径或正则"
+          aria-label="要忽略的资源"
+          @update:model-value="(value) => (context.newIgnorePattern.value = value)"
+          @enter="context.addIgnoreRule()"
+        /></span>
+        <UiSelect size="sm" :model-value="context.newIgnoreMatchType.value" :options="matchTypeOptions" aria-label="怎么比" @change="(value) => (context.newIgnoreMatchType.value = value as typeof context.newIgnoreMatchType.value)" />
+        <UiSelect size="sm" :model-value="context.newIgnoreTarget.value" :options="targetOptions" aria-label="比哪个" @change="(value) => (context.newIgnoreTarget.value = value as typeof context.newIgnoreTarget.value)" />
+        <UiButton size="sm" icon="plus" @click="context.addIgnoreRule()">加上</UiButton>
       </div>
-      <div v-if="!context.ignoredRules.value.length" class="mock-empty">暂无忽略规则。</div>
-      <article v-for="rule in context.ignoredRules.value" :key="rule.id" class="resource-ignore-rule">
-        <label class="builder-check">
-          <input :checked="rule.enabled" type="checkbox" @change="context.toggleIgnoreRule(rule.id)" />
-          启用
-        </label>
+      <p v-if="!context.ignoredRules.value.length" class="pn-help">还没有忽略的资源。</p>
+      <div v-for="rule in context.ignoredRules.value" :key="rule.id" class="resource-ignore-rule">
+        <UiCheckbox switch size="sm" :model-value="rule.enabled" :aria-label="`开着：${rule.pattern}`" @change="context.toggleIgnoreRule(rule.id)" />
         <span class="resource-ignore-pattern" :title="rule.pattern">{{ rule.pattern }}</span>
-        <span class="user-state-badge">{{ rule.matchType }}</span>
-        <span class="user-state-badge">{{ rule.target }}</span>
-        <button class="button button-danger" type="button" @click="context.deleteIgnoreRule(rule.id)">删除</button>
-      </article>
+        <UiBadge size="sm">{{ labelOf(matchTypeOptions, rule.matchType) }}</UiBadge>
+        <UiBadge size="sm">{{ labelOf(targetOptions, rule.target) }}</UiBadge>
+        <UiButton size="xs" variant="ghost" icon="trash" label="删除" class="is-danger" @click="context.deleteIgnoreRule(rule.id)" />
+      </div>
     </section>
 
     <main class="resource-search-layout">
@@ -200,18 +204,11 @@ function handleSearchKeydown(event: KeyboardEvent): void {
           <strong>资源树</strong>
           <span class="mock-empty">可搜索 {{ resourceTree.searchableCount }} / 总计 {{ resourceTree.totalCount }}</span>
         </div>
-        <label class="builder-check resource-skipped-toggle">
-          <input v-model="context.skipChromeExtensionResources.value" type="checkbox" />
-          跳过 chrome-extension 资源
-        </label>
-        <label class="builder-check resource-skipped-toggle">
-          <input v-model="context.showSkippedResources.value" type="checkbox" />
-          显示已跳过二进制资源
-        </label>
-        <label class="builder-check resource-skipped-toggle">
-          <input v-model="context.skipAnonymousScripts.value" type="checkbox" />
-          跳过匿名脚本
-        </label>
+        <div class="resource-toggles">
+          <UiCheckbox v-model="context.skipChromeExtensionResources.value" size="sm">跳过扩展自己的资源（chrome-extension://）</UiCheckbox>
+          <UiCheckbox v-model="context.showSkippedResources.value" size="sm">显示跳过的二进制资源</UiCheckbox>
+          <UiCheckbox v-model="context.skipAnonymousScripts.value" size="sm">跳过匿名脚本</UiCheckbox>
+        </div>
         <div v-if="!visibleTreeRows.length" class="mock-empty">暂无资源索引。</div>
         <div v-else class="resource-tree">
           <div
@@ -243,14 +240,7 @@ function handleSearchKeydown(event: KeyboardEvent): void {
               <span class="resource-tree-label">{{ node.label }}</span>
               <span class="resource-tree-status">{{ statusText(node.file) }}</span>
             </button>
-            <button
-              v-if="node.file"
-              class="button resource-tree-ignore"
-              type="button"
-              @click="ignoreTreeFile(node.file)"
-            >
-              忽略
-            </button>
+            <UiButton v-if="node.file" size="xs" variant="ghost" class="resource-tree-ignore" @click="ignoreTreeFile(node.file)">忽略</UiButton>
           </div>
         </div>
       </section>
@@ -267,7 +257,7 @@ function handleSearchKeydown(event: KeyboardEvent): void {
               <strong>{{ context.sourcePreview.value.title }}</strong>
               <span class="mock-empty">命中行 {{ context.sourcePreview.value.lineNumber }}</span>
             </div>
-            <button class="button" type="button" @click="context.closeSourcePreview()">关闭预览</button>
+            <UiButton size="xs" @click="context.closeSourcePreview()">关闭预览</UiButton>
           </div>
           <div class="mock-empty">{{ context.sourcePreview.value.url || "无真实 URL，来自 Debugger 脚本源码" }}</div>
           <div v-for="item in context.sourcePreview.value.meta" :key="item" class="mock-empty">{{ item }}</div>
@@ -279,15 +269,16 @@ function handleSearchKeydown(event: KeyboardEvent): void {
             <button class="link-button" type="button" @click="context.openResourceResult(result)">
               {{ result.title }}
             </button>
-            <span class="user-state-badge">{{ result.scope === "generated" ? "解析前" : "解析后" }}</span>
+            <UiBadge size="sm">{{ result.scope === "generated" ? "解析前" : "解析后" }}</UiBadge>
           </div>
           <div class="mock-empty">{{ result.url }}:{{ result.lineNumber }}:{{ result.columnNumber }}</div>
           <pre class="code resource-result-snippet">{{ result.snippet }}</pre>
-          <button class="button" type="button" @click="context.ignoreSearchResult(result)">忽略该资源</button>
+          <UiButton size="xs" variant="ghost" @click="context.ignoreSearchResult(result)">忽略这个资源</UiButton>
         </article>
 
         <div class="mock-empty">Source Map 源文件已归入左侧资源树，可直接点击定位或忽略。</div>
       </section>
     </main>
+    </div>
   </section>
 </template>
