@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>项目 A 的状态</title>
+<main>
+  <h1>项目 A</h1>
+  <div id="watch-area"></div>
+</main>
+<script>
+  // 先渲染页面再加载区域，后台打开时要等元素出现。
+  fetch("/fixture/state").then(response => response.json()).then(({ text }) => {
+    if (text === null) return;
+    const region = document.createElement("p");
+    region.id = "status";
+    region.setAttribute("role", "status");
+    region.textContent = text;
+    document.querySelector("#watch-area").append(region);
+  });
+</script>
+</html>

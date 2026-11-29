@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 「盯住」读页满载时也补发离线报告（2026-11-29）
+
+- 每轮最多读取三项任务。补发待发的状态和变化独立于读页名额，失效或暂停的任务也会补发。
+- 从 `chrome/src/background/watch-checks.ts` 的 `selectWatchBatch` 读起。满载恢复连接的回归用例在 `watch-service.test.ts`。
+
+## Chrome 扩展可定时检查选中的区域（2026-11-29）
+
+- 扩展后台保存「盯住」任务并定时检查。页面关闭后可跳过或后台打开，变化交给 omem 的规则。每项离线保留最新变化；连续三次定位不到后停止检查。
+- 从 `chrome/src/background/watch-service.ts` 读起。HTTP 契约在 `watch-omem.ts`，界面协议在 `chrome/src/shared/watch-messages.ts`，浏览器验收见 `chrome/e2e/watch.e2e.test.ts`。侧边栏、选择入口和常驻标记待接。
+
 ## 规则合并触发保留网页变化全文（2026-11-29）
 
 - **材料保存**：从 `src/rules/actions.ts` 的触发登记读起。触发记录保留最多 600 字符的展示摘要，同时保存与新建助手任务相同的事件材料；网页变化的新旧文字各最多 8000 字符，包含外来材料标记和原文换行。

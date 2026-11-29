@@ -328,6 +328,13 @@
 - e2e：`popup.e2e.test.ts`（总开关关闭时收到真实响应，开启后恢复原规则的 Mock 响应，规则组和规则保存内容一致；登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
 - 边界：面板 e2e 不是真实停靠的 DevTools 窗口（被检查页面是替身里的 `https://example.com/`），popup 也是在普通标签页里打开、截图脚本和 e2e 把“当前标签页”指到测试页上。真实 DevTools 和真实 popup 弹窗待真机看。
 
+## 2026-11-29 盯住页面上的一块
+
+- `src/background/watch-service.test.ts` 和 `watch-page.test.ts` 覆盖到期调度、并发、后台开页关闭、三次失效、权限分支、离线补发和对账。定位、文字指纹与存储迁移另有单元测试。
+- `e2e/watch.e2e.test.ts` 用实际构建加载扩展、用本地假 omem 核对上报，执行后台开关页及 worker 停止和恢复。实际侧边栏接入与真实 omem 联调待验。
+- 「盯住」分支合并前跑过 `pnpm --filter omem-chrome run check`，53 个单测文件、360 项通过。用无头 Chromium 148 跑 `pnpm --filter omem-chrome run test:e2e`，15 个文件、32 项通过。
+- 离线补发回归用虚拟时钟推进多轮，覆盖 19 项五分钟任务占满读页名额时的两种积压：失效状态、暂停任务的变化。`pnpm --filter omem-chrome run check` 的类型检查和构建通过，56 个单测文件、391 项通过。`pnpm --filter omem-chrome run test:e2e e2e/watch.e2e.test.ts` 用无头 Chromium 和假 omem 通过 1 项。
+
 ## 2026-11-29 侧边栏「诊断」页和管理页
 
 - **storage**：新键 `omem.assistant.sites`（主机模式数组）、`omem.here.settings`（`{ background, excluded, skipSearch }`）。没存过读出默认值、不回写；数字键对象（`{ "0": … }`）读成列表；写入时整份写、先过 normalizer。单元测试 `src/shared/host-patterns.test.ts`。`omem.diagnostic.console` 沿用，诊断页和管理页是同一个开关。

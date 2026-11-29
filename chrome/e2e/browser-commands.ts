@@ -2,6 +2,7 @@ import { runMockTrial } from "./mock-trial-browser-command.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
+import { watchBrowserCommands } from "./watch-browser-commands.ts";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
@@ -182,6 +183,7 @@ export const browserCommands = {
   ...diagnosticPanelCommands,
   ...adminBrowserCommands,
   ...hereBrowserCommands,
+  ...watchBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
