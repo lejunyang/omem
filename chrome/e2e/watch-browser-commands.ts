@@ -113,7 +113,7 @@ async function send(page: Page, message: WatchMessage): Promise<Success> {
 }
 
 /** CDP 只由测试控制 worker 生命周期。等待 Chrome 的 stopped / running 状态，避免把同一实例当成恢复。 */
-async function restartWorker(context: BrowserContext, page: Page, workerUrl: string, wake: () => Promise<void>) {
+export async function restartWorker(context: BrowserContext, page: Page, workerUrl: string, wake: () => Promise<void>) {
   const cdp = await context.newCDPSession(page);
   type Version = { versionId: string; scriptURL: string; runningStatus: string };
   const versions: Version[] = [];
