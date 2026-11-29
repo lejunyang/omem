@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   cachedPageContext,
   displayPageUrl,
+  isSearchResultPage,
   normalizePageContext,
   normalizePageContextCache,
   PAGE_CONTEXT_CACHE_MAX,
   PAGE_CONTEXT_TTL_MS,
+  pageContextBadgeText,
   pageContextCounts,
   pageContextHash,
   pageContextSkip,
@@ -52,6 +54,28 @@ describe("该不该查", () => {
     expect(pageContextSkip({ ...base, incognito: true })).toBe("incognito");
     expect(pageContextSkip({ ...base, connected: false })).toBe("offline");
     expect(pageContextSkip({ ...base, url: `https://shop.example.test/${"a".repeat(2100)}` })).toBe("too-long");
+  });
+
+  it("开了“侧边栏关着也查”时侧边栏关着也查；排除的站点、搜索结果页不查（搜索页那一项可关）", () => {
+    expect(pageContextSkip({ ...base, sidepanelOpen: false, settings: { background: true } })).toBeNull();
+    expect(pageContextSkip({ ...base, settings: { excluded: ["*.example.test"] } })).toBe("excluded");
+    const search = { ...base, url: "https://www.google.com/search?q=refund" };
+    expect(pageContextSkip(search)).toBe("search");
+    expect(pageContextSkip({ ...search, settings: { skipSearch: false } })).toBeNull();
+    // 排除的站点先于没连上：没连上时也不让地址出现在“要查的”里
+    expect(pageContextSkip({ ...base, connected: false, settings: { excluded: ["shop.example.test"] } })).toBe("excluded");
+  });
+
+  it("认得几家搜索引擎的结果页，首页和别的页不算", () => {
+    expect(isSearchResultPage("https://www.google.com/search?q=a")).toBe(true);
+    expect(isSearchResultPage("https://www.google.co.jp/search?q=a")).toBe(true);
+    expect(isSearchResultPage("https://www.bing.com/search?q=a&form=x")).toBe(true);
+    expect(isSearchResultPage("https://www.baidu.com/s?wd=a")).toBe(true);
+    expect(isSearchResultPage("https://duckduckgo.com/?q=a")).toBe(true);
+    expect(isSearchResultPage("https://www.google.com/")).toBe(false);
+    expect(isSearchResultPage("https://www.google.com/maps?q=a")).toBe(false);
+    expect(isSearchResultPage("https://shop.example.test/search?q=a")).toBe(false);
+    expect(isSearchResultPage("not a url")).toBe(false);
   });
 });
 
@@ -122,5 +146,18 @@ describe("缓存", () => {
     const stored = { 0: { key: "a", at: 1, result: sample }, 1: { key: 2 }, 2: null };
     expect(normalizePageContextCache(stored)).toHaveLength(1);
     expect(normalizePageContextCache(undefined)).toEqual([]);
+  });
+});
+
+describe("工具栏图标上的数", () => {
+  it("原件、Wiki、技能合计；没有内容是空字符串", () => {
+    const result = normalizePageContext({ groups: [
+      { id: "url-sources", total: 2, items: [{ type: "source", id: "a", title: "a" }] },
+      { id: "skills", total: 1, items: [{ type: "skill", name: "s", description: "" }] }
+    ] });
+    expect(pageContextBadgeText(result)).toBe("3");
+    expect(pageContextBadgeText({ groups: [] })).toBe("");
+    expect(pageContextBadgeText(null)).toBe("");
+    expect(pageContextBadgeText(normalizePageContext({ groups: [{ id: "wiki", total: 5000, items: [{ type: "page", id: "p", slug: "p" }] }] }))).toBe("999+");
   });
 });

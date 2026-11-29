@@ -35,6 +35,8 @@ import {
 } from "../src/shared/device-emulation";
 
 import { diagnosticBrowserCommands } from "./diagnostic-browser-commands.ts";
+import { adminBrowserCommands } from "./admin-browser-commands";
+import { diagnosticPanelCommands } from "./diagnostic-panel-commands";
 
 type PlaywrightCommandContext = {
   context: BrowserContext;
@@ -173,6 +175,8 @@ export const browserCommands = {
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   ...diagnosticBrowserCommands,
+  ...diagnosticPanelCommands,
+  ...adminBrowserCommands,
   ...hereBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
