@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
-import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, markDown, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, markDown, markOutOfQuota, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueProfileOf, queueReport, queueUnavailableReason, sourceOf, usedOf } from "../src/agents/capacity.ts";
 import { openAcp, runAcp } from "../src/agents/acp.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { startServer } from "../src/server/http.ts";
@@ -18,6 +18,7 @@ import { callTool } from "../src/agents/tools.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { run } from "../src/core/db.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...(queued ? { FAKE_TRAE: "1", FAKE_QUEUE: "3000" } : {}) }, idleTimeoutMs: 20_000 });
@@ -465,7 +466,7 @@ describe("provider queue policy", () => {
       expect(probe.statusCode).toBe(200);
       expect(probe.json()).toMatchObject({ models: expect.arrayContaining(["m1"]), modelNames: { m1: "Model One" } });
       expect(existsSync(log)).toBe(false);
-      expect(queuePolicyOf(app, { ...profile, model: "Model One" }).maxPosition).toBe(2);
+      expect(queuePolicyOf(app, queueProfileOf(app, { ...profile, model: "Model One" })).maxPosition).toBe(2);
       for (const model of ["m1", "M-1", undefined]) await expect(turn(model)).rejects.toMatchObject({ kind: "queue" });
       expect(queueReport(app)).toMatchObject([{ source: profile.id, model: "m1", abandonedToday: 3, until: expect.any(String) }]);
       expect(queueReport(app)).toHaveLength(1);
@@ -530,6 +531,76 @@ describe("provider queue policy", () => {
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
     } finally { releaseAll(); vi.useRealTimers(); app.db.close(); }
   }, 30_000);
+
+  it.each([
+    { legacy: true, model: "vendor/m1", oldProbe: false },
+    { legacy: true, model: "m1", oldProbe: true },
+    { legacy: false, model: "m1", oldProbe: true },
+  ])("uses a confirmed default ID unchanged for policy, quota and success cleanup (%j)", async ({ legacy, model, oldProbe }) => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const profile = { ...fake("queued"), source: "codex", model: undefined };
+    const actual = { ...profile, model }, preview = { ...profile, model: "m1-preview" };
+    const log = resolve(app.home, "confirmed-default-prompts.jsonl");
+    Object.assign(profile.env, { FAKE_PROMPT_LOG: log, FAKE_DEFAULT_MODEL: model,
+      ...(legacy ? { FAKE_LEGACY: "1", FAKE_LEGACY_MODELS: JSON.stringify([model, "m2"]) } : {}) });
+    app.config.agents.profiles = [profile]; app.config.agents.default = profile.id;
+    app.config.agents.queue = [{ profile: profile.id, model, maxPosition: 2, dailyAfter: 2 }];
+    const reset = new Date(Date.now() + 3_600_000).toISOString();
+    const previewReset = new Date(Date.now() + 7_200_000).toISOString();
+    run(app.db, "insert into kv(key,value) values('agent_quota',?)", JSON.stringify({ codex: { at: new Date().toISOString(), via: "command", windows: [
+      { name: "actual daily", model: model.toLowerCase(), models: [model.toLowerCase()], usedPercent: 0, windowMinutes: 1440, resetsAt: reset },
+      { name: "preview daily", model: preview.model, models: [preview.model], usedPercent: 0, windowMinutes: 1440, resetsAt: previewReset },
+    ] } }));
+    if (oldProbe) saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: [preview.model], efforts: [] });
+    const turn = () => {
+      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
+      addMessage(app, thread.id, "user", "总结");
+      const task = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      return threadTurn({ app, run: task, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+    };
+    try {
+      markOutOfQuota(app, actual, "actual queue", new Date(), new Date(reset), true, "queue");
+      await expect(turn()).rejects.toMatchObject({ kind: "unavailable", model });
+      expect(existsSync(log)).toBe(false);
+      clearOutOfQuota(app, `codex|${model}`);
+      if (oldProbe) {
+        markOutOfQuota(app, preview, "preview queue", new Date(), new Date(previewReset), true, "queue");
+        noteFailure(app, preview, "queue", "preview cooldown");
+      }
+      await expect(turn()).rejects.toMatchObject({ kind: "queue", model });
+      expect(queueReport(app, actual)).toMatchObject([{ model, abandonedToday: 1 }]);
+      expect(queueUnavailableReason(app, actual)).toBeNull();
+      app.config.agents.queue[0].maxPosition = 3;
+      profile.env.FAKE_QUEUE = "1";
+      expect((await turn()).profileId).toBe(profile.id);
+      if (oldProbe) expect(downReason(app, preview)).toBe("preview cooldown");
+      clearOutOfQuota(app, "codex|m1-preview");
+      expect(downReason(app, actual)).toBeNull();
+      app.config.agents.queue[0].maxPosition = 2;
+      await expect(turn()).rejects.toMatchObject({ kind: "queue", model });
+      expect(queueReport(app)).toEqual([expect.objectContaining({ source: "codex", model, abandonedToday: 2, until: reset })]);
+      await expect(turn()).rejects.toMatchObject({ kind: "unavailable", model });
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
+      clearOutOfQuota(app, `codex|${model}`);
+      expect(queueReport(app)).toEqual([]);
+      profile.env.FAKE_QUEUE = "1";
+      app.config.agents.queue[0].maxPosition = 3;
+      expect((await turn()).profileId).toBe(profile.id);
+    } finally { releaseAll(); app.db.close(); }
+  }, 30_000);
+
+  it("splits a reported effort suffix only when it is known and the full ID is not offered", async () => {
+    const app = testApp();
+    const profile = { ...fake("queued", false), model: undefined, effort: "high",
+      env: { FAKE_MODE: "thread", FAKE_LEGACY: "1", FAKE_DEFAULT_MODEL: "vendor/m1", FAKE_CURRENT_MODEL: "vendor/m1/high", FAKE_LEGACY_MODELS: '["vendor/m1"]' } };
+    try {
+      expect((await runAcp(profile, { app, cwd: process.cwd(), prompt: "hi", strictSelection: { effort: true } }, () => {})).model).toBe("vendor/m1");
+      profile.env.FAKE_LEGACY_MODELS = '["vendor/m1/high"]';
+      expect((await runAcp({ ...profile, effort: undefined }, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).model).toBe("vendor/m1/high");
+      profile.env.FAKE_CURRENT_MODEL = "vendor/m1/variant";
+      expect((await runAcp({ ...profile, effort: undefined }, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).model).toBe("vendor/m1/variant");
+    } finally { app.db.close(); }
+  });
 
   it("keeps an empty model key when the backend does not report a model ID", async () => {
     const app = testApp();
