@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { createSpace, findSpace, spaceFamily } from "../core/spaces.ts";
 import { truncate } from "../core/util.ts";
 import { jsonIn } from "../agents/oneshot.ts";
@@ -102,9 +102,18 @@ function emptyGuestSpace(app: App) {
 }
 
 /** Questions from this sender in the last hour (refused and ignored ones count too). */
-function recentAsks(app: App, senderId: string) {
+export function recentAsks(app: App, senderId: string) {
   const since = new Date(Date.now() - 3600_000).toISOString();
-  return all<{ id: string }>(app.db, "select id from runs where kind = 'guest' and created_at > ? and json_extract(input, '$.senderId') = ?", since, senderId).length;
+  const max = app.config.lark.guests.perHour;
+  return all(app.db, "select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=? limit ?", since, senderId, max).length
+    + all(app.db, "select message_id from situation_guest_asks where sender_id=? and at>? limit ?", senderId, since, max).length;
+}
+
+export function takeSituationGuestAsk(app: App, senderId: string, messageId: string) {
+  if (one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
+  if (recentAsks(app, senderId) >= app.config.lark.guests.perHour) return false;
+  run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
+  return true;
 }
 
 /** Start the guest run; null when the sender is over the hourly limit. */

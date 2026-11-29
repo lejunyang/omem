@@ -1,4 +1,7 @@
+import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
+import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
+import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
@@ -25,6 +28,15 @@ import { findAgentSpec } from "../agents/specs.ts";
  */
 export type ListenKind = "place" | "item" | "situation" | "default";
 export type ListenKnobs = {
+  /** 持续跟进：每条规则的并发、新开次数和无新信号的窗口。 */
+  maxActive?: number;
+  maxPerDay?: number;
+  windowMinutes?: number;
+  instanceKey?: "chat";
+  endWhen?: Condition;
+  quietDays?: number;
+  claimChat?: boolean;
+  escalations?: Escalation[];
   /** addressed: only messages for the owner or the bot; relevant: what the screening finds related to the brief; all: everything. */
   listen: "addressed" | "relevant" | "all";
   /** Only messages matching this (a regular expression), before any screening. */
@@ -32,7 +44,7 @@ export type ListenKnobs = {
   /** answer: only what can be answered at once; investigate: look into what is worth it (skills, logs, code). */
   depth: "answer" | "investigate";
   /** none: never post; draft: the owner sees each reply first; auto: post directly. */
-  reply: "none" | "draft" | "auto";
+  reply: "none" | "draft" | "auto" | "shadow";
   /** The owner asked for direct replies: drafts first until they say the replies may go out by themselves. */
   wantsAuto?: boolean;
   /** Drafts in a row sent as drafted before the host asks about going direct. */
@@ -124,7 +136,7 @@ export const DEFAULT_KNOBS: ListenKnobs = {
 const KIND_KNOBS: Record<ListenKind, Partial<ListenKnobs>> = {
   place: {},
   item: { reply: "none", listen: "relevant", assist: "act" },
-  situation: { reply: "none", meetings: "off", backlog: "off" },
+  situation: { reply: "none", meetings: "off", backlog: "off", maxActive: DEFAULT_ACTIVE, maxPerDay: DEFAULT_PER_DAY, windowMinutes: DEFAULT_WINDOW_MINUTES },
   default: { listen: "addressed" },
 };
 /** Who replies when several 关注 got the same message: the most specific. */
@@ -268,6 +280,24 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const spec = input.spec ?? prev?.spec ?? "assistant";
   if (spec !== "assistant" && !findAgentSpec(app, spec)) throw new HttpError(400, `没有 Agent 档案 ${spec}：先建好处理它的 Agent（说明怎么处理、用哪些技能和工具），或交给 assistant`);
   const knobs = { ...(prev?.knobs ?? { ...DEFAULT_KNOBS, ...KIND_KNOBS[kind] }), ...input.knobs };
+  if (kind === "situation") {
+    for (const [key, maximum] of [["maxActive", HARD_ACTIVE], ["maxPerDay", HARD_PER_DAY], ["windowMinutes", MAX_WINDOW_MINUTES]] as const) {
+      const value = knobs[key];
+      if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > maximum)) throw new HttpError(400, `${key} 应为 1–${maximum} 的整数`);
+    }
+    if (knobs.escalations !== undefined) {
+      const result = escalationsSchema.safeParse(knobs.escalations);
+      if (!result.success) throw new HttpError(400, result.error.issues.map(i => i.message).join("；"));
+      knobs.escalations = result.data;
+    }
+    if (knobs.endWhen !== undefined) {
+      const result = conditionSchema.safeParse(knobs.endWhen);
+      if (!result.success) throw new HttpError(400, "endWhen 需要有效的规则条件");
+      knobs.endWhen = result.data;
+    }
+    if (knobs.quietDays !== undefined && (!Number.isInteger(knobs.quietDays) || knobs.quietDays < 1 || knobs.quietDays > 365)) throw new HttpError(400, "quietDays 应为 1–365 的整数");
+    if (knobs.instanceKey !== undefined && knobs.instanceKey !== "chat") throw new HttpError(400, "instanceKey 只能设为 chat");
+  }
   if (knobs.pattern) {
     try {
       new RegExp(knobs.pattern);
@@ -319,6 +349,11 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const ctx = getContext(app, id)!;
   if (kind !== "default" && kind !== "situation") ensureConversation(app, ctx);
   indexChats(app, [...new Set([...(prev?.chats ?? []), ...chats])]);
+  if (kind === "situation" && input.knobs && "quietDays" in input.knobs) {
+    run(app.db, `update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
+      coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instances.chat_id and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),
+      'unixepoch','+' || ? || ' days') end where context_id=? and status='active'`, knobs.quietDays ?? null, knobs.quietDays ?? null, id);
+  }
   return getContext(app, id)!;
 }
 

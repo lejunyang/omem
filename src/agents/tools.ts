@@ -14,8 +14,10 @@ import { groupPick, policyScope } from "./ai-policy.ts";
 import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior } from "./behavior-changes.ts";
-import { saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
-import { allowSituationInvite, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
+import { getContext } from "../channels/listen.ts";
+import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
+import { escalateSituationArgs, escalateFromTurn, saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
+import { allowSituationInvite, situationQuestionOfRun, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
 import { changeSchema, stepReportSchema, type StepOperation } from "../items/change-step-store.ts";
 import { boardLarkCommand, boardLarkDocument, requireBoardLarkMessages } from "./board-lark-read.ts";
 import { knownKind, checkKind } from "../plugins/formats.ts";
@@ -3590,7 +3592,17 @@ const deliveryNote = (d: import("../channels/lark-send.ts").Delivery) =>
   d.onlyTo?.length ? `（只给 ${d.onlyTo.map((p) => p.name).join("、")} 看）` : d.urgent?.length ? `（加急 ${d.urgent.map((p) => p.name).join("、")}）` : "";
 
 async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../channels/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
+  const originalContent = content;
   const send = await import("../channels/lark-send.ts");
+  const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
+  const situationQuestion = t.reply_to && lastQuestion ? situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
+  if (lastQuestion && !situationQuestion) throw new HttpError(403, "只能回复本轮接管的提问消息");
+  const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  if (situationQuestion && questionInstance?.chatId) {
+    if ((t.chat_id && t.chat_id !== questionInstance.chatId) || t.user_id) throw new HttpError(403, "这次提问只能回复在绑定群里");
+    t = { ...t, chat_id: questionInstance.chatId, reply_to: situationQuestion.messageId, in_thread: !!situationQuestion.topicId };
+    ctx = { ...ctx, larkBot: situationQuestion.bot };
+  }
   const chat = await larkGuard(ctx, t);
   const delivery = await larkDelivery(ctx, t, chat);
   const { resolveCitations, resolveCardCitations } = await import("../channels/common.ts");
@@ -3598,6 +3610,12 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
   if ("text" in content) content = { text: await resolveCitations(ctx.app, content.text, cite) };
   else if ("markdown" in content) content = { ...content, markdown: await resolveCitations(ctx.app, content.markdown, cite) };
   else if ("card" in content) content = { card: await resolveCardCitations(ctx.app, content.card, cite) };
+  if (situationQuestion && !("card" in content) && !("image" in content) && !("file" in content)) {
+    const prefix = `<at id=${situationQuestion.senderId}></at> `;
+    if ("text" in content) content = { ...content, text: prefix + content.text };
+    else if ("markdown" in content) content = { ...content, markdown: prefix + content.markdown };
+    else if ("post" in content) content = { post: { ...content.post, markdown: prefix + content.post.markdown } };
+  }
   const skipped: string[] = [];
   if (t.mentions?.length) {
     // Real @-mentions using IDs verified for the sending bot (see lark-people.ts).
@@ -3662,6 +3680,10 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
     ctx = { ...ctx, larkDraft: draft };
   }
+  if (situation && getContext(ctx.app, situation.contextId)?.knobs.reply === "shadow") {
+    recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
+    return "已记录为影子回复，没有发到群里。";
+  }
   if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.
     await trial.draftWatchReply(ctx.app, { contextId: watched.id, chatId: chat!, runId: ctx.runId ?? null, target, content, delivery });
@@ -3682,6 +3704,7 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     return `已作为草稿发给本人确认（还没有发出）。${skippedNote}`;
   }
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
+  if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
   if (watched) try { trial.noteAutoReply(ctx.app, watched, chat!, sent.messageId, content, target.replyTo); } catch {}
   // A rule's silent agent that spoke in a topic follows it: replies there come back to it.
   if (ctx.runId && chat && sent.threadId) {
@@ -4126,8 +4149,14 @@ def({
   }),
   handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人可以用本人身份拉人进群");
+    const situationInvite = allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
+    if (situationInvite === "bot") {
+      if (a.invites[0].bots?.length) throw new HttpError(400, "升级邀请只接受名单中的真人");
+      const i = situationOfRun(ctx.app, ctx.runId, OWNER)!;
+      const targets = await (await import("../situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
+      return `已用机器人邀请${targets.map(p => p.name).join("、")}进这一次的群。`;
+    }
     ownerOnly(ctx, "messages");
-    allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
     const empty = a.invites.filter((i) => !i.people?.length && !i.bots?.length).map((i) => i.chat_id);
     if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
     const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
@@ -4329,8 +4358,27 @@ def({ name: "save_situation", write: true, schema: saveSituationArgs,
 def({ name: "start_situation", write: true, schema: startSituationArgs,
   description: "本人明确说某件事已经开始或现在要开始时，用已有持续跟进规则的名字或 id 和这次的范围手动开一次跟进。不要把假设或询问当开始。",
   handler: (ctx, a) => startFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
+def({ name: "read_situation_review", schema: readSituationReviewArgs,
+  description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
+  handler: (ctx, a) => {
+    const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+    if (!i) throw new HttpError(403, "只能读取本次持续跟进的复查材料");
+    space(ctx, i.spaceId);
+    return JSON.stringify(readSituationReview(ctx.app, i, a));
+  } });
+def({ name: "mark_situation", write: true, schema: markSituationArgs,
+  description: "这一次跟进记录业务归属、结局或影子回复判定；判断必须带依据，shadow填本次影子编号。",
+  handler: (ctx, a) => {
+    const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+    if (!ctx.runId || !i) throw new HttpError(403, "只能记录本次持续跟进的判断");
+    writeSpace(ctx, i.spaceId, "items.edit");
+    return markSituation(ctx.app, i, a, ctx.runId);
+  } });
+def({ name: "escalate_situation", write: true, schema: escalateSituationArgs,
+  description: "持续跟进答不了时选本人的升级场景 id，note 写给接手的人：卡在哪、已查到什么、要你做什么。宿主按名单依次尝试并等待，不自行换人。",
+  handler: (ctx, a) => escalateFromTurn(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 def({ name: "update_situation", write: true, schema: updateSituationArgs,
-  description: "更新本次运行所在的这一次跟进：现状；chat 绑定这一次对应的群；extend_minutes 从现在至少盯多久；summary 交小结并结束这一次，不发群消息。",
+  description: "更新本次运行所在的这一次跟进：现状；chat 绑定这一次对应的群；extend_minutes 从现在至少盯多久；summary 交小结并结束这一次，不发群消息；mode 设 lead 主导或 assist 协助。",
   handler: (ctx, a) => updateFromTurn(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 def({ name: "propose_situation", write: true, schema: proposeSituationArgs,
   description: "事项收尾时提议一条持续跟进的规则：三条以上本人教过的步骤、下次自主做到哪一步，再加名字、说明、一句话描述什么时候开始。只把提议交给本人，不直接启用。",

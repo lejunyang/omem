@@ -66,7 +66,7 @@ describe("complete portable pulls", () => {
       // The archive recheck queue and the evidence each source was judged with (sources/homing.ts): rebuilt by the nightly check.
       "archive_recheck", "archive_evidence",
       // Only finished situation cases are portable, not this device’s delivery or dedupe state.
-      "situation_feedback", "situation_seen",
+      "situation_feedback", "situation_seen", "situation_guest_asks", "situation_escalations", "situation_marks",
       // Live goals measure this machine's delegation worktree; unlike portable task/checkpoint history, never resume them on a pulled device.
       "board_peer_polls", "agent_work_tasks", "improve_goals", "improve_rounds", "flow_signals", "item_follow_cursors", "git_commit_cursors",
       // Takeover steps can hold live execution approvals; pull merges the change, not its execution queue.
@@ -82,6 +82,36 @@ describe("complete portable pulls", () => {
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
+  });
+
+  it.each([true, false])("keeps situation marks, escalation waits and guest limits on their own device (strip=%s)", async strip => {
+    const local = testApp(), remote = testApp();
+    for (const [app, id] of [[local, "local"], [remote, "remote"]] as const) {
+      run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,'2026-11-29')", id, id);
+      run(app.db, "insert into situation_marks(instance_id,context_id,kind,at,data) values(?,'demo','shadow','2026-11-29','{}')", id);
+      run(app.db, "insert into situation_escalations(id,instance_id,context_id,scene,note,status,due_at,started_at,run_id) values(?,?,'demo','{}','卡点','waiting','2026-11-29','2026-11-29','demo-run')", id, id);
+    }
+    const f = await snapshot(remote, { parts: ["files"], strip });
+    let closed = false;
+    try {
+      const copied = App.open(f.dbDir);
+      for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(all(copied.db, `select * from ${table}`)).toEqual([]);
+      copied.db.close();
+      mergeLibrary(local, f);
+      expect(all(local.db, "select id from situation_escalations")).toEqual([{ id: "local" }]);
+      expect(all(local.db, "select message_id from situation_guest_asks")).toEqual([{ message_id: "local" }]);
+      expect(all(local.db, "select instance_id from situation_marks")).toEqual([{ instance_id: "local" }]);
+      local.db.close();
+      closed = true;
+      overwriteLocal(local.home, f);
+      const reopened = App.open(local.home);
+      for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(all(reopened.db, `select * from ${table}`)).toEqual([]);
+      reopened.db.close();
+    } finally {
+      if (!closed) local.db.close();
+      remote.db.close();
+      cleanupFetched(f);
+    }
   });
 
   it.each([false, true])("holiday caches stay local in snapshots and merges (strip=%s)", async strip => {
