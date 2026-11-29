@@ -84,6 +84,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `supervise` | 开长任务、转达本人补充、看进展，提交每轮跟进报告 | [references/supervise.md](references/supervise.md) |
 | `delegate` | 交给别的 Agent、请教、选 AI、看运行记录 | [references/agents.md](references/agents.md) |
 | `skills` | 技能与 Agent 档案 | 同上 |
+| `mock` | 按站点读 Mock 集、提议改动、确认站点与仓库的关系 | [references/mock.md](references/mock.md) |
 | `remote` | 远程操作的录制：列出、读步骤和请求，整理成技能（配合 `save_skill` 的 `from_recording`） | [references/remote.md](references/remote.md) |
 | `ask` | 问本人（可带表单或交互页）、等回答、下一步按钮、在回答下展示表格和图表、写交互页、通知本人 | [references/owner.md](references/owner.md) |
 | `wake` | 定时或按消息唤醒、规则、在跟的问题、提议预查、帮你回复交结果 | 同上 |
