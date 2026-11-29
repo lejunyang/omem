@@ -20,7 +20,7 @@ import {
   normalizeNetworkControlSettings
 } from "../shared/network-controls";
 
-export const PRESET_STORAGE_KEY = "advancedNetwork.filterPresets";
+export const PRESET_STORAGE_KEY = "omem.filterPresets";
 
 export interface MockStorageState {
   rules: MockRule[];

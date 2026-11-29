@@ -14,7 +14,7 @@ const POLL_MS = 15_000;
 /**
  * 侧栏的演示状态。状态在 omem 那边（网页和飞书命令也能开始、结束），所以这里只读：连接变了、
  * 开始或结束之后、侧栏开着时每 15 秒读一次 GET /api/demos。读失败时保留上一次的状态，不当成“没有演示”，
- * 免得网络抖一下拾取就悄悄发去问答。
+ * 免得网络抖一下，选中的内容就悄悄发去问答。
  */
 export function useDemo(omem: OmemContext) {
   const current = ref<DemoInfo | null>(null);

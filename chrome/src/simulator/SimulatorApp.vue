@@ -64,7 +64,7 @@ function apply() {
     error.value = "";
     try {
       const url = normalizeSimulatorUrl(nextAddress);
-      const response = await chrome.runtime.sendMessage({ type: "advanced-network:configure-simulator", profile: snapshot, orientation: direction });
+      const response = await chrome.runtime.sendMessage({ type: "omem-device:configure-simulator", profile: snapshot, orientation: direction });
       if (!response?.ok) throw new Error([response?.error, response?.recoveryHint].filter(Boolean).join(" ") || "无法连接浏览器调试接口。");
       if (revision !== applyRevision) return;
       applied.value = { width: snapshot.width, height: snapshot.height, orientation: direction, touch: snapshot.touchEnabled && snapshot.maxTouchPoints > 0 };
@@ -107,7 +107,7 @@ async function openOriginal() {
 
 // 子进程配置失败或用户取消调试连接时显示实际错误，不把画布存在视作模拟仍然有效。
 function handleRuntimeMessage(message: { type?: string; tabId?: number; error?: string }) {
-  if (message.type === "advanced-network:simulator-error" && message.tabId === currentTabId) error.value = message.error || "模拟器连接失败。";
+  if (message.type === "omem-device:simulator-error" && message.tabId === currentTabId) error.value = message.error || "模拟器连接失败。";
 }
 
 onMounted(async () => {

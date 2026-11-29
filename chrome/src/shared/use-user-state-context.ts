@@ -156,7 +156,7 @@ export function useUserStateContext(): UserStateContext {
     profiles.value = enabledProfiles;
     await persistProfiles(enabledProfiles, profileId);
     const result = await sendUserStateMessage({
-      type: "advanced-network:user-state-apply-profile",
+      type: "omem-user-state:apply-profile",
       profile: enabledProfile
     });
     userStateMessage.value = result.ok
@@ -167,7 +167,7 @@ export function useUserStateContext(): UserStateContext {
   async function disableProfile(): Promise<void> {
     profiles.value = withSingleActiveProfile(profiles.value, null);
     await persistProfiles(profiles.value, null);
-    const result = await sendUserStateMessage({ type: "advanced-network:user-state-disable-profile" });
+    const result = await sendUserStateMessage({ type: "omem-user-state:disable-profile" });
     userStateMessage.value = result.ok ? "已停用用户状态配置。" : result.error ?? "停用配置失败。";
   }
 
@@ -180,7 +180,7 @@ export function useUserStateContext(): UserStateContext {
       return;
     }
     const result = await sendUserStateMessage({
-      type: "advanced-network:user-state-capture",
+      type: "omem-user-state:capture",
       profile
     });
     userStateMessage.value = result.ok

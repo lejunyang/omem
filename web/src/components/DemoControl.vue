@@ -63,7 +63,7 @@ const elapsed = computed(() => {
 const counts = computed(() => {
   const e = current.value?.entries;
   if (!e) return "";
-  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote}` : "", e.pick ? `拾取 ${e.pick}` : "", e.lark ? `飞书 ${e.lark} 段` : ""].filter(Boolean);
+  const parts = [e.recording + e.remote ? `录制 ${e.recording + e.remote}` : "", e.pick ? `选中 ${e.pick}` : "", e.lark ? `飞书 ${e.lark} 段` : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : "还没有记下东西";
 });
 /** Linked to something (here or elsewhere): lessons first; otherwise a skill. */
@@ -79,7 +79,7 @@ const choices = computed(() => {
 
 async function start() {
   const goal = await promptDialog("开始演示", {
-    message: `把「${props.name}」里的一类事做给助手看：开始后在 Chrome 扩展里拾取、录制，或者直接在飞书里照常处理；结束时助手把这一段整理成经验或技能，先跟你确认。`,
+    message: `把「${props.name}」里的一类事做给助手看：开始后在 Chrome 扩展里选中页面上的内容、录制，或者直接在飞书里照常处理；结束时助手把这一段整理成经验或技能，先跟你确认。`,
     placeholder: "要教什么，例如：有人报退款失败时怎么查",
     okText: "开始",
   });
@@ -87,7 +87,7 @@ async function start() {
   busy.value = true;
   try {
     current.value = await post<Demo>("/api/demos", { goal, ...(props.contextId ? { contextId: props.contextId } : {}), ...(props.itemId ? { itemId: props.itemId } : {}) });
-    toast("开始演示了：拾取、录制和你在飞书里发的消息都会记进来");
+    toast("开始演示了：在页面上选中的内容、录制和你在飞书里发的消息都会记进来");
   } catch (e) {
     toast((e as Error).message, "error");
     await load();
