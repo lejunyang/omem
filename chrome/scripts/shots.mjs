@@ -1,10 +1,10 @@
 // 改界面后截图并检查溢出：侧边栏（加载真实构建，320 和 400 宽，几种状态）、组件一览（src/ui-gallery.html）、
-// popup 和 DevTools 面板（e2e harness 模拟 DevTools API）。
+// popup（真实构建，360 宽）和 DevTools 面板（e2e 的 harness 模拟 DevTools API，1280×600 和 560 宽）。
 // 用法：pnpm run build && node scripts/shots.mjs <输出目录> [--dark] [--only=名字前缀,…] [--report-only]
 //
 // 溢出检查用仓库的 scripts/overflow-check.ts（和网页的 scripts/screens.ts 同一套规则）：列出超出视口、伸出自己的框、
-// 被裁掉又不是省略号的元素。侧边栏和组件一览有问题就失败（退出码 1）；--report-only 或 OVERFLOW_REPORT_ONLY=1 只报告。
-// popup 和 DevTools 面板还没搬到 shared/ui（设计说明第 9 节第 2 步），它们的问题只报告、不算失败。
+// 被裁掉又不是省略号的元素。有问题就失败（退出码 1）；--report-only 或 OVERFLOW_REPORT_ONLY=1 只报告。
+// 例外：DevTools 的 Mock 页里还是旧的 MockManagerPanel（等 Mock 新模型的编辑界面），它那一张只报告、不算失败。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
 // 在 e2e 的测试页上真的选两个元素、真的录一段，所以截到的是真实的组件和状态。
@@ -235,36 +235,175 @@ try {
   await sideShots("record-{w}-empty");
   await side.close();
 
-  // ---------- popup 和 DevTools 面板（还没搬到 shared/ui：只报告） ----------
+  // ---------- popup（360 宽） ----------
+  // popup 在普通标签页里打开时，“当前标签页”就是它自己。截图时把 tabs.query 的 active+currentWindow 指到测试页上
+  // （只在这个脚本里，addInitScript 在扩展页面的脚本之前跑），这样截到的是“这一页”有内容的样子。
   {
+    const diagUrl = `${origin}/e2e/diagnostic-fixture.html`;
     const page = await browser.newPage();
-    await page.setViewportSize({ width: 380, height: 600 });
+    const target = await browser.newPage();
+    await target.goto(diagUrl);
+    await target.click("#trigger");
+    await page.addInitScript((url) => {
+      const query = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = (info) => (info?.active && info?.currentWindow ? query({ url }) : query(info));
+    }, diagUrl);
+    await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(extUrl("popup.html"));
-    await page.waitForTimeout(600);
-    await shoot(page, "popup", { strict: false, fullPage: true });
+    // 演示数据：两组 Mock 规则、这个站点的三份登录态档案（第二份在用）、「这一页」查过的结果
+    await page.evaluate(
+      async ({ url, context }) => {
+        const now = Date.now();
+        const rule = (id, groupId, name, enabled = true) => ({ id, groupId, name, enabled, scope: "global", domain: "", matcherQuery: "url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [], responseBody: "{}", script: "", createdAt: now, updatedAt: now });
+        const profile = (id, name, enabled) => ({ id, name, enabled, matchPatterns: ["http://127.0.0.1:*/*"], controls: { cookie: true, webStorage: true }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: now, updatedAt: now });
+        await chrome.storage.local.set({
+          "omem.mockGroups": [
+            { id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now },
+            { id: "g-2", name: "列表超时", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now }
+          ],
+          "omem.mockRules": [rule("r-1", "default", "多条退款，其中一条失败"), rule("r-2", "default", "批量通过 500"), rule("r-3", "g-2", "列表慢 3 秒"), rule("r-4", "g-2", "汇总超时", false)],
+          "omem.userStateProfiles": [profile("p-a", "测试账号 A", false), profile("p-b", "测试账号 B · 代理商", true), profile("p-c", "平台运营（只读）", false)],
+          "omem.activeUserStateProfileId": "p-b"
+        });
+        await chrome.storage.session.set({ "omem.here.cache": [{ key: `c-demo ${new URL(url).href}`, at: now, result: context }] });
+      },
+      { url: diagUrl, context }
+    );
+    await page.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-diag:summary", tabId: (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id }))?.summary?.errorCount > 0, null, { timeout: 10_000 }).catch(() => console.log("popup：诊断没有等到报错"));
+    await page.reload();
+    await page.locator(".pop-conn .ui-dot.is-ok").waitFor({ timeout: 10_000 }).catch(() => console.log("popup：没有连上假的 omem"));
+    await page.getByTestId("popup-diag").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有报错角标"));
+    await page.waitForTimeout(300);
+    await shoot(page, "popup", { element: ".popup" });
+
+    // 切换登录态以后：提示“已经打开的页面要刷新”
+    await page.getByTestId("popup-login-select").click();
+    await page.getByRole("option", { name: /测试账号 A/ }).click();
+    await page.getByTestId("popup-login-reload").waitFor({ timeout: 10_000 }).catch(() => console.log("popup：切换登录态没有出提示"));
+    await page.waitForTimeout(200);
+    await shoot(page, "popup-login-switched", { element: ".popup" });
+    await page.evaluate(() => chrome.runtime.sendMessage({ type: "omem-user-state:disable-profile" }));
+
+    // 没连上 omem、正在录制
+    const targetId = await page.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id ?? -1, diagUrl);
+    await page.evaluate(async (id) => {
+      await chrome.storage.local.set({ "omem.connections": [{ id: "c-off", name: "本机 omem", kind: "local", url: "http://127.0.0.1:9", token: "om_demo", createdAt: 1 }], "omem.connection.active": "c-off" });
+      await chrome.runtime.sendMessage({ type: "omem-record:start", goal: "", tabId: id });
+    }, targetId);
+    await page.reload();
+    await page.getByTestId("popup-recording").waitFor({ timeout: 10_000 }).catch(() => console.log("popup：没有等到录制中"));
+    await page.locator(".pop-conn .ui-dot.is-danger").waitFor({ timeout: 10_000 }).catch(() => undefined);
+    await page.waitForTimeout(1200);
+    await shoot(page, "popup-offline", { element: ".popup" });
+    await page.evaluate(async () => {
+      await chrome.runtime.sendMessage({ type: "omem-record:discard" });
+      await chrome.storage.local.remove(["omem.mockGroups", "omem.mockRules", "omem.userStateProfiles", "omem.activeUserStateProfileId"]);
+    });
+    await target.close();
     await page.close();
   }
+
+  // ---------- DevTools 面板（1280×600，e2e 的 harness 模拟 DevTools API 和 storage） ----------
   {
     const page = await browser.newPage();
-    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.setViewportSize({ width: 1280, height: 600 });
     await page.goto(`${origin}/e2e/panel-network-harness.html`);
-    await page.waitForTimeout(800);
+    await page.getByTestId("panel-tab-network").waitFor();
+    // 网络页：几条请求（一条 500、一条走了 Mock），点开第一条看响应
+    await page.evaluate(() => chrome.storage.local.set({
+      "omem.mockGroups": [{ id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: 1, updatedAt: 1 }],
+      "omem.mockRules": [{ id: "r-1", groupId: "default", name: "多条退款，其中一条失败", enabled: true, scope: "global", domain: "", matcherQuery: "method:GET url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [{ name: "content-type", value: "application/json" }], responseBody: JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 2 }, null, 2), script: "", createdAt: 1, updatedAt: 1 }]
+    }));
     for (const [method, url, body] of [
-      ["GET", "https://shop.example.com/api/orders?page=1", JSON.stringify({ data: { items: [{ id: 1, amount: 12.5 }] }, ok: true })],
-      ["POST", "https://shop.example.com/api/refund/apply", JSON.stringify({ ok: false, message: "余额不足" })],
-      ["GET", "https://shop.example.com/static/app.js", "console.log(1)"],
-      ["GET", "https://shop.example.com/api/user/profile", JSON.stringify({ name: "小王" })]
+      ["GET", "https://shop.example.test/api/refunds?status=pending&page=2", JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88117", amount: 300, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 3 })],
+      ["POST", "https://shop.example.test/api/refunds/batch-approve", JSON.stringify({ ok: false, message: "余额不足" })],
+      ["GET", "https://shop.example.test/api/merchants/m-20931/settlement-accounts?include=bank,limits", JSON.stringify({ accounts: [] })],
+      ["GET", "https://shop.example.test/api/me", JSON.stringify({ data: { user: { name: "测试账号B" } } })],
+      ["GET", "https://shop.example.test/static/js/refund.8c1d2e.js", "console.log(1)"],
+      ["GET", "https://shop.example.test/api/refunds/summary", JSON.stringify({ pending: 3 })]
     ]) {
       await page.evaluate(([m, u, b]) => window.__omemHarness.emitRequest({ method: m, url: u, responseBody: b }), [method, url, body]);
     }
+    await page.getByTestId("request-row").first().click();
+    await page.getByTestId("detail-tab-response").click();
+    await page.getByTestId("response-json-toggle").click();
     await page.waitForTimeout(300);
-    await shoot(page, "panel", { strict: false });
-    const row = page.getByTestId("request-row").first();
-    if (await row.count()) {
-      await row.click();
-      await page.waitForTimeout(300);
-      await shoot(page, "panel-detail", { strict: false });
-    }
+    await shoot(page, "panel-network");
+
+    // 网络页：更多、筛选方案展开，存一个方案
+    await page.getByTestId("panel-filter").fill("url:/api/refunds method:GET");
+    await page.getByTestId("panel-presets").click();
+    await page.getByTestId("panel-save-preset").click();
+    await page.getByTestId("save-preset-name").fill("退款接口");
+    await shoot(page, "panel-network-save");
+    await page.getByTestId("save-preset-confirm").click();
+    await page.getByTestId("panel-more").click();
+    await page.waitForTimeout(200);
+    await shoot(page, "panel-network-more");
+    await page.getByTestId("panel-more").click();
+    await page.getByTestId("panel-presets").click();
+    await page.getByTestId("panel-filter").fill("");
+
+    // 添加筛选条件的对话框，下拉打开
+    await page.getByRole("button", { name: "添加筛选条件" }).click();
+    await page.getByRole("combobox", { name: "字段" }).click();
+    await page.waitForTimeout(150);
+    await shoot(page, "panel-network-builder");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "添加筛选条件" }).getByRole("button", { name: "取消" }).click();
+
+    // Mock 页：旧的编辑器原样放进来（只报告：里面还是原生控件和旧样式）
+    await page.getByTestId("panel-tab-mock").click();
+    await page.waitForTimeout(300);
+    await shoot(page, "panel-mock", { strict: false });
+
+    // 登录态：空的，再放三份档案（第二份在用、存了几样）
+    await page.getByTestId("panel-tab-user-state").click();
+    await page.waitForTimeout(200);
+    await shoot(page, "panel-login-empty");
+    await page.evaluate(() => {
+      const now = Date.now();
+      const day = 86_400_000;
+      const scope = { origin: "https://shop.example.test", topLevelSite: "https://example.test", frameUrl: "https://shop.example.test/admin" };
+      const cookie = (name, length, httpOnly = false) => ({ name, value: "x".repeat(length), domain: ".example.test", path: "/", secure: true, httpOnly });
+      const profile = (id, name, patterns, enabled, updatedAt, cookies, local) => ({
+        id, name, enabled, matchPatterns: patterns, controls: { cookie: true, webStorage: !!local }, applyMode: "patch-only",
+        cookieJar: cookies, storageByScope: local ? { s: { scope, localStorage: local, sessionStorageByTab: {} } } : {}, createdAt: updatedAt, updatedAt
+      });
+      return chrome.storage.local.set({
+        "omem.userStateProfiles": [
+          profile("p-a", "测试账号 A", ["*.example.test"], false, now - 3 * day, [cookie("session_id", 64, true)], null),
+          profile("p-b", "测试账号 B", ["*.example.test", "https://sso.example.test/*"], true, now - day, [cookie("session_id", 64, true), cookie("csrf_token", 32), cookie("_ga", 26)], { "auth.accessToken": "y".repeat(412), "refund.table.columns": "z".repeat(188) }),
+          profile("p-c", "平台运营（只读，查账专用，不要在上面点批准）", ["*.example.test"], false, now - 9 * day, [cookie("session_id", 64, true)], null),
+          profile("p-d", "小王自己", ["https://console.example.test/*"], false, now - day, [], null)
+        ],
+        "omem.activeUserStateProfileId": "p-b"
+      });
+    });
+    await page.getByTestId("user-state-keys").waitFor({ timeout: 5000 }).catch(() => console.log("登录态：没有等到存了什么"));
+    await page.waitForTimeout(200);
+    await shoot(page, "panel-login");
+
+    await page.getByTestId("panel-tab-device-emulation").click();
+    await page.waitForTimeout(300);
+    await shoot(page, "panel-device");
+    await page.locator(".device-advanced summary").click();
+    await page.locator(".device-advanced").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await shoot(page, "panel-device-advanced");
+
+    await page.getByTestId("panel-tab-resource-search").click();
+    await page.waitForTimeout(300);
+    await shoot(page, "panel-resource");
+
+    // 窄的面板（DevTools 停在右边）：导航收成图标
+    await page.setViewportSize({ width: 560, height: 700 });
+    await page.getByTestId("panel-tab-user-state").click();
+    await page.waitForTimeout(200);
+    await shoot(page, "panel-login-560");
+    await page.getByTestId("panel-tab-network").click();
+    await page.waitForTimeout(200);
+    await shoot(page, "panel-network-560");
     await page.close();
   }
 } finally {
@@ -279,4 +418,4 @@ console.log(`截图已写入 ${outDir}`);
 if (failed) {
   console.log(`${failed} 张有溢出${reportOnly ? "（--report-only：不算失败）" : ""}`);
   if (!reportOnly) process.exitCode = 1;
-} else console.log("侧边栏和组件一览没有溢出");
+} else console.log("都没有溢出");

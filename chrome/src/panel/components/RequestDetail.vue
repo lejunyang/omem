@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { parseJsonView } from "../../shared/json-viewer";
+import UiButton from "../../shared/ui/UiButton.vue";
+import UiTabs from "../../shared/ui/UiTabs.vue";
+import type { DetailTab } from "../panel-types";
 import JsonTreeView from "./JsonTreeView.vue";
 import {
   formatDate,
@@ -34,42 +37,37 @@ watch(
 
 <template>
   <aside class="detail">
-    <div v-if="!selectedRecord" class="detail-empty">选择一条请求查看详情</div>
+    <div v-if="!selectedRecord" class="detail-empty">点一条请求看详情</div>
     <template v-else>
       <h2 class="detail-title">{{ selectedRecord.method }} {{ selectedRecord.url }}</h2>
 
-      <nav class="detail-tabs">
-        <button
-          v-for="tab in detailTabs"
-          :key="tab.value"
-          class="detail-tab"
-          type="button"
-          :class="{ 'is-active': activeDetailTab === tab.value }"
-          @click="activeDetailTab = tab.value"
-        >
-          {{ tab.label }}
-        </button>
-      </nav>
+      <UiTabs
+        class="detail-tabs"
+        :model-value="activeDetailTab"
+        :tabs="detailTabs.map((tab) => ({ value: tab.value, label: tab.label, testid: `detail-tab-${tab.value}` }))"
+        aria-label="请求详情"
+        @change="(value) => (activeDetailTab = value as DetailTab)"
+      />
 
       <section v-if="activeDetailTab === 'headers'" class="section">
-        <h3 class="section-title">Overview</h3>
+        <h3 class="section-title">概览</h3>
         <table class="kv-table">
           <tbody>
-            <tr><td>URL</td><td>{{ selectedRecord.url }}</td></tr>
-            <tr><td>Method</td><td>{{ selectedRecord.method }}</td></tr>
-            <tr><td>Status</td><td>{{ formatStatus(selectedRecord) }}</td></tr>
-            <tr><td>Type</td><td>{{ selectedRecord.resourceType }}</td></tr>
-            <tr><td>Mime</td><td>{{ selectedRecord.mimeType || "-" }}</td></tr>
-            <tr><td>Size</td><td>{{ formatSize(selectedRecord.size) }}</td></tr>
-            <tr><td>Duration</td><td>{{ formatDuration(selectedRecord.duration) }}</td></tr>
-            <tr><td>Started</td><td>{{ formatDate(selectedRecord.startedAt) }}</td></tr>
+            <tr><td>地址</td><td>{{ selectedRecord.url }}</td></tr>
+            <tr><td>方法</td><td>{{ selectedRecord.method }}</td></tr>
+            <tr><td>状态</td><td>{{ formatStatus(selectedRecord) }}</td></tr>
+            <tr><td>类型</td><td>{{ selectedRecord.resourceType }}</td></tr>
+            <tr><td>MIME</td><td>{{ selectedRecord.mimeType || "-" }}</td></tr>
+            <tr><td>大小</td><td>{{ formatSize(selectedRecord.size) }}</td></tr>
+            <tr><td>耗时</td><td>{{ formatDuration(selectedRecord.duration) }}</td></tr>
+            <tr><td>开始于</td><td>{{ formatDate(selectedRecord.startedAt) }}</td></tr>
           </tbody>
         </table>
       </section>
 
       <section v-if="activeDetailTab === 'headers'" class="section">
-        <h3 class="section-title">Request Headers</h3>
-        <pre v-if="!selectedRecord.requestHeaders.length" class="code">(empty)</pre>
+        <h3 class="section-title">请求头</h3>
+        <pre v-if="!selectedRecord.requestHeaders.length" class="code">（空）</pre>
         <table v-else class="kv-table">
           <tbody>
             <tr v-for="[name, value] in headerRows(selectedRecord.requestHeaders)" :key="name">
@@ -81,8 +79,8 @@ watch(
       </section>
 
       <section v-if="activeDetailTab === 'headers'" class="section">
-        <h3 class="section-title">Response Headers</h3>
-        <pre v-if="!selectedRecord.responseHeaders.length" class="code">(empty)</pre>
+        <h3 class="section-title">响应头</h3>
+        <pre v-if="!selectedRecord.responseHeaders.length" class="code">（空）</pre>
         <table v-else class="kv-table">
           <tbody>
             <tr v-for="[name, value] in headerRows(selectedRecord.responseHeaders)" :key="name">
@@ -95,16 +93,15 @@ watch(
 
       <section v-if="activeDetailTab === 'payload'" class="section">
         <div class="section-heading">
-          <h3 class="section-title">Payload</h3>
-          <button
+          <h3 class="section-title">请求体</h3>
+          <UiButton
             v-if="payloadJson.ok && payloadJson.node"
-            class="button detail-json-toggle"
+            size="xs"
             data-testid="payload-json-toggle"
-            type="button"
             @click="showPayloadJson = !showPayloadJson"
           >
-            {{ showPayloadJson ? "查看原文" : "查看 JSON 视图" }}
-          </button>
+            {{ showPayloadJson ? "看原文" : "按 JSON 展开" }}
+          </UiButton>
         </div>
         <JsonTreeView
           v-if="showPayloadJson && payloadJson.node"
@@ -112,21 +109,20 @@ watch(
           class="json-tree"
           data-testid="payload-json-tree"
         />
-        <pre v-else class="code">{{ selectedRecord.requestBody || "(empty)" }}</pre>
+        <pre v-else class="code">{{ selectedRecord.requestBody || "（空）" }}</pre>
       </section>
 
       <section v-if="activeDetailTab === 'response'" class="section">
         <div class="section-heading">
-          <h3 class="section-title">Response</h3>
-          <button
+          <h3 class="section-title">响应体</h3>
+          <UiButton
             v-if="responseJson.ok && responseJson.node"
-            class="button detail-json-toggle"
+            size="xs"
             data-testid="response-json-toggle"
-            type="button"
             @click="showResponseJson = !showResponseJson"
           >
-            {{ showResponseJson ? "查看原文" : "查看 JSON 视图" }}
-          </button>
+            {{ showResponseJson ? "看原文" : "按 JSON 展开" }}
+          </UiButton>
         </div>
         <JsonTreeView
           v-if="showResponseJson && responseJson.node"
@@ -138,7 +134,7 @@ watch(
       </section>
 
       <section v-if="activeDetailTab === 'timing'" class="section">
-        <h3 class="section-title">Timing</h3>
+        <h3 class="section-title">耗时</h3>
         <table class="kv-table">
           <tbody>
             <tr v-for="[name, value] in timingRows(selectedRecord)" :key="name">
@@ -150,14 +146,14 @@ watch(
       </section>
 
       <section v-if="activeDetailTab === 'initiator'" class="section">
-        <h3 class="section-title">Initiator</h3>
-        <pre v-if="!selectedRecord.initiator" class="code">当前记录未包含调用堆栈。后续会通过 CDP Network 事件补齐 Initiator/Stack 数据。</pre>
+        <h3 class="section-title">发起位置</h3>
+        <pre v-if="!selectedRecord.initiator" class="code">这条请求没有记下调用栈：面板打开以后发出的请求才有。</pre>
         <template v-else>
           <table class="kv-table">
             <tbody>
-              <tr><td>Type</td><td>{{ selectedRecord.initiator.type }}</td></tr>
+              <tr><td>方式</td><td>{{ selectedRecord.initiator.type }}</td></tr>
               <tr>
-                <td>Source</td>
+                <td>位置</td>
                 <td>
                   <button
                     class="link-button"
@@ -170,8 +166,8 @@ watch(
               </tr>
             </tbody>
           </table>
-          <h3 class="section-title">Call Stack</h3>
-          <pre v-if="!selectedRecord.initiator.stack.length" class="code">(empty)</pre>
+          <h3 class="section-title">调用栈</h3>
+          <pre v-if="!selectedRecord.initiator.stack.length" class="code">（空）</pre>
           <table v-else class="kv-table">
             <tbody>
               <tr v-for="(frame, index) in selectedRecord.initiator.stack" :key="`${frame.url}-${index}`">
