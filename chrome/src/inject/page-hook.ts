@@ -1,7 +1,8 @@
 // 页面钩子：在页面 MAIN world 里改写 fetch / XMLHttpRequest。
-// 不用 CDP 时由它负责两件事：记录请求发起时的调用栈（面板的 Initiator），按 Mock 规则改写响应。
+// 不用 CDP 时由它记录请求发起时的调用栈（面板的 Initiator）、按 Mock 规则改写响应，录制时采集页面实际看到的响应体。
 // 两种注入方式：已授权站点由内容脚本在 document_start 注入；否则由 DevTools 面板 eval 注入（较晚，最早的几个请求赶不上）。
 // 构建为独立 IIFE（scripts/build-inject.mjs），不能依赖扩展页面的模块闭包。
+import { createBodyTap, type BodyTap } from "./hook-bodies.ts";
 import { filterMockRulesByDomain, groupMatchesPageUrl, type MockGroup, type MockRule, ruleMatchesRequest } from "../shared/mock-rules";
 import { applyStaticMock } from "../shared/mock-response";
 import { createMockScriptRequest, headersArrayToRecord, type MockScriptInput, type MockScriptOutput, normalizeMockScriptResult } from "../shared/mock-script";
@@ -148,8 +149,9 @@ function install(): void {
     return result;
   }
 
-  patchFetch(remember, candidatesFor, mockFor);
-  patchXhr(remember, candidatesFor, mockFor);
+  const tap = createBodyTap();
+  patchFetch(remember, candidatesFor, mockFor, tap);
+  patchXhr(remember, candidatesFor, mockFor, tap);
   document.dispatchEvent(new CustomEvent(HOOK_EVENT_READY));
 }
 
@@ -169,17 +171,22 @@ function absoluteUrl(value: string | URL): string {
   }
 }
 
-function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: MockFor): void {
+function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap): void {
   const originalFetch = window.fetch;
   if (typeof originalFetch !== "function") return;
   const patched = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const isRequest = typeof Request !== "undefined" && input instanceof Request;
     const method = (init?.method ?? (isRequest ? (input as Request).method : "GET")).toUpperCase();
     const url = absoluteUrl(isRequest ? (input as Request).url : (input as string | URL));
+    const at = Date.now();
     remember(method, url);
     const candidates = await candidatesFor(url);
     const response = await originalFetch.call(this as typeof globalThis, input, init);
-    if (!candidates.length) return response;
+    const deliver = (visible: Response, mocked = false) => {
+      tap.fetch(visible, method, url, at, mocked);
+      return visible;
+    };
+    if (!candidates.length) return deliver(response);
     const headers: HeaderPair[] = [];
     response.headers.forEach((value, name) => headers.push({ name, value }));
     const requestHeaders: Record<string, string> = {};
@@ -189,7 +196,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
       { method, url, headers: requestHeaders, body: typeof init?.body === "string" ? init.body : "" },
       { status: response.status, headers, readBody: () => response.clone().text() }
     ).catch(() => null);
-    if (!result) return response;
+    if (!result) return deliver(response);
     const mockedResponse = new Response(nullBodyStatus(result.status) ? null : result.body, {
       status: result.status,
       statusText: response.statusText,
@@ -198,7 +205,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
     // Response.url 是只读的原型属性；在实例上覆盖，页面读到的仍是原地址。
     Object.defineProperty(mockedResponse, "url", { value: response.url });
     Object.defineProperty(mockedResponse, "redirected", { value: response.redirected });
-    return mockedResponse;
+    return deliver(mockedResponse, true);
   };
   // 保留 fetch.toString() 等探测的观感，避免个别站点检测到被改写后降级。
   Object.defineProperty(patched, "name", { value: "fetch" });
@@ -214,6 +221,7 @@ interface XhrMeta {
   url: string;
   async: boolean;
   headers: Record<string, string>;
+  mocked: boolean;
 }
 
 /**
@@ -221,7 +229,7 @@ interface XhrMeta {
  * 再在页面持有的那个 XHR 实例上覆盖 readyState / status / response 等只读属性并派发事件。
  * 没有候选规则的请求完全走原生实现。同步 XHR 不接管。
  */
-function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFor): void {
+function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap): void {
   const Xhr = window.XMLHttpRequest;
   if (typeof Xhr !== "function") return;
   const metas = new WeakMap<XMLHttpRequest, XhrMeta>();
@@ -231,7 +239,7 @@ function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFo
   // 用 arguments 原样转交：两参数调用时不能补成五个参数（user/password 传 undefined 会被当成显式凭据）。
   Xhr.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL) {
     const async = arguments.length < 3 || arguments[2] !== false;
-    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {} });
+    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {}, mocked: false });
     // eslint-disable-next-line prefer-rest-params
     return (open as (...args: unknown[]) => void).apply(this, Array.from(arguments));
   } as typeof Xhr.prototype.open;
@@ -253,7 +261,9 @@ function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFo
 
   Xhr.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const meta = metas.get(this);
-    if (!meta || !meta.async) return send.call(this, body);
+    if (!meta) return send.call(this, body);
+    tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked);
+    if (!meta.async) return send.call(this, body);
     remember(meta.method, meta.url);
     const xhr = this;
     void candidatesFor(meta.url).then((candidates) => {
@@ -292,6 +302,7 @@ function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFo
       )
         .catch(() => null)
         .then((result) => {
+          meta.mocked = !!result;
           finish(xhr, inner, result ?? { status: inner.status, headers: Object.fromEntries(headers.map((h) => [h.name, h.value])), body: inner.responseText });
         });
     });

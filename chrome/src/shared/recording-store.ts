@@ -5,7 +5,7 @@ import type { RecordedRequest, RecordedStep, RecordingSession } from "./recordin
 // 内存里只缓存当前录制的元信息，醒来时从这里读回。同一时间只有一次录制。
 
 const DB_NAME = "omem-record";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SESSION = "session";
 const STEPS = "steps";
 const REQUESTS = "requests";
@@ -22,6 +22,8 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(SESSION)) db.createObjectStore(SESSION);
       if (!db.objectStoreNames.contains(STEPS)) db.createObjectStore(STEPS, { keyPath: "id" });
       if (!db.objectStoreNames.contains(REQUESTS)) db.createObjectStore(REQUESTS, { keyPath: "id" });
+      const requests = request.transaction!.objectStore(REQUESTS);
+      if (!requests.indexNames.contains("at")) requests.createIndex("at", "at");
       if (!db.objectStoreNames.contains(IMAGES)) db.createObjectStore(IMAGES, { keyPath: "key" });
     };
     request.onsuccess = () => {
@@ -84,8 +86,16 @@ export async function listSteps(): Promise<RecordedStep[]> {
   return steps.sort((a, b) => a.at - b.at);
 }
 
-export async function putRequest(request: RecordedRequest): Promise<void> {
-  await done((await store(REQUESTS, "readwrite")).put(request));
+/** 请求和计数在同一事务提交，worker 被回收后侧边栏计数仍与正文一致。 */
+export async function putRequest(request: RecordedRequest, session: RecordingSession): Promise<void> {
+  const tx = (await openDb()).transaction([REQUESTS, SESSION], "readwrite");
+  tx.objectStore(REQUESTS).put(request);
+  tx.objectStore(SESSION).put(session, SESSION_KEY);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function listRequests(): Promise<RecordedRequest[]> {
@@ -109,5 +119,20 @@ export async function clearRecording(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+  });
+}
+
+/** worker 醒来只读索引中最近的有限条，避免扫描整段录制。 */
+export async function recentRequests(limit: number): Promise<RecordedRequest[]> {
+  const requests = await store(REQUESTS);
+  return new Promise((resolve, reject) => {
+    const records: RecordedRequest[] = [];
+    const cursor = requests.index("at").openCursor(null, "prev");
+    cursor.onsuccess = () => {
+      if (!cursor.result || records.length >= limit) return resolve(records.reverse());
+      records.push(cursor.result.value as RecordedRequest);
+      cursor.result.continue();
+    };
+    cursor.onerror = () => reject(cursor.error);
   });
 }

@@ -1,3 +1,4 @@
+import type { HookRecordingState } from "./page-hook-protocol.ts";
 import type { RecordedRequest, RecordingSession, StepAction } from "./recording";
 
 // 录制的消息：侧栏 ↔ 后台、页面里的记录脚本 → 后台、DevTools 页面 → 后台。
@@ -7,6 +8,8 @@ export const RECORD_CHANGED_MESSAGE = "omem-record:changed";
 export const RECORD_POINTED_MESSAGE = "omem-record:pointed-relay";
 
 export type RecordMessage =
+  | { type: "omem-record:hook-state" }
+  | { type: "omem-record:hook-body"; json: string }
   | { type: "omem-record:state" }
   | { type: "omem-record:start"; goal: string; tabId: number }
   | { type: "omem-record:add-tab"; tabId: number }
@@ -29,9 +32,11 @@ export interface RecordStateResponse {
   session: RecordingSession | null;
 }
 
-export type RecordResponse = RecordStateResponse | { ok: boolean; error?: string; needsPermission?: boolean };
+export type RecordResponse = (HookRecordingState & { ok: true }) | RecordStateResponse | { ok: boolean; error?: string; needsPermission?: boolean };
 
 const TYPES = new Set([
+  "omem-record:hook-state",
+  "omem-record:hook-body",
   "omem-record:state",
   "omem-record:start",
   "omem-record:add-tab",
