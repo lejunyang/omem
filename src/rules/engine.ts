@@ -2,6 +2,7 @@ import { captureSpace, messageSourceSpaces } from "../core/capture-space.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { json, now } from "../core/util.ts";
+import { recordBrowserWatchResult } from "../browser/watch-results.ts";
 import { runActions } from "./actions.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
@@ -37,6 +38,7 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
       try {
         await consider(app, rule, e);
       } catch (err) {
+        recordBrowserWatchResult(app, e, { status: "error", matched: null, reason: (err as Error).message }, rule.id);
         console.warn(`[omem] 规则「${rule.name}」处理失败：${(err as Error).message}`);
       }
     }
@@ -136,7 +138,11 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
   // Without a wait or an engagement check the model judges right away, as before; with them the
   // conditions narrow it down now and the model looks at the discussion when it is time to act.
   const d = await judge(app, rule, e, { ai: waits ? false : undefined });
-  if (!d.match) return;
+  if (!d.match) {
+    recordBrowserWatchResult(app, e, { status: d.by === "limit" ? "skipped" : "processed", matched: d.by === "limit" ? null : false,
+      reason: d.reason || "规则条件未命中" }, rule.id);
+    return;
+  }
   // Both the bot and the capture may bring the same message: whoever claims it first fires.
   if (!claimEvent(app, rule.id, key)) return;
   if (rule.trigger.waitMinutes > 0) {
@@ -154,6 +160,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
     return;
   }
   const results = await runActions(app, rule, e, d.reason);
+  recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason: d.reason }, rule.id, results);
   recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: d.by, reason: d.reason, results });
   // A one-shot wake-up is done once it has woken someone.
   if (rule.temporary?.once) deleteRule(app, rule.id);
@@ -165,9 +172,13 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
  */
 export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes.ts").StepOutput[] }) {
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
-  if (!rule) return { summary: "规则已停用或删除，没有执行" };
+  if (!rule) {
+    recordBrowserWatchResult(app, e, { status: "no_rule", matched: null, reason: "没有规则处理" }, ruleId);
+    return { summary: "规则已停用或删除，没有执行" };
+  }
   if (!later) return { summary: await act(app, rule, e, key) };
   const results = await runActions(app, rule, e, later.reason ?? "", { discussion: later.discussion, outputs: later.outputs }, later.actions);
+  recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason: later.reason ?? "延时到了" }, rule.id, results);
   recordFiring(app, { ruleId: rule.id, eventKey: `${key}#later`, summary: eventSummary(e), judgedBy: "code", reason: "延时到了，接着做后面的动作", results }, { skipped: true });
   return { summary: results.map((r) => `${r.action}：${r.detail}`).join("；") };
 }
@@ -181,6 +192,7 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
   const said = e.message ? await discussion(app, e) : [];
   const talk = discussionText(e, said, 30, app.config.timezone);
   const skip = (why: string) => {
+    recordBrowserWatchResult(app, e, { status: "skipped", matched: null, reason: why }, rule.id);
     recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: why, results: [{ action: "skip", ok: true, detail: why }] }, { skipped: true });
     return `跳过：${why}`;
   };
@@ -193,11 +205,15 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
     if (!takeAiBudget(rule.id)) return skip(`这一小时已请模型判断 ${AI_PER_HOUR} 次`);
     const v = await aiJudge(app, rule, e, talk);
     // Not a match is the usual answer for a model-judged rule: not logged, like before.
-    if (!v?.match) return `模型判断不处理：${v?.reason ?? "没有给出判断"}`;
+    if (!v?.match) {
+      recordBrowserWatchResult(app, e, { status: "processed", matched: v ? false : null, reason: v?.reason ?? "模型没有给出判断" }, rule.id);
+      return `模型判断不处理：${v?.reason ?? "没有给出判断"}`;
+    }
     by = rule.judge;
     reason = v.reason;
   }
   const results = await runActions(app, rule, e, reason, { discussion: talk });
+  recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason }, rule.id, results);
   recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: by, reason, results });
   return results.map((r) => `${r.action}：${r.detail}`).join("；");
 }
