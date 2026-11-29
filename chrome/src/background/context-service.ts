@@ -1,4 +1,5 @@
-import { CONNECTIONS_STORAGE_KEY, normalizeConnections } from "../shared/connections";
+import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections } from "../shared/connections";
+import { DEFAULT_HERE_SETTINGS, HERE_SETTINGS_STORAGE_KEY, type HereSettings, loadHereSettings, normalizeHereSettings } from "../shared/here-settings";
 import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLike } from "../shared/extension-storage";
 import { requestFor } from "../shared/omem-client";
 import {
@@ -10,6 +11,7 @@ import {
   PAGE_CONTEXT_DWELL_MS,
   PAGE_CONTEXT_PORT,
   PAGE_CONTEXT_TEXT_MAX,
+  pageContextBadgeText,
   pageContextCacheKey,
   pageContextSkip,
   pageContextUrl,
@@ -24,7 +26,10 @@ import {
 // - 只在侧边栏开着时查：侧边栏打开时经 PAGE_CONTEXT_PORT 连过来，带上窗口和连接；连接断了就是关了。
 // - 切到一个网页并停留 3 秒后查一次；快速翻过的标签页不查（计时器被下一次切换取消）。
 // - 同一个规范化地址 15 分钟内只查一次，结果存 chrome.storage.session（最多 200 个，浏览器关掉就清）。
-// - 非 http(s)、无痕窗口、没连上 omem 不查；这时侧边栏只显示地址。
+// - 非 http(s)、无痕窗口、没连上 omem、本人排除的站点、搜索结果页不查；这时侧边栏只显示地址。
+// - 管理页打开“侧边栏关着也查”（shared/here-settings.ts）后，没开侧边栏的窗口也照样查，用当前选中的连接；
+//   开着这一项时，有内容就在工具栏图标上按标签页标个数（chrome.action.setBadgeText 带 tabId），没内容清掉。
+//   录制中的“REC”是不带 tabId 的全局角标，带 tabId 的数会盖住它（只在这个标签页上），录制页的计时不受影响。
 // - 页面的第一个 h1 用 scripting 读，只有已经有这个站点的权限时才读，不为它弹授权；没权限就只带地址和标题。
 // 查询经 omem 的 POST /api/browser/context，全程不调模型；失败了侧边栏安静地只显示地址，不缓存失败。
 
@@ -48,6 +53,10 @@ export interface ContextServiceDeps {
   now(): number;
   /** 侧边栏自己的页面地址：侧边栏被当成普通标签页打开（开发、测试）时，切到它不算换了一页 */
   ownPageUrl: string;
+  /** 侧边栏关着时用哪条连接查：当前选中的那条；没有、或没登录（没令牌）返回 null */
+  backgroundConnection(): Promise<{ connectionId: string } | null>;
+  /** 工具栏图标上这个标签页的数；空字符串清掉 */
+  setBadge(tabId: number, text: string): void;
 }
 
 interface Watcher {
@@ -64,10 +73,27 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
   const inflight = new Map<string, Promise<PageContextResult>>();
   /** 每个窗口最近一次发出去的状态：侧边栏自己被当成标签页打开、重新加载时补发给它 */
   const lastState = new Map<number, PageContextState | null>();
+  let settings: HereSettings = DEFAULT_HERE_SETTINGS;
+  /** 标过数的标签页：关掉“侧边栏关着也查”时逐个清掉 */
+  const badged = new Set<number>();
 
+  /** 发给侧边栏（开着时），并在开了“侧边栏关着也查”时更新工具栏图标上的数。 */
   function post(windowId: number, state: PageContextState | null): void {
     lastState.set(windowId, state);
     watchers.get(windowId)?.post({ type: "omem-here:state", state });
+    if (!state || !settings.background) return;
+    // 等待、查询中时不动角标：同一页从缓存读回或查完再定，免得数字闪一下
+    if (state.status === "waiting" || state.status === "loading") return;
+    const text = state.status === "ready" ? pageContextBadgeText(state.result) : "";
+    if (!text && !badged.has(state.tabId)) return;
+    deps.setBadge(state.tabId, text);
+    if (text) badged.add(state.tabId);
+    else badged.delete(state.tabId);
+  }
+
+  function clearBadges(): void {
+    for (const tabId of badged) deps.setBadge(tabId, "");
+    badged.clear();
   }
 
   async function readCache(): Promise<ReturnType<typeof normalizePageContextCache>> {
@@ -92,17 +118,24 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
     return task;
   }
 
-  /** 这个窗口的当前标签页变了（切换、导航、侧边栏刚打开、连接变了）：先显示地址，停留够了再查。 */
+  /**
+   * 这个窗口的当前标签页变了（切换、导航、侧边栏刚打开、连接变了、设置变了）：先显示地址，停留够了再查。
+   * 侧边栏开着时用它报来的连接；关着时只有开了“侧边栏关着也查”才查，用当前选中的连接。
+   */
   async function refresh(windowId: number): Promise<void> {
     const watcher = watchers.get(windowId);
-    if (!watcher) return;
-    const tab = await deps.activeTab(windowId).catch(() => null);
+    if (!watcher && !settings.background) return;
+    const [tab, background] = await Promise.all([
+      deps.activeTab(windowId).catch(() => null),
+      watcher ? Promise.resolve(null) : deps.backgroundConnection().catch(() => null)
+    ]);
     if (watchers.get(windowId) !== watcher) return;
+    if (!watcher && !settings.background) return;
     // 侧边栏自己被当成普通标签页打开（开发、截图、测试）：切到它不算换了一页，接着显示前一个网页的，
     // 也不打断那一页正在等的 3 秒
     if (tab?.url.startsWith(deps.ownPageUrl)) {
       const last = lastState.get(windowId);
-      if (last !== undefined) watcher.post({ type: "omem-here:state", state: last });
+      if (last !== undefined) watcher?.post({ type: "omem-here:state", state: last });
       return;
     }
     clearTimeout(timers.get(windowId));
@@ -110,12 +143,14 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
     turns.set(windowId, turn);
     const current = () => turns.get(windowId) === turn && watchers.get(windowId) === watcher;
     if (!tab) return post(windowId, null);
+    const connectionId = watcher ? watcher.connectionId : background?.connectionId ?? "";
+    const connected = watcher ? watcher.connected : !!background;
     const base: PageContextState = { tabId: tab.id, url: displayPageUrl(tab.url), title: tab.title, ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}), status: "skipped" };
-    const skip = pageContextSkip({ url: tab.url, incognito: tab.incognito, sidepanelOpen: true, connected: watcher.connected });
+    const skip = pageContextSkip({ url: tab.url, incognito: tab.incognito, sidepanelOpen: !!watcher, connected, settings });
     if (skip) return post(windowId, { ...base, skip });
 
     const url = pageContextUrl(tab.url)!;
-    const key = pageContextCacheKey(watcher.connectionId, url);
+    const key = pageContextCacheKey(connectionId, url);
     const cached = cachedPageContext(await readCache(), key, deps.now());
     if (!current()) return;
     if (cached) return post(windowId, { ...base, status: "ready", result: cached });
@@ -130,7 +165,7 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
         if (!current() || still?.id !== tab.id || pageContextUrl(still.url) !== url) return;
         post(windowId, { ...base, title: still.title, status: "loading" });
         try {
-          const result = await lookup(key, watcher.connectionId, still, url);
+          const result = await lookup(key, connectionId, still, url);
           if (current()) post(windowId, { ...base, title: still.title, status: "ready", result });
         } catch {
           if (current()) post(windowId, { ...base, title: still.title, status: "error" });
@@ -157,11 +192,35 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
       timers.delete(windowId);
       watchers.delete(windowId);
       turns.set(windowId, (turns.get(windowId) ?? 0) + 1);
+      // 开着“侧边栏关着也查”时，侧边栏关掉以后这个窗口改用当前选中的连接接着查（角标照旧）
+      if (settings.background) void refresh(windowId);
     });
+  }
+
+  /**
+   * 设置变了（管理页）：关掉“侧边栏关着也查”时清掉所有角标；排除的站点、搜索页的开关变了，各窗口重看一次当前页。
+   * 没开侧边栏也没开后台查询的窗口 refresh 会直接返回，所以对所有窗口调一遍也不会多查。
+   */
+  async function setSettings(next: HereSettings, windowIds: readonly number[]): Promise<void> {
+    const wasBackground = settings.background;
+    settings = next;
+    if (wasBackground && !next.background) clearBadges();
+    await Promise.all(windowIds.map((id) => refresh(id)));
   }
 
   /** 在 service worker 启动时同步注册监听（MV3：晚注册会漏掉唤醒它的那个事件）。 */
   function install(): void {
+    // 设置在启动时异步读一次；读到之前按默认（侧边栏关着不查），读到后各窗口重看一次
+    const windows = async () => (await chrome.windows.getAll().catch(() => [] as chrome.windows.Window[])).map((w) => w.id).filter((id): id is number => typeof id === "number");
+    void loadHereSettings(chrome.storage.local)
+      .catch(() => DEFAULT_HERE_SETTINGS)
+      .then(async (loaded) => setSettings(loaded, await windows()));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (HERE_SETTINGS_STORAGE_KEY in changes) void windows().then((ids) => setSettings(normalizeHereSettings(changes[HERE_SETTINGS_STORAGE_KEY].newValue), ids));
+      // 侧边栏关着时用的是当前选中的连接：换了连接各窗口重看
+      else if (settings.background && (ACTIVE_CONNECTION_STORAGE_KEY in changes || CONNECTIONS_STORAGE_KEY in changes)) void windows().then((ids) => ids.forEach((id) => void refresh(id)));
+    });
     chrome.runtime.onConnect.addListener((port) => {
       if (port.name === PAGE_CONTEXT_PORT) connect(port);
     });
@@ -173,7 +232,7 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
     chrome.windows.onRemoved.addListener((windowId) => watchers.delete(windowId));
   }
 
-  return { install, connect, refresh };
+  return { install, connect, refresh, setSettings };
 }
 
 function chromeDeps(): ContextServiceDeps {
@@ -203,6 +262,20 @@ function chromeDeps(): ContextServiceDeps {
     cache: chrome.storage.session,
     runtime: chrome.runtime,
     now: () => Date.now(),
-    ownPageUrl: chrome.runtime.getURL("sidepanel.html")
+    ownPageUrl: chrome.runtime.getURL("sidepanel.html"),
+    async backgroundConnection() {
+      const items = await getStorageItems(chrome.storage.local, [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY]);
+      const all = normalizeConnections(items[CONNECTIONS_STORAGE_KEY]);
+      const id = typeof items[ACTIVE_CONNECTION_STORAGE_KEY] === "string" ? items[ACTIVE_CONNECTION_STORAGE_KEY] : all[0]?.id;
+      const connection = all.find((item) => item.id === id);
+      // 没令牌的直连当作没登录（chrome/AGENTS.md「连接 omem」）；经配对设备转的看它经过的那条
+      if (!connection) return null;
+      const direct = connection.kind === "peer" ? all.find((item) => item.id === connection.via) : connection;
+      return direct?.token ? { connectionId: connection.id } : null;
+    },
+    setBadge(tabId, text) {
+      void chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
+      if (text) void chrome.action.setBadgeBackgroundColor({ tabId, color: "#3b5bdb" }).catch(() => undefined);
+    }
   };
 }

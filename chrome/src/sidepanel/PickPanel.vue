@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { clipForDemo } from "../shared/demo";
 import { buildClip } from "../shared/pick-clip";
 import type { PickStartMode } from "../shared/pick-messages";
@@ -12,6 +12,8 @@ import { imageForUpload } from "./image-data";
 import type { PageStatus } from "./pages";
 import PickComposer from "./PickComposer.vue";
 import PickRecordDetail from "./PickRecordDetail.vue";
+import SendResult from "./SendResult.vue";
+import { type SendMode, useClipSend } from "./use-clip-send";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
 import { usePick } from "./use-pick";
@@ -34,16 +36,9 @@ watch(
   { immediate: true }
 );
 
-/** 发送的状态：发出去以后问答要等助手回答，这里轮询对话把回答显示出来。 */
-type SendState =
-  | { phase: "sending"; mode: "ask" | "source" | "demo" }
-  | { phase: "error"; mode: "ask" | "source" | "demo"; message: string }
-  | { phase: "done"; mode: "demo"; goal: string; link: string | null }
-  | { phase: "done"; mode: "ask"; conversationId: string; link: string | null; reply: string | null; waiting: boolean }
-  | { phase: "done"; mode: "source"; sourceId: string; link: string | null };
-const sendState = ref<SendState | null>(null);
-let pollTimer = 0;
-onBeforeUnmount(() => clearTimeout(pollTimer));
+/** 发送和发出去以后的显示（问答要等助手回答）：和「诊断」页共用 use-clip-send.ts。 */
+const sender = useClipSend(props.omem, props.demo);
+const sendState = sender.state;
 const expandedId = ref<string | null>(null);
 const flashId = ref<string | null>(null);
 const confirmClear = ref(false);
@@ -121,59 +116,22 @@ const sendHint = computed(() => {
 /** 底部按钮左边那一句：有要提醒的先提醒，否则演示中写记进哪次演示、平时写引用了几条 */
 const footHint = computed(() => sendHint.value || (demoCurrent.value ? `指给助手看：记进演示「${demoCurrent.value.goal}」` : citedCount.value ? `引用 ${citedCount.value} 条` : ""));
 
-/** 问 omem：作为一条消息发到问答（新对话）；存为原件：存成一篇笔记。截图都会变成图片原件。 */
-async function send(mode: "ask" | "source" | "demo"): Promise<void> {
+/** 问 omem：作为一条消息发到问答（新对话）；存为原件：存成一篇笔记；演示中记进演示。截图都会变成图片原件。 */
+function send(mode: SendMode): void {
   const clip = buildClip(draft.value, records.value);
   if (!clip) return;
-  clearTimeout(pollTimer);
-  // 演示中：发到演示的对话里，只记下、不起一轮；发出去的那一刻演示若已在别处结束，就按普通的问答发。
-  const inDemo = mode === "demo" ? demoCurrent.value : null;
-  sendState.value = { phase: "sending", mode };
-  try {
+  void sender.send(mode, async ({ mode: apiMode, space, demo }) => {
     const byId = new Map(records.value.map((record) => [record.id, record]));
     const images = await Promise.all(
       clip.images.map(async (image) => ({ key: image.key, title: image.title, data: await imageForUpload(byId.get(image.recordId)!.image) }))
     );
-    const base = { mode: mode === "source" ? ("source" as const) : ("ask" as const), space: omemSpace.value, title: clip.title, text: clip.text, pageUrl: clip.pageUrl, images };
-    const result = await props.omem.send(clipForDemo(base, inDemo));
-    if (result.mode === "note") {
-      sendState.value = { phase: "done", mode: "demo", goal: inDemo?.goal ?? "", link: props.omem.webUrl(`/ask/${result.conversationId}`) };
-      void props.demo.refresh();
-      return;
-    }
-    if (result.mode === "source") {
-      sendState.value = { phase: "done", mode: "source", sourceId: result.sourceId, link: props.omem.webUrl(`/sources/${result.sourceId}`) };
-      return;
-    }
-    sendState.value = { phase: "done", mode: "ask", conversationId: result.conversationId, link: props.omem.webUrl(`/ask/${result.conversationId}`), reply: null, waiting: true };
-    pollReply(result.conversationId, Date.now() + 5 * 60_000);
-  } catch (error) {
-    sendState.value = { phase: "error", mode, message: (error as Error).message };
-  }
-}
-
-/** 每 3 秒看一次对话里有没有助手的回答，最多等 5 分钟；之后去 omem 里看。 */
-function pollReply(conversationId: string, deadline: number): void {
-  pollTimer = window.setTimeout(async () => {
-    const state = sendState.value;
-    if (state?.phase !== "done" || state.mode !== "ask" || state.conversationId !== conversationId) return;
-    const messages = await props.omem.conversation(conversationId).catch(() => []);
-    const reply = [...messages].reverse().find((message) => message.role === "assistant");
-    if (reply) {
-      sendState.value = { ...state, reply: reply.text, waiting: false };
-      return;
-    }
-    if (Date.now() > deadline) {
-      sendState.value = { ...state, waiting: false };
-      return;
-    }
-    pollReply(conversationId, deadline);
-  }, 3000);
+    return clipForDemo({ mode: apiMode, space, title: clip.title, text: clip.text, pageUrl: clip.pageUrl, images }, demo);
+  });
 }
 
 function clearAfterSend(): void {
   composer.value?.clear();
-  sendState.value = null;
+  sender.clear();
 }
 
 function host(url: string): string {
@@ -249,26 +207,7 @@ function time(value: number): string {
 
     <footer class="composer side-foot">
       <PickComposer ref="composer" :segments="draft" :ready="draftLoaded" :records="records" @change="pick.setDraft" @focus-record="focusRecord" />
-      <div v-if="sendState" class="send-result" :class="`is-${sendState.phase}`" role="status" data-testid="send-result">
-        <template v-if="sendState.phase === 'sending'">{{ sendState.mode === "demo" ? "正在记进演示…" : sendState.mode === "ask" ? "正在发给 omem…" : "正在保存为原件…" }}</template>
-        <template v-else-if="sendState.phase === 'error'">发送失败：{{ sendState.message }}</template>
-        <template v-else-if="sendState.mode === 'demo'">
-          <span>已记进演示「{{ sendState.goal }}」，结束时一起整理。</span>
-          <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">看演示的对话</a>
-          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
-        </template>
-        <template v-else-if="sendState.mode === 'source'">
-          <span>已保存为原件，omem 会接着整理。</span>
-          <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">在 omem 中查看</a>
-          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
-        </template>
-        <template v-else>
-          <span>{{ sendState.waiting ? "已发送，等助手回答…" : sendState.reply ? "助手的回答：" : "已发送，回答会出现在 omem 的对话里。" }}</span>
-          <p v-if="sendState.reply" class="send-reply">{{ sendState.reply.length > 600 ? `${sendState.reply.slice(0, 600)}…` : sendState.reply }}</p>
-          <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">在 omem 中继续</a>
-          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
-        </template>
-      </div>
+      <SendResult v-if="sendState" :state="sendState" @clear="clearAfterSend" />
       <div class="composer-actions">
         <span class="send-hint" :title="footHint">{{ footHint }}</span>
         <UiButton v-if="copyState" size="sm" variant="ghost" icon="check" data-testid="pick-copy-markdown" role="status">{{ copyState }}</UiButton>
