@@ -16,6 +16,12 @@ export async function currentMockConnection() {
   return { owner, server: endpoint?.token ? endpoint.base : null, sync: new MockSync(active ?? null, all) };
 }
 
+/**
+ * 同一个扩展页面里收到的 omem 事件原样转一份（run、conversation 也在内）：侧边栏的“和助手说”靠它知道这一轮跑完了没有。
+ * changed 事件照旧经后台转成 omem-mock:changed；这里不跨页面，别的页面各有自己的订阅。
+ */
+export const mockEventBus = new EventTarget();
+
 /** 订阅属于可见的扩展页面。页面关闭自然断开；切换账号和断线重连时都重新核对列表。 */
 export function watchMockChanges() {
   let controller: AbortController;
@@ -28,7 +34,10 @@ export function watchMockChanges() {
       try {
         const { sync, server } = await currentMockConnection();
         if (!server || signal.aborted) return;
-        const stream = await sync.subscribe(event => { if (event.type === "changed") void refresh(event); }, signal);
+        const stream = await sync.subscribe(event => {
+          mockEventBus.dispatchEvent(new CustomEvent("event", { detail: event }));
+          if (event.type === "changed") void refresh(event);
+        }, signal);
         void refresh();
         await stream.done;
       } catch { /* 服务重启或暂时离线，等待后重新订阅。 */ }

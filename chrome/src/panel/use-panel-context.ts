@@ -1,4 +1,4 @@
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, type InjectionKey } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, provide, ref, type InjectionKey } from "vue";
 import {
   type DevtoolsRequest,
   getResponseBodySkipReason,
@@ -15,17 +15,6 @@ import {
 } from "../shared/network-filters";
 import { getCopyText, type CopyAction } from "../shared/network-copy";
 import { type NetworkControlSettings, THROTTLING_PROFILES, type ThrottlingProfileId } from "../shared/network-controls";
-import {
-  createBlankMockRule,
-  createMockGroup,
-  createMockRuleFromRecord,
-  DEFAULT_MOCK_GROUP_ID,
-  MOCK_GROUP_STORAGE_KEY,
-  MOCK_RULE_STORAGE_KEY,
-  type MockAction,
-  type MockGroup,
-  type MockRule
-} from "../shared/mock-rules";
 import { getHarLog, getRequestContent } from "./devtools-api";
 import { COPY_ACTIONS, DETAIL_TABS, FILTER_EXAMPLES, FILTER_FIELD_OPTIONS } from "./panel-options";
 import type { DetailTab } from "./panel-types";
@@ -35,16 +24,10 @@ import {
   shouldClearRecordsOnNavigation,
   shouldReplaceRecordsFromHar
 } from "./network-records";
-import {
-  loadMockStateFromStorage,
-  loadNetworkControlsFromStorage,
-  persistMockStateToStorage,
-  persistNetworkControlsToStorage
-} from "./persistent-state";
+import { loadNetworkControlsFromStorage, persistNetworkControlsToStorage } from "./persistent-state";
 import { useFilterManager } from "./use-filter-manager";
 import { CDP_MODE_STORAGE_KEY, type CdpMode, loadCdpMode, normalizeCdpMode, saveCdpMode } from "../shared/cdp-mode";
-import { injectPageHook, inspectedOriginPattern, pushRulesToPageHook, readHookInitiator, readHookMocked } from "./page-hook-client";
-import type { MockManagerContext, MockRulePatch } from "./use-mock-context";
+import { injectPageHook, inspectedOriginPattern, readHookInitiator, readHookMocked } from "./page-hook-client";
 
 type RuntimeResponse = {
   ok?: boolean;
@@ -57,10 +40,6 @@ type RuntimeResponse = {
   mode?: "cdp" | "hook";
 };
 
-type MockPanelApi = {
-  scrollToTop: () => void;
-};
-
 const CONTEXT_MENU_WIDTH = 220;
 const CONTEXT_MENU_HEIGHT = 280;
 const CONTEXT_MENU_MARGIN = 8;
@@ -71,19 +50,12 @@ export function usePanelContext() {
   const records = ref<NetworkRecord[]>([]);
   const selectedId = ref("");
   const filter = ref("");
-  const mockRules = ref<MockRule[]>([]);
-  const mockGroups = ref<MockGroup[]>([]);
-  const draftMockRule = ref<MockRule | null>(null);
-  const mockPanelApi = ref<MockPanelApi | null>(null);
-  const collapsedMockRuleIds = ref<Set<string>>(new Set());
-  const selectedMockGroupId = ref(DEFAULT_MOCK_GROUP_ID);
   const message = ref("");
-  const mockSyncMessage = ref("");
   const networkControlMessage = ref("");
   const debuggerWarning = ref("");
   const cdpMode = ref<CdpMode>("off");
   const cdpEnabled = computed(() => cdpMode.value === "on");
-  /** 不用 CDP 时 Mock 和调用栈由页面钩子处理；sitePermission 表示被检查站点是否已授权（已授权才能从第一个请求生效）。 */
+  /** 不用 CDP 时调用栈和“这条是不是 Mock 的”由页面钩子处理；sitePermission 表示被检查站点是否已授权（已授权才能从第一个请求生效）。 */
   const hookMode = ref(false);
   const sitePermission = ref<"granted" | "missing" | "unknown">("unknown");
   let inspectedOrigin: string | null = null;
@@ -93,7 +65,6 @@ export function usePanelContext() {
   const throttlingProfile = ref<ThrottlingProfileId>("none");
   const showPresetManager = ref(false);
   const showMoreActions = ref(false);
-  const showMockManager = ref(false);
   const showFilterSyntaxDialog = ref(false);
   const showFilterBuilderDialog = ref(false);
   const selectedTypeFilter = ref<TypeFilter>("all");
@@ -132,14 +103,6 @@ export function usePanelContext() {
   const selectedRecord = computed(
     () => records.value.find((record) => record.id === selectedId.value) ?? null
   );
-  const selectedMockGroup = computed(
-    () => mockGroups.value.find((group) => group.id === selectedMockGroupId.value) ?? mockGroups.value[0] ?? null
-  );
-  const selectedMockGroupRules = computed(() =>
-    mockRules.value.filter((rule) => rule.groupId === selectedMockGroupId.value)
-  );
-  const visibleMockRules = selectedMockGroupRules;
-  const enabledMockCount = computed(() => mockRules.value.filter((rule) => rule.enabled).length);
   const statsText = computed(() => `${filteredRecords.value.length} / ${records.value.length} 次请求`);
   const filterValidation = computed(() => validateAdvancedQuery(filter.value));
   const enabledFilterSummaryText = computed(() =>
@@ -166,12 +129,10 @@ export function usePanelContext() {
     chrome.storage.onChanged.addListener(handleCdpModeChange);
     await filterManager.loadPresets();
     await enableCdpObserver();
-    await loadMockRules();
     await loadNetworkControls();
     await syncNetworkControls("");
     await loadExistingHar();
     installPanelVisibilitySync();
-    installMockStorageSync();
     installNetworkListeners();
   });
 
@@ -182,7 +143,6 @@ export function usePanelContext() {
       .catch(() => undefined);
     uninstallNetworkListeners();
     uninstallPanelVisibilitySync();
-    uninstallMockStorageSync();
   });
 
   async function loadExistingHar(): Promise<void> {
@@ -250,7 +210,6 @@ export function usePanelContext() {
   /** 不用 CDP：把页面钩子注入被检查页面并下发规则，同时检查站点授权。导航后会重复调用（幂等）。 */
   async function installPageHook(): Promise<void> {
     await injectPageHook();
-    await pushRulesToPageHook(mockRules.value, mockGroups.value);
     inspectedOrigin = await inspectedOriginPattern();
     sitePermission.value = inspectedOrigin
       ? (await chrome.permissions.contains({ origins: [inspectedOrigin] }).catch(() => false))
@@ -259,7 +218,7 @@ export function usePanelContext() {
       : "unknown";
   }
 
-  /** 授权当前站点：之后页面钩子由内容脚本在页面最开始注入，Mock 对最早的请求也生效，不打开 DevTools 也生效。 */
+  /** 授权当前站点：之后页面钩子由内容脚本在页面最开始注入，调用栈和 Mock 集对最早的请求也生效。 */
   async function grantSitePermission(): Promise<void> {
     if (!inspectedOrigin) return;
     const granted = await chrome.permissions.request({ origins: [inspectedOrigin] }).catch(() => false);
@@ -275,7 +234,7 @@ export function usePanelContext() {
     if (areaName !== "local" || !(CDP_MODE_STORAGE_KEY in changes)) return;
     cdpMode.value = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
     // 切换后重新走一遍：CDP 开启时由后台连接并接管 Mock；关闭时回到页面钩子。
-    void enableCdpObserver().then(() => syncMockRulesToBackground()).then(() => syncNetworkControls(""));
+    void enableCdpObserver().then(() => syncNetworkControls(""));
   }
 
   function setFooter(text: string, _isError: boolean): void {
@@ -357,27 +316,11 @@ export function usePanelContext() {
     }
   }
 
-  async function loadMockRules(): Promise<void> {
-    const state = await loadMockStateFromStorage();
-    mockRules.value = state.rules;
-    mockGroups.value = state.groups;
-    ensureSelectedMockGroup();
-    await syncMockRulesToBackground();
-  }
-
   async function loadNetworkControls(): Promise<void> {
     const controls = await loadNetworkControlsFromStorage();
     preserveLog.value = controls.preserveLog;
     disableCache.value = controls.disableCache;
     throttlingProfile.value = controls.throttlingProfile;
-  }
-
-  async function persistMockRules(): Promise<void> {
-    await persistMockStateToStorage({
-      rules: mockRules.value,
-      groups: mockGroups.value
-    });
-    await syncMockRulesToBackground();
   }
 
   async function persistNetworkControls(): Promise<void> {
@@ -435,54 +378,6 @@ export function usePanelContext() {
     };
   }
 
-  async function syncMockRulesToBackground(): Promise<void> {
-    const enabledRules = mockRules.value.filter((rule) => rule.enabled);
-    try {
-      const pageUrl = await getInspectedPageUrl();
-      const response = (await chrome.runtime.sendMessage({
-        type: enabledRules.length ? "omem-mock:sync-rules" : "omem-mock:disable",
-        tabId: chrome.devtools.inspectedWindow.tabId,
-        rules: enabledRules,
-        groups: mockGroups.value,
-        pageUrl
-      })) as RuntimeResponse | undefined;
-      mockSyncMessage.value = response?.ok
-        ? enabledRules.length
-          ? response.mode === "hook"
-            ? `Mock 已生效：${enabledRules.length} 条规则（页面钩子，只改 fetch / XHR）`
-            : `Mock 已生效：${enabledRules.length} 条规则`
-          : "Mock 已停用"
-        : formatAndStoreFeatureError("Mock 同步失败", response);
-      if (response?.ok) {
-        clearDebuggerWarning();
-        if (response.mode === "hook") await pushRulesToPageHook(mockRules.value, mockGroups.value);
-      }
-    } catch (error) {
-      mockSyncMessage.value = formatAndStoreFeatureError("Mock 同步失败", error);
-    }
-  }
-
-  async function getInspectedPageUrl(): Promise<string> {
-    return new Promise((resolve) => {
-      chrome.devtools.inspectedWindow.eval("location.href", (result, exceptionInfo) => {
-        resolve(exceptionInfo ? "" : typeof result === "string" ? result : "");
-      });
-    });
-  }
-
-  function toggleMockManager(): void {
-    showMockManager.value = !showMockManager.value;
-  }
-
-  function registerMockPanel(api: MockPanelApi | null): void {
-    mockPanelApi.value = api;
-  }
-
-  async function scrollMockPanelToTop(): Promise<void> {
-    await nextTick();
-    mockPanelApi.value?.scrollToTop();
-  }
-
   function openRequestMenu(event: MouseEvent, record: NetworkRecord): void {
     selectedId.value = record.id;
     contextMenu.value = {
@@ -510,203 +405,6 @@ export function usePanelContext() {
     await navigator.clipboard.writeText(getCopyText(record, action));
     message.value = COPY_ACTIONS.find((item) => item.value === action)?.label ?? "已复制";
     closeRequestMenu();
-  }
-
-  async function createMockFromContextMenu(action: MockAction): Promise<void> {
-    const record = contextMenu.value.record;
-    if (!record) {
-      return;
-    }
-
-    if ((action === "replace-body" || action === "script") && record.bodyState === "unloaded") {
-      await loadResponseBody(record);
-    }
-
-    draftMockRule.value = createMockRuleFromRecord({
-      id: crypto.randomUUID(),
-      record,
-      scope: "domain",
-      action,
-      groupId: mockGroups.value[0]?.id ?? DEFAULT_MOCK_GROUP_ID,
-      now: Date.now()
-    });
-    selectedMockGroupId.value = draftMockRule.value.groupId;
-    expandMockRule(draftMockRule.value.id);
-    showMockManager.value = true;
-    await scrollMockPanelToTop();
-    message.value = "已创建 Mock 草稿，确认后才会保存并启用。";
-    closeRequestMenu();
-  }
-
-  async function confirmMockDraft(): Promise<void> {
-    if (!draftMockRule.value) {
-      return;
-    }
-    mockRules.value = [draftMockRule.value, ...mockRules.value];
-    const ruleName = draftMockRule.value.name;
-    selectedMockGroupId.value = draftMockRule.value.groupId;
-    draftMockRule.value = null;
-    await persistMockRules();
-    await scrollMockPanelToTop();
-    message.value = `已保存 Mock 规则：${ruleName}`;
-  }
-
-  function cancelMockDraft(): void {
-    draftMockRule.value = null;
-    message.value = "已取消 Mock 草稿。";
-  }
-
-  async function toggleMockRule(rule: MockRule): Promise<void> {
-    await updateMockRule(rule.id, { enabled: !rule.enabled });
-  }
-
-  async function createBlankMockDraft(groupId: string): Promise<void> {
-    draftMockRule.value = createBlankMockRule({
-      id: crypto.randomUUID(),
-      groupId,
-      now: Date.now()
-    });
-    selectedMockGroupId.value = groupId;
-    expandMockRule(draftMockRule.value.id);
-    showMockManager.value = true;
-    await scrollMockPanelToTop();
-    message.value = "已创建空白 Mock 草稿，确认后才会保存并启用。";
-  }
-
-  async function updateMockRule(ruleId: string, patch: MockRulePatch): Promise<void> {
-    mockRules.value = mockRules.value.map((rule) =>
-      rule.id === ruleId
-        ? {
-            ...rule,
-            ...patch,
-            updatedAt: Date.now()
-          }
-        : rule
-    );
-    await persistMockRules();
-  }
-
-  function updateMockDraft(
-    patch: Partial<Pick<MockRule, "groupId" | "name" | "matcherQuery" | "action" | "responseHeaders" | "responseBody" | "script">>
-  ): void {
-    if (!draftMockRule.value) {
-      return;
-    }
-    draftMockRule.value = {
-      ...draftMockRule.value,
-      ...patch,
-      updatedAt: Date.now()
-    };
-  }
-
-  async function addMockGroup(): Promise<void> {
-    const group = createMockGroup({
-      id: crypto.randomUUID(),
-      name: `Mock 组 ${mockGroups.value.length + 1}`,
-      now: Date.now()
-    });
-    mockGroups.value = [...mockGroups.value, group];
-    selectedMockGroupId.value = group.id;
-    await persistMockRules();
-  }
-
-  async function updateMockGroup(
-    groupId: string,
-    patch: Partial<Pick<MockGroup, "enabled" | "name" | "pageUrlContains">>
-  ): Promise<void> {
-    mockGroups.value = mockGroups.value.map((group) =>
-      group.id === groupId
-        ? {
-            ...group,
-            ...patch,
-            updatedAt: Date.now()
-          }
-        : group
-    );
-    await persistMockRules();
-  }
-
-  async function deleteMockGroup(groupId: string): Promise<void> {
-    if (groupId === DEFAULT_MOCK_GROUP_ID) {
-      message.value = "默认组不能删除。";
-      return;
-    }
-    mockGroups.value = mockGroups.value.filter((group) => group.id !== groupId);
-    mockRules.value = mockRules.value.map((rule) =>
-      rule.groupId === groupId
-        ? {
-            ...rule,
-            groupId: DEFAULT_MOCK_GROUP_ID,
-            updatedAt: Date.now()
-          }
-        : rule
-    );
-    if (draftMockRule.value?.groupId === groupId) {
-      draftMockRule.value = {
-        ...draftMockRule.value,
-        groupId: DEFAULT_MOCK_GROUP_ID,
-        updatedAt: Date.now()
-      };
-    }
-    if (selectedMockGroupId.value === groupId) {
-      selectedMockGroupId.value = DEFAULT_MOCK_GROUP_ID;
-    }
-    ensureSelectedMockGroup();
-    await persistMockRules();
-  }
-
-  async function moveMockGroup(groupId: string, direction: "up" | "down"): Promise<void> {
-    const index = mockGroups.value.findIndex((group) => group.id === groupId);
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    if (index < 0 || targetIndex < 0 || targetIndex >= mockGroups.value.length) {
-      return;
-    }
-    const nextGroups = [...mockGroups.value];
-    const [group] = nextGroups.splice(index, 1);
-    nextGroups.splice(targetIndex, 0, {
-      ...group,
-      updatedAt: Date.now()
-    });
-    mockGroups.value = nextGroups;
-    await persistMockRules();
-  }
-
-  function selectMockGroup(groupId: string): void {
-    selectedMockGroupId.value = groupId;
-  }
-
-  function ensureSelectedMockGroup(): void {
-    if (mockGroups.value.some((group) => group.id === selectedMockGroupId.value)) {
-      return;
-    }
-    selectedMockGroupId.value = mockGroups.value[0]?.id ?? DEFAULT_MOCK_GROUP_ID;
-  }
-
-  async function deleteMockRule(ruleId: string): Promise<void> {
-    mockRules.value = mockRules.value.filter((rule) => rule.id !== ruleId);
-    const nextIds = new Set(collapsedMockRuleIds.value);
-    nextIds.delete(ruleId);
-    collapsedMockRuleIds.value = nextIds;
-    await persistMockRules();
-  }
-
-  function toggleMockRuleCollapsed(ruleId: string): void {
-    const nextIds = new Set(collapsedMockRuleIds.value);
-    if (nextIds.has(ruleId)) {
-      nextIds.delete(ruleId);
-    } else {
-      nextIds.add(ruleId);
-    }
-    collapsedMockRuleIds.value = nextIds;
-  }
-
-  function expandMockRule(ruleId: string): void {
-    if (!collapsedMockRuleIds.value.has(ruleId)) {
-      return;
-    }
-    const nextIds = new Set(collapsedMockRuleIds.value);
-    nextIds.delete(ruleId);
-    collapsedMockRuleIds.value = nextIds;
   }
 
   function clearRecords(): void {
@@ -767,23 +465,6 @@ export function usePanelContext() {
       return;
     }
     void syncNetworkControls("");
-  }
-
-  function installMockStorageSync(): void {
-    chrome.storage.onChanged.addListener(handleMockStorageChange);
-  }
-
-  function uninstallMockStorageSync(): void {
-    chrome.storage.onChanged.removeListener(handleMockStorageChange);
-  }
-
-  function handleMockStorageChange(changes: Record<string, chrome.storage.StorageChange>, areaName: string): void {
-    if (areaName !== "local") {
-      return;
-    }
-    if (MOCK_RULE_STORAGE_KEY in changes || MOCK_GROUP_STORAGE_KEY in changes) {
-      void loadMockRules();
-    }
   }
 
   async function loadAllVisibleResponses(): Promise<void> {
@@ -862,10 +543,6 @@ export function usePanelContext() {
   return {
     ...filterManager,
     activeDetailTab,
-    addMockGroup,
-    cancelMockDraft,
-    // Mock 现在是 DevTools 面板导航里的一页，不再是网络页上可关的一块：不显示「关闭」。
-    canCloseMockManager: false,
     cdpEnabled,
     cdpMode,
     footerMessageIsError,
@@ -876,21 +553,13 @@ export function usePanelContext() {
     clearDebuggerWarning,
     clearRecords,
     closeRequestMenu,
-    collapsedMockRuleIds,
-    confirmMockDraft,
     contextMenu,
     copyActions: COPY_ACTIONS,
     copyFromContextMenu,
-    createMockFromContextMenu,
-    createBlankMockDraft,
     debuggerWarning,
-    deleteMockGroup,
-    deleteMockRule,
     detailTabs: DETAIL_TABS,
     disableCache,
-    draftMockRule,
     enabledFilterSummaryText,
-    enabledMockCount,
     exportHar,
     filter,
     filterExamples: FILTER_EXAMPLES,
@@ -900,50 +569,33 @@ export function usePanelContext() {
     footerMessage,
     isRecording,
     loadAllVisibleResponses,
+    loadResponseBody,
     loadExistingHar,
-    mockGroups,
-    mockRules,
-    mockSyncMessage,
-    moveMockGroup,
     openRequestMenu,
     openSourceLocation,
     preserveLog,
     records,
-    registerMockPanel,
     selectedId,
-    selectedMockGroup,
-    selectedMockGroupId,
-    selectedMockGroupRules,
     selectedRecord,
-    selectMockGroup,
     selectRecord,
     selectedStatusFilter,
     selectedTypeFilter,
     showFilterBuilderDialog,
     showFilterSyntaxDialog,
-    showMockManager,
     showMoreActions,
     showPresetManager,
     statsText,
     statusFilters: STATUS_FILTERS,
     throttlingProfile,
     throttlingProfiles: THROTTLING_PROFILES,
-    toggleMockManager,
-    toggleMockRule,
-    toggleMockRuleCollapsed,
     typeFilters: TYPE_FILTERS,
     updateDisableCache,
-    updateMockDraft,
-    updateMockGroup,
-    updateMockRule,
     updatePreserveLog,
-    updateThrottlingProfile,
-    visibleMockRules
+    updateThrottlingProfile
   };
 }
 
 export type PanelContext = ReturnType<typeof usePanelContext>;
-export type PanelMockContext = Pick<PanelContext, keyof MockManagerContext>;
 
 export function providePanelContext(context: PanelContext): void {
   provide(panelContextKey, context);

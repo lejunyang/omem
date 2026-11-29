@@ -11,15 +11,17 @@ declare module "vitest/browser" {
 
 // popup 只有状态和开关（设计说明 chrome/docs/changes/surfaces/design.md 第 2 节）；编辑在 DevTools 的 omem 面板。
 describe("popup e2e", () => {
-  test("toggles Mock for the current tab and switches the login profile with a reload hint", async () => {
+  test("switches the Mock scene and the switch for the current tab, and the login profile with a reload hint", async () => {
     const result = await commands.runPopupSwitchesScenario(window.location.origin);
 
-    expect(result.mockSummaryOn).toContain("已开启");
+    expect(result.noSetText).toContain("这一页没有 Mock 集");
+    expect(result.mockSummaryOn).toContain("弹窗测试集");
     expect(result.mockSummaryOff).toContain("已暂停");
+    expect(JSON.parse(result.bodyAfterScene)).toEqual({ real: false, scene: "乙" });
     expect(result).toMatchObject({
+      sceneAfterSwitch: "scene-b",
       enabledAfterOff: false,
       enabledAfterOn: true,
-      legacyMockUnchanged: true,
       activeAfterSwitch: "p-b",
       reloadHintVisible: true,
       nativeControls: 0,
@@ -33,7 +35,8 @@ describe("popup e2e", () => {
       network: 0,
       "user-state": 0,
       "device-emulation": 0,
-      "resource-search": 0
+      "resource-search": 0,
+      mock: 0
     });
   });
 });

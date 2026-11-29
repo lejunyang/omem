@@ -1,12 +1,13 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { HOOK_RECORDING_SYNC } from "../src/shared/page-hook-protocol.ts";
+import { HOOK_EVENT_RULES, HOOK_RECORDING_SYNC } from "../src/shared/page-hook-protocol.ts";
 import type { PageHookApi } from "../src/shared/page-hook-protocol.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import type { RecordedRequest, RecordingSession } from "../src/shared/recording.ts";
 import { extensionPage, readStore } from "./record-browser-commands.ts";
+import { dropLocalMockSet, useLocalMockSet } from "./mock-local-set.ts";
 
 export interface BodyScenarioResult {
   beforeClones: number;
@@ -64,12 +65,15 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
   const ext = await extensionPage(context);
   const page = await context.newPage();
   let child: Page | undefined;
+  let tabId = -1;
+  let mockSetId = "";
+  let mockTab: number | null = null;
   try {
-    await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off", "omem.mockRules": [], "omem.mockGroups": [] }));
+    await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
     await page.goto(origin);
     await page.waitForFunction(() => Boolean((window as unknown as { __omemPageHook?: unknown }).__omemPageHook));
-    const tabId = await ext.evaluate(async target => (await chrome.tabs.query({})).find(tab => tab.url === target)?.id ?? -1, `${origin}/`);
+    tabId = await ext.evaluate(async target => (await chrome.tabs.query({})).find(tab => tab.url === target)?.id ?? -1, `${origin}/`);
     // 钩子已安装不等于状态已确认；明确等关闭回包，再检查零 clone。
     await ext.evaluate(({ id, type }) => chrome.tabs.sendMessage(id, { type }), { id: tabId, type: HOOK_RECORDING_SYNC });
     await functions(page, "fetch", "/before");
@@ -156,12 +160,20 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     const workerRestarted = stoppedIndex >= 0 && versions.slice(stoppedIndex + 1).some(v => v.versionId === version.versionId && v.runningStatus === "running");
     await cdp.detach();
 
-    await ext.evaluate(() => chrome.storage.local.set({
-      "omem.mockGroups": [{ id: "default", name: "测试组", enabled: true, pageUrlContains: "", createdAt: 0, updatedAt: 0 }],
-      "omem.mockRules": [{ id: "body-rule", groupId: "default", name: "替换正文", enabled: true, scope: "global", domain: "", matcherQuery: "url:/mock", method: "GET", url: "", action: "replace-body", responseHeaders: [], responseBody: '{"amount":900,"token":"mock-secret"}', script: "", createdAt: 0, updatedAt: 0 }]
-    }));
-    // 明确等桥已下发规则，而不是靠固定延迟猜状态。
+    // 这个标签页选一个本地 Mock 集：两个接口透传后改（真实请求照发，正文换成 Mock 的），录制要记下页面实际看到的 Mock 响应。
+    const patch = { path: null, amount: 900, token: "mock-secret" };
+    mockSetId = await useLocalMockSet(ext, tabId, "127.0.0.1", [{ method: "GET", path: "/mock-fetch", patch }, { method: "GET", path: "/mock-xhr", patch }]);
+    mockTab = tabId;
+    // 新文档里的钩子要等桥从后台取到 Mock 集的编译结果：在页面最开始记下桥下发的配置，等到带着两个接口再发请求，
+    // 不靠固定延迟，也不多发请求（录下的正文数要对得上）。
+    await page.addInitScript((event) => {
+      document.addEventListener(event, (e) => { (window as unknown as { __omemE2eRules?: string }).__omemE2eRules = (e as CustomEvent).detail; });
+    }, HOOK_EVENT_RULES);
     await page.goto(`${origin}/?mock=1`);
+    await page.waitForFunction(() => {
+      const raw = (window as unknown as { __omemE2eRules?: string }).__omemE2eRules;
+      return !!raw && (JSON.parse(raw).engine?.entries?.length ?? 0) >= 2;
+    }, undefined, { timeout: 10_000 });
     const mockedFetch = await functions(page, "fetch", "/mock-fetch");
     const mockedXhr = await functions(page, "xhr", "/mock-xhr");
     const mocked = [await waitBody("/mock-fetch"), await waitBody("/mock-xhr")];
@@ -179,7 +191,7 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     return result;
   } finally {
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" })).catch(() => undefined);
-    await ext.evaluate(() => chrome.storage.local.remove(["omem.mockRules", "omem.mockGroups"])).catch(() => undefined);
+    if (mockSetId && mockTab !== null) await dropLocalMockSet(ext, mockTab, mockSetId);
     await child?.close(); await page.close(); await ext.close();
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
   }
