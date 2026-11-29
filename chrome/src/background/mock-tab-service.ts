@@ -1,3 +1,4 @@
+import { injectPageBridge } from "./page-hook-registration.ts";
 import { compileMockSets, advanceMockFlows, matchMockInterface, type CompiledInterface } from "../shared/mock-compile.ts";
 import { currentMockConnection, connectionChanged } from "../shared/mock-connection.ts";
 import { type MockTabState, emptyChoices, readProjectRuntime, readReproduction, reproductionLink, reproductionParam } from "../shared/mock-session.ts";
@@ -58,7 +59,8 @@ export function createMockTabService(deps: Dependencies) {
     if (prior?.url.origin !== url.origin || prior.url.pathname !== url.pathname || prior.connection.owner !== connection.owner) pages.delete(tab);
     const state = await store.load(tab, url.origin, connection.owner);
     const list = await connection.sync.list(url.href).catch(error => { pages.delete(tab); throw error; });
-    const sets = await Promise.all(list.sets.filter(s => state.setIds.includes(s.id)).map(s => connection.sync.get(s.id, s.revision)));
+    const sets = await Promise.all(list.sets.filter(s => state.setIds.includes(s.id)).map(s => connection.sync.get(s.id, s.revision)))
+      .catch(error => { pages.delete(tab); throw error; });
     const p = { url, title: info.title ?? "", state, sets, summaries: list.sets, offline: list.offline, connection, entries: [] };
     compile(p);
     pages.set(tab, p);
@@ -91,7 +93,7 @@ export function createMockTabService(deps: Dependencies) {
     await appendHit(tab, ownerOf(p), { setId: e.setId, interfaceId: e.interfaceId, variantId: e.variant.id,
       method: hit.method, url: redactUrl(hit.url), at: Date.now(), patchMiss: hit.patchMiss, returned: hit.returned, reason: e.reason });
     const content = p.state.preview?.id === e.setId ? p.state.preview.content : p.sets.find(s => s.id === e.setId)?.content;
-    if (hit.returned && content?.flows.length) {
+    if (hit.returned && !hit.patchMiss && content?.flows.length) {
       const choices = p.state.selections[e.setId] ?? emptyChoices();
       const selection = { ...choices, remembered: p.state.remembered[e.setId] ?? {} };
       const next = advanceMockFlows(content, selection, e, hit.body);
@@ -217,7 +219,15 @@ export function createMockTabService(deps: Dependencies) {
     if (reload) {
       await refresh(tab);
       for (const other of pages.keys()) if (other !== tab) void refresh(other).catch(() => undefined);
-    } else if (changed) { await deps.configure(tab); await push(tab); void notify(tab); }
+    } else if (changed) {
+      await deps.configure(tab);
+      const response = await push(tab);
+      if (!response && (!await deps.isCdp() || m.op === "sampling" || m.op === "sampleScene")) {
+        await injectPageBridge(tab).catch(() => { throw new Error("请先授权访问此站点，再应用 Mock 或采样"); });
+        await push(tab);
+      }
+      void notify(tab);
+    }
     return value;
   }
   function install() {
@@ -231,7 +241,10 @@ export function createMockTabService(deps: Dependencies) {
       void queue(tab, async () => {
         const p = await load(tab, true);
         if (change.status === "loading") { p.state.runtime = null; await store.save(tab, p.state); }
-      }).finally(() => deps.configure(tab)).catch(() => undefined);
+      }).finally(async () => {
+        await deps.configure(tab);
+        if (change.url) { void push(tab); void notify(tab); }
+      }).catch(() => undefined);
     });
     chrome.storage.onChanged.addListener((changes, area) => { if (connectionChanged(changes, area)) invalidate(); });
     chrome.runtime.onMessage.addListener((m, sender, reply) => {
