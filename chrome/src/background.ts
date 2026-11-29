@@ -1,6 +1,7 @@
 import { createDiagnosticService } from "./background/diagnostic-service.ts";
 import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
 import { createDeviceSimulatorService } from "./background/device-simulator-service";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "./shared/diagnostic-console";
 import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
 import { createPickService } from "./background/pick-service";
@@ -188,12 +189,15 @@ let cdpMode: CdpMode = "off";
 const cdpModeReady = loadCdpMode().then((mode) => {
   cdpMode = mode;
 });
+let pageHookRefresh = Promise.resolve();
 void cdpModeReady.then(() => refreshPageHooks());
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !(CDP_MODE_STORAGE_KEY in changes)) return;
-  cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
-  if (cdpMode === "off") void detachAllDebuggers();
+  if (areaName !== "local") return;
+  if (CDP_MODE_STORAGE_KEY in changes) {
+    cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
+    if (cdpMode === "off") void detachAllDebuggers();
+  } else if (!(DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes)) return;
   void refreshPageHooks();
 });
 
@@ -1155,8 +1159,12 @@ async function detachAllDebuggers(): Promise<void> {
   }
 }
 
-async function refreshPageHooks(): Promise<void> {
-  await syncPageHookRegistration(cdpMode === "on").catch(() => undefined);
+function refreshPageHooks(): Promise<void> {
+  // 设置和授权可能接连变化。串行读最新状态，旧注册不会在新注册之后写回。
+  pageHookRefresh = pageHookRefresh.then(async () => {
+    await syncPageHookRegistration(cdpMode === "on", await loadDiagnosticConsole());
+  }).catch(() => undefined);
+  return pageHookRefresh;
 }
 
 async function runHookScript(message: { ruleId?: string; input?: MockScriptInput }): Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }> {

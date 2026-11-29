@@ -1,3 +1,4 @@
+import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBrowserCommands } from "./record-browser-commands";
@@ -153,6 +154,7 @@ interface PanelHarnessRequest {
 }
 
 export const browserCommands = {
+  runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
