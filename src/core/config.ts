@@ -71,6 +71,41 @@ const networkPoliciesSchema = z.array(networkPolicySchema).max(50).default([]).s
   }
 });
 
+export const workDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
+  const ms = Date.parse(s + "T00:00:00Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
+}, "日期须为有效的 YYYY-MM-DD");
+const workTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/, "时间须为 HH:mm，24:00 只能作结束时间");
+const workRange = z.object({ from: workTime, to: workTime }).strict().refine(r => r.from < r.to, "开始时间须早于结束时间");
+const workBreak = z.object({ from: workTime, to: workTime, name: z.string().trim().min(1).max(80).optional() }).strict().refine(r => r.from < r.to, "开始时间须早于结束时间");
+const holidayUrl = z.string().max(2048).refine(s => {
+  try { const u = new URL(s.replaceAll("{year}", "2026")); return /^https?:$/.test(u.protocol) && !u.username && !u.password; } catch { return false; }
+}, "来源须为不带账号密码的 HTTP(S) 地址");
+export const holidaySourceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("json"), url: holidayUrl, format: z.enum(["holiday-cn", "list"]) }).strict().refine(s => s.format !== "holiday-cn" || s.url.includes("{year}"), "holiday-cn 地址须包含 {year}"),
+  z.object({ kind: z.literal("ics"), url: holidayUrl }).strict(),
+  z.object({ kind: z.literal("nager"), country: z.string().regex(/^[A-Z]{2}$/) }).strict(),
+]);
+export type HolidaySource = z.infer<typeof holidaySourceSchema>;
+export const workCalendarSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), name: z.string().trim().min(1).max(80),
+  timeZone: z.string().max(100).refine(validZone, "时区须为有效的 IANA 名称").optional(),
+  days: z.array(z.number().int().min(1).max(7)).max(7).refine(ds => new Set(ds).size === ds.length, "星期不能重复"),
+  hours: z.array(workRange).max(24), breaks: z.array(workBreak).max(24),
+  holidays: z.object({ sources: z.array(holidaySourceSchema).max(10), add: z.array(workDateSchema).max(1000), remove: z.array(workDateSchema).max(1000) }).strict(),
+}).strict();
+export type WorkCalendar = z.infer<typeof workCalendarSchema>;
+export function defaultWorkHours() {
+  return { default: "duty", calendars: [
+    { id: "duty", name: "值班时间", days: [1, 2, 3, 4, 5], hours: [{ from: "10:00", to: "21:00" }], breaks: [{ from: "12:00", to: "14:00", name: "午休" }, { from: "18:00", to: "19:00", name: "晚饭" }], holidays: { sources: [{ kind: "json" as const, url: "https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json", format: "holiday-cn" as const }], add: [], remove: [] } },
+    { id: "natural", name: "自然时间", days: [1, 2, 3, 4, 5, 6, 7], hours: [{ from: "00:00", to: "24:00" }], breaks: [], holidays: { sources: [], add: [], remove: [] } },
+  ] };
+}
+export const workHoursSchema = z.object({ default: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), calendars: z.array(workCalendarSchema).min(1).max(10) }).strict().superRefine((w, ctx) => {
+  if (new Set(w.calendars.map(c => c.id)).size !== w.calendars.length) ctx.addIssue({ code: "custom", path: ["calendars"], message: "口径 id 不能重复" });
+  if (!w.calendars.some(c => c.id === w.default)) ctx.addIssue({ code: "custom", path: ["default"], message: "默认口径不存在" });
+});
+
 /** Agents that can run with an API key (`ai.providers`) instead of the login on this machine. */
 export const AI_KEY_BACKENDS = ["claude", "claude-cli", "codex", "codex-cli", "opencode"] as const;
 export type KeyBackend = (typeof AI_KEY_BACKENDS)[number];
@@ -486,6 +521,7 @@ export const configSchema = z.object({
    * falls back to it.
    */
   timezone: z.string().default(systemZone).transform((z) => (validZone(z) ? z : systemZone())),
+  workHours: workHoursSchema.default(defaultWorkHours),
   language: z.string().default("zh-CN"),
   /** Background runs (ingest, wiki, dream…) at the same time; each model's own limit is agents.capacity. */
   concurrency: z.number().int().min(1).max(32).default(2),
