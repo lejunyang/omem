@@ -313,3 +313,9 @@
 - 改动：popup 只剩状态和开关；Mock 的编辑、登录态档案、设备模拟的细项都在 DevTools 面板（左栏导航）。新增 storage 键 `omem.popup.mockPausedGroups`（local，popup 的 Mock 总开关关掉时记下开着的组，打开时只恢复这几组；读的时候只认字符串数组，数字键对象也认，没有记录或记的组都删了时打开全部组，单元测试 `src/popup/mock-switch.test.ts`）。popup 只读「这一页」的缓存 `omem.here.cache`（session），不写。
 - e2e：`popup.e2e.test.ts`（总开关关了再开、登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
 - 边界：面板 e2e 不是真实停靠的 DevTools 窗口（被检查页面是替身里的 `https://example.com/`），popup 也是在普通标签页里打开、截图脚本和 e2e 把“当前标签页”指到测试页上。真实 DevTools 和真实 popup 弹窗待真机看。
+
+## 2026-11-29 盯住页面上的一块
+
+- `src/background/watch-service.test.ts` 和 `watch-page.test.ts` 覆盖到期调度、并发、后台开页关闭、三次失效、权限分支、离线补发和对账。定位、文字指纹与存储迁移另有单元测试。
+- `e2e/watch.e2e.test.ts` 用实际构建加载扩展、用本地假 omem 核对上报，执行后台开关页及 worker 停止和恢复。实际侧边栏接入与真实 omem 联调待验。
+- `pnpm --filter omem-chrome run check` 通过，53 个单测文件、360 项通过。使用已安装的无头 Chromium 148 运行 `pnpm --filter omem-chrome run test:e2e`，15 个文件、32 项通过。

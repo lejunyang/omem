@@ -72,7 +72,7 @@
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.filterPresets`
   - `omem.mockRules`
@@ -80,6 +80,7 @@
   - `omem.networkControls`
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
   - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台写；popup 只读它来显示“omem 里有 N 项”）
+  - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
   - `omem.popup.mockPausedGroups`（popup 的 Mock 总开关关掉时记下开着的组 id，打开时恢复；Mock 新模型合进来以后随总开关一起换掉）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。

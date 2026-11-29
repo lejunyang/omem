@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展可定时检查选中的区域（2026-11-29）
+
+- 扩展后台保存「盯住」任务并定时检查。页面关闭后可跳过或后台打开，变化交给 omem 的规则。每项离线保留最新变化；连续三次定位不到后停止检查。
+- 从 `chrome/src/background/watch-service.ts` 读起。HTTP 契约在 `watch-omem.ts`，界面协议在 `chrome/src/shared/watch-messages.ts`，浏览器验收见 `chrome/e2e/watch.e2e.test.ts`。侧边栏、选择入口和常驻标记待接。
+
 ## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
 
 - **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关（`mock-switch.ts`：关掉时记下开着的组到 `omem.popup.mockPausedGroups`，打开时恢复）、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
