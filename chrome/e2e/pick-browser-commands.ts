@@ -1,3 +1,4 @@
+import { dropLocalMockSet, useLocalMockSet } from "./mock-local-set.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 
@@ -49,43 +50,24 @@ const runNoCdpScenario: BrowserCommand<[string], NoCdpScenarioResult> = async (c
   const { context } = commandContext as unknown as CommandContext;
   const ext = await extensionPage(context);
   const page = await context.newPage();
+  let mockSetId = "";
+  let mockTab: number | null = null;
   try {
-    await ext.evaluate(() =>
-      chrome.storage.local.set({
-        "omem.cdpMode": "off",
-        "omem.mockGroups": [{ id: "default", name: "默认组", enabled: true, pageUrlContains: "pick-fixture", createdAt: 0, updatedAt: 0 }],
-        "omem.mockRules": [
-          {
-            id: "hook-rule",
-            groupId: "default",
-            name: "页面钩子替换",
-            enabled: true,
-            scope: "global",
-            domain: "",
-            matcherQuery: "url:pick-data.json",
-            method: "GET",
-            url: "",
-            action: "replace-body",
-            responseHeaders: [],
-            responseBody: '{"source":"mock"}',
-            script: "",
-            createdAt: 0,
-            updatedAt: 0
-          }
-        ]
-      })
-    );
+    await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
     const url = `${origin}/e2e/pick-fixture.html`;
     await page.goto(url);
-    await page.waitForFunction(() => document.getElementById("xhr-result")?.textContent !== "loading");
     const tabId = await tabIdFor(ext, url);
+    // 页面钩子的 Mock：这个标签页选一个本地 Mock 集（不用 CDP），刷新后页面最早的请求就拿到固定响应。
+    mockSetId = await useLocalMockSet(ext, tabId, new URL(origin).hostname, [{ method: "GET", path: "/e2e/pick-data.json", body: '{"source":"mock"}' }]);
+    mockTab = tabId;
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("xhr-result")?.textContent !== "loading");
     // 面板打开时会发的几条消息：都不应该连接调试器。
     const observer = await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-net:enable-cdp-observer", tabId: id }), tabId);
     const controls = await ext.evaluate(
       (id) => chrome.runtime.sendMessage({ type: "omem-net:set-network-controls", tabId: id, controls: { preserveLog: false, disableCache: true, throttlingProfile: "none" } }),
       tabId
     );
-    await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-mock:sync-rules", tabId: id, rules: [], groups: [] }), tabId);
     const mocked = await ext.evaluate(
       ({ id, target }) => chrome.runtime.sendMessage({ type: "omem-mock:get-status", tabId: id, method: "GET", url: target }),
       { id: tabId, target: `${origin}/e2e/pick-data.json?from=fetch` }
@@ -103,7 +85,7 @@ const runNoCdpScenario: BrowserCommand<[string], NoCdpScenarioResult> = async (c
       mockedStatus: Boolean(mocked?.mocked)
     };
   } finally {
-    await ext.evaluate(() => chrome.storage.local.remove(["omem.mockRules", "omem.mockGroups"])).catch(() => undefined);
+    if (mockSetId && mockTab !== null) await dropLocalMockSet(ext, mockTab, mockSetId);
     await page.close();
     await ext.close();
   }

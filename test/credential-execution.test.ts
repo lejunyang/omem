@@ -389,6 +389,20 @@ it("成员借用本人 HOME 的运行：兜底时不另起进程、不回报结�
   } finally { revokeToolToken(borrowed); }
 });
 
+it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登录执行，不交给执行器拒掉", async () => {
+  login = waitingLogin;
+  app.config.credentials.ownerFallback = true;
+  const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
+  try {
+    // The sandboxed wrapper asks for the executor stream: the read-only command runs here instead.
+    const result = await gate(args, { stream: true }, borrowed);
+    expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+    expect(result.notice).toContain("这次用");
+    expect(result.permit).toBeUndefined();
+    expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
+  } finally { revokeToolToken(borrowed); }
+});
+
 it.skipIf(!linuxSandbox)("兜底时先用成员自己的登录；他没权限就把申请链接发给他，再用本人的登录执行", async () => {
   app.config.credentials.ownerFallback = true;
   hold("reader", "self");

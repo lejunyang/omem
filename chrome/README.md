@@ -1,6 +1,6 @@
 # omem 助手（Chrome 扩展）
 
-omem 仓库里的浏览器扩展（workspace 包 `omem-chrome`）。三处界面：点工具栏图标弹出的 popup（这一页的状态和几个开关）、DevTools 里的「omem」面板（网络、Mock、登录态、设备模拟、资源搜索），以及一个 omem 的侧边栏：在页面上选元素、截图做 UI 走查的「选择」，把一件事做给 omem 的助手看的「录制」和「演示」。
+omem 仓库里的浏览器扩展（workspace 包 `omem-chrome`）。三处界面：点工具栏图标弹出的 popup（这一页的状态和几个开关）、DevTools 里的「omem」面板（网络、Mock、登录态、设备模拟、资源搜索），以及一个 omem 的侧边栏：在页面上选元素、截图做 UI 走查的「选择」，把一件事做给 omem 的助手看的「录制」和「演示」，交给助手的「诊断」，盯着页面上一块内容的「盯住」，切场景、和助手说要什么数据的「Mock」。
 
 ## 安装
 
@@ -19,14 +19,14 @@ pnpm --filter omem-chrome run build
 | --- | --- | --- |
 | 请求列表、详情、HAR、响应体 | 可用 | 可用 |
 | 调用栈 | 只有 fetch / XHR 的（页面钩子记录） | 所有请求 |
-| Mock | 页面钩子改 fetch / XHR 的结果；「JS 修改响应」需要授权站点 | 所有请求类型 |
+| Mock | 页面钩子改 fetch / XHR 的结果；补丁、脚本、流程和采样需要授权站点 | 所有请求类型（Fetch 域执行同一份集） |
 | 禁用缓存、网络限速 | 不可用（用 DevTools 自带 Network 面板的同名开关） | 可用 |
 | 原页面设备模拟 | 不可用 | 可用 |
 | 居中模拟器 | 可用；授权站点后内页拿到模拟的 UA、屏幕和触摸 | 可用 |
 | 资源搜索 | DevTools 能读到的资源 | 全部脚本和样式表 |
 | 「选择」的整页截图 | 逐屏滚动拼接 | 一次截完 |
 
-不开 CDP 时 Mock 靠页面钩子：给站点授权后（网络页里「授权这个站点」），钩子在页面最开始注入，不打开 DevTools 也生效；没授权时由面板在打开后注入，页面最早的几个请求赶不上。设计和取舍见 [docs/changes/no-cdp-and-pick/design.md](docs/changes/no-cdp-and-pick/design.md)。
+不开 CDP 时 Mock 靠页面钩子：给站点授权后（侧边栏 Mock 页或网络页里「授权这个站点」），钩子在页面最开始注入，不打开 DevTools 也生效；没授权的站点用不了 Mock 集（页面钩子没有和后台说话的桥）。设计和取舍见 [docs/changes/no-cdp-and-pick/design.md](docs/changes/no-cdp-and-pick/design.md)。
 
 ## popup
 
@@ -35,7 +35,7 @@ pnpm --filter omem-chrome run build
 - **头部**：连没连上 omem（和侧边栏同一份连接，`src/sidepanel/use-omem.ts`）；没连上时「连接」打开侧边栏去连。
 - **这一页**：标题和地址；有报错时一个红色角标（点了打开侧边栏的「诊断」），「这一页」查过时写“omem 里有 N 项”（只读后台的缓存，不替侧边栏去查）。
 - **选择和录制**：选元素、框区域、可视区、整页四个按钮；「开始录制」打开侧边栏的录制页，录制中显示计时和「停止」。
-- **四个开关**：Mock 总开关（暂停或恢复当前标签页的 Mock，规则在 DevTools 里编辑）、登录态（这个站点的档案里切换或停用，切换后提示已打开的页面要刷新）、设备模拟（在原页面模拟要开 CDP 增强，不开时给居中模拟器）、CDP 增强。
+- **四个开关**：Mock（这个标签页的总开关和场景下拉，只切换不新建；这一页没有 Mock 集时给“去侧边栏”）、登录态（这个站点的档案里切换或停用，切换后提示已打开的页面要刷新）、设备模拟（在原页面模拟要开 CDP 增强，不开时给居中模拟器）、CDP 增强。
 - **底部**：「打开侧边栏」和它的快捷键。
 
 代码在 `src/popup/`；e2e `e2e/popup.e2e.test.ts`。
@@ -47,7 +47,7 @@ DevTools 里的「omem」面板，左边一列导航，底部是 CDP 增强开�
 | 页 | 有什么 |
 | --- | --- |
 | 网络 | 请求表和详情；工具条留记录中、清空、筛选、筛选方案、类型、状态码、保留日志，读取响应、禁用缓存、限速、HAR、筛选语法收在「更多」里 |
-| Mock | 按组管理的规则（换响应头、换响应体、用脚本改）；网络页右键一条请求也能直接建。这一页还是旧的编辑器，等 Mock 的新模型 |
+| Mock | Mock 集的编辑：接口 → 变体 → 变体编辑三列（固定返回、透传后改带差异预览、脚本），维度、开关和流程，场景，历史；草稿保存成新版本。网络页右键一条请求“加到 Mock 集” |
 | 登录态 | 左边按站点列档案，右边改名字、用在哪些站点、接管 cookie 和存储、应用时只覆盖还是先清空；“存了什么”只显示键名和值的长度 |
 | 设备模拟 | 设备列表和尺寸、触摸、UA、CDP 高级参数；打开居中模拟器，或开着 CDP 增强时在原页面启用 |
 | 资源搜索 | 搜这个标签页的脚本、样式和 Source Map 里的原始源码 |
@@ -56,15 +56,22 @@ DevTools 里的「omem」面板，左边一列导航，底部是 CDP 增强开�
 
 ## 接口 Mock
 
-同一接口可以准备“有数据”“空列表”“服务失败”等变体。场景把多个接口的选择放在一起；流程可以在提交成功后切换详情响应。需要沿用真实数据时，可只修改 JSON 里的几个字段。
+一个接口可以准备好几种返回（有数据、空列表、500、慢 3 秒、断网），叫变体；维度是一根互斥的轴（账号类型：商家 / 代理商），开关是可以叠加的注入，流程让某个接口返回以后别的接口换变体，场景把这些选择存成一组。集存在 omem 的空间里（也可以先只存在这台浏览器），执行在页面钩子或 CDP 的 Fetch 域。
 
-Mock 集可保存在 omem，也可先存在本机，之后选空间发布。各标签页独立选择场景。复现链接让有权读取同一集的人打开相同组合。实际页面的接口样本可生成带“真实”变体的场景，也可交给助手起草改动。
+| 地方 | 做什么 |
+| --- | --- |
+| 侧边栏「Mock」页 | 这个标签页的总开关、用哪个集、复制复现链接；场景、维度、开关、流程、临时覆盖；命中记录；“把这一页现在的接口存成一个场景”；底部和助手说要什么数据，助手交回的改动先在这个标签页试，再存下来 |
+| DevTools「Mock」页 | 接口和变体的编辑（三列）、维度表、开关、流程、场景、历史和回退；草稿保存成新版本，别人先存了时“重新套一次” |
+| popup | 总开关和场景下拉 |
+| 管理页「Mock 集」 | 能读到的全部集；本地集存到 omem；导入、导出 JSON；删除 |
 
-当前 popup 和 DevTools 的组与规则仍可使用。新集的执行、同步及试用消息已就绪，侧边栏的场景页和 DevTools 新编辑器待接入。[执行规则和界面对接](docs/changes/mock-sets/design.md)
+运行状态（选了哪个集和场景、流程走到哪、临时覆盖）属于标签页，不存进集；三处读的是同一份（`src/shared/use-mock-tab.ts`，后台 `omem-mock:command`）。代码：侧边栏 `src/sidepanel/MockPanel.vue` 和 `use-mock-assist.ts`，DevTools `src/panel/components/mock/` 和 `use-mock-editor.ts`，popup `src/popup/use-mock-switch.ts`，管理页 `src/options/MockSetsSection.vue`，界面共用的纯函数 `src/shared/mock-view.ts`。执行、同步、消息和边界见 [docs/changes/mock-sets/design.md](docs/changes/mock-sets/design.md)；e2e `e2e/mock-ui.e2e.test.ts`、`e2e/panel-mock.e2e.test.ts`、`e2e/mock-sets.e2e.test.ts`。
+
+旧的“组 + 规则”已经没有界面：存着的两个键（`omem.mockRules`、`omem.mockGroups`）在扩展安装或更新时删掉，不迁移。
 
 ## 侧边栏
 
-omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发到哪个空间、「演示」、齿轮打开管理页）、演示中的横幅、「这一页」、六格导航，再下面是当前页，现在有「选择」「录制」「诊断」三页。
+omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发到哪个空间、「演示」、齿轮打开管理页）、演示中的横幅、「这一页」、六格导航，再下面是当前页，现在有「选择」「录制」「诊断」「盯住」「Mock」五页（「操作」以后插在诊断和盯住之间）。
 
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
 - **连接行**：点连接名弹出快速切换（几条连接和「管理连接」）；连接的添加、登录、改名、删除在管理页。还没有连接时点它直接打开管理页。
@@ -78,7 +85,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 - **组件一览**：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/ui-gallery.html`（`?theme=dark` 看深色），不打进扩展。
 - **页面浮层**：注入网页的界面（「选择」的工具条和样式卡、录制的控制条和红框）不能用 Vue 组件，一律用 `src/inject/overlay-kit.ts`：它建一个 `omem-` 开头的宿主和 Shadow DOM，把 `tokens.css` 构建时换到 `:host` 上（颜色和其余界面一样，深浅跟着系统），带按钮、分段、勾选、标签、框这些样式，截图前 `hideForCapture` 藏起同一页上所有浮层的工具条一类，`highlightElement`（高亮一个元素并配一句话）和 `markRegion`（虚线框加小胶囊）两个现成画法（「盯住」的标记用的是后者，「助手在操作」以后用前者）。演示页 `http://127.0.0.1:5173/overlay-demo.html?agent=1`（`?bg=dark` 换深色网页）。
-- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，页面浮层在一张假的商家后台（`src/overlay-demo.html`，浅色、深色网页各一组）上真的选择、真的录制，居中模拟器按 1280 和 640 宽，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。只有 DevTools 的 Mock 页（还是旧编辑器）只报告。
+- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，页面浮层在一张假的商家后台（`src/overlay-demo.html`，浅色、深色网页各一组）上真的选择、真的录制，居中模拟器按 1280 和 640 宽，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。Mock 的几张（侧边栏 `side-mock-*`、DevTools `panel-mock-*`、`popup-mock`、`admin-mocks-*`）在 `scripts/shots-mock.mjs`：假 omem 上一个演示集，一个用 route 接住的假网站 `shop.example.test`。
 
 ## 选择
 
@@ -109,6 +116,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 | omem 连接 | 连接列表（用这条、重新登录、改名、删除）、默认发到的空间、添加连接（本机 / 远程地址 / 配对的设备） |
 | 允许助手使用的站点 | 主机模式名单（`*.example.test`、`localhost:5173`，不收协议和路径），`chrome.storage.local` 的 `omem.assistant.sites`。助手操作浏览器的功能上线后生效，现在没有功能读它 |
 | 这一页、诊断和盯住 | 「这一页」侧边栏关着也查、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个）；侧边栏关着时也显示盯住的标记（`omem.watch.overlay`） |
+| Mock 集 | 本人能读到的集（omem 上的、只在这台浏览器的），本地集“存到 omem”（选空间）、导出 JSON、删除；导入 JSON 先校验，过了建成本地集。后台 `omem-mock:library`（`src/background/mock-library-service.ts`） |
 | 其他 | 录制时网页上的控制条和红框（`omem.record.overlay`）、CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
 
 代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `assistant-sites.ts`、`here-settings.ts`、`record-overlay.ts`、`watch-overlay.ts`（单元测试 `host-patterns.test.ts`、`record-overlay.test.ts`、`watch-view.test.ts`）。e2e `e2e/admin.e2e.test.ts`。

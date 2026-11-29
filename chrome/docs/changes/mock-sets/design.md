@@ -24,7 +24,7 @@
 - **CDP** 开启后由 Fetch 域接管。请求阶段决定是否返回、断网或等待上游。响应阶段通过 getResponseBody 取正文，用 fulfillRequest 交付改写结果。页面钩子此时仍可采样，两条路径共用匹配器和响应计算。
 - **补丁**按 RFC 7396 合并。对象成员为 null 时删除该键，数组或标量整体替换。真实正文解析失败时，页面拿到原响应。真实网络请求失败时，页面看到原来的失败。两者都在命中记录上标出 patchMiss。
 - **流程**在匹配的接口返回指定变体后，按当前状态下首个匹配的 on 流转。remember 的路径从请求 JSON 的根开始。响应体和补丁内的 `{{order}}` 取已记住的值，整个字符串只有占位符时保留 JSON 类型。等待延迟、读取上游响应或等待异步脚本时取消，页面收到取消结果，流程与记值保持原状。已发给沙箱的脚本可以继续执行，页面钩子忽略它的迟到回包。页面钩子在交付响应时报告结果，CDP 等浏览器确认响应命令成功；下一次匹配会等这次流转完成。
-- **旧界面**仍可编辑原有的组与规则。旧规则按真实响应头、状态等条件匹配，优先级最低。新界面上线后删除旧消息、存储入口和旧执行分支。旧数据不迁移。
+- **旧的组与规则**已随新界面删掉（2026-11-29）：后台的 `omem-mock:sync-rules`、`omem-mock:disable` 消息和 CDP 里的旧执行分支、面板的旧编辑器都没有了，`omem.mockRules`、`omem.mockGroups` 在安装或更新时删掉，旧数据不迁移。页面钩子和桥（`inject/page-hook.ts`、`hook-xhr.ts`、`page-bridge.ts`）里读这两个键、按旧规则改写响应的分支，连同 `shared/mock-rules.ts`、`mock-response.ts`，随后也删了；桥只把 Mock 集的编译结果交给钩子。
 
 ## 运行状态与采样
 
@@ -60,6 +60,15 @@
 | sampling / samples / sampleScene | enabled / 空参数 / 空参数 | 样本数 / 脱敏样本 / 含“真实”变体与场景的 MockContent 草稿 |
 | assist | text，可带 setId、space | conversationId、runId。后台补当前页面、场景、样本、脚本名和接口路径 |
 
+`omem-mock:changed` 带的 event 只有 changed 一类（经后台按标签页转来）。run、conversation 这类事件不经后台，订阅它的扩展页面在自己页面里收：`shared/mock-connection.ts` 的 `mockEventBus`（侧边栏用它知道助手这一轮跑完了却没交提议）。
+
+管理页的集清单不跟标签页，走另一条消息 `omem-mock:library`（`mockLibrary(op, args)`，后台 `background/mock-library-service.ts`，只收扩展自己页面发的）：
+
+| op | 发送什么 | 界面读什么 |
+| --- | --- | --- |
+| list | 空参数 | 当前连接上能读的全部集（不按站点，`GET /api/mocks` 不带 site）加本地集、离线标志、连接地址 |
+| get / create / publish / delete | 同 `omem-mock:command` 的同名操作 | 同上；写完让各标签页重读 |
+
 侧边栏进入 Mock 页时开启 sampling，离开或切换标签页时关闭旧页的采样。sampleScene 也会开启采样。此前未开启时需要在页面触发请求，拿到样本后再生成草稿。确认场景名称和目标空间后用 create 保存，编辑已有集用 save。读提议的新建集可以使用 SSE 给出的预留集 id。
 
 ## 边界
@@ -67,3 +76,15 @@
 页面钩子沿用同步 XHR 的原生行为。跨源 iframe 不接收顶层页面所选集的内容。未授权站点通过 DevTools eval 注入的旧钩子缺少消息桥；新集的流程、脚本和采样需要站点授权。页面启动时钩子最多等 300 毫秒接收配置，超时的首个请求放行。网络流、二进制及五秒仍未结束的响应不作采样正文。
 
 站点范围、选择优先级和执行路径见 `mock-tab-service.ts`、`mock-compile.ts`、`hook-mock-engine.ts` 和 `mock-cdp.ts`。对接真实服务的验收用例在 `chrome/e2e/mock-sets.e2e.test.ts`。
+
+## 界面
+
+2026-11-29 接上了四处界面，读写都经上面的消息，设计说明在 [surfaces/design.md](../surfaces/design.md) 第 11.10 节。
+
+- **共用**：`shared/use-mock-tab.ts` 按 tabId 读 state、发 change，收到 `omem-mock:changed` 合并 150 毫秒后重读；失败抛 `MockCommandError`（带 status 和 409 时的 current）。纯函数在 `shared/mock-view.ts`（变体的种类、命中原因、出处、接口分组、流程顺序、逐行差异、补丁预览、提议画成改动卡、草稿改了几处、409 后重新套、采样场景并进已有的集、从一条请求建接口、导入校验），单元测试 `mock-view.test.ts`。
+- **侧边栏**（`sidepanel/MockPanel.vue`）：跟着本窗口当前的网页（`use-web-tab.ts`）；页面看得见时开采样，切走或换标签页时关旧页的；“和助手说”在 `use-mock-assist.ts`：按集分对话（没有集时按站点），提议按 runId 或集 id 认，试用用 try / endTrial，存下来用 accept，409 时让助手在新版本上重交一份。
+- **DevTools**（`panel/components/mock/`、`panel/use-mock-editor.ts`）：草稿按集记在面板里（深层响应式，切页不丢），保存带 baseRevision；409 后 `rebaseDraft` 以新版为底把本人改过的项搬上去，同一项两边都改了的列出来。透传后改的预览对着这个接口最近一次真实响应（网络页记下的，或后台的采样）。
+- **popup**（`popup/use-mock-switch.ts`）：总开关和场景下拉，只切换不新建。
+- **管理页**（`options/MockSetsSection.vue`）：走 `omem-mock:library`；导入先用 `mockContentSchema` 校验，过了建本地集。
+
+和服务端的约定里界面发现的出入：`assist` 对已有的集总是回到原来的会话，扩展的“新对话”只能清掉本地的记录；流程的状态只有 id 没有名字，界面直接显示 id；代码出处是 omem 原件的行（`src:<id>#L起-L止`），扩展不知道文件名，只写“第 12–40 行”。

@@ -179,3 +179,14 @@ body {
   flex: none;
   gap: 4px;
 }
+
+/* Mock 一行：没有集时一句话 + 去侧边栏 */
+.pop-mock-none {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
