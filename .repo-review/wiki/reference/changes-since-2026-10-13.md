@@ -1,9 +1,23 @@
+---
+title: 2026-10-13 之后的变化
+summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
+kind: reference
+updated: 2026-11-29
+---
+
 ## Chrome 扩展的「诊断」页和管理页（2026-11-29）
 
 - **诊断页**：侧边栏第三页（id `diagnostic`，`chrome/src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`）跟着当前标签页，导航角标是这一页攒的条数；同一处报错合成一条带 ×N，点开看调用栈和出错处前后几行，条目可去掉、撤销，发送时重取快照（含截图）再剔掉去掉的。纯函数在 `chrome/src/shared/diagnostic-view.ts`。后台补了两处：摘要带 `siteGranted`，`omem-diag:snapshot` 可带 `screenshot: false`（列条目时不占截图配额）。
 - **发送共用**：「选择」「诊断」两页的发送和发送后的显示抽成 `chrome/src/sidepanel/use-clip-send.ts`、`SendResult.vue`。
 - **管理页**：`chrome/src/options/`（manifest 的 `options_page`）：omem 连接（从侧边栏搬来，侧边栏只留快速切换 `ConnectionMenu.vue` 和齿轮）、允许助手使用的站点（`omem.assistant.sites`，主机模式，校验在 `chrome/src/shared/host-patterns.ts`；助手操作浏览器上线前没有功能读它）、这一页和诊断（`omem.here.settings`：侧边栏关着也查并在图标上按标签页标数、排除的站点、搜索结果页不查，后台 `context-service.ts` 读；console 采集）、其他（CDP 增强、快捷键、版本）。
 - **测试和截图**：e2e `chrome/e2e/diagnostic-panel.e2e.test.ts`、`admin.e2e.test.ts` 起真实 omem；原来经侧边栏连接 omem 的用例改经管理页（`e2e/admin-browser-commands.ts` 的 `connectViaAdmin`）。`chrome/scripts/shots.mjs` 加诊断页三种状态和管理页各类。和稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
+
+## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
+
+- **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关（`mock-switch.ts`：关掉时记下开着的组到 `omem.popup.mockPausedGroups`，打开时恢复）、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
+- **DevTools 面板**：左栏导航 `panel/components/PanelNav.vue`（网络、Mock、登录态、设备模拟、资源搜索，底部 CDP 增强，manifest 有 options 页时显示管理页入口）；网络页拆成 `NetworkPage.vue`，工具条收进“更多”，详情节标题改中文，删除筛选方案用 `confirmDialog`；登录态（`UserStatePanel.vue`，纯函数 `panel/login-state-view.ts`）和设备模拟从 `shared/components/` 挪到 `panel/components/` 并换新组件。Mock 页是原来的 `MockManagerPanel` 原样放进来（`canCloseMockManager` 改 false）。
+- **样式**：面板先引 `shared/ui/base.css`，版式在 `panel/panel-pages.css`；`panel.css` 去掉 `:root` 别名和不再用的规则，剩下的分四块标明谁在用（Mock 页、居中模拟器、资源搜索布局、请求表和详情）。居中模拟器也改为先引 `base.css`。
+- **检查**：`scripts/overflow-check.ts` 修了漏报：没有 doctype 的页面在 quirks 模式下 `body.clientWidth` 是视口宽，比视口宽的 body 看起来像在视口边上裁掉，什么都不报。`chrome/scripts/shots.mjs` 加 popup（在线、切换登录态、没连上且在录）和面板各页，溢出检查改严格，只有 Mock 页只报告。e2e 新增 `popup.e2e.test.ts`，`e2e/panel-page.ts` 给真实扩展里的 `panel.html` 补 `chrome.devtools` 替身；原来三个 popup 的 e2e 改名为 `panel-mock`、`panel-user-state`、`panel-device-emulation`。设计与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
 
 ## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
 
@@ -30,13 +44,6 @@
 - **合并**：`source` 增加 `hook`，三来源先后均可合并，DevTools 正文优先；`responseMocked` 留在扩展本地。请求和正文计数同事务保存，worker 醒来按时间索引恢复最近 400 条。桥与后台各校验固定形状、限长 JSON，页面事件只当材料。
 - **从这里读**：`chrome/src/inject/page-hook.ts` → `hook-bodies.ts`、`page-bridge.ts` → `chrome/src/background/recording-service.ts`、`recording-network.ts` → `chrome/src/shared/recording.ts`、`recording-store.ts`。omem 只改 `src/remote/import.ts` 的来源枚举，测试 `test/remote-import.test.ts`。
 - **验证入口**：新增 hook-bodies、page-bridge、page-hook-protocol、recording-network、recording-service 单元测试；无头 Chromium 的录制、popup-mock、panel-network、pick-and-hook 共 13 项通过；包括解析 HTML 时的首批请求、worker 停止再唤醒、未录零 clone、Mock 和 Initiator。浏览器样本和边界见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
-
----
-title: 2026-10-13 之后的变化
-summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
-kind: reference
-updated: 2026-11-29
----
 
 ## Chrome 扩展的报错诊断后台和 clips 接口（2026-11-29）
 

@@ -1,45 +1,70 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import MockManagerPanel from "../panel/components/MockManagerPanel.vue";
-import { provideMockContext } from "../panel/use-mock-context";
-import DeviceEmulationPanel from "../shared/components/DeviceEmulationPanel.vue";
-import { useCdpMode } from "../shared/use-cdp-mode";
-import { useDeviceEmulationContext } from "../shared/use-device-emulation-context";
-import UserStatePanel from "../shared/components/UserStatePanel.vue";
-import { useUserStateContext } from "../shared/use-user-state-context";
+import { computed, onMounted, ref } from "vue";
+import { openSidepanel } from "../background/sidepanel-service";
 import type { PickResponse, PickStartMode } from "../shared/pick-messages";
-import { usePopupMockContext } from "./use-popup-mock-context";
+import { SIDEPANEL_OPEN_COMMAND } from "../shared/sidepanel";
+import UiBadge from "../shared/ui/UiBadge.vue";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiButtonGroup from "../shared/ui/UiButtonGroup.vue";
+import UiCheckbox from "../shared/ui/UiCheckbox.vue";
+import UiDialogHost from "../shared/ui/UiDialogHost.vue";
+import UiDot from "../shared/ui/UiDot.vue";
+import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
+import UiIcon from "../shared/ui/UiIcon.vue";
+import UiSetRow from "../shared/ui/UiSetRow.vue";
+import { useCdpMode } from "../shared/use-cdp-mode";
+import { useOmem } from "../sidepanel/use-omem";
+import PopupDevice from "./PopupDevice.vue";
+import PopupLoginState from "./PopupLoginState.vue";
+import { useMockSwitch } from "./use-mock-switch";
+import { formatElapsed, usePopupPage } from "./use-popup-page";
 
-const mock = usePopupMockContext();
-const userState = useUserStateContext();
-const deviceEmulation = useDeviceEmulationContext({
-  source: "popup",
-  resolveTabId: resolveActiveTabId
-});
+// popup（设计说明 chrome/docs/changes/surfaces/design.md 第 2 节）：只有这一页的状态和几个开关，点一下就走。
+// 不放任何编辑表单：Mock、登录态、设备模拟的编辑在 DevTools 的 omem 面板，连接的管理在侧边栏（以后在管理页）。
+// 从上到下：头部（连没连上 omem）→ 这一页（标题、地址、报错数、omem 里有几项）→ 选择和录制 → 四个开关 → 打开侧边栏。
+
+// 连接状态和侧边栏用同一份做法（sidepanel/use-omem.ts）：读存着的连接，问一次 /api/me。
+const omem = useOmem();
+const { status, active, activeId } = omem;
+const page = usePopupPage(activeId);
+const { tab, diag, hereCount, recording, recordingSeconds } = page;
 const cdp = useCdpMode();
-const activeTab = ref<"mock" | "user-state" | "device-emulation">("mock");
+const mock = useMockSwitch();
 const pickError = ref("");
+const shortcut = ref<string[]>([]);
 
-provideMockContext(mock);
+const manifest = chrome.runtime.getManifest() as chrome.runtime.Manifest & { options_page?: string; options_ui?: unknown };
+/** 管理页由另一批做：manifest 里还没有 options_page 时不放齿轮，免得点了没反应。 */
+const hasManagePage = !!(manifest.options_page || manifest.options_ui);
 
-const pickModes: Array<{ mode: PickStartMode; label: string; title: string }> = [
-  { mode: "element", label: "元素", title: "选中元素看样式、量间距（Alt+Shift+X）" },
-  { mode: "region", label: "区域", title: "框选一块区域截图" },
-  { mode: "viewport", label: "可视区", title: "截当前看到的部分" },
-  { mode: "page", label: "整页", title: "截整个页面" }
+const connection = computed(() => {
+  const state = status.value;
+  if (state.state === "ok") return { tone: "ok" as const, text: `已连上 ${active.value?.name ?? "omem"} · ${state.me.name}` };
+  if (state.state === "checking") return { tone: "ring" as const, text: "正在连接 omem…" };
+  if (state.state === "error" && active.value) return { tone: "danger" as const, text: state.relogin ? `${active.value.name} 还没有登录` : "没连上 omem" };
+  return { tone: "danger" as const, text: "没连上 omem" };
+});
+const diagTotal = computed(() => (diag.value ? diag.value.errors + diag.value.requests : 0));
+const diagTitle = computed(() => (diag.value ? `${diag.value.errors} 个报错、${diag.value.requests} 个失败的请求 · 在侧边栏的「诊断」里看` : ""));
+const favLetter = computed(() => (tab.value?.title.trim().slice(0, 1) || "o").toUpperCase());
+
+const pickItems: Array<{ value: PickStartMode; label: string; icon: "select" | "region" | "viewport" | "fullpage"; title: string; testid: string }> = [
+  { value: "element", label: "选元素", icon: "select", title: "单击选中元素，看样式、量间距（Alt+Shift+X）", testid: "popup-pick-element" },
+  { value: "region", label: "框区域", icon: "region", title: "拖动框选一块区域截图", testid: "popup-pick-region" },
+  { value: "viewport", label: "可视区", icon: "viewport", title: "截当前看到的部分", testid: "popup-pick-viewport" },
+  { value: "page", label: "整页", icon: "fullpage", title: "截整个页面", testid: "popup-pick-page" }
 ];
 
-async function resolveActiveTabId(): Promise<number | null> {
-  // PopUp 没有 inspectedWindow，只能以当前窗口 active tab 作为目标；未命中时由共享 context 给出提示。
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tabs[0]?.id ?? null;
-}
+onMounted(async () => {
+  const commands = await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[]);
+  const key = commands.find((command) => command.name === SIDEPANEL_OPEN_COMMAND)?.shortcut ?? "";
+  shortcut.value = key ? key.split("+").filter(Boolean) : [];
+});
 
 // 从 popup 发起时当前页自动获得 activeTab 权限，不需要额外授权；开始后关掉 popup，免得挡住页面。
 async function startPick(mode: PickStartMode): Promise<void> {
   pickError.value = "";
-  const tabId = await resolveActiveTabId();
-  const response = (await chrome.runtime.sendMessage({ type: "omem-pick:start", mode, tabId })) as PickResponse | undefined;
+  const response = (await chrome.runtime.sendMessage({ type: "omem-pick:start", mode, tabId: tab.value?.id }).catch(() => undefined)) as PickResponse | undefined;
   if (response?.ok) {
     window.close();
     return;
@@ -47,88 +72,110 @@ async function startPick(mode: PickStartMode): Promise<void> {
   pickError.value = response?.error || "这个页面上不能选元素和截图。";
 }
 
-// 打开 omem 的侧边栏（不指定页面：侧边栏接着显示上次那一页）。popup 里直接调，点击的手势还在。
-async function openSidepanel(): Promise<void> {
-  const current = await chrome.windows.getCurrent();
-  if (typeof current.id === "number") await chrome.sidePanel.open({ windowId: current.id });
+/**
+ * 打开侧边栏，可指定页面（诊断、录制……）。popup 里还有点击的手势，直接调 chrome.sidePanel.open；
+ * 要显示的页记进 session（openSidepanel 同一套，见 shared/sidepanel.ts）。侧边栏不认识的页面 id 会回到上次那一页。
+ */
+async function openSide(view?: string): Promise<void> {
+  const windowId = tab.value?.windowId ?? (await chrome.windows.getCurrent()).id;
+  if (typeof windowId === "number") await openSidepanel(windowId, view).catch(() => undefined);
+  window.close();
+}
+
+async function stopRecording(): Promise<void> {
+  await chrome.runtime.sendMessage({ type: "omem-record:stop" }).catch(() => undefined);
+  await openSide("record");
+}
+
+function openManagePage(): void {
+  void chrome.runtime.openOptionsPage().catch(() => undefined);
   window.close();
 }
 </script>
 
 <template>
-  <main class="popup-app">
-    <header class="popup-header">
-      <div class="popup-brand"><span aria-hidden="true">o</span><strong>omem 助手</strong></div>
-      <div class="popup-header-actions">
-        <button class="button" type="button" data-testid="popup-open-sidepanel" title="打开侧边栏（Alt+Shift+S）" @click="openSidepanel">打开侧边栏</button>
-        <button
-          class="cdp-chip"
-          type="button"
-          data-testid="popup-cdp-toggle"
-          :class="{ 'is-on': cdp.mode.value === 'on' }"
-          :title="cdp.mode.value === 'on' ? 'CDP 增强已开启：Chrome 顶部会显示调试提示条。点击关闭。' : 'CDP 增强已关闭：不连接调试接口，部分高级功能不可用。点击开启。'"
-          @click="cdp.setMode(cdp.mode.value === 'on' ? 'off' : 'on')"
-        >
-          CDP 增强 {{ cdp.mode.value === "on" ? "开" : "关" }}
-        </button>
+  <main class="popup">
+    <header class="pop-head">
+      <span class="pop-brand" aria-hidden="true">o</span>
+      <div class="pop-head-main">
+        <strong>omem 助手</strong>
+        <span class="pop-conn" data-testid="popup-connection">
+          <UiDot :tone="connection.tone" />
+          <span class="ui-ellipsis" :title="connection.text">{{ connection.text }}</span>
+        </span>
       </div>
+      <UiButton v-if="status.state !== 'ok' && status.state !== 'checking'" size="sm" data-testid="popup-connect" title="在侧边栏里连接或登录 omem" @click="openSide()">连接</UiButton>
+      <UiButton v-if="hasManagePage" size="sm" variant="ghost" icon="gear" label="管理页" data-testid="popup-manage" @click="openManagePage" />
     </header>
 
-    <section class="pick-strip" aria-label="选择">
-      <div class="pick-strip-text">
-        <strong>选择</strong>
-        <span>选元素看样式、量间距，或者截图；记下的在侧边栏里看</span>
+    <section class="pop-sec" aria-label="这一页">
+      <div class="pop-site">
+        <img v-if="tab?.favIconUrl" class="pop-fav" :src="tab.favIconUrl" alt="" />
+        <span v-else class="pop-fav is-letter" aria-hidden="true">{{ favLetter }}</span>
+        <div class="pop-site-main">
+          <span class="ui-ellipsis" :title="tab?.title" data-testid="popup-page-title">{{ tab?.title ?? "这个标签页" }}</span>
+          <small class="ui-ellipsis" :title="tab?.display">{{ tab?.display ?? "" }}</small>
+        </div>
       </div>
-      <div class="pick-strip-actions">
-        <button
-          v-for="item in pickModes"
-          :key="item.mode"
-          class="button"
-          type="button"
-          :data-testid="`popup-pick-${item.mode}`"
-          :title="item.title"
-          @click="startPick(item.mode)"
-        >
-          {{ item.label }}
+      <div v-if="diagTotal || hereCount" class="pop-facts">
+        <button v-if="diagTotal" type="button" class="pop-fact" :title="diagTitle" data-testid="popup-diag" @click="openSide('diagnostic')">
+          <UiBadge tone="danger"><UiIcon name="diag" size="xs" />{{ diagTotal }} 条报错</UiBadge>
+        </button>
+        <button v-if="hereCount" type="button" class="pop-fact" title="这一页在 omem 里有什么 · 在侧边栏里看" data-testid="popup-here" @click="openSide()">
+          <UiBadge><UiIcon name="page" size="xs" />omem 里有 {{ hereCount }} 项</UiBadge>
         </button>
       </div>
-      <p v-if="pickError" class="pick-error">{{ pickError }}</p>
     </section>
 
-    <nav class="popup-tabs" aria-label="功能切换">
-      <button
-        class="button"
-        data-testid="popup-tab-mock"
-        type="button"
-        :class="{ 'is-active': activeTab === 'mock' }"
-        @click="activeTab = 'mock'"
-      >
-        Mock
+    <section class="pop-sec" aria-label="选择和录制">
+      <UiButtonGroup :items="pickItems.map((item) => ({ ...item, disabled: !tab?.web }))" aria-label="选择" block @select="(mode) => startPick(mode as PickStartMode)" />
+      <p v-if="pickError" class="pop-error" role="alert">{{ pickError }}</p>
+      <p v-else-if="tab && !tab.web" class="pop-hint">这个页面上不能选元素、截图和录制。</p>
+      <div v-if="recording" class="pop-rec is-live" data-testid="popup-recording">
+        <UiDot tone="live" label="正在录制" />
+        <span class="ui-grow">录制中 <b class="pop-mono">{{ formatElapsed(recordingSeconds) }}</b></span>
+        <UiButton size="xs" data-testid="popup-record-stop" @click="stopRecording">停止</UiButton>
+      </div>
+      <button v-else type="button" class="pop-rec" :disabled="!tab?.web" data-testid="popup-record-start" @click="openSide('record')">
+        <UiDot tone="danger" />
+        <span class="ui-grow">开始录制</span>
+        <small>在侧边栏里写目标</small>
       </button>
-      <button
-        class="button"
-        data-testid="popup-tab-user-state"
-        type="button"
-        :class="{ 'is-active': activeTab === 'user-state' }"
-        @click="activeTab = 'user-state'"
-      >
-        用户状态
-      </button>
-      <button
-        class="button"
-        data-testid="popup-tab-device-emulation"
-        type="button"
-        :class="{ 'is-active': activeTab === 'device-emulation' }"
-        @click="activeTab = 'device-emulation'"
-      >
-        设备模拟
-      </button>
-    </nav>
-    <MockManagerPanel v-if="activeTab === 'mock'" />
-    <UserStatePanel v-else-if="activeTab === 'user-state'" :context="userState" />
-    <DeviceEmulationPanel v-else :context="deviceEmulation" />
-    <footer v-if="activeTab === 'mock' && mock.mockSyncMessage.value" class="footer popup-footer">
-      <span class="message">{{ mock.mockSyncMessage.value }}</span>
+    </section>
+
+    <section class="pop-toggles" aria-label="开关">
+      <UiSetRow title="Mock" data-testid="popup-mock">
+        <template #icon><UiIcon name="mock" /></template>
+        <template #sub><span data-testid="popup-mock-summary" title="规则在 DevTools 的 omem 面板「Mock」页里编辑">{{ mock.summary.value }} · 去 DevTools 里编辑</span></template>
+        <UiCheckbox
+          switch
+          :model-value="mock.state.value.on"
+          :disabled="!mock.loaded.value || mock.busy.value || !mock.state.value.totalRules"
+          aria-label="Mock 总开关"
+          data-testid="popup-mock-toggle"
+          @change="mock.setOn"
+        />
+      </UiSetRow>
+      <PopupLoginState :tab="tab" />
+      <PopupDevice :tab="tab" :cdp-on="cdp.mode.value === 'on'" />
+      <UiSetRow title="CDP 增强" sub="开启后 Chrome 顶部会出现调试提示条" divided>
+        <template #icon><UiIcon name="plug" /></template>
+        <UiCheckbox
+          switch
+          :model-value="cdp.mode.value === 'on'"
+          aria-label="CDP 增强"
+          data-testid="popup-cdp-toggle"
+          @change="(on) => cdp.setMode(on ? 'on' : 'off')"
+        />
+      </UiSetRow>
+    </section>
+
+    <footer class="pop-foot">
+      <UiButton variant="primary" class="pop-open" data-testid="popup-open-sidepanel" @click="openSide()">
+        <UiExtraIcon name="side" size="sm" />打开侧边栏
+      </UiButton>
+      <span v-if="shortcut.length" class="pop-keys" :title="`快捷键 ${shortcut.join('+')}`"><kbd v-for="key in shortcut" :key="key">{{ key }}</kbd></span>
     </footer>
+    <UiDialogHost />
   </main>
 </template>

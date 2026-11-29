@@ -1,15 +1,14 @@
 <script setup lang="ts">
+import UiButton from "../../shared/ui/UiButton.vue";
+import UiNotice from "../../shared/ui/UiNotice.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 const { clearDebuggerWarning, debuggerWarning } = useInjectedPanelContext();
 </script>
 
 <template>
-  <section v-if="debuggerWarning" class="action-panel debugger-warning">
-    <div class="action-panel-text">
-      <strong>Debugger 功能不可用</strong>
-      <span>{{ debuggerWarning }}</span>
-    </div>
-    <button class="button" type="button" @click="clearDebuggerWarning">知道了</button>
-  </section>
+  <UiNotice v-if="debuggerWarning" class="net-notice" tone="warn">
+    <strong>调试接口用不了：</strong>{{ debuggerWarning }}
+    <template #actions><UiButton size="xs" @click="clearDebuggerWarning">知道了</UiButton></template>
+  </UiNotice>
 </template>
