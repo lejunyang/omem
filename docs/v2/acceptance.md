@@ -3502,7 +3502,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | crec-3 | 点「加标记」→「在页面上指出」，在页面上点一下金额，写“这里看的是可退金额”，点「加上」 | 页面上出现红框和提示，点的那一下不触发页面；侧栏多一条蓝色的标记，带截图 | 待真机（e2e 只覆盖不指元素的标记） |
 | crec-4 | 同时开着这个页面的 DevTools，再点一次「开通」 | 侧栏计数里出现“N 个带响应体”；上传后 `read_recording(part="requests", bodies=true)` 看得到响应体 | 单元测试覆盖合并，待真机 |
 | crec-body-1 | 不开 DevTools，CDP 关闭；开始录制后发 JSON fetch、XHR、SSE 和 1 MiB JSON，停止 | fetch / XHR 有正文，SSE 无正文，大 JSON 有截断标记；正文经遮盖；带正文计数只算一份 | 单元测试与无头 Chromium e2e 通过 |
-| crec-body-2 | 已打开页面开始录制，录制中换页、从它打开新标签页；两种新文档在解析 HTML 时立即发 JSON fetch 和 XHR；停止后再发 fetch，接着录；worker 回收后继续 | 首屏 XHR 在开关回包前 send 也能采正文；未初始化时有界保留监听，确认后按当前连续录制区间筛选；明确未录的请求不补采；没录时零采集 clone，停止清理监听与在读正文；醒来恢复区间起点、录制与最近请求 | 单元测试与无头 Chromium e2e 通过（含解析时首批请求、worker stopped → running） |
+| crec-body-2 | 已打开页面开始录制，录制中换页、从它打开新标签页；两种新文档在解析 HTML 时立即发 JSON fetch 和 XHR；停止后再发 fetch，接着录；worker 回收后继续 | 首屏 fetch / XHR 早于开关回包也能采正文；待确认共用最多 128 项、五秒的队列，fetch 每份预留 512 KiB、合计 4 MiB，立即限量读克隆，XHR 不提前复制正文；确认开启后按当前区间上报，关闭或超时释放且不补采；已确认关闭时零采集 clone，停止清理监听与在读正文；醒来恢复区间起点、录制与最近请求 | 单元测试与无头 Chromium e2e 通过（含解析时首批请求、worker stopped → running） |
 | crec-body-3 | Mock fetch / XHR 同时录制；再由 DevTools 交同一请求正文；伪造坏形状或超长事件 | 页面和录制都取 Mock 后的正文，扩展标出 responseMocked；DevTools 正文优先，请求和带正文计数不重复；坏事件丢弃 | 单元测试与无头 Chromium e2e 通过 |
 | crec-5 | 点「停止」，点两次某一步的 ✕，选一个关注，点「整理成技能」 | 那一步消失；上传后侧栏显示“已交给助手整理成技能”和链接，打开是那个关注的对话，里面有“我录好了要教你的操作（录制 rec…，在我自己的 Chrome 里…）”；扩展里的录制清空 | 接口测试覆盖消息和关注，侧栏上传待真机 |
 | crec-6 | 助手照 skill-from-recording 整理 | 它读到的步骤带标记“备注（指着「…」）：…”，不再问标记说明过的地方；技能的 `recording/requests.md` 里令牌是占位 | 待验（真实模型） |
