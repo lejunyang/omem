@@ -1,14 +1,14 @@
 import type { MockScriptInput, MockScriptOutput } from "./shared/mock-script";
 
 interface RunMockScriptMessage {
-  type: "advanced-network:run-mock-script";
+  type: "omem-mock:run-script";
   id: string;
   script: string;
   input: MockScriptInput;
 }
 
 interface SandboxResponseMessage {
-  type: "advanced-network:mock-script-ready" | "advanced-network:mock-script-result";
+  type: "omem-mock:script-ready" | "omem-mock:script-result";
   id: string;
   ok: boolean;
   result?: MockScriptOutput;
@@ -27,7 +27,7 @@ const pendingRequests = new Map<
 >();
 
 chrome.runtime.onMessage.addListener((message: RunMockScriptMessage, _sender, sendResponse) => {
-  if (message.type !== "advanced-network:run-mock-script") {
+  if (message.type !== "omem-mock:run-script") {
     return false;
   }
 
@@ -48,14 +48,14 @@ window.addEventListener("message", (event: MessageEvent<SandboxResponseMessage>)
     return;
   }
 
-  if (message?.type === "advanced-network:mock-script-ready") {
+  if (message?.type === "omem-mock:script-ready") {
     sandboxReady = true;
     sandboxReadyResolver?.();
     sandboxReadyResolver = null;
     return;
   }
 
-  if (message?.type !== "advanced-network:mock-script-result") {
+  if (message?.type !== "omem-mock:script-result") {
     return;
   }
 
@@ -79,7 +79,7 @@ async function runInSandbox(message: RunMockScriptMessage): Promise<{
     const timeoutId = window.setTimeout(() => {
       pendingRequests.delete(message.id);
       resolve({
-        type: "advanced-network:mock-script-result",
+        type: "omem-mock:script-result",
         id: message.id,
         ok: false,
         error: "Mock script execution timed out."
@@ -117,14 +117,14 @@ async function waitForSandboxWindow(): Promise<Window> {
       reject(new Error("Mock sandbox iframe did not load."));
     }, SANDBOX_TIMEOUT_MS);
     const pingIntervalId = window.setInterval(() => {
-      sandbox.contentWindow?.postMessage({ type: "advanced-network:mock-script-ping" }, "*");
+      sandbox.contentWindow?.postMessage({ type: "omem-mock:script-ping" }, "*");
     }, 50);
     sandboxReadyResolver = () => {
       window.clearTimeout(timeoutId);
       window.clearInterval(pingIntervalId);
       resolve();
     };
-    sandbox.contentWindow?.postMessage({ type: "advanced-network:mock-script-ping" }, "*");
+    sandbox.contentWindow?.postMessage({ type: "omem-mock:script-ping" }, "*");
   });
 
   return sandbox.contentWindow;

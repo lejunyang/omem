@@ -229,7 +229,7 @@ export function useDeviceEmulationContext(options: UseDeviceEmulationContextOpti
       profileId: selectedProfile.value.id
     });
     const response = await sendMessageSafely({
-      type: "advanced-network:set-device-emulation",
+      type: "omem-device:set",
       tabId,
       profile: selectedProfile.value,
       settings: nextSettings,
@@ -249,7 +249,7 @@ export function useDeviceEmulationContext(options: UseDeviceEmulationContextOpti
       return;
     }
     const response = await sendMessageSafely({
-      type: "advanced-network:disable-device-emulation",
+      type: "omem-device:disable",
       tabId
     });
     handleResponse(response, response?.uaRecoveryRequired ? "设备模拟已关闭，UA 请求头可能需要刷新页面后恢复。" : "设备模拟已关闭。");
@@ -265,7 +265,7 @@ export function useDeviceEmulationContext(options: UseDeviceEmulationContextOpti
       return;
     }
     const response = await sendMessageSafely({
-      type: "advanced-network:get-device-emulation-state",
+      type: "omem-device:get-state",
       tabId
     });
     if (!response?.ok) {

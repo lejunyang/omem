@@ -3,25 +3,26 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { importFieldsForDemo } from "../shared/demo";
 import type { RecordingTarget } from "../shared/omem-client";
 import { stepTitle } from "../shared/recording";
+import type { PageStatus } from "./pages";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
 import { type TabChoice, useRecording } from "./use-recording";
 
-// 侧栏的「录制」：说要教什么、选标签页、开始；录的时候步骤一条条出现，可以加标记、删步骤；
-// 停下后选“整理成技能”（交给助手）或“只保存”，上传给 omem。录制的数据在后台和 IndexedDB 里，关掉侧栏不丢。
+// 侧边栏的「录制」页：说要教什么、选标签页、开始；录的时候步骤一条条出现，可以加标记、删步骤；
+// 停下后选“整理成技能”（交给助手）或“只保存”，上传给 omem。录制的数据在后台和 IndexedDB 里，关掉侧边栏不丢。
 // 演示中（shared/demo.ts）停下后只有“记进演示”：录制带上 demoId，演示结束时和别的材料一起整理。
 
 const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
 const demoCurrent = props.demo.current;
-const emit = defineEmits<{ recording: [live: boolean] }>();
+const emit = defineEmits<{ status: [status: PageStatus] }>();
 const rec = useRecording();
 const { session, items, isRecording, notice, pointing, pointed, now, loading } = rec;
 
-// 告诉侧栏是不是正在录（标签上的红点；打开侧栏时正在录就切到这一页）
+// 告诉壳是不是正在录（导航上的红点；打开侧边栏时正在录就切到这一页，见 pages.ts 的 preferWhenLive）
 watch(
   () => [loading.value, isRecording.value] as const,
   ([pending, live]) => {
-    if (!pending) emit("recording", live);
+    if (!pending) emit("status", { live });
   },
   { immediate: true }
 );
@@ -190,7 +191,7 @@ const kindLabel: Record<string, string> = { click: "点击", input: "填写", su
         点击、填写、提交和打开的页面都会记下，每步截一张可视区；从这个页面打开的新标签页一起录。密码、验证码、卡号一类的输入框只记“填了”，不记内容；请求里的 cookie、令牌换成占位。
         请求默认只有地址、状态和请求体；同时开着这个页面的 DevTools，还会记下响应体。
       </p>
-      <p v-if="notice" class="basket-notice">
+      <p v-if="notice" class="side-notice">
         <span>{{ notice }}</span>
       </p>
       <button class="button button-primary rec-start" type="button" :disabled="tabId === null" data-testid="record-start" @click="start">
@@ -221,7 +222,7 @@ const kindLabel: Record<string, string> = { click: "点击", input: "填写", su
         <button class="button" type="button" data-testid="record-mark" @click="openMark">加标记</button>
         <button class="button button-ghost" type="button" title="把当前显示的标签页也加进这次录制" @click="addCurrentTab">也录当前标签页</button>
       </div>
-      <p v-if="notice" class="basket-notice">{{ notice }}</p>
+      <p v-if="notice" class="side-notice">{{ notice }}</p>
 
       <div v-if="marking && isRecording" class="rec-mark">
         <textarea v-model="note" class="filter-input rec-textarea" rows="2" placeholder="这里看的是……（例如：这里看的是可退金额，大于 0 才能开通）" data-testid="record-mark-note" />
@@ -264,7 +265,7 @@ const kindLabel: Record<string, string> = { click: "点击", input: "填写", su
       </ol>
 
       <footer v-if="!isRecording" class="composer rec-upload">
-        <p v-if="demoCurrent" class="demo-send-note">记进演示「{{ demoCurrent.goal }}」，演示结束时和拾取、飞书消息一起整理。</p>
+        <p v-if="demoCurrent" class="demo-send-note">记进演示「{{ demoCurrent.goal }}」，演示结束时和在页面上选的内容、飞书消息一起整理。</p>
         <select v-else-if="targets.length" v-model="target" class="preset-select rec-target" title="整理的消息发到哪里" aria-label="接着哪件事">
           <option value="">新对话</option>
           <optgroup v-if="targets.some((t) => t.kind === 'context')" label="关注（发到它的对话）">

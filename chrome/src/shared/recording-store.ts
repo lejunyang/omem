@@ -1,6 +1,6 @@
 import type { RecordedRequest, RecordedStep, RecordingSession } from "./recording";
 
-// 录制存扩展自己的 IndexedDB（同拾取篮）：一次录制可能有上千个请求和几十张截图，chrome.storage 放不下。
+// 录制存扩展自己的 IndexedDB（同「选择」记下的内容）：一次录制可能有上千个请求和几十张截图，chrome.storage 放不下。
 // 后台写，侧栏读（同一个扩展源）。service worker 随时可能被回收，所以每个事件都直接写进库，
 // 内存里只缓存当前录制的元信息，醒来时从这里读回。同一时间只有一次录制。
 

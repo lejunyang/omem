@@ -113,14 +113,14 @@ runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context) => {
     await installDevtoolsPanelHarness(page);
     await page.goto(chrome.runtime.getURL("panel.html"));
     await page.evaluate(() => {
-      window.__advancedNetworkHarness.emitRequest("https://example.com/api/a");
-      window.__advancedNetworkHarness.emitNavigated("https://example.com/");
+      window.__omemHarness.emitRequest("https://example.com/api/a");
+      window.__omemHarness.emitNavigated("https://example.com/");
     });
     const recordsAfterClear = await page.getByTestId("request-row").count();
     await page.getByLabel("保留日志").check();
     await page.evaluate(() => {
-      window.__advancedNetworkHarness.emitRequest("https://example.com/api/b");
-      window.__advancedNetworkHarness.emitNavigated("https://example.com/next");
+      window.__omemHarness.emitRequest("https://example.com/api/b");
+      window.__omemHarness.emitNavigated("https://example.com/next");
     });
     const recordsAfterPreserve = await page.getByTestId("request-row").count();
     return {

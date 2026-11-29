@@ -343,7 +343,7 @@ describe("resource-search", () => {
   });
 
   it("recognizes resource search messages", () => {
-    expect(isResourceSearchMessage({ type: "advanced-network:resource-search-search", tabId: 1 })).toBe(true);
-    expect(isResourceSearchMessage({ type: "advanced-network:unknown" })).toBe(false);
+    expect(isResourceSearchMessage({ type: "omem-resources:search", tabId: 1 })).toBe(true);
+    expect(isResourceSearchMessage({ type: "omem-resources:unknown" })).toBe(false);
   });
 });

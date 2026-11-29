@@ -7,7 +7,7 @@ manifest.json
   └─ devtools_page: devtools.html
 
 devtools.html/devtools.ts
-  └─ chrome.devtools.panels.create("高级网络", ...)
+  └─ chrome.devtools.panels.create("omem", ...)
 
 panel.html/panel.ts/App.vue
   ├─ chrome.devtools.network.getHAR()
@@ -23,7 +23,7 @@ test-page.html/test-page.ts
 ## 数据流
 
 1. DevTools 打开后加载 `devtools.html`。
-2. `devtools.ts` 创建「高级网络」面板。
+2. `devtools.ts` 创建「omem」面板。
 3. 面板初始化时通过 `getHAR()` 读取已有请求。
 4. 面板监听 `onRequestFinished` 捕获后续请求。
 5. 请求被归一化为 `NetworkRecord`。
