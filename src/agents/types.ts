@@ -83,6 +83,8 @@ export type AgentRequest = {
    * omem's own tools are still checked on every call.
    */
   fullAccess?: boolean;
+  /** This run matched the per-backend full-access setting. */
+  backendFull?: boolean;
   /** Host decision on ACP mutation requests, independent of the selected backend mode. */
   acpWritable?: boolean;
   env?: Record<string, string>;
@@ -121,13 +123,17 @@ export type AgentProbe = {
   options: { id: string; category: string | null; current: string | null; values: string[] }[];
   /** Effort levels per model: agents (traex) offer reasoning effort only once a model that has it is selected. */
   effortsByModel?: Record<string, string[]>;
+  /** Display names reported by the backend, keyed by the offered model ID. */
+  modelNames?: Record<string, string>;
   /** What the agent says about each model in its list (description, `_meta`): limits a provider tells there reach the chooser this way. */
   modelNotes?: Record<string, string>;
 };
 /** Why a run failed; used to decide whether a fallback backend/model is worth trying. */
 /** `catalog`: the agent listed fewer models or thinking levels than it is known to have (acp.ts openAcp): openAcp tries fresh sessions itself; the runner does not move a named run elsewhere for it. */
-export type AgentFailureKind = "queue" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
+export type AgentFailureKind = "queue" | "unavailable" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
 export type AgentResult = {
+  /** Actual model ID when confirmed by the backend. */
+  model?: string;
   /** Latest measured context occupancy, not cumulative billed tokens. */
   contextUsage?: { used: number; size: number };
   /** Everything the agent said this turn, narration between tool calls included. */
@@ -173,13 +179,14 @@ export function replyFromSegments(segments: string[]): string | undefined {
   return last.length < 80 ? `${parts[parts.length - 2]}\n\n${last}` : last;
 }
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
-export function agentRunError(message: string, kind: AgentFailureKind, queued = false): Error & { kind: AgentFailureKind; queued: boolean } {
-  const e = new Error(message) as Error & { kind: AgentFailureKind; queued: boolean; name: string };
+export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {
+  const e = new Error(message) as Error & { kind: AgentFailureKind; queued: boolean; name: string; model?: string };
   e.name = "AgentRunError";
   e.kind = kind;
   e.queued = queued;
+  e.model = model;
   return e;
 }
-export function isAgentRunError(e: unknown): e is Error & { kind: AgentFailureKind; queued?: boolean } {
+export function isAgentRunError(e: unknown): e is Error & { kind: AgentFailureKind; queued?: boolean; model?: string } {
   return e instanceof Error && (e as { name?: string }).name === "AgentRunError";
 }

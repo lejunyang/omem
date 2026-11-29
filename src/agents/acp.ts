@@ -6,12 +6,12 @@ import { Readable } from "node:stream";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { archiveSession } from "./session-archive.ts";
-import { requireReviewModel, resolveModelOption } from "./models.ts";
+import { resolveModelChoice, resolveModelOption } from "./models.ts";
 import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf } from "./sandbox.ts";
-import { isQuotaMessage } from "./capacity.ts";
+import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
 import { keyEnv } from "../core/ai-keys.ts";
@@ -59,17 +59,6 @@ function optionNames(option: SessionConfigOption): Map<string, string> {
   }
   return out;
 }
-/** A model by its value first, then by the name shown for it. */
-function resolveModelChoice(typed: string, values: string[], names: Map<string, string>, excluded?: readonly string[]) {
-  const byValue = resolveModelOption(typed, values);
-  const name = byValue.matched ? null : resolveModelOption(typed, [...names.keys()]);
-  const chosen = name?.matched ? { value: names.get(name.value)!, matched: true } : byValue;
-  if (chosen.matched && excluded?.length) {
-    requireReviewModel(chosen.value, excluded);
-    for (const [label, id] of names) if (id === chosen.value) requireReviewModel(label, excluded);
-  }
-  return chosen;
-}
 
 /**
  * What the agent tells about each model besides its id: the entry's description and `_meta` (a
@@ -110,6 +99,7 @@ export type AcpOpenOptions = {
   allowWrites?: boolean;
   modes?: string[];
   fullAccess?: boolean;
+  backendFull?: boolean;
   acpWritable?: boolean;
   env?: Record<string, string>;
   /** Continue an earlier agent session (resume, or load when only that is offered). */
@@ -555,22 +545,33 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     }
     touch();
     // Permission mode: prefer the role's choice when the agent offers it.
-    const modes = session.modes?.availableModes ?? [];
-    const full = opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes.map((m) => m.id)) : undefined;
-    if (opts.fullAccess && !opts.probe && !taken) emit({ type: "status", text: full ? `完全访问：${full}（${opts.ownSandbox || accountOf(profile) ? "后端自己的沙箱和审批关了，边界是 omem 的沙箱" : "命令不进沙箱、不审批"}）` : "这个后端没有完全访问模式，仍按沙箱和审批运行" });
+    let options = session.configOptions ?? [];
+    const modeOption = options.find(o => o.category === "mode");
+    const optionFull = opts.backendFull && !opts.probe && modeOption ? pickMode(["full-access"], optionValues(modeOption)) : undefined;
+    const modes = (session.modes?.availableModes ?? []).map(m => m.id);
+    const currentMode = optionFull ? modeOption?.currentValue : session.modes?.currentModeId;
+    const full = optionFull ?? (opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes) : undefined);
+    if (opts.fullAccess && !opts.probe && !taken) emit({ type: "status", text: full ? `完全访问：${full}（后端自己的审批已关闭，omem 的权限和操作规则照常生效）` : "这个后端没有完全访问模式，仍按沙箱和审批运行" });
     // Claude Code's auto mode checks each action on Anthropic's servers: on a third party's key that check
     // is unreachable and every action needing it is refused ("Classifier unavailable"). Ask as default does.
-    const picked = full ?? pickMode(opts.modes ?? [], modes.map((m) => m.id));
-    const noAuto = !!profile.keyModels && (picked ?? session.modes?.currentModeId) === "auto";
-    const wanted = noAuto ? pickMode(["default"], modes.map((m) => m.id)) ?? picked : picked;
-    if (wanted && session.modes?.currentModeId !== wanted) await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
-    let options = session.configOptions ?? [];
+    const picked = full ?? pickMode(opts.modes ?? [], modes);
+    const noAuto = !!profile.keyModels && (picked ?? currentMode) === "auto";
+    const wanted = noAuto ? pickMode(["default"], modes) ?? picked : picked;
+    if (wanted && currentMode !== wanted) {
+      if (optionFull && modeOption) {
+        const reply = await Promise.race([connection.setSessionConfigOption({ sessionId, configId: modeOption.id, value: wanted }), failed]);
+        options = reply.configOptions ?? options;
+      } else await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
+    }
     const agentName = init.agentInfo?.name ?? profile.command;
     if (opts.probe) {
       const effortsByModel = await probeEfforts(connection, sessionId, options, failed);
+      const modelOption = options.find(isModelOption);
+      const names = modelOption ? optionNames(modelOption) : new Map((session.models?.availableModels ?? []).flatMap(m => m.name ? [[m.name, m.modelId] as const] : []));
+      const modelNames = Object.fromEntries([...names].map(([name, id]) => [id, name]));
       const probe = {
         agent: `${init.agentInfo?.name ?? profile.command} ${init.agentInfo?.version ?? ""}`.trim(),
-        modes: modes.map((m) => m.id),
+        modes,
         options: [
           ...options.map((o) => ({ id: o.id, category: (o as { category?: string }).category ?? null, current: (o as { currentValue?: string }).currentValue ?? null, values: optionValues(o) })),
           ...(!options.some(isModelOption) && session.models?.availableModels?.length
@@ -578,6 +579,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             : []),
         ],
         ...(effortsByModel ? { effortsByModel } : {}),
+        ...(Object.keys(modelNames).length ? { modelNames } : {}),
         ...(() => {
           const notes = modelNotes(options.find(isModelOption), session.models?.availableModels);
           return Object.keys(notes).length ? { modelNotes: notes } : {};
@@ -590,8 +592,15 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // got a cut-down catalog: not “this agent has no such model / level”, but “not right now” (see openAcp).
     // The model and level the session itself says it is on (“model[level]” or “model/level”), which is how one
     // started on a launch-time config shows them when its catalog lists neither.
-    const onNow = /^(.*?)(?:\[([^\]]+)\]|\/([^/]+))?$/.exec(session.models?.currentModelId ?? "");
-    const levelNow = onNow?.[2] ?? onNow?.[3] ?? null;
+    const currentId = session.models?.currentModelId ?? "";
+    const modelOption = options.find(isModelOption);
+    const offeredIds = modelOption ? optionValues(modelOption) : (session.models?.availableModels ?? []).map(m => m.modelId);
+    const suffix = offeredIds.includes(currentId) ? null : /^(.*?)(?:\[([^\]]+)\]|\/([^/]+))$/.exec(currentId);
+    const level = suffix?.[2] ?? suffix?.[3];
+    const efforts = options.filter(o => o.category === "thought_level" || /effort|reasoning/.test(o.id)).flatMap(optionValues);
+    const levelNow = level && (efforts.includes(level) || levelKnown && profile.effort === level || probes?.effortsFor(known, suffix![1]).includes(level)) ? level : null;
+    const currentModel = levelNow ? suffix![1] : currentId;
+    let selectedModel = (modelOption as { currentValue?: string } | undefined)?.currentValue || currentModel || undefined;
     const cutDown = (key: "model" | "effort", value: string, offered: string[]) => {
       if (opts.tolerateCatalog || !probes || !known || known.error) return;
       const usual = key === "model" ? known.models ?? [] : probes.effortsFor(known, profile.model);
@@ -657,10 +666,11 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           continue;
         }
         if (session.models.currentModelId !== chosen.value) await Promise.race([connection.extMethod("session/set_model", { sessionId, modelId: chosen.value }), failed]);
+        selectedModel = chosen.value;
         if (chosen.value !== value) emitSetup({ type: "status", text: `模型名按 ${value} 匹配为 ${chosen.value}` });
         continue;
       }
-      if (!option && key === "effort" && levelNow === value && (!profile.model || onNow?.[1] === ((options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue ?? onNow?.[1]))) {
+      if (!option && key === "effort" && levelNow === value && (!profile.model || currentModel === ((options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue ?? currentModel))) {
         // Started on this level (the launch-time config): nothing to choose, though the agent lists no levels now.
         emitSetup({ type: "status", text: `思考强度 ${value} 已在启动时指定（后端这次没有列出思考强度）` });
         continue;
@@ -680,10 +690,14 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         emitSetup({ type: "status", text: `该 Agent 没有 ${value}，可选：${values.join(", ")}；用它的默认${key === "model" ? "模型" : "思考强度"}` });
         continue;
       }
+      if (key === "model") selectedModel = chosen.value;
       if ((option as { currentValue?: string }).currentValue === chosen.value) continue;
       const reply = await Promise.race([connection.setSessionConfigOption({ sessionId, configId: option.id, value: chosen.value }), failed]);
       options = reply.configOptions ?? options;
     }
+    selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || selectedModel;
+    profile = { ...profile, model: profile.keyModels ? profile.model : selectedModel ?? profile.model };
+    if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
     opts.signal?.removeEventListener("abort", onSetupAbort);
@@ -716,6 +730,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
+        const unavailable = opts.app && queueUnavailableReason(opts.app, profile);
+        if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
         emit = turnEmit;
@@ -732,7 +748,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const idleError = () =>
           gotOutput
             ? agentRunError(`Agent 超过 ${Math.round(profile.idleTimeoutMs / 1000)} 秒没有任何活动，已停止`, "idle")
-            : agentRunError(`模型 ${Math.round(profile.idleTimeoutMs / 1000)} 秒内没有开始回答（可能在服务端排队），已停止`, "queue", true);
+            : agentRunError(`模型 ${Math.round(profile.idleTimeoutMs / 1000)} 秒内没有开始回答（可能在服务端排队），已停止`, "queue", true, profile.model);
         // Two budgets: ordinary idle (any update resets it) and a separate, usually longer
         // cap for time spent in the provider queue. Queue events pause the idle watchdog.
         let idleW = idleWatchdog(profile.idleTimeoutMs, () => {
@@ -750,6 +766,17 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         let entered = false;
         let queuedAt = 0;
         let lastPosition: number | undefined;
+        const queuePolicy = opts.app ? queuePolicyOf(opts.app, profile) : {};
+        const queueBudget = queuePolicy.maxWaitSeconds === undefined ? opts.queueTimeoutMs : queuePolicy.maxWaitSeconds * 1000;
+        const abandonQueue = () => {
+          queueW?.close();
+          promptQueue = null;
+          const text = `${profile.name ?? profile.id} · ${profile.model ?? "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
+          if (opts.app) noteQueueAbandoned(opts.app, profile);
+          emit({ type: "status", text });
+          fail(agentRunError(text, "queue", true, profile.model));
+          close();
+        };
         promptQueue = {
           enter(position) {
             // Time in the provider queue is not idleness: only the queue budget (if any) applies.
@@ -760,12 +787,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             lastPosition = position;
             if (first) {
               queuedAt = Date.now();
-              if (!queueW && opts.queueTimeoutMs && opts.queueTimeoutMs > 0) {
-                queueW = idleWatchdog(opts.queueTimeoutMs, () => {
-                  fail(agentRunError(`排队超过 ${Math.round(opts.queueTimeoutMs! / 60000)} 分钟仍未开始，已停止`, "queue", true));
-                  close();
-                });
+              if (!queueW && queueBudget && queueBudget > 0) {
+                queueW = idleWatchdog(queueBudget, abandonQueue);
               }
+            }
+            if (position !== undefined && queuePolicy.maxPosition !== undefined && position > queuePolicy.maxPosition) {
+              abandonQueue();
+              return;
             }
             emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…` });
           },
@@ -804,7 +832,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (STREAM_QUOTA_NOTICE.test(last)) throw agentRunError(last, "quota");
           const codexError = codexErrorReply(last);
           if (codexError) throw codexError;
-          return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage };
+          return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
         } finally {
           endCommandTurn?.();
           idleW.close();
@@ -931,7 +959,7 @@ export async function cleanupAcpSession(profile: AgentProfile, sessionId: string
 /** One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). */
 export async function runAcp(profile: AgentProfile, req: AgentRequest & { app?: App }, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   const host = req.hostSlot && req.runId && !req.probe ? { runId: req.runId, slot: req.hostSlot } : undefined;
-  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, host }, emit);
+  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, host }, emit);
   try {
     if (req.probe) return { text: "", stopReason: "probe", agent: handle.agent, probe: handle.probe };
     if (req.signal?.aborted) throw new Error("CANCELLED");
@@ -955,7 +983,7 @@ const MODE_ALIASES: Record<string, string[]> = {
   default: ["default", "normal", "code"],
   acceptEdits: ["acceptEdits", "accept-edits", "auto_edit", "autoEdit", "auto-edit"],
   auto: ["auto", "agent", "act"],
-  // No sandbox and no approvals; only when the owner turned on 完全访问 for the run.
+  // The backend's full-access mode, selected by the host for this run.
   "full-access": ["agent-full-access", "full-access", "bypassPermissions", "bypass_permissions", "danger-full-access", "yolo"],
 };
 export function pickMode(wanted: string[], available: string[]) {

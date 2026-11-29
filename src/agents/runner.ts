@@ -1,4 +1,4 @@
-import { waitForPolicy, groupPick, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
+import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { guardUrlNow } from "../remote/browser-guard.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
@@ -29,7 +29,7 @@ import { runBackend } from "./dispatch.ts";
 import { backgroundTurn } from "./background-sessions.ts";
 import { backendAvailable } from "./availability.ts";
 import { NetworkUnavailableError, networkReason, refreshForRun } from "./network-policy.ts";
-import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil } from "./capacity.ts";
+import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, ModelUnavailableError, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
 import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
@@ -430,6 +430,7 @@ export type PreparedRun = {
   modes: string[];
   /** Commands outside the backend's sandbox, no approvals (see prepareRun). */
   fullAccess: boolean;
+  backendFull: boolean;
   label: string;
   /** The memories behind the preferences and experience in `system` (passive recall leaves them out). */
   lessonIds: string[];
@@ -675,6 +676,8 @@ export function prepareRun(
   const accessMode = runAccess(reconciling ? "per-role" : app.config.agents.fullAccess, {
     owner: userId === OWNER && !input.shadow && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead, guest: guestTurn, box: isolation.box, allowWrites, legacyFull,
   });
+  const acpBackend = profile.transport === "acp" || (profile.transport === "doubao-cli" && doubaoFeatures(profile).acp);
+  const backendFull = acpBackend && allowWrites && !guestTurn && !input.shadow && app.config.agents.backendFullAccess.includes(sourceOf(profile));
   const memorySpaces = spacesWithCapability(app, userId, "memories.view");
   const guide = spaceGuide(app, space.id).trim();
   // A coding run (a round, its reviews and helpers) also gets what its repositories say about themselves.
@@ -746,6 +749,8 @@ export function prepareRun(
     isolation,
     workspace,
     ...accessMode,
+    fullAccess: accessMode.fullAccess || backendFull,
+    backendFull,
     profile,
     capabilities,
     tools,
@@ -865,7 +870,8 @@ export function breakdownKind(e: unknown): "crash" | "transient" | null {
 export function noteBreakdown(app: App, p: AgentProfile, e: unknown, emit: (e: AgentEvent) => void) {
   const kind = breakdownKind(e) ?? (isAgentRunError(e) && e.kind === "queue" ? "queue" : null);
   if (!kind) return;
-  const said = noteFailure(app, p, kind, (e as Error).message);
+  const failedProfile = kind === "queue" && isAgentRunError(e) && e.model ? { ...p, model: e.model } : p;
+  const said = noteFailure(app, failedProfile, kind, (e as Error).message);
   if (said) emit({ type: "status", text: said });
 }
 
@@ -901,7 +907,7 @@ export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, ow
 /** Whether a failure is worth retrying on a fallback backend/model. */
 export function isRetryableAgentError(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
-  if (isAgentRunError(e)) return e.kind === "queue" || e.kind === "rate-limit" || e.kind === "quota" || e.queued === true;
+  if (isAgentRunError(e)) return e.kind === "queue" || e.kind === "unavailable" || e.kind === "rate-limit" || e.kind === "quota" || e.queued === true;
   return isQuotaMessage(e.message) || /rate.?limit|too many requests|429|capacity|overloaded|busy|try again later|resource.*(exhaust|unavailable)|排队/i.test(e.message);
 }
 
@@ -980,13 +986,16 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   input = { ...input, ...executionArgs(execution) };
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
-  const tierProfiles = coding ? (["cheap", "standard", "strong"] as const).map(tier => {
-    const pick = groupPick(app, tier, scope);
+  const tiers = ["cheap", "standard", "strong"] as const;
+  // Capability comes from every configured member, regardless of its current availability.
+  const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];
+  const meetsFloor = coding ? (await import("./code-recovery.ts")).codingCandidateFloor(resolveRunProfile(app, { ...input, actor }), tierMembers) : (_profile: AgentProfile) => true;
+  const tierProfiles = coding ? tiers.map(tier => {
+    const pick = groupPick(app, tier, scope, false, meetsFloor);
     if (!pick) return undefined;
     try { return resolveRunProfile(app, { actor, profileId: pick.profile, model: pick.model, effort: pick.effort }); }
     catch { return undefined; }
   }) : [];
-  const meetsFloor = coding ? (await import("./code-recovery.ts")).codingCandidateFloor(resolveRunProfile(app, { ...input, actor }), tierProfiles) : (_profile: AgentProfile) => true;
   if (coding?.resumeAI && input.resumeSessionId) {
     const { profile, model, effort } = coding.resumeAI;
     const resumed = { profileId: profile, model, effort };
@@ -1237,8 +1246,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         slot = await acquire(app, retry || (coding || pinned) && i === 0 ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, onWait: (text) => emit({ type: "status", text }) });
       } catch (e) {
         if (i === 0) revokeToolToken(base.token);
-        if (coding && !input.signal?.aborted && isBackendDown(e) && i < chain.length - 1) {
-          leftBecause = { busy: false, untouched: true, why: (e as Error).message, first: i === 0 };
+        if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {
+          leftBecause = { busy: e instanceof ModelUnavailableError, untouched: true, why: (e as Error).message, first: i === 0 };
           await reorder(i + 1, (e as Error).message);
           continue;
         }
@@ -1289,6 +1298,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
           modes: prep.modes,
           fullAccess: prep.fullAccess,
+          backendFull: prep.backendFull,
           acpWritable: prep.acpWritable,
           signal: input.signal,
           mcp: prep.mcp,
@@ -1338,7 +1348,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           result = { text: "", stopReason: "end_turn", agent: prep.profile.name ?? prep.profile.id };
         }
         revokeToolToken(prep.token);
-        clearDown(app, prep.profile);
+        clearDown(app, prep.profile, result.model ?? prep.profile.model);
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {
         revokeToolToken(prep.token);
@@ -1350,7 +1360,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         // stream cut off): another one takes over even midway, told what this attempt already wrote.
         const down = !busy && isBackendDown(e);
         const resumeLost = !!requestedSession && !attemptSession && e instanceof Error && /(?:session|thread|会话).*(?:not found|does not exist|no rollout|missing|不存在|找不到)|no (?:session|thread|rollout)/i.test(e.message);
-        if (coding && !retry && !input.signal?.aborted && (down || resumeLost || (busy && !!(attemptSession || requestedSession)))) {
+        if (coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
           emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
           i--;

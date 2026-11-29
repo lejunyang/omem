@@ -925,7 +925,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       const p = specs.find((x) => x.id === l.profile);
       return p && l.model && l.perDay !== undefined ? [{ profile: l.profile, model: l.model, perDay: l.perDay, used: c.usedToday(app, { ...p, model: l.model }) }] : [];
     });
-    return { now: c.loadReport(app), recent: c.recentStats(app), outOfQuota: c.outOfQuotaList(app), quota, daily };
+    return { now: c.loadReport(app), recent: c.recentStats(app), outOfQuota: c.outOfQuotaList(app), quota, daily, queue: c.queueReport(app) };
   });
   // Read the plan limits of every account now (Codex app-server, Claude /usage).
   server.post("/api/agents/quota/refresh", async () => {

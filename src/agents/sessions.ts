@@ -10,7 +10,7 @@ import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun 
 import { all, one } from "../core/db.ts";
 import { backendAvailable } from "./availability.ts";
 import { hostToldOwner } from "./code-chain.ts";
-import { clearDown, downReason, excluded, holdForRun } from "./capacity.ts";
+import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
 import { truncate, localStamp, now } from "../core/util.ts";
@@ -503,7 +503,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     const use = selectedCredential(p);
     return `${p.id}|${label}|${cwd}|${p.model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
   };
-  const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.acpWritable ? "|write" : ""}`;
+  const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
   const cloudKey = (selected: typeof prep) => selected.capabilities.omemAccess === "http"
     ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
   const sessionKey = keyOf(prep) + cloudKey(prep);
@@ -655,7 +655,7 @@ ${WAKE_NOTE}`
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
   let firstReplacement: AgentProfile | undefined;
-  if (prep.profile.transport !== "acp" && !avoidPrimary) {
+  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile))) {
     // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
     try {
       checkAccount(prep);
@@ -676,7 +676,7 @@ ${WAKE_NOTE}`
             ...turnMessage(prep, !resume),
             workspace: prep.workspace, ownSandbox: prep.isolation.box, allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
             modes: prep.modes,
-            fullAccess: prep.fullAccess, acpWritable: prep.acpWritable,
+            fullAccess: prep.fullAccess, backendFull: prep.backendFull, acpWritable: prep.acpWritable,
             signal: ctx.signal,
             mcp: prep.mcp,
             extraMcp: prep.extraMcp,
@@ -730,8 +730,8 @@ ${WAKE_NOTE}`
   let mode: TurnResult["mode"] = "fresh";
   let curPrep = prep;
   let answer: string | null = null;
-  const usable = (i: number) => avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
-    : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p));
+  const usable = (i: number) => !queueUnavailableReason(app, queueProfileOf(app, chain[i])) && (avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
+    : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p)));
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
   if (firstFailure && !hasNext(0)) {
@@ -780,7 +780,7 @@ ${WAKE_NOTE}`
             ...turnMessage(curPrep, true, carry),
             workspace: curPrep.workspace, ownSandbox: curPrep.isolation.box, allowWrites: curPrep.allowWrites, doubaoPermission: curPrep.doubaoPermission,
             modes: curPrep.modes,
-            fullAccess: curPrep.fullAccess, acpWritable: curPrep.acpWritable,
+            fullAccess: curPrep.fullAccess, backendFull: curPrep.backendFull, acpWritable: curPrep.acpWritable,
             signal: ctx.signal,
             mcp: curPrep.mcp,
             persistSession: member,
@@ -806,7 +806,7 @@ ${WAKE_NOTE}`
             app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
             cleanup: await sessionCleanup(app, profile, { cwd, runId: ctx.run.id, persistSession: true }, emit),
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
-            allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess,
+            allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
           }, emit);
           const session = { threadId, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true };
@@ -874,7 +874,7 @@ ${WAKE_NOTE}`
         answer = replyOf(r);
         done = true;
         afterTurn(app, curPrep.profile);
-        clearDown(app, curPrep.profile);
+        clearDown(app, curPrep.profile, r.model ?? curPrep.profile.model);
         if (step > 0) {
           const used = curPrep.profile;
           // Not pinned by the owner: the next turns continue on the backend that answered.
@@ -938,6 +938,11 @@ ${WAKE_NOTE}`
     } finally { networkAttempt?.close(); }
   }
   // The live session keeps curPrep's token (retargeted on reuse); non-live paths revoked theirs.
+  if (answer === null) {
+    revokeToolToken(curPrep.token);
+    release(threadId);
+    throw new ModelUnavailableError(app, chain);
+  }
   if (!live.get(threadId)) revokeToolToken(curPrep.token);
-  return { text: answer ?? "", agent: curPrep.profile.name ?? curPrep.profile.id, profileId: curPrep.profile.id, mode };
+  return { text: answer, agent: curPrep.profile.name ?? curPrep.profile.id, profileId: curPrep.profile.id, mode };
 }
