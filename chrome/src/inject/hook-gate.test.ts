@@ -135,3 +135,21 @@ test("发送入口先等后台确认，等待中撤销仍拒绝发送", async ()
   doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...state, active: false }) }));
   await stopped; permit.release();
 });
+
+test("仅观察模式没有文档握手也不干预手动写请求；升级只收紧", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc); const gate = createHookGate("observer");
+  const request = vi.fn(); doc.addEventListener(GATE_REQUEST, request);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    expect(gate.initialized()).toBe(true); expect(gate.ready(method)).toBeUndefined();
+    expect(gate.before({ method, url: "https://example.test/api" })).toBeUndefined();
+  }
+  expect(request).not.toHaveBeenCalled();
+  const observerScope = gate.scope();
+  gate.requireBridge(); expect(gate.initialized()).toBe(false);
+  expect(() => observerScope.assert()).toThrow("范围已变化");
+  let ready = false; const waiting = gate.ready("POST")!.then(() => { ready = true; });
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(inactiveGate()) }));
+  await Promise.resolve(); expect(ready).toBe(false);
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), documentId: "real-document" }) }));
+  await waiting; expect(ready).toBe(true);
+});

@@ -361,6 +361,8 @@
 
 保存后换文档另核对 keepalive POST：可取得的响应头按原请求编号归属，成功后继续读取列表；无法核对时及时交回“已发出、结果未知”，不继续下一步。正常收尾另核对单步 fetch / XHR 保存：4 秒透传后改完成、网站收件后才交成功。延迟透传回归另覆盖 fetch / XHR 获批后取消、开启 CDP 和到期，网站收到的写请求均为零。初始化页面另检查状态与 Mock 配置的两种返回顺序：任务先判定再发送，无任务正常初始化。页面写重定向另检查立即及延迟 4 秒的 307 / 308：原任务等响应头并拿到重定向错误，只发获准入口，无任务正常跟随。新增 bridge 的 e2e 检查“判定 → Mock → 录制”顺序，以及没有任务时手动提交不判定。CDP 模式继续由 Fetch 域负责 Mock；助手任务在 CDP 开启时拒绝。验证命令、数量与未覆盖边界见 [bridge 验证记录](../bridge/validation.md)。
 
+2026-11-30 的 DevTools 调用栈补注入另用 `bridge-observer.e2e.test.ts` 验证：没有隔离桥时，手动 fetch / 异步和同步 XHR POST 正常收件、零判定；后续同文档任务升级后先判定。真实面板加载构建的观察入口，只有 inspectedWindow API 为替身。
+
 ## 2026-11-29 Mock 的新界面
 
 - **改动**：侧边栏「Mock」页、DevTools 的 Mock 编辑器（替掉 `MockManagerPanel`）、popup 的场景下拉、管理页「Mock 集」；三处经 `omem-mock:command` 读同一份标签页状态（`shared/use-mock-tab.ts`），管理页的清单走新消息 `omem-mock:library`。
