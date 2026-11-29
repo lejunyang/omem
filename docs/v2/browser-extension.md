@@ -423,18 +423,18 @@ interface WatchTask {
 | `GET /api/mocks/:id/revisions` | 返回 `{revisions}`，按版本倒序，每项含 revision、note、updatedBy、updatedAt。 |
 | `POST /api/mocks/:id/revert` | 传 `{revision,baseRevision}`。从指定历史版恢复完整内容和站点，另存为新版本。 |
 | `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。每项含 space、repo、host、source，可带 pathPrefix 和 environment。repo 可为 null。先查 settings，无匹配时查 mock。主机越具体越优先，同级取最长匹配路径。并列候选一并返回，未知地址返回空数组。 |
-| `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 空间设置的 sites 数组含 host、可选 pathPrefix、environment（dev、staging、prod）和 repo（仓库空间 id）。PATCH 按现有设置合并。 |
+| `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 从 `settings.sites` 读取绑定。每项含 host，可带 pathPrefix、environment（dev、staging、prod）及 repo（仓库空间 id）。本人 PATCH `{settings:{sites:[…]}}` 替换整个站点数组，其他设置沿用原值。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
 | `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
-| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，只列待处理的提议概要，支持 after。加 `?proposal=<pid>` 读单条，含逐项 changes 和套用后的完整 result。新建提议同样用预留集 id 查询。 |
-| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回处理状态。接受后附 revision；同一目标已有修改时返回 409，原提议仍待处理。拒绝只更新提议。 |
+| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
+| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
 
 扩展可在调用 assist 前订阅 `GET /api/events`（SSE），用返回的 runId 识别本轮提议。事件只通知变化，预览按需读取。
 
 | 事件 | 客户端动作 |
 | --- | --- |
 | `changed`，entity 为 `mock-set` | id 是集 id，spaceId 是所属空间。刷新列表或当前集。 |
-| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId（可为 null）。按 id 和 proposalId 取详情，依据 status 显示或收起提议。 |
+| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId（可为 null）。按 id 和 proposalId 取详情，依据详情中的 status 显示或收起提议。 |
 | `changed`，entity 为 `space` | id 是空间 id。站点设置变更后，重新查询当前页面的归属。 |
 | `run`、`run-event`、`conversation` | 按各自的 runId 或 conversationId 更新对话。 |
 
