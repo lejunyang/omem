@@ -13,6 +13,7 @@ import { addMessage, createThread, getThread, threadMessages } from "../src/agen
 import { createRun } from "../src/agents/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
+import { saveProbe } from "../src/agents/probe.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...(queued ? { FAKE_TRAE: "1", FAKE_QUEUE: "3000" } : {}) }, idleTimeoutMs: 20_000 });
@@ -340,6 +341,49 @@ describe("provider queue policy", () => {
       expect((await server.inject({ method: "PUT", url: "/api/settings", payload: { agents: { queue: [] } } })).statusCode).toBe(200);
       expect(app.config.agents.queue).toEqual([]);
     } finally { await server.close(); app.db.close(); }
+  });
+
+  it.each([false, true])("shares queue rules and counts across canonical, alias and reported default models before prompting again (legacy: %s)", async legacy => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const log = resolve(app.home, "model-alias-prompts.jsonl");
+    const profile = { ...fake("queued"), model: undefined };
+    profile.env.FAKE_PROMPT_LOG = log;
+    if (legacy) profile.env.FAKE_LEGACY = "1";
+    app.config.agents.profiles = [profile]; app.config.agents.default = profile.id;
+    app.config.agents.queueTimeoutMinutes = 0.01;
+    app.config.agents.queue = [{ profile: profile.id, model: "m1", maxPosition: 2, dailyAfter: 3 }];
+    saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: legacy ? ["m1", "m2"] : ["m1", "m2", "m3"], efforts: [], modelNames: { m1: "Model One" } });
+    const turn = (model?: string) => {
+      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
+      addMessage(app, thread.id, "user", "总结");
+      const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+    };
+    try {
+      expect(queuePolicyOf(app, { ...profile, model: "Model One" }).maxPosition).toBe(2);
+      for (const model of ["m1", "M-1", undefined]) await expect(turn(model)).rejects.toMatchObject({ kind: "queue" });
+      expect(queueReport(app)).toMatchObject([{ source: profile.id, model: "m1", abandonedToday: 3, until: expect.any(String) }]);
+      expect(queueReport(app)).toHaveLength(1);
+      expect(excluded(app, { ...profile, model: "M-1" })).toBe(true);
+      for (const model of ["M-1", undefined]) await expect(turn(model)).rejects.toThrow(/今天排队太多/);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
+      clearOutOfQuota(app, "queued|m1");
+      expect(queueReport(app)).toEqual([]);
+      profile.env.FAKE_QUEUE = "1";
+      app.config.agents.queue[0].maxPosition = 3;
+      expect((await turn("M-1")).profileId).toBe(profile.id);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
+    } finally { releaseAll(); app.db.close(); }
+  }, 30_000);
+
+  it("keeps an empty model key when the backend does not report a model ID", async () => {
+    const app = testApp();
+    const profile = { ...fake("queued"), model: undefined, env: { FAKE_MODE: "thread", FAKE_TRAE: "1", FAKE_NO_MODELS: "1", FAKE_QUEUE: "3000" } };
+    app.config.agents.queue = [{ profile: profile.id, maxPosition: 2 }];
+    try {
+      await expect(runAcp(profile, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).rejects.toMatchObject({ kind: "queue" });
+      expect(queueReport(app)).toMatchObject([{ source: profile.id, model: "", abandonedToday: 1 }]);
+    } finally { app.db.close(); }
   });
 
   it("keeps queue time out of idle time and accepts a position equal to the limit", async () => {

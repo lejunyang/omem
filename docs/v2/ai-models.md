@@ -8,6 +8,8 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 `agents.queue` 按后端编号或来源（`sourceOf`）匹配，可再限定模型。模型规则覆盖同后端规则里填写的字段，其余沿用后端规则；未设置等待秒数时沿用 `agents.queueTimeoutMinutes`。
 
+模型规则按实际模型 ID 匹配。有探测目录时，点名的别名按 ACP 同一套匹配方式解析。会话报告当前模型或完成切换后，按确认的 ID 检查每日避让并记放弃次数；同一模型的标准写法、别名和已报告的默认模型共用计数与停用。
+
 | 字段 | 含义 |
 | --- | --- |
 | `profile` | 后端编号或 source，必填 |
@@ -30,7 +32,7 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 ### 设置页需要的读数
 
-`GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。默认模型未指定时 `model` 为 `""`。仅本人返回这份读数。
+`GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。`model` 返回后端确认的实际 ID；后端未报告模型 ID 时为 `""`。仅本人返回这份读数。
 
 设置页按模型呈现今日放弃次数、恢复时间和 `message`，本地午夜恢复时写“今天排队太多，明天 0 点再用”。“现在可以用了”调 `DELETE /api/agents/quota/<encodeURIComponent(source + "|" + model)>`，同时清除该模型的推定停用、计数及短时故障冷却。提供方真实额度仍按最近读数避让。
 

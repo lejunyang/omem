@@ -874,7 +874,7 @@ ${WAKE_NOTE}`
         answer = replyOf(r);
         done = true;
         afterTurn(app, curPrep.profile);
-        clearDown(app, curPrep.profile);
+        clearDown(app, curPrep.profile, r.model ?? curPrep.profile.model);
         if (step > 0) {
           const used = curPrep.profile;
           // Not pinned by the owner: the next turns continue on the backend that answered.
