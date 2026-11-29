@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { currentRules } from "../src/agents/operation-policy.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -56,6 +58,34 @@ it("通知撤回添加的写接口后，新开同名回放仍会提交，但重�
   expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(prior);
   expect(currentRules(f.app)).toEqual([]);
   expect(await f.replay()).toMatchObject({ decision: 'pending', askId: expect.any(String) });
+});
+
+it.each([
+  ['普通 JSON 附件', Buffer.from('{}\r\n')],
+  ['非 JSON 附件', Buffer.from('操作笔记\r\n')],
+  ['非 UTF-8 附件', Buffer.from([0xff, 0x00, 0xfe])],
+])("撤回固定步骤升级时原样恢复%s，清理授权和待确认清单，并报告成功", async (_, prior) => {
+  const f = fixture();
+  saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存' }, 'user');
+  const file = join(f.app.libraryDir, '_skills', f.name, BROWSER_STEPS_FILE);
+  mkdirSync(join(file, '..'), { recursive: true });
+  // Skill adoption copied historical attachments as-is, without the replay schema.
+  writeFileSync(file, prior);
+  await f.update();
+  await f.approve();
+  expect(await f.replay()).toMatchObject({ decision: 'allow', reason: 'rule' });
+  await f.update({ ...f.data, steps: [...f.data.steps, { id: 'logout', sourceStep: 3, action: 'fill', locator: { css: '#login' }, value: '{{secret}}' }],
+    inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
+  const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
+  const notice = f.notice();
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  expect(readFileSync(file)).toEqual(prior);
+  expect(getAsk(f.app, notice.id)).toMatchObject({ status: 'answered', result: '本人撤回了这次改动。' });
+  expect(currentRules(f.app)).toEqual([]);
+  expect(getAsk(f.app, pending.id).status).toBe('cancelled');
+  expect(listAsks(f.app, { status: 'pending' }).filter(a => a.handler === 'browser-skill-writes')).toEqual([]);
+  expect(await gateOperation(f.app, f.ctx, { kind: 'http', source: 'browser', method: 'POST', url: `https://${f.site}/orders/8812/save` },
+    { browser: { browserId: 'desk', present: false, skill: f.name, requestKey: 'after-attachment-undo', expiresAt: Date.now() + 60_000 } })).toMatchObject({ decision: 'pending', askId: expect.any(String) });
 });
 
 it.each(['skill', 'steps'])("撤回创建的 %s 时，清理技能授权和未回答清单", async mode => {
