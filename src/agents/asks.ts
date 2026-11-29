@@ -250,7 +250,9 @@ async function show(app: App, ask: Ask) {
     await deliverToThread(app, ask.conversationId!, askText(ask, app), { ask: ask.id });
   } else if (!ask.conversationId && ask.kind !== "suggestion") {
     const { notify } = await import("../core/notify.ts");
-    notify(app, { askId: ask.id, userId: ask.userId, title: ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.kind === "approval" ? "有操作等你批准" : "有问题等你回答", body: askText(ask), link: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : ask.ui ? `#/ui/${ask.id}` : "#/" });
+    // The notification leads to the question's own page, where it is answered with its buttons (a
+    // notification has no box to reply in, so it does not ask for a reply).
+    notify(app, { askId: ask.id, userId: ask.userId, title: ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.kind === "approval" ? "有操作等你批准" : "有问题等你回答", body: askNotice(ask), link: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}` });
   }
 }
 
@@ -275,6 +277,14 @@ export function larkAppLink(app: App, path: string) {
 const shownView = (ask: Ask) => (ask.ui?.view?.length && ask.ui.body === undefined ? `\n${viewText(ask.ui.view)}\n` : "");
 
 /** An ask as plain text, for chats without buttons; `app` adds the link to its form. */
+/** A question as a notification: what it asks and its choices, answered on its page (`#/ui/<id>`), not by replying. */
+export function askNotice(ask: Ask) {
+  const head = ask.kind === "approval" ? "需要你批准：" : ask.kind === "question" ? "需要你回答：" : "";
+  const opts = ask.kind === "approval" || ask.ui?.fields?.length ? [] : ask.options.map((o) => o.label);
+  const how = ask.kind === "approval" ? "打开这条通知，批准或拒绝（可以写理由）。" : ask.ui?.fields?.length ? "打开这条通知填写。" : "打开这条通知回答。";
+  return `${head}${ask.question}${shownView(ask)}\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n${how}`.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function askText(ask: Ask, app?: App) {
   if (ask.ui?.fields?.length) {
     const view = shownView(ask);
