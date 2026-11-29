@@ -1,4 +1,4 @@
-import { gateBody, type HookGate } from "./hook-gate.ts";
+import { gateBody, type GatePermit, type HookGate } from "./hook-gate.ts";
 import type { MockScriptOutput } from "../shared/mock-script.ts";
 import type { BodyTap } from "./hook-bodies.ts";
 import type { HookEngine } from "./hook-mock-engine.ts";
@@ -71,23 +71,26 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     const controller = new AbortController();
     const started = performance.now();
     let timedOut = false;
+    let permit: GatePermit | undefined;
     const stopped = () => {
       if (metas.get(xhr) === meta) finishError(xhr, timedOut ? "timeout" : "abort");
     };
     function release() {
+      permit?.release();
       controller.signal.removeEventListener("abort", stopped);
       if (controllers.get(xhr) === controller) controllers.delete(xhr);
     }
     controllers.set(xhr, controller);
     controller.signal.addEventListener("abort", stopped, { once: true });
     const authorize = async () => {
-      if (gate.needed(meta.method, meta.url)) await gate.before({ method: meta.method, url: meta.url,
+      if (gate.needed(meta.method, meta.url)) permit = await gate.before({ method: meta.method, url: meta.url,
         ...await gateBody(body), contentType: Object.entries(meta.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] }, controller.signal);
       controller.signal.throwIfAborted(); tapRequest();
       return candidatesFor(meta.url);
     };
     void authorize().then(async () => {
       if (controller.signal.aborted) { release(); return; }
+      permit?.assert();
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
       if (entry) {
@@ -96,10 +99,13 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
           controller.abort();
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
-          const { response, mocked, patchMiss } = await engine.execute(entry, request, () => nativeFetch(meta.url, {
-            method: meta.method, headers: meta.headers, body: body as BodyInit | null,
-            credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
-          }), controller.signal);
+          const { response, mocked, patchMiss } = await engine.execute(entry, request, () => {
+            permit?.assert();
+            return nativeFetch(meta.url, {
+              method: meta.method, headers: meta.headers, body: body as BodyInit | null,
+              credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
+            });
+          }, controller.signal);
           const bytes = await response.arrayBuffer();
           controller.signal.throwIfAborted();
           meta.mocked = mocked;
@@ -114,6 +120,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         } finally { clearTimeout(timer); release(); }
         return;
       }
+      permit?.assert();
       release();
       send.call(xhr, body);
     }).catch(error => {

@@ -21,7 +21,7 @@ input.addEventListener('input',()=>{if(input.value!==tracked){tracked=input.valu
 async function jsonBody(req: IncomingMessage) {
   const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk); return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
-export async function startBridgeFixture() {
+export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
   const judges: JudgeInput[] = [];
@@ -32,7 +32,7 @@ export async function startBridgeFixture() {
   const mockSet = { id: "bridge-mock", name: "测试写响应", space: "personal", revision: 1,
     sites: [{ host: "127.0.0.1" }], repo: null, scenes: [], updatedBy: "owner", updatedAt: new Date().toISOString(),
     content: { interfaces: [{ id: "write", label: "写请求", match: { method: "POST", path: "/write/:kind" },
-      variants: [{ id: "real", label: "真实", passthrough: true }, { id: "mocked", label: "替换", body: { mocked: true, token: "secret" } }] }], dimensions: [], switches: [], flows: [], scenes: [] } };
+      variants: [{ id: "real", label: "真实", passthrough: true, delayMs: options.delayMs }, { id: "mocked", label: "替换", body: { mocked: true, token: "secret" } }] }], dimensions: [], switches: [], flows: [], scenes: [] } };
   let origin = "";
   let disconnected = false;
   const server = createServer(async (req, res) => {

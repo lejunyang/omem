@@ -4,10 +4,12 @@ import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
+export interface GatePermit { assert(): void; release(): void }
 export type HookGate = ReturnType<typeof createHookGate>;
 /** 无任务直接返回 undefined，不发事件、不读请求体、不建立等待。 */
 export function createHookGate() {
   let state = inactiveGate();
+  const permits = new Set<{ epoch: string; revoke(): void }>();
   const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
   document.addEventListener(GATE_STATE, event => {
     const raw = (event as CustomEvent).detail;
@@ -16,6 +18,7 @@ export function createHookGate() {
       const next = JSON.parse(raw) as HookGateState;
       if (typeof next.active !== "boolean" || !Array.isArray(next.sites) || !next.watch || !Array.isArray(next.watch.watch)) return;
       state = next;
+      for (const permit of permits) if (!next.active || permit.epoch !== next.epoch) permit.revoke();
       for (const wait of pending.values()) if (!next.active || wait.epoch !== next.epoch) wait.done(false, "任务已停止，请求未发送");
     } catch { /* 畸形页面事件不会启动任何动作。 */ }
   });
@@ -31,15 +34,30 @@ export function createHookGate() {
   function needed(method: string, url: string) {
     return active() && (!matchesAnyHost(state.sites, url) || needsBridgeJudge(method, url, state.watch));
   }
-  function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<void> | undefined {
+  function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<GatePermit> | undefined {
     if (!needed(request.method, request.url)) return;
     if (Date.now() >= state.expiresAt) return Promise.reject(new Error("浏览器任务已超时，请求未发送"));
-    const id = crypto.randomUUID(); const epoch = state.epoch;
+    const id = crypto.randomUUID(); const epoch = state.epoch; const expiresAt = state.expiresAt;
+    // 批准只属于这次任务；Mock 的延迟不能把它变成脱离任务的发送许可。
+    let revoked = false;
+    const held = { epoch, revoke() { revoked = true; } };
+    permits.add(held);
+    const permit: GatePermit = {
+      assert() {
+        signal?.throwIfAborted();
+        if (revoked || !state.active || state.epoch !== epoch) throw new Error("任务已停止，请求未发送");
+        if (Date.now() >= Math.min(expiresAt, state.expiresAt)) throw new Error("浏览器任务已超时，请求未发送");
+        if (!matchesAnyHost(state.sites, request.url)) throw new Error("请求不在允许的站点名单里，未发送");
+      },
+      release() { permits.delete(held); },
+    };
     return new Promise((resolve, reject) => {
       const done = (ok: boolean, error?: string) => {
         clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
-        if (ok && state.active && state.epoch === epoch && Date.now() < state.expiresAt && !signal?.aborted) resolve();
-        else reject(new Error(error ?? "写请求已停止，未发送"));
+        try {
+          if (!ok) throw new Error(error ?? "写请求已停止，未发送");
+          permit.assert(); resolve(permit);
+        } catch (error) { permit.release(); reject(error); }
       };
       const stop = () => done(false, "写请求已取消，未发送");
       const timer = setTimeout(() => done(false, "等不到 omem 判定，请求未发送"), Math.max(0, state.expiresAt - Date.now()));
@@ -78,9 +96,12 @@ export function patchDirectSubmit(gate: HookGate) {
     if (!gate.needed(method, url)) return native.call(this);
     const form = this; const value = gateForm(form);
     if (value.file || (value.target && value.target !== "_self")) { gate.unsupported("form"); return; }
-    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType })!.then(() => {
-      if (JSON.stringify(gateForm(form)) !== JSON.stringify(value)) throw new Error("审批期间表单已变化，请重新提交");
-      submitGateForm(form, value, null, native);
+    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType })!.then(permit => {
+      try {
+        permit?.assert();
+        if (JSON.stringify(gateForm(form)) !== JSON.stringify(value)) throw new Error("审批期间表单已变化，请重新提交");
+        submitGateForm(form, value, null, native);
+      } finally { permit?.release(); }
     }).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
   };
   // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
