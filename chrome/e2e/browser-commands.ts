@@ -1,3 +1,4 @@
+import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
@@ -29,6 +30,8 @@ import {
   type DeviceEmulationState,
   normalizeDeviceProfiles
 } from "../src/shared/device-emulation";
+
+import { diagnosticBrowserCommands } from "./diagnostic-browser-commands.ts";
 
 type PlaywrightCommandContext = {
   context: BrowserContext;
@@ -153,11 +156,13 @@ interface PanelHarnessRequest {
 }
 
 export const browserCommands = {
+  runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
+  ...diagnosticBrowserCommands,
   ...userStateBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
