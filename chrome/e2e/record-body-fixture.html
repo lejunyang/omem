@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>录制响应体测试</title>
+<body><h1>响应体测试</h1><a id="new-tab" href="/?child=1" target="_blank">新页面</a>
+<script>
+// 计数只在测试页里，生产钩子不暴露调试接口。
+window.cloneCount = 0;
+const clone = Response.prototype.clone;
+Response.prototype.clone = function () { window.cloneCount++; return clone.call(this); };
+window.jsonFetch = (path) => fetch(path).then(response => response.text());
+window.jsonXhr = (path, type = "") => new Promise((resolve, reject) => {
+  const xhr = new XMLHttpRequest(); xhr.open("GET", path); xhr.responseType = type;
+  xhr.onload = () => resolve(type === "json" ? JSON.stringify(xhr.response) : xhr.responseText);
+  xhr.onerror = reject; xhr.send();
+});
+window.readSse = async () => {
+  const response = await fetch("/sse");
+  const reader = response.body.getReader(); await reader.read(); await reader.cancel();
+};
+// 新页面在解析 HTML 时立即发请求，检查 document_start 的开关握手。
+if (location.search.includes("navigation=")) {
+  window.jsonFetch("/boot-navigation");
+  window.jsonXhr("/boot-navigation-xhr", "json");
+}
+if (location.search.includes("child=")) {
+  window.jsonFetch("/boot-child");
+  window.jsonXhr("/boot-child-xhr");
+}
+</script></body></html>

@@ -295,9 +295,9 @@ export async function importDirectoryLocally(app: App, spaceId: string, dir: str
   return report;
 }
 
-export function importText(app: App, spaceId: string, input: { title?: string; text: string; kind?: SourceKind; uri?: string }) {
+export function importText(app: App, spaceId: string, input: { title?: string; text: string; kind?: SourceKind; uri?: string; meta?: Record<string, unknown> }) {
   const title = input.title?.trim() || input.text.trim().split("\n")[0].slice(0, 60) || "笔记";
-  return upsertSource(app, { spaceId, kind: input.kind ?? "note", uri: input.uri ?? `note/${newId()}`, title, text: input.text });
+  return upsertSource(app, { spaceId, kind: input.kind ?? "note", uri: input.uri ?? `note/${newId()}`, title, text: input.text, meta: input.meta });
 }
 
 function htmlToText(html: string) {

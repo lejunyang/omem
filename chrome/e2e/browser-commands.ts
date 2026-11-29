@@ -1,8 +1,10 @@
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
+import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
+import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
 import type { Page, BrowserContext } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import {
@@ -158,8 +160,10 @@ export const browserCommands = {
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
+  ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   ...diagnosticBrowserCommands,
+  ...userStateBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
     try {

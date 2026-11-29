@@ -62,7 +62,9 @@ export type SearchOptions = {
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
   /** Disable individual recall routes (evaluation and debugging). */
-  routes?: { fts?: boolean; vector?: boolean; symbol?: boolean };
+  routes?: { fts?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean };
+  /** false: do not retain query diagnostics or attach them to a run (browser context). */
+  record?: boolean;
   /** RRF weight of the full-text route when dense vectors are also used. */
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
@@ -275,6 +277,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
 }
 
 export async function search(app: App, query: string, opts: SearchOptions = {}): Promise<Hit[]> {
+  if (opts.record === false) return searchInner(app, query, opts);
   return traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts));
 }
 
@@ -293,7 +296,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : null;
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
-  const plugins = app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
+  const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underSql = underIds ? " and c.source_id in (select value from json_each(?))" : "";
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
