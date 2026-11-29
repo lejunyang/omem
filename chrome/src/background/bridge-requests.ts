@@ -29,10 +29,10 @@ export function createBridgeRequests(signal: AbortSignal, onError: (error: strin
   function finish(value: GateCompletion, document: RequestDocument) {
     const request = requests.get(value.id);
     if (!request || request.document.documentId !== document.documentId || request.document.frameId !== document.frameId) return;
-    // keepalive 已发送后，旧页面可能先于网络结束抛错；先留给浏览器核对，不能提前丢掉请求。
-    if (!value.ok && request.network) {
+    // 同址发送也可能先收到旧页错误；归属不明仍须保留逐笔状态，不能当作未登记的失败清掉。
+    if (!value.ok && (request.network || request.ambiguous)) {
       request.pageError = value.error ?? "页面请求失败";
-      if (request.left && (request.network.status !== undefined || request.network.error)) departedResult(request);
+      if (request.left && request.network && (request.network.status !== undefined || request.network.error)) departedResult(request);
       else waitForNetwork(request);
       return;
     }
@@ -60,7 +60,8 @@ export function createBridgeRequests(signal: AbortSignal, onError: (error: strin
         ...(known && { status: network.status }) });
     } else receipts.push({ id: request.id, method: request.method, url: request.url, source: "gate", outcome: request.sending ? "unverified" : "not_sent" });
     if (!known) {
-      end(request, network ? `${request.method} 请求已发出、结果未知：未核对到对应响应头` : request.sending ? `${request.method} 请求的原文档已离开，发送状态未核对` : `${request.method} 请求的原文档已离开，请求未发出`);
+      const error = network ? `${request.method} 请求已发出、结果未知：未核对到对应响应头` : request.sending ? `${request.method} 请求的发送状态未核对` : `${request.method} 请求的原文档已离开，请求未发出`;
+      end(request, request.pageError ? `${error}；页面错误：${request.pageError}` : error);
     } else if (network.status! >= 300 && network.status! < 400) {
       end(request, "写请求发生重定向，新地址需要单独判定，请求已停下");
     } else if (network.status! >= 400) end(request, `${request.method} 请求已发出，服务器返回 HTTP ${network.status}`);

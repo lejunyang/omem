@@ -68,6 +68,27 @@ test("同文档同址的并发请求不能仅靠网络响应猜成功", async ()
   expect(requests.receipts().map(r => [r.source, r.outcome])).toEqual([["gate", "unverified"], ["gate", "unverified"]]); requests.close();
 });
 
+for (const errorFirst of [true, false]) test(`同址发送归属不明，旧页错误${errorFirst ? "先于" : "晚于"}离开通知仍逐笔交回发送状态`, async () => {
+  vi.useFakeTimers(); const { requests, errors } = setupNetwork();
+  requests.start("other", document, network); requests.approve("other"); requests.sending("other", document);
+  requests.sent(network);
+  const fail = () => {
+    for (const id of ["request", "other"]) requests.finish({ id, epoch: "task", ok: false, error: "Failed to fetch" }, document);
+  };
+  if (errorFirst) fail();
+  requests.documentLeft();
+  if (!errorFirst) fail();
+  expect(requests.pending()).toHaveLength(2);
+  requests.response(network.requestId, { status: 200 });
+  await vi.advanceTimersByTimeAsync(DOCUMENT_RESULT_WAIT_MS);
+  expect(requests.receipts().map(r => [r.id, r.source, r.outcome])).toEqual([
+    ["request", "gate", "unverified"], ["other", "gate", "unverified"],
+  ]);
+  expect(errors).toHaveLength(2);
+  expect(errors.every(e => e.includes("发送状态未核对") && e.includes("Failed to fetch"))).toBe(true);
+  expect(requests.pending()).toEqual([]); requests.close();
+});
+
 for (const status of [307, 500]) test(`文档已离开时网络返回 ${status} 仍报告失败`, async () => {
   const { requests, errors } = setupNetwork(); requests.sent(network); requests.documentLeft();
   const waiting = Promise.all(requests.pending()); requests.response(network.requestId, { status }); await waiting;

@@ -1,5 +1,13 @@
 # 验证记录
 
+## 同址歧义请求保留完成错误（2026-11-30）
+
+- **失败复现**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/歧义完成错误修复前.json"`：11 通过、2 失败。旧页错误早于、晚于 documentLeft 都提前清空两笔歧义记录。
+- **生命周期单测**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/shared/bridge-hook.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/生命周期回归.json"`：4 文件 33 项通过，零失败、零跳过。包含原有 31 项和新增两种错误顺序。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 528 项单测、构建通过，零失败、零跳过。
+- **保护回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts bridge-delayed-write.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/同步后保护回归.json"`：10 通过、1 失败，单笔无响应用例等待超时。随后 `pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/换页保护重跑.json"` 原样重跑，3 项通过。六种取消 / CDP / 到期均零收件，同址 Mock 中备注未发出、单笔换页成功与未知均通过。未为超时调整代码或用例。
+- **既有完整回归**：上一轮 30 文件 71 项结果仍见下节 T12 记录；本项未重跑扩展全套，完整回归在 XHR 重定向修改完成后执行。
+
 ## T12 分开任务握手与 DevTools 观察入口（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 526 项单测、构建通过，0 失败、0 跳过。观察模式不建立等待；升级收紧模式，同时使尚未发送的旧观察请求范围失效。任务握手、超时和文档变化的测试保留。
