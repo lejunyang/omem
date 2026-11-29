@@ -309,7 +309,7 @@ describe("browser watches", () => {
     expect(judge).not.toHaveBeenCalled();
   });
   it("浏览器上下文的 GET 与 POST 都返回最后一组盯住任务，规范化地址且只展示五条", async () => {
-    for (let i = 0; i < 7; i++) await create(`watch-${i}`);
+    for (let i = 0; i < 7; i++) await create(`watch-${i}`, { intervalMinutes: 5 + i });
     await create("elsewhere", { url: "https://other.example.com" });
     const first = listBrowserWatches(app, "owner")[0];
     saveRule(app, { ...getRule(app, first.ruleId), temporary: undefined, enabled: false }, "user", "owner");
@@ -326,7 +326,10 @@ describe("browser watches", () => {
     const items = get.json().groups[0].items;
     expect(items).toHaveLength(5);
     expect(items[0]).toEqual({ type: "watch", id: first.id, label: "订单状态", title: "订单状态", spaceId: "personal", ruleId: first.ruleId,
+      url: "https://shop.example.com/orders?token=%5BREDACTED%5D", condition: task().condition, intervalMinutes: 5,
       state: "rule_stopped", paused: true, lastChangedAt: "2026-11-29T12:00:00.000Z" });
+    expect(items[1]).toMatchObject({ id: "watch-1", condition: task().condition, intervalMinutes: 6, paused: false });
+    expect(JSON.stringify(get.json())).not.toContain("secret");
     expect(JSON.stringify(get.json())).not.toContain("baselineText");
     expect(JSON.stringify(get.json())).not.toContain("elsewhere");
     expect((await server.inject("/api/browser/context?url=file:///page")).statusCode).toBe(400);
