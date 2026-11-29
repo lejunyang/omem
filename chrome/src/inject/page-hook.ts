@@ -2,6 +2,7 @@
 // 不用 CDP 时由它记录请求发起时的调用栈（面板的 Initiator）、按 Mock 规则改写响应，录制时采集页面实际看到的响应体。
 // 两种注入方式：已授权站点由内容脚本在 document_start 注入；否则由 DevTools 面板 eval 注入（较晚，最早的几个请求赶不上）。
 // 构建为独立 IIFE（scripts/build-inject.mjs），不能依赖扩展页面的模块闭包。
+import { createHookGate, gateBody, patchDirectSubmit, type HookGate } from "./hook-gate.ts";
 import { patchXhr } from "./hook-xhr.ts";
 import { absoluteUrl, type Remember, type Candidates, type MockFor } from "./hook-request.ts";
 import { createHookEngine, type HookEngine } from "./hook-mock-engine.ts";
@@ -169,20 +170,22 @@ function install(): void {
     return result;
   }
 
+  const gate = createHookGate();
+  patchDirectSubmit(gate);
   const engine = createHookEngine(invokeScript);
   const record = createBodyTap();
   const sample = createBodyTap(MOCK_SAMPLING, MOCK_SAMPLE, true);
   const tap: BodyTap = {
-    fetch(...args) { record.fetch(...args); sample.fetch(...args); },
-    xhr(...args) { record.xhr(...args); sample.xhr(...args); },
+    fetch(...args) { gate.observed(args[1], args[2], args[0].status, args[3]); record.fetch(...args); sample.fetch(...args); },
+    xhr(...args) { if (gate.active()) args[0].addEventListener("loadend", () => gate.observed(args[1], args[2], args[0].status, args[3]), { once: true }); record.xhr(...args); sample.xhr(...args); },
   };
   const nativeFetch = window.fetch.bind(window);
-  patchFetch(remember, candidatesFor, mockFor, tap, engine, markMocked);
-  patchXhr(remember, candidatesFor, mockFor, tap, engine, markMocked, nativeFetch);
+  patchFetch(remember, candidatesFor, mockFor, tap, engine, markMocked, gate);
+  patchXhr(remember, candidatesFor, mockFor, tap, engine, markMocked, nativeFetch, gate);
   document.dispatchEvent(new CustomEvent(HOOK_EVENT_READY));
 }
 
-function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember): void {
+function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember, gate: HookGate): void {
   const originalFetch = window.fetch;
   if (typeof originalFetch !== "function") return;
   const patched = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -192,6 +195,23 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
     const signal = init?.signal === undefined && isRequest ? input.signal : init?.signal;
     signal?.throwIfAborted();
     const at = Date.now();
+    // 先问再取 Mock 候选；没有任务时不读取 body，也不多等一次异步判定。
+    if (gate.needed(method, url)) {
+      let body = await gateBody(init?.body);
+      if (isRequest && init?.body === undefined && input.body) {
+        const reader = input.clone().body!.getReader();
+        const decoder = new TextDecoder(); let text = ""; let truncated = false;
+        try {
+          while (true) {
+            const chunk = await reader.read(); if (chunk.done) break;
+            text += decoder.decode(chunk.value, { stream: true });
+            if (text.length > 65536) { truncated = true; break; }
+          }
+        } finally { void reader.cancel().catch(() => undefined); }
+        body = { body: text.slice(0, 65536), bodyTruncated: truncated };
+      }
+      await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
+    }
     remember(method, url);
     const candidates = await candidatesFor(url);
     const real = () => originalFetch.call(this as typeof globalThis, input, init);

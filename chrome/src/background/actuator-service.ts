@@ -16,6 +16,7 @@ export interface ActuatorGate {
   prepare(tabId: number, task: BrowserTask, control: TaskControl): Promise<void>;
   suspend(taskId: string): Promise<void>;
   finish(taskId: string): Promise<void>;
+  settle(taskId: string): Promise<void>;
   assert(taskId: string): void;
   observed(tabId: number, since: number, request: NonNullable<ActuatorStep["expect"]>["request"]): boolean;
 }
@@ -83,8 +84,17 @@ export function createActuatorService(gate: ActuatorGate) {
   async function waitLoaded(id: number, task: BrowserTask, control: TaskControl, deadline: number) {
     while (Date.now() < deadline) {
       await control.checkpoint();
-      const page = await tab(id, control);
-      if (page.status === "complete") return;
+      const pending = await chrome.tabs.get(id);
+      // tabs.update 返回时 url 仍可能是 about:blank；只检查待导航地址，不把空页交给执行器。
+      if (pending.pendingUrl) {
+        // 名单外登录跳转由网络闸阻止并转交本人；在错误事件到达前保留闸，不抢先结束任务。
+        if (loginReason({ visibleRules: [], url: pending.pendingUrl, sites: await sites() })) { await actuatorDelay(100, control.signal); continue; }
+        await allow(pending.pendingUrl);
+      }
+      if (pending.url !== "about:blank" && !pending.pendingUrl) {
+        const page = await tab(id, control);
+        if (page.status === "complete") return;
+      }
       await actuatorDelay(100, control.signal);
     }
     throw new ActuatorError("timeout", "页面加载超时");
@@ -116,7 +126,7 @@ export function createActuatorService(gate: ActuatorGate) {
     const steps = task.args.steps as ActuatorStep[];
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]!;
-      await control.checkpoint(); gate.assert(task.taskId);
+      await control.checkpoint(); await gate.settle(task.taskId); gate.assert(task.taskId);
       await control.update({ index, tabId: current });
       const deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
       const since = Date.now();
@@ -154,27 +164,39 @@ export function createActuatorService(gate: ActuatorGate) {
     return { ok: true, result: { steps: control.state.results } };
   }
   async function runOnTab(task: BrowserTask, id: number, control: TaskControl): Promise<BrowserResult> {
-    return queue(id, async () => {
-      const page = await tab(id, control);
-      if (new URL(page.url).origin !== task.args.origin) throw new ActuatorError("origin", "标签页已不在任务指定的站点，请重新读取标签页");
-      await control.update({ tabId: id });
-      requireSuccess(await invoke(id, { kind: "inspect" }, task, control));
-      if (task.kind === "act") return runSteps(task, id, control);
-      if (task.kind === "read") {
-        const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
-        requireSuccess(reply);
-        const { ok: _ok, ...result } = reply;
-        if (task.args.screenshot) return { ok: true, result: { ...result, screenshot: await actuatorScreenshot(await tab(id, control), await sites()) } };
-        return { ok: true, result };
-      }
-      const url = new URL(String(task.args.path), String(task.args.origin));
-      if (url.origin !== task.args.origin) throw new ActuatorError("origin", "browser_fetch 只允许同源请求");
-      for (const [k, v] of Object.entries(task.args.query as Record<string, string> ?? {})) url.searchParams.set(k, v);
-      await allow(url.href);
-      const headers = Object.fromEntries(Object.entries(task.args.headers as Record<string, string> ?? {}).filter(([k]) => ["accept", "content-type", "if-match", "if-none-match"].includes(k)));
-      const response = await actuatorFetch(id, { id: task.taskId, url: url.href, method: String(task.args.method ?? "GET"), headers, body: task.args.body as string | undefined, expiresAt: task.expiresAt }, control.signal);
-      return { ok: true, result: { status: response.status, text: response.text, contentType: response.contentType }, ...(response.truncated && { truncated: ["text"] }) };
-    });
+    const targets = task.kind === "act" ? (task.args.steps as ActuatorStep[]).flatMap(s => typeof s.tab === "object" ? [s.tab.tabId] : []) : [];
+    // 显式跨标签页步骤同时持有这些页的锁，按编号取锁避免两项交叉切页时互相等待。
+    const ids = [...new Set([id, ...targets])].sort((a, b) => a - b);
+    const locked = (index: number): Promise<BrowserResult> => index < ids.length ? queue(ids[index]!, () => locked(index + 1)) : work();
+    async function work() {
+      try {
+        const value = await runTaskOnTab(task, id, control);
+        await gate.finish(task.taskId);
+        return value;
+      } finally { await gate.suspend(task.taskId); }
+    }
+    return locked(0);
+  }
+  async function runTaskOnTab(task: BrowserTask, id: number, control: TaskControl): Promise<BrowserResult> {
+    const page = await tab(id, control);
+    if (new URL(page.url).origin !== task.args.origin) throw new ActuatorError("origin", "标签页已不在任务指定的站点，请重新读取标签页");
+    await control.update({ tabId: id });
+    requireSuccess(await invoke(id, { kind: "inspect" }, task, control));
+    if (task.kind === "act") return runSteps(task, id, control);
+    if (task.kind === "read") {
+      const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
+      requireSuccess(reply);
+      const { ok: _ok, ...result } = reply;
+      if (task.args.screenshot) return { ok: true, result: { ...result, screenshot: await actuatorScreenshot(await tab(id, control), await sites()) } };
+      return { ok: true, result };
+    }
+    const url = new URL(String(task.args.path), String(task.args.origin));
+    if (url.origin !== task.args.origin) throw new ActuatorError("origin", "browser_fetch 只允许同源请求");
+    for (const [k, v] of Object.entries(task.args.query as Record<string, string> ?? {})) url.searchParams.set(k, v);
+    await allow(url.href);
+    const headers = Object.fromEntries(Object.entries(task.args.headers as Record<string, string> ?? {}).filter(([k]) => ["accept", "content-type", "if-match", "if-none-match"].includes(k)));
+    const response = await actuatorFetch(id, { id: task.taskId, url: url.href, method: String(task.args.method ?? "GET"), headers, body: task.args.body as string | undefined, expiresAt: task.expiresAt }, control.signal);
+    return { ok: true, result: { status: response.status, text: response.text, contentType: response.contentType }, ...(response.truncated && { truncated: ["text"] }) };
   }
   async function execute(task: BrowserTask, control: TaskControl): Promise<BrowserResult> {
     await ready;
@@ -195,7 +217,6 @@ export function createActuatorService(gate: ActuatorGate) {
         await waitLoaded(id, task, control, Math.min(task.expiresAt, Date.now() + 15_000));
         return runOnTab(task, id, control);
       });
-      await gate.finish(task.taskId);
     } catch (error) {
       const e = error as Error;
       let scene: Record<string, unknown> = {};

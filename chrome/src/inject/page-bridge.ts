@@ -1,3 +1,4 @@
+import { installGateBridge } from "./gate-bridge.ts";
 // 页面桥：ISOLATED world 内容脚本，和页面钩子成对注册（只在已授权站点）。
 // 读 storage 里的 Mock 规则交给钩子；规则变了重发；把「JS 修改响应」和「已 Mock」转给后台。
 import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
@@ -27,6 +28,7 @@ function installBridge(): void {
   // 录制开始会给已打开页面补注入；ISOLATED world 内去重，避免重复转发一份正文。
   if (target.__omemPageBridge) return;
   target.__omemPageBridge = true;
+  installGateBridge();
   let payload: string | null = null;
   let query = 0;
   let engine: MockEnginePayload | undefined;
