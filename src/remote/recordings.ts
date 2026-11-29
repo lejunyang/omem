@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import type { ParameterSource } from "./correlate.ts";
-import { readRecordingEvidence, type RecordingEndpoint, type RecordingEvidence } from "./recording-evidence.ts";
+import { readRecordingEvidence, type RecordingEndpoint, type RecordingEvidence, type RecordingRequest } from "./recording-evidence.ts";
 import { endpoints, isWrite, noiseNote } from "./requests.ts";
 
 /**
@@ -216,7 +216,8 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
   if (!evidence?.endpoints.length) return "这次录制没有记下请求。";
   const list = evidence.endpoints;
   const want = (o.filter ?? "").toLowerCase();
-  const matches = (e: RecordingEndpoint) => !want || matchesEndpoint(e, want);
+  const selection = want ? selectRequests(list, [want]) : null;
+  const matches = (e: RecordingEndpoint) => !selection || selection.has(e);
   const shown = ordered(list.filter((e) => (o.noise || !e.noise) && matches(e)));
   const skipped = o.noise ? "" : noiseNote(list.filter((e) => e.noise && matches(e)));
   if (!shown.length) return want ? `没有地址、方法或编号包含“${o.filter}”的接口${skipped ? `（略去的${skipped}里有，noise=true 看）` : ""}。` : `这次录制只有${skipped}，没有别的接口。`;
@@ -225,7 +226,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
   return [
     `共 ${shown.length} 个接口（同一个接口的多次调用合成一行）${skipped ? `，另略去${skipped}（noise=true 也列出）` : ""}；先列写操作。`,
     coverageText(evidence),
-    ...page.map((e, i) => endpointText(e, from + i, !!o.bodies, context, want ? [want] : [])),
+    ...page.map((e, i) => endpointText(e, from + i, !!o.bodies, context, selection?.get(e) ?? [])),
     shown.length > from - 1 + limit ? `……from=${from + limit} 接着看` : "",
   ].filter(Boolean).join("\n");
 }
@@ -234,6 +235,19 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
 function matchesEndpoint(e: RecordingEndpoint, want: string) {
   return e.key.toLowerCase().includes(want) || `${e.method} ${e.path}`.toLowerCase().includes(want)
     || e.requests.some(q => [`${q.method} ${q.path}`, q.url, q.id].some(value => value.toLowerCase().includes(want)));
+}
+
+/** A complete request id selects that call. Other terms still match endpoint fragments. */
+function selectRequests(list: RecordingEndpoint[], terms: string[]) {
+  const ids = new Set(list.flatMap(e => e.requests.map(q => q.id.toLowerCase())));
+  const exact = new Set(terms.filter(term => ids.has(term)));
+  const fragments = terms.filter(term => !exact.has(term));
+  const selected = new Map<RecordingEndpoint, RecordingRequest[]>();
+  for (const e of list) {
+    const picked = e.requests.filter(q => exact.has(q.id.toLowerCase()));
+    if (picked.length || fragments.some(term => matchesEndpoint(e, term))) selected.set(e, picked);
+  }
+  return selected;
 }
 
 /** Writes first (they are what a task does), then reads; each in the order it was first called. */
@@ -261,11 +275,8 @@ function limitedList(list: string[], total: number) {
   return list.join("；") + (total > list.length ? `；另有 ${total - list.length} 条` : "");
 }
 
-function correlationLines(e: RecordingEndpoint, ctx: EvidenceContext, selected: string[]) {
+function correlationLines(e: RecordingEndpoint, ctx: EvidenceContext, related: RecordingRequest[], limit: number) {
   if (e.noise) return [];
-  const picked = e.requests.filter(q => selected.includes(q.id.toLowerCase()));
-  const related = picked.length ? picked : e.requests;
-  const limit = picked.length ? 128 : 8;
   const sourceText = (source: ParameterSource) => {
     if (source.kind === "response") return `[${source.requestId}] 响应 \`${source.path}\``;
     if (source.kind === "input") return `${ctx.stepTitle(source.stepId)}的输入`;
@@ -297,24 +308,32 @@ function correlationLines(e: RecordingEndpoint, ctx: EvidenceContext, selected: 
   ].filter(Boolean);
 }
 
-function endpointText(e: RecordingEndpoint, n: number, bodies: boolean, ctx: EvidenceContext, selected: string[]): string {
-  const stepIds = e.steps.slice(0, 6).join("、") + (e.steps.length > 6 ? " 等" : "");
-  const temporal = !e.noise && e.requests.some(q => q.step != null && ctx.requests.get(q.id)?.causedBy !== q.step);
-  const steps = e.steps.length ? (temporal ? `（发生在第 ${stepIds} 步后）` : `（第 ${stepIds} 步）`) : "（不在哪一步里）";
-  const ex = e.example;
+function endpointText(e: RecordingEndpoint, n: number, bodies: boolean, ctx: EvidenceContext, picked: RecordingRequest[]): string {
+  const calls = picked.length ? picked : e.requests;
+  const examples = picked.length ? picked : [e.requests[e.exampleIndex]];
+  const statuses = picked.length ? [...new Set(picked.map(q => q.status))] : e.statuses;
+  const steps = picked.length ? [...new Set(picked.map(q => q.step).filter(step => step != null))] : e.steps;
+  const stepIds = steps.slice(0, 6).join("、") + (steps.length > 6 ? " 等" : "");
+  const temporal = !e.noise && calls.some(q => q.step != null && ctx.requests.get(q.id)?.causedBy !== q.step);
+  const when = steps.length ? (temporal ? `（发生在第 ${stepIds} 步后）` : `（第 ${stepIds} 步）`) : "（不在哪一步里）";
   // A single endpoint can be called by several buttons. Keep a selectable request
   // number for each displayed step, even when the body example came from another.
-  const refs = e.steps.length > 1 ? e.steps.slice(0, 6).map(step => {
-    const request = e.requests.find(r => r.step === step);
+  const refs = steps.length > 1 ? steps.slice(0, 6).map(step => {
+    const request = calls.find(r => r.step === step);
     return `第 ${step} 步 [${request!.id}]`;
   }).join("、") : "";
-  const head = `${n}. ${e.method} ${e.host}${e.path} → ${e.statuses.slice(0, 3).join("/")}${e.requests.length > 1 ? ` ×${e.requests.length}` : ""}${steps}${e.noise ? ` [${e.noise}]` : ""} [${ex.id}]${refs ? `
+  const head = `${n}. ${e.method} ${e.host}${e.path} → ${statuses.slice(0, 3).join("/")}${calls.length > 1 ? ` ×${calls.length}` : ""}${when}${e.noise ? ` [${e.noise}]` : ""} [${examples[0].id}]${refs ? `
    分步请求：${refs}` : ""}`;
-  const query = bodies && ex.url.includes("?") ? truncate(ex.url.slice(ex.url.indexOf("?")), 300) : "";
-  return [head, ...correlationLines(e, ctx, selected),
-    query ? `   参数：${query}` : "",
-    bodies && ex.sent ? `   请求体：${ex.sent}` : "",
-    bodies && ex.got ? `   响应体：${ex.got}` : "",
+  return [head, ...correlationLines(e, ctx, calls, picked.length ? 128 : 8),
+    ...(bodies ? examples.flatMap(ex => {
+      const query = ex.url.indexOf("?");
+      return [
+        examples.length > 1 ? `   调用 [${ex.id}] → ${ex.status}` : "",
+        query >= 0 ? `   参数：${truncate(ex.url.slice(query), 300)}` : "",
+        ex.sent ? `   请求体：${ex.sent}` : "",
+        ex.got ? `   响应体：${ex.got}` : "",
+      ];
+    }) : []),
   ].filter(Boolean).join("\n");
 }
 
@@ -342,9 +361,8 @@ export async function skillFilesOf(app: App, id: string, userId: string, keep?: 
   const evidence = await readRecordingEvidence(r.dir, r.status !== "recording");
   const list = evidence.endpoints;
   const wanted = keep?.map((k) => k.trim().toLowerCase()).filter(Boolean);
-  const chosen = wanted?.length
-    ? list.filter((e) => wanted.some((k) => matchesEndpoint(e, k)))
-    : list.filter((e) => !e.noise).slice(0, 60);
+  const selection = wanted?.length ? selectRequests(list, wanted) : null;
+  const chosen = selection ? [...selection.keys()] : list.filter((e) => !e.noise).slice(0, 60);
   if (!chosen.length) return {};
   const skipped = noiseNote(list.filter((e) => e.noise));
   const context = evidenceContext(evidence);
@@ -355,7 +373,7 @@ export async function skillFilesOf(app: App, id: string, userId: string, keep?: 
       `录制 ${r.id}（${r.createdAt.slice(0, 10)}）。${wanted?.length ? "整理技能时挑出的接口。" : `${skipped ? `去掉了${skipped}，` : ""}同一个接口合成一条。`}cookie、令牌、密码等敏感值录制时已替换成占位；请求体和响应体只保留开头。`,
       "",
       coverageText(evidence),
-      ...ordered(chosen).map((e, i) => endpointText(e, i + 1, true, context, wanted ?? [])),
+      ...ordered(chosen).map((e, i) => endpointText(e, i + 1, true, context, selection?.get(e) ?? [])),
       "",
     ].join("\n"),
   };

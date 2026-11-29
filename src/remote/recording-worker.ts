@@ -8,7 +8,7 @@ import { correlate, RECORDING_LIMITS, type RecordedRequest, type RecordedStep } 
 import type { RecordingEndpoint, RecordingEvidence } from "./recording-evidence.ts";
 import { endpoints, example, type Endpoint } from "./requests.ts";
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const MAX_FILE_BYTES = 384 * 1024 * 1024;
 const { dir, cacheable }: { dir: string; cacheable: boolean } = workerData;
 const stepsFile = join(dir, "steps.jsonl");
@@ -49,11 +49,12 @@ async function readRows<T>(file: string, limit: number) {
 const bodyExcerpt = (value: unknown) => value == null || value === "" ? "" : truncate(typeof value === "string" ? value : JSON.stringify(value), 1500);
 
 function displayEndpoint(endpoint: Endpoint): RecordingEndpoint {
-  const ex = example(endpoint);
   return {
     ...endpoint,
-    requests: endpoint.requests.map(({ id, method, path, url, step }) => ({ id, method, path, url, step })),
-    example: { id: ex.id, url: ex.url, sent: bodyExcerpt(ex.sent), got: bodyExcerpt(ex.got) },
+    requests: endpoint.requests.map(({ id, method, path, url, status, step, sent, got }) => ({
+      id, method, path, url, status, step, sent: bodyExcerpt(sent), got: bodyExcerpt(got),
+    })),
+    exampleIndex: endpoint.requests.indexOf(example(endpoint)),
   };
 }
 
