@@ -21,9 +21,10 @@ export const CLOSE_GRACE_MS = 2 * 60_000;
 const canRead = (app: App, userId: string, spaceId: string) => accessibleSpaces(app, userId)?.includes(spaceId) ?? true;
 const iso = (ms: number) => new Date(ms).toISOString();
 const columns = `id, context_id contextId, user_id userId, item_id itemId, conversation_id conversationId, space_id spaceId,
- title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId`;
+ title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId,mode`;
 export type SituationInstance = {
   id: string; contextId: string; userId: string; itemId: string; conversationId: string; spaceId: string; title: string;
+  mode: "lead" | "assist";
   status: "active" | "ended"; startedAt: string; windowUntil: string; current: string; summary: string | null;
   endedAt: string | null; closingRun: string | null; closingDeadline: string | null; chatId: string | null;
 };
@@ -196,11 +197,12 @@ export function finishSituation(app: App, userId: string, id: string, summary?: 
   return requireInstance(app, userId, id);
 }
 
-export function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string }, runId: string) {
+export function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string; mode?: "lead" | "assist" }, runId: string) {
   if (i.status !== "active") throw new HttpError(409, "这一次跟进已经结束");
   if (!canWrite(app, i.userId, i.spaceId)) throw new HttpError(403, "不能写这个空间的跟进");
   if (patch.summary !== undefined) return finishSituation(app, i.userId, i.id, patch.summary, runId);
   if (i.closingRun) throw new HttpError(409, "窗口已到，请用小结结束这一次");
+  if (patch.mode !== undefined) run(app.db, "update situation_instances set mode=? where id=?", patch.mode, i.id);
   if (patch.current !== undefined) run(app.db, "update situation_instances set current=? where id=?", patch.current, i.id);
   const minutes = patch.extendMinutes;
   if (minutes !== undefined) run(app.db, "update situation_instances set window_until=max(window_until,?) where id=?", iso(Date.now() + minutes * 60_000), i.id);
@@ -210,6 +212,7 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
 export async function endSituationSignal(app: App, e: RuleEvent) {
   const ended = new Set<string>();
   if (!e.chat) return ended;
+  if (e.message && e.sender && e.sender.kind !== "bot") (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
   const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
   for (const i of rows) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, OWNER, i.id), c = getContext(app, i.contextId);

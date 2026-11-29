@@ -19,7 +19,8 @@ export const saveSituationArgs = z.object({ id: z.string().optional(), name: nam
   reply: z.enum(["none", "draft", "auto"]).optional().describe("这一次的群里：不发、先给本人看、直接发；不填就不改"),
   space: z.string().optional(), spec: name.optional(), owner_requested: z.boolean().optional().describe("只有本人这轮明确要建或改才写 true；自己提议留空，回复后等卡片确认") });
 export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(100).describe("持续跟进规则的确切名字或 id"), about: note });
-export const updateSituationArgs = z.object({ current: z.string().trim().min(1).max(300).optional(), extend_minutes: z.number().int().min(1).max(MAX_EXTENSION_MINUTES).optional(), summary: z.string().trim().min(1).max(3000).optional().describe("结束这一次并写小结"),
+export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
+export const updateSituationArgs = z.object({ mode: z.enum(["lead", "assist"]).optional(), current: z.string().trim().min(1).max(300).optional(), extend_minutes: z.number().int().min(1).max(MAX_EXTENSION_MINUTES).optional(), summary: z.string().trim().min(1).max(3000).optional().describe("结束这一次并写小结"),
   chat: z.string().trim().min(1).max(100).optional().describe("确认是这一次对应的群后，填 chat_id 绑定或换群；不发消息") });
 export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z.string(), steps: z.array(z.string().trim().min(1).max(100)).min(3).max(6), until: z.string().trim().min(1).max(100) });
 
@@ -59,11 +60,11 @@ export async function startFromChat(ctx: ToolContext, a: z.infer<typeof startSit
 export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateSituationArgs>, write: (space?: string | null) => string) {
   const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
   if (!ctx.runId || !i || i.userId !== OWNER) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
-  const update = a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined;
+  const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined;
   if (!update && !a.chat) throw new HttpError(400, "请给现状、延长时间、小结或这一次的群");
   write(i.spaceId);
   const runId = ctx.runId;
-  const patch = { current: a.current, extendMinutes: a.extend_minutes, summary: a.summary };
+  const patch = { mode: a.mode, current: a.current, extendMinutes: a.extend_minutes, summary: a.summary };
   let next;
   let warning = "";
   if (a.chat) {
@@ -80,6 +81,13 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
   } else next = updateSituation(ctx.app, i, patch, runId);
   const bound = a.chat ? `已绑定这一次的群 ${a.chat}（未发消息）${warning}。` : "";
   return bound + (next.status === "ended" ? `已结束「${next.title}」：${next.summary}` : `现状：${next.current}；窗口到 ${next.windowUntil}`);
+}
+
+export async function escalateFromTurn(ctx: ToolContext, a: z.infer<typeof escalateSituationArgs>, write: (space?: string | null) => string) {
+  const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+  if (!ctx.runId || !i) throw new HttpError(403, "只给持续跟进的处理运行升级");
+  write(i.spaceId);
+  return (await import("./escalations.ts")).escalateSituation(ctx.app, i, a.escalation, a.note, ctx.runId);
 }
 
 export function proposeFromSettle(ctx: ToolContext, a: z.infer<typeof proposeSituationArgs>, write: (space?: string | null) => string) {

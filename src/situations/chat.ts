@@ -59,9 +59,10 @@ export function allowSituationInvite(app: App, runId: string | null, userId: str
   const instance = situationOfRun(app, runId, userId);
   if (!instance) return;
   const [invite] = input.invites;
-  if (input.invites.length !== 1 || !situationChatScope(app, instance).chats.includes(invite.chat_id) || invite.people?.length ||
-      invite.bots?.length !== 1 || (invite.bots[0] !== "self" && invite.bots[0] !== app.config.lark.appId) || input.bots_seen_in?.length)
-    throw new HttpError(403, "持续跟进的处理只能用 lark_invite 把 omem 自己的机器人拉进这一次绑定的群");
+  if (input.invites.length !== 1 || instance.chatId !== invite.chat_id || input.bots_seen_in?.length) throw new HttpError(403, "持续跟进只能邀请到这一次绑定的群");
+  const allowed = requireSituation(app, OWNER, instance.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
+  if (invite.people?.length) return invite.people.every(p => allowed.includes(p)) ? "bot" as const : undefined;
+  if (invite.bots?.length !== 1 || (invite.bots[0] !== "self" && invite.bots[0] !== app.config.lark.appId)) throw new HttpError(403, "持续跟进只能邀请自己的机器人或升级名单中的人");
 }
 
 export function situationSendError(error: unknown, canInvite = true) {

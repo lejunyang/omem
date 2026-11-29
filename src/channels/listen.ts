@@ -1,3 +1,4 @@
+import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
@@ -35,6 +36,7 @@ export type ListenKnobs = {
   endWhen?: Condition;
   quietDays?: number;
   claimChat?: boolean;
+  escalations?: Escalation[];
   /** addressed: only messages for the owner or the bot; relevant: what the screening finds related to the brief; all: everything. */
   listen: "addressed" | "relevant" | "all";
   /** Only messages matching this (a regular expression), before any screening. */
@@ -282,6 +284,11 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
     for (const [key, maximum] of [["maxActive", HARD_ACTIVE], ["maxPerDay", HARD_PER_DAY], ["windowMinutes", MAX_WINDOW_MINUTES]] as const) {
       const value = knobs[key];
       if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > maximum)) throw new HttpError(400, `${key} 应为 1–${maximum} 的整数`);
+    }
+    if (knobs.escalations !== undefined) {
+      const result = escalationsSchema.safeParse(knobs.escalations);
+      if (!result.success) throw new HttpError(400, result.error.issues.map(i => i.message).join("；"));
+      knobs.escalations = result.data;
     }
     if (knobs.endWhen !== undefined) {
       const result = conditionSchema.safeParse(knobs.endWhen);

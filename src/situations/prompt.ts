@@ -1,3 +1,4 @@
+import { assistNote } from "./escalations.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { getContext } from "../channels/listen.ts";
@@ -24,7 +25,8 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
   ].filter(Boolean).join("\n\n");
   const lessons = c ? playbookOf(app, c, 3500) : "";
   const cases = c ? situationCases(app, c).map(x => `- ${x.title}（事项 ${x.itemId}）：${truncate(x.summary, 400)}`) : [];
-  return [start, note, lessons && `## 经验\n${lessons}`, cases.length ? `## 以前几次（供对照）\n${cases.join("\n")}` : "",
+  const escalation = c?.knobs.escalations?.length ? `升级场景（只选 id，用 escalate_situation 交卡点和查到的依据）：\n${c.knobs.escalations.map(e => `- ${e.id}：${e.scene}；找${e.role}（${e.reason}）`).join("\n")}` : "";
+  return [start, note, assistNote(app, i), escalation, lessons && `## 经验\n${lessons}`, cases.length ? `## 以前几次（供对照）\n${cases.join("\n")}` : "",
     `## 新信号与进展\n${material}`,
     starting ? "窗口内别的运行记到本事项的发现会送进来，和这一次的材料一起判断。发现和这一次有关的异常，指出依据最支持的原因；还不能确定就说清楚。" : "",
     reply,

@@ -3902,6 +3902,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 运行 `npx vitest run test/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
 
+运行 `npx vitest run test/situation-escalations.test.ts --maxWorkers=2`：三类步骤按等待顺序执行，重开数据库后仍接续；名单对象说话或群指令找来的真人加入转 assist，其他人不算；全部失败通知本人；升级名单外不走机器人邀请，保留 lark_invite 审批路径。真实群指令是否被工单系统接受需在目标群试。
+
 运行 `pnpm exec vitest run test/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群原件挂到事项；确认改回复档后生效，结束不往群里发小结。
 
 网页（`pnpm run build && node scripts/doc-screens.ts --serve` 的演示数据）：
