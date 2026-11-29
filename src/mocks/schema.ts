@@ -62,7 +62,13 @@ const variants = selections.describe("接口 id → 该接口内的变体 id");
 const transition = z.strictObject({
   interface: id, variant: id, goto: id.optional(),
   remember: z.record(id, jsonPath).optional().describe("变量名 → 此次请求里的 JSON 路径"),
-}).refine(on => on.goto !== undefined || Object.keys(on.remember ?? {}).length > 0, "流程触发时请指定 goto 或要记住的字段").describe("goto 或非空 remember 至少填一项");
+}).refine(on => on.goto !== undefined || Object.keys(on.remember ?? {}).length > 0, "流程触发时请指定 goto 或要记住的字段").meta({
+  description: "goto 或非空 remember 至少填一项",
+  anyOf: [
+    { required: ["goto"] },
+    { required: ["remember"], properties: { remember: { minProperties: 1 } } },
+  ],
+});
 const state = z.strictObject({ id, variants: variants.optional(), on: z.array(transition).max(256).optional() });
 const content = z.strictObject({
   interfaces: z.array(z.strictObject({ ...sourced, match, variants: z.array(variant).max(256) })).max(1024),
