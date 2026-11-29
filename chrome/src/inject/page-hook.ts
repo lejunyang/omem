@@ -153,6 +153,8 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
     const signal = init?.signal === undefined && isRequest ? input.signal : init?.signal;
     signal?.throwIfAborted();
     const at = Date.now();
+    await gate.ready(method, signal);
+    const scope = /^(POST|PUT|PATCH|DELETE)$/.test(method) || gate.needed(method, url) ? gate.scope() : undefined;
     // 先问再取 Mock 候选；没有任务时不读取 body，也不多等一次异步判定。
     let permit: GatePermit | undefined;
     if (gate.needed(method, url)) {
@@ -169,13 +171,16 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
         } finally { void reader.cancel().catch(() => undefined); }
         body = { body: text.slice(0, 65536), bodyTruncated: truncated };
       }
+      scope?.assert();
       permit = await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
     }
     try {
       remember(method, url);
       await candidatesFor(url);
+      scope?.assert();
       permit?.assert();
       const real = async () => {
+        scope?.assert();
         permit?.assert();
         // 批准只覆盖原地址；非 CDP 无法拦住浏览器内部的 307/308 再判定。
         const write = !!permit && /^(POST|PUT|PATCH|DELETE)$/.test(method);

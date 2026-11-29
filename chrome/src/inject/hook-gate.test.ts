@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createHookGate } from "./hook-gate.ts";
-import { GATE_REQUEST, GATE_REPLY, GATE_STATE } from "../shared/bridge-hook.ts";
+import { GATE_REQUEST, GATE_REPLY, GATE_STATE, inactiveGate } from "../shared/bridge-hook.ts";
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 test("没有任务时所有写请求零判定、零事件", () => {
   const doc = new EventTarget(); vi.stubGlobal("document", doc);
@@ -59,5 +59,39 @@ test("批准绑定原截止时间，后续状态延长不能延长这笔请求",
   doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...state, expiresAt: Date.now() + 5000 }) }));
   vi.advanceTimersByTime(1000);
   expect(() => permit!.assert()).toThrow("已超时");
+  permit!.release();
+});
+
+test("新文档等待握手，默认 inactive 不解除；无任务状态确认后不判定", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc);
+  const gate = createHookGate(); const request = vi.fn(); doc.addEventListener(GATE_REQUEST, request);
+  let ready = false; const waiting = gate.ready("POST")!.then(() => { ready = true; });
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(inactiveGate()) }));
+  await Promise.resolve(); expect(ready).toBe(false);
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), documentId: "document-1" }) }));
+  await waiting;
+  expect(gate.before({ method: "POST", url: "https://example.test/api" })).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("握手超时与调用者取消都明确失败", async () => {
+  vi.useFakeTimers(); const doc = new EventTarget(); vi.stubGlobal("document", doc);
+  const gate = createHookGate();
+  const waiting = expect(gate.ready("POST")).rejects.toThrow("握手超时");
+  await vi.advanceTimersByTimeAsync(7000); await waiting;
+  const abort = new AbortController(); const cancelled = expect(gate.ready("POST", abort.signal)).rejects.toThrow("停止");
+  abort.abort(new Error("停止")); await cancelled;
+});
+
+test("许可与无许可请求的发送范围都绑定原文档", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc); const gate = createHookGate();
+  const state = { active: true, epoch: "task", documentId: "first", sites: ["example.test"], expiresAt: Date.now() + 5000, watch: { revision: "1", watch: [], siteWriteMethods: [] } };
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
+  const scope = gate.scope();
+  doc.addEventListener(GATE_REQUEST, e => doc.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: JSON.parse((e as CustomEvent).detail).id, ok: true }) })));
+  const permit = await gate.before({ method: "POST", url: "https://example.test/api" });
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...state, documentId: "second" }) }));
+  expect(() => scope.assert()).toThrow("页面或任务范围已变化");
+  expect(() => permit!.assert()).toThrow("已停止");
   permit!.release();
 });

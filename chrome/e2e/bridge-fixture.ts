@@ -27,6 +27,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   const judges: JudgeInput[] = [];
   const hellos: unknown[] = [];
   const writes: string[] = [];
+  const events: string[] = [];
   const loginVisits: string[] = [];
   const asks = new Map<string, { approved?: boolean; input: JudgeInput }>();
   const mockSet = { id: "bridge-mock", name: "测试写响应", space: "personal", revision: 1,
@@ -44,18 +45,36 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
       if (/^\/redirect\/(307|308)$/.test(url.pathname)) {
         writes.push(url.pathname); res.writeHead(Number(url.pathname.split("/")[2]), { location: "/write/redirected" }); return res.end();
       }
+      if (url.pathname === "/initialize") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>项目 A 初始化页</title><script>
+          window.order=[]; window.errors=[];
+          for (const [type, delay] of [['omem:gate-state', ${url.searchParams.get("order") === "rules-first" ? 250 : 50}], ['omem:hook-rules', ${url.searchParams.get("order") === "rules-first" ? 50 : 250}]]) {
+            let released=false;
+            window.addEventListener(type, event=>{
+              if (released || (type==='omem:gate-state' && !JSON.parse(event.detail).documentId)) return;
+              event.stopImmediatePropagation();event.stopPropagation();const detail=event.detail;
+              setTimeout(()=>{released=true;window.order.push(type);document.dispatchEvent(new CustomEvent(type,{detail}))},delay);
+            },true);
+          }
+          window.order.push('post-start');
+          fetch('/write/initial',{method:'POST',headers:{'content-type':'application/json'},body:'{"value":1}'})
+            .then(r=>r.json()).then(()=>{const el=document.createElement('p');el.id='initialized';el.textContent='初始化完成';document.body.append(el)})
+            .catch(e=>window.errors.push(e.message));
+        </script></head><body><h1>项目 A 初始化</h1></body></html>`);
+      }
       if (["/", "/page", "/form"].includes(url.pathname)) {
         if (req.method === "POST") writes.push(url.pathname);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
       }
-      if (url.pathname.startsWith("/write/")) { writes.push(url.pathname); return json({ ok: true, value: 1, token: "secret" }); }
+      if (url.pathname.startsWith("/write/")) { writes.push(url.pathname); events.push("write:" + url.pathname); return json({ ok: true, value: 1, token: "secret" }); }
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }
       if (url.pathname === "/api/browser/bridge/result") { const { taskId, ...result } = await jsonBody(req); results.set(taskId, result); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
-        const input = await jsonBody(req) as JudgeInput; judges.push(input);
+        const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
         if (disconnected || input.url.endsWith("/offline")) return json({ error: "测试断线" }, 503);
         if (input.url.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
         if (input.askId) {
@@ -77,7 +96,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, judges, hellos, writes, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, results, judges, hellos, writes, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     task(kind: BrowserTask["kind"], tabId?: number, args: Record<string, unknown> = {}, ms = 20_000) {
       const task: BrowserTask = { kind, taskId: randomUUID(), runId: "test-run", tabId, args: { origin, ...args }, expiresAt: Date.now() + ms }; queue.push(task); return task;
     }, async close() { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }

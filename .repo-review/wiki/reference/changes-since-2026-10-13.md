@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 新文档初始化写请求先完成握手（2026-11-29）
+
+从 `chrome/src/inject/gate-bridge.ts` 与 `hook-gate.ts` 读起。后台用 sender.documentId 绑定握手，MAIN 在收到该文档的状态前等待写请求，最多 7 秒；初始 inactive 不作无任务放行。批准和等待 Mock 的请求范围绑定原文档与任务，变化后不发送。同步 XHR 无法等待握手时明确失败。
+
+`bridge-initialize.e2e.test.ts` 控制状态和 Mock 配置的返回顺序，用普通初始化 POST 验证导航、新开页先判定再收件；无任务页面仍正常发送且没有判定。单测覆盖握手超时、取消及文档变化。
+
 ## 任务写请求的重定向停止后交回助手（2026-11-29）
 
 从 `chrome/src/inject/page-hook.ts` 的原生发送入口读起。任务内获准的 fetch 写请求改用 manual；收到跳转即失败并通过桥报告任务，307/308 的新地址不会收到原方法和正文。无任务仍保留网页的重定向参数。

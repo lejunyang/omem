@@ -63,6 +63,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     if (!meta) return send.call(this, body);
     const tapRequest = () => tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
     if (!meta.async) {
+      if (!gate.initialized() && /^(POST|PUT|PATCH|DELETE)$/.test(meta.method)) throw new Error("页面尚未握手，同步 XHR 请求未发送");
       if (gate.needed(meta.method, meta.url)) { gate.unsupported("sync-xhr"); finishError(this, "error"); throw new Error("助手任务内的同步 XHR 无法等待审批，请求未发送"); }
       tapRequest(); return send.call(this, body);
     }
@@ -72,6 +73,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     const started = performance.now();
     let timedOut = false;
     let permit: GatePermit | undefined;
+    let scope: ReturnType<HookGate["scope"]> | undefined;
     const stopped = () => {
       if (metas.get(xhr) === meta) finishError(xhr, timedOut ? "timeout" : "abort");
     };
@@ -83,6 +85,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     controllers.set(xhr, controller);
     controller.signal.addEventListener("abort", stopped, { once: true });
     const authorize = async () => {
+      await gate.ready(meta.method, controller.signal);
+      scope = /^(POST|PUT|PATCH|DELETE)$/.test(meta.method) || gate.needed(meta.method, meta.url) ? gate.scope() : undefined;
       if (gate.needed(meta.method, meta.url)) permit = await gate.before({ method: meta.method, url: meta.url,
         ...await gateBody(body), contentType: Object.entries(meta.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] }, controller.signal);
       controller.signal.throwIfAborted(); tapRequest();
@@ -90,6 +94,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     };
     void authorize().then(async () => {
       if (controller.signal.aborted) { release(); return; }
+      scope?.assert();
       permit?.assert();
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
@@ -100,6 +105,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
           const { response, mocked, patchMiss } = await engine.execute(entry, request, () => {
+            scope?.assert();
             permit?.assert();
             return nativeFetch(meta.url, {
               method: meta.method, headers: meta.headers, body: body as BodyInit | null,
@@ -121,6 +127,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         return;
       }
       permit?.assert();
+      scope?.assert();
       release();
       send.call(xhr, body);
     }).catch(error => {

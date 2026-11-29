@@ -21,9 +21,12 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   }
   const request = await result(fixture.task("act", tabId, { steps: [step("request", "click", { locator: { css: "#allow" }, expect: { request: { method: "POST", urlPattern: fixture.origin + "/write/allow", status: 200 } } })] }));
   assert.equal(request.ok, true, JSON.stringify(request));
+  // DNR 先通知后台再提交错误页；接管状态出现时不能抢在浏览器的失败导航前返回。
+  const blockedNavigation = page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame() });
   const redirect = fixture.task("act", tabId, { steps: [step("login-redirect", "navigate", { value: "/login-redirect" }), step("after-redirect", "fill", { locator: { css: "#controlled" }, value: "returned" })] });
   await phase(redirect.taskId, "login");
   assert.equal(fixture.loginVisits.length, 0);
+  await blockedNavigation; await page.waitForLoadState("load");
   await page.goto(fixture.origin); await control(redirect.taskId, "resume");
   assert.equal((await result(redirect)).ok, true);
   assert.equal(await page.locator("#controlled").inputValue(), "returned");
