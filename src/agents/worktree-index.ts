@@ -5,10 +5,10 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { defaultBaseRef, fetchBranchAsync, git, resolveRef } from "../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../core/spaces.ts";
-import { HttpError, now } from "../core/util.ts";
+import { HttpError, json, now } from "../core/util.ts";
 import { resolveCodeRefs } from "../sources/callgraph.ts";
 import { baselineRef, codeIndexConfig } from "../sources/code-baseline.ts";
-import { purgeSource, upsertSource } from "../sources/store.ts";
+import { purgeSources, upsertSource } from "../sources/store.ts";
 import { ensureGrammars } from "../sources/treesitter.ts";
 import { changeBase } from "./code-branch.ts";
 
@@ -39,7 +39,9 @@ export type WorktreeRef = { space: string; path: string; branch: string; base: s
 /** A delegation's worktree (`runId`, `path`) or a branch index (`branch`, `commit`), both over repository `repo`. */
 type WorktreeSettings = { runId?: string; repo: string; path?: string; base: string; branch?: string; baseRef?: string; commit?: string; deleted?: string[];
   /** A branch index: the commit's date, and when a search or a review last asked for it (expiry, code-index.ts). */
-  committedAt?: string | null; usedAt?: string };
+  committedAt?: string | null; usedAt?: string;
+  /** Being dropped (dropWorktreeSpace), since then: no longer anyone's index, its rows still going. */
+  dropping?: string };
 
 const MAX_BYTES = 1_000_000;
 
@@ -63,11 +65,26 @@ function saveIndexSpace(app: App, id: string, name: string, description: string,
 
 const docKind = (rel: string) => (/\.(md|markdown|mdx|txt|rst|adoc)$/i.test(rel) ? "doc" : "code");
 
+/** How long one go at the main thread may take while indexing or dropping an index; then it lets the rest run. */
+let SLICE_MS = 150;
+/** Tests: a shorter slice (0: one source per slice, nothing at once). */
+export function setIndexSliceForTests(ms: number | null) {
+  SLICE_MS = ms ?? 150;
+}
+const pause = () => new Promise<void>((r) => setTimeout(r, 10));
+
 /** Index `files` (path → reader returning the text, or null when too big or binary) into space `id`, dropping what is no longer there. */
 async function indexFiles(app: App, id: string, files: [string, () => string | null][], meta: Record<string, unknown>) {
   const keep = new Set<string>();
   await ensureGrammars(files.map(([rel]) => rel));
+  // A delegation over a large repository changes thousands of files: indexed in slices, so the
+  // service answers meanwhile.
+  let slice = performance.now();
   for (const [rel, read] of files) {
+    if (performance.now() - slice > SLICE_MS) {
+      await pause();
+      slice = performance.now();
+    }
     try {
       const text = read();
       if (text === null) continue;
@@ -77,7 +94,11 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
       // unreadable: leave it out
     }
   }
-  for (const s of all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", id)) if (!keep.has(s.uri)) purgeSource(app, s.id);
+  const stale = all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", id).filter((s) => !keep.has(s.uri)).map((s) => s.id);
+  for (let i = 0; i < stale.length; ) {
+    i += purgeSources(app, stale.slice(i, i + 500), SLICE_MS);
+    if (i < stale.length) await pause();
+  }
   resolveCodeRefs(app, id);
   app.emit({ type: "changed", entity: "space", id });
   return keep.size;
@@ -180,15 +201,54 @@ export function overlayRepo(app: App, id: string): string | null {
   return s?.kind === "worktree" ? ((s.settings as WorktreeSettings).repo ?? null) : null;
 }
 
-/** Drop a worktree space and its index. */
-export function dropWorktreeSpace(app: App, id: string) {
-  const s = one<{ kind: string }>(app.db, "select kind from spaces where id = ?", id);
-  if (!s || s.kind !== "worktree") return;
-  for (const r of all<{ id: string }>(app.db, "select id from sources where space_id = ?", id)) purgeSource(app, r.id);
+const dropping = new Map<string, Promise<void>>();
+
+/**
+ * Drop a worktree space and its index. A delegation's index over a large repository holds thousands
+ * of files; purging them in one go held the main thread for minutes (applying a delegation in the
+ * plugin's repository: three minutes). What fits in a slice goes at once; the rest a slice at a time,
+ * and the promise settles when the space is gone (it never rejects). Until then the space is no
+ * longer anyone's index (no run, no branch): searches and reviews stop finding it, indexing the same
+ * branch again takes it over, and after a restart expireOverlays finishes the job.
+ */
+export function dropWorktreeSpace(app: App, id: string): Promise<void> {
+  const busy = dropping.get(id);
+  if (busy) return busy;
+  const s = one<{ kind: string; settings: string }>(app.db, "select kind, settings from spaces where id = ?", id);
+  if (!s || s.kind !== "worktree") return Promise.resolve();
   run(app.db, "delete from space_members where space_id = ?", id);
   run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
+  const st = json<WorktreeSettings>(s.settings, { repo: "", base: "" });
+  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now() }), id);
+  const start = performance.now();
+  while (performance.now() - start < SLICE_MS) if (dropSlice(app, id)) return Promise.resolve();
+  const p = (async () => {
+    try {
+      for (;;) {
+        await pause();
+        if (!json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" }).dropping) return;
+        if (dropSlice(app, id)) return;
+      }
+    } catch (e) {
+      console.warn(`[omem] 删除索引 ${id} 没有做完（之后再接着删）：${(e as Error).message}`);
+    } finally {
+      dropping.delete(id);
+    }
+  })();
+  dropping.set(id, p);
+  return p;
+}
+
+/** One slice of dropping space `id`: true once the space itself is gone. */
+function dropSlice(app: App, id: string) {
+  const ids = all<{ id: string }>(app.db, "select id from sources where space_id = ? limit 500", id).map((r) => r.id);
+  if (ids.length) {
+    purgeSources(app, ids, SLICE_MS);
+    return false;
+  }
   run(app.db, "delete from spaces where id = ?", id);
   app.emit({ type: "changed", entity: "space", id });
+  return true;
 }
 
 /**
@@ -233,11 +293,13 @@ export function sweepWorktreeSpaces(app: App): number {
   for (const s of listSpaces(app, { worktrees: true })) {
     if (s.kind !== "worktree") continue;
     const st = s.settings as WorktreeSettings;
+    // Already going (dropWorktreeSpace); expireOverlays picks one up again after a restart.
+    if (st.dropping) continue;
     if (st.branch && !st.runId) {
       const root = findSpace(app, st.repo)?.rootPath;
       if (root && existsSync(root) && resolveRef(root, st.branch)) continue;
     } else if (st.path && existsSync(st.path)) continue;
-    dropWorktreeSpace(app, s.id);
+    void dropWorktreeSpace(app, s.id);
     n++;
   }
   return n;
