@@ -19,7 +19,7 @@ export interface RecordScenarioResult {
 
 type CommandContext = { context: BrowserContext };
 
-async function extensionPage(context: BrowserContext): Promise<Page> {
+export async function extensionPage(context: BrowserContext): Promise<Page> {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const page = await context.newPage();
   await page.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
@@ -27,7 +27,7 @@ async function extensionPage(context: BrowserContext): Promise<Page> {
 }
 
 /** 读录制库的一个表（读完马上关连接，免得挡住后台）。 */
-function readStore(ext: Page, name: string): Promise<unknown[]> {
+export function readStore(ext: Page, name: string): Promise<unknown[]> {
   return ext.evaluate(
     (store) =>
       new Promise<unknown[]>((resolve) => {
