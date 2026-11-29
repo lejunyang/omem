@@ -3908,9 +3908,19 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 持续跟进的规则：盯一类反复发生的事
 
+运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2`：默认并发 3、每日 12、窗口 240 分钟；两条规则的上限独立；配置时拒绝超过硬顶或非整数时长；续信号使用新的规则窗口。同群两条信号进同一次，过了窗口但还在进行中的也不另开；不同群独立，不调用决策模型。`EXPLAIN QUERY PLAN` 使用 `situation_active_chat`。关闭按群分次仍走原归属判断，不自动绑定群。
+
+运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
+
 运行 `pnpm exec vitest run test/situations.test.ts`。用假 ACP 编译开始条件和处理实例；验证规则启停删除两边一致、无模型归最近一次、有模型能另开或忽略、窗口收尾、其他运行看到现状、外来发现和本人发言回流且不重复、提议的确认与拒绝、实例上限。HTTP 字段见 [持续跟进的规则](situations.md)。
 
 运行 `pnpm exec vitest run test/situation-rules.test.ts`（规则页那一面）：生成的规则名没有前缀；`PUT /api/rules/situation:<id>` 直接改条件后记 `origin.manual`，之后换一句话（`save_situation` 或关注接口）返回 `conditionsKept` 且条件不变，`regenerate: true` 才重编并清掉 `manual`；带 `fromSentence` 保存的不算手改；规则页改名、关开关同步到持续跟进，定时触发 422，传别的动作被忽略；规则页删除连同持续跟进一起删；新建可只给条件不写那句话，但选 AI 判断时必须写；成员改、停、删、重编都被拒；启动迁移只去掉 `origin.kind = situation` 的规则名里的“情境：”。
+
+运行 `npx vitest run test/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人，多条合并后按各自 reply_to 分别回复；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
+
+运行 `npx vitest run test/situation-escalations.test.ts --maxWorkers=2`：三类步骤按等待顺序执行，重开数据库后仍接续并补查已采集的名单消息；邀请请求返回前收到入群事件也能识别，跨应用身份匹配、同名的其他人不算。接手人的非 @ 发言回到协助会话。名单对象说话或群指令找来的真人加入转 assist，其他人不算；全部失败通知本人；升级名单外不走机器人邀请，保留 lark_invite 审批路径。真实群指令是否被工单系统接受需在目标群试。
+
+运行 `npx vitest run test/situation-marks.test.ts --maxWorkers=2`：影子档的处理回复和快速首条不发群，记录时间、内容、依据和运行；收尾附首批影子与真人后答，用 `read_situation_review` 分页读全；超过 1000 条影子和同时间真人消息不会丢，处理者判影子只能指本次编号。首次响应只记一次，业务归属、结局、协助转换留记录；接口拒绝成员，最多读 1000 条。`test/pull-complete.test.ts` 的本机跟进记录用例验证完整和精简快照均不携带 marks、升级等待、访客限额，合并不覆盖本机记录。
 
 运行 `pnpm exec vitest run test/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群原件挂到事项；确认改回复档后生效，结束不往群里发小结。
 

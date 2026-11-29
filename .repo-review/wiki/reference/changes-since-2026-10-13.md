@@ -15,13 +15,49 @@ Codex 的适配器模型目录旧时，会列出新模型却不带思考强度�
 
 API key 的“检查”（`src/server/http.ts` 的 `POST /api/ai/providers/:id/test`）改成试全部已填的模型 / 接入点，可带 `models` 只查几个（页面添加后立即查这一个），返回 `models[]` 逐个结果；`src/core/ai-keys.ts` 的 `noteModelAccess` 对列表里没有的模型也记下调用返回的名字。`web/src/components/AiModels.vue` 把接入点改成一行一个：能否调用、失败原因、单独检查，以及“用在哪些角色”。
 
+## 工单跟进宿主边界与影子完整复查（2026-11-30）
+
+从 `src/situations/escalations.ts` 的 executeStep、tickEscalations 和 `marks.ts` 的 readSituationReview 读起。升级外发前保存收件名单和等待期限，按已知跨应用身份匹配真人，避免同名误认；定时恢复查已采集的名单消息，接手人的非 @ 消息送回协助会话。安静检查排队后重读 quietUntil，避免同时有真人发言却提前收尾。
+
+影子收尾先给 20 条材料，余下用处理运行独有的 read_situation_review 分页读全（每页最多 50，真人按时间和消息游标），保存原始引用。回归涵盖邀请返回前入群、重启消息补查、协助回流、安静期限竞态及超过 1000 条的影子材料。回复锚点限制在当轮接管消息，多条合并仍可各自回复。本机表隔离用完整和精简快照验证。接口与字段说明同步到 `docs/v2/situations.md`、`ticket-follow.md` 和工具说明；网页控件及真实群指令仍单独接入验收。
+
+## 持续跟进影子回复和按单记录（2026-11-29）
+
+从 `src/situations/marks.ts` 读起。reply=shadow 不发处理回复和首轮快速回复，保存内容、依据、时间和运行；收尾带影子和真人后答，用 mark_situation 判 correct/wrong/should-not-answer。宿主另记首次响应、升级步骤及结果、协助转换；处理者记业务归属和结局。
+
+`GET /api/situations/:contextId/marks?from&to` 只有本人可读，最多 1000 条，按规则和时间索引读取。marks、升级等待和访客限额是本机表，快照不携带。回归在 `test/situation-marks.test.ts`，网页和统计页后续接入。
+
+## 持续跟进按场景升级并转协助（2026-11-29）
+
+从 `src/situations/escalations.ts` 读起。规则 knobs.escalations 定义场景、原因、角色、固定步骤和等待分钟数，处理者用 escalate_situation 交场景 id 和卡点。机器人按 command、invite、mention 顺序尝试，持久步骤和期限由既有检查接续，重启不重发结果不明的步骤。
+
+找到接手对象后实例 mode 转 assist，之后的说明要求跟着对方查询，不主动下结论；update_situation 可恢复 lead。列表内邀请用机器人身份，列表外保留原批准路径。`test/situation-escalations.test.ts` 覆盖顺序、重启、失败通知和协助。
+
+## 持续跟进接管绑定群的提问（2026-11-29）
+
+从 `src/situations/chat.ts` 的 claimSituationQuestion 读起。本人建的规则打开 claimChat 后，绑定群内真人 @ 都进本人的实例会话，沿用档案和空间；本人是指令，其他人是材料。非成员和普通访客合用小时限额，超限静默，关闭后照旧。
+
+回复锚点存在当轮消息上，lark_send 固定回复到该消息并 @ 提问人，不允许改发其他群或私聊。`test/situation-claim.test.ts` 覆盖入口、身份、限额和发送；新限额记录属于本机表。
+
+## 持续跟进结束条件与安静期限（2026-11-29）
+
+从 `src/situations/instances.ts` 的 endSituationSignal、queueClose 和 closeDueSituations 读起。绑定群的结束条件在规则开始判断前处理，不受开始条件约束，不交普通处理。endWhen 复用规则条件树；chat.event 提供 updated/disbanded，机器人订阅群变化入口。
+
+quietDays 以群里最后真人说话续期，quiet_until 存在实例上，消息入库触发器和实时信号维护它；定时收尾用部分索引按到期取最多 30 条，机器人不续期。原窗口到期仍走相同收尾。回归在 `test/situation-instances.test.ts`。
+
+## 持续跟进按规则配置容量和按群分次（2026-11-29）
+
+从 `src/situations/instances.ts` 的 `makeInstance` 和 `routeSituation` 读起。每条规则在 knobs 里设 maxActive、maxPerDay、windowMinutes，默认沿用 3 / 12 / 240 分钟，宿主硬顶并发 50、每日 100。新信号按规则时长续窗；每日查询有条数上限。
+
+instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的进行中实例，不走决策模型，没有就新建并自动绑定。未设保持原行为。保存接口在 `src/channels/listen-http.ts`，回归在 `test/situation-instances.test.ts`，网页待接入。
+
 ## 工作时间口径、公开节假日与用时接口（2026-11-29）
 
 从 `src/core/config.ts` 的 workHours 设置、`src/core/work-hours.ts` 的 workedMs / breakdown 读起。默认值班和自然时间，多个工作时段扣掉休息，手动放假和调休覆盖订阅；时区与夏令时按实际 UTC 时段算。节假日按口径和年缓存，设置或刷新后作废，单次跨度最多 400 天。
 
 `src/core/holidays.ts` 解析 holiday-cn、list、全天 ICS 和 Nager.Date，当年、下一年每日刷新到本机 holiday_days / holiday_fetches。请求复用 `src/agents/network-request.ts` 的 HTTP(S) 代理与 CONNECT，每次 15 秒、2 MB 上限，失败留上次结果和错误。
 
-`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。网页、统计调用方和离线规则库在后续交办接入。
+`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。数据库迁移保留 main 的节假日版本位置，跟进迁移接在其后；已有跟进分支库先补节假日表，再续迁移，`test/pull-complete.test.ts` 覆盖两边旧库和数据保留。网页、统计调用方和离线规则库在后续交办接入。
 
 ## 固定步骤回放恢复宿主实现范围（2026-11-29）
 

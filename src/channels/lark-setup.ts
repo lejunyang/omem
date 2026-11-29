@@ -111,6 +111,9 @@ export const LARK_BOT_ADDONS = {
     items: {
       tenant: [
         "im.message.receive_v1",
+        "im.chat.member.user.added_v1",
+        "im.chat.updated_v1",
+        "im.chat.disbanded_v1",
         "im.chat.member.bot.added_v1",
         "im.chat.member.bot.deleted_v1",
         "im.message.reaction.created_v1",
@@ -248,6 +251,9 @@ export async function registerLarkBot(opts: {
  * (meeting rules); the rest the bot needs for answering, cards and reaction feedback.
  */
 export const LARK_BOT_EVENTS: { name: string; label: string; optional?: boolean }[] = [
+  { name: "im.chat.member.user.added_v1", label: "真人进群（持续跟进升级）", optional: true },
+  { name: "im.chat.updated_v1", label: "群名变化（持续跟进结束条件）", optional: true },
+  { name: "im.chat.disbanded_v1", label: "群解散（持续跟进结束条件）", optional: true },
   { name: "im.message.receive_v1", label: "收消息（私聊、群里 @ 和群消息）" },
   { name: "im.message.reaction.created_v1", label: "有人加表情（回答的反馈）" },
   { name: "im.message.reaction.deleted_v1", label: "有人取消表情" },
