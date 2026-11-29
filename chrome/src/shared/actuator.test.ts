@@ -69,3 +69,9 @@ test("接口响应沿用录制遮盖，不认识或截断的正文整体隐藏",
   expect(limitBrowserResult({ ok: true, result: { contentType: "application/json", text: '{"name":"项目 A","token":"hidden"}' } }).result?.text).toBe('{"name":"项目 A","token":"[REDACTED]"}');
   expect(limitBrowserResult({ ok: true, result: { contentType: "application/json", text: '{"token":"hidden' } }).result?.text).toBe("[REDACTED OPAQUE BODY]");
 });
+
+test("页面正文与录制共用敏感键规则，字段别名和回跳地址都遮盖", async () => {
+  const { redactPageText } = await import("./bridge-results.ts");
+  const text = 'pwd=one ticket=two session_credential=three code=four return_url=five normal=six "api-key":"seven"';
+  expect(redactPageText(text)).toBe('pwd=[REDACTED] ticket=[REDACTED] session_credential=[REDACTED] code=[REDACTED] return_url=[REDACTED] normal=six "api-key":[REDACTED]');
+});

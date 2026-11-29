@@ -1,4 +1,4 @@
-import { redactBody, redactJson, redactUrl, REDACTED } from "./recording.ts";
+import { redactBody, redactJson, redactUrl, sensitiveKey, REDACTED } from "./recording.ts";
 import type { BrowserResult } from "./bridge-protocol.ts";
 
 const RESULT_TEXT_BYTES = 200_000;
@@ -7,7 +7,8 @@ const RESULT_TEXT_BYTES = 200_000;
 export function redactPageText(text: string): string {
   return text.replace(/https?:\/\/[^\s<>"']+/g, url => redactUrl(url))
     .replace(/\b(Bearer\s+)[\w.+/=-]+/gi, `$1${REDACTED}`)
-    .replace(/((?:["']?)(?:password|passwd|secret|access[_-]?token|refresh[_-]?token|token|api[_-]?key|authorization|cookie|verification[_-]?code|otp)(?:["']?)\s*[:=：]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&}\n]+)/gi, `$1${REDACTED}`);
+    .replace(/((["']?)(\b[a-z][\w-]*)\2\s*[:=：]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&}\n]+)/gi,
+      (raw, prefix: string, _quote: string, key: string) => sensitiveKey(key) || /^(location|referer)$/i.test(key) ? prefix + REDACTED : raw);
 }
 /** encodeInto 返回用掉的 UTF-16 单位数，从原字符串切片可保留原样。 */
 export function utf8Prefix(text: string, limit: number): string {
