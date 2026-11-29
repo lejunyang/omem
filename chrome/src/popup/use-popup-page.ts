@@ -11,6 +11,8 @@ import {
 } from "../shared/page-context";
 import type { RecordingSession } from "../shared/recording";
 import { RECORD_CHANGED_MESSAGE, type RecordStateResponse } from "../shared/recording-messages";
+import type { WatchResponse } from "../shared/watch-messages";
+import { hereWatchCount } from "../shared/watch-view";
 
 // popup 里“这一页”那一块要的几样东西：当前标签页、报错数、omem 里有几项、是不是正在录制。
 // popup 一失焦就关，这里只读一次（录制状态跟着后台的变化消息刷新），不触发任何查询：
@@ -43,8 +45,22 @@ export function usePopupPage(activeConnectionId: Ref<string>) {
     if (!url || !activeConnectionId.value) return null;
     const result = cachedPageContext(normalizePageContextCache(cacheRaw.value), pageContextCacheKey(activeConnectionId.value, url), now.value);
     if (!result) return null;
-    const total = result.groups.reduce((sum, group) => sum + group.total, 0);
+    // 盯住任务单独一个胶囊（“盯住 N”，以本地为准），不算进“omem 里有几项”
+    const total = result.groups.filter((group) => group.id !== "watches").reduce((sum, group) => sum + group.total, 0);
     return total > 0 ? total : null;
+  });
+
+  /**
+   * “盯住 N”：这一页上的盯住任务。问后台的本地任务（omem-watch:list 带标签页，只读 storage，不发请求）；
+   * 「这一页」缓存里 omem 返回的、本地没有的（别的浏览器建的）再加上（watch-view.ts 的 hereWatchCount）。
+   */
+  const watchIds = ref<string[] | null>(null);
+  const watchCount = computed<number>(() => {
+    if (!watchIds.value) return 0;
+    const url = pageContextUrl(tab.value?.url);
+    const result = url && activeConnectionId.value ? cachedPageContext(normalizePageContextCache(cacheRaw.value), pageContextCacheKey(activeConnectionId.value, url), now.value) : null;
+    const group = result?.groups.find((item) => item.id === "watches");
+    return hereWatchCount(watchIds.value, group ? { total: group.total, ids: group.items.map((item) => ("id" in item ? item.id : "")) } : null);
   });
 
   const recordingSeconds = computed(() => (recording.value ? Math.max(0, Math.floor((now.value - recording.value.startedAt) / 1000)) : 0));
@@ -69,7 +85,7 @@ export function usePopupPage(activeConnectionId: Ref<string>) {
         web: /^(https?|file):/i.test(url)
       };
     }
-    await Promise.all([loadDiagnostics(), loadCache(), loadRecording()]);
+    await Promise.all([loadDiagnostics(), loadCache(), loadRecording(), loadWatches()]);
   });
   onBeforeUnmount(() => {
     chrome.runtime.onMessage.removeListener(onMessage);
@@ -89,12 +105,18 @@ export function usePopupPage(activeConnectionId: Ref<string>) {
     cacheRaw.value = items[PAGE_CONTEXT_CACHE_KEY];
   }
 
+  async function loadWatches(): Promise<void> {
+    if (!tab.value?.web) return;
+    const response = (await chrome.runtime.sendMessage({ type: "omem-watch:list", tabId: tab.value.id }).catch(() => null)) as WatchResponse | null;
+    watchIds.value = response?.ok && "tasks" in response ? response.tasks.map((task) => task.id) : null;
+  }
+
   async function loadRecording(): Promise<void> {
     const state = (await chrome.runtime.sendMessage({ type: "omem-record:state" }).catch(() => null)) as RecordStateResponse | null;
     recording.value = state?.ok && state.session?.status === "recording" ? state.session : null;
   }
 
-  return { tab, diag, hereCount, recording, recordingSeconds };
+  return { tab, diag, hereCount, watchCount, recording, recordingSeconds };
 }
 
 /** 计时：02:13；超过一小时 1:02:13。 */

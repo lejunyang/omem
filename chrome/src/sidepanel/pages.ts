@@ -3,6 +3,7 @@ import type { IconName } from "../shared/ui/icons";
 import DiagnosticPanel from "./DiagnosticPanel.vue";
 import PickPanel from "./PickPanel.vue";
 import RecordPanel from "./RecordPanel.vue";
+import WatchPanel from "./WatchPanel.vue";
 
 // 侧边栏里的各页。壳（SidepanelApp.vue）只管连接行、横幅、「这一页」、导航和放页面的位置，页面自己管自己的内容。
 // 加一页：写一个组件（props 收 omem 和 demo，需要角标就 emit("status", …)），在下面加一个条目（带图标）。
@@ -71,6 +72,15 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     hint: "这一页攒下的报错和失败的请求，写一句话交给 omem",
     component: DiagnosticPanel,
     // 导航上的报错数要跟着当前标签页一直更新
+    persistent: true
+  },
+  {
+    id: "watch",
+    title: "盯住",
+    icon: "watch",
+    hint: "盯住页面上的一块：扩展按间隔看，变了交给 omem 判断要不要通知你",
+    component: WatchPanel,
+    // 导航角标（要处理的数、这一页上有没有）要一直报；页面上的标记也靠它连着后台（侧边栏开着才画）
     persistent: true
   }
 ];

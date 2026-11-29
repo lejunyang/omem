@@ -14,6 +14,7 @@ import { type PageStatus, SIDEPANEL_PAGE_IDS, SIDEPANEL_PAGES, type SidepanelPag
 import SideNav from "./SideNav.vue";
 import { useDemo } from "./use-demo";
 import { useOmem } from "./use-omem";
+import { useHereWatches } from "./use-here-watches";
 import { usePageContext } from "./use-page-context";
 
 // omem 的侧边栏：这里只是壳（设计说明 chrome/docs/changes/surfaces/design.md 3.1）。从上到下：
@@ -34,6 +35,15 @@ const dotTone = computed(() => ({ ok: "ok", error: "danger", checking: "ring", i
 /** 「这一页」：后台在当前网页停留 3 秒后查，结果推过来（use-page-context.ts）。 */
 const { state: here } = usePageContext(omem);
 const hereOpen = ref(false);
+/** 「这一页」上的盯住任务（本地为准）：那一行的“盯住 N”、单子里的暂停和跳转（use-here-watches.ts） */
+const hereWatches = useHereWatches(here);
+
+/** 单子里点了一条盯住：切到「盯住」页，定位到那一条 */
+function openWatch(id: string): void {
+  void hereWatches.focus(id);
+  requested = true;
+  show("watch", true);
+}
 // 换了一页就收起单子（单子里的是上一页的）
 watch(
   () => here.value?.tabId + (here.value?.url ?? ""),
@@ -170,7 +180,7 @@ function relogin(): void {
     <LoginPending :omem="omem" />
     <DemoBar v-model:opening="demoOpening" :omem="omem" :demo="demo" />
 
-    <HereRow :state="here" :open="hereOpen" @toggle="hereOpen = !hereOpen" />
+    <HereRow :state="here" :open="hereOpen" :watch-count="hereWatches.count.value" @toggle="hereOpen = !hereOpen" />
     <SideNav :pages="SIDEPANEL_PAGES" :current="view" :statuses="statuses" @choose="choose" />
 
     <div class="side-pages">
@@ -191,7 +201,7 @@ function relogin(): void {
           <component :is="current.component" :key="current.id" :omem="omem" :demo="demo" @status="(status: PageStatus) => onStatus(current, status)" />
         </KeepAlive>
       </div>
-      <HereSheet :open="hereOpen" :result="here?.result ?? null" :web-url="omem.webUrl" @close="hereOpen = false" />
+      <HereSheet :open="hereOpen" :result="here?.result ?? null" :web-url="omem.webUrl" :watches="hereWatches" @close="hereOpen = false" @open-watch="openWatch" />
     </div>
     <UiDialogHost />
   </main>

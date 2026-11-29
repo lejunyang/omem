@@ -9,11 +9,15 @@ import UiSkeleton from "../shared/ui/UiSkeleton.vue";
  * 没有任何内容时只显示地址、不能点；还在等（停留 3 秒）或在查时计数位置是骨架，不显示成“没有”；
  * 查询失败也只显示地址（不打扰）。有内容时是一个按钮，点开由壳在页面区域上方落下单子（HereSheet）。
  */
-const props = defineProps<{ state: PageContextState | null; open: boolean }>();
+const props = defineProps<{ state: PageContextState | null; open: boolean; watchCount?: number }>();
 const emit = defineEmits<{ toggle: [] }>();
 
-const counts = computed(() => pageContextCounts(props.state?.result));
-const clickable = computed(() => props.state?.status === "ready" && hasPageContext(props.state.result));
+/** 盯住的数以本地为准（use-here-watches.ts），omem 没查（没连上、排除的站点）时也显示 */
+const counts = computed(() => {
+  const parts = props.state?.status === "ready" ? pageContextCounts(props.state.result) : [];
+  return props.watchCount ? [...parts, { n: props.watchCount, label: "盯住" }] : parts;
+});
+const clickable = computed(() => (props.state?.status === "ready" && hasPageContext(props.state.result)) || !!props.watchCount);
 /** 读屏念的整句（几段计数之间只有间距、没有空格） */
 const said = computed(() => (clickable.value ? `${props.state?.url}，在 omem 里有 ${counts.value.map((part) => `${part.n} ${part.label}`).join("，")}` : undefined));
 const pending = computed(() => props.state?.status === "waiting" || props.state?.status === "loading");
@@ -47,7 +51,7 @@ const favicon = computed(() => {
     <img v-if="favicon" class="here-fav" :src="favicon" alt="" @error="iconFailed = true" />
     <span v-else class="here-fav is-letter" aria-hidden="true">{{ letter }}</span>
     <span class="here-addr">{{ props.state.url }}</span>
-    <UiSkeleton v-if="pending" class="here-skel" width="72px" label="正在查这一页在 omem 里有什么" />
+    <UiSkeleton v-if="pending && !clickable" class="here-skel" width="72px" label="正在查这一页在 omem 里有什么" />
     <span v-else-if="clickable" class="here-got" data-testid="here-counts">
       <span v-for="part in counts" :key="part.label"><b>{{ part.n }}</b> {{ part.label }}</span>
       <UiIcon name="chev" size="xs" class="here-chev" />

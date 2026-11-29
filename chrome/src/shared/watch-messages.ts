@@ -32,6 +32,78 @@ export const WATCH_CHANGED = "omem-watch:changed";
 /** 收到后按当前筛选重新 list，避免把正文广播给其他扩展页面。 */
 export interface WatchChanged { type: typeof WATCH_CHANGED }
 
+// ---------- 页面里的「选择」发来的（内容脚本，不是扩展页面） ----------
+// 后台按 sender.tab 取地址和标签页，不信消息里带的地址；只认扩展自己的内容脚本，无痕窗口不认。
+
+/** 「盯住这里」表单打开前问一次：能不能建、文字够不够。element 同 create 的定位锚点，rawLength 是元素归一化前的字数。 */
+export interface WatchPrepareMessage {
+  type: "omem-watch:prepare";
+  element: WatchCreateInput["element"];
+  rawLength: number;
+}
+/** 建不了的原因：没连 omem、站点没授权、已经 20 个、定位不到唯一的元素 */
+export type WatchBlocked = "offline" | "no_permission" | "full" | "unstable";
+/** 能建但值得提醒：归一化以后字太少；原文有字、去掉时间以后几乎没了 */
+export type WatchWeak = "short" | "time";
+export interface WatchPrepare {
+  blocked?: WatchBlocked;
+  weak?: WatchWeak;
+  /** 后台读到的归一化文字的前 120 个字（给表单看盯的是什么） */
+  preview?: string;
+  count: number;
+  max: number;
+}
+
+export type WatchPageMessage =
+  | WatchPrepareMessage
+  | { type: "omem-watch:create-here"; input: Omit<WatchCreateInput, "url" | "tabId"> }
+  /** 失效以后「重新选一块」：用新选的元素替换定位、重读基线，恢复检查 */
+  | { type: "omem-watch:relocate"; id: string; element: WatchCreateInput["element"] }
+  /** 打开侧边栏的「盯住」页：focus 定位到一条；grant 请侧边栏授权这个站点（页面里调不了 permissions.request） */
+  | { type: "omem-watch:open-side"; focus?: string; grant?: boolean }
+  | { type: "omem-watch:open-admin" };
+
+export type WatchPageResponse =
+  | { ok: true; prepare: WatchPrepare }
+  | { ok: true; task: WatchTask }
+  | { ok: true; opened: boolean }
+  | { ok: false; error: string; blocked?: WatchBlocked };
+
+export function isWatchPageMessage(message: unknown): message is WatchPageMessage {
+  const type = (message as { type?: unknown } | null)?.type;
+  return type === "omem-watch:prepare" || type === "omem-watch:create-here" || type === "omem-watch:relocate" ||
+    type === "omem-watch:open-side" || type === "omem-watch:open-admin";
+}
+
+/**
+ * 侧边栏「盯住」页要处理的一次请求（chrome.storage.session）：页面上点了标记的胶囊（focus）、
+ * 「盯住这里」时站点没授权（grantOrigin）。和 omem.sidepanel.pendingView 一样带写入时间，15 秒内有效。
+ */
+export const WATCH_REQUEST_KEY = "omem.watch.request";
+export const WATCH_REQUEST_TTL_MS = 15_000;
+export interface WatchSideRequest {
+  focus?: string;
+  grantOrigin?: string;
+  windowId?: number;
+  at: number;
+}
+
+/** 读出这次请求：过期、不是给这个窗口的、形状不对的都不算。 */
+export function normalizeWatchRequest(value: unknown, windowId: number | undefined, now: number): WatchSideRequest | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.at !== "number" || Math.abs(now - raw.at) > WATCH_REQUEST_TTL_MS) return null;
+  if (typeof raw.windowId === "number" && typeof windowId === "number" && raw.windowId !== windowId) return null;
+  const focus = typeof raw.focus === "string" && raw.focus ? raw.focus.slice(0, 100) : undefined;
+  const grantOrigin = typeof raw.grantOrigin === "string" && /^https?:\/\/[^/]+\/\*$/.test(raw.grantOrigin) ? raw.grantOrigin : undefined;
+  if (!focus && !grantOrigin) return null;
+  return { focus, grantOrigin, windowId: typeof raw.windowId === "number" ? raw.windowId : undefined, at: raw.at };
+}
+
+/** 侧边栏开着时连这个口子（带窗口），后台在这个窗口当前的网页上画盯住的标记；断开就撤。 */
+export const WATCH_MARKS_PORT = "omem-watch:marks";
+export interface WatchMarksHello { type: "omem-watch:marks-window"; windowId: number }
+
 export function isWatchMessage(message: unknown): message is WatchMessage {
   const type = (message as { type?: unknown } | null)?.type;
   return type === "omem-watch:list" || type === "omem-watch:create" || type === "omem-watch:update" ||

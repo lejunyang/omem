@@ -26,7 +26,7 @@ const answer = {
     { id: "url-sources", total: 1, items: [{ type: "source", id: "s-1", ref: "src:s-1", title: "退款操作说明", kind: "web", spaceId: "project-a", updatedAt: "2026-11-29T00:00:00Z" }] },
     { id: "site-sources", total: 2, items: [{ type: "source", id: "s-2", ref: "src:s-2", title: "订单说明", kind: "note", spaceId: "project-a", updatedAt: "2026-11-28T00:00:00Z" }] },
     { id: "wiki", total: 1, items: [{ type: "page", id: "project-a/refund/guide", slug: "refund/guide", title: "退款指南", spaceId: "project-a" }] },
-    { id: "watches", total: 1, items: [{ type: "watch", id: "w-1" }] },
+    { id: "watches", total: 1, items: [{ type: "watch", id: "w-1", title: "订单状态", state: "ok", paused: false, ruleId: "rule-w-1" }] },
     { id: "skills", total: 1, items: [{ type: "skill", name: "refund-guide", description: "查询订单并核对退款状态。" }] }
   ]
 };
