@@ -90,7 +90,7 @@ const traeOptions = (model: string) => [
 ];
 const reviewModels = process.env.FAKE_REVIEW_MODELS?.split(",");
 const reviewModelOptions = (model: string) => [{ id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: reviewModels!.map((value) => ({ value, name: value })) }];
-const state = { model: reviewModels?.[0] ?? "m1", mode: "default" };
+const state = { model: process.env.FAKE_DEFAULT_MODEL ?? reviewModels?.[0] ?? "m1", mode: "default" };
 new AgentSideConnection(
   (conn) => ({
     async initialize() {
@@ -113,7 +113,7 @@ new AgentSideConnection(
         return {
           sessionId: id,
           modes: { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo"].map((m) => ({ id: m, name: m })) },
-          models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: modelNames.m1 ?? "M1" }, { modelId: "m2", name: modelNames.m2 ?? "M2" }] },
+          models: { currentModelId: process.env.FAKE_CURRENT_MODEL ?? state.model, availableModels: (JSON.parse(process.env.FAKE_LEGACY_MODELS ?? '["m1","m2"]') as string[]).map(modelId => ({ modelId, name: modelNames[modelId] ?? modelId.toUpperCase() })) },
         } as never;
       if (reviewModels) return { sessionId: id, configOptions: reviewModelOptions(state.model) } as never;
       if (trae && lateEffort && process.env.FAKE_LATE_EFFORT_ANNOUNCE)
@@ -124,7 +124,7 @@ new AgentSideConnection(
         state.model = launched[0];
         return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, models: { currentModelId: launched[0] + "[" + launched[1] + "]", availableModels: [] }, configOptions: traeOptions(launched[0]) } as never;
       }
-      if (trae && !process.env.FAKE_NO_MODELS) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions("m1") } as never;
+      if (trae && !process.env.FAKE_NO_MODELS) return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }] }, configOptions: traeOptions(state.model) } as never;
       return { sessionId: id, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "default" }, { id: "read-only", name: "ro" }] } };
     },
     async setSessionConfigOption(p: { configId: string; value: unknown }) {

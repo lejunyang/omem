@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 会话确认的模型 ID 保留原值（2026-11-30）
+
+旧式 ACP 的当前值先与完整模型目录匹配，带斜杠的 ID 保留原样；完整值不在目录且后缀是已确认的强度时才拆分。缓存的别名解析只用于会话确认前，确认后的排队阈值、每日避让、记账、额度窗口与成功清除直接使用实际 ID，旧目录不会把新模型归到 preview。
+
+从 `src/agents/acp.ts` 的当前值解析和 prompt 前置检查、`capacity.ts` 的 queueProfileOf / queuePolicyOf / noteQueueAbandoned / clearDown 读起。`test/queue-policy.test.ts` 覆盖带斜杠的旧式默认模型、旧目录下两种接口的新实际 ID、额度重置与两种恢复；启动时强度后缀兼容见 `test/stall.test.ts`。
+
 ## 排队冷却与共享故障独立存放（2026-11-30）
 
 排队冷却独立存放，继续用完整账号、来源和模型键写入、查询与清除。自定义来源带 `queue:` 前缀时，另一后端的共享上游故障与排队冷却互不覆盖，成功和手动恢复也不会串删。后端崩溃与上游失败保留原来的共享范围。
