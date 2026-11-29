@@ -1,5 +1,6 @@
 import { coexistBridgeScenario } from "./bridge-coexist-scenario.ts";
 import { extraBridgeScenarios } from "./bridge-extra-scenarios.ts";
+import { bridgeWriteScenarios } from "./bridge-write-scenarios.ts";
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext, Page } from "playwright";
@@ -74,6 +75,7 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     const fetched = await result(fixture.task("fetch", tabId, { path: "/write/allow", method: "POST", body: '{"value":3}', headers: { "content-type": "application/json" } }));
     assert.equal(fetched.ok, true, JSON.stringify(fetched)); assert.ok(String(fetched.result?.text).includes("[REDACTED]"));
     await extraBridgeScenarios(context, ext, page, fixture, tabId, result);
+    await bridgeWriteScenarios(ext, page, fixture, tabId, result);
     await page.bringToFront();
     const screenshot = await result(fixture.task("read", tabId, { screenshot: true }));
     assert.equal(screenshot.ok, true, JSON.stringify(screenshot)); assert.match(String(screenshot.result?.screenshot), /^iVBOR/);
@@ -84,7 +86,7 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
       assert.equal(temporary.ok, true, JSON.stringify(temporary)); assert.match(String(temporary.result?.text), /7/);
       assert.equal(await ext.evaluate(async origin => (await chrome.tabs.query({})).some(t => t.url?.startsWith(origin)), temporaryFixture.origin), false);
     } finally { await temporaryFixture.close(); }
-    return { hello: fixture.hellos.length, judgments: fixture.judges.length, writes: fixture.writes.length, cases: 27 };
+    return { hello: fixture.hellos.length, judgments: fixture.judges.length, writes: fixture.writes.length };
   } finally {
     await ext.evaluate(async ({ keys, before }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(before); }, { keys, before }).catch(() => undefined);
     await page.close(); await ext.close(); await fixture.close();
