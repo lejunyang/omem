@@ -2684,6 +2684,8 @@ export const migrations: readonly string[] = [
    );
    create index browser_watches_url on browser_watches(user_id,url_key,created_at);
    create index browser_watches_rule on browser_watches(rule_id);`,
+  `create index situation_active_chat on situation_instances(chat_id,context_id,started_at desc)
+    where status='active' and chat_id is not null;`,
 ];
 
 export type Db = DatabaseSync;
