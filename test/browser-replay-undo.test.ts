@@ -10,6 +10,7 @@ import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 import { run as dbRun } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
+import { gateOperation } from "../src/agents/command-gate.ts";
 
 function fixture() {
   const f = replayFixture();
@@ -92,4 +93,34 @@ it("撤回后保留旧清单有效授权，取消新清单确认，并为恢复�
   expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(f.data);
   expect(currentRules(f.app)).toEqual([]);
   expect(listAsks(f.app, { status: 'pending' }).filter(a => a.handler === 'browser-skill-writes')).toHaveLength(1);
+});
+
+it("只撤回正文不重发已经暂不批准的同一接口清单", async () => {
+  const f = fixture();
+  saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存', files: { [BROWSER_STEPS_FILE]: JSON.stringify(f.data) } }, 'user');
+  const checklist = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
+  await answerAsk(f.app, checklist.id, { by: 'owner', choice: 1 });
+  const edited = await callTool(f.ctx, 'save_skill', { name: f.name, description: '保存订单', body: '先核对再填写并保存', attach: false });
+  expect(edited.isError, edited.text).toBe(false);
+  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 1 });
+  expect(listAsks(f.app).filter(a => a.handler === 'browser-skill-writes').map(a => a.id)).toEqual([checklist.id]);
+  expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(f.data);
+  expect(currentRules(f.app)).toEqual([]);
+});
+
+it("只撤回正文保留逐次记住的未列清单请求授权", async () => {
+  const f = fixture();
+  const data = { ...f.data, writes: [] };
+  saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存', files: { [BROWSER_STEPS_FILE]: JSON.stringify(data) } }, 'user');
+  const request = await f.replay();
+  expect(request).toMatchObject({ decision: 'pending' });
+  await answerAsk(f.app, request.askId!, { by: 'owner', approved: true, choice: 1 });
+  const before = currentRules(f.app);
+  expect(before).toMatchObject([{ id: expect.stringMatching(/^browser\//), scope: { skill: f.name } }]);
+  const edited = await callTool(f.ctx, 'save_skill', { name: f.name, description: '保存订单', body: '先核对再填写并保存', attach: false });
+  expect(edited.isError, edited.text).toBe(false);
+  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 1 });
+  expect(currentRules(f.app)).toEqual(before);
+  expect(await gateOperation(f.app, f.ctx, { kind: 'http', source: 'browser', method: 'POST', url: `https://${f.site}/orders/8812/save` },
+    { browser: { browserId: 'desk', present: false, skill: f.name, requestKey: 'after-body-undo', expiresAt: Date.now() + 60_000 } })).toMatchObject({ decision: 'allow', reason: 'rule' });
 });
