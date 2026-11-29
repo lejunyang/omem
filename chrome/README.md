@@ -1,6 +1,6 @@
 # omem 助手（Chrome 扩展）
 
-omem 仓库里的浏览器扩展（workspace 包 `omem-chrome`）。DevTools 里的「omem」面板（网络请求列表、高级筛选、筛选方案、Mock、资源搜索）、popup 里的 Mock / 用户状态 / 设备模拟，以及一个 omem 的侧边栏：在页面上选元素、截图做 UI 走查的「选择」，把一件事做给 omem 的助手看的「录制」和「演示」。
+omem 仓库里的浏览器扩展（workspace 包 `omem-chrome`）。三处界面：点工具栏图标弹出的 popup（这一页的状态和几个开关）、DevTools 里的「omem」面板（网络、Mock、登录态、设备模拟、资源搜索），以及一个 omem 的侧边栏：在页面上选元素、截图做 UI 走查的「选择」，把一件事做给 omem 的助手看的「录制」和「演示」。
 
 ## 安装
 
@@ -13,7 +13,7 @@ pnpm --filter omem-chrome run build
 
 ## 默认不连调试接口（CDP）
 
-扩展一调用 `chrome.debugger`，Chrome 就会在所有窗口顶部显示「已开始调试此浏览器」。这条提示扩展自己去不掉，唯一的办法是启动 Chrome 时加 `--silent-debugger-extension-api`。所以默认**不连接调试接口**，需要时在 popup 或面板工具栏打开「CDP 增强」。关掉时立刻断开。
+扩展一调用 `chrome.debugger`，Chrome 就会在所有窗口顶部显示「已开始调试此浏览器」。这条提示扩展自己去不掉，唯一的办法是启动 Chrome 时加 `--silent-debugger-extension-api`。所以默认**不连接调试接口**，需要时在 popup 或 DevTools 面板左下角打开「CDP 增强」。关掉时立刻断开。
 
 | 功能 | 不开 CDP（默认） | 开 CDP |
 | --- | --- | --- |
@@ -26,7 +26,33 @@ pnpm --filter omem-chrome run build
 | 资源搜索 | DevTools 能读到的资源 | 全部脚本和样式表 |
 | 「选择」的整页截图 | 逐屏滚动拼接 | 一次截完 |
 
-不开 CDP 时 Mock 靠页面钩子：给站点授权后（面板里「授权此站点」），钩子在页面最开始注入，不打开 DevTools 也生效；没授权时由面板在打开后注入，页面最早的几个请求赶不上。设计和取舍见 [docs/changes/no-cdp-and-pick/design.md](docs/changes/no-cdp-and-pick/design.md)。
+不开 CDP 时 Mock 靠页面钩子：给站点授权后（网络页里「授权这个站点」），钩子在页面最开始注入，不打开 DevTools 也生效；没授权时由面板在打开后注入，页面最早的几个请求赶不上。设计和取舍见 [docs/changes/no-cdp-and-pick/design.md](docs/changes/no-cdp-and-pick/design.md)。
+
+## popup
+
+点工具栏上的扩展图标弹出，宽 360，只有状态和开关，不放编辑表单（设计在 [docs/changes/surfaces/design.md](docs/changes/surfaces/design.md) 第 2 节）：
+
+- **头部**：连没连上 omem（和侧边栏同一份连接，`src/sidepanel/use-omem.ts`）；没连上时「连接」打开侧边栏去连。
+- **这一页**：标题和地址；有报错时一个红色角标（点了打开侧边栏的「诊断」），「这一页」查过时写“omem 里有 N 项”（只读后台的缓存，不替侧边栏去查）。
+- **选择和录制**：选元素、框区域、可视区、整页四个按钮；「开始录制」打开侧边栏的录制页，录制中显示计时和「停止」。
+- **四个开关**：Mock 总开关（关掉时记下开着的组，打开时恢复那几组；规则在 DevTools 里编辑）、登录态（这个站点的档案里切换或停用，切换后提示已打开的页面要刷新）、设备模拟（在原页面模拟要开 CDP 增强，不开时给居中模拟器）、CDP 增强。
+- **底部**：「打开侧边栏」和它的快捷键。
+
+代码在 `src/popup/`；e2e `e2e/popup.e2e.test.ts`。
+
+## DevTools 面板
+
+DevTools 里的「omem」面板，左边一列导航，底部是 CDP 增强开关（管理页做好以后这里也有入口）：
+
+| 页 | 有什么 |
+| --- | --- |
+| 网络 | 请求表和详情；工具条留记录中、清空、筛选、筛选方案、类型、状态码、保留日志，读取响应、禁用缓存、限速、HAR、筛选语法收在「更多」里 |
+| Mock | 按组管理的规则（换响应头、换响应体、用脚本改）；网络页右键一条请求也能直接建。这一页还是旧的编辑器，等 Mock 的新模型 |
+| 登录态 | 左边按站点列档案，右边改名字、用在哪些站点、接管 cookie 和存储、应用时只覆盖还是先清空；“存了什么”只显示键名和值的长度 |
+| 设备模拟 | 设备列表和尺寸、触摸、UA、CDP 高级参数；打开居中模拟器，或开着 CDP 增强时在原页面启用 |
+| 资源搜索 | 搜这个标签页的脚本、样式和 Source Map 里的原始源码 |
+
+代码在 `src/panel/`（`App.vue` 组合各页，导航 `components/PanelNav.vue`）；e2e 的网络页用 `e2e/panel-network-harness.html` 模拟 DevTools API，其余几页用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html`。
 
 ## 侧边栏
 
@@ -42,7 +68,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 新界面一律用 `src/shared/ui/` 的组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），不用浏览器原生的 select、checkbox、radio 和 `window.confirm`。token 在 `src/shared/ui/tokens.css`，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对两边）。页面先引入 `shared/ui/base.css`，最外层放一个 `UiDialogHost`。设计在 [docs/changes/surfaces/design.md](docs/changes/surfaces/design.md)。
 
 - **组件一览**：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/ui-gallery.html`（`?theme=dark` 看深色），不打进扩展。
-- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,ui-gallery]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），再截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。popup 和 DevTools 面板还没搬到新组件，它们的问题只报告。
+- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。只有 DevTools 的 Mock 页（还是旧编辑器）只报告。
 
 ## 选择
 
@@ -104,4 +130,4 @@ pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [-
 
 ### 居中设备模拟器
 
-Chrome 125+。在 popup 或面板的「设备模拟」里点「打开居中模拟器」，用真实网页画布调整尺寸、横竖屏、缩放、UA、DPR 和鼠标转单指触摸，原标签页保留。DPR / screen 是页面属性模拟，触摸是合成事件，不等于原生移动 viewport；需要原生行为时开 CDP 用「在原页面启用」。登录、分区 Cookie、顶层跳转和拒绝嵌入的网站可能不兼容，见 [实现、检查与边界](docs/changes/bootstrap-devtools-panel/mobile-simulator-review.md)。
+Chrome 125+。在 DevTools 面板的「设备模拟」页（或 popup 设备模拟那一行）点「打开居中模拟器」，用真实网页画布调整尺寸、横竖屏、缩放、UA、DPR 和鼠标转单指触摸，原标签页保留。DPR / screen 是页面属性模拟，触摸是合成事件，不等于原生移动 viewport；需要原生行为时开 CDP 用「在原页面启用」。登录、分区 Cookie、顶层跳转和拒绝嵌入的网站可能不兼容，见 [实现、检查与边界](docs/changes/bootstrap-devtools-panel/mobile-simulator-review.md)。
