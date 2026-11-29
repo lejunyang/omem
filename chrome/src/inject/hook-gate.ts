@@ -1,10 +1,10 @@
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
 import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
-export interface GatePermit { assert(): void; release(error?: unknown): void }
+export interface GatePermit { assert(): void; sending(): Promise<void>; release(error?: unknown): void }
 export type HookGate = ReturnType<typeof createHookGate>;
 /** 无任务直接返回 undefined，不发事件、不读请求体、不建立等待。 */
 export function createHookGate() {
@@ -32,14 +32,16 @@ export function createHookGate() {
       for (const wait of pending.values()) if (changedDocument || !next.active || wait.epoch !== next.epoch) wait.done(false, "任务已停止，请求未发送");
     } catch { /* 畸形页面事件不会启动任何动作。 */ }
   });
-  document.addEventListener(GATE_REPLY, event => {
+  const reply = (event: Event) => {
     const raw = (event as CustomEvent).detail;
     if (typeof raw !== "string" || raw.length > 4000) return;
     try {
       const v = JSON.parse(raw);
       if (typeof v.id === "string" && typeof v.ok === "boolean") pending.get(v.id)?.done(v.ok, typeof v.error === "string" ? v.error : undefined);
     } catch { /* 回复也是页面可见的 JSON，不执行其中的内容。 */ }
-  });
+  };
+  document.addEventListener(GATE_REPLY, reply);
+  document.addEventListener(GATE_SEND_REPLY, reply);
   function active() { return state.active; }
   function initialized() { return !!state.documentId; }
   /** 未握手的文档不能把默认 inactive 当成本人手动请求；读取仍沿用原流程。 */
@@ -81,6 +83,22 @@ export function createHookGate() {
         if (revoked || !state.active || state.epoch !== epoch) throw new Error("任务已停止，请求未发送");
         if (Date.now() >= Math.min(expiresAt, state.expiresAt)) throw new Error("浏览器任务已超时，请求未发送");
         if (!matchesAnyHost(state.sites, request.url)) throw new Error("请求不在允许的站点名单里，未发送");
+      },
+      async sending() {
+        permit.assert();
+        // 先登记实际发送入口再调用原生网络，避免 webRequest 抢在页面消息前到达。
+        await new Promise<void>((resolve, reject) => {
+          const done = (ok: boolean, error?: string) => {
+            clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
+            if (ok) resolve(); else reject(new Error(error ?? "发送入口未确认，请求未发送"));
+          };
+          const stop = () => done(false, "写请求已取消，未发送");
+          const timer = setTimeout(() => done(false, "发送入口确认超时，请求未发送"), Math.max(0, Math.min(7000, expiresAt - Date.now())));
+          pending.set(id, { epoch, done }); signal?.addEventListener("abort", stop, { once: true });
+          if (signal?.aborted) return stop();
+          document.dispatchEvent(new CustomEvent(GATE_SENDING, { detail: JSON.stringify({ id, epoch }) }));
+        });
+        permit.assert();
       },
       release(error) {
         if (released) return;
