@@ -5,6 +5,7 @@ import UiButton from "../shared/ui/UiButton.vue";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import UiDot from "../shared/ui/UiDot.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
+import ActBanner from "./ActBanner.vue";
 import DemoBar from "./DemoBar.vue";
 import HereRow from "./HereRow.vue";
 import HereSheet from "./HereSheet.vue";
@@ -12,13 +13,14 @@ import ConnectionMenu from "./ConnectionMenu.vue";
 import LoginPending from "./LoginPending.vue";
 import { type PageStatus, SIDEPANEL_PAGE_IDS, SIDEPANEL_PAGES, type SidepanelPage } from "./pages";
 import SideNav from "./SideNav.vue";
+import { provideBridge } from "./use-bridge";
 import { useDemo } from "./use-demo";
 import { useOmem } from "./use-omem";
 import { useHereWatches } from "./use-here-watches";
 import { usePageContext } from "./use-page-context";
 
 // omem 的侧边栏：这里只是壳（设计说明 chrome/docs/changes/surfaces/design.md 3.1）。从上到下：
-// 连接行（连哪个 omem、发到哪个空间、演示、管理页）→ 横幅（演示中）→「这一页」→ 六格导航 → 当前页。
+// 连接行（连哪个 omem、发到哪个空间、演示、管理页）→ 横幅（演示中、助手等你批准）→「这一页」→ 六格导航 → 当前页。
 // 连接的增删、登录在管理页（options/）；这里点连接名只弹出快速切换。
 // 各页是什么、有几页在 pages.ts，页面自己的内容和状态在各自的组件里；有输入框的页自己把输入框固定在底部。
 
@@ -26,6 +28,8 @@ const omem = useOmem();
 const { status: omemStatus, active: omemActive, spaces: omemSpaces, space: omemSpace } = omem;
 /** 演示（shared/demo.ts）：跨页的状态，进行中时各页的发送改成记进演示，所以放在壳里，传给各页。 */
 const demo = useDemo(omem);
+/** 助手浏览器通道（use-bridge.ts）：「操作」页和横幅读同一份；长连接也连在这里，侧边栏开着就算“侧边栏开着”。 */
+provideBridge();
 const showConnections = ref(false);
 const demoOpening = ref(false);
 const isOwner = computed(() => omemStatus.value.state === "ok" && omemStatus.value.me.id === "owner");
@@ -179,6 +183,7 @@ function relogin(): void {
     <ConnectionMenu v-if="showConnections" :omem="omem" @close="closeMenu" @manage="openAdmin" />
     <LoginPending :omem="omem" />
     <DemoBar v-model:opening="demoOpening" :omem="omem" :demo="demo" />
+    <ActBanner :hidden="view === 'act'" @open="choose('act')" />
 
     <HereRow :state="here" :open="hereOpen" :watch-count="hereWatches.count.value" @toggle="hereOpen = !hereOpen" />
     <SideNav :pages="SIDEPANEL_PAGES" :current="view" :statuses="statuses" @choose="choose" />
