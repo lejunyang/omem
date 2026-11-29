@@ -109,12 +109,21 @@ async function addProvider() {
     busy.value = false;
   }
 }
-const tests = ref<Record<string, { loading?: boolean; ok?: boolean; detail?: string }>>({});
-async function test(id: string) {
-  tests.value[id] = { loading: true };
+type ModelCheck = { model: string; ok: boolean; detail: string; served?: string };
+type TestState = { loading?: boolean; ok?: boolean; detail?: string };
+const tests = ref<Record<string, TestState>>({});
+/** Each named model's last check, kept per key: a check of one just added does not wipe the others'. */
+const modelChecks = ref<Record<string, Record<string, ModelCheck & { loading?: boolean }>>>({});
+/** `models`: only these (one just added); otherwise the key and all its named models. */
+async function test(id: string, models?: string[]) {
+  if (models?.length) for (const m of models) modelChecks.value[id] = { ...modelChecks.value[id], [m]: { model: m, ok: false, detail: "", loading: true } };
+  else tests.value[id] = { loading: true };
   try {
-    const r = await post<{ ok: boolean; detail: string; anthropicUrl?: string }>(`/api/ai/providers/${encodeURIComponent(id)}/test`);
-    tests.value[id] = r;
+    const r = await post<{ ok: boolean; detail: string; anthropicUrl?: string; models?: ModelCheck[] }>(`/api/ai/providers/${encodeURIComponent(id)}/test`, models?.length ? { models } : {});
+    if (!models?.length) tests.value[id] = r;
+    // A model the answer does not cover (the key itself failed first) carries the key's reason.
+    const missed = (models ?? []).filter((m) => !r.models?.some((x) => x.model === m)).map((m) => [m, { model: m, ok: false, detail: r.detail }]);
+    modelChecks.value[id] = { ...(models?.length ? modelChecks.value[id] : {}), ...Object.fromEntries(missed), ...Object.fromEntries((r.models ?? []).map((m) => [m.model, m])) };
     // A third party's Anthropic-shaped address, found by the check: kept, so its Claude Code backends appear.
     const p = providers.value.find((x) => x.id === id);
     if (r.anthropicUrl && p && !p.anthropicUrl) {
@@ -123,7 +132,8 @@ async function test(id: string) {
     }
     await load();
   } catch (e) {
-    tests.value[id] = { ok: false, detail: (e as Error).message };
+    if (models?.length) for (const m of models) modelChecks.value[id] = { ...modelChecks.value[id], [m]: { model: m, ok: false, detail: (e as Error).message } };
+    else tests.value[id] = { ok: false, detail: (e as Error).message };
   }
 }
 function editProvider(p: ProviderView, patch: Partial<Provider>, note: string) {
@@ -148,6 +158,50 @@ function backendModelChoice(p: ProviderView) {
 const namedModels = (p: Provider) => (p.models?.length ? p.models : p.model ? [p.model] : []);
 function setModels(p: ProviderView, models: string[], note: string) {
   editProvider(p, { models, model: undefined }, note);
+}
+/** A model or endpoint added on the page is checked at once, by itself: what is behind it shows without “检查”. */
+function addModel(p: ProviderView, v: string) {
+  const m = v.trim();
+  if (!m || namedModels(p).includes(m)) return;
+  setModels(p, [...namedModels(p), m], `已添加 ${m}，正在检查`);
+  void test(p.id, [m]);
+}
+
+// ---- which roles run on a key's model: set here instead of on the Agent page, one role at a time
+// (PUT /api/roles/:name/defaults, the same the Agent page uses).
+type RoleRow = { name: string; description?: string; group?: string };
+const roles = ref<RoleRow[]>([]);
+onMounted(async () => { roles.value = await get<RoleRow[]>("/api/roles").catch(() => []); });
+/** The backend a key's models are assigned through: its Codex if it has one, else its first. */
+const keyBackend = (p: ProviderView) => {
+  const b = p.backends.find((x) => x === "codex") ?? p.backends.find((x) => !x.endsWith("-cli")) ?? p.backends[0];
+  return b ? `${b}@${p.id}` : "";
+};
+const roleOptions = computed(() => roles.value.map((r) => ({ value: r.name, label: r.name, hint: (r.description ?? "").split(/[。\n]/)[0].slice(0, 40), group: r.group })));
+/** Roles whose default AI is this key's backend on this model (no model set there: the key's default). */
+function rolesOn(p: ProviderView, m: string) {
+  const be = keyBackend(p);
+  const a = props.config.agents;
+  return Object.entries((a.roles ?? {}) as Record<string, string>).filter(([r, id]) => id === be && ((a.roleModels?.[r]?.[be]?.model as string | undefined) || namedModels(p)[0]) === m).map(([r]) => r);
+}
+const assigning = ref(false);
+async function setRolesOn(p: ProviderView, m: string, next: string[]) {
+  const be = keyBackend(p);
+  if (!be) return toast("这个 key 还没有生成后端：在下面“生成的后端”里勾一个", "error");
+  const before = rolesOn(p, m);
+  const add = next.filter((r) => !before.includes(r)), drop = before.filter((r) => !next.includes(r));
+  assigning.value = true;
+  try {
+    for (const r of add) await put(`/api/roles/${encodeURIComponent(r)}/defaults`, { agent: be, profile: be, model: m, effort: "" });
+    // Taken off: the role goes back to the general default backend.
+    for (const r of drop) await put(`/api/roles/${encodeURIComponent(r)}/defaults`, { agent: "", profile: be, model: "", effort: "" });
+    toast([add.length && `${add.join("、")} 改用 ${shown(p, m)}`, drop.length && `${drop.join("、")} 回到默认后端`].filter(Boolean).join("；"), "ok");
+    emit("changed");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    assigning.value = false;
+  }
 }
 /** The key takes endpoint IDs only (a check found model names refused): the listing offers nothing to pick. */
 const endpointOnly = (p: ProviderView) => !!p.listed?.endpointOnly;
@@ -177,6 +231,17 @@ function modelWarning(p: ProviderView) {
     if (lacks.length) out.push(`${shown(p, m)} 只支持 ${f.map((x) => FORMAT_LABEL[x]).join("、")}（${lacks.join("，")}）`);
   }
   return out.length ? `列表里写着：${out.join("；")}` : "";
+}
+/** One named model's state beside it: checked here, or known from an earlier check (the endpoint's model is known). */
+function checkText(p: ProviderView, m: string) {
+  const c = modelChecks.value[p.id]?.[m];
+  if (c?.loading) return "检查中…";
+  if (c) return c.ok ? "✓ 可以调用" : "✗ 调不通";
+  return endpointOnly(p) && !p.listed?.endpoints?.[m] ? "还没检查" : "";
+}
+function checkClass(p: ProviderView, m: string) {
+  const c = modelChecks.value[p.id]?.[m];
+  return !c || c.loading ? "muted" : c.ok ? "ok-text" : "err-text";
 }
 const replacing = ref<Record<string, string>>({});
 async function replaceKey(id: string) {
@@ -308,15 +373,25 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
           <template v-if="thirdParty(p.kind)">
             <div class="field small be-block">
               <span>{{ endpointOnly(p) ? "后端用的接入点" : "后端可用的模型" }}</span>
+              <ul v-if="namedModels(p).length" class="mrows">
+                <li v-for="(m, i) in namedModels(p)" :key="m" class="mrow">
+                  <span class="mrow-name mono">
+                    <span :title="p.listed?.endpoints?.[m] ? `接入点 ${m}` : undefined">{{ p.listed?.endpoints?.[m] ?? m }}</span><span v-if="p.listed?.endpoints?.[m]" class="muted ep-id">{{ m }}</span><span v-if="inputsText(infoOf(p, m))" class="tag">{{ inputsText(infoOf(p, m)) }}</span><span v-if="i === 0" class="muted">（默认）</span>
+                    <span class="small" :class="checkClass(p, m)" :title="modelChecks[p.id]?.[m]?.detail">{{ checkText(p, m) }}</span>
+                  </span>
+                  <span class="mrow-acts">
+                    <UiSelect v-if="keyBackend(p) && roles.length" class="role-pick" size="sm" multiple :model-value="rolesOn(p, m)" :options="roleOptions" :disabled="assigning" placeholder="用在哪些角色…" :aria-label="`用 ${shown(p, m)} 的角色`" @change="(v) => setRolesOn(p, m, v as string[])" />
+                    <button type="button" class="btn ghost sm" :disabled="modelChecks[p.id]?.[m]?.loading" :aria-label="`检查 ${shown(p, m)}`" @click="test(p.id, [m])">检查</button>
+                    <button v-if="i > 0" type="button" class="btn ghost sm" :aria-label="`把 ${shown(p, m)} 设为默认`" @click="setModels(p, [m, ...namedModels(p).filter((x) => x !== m)], `默认模型改为 ${shown(p, m)}`)">设为默认</button>
+                    <button type="button" class="btn ghost sm icon" :aria-label="`去掉 ${shown(p, m)}`" @click="setModels(p, namedModels(p).filter((x) => x !== m), `已去掉 ${shown(p, m)}`)"><Icon name="x" :size="12" /></button>
+                  </span>
+                  <span v-if="modelChecks[p.id]?.[m] && !modelChecks[p.id][m].ok && !modelChecks[p.id][m].loading" class="mrow-why small err-text">{{ modelChecks[p.id][m].detail }}</span>
+                </li>
+              </ul>
               <div class="row wrap model-chips">
-                <span v-for="(m, i) in namedModels(p)" :key="m" class="mchip mono">
-                  <span :title="p.listed?.endpoints?.[m] ? `接入点 ${m}` : undefined">{{ p.listed?.endpoints?.[m] ?? m }}</span><span v-if="p.listed?.endpoints?.[m]" class="muted ep-id">{{ m }}</span><span v-if="inputsText(infoOf(p, m))" class="tag">{{ inputsText(infoOf(p, m)) }}</span><span v-if="i === 0" class="muted">（默认）</span>
-                  <button v-if="i > 0" type="button" class="linkish" :aria-label="`把 ${shown(p, m)} 设为默认`" @click="setModels(p, [m, ...namedModels(p).filter((x) => x !== m)], `默认模型改为 ${shown(p, m)}`)">设为默认</button>
-                  <button type="button" class="mchip-x" :aria-label="`去掉 ${shown(p, m)}`" @click="setModels(p, namedModels(p).filter((x) => x !== m), `已去掉 ${shown(p, m)}`)"><Icon name="x" :size="12" /></button>
-                </span>
-                <AiModelPick :key="namedModels(p).length" class="add-pick" model-value="" :choice="addChoice(p)" empty-label="添加模型…" :placeholder="endpointOnly(p) ? 'ep-… 接入点 ID' : undefined" :label="endpointOnly(p) ? '添加接入点 ID' : '添加后端可用的模型'" @change="(v) => v && setModels(p, [...namedModels(p), v], `已添加 ${v}`)" />
+                <AiModelPick :key="namedModels(p).length" class="add-pick" model-value="" :choice="addChoice(p)" empty-label="添加模型…" :placeholder="endpointOnly(p) ? 'ep-… 接入点 ID' : undefined" :label="endpointOnly(p) ? '添加接入点 ID' : '添加后端可用的模型'" @change="(v) => v && addModel(p, v)" />
               </div>
-              <p v-if="endpointOnly(p)" class="hint">这个 key 不能直接用模型名，只能用接入点 ID：到提供方控制台（方舟是“在线推理”）给要用的模型建接入点，把 ep-… 填在这里，第一个是默认。点“检查”后会标出每个接入点背后的模型。</p>
+              <p v-if="endpointOnly(p)" class="hint">这个 key 不能直接用模型名，只能用接入点 ID：到提供方控制台（方舟是“在线推理”）给要用的模型建接入点，把 ep-… 填在这里，第一个是默认。添加后马上检查，标出背后的模型；“用在哪些角色”直接把这些角色的默认 AI 改成它。</p>
               <p v-else class="hint">{{ namedModels(p).length ? "生成的后端只用这些，第一个是默认；运行时也可以按任务选其中一个。" : `没添加时用列表里能用的全部 ${backendModelChoice(p).models.length} 个模型。账号只允许接入点时，在“手填其他…”里填接入点 ID。` }}</p>
             </div>
             <label class="field small be-block">
@@ -536,6 +611,55 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
 .model-chips {
   gap: 6px;
   align-items: center;
+}
+.mrows {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.mrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 10px;
+}
+.mrow + .mrow {
+  border-top: 1px solid var(--line);
+}
+.mrow-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mrow-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+.role-pick {
+  width: 220px;
+  max-width: 100%;
+}
+.mrow-why {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .mrow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mrow-acts {
+    justify-content: flex-start;
+  }
 }
 .mchip {
   display: inline-flex;

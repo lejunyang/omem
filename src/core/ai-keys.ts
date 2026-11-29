@@ -435,8 +435,9 @@ export function noteModelAccess(home: string, provider: string, seen: { endpoint
   if (seen.endpointOnly !== undefined) e.endpointOnly = seen.endpointOnly;
   for (const [asked, answered] of seen.served ?? []) {
     if (e.models.includes(asked)) continue;
-    const listed = e.models.includes(answered) ? answered : [...e.models].sort((a, b) => b.length - a.length).find((m) => answered.startsWith(m));
-    if (listed) e.endpoints = { ...e.endpoints, [asked]: listed };
+    // A model the listing does not name (newer than it, or one the key's listing leaves out) is shown as the endpoint answered.
+    const listed = e.models.includes(answered) ? answered : [...e.models].sort((a, b) => b.length - a.length).find((m) => answered.startsWith(m)) ?? answered;
+    if (listed && listed !== asked) e.endpoints = { ...e.endpoints, [asked]: listed };
   }
   writeModelCache(home, c);
 }

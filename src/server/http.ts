@@ -4165,6 +4165,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const p = app.config.ai.providers.find((x) => x.id === (req.params as { id: string }).id);
     if (!p) throw new HttpError(404, "没有这个提供方");
     const key = keyOf(p.id, app.home);
+    // `models`: check only these (one just added on the page, maybe not saved yet), not the key and all its named models.
+    const only = q(z.object({ models: z.array(z.string().min(1).max(200)).max(20).optional() }), req.body ?? {}).models;
     const r: { ok: boolean; detail: string; anthropicUrl?: string } = await testProvider(p, key);
     if (!r.ok) return r;
     // Checked and fine: its backends are used again (a spent quota or a refused key the relay noted is over).
@@ -4185,8 +4187,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const named = providerModels(p);
     const cache = readModelCache(app.home)[p.id];
     const listedName = cache?.models.find((m) => (cache.info?.[m]?.type ?? "LLM").match(/LLM|VLM/) && cache.info?.[m]?.tools !== false);
-    const models = named.length ? named.slice(0, 3) : [keyedProfiles(app.config).find((k) => k.keyRef === p.id && k.model)?.model].filter((m): m is string => !!m);
-    const probeName = listedName && !models.some((m) => cache?.models.includes(m)) ? listedName : undefined;
+    // Every named model is tried (a model past the first few was never checked, so its endpoint never showed what is behind it).
+    const models = only?.length ? only : named.length ? named.slice(0, 20) : [keyedProfiles(app.config).find((k) => k.keyRef === p.id && k.model)?.model].filter((m): m is string => !!m);
+    const probeName = !only?.length && listedName && !models.some((m) => cache?.models.includes(m)) ? listedName : undefined;
     if (!models.length && !probeName) return r;
     const at = providerFormats(p);
     const call = (model: string) => tryBackendModel({ model, baseUrl: at.openai?.url, anthropicUrl: at.anthropic?.url ?? r.anthropicUrl }, key, fetch, p.kind, { app, provider: p });
@@ -4197,7 +4200,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const endpointOnly = all.some((m) => m.endpointOnly) ? true : names.some((m, i) => all[i].ok && cache?.models.includes(m)) ? false : undefined;
     noteModelAccess(app.home, p.id, { endpointOnly, served: tried.flatMap((m, i) => (m.ok && m.served ? [[models[i], m.served] as [string, string]] : [])) });
     const notes = endpointOnly && !tried.some((m) => m.ok) ? ["这个 key 只能通过接入点调用：到提供方控制台（方舟是“在线推理”）建接入点，把 ep-… 填到“后端用的接入点”"] : [];
-    return { ...r, ok: tried.every((m) => m.ok) && (tried.length > 0 || !endpointOnly), detail: [r.detail, ...tried.map((m) => m.detail), ...notes].join("；"), endpointOnly };
+    const perModel = tried.map((m, i) => ({ model: models[i], ok: m.ok, detail: m.detail, ...(m.served ? { served: m.served } : {}) }));
+    return { ...r, ok: tried.every((m) => m.ok) && (tried.length > 0 || !endpointOnly), detail: [r.detail, ...tried.map((m) => m.detail), ...notes].join("；"), endpointOnly, models: perModel };
   });
 
   // ---------------------------------------------------------------- plugins
