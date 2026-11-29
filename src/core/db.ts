@@ -104,6 +104,11 @@ const FLOW_SIGNAL_INDEXES = `create index flow_signal_stage on flow_signals(item
    create index flow_signal_age on flow_signals(at);
    create index doing_flow_stages on item_stages(item_id,stage_id) where state='doing';`;
 
+// Browser context: URI ranges, including old mixed-case hosts and clips' original page URLs.
+const BROWSER_CONTEXT_INDEXES = `create index sources_uri_browser on sources(uri collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index sources_page_url on sources(json_extract(meta, '$.pageUrl') collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index remote_recordings_target on remote_recordings(target collate nocase, skill, created_at, user_id) where skill is not null and skill != '';`;
+
 export const migrations: readonly string[] = [
   `
   create table spaces (
@@ -2626,10 +2631,43 @@ export const migrations: readonly string[] = [
      primary key (space_id, url, part)
    );
    create index if not exists lark_kb_failures_kb on lark_kb_failures(kb_id, kind);`,
-  // Browser context: URI ranges, including old mixed-case hosts and clips' original page URLs.
-  `create index sources_uri_browser on sources(uri collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
-   create index sources_page_url on sources(json_extract(meta, '$.pageUrl') collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
-   create index remote_recordings_target on remote_recordings(target collate nocase, skill, created_at, user_id) where skill is not null and skill != '';`,
+  BROWSER_CONTEXT_INDEXES,
+  `create table mock_sets (
+     id text primary key, space_id text not null references spaces(id) on delete cascade,
+     name text not null, sites text not null, repo text, content text not null, scenes text not null,
+     revision integer not null, status text not null default 'active', conversation_id text,
+     updated_by text not null, created_at text not null, updated_at text not null
+   );
+   create index mock_sets_space on mock_sets(space_id,status,id);
+   create table mock_set_sites (
+     set_id text not null references mock_sets(id) on delete cascade,
+     host_pattern text not null, path_prefix text not null, primary key(set_id,host_pattern,path_prefix)
+   );
+   create index mock_sites_host on mock_set_sites(host_pattern,set_id,path_prefix);
+   create trigger mock_sites_insert after insert on mock_sets when new.status='active' begin
+     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites);
+   end;
+   create trigger mock_sites_update after update of sites,status on mock_sets begin
+     delete from mock_set_sites where set_id=new.id;
+     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites)
+       where new.status='active';
+   end;
+   create table mock_set_revisions (
+     set_id text not null references mock_sets(id) on delete cascade, revision integer not null,
+     snapshot text not null, note text not null, updated_by text not null, updated_at text not null,
+     primary key(set_id,revision)
+   );
+   create trigger mock_revisions_trim after insert on mock_set_revisions begin
+     delete from mock_set_revisions where set_id=new.set_id and revision <=
+       (select max(revision)-50 from mock_set_revisions where set_id=new.set_id);
+   end;`,
+  `create table mock_proposals (
+     id text primary key, set_id text not null, space_id text not null references spaces(id) on delete cascade,
+     base_revision integer not null, changes text not null, guards text not null, result text not null,
+     status text not null default 'pending', run_id text, conversation_id text, created_at text not null
+   );
+   create index mock_proposals_set on mock_proposals(set_id,status,id);`,
+  `create index spaces_with_mock_sites on spaces(id) where json_type(settings,'$.sites')='array';`,
 ];
 
 export type Db = DatabaseSync;
