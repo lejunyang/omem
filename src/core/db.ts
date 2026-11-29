@@ -104,6 +104,11 @@ const FLOW_SIGNAL_INDEXES = `create index flow_signal_stage on flow_signals(item
    create index flow_signal_age on flow_signals(at);
    create index doing_flow_stages on item_stages(item_id,stage_id) where state='doing';`;
 
+// Browser context: URI ranges, including old mixed-case hosts and clips' original page URLs.
+const BROWSER_CONTEXT_INDEXES = `create index sources_uri_browser on sources(uri collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index sources_page_url on sources(json_extract(meta, '$.pageUrl') collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index remote_recordings_target on remote_recordings(target collate nocase, skill, created_at, user_id) where skill is not null and skill != '';`;
+
 export const migrations: readonly string[] = [
   `
   create table spaces (
@@ -2626,6 +2631,7 @@ export const migrations: readonly string[] = [
      primary key (space_id, url, part)
    );
    create index if not exists lark_kb_failures_kb on lark_kb_failures(kb_id, kind);`,
+  BROWSER_CONTEXT_INDEXES,
   `create table mock_sets (
      id text primary key, space_id text not null references spaces(id) on delete cascade,
      name text not null, sites text not null, repo text, content text not null, scenes text not null,
@@ -2680,6 +2686,16 @@ export function openDb(path: string): Db {
   if (version === migrations.indexOf(CHANGE_LEDGER_MIGRATION) + 1 &&
       !db.prepare("select 1 from sqlite_schema where type='table' and name='owner_choices'").get()) {
     version--;
+  }
+  // Before the merge, the three Mock migrations started at the browser index slot.
+  const browserVersion = migrations.indexOf(BROWSER_CONTEXT_INDEXES) + 1;
+  if (version >= browserVersion && version < browserVersion + 3 &&
+      !db.prepare("select 1 from sqlite_schema where type='index' and name='sources_uri_browser'").get()) {
+    tx(db, () => {
+      db.exec(BROWSER_CONTEXT_INDEXES);
+      db.exec(`pragma user_version = ${version + 1}`);
+    });
+    version++;
   }
   for (let i = version; i < migrations.length; i++) {
     db.exec("begin");

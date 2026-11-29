@@ -185,6 +185,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/files/:name": "self",
   "GET /api/lookup": cap("search.use", "list"),
   "GET /api/search": cap("search.use", "list"),
+  "POST /api/browser/context": cap("search.use", "list"),
   "GET /api/graph": cap("search.use", "q.space"),
 
   // asking and conversations (one's own)

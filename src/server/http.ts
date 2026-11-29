@@ -107,6 +107,7 @@ import { audit, can, canAccessRun, runAudience, canReadRun, globalPerms, isOwner
 import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp.ts";
 import { listShares, readShare, revokeShare } from "../core/shares.ts";
 import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName } from "../core/users.ts";
+import { browserContext, browserContextSchema } from "../search/browser-context.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../agents/run-writes.ts";
 import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../learn/cards.ts";
@@ -1090,6 +1091,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   }
 
   // ------------------------------------------------------------------- search
+  server.post("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.body)));
   // An id pasted into search (the run id under a Feishu answer, src:/mem:/msg:, an item…): what it names.
   server.get("/api/lookup", async (req) => {
     const o = q(z.object({ id: z.string() }), req.query);
