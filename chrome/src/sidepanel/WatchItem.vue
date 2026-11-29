@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { WatchOutcome } from "../shared/watch-messages";
-import { WATCH_MAX_INTERVAL, WATCH_MIN_INTERVAL, type WatchPatch, type WatchTask, type WatchWhenClosed } from "../shared/watch-task";
+import { WATCH_MAX_INTERVAL, WATCH_MIN_INTERVAL, type ElsewhereWatch, type WatchPatch, type WatchTask, type WatchWhenClosed } from "../shared/watch-task";
 import {
   WATCH_INTERVAL_PRESETS,
   WATCH_STATE_LABELS,
@@ -13,7 +13,8 @@ import {
   watchNextLabel,
   watchShortUrl,
   watchShownState,
-  watchStateTone
+  watchStateTone,
+  watchVerdict
 } from "../shared/watch-view";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiDiff from "../shared/ui/UiDiff.vue";
@@ -27,17 +28,19 @@ import UiTextarea from "../shared/ui/UiTextarea.vue";
  * 「盯住」页的一条（设计稿 side-watch）：条件那句话加粗，下面是看的哪一块和间隔（别的页面的写地址）；
  * 变过的有一块灰底写变化前后（删的红、加的绿），点开看完整对比；底下是上次看、下次看和几个链接。
  * 行尾：立刻看一次、暂停、删除；暂停的变灰带「继续」；失效的虚线框写原因，给「重新选一块」；没权限的给「授权这个站点」。
+ * 变化那一块的标题后面写 omem 后来怎么处理的（命中，已通知你 / 没命中：理由 / 还在判断 / 没有规则处理），展开对比时整句理由写在下面。
+ * 别的浏览器建的（elsewhere）：标“在另一台浏览器上建的”，只能看条件和状态、跳到规则、「也在这台浏览器上盯」。
  * 动作经父组件（WatchPanel）调后台，这里只管显示和把输入收齐。
  */
 const props = defineProps<{
-  task: WatchTask;
+  task: WatchTask | ElsewhereWatch;
   here: boolean;
   now: number;
   focused: boolean;
   /** 规则在 omem 网页上的地址；经配对设备转的连接没有网页，就不放链接 */
   ruleHref: string | null;
   /** 立刻看一次的结果（父组件给，几秒后清掉） */
-  result?: { outcome?: WatchOutcome; changed: boolean; error?: string } | null;
+  result?: { outcome?: WatchOutcome; changed: boolean; error?: string; note?: string } | null;
   busy: boolean;
 }>();
 const emit = defineEmits<{
@@ -48,7 +51,12 @@ const emit = defineEmits<{
   highlight: [];
   relocate: [];
   grant: [];
+  adopt: [];
 }>();
+
+/** 别的浏览器建的：这台浏览器没在看，状态和时间都是那边报给 omem 的 */
+const elsewhere = computed(() => "elsewhere" in props.task);
+const verdict = computed(() => watchVerdict(props.task));
 
 const shown = computed(() => watchShownState(props.task));
 const tone = computed(() => watchStateTone(shown.value));
@@ -60,14 +68,17 @@ const host = computed(() => {
   }
 });
 const sub = computed(() => (props.here ? [props.task.label, watchIntervalLabel(props.task.intervalMinutes)] : [watchShortUrl(props.task.url)]));
+/** 别处建的：没有变化正文，只有 omem 记下的变化时间 */
+const remoteChangedAt = computed(() => (elsewhere.value && !props.task.lastChange ? props.task.lastChangedAt : undefined));
 const change = computed(() => props.task.lastChange);
 const parts = computed(() => (change.value ? watchInlineDiff(change.value.oldText, change.value.newText) : null));
 const diffOpen = ref(false);
 const diffLines = computed(() => (diffOpen.value && change.value ? watchDiffLines(change.value.oldText, change.value.newText) : []));
 const lastSeen = computed(() => {
   const parts = [];
-  if (props.task.lastCheckedAt) parts.push(`上次看 ${watchAgo(props.task.lastCheckedAt, props.now)}`);
+  if (props.task.lastCheckedAt) parts.push(`${elsewhere.value ? "那边上次看" : "上次看"} ${watchAgo(props.task.lastCheckedAt, props.now)}`);
   else parts.push("还没看过");
+  if (elsewhere.value) return parts.join(" · ");
   if (!props.task.lastChange && props.task.lastCheckedAt && shown.value === "ok") parts.push("没变化");
   const next = watchNextLabel(props.task, props.now);
   if (next && shown.value !== "paused") parts.push(next);
@@ -85,6 +96,7 @@ const resultText = computed(() => {
   const result = props.result;
   if (!result) return "";
   if (result.error) return result.error;
+  if (result.note) return result.note;
   if (result.outcome === "skipped") return "页面没开着，按设置跳过了";
   if (result.outcome === "deferred") return "后台正在开别的页面，等一下再看";
   if (result.outcome === "no_permission") return "没有这个站点的权限";
@@ -160,7 +172,8 @@ watch(
       <UiIcon v-if="shown === 'invalid'" name="warn" size="sm" class="watch-warn" />
       <UiDot v-else class="watch-dot" :tone="tone" :label="WATCH_STATE_LABELS[shown]" />
       <strong class="watch-cond">{{ props.task.condition }}</strong>
-      <span class="watch-actions">
+      <span v-if="elsewhere" class="watch-elsewhere" data-testid="watch-elsewhere">另一台浏览器上建的</span>
+      <span v-else class="watch-actions">
         <template v-if="shown === 'paused'">
           <UiButton size="xs" data-testid="watch-resume" :disabled="props.busy" @click="emit('pause', false)">继续</UiButton>
           <UiButton size="xs" variant="ghost" icon="trash" label="删除" data-testid="watch-remove" :disabled="props.busy" @click="emit('remove')" />
@@ -183,6 +196,13 @@ watch(
     <div v-if="change && parts && shown !== 'invalid'" class="watch-change" data-testid="watch-change">
       <button type="button" class="watch-change-head" :aria-expanded="diffOpen" data-testid="watch-diff-toggle" @click="diffOpen = !diffOpen">
         <b>{{ watchClock(change.at, props.now) }} 变了</b>
+        <span
+          v-if="verdict"
+          class="watch-verdict"
+          :class="[`is-${verdict.tone}`, { 'is-pending': verdict.pending }]"
+          :title="verdict.text"
+          data-testid="watch-verdict"
+        >· {{ verdict.text }}</span>
         <span class="watch-change-more">{{ diffOpen ? "收起" : "看前后对比" }}</span>
       </button>
       <p v-if="!diffOpen" class="watch-change-line">
@@ -195,8 +215,16 @@ watch(
             <span class="ui-grow">原来 → 现在</span>
           </template>
         </UiDiff>
+        <p v-if="verdict?.reason" class="watch-reason" data-testid="watch-reason">omem 的判断：{{ verdict.reason }}</p>
         <p class="watch-hint">只留最近一次变化的前后文字（时间、空白已去掉）。</p>
       </template>
+    </div>
+    <div v-else-if="remoteChangedAt && verdict" class="watch-change" data-testid="watch-change">
+      <p class="watch-change-head is-static">
+        <b>{{ watchClock(remoteChangedAt, props.now) }} 变了</b>
+        <span class="watch-verdict" :class="`is-${verdict.tone}`" :title="verdict.text" data-testid="watch-verdict">· {{ verdict.text }}</span>
+      </p>
+      <p class="watch-hint">变化是另一台浏览器看到的，前后文字留在那边。</p>
     </div>
 
     <form v-if="editing" class="watch-edit" data-testid="watch-edit" @submit.prevent="save">
@@ -220,7 +248,15 @@ watch(
       </div>
     </form>
 
-    <div v-if="shown === 'invalid'" class="watch-row">
+    <div v-if="elsewhere" class="watch-foot">
+      <span class="watch-seen">{{ lastSeen }}</span>
+      <span v-if="resultText" class="watch-result" role="status" data-testid="watch-result">{{ resultText }}</span>
+      <span class="watch-links">
+        <UiButton size="xs" data-testid="watch-adopt" :busy="props.busy" title="这台浏览器也按间隔看这一块，变了一样交给 omem" @click="emit('adopt')">也在这台浏览器上盯</UiButton>
+        <a v-if="props.ruleHref" class="ui-link" :href="props.ruleHref" target="_blank" rel="noreferrer" title="在 omem 的规则页上改怎么通知" data-testid="watch-rule">规则</a>
+      </span>
+    </div>
+    <div v-else-if="shown === 'invalid'" class="watch-row">
       <UiButton size="sm" data-testid="watch-relocate" :disabled="props.busy" @click="emit('relocate')">{{ props.here ? "重新选一块" : "打开页面重新选" }}</UiButton>
       <button type="button" class="ui-link is-danger" data-testid="watch-remove" :disabled="props.busy" @click="emit('remove')">删除</button>
     </div>

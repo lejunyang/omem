@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import type { MockMutation } from "../shared/mock-messages";
 import type { MockChoices } from "../shared/mock-session";
 import type { MockContent, MockVariant } from "../shared/mock-set";
-import { flowChain, interfaceTitle, sceneState, switchOn } from "../shared/mock-view";
+import { flowChain, flowStateLabel, interfaceTitle, mockLoginProfiles, sceneState, switchOn } from "../shared/mock-view";
+import { useUserStateContext } from "../shared/use-user-state-context";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiChips from "../shared/ui/UiChips.vue";
 import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
@@ -13,6 +14,9 @@ import UiSelect from "../shared/ui/UiSelect.vue";
 // 侧边栏 Mock 页的场景卡（稿子 side-mock）：场景一行（点开是场景列表，可搜索；带入口的能打开入口）、
 // 维度（单选胶囊）、开关（可叠加胶囊）、流程（一排小段，当前段实心，点一段跳过去，「重来」回到开头）、临时覆盖（能一条条清掉）。
 // 维度多的集按“维度 / 开关 / 流程”三块折叠。助手交回改动时整张卡收成一行（collapsed）。
+// 流程的小段写状态的名字（label），没有名字才写 id。
+// 场景或选中的维度取值带登录态档案（loginProfile）时，卡片里一行“要用登录态「X」”：在用的写“在用”，
+// 本机有这个档案的给「切过去」（和 popup 的登录态下拉同一个入口，切了以后要刷新页面），没有的说一声。两处一样处理，不自动切。
 // 这里只发 mutation，状态由后台改完再推回来（同一份状态 popup 和 DevTools 也在读）。
 
 const props = defineProps<{
@@ -61,6 +65,25 @@ const overrides = computed(() => {
 });
 
 const entry = computed(() => scene.value.scene?.entryUrl ?? "");
+
+// 登录态档案：按名字对本机的档案
+const userState = useUserStateContext();
+const switching = ref("");
+const logins = computed(() =>
+  mockLoginProfiles(props.content, props.choice).map((item) => {
+    const profile = userState.profiles.value.find((entry) => entry.name === item.name);
+    return { ...item, id: profile?.id ?? "", active: !!profile?.enabled };
+  })
+);
+async function useLogin(id: string): Promise<void> {
+  if (!id || switching.value) return;
+  switching.value = id;
+  try {
+    await userState.applyProfile(id);
+  } finally {
+    switching.value = "";
+  }
+}
 
 function setDimension(id: string, value: unknown): void {
   emit("change", { kind: "dimension", setId: props.setId, id, value: typeof value === "string" ? value : null });
@@ -159,12 +182,24 @@ function flowAt(flow: MockContent["flows"][number]): string {
             class="mk-flow-step"
             :class="{ 'is-on': flowAt(flow) === state, 'is-first': state === flow.initial }"
             :aria-pressed="flowAt(flow) === state"
-            :title="`跳到「${state}」`"
+            :title="`跳到「${flowStateLabel(flow, state)}」`"
+            :data-state="state"
             @click="emit('change', { kind: 'flow', setId, id: flow.id, value: state })"
-          >{{ state }}</button>
+          >{{ flowStateLabel(flow, state) }}</button>
         </template>
       </div>
     </div>
+
+    <ul v-if="logins.length" class="mk-logins" data-testid="mock-login">
+      <li v-for="item in logins" :key="item.name">
+        <UiIcon name="user" size="xs" />
+        <span class="ui-ellipsis" :title="`${item.from}要用登录态「${item.name}」`">要用登录态「{{ item.name }}」<small> · {{ item.from }}</small></span>
+        <span v-if="item.active" class="mk-login-on">在用</span>
+        <UiButton v-else-if="item.id" size="xs" :busy="switching === item.id" data-testid="mock-login-use" @click="useLogin(item.id)">切过去</UiButton>
+        <span v-else class="mk-login-missing" title="在 DevTools 的 omem 面板「登录态」页存一份同名的档案">本机没有</span>
+      </li>
+      <li v-if="userState.userStateMessage.value && switching === ''" class="mk-login-note" role="status">{{ userState.userStateMessage.value }}已经打开的页面刷新以后才换账号。</li>
+    </ul>
 
     <div v-if="overrides.length" class="mk-overrides" data-testid="mock-overrides">
       <span class="mk-axis-label">临时覆盖 · 只在这个标签页</span>

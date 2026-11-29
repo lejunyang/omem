@@ -45,7 +45,9 @@ export interface MockCommands {
   sampling: Cmd<{ enabled: boolean }, number>;
   samples: Cmd<{}, MockSample[]>;
   sampleScene: Cmd<{}, MockContent>;
-  assist: Cmd<{ text: string; setId?: string; space?: string }, { conversationId: string; runId: string }>;
+  assist: Cmd<{ text: string; setId?: string; space?: string; fresh?: boolean }, { conversationId: string; runId: string }>;
+  /** 这个人在这个集上当前的 Mock 对话（上一次 assist 记下的）；没说过话时为 null */
+  conversation: Cmd<SetId, string | null>;
   site: Cmd<{}, MockLocation[]>;
 }
 export type MockCommand = { [K in keyof MockCommands]: { type: "omem-mock:command"; tabId: number; op: K } & MockCommands[K]["args"] }[keyof MockCommands];
