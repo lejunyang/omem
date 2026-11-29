@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 扩展接上盯住的处理结果、别的浏览器建的任务和 Mock 的新对话（2026-11-30）
+
+盯住：从 `chrome/src/background/watch-omem.ts`（对账读 `lastResult`、`changed` 返回的事件 id）和 `shared/watch-view.ts` 的 `watchVerdict` 读起。每条变化在侧边栏写 omem 的处理结果（命中，已通知你 / 已交给助手 / 没命中：理由 / 还在判断 / 没有规则处理），按 `lastChange.eventId` 对上这次变化。`browser-watch` 事件走扩展页面已有的那条 `GET /api/events` 订阅（`shared/mock-connection.ts`），转成 `omem-watch:sync` 让后台重新对账，不另开连接。omem 上有、本地没有的任务存 `chrome.storage.session` 的 `omem.watch.elsewhere`，「盯住」页标“另一台浏览器上建的”，`omem-watch:adopt` 按登记的定位接手，找不到就转成重新选一块；「这一页」的单子写条件。
+
+Mock：`shared/mock-conversations.ts` 记每个集的当前对话（`omem.mock.conversations`），`sidepanel/use-mock-assist.ts` 的提议只认 `conversationId` 对得上的，「新对话」让下一句带 `fresh`。流程状态的 `label` 和维度取值的 `loginProfile` 在侧边栏和 DevTools 编辑器里接上，登录态只提示并给「切过去」，不自动切。`assist` 没有 `browser` 字段，没带。
+
+测试：`chrome/e2e/watch-result.e2e.test.ts`；`mock-ui.e2e.test.ts` 的提议改由假 ACP 在运行里交（`test/fake-acp-agent.ts` 的 `FAKE_MOCK_PROPOSE`）；`panel-mock.e2e.test.ts` 加状态名字和登录态档案。
+
 ## 回放等审批不占单步预期时间（2026-11-30）
 
 从 `chrome/src/background/actuator-service.ts` 的预期检查读起。写请求进入 pending 后，沿用请求闸等待审批；批准并完成请求收尾后，重新计算单步预期期限，任务总期限不延长。本人在默认 15 秒之后才批准时，原请求仍只发送一次，随后核对 expect 并继续回放。拒绝或任务到期仍交回当前步骤失败。
