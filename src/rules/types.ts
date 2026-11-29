@@ -61,7 +61,13 @@ export const FIELDS = {
   "object.items": "关联的事项（标题）",
   "object.change": "变化（status 状态变了 / updated 状态没变、有更新）",
   "object.note": "这次变了什么（插件给的一句话，有更新时常有）",
-  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号）",
+  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页盯住内容变了）",
+  "omem.watchId": "盯住任务 id",
+  "omem.label": "盯住任务的标签",
+  "omem.url": "盯住页面的地址",
+  "omem.condition": "本人写的变化条件",
+  "omem.oldText": "变化前的网页文字（外来材料）",
+  "omem.newText": "变化后的网页文字（外来材料）",
   "omem.title": "标题（运行、事项、问题、阶段……）",
   "omem.kind": "类型（运行类型 / 事项类型 / 插件信号的 kind）",
   "omem.profile": "运行的档案（Agent）",
@@ -91,11 +97,11 @@ export const EVENT_FIELDS: Record<"message" | "meeting" | "doc" | "object" | "om
 };
 
 /** What happens inside omem that a rule can be about (trigger `omem`, src/rules/omem-events.ts). */
-export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applied", "code.discarded", "ask.answered", "ask.expired", "item.created", "item.status", "flow.stage", "plugin.signal"] as const;
+export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applied", "code.discarded", "ask.answered", "ask.expired", "item.created", "item.status", "flow.stage", "plugin.signal", "browser.watch.changed"] as const;
 export type OmemType = (typeof OMEM_TYPES)[number];
 export const OMEM_TYPE_LABEL: Record<OmemType, string> = {
   "run.done": "运行结束", "run.failed": "运行失败", "review.done": "评审结束", "code.applied": "交办已应用", "code.discarded": "交办已丢弃",
-  "ask.answered": "提问已回答", "ask.expired": "提问已失效", "item.created": "新事项", "item.status": "事项状态变了", "flow.stage": "流程阶段变了", "plugin.signal": "插件信号",
+  "ask.answered": "提问已回答", "ask.expired": "提问已失效", "item.created": "新事项", "item.status": "事项状态变了", "flow.stage": "流程阶段变了", "plugin.signal": "插件信号", "browser.watch.changed": "网页盯住内容变了",
 };
 /**
  * One thing that happened inside omem, as a rule sees it. `id`: what it is about (a run, an item, a
@@ -105,6 +111,7 @@ export const OMEM_TYPE_LABEL: Record<OmemType, string> = {
 export type OmemFacts = {
   type: OmemType; id: string; title: string; kind?: string; profile?: string; space?: string; via?: string; status?: string; from?: string;
   item?: { id: string; title: string }; flow?: string; stage?: string; repo?: string; branch?: string; text?: string; plugin?: string;
+  watchId?: string; label?: string; url?: string; condition?: string; oldText?: string; newText?: string;
   newFindings?: number; fixed?: number; still?: number; runId?: string; ruleId?: string; link?: string;
 };
 export const OPS = ["equals", "contains", "startsWith", "endsWith", "matches", "in", "is", "gte", "lte"] as const;

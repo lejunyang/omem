@@ -2674,6 +2674,16 @@ export const migrations: readonly string[] = [
     where kind='doc' and deleted_at is null and json_extract(meta,'$.via')='lark-cli'
     and (uri glob 'https://*/*' or uri glob 'http://*/*');`,
   `drop index if exists sources_lark_doc_origin;`,
+  `create table browser_watches (
+     id text not null, user_id text not null references users(id), space_id text not null references spaces(id) on delete cascade,
+     url text not null, url_key text not null, label text not null, locator text not null, condition text not null,
+     interval_minutes integer not null, when_closed text not null, baseline_text text not null,
+     rule_id text not null, state text not null default 'ok', paused integer not null default 0,
+     last_checked_at text, last_changed_at text, created_at text not null, updated_at text not null,
+     primary key(user_id,id)
+   );
+   create index browser_watches_url on browser_watches(user_id,url_key,created_at);
+   create index browser_watches_rule on browser_watches(rule_id);`,
 ];
 
 export type Db = DatabaseSync;

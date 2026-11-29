@@ -191,6 +191,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/files/:name": "self",
   "GET /api/lookup": cap("search.use", "list"),
   "GET /api/search": cap("search.use", "list"),
+  "GET /api/browser/context": cap("search.use", "list"),
   "POST /api/browser/context": cap("search.use", "list"),
   "GET /api/graph": cap("search.use", "q.space"),
 
@@ -546,6 +547,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // A recording from the owner's own Chrome (the extension's 录制, remote/import.ts).
   "POST /api/remote/recordings/import": "owner",
   // Demonstrations (remote/demos.ts): the owner shows how a piece of work goes, one at a time.
+  "GET /api/browser/watches": "owner",
+  "POST /api/browser/watches": "owner",
+  "PATCH /api/browser/watches/:id": "owner",
+  "DELETE /api/browser/watches/:id": "owner",
+  "POST /api/browser/watches/:id/checked": "owner",
+  "POST /api/browser/watches/:id/changed": "owner",
   "GET /api/demos": "owner",
   "POST /api/demos": "owner",
   "GET /api/demos/:id": "owner",

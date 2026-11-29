@@ -16,6 +16,7 @@ import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
+import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { findSpace, getSpace, listSpaces, relatedIds, relatedSpaces, updateSpace } from "../core/spaces.ts";
@@ -354,7 +355,7 @@ async function runAgentTask(ctx: RunContext) {
   if (assignedSweep && !isAssignedSweepRule(ctx.app, rule?.id)) return { quiet: true };
   // Started while the rule's run for this chat was in progress (rules/actions.ts joinLane): the
   // triggers that joined since come with the task, and it continues that run's session.
-  const { triggers, moreTriggers, resumeFromRun } = ctx.run.input as { triggers?: { messageId: string | null; topicId: string | null; at: string; summary: string }[]; moreTriggers?: number; resumeFromRun?: string };
+  const { triggers, moreTriggers, resumeFromRun } = ctx.run.input as { triggers?: RuleTrigger[]; moreTriggers?: number; resumeFromRun?: string };
   // A consultation runs inside the asking tool call (consult.ts); one picked up here was cut off by a
   // restart, and the asker is gone.
   if (consultOf !== undefined) throw new Error("请教在服务重启时中断，提问的一方已经结束");

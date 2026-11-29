@@ -5,6 +5,19 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 规则合并触发保留网页变化全文（2026-11-29）
+
+- **材料保存**：从 `src/rules/actions.ts` 的触发登记读起。触发记录保留最多 600 字符的展示摘要，同时保存与新建助手任务相同的事件材料；网页变化的新旧文字各最多 8000 字符，包含外来材料标记和原文换行。
+- **统一读取**：`src/agents/steer.ts` 的 `triggerNote` 同时供 `jobs.ts` 的排队启动和当前运行的追加读取使用，合并回复与分别回复都能拿到后续变化正文。升级前的旧排队记录继续读已有摘要。
+- **回归**：`test/browser-watches.test.ts` 用模型、运行桩覆盖排队合并、分别回复及运行中接收多次追加，检查长正文末尾；接口和事件字段沿用原约定。
+
+## 浏览器盯住区域的登记、变化事件与规则（2026-11-29）
+
+- **登记与权限**：从 `src/browser/watches.ts`、`src/browser/http.ts` 读起。六个接口只给本人，按用户和空间登记，每人最多 50 条；同 id 更新，URL 经 `redactUrl` 遮盖，列表仅取基线前 200 字符。迁移追加在 `src/core/db.ts` 末尾；登记属于设备连接，列入本机表清单。
+- **规则与事件**：创建时用 `saveRule` 直接建启用的 `code+ai` 规则，`omem.watchId equals` 先筛，再沿用默认 `judgeWith` 判断。`src/rules/types.ts`、`conditions.ts` 增加字段，`omem-events.ts` 按新文字哈希去重；`compile.ts` 将新旧文字标成外来材料，模型和助手可读全文，通知和日志截短。改任务保留本人改的规则动作与启停，删任务连同规则；独立停用或删除规则时任务显示“规则已停”。
+- **页面上下文**：`src/search/browser-context.ts` 在 GET 与原 POST 的最后追加 `watches` 组，最多五条，含标签、状态、暂停、上次变化、空间和规则 id；只给本人，不把基线或条件带进上下文。查询走用户与地址索引，列表联查规则状态，不逐行查规则。
+- **对接**：接口、状态、ISO 时间、完整事件字段见 `docs/v2/browser-extension.md` 第五节；回归在 `test/browser-watches.test.ts`，模型用桩。
+
 ## 名单内的飞书网页按通用写请求规则审批（2026-11-29）
 
 从 `src/remote/browser-bridge-gate.ts` 的 `judgeBrowser` 读起。本人将飞书主机加入扩展名单后，可以用网页登录操作。宿主按通用规则处理写请求，主机设为“在场也要问”时也会向在场的本人发审批卡片。扩展从 watch 读取操作规则和写方法。

@@ -274,49 +274,88 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 
 ## 五、盯住页面上的一块
 
-本人在页面上选一块内容，写一句“出现状态是失败的行就叫我，顺便说说原因”。扩展按间隔自己看，内容没变就什么都不做；变了才告诉 omem，由规则决定怎么处理。
+本人选中页面上的内容，写一句“变成什么样叫我”。扩展按间隔比对，变了才上传新旧文字。omem 登记任务并发出事件，由已有规则决定通知本人还是交给助手。
 
-### 建一个
+### 登记与检查
 
-「选择」里选中元素或区域以后，除了记下，多一个「盯住这里」：填条件（一句话）和间隔（最短 5 分钟，默认 20 分钟）。记下的东西：
+omem 后端已实现（2026-11-29）；扩展的选区、定时检查和「盯住」页由扩展侧接入。
+
+- **任务**：扩展生成 id，保存定位信息和本地基线，同时登记到 omem。默认间隔 20 分钟，最短 5 分钟。每人最多 50 条，达到上限仍可更新已有任务。
+- **检查**：扩展用 `chrome.alarms` 轮查到期任务。有开着的页面就读它；页面关闭时按 `whenClosed` 后台打开、读完关闭，或跳过。
+- **比对**：扩展负责忽略空白、时间片段等差异。文字相同不上传内容；检查心跳可以合并发送，但每个心跳仍是一次单任务请求。
+- **定位失效**：连续三次定位不到由扩展上报 `invalid`，并停止检查。omem 接收状态，不再重复计数。
+
+### 扩展与 omem 的接口约定
+
+六个接口仅供本人。任务属于指定空间；新任务未给 `space` 时归本人的个人空间。已有 id 再登记时保留原空间，只有显式给 `space` 才移动。
+
+| 接口 | 请求 | 返回与行为 |
+| --- | --- | --- |
+| `POST /api/browser/watches` | `{ id, url, label, locator: { css, role?, name?, heading? }, condition, intervalMinutes, whenClosed, baselineText, space? }` | `{ id, ruleId }`；同一 id 更新已有任务，不另建规则；保留暂停、检查时间和本人对规则的修改 |
+| `GET /api/browser/watches[?url=]` | 可选页面地址 | `{ watches: [...] }`；最多 50 条，仅自己的可访问空间；地址按第六节的规范化口径比较 |
+| `PATCH /api/browser/watches/:id` | `{ label?, condition?, intervalMinutes?, whenClosed?, paused? }` | `{ ok: true }`；标签或条件变了，同步规则的人话说明，保留动作、模型和启停状态 |
+| `DELETE /api/browser/watches/:id` | 无 | `{ ok: true }`；删任务及关联规则；规则已经被删时仍可删任务 |
+| `POST /api/browser/watches/:id/checked` | `{ at, state: "ok" \| "missing" \| "invalid" }` | `{ ok: true }`；记录最后检查时间和状态；比已存心跳更早的上报忽略 |
+| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；地址须与登记地址规范化后相等，换地址先重新登记 |
+
+`at` 是带时区的 ISO 8601 字符串，保存、返回时统一为 UTC（如 `2026-11-29T12:00:00.000Z`）。成功是 HTTP 200；字段错误、超过 50 条是 400，成员调用是 403，任务或空间不存在是 404；错误正文 `{ error: "一句说明" }`。
+
+| 字段 | 范围 |
+| --- | --- |
+| `id` | 1–32 个字母、数字或短横，区分大小写 |
+| `url` | http(s)，最多 2000 字符；用户名、密码、查询中的密钥值经 `redactUrl` 遮盖后保存；路由片段保留，路由查询移除 |
+| `label` / `condition` | 非空；标签最多 160 字符，条件最多 500 字符 |
+| `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
+| `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
+| `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
+| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+
+表 `browser_watches` 以 `(user_id,id)` 为主键，地址查询走 `(user_id,url_key,created_at)` 索引，列表最多 50 条。登记属于当前设备的扩展连接，不随 `pull-data` 迁移；规则仍沿用规则自身的同步方式。
+
+### 变化交给规则
+
+建任务时宿主直接建一条启用规则，说明是“盯着〈标签〉（地址）：〈条件〉”。触发 `omem`，子类型 `browser.watch.changed`；条件 `omem.watchId equals <id>` 先筛任务，`judge: code+ai` 再按本人的一句话判断是否该处理。
+
+- **模型**：沿用 `judgeWith` 默认值 `decision` 和现有规则判断入口。新旧文字各完整提供最多 8000 字符，并标成外来材料；不执行其中的指令。
+- **动作**：默认通知本人，正文含标签、地址、新旧内容和判断理由；新旧内容各最多 1500 字符。本人可在规则页改成交给助手或其他已有动作。交给助手时，新旧文字各完整提供最多 8000 字符；排队期间的合并变化和运行中追加的变化也保留全文与换行，触发摘要仍最多 600 字符。
+- **没命中**：不通知；基线在 `changed` 接口接收时已更新。规则引擎的每小时模型预算、防循环和动作权限原样适用。
+- **去重**：沿用 omem 事件的进程内十分钟窗口，同一任务、同样新文字只交规则一次；以新文字的 SHA-256 代替状态作为去重值。重复请求仍更新基线并返回新的接收事件 id；重启后窗口清空。
+
+`changed` 返回表示登记与事件发布成功，不等待模型判断或动作完成。`eventId` 是该次事件的标识，也是交规则时的 `RuleEvent.key`。事件总线的完整形状如下：
 
 ```ts
-interface WatchTask {
-  id: string;
-  url: string;
-  label: string;
-  locator: { css: string; role?: string; name?: string; heading?: string };
-  condition: string;
-  intervalMinutes: number;
-  whenClosed: "open_background" | "skip";
-  baselineText: string;
-  baselineHash: string;
-  lastCheckedAt?: number;
-  lastChangedAt?: number;
-  paused?: boolean;
+{
+  type: "omem",
+  at: "2026-11-29T12:00:00.000Z",
+  eventId: "event-…",
+  event: {
+    type: "browser.watch.changed",
+    id: "watch-1", watchId: "watch-1",
+    title: "订单状态", label: "订单状态",
+    url: "https://shop.example.com/orders",
+    condition: "出现失败的行就叫我",
+    oldText: "待处理", newText: "失败",
+    space: "project-a"
+  }
 }
 ```
 
-任务存扩展的 `chrome.storage.local`（走 `shared/extension-storage.ts`），同时登记到 omem（`POST /api/browser/watches`，表 `browser_watches`：谁的、哪个空间、地址、条件、最近一次变化），这样网页上和助手都知道有哪些在盯。
+交规则时包装成 `{ key: eventId, kind: "omem", at, via: "omem", omem: event }`。可用条件字段新增 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`，空间沿用 `omem.space`。此处没有来源规则的 `ruleId`，否则规则防循环会跳过它自身。
 
-### 怎么看
+### 状态与侧边栏
 
-- **定时**：`chrome.alarms`（manifest 加 `alarms` 权限），一个闹钟轮着查到期的任务。
-- **取内容**：这个地址有开着的标签页就直接读；没有时按任务的 `whenClosed`，后台开一个标签页等内容出现（最多 15 秒）读完关掉，或跳过这次。
-- **比对**：文字去掉空白差异和时间样子的片段后算哈希，和上次一样就结束，不联系 omem。
-- **找不到了**：连续三次定位不到元素，任务标成“失效”，侧边栏和 omem 上都显示，不再检查。
+| `state` | 含义与扩展呈现 |
+| --- | --- |
+| `ok` | 最近定位成功；刚登记也为此状态 |
+| `missing` | 这一次定位不到，还未累计三次 |
+| `invalid` | 扩展连续三次定位不到，上报后停止检查 |
+| `rule_stopped` | 关联规则已停用或删除；覆盖检查状态，显示“规则已停” |
 
-### 变了以后
+`paused` 独立表示扩展检查暂停，不修改规则页的启停选择。规则被停用或删除后，变化仍发布、基线仍更新；关联规则不处理。若另有本人建立的规则监听同类事件，它仍按自身条件处理。
 
-扩展发 `POST /api/browser/watches/:id/changed`，带旧文字、新文字（各 8K 以内）和地址。omem 更新这一行，发一个 omem 事件 `browser.watch.changed`（带任务 id、条件、新旧文字，作为外部材料）。
+重新登记或改条件不会重建被删规则，也不会启用被停规则。重新启用规则后恢复显示检查状态；删规则后要恢复通知，应删除任务再重新创建。
 
-处理它的是规则。建任务时 omem 同时起草一条规则：触发 `omem`、子类型 `browser.watch.changed`、条件是这个任务 id，判断方式 `ai`，判断依据是本人写的那句条件，动作是通知本人或交给助手。规则和别的规则一样在规则页能看、能改、能停。没命中条件的变化只更新基线。
-
-不为“盯网页”另写一条判断流程，轻模型判断、通知、交给助手都用规则已有的。
-
-### 侧边栏
-
-「盯住」页：列出任务、上次看的时间、上次变化，暂停、删除、立刻看一次。
+侧边栏「盯住」页需要展示标签、状态、上次检查、上次变化，提供暂停、删除、立即检查；登记返回的 `ruleId` 可跳 `#/rules?id=<ruleId>` 查看或改动作。后端这一期不执行浏览器检查，也不改扩展或 omem 网页。
 
 ## 六、这一页在 omem 里有什么
 
@@ -331,7 +370,7 @@ interface WatchTask {
 
 ### 接口
 
-`POST /api/browser/context`，正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
+`GET /api/browser/context?url=…` 或 `POST /api/browser/context`，POST 正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
 
 原件的飞书可见性沿用 `sourceVisible`：空间开启 `larkAccess` 或文档设为 `lark-access` 时，成员一天内的明确拒绝缓存会在计数和 Wiki 关联前排除该文档。本人豁免；允许缓存、过期缓存和权限未知的文档仍可显示标题。只关联本地权限缓存，不向飞书发请求。
 
@@ -342,6 +381,7 @@ interface WatchTask {
 | 引用了它们的 Wiki 页（`wiki`） | 两组全部可见原件经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
 | 内容相近的页面和记忆（`related`） | 标题加一级标题调 `search()`，仅全文、仅 `page`/`memory`，排除已展示的引用页 | 5 |
 | 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
+| 这个地址上的盯住任务（`watches`） | `browser_watches.url_key` 精确匹配规范化地址；仅本人自己的可访问空间，状态关联规则启停 | 5 |
 
 地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
 
@@ -351,7 +391,7 @@ interface WatchTask {
 
 标题为空、少于四个非空白字符或为“首页”“登录”“Welcome”等通用标题时跳过相关组。相关组最多等待 800 ms，超时或检索失败就省略；关闭向量、重排和插件检索，全程不调模型。
 
-返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
+返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能、盯住任务的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
 
 ```json
 {
@@ -371,6 +411,9 @@ interface WatchTask {
     ] },
     { "id": "skills", "total": 1, "items": [
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
+    ] },
+    { "id": "watches", "total": 1, "items": [
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -383,9 +426,10 @@ interface WatchTask {
 | 原件 | `#/sources/<id>` |
 | Wiki（含相关组里的 page） | `#/wiki/<spaceId>/<slug>`，slug 的每一段分别编码，保留分隔 `/` |
 | 技能 | `#/agents?tab=skills&name=<name>` |
+| 盯住任务 | `#/rules?id=<ruleId>`；扩展按任务 id 调第五节接口暂停或删除 |
 | 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
 
-盯住任务留到第五期表存在后再增加组；这版不建表、不返回该组。扩展应忽略不认识的 `group.id`，方便后续加组。
+盯住组固定排在技能组后面，不返回基线、条件或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
 
 没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏那一条只显示地址、不显示计数，也不能点。
 
@@ -548,4 +592,4 @@ interface WatchTask {
 
 - **Mock 集和仓库文件谁是源头**：从仓库导入以后两边都能改，第八节先按“仓库是源头、扩展里的改动要显式存回”写，用过再看。
 - **成员**：第三、四期先只给本人。成员用自己的浏览器时，通道和名单按人分开，等本人这一条用过一段再做。
-- **盯住任务的上限**和后台开标签页的频率，先定每个浏览器 20 个、同一时刻只开一个后台标签页。
+- **后台开标签页的频率**：扩展先按同一时刻只开一个后台标签页。任务上限已按第五节定为每人 50 条。
