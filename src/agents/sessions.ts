@@ -35,7 +35,7 @@ import { WAKE_NOTE } from "./wakes.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "./accounts.ts";
 import { memberThreadAi } from "./member-ai.ts";
-import { selectMemberRunAccount } from "./member-run-ai.ts";
+import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
@@ -434,8 +434,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const specified = !!((member && turnAi) || personal.profile || personal.model || personal.effort);
   const choice = login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
   const pinned = !!(choice.profile || choice.model || choice.effort);
+  const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
+    !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
+  const memberOrder = useMemberOrder ? memberRunOrder(app, scope, accepts) : undefined;
   const previousAuto = member ? t.settings.memberAuto?.[userId] : t.settings.auto;
-  let auto = pinned ? null : (previousAuto ?? null);
+  let auto = pinned || memberOrder ? null : (previousAuto ?? null);
   const saveAuto = (pick: typeof auto) => {
     const settings = getThread(app, threadId).settings;
     updateThread(app, threadId, { settings: member ? { memberAuto: { ...settings.memberAuto, [userId]: pick } } : { auto: pick } });
@@ -443,7 +446,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   let own: AgentProfile | undefined;
   let chosen: ChooseResult | null = null;
   const otherSender = member && t.agentProfile?.split("|")[5] !== userId;
-  if (!pinned && ((!t.agentSession || t.agentTurns >= app.config.sessions.maxTurns) && !live.has(threadId) || otherSender)) {
+  if (!pinned && !memberOrder && ((!t.agentSession || t.agentTurns >= app.config.sessions.maxTurns) && !live.has(threadId) || otherSender)) {
     const current = resolveRunProfile(app, { actor });
     chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)) });
     const pick = chosen?.pick;
@@ -466,7 +469,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const conflict = policyReason(scope, raw);
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
   if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
-  if ((conflict && !named) || !accepts(raw)) {
+  if (!memberOrder && ((conflict && !named) || !accepts(raw))) {
     const reason = accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端";
     if (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never")) throw new Error(reason);
     const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true).find(accepts);
@@ -475,7 +478,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     raw = next;
     Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
   }
-  if (scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home))) {
+  if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home))) {
     const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home));
     if (!next) await waitForPolicy(app, scope, ctx.run.id);
     if (next) {
@@ -483,7 +486,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
     }
   }
-  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride };
+  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, order: memberOrder };
   const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)) }) : undefined;
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   // The account's plan limits a turn reports go to the numbers kept per account (agents/quota.ts), not the run.
@@ -636,8 +639,8 @@ ${WAKE_NOTE}`
   const memberRetry = (p: AgentProfile) => selectMemberRunAccount(app, resolveRunProfile(app, {
     actor, profileId: p.id, model: p.model, effort: p.effort,
   }), memberOptions);
-  const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && !ctx.signal.aborted && !promptOverride && !writeCount();
-  const fallback = failoverProfiles(app, actor, prep.profile, own, member ? userId : undefined, scope ?? null);
+  const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
+  const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, member ? userId : undefined, scope ?? null);
   const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
     if (i === 0) return [p];
     if (!accepts(p) || policyReason(scope, p)) return [];
@@ -666,7 +669,7 @@ ${WAKE_NOTE}`
             cwd: prep.cwd,
             runId: ctx.run.id,
             capabilities: prep.capabilities,
-            strictSelection: specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
+            strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
             system: prep.system,
             parts: prep.parts,
             scene: prep.scene,
@@ -714,7 +717,7 @@ ${WAKE_NOTE}`
   if (firstReplacement) chain.splice(1, 0, firstReplacement);
   let orderBy: OrderSource = chosen ? chosen.by : "static";
   let orderReason = chosen?.reason ?? "";
-  let ordered = !!chosen;
+  let ordered = !!chosen || !!memberOrder;
   /** Not ranked by the chooser this turn: the first time it moves on, the decision model ranks what is left (fallbackOrder). */
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
@@ -758,7 +761,7 @@ ${WAKE_NOTE}`
     let networkStopped: Promise<void> | undefined;
     try {
       const used = curPrep.profile;
-      const strictSelection = specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
+      const strictSelection = memberOrder ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
       checkAccount(curPrep);
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {

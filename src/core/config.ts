@@ -747,6 +747,16 @@ export const configSchema = z.object({
        */
       accountsDefault: z.enum(["owner", "own", "own-or-other"]).default("owner"),
       accounts: z.record(z.string(), z.enum(["owner", "own", "own-or-other"])).default({}),
+      members: z.object({
+        order: z.array(z.object({
+          profile: z.string().trim().min(1).max(200),
+          model: z.string().max(200).optional(),
+          effort: z.string().max(80).optional(),
+          use: z.enum(["own", "owner", "shared"]),
+          note: z.string().max(2000).optional(),
+        }).strict()).max(100).default([]),
+        login: z.enum(["meanwhile", "wait"]).default("meanwhile"),
+      }).strict().default(() => ({ order: [], login: "meanwhile" as const })),
       /**
        * Backends the owner turned off (agents/capacity.ts `disabledReason`), keyed by the account behind
        * them (`source`: codex covers its ACP agent and CLI fallback; `key:<id>` an API key's backends;
@@ -765,7 +775,7 @@ export const configSchema = z.object({
         at: z.string().optional(),
       })).default({}),
     })
-    .default(() => ({ roleGroups: {}, disabled: {}, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ roleGroups: {}, disabled: {}, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, members: { order: [], login: "meanwhile" as const }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.
@@ -1845,7 +1855,7 @@ export function allProfiles(config: Config): AgentProfile[] {
   ...config.agents.groups.flatMap(g => g.items.map(i => i.profile)),
     ...Object.values(config.agents.tiers).map(t => t.profile),
     ...Object.values(config.agents.roleModels).flatMap(models => Object.keys(models)),
-    ...config.agents.fallback.map(p => p.profile), ...config.agents.routing.candidates.map(p => p.profile),
+    ...config.agents.fallback.map(p => p.profile), ...config.agents.members.order.map(p => p.profile), ...config.agents.routing.candidates.map(p => p.profile),
     ...(config.review.rotation ?? []).map(p => p.profile),
   ].filter((v): v is string => !!v));
   for (const p of referencedPluginProfiles(referenced)) byId.set(p.id, p);

@@ -615,6 +615,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const readable = (id: string) => canReadRun(app, userId, id);
     return (e: AppEvent) => {
       if (e.type === "remote-grant-ended") return e.userId === userId;
+      if (e.type === "changed" && e.entity === "browser-watch") return userId === OWNER;
       if (userId === OWNER) return true;
       if (e.type === "work") return readable(e.workId);
       if (e.type === "run" || e.type === "run-event") return readable(e.runId);

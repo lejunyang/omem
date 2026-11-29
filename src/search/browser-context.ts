@@ -53,6 +53,7 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
     const watches = listBrowserWatches(app, userId, input.url).filter(w => permitted === null || permitted.includes(w.space));
     if (watches.length) result.groups.push({ id: "watches", total: watches.length, items: watches.slice(0, 5).map(w => ({
       type: "watch", id: w.id, title: w.label, label: w.label, state: w.state, paused: w.paused,
+      url: w.url, condition: w.condition, intervalMinutes: w.intervalMinutes,
       lastChangedAt: w.lastChangedAt, spaceId: w.space, ruleId: w.ruleId,
     })) });
   }

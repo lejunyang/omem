@@ -54,7 +54,7 @@ import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
 import { categoryStatus } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
-import { selectMemberRunAccount } from "./member-run-ai.ts";
+import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { addRunEvent, ResumeRunAt, runUser } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
@@ -518,7 +518,7 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const choice = selectedMemberAccount(profile);
   if (choice) {
     if (!isAiMember(app, userId)) throw new Error("成员已停用");
-    if (choice.holder === OWNER && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason))
+    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
       throw new MemberOwnerQuotaChanged("本人额度刚变紧张，需要改用成员的 AI 账号");
     if (runId) addRunEvent(app, runId, "status", { text: choice.reason, account: { ...choice, profile: profile.id } });
   }
@@ -1022,6 +1022,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const codeReview = !!(input.reviewCheck || input.reviewLead || input.preCheck);
   const internal = !scope || !!(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName || input.ownAI);
   const scene = input.choose ?? "tasks";
+  const useMemberOrder = !!member && app.config.agents.members.order.length > 0 && !ownAI && !internal &&
+    !login && !execution && !specified && scope?.classId !== "coding" && scope?.classId !== "review" && !input.profileId && !input.model && !input.effort && !input.resumeSessionId &&
+    !input.spec?.agent && !input.spec?.model && !input.spec?.effort && !runInput.ownAccountOnly;
+  const memberOrder = useMemberOrder ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
   const say = (text: string) => {
     const event = { type: "status" as const, text };
     if (input.onEvent) input.onEvent(event);
@@ -1043,6 +1047,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   } else if (login) notChosen("继续等待登录前的 AI 选择");
   else if (execution) notChosen(`${execution.source === "flow" ? "流程指定了" : execution.source === "user" ? member ? "成员指定了" : "本人指定了" : "助手交办时选了"} ${aiLabel(execution)}（${execution.reason}）`);
   else if (specified) notChosen("成员指定了个人默认 AI");
+  else if (memberOrder) notChosen("按成员 AI 顺序选择");
   else if (scope?.classId === "coding" || scope?.classId === "review") notChosen("编码和评审按各自角色的设置，不在运行前自动选");
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
@@ -1058,7 +1063,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const borrowed = input.borrow;
   const raw = member ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
-  const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal };
+  const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal, order: memberOrder };
   const primary = borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
@@ -1089,14 +1094,14 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
   const single = supervising || !!input.boardAccess || !!input.shadow || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never");
-  const fallbacks = single ? [] : [...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
+  const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
   const hostable = needsHost && !single ? list.filter(hasHostTools) : list;
-  const allowed = supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single);
+  const allowed = memberOrder ? hostable : supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single);
   const options = chosen && !single ? distinctProfiles([...list.filter(p => !policyReason(scope, p)), ...allowed]) : allowed;
   // An explicit choice (including the chooser's first group) leads the allowed alternatives.
   const primaryIndex = options.findIndex(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort);
-  if (primaryIndex >= 0 && (single || execution || chosen || specified)) options.unshift(...options.splice(primaryIndex, 1));
+  if (primaryIndex >= 0 && (single || execution || chosen || specified || memberOrder)) options.unshift(...options.splice(primaryIndex, 1));
   if (single) options.splice(1);
   const candidates = options.flatMap(p => {
     if (p === primary) return [p];
@@ -1160,7 +1165,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
    * the first time it has to move on, the decision model ranks what is left by the routing notes
    * (cached per kind of run and set of options, fallbackOrder), else the static order stays.
    */
-  let ordered = !!chosen || single;
+  let ordered = !!chosen || single || !!memberOrder;
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
     ordered = true;
@@ -1274,7 +1279,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           runId: input.runId,
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
-          strictSelection: pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined,
+          strictSelection: memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined,
           cwd: prep.cwd,
           workspace,
           ownSandbox: prep.isolation.box,
@@ -1358,7 +1363,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         // Set it (or its model) aside for a while, so the next runs go elsewhere first.
         noteBreakdown(app, prep.profile, e, emit);
         const untouched = !acted && writes() === writesBefore;
-        if ((spent || e instanceof MemberOwnerQuotaChanged) && member && selectedMemberAccount(prep.profile)?.holder === OWNER && untouched && !writesBefore && !input.signal?.aborted) {
+        if ((spent || e instanceof MemberOwnerQuotaChanged) && member && selectedMemberAccount(prep.profile)?.holder === OWNER && selectedMemberAccount(prep.profile)?.use !== "shared" && untouched && !writesBefore && !input.signal?.aborted) {
           slot.release();
           const retry = resolveRunProfile(app, { actor, profileId: profile.id, model: profile.model, effort: profile.effort });
           const next = await selectMemberRunAccount(app, retry, memberOptions);

@@ -1,6 +1,7 @@
 import type { App, AppEvent } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { json, sha256, truncate } from "../core/util.ts";
+import { recordBrowserWatchResult } from "../browser/watch-results.ts";
 import type { OmemFacts, RuleEvent } from "./types.ts";
 
 /**
@@ -29,6 +30,12 @@ function listening(app: App) {
 
 /** Hand one of omem's events to the rules (awaited in tests; callers elsewhere let it go). */
 export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Date(), eventId?: string) {
+  const event: RuleEvent = { key: eventId ?? `omem:${facts.type}:${facts.id}:${at.toISOString()}`, kind: "omem", at: at.toISOString(), omem: facts, via: "omem" };
+  if (facts.type === "browser.watch.changed") {
+    const watch = one<{ enabled: number | null }>(app.db, `select r.enabled from browser_watches w left join rules r on r.id=w.rule_id
+      where w.user_id='owner' and w.id=?`, facts.watchId ?? facts.id);
+    if (watch && !watch.enabled) recordBrowserWatchResult(app, event, { status: "no_rule", matched: null, reason: "没有规则处理" });
+  }
   if (!listening(app)) return false;
   // Whatever a run did (an item it made, a stage it finished), the rule behind that run is behind it too.
   if (facts.runId && !facts.ruleId) {
@@ -41,10 +48,14 @@ export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Dat
   const state = facts.type === "browser.watch.changed" ? sha256(facts.newText ?? "") : facts.status ?? "";
   const dedupe = `${facts.type}:${facts.id}:${state}`;
   const last = map.get(dedupe);
-  if (last !== undefined && at.getTime() - last < THROTTLE_MS) return false;
+  if (last !== undefined && at.getTime() - last < THROTTLE_MS) {
+    recordBrowserWatchResult(app, event, { status: "skipped", matched: null, reason: "十分钟内相同内容已交给规则，跳过重复变化" });
+    return false;
+  }
   map.set(dedupe, at.getTime());
   if (map.size > 2000) for (const [k, t] of map) if (at.getTime() - t >= THROTTLE_MS) map.delete(k);
-  const event: RuleEvent = { key: eventId ?? `omem:${dedupe}:${at.toISOString()}`, kind: "omem", at: at.toISOString(), omem: facts, via: "omem" };
+  event.key = eventId ?? `omem:${dedupe}:${at.toISOString()}`;
+  event.omem = facts;
   const { dispatchRuleEvent } = await import("./engine.ts");
   await dispatchRuleEvent(app, event);
   return true;

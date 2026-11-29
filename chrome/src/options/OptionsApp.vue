@@ -85,7 +85,7 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", fromHash));
       <main class="adm-cards" :aria-label="CATEGORIES.find((item) => item.id === current)?.title">
         <UiNotice v-if="settings.error.value" tone="danger">{{ settings.error.value }}</UiNotice>
         <ConnectionsSection v-if="current === 'connections'" :omem="omem" />
-        <SitesSection v-else-if="current === 'sites'" :settings="settings" />
+        <SitesSection v-else-if="current === 'sites'" :settings="settings" :omem="omem" />
         <PageSection v-else-if="current === 'page'" :settings="settings" />
         <MockSetsSection v-else-if="current === 'mocks'" :omem="omem" />
         <OtherSection v-else :settings="settings" />

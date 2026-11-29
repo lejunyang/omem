@@ -1197,7 +1197,7 @@ def({
   handler: async (ctx, a) => {
     const { listAgentProfiles } = await import("./runner.ts");
     const { cachedProbe, probeFor, probeProfile, saveProbe } = await import("./probe.ts");
-    const { accountFor } = await import("./accounts.ts");
+    const { accountFor, memberBackendAccountView } = await import("./accounts.ts");
     const { accountOf } = await import("./sandbox.ts");
     // A member logged in to a backend sees their own account's models and quota (agents/accounts.ts).
     const mine = <P extends import("../core/config.ts").AgentProfile>(p: P) => accountFor(ctx.app, ctx.userId, p);
@@ -1242,7 +1242,7 @@ def({
       backends: backends.filter((p) => p.installed && choosable.has(p.id) && (!a.profile || p.id === a.profile)).map((p) => {
         const probe = probeFor(ctx.app, mine(p));
         const q = quota.quotaView(ctx.app, mine(p));
-        return { id: p.id, name: p.name, transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
+        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
       }),
     });
   },
