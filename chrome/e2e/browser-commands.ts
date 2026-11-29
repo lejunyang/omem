@@ -1,3 +1,4 @@
+import { runMockTrial } from "./mock-trial-browser-command.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
@@ -165,6 +166,7 @@ export const browserCommands = {
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   ...mockSetsBrowserCommands,
+  runMockTrial,
   ...diagnosticBrowserCommands,
   ...hereBrowserCommands,
   ...userStateBrowserCommands,

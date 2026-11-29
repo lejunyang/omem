@@ -1,4 +1,5 @@
-import type { MockContent, MockJson, MockVariant } from "./mock-set.ts";
+import type { MockJson, MockVariant } from "./mock-set.ts";
+import type { MockSet } from "./mock-sync-types.ts";
 
 // 链接和站点继承只复制选中的标识符。流程记住的请求值和提议正文仅属于当前标签页。
 export interface MockChoices {
@@ -21,7 +22,7 @@ export interface MockTabState extends MockCombination {
   sampleSession: string;
   remembered: Record<string, Record<string, MockJson>>;
   drafts: Record<string, Record<string, MockVariant>>;
-  preview: { id: string; content: MockContent } | null;
+  preview: MockSet | null;
   runtime: ProjectMockRuntime | null;
   notice?: string;
 }
