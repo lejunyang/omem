@@ -778,7 +778,14 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
       const { startFix } = await import("./review-fix.ts");
       await startFix(app, run.id, { findingIds: fixCandidates(app, run.id, roundOf(run)).map((f) => f.id), text: extra || undefined }, ask.userId);
     } else if (picked === APPLY || picked === CONFIRM) {
-      const { applyCodeRun } = await import("./code.ts");
+      const { applyCodeRun, requestCodeSync } = await import("./code.ts");
+      const behind = picked === CONFIRM ? (await import("./code-branch.ts")).behindLanding(app, run.id) : [];
+      if (behind.length) {
+        for (const b of behind) await requestCodeSync(app, run.id, { space: b.space, onto: b.onto, mode: "merge" }, ask.userId);
+        const again = getRun(app, String(run.input.continueFrom ?? run.id)).input.taskMode ? "没冲突、检查通过就再发确认卡。" : "同步完了在交办页上再确认。";
+        notify(app, { userId: ask.userId, title: `先同步再确认：${run.title}`, body: behind.map((b) => `${b.space}：${b.onto} 上有这次交办之外的新提交，已开始把它合进工作分支。${again}`).join("\n"), link: `#/runs/${run.id}` });
+        return;
+      }
       const res = applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
       notify(app, picked === CONFIRM
         ? { userId: ask.userId, title: `已确认：${run.title}`, body: [res.pushed?.length ? `已推送 ${res.pushed.map((p) => p.branch).join("、")}。` : "", ...(res.notes ?? [])].filter(Boolean).join("\n") || "工作区已归还，分支保留。", link: `#/runs/${run.id}` }
