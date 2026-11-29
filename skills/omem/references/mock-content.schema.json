@@ -239,6 +239,23 @@
                   "type": "array",
                   "items": {
                     "description": "goto 或非空 remember 至少填一项",
+                    "anyOf": [
+                      {
+                        "required": [
+                          "goto"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "remember"
+                        ],
+                        "properties": {
+                          "remember": {
+                            "minProperties": 1
+                          }
+                        }
+                      }
+                    ],
                     "type": "object",
                     "properties": {
                       "interface": {
