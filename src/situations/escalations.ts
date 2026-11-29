@@ -84,9 +84,9 @@ export function noteEscalationPresence(app: App, chatId: string, people: { id: s
     const targets: { id: string; name: string }[] = JSON.parse(p.targets);
     const matches = people.filter(person => step.kind === "command" ? joined : targets.some(t => t.id === person.id || (t.name && t.name === person.name)));
     if (!matches.length) continue;
-    run(app.db, "update situation_escalations set status='succeeded',responders=?,due_at=? where id=? and status='waiting'", JSON.stringify(matches), iso(at), p.id);
     const i = requireInstance(app, OWNER, p.instance_id);
     if (i.closingRun) continue;
+    run(app.db, "update situation_escalations set status='succeeded',responders=?,due_at=? where id=? and status='waiting'", JSON.stringify(matches), iso(at), p.id);
     updateSituation(app, i, { mode: "assist" }, p.run_id);
     recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, status: "succeeded", responders: matches, elapsedMs: at - Date.parse(p.started_at), stepElapsedMs: at - Date.parse(p.step_at) }, p.run_id, at);
     if (!joined) for (const person of matches) noteSituationHuman(app, i, person, at);
@@ -99,6 +99,15 @@ export async function tickEscalations(app: App, at = Date.now()) {
     const i = requireInstance(app, OWNER, p.instance_id);
     if (i.status !== "active" || i.closingRun) {
       run(app.db, "update situation_escalations set status='cancelled' where id=?", p.id);
+      continue;
+    }
+    const targets: { id: string; name: string }[] = JSON.parse(p.targets);
+    const response = one<{ sender_id: string; sender_name: string; create_ms: number }>(app.db, `select sender_id,sender_name,create_ms from lark_messages
+      where chat_id=? and create_ms>=? and sender_kind in ('owner','user')
+        and exists(select 1 from json_each(?) where json_extract(value,'$.id')=sender_id or json_extract(value,'$.name')=sender_name)
+      order by create_ms limit 1`, i.chatId!, Date.parse(p.step_at ?? p.started_at), JSON.stringify(targets));
+    if (response) {
+      noteEscalationPresence(app, i.chatId!, [{ id: response.sender_id, name: response.sender_name }], response.create_ms);
       continue;
     }
     const scene: Escalation = JSON.parse(p.scene);
