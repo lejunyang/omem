@@ -87,7 +87,14 @@ function scan(): OverflowIssue[] {
     while (el && el !== document.body && inline(el)) el = el.parentElement;
     return el;
   };
-  const innerRight = (el: Element) => el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+  // A page without <!doctype html> is in quirks mode, where body.clientWidth is the viewport's width, not the
+  // body's: a body wider than the viewport would then look like it clips everything at the viewport's edge and
+  // nothing gets reported (the extension's popup.html had no doctype). Measure the body by its box instead.
+  const quirksBody = (el: Element) => el === document.body && document.compatMode === "BackCompat";
+  const innerRight = (el: Element) =>
+    quirksBody(el)
+      ? el.getBoundingClientRect().right - parseFloat(css(el).borderRightWidth || "0")
+      : el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
   /** On the way from `el` up to `box`, a one-line ellipsis: cut off on purpose. */
   const ellipsis = (el: Element | null, box: Element) => {
     for (let e = el; e; e = e.parentElement) {
