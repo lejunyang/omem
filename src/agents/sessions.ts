@@ -435,7 +435,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const choice = login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
   const pinned = !!(choice.profile || choice.model || choice.effort);
   const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
-    !ctx.run.input.ai && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
+    !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
   const memberOrder = useMemberOrder ? memberRunOrder(app, scope, accepts) : undefined;
   const previousAuto = member ? t.settings.memberAuto?.[userId] : t.settings.auto;
   let auto = pinned || memberOrder ? null : (previousAuto ?? null);
