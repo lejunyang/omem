@@ -1,5 +1,6 @@
 import type { Component } from "vue";
 import type { IconName } from "../shared/ui/icons";
+import ActPanel from "./ActPanel.vue";
 import DiagnosticPanel from "./DiagnosticPanel.vue";
 import MockPanel from "./MockPanel.vue";
 import PickPanel from "./PickPanel.vue";
@@ -75,7 +76,16 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     // 导航上的报错数要跟着当前标签页一直更新
     persistent: true
   },
-  // 顺序：选择、录制、诊断、（操作，以后插在这里）、盯住、Mock
+  // 顺序：选择、录制、诊断、操作、盯住、Mock（设计说明 3.2 的六格）
+  {
+    id: "act",
+    title: "操作",
+    icon: "hand",
+    hint: "助手在这台浏览器里做的事：做到第几步、等你批准的写请求、要你登录的页面，随时暂停或停下",
+    component: ActPanel,
+    // 等批准的数和“助手在操作”的点要一直报；壳的横幅用同一份状态（use-bridge.ts）
+    persistent: true
+  },
   {
     id: "watch",
     title: "盯住",
