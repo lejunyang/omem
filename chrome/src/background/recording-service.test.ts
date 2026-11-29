@@ -33,14 +33,17 @@ it("已打开页面开始时补注入，停止关闭，接着录开启，新标�
   expect(await service.handleMessage({ type: "omem-record:start", goal: "示例", tabId: 1 }, {})).toEqual({ ok: true });
   expect(scripting).toHaveBeenCalledWith(expect.objectContaining({ world: "MAIN", files: ["inject/page-hook.js"], target: { tabId: 1, allFrames: true } }));
   expect(scripting).toHaveBeenCalledWith(expect.objectContaining({ world: "ISOLATED", files: ["inject/page-bridge.js"] }));
-  expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true });
+  const since = Date.now();
+  expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true, since });
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender(2))).toMatchObject({ tapBodies: false });
   events.created({ id: 2, openerTabId: 1 });
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender(2))).toMatchObject({ tapBodies: true });
   await service.handleMessage({ type: "omem-record:stop" }, {});
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: false });
+  vi.setSystemTime(since + 1000);
   await service.handleMessage({ type: "omem-record:resume" }, {});
-  expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true });
+  expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true, since: since + 1000 });
+  expect(store.putSession).toHaveBeenLastCalledWith(expect.objectContaining({ startedAt: since, bodyStartedAt: since + 1000 }));
   await service.handleMessage({ type: "omem-record:discard" }, {});
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: false });
 });
@@ -54,7 +57,7 @@ it("worker 醒来先恢复录制和最近请求，加载期间的观测排队后
   const query = service.handleMessage({ type: "omem-record:hook-state" }, sender());
   expect(store.putRequest).not.toHaveBeenCalled();
   resolve(structuredClone(stored));
-  expect(await query).toMatchObject({ tapBodies: true, sessionId: "r" });
+  expect(await query).toMatchObject({ tapBodies: true, sessionId: "r", since: 500 });
   const json = JSON.stringify({ sessionId: "r", at: 1000, method: "GET", url: "https://example.test/api", type: "Fetch", status: 200, mimeType: "application/json", body: '{}', truncated: false, mocked: false });
   expect(await service.handleMessage({ type: "omem-record:hook-body", json }, sender())).toEqual({ ok: true });
   expect(store.putRequest).toHaveBeenLastCalledWith(expect.objectContaining({ source: "hook", responseBody: '{}' }), expect.objectContaining({ requests: 1, bodies: 1 }));
@@ -66,4 +69,10 @@ it("CDP 开启时不补注入页面钩子，也不接页面正文", async () => 
   expect(scripting.mock.calls.some(([options]) => options.world === "MAIN")).toBe(false);
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: false });
   expect(await service.handleMessage({ type: "omem-record:hook-body", json: '{}' }, sender())).toEqual({ ok: false });
+});
+
+it("接着录的区间起点在 worker 重醒后保留", async () => {
+  store.getSession.mockResolvedValue({ ...stored, bodyStartedAt: 1500 });
+  const service = createRecordingService(); service.install();
+  expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true, since: 1500 });
 });

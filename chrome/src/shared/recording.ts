@@ -70,6 +70,8 @@ export interface RecordingSession {
   /** 录哪些标签页：开始时选的，加上从它们打开的新标签页和本人中途加的 */
   tabIds: number[];
   startedAt: number;
+  /** 仅本地采集开关使用：当前连续录制区间的起点，旧记录沿用 startedAt。 */
+  bodyStartedAt?: number;
   stoppedAt?: number;
   status: "recording" | "stopped";
   startUrl: string;

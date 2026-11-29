@@ -23,7 +23,7 @@ it("桥先到或钩子 ready 后均查询，旧查询晚回不覆盖停止；坏
   await vi.waitFor(() => expect(reply).toHaveBeenCalled());
   queries[0].resolve({ tapBodies: true, sessionId: "old" }); queries[1].resolve({ tapBodies: true, sessionId: "old" });
   await Promise.resolve(); await Promise.resolve();
-  expect(states).toEqual([{ tapBodies: false, sessionId: null }]);
+  expect(states).toEqual([{ tapBodies: false, sessionId: null, since: null }]);
   const baseline = sendMessage.mock.calls.length;
   for (const detail of ["{", "x".repeat(300000), JSON.stringify({ type: "Fetch", body: "spoof" }), { body: "object" }]) {
     document.dispatchEvent(new CustomEvent(HOOK_EVENT_BODY, { detail }));
@@ -32,4 +32,8 @@ it("桥先到或钩子 ready 后均查询，旧查询晚回不覆盖停止；坏
   const json = JSON.stringify({ sessionId: "record-1", method: "GET", url: "https://example.test/api", status: 200, type: "Fetch", mimeType: "application/json", body: '{}', truncated: false, mocked: false, at: 1 });
   document.dispatchEvent(new CustomEvent(HOOK_EVENT_BODY, { detail: json }));
   expect(sendMessage).toHaveBeenLastCalledWith({ type: "omem-record:hook-body", json });
+  listener({ type: HOOK_RECORDING_SYNC }, {}, reply);
+  queries[3].resolve({ tapBodies: true, sessionId: "record-1", since: 100 });
+  await vi.waitFor(() => expect(states).toHaveLength(2));
+  expect(states[1]).toEqual({ tapBodies: true, sessionId: "record-1", since: 100 });
 });

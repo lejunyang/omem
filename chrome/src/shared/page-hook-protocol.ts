@@ -19,6 +19,8 @@ export const HOOK_EVENT_SCRIPT_RESULT = "omem:hook-script-result";
 export interface HookRecordingState {
   tapBodies: boolean;
   sessionId: string | null;
+  /** 当前连续录制区间的起点；接着录时更新，避免补入暂停期间发出的请求。 */
+  since: number | null;
 }
 
 export interface HookBodyPayload {

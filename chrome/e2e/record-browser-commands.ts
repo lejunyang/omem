@@ -1,5 +1,7 @@
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 // 「录制」的 e2e：真实扩展、真实页面。e2e 的 manifest 带 <all_urls>（scripts/run-e2e.mjs），相当于本人已授权所有网站。
 // 走一遍：开始 → 填三个输入框（一个是密码、一个是验证码）→ 点按钮（发一个带令牌的 POST）→ 加标记 → 点链接换页 → 停止，
@@ -67,6 +69,16 @@ const runRecordScenario: BrowserCommand<[string], RecordScenarioResult> = async 
     await page.fill("#merchant", "B-1001");
     await page.fill("#password", "hunter2");
     await page.fill("#sms", "Q7X9Z2");
+    // 点击时失焦会再次提交最后一个 input，两步可能同毫秒，UUID 顺序不代表操作顺序。
+    // 先失焦并等填写落库再点击，保证七步断言有确定的时间次序，保留对步骤内容的全部检查。
+    await page.locator("#sms").blur();
+    let inputsReady = false;
+    for (let i = 0; i < 50; i++) {
+      const steps = await readStore(ext, "steps") as Array<{ action: { kind: string } }>;
+      if (steps.filter(step => step.action.kind === "input").length === 3) { inputsReady = true; break; }
+      await page.waitForTimeout(50);
+    }
+    if (!inputsReady) throw new Error("三个填写步骤未入库");
     await page.click("#grant");
     await page.waitForFunction(() => document.getElementById("result")?.textContent !== "");
     await page.waitForTimeout(1500);
@@ -84,6 +96,11 @@ const runRecordScenario: BrowserCommand<[string], RecordScenarioResult> = async 
     const steps = ((await readStore(ext, "steps")) as Step[]).sort((a, b) => a.at - b.at);
     const requests = (await readStore(ext, "requests")) as Req[];
     const images = (await readStore(ext, "images")).length;
+    if (process.env.OMEM_ARTIFACTS) {
+      const directory = join(process.env.OMEM_ARTIFACTS, "T3");
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "录制步骤样本.json"), JSON.stringify(steps, null, 2));
+    }
     const grant = requests.find((r) => r.method === "POST" && r.url.includes("pick-data.json")) ?? null;
 
     // 侧栏：录制页列出步骤，点两次 ✕ 删掉第一步
