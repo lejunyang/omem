@@ -72,6 +72,9 @@ if (process.env.REQUESTER_ONLY) {
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied"))) {
     console.error(JSON.stringify({code:"DENIED"})); process.exit(7);
   }
+  if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-url"))) {
+    console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"})); process.exit(7);
+  }
   console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), files:fs.readdirSync("."), token:!!process.env.OMEM_TOKEN,
     login:fs.existsSync(login) ? fs.readFileSync(login,"utf8") : null, privateVisible:fs.existsSync(path.join(process.env.HOME, "unshared-fixture", "private")) }));
   process.stderr.write(Buffer.from([0xff,0x0a]));
@@ -400,6 +403,24 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
     expect(result.notice).toContain("这次用");
     expect(result.permit).toBeUndefined();
     expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
+  } finally { revokeToolToken(borrowed); }
+});
+
+it("兜底时本人的登录也没有权限：把申请链接发给发起人，并说明要先登录自己的账号", async () => {
+  login = waitingLogin;
+  app.config.credentials.ownerFallback = true;
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-denied-url"), "");
+  const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
+  try {
+    const result = await gate(args, { stream: true }, borrowed);
+    expect(result.execution?.code, JSON.stringify(result)).toBe(7);
+    expect(result.notice).toContain("也没有这个资源的权限");
+    expect(result.notice).toContain("已把申请链接发给");
+    const sent = all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%要申请权限%'");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toContain(url);
+    expect(sent[0].body).toContain("先在 omem 授权");
   } finally { revokeToolToken(borrowed); }
 });
 

@@ -76,6 +76,10 @@ export const isPathId = (segment: string) =>
   /^\d+$/.test(segment) || /^[0-9a-f]{8,}(-[0-9a-f]{4,})*$/i.test(segment) ||
   /^[A-Za-z0-9_-]{20,}$/.test(segment) && /\d/.test(segment);
 
+/** The anchored path pattern shared by recording proposals and skill replay. */
+export const requestPathRegex = (path: string) => "^" + path.split("/").map(s =>
+  isPathId(s) ? "[^/]+" : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "$";
+
 const shape = (path: string) => path.split("/").map(seg => isPathId(seg) ? ":id" : seg).join("/");
 
 function noiseOf(e: Omit<Endpoint, "noise">): string | null {

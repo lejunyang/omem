@@ -18,7 +18,7 @@ import { revokeToolToken } from "../src/agents/tools.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { allProfiles, configSchema, loadConfig } from "../src/core/config.ts";
-import { one as sqlOne, run as sqlRun } from "../src/core/db.ts";
+import { all, one as sqlOne, run as sqlRun } from "../src/core/db.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
 import { createApiToken, createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
@@ -182,6 +182,25 @@ describe("accounts of members", async () => {
     expect(accountBlocked(app, "ann", codex)).toBeNull();
     app.config.agents.accounts = {};
     sqlRun(app.db, "delete from kv where key like 'agent_account:%'");
+  });
+
+  it("tells a member once a day to log in to a backend whose owner login his turn borrowed", async () => {
+    const { remindOwnAiLogin } = await import("../src/agents/accounts.ts");
+    const sent = () => all<{ title: string }>(app.db, "select title from notifications where title like '用你自己的%'");
+    const before = sent().length;
+    setSandboxSupportForTests({ ok: false, reason: "test" });
+    await remindOwnAiLogin(app, "bob", codex);
+    expect(sent()).toHaveLength(before);
+    setSandboxSupportForTests({ ok: true, bwrap: "/usr/bin/bwrap" });
+    await remindOwnAiLogin(app, OWNER, codex);
+    await remindOwnAiLogin(app, "bob", codex);
+    await remindOwnAiLogin(app, "bob", codex);
+    expect(sent()).toHaveLength(before + 1);
+    loggedIn("ann", "codex");
+    await remindOwnAiLogin(app, "ann", codex);
+    expect(sent()).toHaveLength(before + 1);
+    setSandboxSupportForTests(undefined);
+    sqlRun(app.db, "delete from kv where key like 'agent_account:%' or key like 'ai-login-reminded:%'");
   });
 
   it("enforces isolation across backend selection and records prefer-mode exceptions", async () => {

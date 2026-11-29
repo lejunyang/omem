@@ -1,6 +1,8 @@
 import { Worker } from "node:worker_threads";
 import type { Correlations } from "./correlate.ts";
 import type { Endpoint, Req } from "./requests.ts";
+import type { BrowserRecordedStep } from "./browser-steps.ts";
+import type { Submission } from "./recording-submissions.ts";
 
 export type RecordingRequest = Pick<Req, "id" | "method" | "url" | "path" | "status" | "step"> & {
   sent: string;
@@ -13,6 +15,8 @@ export type RecordingEndpoint = Omit<Endpoint, "requests"> & {
 };
 
 export type RecordingEvidence = {
+  browserSteps: BrowserRecordedStep[];
+  submissions: Submission[];
   endpoints: RecordingEndpoint[];
   correlations: Correlations;
   titles: [number, string][];

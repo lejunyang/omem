@@ -302,6 +302,29 @@ export function accountBlocked(app: App, userId: string, p: AgentProfile): strin
   return strict ? `这台机器不能隔离成员的运行：借用 ${entry.name} 的本人登录需要本人的 HOME，请先登录自己的账号` : null;
 }
 
+/**
+ * A member's turn ran on the owner's login of a backend he could log in to himself: once a day he is
+ * told how. A plugin credential that feeds this backend starts its own login (the link goes to him);
+ * otherwise he is pointed at 账号 → 我的 AI 账号.
+ */
+export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile) {
+  if (!isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
+  const entry = accountEntryFor(app, p);
+  if (!entry || loggedIn(app, userId, entry.id)) return;
+  const methods = credentialKindsForBackend(entry.id);
+  if (methods.length) {
+    const { inviteCredential } = await import("./credentials.ts");
+    for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, covered: true });
+    return;
+  }
+  const key = `ai-login-reminded:${userId}:${entry.id}`, today = new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone }).format(new Date());
+  if (one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value === today) return;
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, today);
+  const { notify } = await import("../core/notify.ts");
+  notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
+    body: `你在 omem 里的对话这次用的是${userName(app, OWNER)}的 ${entry.name} 登录。在 omem 的 账号 → 我的 AI 账号 里登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
+}
+
 export function unisolatedReason(app: App, userId: string, p: AgentProfile): string | undefined {
   if (accountOf(p) || !member(app, userId)) return;
   return isolationCapability(p).reason ?? (accountEntryFor(app, p) ? "这个后端借用本人的登录" : "这个后端沿用服务进程的环境");
