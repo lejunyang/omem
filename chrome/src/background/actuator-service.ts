@@ -116,7 +116,14 @@ export function createActuatorService(gate: ActuatorGate) {
   }
   async function expectStep(id: number, step: ActuatorStep, task: BrowserTask, control: TaskControl, since: number, deadline: number) {
     if (!step.expect) return;
-    while (Date.now() < deadline) {
+    while (true) {
+      // 审批可能晚于单步超时；沿用请求闸等待，批准后再给预期完整的等待时间。
+      // 先处理 pending 再检查截止时间，任务总期限仍由 expiresAt 和取消信号约束。
+      if (control.state.phase === "pending") {
+        await gate.settle(task.taskId);
+        deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
+      }
+      if (Date.now() >= deadline) break;
       const page = await tab(id, control);
       const urlOk = !step.expect.urlPattern || (task.kind === "replay" ? new RegExp(step.expect.urlPattern).test(page.url) : actuatorPattern(step.expect.urlPattern, page.url));
       const appears = step.expect.appears ? await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control, deadline) : undefined;
