@@ -11,14 +11,14 @@ import UiCheckbox from "./UiCheckbox.vue";
  * members on the account page, the owner in 设置 → 采集 → 飞书文档.
  */
 type Rule = { kind: "doc" | "wiki" | "space" | "folder"; token: string; url: string; title?: string };
-type Capture = { on: boolean; skipLibrary: boolean; exclude: Rule[] };
+type Capture = { on: boolean; skipLibrary: boolean; exclude: Rule[]; teamHoming?: { on: boolean; active: boolean; spaces: string[] } };
 const props = defineProps<{ disabled?: boolean }>();
 const c = ref<Capture | null>(null);
 const link = ref("");
 const busy = ref(false);
 const KIND: Record<Rule["kind"], string> = { doc: "文档", wiki: "知识库页面及其子页面", space: "整个知识库", folder: "文件夹" };
 
-async function save(patch: { skipLibrary?: boolean; add?: string; remove?: string }, note: string) {
+async function save(patch: { skipLibrary?: boolean; teamHoming?: boolean; add?: string; remove?: string }, note: string) {
   busy.value = true;
   try {
     c.value = (await put<{ capture: Capture }>("/api/lark/doc-capture", patch)).capture;
@@ -48,6 +48,13 @@ onMounted(async () => {
         <span class="muted small">飞书“我的文档库”（个人知识库）里的文档不存进 omem</span>
       </div>
       <UiCheckbox :model-value="c.skipLibrary" switch size="sm" :disabled="busy || props.disabled" aria-label="不读我的个人文档库" @change="(v) => save({ skipLibrary: v }, v ? '个人文档库不再读取' : '个人文档库也会读取')" />
+    </div>
+    <div v-if="c.teamHoming" class="row wrap line">
+      <div class="stack tight grow">
+        <span>团队的文档归入团队空间</span>
+        <span class="muted small">你读到的飞书文档，助理判断属于{{ c.teamHoming.spaces.join("、") }}的，会从你的个人空间移到那里，变成团队都能用的资料。只移飞书文档；团队里有人在飞书里看不了的不移。{{ c.teamHoming.on && !c.teamHoming.active ? "现在没有生效：管理员关了自动归位。" : "" }}</span>
+      </div>
+      <UiCheckbox :model-value="c.teamHoming.on" switch size="sm" :disabled="busy || props.disabled" aria-label="团队的文档归入团队空间" @change="(v) => save({ teamHoming: v }, v ? '团队的文档会归入团队空间' : '你的文档都留在个人空间')" />
     </div>
     <div class="stack tight line">
       <span>另外排除</span>

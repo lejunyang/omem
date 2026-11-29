@@ -28,7 +28,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "assistant": ["agent", 19735, 18854, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   "ingest": ["ingest", 10465, 10374, 4884, 4884],
-  "archivist": ["archive", 4743, 4743, 2570, 2570],
+  // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
+  "archivist": ["archive", 4914, 4914, 2726, 2726],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
   "ai-policy-writer": ["ai-policy-draft", 2973, 2973, 1958, 1958],
   "archive-rule-writer": ["archive-rule-draft", 3091, 3091, 2091, 2091],

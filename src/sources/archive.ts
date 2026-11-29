@@ -10,6 +10,7 @@ import { OPS } from "../rules/types.ts";
 import { getSource, purgeSource, sourceText, type UpsertInput } from "./store.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
+import { memberHomingOn, memberOfSpace, promotable } from "./member-homing.ts";
 
 export const ARCHIVE_FIELDS = { kind: "材料类型", title: "标题 / 群名", uri: "网址 / 路径", text: "正文", channel: "采集渠道", "meta.wikiSpaceName": "知识库名称", "meta.wikiParentTitle": "所在目录", "meta.wikiPath": "上级目录路径" } as const;
 export const ARCHIVE_FIELD_HELP: Record<keyof typeof ARCHIVE_FIELDS, string> = {
@@ -122,6 +123,11 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
   const prev = found ? sourceRoute(app, found.id) : undefined;
   const origin = prev?.origin_space ?? input.spaceId;
+  // In a member's own personal space (member-homing.ts): their Feishu documents are judged like the
+  // owner's unfiled material while that is on; everything else of theirs stays where they captured it,
+  // and the owner's archive rules do not reach in.
+  const member = memberOfSpace(app, found?.space_id ?? input.spaceId);
+  const theirs = !!member && promotable(input) && memberHomingOn(app, member);
   // A knowledge-base document lives where its knowledge base (or its directory) is filed, whichever
   // way it came in; only a move by the owner's hand keeps it elsewhere (kb-home.ts).
   const home = input.kind === "doc" && !pinned(prev) ? kbHomeFor(app, input.meta, input.spaceId) : null;
@@ -138,8 +144,8 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   }
   if (prev?.mode === "binding" && !chatId) return { sourceId: found?.id, input: { ...input, spaceId: found!.space_id }, mode: prev.mode, reason: prev.reason, origin };
   // A configured non-personal destination is a binding, not an AI inference.
-  if (!prev && input.spaceId !== "personal") return { sourceId: found?.id, input, mode: "binding", reason: "采集入口指定空间", origin };
-  const rule = matchedRule(app, input);
+  if (!prev && input.spaceId !== "personal" && !theirs) return { sourceId: found?.id, input, mode: "binding", reason: "采集入口指定空间", origin };
+  const rule = member ? undefined : matchedRule(app, input);
   if (rule) {
     getSpace(app, rule.target);
     return { sourceId: found?.id, input: { ...input, spaceId: rule.target }, mode: "rule", reason: `归档规则：${rule.name}`, ruleId: rule.id, origin };
@@ -156,8 +162,11 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
     if (sibling?.mode === "fallback") return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "fallback", reason: sibling.reason, origin, decided: true };
     if (sibling) return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "ai", reason: `同一会话的归属：${sibling.reason}`, origin };
   }
+  if (member) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: "fallback", reason: MEMBER_PENDING, origin, decided: !theirs };
   return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? "personal" }, mode: "fallback", reason: "未命中归档规则，暂存个人空间", origin };
 }
+/** Route reason while a member's document waits for the archivist (or stays, once the member or the owner turned filing off). */
+export const MEMBER_PENDING = "成员的文档：判断是不是团队的资料";
 /** The AI's (or the owner's) decision on another source of the same conversation, if any. */
 function chatJudgement(app: App, chatId: string, except?: string) {
   return one<{ mode: Route["mode"]; reason: string; space_id: string }>(app.db,

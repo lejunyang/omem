@@ -18,7 +18,7 @@ type Moved = { moveId: number; sourceId: string; title: string; kind: string; fr
 type Undecided = { id: string; title: string; space: string; reason: string; verdict: string; suggested: string[] };
 type Report = { at: string; followed: number; byRule: number; queued: number; left: number; ms?: number; stopped?: boolean };
 type Progress = { running: boolean; phase: string; done: number; total: number; startedAt: string };
-type Overview = { moved: Moved[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number } };
+type Overview = { moved: Moved[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number; members?: boolean } };
 type Reach = { readers: string[]; citedSources: number; entries: { sourceId: string; title: string; space: string; pages: { slug: string; title: string }[]; blocked: string[]; unknown: string[]; rejudgeable: boolean }[] };
 
 const data = ref<Overview | null>(null);
@@ -131,6 +131,8 @@ async function rejudge() {
       <div class="block settings">
         <UiCheckbox :model-value="data.settings.autoMove" switch @change="(v: boolean) => saveSettings({ autoMove: v })">AI 判断属于业务空间时直接移过去</UiCheckbox>
         <span class="muted small">关掉后 AI 的判断放进下面“等你定”。</span>
+        <UiCheckbox :model-value="data.settings.members !== false" switch :disabled="!data.settings.autoMove" @change="(v: boolean) => saveSettings({ members: v })">成员读到的团队文档也归入团队空间</UiCheckbox>
+        <span class="muted small">成员在团队空间是“编辑”时自动生效，成员可以在账号页关掉自己的。只移飞书文档，并且要空间开了“按来源权限过滤”，或能读空间的人在飞书里都能看这篇。</span>
         <UiSelect :model-value="String(data.settings.nightly)" :options="BUDGETS" width="min(100%, 320px)" aria-label="每晚交给 AI 的份数" @update:model-value="(v: string) => saveSettings({ nightly: Number(v) })" />
         <p v-if="running && data.progress" class="small" role="status">正在检查：{{ data.progress.phase }}<template v-if="data.progress.total">（{{ data.progress.done }} / {{ data.progress.total }}）</template><template v-else-if="data.progress.done">（{{ data.progress.done }}）</template></p>
         <p class="muted small">排队 {{ queued }} 份<template v-if="data.last">；上次检查 {{ when(data.last.at) }}<template v-if="data.last.ms !== undefined">，用时 {{ Math.max(1, Math.round(data.last.ms / 1000)) }} 秒</template>：工作文件 {{ data.last.followed }}，按规则 {{ data.last.byRule }}，交给 AI {{ data.last.queued }}<template v-if="data.last.stopped">（到了时间上限，剩下的下次接着做）</template></template>。</p>

@@ -10,7 +10,7 @@
 
 目标：业务材料不在个人空间里沉积；留在个人空间的是确实个人的或确实判断不了的；本人不用逐份处理。
 
-分工不变：宿主只查事实（旁证）、排队和执行移动，判断交给 archivist。代码里不按空间名、群名或项目名特判；“个人空间”指本人自己的、`kind = personal` 的空间（`homeSpaces`），别人的个人空间不动。
+分工不变：宿主只查事实（旁证）、排队和执行移动，判断交给 archivist。代码里不按空间名、群名或项目名特判；“个人空间”指本人自己的、`kind = personal` 的空间（`homeSpaces`）；成员的个人空间只有飞书文档会被判断，规则见文末“成员的文档归入团队空间”。
 
 实现在 `src/sources/homing.ts`（旁证、重判队列、每晚检查、工作文件、本人的操作）和 `src/sources/reach.ts`（引用可达性），挂接在 `src/agents/jobs.ts` 的 `archive` 运行、`src/agents/tools.ts` 的 `classify_source` / `write_file`、`src/main.ts` 的定时任务。
 
@@ -139,6 +139,34 @@
 - 每晚的归位巡检（`archive.autoMove` 开着时）先做这一步，但只自动处理零星新增：待归位的不超过 50 份时直接做，更多的（第一次、刚归入空间的知识库）留给本人在知识库页点“收回”。做的时候让出事件循环。
 
 迁移：索引 `sources_wiki_space`（按知识库和空间）、表 `wiki_node_homes`。
+
+## 成员的文档归入团队空间（2026-11-29）
+
+成员自己的飞书连接读到的文档落在他的个人空间（`personal-<id>`），以前一进来就记成“采集入口指定空间”，不进归属判断，团队用不上。现在成员的飞书文档和本人的材料走同一条路：archivist 判断，宿主移动。实现在 `src/sources/member-homing.ts`。
+
+**什么时候生效**（`memberHomingOn`）：
+
+- 自动移动开着（`archive.autoMove`），本人没关 `archive.members`（默认开）；
+- 成员没在账号页关自己的（`settings.larkDocs.teamHoming`，默认开）；
+- 成员至少在一个团队空间有“采集进来”的权限（`capture.route`，内置角色里是“编辑”和“管理”）。给了权限就生效，不用另外打开。
+
+**流程**：
+
+1. `prepareArchive` 认出原件在成员的个人空间：是飞书文档（`promotable`）且生效时，不再记成 binding，记 `fallback` + 待判，留在原处，排进那个空间的 `archive` 运行。成员空间里的其他材料照旧；本人的归档规则不对成员的空间生效。
+2. `archive` 运行给这类候选带上 `member`（名字）、`stay`（现在的空间）、`allowed`（`teamSpacesFor`：这位成员能采集进去的团队空间）。
+3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；要移走时先过 `teamMayView`，过了才 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
+4. 每晚的归位任务之后 `sweepMemberHoming` 把以前读进来、没判断过的成员文档按 `archive.nightly` 的份数交一批，每份只交一次。
+
+**不让团队看到飞书里看不到的东西**：
+
+| 限制 | 做法 |
+| --- | --- |
+| 只移飞书文档 | 要有 `meta.documentId`；聊天、日程、妙记、手动导入的不动 |
+| 夹带别的文件内容的副本不移 | `meta.perReader` 的按读者单独存，留在原处 |
+| 只进成员能写的空间 | 目标要在 `teamSpacesFor` 里，只读的空间选不上 |
+| 尊重飞书自己的权限 | 目标空间开了“按来源权限过滤”（`settings.larkAccess`）时直接移，读的人各自按飞书权限核对；没开时，能读这个空间的每个人（本人和这位成员除外）都要用自己的飞书连接核对过能看（`feishuMayView`，结果留一天），有人看不了或核对不了就不移，记 `verdict = unsure` 和原因 |
+
+没做的：成员看不到自己哪些文档被移走的清单（移动记录在 `source_moves`，本人和管理员能在原件的归档历史里看到并移回）；`archive.autoMove` 关着时不出“等确认”的建议，整个不生效。
 
 ## 部署后
 

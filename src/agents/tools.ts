@@ -4194,13 +4194,23 @@ def({
     verdict: z.enum(["business", "personal", "unsure"]).optional().describe("business：归到业务空间；personal：确实是个人的；unsure：判断不了"),
     candidates: z.array(z.string()).max(5).optional().describe("unsure 时可能的空间"),
   }),
-  handler: (ctx, a) => {
+  handler: async (ctx, a) => {
     if (ctx.role !== "archivist" || !ctx.runId) throw new HttpError(403, "仅归档角色可使用");
     const ids = getRun(ctx.app, ctx.runId).input.sourceIds as string[];
     if (!ids?.includes(a.source_id)) throw new HttpError(403, "原件不在本次归档任务中");
     const s = getSource(ctx.app, a.source_id);
     writeSpace(ctx, s.spaceId, "sources.edit");
-    const target = writeSpace(ctx, a.space, "sources.edit");
+    let target = writeSpace(ctx, a.space, "sources.edit");
+    // A member's document (sources/member-homing.ts): “personal” means where it is, and it only goes where that member may capture into.
+    const homing = await import("../sources/member-homing.ts");
+    const member = homing.memberOfSpace(ctx.app, s.spaceId);
+    if (member) {
+      if (findSpace(ctx.app, target)?.kind === "personal") target = s.spaceId;
+      if (target !== s.spaceId) {
+        if (!homing.promotable(s) || !homing.memberHomingOn(ctx.app, member)) throw new HttpError(400, `这是${userName(ctx.app, member)}个人空间里的材料，现在不自动归到团队空间：space 填它现在的空间 ${s.spaceId}，verdict 填 personal`);
+        if (!can(ctx.app, member, "capture.route", target)) throw new HttpError(403, `${userName(ctx.app, member)}不能往空间 ${target} 采集，这篇文档不能归过去：space 填任务里 allowed 列出的空间，或它现在的空间 ${s.spaceId}`);
+      }
+    }
     if (s.hash !== a.hash) throw new HttpError(409, "原件已更新，请重新读取并使用新的 hash");
     if (isPrivateChat(s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
     if (!sourceRoute(ctx.app, s.id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
@@ -4213,8 +4223,18 @@ def({
       run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='proposed', suggested=? where source_id=?", a.hash, a.reason, JSON.stringify([target]), s.id);
       return `已记下建议归到 ${target}；自动移动已关闭，等本人在归档规则页“从个人空间归位”里确认。`;
     }
-    const detail = kept ? {} : (archiveEvidence(ctx.app, s.id) as Record<string, unknown>);
+    if (!kept && member) {
+      // Not shown to a team beyond what Feishu itself would show them.
+      const view = await homing.teamMayView(ctx.app, s.id, target, member);
+      if (!view.ok) {
+        run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='unsure', suggested=? where source_id=?", a.hash, `${a.reason}（没有归到 ${target}：${view.why}）`.slice(0, 500), JSON.stringify([target]), s.id);
+        return `没有归过去：${view.why}。留在 ${s.spaceId}；空间 ${target} 打开“按来源权限过滤”后，或大家在飞书里都能看这篇时，再有新旁证会重新判断。`;
+      }
+    }
+    const detail = kept ? {} : { ...(archiveEvidence(ctx.app, s.id) as Record<string, unknown>), ...(member ? { member } : {}) };
     moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
+    // Who brought it in keeps being counted among those who have seen it.
+    if (!kept && member) run(ctx.app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'captured',?) on conflict(source_id,user_id) do nothing", s.id, member, now());
     if (kept) {
       const verdict = a.verdict === "unsure" || (candidates.length && a.verdict !== "personal") ? "unsure" : "personal";
       run(ctx.app.db, "update source_routes set verdict=?, suggested=? where source_id=?", verdict, JSON.stringify(candidates), s.id);
