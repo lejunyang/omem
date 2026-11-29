@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
+
+- **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
+- **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+
 ## 保存后换文档按原请求核对网络结果（2026-11-30）
 
 从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 读起。获准的 keepalive 保存发出后换到同源列表，后台按原 documentId、frameId、方法和 URL 唯一关联浏览器 requestId。旧页先抛 fetch 错误仍保留请求；原文档离开后最多再等 2.5 秒核对响应头，受原任务期限限制。
