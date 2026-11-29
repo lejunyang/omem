@@ -18,6 +18,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 同一仓库并发取分支避免引用撞锁（2026-11-29）
+
+- **修复**：多个交办同时从同一仓库取分支时，`fetchBranchAsync` 按共享 Git 目录排队。键取 `git rev-parse --git-common-dir`，解析成绝对路径并消除目录别名；读取失败时用仓库目录。主目录和 worktree 共用队列，不同仓库各自执行。
+- **超时与重试**：每次 fetch 沿用原超时，失败或超时后后续请求继续。同步和异步 fetch 遇到 `cannot lock ref` 都只重试一次；第二次失败或其他错误按原方式返回。
+- **入口与验证**：从 `src/core/git.ts` 的 fetch 函数读起。`test/git-fetch.test.ts` 用本地裸仓库覆盖十次并发、不同克隆隔离、超时恢复、worktree 与目录别名、共享目录读取失败和撞锁重试。
+
 ## Chrome 扩展用本地登录站复验用户状态（2026-11-29）
 
 - **捕获和切换**。停用档案可以直接捕获顶层 Web Storage。应用按来源取 `localStorage`，按标签页取 `sessionStorage`。切换成功才写启用标记，刷新或重启后给匹配新文档重装监听。入口 `chrome/src/background/user-state-service.ts`。
