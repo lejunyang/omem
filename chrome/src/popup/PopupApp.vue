@@ -28,7 +28,7 @@ import { formatElapsed, usePopupPage } from "./use-popup-page";
 const omem = useOmem();
 const { status, active, activeId } = omem;
 const page = usePopupPage(activeId);
-const { tab, diag, hereCount, recording, recordingSeconds } = page;
+const { tab, diag, hereCount, watchCount, recording, recordingSeconds } = page;
 const cdp = useCdpMode();
 const mock = useMockSwitch(tab);
 const pickError = ref("");
@@ -118,9 +118,12 @@ function openManagePage(): void {
           <small class="ui-ellipsis" :title="tab?.display">{{ tab?.display ?? "" }}</small>
         </div>
       </div>
-      <div v-if="diagTotal || hereCount" class="pop-facts">
+      <div v-if="diagTotal || hereCount || watchCount" class="pop-facts">
         <button v-if="diagTotal" type="button" class="pop-fact" :title="diagTitle" data-testid="popup-diag" @click="openSide('diagnostic')">
           <UiBadge tone="danger"><UiIcon name="diag" size="xs" />{{ diagTotal }} 条报错</UiBadge>
+        </button>
+        <button v-if="watchCount" type="button" class="pop-fact" title="这一页上盯着的内容 · 在侧边栏的「盯住」里看" data-testid="popup-watch" @click="openSide('watch')">
+          <UiBadge tone="accent"><UiIcon name="watch" size="xs" />盯住 {{ watchCount }}</UiBadge>
         </button>
         <button v-if="hereCount" type="button" class="pop-fact" title="这一页在 omem 里有什么 · 在侧边栏里看" data-testid="popup-here" @click="openSide()">
           <UiBadge><UiIcon name="page" size="xs" />omem 里有 {{ hereCount }} 项</UiBadge>
