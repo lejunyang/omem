@@ -568,7 +568,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/security/operation-rules", async () => rulesView());
   server.put("/api/security/operation-rules", async (req) => {
     const b = q(z.object({ rules: operationRulesSchema }), req.body);
-    saveOperationRules(app, b.rules);
+    // Older settings clients rebuild every rule and omit the presence setting.
+    const askWhenPresent = new Set(currentRules(app).filter(r => r.whenPresent === "ask").map(r => r.id));
+    saveOperationRules(app, b.rules.map(rule =>
+      rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id)
+        ? { ...rule, whenPresent: "ask" } : rule));
     commandGateDir(app);
     audit(app, who(req), "operation.rules", "security", { count: b.rules.length });
     return rulesView();
