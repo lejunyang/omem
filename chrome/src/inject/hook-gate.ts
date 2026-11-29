@@ -7,7 +7,8 @@ import { needsBridgeJudge } from "../shared/bridge-state.ts";
 export interface GatePermit { assert(): void; sending(): Promise<void>; release(error?: unknown): void }
 export type HookGate = ReturnType<typeof createHookGate>;
 /** 无任务直接返回 undefined，不发事件、不读请求体、不建立等待。 */
-export function createHookGate() {
+export function createHookGate(mode: "bridge" | "observer" = "bridge") {
+  let bridgeRequired = mode === "bridge";
   let state = inactiveGate();
   const permits = new Set<{ epoch: string; revoke(): void }>();
   const readyWaiters = new Set<() => void>();
@@ -27,6 +28,7 @@ export function createHookGate() {
         (next.documentId !== undefined && (typeof next.documentId !== "string" || next.documentId.length > 128))) return;
       const changedDocument = next.documentId !== state.documentId;
       state = next;
+      if (next.documentId) bridgeRequired = true;
       if (next.documentId) for (const done of readyWaiters) done();
       for (const permit of permits) if (changedDocument || !next.active || permit.epoch !== next.epoch) permit.revoke();
       for (const wait of pending.values()) if (changedDocument || !next.active || wait.epoch !== next.epoch) wait.done(false, "任务已停止，请求未发送");
@@ -43,7 +45,9 @@ export function createHookGate() {
   document.addEventListener(GATE_REPLY, reply);
   document.addEventListener(GATE_SEND_REPLY, reply);
   function active() { return state.active; }
-  function initialized() { return !!state.documentId; }
+  function initialized() { return !bridgeRequired || !!state.documentId; }
+  /** 任务入口只收紧模式，DevTools 重新注入不能解除已有的握手要求。 */
+  function requireBridge() { bridgeRequired = true; }
   /** 未握手的文档不能把默认 inactive 当成本人手动请求；读取仍沿用原流程。 */
   function ready(method: string, signal?: AbortSignal | null): Promise<void> | undefined {
     if (initialized() || !/^(POST|PUT|PATCH|DELETE)$/.test(method)) return;
@@ -61,8 +65,9 @@ export function createHookGate() {
   /** 取正文、等待 Mock 时范围可能改变；无许可的旧请求同样不能借新任务发送。 */
   function scope() {
     const { active, epoch, documentId } = state;
+    const requiresHandshake = bridgeRequired;
     return { assert() {
-      if (active !== state.active || epoch !== state.epoch || documentId !== state.documentId) throw new Error("页面或任务范围已变化，请求未发送");
+      if (requiresHandshake !== bridgeRequired || active !== state.active || epoch !== state.epoch || documentId !== state.documentId) throw new Error("页面或任务范围已变化，请求未发送");
     } };
   }
   function needed(method: string, url: string) {
@@ -128,7 +133,7 @@ export function createHookGate() {
     document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
   }
   const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
-  return { active, initialized, ready, scope, needed, before, observed, unsupported };
+  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported };
 }
 
 /** 有界地取得 JSON / 表单文本；文件和二进制标记为不完整，交给宿主按缺正文处理。 */
