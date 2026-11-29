@@ -319,6 +319,7 @@
 - `src/background/watch-service.test.ts` 和 `watch-page.test.ts` 覆盖到期调度、并发、后台开页关闭、三次失效、权限分支、离线补发和对账。定位、文字指纹与存储迁移另有单元测试。
 - `e2e/watch.e2e.test.ts` 用实际构建加载扩展、用本地假 omem 核对上报，执行后台开关页及 worker 停止和恢复。实际侧边栏接入与真实 omem 联调待验。
 - 「盯住」分支合并前跑过 `pnpm --filter omem-chrome run check`，53 个单测文件、360 项通过。用无头 Chromium 148 跑 `pnpm --filter omem-chrome run test:e2e`，15 个文件、32 项通过。
+- 离线补发回归用虚拟时钟推进多轮，覆盖 19 项五分钟任务占满读页名额时的两种积压：失效状态、暂停任务的变化。`pnpm --filter omem-chrome run check` 的类型检查和构建通过，56 个单测文件、391 项通过。`pnpm --filter omem-chrome run test:e2e e2e/watch.e2e.test.ts` 用无头 Chromium 和假 omem 通过 1 项。
 
 ## 2026-11-29 侧边栏「诊断」页和管理页
 

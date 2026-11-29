@@ -143,6 +143,40 @@ describe("盯住的检查队列", () => {
     expect(h.readPage).toHaveBeenCalledTimes(2);
     expect((await h.store.read())[0]).toMatchObject({ state: "ok", baselineText: "失败", pendingChange: undefined });
   });
+
+  const pendingCheck: WatchCheck = { at: 9 * MINUTE, state: "invalid" };
+  const pendingChange: WatchChange = { at: 9 * MINUTE, url, oldText: "处理中", newText: "失败" };
+  it.each([
+    { name: "失效任务的状态", patch: { state: "invalid", missingCount: 3, pendingCheck }, method: "checked", report: pendingCheck },
+    { name: "暂停任务的变化", patch: { paused: true, pendingChange }, method: "changed", report: pendingChange }
+  ] as const)("每轮三个读页名额都占满时，恢复连接仍会补发$name", async ({ patch, method, report }) => {
+    const active = Array.from({ length: 19 }, (_, i) => task(`active-${i}`));
+    const inactive = task("inactive", patch);
+    const h = harness([...active, inactive]);
+    h.api.list.mockRejectedValue(new Error("离线"));
+
+    const tick = async () => {
+      const readCount = h.readPage.mock.calls.length;
+      await h.service.tick();
+      const readIds = h.readPage.mock.calls.slice(readCount).map(([watch]) => watch.id);
+      expect(readIds).toHaveLength(3);
+      expect(readIds).not.toContain(inactive.id);
+      h.advance(MINUTE);
+    };
+
+    await tick();
+    await tick();
+    expect((await h.store.read()).at(-1)).toMatchObject(patch);
+    expect(h.api[method]).not.toHaveBeenCalled();
+
+    h.api.list.mockResolvedValue([...active, inactive].map(row));
+    for (let minute = 0; minute < 6; minute++) await tick();
+
+    expect(h.api[method].mock.calls.filter(([id]) => id === inactive.id)).toEqual([[inactive.id, report]]);
+    expect((await h.store.read()).at(-1)).toMatchObject({
+      state: inactive.state, paused: inactive.paused, pendingCheck: undefined, pendingChange: undefined
+    });
+  });
 });
 
 describe("盯住的双写与对账", () => {
