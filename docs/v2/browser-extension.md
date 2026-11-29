@@ -376,7 +376,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `PATCH /api/browser/watches/:id` | `{ label?, condition?, intervalMinutes?, whenClosed?, paused? }` | `{ ok: true }`；标签或条件变了，同步规则的人话说明，保留动作、模型和启停状态 |
 | `DELETE /api/browser/watches/:id` | 无 | `{ ok: true }`；删任务及关联规则；规则已经被删时仍可删任务 |
 | `POST /api/browser/watches/:id/checked` | `{ at, state: "ok" \| "missing" \| "invalid" }` | `{ ok: true }`；记录最后检查时间和状态；比已存心跳更早的上报忽略 |
-| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；地址须与登记地址规范化后相等，换地址先重新登记 |
+| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；不等模型判断或动作完成，处理结果稍后读取 `lastResult`；地址须与登记地址规范化后相等，换地址先重新登记 |
 
 `at` 是带时区的 ISO 8601 字符串，保存、返回时统一为 UTC（如 `2026-11-29T12:00:00.000Z`）。成功是 HTTP 200；字段错误、超过 50 条是 400，成员调用是 403，任务或空间不存在是 404；错误正文 `{ error: "一句说明" }`。
 
@@ -388,7 +388,20 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
 | `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
 | `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
-| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`、`lastResult`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+
+`lastResult` 是最近一次变化的处理结果。刚登记或新变化仍在处理中时为 `null`，结果出来后按下表读取。
+
+| `lastResult` 字段 | 含义 |
+| --- | --- |
+| `eventId` / `changedAt` | 对应 `changed` 返回的接收事件 id 和上报变化的 UTC 时间 |
+| `at` | 本次判断或动作结果写入的 UTC 时间 |
+| `status` | `processed` 已判断；`no_rule` 关联规则停用或删除；`skipped` 因模型预算或重复变化跳过；`error` 规则处理出错 |
+| `matched` | `true` 命中、`false` 未命中；没做判断为 `null` |
+| `reason` | 单行理由，最多 300 字符；`no_rule` 时为“没有规则处理” |
+| `notified` / `handedToAssistant` | 成功创建本人通知 / 成功排入或并入助手运行；表示动作已经交出，助手的最终答复另看运行 |
+
+扩展可订阅 `GET /api/events`（SSE）。结果写入后发送 `{type:"changed",entity:"browser-watch",id,spaceId,eventId}`，`id` 是任务 id；事件仅本人可见。收到后重新读取 `GET /api/browser/watches`，按 `lastResult.eventId` 对应变化。较早变化的结果不会覆盖后来的变化；延时动作执行后会更新同一事件的结果，已成功的通知或交助手标记保留。
 
 表 `browser_watches` 以 `(user_id,id)` 为主键，地址查询走 `(user_id,url_key,created_at)` 索引，列表最多 50 条。登记属于当前设备的扩展连接，不随 `pull-data` 迁移；规则仍沿用规则自身的同步方式。
 
