@@ -1,9 +1,12 @@
 import type { Component } from "vue";
+import type { IconName } from "../shared/ui/icons";
 import PickPanel from "./PickPanel.vue";
 import RecordPanel from "./RecordPanel.vue";
 
-// 侧边栏里的各页。壳（SidepanelApp.vue）只管连接条、演示横幅、导航和放页面的位置，页面自己管自己的内容。
-// 加一页：写一个组件（props 收 omem 和 demo，需要角标就 emit("status", …)），在下面加一个条目。
+// 侧边栏里的各页。壳（SidepanelApp.vue）只管连接行、横幅、「这一页」、导航和放页面的位置，页面自己管自己的内容。
+// 加一页：写一个组件（props 收 omem 和 demo，需要角标就 emit("status", …)），在下面加一个条目（带图标）。
+// 导航是六格等分（设计说明 3.2 方案 A）：页面不足六个时按六格的宽度靠左排，加到六页正好铺满；七页还放得下，八页以上要换做法。
+// 不要为还没做的页放占位：点不开的格子比没有更糟。
 // 页面 id 会存进 chrome.storage.local（上次停在哪一页）、也会出现在打开侧边栏的消息里（omem-side:open 的 view），
 // 改 id 等于让旧的记录失效（读到不认识的 id 时用第一页，不会出错）。
 
@@ -11,14 +14,20 @@ import RecordPanel from "./RecordPanel.vue";
 export interface PageStatus {
   /** 数量角标（例如记下了几条）；0 或不带时不显示 */
   count?: number;
+  /** 数量角标的颜色：muted 灰（只是个数）、danger 红（报错）、warn 暖色（等你处理）；默认 muted */
+  tone?: "muted" | "danger" | "warn" | "accent";
   /** 正在进行中（例如正在录制）：导航上显示一个跳动的红点 */
   live?: boolean;
+  /** 没有数、只想提个醒（有变化、开着）：一个小圆点 */
+  dot?: "accent" | "ok";
 }
 
 export interface SidepanelPage {
   id: string;
   /** 导航上的名字，两三个字 */
   title: string;
+  /** 导航上的图标（shared/ui/icons.ts） */
+  icon: IconName;
   /** 鼠标悬停时的说明 */
   hint: string;
   component: Component;
@@ -37,6 +46,7 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
   {
     id: "pick",
     title: "选择",
+    icon: "select",
     hint: "在页面上选元素、框区域或截图，记下的内容在这里引用、补充说明，发给 omem",
     component: PickPanel,
     // 记下的条数要一直显示在导航上，输入框里写了一半的也不能因为切页丢掉
@@ -45,6 +55,7 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
   {
     id: "record",
     title: "录制",
+    icon: "record",
     hint: "把你在网页上的操作、请求和截图录下来，交给 omem 整理成技能",
     component: RecordPanel,
     // 录制的计时和导航上的红点靠它一直挂着
