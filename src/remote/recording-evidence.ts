@@ -2,11 +2,14 @@ import { Worker } from "node:worker_threads";
 import type { Correlations } from "./correlate.ts";
 import type { Endpoint, Req } from "./requests.ts";
 
-type RequestRef = Pick<Req, "id" | "method" | "url" | "path" | "step">;
+export type RecordingRequest = Pick<Req, "id" | "method" | "url" | "path" | "status" | "step"> & {
+  sent: string;
+  got: string;
+};
 
 export type RecordingEndpoint = Omit<Endpoint, "requests"> & {
-  requests: RequestRef[];
-  example: Pick<RequestRef, "id" | "url"> & { sent: string; got: string };
+  requests: RecordingRequest[];
+  exampleIndex: number;
 };
 
 export type RecordingEvidence = {

@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, utimes
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { stopWorker } from "../src/agents/runs.ts";
 import { readSkillFile } from "../src/agents/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { saveContext } from "../src/channels/listen.ts";
@@ -20,6 +21,8 @@ import { getRecording, readRecording } from "../src/remote/recordings.ts";
 describe("recordings imported from the Chrome extension", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-rec-import-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
+  // The organize tests verify the queued message, without starting an installed agent.
+  stopWorker();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const owner = createApiToken(app, "owner", "chrome");
@@ -124,6 +127,62 @@ describe("recordings imported from the Chrome extension", async () => {
     expect(kept).toMatch(/1\. POST admin\.example\.test\/api\/refund\/grant[^]*"csrf_token":"\[REDACTED\]"/);
     expect(kept).toContain("[req-10] 请求体 `amount` ← [req-2] 响应 `balance`");
     expect(kept).not.toContain("abc-secret-token");
+  });
+
+  it("keeps the chosen retry's bodies and correlations together in reads and skill files", async () => {
+    const response = await post({
+      organize: false,
+      startedAt: t,
+      steps: [
+        { at: t + 100, tab: 7, kind: "action", action: { kind: "input", label: "订单号", value: "8101" } },
+        { at: t + 200, tab: 7, kind: "action", action: { kind: "click", label: "提交" } },
+        { at: t + 500, tab: 7, kind: "mark", action: { kind: "mark", text: "订单无效" } },
+        { at: t + 600, tab: 7, kind: "action", action: { kind: "input", label: "订单号", value: "8812" } },
+        { at: t + 700, tab: 7, kind: "action", action: { kind: "click", label: "重新提交" } },
+        { at: t + 1000, tab: 7, kind: "mark", action: { kind: "mark", label: "提交结果", text: "提交成功" } },
+      ],
+      network: [
+        { at: t + 250, tab: 7, method: "POST", url: "https://example.test/orders/submit?source=first", status: 400, durationMs: 100,
+          requestBody: '{"order":"8101"}', responseBody: '{"error":"订单无效"}' },
+        { at: t + 750, tab: 7, method: "POST", url: "https://example.test/orders/submit?source=retry", status: 200, durationMs: 100,
+          requestBody: '{"order":"8812"}', responseBody: '{"result":"提交成功"}' },
+        // req-20 shares the selected number's prefix, but belongs to another endpoint.
+        ...Array.from({ length: 18 }, (_, n) => ({ at: t + 1100 + n, tab: 7, method: "GET", url: "https://example.test/orders/history" })),
+      ],
+    });
+    expect(response.status).toBe(200);
+    const { recording: rec } = await response.json() as { recording: { id: string } };
+    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
+    const read = await callTool(ctx, "read_recording", { id: rec.id, part: "requests", filter: "req-2", bodies: true });
+    expect(read.isError).toBe(false);
+    const saved = await callTool(ctx, "save_skill", {
+      name: "submit-order-retry", description: "提交订单", body: "## 步骤\n提交订单。", from_recording: rec.id, recording_requests: ["req-2"], attach: false,
+    });
+    expect(saved.isError).toBe(false);
+    const kept = readSkillFile(app, "submit-order-retry", "recording/requests.md");
+    for (const output of [read.text, kept]) {
+      expect(output).toContain("POST example.test/orders/submit → 200（第 5 步） [req-2]");
+      expect(output).toContain("触发步骤：第 5 步「重新提交」 [req-2]");
+      expect(output).toContain("[req-2] 请求体 `order` ← 第 4 步「订单号」的输入");
+      expect(output).toContain("第 6 步「提交结果」的元素文字 ← [req-2] `result`");
+      expect(output).toContain("参数：?source=retry");
+      expect(output).toContain('请求体：{"order":"8812"}');
+      expect(output).toContain('响应体：{"result":"提交成功"}');
+      expect(output).not.toMatch(/\[req-1\]|\[req-20\]|orders\/history|8101|订单无效|source=first/);
+    }
+
+    const grouped = await readRecording(app, rec.id, "owner", { part: "requests", filter: "POST /orders/submit", bodies: true });
+    expect(grouped).toContain("400/200 ×2（第 2、5 步） [req-1]");
+    expect(grouped).toContain('请求体：{"order":"8101"}');
+
+    const both = await callTool(ctx, "save_skill", {
+      name: "submit-order-both", description: "提交订单", body: "## 步骤\n提交订单。", from_recording: rec.id, recording_requests: ["req-1", "req-2"], attach: false,
+    });
+    expect(both.isError).toBe(false);
+    const examples = readSkillFile(app, "submit-order-both", "recording/requests.md");
+    expect(examples).toContain('调用 [req-1] → 400\n   参数：?source=first\n   请求体：{"order":"8101"}\n   响应体：{"error":"订单无效"}');
+    expect(examples).toContain('调用 [req-2] → 200\n   参数：?source=retry\n   请求体：{"order":"8812"}\n   响应体：{"result":"提交成功"}');
+    expect(examples).not.toContain("orders/history");
   });
 
   it("reuses the worker cache and refreshes it when either recording file changes", async () => {
