@@ -592,9 +592,15 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // got a cut-down catalog: not “this agent has no such model / level”, but “not right now” (see openAcp).
     // The model and level the session itself says it is on (“model[level]” or “model/level”), which is how one
     // started on a launch-time config shows them when its catalog lists neither.
-    const onNow = /^(.*?)(?:\[([^\]]+)\]|\/([^/]+))?$/.exec(session.models?.currentModelId ?? "");
-    const levelNow = onNow?.[2] ?? onNow?.[3] ?? null;
-    let selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || onNow?.[1] || undefined;
+    const currentId = session.models?.currentModelId ?? "";
+    const modelOption = options.find(isModelOption);
+    const offeredIds = modelOption ? optionValues(modelOption) : (session.models?.availableModels ?? []).map(m => m.modelId);
+    const suffix = offeredIds.includes(currentId) ? null : /^(.*?)(?:\[([^\]]+)\]|\/([^/]+))$/.exec(currentId);
+    const level = suffix?.[2] ?? suffix?.[3];
+    const efforts = options.filter(o => o.category === "thought_level" || /effort|reasoning/.test(o.id)).flatMap(optionValues);
+    const levelNow = level && (efforts.includes(level) || levelKnown && profile.effort === level || probes?.effortsFor(known, suffix![1]).includes(level)) ? level : null;
+    const currentModel = levelNow ? suffix![1] : currentId;
+    let selectedModel = (modelOption as { currentValue?: string } | undefined)?.currentValue || currentModel || undefined;
     const cutDown = (key: "model" | "effort", value: string, offered: string[]) => {
       if (opts.tolerateCatalog || !probes || !known || known.error) return;
       const usual = key === "model" ? known.models ?? [] : probes.effortsFor(known, profile.model);
@@ -664,7 +670,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (chosen.value !== value) emitSetup({ type: "status", text: `模型名按 ${value} 匹配为 ${chosen.value}` });
         continue;
       }
-      if (!option && key === "effort" && levelNow === value && (!profile.model || onNow?.[1] === ((options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue ?? onNow?.[1]))) {
+      if (!option && key === "effort" && levelNow === value && (!profile.model || currentModel === ((options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue ?? currentModel))) {
         // Started on this level (the launch-time config): nothing to choose, though the agent lists no levels now.
         emitSetup({ type: "status", text: `思考强度 ${value} 已在启动时指定（后端这次没有列出思考强度）` });
         continue;
@@ -741,7 +747,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const idleError = () =>
           gotOutput
             ? agentRunError(`Agent 超过 ${Math.round(profile.idleTimeoutMs / 1000)} 秒没有任何活动，已停止`, "idle")
-            : agentRunError(`模型 ${Math.round(profile.idleTimeoutMs / 1000)} 秒内没有开始回答（可能在服务端排队），已停止`, "queue", true);
+            : agentRunError(`模型 ${Math.round(profile.idleTimeoutMs / 1000)} 秒内没有开始回答（可能在服务端排队），已停止`, "queue", true, profile.model);
         // Two budgets: ordinary idle (any update resets it) and a separate, usually longer
         // cap for time spent in the provider queue. Queue events pause the idle watchdog.
         let idleW = idleWatchdog(profile.idleTimeoutMs, () => {

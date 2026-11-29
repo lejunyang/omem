@@ -10,7 +10,7 @@ import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun 
 import { all, one } from "../core/db.ts";
 import { backendAvailable } from "./availability.ts";
 import { hostToldOwner } from "./code-chain.ts";
-import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueUnavailableReason } from "./capacity.ts";
+import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
 import { truncate, localStamp, now } from "../core/util.ts";
@@ -655,7 +655,7 @@ ${WAKE_NOTE}`
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
   let firstReplacement: AgentProfile | undefined;
-  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, prep.profile)) {
+  if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile))) {
     // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
     try {
       checkAccount(prep);
@@ -730,7 +730,7 @@ ${WAKE_NOTE}`
   let mode: TurnResult["mode"] = "fresh";
   let curPrep = prep;
   let answer: string | null = null;
-  const usable = (i: number) => !queueUnavailableReason(app, chain[i]) && (avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
+  const usable = (i: number) => !queueUnavailableReason(app, queueProfileOf(app, chain[i])) && (avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
     : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p)));
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */

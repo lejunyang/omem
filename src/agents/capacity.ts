@@ -30,7 +30,8 @@ export function sourceOf(p: AgentProfile) {
 }
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
 
-function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
+/** Resolve a configured name against cached choices, before a session confirms the model ID. */
+export function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
   if (!p.model) return p;
   const known = probeFor(app, p);
   if (!known || known.error) return p;
@@ -45,7 +46,7 @@ function queueRulesOf(app: App, p: AgentProfile) {
 }
 /** Model rules override backend rules field by field; omitted fields keep the backend default. */
 export function queuePolicyOf(app: App, p: AgentProfile) {
-  return queueRulesOf(app, queueProfileOf(app, p));
+  return queueRulesOf(app, p);
 }
 
 const QUEUE_KEY = "agent_queue_abandoned";
@@ -61,7 +62,6 @@ const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { t
 
 /** Called once when a prompt's provider queue budget or position threshold is exceeded. */
 export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
-  p = queueProfileOf(app, p);
   const day = localDay(app, now);
   const quotas = quotaState(app);
   const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
@@ -84,7 +84,6 @@ export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) 
 
 /** Counters for this account only; other members' accounts never appear in settings or tools. */
 export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
-  if (p) p = queueProfileOf(app, p);
   const day = localDay(app, now), scope = p ? accountScope(p) : "";
   const quotas = quotaState(app);
   return Object.entries(queueCounts(app)).filter(([key, c]) => {
@@ -240,11 +239,11 @@ const downMap = (app: App) => {
   if (!m) { m = { shared: new Map(), queue: new Map() }; downs.set(app, m); }
   return m;
 };
-const queueDownKey = (app: App, p: AgentProfile) => accountScope(p) + keyOf(queueProfileOf(app, p));
+const queueDownKey = (p: AgentProfile) => accountScope(p) + keyOf(p);
 export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
   const m = downMap(app);
   const store = scope === "queue" ? m.queue : m.shared;
-  store.set(scope === "queue" ? queueDownKey(app, p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+  store.set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -273,7 +272,7 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
-  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(app, p))]) {
+  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(queueProfileOf(app, p)))]) {
     if (e && e.until > now) return e.why;
   }
   return null;
@@ -285,7 +284,7 @@ function clearSharedDown(app: App, p: AgentProfile) {
 }
 export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
   clearSharedDown(app, p);
-  downs.get(app)?.queue.delete(queueDownKey(app, { ...p, model: queueModel }));
+  downs.get(app)?.queue.delete(queueDownKey({ ...p, model: queueModel }));
 }
 
 /**
@@ -312,7 +311,6 @@ export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): str
 }
 /** Daily queue avoidance is binding even when no other candidate is available. */
 export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
-  p = queueProfileOf(app, p);
   const e = quotaState(app)[accountScope(p) + keyOf(p)];
   if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
   const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -320,7 +318,7 @@ export function queueUnavailableReason(app: App, p: AgentProfile): string | null
 }
 export class ModelUnavailableError extends Error {
   constructor(app: App, profiles: AgentProfile[]) {
-    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, p)).filter(Boolean).join("；")}`);
+    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, queueProfileOf(app, p))).filter(Boolean).join("；")}`);
     this.name = "ModelUnavailableError";
   }
 }
@@ -417,7 +415,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   const rank = (p: AgentProfile) => (downReason(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
   const usable = [0, 1, 2].flatMap((r) => allowed.filter((p) => rank(p) === r));
   if (!usable.length) {
-    const index = options.findIndex(p => !queueUnavailableReason(app, p));
+    const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
     if (index < 0) throw new ModelUnavailableError(app, options);
     const reason = networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
@@ -429,7 +427,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   try {
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
-      const candidates = usable.filter(p => !queueUnavailableReason(app, p));
+      const candidates = usable.filter(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
       if (!candidates.length) throw new ModelUnavailableError(app, usable);
       const free = candidates.find((p) => hasRoom(app, p));
       if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId) };
