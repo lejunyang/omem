@@ -62,6 +62,9 @@ function jsonMatches(obj: unknown, p: { jsonPath: string; regex: string }) {
   const v = field(obj,p.jsonPath);
   return v !== undefined && matches(p.regex, typeof v === "string" ? v : JSON.stringify(v));
 }
+function containsJsonPath(parent: string, child: string) {
+  return child === parent || child.startsWith(parent + ".") || child.startsWith(parent + "[");
+}
 export const executableName = (s: string) => process.platform === "win32" ? s.toLowerCase() : s;
 export function hostMatches(pattern: string, hostname: string) {
   const host = pattern.toLowerCase();
@@ -120,8 +123,8 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
     if (op.tunnel && (m.methods || m.pathRegex || m.body)) return undefined;
     if ((m.methods && !m.methods.some(v => v.toUpperCase() === op.method.toUpperCase())) ||
         (m.pathRegex && !matches(m.pathRegex, u.pathname))) return false;
-    // 遮盖父字段后其子路径也未知，不能当作“不匹配”继续放行。
-    if (m.body && op.redactedBodyPaths?.some(path => m.body!.jsonPath === path || m.body!.jsonPath.startsWith(path + ".") || m.body!.jsonPath.startsWith(path + "["))) return undefined;
+    // 遮盖会影响子路径，也会改变父对象的匹配内容；两种情况都需要批准。
+    if (m.body && op.redactedBodyPaths?.some(path => containsJsonPath(path, m.body!.jsonPath) || containsJsonPath(m.body!.jsonPath, path))) return undefined;
     if (m.body && op.bodyTruncated) return undefined;
     return !m.body || jsonMatches(op.body, m.body);
   }

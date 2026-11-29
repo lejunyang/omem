@@ -48,6 +48,16 @@ describe("operation rules", () => {
     expect(run({kind:"file",operation:"write",path:"/sample"},rule({kind:"file",operations:["write"],pathRegex:"sample$"})).action).toBe("deny");
     expect(run({kind:"tool",name:"sample",args:{x:["yes"]}},rule({kind:"tool",name:"sample",args:[{jsonPath:"$.x[0]",regex:"^yes$"}]})).action).toBe("deny");
   });
+  it.each([
+    ["$", "unavailable"], ["$.payload", "unavailable"], ["$.payload[0]", "unavailable"],
+    ["$.payload[0].token", "unavailable"], ["$.payload[0].token.value", "unavailable"],
+    ["$.payload[0].amount", "deny"], ["$.payload[1].token", "deny"], ["$.payloadExtra", "deny"],
+  ])("keeps masked parent and child paths unknown while matching siblings: %s", (jsonPath, action) => {
+    const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write",
+      body: { payload: [{ token: "[REDACTED]", amount: 5 }, { token: "value" }], payloadExtra: "value" },
+      redactedBodyPaths: ["$.payload[0].token"] };
+    expect(run(op, rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "." } })).action).toBe(action);
+  });
   it("rejects malformed patterns and denies operations exceeding the regex budget", () => {
     expect(operationRuleSchema.safeParse(rule({kind:"command",executable:"acme",argsRegex:"("})).success).toBe(false);
     const r = {...rule({kind:"command",executable:"acme",argsRegex:"^(a+)+$"}),action:"allow" as const};

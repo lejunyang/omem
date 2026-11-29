@@ -164,6 +164,8 @@ it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹�
   await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
   expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
   expect(await judge({ ...input, requestId: "request-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+  saveOperationRules(app, [{ id: "parent-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.payload", regex: "secret" } }, action: "deny" }]);
+  expect(await judge({ requestId: "parent", body: '{"payload":{"token":"secret","amount":5}}', presence: true })).toMatchObject({ decision: "pending", reason: "rule" });
   saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.amount", regex: "^5$" } }, action: "deny" }]);
   expect(await judge(input)).toMatchObject({ decision: "deny", reason: "rule" });
   saveOperationRules(app, []);
