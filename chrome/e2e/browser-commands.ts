@@ -1,5 +1,6 @@
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
+import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
 import type { Page, BrowserContext } from "playwright";
@@ -154,6 +155,7 @@ export const browserCommands = {
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
+  ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();

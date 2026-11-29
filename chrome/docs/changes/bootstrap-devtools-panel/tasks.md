@@ -108,3 +108,10 @@
 - [x] 遮盖和敏感输入框规则（同 omem 的 `src/remote/redact.ts`），IndexedDB `omem-record`。
 - [x] 单元测试 `src/shared/recording.test.ts`，e2e `e2e/record.e2e.test.ts`。
 - [ ] 有界面的真实 Chrome 上验：授权弹窗、指出元素、DevTools 开着时的响应体、上传后助手整理。
+
+## 2026-11-29 录制响应体
+
+- [x] 共用页面钩子采 fetch / XHR，录制开关同步，限量读取与停止取消。
+- [x] 三来源合并、DevTools 正文优先，页面事件双重校验，IndexedDB 计数和最近请求恢复。
+- [x] 单元测试覆盖采集类型、截断、流、伪造事件、合并与生命周期。
+- [x] 无 DevTools 的录制 e2e：JSON fetch / XHR、SSE、大响应、未录零 clone、停止、接着录、导航首批请求、子标签页和 worker 停止后重醒；Mock 与 Initiator 回归。

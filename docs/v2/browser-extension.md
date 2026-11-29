@@ -90,18 +90,20 @@ interface ClipDiagnostic {
 
 ## 二、录制：不开 DevTools 也有响应体，接口和操作对得上
 
-现在录制的响应体只有 DevTools 开着才有。没有响应体，助手从录制里写技能时看不出页面上的数字来自哪个接口，只能写成点哪里、填什么。
+录制在 CDP 关闭时由页面钩子采集响应体，不用打开 DevTools。响应体让助手看得出页面上的数字来自哪个接口；操作与字段的对应关系在 omem 导入侧计算。
 
 ### 响应体
 
 页面钩子已经包着 `fetch` 和 XHR，采集并进它里面，不另包一层。
 
-- **开关**：正在录的标签页，`page-bridge` 下发给钩子的内容多一个 `tapBodies: true`；没在录时钩子不读任何响应。
-- **读什么**：响应的 `Content-Type` 是 JSON、文本类或 GraphQL 时 `clone()` 一份，最多读 512K 就停，按 `BODY_LIMIT`（32K）截断。`text/event-stream` 和没有结束的流不读。
-- **怎么送**：钩子发 `omem:hook-body` 事件（方法、地址、状态、类型、正文、时间），桥转给后台，`recording-service` 遮盖后用现有的 `findPartner`、`mergeRequests` 并进 webRequest 记的那一条，`source` 多一个 `hook`。
-- **不信页面**：页面能伪造这个事件。桥只收固定形状、限长的 JSON，后台只在这个标签页正在录时才收。
+- **开关**：桥在 `document_start` 和钩子 ready 时用 `omem-record:hook-state` 向后台查询，后台只按发送标签页返回 `tapBodies`、录制 ID 和当前连续录制区间的起点 `since`。开始时给已打开页面补注入；开始、停止、接着录、新标签页和 worker 醒来都通知桥重查。晚回的旧查询不覆盖新状态。接着录时更新区间起点并存入本地录制，worker 重醒后沿用它。停止会取消在读克隆和 XHR 监听。
+- **fetch**：沿用 `wantsBody` 筛 JSON、文本、XML 和 GraphQL。原响应立即返回，克隆在返回链之外用 reader 读，累计 512 KiB 即取消；正文最多 `BODY_LIMIT`（32K 字符），超限标 `truncated`。SSE、opaque 和二进制响应不克隆。五秒仍未结束的流取消并丢弃。
+- **XHR 与 Mock**：新文档尚未确认录制状态时，XHR 在 send 处先保留元信息、引用和 loadend 监听，不读正文也不延迟原请求。确认开启后按请求开始时间筛选当前区间，完成时取正文；已经完成的请求在确认时读取。确认关闭直接清理，明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒会清理。`responseType` 是空、`text`、`json` 才取正文。Mock 命中时采集页面实际看到的改写结果，记 `responseMocked`；这个标记留在扩展本地。
+- **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台遮盖后按标签页、方法、地址和三秒时间窗合并，三种来源任意先后到达均可，每种来源只匹配一次；DevTools 正文优先，只有钩子有正文时 `source = hook`。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
+- **存储与计数**：请求和 `RecordingSession.bodies` 在一个 IndexedDB 事务内保存。worker 醒来按时间索引恢复最近 400 条用于合并；上传不带本地的来源匹配信息。
+- **页面材料的边界**：页面能伪造事件。有效形状只会成为录制材料，不会据此执行脚本、发请求或改扩展设置；后台另外核对发送标签页、录制 ID 与时间范围。
 
-CDP 开启时钩子不在页面里，这时保持现状（靠 DevTools 送来的 HAR）。上传的字段不用改。
+CDP 开启时不注册、也不补注入页面钩子，响应体仍由 DevTools 的 HAR 提供。omem 导入只将 `source` 枚举加上 `hook`，其他导入字段不变。
 
 ### 对应关系
 
