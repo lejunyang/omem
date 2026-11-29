@@ -297,3 +297,9 @@
 - **时序核对**：已打开页面的开始 / 接着录消息等待桥同步完成，区间起点筛掉早于开始的请求；新标签页与导航文档共用待确认队列；worker 的监听同步注册，首条事件等待持久状态恢复，现有页面保持钩子状态。自动化继续覆盖这三条路径。
 - **实现检查**：`npm run typecheck` 通过。`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：6 文件、71 项通过，0 失败、0 跳过。
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、34 文件 258 单测、构建通过，0 失败、0 跳过。单测含首屏 fetch 在确认开启、关闭、超时下的行为，以及混合数量上限、字节预算、释放、原响应完整性和 XHR 原有边界。
+
+- **连续十次**：本机 Linux，Chrome for Testing 148.0.7778.96，无头、独立 profile。设置 `E2E_BROWSER_EXECUTABLE_PATH` 为已缓存的测试 Chromium，在仓库根目录执行 `node chrome/scripts/run-e2e.mjs e2e/record.e2e.test.ts` 十次。第 1–10 次均为 2 通过、0 失败、0 跳过；累计 20 通过。每次导航与子标签页的首屏 fetch / XHR 均有正文，带正文计数 13，确认未录及停止后的采集 clone 增量均为 0。
+- **事件等待**：驱动在未录 clone 断言前等待关闭状态回包；首屏 fetch / XHR 立即响应，去掉服务端 200 ms 延迟；读取录制结果时等待正文和 webRequest 合并完成，SSE 也等待请求入库。worker 版本发现、停止和重启都等实际事件，第一条页面请求直接唤醒 worker。运行脚本固定扩展工作目录，从仓库根或扩展目录调用均可。
+- **共用钩子回归**：同一浏览器执行 `node chrome/scripts/run-e2e.mjs e2e/popup-mock.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/user-state-login.e2e.test.ts e2e/popup-user-state.e2e.test.ts` 一次：5 文件、17 项通过，0 失败、0 跳过；各文件依次为 5、3、3、3、3 项。
+- **驱动类型检查**：在 `chrome/` 下执行 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts e2e/record-browser-commands.ts`，通过。
+- **产物与边界**：每次报告和日志在 `T2/record-01` 至 `record-10`（`.json` / `.log`），另有连续十次汇总、录制响应体样本、共用钩子报告与最终扩展检查日志。Windows、真实站点和高并发性能压测未跑。4 MiB 是采集读取的预留预算；XHR 不额外复制正文，浏览器自身响应缓冲及单个流 chunk 的分配由浏览器管理。
