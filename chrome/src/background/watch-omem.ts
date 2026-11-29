@@ -1,13 +1,13 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections, resolveEndpoint } from "../shared/connections.ts";
 import { getStorageItems } from "../shared/extension-storage.ts";
 import { omemRequest } from "../shared/omem-client.ts";
-import { normalizeWatchTask, type StoredWatchTask, type WatchChange, type WatchCheck, type WatchPatch, type WatchTask } from "../shared/watch-task.ts";
+import { isWatchCheckState, normalizeWatchTask, type StoredWatchTask, type WatchChange, type WatchCheck, type WatchPatch, type WatchTask } from "../shared/watch-task.ts";
 
 const WATCH_PATH = "/api/browser/watches";
 const WATCH_OMEM_TIMEOUT = 7000;
 type Registration = Pick<WatchTask, "id" | "url" | "label" | "locator" | "condition" | "intervalMinutes" | "whenClosed" | "baselineText" | "space">;
-type RemoteWatch = Pick<StoredWatchTask, "id" | "ruleId" | "state" | "paused" | "lastCheckedAt" | "lastChangedAt"> &
-  Partial<Pick<StoredWatchTask, "label" | "condition" | "intervalMinutes" | "whenClosed">>;
+type RemoteWatch = Pick<StoredWatchTask, "id" | "paused" | "lastCheckedAt" | "lastChangedAt" | "space" |
+  "label" | "condition" | "intervalMinutes" | "whenClosed"> & { ruleId: string; state: WatchCheck["state"] | "rule_stopped" };
 
 export interface WatchApi {
   list(): Promise<RemoteWatch[]>;
@@ -24,6 +24,16 @@ export interface WatchConnection {
   api?: WatchApi;
 }
 
+/** 后端登记的 id 上限 32 字符；直接用 UUID 的十六进制部分，保留随机位。 */
+export function newWatchId(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+function fromIso(raw: unknown): number | undefined {
+  const at = typeof raw === "string" ? Date.parse(raw) : NaN;
+  return Number.isFinite(at) ? at : undefined;
+}
+
 /** 只在这里翻译 HTTP 约定，后台队列和界面协议只看扩展模型。 */
 export function watchApi(endpoint: { base: string; token: string }): WatchApi {
   const path = (id: string) => `${WATCH_PATH}/${encodeURIComponent(id)}`;
@@ -32,14 +42,20 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
   return {
     async list() {
       const result = await request<unknown>(WATCH_PATH);
-      const rows = Array.isArray(result) ? result : (result as { watches?: unknown } | null)?.watches;
+      const rows = (result as { watches?: unknown } | null)?.watches;
       if (!Array.isArray(rows)) throw new Error("omem 返回的盯住列表格式不对");
       // 对账会根据缺席项判断删除。格式错误时保留本地任务，不能把坏行当成远程删除。
       return rows.map((raw): RemoteWatch => {
         const task = normalizeWatchTask(raw);
-        if (!task?.ruleId) throw new Error("omem 返回的盯住任务格式不对");
-        const { id, ruleId, state, paused, lastCheckedAt, lastChangedAt, label, condition, intervalMinutes, whenClosed } = task;
-        return { id, ruleId, state, paused, lastCheckedAt, lastChangedAt, label, condition, intervalMinutes, whenClosed };
+        const row = raw as { state?: unknown; lastCheckedAt?: unknown; lastChangedAt?: unknown } | null;
+        const state = row?.state;
+        if (!task?.ruleId || (!isWatchCheckState(state) && state !== "rule_stopped")) throw new Error("omem 返回的盯住任务格式不对");
+        const { id, ruleId, paused, label, condition, intervalMinutes, whenClosed, space } = task;
+        return {
+          id, ruleId, state, paused, label, condition, intervalMinutes, whenClosed, space,
+          lastCheckedAt: fromIso(row?.lastCheckedAt),
+          lastChangedAt: fromIso(row?.lastChangedAt)
+        };
       });
     },
     async register({ id, url, label, locator, condition, intervalMinutes, whenClosed, baselineText, space }) {
@@ -51,8 +67,8 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
     },
     async update(id, body) { await request(path(id), { method: "PATCH", body }); },
     async remove(id) { await request(path(id), { method: "DELETE" }); },
-    async checked(id, body) { await request(`${path(id)}/checked`, { body }); },
-    async changed(id, body) { await request(`${path(id)}/changed`, { body }); }
+    async checked(id, { at, state }) { await request(`${path(id)}/checked`, { body: { at: new Date(at).toISOString(), state } }); },
+    async changed(id, change) { await request(`${path(id)}/changed`, { body: { ...change, at: new Date(change.at).toISOString() } }); }
   };
 }
 
@@ -99,20 +115,26 @@ export async function reconcileWatches(tasks: StoredWatchTask[], connection: Wat
       }
       continue;
     }
-    const remoteChecked = remote.lastCheckedAt !== undefined && remote.lastCheckedAt > (task.lastCheckedAt ?? 0) &&
+    // 补建成功而暂停请求失败时，下一次 GET 已经能找到它，仍需补上旧记录的暂停。
+    if (!task.ruleId && task.paused && !remote.paused) await connection.api.update(task.id, { paused: true });
+    const remoteState = remote.state;
+    const remoteChecked = isWatchCheckState(remoteState) && remote.lastCheckedAt !== undefined && remote.lastCheckedAt > (task.lastCheckedAt ?? 0) &&
       !task.pendingCheck && !task.pendingChange && task.state !== "no_permission";
     result.push({
       ...task,
-      label: remote.label ?? task.label,
-      condition: remote.condition ?? task.condition,
-      intervalMinutes: remote.intervalMinutes ?? task.intervalMinutes,
-      whenClosed: remote.whenClosed ?? task.whenClosed,
-      paused: remote.paused,
+      label: remote.label,
+      condition: remote.condition,
+      intervalMinutes: remote.intervalMinutes,
+      whenClosed: remote.whenClosed,
+      space: remote.space ?? task.space,
+      paused: remote.paused || (!task.ruleId && task.paused),
       owner: connection.owner,
       ruleId: remote.ruleId,
+      ruleStopped: remote.state === "rule_stopped" || undefined,
       ...(remoteChecked && {
         lastCheckedAt: remote.lastCheckedAt,
-        state: remote.state,
+        state: remoteState,
+        reportedCheck: { at: remote.lastCheckedAt!, state: remoteState },
         stateReason: undefined,
         missingCount: remote.state === "invalid" ? 3 : remote.state === "missing" ? 1 : 0
       }),
