@@ -5,11 +5,11 @@ kind: reference
 updated: 2026-11-29
 ---
 
-## HTTP 审批规则可从设置启用在场审批（2026-11-29）
+## 固定步骤回放恢复宿主实现范围（2026-11-29）
 
-从 `web/src/components/OperationRulesSettings.vue` 的 HTTP 审批表单和保存字段读起。“要批准”规则提供“在场也要问”开关，开启保存 `whenPresent: "ask"`，关闭保存 `"default"`，重新加载保留选择。批准技能后再在列表末尾新增通用限制，仍按普通规则的原顺序先于自动技能放行判定。
+从 `src/agents/command-gate.ts` 的 `browserDecision` 读起。在场审批条件限定为 `action: approve` 且 `whenPresent: ask`；`log` 保持记录，在场默认放行，离场仍按默认审批。自动技能放行晚于普通规则的优先级保持。
 
-验收覆盖从页面新增并保存规则，再用假扩展发起在场回放，得到 pending 和审批 ID。
+撤除回放交办新增的网页开关、类型和保存字段，以及专用页面脚本；现有 scope 保存逻辑保留。回放交办只实现宿主能力，扩展与网页沿用各自交办的实现。`test/browser-replay-presence.test.ts` 经假扩展领取宿主任务后验证通用拒绝及在场 approve/log 行为。
 
 ## 通知撤回固定步骤升级可恢复普通历史附件（2026-11-29）
 

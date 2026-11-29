@@ -745,7 +745,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   }
   if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
   if (rule && action === "allow") return { decision: "allow", reason: "rule" };
-  if (check.present && rule?.whenPresent !== "ask") return { decision: "allow", reason: "presence" };
+  if (check.present && !(action === "approve" && rule?.whenPresent === "ask")) return { decision: "allow", reason: "presence" };
   const command = requestLine(op);
   const index = rule ? rules.indexOf(rule) : -1;
   const approverRule: CommandRule = { command, args: "", note: rule?.title ?? rule?.id ?? "未配置放行规则",

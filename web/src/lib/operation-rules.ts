@@ -26,7 +26,6 @@ export type OperationRule = {
   scope?: Scope;
   match: Match;
   action: Action;
-  whenPresent?: "ask" | "default";
   approval?: Approval;
   pack?: { name: string; version: string; ruleId: string };
   /** Only in what the server returns: what applies the rule (empty: nothing yet). */
