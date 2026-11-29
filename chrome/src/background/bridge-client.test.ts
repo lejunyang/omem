@@ -5,6 +5,9 @@ import { absentPresence } from "../shared/bridge-state.ts";
 import type { BrowserResult, BrowserTask } from "../shared/bridge-protocol.ts";
 import type { StorageItems } from "../shared/extension-storage.ts";
 import { BRIDGE_SESSION_KEY } from "../shared/bridge-messages.ts";
+import { replayTaskFields } from "../shared/bridge-replay.ts";
+import { actuatorScene } from "./actuator-page.ts";
+vi.mock("./actuator-page.ts", () => ({ actuatorScene: vi.fn(async () => "重启后的项目 A") }));
 
 function fixture() {
   const values: StorageItems = {};
@@ -63,4 +66,31 @@ test("暂停期间并发的步骤和请求等待点都能继续", async () => {
   await vi.waitFor(() => expect(waiting).toBe(true)); f.client.control("parallel", "resume");
   await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
   expect(f.journal.entries()[0]?.result?.ok).toBe(true);
+});
+test("回放领取带完整技能步号，恢复后只交中断现场，同一任务不再执行", async () => {
+  const f = fixture(); await f.journal.ready;
+  const packet: BrowserTask = { ...f.task("replay"), kind: "replay", skill: "order-save", args: { origin: "https://example.test", site: "example.test",
+    from: "save", startStep: 2, totalSteps: 3, steps: [{ id: "save", action: "click", locator: { css: "#save" } }, { id: "read", action: "extract" }] } };
+  await f.journal.add({ taskId: packet.taskId, owner: f.config.owner, expiresAt: packet.expiresAt, delivery: "running", state: {
+    taskId: packet.taskId, runId: packet.runId, kind: "replay", tabId: 1, phase: "running", index: 0, actionDone: true,
+    results: [{ id: "save", ok: true, actionDone: true }], ...replayTaskFields(packet)
+  } });
+  const restored = createBridgeJournal({ get: async () => f.values, set: f.set }, {});
+  const client = createBridgeClient({ journal: restored, execute: f.execute, changed: () => {}, presence: async () => absentPresence() });
+  client.configure(f.config); f.packets.push(packet); await client.tick();
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(actuatorScene).toHaveBeenCalledWith(1, f.config.sites);
+  expect(restored.entries()[0]).toMatchObject({ delivery: "sent", result: { ok: false, result: { stoppedAt: "read", reason: "page_error", text: "重启后的项目 A",
+    steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: false, actionDone: false }] } } });
+  expect(restored.recent().at(-1)?.scene).toMatchObject({ stepNumber: 3, interruptedAfter: 2, text: "重启后的项目 A" });
+});
+test("回放最终结果的待发送日志恢复后原样重传，不改成中断", async () => {
+  const f = fixture(); await f.journal.ready;
+  const output = { ok: true, result: { steps: [{ id: "done", ok: true, actionDone: true }] } };
+  await f.journal.add({ taskId: "done", owner: f.config.owner, expiresAt: Date.now() + 5000, delivery: "outbox", result: output,
+    state: { taskId: "done", runId: "run", kind: "replay", skill: "order-save", startStep: 1, totalSteps: 1, steps: [{ id: "done", action: "click" }], index: 0, results: output.result.steps, phase: "done" } });
+  const restored = createBridgeJournal({ get: async () => f.values, set: f.set }, {});
+  const client = createBridgeClient({ journal: restored, execute: f.execute, changed: () => {}, presence: async () => absentPresence() });
+  client.configure(f.config); await client.tick();
+  expect(restored.entries()[0]?.result).toEqual(output); expect(f.execute).not.toHaveBeenCalled();
 });

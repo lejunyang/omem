@@ -7,7 +7,8 @@ import { loadCdpMode } from "../shared/cdp-mode.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import { normalizeStoredList } from "../shared/stored-list.ts";
-import { actuatorFetch, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
+import { actuatorFetch, actuatorScene, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
+import { limitReplayResult, replayFailure } from "../shared/bridge-replay.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
 import type { NetworkReceipt } from "./bridge-requests.ts";
@@ -20,7 +21,7 @@ export interface ActuatorGate {
   settle(taskId: string): Promise<void>;
   assert(taskId: string): void;
   receipts(taskId: string): NetworkReceipt[];
-  observed(tabId: number, since: number, request: NonNullable<ActuatorStep["expect"]>["request"]): boolean;
+  observed(tabId: number, since: number, request: NonNullable<ActuatorStep["expect"]>["request"], patternKind?: "regex"): boolean;
 }
 export const actuatorDelay = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   const stop = () => { clearTimeout(timer); reject(signal.reason); };
@@ -70,12 +71,15 @@ export function createActuatorService(gate: ActuatorGate) {
     await gate.suspend(control.state.taskId);
     await control.update({ phase: "login", tabId: page.id, message: reason });
     await chrome.tabs.update(page.id!, { active: true }); await chrome.windows.update(page.windowId, { focused: true });
+    if (control.state.kind === "replay") throw new ActuatorError("login", reason);
     await control.checkpoint();
   }
   async function invoke(id: number, command: DomCommand, task: BrowserTask, control: TaskControl, deadline = task.expiresAt): Promise<DomReply> {
     const page = await tab(id, control);
     await gate.prepare(id, task, control);
     const reply = await bounded(invokeActuator(page, command, await sites(), deadline), deadline, control.signal);
+    if (task.kind === "replay" && reply.ok && command.kind === "step" && command.step.action === control.state.steps[control.state.index]!.action)
+      await control.update({ actionDone: true });
     await control.checkpoint();
     if (reply.login) { await handoff(page, reply.login.reason, control); return invoke(id, command, task, control, deadline); }
     return reply;
@@ -112,18 +116,25 @@ export function createActuatorService(gate: ActuatorGate) {
   }
   async function expectStep(id: number, step: ActuatorStep, task: BrowserTask, control: TaskControl, since: number, deadline: number) {
     if (!step.expect) return;
-    while (Date.now() < deadline) {
+    while (true) {
+      // 审批可能晚于单步超时；沿用请求闸等待，批准后再给预期完整的等待时间。
+      // 先处理 pending 再检查截止时间，任务总期限仍由 expiresAt 和取消信号约束。
+      if (control.state.phase === "pending") {
+        await gate.settle(task.taskId);
+        deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
+      }
+      if (Date.now() >= deadline) break;
       const page = await tab(id, control);
-      const urlOk = !step.expect.urlPattern || actuatorPattern(step.expect.urlPattern, page.url);
+      const urlOk = !step.expect.urlPattern || (task.kind === "replay" ? new RegExp(step.expect.urlPattern).test(page.url) : actuatorPattern(step.expect.urlPattern, page.url));
       const appears = step.expect.appears ? await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control, deadline) : undefined;
       // 只有尚未出现的元素值得继续等；歧义等明确错误连同候选立即交回。
       if (appears && !appears.ok && appears.reason !== "missing") requireSuccess(appears);
-      const requestOk = !step.expect.request || gate.observed(id, since, step.expect.request);
+      const requestOk = !step.expect.request || gate.observed(id, since, step.expect.request, task.kind === "replay" ? "regex" : undefined);
       gate.assert(task.taskId);
       if (urlOk && (!appears || appears.ok) && requestOk) return;
       await actuatorDelay(100, control.signal);
     }
-    throw new ActuatorError("timeout", "步骤预期未满足，已停下并保留现场");
+    throw new ActuatorError(task.kind === "replay" ? "expectation" : "timeout", "步骤预期未满足，已停下并保留现场");
   }
   async function runSteps(task: BrowserTask, initial: number, control: TaskControl): Promise<BrowserResult> {
     let current = initial;
@@ -131,7 +142,7 @@ export function createActuatorService(gate: ActuatorGate) {
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]!;
       await control.checkpoint(); await gate.settle(task.taskId); gate.assert(task.taskId);
-      await control.update({ index, tabId: current });
+      await control.update({ index, tabId: current, ...(task.kind === "replay" && { actionDone: false }) });
       const deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
       const since = Date.now();
       let data: unknown;
@@ -139,6 +150,7 @@ export function createActuatorService(gate: ActuatorGate) {
       if (step.action === "open_tab" || step.tab === "new_active" || step.tab === "new_background") {
         const url = step.action === "open_tab" ? step.value : task.args.origin;
         current = await open(new URL(String(url), String(task.args.origin)).href, step.tab !== "new_background", task, control);
+        await control.update({ tabId: current, ...(task.kind === "replay" && step.action === "open_tab" && { actionDone: true }) });
         await waitLoaded(current, task, control, deadline);
       }
       // tab 只决定动作落在哪一页；新页加载后，仍须执行填写、点击或提取。
@@ -146,6 +158,7 @@ export function createActuatorService(gate: ActuatorGate) {
       if (step.action === "navigate") {
         const page = await tab(current, control); const url = new URL(step.value ?? "", page.url).href;
         await allow(url); await gate.prepare(current, task, control); await chrome.tabs.update(current, { url });
+        if (task.kind === "replay") await control.update({ actionDone: true });
         await waitLoaded(current, task, control, deadline);
       } else if (step.action === "close_tab") {
         await tab(current, control);
@@ -162,16 +175,22 @@ export function createActuatorService(gate: ActuatorGate) {
         requireSuccess(reply);
         data = reply.data;
       }
-      await control.update({ tabId: current });
+      await control.update({ tabId: current, ...(task.kind === "replay" && { actionDone: true }) });
       await expectStep(current, step, task, control, since, deadline);
-      await control.update({ results: [...control.state.results, { id: step.id, ok: true, ...(data !== undefined && { data }) }] });
+      const results = [...control.state.results, { id: step.id, ok: true, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
+      if (task.kind !== "replay") await control.update({ results });
       // click 后可能同步导航；下一步前检查新主机和登录框。
       if (step.action !== "close_tab") requireSuccess(await invoke(current, { kind: "inspect" }, task, control));
+      // 这一步引起的请求判定、发送和响应也核对完才记成功；否则最后一步被拒会误报成功。
+      if (task.kind === "replay") {
+        await gate.settle(task.taskId); gate.assert(task.taskId);
+        await control.update({ results });
+      }
     }
     return { ok: true, result: { steps: control.state.results } };
   }
   async function runOnTab(task: BrowserTask, id: number, control: TaskControl, collect: (requests: NetworkReceipt[]) => void): Promise<BrowserResult> {
-    const targets = task.kind === "act" ? (task.args.steps as ActuatorStep[]).flatMap(s => typeof s.tab === "object" ? [s.tab.tabId] : []) : [];
+    const targets = ["act", "replay"].includes(task.kind) ? (task.args.steps as ActuatorStep[]).flatMap(s => typeof s.tab === "object" ? [s.tab.tabId] : []) : [];
     // 显式跨标签页步骤同时持有这些页的锁，按编号取锁避免两项交叉切页时互相等待。
     const ids = [...new Set([id, ...targets])].sort((a, b) => a - b);
     const locked = (index: number): Promise<BrowserResult> => index < ids.length ? queue(ids[index]!, () => locked(index + 1)) : work();
@@ -189,7 +208,7 @@ export function createActuatorService(gate: ActuatorGate) {
     if (new URL(page.url).origin !== task.args.origin) throw new ActuatorError("origin", "标签页已不在任务指定的站点，请重新读取标签页");
     await control.update({ tabId: id });
     requireSuccess(await invoke(id, { kind: "inspect" }, task, control));
-    if (task.kind === "act") return runSteps(task, id, control);
+    if (task.kind === "act" || task.kind === "replay") return runSteps(task, id, control);
     if (task.kind === "read") {
       const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
       requireSuccess(reply);
@@ -229,14 +248,16 @@ export function createActuatorService(gate: ActuatorGate) {
     } catch (error) {
       const e = error as Error;
       let scene: Record<string, unknown> = {};
-      if (!control.signal.aborted && control.state.tabId !== undefined) {
+      if (task.kind !== "replay" && !control.signal.aborted && control.state.tabId !== undefined) {
         const page = await chrome.tabs.get(control.state.tabId).catch(() => undefined);
         if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) {
           const read = await invokeActuator(page as PageTab, { kind: "read", start: 0, limit: 4000 }, await sites()).catch(() => undefined);
           scene = { url: page.url, ...(read?.text && { text: read.text }) };
         }
       }
-      result = { ok: false, error: e.message, result: { ...scene, steps: control.state.results, stoppedAt: control.state.steps[control.state.index]?.id,
+      result = task.kind === "replay" ? replayFailure(control.state, e,
+        control.state.tabId === undefined ? "" : await actuatorScene(control.state.tabId, await sites()), control.signal.aborted ? "page_error" : undefined)
+        : { ok: false, error: e.message, result: { ...scene, steps: control.state.results, stoppedAt: control.state.steps[control.state.index]?.id,
         reason: error instanceof ActuatorError ? error.reason : control.signal.aborted ? "cancelled" : "page", ...(error instanceof ActuatorError && { candidates: error.candidates }) } };
     } finally {
       await gate.suspend(task.taskId);
@@ -246,6 +267,8 @@ export function createActuatorService(gate: ActuatorGate) {
         if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites()).catch(() => undefined);
       }
     }
+    // 宿主回放协议不接收 requests；不要让无用的大请求清单挤掉必须保留的步骤账本。
+    if (task.kind === "replay") return limitReplayResult(result);
     return limitBrowserResult(requests.length ? { ...result, result: { ...result.result, requests } } : result);
   }
   return { execute, runSteps };
