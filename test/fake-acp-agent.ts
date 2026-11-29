@@ -73,7 +73,8 @@ const queueMs = Number(process.env.FAKE_QUEUE ?? 0);
 const trae = process.env.FAKE_TRAE === "1";
 /** A fixed answer for every prompt (a judge that always says the same thing). */
 const fixed = process.env.FAKE_SAY;
-const TRAE_EFFORTS: Record<string, string[]> = { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] };
+const TRAE_EFFORTS: Record<string, string[]> = process.env.FAKE_MODEL_EFFORTS ? JSON.parse(process.env.FAKE_MODEL_EFFORTS)
+  : { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] };
 // FAKE_LATE_EFFORT=ms: the effort option is missing until ms after start (an adapter that opens sessions
 // before its model list is loaded); it is then announced with a config_option_update.
 const lateEffort = Number(process.env.FAKE_LATE_EFFORT ?? 0);

@@ -11,6 +11,7 @@ import type { AgentEvent } from "../src/agents/types.ts";
 import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/agents/threads.ts";
 import { createRun } from "../src/agents/runs.ts";
+import { policySchema } from "../src/core/ai-policy-schema.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...(queued ? { FAKE_TRAE: "1", FAKE_QUEUE: "3000" } : {}) }, idleTimeoutMs: 20_000 });
@@ -145,6 +146,47 @@ describe("provider queue policy", () => {
       expect(result.profileId).toBe("spare");
       expect(existsSync(log)).toBe(false);
       expect(queueReport(app)[0].abandonedToday).toBe(1);
+    } finally { app.db.close(); }
+  }, 30_000);
+
+  it.each([false, true])("recovers coding with a same-tier group member while preserving effort and policy (shared backend: %s)", async shared => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const queued = { ...fake("queued"), model: "m2", effort: "high" };
+    const spare = { ...fake(shared ? "queued" : "spare", false), model: "m3", effort: "high" };
+    const cheap = { ...fake("cheap", false), effort: "high" };
+    const shallow = { ...fake("shallow", false), effort: "low" };
+    const denied = { ...fake("denied", false), effort: "high" };
+    for (const p of [queued, spare, cheap, shallow, denied]) {
+      p.env.FAKE_TRAE = "1";
+      p.env.FAKE_MODEL_EFFORTS = JSON.stringify({ m1: ["low", "high"], m2: ["low", "high"], m3: ["low", "high"] });
+    }
+    const log = resolve(app.home, "queue-prompts.jsonl");
+    queued.env.FAKE_PROMPT_LOG = log;
+    const spareLog = shared ? log : resolve(app.home, "spare-prompts.jsonl");
+    spare.env.FAKE_PROMPT_LOG = spareLog;
+    const rejectedLogs = [cheap, shallow, denied].map(p => p.env.FAKE_PROMPT_LOG = resolve(app.home, `${p.id}-prompts.jsonl`));
+    app.config.agents.profiles = [queued, ...(shared ? [] : [spare]), cheap, shallow, denied];
+    app.config.agents.default = queued.id;
+    app.config.agents.groups.find(g => g.id === "standard")!.items = [queued, spare, shallow, denied].map(p => ({ profile: p.id, model: p.model, effort: p.effort }));
+    app.config.agents.groups.find(g => g.id === "cheap")!.items = [{ profile: cheap.id, effort: cheap.effort }];
+    app.config.agents.policy = policySchema.parse({ classes: { coding: { use: ["standard", "cheap"], deny: ["ai:denied"], strict: true, order: "fixed" } } });
+    app.config.agents.fallback = [cheap, shallow, denied, spare].map(p => ({ profile: p.id, model: p.model, effort: p.effort }));
+    app.config.agents.queue = [{ profile: queued.id, model: queued.model, maxPosition: 2, dailyAfter: 1 }];
+    const turn = () => runRole(app, { role: "coder", spaceId: "personal", runId: null, task: "继续本轮", profileId: queued.id, model: queued.model, effort: queued.effort,
+      codingRecovery: { freshTask: () => "已有提交和修改项状态", onSession() {} } });
+    try {
+      await expect(runAcp(queued, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).rejects.toMatchObject({ kind: "queue" });
+      const result = await turn();
+      expect(result).toMatchObject({ profileId: spare.id, ai: { model: spare.model, effort: "high" } });
+      const prompts = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);
+      expect(prompts).toHaveLength(shared ? 2 : 1);
+      expect(prompts[0]).toBe("hi");
+      expect(readFileSync(spareLog, "utf8")).toContain("已有提交和修改项状态");
+      app.config.agents.capacity.limits = [{ profile: spare.id, model: spare.model, max: 0 }];
+      await expect(turn()).rejects.toThrow(/范围内没有可用后端/);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(shared ? 2 : 1);
+      expect(rejectedLogs.every(path => !existsSync(path))).toBe(true);
+      expect(queueReport(app)[0]).toMatchObject({ model: queued.model, abandonedToday: 1 });
     } finally { app.db.close(); }
   }, 30_000);
 
