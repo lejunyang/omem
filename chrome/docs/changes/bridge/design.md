@@ -1,0 +1,123 @@
+# 助手操作这台浏览器
+
+扩展主动向本人连接的 omem 登记并领取任务。管理页的站点名单是本地硬闸；名单为空时不登记、不轮询。
+
+## 通道和恢复
+
+- **登记**：稳定 ID 和名字存在 `omem.bridge.identity`（local）。默认名字为“系统名 上的 Chrome”。连接、名单或名字变化后重新登记。
+- **轮询**：同一时刻只有一个 poll，宿主最长挂 25 秒，客户端 28 秒超时。失败按 1、2、4、8、16、30 秒退避；`omem.bridge.poll` alarm 每 30 秒续接。
+- **侧边栏**：`connectBridgeSide(windowId, changed)` 返回清理函数。它用 `omem-bridge:side` 长连接每 20 秒发消息；已有「这一页」长连接也可提供侧边栏打开的依据。
+- **在场**：idle 为 active、被操作页是聚焦窗口前台页、该窗口侧边栏打开，三项同时成立。每次 poll 和 judge 重新查。
+- **恢复**：领取先存 `omem.bridge.session`（session），然后执行。后台重启后正在执行的任务上交中断结果，已完成的只重传结果；同一任务 ID 不再执行。任务结果和判定合计留最近 50 条历史。
+
+## 给界面的约定
+
+类型从 `src/shared/bridge-messages.ts` 读起；宿主任务协议在 `bridge-protocol.ts`。
+
+| 类型 | 界面用途 |
+| --- | --- |
+| BridgeState、BridgeIdentity、BridgePresence | 通道状态、名字、在场及三项依据 |
+| BridgeTaskState、ActuatorStep、StepResult | 运行、标签页、阶段、步骤说明、当前位置和每步结果 |
+| BridgePending | 等审批请求的方法、主机、路径、askId、runId 与规则名 |
+| BridgeRecord | 最近 50 条任务和判定记录 |
+| BridgeMessage、BridgeReply、BridgeSideMessage | 命令、回复和长连接心跳 |
+
+| 消息 | 请求 | 回复 |
+| --- | --- | --- |
+| `omem-bridge:state` | 无 | `{ok,state}`：开关、连接、浏览器身份、在场及三项依据、任务、待审批、最近记录 |
+| `omem-bridge:rename` | `name` | 更新身份并重新登记后的状态 |
+| `omem-bridge:control` | `taskId,action`（pause / resume / stop） | 更新后的状态；登录处理完也发 resume |
+| `omem-bridge:answer` | `askId,approved,choice?` | 调宿主现有审批；choice 为 0 批一次，1 对应卡片提供的以后不再审批 |
+| `omem-bridge:context` | `windowId` | 名单内前台页的 `browser:{id,tabId,url,title}` |
+| `omem-bridge:changed` | 后台广播 | `state` 与主动查询相同 |
+
+命令仅接受扩展页面。页面桥只提交有界材料，不能控制任务、回答审批或改变名单。
+页面挂载时先查询 state，再用 `connectBridgeSide(windowId, changed)` 接广播和保持连接；卸载时调用返回的清理函数。
+
+## 接口适配
+
+管理页接受带端口的主机，宿主 hello 只接受主机名。登记时移除端口，本地执行仍使用管理页原名单逐次核对端口。IPv6 主机暂时无法向宿主登记（hello 校验不接受方括号）；本地不会因此扩大名单。
+
+后台启动时同步注册通道、执行器与判定监听。侧边栏「操作」页由独立界面任务接入上述消息。
+
+## 步骤执行与读取
+
+`background/actuator-service.ts` 的 `runSteps` 执行一组步骤，通道的 act 调它，后续回放也可复用。每一步先检查名单和暂停状态，再核对元素与预期。默认每步 15 秒，同时受宿主任务的 expiresAt 约束。
+
+- **定位**：角色与名字、文字、CSS 依次尝试。某一级匹配多个就停，最多返回 20 个候选；不降级到下一种定位来掩盖歧义。
+- **输入**：原生 setter 后发送 input、change；支持原生输入、文本域和 contenteditable。press_key 发送键盘事件，并实现 Enter 提交、Tab 焦点切换、选中和删除的常用默认行为。
+- **页面**：打开页面前登记任务范围；只关闭 `omem.bridge.ownedTabs`（session）中助手创建的标签页。未给 tabId 时优先借同源已开页面，没有才在后台临时开页，用完关闭。
+- **预期**：地址用 `*` 通配、元素出现、请求方法 / 地址 / 状态全部满足才继续。预期失败交回已做步骤、停止位置和页面正文片段。
+- **读取**：遮盖后的正文每页最多 `limit` 个 UTF-16 单位和 200,000 个 UTF-8 字节。`nextStart` 指向实际返回正文的末尾，续读时照传。分页保留完整代理对；页首字符占两个单位且 `limit` 为 1 时，提示用同一 `start` 和更大的 `limit` 重读。通用结果限长仍作为最后一道保护。
+- **选择器和截图**：选择器返回文本数组。截图沿用扩展统一节流，遮住受保护字段与 iframe，隐藏操作浮层。
+- **同源请求**：MAIN world fetch 使用页面登录，只接受四种允许的请求头。禁止自动跟随请求重定向，避免在其他站点发送原请求。
+
+### 等本人处理
+
+| 规则 | 条件 | 动作 |
+| --- | --- | --- |
+| password | 可见的密码输入框 | 高亮、切前台、等继续 |
+| otp | 可见的 one-time-code 输入框 | 高亮、切前台、等继续 |
+| captcha | 可见的 captcha 标识容器、data-sitekey 或验证码 iframe | 高亮、切前台、等继续 |
+| 登录跳转 | 名单外主机含 login / signin / sso / auth / accounts 独立段 | 先阻止导航、切前台让本人处理，不在名单外执行步骤 |
+
+接管期间暂停任务的请求拦截，让本人正常登录。名单外登录导航已被阻止，本人可手动刷新登录页；回到名单内页面后点继续。继续时重新检查页面与名单，仍有登录框就再次等待。任务总时限不会延长。
+
+内容脚本无法可靠处理跨域 iframe、文件选择器、拖拽和要求可信键盘事件的网站。它会说明需要 CDP 增强；这一版 CDP 打开时明确拒绝助手任务。
+
+## 写请求的执行顺序
+
+`bridge-gate.ts` 是唯一判定入口。每个任务关联实际标签页，页面只提交有界的方法、URL、正文、类型；运行和任务编号由后台补齐。所有 POST、PUT、PATCH、DELETE 都问 judge；watch 的 revision 改变后更新页面范围，空 watch 也不会放行写方法。
+
+1. **先判定**：fetch / XHR 在 MAIN world 挂起；原生 submit 事件在隔离世界拦下，程序直接调用 form.submit 也进入判定。每次判定重查名单、CDP、任务期限和当前在场。
+2. **后 Mock**：allow 后才取 Mock 候选并执行；批准绑定任务批次和原截止时间，进入 Mock 与原生发送前重查。延迟透传期间取消、到期、登录接管或开启 CDP 会撤销尚未发送的许可；deny、断线、判定超时使 fetch reject / XHR error，原生表单不导航。被拒的请求不会进入 Mock。
+3. **最后采集**：录制与采样看到页面实际收到的响应，包括 Mock 后的正文。后台 webRequest 观察请求 expect，并在原文档离开后核对已发出的请求；不连接 debugger。
+
+任务内获准的 fetch 与异步 XHR 写请求都经 `hook-send.ts` 发送，Mock 透传也复用该入口。发送前登记并核对许可，网络使用 manual；收到重定向以原请求 id 和 epoch 报告完成错误，后台核对原文档后交任务结果。无任务保留页面原来的跳转行为。
+
+任务 XHR 用 fetch 发送后仍提供文本、JSON、ArrayBuffer、Blob、响应头和地址、2 → 3 → 4 状态与下载事件，保留 timeout、abort、withCredentials 和请求头。`open` 的显式用户名 / 密码、使用过 upload API 的实例、overrideMimeType、文档响应或 XML 文档正文无法可靠复现，批准后在进入 Mock 或网络前拒绝；本人手动请求不受该限制。
+
+MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
+
+原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成。旧页报错时，已关联网络或同址归属不明的请求都保留到核对结束；归属不明逐笔返回 gate / unverified，页面错误作为补充。
+
+原生入口前通过 `omem:gate-sending` → `omem-bridge:request-sending` 登记原请求，收到后台确认后重查许可再调用网络。仅登记发送入口的请求参与归属，仍在 Mock 中的批准不参与。后台用原 documentId、frameId、方法、URL 唯一关联 `onSendHeaders` 的 requestId，再按该编号核对响应头。
+
+| 原文档离开后的结果 | 任务处理 |
+| --- | --- |
+| 唯一关联，收到成功响应头 | 交回网络状态，继续下一步 |
+| 响应头为重定向或 HTTP 错误 | 交回原请求的失败，停下 |
+| 唯一关联但网络错误或 2.5 秒内未收到响应头 | 报告“已发出、结果未知”，停下 |
+| 已登记发送入口，但同址并发无法唯一对应或没有发送回执 | 报告“发送状态未核对”，停下 |
+| 尚在 Mock 中，未登记发送入口 | 文档离开撤销许可，报告“请求未发出”，停下 |
+
+这 2.5 秒仍受原任务期限限制。成功与失败回包都可附 `result.requests`，每条为 `{id,method,url,source:"webRequest"|"gate",outcome:"response"|"unknown"|"not_sent"|"unverified",status?}`，URL 遮盖后返回。`response` 只核对响应头，不代表旧文档收到正文或完成了 Mock 后处理。
+
+pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒）。每 400 毫秒读取待审批；该项消失后携原 askId 和原请求复判，只有 allow 才发。侧边栏回答走现有 asks/answer，不另建审批。
+
+### 两种页面钩子入口
+
+`page-hook.ts` 是已授权站点的 MAIN 入口，与 `page-bridge.ts` 成对注入。`page-hook-observer.ts` 供 DevTools 在没有站点授权时经 inspectedWindow.eval 补注入。两者共用 `hook-install.ts` 的请求包装、Mock 与采集，不复制实现。
+
+| 入口 | 写请求握手 | 作用 |
+| --- | --- | --- |
+| 已授权站点的任务入口 | 等后台返回真实 documentId，最多 7 秒；失败不发送 | 初始化 POST 也先判定；无任务确认后走原流程 |
+| DevTools 调用栈观察入口 | 无隔离桥，不建立握手等待 | 手动 fetch、异步和同步 XHR POST 正常送达，零 judge |
+| 观察入口后续接入任务 | 先升级为握手模式，再同步真实文档 | 已有请求包装复用；面板重复注入只补 ready，不能解除握手 |
+
+`PageHookApi.requireBridge()` 只能收紧模式，不接受任务身份或站点范围。角色、名单、期限和批准仍由隔离桥向后台查询。收到真实文档状态同样会收紧模式。
+
+### 操作窗口与恢复
+
+- **窗口**：任务开始准备页面时起，到最后一步完成后 2,500 毫秒。窗口内已登记的请求在判定后继续跟踪到 Mock 和发送完成，受整个任务期限约束。失败、取消、本人停下立即撤掉未发送的请求。窗口结束后不再拦本人手动请求。
+- **本地网络闸**：任务标签页临时 DNR session 规则挡住名单外主机。导航初期先挡写方法，后台以 sender.documentId 绑定具体文档的握手后解除启动保护。MAIN 写请求等待该状态最多 7 秒；默认 inactive 不解除等待。进入 Mock 和原生发送前检查同一文档及任务，范围变化失败；被挡的请求会使任务停止并报告。没有任务的标签页不装这些规则。
+- **接管**：登录或验证码期间移除该任务的钩子范围和临时网络规则，本人可以登录。继续时重新准备。暂停仍保留范围并挂住新请求；停下拒绝未发请求。
+- **重启**：session 的 lease 在 worker 恢复时撤销，遗留 DNR 规则清除；运行中的任务回报中断，避免再次点击或提交。
+- **CDP**：开启时拒绝所有助手任务，提示“CDP 开着时助手的写请求判定未实现，任务拒绝执行”。不自动开启 CDP。关闭后新任务才可执行。既有 Mock / 录制仍保留页面钩子采集响应；助手判定不获得任务范围，不参与 CDP 模式的请求。
+
+### 已知边界
+
+- **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
+- **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
+- **界面接线**：「操作」页尚未实现，应呈现任务步骤、pending、登录接管、在场三项依据和最近 50 条。管理页“助手操作浏览器的功能上线后生效”由界面任务改。回放任务 kind 尚未接入。
+- **权限变化**：新增 idle，用于一分钟内的活动状态；alarms 已有。升级扩展时 Chrome 可能提示新增权限。

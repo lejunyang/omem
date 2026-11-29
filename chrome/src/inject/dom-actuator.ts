@@ -1,0 +1,111 @@
+import type { ActuatorStep } from "../shared/bridge-protocol.ts";
+import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
+import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { REDACTED } from "../shared/recording.ts";
+import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
+import { candidate, locate, pageText, protectedElement, visible } from "./actuator-dom.ts";
+import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
+
+const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number) => Promise<DomReply> };
+if (!target.__omemActuator) {
+  const overlay = createOverlay({ name: "omem-actuator" });
+  let mark: FollowHandle | undefined;
+  let restoreCapture: (() => void) | undefined;
+  const highlight = (element: Element, text: string) => { mark?.destroy(); mark = highlightElement(overlay, element, text); };
+  function login() {
+    const matches = LOGIN_RULES.map(rule => ({ rule, element: [...document.querySelectorAll(rule.selector)].find(visible) }));
+    const found = matches.find(item => item.element);
+    if (!found?.element) return;
+    const reason = loginReason({ visibleRules: [found.rule.id], url: location.href, sites: [] })!;
+    highlight(found.element, `等本人处理：${reason}`);
+    return { reason, css: candidate(found.element).css };
+  }
+  function extract(selectors: Record<string, string>) {
+    return Object.fromEntries(Object.entries(selectors).slice(0, 50).map(([key, css]) => [key,
+      [...document.querySelectorAll(css)].filter(visible).slice(0, 100).map(el => protectedElement(el) ? REDACTED : pageText(el as HTMLElement).slice(0, 2000))]));
+  }
+  function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
+    const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    // 绕过 React 安装的实例 setter，让原生值变化被它的 input 跟踪器发现；Vue 同时收到 input 和 change。
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: value }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function pressKey(element: HTMLElement, value: string) {
+    const parts = value.split("+"); const key = parts.pop()!;
+    const modifiers = { ctrlKey: parts.includes("Control"), metaKey: parts.includes("Meta"), shiftKey: parts.includes("Shift"), altKey: parts.includes("Alt") };
+    element.focus();
+    const proceed = element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }));
+    if (proceed) {
+      element.dispatchEvent(new KeyboardEvent("keypress", { key, bubbles: true, cancelable: true, ...modifiers }));
+      if (key === "Enter") {
+        if (element instanceof HTMLInputElement && element.form) element.form.requestSubmit();
+        else if (element instanceof HTMLButtonElement || element instanceof HTMLAnchorElement) element.click();
+      } else if (key === "Tab") {
+        const focusable = [...document.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,[tabindex="0"]')].filter(visible);
+        focusable[(focusable.indexOf(element) + (modifiers.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus();
+      } else if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        if ((modifiers.ctrlKey || modifiers.metaKey) && key.toLowerCase() === "a") element.select();
+        else if (!modifiers.ctrlKey && !modifiers.metaKey && ["Backspace", "Delete"].includes(key)) {
+          const start = element.selectionStart ?? element.value.length; const end = element.selectionEnd ?? start;
+          setValue(element, element.value.slice(0, start === end && key === "Backspace" ? Math.max(0, start - 1) : start) + element.value.slice(start === end && key === "Delete" ? end + 1 : end));
+        }
+      }
+    }
+    element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...modifiers }));
+  }
+  function step(input: ActuatorStep): DomReply {
+    if (input.action === "extract") return { ok: true, data: extract(input.extract ?? {}) };
+    const found = locate(document, input.locator ?? {});
+    if (found.reason) return { ok: false, reason: found.reason, candidates: found.candidates, error: found.reason === "ambiguous" ? "对上多个元素，请收窄定位" : "找不到要操作的元素" };
+    const el = found.element;
+    if (el instanceof HTMLIFrameElement || (el instanceof HTMLInputElement && el.type === "file"))
+      return { ok: false, reason: "cdp", error: "此操作需要开启 CDP 增强；当前助手的 CDP 写请求判定尚未实现" };
+    if (!(el instanceof HTMLElement)) return { ok: false, reason: "unsupported", error: "这个元素不支持内容脚本操作" };
+    if (el.matches(":disabled,[aria-disabled=true]")) return { ok: false, reason: "disabled", error: "元素当前不可操作" };
+    highlight(el, input.description);
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (input.action === "click") { el.focus(); el.click(); }
+    else if (input.action === "fill") {
+      el.focus();
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) setValue(el, input.value ?? "");
+      else if (el.isContentEditable) { el.textContent = input.value ?? ""; el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: input.value })); el.dispatchEvent(new Event("change", { bubbles: true })); }
+      else return { ok: false, reason: "unsupported", error: "元素不是可填写的输入框" };
+    } else if (input.action === "select_option") {
+      if (!(el instanceof HTMLSelectElement)) return { ok: false, reason: "unsupported", error: "请定位原生下拉框，定制下拉框用点击步骤" };
+      const options = [...el.options].filter(o => o.value === input.value || o.label === input.value);
+      if (options.length !== 1) return { ok: false, reason: options.length ? "ambiguous" : "missing", error: "下拉选项不唯一或不存在" };
+      setValue(el, options[0]!.value);
+    } else if (input.action === "press_key") pressKey(el, input.value ?? "Enter");
+    else if (input.action !== "wait_for") return { ok: false, reason: "unsupported", error: "内容脚本不支持这一步" };
+    return { ok: true };
+  }
+  target.__omemActuator = async (command, sites, expectedUrl, expiresAt) => {
+    try {
+      if (command.kind === "clear") { mark?.destroy(); overlay.unmount(); return { ok: true }; }
+      if (command.kind === "capture-restore") { restoreCapture?.(); restoreCapture = undefined; return { ok: true }; }
+      if (Date.now() >= expiresAt) return { ok: false, reason: "timeout", error: "步骤已超时，未执行" };
+      if (!matchesAnyHost(sites, location.href)) return { ok: false, reason: "site", error: "当前页面不在允许助手使用的站点名单里" };
+      if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
+      if (command.kind === "capture-hide") {
+        const originals: { el: HTMLElement; value: string; priority: string }[] = [];
+        for (const el of document.querySelectorAll<HTMLElement>("body *")) if (visible(el) && (protectedElement(el) || el.tagName === "IFRAME" || (!el.children.length && redactPageText(el.innerText ?? "") !== (el.innerText ?? "")))) {
+          originals.push({ el, value: el.style.getPropertyValue("visibility"), priority: el.style.getPropertyPriority("visibility") });
+          el.style.setProperty("visibility", "hidden", "important");
+        }
+        const restore = await overlay.hideForCapture();
+        restoreCapture = () => { restore(); for (const { el, value, priority } of originals) el.style.setProperty("visibility", value, priority); };
+        return { ok: true };
+      }
+      const blocked = login();
+      if (blocked) return { ok: false, reason: "login", login: blocked, error: blocked.reason };
+      if (command.kind === "inspect") return { ok: true };
+      if (command.kind === "read") {
+        const page = paginateBrowserText(pageText(document.body), command.start, command.limit);
+        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors) }) };
+      }
+      return step(command.step);
+    } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
+  };
+}

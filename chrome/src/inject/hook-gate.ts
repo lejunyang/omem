@@ -1,0 +1,181 @@
+import { gateForm, submitGateForm } from "./gate-form.ts";
+import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import type { BridgeRequest } from "../shared/bridge-protocol.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { needsBridgeJudge } from "../shared/bridge-state.ts";
+
+export interface GatePermit { assert(): void; sending(): Promise<void>; release(error?: unknown): void }
+export type HookGate = ReturnType<typeof createHookGate>;
+/** 无任务直接返回 undefined，不发事件、不读请求体、不建立等待。 */
+export function createHookGate(mode: "bridge" | "observer" = "bridge") {
+  let bridgeRequired = mode === "bridge";
+  let state = inactiveGate();
+  const permits = new Set<{ epoch: string; revoke(): void }>();
+  const readyWaiters = new Set<() => void>();
+  const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
+  // 离开的文档可能进 BFCache；恢复旧页面也不能继续使用离开前尚未发送的许可。
+  window.addEventListener("pagehide", () => {
+    state = { ...state, active: false };
+    for (const permit of permits) permit.revoke();
+    for (const wait of pending.values()) wait.done(false, "原文档已离开，请求未发送");
+  });
+  document.addEventListener(GATE_STATE, event => {
+    const raw = (event as CustomEvent).detail;
+    if (typeof raw !== "string" || raw.length > 100_000) return;
+    try {
+      const next = JSON.parse(raw) as HookGateState;
+      if (typeof next.active !== "boolean" || !Array.isArray(next.sites) || !next.watch || !Array.isArray(next.watch.watch) ||
+        (next.documentId !== undefined && (typeof next.documentId !== "string" || next.documentId.length > 128))) return;
+      const changedDocument = next.documentId !== state.documentId;
+      state = next;
+      if (next.documentId) bridgeRequired = true;
+      if (next.documentId) for (const done of readyWaiters) done();
+      for (const permit of permits) if (changedDocument || !next.active || permit.epoch !== next.epoch) permit.revoke();
+      for (const wait of pending.values()) if (changedDocument || !next.active || wait.epoch !== next.epoch) wait.done(false, "任务已停止，请求未发送");
+    } catch { /* 畸形页面事件不会启动任何动作。 */ }
+  });
+  const reply = (event: Event) => {
+    const raw = (event as CustomEvent).detail;
+    if (typeof raw !== "string" || raw.length > 4000) return;
+    try {
+      const v = JSON.parse(raw);
+      if (typeof v.id === "string" && typeof v.ok === "boolean") pending.get(v.id)?.done(v.ok, typeof v.error === "string" ? v.error : undefined);
+    } catch { /* 回复也是页面可见的 JSON，不执行其中的内容。 */ }
+  };
+  document.addEventListener(GATE_REPLY, reply);
+  document.addEventListener(GATE_SEND_REPLY, reply);
+  function active() { return state.active; }
+  function initialized() { return !bridgeRequired || !!state.documentId; }
+  /** 任务入口只收紧模式，DevTools 重新注入不能解除已有的握手要求。 */
+  function requireBridge() { bridgeRequired = true; }
+  /** 未握手的文档不能把默认 inactive 当成本人手动请求；读取仍沿用原流程。 */
+  function ready(method: string, signal?: AbortSignal | null): Promise<void> | undefined {
+    if (initialized() || !/^(POST|PUT|PATCH|DELETE)$/.test(method)) return;
+    return new Promise((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        clearTimeout(timer); readyWaiters.delete(done); signal?.removeEventListener("abort", stop);
+        if (error) reject(error); else resolve();
+      };
+      const done = () => finish(); const stop = () => finish(signal!.reason);
+      const timer = setTimeout(() => finish(new Error("页面握手超时，请求未发送")), 7000);
+      readyWaiters.add(done); signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) stop();
+    });
+  }
+  /** 取正文、等待 Mock 时范围可能改变；无许可的旧请求同样不能借新任务发送。 */
+  function scope() {
+    const { active, epoch, documentId } = state;
+    const requiresHandshake = bridgeRequired;
+    return { assert() {
+      if (requiresHandshake !== bridgeRequired || active !== state.active || epoch !== state.epoch || documentId !== state.documentId) throw new Error("页面或任务范围已变化，请求未发送");
+    } };
+  }
+  function needed(method: string, url: string) {
+    return active() && (!matchesAnyHost(state.sites, url) || needsBridgeJudge(method, url, state.watch));
+  }
+  function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<GatePermit> | undefined {
+    if (!needed(request.method, request.url)) return;
+    if (Date.now() >= state.expiresAt) return Promise.reject(new Error("浏览器任务已超时，请求未发送"));
+    const id = crypto.randomUUID(); const epoch = state.epoch; const expiresAt = state.expiresAt;
+    // 批准只属于这次任务；Mock 的延迟不能把它变成脱离任务的发送许可。
+    let revoked = false;
+    let released = false;
+    const held = { epoch, revoke() { revoked = true; } };
+    permits.add(held);
+    const permit: GatePermit = {
+      assert() {
+        signal?.throwIfAborted();
+        if (revoked || !state.active || state.epoch !== epoch) throw new Error("任务已停止，请求未发送");
+        if (Date.now() >= Math.min(expiresAt, state.expiresAt)) throw new Error("浏览器任务已超时，请求未发送");
+        if (!matchesAnyHost(state.sites, request.url)) throw new Error("请求不在允许的站点名单里，未发送");
+      },
+      async sending() {
+        permit.assert();
+        // 先登记实际发送入口再调用原生网络，避免 webRequest 抢在页面消息前到达。
+        await new Promise<void>((resolve, reject) => {
+          const done = (ok: boolean, error?: string) => {
+            clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
+            if (ok) resolve(); else reject(new Error(error ?? "发送入口未确认，请求未发送"));
+          };
+          const stop = () => done(false, "写请求已取消，未发送");
+          const timer = setTimeout(() => done(false, "发送入口确认超时，请求未发送"), Math.max(0, Math.min(7000, expiresAt - Date.now())));
+          pending.set(id, { epoch, done }); signal?.addEventListener("abort", stop, { once: true });
+          if (signal?.aborted) return stop();
+          document.dispatchEvent(new CustomEvent(GATE_SENDING, { detail: JSON.stringify({ id, epoch }) }));
+        });
+        permit.assert();
+      },
+      release(error) {
+        if (released) return;
+        released = true; permits.delete(held);
+        document.dispatchEvent(new CustomEvent(GATE_COMPLETE, { detail: JSON.stringify({ id, epoch, ok: error === undefined,
+          ...(error !== undefined && { error: (error instanceof Error ? error.message : String(error)).slice(0, 2000) }) }) }));
+      },
+    };
+    return new Promise((resolve, reject) => {
+      const done = (ok: boolean, error?: string) => {
+        clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
+        try {
+          if (!ok) throw new Error(error ?? "写请求已停止，未发送");
+          permit.assert(); resolve(permit);
+        } catch (error) { permit.release(error); reject(error); }
+      };
+      const stop = () => done(false, "写请求已取消，未发送");
+      const timer = setTimeout(() => done(false, "等不到 omem 判定，请求未发送"), Math.max(0, state.expiresAt - Date.now()));
+      pending.set(id, { epoch, done });
+      signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) return stop();
+      document.dispatchEvent(new CustomEvent(GATE_REQUEST, { detail: JSON.stringify({ ...request, id, epoch }) }));
+    });
+  }
+  function observed(method: string, url: string, status: number, at: number) {
+    if (!active()) return;
+    document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
+  }
+  const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
+  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported };
+}
+
+/** 有界地取得 JSON / 表单文本；文件和二进制标记为不完整，交给宿主按缺正文处理。 */
+export async function gateBody(body: BodyInit | Document | null | undefined): Promise<{ body?: string; bodyTruncated?: boolean }> {
+  if (body == null) return {};
+  let text: string;
+  if (typeof body === "string") text = body;
+  else if (body instanceof URLSearchParams) text = body.toString();
+  else if (body instanceof FormData) {
+    if ([...body.values()].some(v => typeof v !== "string")) return { bodyTruncated: true };
+    text = new URLSearchParams([...body] as [string, string][]).toString();
+  } else return { bodyTruncated: true };
+  return { body: text.slice(0, 65536), ...(text.length > 65536 && { bodyTruncated: true }) };
+}
+
+/** 程序直接 form.submit 不发 submit 事件，必须在 MAIN world 补同一个判定入口。 */
+export function patchDirectSubmit(gate: HookGate) {
+  const native = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    const method = this.method.toUpperCase(); const url = this.action;
+    if (!gate.initialized() && /^(POST|PUT|PATCH|DELETE)$/.test(method)) {
+      const form = this;
+      void gate.ready(method)!.then(() => HTMLFormElement.prototype.submit.call(form))
+        .catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+      return;
+    }
+    if (!gate.needed(method, url)) return native.call(this);
+    const form = this; const value = gateForm(form);
+    if (value.file || (value.target && value.target !== "_self")) { gate.unsupported("form"); return; }
+    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType })!.then(permit => {
+      try {
+        permit?.assert();
+        if (JSON.stringify(gateForm(form)) !== JSON.stringify(value)) throw new Error("审批期间表单已变化，请重新提交");
+        submitGateForm(form, value, null, native);
+      } catch (error) { permit?.release(error); throw error; }
+      finally { permit?.release(); }
+    }).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+  };
+  // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
+  const beacon = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = (url, data) => {
+    if (gate.active()) { gate.unsupported("beacon"); return false; }
+    return beacon(url, data);
+  };
+}

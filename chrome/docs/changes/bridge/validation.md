@@ -1,0 +1,123 @@
+# 验证记录
+
+## 任务异步 XHR 的重定向与响应语义（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、75 文件 534 项单测、构建通过，零失败、零跳过。首跑在移除原生分支中已不可能存在的许可调用后通过；发送入口六项单测覆盖发送确认期间撤销、四种写方法的跳转与无任务参数保留。
+- **定向浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-redirect.e2e.test.ts bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/XHR重定向与语义.json"`：2 文件 16 项通过，零失败、零跳过。fetch、普通 XHR 与 Mock 透传 XHR 分别测试立即及延迟 4 秒的 307 / 308，原地址一次、新地址零收件、原任务失败；无任务仍正常跟随。文本 / JSON / ArrayBuffer / Blob、响应头、下载事件、页面凭据、请求头、实例复用、timeout、abort 与五种不支持语义的发送前拒绝通过。完整回归另检查 Mock 的实际命中记录。
+- **完整浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/扩展完整回归.json"`：31 文件 83 项通过，零失败、零跳过，耗时 462 秒。包括原有 71 项、新增 XHR 重定向与语义，以及合并后 fetch / XHR 六种撤销零收件、同址并发换页、单笔换页、Mock / 录制 / 判定共存、真实 omem 接口和 worker 恢复。
+- **独立拒绝条件**：`pnpm --filter omem-chrome run test:e2e -- bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/XHR独立拒绝条件回归.json"`：1 文件 4 项通过，零失败、零跳过。五种拒绝项各用新实例，避免前一个 upload 标记掩盖其余条件；响应类型仍复用实例核对清理。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 90 项通过，零失败、零跳过。
+- **边界**：任务内使用过 upload API 的 XHR 实例、open 显式凭据、overrideMimeType、文档响应和 XML 文档正文直接拒绝；页面普通异步 XHR 及 Mock 透传共享取消和重定向保护。操作窗口仍为任务全程加最后一步后的 2.5 秒，CDP 开启拒绝任务。没有新增权限、消息或 storage 键；真实账号、日常浏览器和 Windows 未验，根目录全量测试按交办要求未跑。
+
+## 同址歧义请求保留完成错误（2026-11-30）
+
+- **失败复现**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/歧义完成错误修复前.json"`：11 通过、2 失败。旧页错误早于、晚于 documentLeft 都提前清空两笔歧义记录。
+- **生命周期单测**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/shared/bridge-hook.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/生命周期回归.json"`：4 文件 33 项通过，零失败、零跳过。包含原有 31 项和新增两种错误顺序。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 528 项单测、构建通过，零失败、零跳过。
+- **保护回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts bridge-delayed-write.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/同步后保护回归.json"`：10 通过、1 失败，单笔无响应用例等待超时。随后 `pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/换页保护重跑.json"` 原样重跑，3 项通过。六种取消 / CDP / 到期均零收件，同址 Mock 中备注未发出、单笔换页成功与未知均通过。未为超时调整代码或用例。
+- **既有完整回归**：上一轮 30 文件 71 项结果仍见下节 T12 记录；本项未重跑扩展全套，完整回归在 XHR 重定向修改完成后执行。
+
+## T12 分开任务握手与 DevTools 观察入口（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 526 项单测、构建通过，0 失败、0 跳过。观察模式不建立等待；升级收紧模式，同时使尚未发送的旧观察请求范围失效。任务握手、超时和文档变化的测试保留。
+- **定向浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- bridge-observer.e2e.test.ts bridge-initialize.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/双入口握手回归通过.json"`：2 文件 7 项通过，0 失败、0 跳过。手动 fetch、异步和同步 XHR POST 在五秒内正常收件，零 judge，调用栈仍可读；同一文档接入任务后先 judge 再发送。原有两种状态 / Mock 配置顺序下的导航、新开页及手动初始化均通过。
+- **完整浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/扩展完整回归.json"`：30 文件 71 项通过，0 失败、0 跳过；用时 378 秒。包括 Mock / 录制 / 判定共存、真实 omem 接口、worker 恢复、T10 逐笔发送与撤销、T12 初始化与观察入口。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。宿主代码在两项修改期间保持相同，未重复全量测试。
+- **测试环境**：无头 Chromium 加载真实 panel.html；仅 inspectedWindow API 用 Playwright 转发作为替身。启动器的截图权限覆盖全部站点，因此测试移除 MAIN / ISOLATED 自动注册脚本，复现未授权站点只有面板补注入的入口；用完恢复注册。没有改扩展的正式权限或注册逻辑。
+- **首跑失败**：6 项通过、1 项失败。三种手动 POST 都正常，后续任务未给步骤说明，触发既有高亮入口的 replace 错误；补齐测试任务的步骤说明后，原样重跑 7 项通过。
+
+## T10 逐笔发送与响应归属（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 525 项单测、构建通过，0 失败、0 跳过。
+- **浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts bridge-delayed-write.e2e.test.ts bridge-redirect.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/逐笔发送与撤销回归通过.json"`：3 文件 15 项通过，0 失败、0 跳过。两笔同址按 GraphQL 操作名选不同透传后改延迟，双方都获批后订单实际送达、页面换到列表。6.5 秒后收件仍只有订单；回包订单为 webRequest / response / 200，备注为 gate / not_sent。单笔换页成功与未知、六种撤销零收件、单步延迟保存和四种重定向均通过。
+- **首跑失败**：同一命令首次 11 通过、4 失败。新增假服务收件记录只解析 JSON，使重定向后的普通表单正文返回 500；改为网站写入口同时接受 JSON 和文本后，原样重跑全部通过。任务的判定和发送逻辑没有为该失败另加分支。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **范围**：假服务、真实扩展构建和隔离的无头 Chromium。根目录全量测试、真实账号、日常浏览器与锁屏未运行。
+
+## 保存后换文档的原请求结果（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 521 项单测、构建通过，0 失败、0 跳过。含原文档与网络编号匹配、未知结果、同址并发歧义、HTTP 错误、旧页先报 fetch 错误及 pagehide 撤销许可。
+- **换文档浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/保存后换文档回归.json"`：1 文件 2 项通过。站点先记录 POST 收件，页面在响应头返回前跳回列表；可核对 200 时继续读取列表，6 秒后才返回响应头时约 3 秒交回“已发出、结果未知”，后续提取没有执行。
+- **首次失败及修正**：首跑两项均在旧页面先报 `Failed to fetch` 后提前结束。保留该请求并按浏览器结果核对后，原样重跑两项通过；没有延长等待时限。
+- **原保护回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts bridge-redirect.e2e.test.ts bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/保存与撤销重定向回归.json"`：3 文件 13 项通过，0 失败、0 跳过。六种撤销仍零收件，fetch / XHR 单步 4 秒保存成功；立即与慢返回 307/308 仍交回原任务错误。
+- **完整浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/换文档后完整浏览器回归.json"`：29 文件 69 项通过，0 失败、0 跳过。包含共用钩子的 Mock、录制和登录态，真实 omem 的审批及 worker 恢复；对话使用假 ACP，浏览器为隔离的无头 Chromium。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **结果边界**：换文档后只核对响应头，旧页面收到正文和 Mock 后处理的结果不可取得。无法唯一关联、网络失败或离开后 2.5 秒内无响应头时交回未知。Windows、真实站点和 BFCache 的浏览器恢复未跑；BFCache 许可撤销有单测。T12 仅补注入 MAIN 的评审问题按要求留到下一轮回退重做。
+
+## 慢返回重定向与请求完成回归（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 513 项单测、类型和构建通过，0 失败、0 跳过。
+- **全套浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T11/完整浏览器回归.json"`：28 文件 67 项通过，0 失败、0 跳过。包括单步保存、立即及延迟 4 秒的 307/308、表单、XHR、Mock 与录制、真实 omem 的审批及 worker 恢复。
+- **慢返回断言**：保存只有一个点击，无请求预期。响应头返回前原任务没有结果；随后任务返回重定向错误，新地址零收件。同文档任务结束后手动请求正常跟随，judge 不增加。
+- **待后续验证**：评审新增的“未授权站点经 DevTools 仅补注入 MAIN 钩子”场景未包含在本轮测试中；T12 按要求下一轮先回退再重做。
+
+## 正常收尾等待保存请求完成（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 512 项单测、类型和构建通过。随后补入完成事件形状校验，`pnpm --filter omem-chrome exec vitest run src/shared/bridge-hook.test.ts --maxWorkers=2`：1 文件 3 项通过。
+- **生命周期单测**：`pnpm --filter omem-chrome exec vitest run src/background/bridge-requests.test.ts src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/shared/bridge-hook.test.ts --maxWorkers=2`：4 文件 17 项通过，覆盖许可与完成分开、原文档匹配、错误结果、取消与迟到完成。
+- **浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/请求完成与撤销回归.json"`：1 文件 8 项通过，0 失败、0 跳过。单步保存的 fetch / XHR 均使用 4 秒延迟的透传后改，网站收件先于任务成功；取消、CDP、到期的六项仍无写入。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+
+## 本轮扩展整体回归（2026-11-29）
+
+- **全套 e2e**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/扩展全套浏览器回归.json"`：28 文件 63 项通过，0 失败、0 跳过。报告交作运行产物。
+- **覆盖**：通道、初始化写请求、延迟透传、站内重定向，及 Mock、录制、侧边栏、DevTools、popup、登录态和真实 omem 接口。真实 omem 对话使用假 ACP，浏览器为隔离的无头测试 Chromium。
+- **最后两处检查的补验**：全套后补上后台确认失败校验和表单等待期间的范围校验。`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/inject/page-bridge.test.ts --maxWorkers=2`：3 文件 13 项通过；`pnpm --filter omem-chrome run check`：73 文件 509 项单测、类型与构建通过。
+- **最终相关 e2e**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts bridge-initialize.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/最终相关浏览器回归.json"`：初始化 6 项通过，通道 1 项失败。
+- **导航恢复用例**：通道单独重跑仍在名单外登录接管时遇到导航中断，测试需等 Chromium 的失败导航提交与加载完成后再返回页面。修正等待条件后，`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/通道导航修正回归.json"`：1 文件 1 项通过。站点拦截与恢复断言保留。
+
+## 新文档的初始化写请求（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、73 文件 509 项单测、构建通过，0 失败、0 跳过。
+- **握手单测**：`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts src/inject/gate-bridge.test.ts src/inject/page-bridge.test.ts --maxWorkers=2`：3 文件 13 项通过。覆盖默认 inactive 不解锁、握手超时与取消、文档切换使旧许可和旧范围失效、后台确认后才下发 MAIN 状态，确认失败不下发可发送状态。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-initialize.e2e.test.ts`：1 文件 6 项通过。页面在头部立即发普通 POST，延迟交付真实的状态与 Mock 消息，分别控制谁先返回；导航和新开页的服务器事件均为 judge → write，无任务初始化只有 write。
+- **接口变化**：仅扩展内部 hook-state / hook-ready 增加 documentId；来自 Chrome sender，和任务批次一起核对。没有新增权限或 storage 键。初始握手等待最多 7 秒，同步 XHR 无法等待时明确失败。
+
+## 页面写请求重定向（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 503 项单测、构建通过，0 失败、0 跳过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-redirect.e2e.test.ts`：1 文件 2 项通过。307 / 308 分别只发送到获准入口，交回重定向错误；同文档任务结束后手动 POST 正常跟随，新地址收到请求且 judge 不增加。
+- **实现边界**：获准 fetch 写请求的所有重定向都停止。浏览器 manual 返回的 opaqueredirect 不暴露 Location，助手需按页面现场另发请求；无任务保留原参数。
+
+## 延迟透传的批准范围（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 502 项单测、构建通过。追加原截止时间用例后，`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts --maxWorkers=2`：1 文件 6 项通过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts`：1 文件 6 项通过，0 失败、0 跳过。fetch 与 XHR 获批后分别取消、开启 CDP、等到期；4 秒延迟结束后站点均未收到写请求。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **修正的测试数据**：首次六项均在点击前失败，步骤缺少 description；补齐测试步骤后六项通过。未按偶发超时处理。
+
+## 2026-11-29
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、70 个单测文件 462 项、构建通过。
+- **判定与恢复定向单测**：`pnpm --filter omem-chrome exec vitest run src/shared/bridge-state.test.ts src/shared/bridge-hook.test.ts src/background/bridge-client.test.ts src/background/bridge-judgment.test.ts src/inject/hook-gate.test.ts src/inject/page-bridge.test.ts --maxWorkers=2`：6 文件 19 项通过。
+- **新增浏览器集成**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts bridge-real.e2e.test.ts`：2 文件 2 项通过。一个假服务场景覆盖通道、名单、执行、审批、恢复和共存；另一个起真实 omem 验证登记、待审批、批准与原请求复判，固定使用 fake ACP。
+- **全套扩展 e2e**：`pnpm --filter omem-chrome run test:e2e`：23 文件 50 项通过，0 失败、0 跳过。涵盖原有 21 文件及新增 2 文件。
+- **写路径补验**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts`：1 文件 1 项通过。全套通过后补入 XHR 拒绝、表单 pending 后批准 / 拒绝、超时与断线，以及 browser_fetch pending 后批准，再运行完整通道场景验证。
+- **正文分页**：`pnpm --filter omem-chrome exec vitest run src/shared/actuator.test.ts` 通过 11 项。长中文和 emoji 的分页结果经回包解析与通用限长后可拼回全文。`pnpm --filter omem-chrome run typecheck` 通过，`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts` 构建并通过 1 项。
+- **根目录类型**：`npm run typecheck` 通过。
+- **宿主回归**：`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/browser-bridge-http.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：实际存在的 8 文件 88 项通过。当前没有独立的 browser-bridge-http.test.ts，HTTP 验证在 browser-bridge.test.ts 中。未运行根目录全量测试。
+
+## 新标签页上的动作（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check` 通过；类型、72 个单测文件 493 项、构建通过，0 失败、0 跳过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/浏览器回归.json"`：1 文件 1 项通过，0 失败、0 跳过。假服务与隔离无头 Chromium 加载真实扩展。
+- **实际断言**：新后台页填写后 input 值为“订单 A”，受控输出的提取数据也是“订单 A”；单独在新后台页提取返回标题与列表文字；新前台页点击后提取到展开的详情。原有 open_tab / close_tab、写请求判定与新 Mock 共存用例继续通过。
+- **验证范围**：按修改项跑扩展检查与相关 e2e；根目录全量 `pnpm run check`、真实账号和日常浏览器未跑。
+
+## 元素预期歧义（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check` 通过；类型、72 个单测文件 493 项、构建通过，0 失败、0 跳过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/浏览器回归.json"`：1 文件 1 项通过，0 失败、0 跳过。假服务与隔离无头 Chromium 加载真实扩展。
+- **实际断言**：元素预期超时设为 15 秒，歧义在 5 秒内返回；reason 为 ambiguous，错误说明和两个完整候选与点击歧义一致；已完成的提取结果保留，停止位置为预期所在步骤，后续填写不执行。原有 missing 超时、新页动作与新 Mock 共存用例继续通过。
+- **验证范围**：按修改项跑扩展检查与相关 e2e；根目录全量 `pnpm run check`、真实账号和日常浏览器未跑。
+
+## 场景与边界
+
+- **纯函数**：在场三项、锁屏和后台页；管理页名单与默认端口、通配主机；定位优先级与歧义；密码 / OTP / 验证码 / 登录主机规则表；watch 范围；allow / deny / pending / 超时 / 断线 / 取消；队列、恢复；UTF-8 截断和遮盖；伪造页面材料剔除额外字段。
+- **无头浏览器**：空名单、登记和拒绝名单外目标；正文分页、选择器、截图；受控输入框；元素和请求 expect、失败现场与候选；后台开关页；fetch / XHR 允许与拒绝；fetch 失联、等待后批准与超时；原生表单允许、拒绝、审批后批准 / 拒绝、超时和失联；同源写请求与审批；无同源页的临时页；登录处理与名单外登录跳转的阻止和恢复、暂停、继续、停下和取消；worker 重启及去重；Mock 与录制、判定三者同时开启。
+- **尚待真机**：浏览器真实锁屏与侧边栏关闭时的在场变化、系统休眠后 alarm 恢复、真实站点的 React / Vue 版本差异、跨域 iframe 和文件选择。测试浏览器覆盖受控输入的原生 setter 语义，没有引入实际 React / Vue 网页依赖。
+- **界面**：未实现侧边栏「操作」页；消息、类型和长连接辅助函数已可使用。本轮只给已有提问加 browser 字段。
+
+浏览器首次缺少项目指定的 Chromium，使用项目的 `test:e2e:install-browser` 下载后验证，未装系统依赖。开发中的测试失败已修复：测试按钮误用了 document.write 名字、空页导航检查过早、扩展页面作为标签页时被拒绝、假 poll 未处理断开、Mock 测试的路径占位符写法。一次检查与 e2e 构建同时操作 dist 导致注入文件暂缺，改为串行构建后通过。
+
+首次全套 e2e 为 22 文件通过、1 文件失败：CDP 模式移除共用页面钩子后，既有 Mock 采样收不到正文。保留原有采集钩子、保持助手任务入口拒绝 CDP 后，先定向重跑 `mock-sets.e2e.test.ts bridge.e2e.test.ts bridge-real.e2e.test.ts`（3 文件 4 项通过），再跑上述全套（全部通过）。这次失败有明确原因，未归为偶发超时。

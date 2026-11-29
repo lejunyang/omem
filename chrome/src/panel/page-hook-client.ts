@@ -3,7 +3,7 @@ import { hookRequestKey, PAGE_HOOK_GLOBAL } from "../shared/page-hook-protocol";
 
 // 面板这一侧和页面钩子打交道：没授权的站点由这里用 inspectedWindow.eval 注入钩子、读调用栈和是不是 Mock 的。
 // Mock 集的内容不经这里下发：没授权的站点上页面钩子没有桥，Mock 集要先授权站点（侧边栏和 DevTools 的 Mock 页里有按钮）。
-// 已授权站点的钩子由内容脚本注入，这里重复注入是幂等的（钩子发现已安装就只补发 ready）。
+// 面板补注入只启用观察模式；已授权站点已有的任务钩子不降级，仍等待真实文档握手。
 
 let hookSource: Promise<string> | null = null;
 
@@ -16,7 +16,7 @@ function evalInInspected<T>(expression: string): Promise<T | undefined> {
 }
 
 export async function injectPageHook(): Promise<boolean> {
-  hookSource ??= fetch(chrome.runtime.getURL("inject/page-hook.js")).then((response) => response.text());
+  hookSource ??= fetch(chrome.runtime.getURL("inject/page-hook-observer.js")).then((response) => response.text());
   try {
     const source = await hookSource;
     await evalInInspected(`${source}\n;true`);
