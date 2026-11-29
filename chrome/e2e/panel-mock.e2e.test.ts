@@ -4,7 +4,7 @@ import type {
   CdpMockResponseRewriteScenarioResult,
   MockCancelDraftScenarioResult,
   MockJsonBodyScenarioResult,
-  MockPopupScenarioResult,
+  MockPanelScenarioResult,
   MockScriptScenarioResult
 } from "./browser-commands";
 
@@ -13,14 +13,15 @@ declare module "vitest/browser" {
     runCdpMockResponseRewriteScenario: (origin: string) => Promise<CdpMockResponseRewriteScenarioResult>;
     runMockCancelDraftScenario: () => Promise<MockCancelDraftScenarioResult>;
     runMockJsonBodyScenario: () => Promise<MockJsonBodyScenarioResult>;
-    runMockPopupScenario: () => Promise<MockPopupScenarioResult>;
+    runMockPanelScenario: () => Promise<MockPanelScenarioResult>;
     runMockScriptScenario: () => Promise<MockScriptScenarioResult>;
   }
 }
 
-describe("popup mock e2e", () => {
+// Mock 的编辑从 popup 搬到了 DevTools 的 omem 面板「Mock」页（popup 只剩总开关，见 popup.e2e.test.ts）。
+describe("DevTools Mock 页 e2e", () => {
   test("creates a mock group and confirms a persisted mock rule", async () => {
-    const result = await commands.runMockPopupScenario();
+    const result = await commands.runMockPanelScenario();
 
     expect(result).toMatchObject({
       groupName: "E2E Mock 组",

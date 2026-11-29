@@ -1,5 +1,8 @@
-import { watchMockChanges } from "../shared/mock-connection.ts";
+// DevTools 面板：先引 shared/ui 的 token 和底子，再引面板自己的版式（panel-pages.css）和还没搬完的旧样式（panel.css，Mock 页和请求表在用）。
+import "../shared/ui/base.css";
+import "./panel-pages.css";
 import "./panel.css";
+import { watchMockChanges } from "../shared/mock-connection.ts";
 import { createApp } from "vue";
 import App from "./App.vue";
 

@@ -15,8 +15,8 @@ export const DETAIL_TABS: Array<{ label: string; value: DetailTab }> = [
   { label: "Headers", value: "headers" },
   { label: "Payload", value: "payload" },
   { label: "Response", value: "response" },
-  { label: "Timing", value: "timing" },
-  { label: "Initiator", value: "initiator" }
+  { label: "耗时", value: "timing" },
+  { label: "调用栈", value: "initiator" }
 ];
 
 export const FILTER_FIELD_OPTIONS: Array<{ label: string; value: AdvancedFilterField; placeholder: string }> = [

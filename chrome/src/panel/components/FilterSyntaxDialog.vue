@@ -1,20 +1,21 @@
 <script setup lang="ts">
+import UiButton from "../../shared/ui/UiButton.vue";
 import { useInjectedPanelContext } from "../use-panel-context";
 
 const { filterExamples, showFilterSyntaxDialog, useFilterExample } = useInjectedPanelContext();
 </script>
 
 <template>
-  <div v-if="showFilterSyntaxDialog" class="dialog-backdrop" @click.self="showFilterSyntaxDialog = false">
-    <section class="dialog dialog-wide">
-      <header class="dialog-header">
-        <strong>高级筛选语法</strong>
-        <button class="button" type="button" @click="showFilterSyntaxDialog = false">关闭</button>
+  <div v-if="showFilterSyntaxDialog" class="pn-dialog-backdrop" @click.self="showFilterSyntaxDialog = false" @keydown.esc="showFilterSyntaxDialog = false">
+    <section class="pn-dialog is-wide" role="dialog" aria-modal="true" aria-label="筛选语法">
+      <header class="pn-dialog-head">
+        <strong>筛选语法</strong>
+        <UiButton size="sm" variant="ghost" icon="x" label="关闭" @click="showFilterSyntaxDialog = false" />
       </header>
 
-      <div class="filter-help dialog-filter-help">
+      <div class="filter-help">
         <section class="syntax-section">
-          <span>建议优先点击 <code>+</code> 按钮来可视化添加筛选条件。</span>
+          <span>不想记语法：点筛选框里的 <code>+</code> 一项项选。</span>
         </section>
 
         <section class="syntax-section">
