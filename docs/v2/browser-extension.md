@@ -358,9 +358,32 @@ interface WatchTask {
 
 ### 存在哪，谁来执行
 
-- **omem**：表 `mock_sets`（空间、名字、站点、仓库、内容、版本号）和 `mock_set_revisions`（每次保存留一版）。接口 `GET /api/mocks?site=`（这个站点上、调用者能读的空间里有哪些集）、`GET|PUT|POST|DELETE /api/mocks/:id`，保存带上一版的版本号，对不上就拒绝。读写权限跟着空间。
+- **omem**：`mock_sets` 存空间、名字、站点、仓库、完整内容、场景概要、revision、状态、更新人和时间，以及首次绑定的会话。每次保存写入 `mock_set_revisions`，保留最近 50 版。删除用状态标记。主机索引 `mock_set_sites` 随站点更新，按精确主机及各级 `*.` 后缀查找，可限定路径前缀。
+- **内容约定**：`content` 包含 `interfaces / dimensions / switches / flows / scenes` 五个数组。入口只收站内绝对路径或 HTTP(S) 地址。完整内容最多 2M 字符，单个响应体或补丁最多 256K 字符。字段、示例与引用见 [JSON Schema](../../skills/omem/references/mock-content.schema.json) 和[工具说明](../../skills/omem/references/mock.md)。
 - **扩展**：按站点取到集，编译成页面钩子能直接用的形状。当前场景、维度取值、流程走到哪、临时改的响应是标签页自己的运行状态，不存进集里。没连 omem 时扩展本地也能建集（IndexedDB），连上以后可以存到 omem。
 - **执行**：默认由页面钩子执行（匹配、变体、透传后改、延迟、流程）。CDP 开启时由 Fetch 域执行同一份编译结果。
+
+#### 扩展调用约定
+
+集的可编辑字段为 `name, sites, repo, content`。每个站点写 `{host, pathPrefix?}`，例如 `{"host":"*.example.test","pathPrefix":"/orders"}`。省略路径时按整个主机匹配。成员读取跟随空间，编辑、接受及拒绝提议需要该空间的 `sources.edit`。
+
+| 接口 | 请求与返回 |
+| --- | --- |
+| `GET /api/mocks?site=<hostname>&path=<pathname>` | 返回 `{sets}`。包含 id、space、name、sites、repo、revision 和场景 id/label。path 可省略。每页 100 项，下一页用末项 id 传 after。 |
+| `GET /api/mocks/:id` | 当前集，含完整 content、revision、updatedBy、updatedAt。 |
+| `POST /api/mocks` | 传 space 和可编辑字段，可带 note。返回 `{id,space,revision}`，从第 1 版起算。 |
+| `PUT /api/mocks/:id` | 传完整可编辑字段及 baseRevision，可带 note。保存成功返回新版本；旧版本返回 409 和 `{error,revision}`。 |
+| `DELETE /api/mocks/:id` | 删除后返回 `{ok:true}`，站点列表随即移除该集。 |
+| `GET /api/mocks/:id/revisions` | 返回 `{revisions}`，按版本倒序，每项含 revision、note、updatedBy、updatedAt。 |
+| `POST /api/mocks/:id/revert` | 传 `{revision,baseRevision}`。从指定历史版恢复完整内容和站点，另存为新版本。 |
+| `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。空数组表示未知，多个并列候选交给人或助手辨认。 |
+| `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 空间设置的 sites 数组含 host、可选 pathPrefix、environment（dev、staging、prod）和 repo（仓库空间 id）。PATCH 按现有设置合并。 |
+| `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
+| `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`。返回 `{conversationId,runId}`。 |
+| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，只列待处理的提议概要，支持 after。加 `?proposal=<pid>` 读单条，含逐项 changes 和套用后的完整 result。新建提议同样用预留集 id 查询。 |
+| `POST /api/mocks/:id/proposals/:pid/accept` 或 `…/reject` | 无请求体，返回处理状态。接受后附 revision；同一目标已有修改时返回 409，原提议仍待处理。拒绝只更新提议。 |
+
+订阅 `GET /api/events`（SSE）。`changed` 事件的 `entity="mock-set"` 表示重新读集或列表，`id` 是集 id。`entity="mock-proposal"` 带集 id、proposalId、spaceId 和 runId，收到后按提议 id 取预览。订阅可以在发起 assist 前建立，新建提议发来的集 id 此时也有效。站点绑定确认后有 `changed / space`。对话沿用现有的 `run`、`run-event` 和 `conversation` 事件。
 
 ### 这一页是哪个仓库的
 
@@ -388,8 +411,12 @@ interface WatchTask {
 侧边栏 Mock 页有一个输入框，例如“退款列表返回 3 条，其中一条是失败”。
 
 - **交给助手的**：这句话、页面地址、当前的集和场景、这一页最近的接口样本。`POST /api/mocks/assist` 起一轮对话，对话和这个集绑在一起，接着说就是接着改。
-- **助手的工具**（分组 `mock`）：`list_mock_sets`、`read_mock_set`、`propose_mock_change`。仓库对得上时照常用读代码的工具。助手不直接改集，`propose_mock_change` 交的是一份改动（加一个变体、给维度加一个取值、加一个场景），带依据。
+- **助手的工具**（分组 `mock`）：`list_mock_sets`、`read_mock_set`、`propose_mock_change` 和 `link_site`。仓库对得上时照常用读代码的工具。助手不直接改集，`propose_mock_change` 交的是一份改动（加一个变体、给维度加一个取值、加一个场景），带依据。
 - **本人看到的**：侧边栏里出现这份改动的差异，三个动作，“在这个标签页试试”（只改运行状态，页面刷新后立刻看到效果）、“存下来”（集多一个版本）、“不要”。试了不满意就接着说。
+
+样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续原会话，其他成员有各自的对话。
+
+`mock_proposals` 保存在本机，记录预留或已有的集 id、空间、基础版本、改动、目标变更前的摘要、试套结果、运行、会话和处理状态。接受前可用 result 在本标签页试用。若集的 revision 已变化，宿主核对每项改动的目标并在新版重新试套。集、版本和提议的接受在一个事务中保存。
 
 ### 页面自带 Mock 运行时的时候
 
