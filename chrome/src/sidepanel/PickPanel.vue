@@ -3,6 +3,11 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { clipForDemo } from "../shared/demo";
 import { buildClip } from "../shared/pick-clip";
 import type { PickStartMode } from "../shared/pick-messages";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiButtonGroup from "../shared/ui/UiButtonGroup.vue";
+import UiEmpty from "../shared/ui/UiEmpty.vue";
+import UiNotice from "../shared/ui/UiNotice.vue";
+import UiSkeleton from "../shared/ui/UiSkeleton.vue";
 import { imageForUpload } from "./image-data";
 import type { PageStatus } from "./pages";
 import PickComposer from "./PickComposer.vue";
@@ -11,8 +16,8 @@ import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
 import { usePick } from "./use-pick";
 
-// 侧边栏的「选择」页：开始选（元素 / 区域 / 可视区 / 整页）、记下的内容列表、输入框和发送。
-// 连接和空间由壳（SidepanelApp.vue）管，这里只读；演示中（shared/demo.ts）发送改成记进演示。
+// 侧边栏的「选择」页（设计稿 side-pick）：开始选（元素 / 区域 / 可视区 / 整页）、记下的内容列表，
+// 底部固定的输入框和发送。连接和空间由壳（SidepanelApp.vue）管，这里只读；演示中（shared/demo.ts）发送改成记进演示。
 
 const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
 const emit = defineEmits<{ status: [status: PageStatus] }>();
@@ -22,10 +27,10 @@ const demoCurrent = props.demo.current;
 const pick = usePick();
 const { items, loading, draft, draftLoaded, notice, needsPermission } = pick;
 
-// 导航上的数量角标
+// 导航上的数量角标（灰色：只是个数，不是要处理的事）
 watch(
   () => items.value.length,
-  (count) => emit("status", { count }),
+  (count) => emit("status", { count, tone: "muted" }),
   { immediate: true }
 );
 
@@ -50,11 +55,11 @@ const records = computed(() => items.value.map((item) => item.record));
 const citedCount = computed(() => new Set(draft.value.filter((segment) => segment.type === "ref").map((segment) => (segment as { id: string }).id)).size);
 const hasDraft = computed(() => draft.value.some((segment) => segment.type === "ref" || segment.text.trim()));
 
-const modes: Array<{ mode: PickStartMode; label: string; title: string }> = [
-  { mode: "element", label: "元素", title: "选中元素看样式、量间距（Alt+Shift+X）" },
-  { mode: "region", label: "区域", title: "框选一块区域截图" },
-  { mode: "viewport", label: "可视区", title: "截当前看到的部分" },
-  { mode: "page", label: "整页", title: "截整个页面" }
+const modes: Array<{ value: PickStartMode; label: string; title: string; icon: "select" | "region" | "viewport" | "fullpage"; testid: string }> = [
+  { value: "element", label: "元素", title: "选中元素看样式、量间距（Alt+Shift+X）", icon: "select", testid: "pick-start-element" },
+  { value: "region", label: "区域", title: "框选一块区域截图", icon: "region", testid: "pick-start-region" },
+  { value: "viewport", label: "可视区", title: "截当前看到的部分", icon: "viewport", testid: "pick-start-viewport" },
+  { value: "page", label: "整页", title: "截整个页面", icon: "fullpage", testid: "pick-start-page" }
 ];
 
 function toggle(id: string): void {
@@ -113,6 +118,8 @@ const sendHint = computed(() => {
   if (!omemSpace.value && !demoCurrent.value) return "这个账号没有可以写入的空间";
   return hasDraft.value ? "" : "先写点什么，或引用一条记下的内容";
 });
+/** 底部按钮左边那一句：有要提醒的先提醒，否则演示中写记进哪次演示、平时写引用了几条 */
+const footHint = computed(() => sendHint.value || (demoCurrent.value ? `指给助手看：记进演示「${demoCurrent.value.goal}」` : citedCount.value ? `引用 ${citedCount.value} 条` : ""));
 
 /** 问 omem：作为一条消息发到问答（新对话）；存为原件：存成一篇笔记。截图都会变成图片原件。 */
 async function send(mode: "ask" | "source" | "demo"): Promise<void> {
@@ -186,55 +193,61 @@ function time(value: number): string {
 </script>
 
 <template>
-  <div class="pick-page">
-    <div class="pick-start" role="group" aria-label="开始选择">
-      <span class="pick-start-label muted">在页面上选</span>
-      <button v-for="item in modes" :key="item.mode" class="button" type="button" :title="item.title" :data-testid="`pick-start-${item.mode}`" @click="pick.start(item.mode)">
-        {{ item.label }}
-      </button>
+  <div class="side-body">
+    <div class="side-scroll">
+      <UiButtonGroup :items="modes" aria-label="在页面上选" block @select="(mode) => pick.start(mode as PickStartMode)" />
+
+      <UiNotice v-if="notice" tone="warn" class="side-notice">
+        {{ notice }}
+        <template v-if="needsPermission" #actions>
+          <UiButton size="xs" @click="pick.grantAllSites()">授权所有网站</UiButton>
+        </template>
+      </UiNotice>
+
+      <section class="pick-list" aria-label="记下的内容">
+        <div v-if="items.length" class="side-ph">
+          <h2>记下的</h2>
+          <span class="ui-grow">{{ items.length }} 条</span>
+          <UiButton size="xs" :variant="confirmClear ? 'danger' : 'ghost'" @click="clearAll">{{ confirmClear ? "确认清空全部" : "清空" }}</UiButton>
+        </div>
+        <UiSkeleton v-if="loading" kind="row" :count="3" label="正在读记下的内容" />
+        <UiEmpty v-else-if="!items.length" icon="select" title="还没有选中的内容">
+          在页面上选元素、框区域或截整页，「记下」后会出现在这里，可以引用到下面的输入框发给 omem。
+          <template #actions>
+            <UiButton size="sm" variant="primary" @click="pick.start('element')">开始选择</UiButton>
+          </template>
+          <template #hint>快捷键 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> 开始选元素</template>
+        </UiEmpty>
+        <article
+          v-for="item in items"
+          v-else
+          :key="item.record.id"
+          class="record-card"
+          :data-record="item.record.id"
+          :class="{ 'is-open': expandedId === item.record.id, 'is-flash': flashId === item.record.id }"
+        >
+          <div class="record-row" role="button" tabindex="0" :aria-expanded="expandedId === item.record.id" @click="toggle(item.record.id)" @keydown.enter.space.self.prevent="toggle(item.record.id)">
+            <img class="record-thumb" :src="item.thumbUrl" alt="" />
+            <div class="record-meta">
+              <div class="record-name"><b>#{{ item.record.seq }}</b><span :title="item.record.title">{{ item.record.title }}</span></div>
+              <div class="record-sub">{{ host(item.record.pageUrl) }} · {{ time(item.record.createdAt) }}</div>
+              <div v-if="item.record.note" class="record-note-preview">{{ item.record.note }}</div>
+            </div>
+            <UiButton class="record-cite" size="xs" variant="ghost" title="引用到输入框" @click.stop="cite(item.record.id)">引用</UiButton>
+          </div>
+          <PickRecordDetail
+            v-if="expandedId === item.record.id"
+            :record="item.record"
+            :confirm-remove="confirmRemove === item.record.id"
+            @save-note="(note) => pick.saveNote(item.record.id, note)"
+            @cite="cite(item.record.id)"
+            @remove="remove(item.record.id)"
+          />
+        </article>
+      </section>
     </div>
 
-    <p v-if="notice" class="side-notice">
-      <span>{{ notice }}</span>
-      <button v-if="needsPermission" class="button" type="button" @click="pick.grantAllSites()">授权所有网站</button>
-    </p>
-
-    <section class="pick-list" aria-label="记下的内容">
-      <div v-if="loading" class="pick-skeleton" aria-hidden="true"><i /><i /><i /></div>
-      <div v-else-if="!items.length" class="pick-empty">
-        <strong>还没有选中的内容</strong>
-        <p>在页面上选元素、框区域或截整页，「记下」后会出现在这里。快捷键 Alt+Shift+X 开始选元素。</p>
-        <button class="button button-primary" type="button" @click="pick.start('element')">开始选择</button>
-      </div>
-      <article
-        v-for="item in items"
-        v-else
-        :key="item.record.id"
-        class="record-card"
-        :data-record="item.record.id"
-        :class="{ 'is-open': expandedId === item.record.id, 'is-flash': flashId === item.record.id }"
-      >
-        <div class="record-row" role="button" tabindex="0" :aria-expanded="expandedId === item.record.id" @click="toggle(item.record.id)" @keydown.enter.space.prevent="toggle(item.record.id)">
-          <img class="record-thumb" :src="item.thumbUrl" alt="" />
-          <div class="record-meta">
-            <div class="record-name"><b>#{{ item.record.seq }}</b><span :title="item.record.title">{{ item.record.title }}</span></div>
-            <div class="record-sub muted">{{ host(item.record.pageUrl) }} · {{ time(item.record.createdAt) }}</div>
-            <div v-if="item.record.note" class="record-note-preview">{{ item.record.note }}</div>
-          </div>
-          <button class="button button-ghost record-cite" type="button" title="引用到输入框" @click.stop="cite(item.record.id)">引用</button>
-        </div>
-        <PickRecordDetail
-          v-if="expandedId === item.record.id"
-          :record="item.record"
-          @save-note="(note) => pick.saveNote(item.record.id, note)"
-          @cite="cite(item.record.id)"
-          @remove="remove(item.record.id)"
-        />
-        <p v-if="confirmRemove === item.record.id" class="record-confirm">再点一次「删除」确认，删除后不能恢复。</p>
-      </article>
-    </section>
-
-    <footer class="composer">
+    <footer class="composer side-foot">
       <PickComposer ref="composer" :segments="draft" :ready="draftLoaded" :records="records" @change="pick.setDraft" @focus-record="focusRecord" />
       <div v-if="sendState" class="send-result" :class="`is-${sendState.phase}`" role="status" data-testid="send-result">
         <template v-if="sendState.phase === 'sending'">{{ sendState.mode === "demo" ? "正在记进演示…" : sendState.mode === "ask" ? "正在发给 omem…" : "正在保存为原件…" }}</template>
@@ -242,38 +255,29 @@ function time(value: number): string {
         <template v-else-if="sendState.mode === 'demo'">
           <span>已记进演示「{{ sendState.goal }}」，结束时一起整理。</span>
           <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">看演示的对话</a>
-          <button class="button button-ghost" type="button" @click="clearAfterSend">清空输入框</button>
+          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
         </template>
         <template v-else-if="sendState.mode === 'source'">
           <span>已保存为原件，omem 会接着整理。</span>
           <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">在 omem 中查看</a>
-          <button class="button button-ghost" type="button" @click="clearAfterSend">清空输入框</button>
+          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
         </template>
         <template v-else>
           <span>{{ sendState.waiting ? "已发送，等助手回答…" : sendState.reply ? "助手的回答：" : "已发送，回答会出现在 omem 的对话里。" }}</span>
           <p v-if="sendState.reply" class="send-reply">{{ sendState.reply.length > 600 ? `${sendState.reply.slice(0, 600)}…` : sendState.reply }}</p>
           <a v-if="sendState.link" :href="sendState.link" target="_blank" rel="noreferrer">在 omem 中继续</a>
-          <button class="button button-ghost" type="button" @click="clearAfterSend">清空输入框</button>
+          <button class="ui-link is-muted" type="button" @click="clearAfterSend">清空输入框</button>
         </template>
       </div>
       <div class="composer-actions">
-        <span class="muted">{{ citedCount ? `引用 ${citedCount} 条` : "" }}</span>
-        <span class="grow" />
-        <button v-if="items.length" class="button button-ghost" type="button" :class="{ 'button-danger': confirmClear }" @click="clearAll">
-          {{ confirmClear ? "确认清空全部" : "清空" }}
-        </button>
-        <button class="button button-ghost" type="button" :disabled="!hasDraft" data-testid="pick-copy-markdown" @click="copyMarkdown">{{ copyState || "复制 Markdown" }}</button>
-      </div>
-      <div v-if="demoCurrent" class="composer-actions">
-        <span class="muted send-hint">{{ sendHint || `指给助手看：记进演示「${demoCurrent.goal}」` }}</span>
-        <span class="grow" />
-        <button class="button button-primary" type="button" :disabled="!canSend" data-testid="pick-demo" title="记进这次演示（截图和元素上下文一起），演示结束时交给助手整理" @click="send('demo')">记进演示</button>
-      </div>
-      <div v-else class="composer-actions">
-        <span class="muted send-hint">{{ sendHint }}</span>
-        <span class="grow" />
-        <button class="button" type="button" :disabled="!canSend" data-testid="pick-save-source" title="存成 omem 的一篇笔记原件，截图一起存" @click="send('source')">存为原件</button>
-        <button class="button button-primary" type="button" :disabled="!canSend" data-testid="pick-ask" title="作为问题发到 omem 的问答" @click="send('ask')">问 omem</button>
+        <span class="send-hint" :title="footHint">{{ footHint }}</span>
+        <UiButton v-if="copyState" size="sm" variant="ghost" icon="check" data-testid="pick-copy-markdown" role="status">{{ copyState }}</UiButton>
+        <UiButton v-else size="sm" variant="ghost" icon="copy" label="复制成 Markdown" :disabled="!hasDraft" data-testid="pick-copy-markdown" @click="copyMarkdown" />
+        <UiButton v-if="demoCurrent" size="sm" variant="primary" :disabled="!canSend" data-testid="pick-demo" title="记进这次演示（截图和元素上下文一起），演示结束时交给助手整理" @click="send('demo')">记进演示</UiButton>
+        <template v-else>
+          <UiButton size="sm" :disabled="!canSend" data-testid="pick-save-source" title="存成 omem 的一篇笔记原件，截图一起存" @click="send('source')">存为原件</UiButton>
+          <UiButton size="sm" variant="primary" :disabled="!canSend" data-testid="pick-ask" title="作为问题发到 omem 的问答" @click="send('ask')">问 omem</UiButton>
+        </template>
       </div>
     </footer>
   </div>
