@@ -6,12 +6,12 @@ import { Readable } from "node:stream";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { archiveSession } from "./session-archive.ts";
-import { requireReviewModel, resolveModelOption } from "./models.ts";
+import { resolveModelChoice, resolveModelOption } from "./models.ts";
 import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf } from "./sandbox.ts";
-import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf } from "./capacity.ts";
+import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
 import { keyEnv } from "../core/ai-keys.ts";
@@ -58,17 +58,6 @@ function optionNames(option: SessionConfigOption): Map<string, string> {
     for (const x of Array.isArray(group.options) ? group.options : [group]) if (typeof x.value === "string" && typeof x.name === "string" && x.name) out.set(x.name, x.value);
   }
   return out;
-}
-/** A model by its value first, then by the name shown for it. */
-function resolveModelChoice(typed: string, values: string[], names: Map<string, string>, excluded?: readonly string[]) {
-  const byValue = resolveModelOption(typed, values);
-  const name = byValue.matched ? null : resolveModelOption(typed, [...names.keys()]);
-  const chosen = name?.matched ? { value: names.get(name.value)!, matched: true } : byValue;
-  if (chosen.matched && excluded?.length) {
-    requireReviewModel(chosen.value, excluded);
-    for (const [label, id] of names) if (id === chosen.value) requireReviewModel(label, excluded);
-  }
-  return chosen;
 }
 
 /**
@@ -601,6 +590,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // started on a launch-time config shows them when its catalog lists neither.
     const onNow = /^(.*?)(?:\[([^\]]+)\]|\/([^/]+))?$/.exec(session.models?.currentModelId ?? "");
     const levelNow = onNow?.[2] ?? onNow?.[3] ?? null;
+    let selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || onNow?.[1] || undefined;
     const cutDown = (key: "model" | "effort", value: string, offered: string[]) => {
       if (opts.tolerateCatalog || !probes || !known || known.error) return;
       const usual = key === "model" ? known.models ?? [] : probes.effortsFor(known, profile.model);
@@ -666,6 +656,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           continue;
         }
         if (session.models.currentModelId !== chosen.value) await Promise.race([connection.extMethod("session/set_model", { sessionId, modelId: chosen.value }), failed]);
+        selectedModel = chosen.value;
         if (chosen.value !== value) emitSetup({ type: "status", text: `模型名按 ${value} 匹配为 ${chosen.value}` });
         continue;
       }
@@ -689,10 +680,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         emitSetup({ type: "status", text: `该 Agent 没有 ${value}，可选：${values.join(", ")}；用它的默认${key === "model" ? "模型" : "思考强度"}` });
         continue;
       }
+      if (key === "model") selectedModel = chosen.value;
       if ((option as { currentValue?: string }).currentValue === chosen.value) continue;
       const reply = await Promise.race([connection.setSessionConfigOption({ sessionId, configId: option.id, value: chosen.value }), failed]);
       options = reply.configOptions ?? options;
     }
+    selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || selectedModel;
+    profile = { ...profile, model: profile.keyModels ? profile.model : selectedModel ?? profile.model };
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
     opts.signal?.removeEventListener("abort", onSetupAbort);
@@ -725,6 +719,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
+        const unavailable = opts.app && queueUnavailableReason(opts.app, profile);
+        if (unavailable) throw agentRunError(unavailable, "queue", true, profile.model);
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
         emit = turnEmit;
@@ -767,7 +763,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const text = `${profile.name ?? profile.id} · ${profile.model ?? "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
           if (opts.app) noteQueueAbandoned(opts.app, profile);
           emit({ type: "status", text });
-          fail(agentRunError(text, "queue", true));
+          fail(agentRunError(text, "queue", true, profile.model));
           close();
         };
         promptQueue = {
@@ -825,7 +821,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (STREAM_QUOTA_NOTICE.test(last)) throw agentRunError(last, "quota");
           const codexError = codexErrorReply(last);
           if (codexError) throw codexError;
-          return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage };
+          return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
         } finally {
           endCommandTurn?.();
           idleW.close();
