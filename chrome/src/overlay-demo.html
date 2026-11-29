@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>退款管理 · 示例商城商家后台</title>
+    <link rel="stylesheet" href="./overlay-demo/overlay-demo.css" />
+  </head>
+  <body>
+    <!--
+      页面浮层的演示页：一张假的商家后台（虚构的示例商城，故意和 omem 的样子不一样），只在开发和截图时经 vite 打开，
+      不打进扩展（vite.config.ts 的 input 里没有它）。scripts/shots.mjs 在这上面真的进入「选择」、真的录制，
+      ?bg=dark 换成深色的网页；?agent=1 用 inject/overlay-kit.ts 画“助手正在操作的元素”和“盯住的那一块”两种标记。
+    -->
+    <div class="site">
+      <header><b>示例商城 · 商家后台</b><span>退款改造（预发）</span><span class="who">小王</span></header>
+      <div class="body">
+        <nav><a href="#">概览</a><a href="#">订单</a><a class="on" href="#">退款管理</a><a href="#">商户</a><a href="#">结算</a></nav>
+        <main>
+          <h1>退款管理</h1>
+          <div class="stats">
+            <div class="stat" id="stat-total"><small>今日退款</small><div>¥ 12,486.50</div></div>
+            <div class="stat" id="stat-pending"><small>待处理</small><div>6</div></div>
+            <div class="stat"><small>失败</small><div>1</div></div>
+          </div>
+          <div class="tbar">
+            <input id="keyword" placeholder="订单号 / 商户号" aria-label="订单号 / 商户号" />
+            <button class="sbtn" id="query">查询</button>
+            <span class="grow"></span>
+            <button class="sbtn">导出</button>
+            <button class="sbtn pri" id="bulk">批量通过</button>
+          </div>
+          <table class="t">
+            <thead><tr><th class="c"></th><th>退款单</th><th>商户</th><th>金额</th><th>状态</th><th>申请时间</th></tr></thead>
+            <tbody>
+              <tr><td><i class="cb on"></i></td><td>r-88102</td><td>华东一店</td><td>¥ 58.00</td><td><span class="tag p">审核中</span></td><td>10:02</td></tr>
+              <tr><td><i class="cb on"></i></td><td>r-88117</td><td>华东二店</td><td>¥ 300.00</td><td><span class="tag p" id="tag-2">审核中</span></td><td id="time-2">10:11</td></tr>
+              <tr><td><i class="cb on"></i></td><td>r-88120</td><td>华南三店</td><td>¥ 99.00</td><td><span class="tag p">审核中</span></td><td>10:15</td></tr>
+              <tr><td><i class="cb"></i></td><td>r-88131</td><td>华东一店</td><td>¥ 128.50</td><td><span class="tag f">失败</span></td><td>10:20</td></tr>
+              <tr><td><i class="cb on"></i></td><td>r-88136</td><td>西南一店</td><td>¥ 29.00</td><td><span class="tag p">审核中</span></td><td>10:31</td></tr>
+              <tr><td><i class="cb"></i></td><td>r-88140</td><td>华北二店</td><td>¥ 1,860.00</td><td><span class="tag o">已退款</span></td><td>10:38</td></tr>
+            </tbody>
+          </table>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="./overlay-demo/main.ts"></script>
+  </body>
+</html>

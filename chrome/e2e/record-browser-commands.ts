@@ -103,13 +103,13 @@ const runRecordScenario: BrowserCommand<[string], RecordScenarioResult> = async 
     }
     const grant = requests.find((r) => r.method === "POST" && r.url.includes("pick-data.json")) ?? null;
 
-    // 侧栏：录制页列出步骤，点两次 ✕ 删掉第一步
+    // 侧栏：录制页列出步骤，点 ✕、在确认框里点「删掉」删掉第一步
     await side.goto(ext.url().replace("popup.html", "sidepanel.html"));
     await side.getByTestId("side-tab-record").click();
     await side.locator(".rec-step").first().waitFor();
     const sideSteps = await side.locator(".rec-step").count();
     await side.locator(".rec-step-delete").first().click();
-    await side.locator(".rec-step-delete").first().click();
+    await side.getByTestId("ui-dialog-ok").click();
     await side.waitForTimeout(800);
     const sideStepsAfterDelete = await side.locator(".rec-step").count();
 

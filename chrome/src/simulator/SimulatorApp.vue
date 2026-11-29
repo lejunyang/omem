@@ -3,6 +3,15 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { DEFAULT_DEVICE_PROFILES, getOrientedDeviceSize, type DeviceOrientation } from "../shared/device-emulation";
 import { normalizeSimulatorUrl, simulatorFrameName } from "../shared/device-simulator";
 import { loadDeviceProfilesFromStorage } from "../panel/persistent-state";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiCheckbox from "../shared/ui/UiCheckbox.vue";
+import UiInput from "../shared/ui/UiInput.vue";
+import UiNotice from "../shared/ui/UiNotice.vue";
+import UiSegmented from "../shared/ui/UiSegmented.vue";
+import UiSelect from "../shared/ui/UiSelect.vue";
+import UiTextarea from "../shared/ui/UiTextarea.vue";
+
+// 居中模拟器：一个独立标签页，真实 iframe 放在缩放的设备外框里。控件都用 shared/ui 的组件（设计说明第 11 节）。
 
 const query = new URLSearchParams(location.search);
 const profiles = ref(DEFAULT_DEVICE_PROFILES);
@@ -32,6 +41,19 @@ const size = computed(() => getOrientedDeviceSize(applied.value, applied.value.o
 const scale = computed(() => zoom.value === "fit"
   ? Math.max(0.05, Math.min(1, (available.value.width - 72) / size.value.width, (available.value.height - 96) / size.value.height))
   : Number(zoom.value));
+const profileOptions = computed(() => profiles.value.map((profile) => ({ value: profile.id, label: profile.name, hint: `${profile.width}×${profile.height}` })));
+const orientationOptions = [
+  { value: "portrait" as DeviceOrientation, label: "竖屏" },
+  { value: "landscape" as DeviceOrientation, label: "横屏" }
+];
+const zoomOptions = [
+  { value: "fit", label: "适应窗口" },
+  { value: "1", label: "100%" },
+  { value: "0.75", label: "75%" },
+  { value: "0.5", label: "50%" }
+];
+/** 数字输入框：UiInput 的 v-model 是字符串，这里转成数字；清空时先记 0，应用时按默认值补。 */
+const asNumber = (value: string) => Number(value) || 0;
 let observer: ResizeObserver | undefined;
 let currentTabId: number | undefined;
 let operations = Promise.resolve();
@@ -124,55 +146,67 @@ onBeforeUnmount(() => { observer?.disconnect(); chrome.runtime.onMessage.removeL
 </script>
 
 <template>
-  <main class="simulator-app">
-    <header class="simulator-header">
-      <div class="simulator-brand"><span class="brand-mark">o</span><div><strong>设备模拟器</strong><small>omem 助手 / 响应式画布</small></div></div>
-      <form class="simulator-address" @submit.prevent="apply">
-        <input v-model="address" aria-label="网页地址" placeholder="https://example.com" />
-        <button class="button" :disabled="busy">前往</button>
+  <main class="sim-app">
+    <header class="sim-header simulator-header">
+      <div class="sim-brand"><span class="sim-mark">o</span><div><strong>设备模拟器</strong><small>omem 助手 · 居中画布</small></div></div>
+      <form class="sim-address" @submit.prevent="apply">
+        <UiInput v-model="address" icon="globe" aria-label="网页地址" placeholder="https://example.com" />
+        <UiButton type="submit" variant="primary" :disabled="busy">前往</UiButton>
       </form>
-      <button class="button" type="button" @click="openOriginal">在普通标签页打开</button>
+      <UiButton class="sim-open" icon="ext" @click="openOriginal">在普通标签页打开</UiButton>
     </header>
-    <aside class="simulator-settings">
-      <div class="simulator-section-title">设备与显示 <span>01</span></div>
-      <label class="device-field"><span>设备预设</span><select v-model="selectedId" data-testid="simulator-profile" class="preset-select" @change="selectProfile"><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select></label>
-      <div class="device-two-columns">
-        <label class="device-field"><span>宽度 · px</span><input v-model.number="width" data-testid="simulator-width" class="filter-input" type="number" min="1" max="10000" /></label>
-        <label class="device-field"><span>高度 · px</span><input v-model.number="height" data-testid="simulator-height" class="filter-input" type="number" min="1" max="10000" /></label>
+    <aside class="sim-settings" aria-label="模拟设置">
+      <section class="sim-group">
+        <h2>设备与显示</h2>
+        <label class="ui-field"><span class="ui-field-label">设备预设</span><UiSelect v-model="selectedId" :options="profileOptions" aria-label="设备预设" data-testid="simulator-profile" @change="selectProfile" /></label>
+        <div class="sim-two">
+          <label class="ui-field"><span class="ui-field-label">宽 · px</span><UiInput :model-value="String(width)" type="number" min="1" max="10000" data-testid="simulator-width" @update:model-value="(value) => (width = asNumber(value))" /></label>
+          <label class="ui-field"><span class="ui-field-label">高 · px</span><UiInput :model-value="String(height)" type="number" min="1" max="10000" data-testid="simulator-height" @update:model-value="(value) => (height = asNumber(value))" /></label>
+        </div>
+        <label class="ui-field"><span class="ui-field-label">像素比（DPR）</span><UiInput :model-value="String(dpr)" type="number" min="0" max="10" step="0.1" @update:model-value="(value) => (dpr = asNumber(value))" /></label>
+        <div class="ui-field"><span class="ui-field-label">方向</span><UiSegmented v-model="orientation" :options="orientationOptions" aria-label="方向" block data-testid="simulator-orientation" /></div>
+        <label class="ui-field"><span class="ui-field-label">画布缩放</span><UiSelect v-model="zoom" :options="zoomOptions" aria-label="画布缩放" /></label>
+      </section>
+      <section class="sim-group">
+        <h2>输入与身份</h2>
+        <UiCheckbox v-model="touch" data-testid="simulator-touch">模拟单指触摸</UiCheckbox>
+        <p class="ui-hint">鼠标点击和拖动转成触摸事件；CSS 的 pointer / hover 媒体查询不变。</p>
+        <label class="ui-field"><span class="ui-field-label">最大触摸点数</span><UiInput :model-value="String(maxTouchPoints)" type="number" min="0" max="10" @update:model-value="(value) => (maxTouchPoints = asNumber(value))" /></label>
+        <details class="sim-more">
+          <summary>浏览器身份</summary>
+          <label class="ui-field"><span class="ui-field-label">User-Agent</span><UiTextarea v-model="userAgent" mono :rows="4" aria-label="User-Agent" /></label>
+          <label class="ui-field"><span class="ui-field-label">Platform</span><UiInput v-model="platform" mono aria-label="Platform" /></label>
+        </details>
+      </section>
+      <div class="sim-apply">
+        <UiButton variant="primary" block data-testid="simulator-apply" :busy="busy" :disabled="busy" @click="apply">{{ busy ? "正在应用…" : "应用并载入" }}</UiButton>
+        <p class="ui-hint">应用后重新载入地址栏的网页。常用的设备可以在 DevTools 的「设备模拟」里存下来。</p>
       </div>
-      <label class="device-field"><span>像素比标识 · DPR</span><input v-model.number="dpr" class="filter-input" type="number" min="0" max="10" step="0.1" /></label>
-      <div class="device-emulation-actions">
-        <button class="button" :class="{ 'is-active': orientation === 'portrait' }" @click="orientation = 'portrait'">竖屏</button>
-        <button class="button" data-testid="simulator-landscape" :class="{ 'is-active': orientation === 'landscape' }" @click="orientation = 'landscape'">横屏</button>
-      </div>
-      <label class="device-field"><span>画布缩放</span><select v-model="zoom" class="preset-select"><option value="fit">适应窗口</option><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option></select></label>
-      <div class="simulator-section-title">输入与身份 <span>02</span></div>
-      <label class="toolbar-check"><input v-model="touch" data-testid="simulator-touch" type="checkbox" />模拟单指触摸</label>
-      <p class="device-emulation-note">鼠标点击与拖动转为触摸事件；不改变 CSS pointer / hover 媒体查询。</p>
-      <label class="device-field"><span>最大触摸点数</span><input v-model.number="maxTouchPoints" class="filter-input" type="number" min="0" max="10" /></label>
-      <details class="simulator-identity"><summary>浏览器身份</summary>
-        <label class="device-field"><span>User-Agent</span><textarea v-model="userAgent" class="filter-input device-user-agent" /></label>
-        <label class="device-field"><span>Platform</span><input v-model="platform" class="filter-input" /></label>
+      <details class="sim-more sim-limits">
+        <summary>能模拟什么、不能模拟什么</summary>
+        <p>画布是真实的 iframe：渲染清晰，键盘和响应式布局都正常。DPR、screen 和方向是改页面属性模拟的；CSS 分辨率、pointer / hover 媒体查询仍由桌面浏览器决定。触摸是鼠标转成的单指事件（不是可信的硬件事件），可以拖动滚动。要原生触摸、viewport meta、文字自动放大或多点手势，用原页面模拟。</p>
+        <p>只对模拟器的内页放开嵌入限制，其余 CSP 保留。登录、第三方 Cookie、支付跳转和拒绝被嵌入的网站可能不兼容。UA 不会把引擎换成 Safari。</p>
       </details>
-      <button class="button button-primary" data-testid="simulator-apply" :disabled="busy" @click="apply">{{ busy ? "正在应用…" : "应用并载入" }}</button>
-      <p class="device-emulation-note">参数应用后会重新载入地址栏网页。设备预设可在扩展的「设备模拟」中保存。</p>
-      <details class="simulator-boundaries"><summary>兼容性说明</summary><p>此画布使用真实 iframe，支持清晰渲染、键盘和响应式布局。DPR、screen 与方向是页面属性模拟；CSS 分辨率、pointer/hover 媒体查询仍由桌面浏览器决定。触摸为鼠标转换的单指事件（非可信硬件事件），支持拖动滚动。需要原生触摸、viewport meta、文本自动放大或多点手势时，请用原页面模拟。</p><p>只对本模拟器的内页放开嵌入限制，其余 CSP 保留。登录、第三方 Cookie、支付跳转及拒绝嵌入的网站可能不兼容。UA 不会切换为 Safari 引擎。</p></details>
     </aside>
-    <section ref="stage" class="simulator-stage" aria-label="居中设备画布">
-      <div v-if="error" class="simulator-error" role="alert">{{ error }}</div>
-      <div v-if="missingOrigin && !error" class="simulator-error simulator-permission">
-        <span>未开启 CDP 增强：要让内页拿到模拟的 UA、屏幕尺寸和触摸，需要授权访问这个站点。</span>
-        <button class="button" type="button" @click="grantOrigin">授权并重新载入</button>
-      </div>
-      <div v-if="ready" class="simulator-device-space" :style="{ width: `${size.width * scale}px`, height: `${size.height * scale}px` }">
-        <div class="simulator-device" :style="{ width: `${size.width}px`, height: `${size.height}px`, transform: `scale(${scale})` }">
+    <section ref="stage" class="sim-stage simulator-stage" aria-label="居中设备画布">
+      <UiNotice v-if="error" class="sim-notice" tone="danger">{{ error }}</UiNotice>
+      <UiNotice v-if="missingOrigin && !error" class="sim-notice" tone="warn">
+        没开 CDP 增强：要让内页拿到模拟的 UA、屏幕尺寸和触摸，需要授权访问这个站点。
+        <template #actions><UiButton size="xs" @click="grantOrigin">授权并重新载入</UiButton></template>
+      </UiNotice>
+      <div v-if="ready" class="sim-device-space" :style="{ width: `${size.width * scale}px`, height: `${size.height * scale}px` }">
+        <div class="sim-device" :style="{ width: `${size.width}px`, height: `${size.height}px`, transform: `scale(${scale})` }">
           <!-- 禁止业务 frame 顶层导航劫持外壳；允许正常脚本、表单、下载与独立打开窗口。 -->
           <iframe :key="frameKey" :name="frameName" :src="frameUrl" title="模拟网页" data-testid="simulator-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" />
         </div>
-        <div class="simulator-caption">{{ size.width }} × {{ size.height }} · {{ Math.round(scale * 100) }}% · {{ applied.touch ? "Touch" : "Mouse" }}</div>
+        <div class="sim-caption">{{ size.width }} × {{ size.height }} · {{ Math.round(scale * 100) }}% · {{ applied.touch ? "触摸" : "鼠标" }}</div>
       </div>
-      <div v-else-if="!error" class="simulator-loading">正在准备设备…</div>
+      <div v-else-if="!error" class="sim-loading">正在准备设备…</div>
     </section>
-    <footer class="simulator-footer"><span>真实网页 · 独立标签页 · 原页面保留</span><button class="button" @click="reloadFrame">重新载入地址栏网页</button><span>页面空白？检查地址，或在普通标签页打开。</span></footer>
+    <footer class="sim-footer">
+      <span class="ui-grow">真实网页 · 独立标签页 · 原来的页面不受影响</span>
+      <span class="sim-foot-tip">页面空白？检查地址，或在普通标签页打开。</span>
+      <UiButton size="sm" variant="ghost" icon="refresh" @click="reloadFrame">重新载入</UiButton>
+    </footer>
   </main>
 </template>
