@@ -28,6 +28,8 @@ import {
   normalizeDeviceProfiles
 } from "../src/shared/device-emulation";
 
+import { diagnosticBrowserCommands } from "./diagnostic-browser-commands.ts";
+
 type PlaywrightCommandContext = {
   context: BrowserContext;
   provider: {
@@ -155,6 +157,7 @@ export const browserCommands = {
   ...pickBrowserCommands,
   ...recordBrowserCommands,
   ...omemBrowserCommands,
+  ...diagnosticBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
     try {
