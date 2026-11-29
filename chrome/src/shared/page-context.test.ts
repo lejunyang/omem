@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+  cachedPageContext,
+  displayPageUrl,
+  normalizePageContext,
+  normalizePageContextCache,
+  PAGE_CONTEXT_CACHE_MAX,
+  PAGE_CONTEXT_TTL_MS,
+  pageContextCounts,
+  pageContextHash,
+  pageContextSkip,
+  pageContextUrl,
+  storePageContext
+} from "./page-context";
+
+describe("「这一页」的地址规范化", () => {
+  it("去掉追踪参数、排序查询参数、去掉末尾斜杠，主机小写", () => {
+    expect(pageContextUrl("https://Shop.Example.test/admin/refunds/?utm_source=a&b=2&a=1&spm=x&FROM=y")).toBe("https://shop.example.test/admin/refunds?a=1&b=2");
+    expect(pageContextUrl("https://shop.example.test")).toBe("https://shop.example.test/");
+  });
+
+  it("密钥参数遮掉、账号密码去掉、普通片段去掉，前端路由留下", () => {
+    expect(pageContextUrl("https://u:p@a.example.test/cb?token=t&page=2#top")).toBe("https://a.example.test/cb?page=2&token=%5BREDACTED%5D");
+    expect(pageContextUrl("https://a.example.test/app/#/orders/7/?access_token=t")).toBe("https://a.example.test/app#/orders/7");
+  });
+
+  it("同一页的两种写法得到同一个键", () => {
+    expect(pageContextUrl("https://a.example.test/x/?b=1&a=2&utm_medium=m")).toBe(pageContextUrl("https://a.example.test/x?a=2&b=1"));
+  });
+
+  it("不是 http(s) 的、写不对的没有键", () => {
+    expect(pageContextUrl("chrome://extensions")).toBeNull();
+    expect(pageContextUrl("chrome-extension://abc/sidepanel.html")).toBeNull();
+    expect(pageContextUrl("file:///tmp/a.html")).toBeNull();
+    expect(pageContextUrl("不是地址")).toBeNull();
+    expect(pageContextUrl(undefined)).toBeNull();
+  });
+
+  it("显示用的地址不带协议，也看不到密钥", () => {
+    expect(displayPageUrl("https://shop.example.test/admin/refunds?token=abc")).toBe("shop.example.test/admin/refunds?token=%5BREDACTED%5D");
+    expect(displayPageUrl("https://shop.example.test/")).toBe("shop.example.test");
+    expect(displayPageUrl("chrome://extensions")).toBe("chrome://extensions");
+  });
+});
+
+describe("该不该查", () => {
+  const base = { url: "https://shop.example.test/a", sidepanelOpen: true, connected: true };
+  it("侧边栏开着、是网页、不是无痕、连上了才查", () => {
+    expect(pageContextSkip(base)).toBeNull();
+    expect(pageContextSkip({ ...base, sidepanelOpen: false })).toBe("closed");
+    expect(pageContextSkip({ ...base, url: "chrome://newtab" })).toBe("not-web");
+    expect(pageContextSkip({ ...base, incognito: true })).toBe("incognito");
+    expect(pageContextSkip({ ...base, connected: false })).toBe("offline");
+    expect(pageContextSkip({ ...base, url: `https://shop.example.test/${"a".repeat(2100)}` })).toBe("too-long");
+  });
+});
+
+const sample = {
+  groups: [
+    { id: "url-sources", total: 1, items: [{ type: "source", id: "s-1", ref: "src:s-1", title: "退款操作说明", kind: "web", spaceId: "project-a", updatedAt: "2026-11-29T00:00:00Z" }] },
+    { id: "site-sources", total: 3, items: [{ type: "source", id: "s-2", title: "订单说明", kind: "note", spaceId: "project-a", updatedAt: "2026-11-28T00:00:00Z" }] },
+    { id: "wiki", total: 1, items: [{ type: "page", id: "project-a/refund/guide", slug: "refund/guide", title: "退款指南", spaceId: "project-a" }] },
+    { id: "related", total: 2, items: [{ type: "memory", id: "m-1", ref: "mem:m-1", title: "退款约定", spaceId: "project-a", snippet: "退款前核对订单状态。" }] },
+    { id: "watches", total: 1, items: [{ type: "watch", id: "w-1" }] },
+    { id: "skills", total: 2, items: [{ type: "skill", name: "refund-guide", description: "查询订单并核对退款状态。" }, { type: "skill" }] }
+  ]
+};
+
+describe("接口返回", () => {
+  it("只留认得的组和条目，不认识的组（以后加的）忽略", () => {
+    const result = normalizePageContext(sample);
+    expect(result.groups.map((group) => group.id)).toEqual(["url-sources", "site-sources", "wiki", "related", "skills"]);
+    expect(result.groups[4].items).toHaveLength(1);
+  });
+
+  it("数字键对象也认；空的组和坏数据丢掉", () => {
+    expect(normalizePageContext({ groups: { 0: sample.groups[0] } }).groups).toHaveLength(1);
+    expect(normalizePageContext({ groups: [{ id: "wiki", total: 2, items: [] }] }).groups).toEqual([]);
+    expect(normalizePageContext(null).groups).toEqual([]);
+  });
+
+  it("计数：原件是两组合计，0 的不写；只有相近的时写相近", () => {
+    expect(pageContextCounts(normalizePageContext(sample))).toEqual([
+      { n: 4, label: "原件" },
+      { n: 1, label: "Wiki" },
+      { n: 2, label: "技能" }
+    ]);
+    expect(pageContextCounts(normalizePageContext({ groups: [sample.groups[3]] }))).toEqual([{ n: 2, label: "相近" }]);
+    expect(pageContextCounts(normalizePageContext({ groups: [] }))).toEqual([]);
+  });
+
+  it("每类条目链到 omem 网页上对应的地方", () => {
+    const [url, , wiki, related, skills] = normalizePageContext(sample).groups;
+    expect(pageContextHash(url.items[0])).toBe("/sources/s-1");
+    expect(pageContextHash(wiki.items[0])).toBe("/wiki/project-a/refund/guide");
+    expect(pageContextHash({ type: "page", id: "x", slug: "退款/第 2 步", title: "", spaceId: "项目 A" })).toBe("/wiki/%E9%A1%B9%E7%9B%AE%20A/%E9%80%80%E6%AC%BE/%E7%AC%AC%202%20%E6%AD%A5");
+    expect(pageContextHash(related.items[0])).toBe("/memory");
+    expect(pageContextHash(skills.items[0])).toBe("/agents?tab=skills&name=refund-guide");
+  });
+});
+
+describe("缓存", () => {
+  const result = normalizePageContext(sample);
+  it("15 分钟内用缓存，过期就重查", () => {
+    const entries = storePageContext([], "c1 https://a.example.test/", result, 1000);
+    expect(cachedPageContext(entries, "c1 https://a.example.test/", 1000 + PAGE_CONTEXT_TTL_MS - 1)).toEqual(result);
+    expect(cachedPageContext(entries, "c1 https://a.example.test/", 1000 + PAGE_CONTEXT_TTL_MS)).toBeNull();
+    expect(cachedPageContext(entries, "c2 https://a.example.test/", 1000)).toBeNull();
+  });
+
+  it("同一个键换新的放最前，最多留 200 个，过期的顺手去掉", () => {
+    let entries = storePageContext([], "old", result, 0);
+    for (let index = 0; index < PAGE_CONTEXT_CACHE_MAX + 5; index++) entries = storePageContext(entries, `k${index}`, result, PAGE_CONTEXT_TTL_MS + index);
+    expect(entries).toHaveLength(PAGE_CONTEXT_CACHE_MAX);
+    expect(entries.some((entry) => entry.key === "old")).toBe(false);
+    entries = storePageContext(entries, "k10", result, PAGE_CONTEXT_TTL_MS + 500);
+    expect(entries[0].key).toBe("k10");
+    expect(entries.filter((entry) => entry.key === "k10")).toHaveLength(1);
+  });
+
+  it("读 storage：数字键对象认，坏条目丢掉，空的不报错", () => {
+    const stored = { 0: { key: "a", at: 1, result: sample }, 1: { key: 2 }, 2: null };
+    expect(normalizePageContextCache(stored)).toHaveLength(1);
+    expect(normalizePageContextCache(undefined)).toEqual([]);
+  });
+});

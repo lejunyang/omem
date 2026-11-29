@@ -2,11 +2,15 @@ import { matchMockInterface } from "./shared/mock-compile.ts";
 import { createMockTabService } from "./background/mock-tab-service.ts";
 import { createCdpMock, mockFetchPatterns } from "./background/mock-cdp.ts";
 import { scriptKey } from "./shared/mock-hook-wire.ts";
+import { createDiagnosticService } from "./background/diagnostic-service.ts";
+import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
 import { createDeviceSimulatorService } from "./background/device-simulator-service";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "./shared/diagnostic-console";
 import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
 import { createPickService } from "./background/pick-service";
 import { createRecordingService } from "./background/recording-service";
+import { createContextService } from "./background/context-service";
 import { createSidepanelService } from "./background/sidepanel-service";
 import { isSidepanelMessage } from "./shared/sidepanel";
 import {
@@ -181,6 +185,10 @@ const sidepanelService = createSidepanelService();
 // 录制：webRequest、标签页的监听要在 service worker 启动时同步注册。
 const recordingService = createRecordingService();
 recordingService.install();
+const diagnosticService = createDiagnosticService();
+diagnosticService.install();
+// 侧边栏顶部的「这一页」：侧边栏开着时，当前网页停留 3 秒后查 omem 里有什么（同样要同步注册监听）。
+createContextService().install();
 const fallbackSimulatorTabs = new Set<number>();
 
 // 「CDP 增强」开关：默认关闭。必须在第一次 attach 前读到，所以 attachDebugger 会等 cdpModeReady。
@@ -201,14 +209,17 @@ const cdpMocks = createCdpMock({
     await recordingService.recordMock(tab, event.request, result, event.resourceType);
   },
 });
-void cdpModeReady.then(() => refreshPageHooks());
+let pageHookRefresh = Promise.resolve();
+void refreshPageHooks();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !(CDP_MODE_STORAGE_KEY in changes)) return;
-  cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
-  if (cdpMode === "off") void detachAllDebuggers();
-  mockTabs.invalidate();
-  void refreshPageHooks();
+  if (areaName !== "local") return;
+  if (CDP_MODE_STORAGE_KEY in changes) {
+    cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
+    if (cdpMode === "off") void detachAllDebuggers();
+    mockTabs.invalidate();
+  }
+  if (DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes) void refreshPageHooks();
 });
 
 chrome.permissions.onAdded.addListener(() => void refreshPageHooks());
@@ -329,6 +340,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
   if (messageType === "omem-net:get-cdp-status") {
     void cdpModeReady.then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
+    return true;
+  }
+  if (isDiagnosticMessageType(messageType)) {
+    void diagnosticService.handleMessage(message as DiagnosticMessage, sender).then(sendResponse).catch((error) => sendResponse(toMessageResponse(error)));
     return true;
   }
   if (recordingService.isMessage(message)) {
@@ -1176,8 +1191,12 @@ async function detachAllDebuggers(): Promise<void> {
   }
 }
 
-async function refreshPageHooks(): Promise<void> {
-  await syncPageHookRegistration().catch(() => undefined);
+function refreshPageHooks(): Promise<void> {
+  // 设置和授权可能接连变化。串行读最新状态，旧注册不会在新注册之后写回。
+  pageHookRefresh = pageHookRefresh.then(async () => {
+    await syncPageHookRegistration(await loadDiagnosticConsole());
+  }).catch(() => undefined);
+  return pageHookRefresh;
 }
 
 async function runHookScript(sender: chrome.runtime.MessageSender, message: { ruleId?: string; input?: MockScriptInput }): Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }> {

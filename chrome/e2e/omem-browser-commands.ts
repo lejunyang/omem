@@ -226,7 +226,7 @@ const runOmemDemoScenario: BrowserCommand<[string], OmemDemoScenarioResult> = as
     await side.getByTestId("pick-composer").click();
     await side.keyboard.type("就是这个按钮，点了没有请求 ");
     await side.locator(".record-cite").first().click();
-    const pickButtons = (await side.locator("footer.composer .composer-actions button.button-primary").allTextContents()).map((t) => t.trim());
+    const pickButtons = (await side.locator("footer.composer .composer-actions .ui-btn.is-primary").allTextContents()).map((t) => t.trim());
     await side.getByTestId("pick-demo").click();
     await side.locator(".send-result.is-done").waitFor({ timeout: 20_000 });
     const pickNote = (await side.locator(".send-result.is-done span").first().textContent()) ?? "";
