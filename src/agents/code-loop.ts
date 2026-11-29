@@ -433,6 +433,40 @@ function completed(app: App, rootId: string, run: Run) {
   void import("./code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message));
 }
 
+/**
+ * A round that only brought the target branch's new commits onto the work branch (sync / move to
+ * target, no coding) after every task was settled. Queuing it took the confirm card back; without
+ * conflicts the change is the one reviewed, so the merged commit gets the full repository check and
+ * the card comes again. Conflicts resolved on the way were not reviewed: no card, the owner is told
+ * how to go on. Null when the work was not done (it goes on as before).
+ */
+export async function confirmAfterSync(app: App, codeRunId: string, conflicts: number, rc: RoundContext): Promise<{ verdict: string; title: string; text: string } | null> {
+  const run = getRun(app, codeRunId);
+  const rootId = workRootOf(app, run.id);
+  const tasks = listTasks(app, rootId);
+  const w = workState(app, rootId);
+  const settled = tasks.some((t) => t.state === "done") && tasks.every((t) => ["done", "wontdo", "reverted"].includes(t.state));
+  if (!settled || w.paused || (w.reverts ?? []).length || pendingNotes(app, run.id).length || hasBranchSyncRequests(app, rootId)) return null;
+  const finish = (verdict: string, title: string, text: string, extra: Record<string, unknown> = {}) => {
+    setRunOutput(app, run.id, { verdict, reviewStage: "done", ...extra });
+    return { verdict, title, text };
+  };
+  if (conflicts) return finish("synced", "同步时解决了冲突，还不能确认", `合并时解决了 ${conflicts} 处冲突，这些解决没有评审过。在网页上给这次交办加一项“复核同步时解决的冲突”，或直接说要改什么，评审过后会再出确认卡。`);
+  rc.event("status", { text: "只合入了目标分支的新提交、没有冲突：对合并后的提交跑全量检查，通过就沿用上一轮的评审" });
+  let passed = false;
+  try {
+    passed = await runStageChecks(app, run, [], rc.signal, rc.event);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return finish("synced", "同步完成，检查没能跑", error.message);
+  }
+  if (!passed) return finish("synced", "同步后检查没通过", `${checkEvidenceText(app, run)}\n\n在网页上看检查输出；要改就给这次交办加修改项或直接说。`.trim());
+  if (!canConfirmWork(app, rootId, run)) return finish("paused", "同步完成，还不能确认", "仓库检查的依据不全，见交办页面。", { reviewStop: "check" });
+  setRunOutput(app, run.id, { verdict: "approved", reviewStage: "done", reviewStop: null, reviewSkipped: "只合入了目标分支的新提交，没有冲突，沿用上一轮的评审" });
+  completed(app, rootId, getRun(app, run.id));
+  return { verdict: "approved", title: "同步完成，检查通过，可以确认", text: "已重新发出确认卡。" };
+}
+
 const DELIVER = ["先推送验证", "剩下的以后再做"] as const;
 
 /**
