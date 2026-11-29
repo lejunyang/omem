@@ -1,21 +1,21 @@
 import { injectPageBridge } from "./page-hook-registration.ts";
 import { compileMockSets, advanceMockFlows, matchMockInterface, type CompiledInterface } from "../shared/mock-compile.ts";
 import { currentMockConnection, connectionChanged } from "../shared/mock-connection.ts";
-import { type MockTabState, emptyChoices, readProjectRuntime, readReproduction, reproductionLink, reproductionParam } from "../shared/mock-session.ts";
+import { emptyChoices, readProjectRuntime, readReproduction, reproductionLink, reproductionParam } from "../shared/mock-session.ts";
 import { MOCK_CHANGED, type MockCommand, type MockPageView } from "../shared/mock-messages.ts";
 import { parseSampleBody } from "../shared/page-hook-protocol.ts";
 import { MOCK_ENGINE_SYNC, parseHit, type HookHit, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
 import { mockAssistFields, mockContentFromSamples, sampleFromEvent } from "../shared/mock-samples.ts";
 import { redactUrl } from "../shared/recording.ts";
-import type { MockSet, MockSetSummary } from "../shared/mock-sync-types.ts";
+import { mockSetDetail, summaryOf, type MockSet, type MockSetSummary } from "../shared/mock-sync-types.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
-import { createMockTabStore } from "./mock-tab-store.ts";
+import { createMockTabStore, type StoredMockTab } from "./mock-tab-store.ts";
 import { appendHit, appendSample, forgetObservations, getHits, getSamples, sampleCount, resetSamples } from "./mock-observations.ts";
 import { changeMockChoice } from "./mock-choice.ts";
 
 type Connection = Awaited<ReturnType<typeof currentMockConnection>>;
 interface Page {
-  url: URL; title: string; state: MockTabState; sets: MockSet[]; summaries: MockSetSummary[]; offline: boolean;
+  url: URL; title: string; state: StoredMockTab; sets: MockSet[]; summaries: MockSetSummary[]; offline: boolean;
   connection: Connection; entries: CompiledInterface[];
 }
 type Dependencies = {
@@ -24,6 +24,25 @@ type Dependencies = {
 };
 const ownerOf = (p: Page) => JSON.stringify([p.state.owner, p.url.origin]);
 
+/** 按 id 覆盖原位置；预留集在试用期间也能从本页的列表和详情入口读到。 */
+function effectiveSets<T extends MockSetSummary>(saved: T[], preview: T | null): T[] {
+  if (!preview) return saved;
+  const sets = new Map(saved.map(set => [set.id, set]));
+  sets.set(preview.id, preview);
+  return Array.from(sets.values());
+}
+
+// 已保存的集按需取最新详情；试用集的列表项自带正文，预留 id 无需去服务器查详情。
+function pageCatalog(p: Page): (MockSetSummary | MockSet)[] {
+  return effectiveSets<MockSetSummary | MockSet>(p.summaries, p.state.preview);
+}
+
+function endTrial(state: StoredMockTab) {
+  Object.assign(state, state.beforeTrial);
+  delete state.beforeTrial;
+  state.preview = null;
+}
+
 export function createMockTabService(deps: Dependencies) {
   const store = createMockTabStore();
   const queue = createTabOperationQueue();
@@ -31,12 +50,8 @@ export function createMockTabService(deps: Dependencies) {
   const notify = (tabId: number, event?: unknown) => chrome.runtime.sendMessage({ type: MOCK_CHANGED, tabId, event }).catch(() => undefined);
   const push = (tabId: number) => chrome.tabs.sendMessage(tabId, { type: MOCK_ENGINE_SYNC }).catch(() => undefined);
   function compile(p: Page) {
-    const ids = p.state.preview ? [...p.state.setIds.filter(id => id !== p.state.preview!.id), p.state.preview.id] : p.state.setIds;
-    const sets = ids.flatMap(id => {
-      if (p.state.preview?.id === id) return [p.state.preview];
-      const set = p.sets.find(s => s.id === id);
-      return set ? [{ id, content: set.content }] : [];
-    });
+    const available = effectiveSets(p.sets, p.state.preview);
+    const sets = p.state.setIds.flatMap(id => available.find(set => set.id === id) ?? []);
     const choices = Object.fromEntries(sets.map(({ id }) => [id, { ...emptyChoices(), ...p.state.selections[id], overrides: { ...p.state.selections[id]?.overrides, ...p.state.drafts[id] }, remembered: p.state.remembered[id] ?? {} }]));
     p.entries = p.state.enabled ? compileMockSets(sets, choices) : [];
   }
@@ -59,7 +74,9 @@ export function createMockTabService(deps: Dependencies) {
     if (prior?.url.origin !== url.origin || prior.url.pathname !== url.pathname || prior.connection.owner !== connection.owner) pages.delete(tab);
     const state = await store.load(tab, url.origin, connection.owner);
     const list = await connection.sync.list(url.href).catch(error => { pages.delete(tab); throw error; });
-    const sets = await Promise.all(list.sets.filter(s => state.setIds.includes(s.id)).map(s => connection.sync.get(s.id, s.revision)))
+    // 即使试用中换了所选集，刷新后结束试用也要能立刻编译原组合。
+    const selected = new Set([...state.setIds.filter(id => id !== state.preview?.id), ...(state.beforeTrial?.setIds ?? [])]);
+    const sets = await Promise.all(list.sets.filter(s => selected.has(s.id)).map(s => connection.sync.get(s.id, s.revision)))
       .catch(error => { pages.delete(tab); throw error; });
     const p = { url, title: info.title ?? "", state, sets, summaries: list.sets, offline: list.offline, connection, entries: [] };
     compile(p);
@@ -73,8 +90,9 @@ export function createMockTabService(deps: Dependencies) {
 
   async function view(tab: number, p: Page): Promise<MockPageView> {
     const count = await sampleCount(tab, p.state.sampleSession);
-    return { state: p.state, compiled: p.entries, offline: p.offline, sampleCount: count,
-      sets: p.summaries };
+    const { beforeTrial, ...state } = p.state;
+    return { state, compiled: p.entries, offline: p.offline, sampleCount: count,
+      sets: pageCatalog(p).map(set => "content" in set ? summaryOf(set) : set) };
   }
   async function refresh(tab: number, event?: unknown) {
     try { await queue(tab, () => load(tab, true)); }
@@ -92,7 +110,7 @@ export function createMockTabService(deps: Dependencies) {
   async function handleHit(tab: number, p: Page, e: CompiledInterface, hit: HookHit) {
     await appendHit(tab, ownerOf(p), { setId: e.setId, interfaceId: e.interfaceId, variantId: e.variant.id,
       method: hit.method, url: redactUrl(hit.url), at: Date.now(), patchMiss: hit.patchMiss, returned: hit.returned, reason: e.reason });
-    const content = p.state.preview?.id === e.setId ? p.state.preview.content : p.sets.find(s => s.id === e.setId)?.content;
+    const content = effectiveSets(p.sets, p.state.preview).find(s => s.id === e.setId)?.content;
     if (hit.returned && !hit.patchMiss && content?.flows.length) {
       const choices = p.state.selections[e.setId] ?? emptyChoices();
       const selection = { ...choices, remembered: p.state.remembered[e.setId] ?? {} };
@@ -118,6 +136,7 @@ export function createMockTabService(deps: Dependencies) {
           if (raw === null) return {};
           const combination = readReproduction(raw, p.offline ? null : p.connection.server, p.summaries.filter(s => s.space !== null).map(s => s.id));
           await fetchSelected(p, combination.setIds);
+          endTrial(p.state);
           Object.assign(p.state, combination, { preview: null, drafts: {}, remembered: {}, notice: undefined });
         } catch (error) { p.state.notice = error instanceof SyntaxError ? "复现组合格式无效" : String(error); }
         compile(p);
@@ -162,7 +181,10 @@ export function createMockTabService(deps: Dependencies) {
         case "state": return view(tab, p);
         case "hits": return getHits(tab, ownerOf(p));
         case "site": return sync.location(p.url.href);
-        case "get": return sync.get(m.id);
+        case "get": {
+          const set = pageCatalog(p).find(set => set.id === m.id);
+          return set && "content" in set ? set : sync.get(m.id);
+        }
         case "revisions": return sync.revisions(m.id);
         case "proposals": return sync.proposals(m.id);
         case "proposal": return sync.preview(m.id, m.proposal);
@@ -189,21 +211,29 @@ export function createMockTabService(deps: Dependencies) {
         case "revert": reload = true; return sync.revert(m.id, m.revision, m.baseRevision);
         case "accept": case "reject": {
           const result = await sync.decide(m.id, m.proposal, m.op);
-          if (state.preview?.id === m.id) state.preview = null;
+          if (state.preview?.id === m.id) {
+            if (m.op === "reject") endTrial(state);
+            else { state.preview = null; delete state.beforeTrial; }
+          }
           await store.save(tab, state);
           reload = true; return result;
         }
         case "try": {
           const proposal = await sync.preview(m.id, m.proposal);
-          state.preview = { id: m.id, content: proposal.result.content };
+          endTrial(state);
+          const { enabled, setIds, selections, drafts, remembered } = state;
+          state.beforeTrial = structuredClone({ enabled, setIds, selections, drafts, remembered });
+          state.preview = mockSetDetail(proposal.result, { id: m.id, space: proposal.space, revision: proposal.baseRevision });
+          state.setIds = [...setIds.filter(id => id !== m.id), m.id];
           state.enabled = true;
           break;
         }
-        case "endTrial": state.preview = null; break;
+        case "endTrial": endTrial(state); break;
         case "change": {
           const mutation = m.mutation;
-          await fetchSelected(p, mutation.kind === "sets" ? mutation.ids : "setId" in mutation ? [mutation.setId] : []);
-          changeMockChoice(state, mutation, p.sets);
+          const ids = mutation.kind === "sets" ? mutation.ids : "setId" in mutation ? [mutation.setId] : [];
+          await fetchSelected(p, ids.filter(id => id !== state.preview?.id));
+          changeMockChoice(state, mutation, effectiveSets(p.sets, state.preview));
           break;
         }
         case "sampling": state.sampling = m.enabled; break;

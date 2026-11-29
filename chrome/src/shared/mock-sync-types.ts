@@ -22,6 +22,15 @@ export interface MockSet extends MockSetSummary {
   updatedAt?: string;
 }
 
+export function mockSetDetail(data: MockSnapshot, saved: Pick<MockSetSummary, "id" | "space" | "revision">): MockSet {
+  return { ...data, ...saved, ...(saved.space === null ? { updatedBy: "local", updatedAt: new Date().toISOString() } : {}),
+    scenes: data.content.scenes.map(({ id, label }) => ({ id, label })) };
+}
+
+export function summaryOf({ content, updatedBy, updatedAt, ...summary }: MockSet): MockSetSummary {
+  return summary;
+}
+
 export interface MockRevision {
   revision: number;
   note: string;
