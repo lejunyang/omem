@@ -430,6 +430,7 @@ export type PreparedRun = {
   modes: string[];
   /** Commands outside the backend's sandbox, no approvals (see prepareRun). */
   fullAccess: boolean;
+  backendFull: boolean;
   label: string;
   /** The memories behind the preferences and experience in `system` (passive recall leaves them out). */
   lessonIds: string[];
@@ -749,6 +750,7 @@ export function prepareRun(
     workspace,
     ...accessMode,
     fullAccess: accessMode.fullAccess || backendFull,
+    backendFull,
     profile,
     capabilities,
     tools,
@@ -1295,6 +1297,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
           modes: prep.modes,
           fullAccess: prep.fullAccess,
+          backendFull: prep.backendFull,
           acpWritable: prep.acpWritable,
           signal: input.signal,
           mcp: prep.mcp,
