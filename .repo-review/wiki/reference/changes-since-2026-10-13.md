@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 浏览器上下文：飞书拒绝缓存参与原件计数和 Wiki 关联（2026-11-29）
+
+- **修复**：成员浏览同地址或同站点时，空间开启 `larkAccess` 或文档设为 `lark-access`，一天内的拒绝缓存会在原件计数和 Wiki 关联前排除该文档。仅引用它的 Wiki 不再由它引出。本人仍可见；允许缓存、过期缓存和权限未知沿用搜索的标题可见行为。
+- **查询**：候选按 `(source_id,user_id)` 联合主键关联 `source_access`，命中有效拒绝才按主键读取原件元数据和空间设置；原有 URI、`pageUrl` 和引用索引保持使用。不逐条调用权限工具，不在线请求飞书。
+- **从哪里读**：`src/search/browser-context-query.ts` 的候选分类过滤；规则对照 `src/auth/visibility.ts` 的 `sourceVisible`。`test/browser-context.test.ts` 覆盖成员、空间管理者、本人、各类缓存、`pageUrl`、计数、Wiki 关联和索引计划。
+
 ## 浏览器上下文：只检索的接口（2026-11-29）
 
 - **行为**：`POST /api/browser/context` 接收页面地址、可选标题和一级标题，返回同地址原件、同站点原件、引用它们的 Wiki、相关页面和记忆、本站录制的启用技能。每组最多五条并带总数；空组省略。接口已做，扩展侧边栏未接，盯住任务暂不返回。
