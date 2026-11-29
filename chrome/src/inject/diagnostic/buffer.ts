@@ -25,6 +25,7 @@ function describe(value: unknown, depth = 0): string {
   try {
     if (typeof value === "function") return "[Function]";
     if (value === null || typeof value !== "object") return String(value).slice(0, MESSAGE_LIMIT);
+    if (value instanceof Node) return ("<" + value.nodeName.toLowerCase() + ">").slice(0, MESSAGE_LIMIT);
     if (value instanceof Error) {
       const message = Object.getOwnPropertyDescriptor(value, "message")?.value;
       return typeof message === "string" ? message.slice(0, MESSAGE_LIMIT) : "Error";
@@ -74,9 +75,14 @@ function stackLocation(stack: string | undefined) {
   return frame ? { file: frame.url, line: frame.lineNumber! + 1, column: frame.columnNumber! + 1 } : {};
 }
 
+/** MAIN 与页面共享内建对象，页面的 getter 或自定义的 DOM 方法可能抛错。 */
+function observe(record: () => void): void {
+  try { record(); } catch { /* 采集失败不打断页面，也不写 console 造成递归。 */ }
+}
+
 /** 入口决定是否现注入；重复注入沿用原缓冲及首次安装时机。 */
 export function installRuntimeBuffer(late: boolean): void {
-  if (window.__omemRuntimeBuffer) return;
+  if (Object.hasOwn(window, "__omemRuntimeBuffer")) return;
   const entries: RuntimeEntry[] = [];
   function add(entry: RuntimeEntry) {
     entries.push(entry);
@@ -87,23 +93,25 @@ export function installRuntimeBuffer(late: boolean): void {
     document.dispatchEvent(new Event(DIAGNOSTIC_CHANGED));
   }
 
-  window.addEventListener("error", (event: Event) => {
+  window.addEventListener("error", (event: Event) => observe(() => {
     const at = Date.now();
     if (event instanceof ErrorEvent) {
       add({ type: "error", at, message: event.message.slice(0, MESSAGE_LIMIT), file: event.filename.slice(0, 4096),
         line: event.lineno, column: event.colno, stack: errorStack(event.error) });
     } else {
       const el = event.target;
-      if (!(el instanceof HTMLScriptElement || el instanceof HTMLImageElement)) return;
-      const file = (el instanceof HTMLImageElement && el.currentSrc) || el.src;
-      add({ type: "resource", at, message: `${el.localName} 加载失败`, file: file.slice(0, 4096) });
+      if (!(el instanceof Element)) return;
+      const address = el instanceof HTMLImageElement ? el.currentSrc || el.src : el.getAttribute("src") || el.getAttribute("href");
+      if (!address) return;
+      const file = new URL(address, document.baseURI).href.slice(0, 4096);
+      add({ type: "resource", at, message: el.localName + " 加载失败", file });
     }
-  }, true); // 资源的 error 事件不冒泡，只能在捕获阶段收到。
+  }), true); // 资源的 error 事件不冒泡，只能在捕获阶段收到。
 
-  window.addEventListener("unhandledrejection", event => {
+  window.addEventListener("unhandledrejection", event => observe(() => {
     const stack = errorStack(event.reason);
     add({ type: "unhandledrejection", at: Date.now(), message: describe(event.reason), stack, ...stackLocation(stack) });
-  });
+  }));
 
   let restoreConsole: (() => void) | undefined;
   function setConsoleEnabled(enabled: boolean) {
@@ -121,18 +129,24 @@ export function installRuntimeBuffer(late: boolean): void {
       function wrapped(this: Console, ...args: unknown[]) {
         const result = Reflect.apply(original, this, args);
         // 页面可能自己再包一层 console。关闭后，旧包装即使还在调用链里也停止记录。
-        if (restoreConsole === restore) {
+        if (restoreConsole !== restore) return result;
+        try {
           const stack = errorStack(new Error())?.split("\n").slice(2).join("\n");
           add({ type: `console.${method}`, at: Date.now(), message: summarize(args), stack, ...stackLocation(stack) });
-        }
+        } catch { /* 保留原函数的返回值和 this。 */ }
         return result;
       }
-      console[method] = wrapped;
-      restorers.push(() => { if (console[method] === wrapped) console[method] = original; });
+      observe(() => {
+        console[method] = wrapped;
+        restorers.push(() => observe(() => { if (console[method] === wrapped) console[method] = original; }));
+      });
     }
   }
 
-  window.__omemRuntimeBuffer = { late, dump: () => JSON.stringify({ errors: entries }), setConsoleEnabled };
+  Object.defineProperty(window, "__omemRuntimeBuffer", {
+    enumerable: false,
+    value: { late, dump: () => JSON.stringify({ late, errors: entries }), setConsoleEnabled }
+  });
   document.addEventListener(DIAGNOSTIC_CONSOLE_ON, () => setConsoleEnabled(true));
   document.addEventListener(DIAGNOSTIC_CONSOLE_OFF, () => setConsoleEnabled(false));
   document.dispatchEvent(new Event(DIAGNOSTIC_READY));
