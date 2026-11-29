@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hostName } from "./hosts.ts";
+import { hostName } from "./host-name.ts";
 
 const bodyLimit = 256 * 1024;
 const contentLimit = 2 * 1024 * 1024;

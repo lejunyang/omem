@@ -244,9 +244,14 @@ export function findPartner(recent: RecordedRequest[], incoming: RecordedRequest
   return best;
 }
 
-/** 保留先到的 id；webRequest 提供请求信息，有正文的一方提供正文及其来源，DevTools 正文优先。 */
+/** 保留先到的 id；webRequest 提供请求信息，响应以页面收到的 Mock 为准，普通请求优先用 HAR 正文。 */
 export function mergeRequests(first: RecordedRequest, second: RecordedRequest): RecordedRequest {
-  const rank = (r: RecordedRequest) => r.responseBody === undefined ? 0 : r.source === "devtools" ? 2 : 1;
+  // HAR 可能只看到套补丁之前的上游响应，正文、来源和截断标记必须一起选择。
+  const rank = (r: RecordedRequest) => {
+    if (r.responseBody === undefined) return 0;
+    if (r.responseMocked && r.source === "hook") return 3;
+    return r.source === "devtools" ? 2 : 1;
+  };
   const body = rank(second) > rank(first) ? second : first;
   const visible = second.responseMocked ? second : first.responseMocked ? first : body;
   const web = second.source === "webRequest" ? second : first;

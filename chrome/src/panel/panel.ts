@@ -2,6 +2,7 @@
 import "../shared/ui/base.css";
 import "./panel-pages.css";
 import "./panel.css";
+import { watchMockChanges } from "../shared/mock-connection.ts";
 import { createApp } from "vue";
 import App from "./App.vue";
 
@@ -11,3 +12,4 @@ if (!root) {
 }
 
 createApp(App).mount(root);
+watchMockChanges();

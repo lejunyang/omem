@@ -76,6 +76,9 @@
 - 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.filterPresets`
+  - Mock 集的界面通过 `omem-mock:command` 调后台，监听 `omem-mock:changed`。类型在 `src/shared/mock-messages.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
+  - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
+  - IndexedDB `omem-mock` 存 summaries、details、history、locations 和 samples。集缓存和历史按连接隔离，真实样本按标签页和采样会话隔离，关闭标签页清除。
   - `omem.mockRules`
   - `omem.mockGroups`
   - `omem.networkControls`
@@ -84,7 +87,6 @@
   - `omem.here.settings`（「这一页」的设置：`{ background, excluded, skipSearch }`，`shared/here-settings.ts`；没存过按默认：侧边栏关着不查、不排除、搜索结果页不查）
   - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；现在只有管理页读写）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
-  - `omem.popup.mockPausedGroups`（popup 的 Mock 总开关关掉时记下开着的组 id，打开时恢复；Mock 新模型合进来以后随总开关一起换掉）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。
 - Chrome storage 或 DevTools 展示中可能出现 `{ "0": item }` 这种数字键对象，列表 normalizer 必须兼容。
