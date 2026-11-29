@@ -1,0 +1,106 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { browserBridge } from "../src/remote/browser-bridge.ts";
+import type { ToolContext } from "../src/agents/tools.ts";
+import { run } from "../src/core/db.ts";
+import { createApiToken, createUser } from "../src/core/users.ts";
+import { startServer } from "../src/server/http.ts";
+import { testApp } from "./helpers.ts";
+
+const info = { browserId: "home", name: "Chrome", version: "1", sites: ["example.test"], capabilities: ["bridge-v1:read"] };
+function fixture() {
+  const app = testApp();
+  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
+  const ctx: ToolContext = { app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
+  const bridge = browserBridge(app);
+  bridge.hello(info);
+  return { app, bridge, read: (tab: number) => bridge.send(ctx, "home", "read", {}, tab) };
+}
+afterEach(() => vi.useRealTimers());
+it("长轮询报告在场，25 秒返回，90 秒离线", async () => {
+  const { bridge } = fixture();
+  vi.useFakeTimers();
+  const poll = bridge.poll("home", true);
+  expect(bridge.list()[0]?.presence).toBe(true);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(await poll).toEqual({ tasks: [] });
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(bridge.list()[0]?.presence).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(bridge.list()).toEqual([]);
+  await expect(bridge.poll("home", true)).rejects.toThrow("没连上");
+});
+it("各标签页独立领取，同页收到结果后才发下一项", async () => {
+  const { bridge, read } = fixture();
+  const first = read(2), next = read(2), other = read(3);
+  const { tasks } = await bridge.poll("home", false);
+  expect(tasks).toHaveLength(2);
+  bridge.result(tasks[0]!.taskId, { ok: true, result: { text: "页".repeat(100_000), data: "a".repeat(200_000), screenshot: "A".repeat(4 * 1024 * 1024 + 4) } });
+  expect(await first).toMatchObject({ ok: true, truncated: ["data", "text", "screenshot"] });
+  bridge.result(tasks[1]!.taskId, { ok: true });
+  expect(await other).toEqual({ ok: true });
+  const second = (await bridge.poll("home", false)).tasks[0]!;
+  bridge.result(second.taskId, { ok: false, error: "标签页已关闭" });
+  expect(await next).toEqual({ ok: false, error: "标签页已关闭" });
+});
+it.each(["cancelled", "done", "timeout"])("%s 撤销待领任务，通知已领取的任务停止", async status => {
+  const { bridge, read, app } = fixture();
+  vi.useFakeTimers();
+  const first = read(2), queued = read(2);
+  const task = (await bridge.poll("home", false)).tasks[0]!;
+  if (status === "timeout") {
+    await vi.advanceTimersByTimeAsync(120_000);
+    bridge.hello(info);
+  } else app.emit({ type: "run", runId: "r1", status });
+  expect((await first).ok).toBe(false);
+  expect((await queued).ok).toBe(false);
+  expect((await bridge.poll("home", false)).tasks).toEqual([{ kind: "cancel", taskId: task.taskId, runId: "r1" }]);
+  expect(() => bridge.result(task.taskId, { ok: true })).toThrow("已失效");
+});
+it("通道只接受本人的 bearer 令牌", async () => {
+  const app = testApp();
+  const server = await startServer(app, { port: 0, quiet: true });
+  const hello = (token?: string) => server.inject({ method: "POST", url: "/api/browser/bridge/hello", payload: info,
+    headers: token ? { authorization: "Bearer " + token } : {} });
+  try {
+    expect((await hello()).statusCode).toBe(401);
+    const member = createUser(app, { name: "成员" });
+    expect((await hello(createApiToken(app, member.id))).statusCode).toBe(403);
+    expect((await hello(createApiToken(app, "owner"))).statusCode).toBe(200);
+  } finally { await server.close(); }
+});
+it("替换和断开的轮询不领取新任务，取消运行后旧令牌不能再排队", async () => {
+  const { app, bridge, read } = fixture();
+  const { stopRun, trackAbort } = await import("../src/agents/runs.ts");
+  const old = bridge.poll("home", true);
+  const abandoned = new AbortController();
+  const closed = bridge.poll("home", false, abandoned.signal);
+  abandoned.abort();
+  expect((await old).tasks).toEqual([]);
+  expect((await closed).tasks).toEqual([]);
+  const poll = bridge.poll("home", false);
+  const result = read(1);
+  const task = (await poll).tasks[0]!;
+  const untrack = trackAbort("r1", new AbortController());
+  try {
+    await stopRun(app, "r1");
+    expect(await result).toMatchObject({ ok: false });
+    expect(await read(1)).toMatchObject({ ok: false });
+    expect((await bridge.poll("home", false)).tasks).toMatchObject([{ kind: "cancel", taskId: task.taskId }]);
+  } finally { untrack(); }
+});
+
+it("短等到期仍可续等，同一任务再次挂起后沿用原期限", async () => {
+  const { bridge, read } = fixture();
+  vi.useFakeTimers();
+  const sent = read(2);
+  const { taskId } = (await bridge.poll("home", false)).tasks[0]!;
+  const job = bridge.claimed("home", taskId)!;
+  bridge.hold(job, "first", () => {});
+  expect(await sent).toMatchObject({ taskId, askId: "first" });
+  const firstWait = bridge.wait("r1", taskId);
+  bridge.hold(job, "second", () => {});
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await firstWait).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(105_000);
+  expect(await bridge.wait("r1", taskId)).toMatchObject({ ok: false, error: expect.stringContaining("超时") });
+});

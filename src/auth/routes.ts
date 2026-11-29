@@ -134,6 +134,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/plugins/:id/hooks/:name/deliveries": "owner",
   "GET /api/plugins/:id/hooks/:name/refused": "owner",
 
+  "GET /api/browser/bridge/watch": "owner",
+  "POST /api/browser/bridge/judge": "owner",
+  "GET /api/browser/bridge/pending": "owner",
+  "POST /api/browser/bridge/hello": "owner",
+  "GET /api/browser/bridge/poll": "owner",
+  "POST /api/browser/bridge/result": "owner",
   "GET /api/browser/site": "self",
   "POST /api/spaces/:id/sites": "owner",
   "DELETE /api/spaces/:id/sites": "owner",

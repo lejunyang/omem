@@ -358,6 +358,7 @@ export const operationRuleSchema = z.object({
     z.object({ kind: z.literal("tool"), server: z.string().optional(), name: z.string().min(1), args: z.array(jsonPattern).max(100).optional() }).strict(),
   ]),
   action: z.enum(["allow","deny","approve","log"]),
+  whenPresent: z.enum(["ask", "default"]).optional(),
   recording: z.object({ id: z.string(), requestId: z.string(), step: z.number().int().nullable() }).optional(),
   approval: z.object({ approver: z.string().regex(/^(owner|caller|run|user:.+|lark:.+)$/).optional(), waitSeconds: z.number().int().min(1).max(300).optional(),
     expiresSeconds: z.number().int().min(1).max(604800).optional(), approvers: names.optional(), reuse: z.enum(["once","window"]).optional() }).optional(),
@@ -420,6 +421,7 @@ export const supervisorAiSchema = z.object({
 });
 
 export const configSchema = z.object({
+  browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
    * Listen address. All interfaces by default, so other devices can pair with this one;
    * requests from other machines need a token (see http.ts), requests from this machine
