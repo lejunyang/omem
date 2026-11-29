@@ -1,3 +1,4 @@
+import { createCapsuleOverlay, renderCapsule, type CapsuleView } from "../inject/agent-capsule-view";
 import { createOverlay, highlightElement, markRegion } from "../inject/overlay-kit";
 
 // 浮层演示页的脚本（只在开发和截图时用）：?bg=dark 换深色网站；?agent=1 用 overlay-kit 的两个现成画法
@@ -14,4 +15,12 @@ if (query.get("agent") === "1") {
     action: { label: "暂停", onClick: () => (document.title = "暂停了") }
   });
   markRegion(overlay, document.getElementById("stat-total")!, "盯住 · 超过五万提醒 · 每 30 分钟", { icon: "watch" });
+  // 页面顶部的胶囊（inject/agent-capsule-view.ts，扩展里由后台按任务状态画）：?capsule=pending / login / paused 看等你的样子
+  const phase = (query.get("capsule") ?? "running") as CapsuleView["phase"];
+  const capsule = createCapsuleOverlay();
+  const draw = (view: CapsuleView) => renderCapsule(capsule, view, (action) => {
+    document.title = `点了 ${action}`;
+    draw({ ...view, phase: action === "pause" ? "paused" : "running" });
+  });
+  draw({ phase, step: { current: 4, total: 7 }, ...(phase === "login" ? { reason: "页面上有密码框" } : {}) });
 }
