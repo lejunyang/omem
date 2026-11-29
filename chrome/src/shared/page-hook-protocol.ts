@@ -64,6 +64,7 @@ export function parseHookBody(json: unknown): HookBodyPayload | null {
 }
 
 export interface HookRulesPayload {
+  engine?: import("./mock-hook-wire.ts").MockEnginePayload;
   rules: MockRule[];
   groups: MockGroup[];
   /** 桥能把「JS 修改响应」送去后台沙箱；面板 eval 注入时没有桥，这类规则只能放行。 */
@@ -115,4 +116,16 @@ export function initiatorFromStack(frames: InitiatorStackFrame[]): RequestInitia
     columnNumber: top?.columnNumber ?? null,
     stack: frames
   };
+}
+
+/** 采样可带请求文本。与录制共用响应校验，录制的正文事件仍只接受原有十个字段。 */
+export function parseSampleBody(raw: unknown) {
+  if (typeof raw !== "string" || raw.length > HOOK_BODY_JSON_LIMIT * 2) return null;
+  try {
+    const { requestBody, requestBodyTruncated, ...rest } = JSON.parse(raw);
+    if (requestBody !== undefined && (typeof requestBody !== "string" || requestBody.length > 32768)) return null;
+    if (requestBodyTruncated !== undefined && typeof requestBodyTruncated !== "boolean") return null;
+    const body = parseHookBody(JSON.stringify(rest));
+    return body && { ...body, requestBody, requestBodyTruncated };
+  } catch { return null; }
 }

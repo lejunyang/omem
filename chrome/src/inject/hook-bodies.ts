@@ -55,12 +55,12 @@ export async function readResponseBody(response: Response, signal: AbortSignal):
 type BodyMaterial = Omit<HookBodyPayload, "sessionId">;
 
 /** fetch/XHR 共用握手、区间筛选和清理；只在初次状态待确认时限制数量、预算和等待。 */
-export function createBodyTap() {
+export function createBodyTap(stateEvent = HOOK_EVENT_RECORDING, bodyEvent = HOOK_EVENT_BODY, initiallyOff = false) {
   // undefined 是新文档尚未完成握手，sessionId 为 null 是后台已确认关闭。
-  let recording: HookRecordingState | undefined;
+  let recording: HookRecordingState | undefined = initiallyOff ? { tapBodies: false, sessionId: null, since: null } : undefined;
   let pendingBytes = 0;
   const taps = new Map<object, { settle(): void; cancel(): void }>();
-  document.addEventListener(HOOK_EVENT_RECORDING, (event) => {
+  document.addEventListener(stateEvent, (event) => {
     const json = (event as CustomEvent).detail;
     if (typeof json !== "string" || json.length > 200) return;
     try {
@@ -102,7 +102,7 @@ export function createBodyTap() {
       if (!recording.sessionId || at < recording.since!) { cancel(); return; }
       if (!material) return;
       const payload = material();
-      if (payload) document.dispatchEvent(new CustomEvent(HOOK_EVENT_BODY, { detail: JSON.stringify({ ...payload, sessionId: recording.sessionId }) }));
+      if (payload) document.dispatchEvent(new CustomEvent(bodyEvent, { detail: JSON.stringify({ ...payload, sessionId: recording.sessionId }) }));
       cancel();
     };
     taps.set(key, { settle, cancel });
@@ -117,8 +117,9 @@ export function createBodyTap() {
     };
   }
 
+  const requestMaterial = (body?: string) => initiallyOff && body ? { requestBody: body.slice(0, BODY_LIMIT), requestBodyTruncated: body.length > BODY_LIMIT } : {};
   return {
-    fetch(response: Response, method: string, url: string, at: number, mocked: boolean): void {
+    fetch(response: Response, method: string, url: string, at: number, mocked: boolean, requestBody?: string): void {
       const mimeType = response.headers.get("content-type") ?? "";
       if (response.type === "opaque" || response.type === "opaqueredirect" || !response.body || !wantsBody("Fetch", mimeType)) return;
       const entry = track({}, at, BODY_READ_LIMIT);
@@ -129,7 +130,7 @@ export function createBodyTap() {
       // 确认录制后才上报；关闭 / 超时取消并释放。已确认关闭的页面在 track 处返回，零采集 clone。
       try {
         void readResponseBody(response.clone(), entry.signal).then((result) => {
-          if (result) entry.complete(() => ({ method, url, at, status: response.status, type: "Fetch", mimeType, ...result, mocked }));
+          if (result) entry.complete(() => ({ method, url, at, status: response.status, type: "Fetch", mimeType, ...result, mocked, ...requestMaterial(requestBody) }));
           else entry.cancel();
         });
       } catch {
@@ -137,7 +138,7 @@ export function createBodyTap() {
         // 已被页面消费或无法克隆时跳过材料，页面仍拿原响应。
       }
     },
-    xhr(xhr: XMLHttpRequest, method: string, url: string, at: number, mocked: () => boolean): void {
+    xhr(xhr: XMLHttpRequest, method: string, url: string, at: number, mocked: () => boolean, requestBody?: string): void {
       const cleanup = () => { xhr.removeEventListener("loadend", loadend); };
       const entry = track(xhr, at, 0, cleanup);
       if (!entry) return;
@@ -147,7 +148,7 @@ export function createBodyTap() {
         const mimeType = xhr.getResponseHeader("content-type") ?? "";
         if (!wantsBody("XHR", mimeType)) return null;
         const body = xhr.responseType === "json" ? JSON.stringify(xhr.response) : xhr.responseText;
-        return { method, url, at, status: xhr.status, type: "XHR", mimeType, body: body.slice(0, BODY_LIMIT), truncated: body.length > BODY_LIMIT, mocked: mocked() };
+        return { method, url, at, status: xhr.status, type: "XHR", mimeType, body: body.slice(0, BODY_LIMIT), truncated: body.length > BODY_LIMIT, mocked: mocked(), ...requestMaterial(requestBody) };
       });
       xhr.addEventListener("loadend", loadend, { once: true });
     }

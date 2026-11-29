@@ -48,21 +48,18 @@ export async function injectDiagnosticBuffer(tabId: number): Promise<void> {
 }
 
 /** 只管理自己的注册；更新授权和 console 开关时原位改已有脚本，避免两次 API 调用之间漏掉新导航。 */
-export async function syncPageHookRegistration(cdpEnabled: boolean, consoleEnabled: boolean): Promise<string[]> {
+export async function syncPageHookRegistration(consoleEnabled: boolean): Promise<string[]> {
   const granted = await chrome.permissions.getAll();
   const matches = webOriginPatterns(granted.origins);
   const common = { matches, runAt: "document_start", persistAcrossSessions: true } as const;
   const scripts: chrome.scripting.RegisteredContentScript[] = [
     { ...common, id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], allFrames: true, world: "MAIN" },
     { ...common, id: RUNTIME_BUFFER_ID, js: diagnosticFiles(false, consoleEnabled), world: "MAIN" },
-    { ...common, id: DIAGNOSTIC_BRIDGE_ID, js: [DIAGNOSTIC_BRIDGE_FILE], world: "ISOLATED" }
+    { ...common, id: DIAGNOSTIC_BRIDGE_ID, js: [DIAGNOSTIC_BRIDGE_FILE], world: "ISOLATED" },
+    // CDP 接管 Mock 时，页面桥仍需在新文档启动时同步采样状态。
+    { ...common, id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], allFrames: true, world: "MAIN" },
+    { ...common, id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], allFrames: true, world: "ISOLATED" }
   ];
-  if (!cdpEnabled) {
-    scripts.push(
-      { ...common, id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], allFrames: true, world: "MAIN" },
-      { ...common, id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], allFrames: true, world: "ISOLATED" }
-    );
-  }
   const ownedIds = [PAGE_HOOK_SCRIPT_ID, PAGE_BRIDGE_SCRIPT_ID, SIMULATOR_ENV_SCRIPT_ID, RUNTIME_BUFFER_ID, DIAGNOSTIC_BRIDGE_ID];
   const registered = await chrome.scripting.getRegisteredContentScripts({ ids: ownedIds });
   const desired = matches.length ? scripts : [];
@@ -74,4 +71,11 @@ export async function syncPageHookRegistration(cdpEnabled: boolean, consoleEnabl
   const added = desired.filter(script => !existing.has(script.id));
   if (added.length) await chrome.scripting.registerContentScripts(added);
   return matches;
+}
+
+/** 授权只会给后续文档注册脚本。已有标签页在开始录制、采样或选集时补注入，脚本自身去重。 */
+export async function injectPageBridge(tabId: number) {
+  const target = { tabId, allFrames: true };
+  await chrome.scripting.executeScript({ target, world: "MAIN", files: [PAGE_HOOK_FILE] });
+  await chrome.scripting.executeScript({ target, world: "ISOLATED", files: [PAGE_BRIDGE_FILE] });
 }

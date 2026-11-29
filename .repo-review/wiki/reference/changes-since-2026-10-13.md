@@ -41,9 +41,35 @@ updated: 2026-11-29
 - **合 main 之后**：管理页的设置行换成 `chrome/src/shared/ui/UiSetRow.vue`（加了 `bare`、`wrap` 两个默认关的选项）；诊断的失败请求不记浏览器自己的 `/favicon.ico`，每条带发生时的页面地址 `page`（发给 omem 前去掉），同标签页同源换页后上一页的折成一组；“侧边栏关着也查”在录制中不标数（REC 优先）。popup 和 DevTools 面板的「管理页」入口、报错胶囊在 `admin.e2e.test.ts` 里点过。
 - **测试和截图**：e2e `chrome/e2e/diagnostic-panel.e2e.test.ts`、`admin.e2e.test.ts` 起真实 omem；原来经侧边栏连接 omem 的用例改经管理页（`e2e/admin-browser-commands.ts` 的 `connectViaAdmin`）。`chrome/scripts/shots.mjs` 加诊断页三种状态和管理页各类。和稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
 
+## Chrome popup 可暂停当前标签页的 Mock（2026-11-29）
+
+`chrome/src/popup/use-mock-switch.ts` 经 `omem-mock:command` 读写标签页总开关。关闭时暂停 Mock 集和旧规则，打开后继续使用已有规则和场景。新标签页沿用引擎的同站点继承设置。
+
+## Mock 异步脚本回包前可以取消请求（2026-11-29）
+
+从 `chrome/src/inject/hook-mock-engine.ts` 读响应处理的取消边界。页面钩子解除脚本回调和超时定时器，fetch 随即以调用方的原因拒绝。沙箱稍后交回的结果不参与命中和流程流转。
+
+## 取消或超时的延迟 Mock 保持原流程状态（2026-11-29）
+
+从 `chrome/src/inject/hook-mock-engine.ts` 和 `chrome/src/background/mock-cdp.ts` 读命中上报。fetch 取消和 XHR 终止或超时都保留已有流程及记值，成功交付的响应才触发流转。
+
+## DevTools 和录制同时开启时保留补丁响应（2026-11-29）
+
+`chrome/src/shared/recording.ts` 合并同一请求时优先保留页面收到的 Mock 正文、来源和截断标记。普通请求仍优先采用 HAR 正文。
+
+## Chrome 扩展可在保存前试用提议新增的场景和变体（2026-11-29）
+
+从 `chrome/src/background/mock-tab-service.ts` 读本标签页的集。试用时，场景列表、详情、选择校验和请求编译都读取提议内容。预留集可以直接试，结束后恢复原组合。两条执行路径见 `chrome/e2e/mock-trial.e2e.test.ts`。
+
+## Chrome 扩展执行 omem 的 Mock 集（2026-11-29）
+
+扩展按接口选择变体，授权站点用页面钩子执行，开启 CDP 后改由 Fetch 域接管。同一标签页可切换场景、推进流程、试用提议和采样。复现链接按页面主机与当前连接校验集的可读性。
+
+从 `chrome/src/shared/mock-messages.ts` 读界面契约，`mock-compile.ts` 读选择顺序，`chrome/src/background/mock-sync-service.ts` 读版本和缓存。两条路径及旧规则共存的验证见 `chrome/docs/changes/mock-sets/design.md` 和 `chrome/e2e/mock-sets.e2e.test.ts`。
+
 ## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
 
-- **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关（`mock-switch.ts`：关掉时记下开着的组到 `omem.popup.mockPausedGroups`，打开时恢复）、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
+- **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
 - **DevTools 面板**：左栏导航 `panel/components/PanelNav.vue`（网络、Mock、登录态、设备模拟、资源搜索，底部 CDP 增强，manifest 有 options 页时显示管理页入口）；网络页拆成 `NetworkPage.vue`，工具条收进“更多”，详情节标题改中文，删除筛选方案用 `confirmDialog`；登录态（`UserStatePanel.vue`，纯函数 `panel/login-state-view.ts`）和设备模拟从 `shared/components/` 挪到 `panel/components/` 并换新组件。Mock 页是原来的 `MockManagerPanel` 原样放进来（`canCloseMockManager` 改 false）。
 - **样式**：面板先引 `shared/ui/base.css`，版式在 `panel/panel-pages.css`；`panel.css` 去掉 `:root` 别名和不再用的规则，剩下的分四块标明谁在用（Mock 页、居中模拟器、资源搜索布局、请求表和详情）。居中模拟器也改为先引 `base.css`。
 - **检查**：`scripts/overflow-check.ts` 修了漏报：没有 doctype 的页面在 quirks 模式下 `body.clientWidth` 是视口宽，比视口宽的 body 看起来像在视口边上裁掉，什么都不报。`chrome/scripts/shots.mjs` 加 popup（在线、切换登录态、没连上且在录）和面板各页，溢出检查改严格，只有 Mock 页只报告。e2e 新增 `popup.e2e.test.ts`，`e2e/panel-page.ts` 给真实扩展里的 `panel.html` 补 `chrome.devtools` 替身；原来三个 popup 的 e2e 改名为 `panel-mock`、`panel-user-state`、`panel-device-emulation`。设计与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
