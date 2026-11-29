@@ -133,10 +133,13 @@ export function createActuatorService(gate: ActuatorGate) {
       let data: unknown;
       if (typeof step.tab === "object") current = step.tab.tabId;
       if (step.action === "open_tab" || step.tab === "new_active" || step.tab === "new_background") {
-        const url = step.action === "open_tab" || step.action === "navigate" ? step.value : task.args.origin;
+        const url = step.action === "open_tab" ? step.value : task.args.origin;
         current = await open(new URL(String(url), String(task.args.origin)).href, step.tab !== "new_background", task, control);
         await waitLoaded(current, task, control, deadline);
-      } else if (step.action === "navigate") {
+      }
+      // tab 只决定动作落在哪一页；新页加载后，仍须执行填写、点击或提取。
+      await control.update({ tabId: current });
+      if (step.action === "navigate") {
         const page = await tab(current, control); const url = new URL(step.value ?? "", page.url).href;
         await allow(url); await gate.prepare(current, task, control); await chrome.tabs.update(current, { url });
         await waitLoaded(current, task, control, deadline);
@@ -144,7 +147,7 @@ export function createActuatorService(gate: ActuatorGate) {
         await tab(current, control);
         if (!owned.has(current)) throw new ActuatorError("ownership", "只能关闭助手自己打开的标签页");
         await chrome.tabs.remove(current); owned.delete(current); await rememberTabs(); current = initial;
-      } else {
+      } else if (step.action !== "open_tab") {
         let reply: DomReply;
         do {
           reply = await invoke(current, { kind: "step", step }, task, control, deadline);
