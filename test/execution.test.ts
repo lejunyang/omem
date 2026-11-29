@@ -50,6 +50,11 @@ describe("temporary AI choices", () => {
     expect(() => validateExecution(app, { ...choice, model: "unknown" })).toThrow(/检测结果/);
     expect(() => validateExecution(app, { ...choice, model: "m1" })).toThrow(/思考强度/);
     expect(() => validateExecution(app, { ...choice, effort: "high" })).toThrow(/思考强度/);
+    // Codex takes the level at launch: a model its stale catalog lists without levels still takes one.
+    app.config.agents.profiles.push({ id: "codex", name: "codex", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000, model: "m1" });
+    saveProbe(app, "codex", { at: new Date().toISOString(), agent: "codex", models: ["m1", "m2"], efforts: ["low", "high"], effortsByModel: { m1: [], m2: ["low"] } });
+    expect(validateExecution(app, { ...choice, profile: "codex", model: "m1", effort: "high" })?.effort).toBe("high");
+    expect(() => validateExecution(app, { ...choice, profile: "codex", model: "m2", effort: "high" })).toThrow(/思考强度/);
     app.config.agents.routing.automatic = false;
     expect(() => validateExecution(app, choice)).toThrow(/关闭/);
     expect(validateExecution(app, { ...choice, source: "user" })?.profile).toBe("second");
