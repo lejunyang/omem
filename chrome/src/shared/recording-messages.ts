@@ -6,6 +6,17 @@ import type { RecordedRequest, RecordingSession, StepAction } from "./recording"
 export const RECORD_CHANGED_MESSAGE = "omem-record:changed";
 /** 本人在页面上指了一个元素（或按 Esc 取消，element 为 null），转给侧栏 */
 export const RECORD_POINTED_MESSAGE = "omem-record:pointed-relay";
+/** 后台 → 被录页面里的记录脚本：录制状态变了（开始、停止、多了几步），页面上的控制条跟着改 */
+export const RECORD_PAGE_STATE_MESSAGE = "omem-record:page-state-changed";
+/** 后台 → 被录页面里的记录脚本：要截这一步的图了，先把控制条和红框藏起来（hidden: false 时放回来）；藏好了才回复 */
+export const RECORD_CAPTURE_MESSAGE = "omem-record:capture";
+
+/** 页面上的控制条要的状态：在不在录、从什么时候开始、记了几步 */
+export interface RecordPageState {
+  recording: boolean;
+  startedAt: number | null;
+  steps: number;
+}
 
 export type RecordMessage =
   | { type: "omem-record:hook-state" }
@@ -24,6 +35,8 @@ export type RecordMessage =
   // 页面里的记录脚本
   | { type: "omem-record:event"; event: StepAction & { at: number } }
   | { type: "omem-record:pointed"; element: StepAction | null }
+  // 页面里的记录脚本问控制条要显示的状态（注入、页面重新加载以后）
+  | { type: "omem-record:page-state" }
   // DevTools 页面：开着时补上请求体和响应体
   | { type: "omem-record:har"; tabId: number; entries: RecordedRequest[] };
 
@@ -32,7 +45,7 @@ export interface RecordStateResponse {
   session: RecordingSession | null;
 }
 
-export type RecordResponse = (HookRecordingState & { ok: true }) | RecordStateResponse | { ok: boolean; error?: string; needsPermission?: boolean };
+export type RecordResponse = (HookRecordingState & { ok: true }) | RecordStateResponse | (RecordPageState & { ok: true }) | { ok: boolean; error?: string; needsPermission?: boolean };
 
 const TYPES = new Set([
   "omem-record:hook-state",
@@ -50,6 +63,7 @@ const TYPES = new Set([
   "omem-record:keepalive",
   "omem-record:event",
   "omem-record:pointed",
+  "omem-record:page-state",
   "omem-record:har"
 ]);
 

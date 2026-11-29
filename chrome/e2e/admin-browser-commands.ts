@@ -22,6 +22,7 @@ export interface AdminScenarioResult {
   hereSettings: unknown;
   consoleOn: unknown;
   cdpMode: unknown;
+  recordOverlay: unknown;
   hashAfterNav: string;
   shortcuts: number;
   version: string;
@@ -67,7 +68,7 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
   try {
     await admin.setViewportSize({ width: 1440, height: 900 });
     await admin.goto(`chrome-extension://${extensionId}/options.html`);
-    await admin.evaluate(() => chrome.storage.local.remove(["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.cdpMode"]));
+    await admin.evaluate(() => chrome.storage.local.remove(["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.cdpMode", "omem.record.overlay"]));
 
     // 1. 连接：加两条，第二条加完自动用它；在列表里切回第一条，侧边栏跟着变；删掉第二条
     await connectViaAdmin(context, admin, extensionId, first.url, "第一台");
@@ -168,15 +169,16 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await admin.getByTestId("admin-here-excluded-add").click();
     await admin.getByTestId("admin-console").click();
 
-    // 4. 其他：CDP 增强、快捷键、版本
+    // 4. 其他：录制时页面上的红框关掉、CDP 增强、快捷键、版本
     await admin.getByTestId("admin-nav-other").click();
+    await admin.getByTestId("admin-record-frame").click();
     await admin.getByTestId("admin-cdp").click();
     const shortcuts = await admin.locator("[data-testid=admin-other] ~ .adm-card .ui-setrow").count();
     const version = (await admin.getByTestId("admin-version").textContent()) ?? "";
     const hashAfterNav = await admin.evaluate(() => location.hash);
     await admin.waitForTimeout(300);
 
-    const stored = await admin.evaluate(() => chrome.storage.local.get(["omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.cdpMode"]));
+    const stored = await admin.evaluate(() => chrome.storage.local.get(["omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.cdpMode", "omem.record.overlay"]));
     // CDP 关回去：别的用例默认不连调试器
     await admin.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
     return {
@@ -193,6 +195,7 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
       hereSettings: stored["omem.here.settings"],
       consoleOn: stored["omem.diagnostic.console"],
       cdpMode: stored["omem.cdpMode"],
+      recordOverlay: stored["omem.record.overlay"],
       hashAfterNav,
       shortcuts,
       version
@@ -201,7 +204,7 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await admin.screenshot({ path: "e2e/__screenshots__/admin-failure.png" }).catch(() => undefined);
     throw error;
   } finally {
-    await admin.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console"])).catch(() => undefined);
+    await admin.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.record.overlay"])).catch(() => undefined);
     await side.close();
     await admin.close();
     first.stop();

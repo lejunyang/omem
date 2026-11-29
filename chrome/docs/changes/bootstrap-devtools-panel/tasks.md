@@ -139,3 +139,10 @@
 
 - 已接通本地任务存储、定时检查、omem 对账和变化上报，侧边栏协议见 [扩展设计](../watch/design.md)。
 - 「选择」入口、侧边栏「盯住」页和常驻页面标记待接。
+## 2026-11-29 页面浮层（第三批）
+
+- [x] 浮层小库 `src/inject/overlay-kit.ts`（宿主和 Shadow DOM、token、截图时隐藏、认出浮层、跟随元素、`highlightElement` / `markRegion`），摆放纯函数单元测试 `overlay-place.test.ts`、token 换法 `overlay-tokens.test.ts`。
+- [x] 「选择」的浮层照稿子重画，功能和键盘不变。
+- [x] 录制时的控制条和细红框（不进截图、不算一步、就地加标记、停止），管理页开关 `omem.record.overlay`，e2e `record-overlay.e2e.test.ts`。
+- [x] 居中模拟器换组件；侧边栏的删除、清空、放弃改 `confirmDialog`；`UiInput` 的 class 和 style 落外层。
+- [ ] 有界面的真实 Chrome 上看浮层；助手在操作、盯住两种浮层的界面等各自那一期。

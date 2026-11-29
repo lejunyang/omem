@@ -1,5 +1,7 @@
 // 「选择」（代码里叫 pick）：页面上选元素、框区域、截图的界面。ISOLATED world 内容脚本，由后台按需注入（activeTab 或站点授权）。
-// 界面全部放在 Shadow DOM 里：不受页面样式影响，也不改页面样式。截图由后台做，这里只负责选取、测量和整页滚动。
+// 界面用 overlay-kit.ts 画在 Shadow DOM 里（设计稿 overlay-pick）：不受页面样式影响，也不改页面样式，颜色是扩展的 token，
+// 深浅跟着系统。截图由后台做，这里只负责选取、测量和整页滚动；截图前经 overlay-kit 藏起工具条、样式卡和提示
+// （同一页上录制的控制条也一起藏），高亮和距离线按「标注」留下。
 import {
   describeMeasures,
   groupPickStyles,
@@ -19,7 +21,9 @@ import {
 import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/pick-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
 import { elementContext, pageContext } from "./dom-context";
-import { OVERLAY_CSS } from "./pick-overlay-style";
+import { createOverlay, esc, icon, isOverlayNode, isTrustedClick, nextPaint } from "./overlay-kit";
+import { placeCorner, placeLabel } from "./overlay-place";
+import { PICK_OVERLAY_CSS } from "./pick-overlay-style";
 
 interface PickApi {
   activate(mode: PickStartMode): void;
@@ -44,41 +48,47 @@ function createPicker(): PickApi {
   let withMarks = true;
   let busy = false;
 
-  const host = document.createElement("omem-pick-root");
-  host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
-  const root = host.attachShadow({ mode: "closed" });
-  root.innerHTML = `<style>${OVERLAY_CSS}</style>
-    <div class="layer marks"></div>
-    <div class="layer hover"></div>
+  const kit = createOverlay({
+    name: "omem-pick-root",
+    css: PICK_OVERLAY_CSS,
+    html: `
+    <div class="layer marks" data-capture="mark"></div>
+    <div class="layer hover" data-capture="hide"></div>
     <div class="region-catcher" hidden></div>
-    <div class="toolbar" role="toolbar" aria-label="选择">
-      <div class="seg">
-        <button data-mode="element" title="单击选中元素（E）">元素</button>
-        <button data-mode="region" title="拖动框选区域（R）">区域</button>
-        <button data-action="viewport" title="截当前可视区（V）">可视区</button>
-        <button data-action="page" title="截整页（P）">整页</button>
+    <div class="toolbar bar" role="toolbar" aria-label="选择" data-capture="hide">
+      <span class="brand" aria-hidden="true">o</span>
+      <div class="seg" role="group" aria-label="方式">
+        <button type="button" data-mode="element" title="单击选中元素（E）">元素</button>
+        <button type="button" data-mode="region" title="拖动框选区域（R）">区域</button>
+        <button type="button" data-action="viewport" title="截当前可视区（V）">可视区</button>
+        <button type="button" data-action="page" title="截整页（P）">整页</button>
       </div>
-      <label class="check" title="截图里保留高亮和距离线"><input type="checkbox" checked data-role="marks" />标注</label>
-      <span class="hint"></span>
-      <button class="primary" data-action="commit" disabled title="Enter">记下</button>
-      <button data-action="sidepanel" title="打开侧边栏，看记下的内容（Alt+Shift+S）">侧边栏</button>
-      <button class="icon" data-action="close" title="退出（Esc）" aria-label="退出">✕</button>
+      <span class="vsep"></span>
+      <button type="button" class="check" role="checkbox" aria-checked="true" data-role="marks" title="截图里保留高亮和距离线"><span class="box">${icon("check")}</span>标注</button>
+      <span class="vsep"></span>
+      <button type="button" class="btn primary" data-action="commit" disabled title="记下（Enter）">记下<kbd>Enter</kbd></button>
+      <button type="button" class="btn ghost icon" data-action="sidepanel" title="打开侧边栏，看记下的内容（Alt+Shift+S）" aria-label="打开侧边栏">${icon("side")}</button>
+      <button type="button" class="btn ghost icon" data-action="close" title="退出（Esc）" aria-label="退出">${icon("x")}</button>
     </div>
-    <aside class="card" hidden></aside>
-    <div class="toast" hidden></div>`;
-  const $ = <T extends Element>(selector: string) => root.querySelector(selector) as T;
+    <aside class="card style-card" data-capture="hide" hidden></aside>
+    <div class="hint-pill" data-capture="hide" aria-live="polite"></div>
+    <div class="card toast" data-capture="hide" role="status" hidden></div>`
+  });
+  const $ = kit.$;
   const marksLayer = $<HTMLDivElement>(".marks");
   const hoverLayer = $<HTMLDivElement>(".hover");
   const catcher = $<HTMLDivElement>(".region-catcher");
   const toolbar = $<HTMLDivElement>(".toolbar");
-  const card = $<HTMLElement>(".card");
+  const card = $<HTMLElement>(".style-card");
   const toast = $<HTMLDivElement>(".toast");
-  const hint = $<HTMLSpanElement>(".hint");
+  const hint = $<HTMLDivElement>(".hint-pill");
   const commitButton = $<HTMLButtonElement>('[data-action="commit"]');
+  const marksToggle = $<HTMLButtonElement>('[data-role="marks"]');
 
+  // 工具条和样式卡上的按钮只认本人真的点（网页脚本 dispatch 的点击不算，见 overlay-kit 的说明）。
   toolbar.addEventListener("click", (event) => {
     const button = (event.target as Element).closest("button");
-    if (!button) return;
+    if (!button || !isTrustedClick(event)) return;
     if (button.dataset.mode) setMode(button.dataset.mode as "element" | "region");
     const action = button.dataset.action;
     if (action === "viewport") void commit("viewport");
@@ -86,12 +96,14 @@ function createPicker(): PickApi {
     if (action === "commit") void commit(mode === "region" ? "region" : "element");
     if (action === "sidepanel") openSidepanel();
     if (action === "close") deactivate();
-  });
-  $<HTMLInputElement>('[data-role="marks"]').addEventListener("change", (event) => {
-    withMarks = (event.target as HTMLInputElement).checked;
+    if (button === marksToggle) {
+      withMarks = !withMarks;
+      marksToggle.setAttribute("aria-checked", String(withMarks));
+    }
   });
   card.addEventListener("click", (event) => {
     const button = (event.target as Element).closest("button");
+    if (!isTrustedClick(event)) return;
     if (button?.dataset.action === "remove") {
       secondaries.splice(Number(button.dataset.index), 1);
       render();
@@ -121,8 +133,9 @@ function createPicker(): PickApi {
     render();
   });
 
+  // 落在任何一个 omem 浮层上的（自己的工具条，录制的控制条）都不算选页面：不拦、不高亮。
   function isOurs(event: Event): boolean {
-    return event.composedPath().includes(host);
+    return kit.contains(event) || event.composedPath().some(isOverlayNode);
   }
 
   // 页面事件在捕获阶段拦下：元素模式下点击只用来选取，不触发页面行为；按住 Alt 时放行，方便先展开菜单再选。
@@ -197,7 +210,7 @@ function createPicker(): PickApi {
   function activate(startMode: PickStartMode): void {
     if (!active) {
       active = true;
-      document.documentElement.appendChild(host);
+      kit.mount();
       document.addEventListener("mousemove", onMove, true);
       document.addEventListener("click", onClick, true);
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick", "contextmenu"]) document.addEventListener(type, swallow, true);
@@ -220,7 +233,7 @@ function createPicker(): PickApi {
     primary = null;
     secondaries.length = 0;
     region = null;
-    host.remove();
+    kit.unmount();
     document.removeEventListener("mousemove", onMove, true);
     document.removeEventListener("click", onClick, true);
     for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick", "contextmenu"]) document.removeEventListener(type, swallow, true);
@@ -236,34 +249,43 @@ function createPicker(): PickApi {
   // ---------- 绘制 ----------
 
   function render(): void {
-    for (const button of toolbar.querySelectorAll<HTMLButtonElement>("[data-mode]")) button.classList.toggle("on", button.dataset.mode === mode);
+    for (const button of toolbar.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
+      button.classList.toggle("on", button.dataset.mode === mode);
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    }
     catcher.hidden = mode !== "region";
     commitButton.disabled = !canCommit();
-    hint.textContent =
+    // 底部一条快捷键提示（设计稿 overlay-pick 底部的深色胶囊），跟着现在能做什么变。
+    hint.innerHTML =
       mode === "region"
         ? region
-          ? `${Math.round(region.width)} × ${Math.round(region.height)} · Enter 记下`
-          : "拖动框选区域"
+          ? `${Math.round(region.width)} × ${Math.round(region.height)} · <kbd>Enter</kbd> 记下 · <kbd>Esc</kbd> 重选`
+          : `拖动框选一块区域 · <kbd>E</kbd> 回到选元素 · <kbd>Esc</kbd> 退出`
         : primary
-          ? "Shift+单击 加次元素量间距 · Enter 记下"
-          : "单击选中元素 · 按住 Alt 可操作页面";
+          ? `按住 <kbd>Shift</kbd> 再点量距离 · <kbd>Enter</kbd> 记下 · <kbd>Esc</kbd> 重选`
+          : `<kbd>Esc</kbd> 退出 · 点一下选中 · 按住 <kbd>Alt</kbd> 可操作页面 · <kbd>V</kbd> 可视区 · <kbd>P</kbd> 整页`;
 
     hoverLayer.replaceChildren();
     if (mode === "element" && hovered && hovered !== primary && !secondaries.includes(hovered)) {
       hoverLayer.append(...boxModel(hovered));
+      positionPending(hoverLayer);
       if (primary) hoverLayer.append(...measureMarks(measureBetween(rectOf(primary), rectOf(hovered)), true));
     }
 
     marksLayer.replaceChildren();
     if (mode === "region" && region) {
-      marksLayer.append(div("region", region), label(`${Math.round(region.width)} × ${Math.round(region.height)}`, region, "accent"));
+      marksLayer.append(div("box sel region", region));
+      addLabel(marksLayer, `${Math.round(region.width)} × ${Math.round(region.height)}`, region, "");
     }
     if (mode === "element" && primary) {
       const primaryRect = rectOf(primary);
-      marksLayer.append(div("primary", primaryRect), label(`${describe(primary)}  ${Math.round(primaryRect.width)}×${Math.round(primaryRect.height)}`, primaryRect, "accent"));
+      const framed = inflateBy(primaryRect, 2);
+      marksLayer.append(div("box sel", framed));
+      addLabel(marksLayer, `${describe(primary)}  ${Math.round(primaryRect.width)}×${Math.round(primaryRect.height)}`, framed, "");
       secondaries.forEach((element, index) => {
-        const rect = rectOf(element);
-        marksLayer.append(div("secondary", rect), label(`${index + 1}`, rect, "muted"), ...measureMarks(measureBetween(primaryRect, rect), false));
+        const rect = inflateBy(rectOf(element), 2);
+        marksLayer.append(div("box alt", rect), ...measureMarks(measureBetween(primaryRect, rectOf(element)), false));
+        addCorner(marksLayer, `${index + 1}`, rect);
       });
     }
     renderCard();
@@ -281,7 +303,7 @@ function createPicker(): PickApi {
       div("box-margin", outer),
       div("box-padding", rect),
       div("box-content", content),
-      label(`${describe(element)}  ${Math.round(rect.width)}×${Math.round(rect.height)}`, rect, "dark")
+      labelNode(`${describe(element)}  ${Math.round(rect.width)}×${Math.round(rect.height)}`, rect, "dark")
     ];
   }
 
@@ -295,7 +317,7 @@ function createPicker(): PickApi {
       line.style[horizontal ? "width" : "height"] = `${Math.abs(horizontal ? measure.x2 - measure.x1 : measure.y2 - measure.y1)}px`;
       const tag = document.createElement("span");
       tag.className = "measure-tag";
-      tag.textContent = `${measure.value}`;
+      tag.textContent = `${measure.value} px`;
       tag.style.left = `${(measure.x1 + measure.x2) / 2}px`;
       tag.style.top = `${(measure.y1 + measure.y2) / 2}px`;
       return [line, tag];
@@ -321,14 +343,14 @@ function createPicker(): PickApi {
       .join("");
     const spacing = secondaries.length
       ? `<section><h4>间距</h4><ol class="spacing">${secondaries
-          .map((element, index) => `<li><b>${index + 1}</b><code>${esc(describe(element))}</code><span>${esc(describeMeasures(measureBetween(rect, rectOf(element))))}</span><button class="icon small" data-action="remove" data-index="${index}" title="移除" aria-label="移除">✕</button></li>`)
+          .map((element, index) => `<li><span class="badge-no">${index + 1}</span><code>${esc(describe(element))}</code><span>${esc(describeMeasures(measureBetween(rect, rectOf(element))))}</span><button type="button" class="btn ghost xs icon" data-action="remove" data-index="${index}" title="移除" aria-label="移除">${icon("x", "xs")}</button></li>`)
           .join("")}</ol></section>`
       : `<p class="tip">Shift + 单击其他元素，量它们和主元素之间的距离。</p>`;
     card.innerHTML = `<header><code>${esc(info.selector)}</code><span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span></header>
       ${info.text ? `<p class="text">「${esc(info.text)}」</p>` : ""}
       ${groups || `<p class="tip">没有需要关注的样式。</p>`}
       ${spacing}
-      <footer><button data-action="copy">复制样式</button></footer>`;
+      <footer><button type="button" class="btn xs" data-action="copy">${icon("copy", "xs")}复制样式</button></footer>`;
   }
 
   function cardText(): string {
@@ -361,7 +383,6 @@ function createPicker(): PickApi {
       showToast(error instanceof Error ? error.message : String(error), false);
     } finally {
       busy = false;
-      toolbar.hidden = false;
     }
   }
 
@@ -392,18 +413,13 @@ function createPicker(): PickApi {
   }
 
   async function sendCommit(payload: PickCommitPayload, keepMarks: boolean): Promise<PickResponse | undefined> {
-    // 截图时只留标注（可关），工具条、卡片、悬停框都藏起来。
-    toolbar.hidden = true;
-    card.hidden = true;
-    hoverLayer.hidden = true;
-    marksLayer.hidden = !keepMarks;
+    // 截图时只留标注（可关）：工具条、样式卡、悬停框、提示都藏起来；同一页上录制的控制条和红框也一起藏（overlay-kit）。
     catcher.hidden = true;
-    await nextPaint();
+    const restore = await kit.hideForCapture(keepMarks);
     try {
       return (await chrome.runtime.sendMessage({ type: "omem-pick:commit", payload })) as PickResponse | undefined;
     } finally {
-      hoverLayer.hidden = false;
-      marksLayer.hidden = false;
+      restore();
       render();
     }
   }
@@ -428,7 +444,8 @@ function createPicker(): PickApi {
     };
     const begin = (await chrome.runtime.sendMessage({ type: "omem-pick:grab-begin" })) as { ok: boolean; cdp?: boolean; error?: string } | undefined;
     if (!begin?.ok) throw new Error(begin?.error || "无法开始整页截图");
-    host.style.display = "none";
+    // 逐屏截时整个浮层都不要（标注也不要），录制的控制条也藏
+    const restore = await kit.hideForCapture(false);
     const savedX = scrollX;
     const savedY = scrollY;
     const hidden: Array<[HTMLElement, string]> = [];
@@ -446,7 +463,7 @@ function createPicker(): PickApi {
     } finally {
       for (const [element, visibility] of hidden) element.style.visibility = visibility;
       window.scrollTo(savedX, savedY);
-      host.style.display = "";
+      restore();
     }
   }
 
@@ -472,9 +489,13 @@ function createPicker(): PickApi {
   let toastTimer = 0;
   function showToast(text: string, ok: boolean): void {
     toast.hidden = false;
-    toast.className = `toast ${ok ? "ok" : "error"}`;
-    toast.innerHTML = ok ? `<span>${esc(text)}</span><button data-action="sidepanel">去侧边栏看</button>` : `<span>${esc(text)}</span>`;
-    toast.querySelector("button")?.addEventListener("click", openSidepanel);
+    toast.classList.toggle("error", !ok);
+    toast.innerHTML = ok
+      ? `<span class="ok">${icon("check")}</span><span>${esc(text)}</span><button type="button" class="btn ghost xs" data-action="sidepanel">去侧边栏看</button>`
+      : `<span>${esc(text)}</span>`;
+    toast.querySelector("button")?.addEventListener("click", (event) => {
+      if (isTrustedClick(event)) openSidepanel();
+    });
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toast.hidden = true), 4000);
   }
@@ -536,23 +557,49 @@ function div(className: string, rect: PickRect): HTMLDivElement {
   return node;
 }
 
-function label(text: string, rect: PickRect, tone: "accent" | "muted" | "dark"): HTMLSpanElement {
+/** 等宽标签（`span.tag.p 58×22`）：先放进去量出大小再摆（positionLabel），摆好之前不显示。 */
+function labelNode(text: string, rect: PickRect, tone: "" | "dark"): HTMLSpanElement {
   const node = document.createElement("span");
-  node.className = `label ${tone}`;
+  node.className = `lab ${tone}`.trim();
   node.textContent = text;
-  // 默认贴在元素上方，放不下时放到下方。
-  const above = rect.y > 24;
-  node.style.left = `${Math.max(4, Math.min(rect.x, window.innerWidth - 220))}px`;
-  node.style.top = above ? `${rect.y - 22}px` : `${Math.min(window.innerHeight - 22, rect.y + rect.height + 4)}px`;
+  node.style.visibility = "hidden";
+  node.dataset.rect = JSON.stringify(rect);
   return node;
 }
 
-function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+function addLabel(layer: HTMLElement, text: string, rect: PickRect, tone: "" | "dark"): void {
+  const node = labelNode(text, rect, tone);
+  layer.append(node);
+  positionLabel(node, rect);
 }
 
-function nextPaint(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+/** 标签贴在元素上方，上面放不下放到下面（overlay-place.ts 的 placeLabel） */
+function positionLabel(node: HTMLElement, rect: PickRect): void {
+  const spot = placeLabel(rect, { width: node.offsetWidth, height: node.offsetHeight }, { width: innerWidth, height: innerHeight });
+  node.style.left = `${spot.x}px`;
+  node.style.top = `${spot.y}px`;
+  node.style.visibility = "";
+  delete node.dataset.rect;
+}
+
+/** 已经放进图层、还没摆的标签（boxModel 先建好节点再一起放进去） */
+function positionPending(layer: HTMLElement): void {
+  for (const node of layer.querySelectorAll<HTMLElement>(".lab[data-rect]")) positionLabel(node, JSON.parse(node.dataset.rect!) as PickRect);
+}
+
+/** Shift 加选的元素右上角的序号 */
+function addCorner(layer: HTMLElement, text: string, rect: PickRect): void {
+  const node = document.createElement("span");
+  node.className = "badge-no";
+  node.textContent = text;
+  layer.append(node);
+  const spot = placeCorner(rect, { width: node.offsetWidth, height: node.offsetHeight }, { width: innerWidth, height: innerHeight });
+  node.style.left = `${spot.x}px`;
+  node.style.top = `${spot.y}px`;
+}
+
+function inflateBy(rect: PickRect, by: number): PickRect {
+  return { x: rect.x - by, y: rect.y - by, width: rect.width + by * 2, height: rect.height + by * 2 };
 }
 
 function sleep(ms: number): Promise<void> {
