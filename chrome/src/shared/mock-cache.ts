@@ -1,10 +1,11 @@
-import type { MockLocation, MockRevision, MockSet, MockSetSummary } from "./mock-sync-types";
-import { matchesPage } from "./mock-sync-types";
+import type { MockLocation, MockRevision, MockSet, MockSetSummary } from "./mock-sync-types.ts";
+import { matchesPage } from "./mock-sync-types.ts";
 
+let database: Promise<IDBDatabase> | undefined;
 const stores = ["summaries", "details", "locations", "history"];
 type HistoryEntry = MockRevision & { set: MockSet };
 
-/** 本地集与每条已登录连接分别开库。库名只保存身份摘要，不保存令牌。 */
+/** 同一个库用复合主键区分本地和每条连接，键中只保存身份摘要。 */
 export async function mockCacheScope(connection: string, base: string, token: string) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([connection, base, token])));
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -18,18 +19,23 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 export class MockCache {
-  private database?: Promise<IDBDatabase>;
-  constructor(readonly scope: string) {}
+  readonly scope: string;
+  constructor(scope: string) { this.scope = scope; }
+
+  private range() { return IDBKeyRange.bound([this.scope], [this.scope, []], false, true); }
 
   private open() {
-    if (!this.database) {
-      const request = indexedDB.open("omem-mocks-" + this.scope, 1);
+    if (!database) {
+      const request = indexedDB.open("omem-mock", 1);
       request.onupgradeneeded = () => {
-        for (const name of stores) request.result.createObjectStore(name);
+        for (const name of stores) {
+          const store = request.result.createObjectStore(name);
+          if (name === "summaries") store.createIndex("hosts", "hostKeys", { multiEntry: true });
+        }
       };
-      this.database = result(request).catch(error => { this.database = undefined; throw error; });
+      database = result(request).catch(error => { database = undefined; throw error; });
     }
-    return this.database;
+    return database;
   }
 
   /** 同一连接的网络响应和随后的缓存更新按序落地，跨面板、后台也一样。 */
@@ -38,7 +44,7 @@ export class MockCache {
   }
 
   private async read<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
-    return result((await this.open()).transaction(store).objectStore(store).get(key));
+    return result((await this.open()).transaction(store).objectStore(store).get([this.scope, ...(Array.isArray(key) ? key : [key])]));
   }
 
   private async write(update: (tx: IDBTransaction) => void) {
@@ -57,45 +63,59 @@ export class MockCache {
     await done;
   }
 
-  private async summaries(): Promise<MockSetSummary[]> {
-    return result((await this.open()).transaction("summaries").objectStore("summaries").getAll());
+  private putSummary(tx: IDBTransaction, set: MockSetSummary) {
+    const hostKeys = set.sites.map(site => [this.scope, site.host.toLowerCase()]);
+    tx.objectStore("summaries").put({ ...set, hostKeys }, [this.scope, set.id]);
   }
 
   async list(url: URL) {
-    return (await this.summaries()).filter(set => matchesPage(set, url));
+    const parts = url.hostname.split(".");
+    const hosts = [url.hostname, ...parts.slice(1).map((_, i) => "*." + parts.slice(i + 1).join("."))];
+    const index = (await this.open()).transaction("summaries").objectStore("summaries").index("hosts");
+    const groups = await Promise.all(hosts.map(h => result<(MockSetSummary & { hostKeys: string[][] })[]>(index.getAll([this.scope, h]))));
+    const sets = new Map<string, MockSetSummary>();
+    for (const { hostKeys, ...set } of groups.flat()) if (matchesPage(set, url)) sets.set(set.id, set);
+    return [...sets.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 
   get(id: string) { return this.read<MockSet>("details", id); }
   location(page: string) { return this.read<MockLocation[]>("locations", page); }
   saveLocation(page: string, matches: MockLocation[]) {
-    return this.write(tx => { tx.objectStore("locations").put(matches, page); });
+    return this.write(tx => { tx.objectStore("locations").put(matches, [this.scope, page]); });
   }
 
   /** 全部分页取完才替换该站点的列表。版本落后的详情须等下次打开时重新下载。 */
   async replaceList(url: URL, sets: MockSetSummary[]) {
-    const previous = await this.summaries();
+    const previous = await this.list(url);
     const incoming = new Map(sets.map(set => [set.id, set]));
     await this.write(tx => {
       for (const old of previous) {
         const next = incoming.get(old.id);
         if (!next && !matchesPage(old, url)) continue;
-        if (!next) tx.objectStore("summaries").delete(old.id);
-        if (next?.revision !== old.revision) tx.objectStore("details").delete(old.id);
+        if (!next) tx.objectStore("summaries").delete([this.scope, old.id]);
+        if (next?.revision !== old.revision) tx.objectStore("details").delete([this.scope, old.id]);
       }
-      for (const set of sets) tx.objectStore("summaries").put(set, set.id);
+      for (const set of sets) {
+        const key = [this.scope, set.id];
+        const prior = tx.objectStore("summaries").get(key);
+        prior.onsuccess = () => {
+          if (prior.result?.revision !== set.revision) tx.objectStore("details").delete(key);
+        };
+        this.putSummary(tx, set);
+      }
     });
   }
 
   save(set: MockSet, options: { localNote?: string; sitesChanged?: boolean } = {}) {
     const { content, updatedAt, updatedBy, ...summary } = set;
     return this.write(tx => {
-      tx.objectStore("summaries").put(summary, set.id);
-      tx.objectStore("details").put(set, set.id);
-      if (options.sitesChanged) tx.objectStore("locations").clear();
+      this.putSummary(tx, summary);
+      tx.objectStore("details").put(set, [this.scope, set.id]);
+      if (options.sitesChanged) tx.objectStore("locations").delete(this.range());
       if (options.localNote !== undefined) {
         const history = tx.objectStore("history");
-        history.put({ set, revision: set.revision, note: options.localNote, updatedAt, updatedBy }, [set.id, set.revision]);
-        if (set.revision > 50) history.delete([set.id, set.revision - 50]);
+        history.put({ set, revision: set.revision, note: options.localNote, updatedAt, updatedBy }, [this.scope, set.id, set.revision]);
+        if (set.revision > 50) history.delete([this.scope, set.id, set.revision - 50]);
       }
     });
   }
@@ -103,7 +123,7 @@ export class MockCache {
   async revisions(id: string): Promise<MockRevision[]> {
     // 只在本地集上使用，与宿主相同保留最近 50 版。
     const history = (await this.open()).transaction("history").objectStore("history");
-    const rows: HistoryEntry[] = await result(history.getAll(IDBKeyRange.bound([id, 0], [id, Infinity])));
+    const rows: HistoryEntry[] = await result(history.getAll(IDBKeyRange.bound([this.scope, id, 0], [this.scope, id, Infinity])));
     return rows.reverse().map(({ set, ...revision }) => revision);
   }
 
@@ -111,12 +131,12 @@ export class MockCache {
 
   remove(id: string) {
     return this.write(tx => {
-      tx.objectStore("summaries").delete(id);
-      tx.objectStore("details").delete(id);
-      tx.objectStore("history").delete(IDBKeyRange.bound([id, 0], [id, Infinity]));
-      tx.objectStore("locations").clear();
+      tx.objectStore("summaries").delete([this.scope, id]);
+      tx.objectStore("details").delete([this.scope, id]);
+      tx.objectStore("history").delete(IDBKeyRange.bound([this.scope, id, 0], [this.scope, id, Infinity]));
+      tx.objectStore("locations").delete(this.range());
     });
   }
 
-  clear() { return this.write(tx => { for (const name of stores) tx.objectStore(name).clear(); }); }
+  clear() { return this.write(tx => { for (const name of stores) tx.objectStore(name).delete(this.range()); }); }
 }
