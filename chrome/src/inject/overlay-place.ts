@@ -67,6 +67,23 @@ export function placeTag(rect: Rect, size: Size, viewport: Size): { x: number; y
   };
 }
 
+/**
+ * 框了一块区域、要盯住它：从区域中心那一点往外的一串元素（elementsFromPoint 的顺序，从里到外）里，
+ * 挑第一个把区域整个包住的（留 slack 像素的余量）。包住它的最小元素也比区域大太多（面积超过 maxRatio 倍）时
+ * 返回 -1：那是整个页面、整列这种，盯它等于盯整页，让本人换一个更具体的元素。
+ */
+export function pickRegionCandidate(rects: readonly Rect[], region: Rect, slack = 6, maxRatio = 6): number {
+  const area = Math.max(1, region.width * region.height);
+  for (let index = 0; index < rects.length; index++) {
+    const rect = rects[index];
+    const covers = rect.x <= region.x + slack && rect.y <= region.y + slack &&
+      rect.x + rect.width >= region.x + region.width - slack && rect.y + rect.height >= region.y + region.height - slack;
+    if (!covers) continue;
+    return rect.width * rect.height <= area * maxRatio ? index : -1;
+  }
+  return -1;
+}
+
 /** 框往外扩几像素（高亮框不压住元素自己的边）。 */
 export function inflate(rect: Rect, by: number): Rect {
   return { x: rect.x - by, y: rect.y - by, width: rect.width + by * 2, height: rect.height + by * 2 };
