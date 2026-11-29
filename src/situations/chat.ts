@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
+import { one, run } from "../core/db.ts";
 import { OWNER, canWrite } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { updateThread } from "../agents/threads.ts";
@@ -7,14 +7,14 @@ import { getContext, larkScopeOf } from "../channels/listen.ts";
 import { addMaterials } from "../items/materials.ts";
 import { addItemEvent } from "../items/store.ts";
 import { deliverSituation, instanceOfThread, requireInstance, touchSituation, type SituationInstance } from "./instances.ts";
-import { activeSituation, requireSituation } from "./settings.ts";
+import { requireSituation } from "./settings.ts";
 
 export async function claimSituationQuestion(app: App, q: { chatId: string; messageId: string; senderId: string; senderName: string; userId: string | null; text: string; topicId?: string; bot: string }) {
-  const rows = all<{ id: string }>(app.db, `select id from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, q.chatId, OWNER);
-  const instance = rows.map(r => requireInstance(app, OWNER, r.id)).find(i => {
-    const c = getContext(app, i.contextId);
-    return !i.closingRun && c?.kind === "situation" && c.userId === OWNER && c.knobs.claimChat && activeSituation(c);
-  });
+  const row = one<{ id: string }>(app.db, `select s.id from situation_instances s join listen_contexts c on c.id=s.context_id
+    where s.chat_id=? and s.status='active' and s.chat_id is not null and s.user_id=? and s.closing_run is null
+      and c.kind='situation' and c.user_id=? and c.status='active' and (c.expires_at is null or c.expires_at>?)
+      and json_extract(c.settings,'$.knobs.claimChat')=1 order by s.started_at desc limit 1`, q.chatId, OWNER, OWNER, new Date().toISOString());
+  const instance = row && requireInstance(app, OWNER, row.id);
   if (!instance) return false;
   if (!q.userId) {
     const { takeSituationGuestAsk } = await import("../channels/lark-guest.ts");
