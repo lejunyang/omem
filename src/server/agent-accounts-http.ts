@@ -5,7 +5,7 @@ import type { App } from "../core/app.ts";
 import { allProfiles, configSchema, saveConfig } from "../core/config.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import { isOwner } from "../auth/permissions.ts";
+import { audit, isOwner } from "../auth/permissions.ts";
 import { accountEntry, allAccounts, checkAccount, isAiMember, myAccounts, readMyQuota, removeAccount, saveToken, sendLoginInput, startLogin } from "../agents/accounts.ts";
 import { sandboxSupport } from "../agents/sandbox.ts";
 import { memberAi, setMemberAi } from "../agents/member-ai.ts";
@@ -92,6 +92,18 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
   });
 
   server.get("/api/agent-accounts", async () => allAccounts(app));
+  server.get("/api/agent-accounts/members", async () => app.config.agents.members);
+  // Replaces the complete members object, just as PUT /api/settings replaces records and arrays.
+  server.put("/api/agent-accounts/members", async req => {
+    const body = configSchema.shape.agents.unwrap().shape.members.safeParse(req.body);
+    if (!body.success) throw new HttpError(400, "成员 AI 顺序或登录方式格式有误");
+    const next = configSchema.parse(structuredClone(app.config));
+    next.agents.members = body.data;
+    const saved = saveConfig(next, app.home, candidate => candidate);
+    Object.assign(app.config, saved);
+    audit(app, who(req), "settings.update", "settings", { changes: { members: ["agents.members"] } });
+    return app.config.agents.members;
+  });
   server.put("/api/agent-accounts/:backend/policy", async (req) => {
     const backend = backendOf(req);
     const body = z.object({ policy: z.enum(["owner", "own", "own-or-other"]) }).safeParse(req.body ?? {});
