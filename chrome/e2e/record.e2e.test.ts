@@ -31,3 +31,38 @@ test("录制：记下填写、点击、标记和换页，密码和验证码不�
   expect(result.sideSteps).toBe(7);
   expect(result.sideStepsAfterDelete).toBe(6);
 });
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    runRecordBodiesScenario: () => Promise<import("./record-body-browser-commands.ts").BodyScenarioResult>;
+  }
+}
+
+test("不开 DevTools 录 fetch/XHR 正文，跳过 SSE、大正文截断；开关、换页、新标签页、worker 恢复和 Mock 正确", { timeout: 90_000 }, async () => {
+  const result = await commands.runRecordBodiesScenario();
+  expect(result.beforeClones).toBe(0);
+  expect(result.afterStopClones).toBe(0);
+  expect(result.attachedTabs).toBe(0);
+  expect(result.fetchInitiator).toBe(true);
+  expect(result.xhrInitiator).toBe(true);
+  for (const record of [result.json, result.xhr]) {
+    expect(record.source).toBe("hook");
+    expect(JSON.parse(record.responseBody!)).toMatchObject({ amount: 300, token: "[REDACTED]" });
+  }
+  expect(result.sse.responseBody).toBeUndefined();
+  expect(result.large.responseBodyTruncated).toBe(true);
+  expect(result.large.responseBody!.length).toBeLessThanOrEqual(32 * 1024);
+  expect(result.large.responseBody).not.toContain("fixture-secret");
+  expect(result.originalLargeLength).toBeGreaterThan(1024 * 1024);
+  for (const body of [result.navigationBody, result.navigationBootstrapBody, result.navigationBootstrapXhrBody, result.childBootstrapBody, result.childBootstrapXhrBody, result.childBody, result.resumeBody, result.workerBody]) {
+    expect(JSON.parse(body)).toMatchObject({ amount: 300, token: "[REDACTED]" });
+  }
+  expect(result.workerRestarted).toBe(true);
+  expect(JSON.parse(result.mockedFetch)).toEqual({ amount: 900, token: "mock-secret" });
+  expect(result.mockedXhr).toBe(result.mockedFetch);
+  for (const record of result.mocked) {
+    expect(record.responseMocked).toBe(true);
+    expect(JSON.parse(record.responseBody!)).toEqual({ amount: 900, token: "[REDACTED]" });
+  }
+  expect(result.bodies).toBe(13);
+});

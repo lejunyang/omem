@@ -120,7 +120,10 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
 
   if (input.mode === "source") {
     const title = clipTitle.trim() || text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页上选中的内容";
-    const note = upsertSource(app, { spaceId: input.space, title, text, kind: "note", uri: `clip/${clip}`, meta });
+    const note = upsertSource(app, {
+      spaceId: input.space, title, text, kind: "note", uri: `clip/${clip}`,
+      meta: pageUrl ? { ...meta, pageUrl } : meta,
+    });
     const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };
   }

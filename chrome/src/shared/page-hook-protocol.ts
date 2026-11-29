@@ -6,11 +6,62 @@ import type { InitiatorStackFrame, RequestInitiator } from "./network";
 // 后台按 id 从 storage 读脚本执行，页面伪造的事件最多影响它自己。
 
 export const PAGE_HOOK_GLOBAL = "__omemPageHook";
+export const HOOK_EVENT_BODY = "omem:hook-body";
+export const HOOK_EVENT_RECORDING = "omem:hook-recording";
+export const HOOK_RECORDING_SYNC = "omem-record:hook-sync";
+
 export const HOOK_EVENT_READY = "omem:hook-ready";
 export const HOOK_EVENT_RULES = "omem:hook-rules";
 export const HOOK_EVENT_MOCKED = "omem:hook-mocked";
 export const HOOK_EVENT_SCRIPT = "omem:hook-script";
 export const HOOK_EVENT_SCRIPT_RESULT = "omem:hook-script-result";
+
+export interface HookRecordingState {
+  tapBodies: boolean;
+  sessionId: string | null;
+  /** 当前连续录制区间的起点；接着录时更新，避免补入暂停期间发出的请求。 */
+  since: number | null;
+}
+
+export interface HookBodyPayload {
+  sessionId: string;
+  method: string;
+  url: string;
+  status: number;
+  type: "Fetch" | "XHR";
+  mimeType: string;
+  body: string;
+  truncated: boolean;
+  mocked: boolean;
+  at: number;
+}
+
+// JSON 转义最坏会把一个字符变成六个字符；解析前限制字符串，解析后再逐字段限长。
+export const HOOK_BODY_JSON_LIMIT = 32 * 1024 * 6 + 10_000;
+const BODY_KEYS = ["sessionId", "method", "url", "status", "type", "mimeType", "body", "truncated", "mocked", "at"];
+
+/** 页面能伪造事件：它只是一份录制材料，不能借此执行脚本、请求或修改扩展设置。 */
+export function parseHookBody(json: unknown): HookBodyPayload | null {
+  if (typeof json !== "string" || json.length > HOOK_BODY_JSON_LIMIT) return null;
+  try {
+    const value = JSON.parse(json);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const keys = Object.keys(value);
+    if (keys.length !== BODY_KEYS.length || keys.some((key) => !BODY_KEYS.includes(key))) return null;
+    if (typeof value.sessionId !== "string" || !value.sessionId || value.sessionId.length > 100) return null;
+    if (typeof value.method !== "string" || !/^[A-Z-]{1,32}$/.test(value.method)) return null;
+    if (typeof value.url !== "string" || value.url.length > 8192 || !["http:", "https:"].includes(new URL(value.url).protocol)) return null;
+    if (!Number.isInteger(value.status) || value.status < 0 || value.status > 599) return null;
+    if (value.type !== "Fetch" && value.type !== "XHR") return null;
+    if (typeof value.mimeType !== "string" || value.mimeType.length > 256) return null;
+    if (typeof value.body !== "string" || value.body.length > 32 * 1024) return null;
+    if (typeof value.truncated !== "boolean" || typeof value.mocked !== "boolean") return null;
+    if (!Number.isFinite(value.at) || value.at < 0) return null;
+    return value as HookBodyPayload;
+  } catch {
+    return null;
+  }
+}
 
 export interface HookRulesPayload {
   rules: MockRule[];
