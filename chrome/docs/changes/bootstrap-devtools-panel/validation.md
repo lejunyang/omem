@@ -289,3 +289,11 @@
 - **驱动类型**：在 `chrome/` 下运行 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts e2e/record-browser-commands.ts`，通过。
 - **步骤用例的时间次序**：点击触发输入框失焦时，填写与点击可能使用相同的毫秒时间戳，按时间排序后顺序受 UUID 影响。驱动先让验证码输入框失焦，再按实际落库结果等待三个填写步骤，之后点击；七步内容、遮盖、截图和删除断言保留。失败样本和最终样本随 T3 交付。
 - **性能与边界**：状态待确认的 XHR 多保留一个引用、元信息、loadend 监听及五秒定时器，不增加网络请求，不延迟页面 send，也不提前读正文。确认关闭及停止会清理监听。超过握手数量或等待上限的请求跳过；真实站点与高并发性能压测仍待验，正文协议上限的统一留待后续修改项。
+
+## 2026-11-29 首屏 fetch 的录制状态握手
+
+- **原因**：旧 fetch 只在状态已确认开启时 clone。新文档的首屏响应早于回包会漏正文，XHR 已有待确认监听；两个路径现已共用一个队列。
+- **预算**：fetch / XHR 合计最多 128 项、等待五秒，沿用首屏 XHR 的数量和时限。fetch 每份预留 512 KiB 读取上限，总预算 4 MiB（最多八份）；立即限量读克隆，暂存最多 32K 字符，确认开启才上报。完全搁置未读 clone 会让 tee 随页面消费持续缓冲。XHR 只保留引用和监听，不提前复制正文。关闭、超时和停止统一释放；确认关闭后零采集 clone。
+- **时序核对**：已打开页面的开始 / 接着录消息等待桥同步完成，区间起点筛掉早于开始的请求；新标签页与导航文档共用待确认队列；worker 的监听同步注册，首条事件等待持久状态恢复，现有页面保持钩子状态。自动化继续覆盖这三条路径。
+- **实现检查**：`npm run typecheck` 通过。`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：6 文件、71 项通过，0 失败、0 跳过。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、34 文件 258 单测、构建通过，0 失败、0 跳过。单测含首屏 fetch 在确认开启、关闭、超时下的行为，以及混合数量上限、字节预算、释放、原响应完整性和 XHR 原有边界。
