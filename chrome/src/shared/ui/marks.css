@@ -1,0 +1,149 @@
+/*
+ * 角标、计数圆点、状态点、方法和状态码（omem 网页 .badge 的做法）。UiBadge / UiCountDot / UiDot 都引入这一份。
+ * 颜色只用 token：ok 绿、warn 暖色、danger 红、accent 蓝；live 是“正在录”的红点带一圈淡红。
+ */
+.ui-badge {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 999px;
+  background: var(--sunken);
+}
+.ui-badge.is-sm {
+  height: 17px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+.ui-badge.is-ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.ui-badge.is-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.ui-badge.is-danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.ui-badge.is-accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ui-badge.is-outline {
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+}
+.ui-badge.is-dashed {
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+}
+.ui-badge.is-mono {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+.ui-count {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  color: var(--panel);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  border-radius: 999px;
+  background: var(--ink-2);
+}
+.ui-count.is-warn {
+  color: var(--panel);
+  background: var(--warn);
+}
+.ui-count.is-danger {
+  color: #fff;
+  background: var(--danger);
+}
+.ui-count.is-accent {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.ui-count.is-muted {
+  color: var(--ink-2);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.ui-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.ui-dot.is-ok {
+  background: var(--ok);
+}
+.ui-dot.is-warn {
+  background: var(--warn);
+}
+.ui-dot.is-danger {
+  background: var(--danger);
+}
+.ui-dot.is-accent {
+  background: var(--accent);
+}
+.ui-dot.is-ring {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.ui-dot.is-live {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+  animation: ui-live 1.4s ease-in-out infinite;
+}
+@keyframes ui-live {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 方法标签：等宽小字，写请求暖色，DELETE 红 */
+.ui-method {
+  flex: none;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.ui-method.is-write {
+  color: var(--warn);
+}
+.ui-method.is-delete {
+  color: var(--danger);
+}
+.ui-status {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.ui-status.is-ok {
+  color: var(--ok);
+}
+.ui-status.is-bad {
+  color: var(--danger);
+}
