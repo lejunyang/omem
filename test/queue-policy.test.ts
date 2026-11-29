@@ -14,6 +14,10 @@ import { createRun } from "../src/agents/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { saveProbe } from "../src/agents/probe.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { chooseAI } from "../src/agents/choose-ai.ts";
+import { setKey } from "../src/core/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/core/decision.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...(queued ? { FAKE_TRAE: "1", FAKE_QUEUE: "3000" } : {}) }, idleTimeoutMs: 20_000 });
@@ -362,6 +366,64 @@ describe("provider queue policy", () => {
       }
     } finally { await server.close(); app.db.close(); }
   });
+
+  it("keeps queue cooldown separate from shared failures on a source starting with queue:", async () => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const queued = { ...fake("queued"), source: "codex-cli" };
+    const other = { ...fake("other", false), source: "queue:codex-cli" };
+    other.env.FAKE_TRAE = "1";
+    app.config.agents.profiles = [queued, other]; app.config.agents.default = queued.id;
+    app.config.agents.fallback = [{ profile: other.id }];
+    app.config.agents.queue = [{ profile: queued.id, maxPosition: 2, dailyAfter: 3 }];
+    saveProbe(app, other.id, { at: new Date().toISOString(), agent: "fake", models: ["m1"], efforts: [] });
+    const server = await startServer(app, { port: 0, quiet: true });
+    const restore = async (key: string) => expect((await server.inject({ method: "DELETE", url: "/api/agents/quota/" + encodeURIComponent(key) })).statusCode).toBe(200);
+    try {
+      expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" })).profileId).toBe(other.id);
+      expect(queueReport(app)).toMatchObject([{ source: queued.source, model: "m1", abandonedToday: 1 }]);
+      expect(outOfQuotaUntil(app, queued)).toBeNull();
+      expect(downReason(app, queued)).toMatch(/排队/);
+      expect(downReason(app, other)).toBeNull();
+      const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: other.id });
+      expect(listing.isError, listing.text).toBe(false);
+      expect(JSON.parse(listing.text).backends[0].models[0].unavailable).toBeUndefined();
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.candidates = [{ profile: other.id, model: "m1", when: "日常总结" }];
+      app.config.agents.routing.choose.tasks = "decision";
+      app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai" as never, backends: [] }];
+      app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
+      setKey(app.home, "d", "test-key");
+      setDecisionFetchForTests((async () => new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [{ value: "keep", probability: 0.1 }, { value: "c1", probability: 0.9 }] }] }))) as typeof fetch);
+      expect((await chooseAI(app, { scope: undefined, scene: "tasks", task: "总结", who: "summarizer", current: queued }))?.pick?.profile).toBe(other.id);
+
+      noteFailure(app, other, "transient", "other upstream");
+      noteFailure(app, other, "transient", "other upstream");
+      expect(downReason(app, other)).toBe("other upstream");
+      expect(downReason(app, queued)).toMatch(/排队/);
+      await restore("codex-cli|m1");
+      expect(downReason(app, queued)).toBeNull();
+      expect(queueReport(app)).toEqual([]);
+      expect(downReason(app, other)).toBe("other upstream");
+      noteFailure(app, queued, "queue", "queued again");
+      clearDown(app, queued);
+      expect(downReason(app, queued)).toBeNull();
+      expect(downReason(app, other)).toBe("other upstream");
+      noteFailure(app, queued, "queue", "queued again");
+      clearDown(app, other);
+      expect(downReason(app, other)).toBeNull();
+      expect(downReason(app, queued)).toBe("queued again");
+      noteFailure(app, other, "transient", "other upstream");
+      expect(downReason(app, other)).toBeNull();
+      noteFailure(app, other, "transient", "other upstream");
+      await restore("queue:codex-cli|m1");
+      expect(downReason(app, other)).toBeNull();
+      expect(downReason(app, queued)).toBe("queued again");
+      noteFailure(app, other, "crash", "other crash");
+      await restore("codex-cli|m1");
+      expect(downReason(app, queued)).toBeNull();
+      expect(downReason(app, other)).toBe("other crash");
+    } finally { setDecisionFetchForTests(null); await server.close(); app.db.close(); }
+  }, 30_000);
 
   it("round-trips complete queue arrays in settings and reports/clears a model through the existing routes", async () => {
     const app = testApp();

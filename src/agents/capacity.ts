@@ -232,16 +232,19 @@ export function msSinceMidnight(timeZone: string, now = Date.now()): number {
  */
 const DOWN_MS = 15 * 60_000;
 type Down = { until: number; why: string };
-const downs = new WeakMap<App, Map<string, Down>>();
+// Queue cooldowns have their own map: a source may contain any category-like prefix.
+const downs = new WeakMap<App, { shared: Map<string, Down>; queue: Map<string, Down> }>();
 const strikes = new WeakMap<App, Map<string, number[]>>();
 const downMap = (app: App) => {
   let m = downs.get(app);
-  if (!m) { m = new Map(); downs.set(app, m); }
+  if (!m) { m = { shared: new Map(), queue: new Map() }; downs.set(app, m); }
   return m;
 };
-const queueDownKey = (app: App, p: AgentProfile) => `queue:${accountScope(p)}${keyOf(queueProfileOf(app, p))}`;
+const queueDownKey = (app: App, p: AgentProfile) => accountScope(p) + keyOf(queueProfileOf(app, p));
 export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
-  downMap(app).set(scope === "queue" ? queueDownKey(app, p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+  const m = downMap(app);
+  const store = scope === "queue" ? m.queue : m.shared;
+  store.set(scope === "queue" ? queueDownKey(app, p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -270,20 +273,19 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
-  for (const k of [sourceOf(p), keyOf(p), queueDownKey(app, p)]) {
-    const e = m?.get(k);
+  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(app, p))]) {
     if (e && e.until > now) return e.why;
   }
   return null;
 }
 function clearSharedDown(app: App, p: AgentProfile) {
-  downs.get(app)?.delete(sourceOf(p));
-  downs.get(app)?.delete(keyOf(p));
+  downs.get(app)?.shared.delete(sourceOf(p));
+  downs.get(app)?.shared.delete(keyOf(p));
   strikes.get(app)?.delete(keyOf(p));
 }
 export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
   clearSharedDown(app, p);
-  downs.get(app)?.delete(queueDownKey(app, { ...p, model: queueModel }));
+  downs.get(app)?.queue.delete(queueDownKey(app, { ...p, model: queueModel }));
 }
 
 /**
@@ -347,7 +349,7 @@ export function clearOutOfQuota(app: App, source: string) {
   const counts = queueCounts(app);
   delete counts[source];
   saveQueueCounts(app, counts);
-  downs.get(app)?.delete(`queue:${source}`);
+  downs.get(app)?.queue.delete(source);
   const [account, model] = source.split("|");
   clearSharedDown(app, { id: account, source: account, model } as AgentProfile);
 }
