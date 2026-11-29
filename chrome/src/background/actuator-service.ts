@@ -113,10 +113,12 @@ export function createActuatorService(gate: ActuatorGate) {
     while (Date.now() < deadline) {
       const page = await tab(id, control);
       const urlOk = !step.expect.urlPattern || actuatorPattern(step.expect.urlPattern, page.url);
-      const appears = !step.expect.appears || (await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control)).ok;
+      const appears = step.expect.appears ? await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control, deadline) : undefined;
+      // 只有尚未出现的元素值得继续等；歧义等明确错误连同候选立即交回。
+      if (appears && !appears.ok && appears.reason !== "missing") requireSuccess(appears);
       const requestOk = !step.expect.request || gate.observed(id, since, step.expect.request);
       gate.assert(task.taskId);
-      if (urlOk && appears && requestOk) return;
+      if (urlOk && (!appears || appears.ok) && requestOk) return;
       await actuatorDelay(100, control.signal);
     }
     throw new ActuatorError("timeout", "步骤预期未满足，已停下并保留现场");
