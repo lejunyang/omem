@@ -63,3 +63,13 @@ export function hostMatches(pattern: string, target: string | URL): boolean {
 export function matchesAnyHost(patterns: readonly string[], target: string | URL): boolean {
   return patterns.some((pattern) => hostMatches(pattern, target));
 }
+
+/** DNR 使用和名单相同的域名、子域及端口语义；默认端口在 URL 里可能省略。 */
+export function hostPatternUrlRegex(pattern: string): string {
+  const [, wildcard, host, port] = /^(\*\.)?(.*?)(?::(\d+))?$/.exec(pattern)!;
+  const escaped = host!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const name = (wildcard ? "([a-zA-Z0-9_-]+\\.)*" : "") + escaped + "\\.?";
+  if (port === "80") return "^(http://" + name + "(:80)?|https://" + name + ":80)(/|$)";
+  if (port === "443") return "^(https://" + name + "(:443)?|http://" + name + ":443)(/|$)";
+  return "^https?://" + name + (port ? ":" + port : "(:[0-9]+)?") + "(/|$)";
+}

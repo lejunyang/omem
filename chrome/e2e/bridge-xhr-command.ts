@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import type { BrowserCommand } from "vitest/node";
+import type { BrowserContext } from "playwright";
+import { startBridgeFixture } from "./bridge-fixture.ts";
+
+const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "abort"], void> = async (ctx, mode) => {
+  const { context } = ctx as unknown as { context: BrowserContext };
+  const fixture = await startBridgeFixture({ writeDelayMs: 250 });
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
+  const ext = await context.newPage(); const page = await context.newPage();
+  await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
+  const keys = ["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.cdpMode"];
+  const before = await ext.evaluate(keys => chrome.storage.local.get(keys), keys);
+  try {
+    await ext.evaluate(origin => chrome.storage.local.set({
+      "omem.connections": [{ id: "bridge-xhr", name: "测试连接", url: origin, token: "om_fixture", kind: "local", createdAt: 1 }],
+      "omem.connection.active": "bridge-xhr", "omem.assistant.sites": ["127.0.0.1"], "omem.cdpMode": "off",
+    }), fixture.origin);
+    await page.goto(fixture.origin);
+    const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
+    const cases = mode === "responses" ? ["text", "json", "arraybuffer", "blob"]
+      : mode === "unsupported" ? ["credentials", "upload", "mime", "document", "xml-body"] : [mode];
+    for (const variant of cases) {
+      await page.evaluate(variant => {
+        const w = window as any; w.xhrResult = null; w.xhrEvents = [];
+        // 响应类型复用实例；拒绝项各用新实例，避免前一个 upload 标记掩盖其他拒绝条件。
+        const x: XMLHttpRequest = ["text", "json", "arraybuffer", "blob"].includes(variant)
+          ? w.testXhr ??= new XMLHttpRequest() : new XMLHttpRequest();
+        x.onreadystatechange = null;
+        if (variant === "credentials") x.open("POST", "/write/allow", true, "example", "example");
+        else x.open("POST", "/write/allow");
+        x.withCredentials = true;
+        document.cookie = "bridge_fixture=present; SameSite=Lax";
+        x.timeout = variant === "timeout" ? 100 : 0;
+        x.responseType = ["text", "json", "arraybuffer", "blob", "document"].includes(variant) ? variant as XMLHttpRequestResponseType : "text";
+        x.setRequestHeader("content-type", "application/json"); x.setRequestHeader("x-fixture", variant);
+        if (variant === "upload") x.upload.addEventListener("progress", () => undefined);
+        if (variant === "mime") x.overrideMimeType("application/xml");
+        x.onreadystatechange = () => {
+          w.xhrEvents.push(`state:${x.readyState}`);
+          if (x.readyState === 2) w.headerAtTwo = x.getResponseHeader("content-type");
+          if (variant === "abort" && x.readyState === 2) x.abort();
+        };
+        for (const name of ["loadstart", "progress", "timeout", "abort", "error", "loadend"]) {
+          (x as any)["on" + name] = () => w.xhrEvents.push(name);
+        }
+        x.onload = async () => {
+          let text = "";
+          if (x.responseType === "arraybuffer") text = new TextDecoder().decode(x.response);
+          else if (x.responseType === "blob") text = await x.response.text();
+          else if (x.responseType === "json") text = JSON.stringify(x.response);
+          else text = x.responseText;
+          let textError = "";
+          if (x.responseType !== "text" && x.responseType !== "") { try { x.responseText; } catch (e) { textError = (e as Error).name; } }
+          w.xhrResult = { status: x.status, url: x.responseURL, text, textError, headers: x.getAllResponseHeaders() };
+        };
+        document.querySelector<HTMLButtonElement>("#xhr")!.onclick = () => x.send(variant === "xml-body" ? document.implementation.createDocument(null, "value") : '{"value":2}');
+      }, variant);
+      const task = fixture.task("act", tabId, { steps: [{ id: "save", description: "XHR 保存测试单据", action: "click", locator: { css: "#xhr" } }] });
+      const deadline = Date.now() + 15_000;
+      while (!fixture.results.has(task.taskId)) {
+        if (Date.now() > deadline) throw new Error(`等待 XHR ${variant} 超时`);
+        await new Promise(r => setTimeout(r, 25));
+      }
+      const result = fixture.results.get(task.taskId)!;
+      if (mode === "responses") {
+        assert.equal(result.ok, true, JSON.stringify(result));
+        await page.waitForFunction(() => !!(window as any).xhrResult);
+        const values = await page.evaluate(() => ({ result: (window as any).xhrResult, events: (window as any).xhrEvents, header: (window as any).headerAtTwo }));
+        assert.equal(values.result.status, 200); assert.equal(values.result.url, fixture.origin + "/write/allow");
+        assert.equal(JSON.parse(values.result.text).value, 1); assert.match(values.header, /application\/json/);
+        assert.match(values.result.headers, /content-type: application\/json/);
+        if (variant !== "text") assert.equal(values.result.textError, "InvalidStateError");
+        assert.deepEqual(values.events.filter((v: string) => v.startsWith("state:")), ["state:2", "state:3", "state:4"]);
+        assert.equal(values.events[0], "loadstart"); assert.ok(values.events.includes("progress")); assert.equal(values.events.at(-1), "loadend");
+        assert.equal(fixture.writeHeaders.at(-1)?.["x-fixture"], variant);
+        assert.match(fixture.writeHeaders.at(-1)?.cookie ?? "", /bridge_fixture=present/);
+      } else {
+        assert.equal(result.ok, false, JSON.stringify(result));
+        if (mode === "unsupported") { assert.match(result.error!, /不支持.*请求未发送/); assert.deepEqual(fixture.writes, []); }
+        else {
+          assert.ok((await page.evaluate(() => (window as any).xhrEvents)).includes(mode));
+          assert.equal(fixture.writes.length, 1);
+        }
+      }
+    }
+  } finally {
+    await ext.evaluate(async ({ keys, before }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(before); }, { keys, before }).catch(() => undefined);
+    await page.close(); await ext.close(); await fixture.close();
+  }
+};
+export const bridgeXhrCommands = { runBridgeXhr };

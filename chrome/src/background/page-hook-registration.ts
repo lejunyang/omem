@@ -56,7 +56,7 @@ export async function syncPageHookRegistration(consoleEnabled: boolean): Promise
     { ...common, id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], allFrames: true, world: "MAIN" },
     { ...common, id: RUNTIME_BUFFER_ID, js: diagnosticFiles(false, consoleEnabled), world: "MAIN" },
     { ...common, id: DIAGNOSTIC_BRIDGE_ID, js: [DIAGNOSTIC_BRIDGE_FILE], world: "ISOLATED" },
-    // CDP 接管 Mock 时，页面桥仍需在新文档启动时同步采样状态。
+    // CDP 接管 Mock 时，页面钩子仍采集页面实际收到的响应；助手判定只在非 CDP 任务中激活。
     { ...common, id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], allFrames: true, world: "MAIN" },
     { ...common, id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], allFrames: true, world: "ISOLATED" }
   ];
