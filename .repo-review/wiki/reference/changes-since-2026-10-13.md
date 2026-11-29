@@ -1,3 +1,10 @@
+## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
+
+- **组件**：`chrome/src/shared/ui/` 一套组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），token 在 `tokens.css`，和 `web/src/styles.css` 同名同值，`tokens.test.ts` 比对两边。有逻辑的部分（键盘移动、弹层位置、胶囊规则、JSON 着色、差异折叠、对话框还焦点）是纯函数，配单元测试。组件一览 `chrome/src/ui-gallery.html` 不打进扩展。
+- **侧边栏**：不再引 `panel.css`。壳从上到下是连接行（空间是行内下拉，「演示」按钮挪到这里）、演示横幅、「这一页」、六格导航（`SideNav.vue`，不到六页按六格宽度靠左排）、当前页；「选择」「录制」两页和连接管理换成新组件，原生控件清零，输入框和按钮固定在底部。
+- **这一页**：侧边栏开着时经长连接 `omem-here:side` 告诉后台窗口和连接，`background/context-service.ts` 在当前网页停留 3 秒后查 `POST /api/browser/context`，规范化地址 15 分钟缓存在 `chrome.storage.session`。纯函数在 `shared/page-context.ts`；e2e `chrome/e2e/here.e2e.test.ts` 用假 omem。
+- **截图**：`chrome/scripts/shots.mjs` 起假 omem、在 e2e 测试页上真的选元素和录制，截侧边栏 320 / 400 宽各状态和组件一览，用 `scripts/overflow-check.ts` 检查溢出，有就失败（`--report-only` 只报告）。设计和与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 10、11 节。
+
 ## Chrome 录制补采开关回包前发出的首屏 XHR（2026-11-29）
 
 - **行为**：区分新文档的状态待确认与后台已确认关闭。XHR 在状态待确认时保留有界元信息及完成监听，确认开启后只采当前连续录制区间内的请求，确认关闭或停止时清理；明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒清理，不延迟页面请求。
