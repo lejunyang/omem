@@ -2668,6 +2668,8 @@ export const migrations: readonly string[] = [
    );
    create index mock_proposals_set on mock_proposals(set_id,status,id);`,
   `create index spaces_with_mock_sites on spaces(id) where json_type(settings,'$.sites')='array';`,
+  `create index asks_browser_pending on asks(json_extract(context,'$.browser.browserId'),created_at)
+    where status='pending' and json_type(context,'$.browser')='object';`,
 ];
 
 export type Db = DatabaseSync;

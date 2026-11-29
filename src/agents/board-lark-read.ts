@@ -1,3 +1,4 @@
+import { publicLarkHost } from "../channels/lark-host.ts";
 import type { ToolContext } from "./tools.ts";
 import { all, one } from "../core/db.ts";
 import { chatBinding } from "../core/capture-space.ts";
@@ -12,7 +13,7 @@ const spaces = (ctx: ToolContext) => ctx.spaces ?? [ctx.spaceId];
 export function boardLarkDocument(ctx: ToolContext, doc: string) {
   const link = URL.parse(doc);
   if (!link || link.protocol !== "https:" || link.port || link.username || link.password ||
-      !/(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com)$/.test(link.hostname) ||
+      !publicLarkHost(link.hostname) ||
       !/^\/(docx|wiki|docs)\/[a-zA-Z0-9]+\/?$/.test(link.pathname)) throw unbounded();
   const { url, type, token } = normalizeDocUrl(link.href);
   // A document imported through /docx/ may have been filed under its /wiki/ link.
