@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import type { PickRecord } from "../shared/pick";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiTextarea from "../shared/ui/UiTextarea.vue";
 
-const props = defineProps<{ record: PickRecord }>();
+// 「选择」页一条记下的内容展开后：截图、选择器和样式（键值两列）、间距、补充说明、来源，下面一排动作。
+const props = defineProps<{ record: PickRecord; confirmRemove?: boolean }>();
 const emit = defineEmits<{ saveNote: [note: string]; remove: []; cite: [] }>();
 
 const imageUrl = ref("");
@@ -56,25 +59,22 @@ function host(url: string): string {
       <img :src="imageUrl" :alt="record.title" />
     </a>
     <p v-if="record.notice" class="record-notice">{{ record.notice }}</p>
-    <textarea
-      v-model="note"
-      class="filter-input record-note"
-      rows="2"
-      placeholder="补充说明（会随记录一起导出）"
-      @blur="saveNote"
-    />
     <section v-for="(element, index) in record.elements" :key="index" class="record-element">
-      <header>
-        <span class="record-element-tag">{{ index === 0 ? "主元素" : `次元素 ${index}` }}</span>
-        <code>{{ element.selector }}</code>
-        <span class="muted">{{ Math.round(element.rect.width) }} × {{ Math.round(element.rect.height) }}</span>
-      </header>
-      <p v-if="element.text" class="record-element-text">「{{ element.text }}」</p>
-      <dl v-for="group in index === 0 ? element.styles : []" :key="group.title">
-        <dt class="group-title">{{ group.title }}</dt>
-        <template v-for="item in group.items" :key="item.label">
-          <dt>{{ item.label }}</dt>
-          <dd><i v-if="item.color" class="swatch" :style="{ background: item.color }" />{{ item.value }}</dd>
+      <dl class="record-kv">
+        <dt>{{ index === 0 ? "选择器" : `次元素 ${index}` }}</dt>
+        <dd>{{ element.selector }}</dd>
+        <dt>大小</dt>
+        <dd>{{ Math.round(element.rect.width) }} × {{ Math.round(element.rect.height) }}</dd>
+        <template v-if="element.text">
+          <dt>文字</dt>
+          <dd class="is-text">「{{ element.text }}」</dd>
+        </template>
+        <template v-for="group in index === 0 ? element.styles : []" :key="group.title">
+          <dt class="record-kv-group">{{ group.title }}</dt>
+          <template v-for="item in group.items" :key="item.label">
+            <dt>{{ item.label }}</dt>
+            <dd><i v-if="item.color" class="swatch" :style="{ background: item.color }" />{{ item.value }}</dd>
+          </template>
         </template>
       </dl>
     </section>
@@ -84,16 +84,18 @@ function host(url: string): string {
         <b>{{ spacing.label }}</b>
       </li>
     </ul>
+    <UiTextarea v-model="note" :rows="2" class="record-note" placeholder="补充说明（会随记录一起导出）" aria-label="补充说明" @blur="saveNote" />
     <p class="record-source">
       <a :href="record.pageUrl" target="_blank" rel="noreferrer" :title="record.pageUrl">{{ record.pageTitle || host(record.pageUrl) }}</a>
       <span>{{ new Date(record.createdAt).toLocaleString() }}</span>
     </p>
     <div class="record-actions">
-      <button class="button" type="button" @click="emit('cite')">引用到输入框</button>
-      <button class="button" type="button" @click="copyImage">复制图片</button>
-      <button class="button" type="button" @click="download">下载</button>
-      <span class="grow muted">{{ copied }}</span>
-      <button class="button button-danger" type="button" @click="emit('remove')">删除</button>
+      <UiButton size="sm" @click="emit('cite')">引用到输入框</UiButton>
+      <UiButton size="sm" icon="copy" @click="copyImage">复制图片</UiButton>
+      <UiButton size="sm" icon="download" @click="download">下载</UiButton>
+      <span class="ui-grow record-copied" role="status">{{ copied }}</span>
+      <UiButton size="sm" :variant="props.confirmRemove ? 'danger-fill' : 'danger'" @click="emit('remove')">{{ props.confirmRemove ? "确认删除" : "删除" }}</UiButton>
     </div>
+    <p v-if="props.confirmRemove" class="record-confirm">再点一次「确认删除」，删除后不能恢复。</p>
   </div>
 </template>
