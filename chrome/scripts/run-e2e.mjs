@@ -26,6 +26,8 @@ try {
 function run(command, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
+      // 从仓库根目录调用也要使用扩展的 Vite 配置，不能依赖调用者所在目录。
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
       shell: false,
       stdio: "inherit"
     });
