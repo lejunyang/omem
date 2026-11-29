@@ -1,0 +1,110 @@
+import { injectDiagnosticBuffer } from "./page-hook-registration.ts";
+import { DIAGNOSTIC_CHANGED, type ClipDiagnostic, type DiagnosticMessage, type DiagnosticResponse } from "../shared/diagnostic-messages.ts";
+import { fitDiagnostic, parseBuffer, redactDiagnosticText } from "../shared/diagnostic-data.ts";
+import { redactUrl } from "../shared/recording.ts";
+import { captureVisible } from "./capture-visible.ts";
+import { createDiagnosticRequests } from "./diagnostic-requests.ts";
+import { addSnippets } from "./diagnostic-snippets.ts";
+
+/** MAIN 只允许交回限长字符串。页面返回的对象、字段和片段均不作为扩展指令。 */
+function dumpBuffer() {
+  const buffer = (window as unknown as { __omemRuntimeBuffer?: { late: boolean; dump(): unknown } }).__omemRuntimeBuffer;
+  if (!buffer) return null;
+  const json = buffer.dump();
+  if (typeof json !== "string" || json.length > 2_000_000) return "";
+  return JSON.stringify({ late: buffer.late === true, errors: JSON.parse(json).errors });
+}
+
+/** 在隔离世界枚举键名。某些页面禁了存储，照样能看该页的其余材料。 */
+function pageInfo() {
+  function keys(name: "localStorage" | "sessionStorage"): string[] {
+    const result: string[] = [];
+    try {
+      const area = window[name];
+      const count = Math.min(area.length, 200);
+      for (let i = 0; i < count; i++) {
+        const key = area.key(i);
+        if (key !== null) result.push(key.slice(0, 128));
+      }
+    } catch { /* 存储不可读 */ }
+    return result;
+  }
+  return {
+    page: { title: document.title.slice(0, 200), userAgent: navigator.userAgent.slice(0, 512), viewport: { width: innerWidth, height: innerHeight } },
+    storageKeys: { local: keys("localStorage"), session: keys("sessionStorage") }
+  };
+}
+
+export function createDiagnosticService() {
+  const timers = new Set<number>();
+  function changed(tabId: number) {
+    if (timers.has(tabId)) return;
+    timers.add(tabId);
+    setTimeout(() => {
+      timers.delete(tabId);
+      void chrome.runtime.sendMessage({ type: DIAGNOSTIC_CHANGED, tabId }).catch(() => undefined);
+    }, 300);
+  }
+  const requests = createDiagnosticRequests(changed);
+
+  async function handleMessage(message: DiagnosticMessage, sender: chrome.runtime.MessageSender): Promise<DiagnosticResponse | void> {
+    if (message.type === "omem-diag:page-changed") {
+      if (sender.tab?.id !== undefined && sender.frameId === 0) changed(sender.tab.id);
+      return;
+    }
+    // 只有扩展自己的页面能发起诊断，网页桥只能通知数字变了。
+    if (!sender.url?.startsWith(chrome.runtime.getURL(""))) return { ok: false, error: "请从扩展里打开诊断。" };
+    const tab = message.tabId === undefined ? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0] : await chrome.tabs.get(message.tabId);
+    if (tab?.id === undefined || !tab.url || !/^https?:\/\//.test(tab.url)) return { ok: false, error: "先切到要诊断的网页。" };
+    const tabId = tab.id;
+    const target = { tabId };
+    const url = new URL(tab.url);
+    const granted = await chrome.permissions.contains({ origins: [url.protocol + "//" + url.hostname + "/*"] });
+    const missingPermissions: string[] = granted ? [] : ["失败请求需要授权这个站点"];
+    const failedRequests = await requests.read(tabId, tab.url);
+    let page: chrome.scripting.InjectionResult<string | null> | undefined;
+    try {
+      [page] = await chrome.scripting.executeScript({ target, world: "MAIN", func: dumpBuffer });
+      if (page.result === null) {
+        await injectDiagnosticBuffer(tabId);
+        [page] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, world: "MAIN", func: dumpBuffer });
+      }
+    } catch {
+      missingPermissions.push("读取页面报错需要点击扩展图标或授权这个站点");
+    }
+    const buffer = parseBuffer(page?.result);
+    if (page?.result != null && !buffer) return { ok: false, error: "页面报错缓冲格式不正确，请刷新页面后再试。" };
+    const errors = buffer?.errors ?? [];
+    const summary = { tabId, errorCount: errors.length, failedRequestCount: granted ? failedRequests.length : 0, late: buffer?.late ?? false, missingPermissions };
+    if (message.type === "omem-diag:summary") return { ok: true, summary };
+    if (!page || !buffer) return { ok: false, error: missingPermissions.join("。") };
+    const [{ result: info }] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: pageInfo });
+    if (!info) return { ok: false, error: "网页已经切换，请重新取快照。" };
+    await addSnippets(tabId, page.documentId, tab.url, errors);
+    for (const error of errors) {
+      error.message = redactDiagnosticText(error.message).slice(0, 2048);
+      if (error.stack) error.stack = redactDiagnosticText(error.stack).slice(0, 8192);
+      if (error.file) error.file = /^https?:\/\//i.test(error.file) ? redactUrl(error.file).slice(0, 2000) : "[REDACTED URL]";
+    }
+    const diagnostic: ClipDiagnostic = {
+      capturedAt: Date.now(),
+      page: { ...info.page, title: redactDiagnosticText(info.page.title).slice(0, 200), url: redactUrl(tab.url).slice(0, 2000) },
+      errors, failedRequests: granted ? failedRequests : [], storageKeys: info.storageKeys
+    };
+    fitDiagnostic(diagnostic);
+    const screenshot = tab.active ? await captureVisible(tabId, tab.windowId, { format: "png" }, tab.url).catch(() => undefined) : undefined;
+    // 同地址刷新也会换文档，不能把新文档的截图配给旧的报错。
+    const alive = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: () => true }).catch(() => []);
+    if (!alive.length || (await chrome.tabs.get(tabId)).url !== tab.url) return { ok: false, error: "网页已经切换，请重新取快照。" };
+    if (!screenshot && tab.active) missingPermissions.push("截图需要点击扩展图标或授权所有网站");
+    return { ok: true, summary, snapshot: { diagnostic, ...(screenshot ? { screenshot } : {}) } };
+  }
+  function install() {
+    requests.install();
+    // 刷新或同站导航也会换掉页面缓冲，即使新文档一直没有报错，标签数字也要归零。
+    chrome.tabs.onUpdated.addListener((tabId, change) => {
+      if (change.status === "complete") changed(tabId);
+    });
+  }
+  return { install, handleMessage };
+}
