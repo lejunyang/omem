@@ -23,7 +23,7 @@ export const settingSections = {
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
-  ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
+  ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
   "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
   "agents.workBoard": "assistant", "lark.capture": "knowledge", "lark.knowledge": "knowledge",
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant",
@@ -69,6 +69,10 @@ export const ownerControls: Record<string, string[]> = {
     "DELETE /api/agent-accounts/:user/:backend",
   ],
   "credentials": ["GET /api/credentials/all", "DELETE /api/credentials/:user/:kind"],
+  "agents.members": [
+    "GET /api/agent-accounts/members",
+    "PUT /api/agent-accounts/members",
+  ],
   "agents.accountsDefault": [],
   "agents.accountIsolation": [],
   "agents.networkPolicies": [
