@@ -23,6 +23,8 @@ test("管理页：连接的添加、切换、删除，站点名单的校验和�
   expect(result.hereSettings).toEqual({ background: true, excluded: ["*.internal.example.test"], skipSearch: false });
   expect(result.consoleOn).toBe(true);
   expect(result.cdpMode).toBe("on");
+  // 录制时页面上的红框关掉，控制条没动：整份写进 omem.record.overlay
+  expect(result.recordOverlay).toEqual({ bar: true, frame: false });
   expect(result.hashAfterNav).toBe("#other");
   expect(result.shortcuts).toBeGreaterThanOrEqual(2);
   expect(result.version).toMatch(/^\d+\.\d+\.\d+$/);

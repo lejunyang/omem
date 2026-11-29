@@ -322,3 +322,11 @@
 - **失败请求**：浏览器自己拿根路径的 `/favicon.ico`（类型图片或其他）失败不记（`shared/diagnostic-data.ts` 的 `isBrowserIconRequest`）。每条记着发生时的页面地址 `page`（遮盖后），同标签页同源换页（含单页应用改地址）时更新；发给 omem 前去掉（omem 的接口严格校验，不收这个字段）。单元测试 `diagnostic-requests.test.ts`、`diagnostic-data.test.ts`、`diagnostic-clip.test.ts`，e2e 里同源换页后上一页的折成一组。
 - **入口**：popup 头部的齿轮、DevTools 面板导航底部的「管理页」都打开管理页，popup 的报错胶囊要求侧边栏落到 `diagnostic`（`admin.e2e.test.ts` 核对）；popup 读的 `omem.here.cache` 键和形状没变（键是连接 id 加规范化地址，侧边栏关着时也用当前选中的连接）。
 - **没验的**：真正的侧边栏面板（e2e 和截图里侧边栏都是普通标签页，截图要让网页在前台，e2e 发送前把测试页切到前台）、授权弹窗、工具栏图标上的数。
+
+## 2026-11-29 页面浮层（选择、录制）和居中模拟器
+
+- **storage**：新键 `omem.record.overlay`（local，`{ bar, frame }`，`src/shared/record-overlay.ts`）：没存过两样都开、不回写；也认一个布尔（两样一起）；数字键对象和类型不对的按没存过处理；写入时整份写、先过 normalizer。单元测试 `record-overlay.test.ts`；管理页「其他」两个开关，录制脚本经 `storage.onChanged` 立刻跟着变。
+- **Chrome API 和消息**：后台 → 页面用 `chrome.tabs.sendMessage`：`omem-record:page-state-changed`（录制状态和步数，和通知侧边栏同一次合并）、`omem-record:capture`（截一步的图之前藏起控制条和红框，页面等两帧才回；放回的消息丢了页面 2 秒后自己放回）；页面 → 后台 `omem-record:page-state`（只答被录标签页的顶层页面）。录制服务只加了这几处，别的行没动。
+- **隔离**：浮层的 Shadow DOM 从 closed 改成 open（Playwright 只穿透 open 的，e2e 要点里面的按钮）；按钮只认 `isTrusted` 的点击。网页的脚本读得到浮层里的字（它自己元素的选择器、样式、计时），没有别的页面的内容和令牌。
+- **e2e**：`record-overlay.e2e.test.ts`：控制条出现、计时在走、步数跟着变；在扩展页里解开步骤截图，量控制条“停止”按钮和左边红框的位置是页面的浅色底（同一位置在页面上是深色和红色）；控制条上加标记（指元素、写说明、回车）记成一条带选择器的标记；点控制条的几下都不算一步；点停止能停、出提示；开关关掉不出现，打开立刻出现。`pick-and-hook` 多查浮层带上 token（工具条白底、勾选框蓝底）和底部提示；`admin` 多查 `omem.record.overlay`；`device-simulator` 的方向改点分段。
+- **没验的**：真实 Chrome 窗口里的浮层（e2e 和截图是无头 Chromium）；网页自己用 `<dialog>` 一类进了 top layer 的弹层会盖住浮层（以前就这样）；“去侧边栏整理”打开侧边栏要用户手势，经消息转到后台后可能不算数。

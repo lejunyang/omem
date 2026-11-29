@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的页面浮层、录制控制条和居中模拟器（2026-11-29）
+
+- **浮层小库**：`chrome/src/inject/overlay-kit.ts`，注入网页的界面都用它：`omem-` 开头的宿主（行内 `all: initial`）加 open 的 Shadow DOM（e2e 能找到里面的按钮，按钮只认 `isTrusted` 的点击）；token 构建时从 `shared/ui/tokens.css` 以 `?raw` 读进来、`:root` 换成 `:host`（`overlay-tokens.ts`），深浅跟着系统；`hideForCapture` 截图前把同一页上所有浮层的 `data-capture="hide"` 藏起来、`data-capture="mark"` 按需留下；`isOverlayNode` 让录制和「选择」认出浮层，点在上面的不记、不拦；`follow`、`highlightElement`（高亮一个元素配一句话）、`markRegion`（虚线框加小胶囊）给以后的“助手在操作”“盯住”用；摆放的纯函数 `overlay-place.ts`（单元测试）。演示页 `chrome/src/overlay-demo.html`（假的商家后台，`?bg=dark`、`?agent=1`），不打进扩展。
+- **「选择」的浮层**：照稿子 overlay-pick 重画（`pick-overlay.ts`、`pick-overlay-style.ts`）：工具条（方式分段、自己画的「标注」勾选、「记下 Enter」、侧边栏、×）、底部按状态换的快捷键提示、选中元素的蓝框和等宽标签、加选的虚线框和序号、红色虚线和“N px”、样式卡和“已记下 #N”。键盘和功能不变。
+- **录制时的浮层**：`recorder.ts`、`recorder-style.ts`：网页右下角的控制条（计时、步数、「加标记」「停止」）和四周 1.5px 的红框；控制条上加标记是就地指元素、弹小框写说明，直接发 `omem-record:mark`（侧边栏发起的仍转给侧边栏）；停止后一句“录制已停止 · 去侧边栏整理”。步骤序号气泡不做。设置 `omem.record.overlay`（`chrome/src/shared/record-overlay.ts`，管理页「其他」两个开关）。
+- **后台只加不改**（`chrome/src/background/recording-service.ts`）：`omem-record:page-state`（在不在录、开始时间、几步）；录制状态变了把同样的东西推给被录的标签页（`omem-record:page-state-changed`，和通知侧边栏同一个 300 毫秒合并）；`shoot()` 截图前后发 `omem-record:capture` 让页面藏好控制条和红框（页面等两帧才回，丢了 2 秒后自己放回）。
+- **收尾**：居中模拟器（`chrome/src/simulator/`）换成新组件、不再引 `panel.css`；侧边栏「选择」页的删除和清空、「录制」页的删步骤和放弃改成 `confirmDialog`；`UiInput` 的 class 和 style 落在外层的 span（筛选方案的 `net-preset-query` 在窄面板里的跨列以前没生效，现在生效）。`formatElapsed` 侧边栏和控制条共用。
+- **测试和截图**：e2e `chrome/e2e/record-overlay.e2e.test.ts`（控制条、计时、在扩展页里解开步骤截图量像素、点控制条不算一步、加标记、停止、开关关掉）；`pick-and-hook` 多查浮层的 token 和底部提示；`admin` 多查 `omem.record.overlay`；`device-simulator` 方向改点分段。`chrome/scripts/shots.mjs` 加 `overlay-*`（浅色、深色网页各一组）、`simulator`、`side-pick-*-confirm`。
+
 ## Chrome 扩展的「诊断」页和管理页（2026-11-29）
 
 - **诊断页**：侧边栏第三页（id `diagnostic`，`chrome/src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`）跟着当前标签页，导航角标是这一页攒的条数；同一处报错合成一条带 ×N，点开看调用栈和出错处前后几行，条目可去掉、撤销，发送时重取快照（含截图）再剔掉去掉的。纯函数在 `chrome/src/shared/diagnostic-view.ts`。后台补了两处：摘要带 `siteGranted`，`omem-diag:snapshot` 可带 `screenshot: false`（列条目时不占截图配额）。
