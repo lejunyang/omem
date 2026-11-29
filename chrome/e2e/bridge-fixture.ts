@@ -28,12 +28,13 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   const hellos: unknown[] = [];
   const writes: string[] = [];
   const events: string[] = [];
+  const writeResults: { path: string; taskIds: string[] }[] = [];
   const loginVisits: string[] = [];
   const asks = new Map<string, { approved?: boolean; input: JudgeInput }>();
   const mockSet = { id: "bridge-mock", name: "测试写响应", space: "personal", revision: 1,
     sites: [{ host: "127.0.0.1" }], repo: null, scenes: [], updatedBy: "owner", updatedAt: new Date().toISOString(),
     content: { interfaces: [{ id: "write", label: "写请求", match: { method: "POST", path: "/write/:kind" },
-      variants: [{ id: "real", label: "真实", passthrough: true, delayMs: options.delayMs }, { id: "mocked", label: "替换", body: { mocked: true, token: "secret" } }] }], dimensions: [], switches: [], flows: [], scenes: [] } };
+      variants: [{ id: "real", label: "真实", passthrough: true, delayMs: options.delayMs }, { id: "patched", label: "透传后改", delayMs: options.delayMs, patch: { patched: true } }, { id: "mocked", label: "替换", body: { mocked: true, token: "secret" } }] }], dimensions: [], switches: [], flows: [], scenes: [] } };
   let origin = "";
   let disconnected = false;
   const server = createServer(async (req, res) => {
@@ -67,7 +68,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
         if (req.method === "POST") writes.push(url.pathname);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
       }
-      if (url.pathname.startsWith("/write/")) { writes.push(url.pathname); events.push("write:" + url.pathname); return json({ ok: true, value: 1, token: "secret" }); }
+      if (url.pathname.startsWith("/write/")) { writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname); return json({ ok: true, value: 1, token: "secret" }); }
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }
@@ -96,7 +97,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, judges, hellos, writes, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, results, judges, hellos, writes, writeResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     task(kind: BrowserTask["kind"], tabId?: number, args: Record<string, unknown> = {}, ms = 20_000) {
       const task: BrowserTask = { kind, taskId: randomUUID(), runId: "test-run", tabId, args: { origin, ...args }, expiresAt: Date.now() + ms }; queue.push(task); return task;
     }, async close() { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }

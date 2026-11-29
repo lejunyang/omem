@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 获批请求完成后再结束助手任务（2026-11-29）
+
+从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 的收尾读起。判定后继续跟踪原请求，直到页面完成 Mock 和实际发送，再决定任务结果；正常收尾不会提前撤销许可。请求完成按原 id、任务 epoch 和 Chrome 文档核对，取消和原任务到期仍结束等待并撤销未发送请求。
+
+`bridge-delayed-write.e2e.test.ts` 补入只有保存点击的 fetch / XHR 正向用例：透传后改延迟 4 秒，网站收件先于任务成功。原取消、CDP 和到期用例保留。
+
 ## 新文档初始化写请求先完成握手（2026-11-29）
 
 从 `chrome/src/inject/gate-bridge.ts` 与 `hook-gate.ts` 读起。后台用 sender.documentId 绑定握手，MAIN 在收到该文档的状态前等待写请求，最多 7 秒；初始 inactive 不作无任务放行。批准和等待 Mock 的请求范围绑定原文档与任务，变化后不发送。同步 XHR 无法等待握手时明确失败。
