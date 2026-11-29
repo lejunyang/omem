@@ -248,49 +248,88 @@ interface ActuatorStep {
 
 ## 五、盯住页面上的一块
 
-本人在页面上选一块内容，写一句“出现状态是失败的行就叫我，顺便说说原因”。扩展按间隔自己看，内容没变就什么都不做；变了才告诉 omem，由规则决定怎么处理。
+本人选中页面上的内容，写一句“变成什么样叫我”。扩展按间隔比对，变了才上传新旧文字。omem 登记任务并发出事件，由已有规则决定通知本人还是交给助手。
 
-### 建一个
+### 登记与检查
 
-「选择」里选中元素或区域以后，除了记下，多一个「盯住这里」：填条件（一句话）和间隔（最短 5 分钟，默认 20 分钟）。记下的东西：
+omem 后端已实现（2026-11-29）；扩展的选区、定时检查和「盯住」页由扩展侧接入。
+
+- **任务**：扩展生成 id，保存定位信息和本地基线，同时登记到 omem。默认间隔 20 分钟，最短 5 分钟。每人最多 50 条，达到上限仍可更新已有任务。
+- **检查**：扩展用 `chrome.alarms` 轮查到期任务。有开着的页面就读它；页面关闭时按 `whenClosed` 后台打开、读完关闭，或跳过。
+- **比对**：扩展负责忽略空白、时间片段等差异。文字相同不上传内容；检查心跳可以合并发送，但每个心跳仍是一次单任务请求。
+- **定位失效**：连续三次定位不到由扩展上报 `invalid`，并停止检查。omem 接收状态，不再重复计数。
+
+### 扩展与 omem 的接口约定
+
+六个接口仅供本人。任务属于指定空间；新任务未给 `space` 时归本人的个人空间。已有 id 再登记时保留原空间，只有显式给 `space` 才移动。
+
+| 接口 | 请求 | 返回与行为 |
+| --- | --- | --- |
+| `POST /api/browser/watches` | `{ id, url, label, locator: { css, role?, name?, heading? }, condition, intervalMinutes, whenClosed, baselineText, space? }` | `{ id, ruleId }`；同一 id 更新已有任务，不另建规则；保留暂停、检查时间和本人对规则的修改 |
+| `GET /api/browser/watches[?url=]` | 可选页面地址 | `{ watches: [...] }`；最多 50 条，仅自己的可访问空间；地址按第六节的规范化口径比较 |
+| `PATCH /api/browser/watches/:id` | `{ label?, condition?, intervalMinutes?, whenClosed?, paused? }` | `{ ok: true }`；标签或条件变了，同步规则的人话说明，保留动作、模型和启停状态 |
+| `DELETE /api/browser/watches/:id` | 无 | `{ ok: true }`；删任务及关联规则；规则已经被删时仍可删任务 |
+| `POST /api/browser/watches/:id/checked` | `{ at, state: "ok" \| "missing" \| "invalid" }` | `{ ok: true }`；记录最后检查时间和状态；比已存心跳更早的上报忽略 |
+| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；地址须与登记地址规范化后相等，换地址先重新登记 |
+
+`at` 是带时区的 ISO 8601 字符串，保存、返回时统一为 UTC（如 `2026-11-29T12:00:00.000Z`）。成功是 HTTP 200；字段错误、超过 50 条是 400，成员调用是 403，任务或空间不存在是 404；错误正文 `{ error: "一句说明" }`。
+
+| 字段 | 范围 |
+| --- | --- |
+| `id` | 1–32 个字母、数字或短横，区分大小写 |
+| `url` | http(s)，最多 2000 字符；用户名、密码、查询中的密钥值经 `redactUrl` 遮盖后保存；路由片段保留，路由查询移除 |
+| `label` / `condition` | 非空；标签最多 160 字符，条件最多 500 字符 |
+| `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
+| `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
+| `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
+| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+
+表 `browser_watches` 以 `(user_id,id)` 为主键，地址查询走 `(user_id,url_key,created_at)` 索引，列表最多 50 条。登记属于当前设备的扩展连接，不随 `pull-data` 迁移；规则仍沿用规则自身的同步方式。
+
+### 变化交给规则
+
+建任务时宿主直接建一条启用规则，说明是“盯着〈标签〉（地址）：〈条件〉”。触发 `omem`，子类型 `browser.watch.changed`；条件 `omem.watchId equals <id>` 先筛任务，`judge: code+ai` 再按本人的一句话判断是否该处理。
+
+- **模型**：沿用 `judgeWith` 默认值 `decision` 和现有规则判断入口。新旧文字各完整提供最多 8000 字符，并标成外来材料；不执行其中的指令。
+- **动作**：默认通知本人，正文含标签、地址、新旧内容和判断理由；新旧内容各最多 1500 字符。本人可在规则页改成交给助手或其他已有动作。
+- **没命中**：不通知；基线在 `changed` 接口接收时已更新。规则引擎的每小时模型预算、防循环和动作权限原样适用。
+- **去重**：沿用 omem 事件的进程内十分钟窗口，同一任务、同样新文字只交规则一次；以新文字的 SHA-256 代替状态作为去重值。重复请求仍更新基线并返回新的接收事件 id；重启后窗口清空。
+
+`changed` 返回表示登记与事件发布成功，不等待模型判断或动作完成。`eventId` 是该次事件的标识，也是交规则时的 `RuleEvent.key`。事件总线的完整形状如下：
 
 ```ts
-interface WatchTask {
-  id: string;
-  url: string;
-  label: string;
-  locator: { css: string; role?: string; name?: string; heading?: string };
-  condition: string;
-  intervalMinutes: number;
-  whenClosed: "open_background" | "skip";
-  baselineText: string;
-  baselineHash: string;
-  lastCheckedAt?: number;
-  lastChangedAt?: number;
-  paused?: boolean;
+{
+  type: "omem",
+  at: "2026-11-29T12:00:00.000Z",
+  eventId: "event-…",
+  event: {
+    type: "browser.watch.changed",
+    id: "watch-1", watchId: "watch-1",
+    title: "订单状态", label: "订单状态",
+    url: "https://shop.example.com/orders",
+    condition: "出现失败的行就叫我",
+    oldText: "待处理", newText: "失败",
+    space: "project-a"
+  }
 }
 ```
 
-任务存扩展的 `chrome.storage.local`（走 `shared/extension-storage.ts`），同时登记到 omem（`POST /api/browser/watches`，表 `browser_watches`：谁的、哪个空间、地址、条件、最近一次变化），这样网页上和助手都知道有哪些在盯。
+交规则时包装成 `{ key: eventId, kind: "omem", at, via: "omem", omem: event }`。可用条件字段新增 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`，空间沿用 `omem.space`。此处没有来源规则的 `ruleId`，否则规则防循环会跳过它自身。
 
-### 怎么看
+### 状态与侧边栏
 
-- **定时**：`chrome.alarms`（manifest 加 `alarms` 权限），一个闹钟轮着查到期的任务。
-- **取内容**：这个地址有开着的标签页就直接读；没有时按任务的 `whenClosed`，后台开一个标签页等内容出现（最多 15 秒）读完关掉，或跳过这次。
-- **比对**：文字去掉空白差异和时间样子的片段后算哈希，和上次一样就结束，不联系 omem。
-- **找不到了**：连续三次定位不到元素，任务标成“失效”，侧边栏和 omem 上都显示，不再检查。
+| `state` | 含义与扩展呈现 |
+| --- | --- |
+| `ok` | 最近定位成功；刚登记也为此状态 |
+| `missing` | 这一次定位不到，还未累计三次 |
+| `invalid` | 扩展连续三次定位不到，上报后停止检查 |
+| `rule_stopped` | 关联规则已停用或删除；覆盖检查状态，显示“规则已停” |
 
-### 变了以后
+`paused` 独立表示扩展检查暂停，不修改规则页的启停选择。规则被停用或删除后，变化仍发布、基线仍更新；关联规则不处理。若另有本人建立的规则监听同类事件，它仍按自身条件处理。
 
-扩展发 `POST /api/browser/watches/:id/changed`，带旧文字、新文字（各 8K 以内）和地址。omem 更新这一行，发一个 omem 事件 `browser.watch.changed`（带任务 id、条件、新旧文字，作为外部材料）。
+重新登记或改条件不会重建被删规则，也不会启用被停规则。重新启用规则后恢复显示检查状态；删规则后要恢复通知，应删除任务再重新创建。
 
-处理它的是规则。建任务时 omem 同时起草一条规则：触发 `omem`、子类型 `browser.watch.changed`、条件是这个任务 id，判断方式 `ai`，判断依据是本人写的那句条件，动作是通知本人或交给助手。规则和别的规则一样在规则页能看、能改、能停。没命中条件的变化只更新基线。
-
-不为“盯网页”另写一条判断流程，轻模型判断、通知、交给助手都用规则已有的。
-
-### 侧边栏
-
-「盯住」页：列出任务、上次看的时间、上次变化，暂停、删除、立刻看一次。
+侧边栏「盯住」页需要展示标签、状态、上次检查、上次变化，提供暂停、删除、立即检查；登记返回的 `ruleId` 可跳 `#/rules?id=<ruleId>` 查看或改动作。后端这一期不执行浏览器检查，也不改扩展或 omem 网页。
 
 ## 六、这一页在 omem 里有什么
 
