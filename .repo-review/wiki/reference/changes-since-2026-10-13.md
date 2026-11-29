@@ -9,6 +9,7 @@ updated: 2026-11-29
 
 - **登记与权限**：从 `src/browser/watches.ts`、`src/browser/http.ts` 读起。六个接口只给本人，按用户和空间登记，每人最多 50 条；同 id 更新，URL 经 `redactUrl` 遮盖，列表仅取基线前 200 字符。迁移追加在 `src/core/db.ts` 末尾；登记属于设备连接，列入本机表清单。
 - **规则与事件**：创建时用 `saveRule` 直接建启用的 `code+ai` 规则，`omem.watchId equals` 先筛，再沿用默认 `judgeWith` 判断。`src/rules/types.ts`、`conditions.ts` 增加字段，`omem-events.ts` 按新文字哈希去重；`compile.ts` 将新旧文字标成外来材料，模型和助手可读全文，通知和日志截短。改任务保留本人改的规则动作与启停，删任务连同规则；独立停用或删除规则时任务显示“规则已停”。
+- **页面上下文**：`src/search/browser-context.ts` 在 GET 与原 POST 的最后追加 `watches` 组，最多五条，含标签、状态、暂停、上次变化、空间和规则 id；只给本人，不把基线或条件带进上下文。查询走用户与地址索引，列表联查规则状态，不逐行查规则。
 - **对接**：接口、状态、ISO 时间、完整事件字段见 `docs/v2/browser-extension.md` 第五节；回归在 `test/browser-watches.test.ts`，模型用桩。
 
 ## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）

@@ -2,6 +2,9 @@ import type { SQLInputValue } from "node:sqlite";
 import type { Db } from "../core/db.ts";
 import { browserHostRanges, browserHostname, normalizeBrowserUrl } from "./browser-url.ts";
 
+import type { WatchState } from "../browser/watches.ts";
+
+export type BrowserWatchContext = { type: "watch"; id: string; title: string; label: string; spaceId: string; ruleId: string; state: WatchState; paused: boolean; lastChangedAt: string | null };
 export type BrowserSource = { type: "source"; id: string; ref: string; title: string; kind: string; spaceId: string; updatedAt: string };
 export type BrowserPage = { type: "page"; id: string; slug: string; title: string; spaceId: string };
 export type BrowserSkill = { type: "skill"; name: string; description: string };
@@ -11,7 +14,8 @@ export type BrowserContextGroup =
   | { id: "url-sources" | "site-sources"; total: number; items: BrowserSource[] }
   | { id: "wiki"; total: number; items: BrowserPage[] }
   | { id: "related"; total: number; items: BrowserRelated[] }
-  | { id: "skills"; total: number; items: BrowserSkill[] };
+  | { id: "skills"; total: number; items: BrowserSkill[] }
+  | { id: "watches"; total: number; items: BrowserWatchContext[] };
 export type BrowserContextResult = { groups: BrowserContextGroup[] };
 export type BrowserContextScope = { sources: string[] | null; pages: string[] | null; manages: string[] | null; userId: string };
 
