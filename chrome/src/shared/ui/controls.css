@@ -1,0 +1,86 @@
+/* 输入框、多行输入、表单项的样式：UiInput 和 UiTextarea 共用，所以单独一个文件，两边都引入。 */
+.ui-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.ui-input-wrap > .ui-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.ui-input-wrap > kbd {
+  position: absolute;
+  right: 7px;
+  pointer-events: none;
+}
+.ui-input,
+.ui-textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 10px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  outline: none;
+  background: var(--panel);
+}
+.ui-input {
+  height: 30px;
+}
+.ui-input.is-sm {
+  height: 26px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+.has-icon > .ui-input {
+  padding-left: 30px;
+}
+.has-kbd > .ui-input {
+  padding-right: 28px;
+}
+.ui-input.is-mono,
+.ui-textarea.is-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ui-input:focus,
+.ui-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ui-input::placeholder,
+.ui-textarea::placeholder {
+  color: var(--muted);
+}
+.ui-input:disabled,
+.ui-textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.ui-textarea {
+  min-height: 60px;
+  max-width: 100%;
+  line-height: 1.55;
+  resize: vertical;
+}
+/* 表单的一项：上面一行名字，下面控件，再下面一行说明 */
+.ui-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ui-field > .ui-field-label {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ui-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
