@@ -11,7 +11,7 @@ import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalo
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf } from "./sandbox.ts";
-import { isQuotaMessage } from "./capacity.ts";
+import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
 import { keyEnv } from "../core/ai-keys.ts";
@@ -750,6 +750,17 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         let entered = false;
         let queuedAt = 0;
         let lastPosition: number | undefined;
+        const queuePolicy = opts.app ? queuePolicyOf(opts.app, profile) : {};
+        const queueBudget = queuePolicy.maxWaitSeconds === undefined ? opts.queueTimeoutMs : queuePolicy.maxWaitSeconds * 1000;
+        const abandonQueue = () => {
+          queueW?.close();
+          promptQueue = null;
+          const text = `${profile.name ?? profile.id} · ${profile.model ?? "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
+          if (opts.app) noteQueueAbandoned(opts.app, profile);
+          emit({ type: "status", text });
+          fail(agentRunError(text, "queue", true));
+          close();
+        };
         promptQueue = {
           enter(position) {
             // Time in the provider queue is not idleness: only the queue budget (if any) applies.
@@ -760,12 +771,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             lastPosition = position;
             if (first) {
               queuedAt = Date.now();
-              if (!queueW && opts.queueTimeoutMs && opts.queueTimeoutMs > 0) {
-                queueW = idleWatchdog(opts.queueTimeoutMs, () => {
-                  fail(agentRunError(`排队超过 ${Math.round(opts.queueTimeoutMs! / 60000)} 分钟仍未开始，已停止`, "queue", true));
-                  close();
-                });
+              if (!queueW && queueBudget && queueBudget > 0) {
+                queueW = idleWatchdog(queueBudget, abandonQueue);
               }
+            }
+            if (position !== undefined && queuePolicy.maxPosition !== undefined && position > queuePolicy.maxPosition) {
+              abandonQueue();
+              return;
             }
             emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…` });
           },

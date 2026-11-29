@@ -2909,6 +2909,14 @@ TraeX 与其他 ACP 的清理补验：
 
 ## 运行前自动选 AI 与后端故障换后端（2026-11-10）
 
+服务端排队策略（2026-11-30，`test/queue-policy.test.ts`、`test/quota-command.test.ts`）：
+
+- **阈值与备选**：假 ACP 发队列位置；超过 `maxPosition` 立即以 queue 失败，超过 `maxWaitSeconds` 到时失败，后台和现有对话备选链继续接手；排队期间不计空闲。未配规则沿用全局等待上限。
+- **每日计数**：同 source 的别名累加，成员自有账号单独计数；到 `dailyAfter` 只避开这个模型。重新打开库保留次数，到本人时区次日 0 点归零；已读到该模型的每日重置时间时以它为准，覆盖夏令时换日。
+- **接口**：`PUT /api/settings` 保存完整 `agents.queue` 数组，空数组清除。`GET /api/agents/load.queue` 返回当天次数、until、message；`DELETE /api/agents/quota/<编码后的 source|model>` 同时清除次数和模型停用，之后恢复选型。
+- **额度适配**：目录或受信任插件的 `quota` 命令输出规范窗口，或按清单字段映射解析模型、比例和重置时间；只避开窗口指定模型。错误、超时和取消保留错误读数，测试只启动 Node 假命令。
+
+
 在强组配置一个能调用工具的后端。对助手说“日常整理别用 Gemini”，或通过 `POST /api/ai/policy/propose` 传 `{"text":"日常整理别用 Gemini"}`。响应的 `runId` 指向起草运行，完成后 `output.askId` 指向预览。核对各后端的 Gemini 模型和近七天受影响次数；点“不改”和“改一下”后配置保持原值。确认新版预览后重新加载配置，核对类别规则、原话和时间。另开一张卡，先手工改规则再确认旧卡，保留手工改动。
 
 在临时库通过 `PUT /api/ai/policy` 提交 `{"classes":{"routine":{"deny":["model:gemini"]}}}`，导入一份材料，核对 ingest 的选择事件包含类别、采用的 AI 和排除理由。通过 `GET /api/ai/policy` 核对该类别近七天的次数。给同类规则指定组和 strict 后，关掉组内后端，确认排队到期时留下失败通知。用例见 `test/ai-policy.test.ts`、`test/config-merge.test.ts`。

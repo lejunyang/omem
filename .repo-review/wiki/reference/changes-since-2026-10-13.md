@@ -5,9 +5,16 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 按模型限制排队和每日避让（2026-11-30）
+
+`agents.queue` 按 profile/source 与可选 model 设置等待秒数、位置阈值和当天放弃次数。位置或时间超限用 queue 错误交给既有备选链；次数与单模型停用写入 kv，成员自有账号分开计数，按本人时区或提供方的每日重置时间恢复。负载接口和 AI 列表返回次数及恢复时间，原额度清除接口可按模型恢复。设置保存整个数组。
+
+从 `src/agents/acp.ts` 的 prompt 队列处理、`capacity.ts` 的 queuePolicyOf / noteQueueAbandoned / queueReport 读起。`quota-command.ts` 提供目录声明的只读额度命令及字段映射，TraeX 每日窗口与插件均接入既有 quotaAvoid。实机队列字段、额度读取和界面读数契约见 `docs/v2/ai-models.md`。测试在 `test/queue-policy.test.ts`、`test/quota-command.test.ts`。
+
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
+
 
 ## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
 
