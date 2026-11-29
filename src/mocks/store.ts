@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { getSpace } from "../core/spaces.ts";
+import { getSpace, siteRepository } from "../core/spaces.ts";
 import { HttpError, newId, now } from "../core/util.ts";
 import { hostCandidates, sitesSchema } from "./hosts.ts";
 import { mockContentSchema } from "./schema.ts";
@@ -76,7 +76,7 @@ export function saveMockSet(app: App, data: Snapshot, options: {
   const snapshot = parseMock(snapshotSchema, data);
   const { name, sites, repo, content } = snapshot;
   const { space, baseRevision, user, note } = options;
-  getSpace(app, space);
+  siteRepository(app, getSpace(app, space), repo);
   const id = options.id ?? newId("ms");
   const at = now();
   const scenes = JSON.stringify(content.scenes.map(({ id, label }) => ({ id, label })));

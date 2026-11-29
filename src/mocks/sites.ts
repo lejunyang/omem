@@ -3,15 +3,15 @@ import { z } from "zod";
 import { createAsk, registerAskAction } from "../agents/asks.ts";
 import type { ToolContext } from "../agents/tools.ts";
 import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { getSpace, listSpaces, siteRepository, updateSpace, type Space } from "../core/spaces.ts";
+import { all, one } from "../core/db.ts";
+import { getSpace, siteRepository, updateSpace, type Space } from "../core/spaces.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { hostCandidates, siteQuerySchema } from "./hosts.ts";
 import { browserSiteSchema, siteKey, type BrowserSite } from "./site-settings.ts";
-import { listMockSets, parseMock } from "./store.ts";
+import { parseMock } from "./store.ts";
 
-const configured = (space: Space) => (space.settings.browserSites ?? []) as BrowserSite[];
+const configured = (space: Space) => (space.settings.sites ?? []) as BrowserSite[];
 const environments = { dev: "开发", staging: "预发", prod: "线上" };
 const proposalSchema = browserSiteSchema.extend({
   space: z.string().min(1).max(100),
@@ -26,52 +26,48 @@ export function resolveBrowserSite(app: App, userId: string, url: string): Brows
   if (!page || !["https:", "http:"].includes(page.protocol)) throw new HttpError(400, "请输入 HTTP 或 HTTPS 页面地址");
   const { hostname: site, pathname: path } = page;
   parseMock(siteQuerySchema, { site, path });
-  const hosts = hostCandidates(site);
+  const hosts = JSON.stringify(hostCandidates(site));
   const allowed = accessibleSpaces(app, userId);
-  const visible = new Map(listSpaces(app).filter(s => !allowed || allowed.includes(s.id)).map(s => [s.id, s]));
-  const matches = new Map<string, BrowserSiteMatch>();
-  let bestHost = Infinity;
-  let bestPath = -1;
-  function consider(space: Space, repo: string | null, match: Omit<BrowserSiteMatch, "space" | "repo">) {
-    const rank = hosts.indexOf(match.host);
-    const prefix = (match.pathPrefix ?? "/").replace(/\/+$/, "");
-    if (rank < 0 || (path !== match.pathPrefix && !path.startsWith(prefix + "/"))) return;
-    if (rank > bestHost || (rank === bestHost && prefix.length < bestPath)) return;
-    if (rank < bestHost || prefix.length > bestPath) matches.clear();
-    bestHost = rank;
-    bestPath = prefix.length;
-    const target = visible.get(repo ?? space.id);
-    const repoId = target?.kind === "repo" && (target.id === space.id || target.parentId === space.id) ? target.id : null;
-    matches.set(JSON.stringify([space.id, repoId]), { space: space.id, repo: repoId, ...match });
+  const spaces = JSON.stringify(allowed);
+  function lookup(source: "settings" | "mock") {
+    // Only configured spaces are in the partial index. Set lookups start at the host index
+    // and use only metadata, even when many sets share a domain.
+    const candidates = source === "settings"
+      ? `select s.id space, rule.value->>'repo' repo, rule.value->>'host' host,
+           rule.value->>'pathPrefix' pathPrefix, rule.value->>'environment' environment
+         from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
+         where json_type(s.settings,'$.sites')='array'`
+      : `select m.space_id space,m.repo,ms.host_pattern host,nullif(ms.path_prefix,'/') pathPrefix,null environment
+         from mock_set_sites ms join mock_sets m on m.id=ms.set_id`;
+    const rows = all<{space: string; repo: string | null; host: string; pathPrefix: string | null; environment: BrowserSite["environment"] | null}>(app.db,
+      `with candidates as (${candidates}), ranked as (
+         select c.space,r.id repo,c.host,c.pathPrefix,c.environment,
+           dense_rank() over (order by h.key,length(rtrim(coalesce(c.pathPrefix,'/'),'/')) desc) rank
+         from json_each(?) h join candidates c on c.host=h.value
+         left join spaces r on r.id=coalesce(c.repo,c.space) and r.kind='repo' and (r.id=c.space or r.parent_id=c.space)
+           and (? or r.id in (select value from json_each(?)))
+         where (? or c.space in (select value from json_each(?))) and
+           (c.pathPrefix is null or c.pathPrefix='/' or ?=c.pathPrefix or instr(?,rtrim(c.pathPrefix,'/')||'/')=1)
+       ) select space,repo,host,pathPrefix,environment from ranked where rank=1
+         group by space,repo order by space,repo`, hosts, Number(allowed === null), spaces, Number(allowed === null), spaces, path, path);
+    return rows.map(({ pathPrefix, environment, ...row }) => ({ ...row, source,
+      ...(pathPrefix ? { pathPrefix } : {}), ...(environment ? { environment } : {}) }));
   }
-  for (const space of visible.values()) {
-    for (const { repo, ...rule } of configured(space)) consider(space, repo ?? null, { ...rule, source: "settings" });
-  }
-  if (!matches.size) {
-    let after: string | undefined;
-    do {
-      const sets = listMockSets(app, { spaces: allowed ?? undefined, site, path, after });
-      for (const set of sets) {
-        const space = visible.get(set.space);
-        if (space) for (const rule of set.sites) consider(space, set.repo, { ...rule, source: "mock" });
-      }
-      after = sets.length === 100 ? sets[sets.length - 1].id : undefined;
-    } while (after);
-  }
-  return [...matches.values()];
+  const configuredMatches = lookup("settings");
+  return configuredMatches.length ? configuredMatches : lookup("mock");
 }
 
 function alreadyBound(app: App, space: Space, binding: BrowserSite) {
   const current = configured(space).find(s => siteKey(s) === siteKey(binding));
   if (!current) return false;
-  if (siteRepository(app, space, current) !== siteRepository(app, space, binding) || current.environment !== binding.environment)
+  if (siteRepository(app, space, current.repo) !== siteRepository(app, space, binding.repo) || current.environment !== binding.environment)
     throw new HttpError(409, "这个主机和路径已有其他绑定，请在空间设置里核对");
   return true;
 }
 
 function addBinding(app: App, space: Space, binding: BrowserSite) {
   if (alreadyBound(app, space, binding)) return;
-  updateSpace(app, space.id, { settings: { ...space.settings, browserSites: [...configured(space), binding] } });
+  updateSpace(app, space.id, { settings: { ...space.settings, sites: [...configured(space), binding] } });
 }
 
 const action = "link-browser-site";
@@ -95,7 +91,7 @@ export const linkSiteTool = {
       || (binding.repo && ctx.spaces && !ctx.spaces.includes(binding.repo))) throw new HttpError(403, "目标空间或仓库超出本次运行范围");
     const space = getSpace(ctx.app, id);
     if (space.kind === "worktree") throw new HttpError(400, "请选择长期保留的空间");
-    const repo = siteRepository(ctx.app, space, binding);
+    const repo = siteRepository(ctx.app, space, binding.repo);
     if (alreadyBound(ctx.app, space, binding)) return "这个站点已绑定。";
     const key = JSON.stringify([id, siteKey(binding), repo, binding.environment]);
     const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id=? and status='pending' and json_extract(context,'$.handler')=? and json_extract(context,'$.bindingKey')=?", OWNER, action, key);
@@ -126,7 +122,7 @@ export function registerSiteRoutes(server: FastifyInstance, app: App, who: (req:
     const space = getSpace(app, (req.params as { id: string }).id);
     const target = parseMock(browserSiteSchema.pick({ host: true, pathPrefix: true }), req.query);
     const browserSites = configured(space).filter(s => siteKey(s) !== siteKey(target));
-    updateSpace(app, space.id, { settings: { ...space.settings, browserSites } });
+    updateSpace(app, space.id, { settings: { ...space.settings, sites: browserSites } });
     return browserSites;
   });
 }

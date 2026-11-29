@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
+import { getSpace, siteRepository } from "../core/spaces.ts";
 import { HttpError, newId, now, sha256 } from "../core/util.ts";
 import { mockContentSchema, mockFromSchema } from "./schema.ts";
 import { getMockSet, MockConflict, noteSchema, parseMock, publishMockSet, saveMockSet,
@@ -99,6 +100,7 @@ export function proposeMockChange(app: App, input: Draft, space: string, runId: 
     if (input.baseRevision !== undefined && input.baseRevision !== revision) throw new MockConflict(revision);
     // Keep the submitted operations immutable when a later operation edits an earlier value.
     const { result, guards } = applyChanges(set && snapshotOf(set), structuredClone(changes));
+    siteRepository(app, getSpace(app, space), result.repo);
     run(app.db, `insert into mock_proposals(id,set_id,space_id,base_revision,changes,guards,result,run_id,conversation_id,created_at)
       values(?,?,?,?,?,?,?,?,?,?)`, id, setId, space, revision, JSON.stringify(changes), JSON.stringify(guards),
       JSON.stringify(result), runId, conversationId, now());

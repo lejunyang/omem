@@ -57,6 +57,7 @@ it("uses the most specific Mock rule, returns tied spaces and prefers explicit s
   const content = { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] };
   const save = (id: string, sites: { host: string; pathPrefix?: string }[], repoId: string | null = null) =>
     saveMockSet(app, { name: "列表", sites, repo: repoId, content }, { space: id, baseRevision: 0, user: OWNER, note: "测试" });
+  expect(() => save(other.id, [{ host: binding.host }], repo)).toThrow("这个空间的仓库");
   save(space, [{ host: "*.example.test" }, { host: binding.host, pathPrefix: "/other" }]);
   save(other.id, [{ host: binding.host, pathPrefix: "/orders" }]);
   expect(resolveBrowserSite(app, OWNER, page)).toEqual([{ space: other.id, repo: null, source: "mock", host: binding.host, pathPrefix: "/orders" }]);
@@ -65,7 +66,7 @@ it("uses the most specific Mock rule, returns tied spaces and prefers explicit s
   addMember(app, space, "reader");
   expect(resolveBrowserSite(app, "reader", page).map(m => m.repo)).toEqual([repo]);
   expect(resolveBrowserSite(app, OWNER, "https://example.test/")).toEqual([]);
-  updateSpace(app, space, { settings: { browserSites: [{ host: "*.example.test" }, binding] } });
+  updateSpace(app, space, { settings: { sites: [{ host: "*.example.test" }, binding] } });
   expect(resolveBrowserSite(app, OWNER, page)).toEqual([{ ...binding, space, source: "settings" }]);
 });
 
@@ -86,7 +87,7 @@ it("only the owner can confirm the exact proposal and repeated calls reuse the p
   expect(resolveBrowserSite(app, OWNER, page)).toEqual([]);
   linkSiteTool.handler(ctx, proposal);
   await answerAsk(app, pending()[0].id, { by: OWNER, approved: true });
-  expect(getSpace(app, space).settings.browserSites).toEqual([binding]);
+  expect(getSpace(app, space).settings.sites).toEqual([binding]);
   expect(linkSiteTool.handler(ctx, proposal)).toBe("这个站点已绑定。");
   expect(pending()).toHaveLength(0);
 });
@@ -96,7 +97,7 @@ it("rechecks repository ownership on approval and validates settings written thr
   const ask = listAsks(app, { status: "pending" })[0];
   setSpaceParent(app, repo, null);
   await expect(answerAsk(app, ask.id, { by: OWNER, approved: true })).rejects.toThrow("这个空间的仓库");
-  expect(() => updateSpace(app, space, { settings: { browserSites: [binding] } })).toThrow("这个空间的仓库");
-  expect(() => updateSpace(app, space, { settings: { browserSites: [{ host: "*.invalid/test" }] } })).toThrow("站点设置");
-  expect(getSpace(app, space).settings.browserSites).toBeUndefined();
+  expect(() => updateSpace(app, space, { settings: { sites: [binding] } })).toThrow("这个空间的仓库");
+  expect(() => updateSpace(app, space, { settings: { sites: [{ host: "*.invalid/test" }] } })).toThrow("站点设置");
+  expect(getSpace(app, space).settings.sites).toBeUndefined();
 });
