@@ -142,7 +142,7 @@ interface PanelHarnessRequest {
   responseBody?: string;
 }
 
-export const browserCommands = {
+export const bridgeCommands = {
   ...replayBridgeCommands,
   ...realReplayCommands,
   ...bridgeBrowserCommands,
@@ -154,6 +154,10 @@ export const browserCommands = {
   ...bridgeXhrCommands,
   ...bridgeInitializeCommands,
   ...realBridgeCommands,
+};
+
+export const browserCommands = {
+  ...bridgeCommands,
   runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
