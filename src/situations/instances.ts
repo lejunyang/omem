@@ -22,10 +22,10 @@ export const CLOSE_GRACE_MS = 2 * 60_000;
 const canRead = (app: App, userId: string, spaceId: string) => accessibleSpaces(app, userId)?.includes(spaceId) ?? true;
 const iso = (ms: number) => new Date(ms).toISOString();
 const columns = `id, context_id contextId, user_id userId, item_id itemId, conversation_id conversationId, space_id spaceId,
- title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId,mode`;
+ title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId,mode,quiet_until quietUntil`;
 export type SituationInstance = {
   id: string; contextId: string; userId: string; itemId: string; conversationId: string; spaceId: string; title: string;
-  mode: "lead" | "assist";
+  mode: "lead" | "assist"; quietUntil: string | null;
   status: "active" | "ended"; startedAt: string; windowUntil: string; current: string; summary: string | null;
   endedAt: string | null; closingRun: string | null; closingDeadline: string | null; chatId: string | null;
 };
@@ -257,12 +257,12 @@ async function queueClose(app: App, i: SituationInstance, c: ListenContext | nul
 export async function closeDueSituations(app: App, at = Date.now()) {
   const due = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and window_until<=? and user_id=? order by window_until limit 30`, iso(at), OWNER);
   const quiet = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30`, OWNER, iso(at));
-  const quietIds = new Set(quiet.map(i => i.id));
   const candidates = new Map([...due, ...quiet].map(i => [i.id, i]));
   for (const i of candidates.values()) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, i.userId, i.id);
-    if (fresh.status !== "active" || (!quietIds.has(i.id) && fresh.windowUntil > iso(at))) return;
-    await queueClose(app, fresh, getContext(app, i.contextId), quietIds.has(i.id) ? "这一次的群已到安静结束期限。" : "这一次跟进的窗口已到。", at);
+    const quietDue = fresh.quietUntil !== null && fresh.quietUntil <= iso(at);
+    if (fresh.status !== "active" || (!quietDue && fresh.windowUntil > iso(at))) return;
+    await queueClose(app, fresh, getContext(app, i.contextId), quietDue ? "这一次的群已到安静结束期限。" : "这一次跟进的窗口已到。", at);
   });
 }
 

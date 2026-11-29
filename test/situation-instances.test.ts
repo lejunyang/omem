@@ -104,6 +104,29 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     app.db.close();
   });
 
+  it("定时检查排队期间有真人说话，重读期限后不提前收尾", async () => {
+    const app = testApp();
+    const c = await make(app, { instanceKey: "chat", quietDays: 2, windowMinutes: 10 * 1440 });
+    await routeSituation(app, c, event("start"), "rule");
+    const [i] = listSituations(app, "owner", { contextId: c.id });
+    const at = Date.now();
+    run(app.db, "update situation_instances set quiet_until=? where id=?", new Date(at - 1000).toISOString(), i.id);
+    const { receive } = await import("../src/agents/inbox.ts");
+    let entered!: () => void, release!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(receive).mockImplementationOnce(async () => { entered(); await held; return { runId: null } as never; });
+    const routing = routeSituation(app, c, event("next"), "rule");
+    await waiting;
+    const closing = closeDueSituations(app, at);
+    run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values('human-during-check','oc_demo','user','我来查',?)", at);
+    release();
+    await Promise.all([routing, closing]);
+    expect(requireInstance(app, "owner", i.id).closingRun).toBeNull();
+    expect(requireInstance(app, "owner", i.id).quietUntil).toBe(new Date(at + 2 * 86400_000).toISOString());
+    app.db.close();
+  });
+
   it("未开启按群分次时保留决策归属且不自动绑定", async () => {
     const app = testApp();
     const c = await make(app);
