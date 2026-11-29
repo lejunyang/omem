@@ -4,7 +4,7 @@ import { all, run } from "../src/core/db.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { saveSituation } from "../src/situations/settings.ts";
-import { finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/situations/instances.ts";
+import { closeDueSituations, endSituationSignal, finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/situations/instances.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
 
 vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
@@ -60,6 +60,47 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     expect(decide).not.toHaveBeenCalled();
     const plan = all<{ detail: string }>(app.db, "explain query plan select id from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 1", "oc_demo", c.id);
     expect(plan.map(p => p.detail).join(" ")).toContain("situation_active_chat");
+    app.db.close();
+  });
+
+  it("结束卡片和群变化只排收尾，未命中开始条件也生效，重复信号不重排", async () => {
+    const app = testApp();
+    const c = await make(app, { instanceKey: "chat", endWhen: { any: [{ field: "message.cardTitle", op: "contains", value: "已解决" }, { field: "chat.event", op: "equals", value: "disbanded" }] } });
+    await routeSituation(app, c, event("start"), "rule");
+    const [i] = listSituations(app, "owner", { contextId: c.id });
+    const { dispatchRuleEvent } = await import("../src/rules/engine.ts");
+    const done = event("done");
+    done.message!.text = "处理结束";
+    done.message!.cardTitle = "已解决";
+    await dispatchRuleEvent(app, done);
+    const closing = requireInstance(app, "owner", i.id).closingRun;
+    expect(closing).toBeTruthy();
+    await endSituationSignal(app, done);
+    expect(requireInstance(app, "owner", i.id).closingRun).toBe(closing);
+    expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(1);
+    await closeDueSituations(app, Date.now() + 180_000);
+    expect(requireInstance(app, "owner", i.id).status).toBe("ended");
+    await routeSituation(app, c, event("another", "oc_other"), "rule");
+    const ended = await endSituationSignal(app, { kind: "chat-new", key: "disband", at: new Date().toISOString(), via: "test", chat: { id: "oc_other", name: "项目 A", kind: "group", event: "disbanded" } });
+    expect(ended.has(c.id)).toBe(true);
+    app.db.close();
+  });
+
+  it("安静期限只被真人推进，机器人不影响；定时检查走索引并保留原窗口收尾", async () => {
+    const app = testApp();
+    const c = await make(app, { instanceKey: "chat", quietDays: 2, windowMinutes: 10 * 1440 });
+    await routeSituation(app, c, event("start"), "rule");
+    const [i] = listSituations(app, "owner", { contextId: c.id });
+    const at = Date.now();
+    const add = (id: string, kind: string, ms: number) => run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values(?,?,?,?,?)", id, "oc_demo", kind, "回复", ms);
+    add("human", "user", at + 86400_000);
+    add("robot", "bot", at + 2 * 86400_000);
+    await closeDueSituations(app, at + 2.5 * 86400_000);
+    expect(requireInstance(app, "owner", i.id).closingRun).toBeNull();
+    await closeDueSituations(app, at + 3.1 * 86400_000);
+    expect(requireInstance(app, "owner", i.id).closingRun).toBeTruthy();
+    const plan = all<{ detail: string }>(app.db, "explain query plan select id from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30", "owner", new Date(at).toISOString());
+    expect(plan.map(p => p.detail).join(" ")).toContain("situation_quiet_due");
     app.db.close();
   });
 

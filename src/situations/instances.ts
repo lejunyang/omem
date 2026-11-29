@@ -8,6 +8,7 @@ import { createThread, findThread, updateThread } from "../agents/threads.ts";
 import { cancelRun } from "../agents/runs.ts";
 import { findItem, isClosed, upsertItem } from "../items/store.ts";
 import { addLocalMaterials, addMaterials } from "../items/materials.ts";
+import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation } from "./settings.ts";
@@ -74,6 +75,7 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
     if (group) void addMaterials(app, item.id, [{ kind: "source", ref: group.id }], userId, "agent").catch(e => console.warn(`[omem] 持续跟进没有关联来源群：${e.message}`));
     run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,chat_id)
       values(?,?,?,?,?,?,?,'active',?,?,?,?)`, id, c.id, userId, item.id, thread.id, spaceId, title, at.toISOString(), iso(at.getTime() + windowMs(c)), truncate(about, 300), boundChat);
+    if (boundChat && c.knobs.quietDays) run(app.db, "update situation_instances set quiet_until=? where id=?", iso(at.getTime() + c.knobs.quietDays * 86400_000), id);
     return requireInstance(app, userId, id);
   });
 }
@@ -205,20 +207,42 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
   return requireInstance(app, i.userId, i.id);
 }
 
+export async function endSituationSignal(app: App, e: RuleEvent) {
+  const ended = new Set<string>();
+  if (!e.chat) return ended;
+  const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
+  for (const i of rows) await serial(app, i.contextId, async () => {
+    const fresh = requireInstance(app, OWNER, i.id), c = getContext(app, i.contextId);
+    if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
+    if (!c?.knobs.endWhen || fresh.status !== "active") return;
+    const { chatBots } = await import("../rules/engine.ts");
+    if (!await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: id => chatBots(app, id), ownAppId: app.config.lark.appId }))) return;
+    ended.add(c.id);
+    await queueClose(app, fresh, c, "命中了结束条件。", Date.now());
+  });
+  return ended;
+}
+
+async function queueClose(app: App, i: SituationInstance, c: ListenContext | null, reason: string, at: number) {
+  if (i.closingRun) {
+    const r = one<{ status: string }>(app.db, "select status from runs where id=?", i.closingRun);
+    if (!r || !["running", "queued"].includes(r.status) || (i.closingDeadline && i.closingDeadline <= iso(at))) finishSituation(app, i.userId, i.id);
+    return;
+  }
+  const runId = c && await deliverSituation(app, i, c, `${reason}只按这一次已有的依据写小结，用 update_situation 的 summary 交结果；不再排复查。`, {}, true);
+  if (!runId) finishSituation(app, i.userId, i.id);
+  else run(app.db, "update situation_instances set closing_run=?,closing_deadline=?,window_until=min(window_until,?) where id=? and status='active'", runId, iso(at + CLOSE_GRACE_MS), iso(at), i.id);
+}
+
 export async function closeDueSituations(app: App, at = Date.now()) {
   const due = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and window_until<=? and user_id=? order by window_until limit 30`, iso(at), OWNER);
-  for (const i of due) await serial(app, i.contextId, async () => {
+  const quiet = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30`, OWNER, iso(at));
+  const quietIds = new Set(quiet.map(i => i.id));
+  const candidates = new Map([...due, ...quiet].map(i => [i.id, i]));
+  for (const i of candidates.values()) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, i.userId, i.id);
-    if (fresh.status !== "active" || fresh.windowUntil > iso(at)) return;
-    if (fresh.closingRun) {
-      const r = one<{ status: string }>(app.db, "select status from runs where id=?", fresh.closingRun);
-      if (!r || !["running", "queued"].includes(r.status) || (fresh.closingDeadline && fresh.closingDeadline <= iso(at))) finishSituation(app, i.userId, i.id);
-      return;
-    }
-    const c = getContext(app, i.contextId);
-    const runId = c && await deliverSituation(app, fresh, c, "这一次跟进的窗口已到。只按这一次已有的依据写小结，用 update_situation 的 summary 交结果；不再排复查。", {}, true);
-    if (!runId) finishSituation(app, i.userId, i.id);
-    else run(app.db, "update situation_instances set closing_run=?,closing_deadline=? where id=? and status='active'", runId, iso(at + CLOSE_GRACE_MS), i.id);
+    if (fresh.status !== "active" || (!quietIds.has(i.id) && fresh.windowUntil > iso(at))) return;
+    await queueClose(app, fresh, getContext(app, i.contextId), quietIds.has(i.id) ? "这一次的群已到安静结束期限。" : "这一次跟进的窗口已到。", at);
   });
 }
 

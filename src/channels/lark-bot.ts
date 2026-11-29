@@ -403,6 +403,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   const client = new lark.Client({ appId, appSecret, domain: lark.Domain.Feishu, logger: sdkLogger });
   const handlers = await setupLarkBot(app, ref, client);
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
+    "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
+    "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
     "card.action.trigger": handlers.cardAction,
     // Reactions on what the bots sent (lark-feedback.ts); the app must subscribe to both (lark-setup.ts does).
@@ -1167,6 +1169,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       } catch (e) {
         console.warn(`[omem] 飞书机器人 ${ref} 记录表情失败：${(e as Error).message}`);
       }
+      return {};
+    },
+    chatEvent: async (data: any, event: "updated" | "disbanded") => {
+      const { dispatchRuleEvent } = await import("../rules/engine.ts");
+      if (!data.chat_id) return {};
+      await dispatchRuleEvent(app, { kind: "chat-new", key: `chat:${data.chat_id}:${event}:${data.event_id ?? data.update_time ?? data.name ?? ""}`, at: new Date().toISOString(), via: "bot", bot: ref,
+        chat: { id: data.chat_id, name: data.name ?? data.after?.name ?? groupName(data.chat_id), kind: "group", event } });
       return {};
     },
     /** The handling of the last message (tests wait for it). */

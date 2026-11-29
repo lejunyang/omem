@@ -43,7 +43,7 @@
 - **开始**：工单群里第一次有真人说话。条件沿用现在“收进关注”那条（群名、群里的机器人）。
 - **规则自己的上限与时长**：`knobs.maxActive` 默认 3、硬顶 50；`knobs.maxPerDay` 默认 12、硬顶 100；`knobs.windowMinutes` 默认 240，可设 1–43200 分钟。新信号将窗口推到至少从现在起这个时长。`POST /api/listen` 和 `PUT /api/listen/:id` 的 `knobs` 可保存这些字段。
 - **按群分次**（`knobs.instanceKey: "chat"`）：绑定了这个群的进行中实例直接收下，没有就新开并绑定，不问决策模型。查询使用 `situation_active_chat` 部分索引；不设时仍由原归属判断选择实例。
-- **结束信号**（新增）：规则里写什么算结束，例如工单系统发的“已解决 / 已完结”卡片、群名加了已解决的标记、群解散、N 天没人说话。宿主只提供“结束信号”这个条件位置，具体判法写在规则里。结束时写收尾小结（已有）。
+- **结束信号**：`knobs.endWhen` 是和开始条件相同的条件树（`all/any/not` 与字段条件），例如 `message.cardTitle` 包含已解决、`chat.name` 包含完结，或 `chat.event` 等于 `disbanded`。信号入口在判断开始条件前核对绑定群的结束条件，只排收尾，不交普通处理。`knobs.quietDays` 可设 1–365 天，绑定群最后真人发言后到期结束；机器人发言不续期，检查走 `situation_quiet_due` 索引。群变化需应用订阅 `im.chat.updated_v1` 和 `im.chat.disbanded_v1`。
 
 ### 2. 专门的处理档案
 
