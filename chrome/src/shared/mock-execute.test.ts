@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { resolveVariant, needsUpstream } from "./mock-execute.ts";
+import { resolveVariant, needsUpstream, delayVariant } from "./mock-execute.ts";
 const base = { id: "one", label: "返回" };
 const real = (text: () => Promise<string>) => ({ text, status: 201, headers: { "content-type": "application/json", "content-length": "8" } });
 
@@ -20,4 +20,20 @@ it("补丁只改 JSON，原状态和响应头保留，长度随新正文计算",
 
 it.each([async () => "plain text", async () => { throw new TypeError("断流"); }])("解析或读正文失败时让执行路径保留原结果", async text => {
   expect(await resolveVariant({ ...base, patch: { a: 2 } }, real(text), vi.fn())).toEqual({ patchMiss: true });
+});
+
+it("取消延迟时释放定时器，并使用调用方的取消原因", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const variant = { ...base, delayMs: 2000 };
+    const waiting = delayVariant(variant, controller.signal);
+    const reason = new DOMException("取消请求", "AbortError");
+    controller.abort(reason);
+    await expect(waiting).rejects.toBe(reason);
+    await expect(delayVariant(variant, controller.signal)).rejects.toBe(reason);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

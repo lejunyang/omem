@@ -195,6 +195,7 @@
 ### 按场景在页面钩子与 CDP 执行 Mock 集
 
 - **真实页面**。无头测试 Chromium 使用独立配置，连接本地 omem 和回环测试站。两条路径均验证切场景、透传补丁、补丁失败、脚本、延迟、断网、流程记值、标签页覆盖、复现链接和关闭总开关。录制读到页面实际看到的正文。补交同请求的原始 HAR 后，仍保留页面收到的补丁正文和 Mock 标记。
+- **取消请求**。分别用 Request 自带的信号、已取消的信号、XHR abort 和 timeout 访问会记住请求值的延迟接口。后台保留原流程状态，后续完成的提交才推进流程。
 - **提议试用**。`e2e/mock-trial.e2e.test.ts` 通过扩展消息分别试用已有集和预留集。在页面钩子和 CDP 下检查列表、详情和页面响应，刷新后结束试用并核对原组合。
 - **回归命令**。`pnpm --filter omem-chrome run test:e2e e2e/mock-sets.e2e.test.ts e2e/mock-sync.e2e.test.ts e2e/popup-mock.e2e.test.ts e2e/record.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/user-state-login.e2e.test.ts`，7 文件 25 项通过。测试只使用缓存的 Playwright Chromium 和假 ACP。
 - **单元与构建**。`pnpm --filter omem-chrome run check`，40 文件 291 项通过，扩展类型和构建通过。运行 `npm run typecheck` 及宿主的 Mock 契约、schema 和六个共用测试文件，8 文件 102 项通过。

@@ -12,7 +12,7 @@ const content: MockContent = {
     { id: "patch", label: "改字段", patch: { n: 6 } }, { id: "slow", label: "慢", body: "slow", delayMs: 120 },
     { id: "script", label: "脚本", script: 'return { ...response, body: "scripted" }' },
     { id: "off", label: "断网", fail: true }, { id: "after", label: "提交后", body: { id: "{{chosen}}" } },
-  ] }, { id: "submit", label: "提交", match: { method: "POST", path: "/api/submit" }, variants: [{ id: "ok", label: "成功", body: {} }] }],
+  ] }, { id: "submit", label: "提交", match: { method: "POST", path: "/api/submit" }, variants: [{ id: "ok", label: "成功", body: {}, delayMs: 250 }] }],
   dimensions: [], switches: [{ id: "empty", label: "空", variants: { items: "empty" } }],
   scenes: [{ id: "none", label: "没有订单", switches: ["empty"] }],
   flows: [{ id: "order", label: "订单", initial: "start", states: [
@@ -85,6 +85,35 @@ const runMockSets: BrowserCommand<[boolean], string[]> = async (ctx, cdp) => {
       const xhr = new XMLHttpRequest(); xhr.open("GET", "/api/items"); xhr.onerror = () => resolve("error:" + xhr.status); xhr.onload = () => resolve("load"); xhr.send();
     })));
     await override(null);
+    // 用真实页面的取消和超时打断会 remember 的变体，再用成功请求作对照。
+    const cancelled = await page.evaluate(async () => {
+      const init = { method: "POST", body: '{"id":17}' };
+      const request = new AbortController();
+      const fetchResult = fetch(new Request(new URL("/api/submit?cancel=fetch", location.href), { ...init, signal: request.signal }))
+        .then(() => "load", error => error.name);
+      setTimeout(() => request.abort(), 30);
+      const preAborted = fetch("/api/submit?cancel=before", { ...init, signal: AbortSignal.abort() }).then(() => "load", error => error.name);
+      function stopXhr(mode: "abort" | "timeout") {
+        return new Promise<string>(resolve => {
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", "/api/submit?cancel=" + mode);
+          for (const event of ["abort", "timeout", "load", "error"]) {
+            xhr.addEventListener(event, () => resolve(event + ":" + xhr.status));
+          }
+          if (mode === "timeout") xhr.timeout = 40;
+          xhr.send(init.body);
+          if (mode === "abort") setTimeout(() => xhr.abort(), 30);
+        });
+      }
+      return Promise.all([fetchResult, preAborted, stopXhr("abort"), stopXhr("timeout")]);
+    });
+    if (cancelled.join() !== "AbortError,AbortError,abort:0,timeout:0") throw new Error("取消或超时事件不符 " + cancelled);
+    await page.waitForTimeout(350);
+    const afterCancel = await command("state");
+    const cancelHits = (await command("hits") as { url: string; returned: boolean }[]).filter(h => h.url.includes("cancel="));
+    if (!cancelHits.length || cancelHits.some(h => h.returned) || afterCancel.state.selections[id]?.flows.order === "done" || afterCancel.state.remembered[id]?.chosen !== undefined) {
+      throw new Error("取消后延迟变体仍推进流程 " + JSON.stringify(cancelHits));
+    }
     await page.evaluate(async () => { await fetch("/api/submit", { method: "POST", body: '{"id":42}' }); });
     results.push(await items());
     await override("empty");

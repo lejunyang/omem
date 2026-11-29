@@ -2,6 +2,7 @@ import { matchMockInterface, type CompiledInterface } from "../shared/mock-compi
 import { delayVariant, needsUpstream, resolveVariant } from "../shared/mock-execute.ts";
 import type { HookHit } from "../shared/mock-hook-wire.ts";
 import { createMockScriptRequest, type MockScriptInput, type MockScriptOutput } from "../shared/mock-script.ts";
+import { createTabOperationQueue } from "./tab-operation-queue.ts";
 
 interface Paused {
   requestId: string; resourceType?: string; responseStatusCode?: number; responseErrorReason?: string;
@@ -22,18 +23,19 @@ export function createCdpMock(deps: {
   encode(s: string): string;
 }) {
   // 真实请求在等待响应时，用户可能已经切换场景。仍以它出发时的变体处理响应。
+  // 浏览器收到响应就能立即发下一条请求。匹配要等前次交付和流程更新，延迟与读取上游仍并发。
+  const delivery = createTabOperationQueue();
   const pending = new Map<number, Map<string, CompiledInterface>>();
   return {
     clear(tab: number) { pending.delete(tab); },
     async paused(tab: number, event: Paused, session: string | undefined, send: Send): Promise<boolean> {
       const { requestId, request } = event;
       const key = (session ?? "") + "/" + requestId;
-      const active = pending.get(tab);
       const stageResponse = event.responseStatusCode !== undefined || event.responseErrorReason !== undefined;
       const input = { ...request, body: request.postData };
-      const entry = stageResponse ? active?.get(key) : matchMockInterface(deps.entries(tab), input);
+      const entry = stageResponse ? pending.get(tab)?.get(key) : await delivery(tab, async () => matchMockInterface(deps.entries(tab), input));
       if (!entry) return false;
-      if (stageResponse) active!.delete(key);
+      if (stageResponse) pending.get(tab)!.delete(key);
       const v = entry.variant;
       const resume = () => send("Fetch.continueRequest", { requestId });
       const hit = (returned: boolean, patchMiss = false) => deps.hit(tab, entry, {
@@ -42,7 +44,7 @@ export function createCdpMock(deps: {
       });
       try {
         if (!stageResponse && needsUpstream(v)) {
-          const list = active ?? new Map();
+          const list = pending.get(tab) ?? new Map();
           pending.set(tab, list);
           list.set(key, entry);
           await send("Fetch.continueRequest", { requestId, interceptResponse: true });
@@ -50,31 +52,34 @@ export function createCdpMock(deps: {
         }
         await delayVariant(v);
         if (v.fail) {
-          await hit(false);
           await send("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+          await hit(false);
           return true;
         }
-        if (event.responseErrorReason) { await hit(false, v.patch !== undefined); await resume(); return true; }
+        if (event.responseErrorReason) { await resume(); await hit(false, v.patch !== undefined); return true; }
         const upstream = stageResponse ? {
           status: event.responseStatusCode!, headers: Object.fromEntries((event.responseHeaders ?? []).map(h => [h.name, h.value])),
           text: async () => deps.decode(await send("Fetch.getResponseBody", { requestId })),
         } : null;
         const result = await resolveVariant(v, upstream, response => deps.script(v.script!, { request: createMockScriptRequest(input), response }));
-        await hit(true, result.patchMiss);
-        if (result.metadata) {
-          await send("Fetch.continueResponse", { requestId, responseCode: result.metadata.status,
-            responseHeaders: Object.entries(result.metadata.headers).map(([name, value]) => ({ name, value })) });
-          return true;
-        }
-        if (!result.output) { await resume(); return true; }
-        const output = result.output;
-        const noBody = request.method === "HEAD" || [204, 205, 304].includes(output.status);
-        await send("Fetch.fulfillRequest", { requestId, responseCode: output.status,
-          responseHeaders: Object.entries(output.headers).map(([name, value]) => ({ name, value })),
-          body: noBody ? "" : deps.encode(output.body) });
-        await deps.record(tab, event, output).catch(() => undefined);
+        await delivery(tab, async () => {
+          const { metadata, output } = result;
+          if (metadata) {
+            await send("Fetch.continueResponse", { requestId, responseCode: metadata.status,
+              responseHeaders: Object.entries(metadata.headers).map(([name, value]) => ({ name, value })) });
+          } else if (output) {
+            const noBody = request.method === "HEAD" || [204, 205, 304].includes(output.status);
+            await send("Fetch.fulfillRequest", { requestId, responseCode: output.status,
+              responseHeaders: Object.entries(output.headers).map(([name, value]) => ({ name, value })),
+              body: noBody ? "" : deps.encode(output.body) });
+          } else await resume();
+          // 页面在延迟期间可能取消请求，只有浏览器接受交付后才推进流程。
+          await hit(true, result.patchMiss);
+        });
+        if (result.output) await deps.record(tab, event, result.output).catch(() => undefined);
       } catch {
-        active?.delete(key);
+        pending.get(tab)?.delete(key);
+        await hit(false);
         await resume().catch(() => undefined);
       }
       return true;

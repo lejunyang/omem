@@ -1,3 +1,7 @@
+## 取消或超时的延迟 Mock 保持原流程状态（2026-11-29）
+
+从 `chrome/src/inject/hook-mock-engine.ts` 和 `chrome/src/background/mock-cdp.ts` 读命中上报。fetch 取消和 XHR 终止或超时都保留已有流程及记值，成功交付的响应才触发流转。
+
 ## DevTools 和录制同时开启时保留补丁响应（2026-11-29）
 
 `chrome/src/shared/recording.ts` 合并同一请求时优先保留页面收到的 Mock 正文、来源和截断标记。普通请求仍优先采用 HAR 正文。
