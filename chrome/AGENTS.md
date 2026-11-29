@@ -83,7 +83,6 @@
   - `omem.networkControls`
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
   - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台写；popup 只读它来显示“omem 里有 N 项”）
-  - `omem.popup.mockPausedGroups`（popup 的 Mock 总开关关掉时记下开着的组 id，打开时恢复；Mock 新模型合进来以后随总开关一起换掉）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。
 - Chrome storage 或 DevTools 展示中可能出现 `{ "0": item }` 这种数字键对象，列表 normalizer 必须兼容。

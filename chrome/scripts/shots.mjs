@@ -72,6 +72,7 @@ const fake = createHttpServer(async (req, res) => {
     "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "personal", name: "个人" }],
     "/api/demos": { current: demo.on ? { id: "d-1", goal: "给商户开通退款权限", spaceId: "refund", startedAt, entries: { pick: 2, recording: 1 } } : null, recent: [] },
     "/api/browser/context": context,
+    "/api/mocks": { sets: [] },
     "/api/listen": [],
     "/api/items": []
   };
