@@ -33,7 +33,7 @@ docs/
     devtools-network-capability.md
     spec-workflow.md
   specs/
-    advanced-network-requirements.md
+    network-panel-requirements.md
   verification/
     browser-validation-plan.md
 ```

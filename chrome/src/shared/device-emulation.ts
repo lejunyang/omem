@@ -1,6 +1,6 @@
 import { normalizeStoredList } from "./stored-list";
 
-export const DEVICE_PROFILE_STORAGE_KEY = "advancedNetwork.deviceProfiles";
+export const DEVICE_PROFILE_STORAGE_KEY = "omem.deviceProfiles";
 
 export type DeviceOrientation = "portrait" | "landscape";
 export type DeviceScaleMode = "fixed" | "fit-window";

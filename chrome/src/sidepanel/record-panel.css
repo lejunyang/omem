@@ -1,44 +1,4 @@
-/* 侧栏的两页切换和「录制」页。类名用 side- 和 rec-，不和拾取篮的 record- 混用。 */
-
-.side-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--sunken-2);
-}
-
-.side-tab {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 6px;
-  align-items: center;
-  height: 26px;
-  padding: 0 10px;
-  color: var(--ink-2);
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.side-tab:hover {
-  color: var(--ink);
-}
-
-.side-tab.is-active {
-  color: var(--ink);
-  background: var(--panel);
-  box-shadow: 0 1px 2px rgba(20, 20, 20, 0.08);
-}
-
-.side-tab .muted {
-  font-size: 12px;
-  font-weight: 400;
-}
+/* 侧边栏的「录制」页（RecordPanel.vue）。类名用 rec-，不和「选择」页的 record-（记下的一条）混用。 */
 
 /* 录制的红点：正在录时一呼一吸 */
 .rec-dot {

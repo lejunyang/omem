@@ -1,6 +1,6 @@
 import type { PickRecord } from "./pick";
 
-// 拾取篮存扩展自己的 IndexedDB：截图是 Blob，chrome.storage.local 有 10 MB 上限且只能存 JSON。
+// 「选择」记下的内容存扩展自己的 IndexedDB：截图是 Blob，chrome.storage.local 有 10 MB 上限且只能存 JSON。
 // 后台（service worker）写入，侧栏读取、改说明、删除；两边是同一个扩展源，共用这个库。
 
 const DB_NAME = "omem-pick";

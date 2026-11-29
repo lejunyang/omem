@@ -71,9 +71,9 @@ export interface StoredWebStorage {
 
 ## 存储 Key
 
-- `advancedNetwork.userStateProfiles`
-- `advancedNetwork.activeUserStateProfileId`
-- `advancedNetwork.userStateRuntime`
+- `omem.userStateProfiles`
+- `omem.activeUserStateProfileId`
+- `omem.userStateRuntime`
 
 `userStateRuntime` 用于保存短期同步状态、事务标记和注入状态，不用于长期保存敏感快照。长期数据保存在 profile 内。
 

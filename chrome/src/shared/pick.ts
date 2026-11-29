@@ -1,7 +1,7 @@
 import type { ElementContext, PageContext } from "./element-context";
 import { normalizeStoredList } from "./stored-list";
 
-// 「拾取」的数据模型和纯计算：样式整理、间距测量、截图裁剪与拼接规划、导出 Markdown。
+// 「选择」（代码里叫 pick）的数据模型和纯计算：样式整理、间距测量、截图裁剪与拼接规划、导出 Markdown。
 // 页面内容脚本、后台和侧栏共用，不依赖 DOM 或 chrome API，便于单元测试。
 
 export type PickKind = "element" | "region" | "viewport" | "page";

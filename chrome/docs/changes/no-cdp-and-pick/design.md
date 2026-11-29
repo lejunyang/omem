@@ -1,6 +1,6 @@
-# 不用 CDP 的默认模式 与「拾取」
+# 不用 CDP 的默认模式 与「选择」
 
-日期：2026-11-10。两件事一起做：扩展默认不再连 Chrome 调试接口（CDP），以及新增「拾取」：截图、看元素样式和间距，记下来，在侧栏里引用并补充说明。
+日期：2026-11-10。两件事一起做：扩展默认不再连 Chrome 调试接口（CDP），以及新增「选择」（当时叫「拾取」）：截图、看元素样式和间距，记下来，在侧边栏里引用并补充说明。
 
 ## 1. CDP 提示条能不能去掉
 
@@ -14,7 +14,7 @@
 
 ## 2. 「CDP 增强」开关
 
-设置项 `advancedNetwork.cdpMode`（`chrome.storage.local`）：`"off"`（默认）或 `"on"`。popup 和面板都能切换；关掉时后台立刻断开所有已连接的标签页。
+设置项 `omem.cdpMode`（`chrome.storage.local`）：`"off"`（默认）或 `"on"`。popup 和面板都能切换；关掉时后台立刻断开所有已连接的标签页。
 
 后台的 `attachDebugger` 是唯一入口：关闭时直接抛 `CdpDisabledError`，回复里带 `cdpDisabled: true`，界面据此显示「需要开启 CDP 增强」而不是报错。即使开启，调用栈观察也改成「面板可见时连接、面板关闭或隐藏后断开」。
 
@@ -28,7 +28,7 @@
 | 原页面设备模拟 | `Emulation.*` | 不可用（置灰，提示用居中模拟器） |
 | 居中模拟器 | UA 覆盖、去掉禁止嵌入的响应头、子 frame 注入环境脚本 | `declarativeNetRequest` 会话规则（只作用于模拟器标签页）：改 `User-Agent` 请求头，去掉子 frame 文档的 `X-Frame-Options` 和 `Content-Security-Policy`；环境脚本（`navigator.userAgent`、屏幕尺寸、触摸）用 MAIN world 内容脚本注入。需要授予目标站点的访问权限 |
 | 资源搜索 | `Page.getResourceTree` + `CSS` / `Debugger` 取全部源码 | `chrome.devtools.inspectedWindow.getResources()` 取文档、脚本、样式表的内容；运行时动态注入、已被移除的 `<style>` 可能找不到 |
-| 拾取：整页截图 | `Page.captureScreenshot`（`captureBeyondViewport`），一次成图 | 滚动 + `captureVisibleTab` 逐屏拼接（Chrome 每秒最多截 2 次）；从第二屏起隐藏 `fixed` / `sticky` 元素，避免重复 |
+| 选择：整页截图 | `Page.captureScreenshot`（`captureBeyondViewport`），一次成图 | 滚动 + `captureVisibleTab` 逐屏拼接（Chrome 每秒最多截 2 次）；从第二屏起隐藏 `fixed` / `sticky` 元素，避免重复 |
 
 ### 页面钩子怎么进页面
 
@@ -42,25 +42,27 @@
 
 钩子在拿到规则前发出的请求最多等 300 ms，超时照常放行，不会卡住页面。
 
-## 3. 拾取
+## 3. 选择
 
 ### 名字
 
-候选：「走查」（只覆盖 UI 检查，不覆盖素材）、「标注」（容易和 omem 原件的标注混淆）、「采集」（和飞书采集重名）。选 **拾取**（Pick）：截一块、点一个元素、量一段间距，都是从页面上「拾」一样东西放进篮子；侧栏叫「拾取篮」。代码里统一用 `pick`。
+候选：「走查」（只覆盖 UI 检查，不覆盖素材）、「标注」（容易和 omem 原件的标注混淆）、「采集」（和飞书采集重名）。现在叫 **选择**：截一块、点一个元素、量一段间距，都是在页面上选一样东西记下来；记下的内容在 omem 的侧边栏「选择」页里。代码里统一用 `pick`（文件名、类型、消息前缀 `omem-pick:`、IndexedDB `omem-pick`）。
+
+2026-11-10 起最早叫「拾取」，侧栏叫「拾取篮」。2026-11-29 改名：「拾取」「拾取篮」太抽象，而侧边栏也不再只放选中的内容（还有「录制」，之后会加别的页），所以功能改叫「选择」，侧边栏就叫 omem 的侧边栏。代码里的 `pick` 没有跟着改。
 
 ### 入口
 
-- popup 顶部「拾取」按钮（元素 / 区域 / 可视区 / 整页）。
-- 快捷键：`Alt+Shift+X` 开始拾取元素，`Alt+Shift+S` 打开拾取篮（`commands`，可在 `chrome://extensions/shortcuts` 改）。
-- 侧栏里的「拾取」按钮。
+- popup 的「选择」一栏（元素 / 区域 / 可视区 / 整页）。
+- 快捷键：`Alt+Shift+X` 选择页面元素，`Alt+Shift+S` 打开侧边栏（`commands` 的 `pick-element`、`open-sidepanel`，可在 `chrome://extensions/shortcuts` 改）。
+- 侧边栏「选择」页顶部的同一组按钮。
 
-点 popup 或快捷键会给当前页 `activeTab` 权限，不需要额外授权；从侧栏发起而当前页没有权限时，请求这个站点的权限。
+点 popup 或快捷键会给当前页 `activeTab` 权限，不需要额外授权；从侧边栏发起而当前页没有权限时，请求这个站点的权限。
 
 ### 页面上的操作
 
 注入一个 ISOLATED world 内容脚本（`src/inject/pick-overlay.ts`），界面放在 Shadow DOM 里，不受页面样式影响，也不改页面样式。
 
-- 顶部居中一条浮动工具条：元素 · 区域 · 可视区 · 整页 ｜ 记下 ｜ 退出。
+- 顶部居中一条浮动工具条：元素 · 区域 · 可视区 · 整页 ｜ 记下 ｜ 侧边栏 ｜ 退出。「侧边栏」打开 omem 的侧边栏并落在「选择」页。
 - **元素**：悬停高亮（内容 / 内边距 / 外边距三色，和 DevTools 一致）并显示 `标签.类名 宽×高`。单击选中为主元素，右侧出现样式卡：
   - 文本：字体、字号 / 行高、字重、颜色（色块 + 十六进制）、字间距、对齐。
   - 盒子：宽高、内边距、外边距、边框、圆角。
@@ -68,7 +70,7 @@
   只显示和默认值不同的项，没有文本的元素不显示文本组。
 - 选中主元素后：悬停其他元素实时显示两者之间的距离（红线 + 数值，相交时显示内距）；`Shift` + 单击把它加入为次元素，距离线保留。可加多个次元素。
 - **区域**：拖一个矩形。**可视区**、**整页**：直接截。
-- **记下**（`Enter`）：截图（默认带上高亮和距离线，工具条和样式卡截图时隐藏），连同元素信息存进拾取篮，页面右下角提示「已记下 #3」。
+- **记下**（`Enter`）：截图（默认带上高亮和距离线，工具条和样式卡截图时隐藏），连同元素信息记下，页面右下角提示「已记下 #3」，旁边有「去侧边栏看」。
 - `Esc`：先清选中，再按一次退出。`Alt` 暂时关闭悬停高亮，方便点页面本身。
 
 ### 记录内容
@@ -94,11 +96,11 @@ interface PickRecord {
 
 后台统一处理：`captureVisibleTab` 拿当前屏 → `OffscreenCanvas` 按 `rect × devicePixelRatio` 裁剪。整页：CDP 开启时用 `Page.captureScreenshot`，否则内容脚本逐屏滚动、后台逐屏截取并拼接（最多 16384 px 高，超出时截到上限并在记录里注明）。
 
-### 拾取篮（侧栏）
+### 侧边栏的「选择」页
 
-`chrome.sidePanel`，页面 `sidepanel.html`：
+`chrome.sidePanel`，页面 `sidepanel.html`（omem 的侧边栏，壳在 `SidepanelApp.vue`，这一页是 `PickPanel.vue`）：
 
-- 顶部：拾取按钮组、数量、清空。
+- 顶部：开始选的按钮组（元素 / 区域 / 可视区 / 整页）；记下的条数显示在导航「选择」旁边。
 - 列表：缩略图卡片（编号、标题、站点、时间）。点卡片展开详情：大图、元素样式表、间距、说明（可编辑）、复制图片、删除。
 - 底部输入框：点卡片上的「引用」或输入 `#` 选择，把 `#3 按钮 .submit-btn` 作为不可编辑的引用块插入输入框，前后继续写说明。草稿自动保存。
 - 「复制为 Markdown」：说明正文 + 引用记录的页面、元素样式和间距（图片注明编号）。「问 omem」「存为原件」见 [连接 omem 与发送](../omem-connect/design.md)。
@@ -106,5 +108,5 @@ interface PickRecord {
 ## 4. 不做的
 
 - 不做 CSS 源码定位（哪条规则设置了这个值）：需要 CDP 的 `CSS.getMatchedStylesForNode`，以后在 CDP 开启时再加。
-- 不做跨 iframe 的元素拾取：只处理顶层文档；iframe 内容可以用区域截图。
+- 不做跨 iframe 的元素选择：只处理顶层文档；iframe 内容可以用区域截图。
 - 发送给 omem：后来做了，见 [连接 omem 与发送](../omem-connect/design.md)。

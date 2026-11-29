@@ -4,7 +4,7 @@
 
 ## 目标
 
-让 AI Agent 和开发者能持续验证「高级网络」插件能力，包括：
+让 AI Agent 和开发者能持续验证 omem 扩展（「omem 助手」）的能力，包括：
 
 - DevTools 面板是否成功加载。
 - 请求是否被捕获。
@@ -43,29 +43,29 @@
 页面级验证：
 
 ```bash
-agent-browser --session advanced-network open http://localhost:5173/test-page
-agent-browser --session advanced-network wait --load networkidle
-agent-browser --session advanced-network snapshot -i
-agent-browser --session advanced-network click @e1
-agent-browser --session advanced-network network requests --type xhr,fetch
+agent-browser --session omem open http://localhost:5173/test-page
+agent-browser --session omem wait --load networkidle
+agent-browser --session omem snapshot -i
+agent-browser --session omem click @e1
+agent-browser --session omem network requests --type xhr,fetch
 ```
 
 HAR 验证：
 
 ```bash
-agent-browser --session advanced-network network har start
-agent-browser --session advanced-network open http://localhost:5173/test-page
-agent-browser --session advanced-network wait --load networkidle
-agent-browser --session advanced-network network har stop ./artifacts/network.har
+agent-browser --session omem network har start
+agent-browser --session omem open http://localhost:5173/test-page
+agent-browser --session omem wait --load networkidle
+agent-browser --session omem network har stop ./artifacts/network.har
 ```
 
 Mock 验证：
 
 ```bash
-agent-browser --session advanced-network network route "**/api/mock-target" --abort
-agent-browser --session advanced-network open http://localhost:5173/test-page
-agent-browser --session advanced-network wait --load networkidle
-agent-browser --session advanced-network network requests --status 400-599
+agent-browser --session omem network route "**/api/mock-target" --abort
+agent-browser --session omem open http://localhost:5173/test-page
+agent-browser --session omem wait --load networkidle
+agent-browser --session omem network requests --status 400-599
 ```
 
 说明：`agent-browser network route` 可验证浏览器自动化层面的拦截思路，但最终插件内 mock 仍需验证 DNR/CDP 实现。
@@ -75,13 +75,13 @@ agent-browser --session advanced-network network requests --status 400-599
 由于 DevTools 面板不是普通网页，验证分为两步：
 
 1. 将面板页面作为普通 extension page 打开，验证 UI 和交互。
-2. 使用 headed Chrome 加载扩展，打开测试页面和 DevTools，检查「高级网络」Tab 是否出现并工作。
+2. 使用 headed Chrome 加载扩展，打开测试页面和 DevTools，检查「omem」Tab 是否出现并工作。
 
 建议命令形态：
 
 ```bash
 google-chrome \
-  --user-data-dir=/tmp/advanced-network-profile \
+  --user-data-dir=/tmp/omem-profile \
   --disable-extensions-except=/absolute/path/to/extension/dist \
   --load-extension=/absolute/path/to/extension/dist \
   http://localhost:5173/test-page
@@ -93,7 +93,7 @@ macOS 可使用 Chrome 应用路径，具体命令在实现阶段补齐。
 
 | ID | 对应需求 | 步骤 | 期望 |
 | --- | --- | --- | --- |
-| V-001 | R-001 | 加载扩展，打开 DevTools | 出现「高级网络」Tab |
+| V-001 | R-001 | 加载扩展，打开 DevTools | 出现「omem」Tab |
 | V-002 | R-002 | 访问测试页触发 fetch/XHR | 面板列表新增请求 |
 | V-003 | R-003 | 查看请求列表字段 | URL、method、status、type、duration 不为空 |
 | V-004 | R-004 | 点击一条 JSON 请求 | 展示 Headers/Payload/Response/Timing |
