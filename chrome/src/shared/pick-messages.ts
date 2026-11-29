@@ -22,7 +22,8 @@ export interface PickCommitPayload {
 }
 
 export type PickMessage =
-  | { type: "omem-pick:start"; mode: PickStartMode; tabId?: number }
+  /** relocate：失效的盯住任务「重新选一块」，选好以后换掉它的定位（工具条上的按钮变成「换成这一块」） */
+  | { type: "omem-pick:start"; mode: PickStartMode; tabId?: number; relocate?: { id: string; label: string } }
   | { type: "omem-pick:grab-begin" }
   | { type: "omem-pick:grab"; scrollY: number }
   | { type: "omem-pick:commit"; payload: PickCommitPayload }
