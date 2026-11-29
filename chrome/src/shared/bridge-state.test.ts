@@ -45,3 +45,11 @@ test("DNR 与本地名单对默认端口、子域和欺骗后缀的匹配一致"
     expect(new RegExp(hostPatternUrlRegex(pattern), "i").test(url.href), pattern + " " + raw).toBe(matchesAnyHost([pattern], url));
   }
 });
+test("回放新增字段保持数字键日志，旧日志仍可读，空任务键不覆盖有效任务", () => {
+  const entry = { taskId: "replay", owner: "test", expiresAt: 1000, delivery: "running", state: { kind: "replay", skill: "order-save",
+    startStep: 2, totalSteps: 3, index: 0, steps: [{ id: "save", action: "click" }], results: [] } };
+  expect(bridgeJournal({ 0: entry, 1: { ...entry, taskId: "" } })).toEqual([entry]);
+  const { skill: _skill, startStep: _start, totalSteps: _total, ...oldState } = entry.state;
+  const old = { ...entry, state: { ...oldState, kind: "act" } };
+  expect(bridgeJournal([old])).toEqual([old]);
+});

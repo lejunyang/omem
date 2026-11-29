@@ -1,4 +1,4 @@
-import type { ActuatorStep, BridgePending, BrowserResult, BrowserTask, StepResult } from "./bridge-protocol.ts";
+import type { ActuatorStep, BridgePending, BrowserResult, BrowserTask, ReplayScene, StepResult } from "./bridge-protocol.ts";
 
 export const BRIDGE_IDENTITY_KEY = "omem.bridge.identity";
 export const BRIDGE_SESSION_KEY = "omem.bridge.session";
@@ -10,10 +10,13 @@ export interface BridgeTaskState {
   taskId: string; runId: string; kind: BrowserTask["kind"]; tabId?: number;
   phase: "queued" | "running" | "paused" | "login" | "pending" | "done" | "failed";
   steps: ActuatorStep[]; index: number; results: StepResult[]; message?: string;
+  /** skill 只取宿主任务；index 仍是本次 steps 的下标，完整技能步号为 startStep + index。 */
+  skill?: string; startStep?: number; totalSteps?: number; actionDone?: boolean; scene?: ReplayScene;
 }
 export interface BridgeRecord {
   at: number; kind: "task" | "judgment"; taskId?: string; runId?: string;
   description: string; outcome: string;
+  taskKind?: BrowserTask["kind"]; skill?: string; scene?: ReplayScene;
 }
 export interface BridgeState {
   enabled: boolean; connected: boolean; browser: BridgeIdentity; presence: BridgePresence;
@@ -32,4 +35,6 @@ export interface BridgeJournalEntry {
   taskId: string; owner: string; expiresAt: number; state: BridgeTaskState;
   /** 先记领取再执行，worker 回收后只交失败或重传结果，不重放有副作用的步骤。 */
   delivery: "running" | "outbox" | "sent"; result?: BrowserResult;
+  /** 恢复后的现场在重新连接原宿主时补读，不用旧页面文字冒充当前现场。 */
+  recoverScene?: boolean;
 }

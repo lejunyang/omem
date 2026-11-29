@@ -1,6 +1,7 @@
 import { getStorageItems, setStorageItems, type StorageAreaLike, type RuntimeLike } from "../shared/extension-storage.ts";
 import { BRIDGE_SESSION_KEY, type BridgeJournalEntry, type BridgeRecord } from "../shared/bridge-messages.ts";
 import { bridgeJournal, bridgeRecords } from "../shared/bridge-state.ts";
+import { interruptedReplay } from "../shared/bridge-replay.ts";
 
 /** session 写入串行，防止任务结果和判定记录互相覆盖；不在 storage 保存请求正文和令牌。 */
 export function createBridgeJournal(area: StorageAreaLike, runtime: RuntimeLike) {
@@ -12,8 +13,13 @@ export function createBridgeJournal(area: StorageAreaLike, runtime: RuntimeLike)
     entries = bridgeJournal(saved?.entries); recent = bridgeRecords(saved?.recent);
     for (const entry of entries) if (entry.delivery === "running") {
       entry.delivery = "outbox";
-      entry.result = { ok: false, error: "扩展后台已重启，已停止任务；请重新确认页面后再操作", result: { steps: entry.state.results } };
+      entry.result = entry.state.kind === "replay" ? interruptedReplay(entry.state)
+        : { ok: false, error: "扩展后台已重启，已停止任务；请重新确认页面后再操作", result: { steps: entry.state.results } };
       entry.state.phase = "failed";
+      entry.state.message = entry.result.error;
+      if (entry.state.kind === "replay") entry.recoverScene = true;
+      if (entry.state.kind === "replay") recent = [...recent, { at: Date.now(), kind: "task", taskId: entry.taskId, runId: entry.state.runId,
+        description: "replay", outcome: entry.result.error!, taskKind: "replay", skill: entry.state.skill, scene: entry.state.scene } satisfies BridgeRecord].slice(-50);
     }
   });
   async function save() {
