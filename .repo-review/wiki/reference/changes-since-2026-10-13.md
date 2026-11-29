@@ -5,11 +5,20 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 成员的文档移进团队空间不再核对各人的飞书权限；文档自己的“按飞书权限显示”（2026-11-29）
+
+- **起因**：上一节的做法在移之前要每个能读空间的人都用自己的飞书连接核对过能看，团队空间里只读成员多、不少没连飞书，文档几乎移不过去。本人定了：移进空间就是给空间里的人看的。
+- **改了**：去掉 `teamMayView` 和 `feishuMayView`，`classify_source` 对成员的文档只查“目标是成员能采集进去的空间”，然后直接移。
+- **新增**：`sources.visibility` 第三个值 `lark-access`，文档自己的属性，和空间的 `larkAccess` 用同一套核对（`visibility.ts` 的 `feishuDecides`；`readableSourceIds`、`keptHereIds`、`sandbox-data.ts`、`data/http.ts`、`reach.ts` 几处都认它）。`PUT /api/sources/:id/visibility` 接受它，只对飞书文档；原件页“谁能看”多一项“按飞书权限”。
+- **成员的开关**：`settings.larkDocs.teamHomingByAccess`（默认关，账号页“移过去后只给飞书里有权限的人看”，`PUT /api/lark/doc-capture` 的 `teamHomingByAccess`，`GET` 的 `teamHoming.byAccess`）。开着时移过去的文档写 `visibility = 'lark-access'`，`source_moves.detail.byAccess`；只管之后移的。
+- **注意**：设了“按飞书权限”的管理者自己也要过核对，没权限就读不到这篇，只有本人不受限；它写出的 Wiki 页跟空间走。
+- **没验的**：同上一节。
+
 ## 成员的飞书文档归入团队空间（2026-11-29）
 
 - **起因**：成员个人空间里的原件一进来就记成“采集入口指定空间”，不进归属判断；每晚的归位只看本人的个人空间。成员读到的团队文档到不了团队空间，团队用不上。
 - **做法**：`src/sources/member-homing.ts`。`prepareArchive` 对成员个人空间里的飞书文档（`promotable`：有 `documentId`、不是 `perReader` 副本），在 `memberHomingOn` 时记 `fallback` + 待判并排进 `archive` 运行；候选带 `member` / `stay` / `allowed`。`classify_source` 改成异步：成员的原件目标是个人空间时当成留下，目标不在成员 `capture.route` 的空间里拒绝，移之前过 `teamMayView`。本人的归档规则不对成员的空间生效。
-- **权限核对**：`visibility.ts` 加 `feishuMayView`（不看空间设置，直接问飞书这个人能不能看，结果留一天；问不了返回 null）。目标空间开了 `larkAccess` 不用核对；没开时每个能读空间的人都要核对通过，否则不移并记原因。
+- **权限核对（当天去掉了，见上一节）**：`visibility.ts` 加 `feishuMayView`（不看空间设置，直接问飞书这个人能不能看，结果留一天；问不了返回 null）。目标空间开了 `larkAccess` 不用核对；没开时每个能读空间的人都要核对通过，否则不移并记原因。
 - **开关**：`archive.members`（默认开，规则 → 归档规则 → 从个人空间归位）；成员自己的 `settings.larkDocs.teamHoming`（默认开，账号页，`PUT /api/lark/doc-capture` 的 `teamHoming`，`GET` 在成员有可写团队空间时返回 `teamHoming: { on, active, spaces }`）。
 - **以前的文档**：`sweepMemberHoming` 跟在每晚的归位任务后面，把成员空间里没判断过的飞书文档按 `archive.nightly` 交一批。
 - **没验的**：真实飞书上的权限核对；真实 archivist 对成员文档的判断。

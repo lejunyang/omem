@@ -52,7 +52,7 @@ export function sandboxData(app: App, user: string) {
       left join file_variants v on v.original=f.name and v.status='done'
       where f.origin in ('sources','lark_messages') and sources.deleted_at is null and ${restricted.sql}
       and sources.space_id in (select value from json_each(?))
-      and (sources.kind != 'doc' or coalesce(json_extract(s.settings,'$.larkAccess'),0)=0)`,
+      and (sources.kind != 'doc' or (coalesce(json_extract(s.settings,'$.larkAccess'),0)=0 and sources.visibility != 'lark-access'))`,
       ...restricted.params, JSON.stringify(spaces.filter(s => !readable || readable.includes(s)))).flatMap(row => row.variant ? [row.name, row.variant] : [row.name]);
   }
   return { data, spaces, repos: Object.fromEntries(roots), artifacts, artifactLinks: publishedArtifactLinks(app, artifacts), files };

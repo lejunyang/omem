@@ -154,19 +154,26 @@
 
 1. `prepareArchive` 认出原件在成员的个人空间：是飞书文档（`promotable`）且生效时，不再记成 binding，记 `fallback` + 待判，留在原处，排进那个空间的 `archive` 运行。成员空间里的其他材料照旧；本人的归档规则不对成员的空间生效。
 2. `archive` 运行给这类候选带上 `member`（名字）、`stay`（现在的空间）、`allowed`（`teamSpacesFor`：这位成员能采集进去的团队空间）。
-3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；要移走时先过 `teamMayView`，过了才 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
+3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；其余直接 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
 4. 每晚的归位任务之后 `sweepMemberHoming` 把以前读进来、没判断过的成员文档按 `archive.nightly` 的份数交一批，每份只交一次。
 
-**不让团队看到飞书里看不到的东西**：
+**移过去以后谁能看**：能读那个空间的人都能看，移进去就是为了这个，不核对各人在飞书里的权限（2026-11-29 第一版会逐个核对，有人核对不了就不移；团队空间里只读成员多，文档几乎移不过去，当天改掉）。
+
+成员想收紧时在账号页打开“移过去后只给飞书里有权限的人看”（`settings.larkDocs.teamHomingByAccess`，默认关）。之后移过去的文档带上自己的属性 `sources.visibility = 'lark-access'`（`detail.byAccess`），和空间的“飞书文档按各人的飞书权限显示”（`settings.larkAccess`）是同一套核对，但跟着文档走，不看空间开没开：
+
+- 读的人用自己的飞书连接问飞书能不能看，结果留一天；没连飞书的看不到，检索里只给标题；本人不受限。
+- 不进分享链接，不发给别的服务。
+- 开关只管之后移的；已经移过去的由本人或能读到它的空间管理者在原件上改（原件页“谁能看”：空间成员 / 按飞书权限 / 受限）。
+
+**范围上的限制**：
 
 | 限制 | 做法 |
 | --- | --- |
 | 只移飞书文档 | 要有 `meta.documentId`；聊天、日程、妙记、手动导入的不动 |
 | 夹带别的文件内容的副本不移 | `meta.perReader` 的按读者单独存，留在原处 |
 | 只进成员能写的空间 | 目标要在 `teamSpacesFor` 里，只读的空间选不上 |
-| 尊重飞书自己的权限 | 目标空间开了“按来源权限过滤”（`settings.larkAccess`）时直接移，读的人各自按飞书权限核对；没开时，能读这个空间的每个人（本人和这位成员除外）都要用自己的飞书连接核对过能看（`feishuMayView`，结果留一天），有人看不了或核对不了就不移，记 `verdict = unsure` 和原因 |
 
-没做的：成员看不到自己哪些文档被移走的清单（移动记录在 `source_moves`，本人和管理员能在原件的归档历史里看到并移回）；`archive.autoMove` 关着时不出“等确认”的建议，整个不生效。
+没做的：成员看不到自己哪些文档被移走的清单（移动记录在 `source_moves`，本人和管理员能在原件的归档历史里看到并移回）；`archive.autoMove` 关着时不出“等确认”的建议，整个不生效；按飞书权限显示的文档写出的 Wiki 页仍是空间里的人都能看（和空间那个设置一样，派生内容跟空间走）。
 
 ## 部署后
 

@@ -763,7 +763,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // A source seen by fewer people than its space: only its viewers and the space's managers.
   server.put("/api/sources/:id/visibility", async (req) => {
-    const b = q(z.object({ visibility: z.enum(["space", "restricted"]), viewers: z.array(z.string()).max(100).optional() }), req.body);
+    const b = q(z.object({ visibility: z.enum(["space", "restricted", "lark-access"]), viewers: z.array(z.string()).max(100).optional() }), req.body);
     const id = (req.params as { id: string }).id;
     setVisibility(app, id, b.visibility, b.visibility === "restricted" ? [who(req), ...(b.viewers ?? [])] : []);
     return { visibility: b.visibility, viewers: viewersOf(app, id) };
