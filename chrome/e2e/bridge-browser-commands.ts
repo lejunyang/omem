@@ -57,6 +57,31 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     assert.equal(failedExpect.result?.reason, "timeout"); assert.ok(String(failedExpect.result?.text).includes("项目 A"));
     const opened = await result(fixture.task("act", tabId, { steps: [step("open", "open_tab", { tab: "new_background", value: fixture.origin + "/page" }), step("close", "close_tab")] }));
     assert.equal(opened.ok, true, JSON.stringify(opened));
+    // 新标签页上的动作必须真的改变页面或交回数据，不能只报开页成功。
+    const filledPagePromise = context.waitForEvent("page");
+    const filled = await result(fixture.task("act", tabId, { steps: [
+      step("new-fill", "fill", { tab: "new_background", locator: { css: "#controlled" }, value: "订单 A" }),
+      step("read-filled", "extract", { extract: { value: "#controlled-result" } })
+    ] }));
+    const filledPage = await filledPagePromise;
+    assert.equal(filled.ok, true, JSON.stringify(filled));
+    assert.equal(await filledPage.locator("#controlled").inputValue(), "订单 A");
+    assert.deepEqual(filled.result?.steps, [{ id: "new-fill", ok: true }, { id: "read-filled", ok: true, data: { value: ["订单 A"] } }]);
+    assert.equal(await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)?.active, filledPage.url()), false);
+    await filledPage.close();
+    const extracted = await result(fixture.task("act", tabId, { steps: [
+      step("new-extract", "extract", { tab: "new_background", extract: { title: "h1", text: "#text" } }),
+      step("close-extracted", "close_tab")
+    ] }));
+    assert.equal(extracted.ok, true, JSON.stringify(extracted));
+    assert.deepEqual(extracted.result?.steps, [{ id: "new-extract", ok: true, data: { title: ["项目 A"], text: ["订单列表"] } }, { id: "close-extracted", ok: true }]);
+    const clicked = await result(fixture.task("act", tabId, { steps: [
+      step("new-click", "click", { tab: "new_active", locator: { css: "#show" } }),
+      step("read-clicked", "extract", { extract: { detail: "#later" } }),
+      step("close-clicked", "close_tab")
+    ] }));
+    assert.equal(clicked.ok, true, JSON.stringify(clicked));
+    assert.deepEqual(clicked.result?.steps, [{ id: "new-click", ok: true }, { id: "read-clicked", ok: true, data: { detail: ["详情已加载"] } }, { id: "close-clicked", ok: true }]);
     for (const mode of ["allow", "deny", "offline", "xhr"]) {
       const prior = fixture.writes.length;
       const task = fixture.task("act", tabId, { steps: [step(mode, "click", { locator: { css: "#" + mode } })] });

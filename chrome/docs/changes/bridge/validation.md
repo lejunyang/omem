@@ -10,6 +10,13 @@
 - **根目录类型**：`npm run typecheck` 通过。
 - **宿主回归**：`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/browser-bridge-http.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：实际存在的 8 文件 88 项通过。当前没有独立的 browser-bridge-http.test.ts，HTTP 验证在 browser-bridge.test.ts 中。未运行根目录全量测试。
 
+## 新标签页上的动作（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check` 通过；类型、72 个单测文件 493 项、构建通过，0 失败、0 跳过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/浏览器回归.json"`：1 文件 1 项通过，0 失败、0 跳过。假服务与隔离无头 Chromium 加载真实扩展。
+- **实际断言**：新后台页填写后 input 值为“订单 A”，受控输出的提取数据也是“订单 A”；单独在新后台页提取返回标题与列表文字；新前台页点击后提取到展开的详情。原有 open_tab / close_tab、写请求判定与新 Mock 共存用例继续通过。
+- **验证范围**：按修改项跑扩展检查与相关 e2e；根目录全量 `pnpm run check`、真实账号和日常浏览器未跑。
+
 ## 场景与边界
 
 - **纯函数**：在场三项、锁屏和后台页；管理页名单与默认端口、通配主机；定位优先级与歧义；密码 / OTP / 验证码 / 登录主机规则表；watch 范围；allow / deny / pending / 超时 / 断线 / 取消；队列、恢复；UTF-8 截断和遮盖；伪造页面材料剔除额外字段。
