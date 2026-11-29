@@ -448,6 +448,7 @@
 | 助手在新标签页执行动作（2026-11-29） | 先打开目标页，再执行填写、点击或提取；只有 open_tab 在开页后完成动作。新后台页的输入值与提取结果由真实扩展 e2e 核对。 |
 | 助手步骤的元素预期（2026-11-29） | 仅 missing 继续等待；歧义和其他明确错误立即停止，保留原因、候选、已做步骤与停止位置。元素检查沿用该步骤的截止时间。 |
 | 浏览器录制的对应关系 | omem 已实现，2026-11-29。扩展和 aad 的录制按时间和值找触发请求、参数来源和同标签页使用的响应字段。Worker 首次读取时计算并缓存。`read_recording` 和 `save_skill(from_recording)` 按完整请求编号取同一次调用的正文和对应关系。扩展在未开 DevTools 时补采响应体由扩展侧另行实现 | `src/remote/correlate.ts`、`src/remote/recording-worker.ts`、`test/recording-correlate.test.ts`、`test/remote-import.test.ts`、`test/remote.test.ts` |
+| 助手读取长网页正文 | 扩展在分页时同时应用 UTF-16 单位上限和 200,000 字节的 UTF-8 上限，`nextStart` 按实际返回片段计算。单测覆盖长中文、emoji 跨页拼接及最小和最大 `limit` | `chrome/src/inject/dom-actuator.ts`、`chrome/src/shared/bridge-results.ts`、`chrome/src/shared/actuator.test.ts` |
 | 网页实时连接管理（按需、可见性断开、重连补数据）；HTTPS / HTTP/2 端口（`https` 配置，与原 http 端口并存，默认关闭） | 已实现；2026-11-11，真实浏览器待验 | `web/src/lib/live.ts`、`src/server/secure.ts` |
 | 飞书加粗规范化、引用编号 (n)、需决定卡片统一收尾 | 已实现；2026-11-11，飞书真机待验 | `channels/lark-markdown.ts`、`citations.ts`、`lark-send.ts`（decidedBlocks） |
 | 有人找你：预筛、按话题合并、每日上限、兜底；决策模型分诊；处理是带 mention 的 agent 运行（主助手，本人身份）；reply_to_asker（off / draft / auto，审计）；设计 docs/v2/mentions.md | 已实现；2026-11-11，真实模型和飞书真机待验 | `src/mentions/`（mentions.ts、triage.ts、channel.ts）、`roles/mention-triage.md` |

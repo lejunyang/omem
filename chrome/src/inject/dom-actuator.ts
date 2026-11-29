@@ -3,7 +3,7 @@ import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { REDACTED } from "../shared/recording.ts";
-import { redactPageText } from "../shared/bridge-results.ts";
+import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
 import { candidate, locate, pageText, protectedElement, visible } from "./actuator-dom.ts";
 import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
 
@@ -102,9 +102,8 @@ if (!target.__omemActuator) {
       if (blocked) return { ok: false, reason: "login", login: blocked, error: blocked.reason };
       if (command.kind === "inspect") return { ok: true };
       if (command.kind === "read") {
-        const text = pageText(document.body);
-        const end = Math.min(text.length, command.start + command.limit);
-        return { ok: true, text: text.slice(command.start, end), ...(end < text.length && { nextStart: end }), ...(command.selectors && { data: extract(command.selectors) }) };
+        const page = paginateBrowserText(pageText(document.body), command.start, command.limit);
+        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors) }) };
       }
       return step(command.step);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
