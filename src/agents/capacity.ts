@@ -1,10 +1,13 @@
 import type { App } from "../core/app.ts";
+import { Cron } from "croner";
 import { all, one, run } from "../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
-import { quotaAvoid } from "./quota.ts";
+import { quotaAvoid, quotaOf } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
+import { probeFor } from "./probe.ts";
+import { resolveModelChoice } from "./models.ts";
 
 /**
  * How many runs each model takes at a time. A provider's quota is per account (the source: an ACP
@@ -26,6 +29,72 @@ export function sourceOf(p: AgentProfile) {
   return p.source ?? builtinProfiles.find((b) => b.id === p.id)?.source ?? p.id;
 }
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
+
+/** Resolve a configured name against cached choices, before a session confirms the model ID. */
+export function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
+  if (!p.model) return p;
+  const known = probeFor(app, p);
+  if (!known || known.error) return p;
+  const names = new Map(Object.entries(known.modelNames ?? {}).map(([id, name]) => [name, id]));
+  const chosen = resolveModelChoice(p.model, known.models, names);
+  return chosen.matched ? { ...p, model: chosen.value } : p;
+}
+
+function queueRulesOf(app: App, p: AgentProfile) {
+  const rules = app.config.agents.queue.filter(r => r.profile === p.id || r.profile === sourceOf(p));
+  return { ...rules.find(r => !r.model), ...rules.find(r => r.model === p.model) };
+}
+/** Model rules override backend rules field by field; omitted fields keep the backend default. */
+export function queuePolicyOf(app: App, p: AgentProfile) {
+  return queueRulesOf(app, p);
+}
+
+const QUEUE_KEY = "agent_queue_abandoned";
+const QUEUE_DAILY_MESSAGE = "今天排队太多，明天 0 点再用";
+type QueueCount = { source: string; model: string; day: string; abandonedToday: number };
+function queueCounts(app: App): Record<string, QueueCount> {
+  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUEUE_KEY)?.value ?? "{}"); } catch { return {}; }
+}
+function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUEUE_KEY, JSON.stringify(counts));
+}
+const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+/** Called once when a prompt's provider queue budget or position threshold is exceeded. */
+export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
+  const day = localDay(app, now);
+  const quotas = quotaState(app);
+  const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
+  const key = accountScope(p) + keyOf(p);
+  const entry = counts[key]?.day === day ? counts[key] : { source: sourceOf(p), model: p.model ?? "", day, abandonedToday: 0 };
+  entry.abandonedToday++;
+  counts[key] = entry;
+  saveQueueCounts(app, counts);
+  const threshold = queueRulesOf(app, p).dailyAfter;
+  if (threshold !== undefined && entry.abandonedToday >= threshold) {
+    const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
+    const model = p.model?.toLowerCase();
+    const reset = model && quotaOf(app, p)?.windows.find(w => w.windowMinutes === 1440 && w.resetsAt && Date.parse(w.resetsAt) > now &&
+      (w.models ? w.models.includes(model) : w.model === model))?.resetsAt;
+    const until = reset ? new Date(reset) : midnight;
+    const message = reset ? `今天排队太多，${until.toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 再用` : QUEUE_DAILY_MESSAGE;
+    markOutOfQuota(app, p, message, new Date(now), until, true, "queue");
+  }
+}
+
+/** Counters for this account only; other members' accounts never appear in settings or tools. */
+export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
+  const day = localDay(app, now), scope = p ? accountScope(p) : "";
+  const quotas = quotaState(app);
+  return Object.entries(queueCounts(app)).filter(([key, c]) => {
+    const active = quotas[key]?.reason === "queue" && Date.parse(quotas[key].until) > now;
+    const own = scope ? key.startsWith(scope) : !key.startsWith("acct:");
+    return (c.day === day || active) && own && (!p || (c.source === sourceOf(p) && (!p.model || c.model === p.model)));
+  }).map(([key, c]) => {
+    const q = quotas[key];
+    return { ...c, day, abandonedToday: c.day === day ? c.abandonedToday : 0, ...(q?.reason === "queue" && Date.parse(q.until) > now ? { until: q.until, message: q.message } : {}) };
+  });
+}
 
 const limitsFor = (app: App, p: AgentProfile) => {
   const src = sourceOf(p);
@@ -102,8 +171,8 @@ export function excludedReason(app: App, p: AgentProfile): string | null {
   const network = networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";
-  const until = outOfQuotaUntil(app, p);
-  if (until) return `额度用完，${new Date(until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
+  const quota = outOfQuotaEntry(app, p);
+  if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
   return dailyCapReached(app, p);
 }
 
@@ -162,15 +231,19 @@ export function msSinceMidnight(timeZone: string, now = Date.now()): number {
  */
 const DOWN_MS = 15 * 60_000;
 type Down = { until: number; why: string };
-const downs = new WeakMap<App, Map<string, Down>>();
+// Queue cooldowns have their own map: a source may contain any category-like prefix.
+const downs = new WeakMap<App, { shared: Map<string, Down>; queue: Map<string, Down> }>();
 const strikes = new WeakMap<App, Map<string, number[]>>();
 const downMap = (app: App) => {
   let m = downs.get(app);
-  if (!m) { m = new Map(); downs.set(app, m); }
+  if (!m) { m = { shared: new Map(), queue: new Map() }; downs.set(app, m); }
   return m;
 };
-export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" = "backend", ms = DOWN_MS) {
-  downMap(app).set(scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+const queueDownKey = (p: AgentProfile) => accountScope(p) + keyOf(p);
+export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
+  const m = downMap(app);
+  const store = scope === "queue" ? m.queue : m.shared;
+  store.set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -184,7 +257,7 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
     return `${p.id} 刚出故障，15 分钟内排在其他后端之后`;
   }
   if (kind === "queue") {
-    markDown(app, p, why, now, "model");
+    markDown(app, p, why, now, "queue");
     return `${label} 排队太久，15 分钟内排在其他模型之后`;
   }
   let m = strikes.get(app);
@@ -199,16 +272,19 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
-  for (const k of [sourceOf(p), keyOf(p)]) {
-    const e = m?.get(k);
+  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(queueProfileOf(app, p)))]) {
     if (e && e.until > now) return e.why;
   }
   return null;
 }
-export function clearDown(app: App, p: AgentProfile) {
-  downs.get(app)?.delete(sourceOf(p));
-  downs.get(app)?.delete(keyOf(p));
+function clearSharedDown(app: App, p: AgentProfile) {
+  downs.get(app)?.shared.delete(sourceOf(p));
+  downs.get(app)?.shared.delete(keyOf(p));
   strikes.get(app)?.delete(keyOf(p));
+}
+export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
+  clearSharedDown(app, p);
+  downs.get(app)?.queue.delete(queueDownKey({ ...p, model: queueModel }));
 }
 
 /**
@@ -218,7 +294,7 @@ export function clearDown(app: App, p: AgentProfile) {
  * the fallbacks right away instead of failing one by one. Kept in kv: a restart does not forget it.
  */
 const QUOTA_KEY = "agent_quota_exhausted";
-function quotaState(app: App): Record<string, { until: string; message: string }> {
+function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue" }> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY)?.value ?? "{}"); } catch { return {}; }
 }
 /**
@@ -231,19 +307,35 @@ const accountScope = (p: AgentProfile) => {
   return a ? `acct:${a.userId}/` : "";
 };
 export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
+  return outOfQuotaEntry(app, p, at)?.until ?? null;
+}
+/** Daily queue avoidance is binding even when no other candidate is available. */
+export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
+  const e = quotaState(app)[accountScope(p) + keyOf(p)];
+  if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
+  const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `${label(p)}：${e.message}（${until} 恢复）`;
+}
+export class ModelUnavailableError extends Error {
+  constructor(app: App, profiles: AgentProfile[]) {
+    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, queueProfileOf(app, p))).filter(Boolean).join("；")}`);
+    this.name = "ModelUnavailableError";
+  }
+}
+function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
   // The owner's account being spent says nothing about a user's own, nor the other way round.
   const scope = accountScope(p);
   const st = quotaState(app);
-  for (const k of [sourceOf(p), ...(p.model ? [keyOf(p)] : [])]) {
+  for (const k of [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))]) {
     const e = st[scope + k];
-    if (e && Date.parse(e.until) > at.getTime()) return e.until;
+    if (e && Date.parse(e.until) > at.getTime()) return e;
   }
   return null;
 }
 /** `until`: when the provider's own words do not say (an API key's relay knows the kind of limit, not the time). */
-export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model)) {
+export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
   const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
-  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300) };
+  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
   return until;
 }
@@ -252,6 +344,12 @@ export function clearOutOfQuota(app: App, source: string) {
   const st = quotaState(app);
   delete st[source];
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
+  const counts = queueCounts(app);
+  delete counts[source];
+  saveQueueCounts(app, counts);
+  downs.get(app)?.queue.delete(source);
+  const [account, model] = source.split("|");
+  clearSharedDown(app, { id: account, source: account, model } as AgentProfile);
 }
 /** The owner's accounts that are spent (users' own accounts are theirs, not listed here). */
 export function outOfQuotaList(app: App) {
@@ -309,7 +407,7 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
  * Take a slot on the first option with room (options in order of preference: the run's own choice
  * first, then its alternatives). With none free, wait until one frees up. An account whose plan limit
  * is nearly used (quota.ts quotaAvoid) goes after the others, and a backend that just broke down (markDown) after those. Excluded options (limit 0) are skipped; when every option is excluded — the run was pinned to one by the owner — the first
- * runs anyway, uncounted against anything else.
+ * runs anyway, uncounted against anything else. Daily queue avoidance still applies to this fallback.
  */
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number }) {
   const allowed = options.filter((p) => !excluded(app, p));
@@ -317,9 +415,11 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   const rank = (p: AgentProfile) => (downReason(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
   const usable = [0, 1, 2].flatMap((r) => allowed.filter((p) => rank(p) === r));
   if (!usable.length) {
-    const reason = networkReason(app, options[0]);
+    const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
+    if (index < 0) throw new ModelUnavailableError(app, options);
+    const reason = networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
-    return { index: 0, release: take(app, options[0], opts.runId) };
+    return { index, release: take(app, options[index], opts.runId) };
   }
   const s = state(app);
   const marker: Slot = { key: keyOf(usable[0]), runId: opts.runId, waiting: true };
@@ -327,7 +427,9 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   try {
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
-      const free = usable.find((p) => hasRoom(app, p));
+      const candidates = usable.filter(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
+      if (!candidates.length) throw new ModelUnavailableError(app, usable);
+      const free = candidates.find((p) => hasRoom(app, p));
       if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId) };
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {
