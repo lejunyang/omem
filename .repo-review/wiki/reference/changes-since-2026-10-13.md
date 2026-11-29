@@ -17,6 +17,87 @@ updated: 2026-11-30
 
 从 `src/agents/acp.ts` 的 prompt 队列处理、`capacity.ts` 的 queuePolicyOf / noteQueueAbandoned / queueReport 读起。`quota-command.ts` 提供目录声明的只读额度命令及字段映射，TraeX 每日窗口与插件均接入既有 quotaAvoid。实机队列字段、额度读取和界面读数契约见 `docs/v2/ai-models.md`。测试在 `test/queue-policy.test.ts`、`test/quota-command.test.ts`。
 
+## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
+
+从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。
+
+`hook-xhr-response.ts` 保留常用响应类型、响应头、下载状态和事件。无法保留上传、显式凭据、XML 或 MIME 覆写语义时，任务在发送前明确拒绝。`bridge-redirect.e2e.test.ts` 覆盖普通及 Mock 透传 XHR，`bridge-xhr.e2e.test.ts` 核对响应类型、页面凭据、实例复用、超时、取消和拒绝。
+
+## 同址写请求归属不明时保留旧页错误与逐笔状态（2026-11-30）
+
+从 `chrome/src/background/bridge-requests.ts` 读起。两笔同址请求都到发送入口后，旧页完成错误也保留核对，不提前清除歧义记录。核对结束仍无法区分时逐笔返回 gate / unverified，报告发送状态未核对，并附页面错误。许可撤销和唯一网络归属规则沿用原实现。
+
+`bridge-requests.test.ts` 覆盖错误早于、晚于文档离开两种顺序；原有 Mock 中请求未发出、单笔换页、取消、到期和 CDP 回归保留。
+
+## DevTools 观察钩子与助手任务钩子分开注入（2026-11-30）
+
+- **行为**：DevTools 在未授权页面只记录调用栈，手动 fetch / XHR POST 不等待不存在的握手。助手任务注入继续等真实 documentId；后续任务可升级观察钩子，面板重复补注入不能解除要求。
+- **入口**：从 `chrome/src/inject/page-hook.ts` 和 `page-hook-observer.ts` 读注入模式，包装共用 `hook-install.ts`。`panel/page-hook-client.ts` 只取观察脚本，构建脚本把两种入口分别打包。
+- **回归**：`chrome/e2e/bridge-observer.e2e.test.ts` 验证真实面板补注入后的三种手动写请求和同文档升级；保留 `bridge-initialize.e2e.test.ts` 的两种初始化返回顺序。
+
+
+## 保存换页逐笔核对发送状态（2026-11-30）
+
+- **行为**：批准后仍在 Mock 中的请求不再参与网络归属。原生入口先登记并等后台确认，再重查任务范围和截止时间。换页时未到发送入口的请求报告未发出；同址无法区分的发送报告发送状态未核对；唯一核对发送回执后才报告已发出、结果未知。
+- **入口**：从 `chrome/src/background/bridge-requests.ts` 的发送生命周期读起，再看 `bridge-gate.ts`、`inject/hook-gate.ts` 和 `gate-bridge.ts`。fetch / XHR 的原生入口沿用同一许可。
+- **回归**：`chrome/e2e/bridge-document.e2e.test.ts` 覆盖两笔同址获批、不同 Mock 延迟、服务端只收到订单的换页场景；保留单笔换页和取消、CDP、到期零收件回归。
+
+
+## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
+
+- **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
+- **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+
+## 保存后换文档按原请求核对网络结果（2026-11-30）
+
+从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 读起。获准的 keepalive 保存发出后换到同源列表，后台按原 documentId、frameId、方法和 URL 唯一关联浏览器 requestId。旧页先抛 fetch 错误仍保留请求；原文档离开后最多再等 2.5 秒核对响应头，受原任务期限限制。
+
+可核对成功时继续下一步；无法核对时交回“已发出、结果未知”，不继续操作。回包附遮盖后的原请求网络状态。页面离开也撤销尚未发送的许可，取消、到期、CDP 和登录接管仍保留撤销保护。`bridge-document.e2e.test.ts` 覆盖站点已收件后换文档的成功与未知路径。
+
+## 慢返回的写重定向交回原任务（2026-11-29）
+
+从 `chrome/src/inject/page-hook.ts` 的原生发送入口与 `background/bridge-requests.ts` 读起。获准 fetch 在原任务期限内等到响应头，重定向以原请求 id、epoch 和文档关联的完成错误交回助手；不再通过当前页面任务状态报告。manual 不跟随新地址，也不暴露 Location。
+
+`bridge-redirect.e2e.test.ts` 覆盖立即及延迟 4 秒的 307/308：响应头返回前没有任务成功结果，原任务收到重定向错误，新地址零收件，无任务仍正常跟随。
+
+## 获批请求完成后再结束助手任务（2026-11-29）
+
+从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 的收尾读起。判定后继续跟踪原请求，直到页面完成 Mock 和实际发送，再决定任务结果；正常收尾不会提前撤销许可。请求完成按原 id、任务 epoch 和 Chrome 文档核对，取消和原任务到期仍结束等待并撤销未发送请求。
+
+`bridge-delayed-write.e2e.test.ts` 补入只有保存点击的 fetch / XHR 正向用例：透传后改延迟 4 秒，网站收件先于任务成功。原取消、CDP 和到期用例保留。
+
+## 新文档初始化写请求先完成握手（2026-11-29）
+
+从 `chrome/src/inject/gate-bridge.ts` 与 `hook-gate.ts` 读起。后台用 sender.documentId 绑定握手，MAIN 在收到该文档的状态前等待写请求，最多 7 秒；初始 inactive 不作无任务放行。批准和等待 Mock 的请求范围绑定原文档与任务，变化后不发送。同步 XHR 无法等待握手时明确失败。
+
+`bridge-initialize.e2e.test.ts` 控制状态和 Mock 配置的返回顺序，用普通初始化 POST 验证导航、新开页先判定再收件；无任务页面仍正常发送且没有判定。单测覆盖握手超时、取消及文档变化。
+
+## 任务写请求的重定向停止后交回助手（2026-11-29）
+
+从 `chrome/src/inject/page-hook.ts` 的原生发送入口读起。任务内获准的 fetch 写请求改用 manual；收到跳转即失败并通过桥报告任务，307/308 的新地址不会收到原方法和正文。无任务仍保留网页的重定向参数。
+
+`bridge-redirect.e2e.test.ts` 分别检查 307、308 的首次判定、入口收件、新地址零收件及无任务时的正常跟随。
+
+## 延迟透传中的写请求批准随任务失效（2026-11-29）
+
+从 `chrome/src/inject/hook-gate.ts` 读起。批准绑定任务批次与原截止时间，保留到 fetch / XHR 的真实发送入口。进入 Mock 和发送前重查范围；取消、登录接管、开启 CDP 或任务到期后，尚未发送的许可失效。
+
+`bridge-delayed-write.e2e.test.ts` 使用 4 秒透传延迟，分别验证取消、CDP 和到期，覆盖 fetch 与 XHR，断言网站没有收到写请求。
+
+## Chrome 扩展的助手通道与写请求判定（2026-11-29）
+
+- **从这里读起**：`chrome/docs/changes/bridge/design.md`；通道在 `background/bridge-service.ts`，步骤循环在 `actuator-service.ts`，唯一判定入口在 `bridge-gate.ts`。
+- **行为**：管理页名单非空且连上 omem 才登记和轮询。名单逐任务、逐请求检查；内容脚本执行点击、填写、预期和提取，MAIN fetch 借同源登录。领取和结果存在 session，worker 重启回报中断，不重做已执行步骤。
+- **新标签页动作**：`runSteps` 创建目标页后继续执行原动作；只有 `open_tab` 只开页。`bridge-browser-commands.ts` 用真实扩展检查新后台页的输入值与提取数据、新前台页的点击结果。
+- **元素预期失败**：`expect.appears` 保留执行器完整回复，只在 `missing` 时重试；歧义等明确错误经 `requireSuccess` 返回原因和候选，停止后续步骤。检查使用当前步骤的截止时间。
+- **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
+- **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
+- **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
+## 角色整个交给一个 AI 组，组里可以“额度充足才用”和“挑空位多的”（2026-11-30）
+
+从 `src/agents/ai-policy.ts` 的 `profilesFor` 和 `roleGroupProfiles` 读起。`agents.roleGroups`（`src/core/config.ts`）把内置角色对到一个 AI 组：`runner.ts` 的 `resolveRunProfile` 在运行没点名 AI 时取组里现在第一个能用的（模型、强度按组里写的，不再套 `roleModels`），`failoverProfiles` 把组里其余能用的排在角色原来的备选前面；都用不了时照旧用角色自己的后端。组项新加 `quota: ok`（`src/core/ai-policy-schema.ts`）：只在 `quotaPressure` 读到额度且没有压力时可用，可用时排在其他项前面；组新加 `spread`：同样能用的几项按空位数（`limitOf - usedOf`）从多到少排。类别规则（`scopedProfiles`）和运行前选型（`choose-ai.ts`）也按组的 `spread` 排。测试在 `test/ai-policy.test.ts`。
+
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
@@ -28,13 +109,49 @@ Codex 的适配器模型目录旧时，会列出新模型却不带思考强度�
 
 API key 的“检查”（`src/server/http.ts` 的 `POST /api/ai/providers/:id/test`）改成试全部已填的模型 / 接入点，可带 `models` 只查几个（页面添加后立即查这一个），返回 `models[]` 逐个结果；`src/core/ai-keys.ts` 的 `noteModelAccess` 对列表里没有的模型也记下调用返回的名字。`web/src/components/AiModels.vue` 把接入点改成一行一个：能否调用、失败原因、单独检查，以及“用在哪些角色”。
 
+## 工单跟进宿主边界与影子完整复查（2026-11-30）
+
+从 `src/situations/escalations.ts` 的 executeStep、tickEscalations 和 `marks.ts` 的 readSituationReview 读起。升级外发前保存收件名单和等待期限，按已知跨应用身份匹配真人，避免同名误认；定时恢复查已采集的名单消息，接手人的非 @ 消息送回协助会话。安静检查排队后重读 quietUntil，避免同时有真人发言却提前收尾。
+
+影子收尾先给 20 条材料，余下用处理运行独有的 read_situation_review 分页读全（每页最多 50，真人按时间和消息游标），保存原始引用。回归涵盖邀请返回前入群、重启消息补查、协助回流、安静期限竞态及超过 1000 条的影子材料。回复锚点限制在当轮接管消息，多条合并仍可各自回复。本机表隔离用完整和精简快照验证。接口与字段说明同步到 `docs/v2/situations.md`、`ticket-follow.md` 和工具说明；网页控件及真实群指令仍单独接入验收。
+
+## 持续跟进影子回复和按单记录（2026-11-29）
+
+从 `src/situations/marks.ts` 读起。reply=shadow 不发处理回复和首轮快速回复，保存内容、依据、时间和运行；收尾带影子和真人后答，用 mark_situation 判 correct/wrong/should-not-answer。宿主另记首次响应、升级步骤及结果、协助转换；处理者记业务归属和结局。
+
+`GET /api/situations/:contextId/marks?from&to` 只有本人可读，最多 1000 条，按规则和时间索引读取。marks、升级等待和访客限额是本机表，快照不携带。回归在 `test/situation-marks.test.ts`，网页和统计页后续接入。
+
+## 持续跟进按场景升级并转协助（2026-11-29）
+
+从 `src/situations/escalations.ts` 读起。规则 knobs.escalations 定义场景、原因、角色、固定步骤和等待分钟数，处理者用 escalate_situation 交场景 id 和卡点。机器人按 command、invite、mention 顺序尝试，持久步骤和期限由既有检查接续，重启不重发结果不明的步骤。
+
+找到接手对象后实例 mode 转 assist，之后的说明要求跟着对方查询，不主动下结论；update_situation 可恢复 lead。列表内邀请用机器人身份，列表外保留原批准路径。`test/situation-escalations.test.ts` 覆盖顺序、重启、失败通知和协助。
+
+## 持续跟进接管绑定群的提问（2026-11-29）
+
+从 `src/situations/chat.ts` 的 claimSituationQuestion 读起。本人建的规则打开 claimChat 后，绑定群内真人 @ 都进本人的实例会话，沿用档案和空间；本人是指令，其他人是材料。非成员和普通访客合用小时限额，超限静默，关闭后照旧。
+
+回复锚点存在当轮消息上，lark_send 固定回复到该消息并 @ 提问人，不允许改发其他群或私聊。`test/situation-claim.test.ts` 覆盖入口、身份、限额和发送；新限额记录属于本机表。
+
+## 持续跟进结束条件与安静期限（2026-11-29）
+
+从 `src/situations/instances.ts` 的 endSituationSignal、queueClose 和 closeDueSituations 读起。绑定群的结束条件在规则开始判断前处理，不受开始条件约束，不交普通处理。endWhen 复用规则条件树；chat.event 提供 updated/disbanded，机器人订阅群变化入口。
+
+quietDays 以群里最后真人说话续期，quiet_until 存在实例上，消息入库触发器和实时信号维护它；定时收尾用部分索引按到期取最多 30 条，机器人不续期。原窗口到期仍走相同收尾。回归在 `test/situation-instances.test.ts`。
+
+## 持续跟进按规则配置容量和按群分次（2026-11-29）
+
+从 `src/situations/instances.ts` 的 `makeInstance` 和 `routeSituation` 读起。每条规则在 knobs 里设 maxActive、maxPerDay、windowMinutes，默认沿用 3 / 12 / 240 分钟，宿主硬顶并发 50、每日 100。新信号按规则时长续窗；每日查询有条数上限。
+
+instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的进行中实例，不走决策模型，没有就新建并自动绑定。未设保持原行为。保存接口在 `src/channels/listen-http.ts`，回归在 `test/situation-instances.test.ts`，网页待接入。
+
 ## 工作时间口径、公开节假日与用时接口（2026-11-29）
 
 从 `src/core/config.ts` 的 workHours 设置、`src/core/work-hours.ts` 的 workedMs / breakdown 读起。默认值班和自然时间，多个工作时段扣掉休息，手动放假和调休覆盖订阅；时区与夏令时按实际 UTC 时段算。节假日按口径和年缓存，设置或刷新后作废，单次跨度最多 400 天。
 
 `src/core/holidays.ts` 解析 holiday-cn、list、全天 ICS 和 Nager.Date，当年、下一年每日刷新到本机 holiday_days / holiday_fetches。请求复用 `src/agents/network-request.ts` 的 HTTP(S) 代理与 CONNECT，每次 15 秒、2 MB 上限，失败留上次结果和错误。
 
-`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。网页、统计调用方和离线规则库在后续交办接入。
+`src/core/work-hours-http.ts` 登记五个接口：口径与刷新状态、整份保存、手动刷新、预览和年度明细。读取及只读预览用助手设置读取能力，保存和刷新仅本人，普通设置保存同样不能绕过。字段和边界见 `docs/v2/ticket-follow.md` 第三节 8；`test/work-hours.test.ts` 用桩覆盖。数据库迁移保留 main 的节假日版本位置，跟进迁移接在其后；已有跟进分支库先补节假日表，再续迁移，`test/pull-complete.test.ts` 覆盖两边旧库和数据保留。网页、统计调用方和离线规则库在后续交办接入。
 
 ## 固定步骤回放恢复宿主实现范围（2026-11-29）
 
@@ -82,16 +199,11 @@ API key 的“检查”（`src/server/http.ts` 的 `POST /api/ai/providers/:id/t
 
 从 `src/remote/browser-steps.ts`、`browser-replay.ts` 和 `browser-skill-rules.ts` 读起。固定流程可以带 `browser/steps.json`，最多 200 步、256K 字符。扩展录制的 replay 读法返回草稿和变量线索。save_skill 核对步骤编号、定位、受保护输入与写接口出处。其余技能继续按 Markdown 做法由助手操作。
 
-`browser_replay` 替换输入、按步骤 id 续放，派独立 replay 任务。扩展逐步核对预期，停下时返回页面文字、原因和候选。宿主补步骤信息和接手提示。未批准写请求仍走审批及 browser_wait，原任务不因审批暂停而结束。
+`browser_replay` 替换输入、按步骤 id 续放，派独立 replay 任务。回放协议要求扩展逐步核对预期，停下时返回页面文字、原因和候选。宿主补步骤信息和接手提示。未批准写请求仍走审批及 browser_wait，原任务不因审批暂停而结束。
 
 技能写接口经本人确认后生成 scope.skill 范围的放行规则。判定从宿主已领取任务取技能名，browser_act、其他技能和扩展谎报的名字不命中。删技能或步骤文件清理授权，变更 writes 保留仍有效的接口并重新确认新增项。旧设置页省略技能范围时，宿主保存接口保留已有范围。
 
-扩展任务、逐步结果和停止现场协议在 `docs/v2/browser-extension.md` 第三节。自动验证使用 `test/browser-replay*.test.ts` 的假扩展，执行器与侧栏由扩展交办接入。
-## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
-
-- **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
-- **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
-- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+扩展任务、逐步结果和停止现场协议在 `docs/v2/browser-extension.md` 第三节。自动验证使用 `test/browser-replay*.test.ts` 的假扩展，扩展回放任务类型与侧栏待接。
 
 ## 成员借用本人登录时的命令和登录引导（2026-11-29）
 

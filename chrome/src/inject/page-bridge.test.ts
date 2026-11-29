@@ -12,7 +12,7 @@ it("桥先到或钩子 ready 后均查询，旧查询晚回不覆盖停止；坏
     const request = pending(); queries.push(request); return request.promise;
   });
   let listener!: (message: unknown, sender: unknown, reply: (value: unknown) => void) => boolean | undefined;
-  vi.stubGlobal("document", document); vi.stubGlobal("window", {});
+  vi.stubGlobal("document", document); vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("chrome", { runtime: { sendMessage, onMessage: { addListener: (fn: typeof listener) => { listener = fn; } } }, storage: { local: { get: () => Promise.resolve({}) }, onChanged: { addListener: vi.fn() } } });
   const states: unknown[] = []; document.addEventListener(HOOK_EVENT_RECORDING, event => states.push(JSON.parse((event as CustomEvent).detail)));
   await import("./page-bridge.ts");
