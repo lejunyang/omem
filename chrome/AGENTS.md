@@ -82,9 +82,9 @@
 - 页面钩子固定按“写请求判定 → Mock → 录制和采样”执行。批准保留到真实发送入口，进入 Mock 和调用原生网络前重查任务范围与截止时间。正常收尾等已登记请求完成 Mock 和发送，再释放任务范围；页面以原请求 id 和 epoch 交完成结果，后台按原文档核对。原文档离开时撤销未发送许可；
 - 原生发送入口先经 `omem:gate-sending` / `omem-bridge:request-sending` 登记并等确认；Mock 中的批准不参与网络归属。已发送请求按 documentId、frameId、方法、URL 唯一关联 webRequest 的 requestId，最多再等 2.5 秒核对响应头，无法核对就报告“已发出、结果未知”，不继续下一步。同址无法唯一对应报告“发送状态未核对”，未到发送入口且已撤销报告“请求未发出”。
 - 新请求入口不得跳过 `bridge-gate.ts`；没有任务时不启动判定。操作窗口为整个任务加最后一步后的 2.5 秒，登录接管暂停拦截。
+- 任务 fetch 与异步 XHR 的原生发送统一走 `inject/hook-send.ts`，Mock 透传也用它；许可重查后 manual 发送，重定向通过原请求完成错误报告。XHR 的下载状态 / 事件在 `hook-xhr-response.ts`；不能可靠保留的上传、显式凭据及 XML 专有语义在发送前拒绝，手动请求保留原路径。
 - `page-hook.ts` 与隔离桥成对注册，`page-hook-observer.ts` 只供 DevTools 调用栈补注入，两者共用 `hook-install.ts`。观察入口不等待不存在的文档握手；任务入口可升级已有钩子，不能降级。
 - 新文档写请求先等 documentId 握手（最多 7 秒），默认 inactive 不代表无任务；许可及发送范围绑定该文档。hook-ready 携带后台返回的 documentId，后台与 sender.documentId 核对后才解除启动阻断。
-- 任务内获准的 fetch 写请求使用 manual 重定向，收到跳转停止并报告；无任务保留网页参数。
 - CDP 开启时拒绝助手任务，不能借它跳过请求判定。后台临时 DNR 规则只用 1600000–1699999 号段。
 - 接口、规则表、消息与限制见 `docs/changes/bridge/design.md`。
 
