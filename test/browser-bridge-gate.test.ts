@@ -1,0 +1,153 @@
+import { expect, it, vi } from "vitest";
+import { callTool, type ToolContext } from "../src/agents/tools.ts";
+import { answerAsk } from "../src/agents/asks.ts";
+import { saveOperationRules } from "../src/agents/operation-policy.ts";
+import { all, run } from "../src/core/db.ts";
+import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { bridgeWatch, browserPending, judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
+import { testApp } from "./helpers.ts";
+
+function fixture() {
+  const app = testApp(), bridge = browserBridge(app);
+  bridge.hello({ browserId: "desk", name: "浏览器", version: "1", sites: ["*.example.test"], capabilities: ["bridge-v1:read"] });
+  const req = { browserId: "desk", method: "POST" as const, url: "https://shop.example.test/pay?private=query-secret",
+    body: '{"amount":5,"note":"body-secret"}', presence: false };
+  const judge = (changes: Partial<Parameters<typeof judgeBrowser>[1]> = {}) => judgeBrowser(app, { ...req, ...changes });
+  return { app, bridge, judge, poll: () => bridge.poll("desk", true) };
+}
+it("读放行；规则按来源和顺序；不在场默认问，在场放行或照规则询问", async () => {
+  const { app, judge, poll } = fixture();
+  expect(bridgeWatch(app)).toMatchObject({ watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
+  expect(await judge({ method: "HEAD" })).toMatchObject({ decision: "allow" });
+  expect(await judge({ presence: true })).toMatchObject({ decision: "pending", reason: "default" });
+  void poll();
+  expect(await judge({ presence: true })).toMatchObject({ decision: "allow", reason: "presence" });
+  const base = { id: "rule", revision: 1, enabled: true, match: { kind: "http" as const, host: "shop.example.test" } };
+  saveOperationRules(app, [{ ...base, action: "deny", match: { ...base.match, source: "executor" } }]);
+  expect(await judge({ presence: true })).toMatchObject({ decision: "allow", reason: "presence" });
+  saveOperationRules(app, [{ ...base, action: "deny" }]);
+  expect(bridgeWatch(app).watch).toHaveLength(1);
+  expect(await judge({ method: "GET" })).toMatchObject({ decision: "allow" });
+  expect(await judge({ presence: true })).toMatchObject({ decision: "deny" });
+  saveOperationRules(app, [{ ...base, action: "allow" }]);
+  expect(await judge()).toMatchObject({ decision: "allow", reason: "rule" });
+  saveOperationRules(app, [{ ...base, action: "approve" }]);
+  expect(await judge()).toMatchObject({ decision: "pending", reason: "rule" });
+  expect(await judge({ presence: true })).toMatchObject({ decision: "allow", reason: "presence" });
+  saveOperationRules(app, [{ ...base, action: "approve", whenPresent: "ask" }]);
+  expect(await judge({ presence: true })).toMatchObject({ decision: "pending", reason: "rule" });
+  saveOperationRules(app, []);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+  try { expect(await judge({ presence: true })).toMatchObject({ decision: "pending", reason: "default" }); }
+  finally { clock.mockRestore(); }
+});
+it("正文截断只影响确实要读正文的那条规则", async () => {
+  const { app, judge } = fixture();
+  const match = { kind: "http" as const, host: "shop.example.test" };
+  saveOperationRules(app, [
+    { id: "preview", enabled: true, revision: 1, match: { ...match, pathRegex: "^/preview$" }, action: "allow" },
+    { id: "body", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.note", regex: ".+" } }, action: "deny" },
+  ]);
+  expect(await judge({ url: "https://shop.example.test/preview", bodyTruncated: true })).toMatchObject({ decision: "allow" });
+  expect(await judge({ bodyTruncated: true })).toMatchObject({ decision: "deny", message: expect.stringContaining("正文已截断") });
+});
+
+it("名单内的飞书站点按通用规则判定，在场也要问时创建审批并保留脱敏审计", async () => {
+  const { app, bridge, judge, poll } = fixture();
+  const host = "tenant.larkoffice.com";
+  bridge.hello({ ...bridge.list()[0]!, sites: [host] });
+  void poll();
+  const req = { url: `https://${host}/write?private=query-secret`, presence: true };
+  expect(await judge(req)).toMatchObject({ decision: "allow", reason: "presence" });
+  saveOperationRules(app, [{ id: "confirm", revision: 1, enabled: true, match: { kind: "http", source: "browser", host },
+    action: "approve", whenPresent: "ask" }]);
+  expect(await judge({ ...req, method: "GET" })).toMatchObject({ decision: "allow" });
+  const decision = await judge(req);
+  expect(decision).toMatchObject({ decision: "pending", reason: "rule", askId: expect.any(String) });
+  expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, method: "POST", host, path: "/write" }]);
+  await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+  expect(await judge({ ...req, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+  const audit = JSON.stringify(all(app.db, "select * from audit_events where action='browser.judge'"));
+  expect(audit).toContain("desk");
+  expect(audit).not.toMatch(/query-secret|body-secret/);
+});
+it("批准一次只放行原来的请求一次；拒绝后不重新发卡", async () => {
+  const { app, judge } = fixture();
+  const { askId } = await judge();
+  expect(browserPending(app, "desk").pending).toMatchObject([{ askId, method: "POST", host: "shop.example.test", path: "/pay", runId: null }]);
+  expect(browserPending(app, "other").pending).toEqual([]);
+  await answerAsk(app, askId!, { by: "owner", approved: true, choice: 0 });
+  expect(browserPending(app, "desk").pending).toEqual([]);
+  expect(await judge({ askId, body: "{}" })).toMatchObject({ decision: "deny" });
+  expect(await judge({ askId })).toMatchObject({ decision: "allow", reason: "approval" });
+  expect(await judge({ askId })).toMatchObject({ decision: "deny" });
+  const next = await judge();
+  expect(next.decision).toBe("pending");
+  await answerAsk(app, next.askId!, { by: "owner", approved: false });
+  expect(await judge({ askId: next.askId })).toMatchObject({ decision: "deny" });
+});
+it("记住的规则只开给本人的浏览器、这个方法和路径", async () => {
+  const { app, judge } = fixture();
+  const { askId } = await judge();
+  await answerAsk(app, askId!, { by: "owner", approved: true, choice: 1 });
+  expect(app.config.security.operationRules[0]).toMatchObject({ action: "allow", scope: { members: ["owner"] },
+    match: { kind: "http", source: "browser", methods: ["POST"], host: "shop.example.test", pathRegex: "^/pay$" } });
+  expect(await judge({ askId })).toMatchObject({ decision: "allow" });
+  expect(await judge()).toMatchObject({ decision: "allow", reason: "rule" });
+  expect(await judge({ method: "DELETE" })).toMatchObject({ decision: "pending" });
+});
+it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
+  const { app, bridge, judge } = fixture();
+  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
+  bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:act"] });
+  const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "r1" }, "desk", "act", { steps: [] }, 3);
+  const { taskId } = (await bridge.poll("desk", false)).tasks[0]!;
+  const progress = { stoppedAt: "save", steps: [{ id: "edit", ok: true }] };
+  const pending = await judge({ taskId, runId: "r1", progress });
+  expect(await tool).toMatchObject({ askId: pending.askId, ok: false, result: { ...progress, reason: "pending" } });
+  expect(await judge({ taskId, runId: "other" })).toMatchObject({ decision: "deny" });
+  const waiting = bridge.wait("r1", taskId);
+  app.emit({ type: "run", runId: "r1", status: "cancelled" });
+  expect(await waiting).toMatchObject({ ok: false, error: expect.stringContaining("运行已结束") });
+  expect(await bridge.wait("r1", taskId)).toMatchObject({ error: expect.stringContaining("本轮没有") });
+  expect(browserPending(app, "desk").pending).toHaveLength(0);
+  expect(await judge({ taskId, askId: pending.askId })).toMatchObject({ decision: "deny" });
+});
+it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手可领取 %s 的最终结果", async scenario => {
+  const { startServer } = await import("../src/server/http.ts");
+  const { createApiToken } = await import("../src/core/users.ts");
+  const { app, bridge } = fixture();
+  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());
+  const server = await startServer(app, { port: 0, quiet: true });
+  const headers = { authorization: "Bearer " + createApiToken(app, "owner") };
+  const get = (path: string) => server.inject({ url: "/api/browser/bridge/" + path, headers });
+  const post = (path: string, payload: object) => server.inject({ url: "/api/" + path, method: "POST", headers, payload });
+  try {
+    expect((await get("watch")).json()).toEqual({ revision: expect.any(String), watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
+    const ctx: ToolContext = { app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
+    bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:fetch", "bridge-v1:act"] });
+    const target = { url: "https://shop.example.test/orders", tabId: 42 };
+    const steps = [{ id: "save", description: "保存", action: "click" }, { id: "summary", description: "读取摘要", action: "extract" }];
+    const tool = scenario === "act" ? callTool(ctx, "browser_act", { ...target, steps })
+      : callTool(ctx, "browser_fetch", { ...target, path: "/orders", method: "PUT" });
+    const [task] = (await get("poll?browser=desk&presence=0")).json().tasks;
+    const request = { browserId: "desk", runId: "turn", taskId: task.taskId, url: "https://shop.example.test/orders", method: "PUT", presence: false };
+    const hold = (await post("browser/bridge/judge", request)).json();
+    expect(hold).toMatchObject({ decision: "pending", askId: expect.any(String) });
+    const first = JSON.parse((await tool).text.split("\n").at(-1)!);
+    expect(first).toMatchObject({ askId: hold.askId, taskId: task.taskId, result: { reason: "pending" } });
+    const args = { taskId: first.taskId };
+    expect((await callTool({ ...ctx, runId: "other" }, "browser_wait", args)).text).toContain("本轮没有");
+    const waiting = scenario === "fetch" ? callTool(ctx, "browser_wait", args) : undefined;
+    expect((await get("pending?browser=desk")).json().pending).toMatchObject([{ runId: "turn", askId: hold.askId }]);
+    expect((await post("asks/" + hold.askId + "/answer", { approved: true, choice: 0 })).statusCode).toBe(200);
+    expect((await post("browser/bridge/judge", { ...request, askId: hold.askId })).json()).toMatchObject({ decision: "allow", reason: "approval" });
+    const final = scenario === "failed" ? { ok: false, error: "执行时标签页已关闭" } : scenario === "act"
+      ? { ok: true, result: { steps: [{ id: "save", ok: true }, { id: "summary", ok: true, data: { count: 3 } }] } }
+      : { ok: true, result: { status: 201, text: "订单已保存" } };
+    expect((await post("browser/bridge/result", { taskId: task.taskId, ...final })).statusCode).toBe(200);
+    const received = await (waiting ?? callTool(ctx, "browser_wait", args));
+    expect(received.text).toContain("外来材料");
+    expect(JSON.parse(received.text.split("\n").at(-1)!)).toMatchObject(final);
+  } finally { await server.close(); }
+});

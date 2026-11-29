@@ -5,6 +5,21 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 名单内的飞书网页按通用写请求规则审批（2026-11-29）
+
+从 `src/remote/browser-bridge-gate.ts` 的 `judgeBrowser` 读起。本人将飞书主机加入扩展名单后，可以用网页登录操作。宿主按通用规则处理写请求，主机设为“在场也要问”时也会向在场的本人发审批卡片。扩展从 watch 读取操作规则和写方法。
+
+## 保存其他操作规则时保留在场审批（2026-11-29）
+
+从 `src/server/http.ts` 的操作规则 PUT 接口读起。旧客户端保存整份规则时，已有 HTTP 规则保留“在场也要问”。客户端可显式传 `whenPresent: "default"` 恢复默认。
+
+## 提问标签页导航后的默认目标（2026-11-29）
+
+从 `src/remote/browser-tools.ts` 的 `perform` 读起。助手省略地址时，宿主按提问的浏览器和标签页编号查当前站点；跳到另一允许站点后可以直接继续读页或发同源请求。
+
+## 浏览器审批后的执行结果（2026-11-29）
+
+从 `src/remote/browser-bridge.ts` 的 `hold` 和 `wait` 读起。首次挂起交回审批号与任务号。扩展执行后，同一轮助手用任务号领取最终响应、后续步骤或失败原因；结束运行时清理。
 ## Chrome 扩展的「诊断」页和管理页（2026-11-29）
 
 - **诊断页**：侧边栏第三页（id `diagnostic`，`chrome/src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`）跟着当前标签页，导航角标是这一页攒的条数；同一处报错合成一条带 ×N，点开看调用栈和出错处前后几行，条目可去掉、撤销，发送时重取快照（含截图）再剔掉去掉的。纯函数在 `chrome/src/shared/diagnostic-view.ts`。后台补了两处：摘要带 `siteGranted`，`omem-diag:snapshot` 可带 `screenshot: false`（列条目时不占截图配额）。
@@ -26,6 +41,12 @@ updated: 2026-11-29
 - **侧边栏**：不再引 `panel.css`。壳从上到下是连接行（空间是行内下拉，「演示」按钮挪到这里）、演示横幅、「这一页」、六格导航（`SideNav.vue`，不到六页按六格宽度靠左排）、当前页；「选择」「录制」两页和连接管理换成新组件，原生控件清零，输入框和按钮固定在底部。
 - **这一页**：侧边栏开着时经长连接 `omem-here:side` 告诉后台窗口和连接，`background/context-service.ts` 在当前网页停留 3 秒后查 `POST /api/browser/context`，规范化地址 15 分钟缓存在 `chrome.storage.session`。纯函数在 `shared/page-context.ts`；e2e `chrome/e2e/here.e2e.test.ts` 用假 omem。
 - **截图**：`chrome/scripts/shots.mjs` 起假 omem、在 e2e 测试页上真的选元素和录制，截侧边栏 320 / 400 宽各状态和组件一览，用 `scripts/overflow-check.ts` 检查溢出，有就失败（`--report-only` 只报告）。设计和与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 10、11 节。
+
+## 本人浏览器的服务端通道与审批（2026-11-29）
+
+- **运行与工具**：从 `src/remote/browser-bridge.ts` 看轮询、按页排队与运行取消。`browser-tools.ts` 将本轮提问的标签页作为默认目标。
+- **写请求**：从 `browser-bridge-gate.ts` 看在场心跳和审计。审批使用原有操作规则与卡片，按 askId 核销。扩展所需字段在 `docs/v2/browser-extension.md` 第三节。
+
 ## Chrome 录制补采状态回包前的首屏 fetch（2026-11-29）
 
 - **修复**：fetch 在新文档状态待确认时也保留正文。fetch / XHR 共用握手队列和录制区间筛选，确认开启才上报，关闭、超时和停止统一清理。

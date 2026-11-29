@@ -13,7 +13,7 @@ import type { ToolContext } from "./tools.ts";
 export type HttpSource = NonNullable<Extract<OperationRule["match"], { kind: "http" }>["source"]>;
 export type Operation =
   | { kind: "command"; executable: string; argv?: string[]; cwd?: string }
-  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; tunnel?: boolean }
+  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; tunnel?: boolean }
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
 export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null };
@@ -118,8 +118,10 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
     if (m.source && m.source !== op.source) return false;
     if (!hostMatches(m.host,u.hostname)) return false;
     if (op.tunnel && (m.methods || m.pathRegex || m.body)) return undefined;
-    return (!m.methods || m.methods.some(v => v.toUpperCase() === op.method.toUpperCase())) &&
-      (!m.pathRegex || matches(m.pathRegex,u.pathname)) && (!m.body || jsonMatches(op.body,m.body));
+    if ((m.methods && !m.methods.some(v => v.toUpperCase() === op.method.toUpperCase())) ||
+        (m.pathRegex && !matches(m.pathRegex, u.pathname))) return false;
+    if (m.body && op.bodyTruncated) return undefined;
+    return !m.body || jsonMatches(op.body, m.body);
   }
   if (m.kind === "file" && op.kind === "file") return m.operations.includes(op.operation) && matches(m.pathRegex,op.path);
   if (m.kind === "tool" && op.kind === "tool") return (m.server ?? "omem") === (op.server ?? "omem") && m.name === op.name && (!m.args || m.args.every(p => jsonMatches(op.args,p)));

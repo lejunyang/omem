@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { loadConfig, saveConfig } from "../src/core/config.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
+import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { startServer } from "../src/server/http.ts";
@@ -46,6 +48,10 @@ it("protects owner routes, versions edits and preserves scoped rules through the
     const egress = {mode:"all-sandboxed",default:"approve",tunnelWhenUnsure:"deny",inspect:["*.example.org"],waitSeconds:20};
     expect((await server.inject({url:"/api/security/egress",method:"PUT",payload:egress})).json()).toEqual(egress);
     expect((await server.inject({url:"/api/security/egress"})).json()).toMatchObject({...egress,rootGenerated:false,runs:[],pending:[]});
+    const guarded = { id: "present", revision: 1, enabled: true, action: "approve", whenPresent: "ask",
+      match: { kind: "http", source: "browser", host: "example.org" } };
+    expect((await server.inject({ url, method: "PUT", payload: { rules: [guarded] } })).json().rules[0].whenPresent).toBe("ask");
+    expect((await server.inject({ url, method: "PUT", payload: { rules: [{ ...guarded, whenPresent: "allow" }] } })).statusCode).toBe(400);
     const http = { id: "web", revision: 1, enabled: true, action: "log", match: { kind: "http", host: "example.org" } };
     const command = { ...http, id: "cmd", action: "deny", scope: { spaces: ["sample"] }, match: { kind: "command", executable: "acme" } };
     const put = await server.inject({ url, method: "PUT", payload: { rules: [http, command] } });
@@ -64,4 +70,26 @@ it("protects owner routes, versions edits and preserves scoped rules through the
     await server.close();
     app.db.close();
   }
+});
+
+it("旧设置页保存其他规则仍保留在场审批，显式恢复默认后才按在场放行", async () => {
+  const app = testApp();
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const put = (rules: object[]) => server.inject({ url: "/api/security/operation-rules", method: "PUT", payload: { rules } });
+    const guarded = { id: "present", revision: 1, enabled: true, action: "approve", match: { kind: "http", host: "example.org" } };
+    const other = { id: "other", revision: 1, enabled: true, action: "deny", match: { kind: "http", host: "other.test" } };
+    const saved = (await put([{ ...guarded, whenPresent: "ask" }, other])).json().rules[0];
+    const edited = await put([{ ...other, title: "改了标题" }, guarded]);
+    expect(edited.json().rules[1]).toMatchObject({ id: "present", whenPresent: "ask", revision: saved.revision });
+    expect(loadConfig(app.home).security.operationRules[1]?.whenPresent).toBe("ask");
+
+    const bridge = browserBridge(app);
+    bridge.hello({ browserId: "desk", name: "Chrome", version: "1", sites: ["example.org"], capabilities: [] });
+    await bridge.poll("desk", true, AbortSignal.abort());
+    const request = { browserId: "desk", presence: true, method: "POST" as const, url: "https://example.org/edit" };
+    expect(await judgeBrowser(app, request)).toMatchObject({ decision: "pending" });
+    expect((await put([{ ...guarded, whenPresent: "default" }])).statusCode).toBe(200);
+    expect(await judgeBrowser(app, request)).toMatchObject({ decision: "allow", reason: "presence" });
+  } finally { await server.close(); }
 });

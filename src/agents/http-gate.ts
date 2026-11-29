@@ -1,3 +1,4 @@
+import type { OperationRule } from "../core/config.ts";
 import type { App } from "../core/app.ts";
 import { gateOperation, type Decision } from "./command-gate.ts";
 import { currentRules, digest, operationWho, ruleApplies } from "./operation-policy.ts";
@@ -19,7 +20,12 @@ export type HttpWatch = { host: string | null; methods: string[] | null };
  */
 export function httpWatch(app: App, ctx: ToolContext): { revision: string; watch: HttpWatch[] } {
   const who = operationWho(ctx);
-  const rules = currentRules(app).filter((r) => r.match.kind === "http" && (!r.match.source || r.match.source === "browser") && r.action !== "allow" && ruleApplies(r, who));
+  return browserRuleWatch(app, r => ruleApplies(r, who));
+}
+
+export function browserRuleWatch(app: App, applies: (r: OperationRule) => boolean) {
+  const rules = currentRules(app).filter(r => r.enabled && r.match.kind === "http" &&
+    (!r.match.source || r.match.source === "browser") && r.action !== "allow" && applies(r));
   const seen = new Set<string>();
   const watch: HttpWatch[] = [];
   for (const r of rules) {

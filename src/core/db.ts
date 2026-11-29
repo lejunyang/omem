@@ -2668,6 +2668,12 @@ export const migrations: readonly string[] = [
    );
    create index mock_proposals_set on mock_proposals(set_id,status,id);`,
   `create index spaces_with_mock_sites on spaces(id) where json_type(settings,'$.sites')='array';`,
+  `create index asks_browser_pending on asks(json_extract(context,'$.browser.browserId'),created_at)
+    where status='pending' and json_type(context,'$.browser')='object';`,
+  `create index sources_lark_doc_origin on sources(substr(uri, 1, instr(substr(uri, 9), '/') + 7))
+    where kind='doc' and deleted_at is null and json_extract(meta,'$.via')='lark-cli'
+    and (uri glob 'https://*/*' or uri glob 'http://*/*');`,
+  `drop index if exists sources_lark_doc_origin;`,
 ];
 
 export type Db = DatabaseSync;

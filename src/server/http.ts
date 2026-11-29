@@ -52,6 +52,7 @@ import { attachPreviewUpgrade, registerPreviewRoutes } from "./preview-http.ts";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../items/providers.ts";
 import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
+import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerSiteRoutes } from "../mocks/sites.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
@@ -567,7 +568,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/security/operation-rules", async () => rulesView());
   server.put("/api/security/operation-rules", async (req) => {
     const b = q(z.object({ rules: operationRulesSchema }), req.body);
-    saveOperationRules(app, b.rules);
+    // Older settings clients rebuild every rule and omit the presence setting.
+    const askWhenPresent = new Set(currentRules(app).filter(r => r.whenPresent === "ask").map(r => r.id));
+    saveOperationRules(app, b.rules.map(rule =>
+      rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id)
+        ? { ...rule, whenPresent: "ask" } : rule));
     commandGateDir(app);
     audit(app, who(req), "operation.rules", "security", { count: b.rules.length });
     return rulesView();
@@ -2143,6 +2148,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
   registerMockRoutes(server, app, who);
+  registerBrowserBridge(server, app);
   registerSiteRoutes(server, app, who);
   registerMockAssistRoute(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).

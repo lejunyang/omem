@@ -10,7 +10,7 @@ export type Section = keyof typeof sectionNames;
 export const sections = Object.keys(sectionNames) as Section[];
 export const settingSections = {
   host: "system", port: "system", token: "security", webUrl: "channels", https: "system",
-  plugins: "ai", remoteGrants: "channels", shares: "channels", auth: "members", timezone: "assistant",
+  browserBridge: "channels", plugins: "ai", remoteGrants: "channels", shares: "channels", auth: "members", timezone: "assistant",
   language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai",
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
@@ -36,6 +36,7 @@ export const ownerControls: Record<string, string[]> = {
     "GET /api/lark/doubao-send",
     "POST /api/lark/doubao-send/test",
   ],
+  "browserBridge": [],
   "lark.commands": [],
   "lark.invite": [],
   "lark.guests": [],

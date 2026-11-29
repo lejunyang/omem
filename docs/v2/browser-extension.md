@@ -126,12 +126,39 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 ### 通道
 
-扩展主动连 omem，omem 不需要能连到这台电脑。
+宿主已实现内存通道。扩展主动登记、领任务、上交结果；服务重启后重新登记。扩展执行器、侧边栏及回放另行实现。
 
-- **登记**：`POST /api/browser/bridge/hello`，带浏览器 id（扩展首次生成后存着）、名字、扩展版本、允许操作的站点模式。不上报 cookie，不上报全部标签页。
-- **领任务**：`GET /api/browser/bridge/poll?browser=<id>`，omem 最多挂 25 秒，有任务就返回。service worker 靠 `chrome.alarms` 每 30 秒叫醒续上；侧边栏开着时由侧边栏页面保持轮询。
-- **交结果**：`POST /api/browser/bridge/result`。
-- **权限**：三个接口先只给本人。omem 这边在 `src/remote/browser-bridge.ts`，内存里记在线的浏览器和排队的任务，任务带运行 id，运行结束时没领走的作废。
+#### 扩展调用约定
+
+下表的短路径以 `/api/browser/bridge` 开头。六个接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
+
+| 接口 | 请求 | 返回与客户端行为 |
+| --- | --- | --- |
+| POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch`（每项各写一个完整名字）。更新名单时重报。 |
+| GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
+| POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
+| GET watch | 无参数 | `{revision,watch:[{host,methods}],siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
+| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`，供助手看到挂起位置和已完成步骤。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
+| GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
+| POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
+| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
+
+**领到的任务**带 `{kind,taskId,runId,tabId?,args,expiresAt}`。expiresAt 是 Unix 毫秒，单次工具调用总时限由 `browserBridge.timeoutSeconds` 指定（默认 120 秒，范围 1–600）。宿主按页排队。取消包为 `{kind:"cancel",taskId,runId}`。先处理取消，再开始新任务；扩展同样须按实际页面串行，自己的计时器到期也要停。
+
+| kind | args | result 对象 |
+| --- | --- | --- |
+| tabs | `{}` | `{tabs:[{tabId,title,url,active}]}`，只返回名单上的标签页。 |
+| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。start、limit 和 nextStart 是正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的结果。 |
+| act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
+| fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
+
+**执行前**核对标签页当前 origin。扩展每一步、每个目标页和重定向都重新检查自己的名单；fetch 固定同源，忽略任何授予跨源或提供凭据的页面内容。拦截必须先于可能触发请求的步骤。执行器要覆盖页面自己的请求和表单提交，覆盖不了就停止该操作并说明原因。
+
+**审批往返**只在 allow 时发送挂起的原请求一次。deny、取消、过期、失联都停止发送。pending 时保存请求和 askId，继续 poll；工具向助手返回 askId、taskId 和已有进度。收到回答后，带原字段、askId 和当下的 presence 再调 judge。此时重新核对规则和一次性授权。丢失原请求、任务结束或扩展重启后丢弃挂起请求。侧栏正在审批时也可用 askId 查现有提问。任务仍有效时，执行完毕或中途失败都向 result 提交完整执行结果。助手在原运行用 browser_wait(taskId) 领取，扩展先交回的结果也保留到领取或运行结束。
+
+**在场**按第四节三项条件逐请求计算。poll 报告本人在场后只有 30 秒有效，judge 还须对当前操作页报 true。后台页一律报 false。在场变化时及时续报。
+
+**上交前**沿用录制遮盖规则处理地址、响应、候选及截图中的敏感内容。正文和其余结构化字段各限 UTF-8 200,000 字节，PNG 截图以纯 base64 传，解码上限 3 MiB。过大的结构化结果退为 `jsonPrefix`，超限截图整张省略并标记。扩展应在本地先限长，result 请求体上限 8 MiB。
 
 ### 工具
 
@@ -142,7 +169,8 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | `browser_tabs` | 列在线的浏览器，和其中允许站点上开着的标签页（标题、地址） |
 | `browser_read` | 读一个标签页：正文文字、按选择器取的结构化数据、可选的可视区截图 |
 | `browser_act` | 在一个标签页里执行一串步骤（见下） |
-| `browser_replay` | 照技能里存的固定步骤回放，对不上时停下把现场交回（见「固定步骤直接回放」） |
+| `browser_wait` | 用首次挂起时的 taskId 领取扩展最终响应、步骤结果或失败原因。每次等 15 秒，仍在执行或等审批时可续等至原任务到期。 |
+| `browser_replay` | 下一件交办：照技能里存的固定步骤回放，对不上时停下把现场交回（见「固定步骤直接回放」） |
 | `browser_fetch` | 在某个站点的页面里发一个同源请求，带着页面的登录（第四期） |
 
 步骤是工具和扩展之间的约定：
@@ -169,7 +197,7 @@ interface ActuatorStep {
 - **CDP**：跨域 iframe、文件选择框、拖拽这些内容脚本做不了的，CDP 关着时回答“需要开启 CDP 增强”，不自动打开。
 - **读到的内容是材料**：页面文字交回时照 `src/sources/guard.ts` 加注入标记。
 
-### 固定步骤直接回放，对不上时助手接手
+### 固定步骤直接回放，对不上时助手接手（后续）
 
 2026-11-14 去掉过回放（[remote.md](remote.md)「回放」），因为录的多是每次内容不同的操作，照搬没有用。这里分两种情况：
 
@@ -213,9 +241,9 @@ interface ActuatorStep {
 
 点击和填写本身没有后果，有后果的是它引起的写请求。逐次审批点击和填写等于没有自动化，所以闸门放在请求上。
 
-- **从不审批的**：读页面、点击、填写、翻页、GET 请求。
+- **从不审批的**：读页面、点击、填写、翻页、GET 和 HEAD 请求。
 - **要判定的**：写请求（POST、PUT、PATCH、DELETE）。助手操作的标签页里，页面钩子把写请求先挂住，问过再放；表单提交由内容脚本拦下。`browser_fetch` 发的写请求同样判定。
-- **判定用操作规则**：omem 这边过 `gateOperation`，用未限定来源或 `source: browser` 的 HTTP 规则，和 aad 开的浏览器是同一套（[command-gate.md](command-gate.md)「网页请求」）。扩展按 omem 给的清单只挂住可能要问的主机和方法，其余不耽误。
+- **判定用操作规则**：omem 这边过 `gateOperation`，用未限定来源或 `source: browser` 的 HTTP 规则，和 aad 开的浏览器是同一套（[command-gate.md](command-gate.md)「网页请求」）。扩展挂住名单内所有写方法；没有规则时也要判定。
 
 ### 本人在不在场
 
@@ -228,21 +256,21 @@ interface ActuatorStep {
 
 “见过的”指三种：
 
-- **技能里录下来的**：保存带步骤的技能时，列出它会调的写接口，本人批一次，之后照这个技能回放不再问（存成只对这个技能生效的放行规则）。
+- **技能里录下来的（后续）**：保存带步骤的技能时，列出它会调的写接口，本人批一次，之后照这个技能回放不再问（存成只对这个技能生效的放行规则）。
 - **批准时选了“以后不再审批”的**。
 - **本人写了放行规则的**。
 
 固定流程第一次之后就能无人值守，助手临场要调一个新的写接口时才找本人。在场是扩展报给 omem 的，一次运行中途本人离开（锁屏、切走），从下一个写请求起按不在场算。每次放行在审计里记明是哪一种。
 
-用 GET 做写操作的接口认不出来，要本人给它单独写规则。
+GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 
 ### 其余的边界
 
-- **飞书网页不特殊对待**：飞书域名和别的站点一样，本人加进名单才会被碰，读放行，写请求按上面的规则判定。这意味着名单里有飞书域名时，助手能在飞书网页上以本人的登录做写操作（包括网页版里发消息），所以根目录 `AGENTS.md`「渠道」里“以本人身份写飞书只有这几处”的清单要加上这一条。想让飞书域名下的写请求每次都问，加一条主机是飞书域名、标了“在场也要问”的规则即可。
+- **飞书网页不特殊对待**：飞书域名和别的站点一样，本人加进名单才会被碰，读放行，写请求按上面的规则判定。名单里有飞书域名时，助手能在飞书网页上以本人的登录做写操作（包括网页版里发消息）。根目录 `AGENTS.md`「渠道」列出了这项例外。想让飞书域名下的写请求每次都问，加一条主机是飞书域名、标了“在场也要问”的审批规则即可。
 - **交回前遮盖**：响应和页面内容在扩展里按录制的规则遮一遍再交给 omem，cookie、令牌不出浏览器。
 - **留痕**：每次借用写 `audit_events`（哪次运行、哪个浏览器、方法、主机、路径、判定），「操作」页留最近的记录。
 
-成员的浏览器、多台浏览器之间怎么选，放到这一期做完以后再定。上线时在根目录 `AGENTS.md` 的「渠道」后面补一段，写明这条路径的范围、站点名单和写请求的判定。
+通道只认本人的令牌。有多台在线浏览器时，优先取提问来源；其他情况由助手从 browser_tabs 的结果指定 browserId。
 
 ## 五、盯住页面上的一块
 

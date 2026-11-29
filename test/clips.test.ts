@@ -1,7 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { waitForRun } from "../src/agents/runs.ts";
 import { one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
@@ -15,7 +16,10 @@ import { imageExt } from "../src/sources/clips.ts";
  */
 describe("clips", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-clips-"));
-  writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
+  const prompts = join(home, "prompts.jsonl");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true },
+    agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath,
+      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts } }] } }));
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
@@ -67,6 +71,17 @@ describe("clips", async () => {
     const message = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user'", body.conversationId);
     expect(message?.text).toContain("这个按钮的颜色和设计稿不一致吗？");
     expect(message?.text).toContain("omem-file:");
+  });
+
+  it("from the owner's tab carries its redacted context into the prompt", async () => {
+    const response = await post({ mode: "ask", space: "proj-a", text: "读这一页",
+      browser: { id: "desk", tabId: 42, title: "订单页", url: "https://shop.example.test/?token=secret-example" } }, createApiToken(app, "owner"));
+    expect(response.status).toBe(200);
+    const { runId } = await response.json() as { runId: string };
+    expect((await waitForRun(app, runId)).status).toBe("done");
+    const turns = readFileSync(prompts, "utf8").trim().split("\n").map(s => JSON.parse(s) as string);
+    expect(turns.some(s => s.includes("本轮浏览器工具默认使用") && s.includes("订单页"))).toBe(true);
+    expect(turns.join("\n")).not.toContain("secret-example");
   });
 
   it("refuses a space the person cannot write and data that is not an image", async () => {
