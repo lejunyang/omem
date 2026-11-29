@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { browserSitesSchema } from "../mocks/site-settings.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -101,8 +102,23 @@ export function createSpace(
   return getSpace(app, id);
 }
 
+/** A site can point to this repository or a repository under this business space. */
+export function siteRepository(app: App, space: Space, repoId?: string | null) {
+  if (!repoId) return space.kind === "repo" ? space.id : null;
+  const repo = findSpace(app, repoId);
+  if (repo?.kind !== "repo" || (repo.id !== space.id && repo.parentId !== space.id))
+    throw new HttpError(400, "请选择这个空间的仓库");
+  return repo.id;
+}
+
 export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "name" | "description" | "settings" | "rootPath">>) {
   const s = getSpace(app, id);
+  if (patch.settings && "sites" in patch.settings && JSON.stringify(patch.settings.sites) !== JSON.stringify(s.settings.sites)) {
+    const parsed = browserSitesSchema.safeParse(patch.settings.sites);
+    if (!parsed.success) throw new HttpError(400, `站点设置有误：${parsed.error.issues[0].message}`);
+    for (const site of parsed.data) siteRepository(app, s, site.repo);
+    patch = { ...patch, settings: { ...patch.settings, sites: parsed.data } };
+  }
   run(
     app.db,
     "update spaces set name=?, description=?, settings=?, root_path=?, updated_at=? where id=?",
