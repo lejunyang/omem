@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import type { WatchOutcome } from "../shared/watch-messages";
-import { WATCH_MAX_TASKS, type WatchPatch, type WatchTask } from "../shared/watch-task";
+import { WATCH_MAX_TASKS, type ElsewhereWatch, type WatchPatch, type WatchTask } from "../shared/watch-task";
 import { confirmDialog } from "../shared/ui/dialog";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiEmpty from "../shared/ui/UiEmpty.vue";
@@ -17,15 +17,18 @@ import WatchItem from "./WatchItem.vue";
 // 分“这一页上的”和“别的页面”，一个任务一张卡（WatchItem）；数据、跟着标签页走、页面上的标记在 use-watch.ts。
 // 变了以后由 omem 那边的规则判断要不要通知本人：每张卡上的「规则」链到 omem 规则页上那条规则（改怎么通知）。
 // 导航角标：有失效、没权限这类要处理的用提醒色的数，否则这一页上有任务时一个蓝点。
+// omem 上有、这台浏览器没有的（别的浏览器建的）按地址一样分组，标出来、只读，给「也在这台浏览器上盯」。
+
+type AnyTask = WatchTask | ElsewhereWatch;
 
 const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
 const emit = defineEmits<{ status: [status: PageStatus] }>();
 const { status: omemStatus, active: omemActive } = props.omem;
 
 const watchData = useWatch();
-const { groups, tasks, loaded, error, now, focus, grantOrigin, navStatus, target } = watchData;
+const { groups, tasks, elsewhere, loaded, error, now, focus, grantOrigin, navStatus, target } = watchData;
 const busy = reactive<Record<string, boolean>>({});
-const results = reactive<Record<string, { outcome?: WatchOutcome; changed: boolean; error?: string } | null>>({});
+const results = reactive<Record<string, { outcome?: WatchOutcome; changed: boolean; error?: string; note?: string } | null>>({});
 const notice = ref("");
 const focusedId = ref<string | null>(null);
 const timers = new Map<string, number>();
@@ -34,10 +37,10 @@ watch(navStatus, (status) => emit("status", status), { immediate: true });
 
 // 点了页面上的胶囊、提示上的“去侧边栏看”：定位到那一条，闪两秒
 watch(
-  () => [focus.value?.at, tasks.value.length] as const,
+  () => [focus.value?.at, tasks.value.length, elsewhere.value.length] as const,
   async () => {
     const id = focus.value?.id;
-    if (!id || !tasks.value.some((task) => task.id === id)) return;
+    if (!id || ![...tasks.value, ...elsewhere.value].some((task) => task.id === id)) return;
     focus.value = null;
     focusedId.value = null;
     await nextTick();
@@ -54,8 +57,10 @@ const offlineText = computed(() => {
 });
 const grantHost = computed(() => (grantOrigin.value ? grantOrigin.value.replace(/^https?:\/\//, "").replace(/\/\*$/, "") : ""));
 const total = computed(() => tasks.value.length);
+/** 空状态只看本地和别处的都没有：只有别处的时也要列出来 */
+const shownTotal = computed(() => tasks.value.length + elsewhere.value.length);
 
-function ruleHref(task: WatchTask): string | null {
+function ruleHref(task: AnyTask): string | null {
   return task.ruleId ? props.omem.webUrl(`/rules?id=${encodeURIComponent(task.ruleId)}`) : null;
 }
 
@@ -73,13 +78,13 @@ async function run(id: string, action: () => Promise<void>): Promise<void> {
   }
 }
 
-function showResult(id: string, result: { outcome?: WatchOutcome; changed: boolean; error?: string }): void {
+function showResult(id: string, result: { outcome?: WatchOutcome; changed: boolean; error?: string; note?: string }): void {
   results[id] = result;
   window.clearTimeout(timers.get(id));
   timers.set(id, window.setTimeout(() => (results[id] = null), 6000));
 }
 
-function check(task: WatchTask): void {
+function check(task: AnyTask): void {
   void run(task.id, async () => {
     try {
       const before = task.lastChangedAt;
@@ -91,15 +96,15 @@ function check(task: WatchTask): void {
   });
 }
 
-function pause(task: WatchTask, paused: boolean): void {
+function pause(task: AnyTask, paused: boolean): void {
   void run(task.id, () => watchData.setPaused(task.id, paused));
 }
 
-function save(task: WatchTask, patch: WatchPatch): void {
+function save(task: AnyTask, patch: WatchPatch): void {
   void run(task.id, () => watchData.update(task.id, patch));
 }
 
-async function remove(task: WatchTask): Promise<void> {
+async function remove(task: AnyTask): Promise<void> {
   const ok = await confirmDialog("删掉这个盯住？", {
     message: `「${task.condition}」：扩展不再看这一块，omem 里对应的规则也一起删掉。`,
     okText: "删除",
@@ -108,16 +113,26 @@ async function remove(task: WatchTask): Promise<void> {
   if (ok) await run(task.id, () => watchData.remove(task.id));
 }
 
-function highlight(task: WatchTask): void {
+function highlight(task: AnyTask): void {
   void run(task.id, () => watchData.highlight(task));
 }
 
-function relocate(task: WatchTask): void {
+function relocate(task: AnyTask): void {
   void run(task.id, () => watchData.relocate(task));
 }
 
-function grant(task: WatchTask): void {
+function grant(task: AnyTask): void {
   void watchData.grant(originOf(task.url));
+}
+
+/** 也在这台浏览器上盯：找不到那一块时转成在页面上重新选，告诉本人去页面上选 */
+function adopt(task: AnyTask): void {
+  if (!("elsewhere" in task)) return;
+  void run(task.id, async () => {
+    const done = await watchData.adopt(task);
+    if (done === "pick") showResult(task.id, { changed: false, note: "在页面上选好要盯的那一块，选好就在这台浏览器上接着盯" });
+    else showResult(task.id, { changed: false, note: "已经接手：这台浏览器也会按间隔看这一块" });
+  });
 }
 
 function openAdmin(): void {
@@ -153,13 +168,13 @@ async function startPick(): Promise<void> {
       <UiNotice v-if="notice" tone="danger" class="side-notice" data-testid="watch-notice">{{ notice }}</UiNotice>
 
       <UiSkeleton v-if="!loaded" kind="row" :count="3" label="正在读盯住的内容" />
-      <UiEmpty v-else-if="error && !total" icon="warn" title="读不到盯住的内容">
+      <UiEmpty v-else-if="error && !shownTotal" icon="warn" title="读不到盯住的内容">
         {{ error }}
         <template #actions>
           <UiButton size="sm" @click="watchData.reload()">再读一次</UiButton>
         </template>
       </UiEmpty>
-      <UiEmpty v-else-if="!total" icon="watch" class="watch-empty" title="还没有盯住的内容" data-testid="watch-empty">
+      <UiEmpty v-else-if="!shownTotal" icon="watch" class="watch-empty" title="还没有盯住的内容" data-testid="watch-empty">
         在「选择」里选中一块，点「盯住这里」，写一句“变成什么样叫我”。扩展按间隔自己看，没变不打扰 omem；变了交给 omem 判断要不要通知你。
         <template #actions>
           <UiButton size="sm" variant="primary" :disabled="!target" data-testid="watch-start-pick" @click="startPick">去选一块</UiButton>
@@ -186,6 +201,7 @@ async function startPick(): Promise<void> {
               @highlight="highlight(task)"
               @relocate="relocate(task)"
               @grant="grant(task)"
+              @adopt="adopt(task)"
             />
           </ul>
         </section>
@@ -209,10 +225,12 @@ async function startPick(): Promise<void> {
               @highlight="highlight(task)"
               @relocate="relocate(task)"
               @grant="grant(task)"
+              @adopt="adopt(task)"
             />
           </ul>
         </section>
         <p class="watch-total">{{ total }} 个，最多 {{ WATCH_MAX_TASKS }} 个 · 页面关着时按每条的设置在后台开一下再关，或者跳过</p>
+        <p v-if="elsewhere.length" class="watch-total" data-testid="watch-elsewhere-note">另有 {{ elsewhere.length }} 个是另一台浏览器上建的，这台浏览器没在看；点「也在这台浏览器上盯」接手。</p>
         <p v-if="!connected && omemActive" class="watch-total">没连上 omem 时变化先存在扩展里，每条只留最新一次。</p>
       </template>
     </div>
@@ -344,7 +362,51 @@ async function startPick(): Promise<void> {
   background: none;
   cursor: pointer;
 }
+.watch-change-head > b {
+  flex: none;
+}
+.watch-change-head.is-static {
+  margin: 0;
+  cursor: default;
+}
+/* omem 后来怎么处理的：一行放不下就省略，整句在展开后的“omem 的判断”和悬停里 */
+.watch-verdict {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-verdict.is-ok {
+  color: var(--ok);
+}
+.watch-verdict.is-warn {
+  color: var(--warn);
+}
+.watch-verdict.is-danger {
+  color: var(--danger);
+}
+.watch-verdict.is-muted {
+  color: var(--muted);
+}
+.watch-reason {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.watch-elsewhere {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
 .watch-change-more {
+  flex: none;
   margin-left: auto;
   color: var(--accent);
   white-space: nowrap;

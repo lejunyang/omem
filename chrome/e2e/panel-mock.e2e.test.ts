@@ -30,5 +30,12 @@ describe("DevTools Mock 页 e2e", () => {
     // 流程某一步让哪个接口用哪个变体：都是下拉选的
     expect(result.flowBind).toContain("GET /api/items");
     expect(result.flowBind).toContain("真实");
+    // 流程状态的名字、维度取值的登录态档案：DevTools 里填了保存进集，侧边栏照着显示
+    expect(result.flowLabel).toBe("等提交");
+    expect(result.dimensionLogin).toBe("测试账号 A");
+    expect(result.sideFlow).toEqual(["等提交"]);
+    expect(result.sideLogin).toContain("要用登录态「测试账号 A」");
+    expect(result.sideLogin).toContain("账号类型「商家」");
+    expect(result.sideLoginButton).toBe(true);
   });
 });

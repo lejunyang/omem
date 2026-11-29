@@ -3,12 +3,17 @@ import { OmemError } from "./omem-client";
 
 export type MockEvent =
   | { type: "changed"; entity: "mock-set" | "space"; id: string; spaceId?: string }
-  | { type: "changed"; entity: "mock-proposal"; id: string; spaceId: string; proposalId: string; runId: string | null }
+  | { type: "changed"; entity: "mock-proposal"; id: string; spaceId: string; proposalId: string; runId: string | null; conversationId?: string | null }
+  /** 盯住任务的处理结果写好了（id 是任务 id）：不归 Mock 管，同一条订阅顺带转给「盯住」的后台去对账 */
+  | { type: "changed"; entity: "browser-watch"; id: string; spaceId?: string; eventId?: string }
   | { type: "run"; runId: string; status: string }
   | { type: "run-event"; runId: string; seq: number; event: { type: string; data: unknown; at: string } }
   | { type: "conversation"; conversationId: string };
 
-/** fetch 可以携带 Bearer。建立后再发 assist，避免漏掉预留集 id 的第一次提议。
+/**
+ * 扩展页面里唯一的一条 omem 事件订阅（SSE）：Mock 的集、提议、对话，加上「盯住」的处理结果（browser-watch）。
+ * 不为盯住另开一条：两边都是“侧边栏开着时要及时”，侧边栏关着时盯住靠下一次对账读回结果。
+ * fetch 可以携带 Bearer。建立后再发 assist，避免漏掉预留集 id 的第一次提议。
  * signal 由界面/后台在切换连接或关闭时中止；done 报告中断，供调用方重新订阅并刷新。
  */
 export async function subscribeMockEvents(endpoint: ResolvedEndpoint, onEvent: (event: MockEvent) => void, signal: AbortSignal) {
@@ -37,7 +42,7 @@ export async function subscribeMockEvents(endpoint: ResolvedEndpoint, onEvent: (
           const data = frame.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n");
           if (!data) continue;
           const event = JSON.parse(data);
-          if (event.type === "changed" ? ["mock-set", "mock-proposal", "space"].includes(event.entity)
+          if (event.type === "changed" ? ["mock-set", "mock-proposal", "space", "browser-watch"].includes(event.entity)
             : ["conversation", "run", "run-event"].includes(event.type)) onEvent(event);
         }
       }

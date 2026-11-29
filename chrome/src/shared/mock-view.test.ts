@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vitest";
 import type { MockContent } from "./mock-set";
 import type { MockSnapshot } from "./mock-sync-types";
+import { emptyChoices } from "./mock-session";
 import {
   countDraftChanges,
   exportFileName,
   flowChain,
+  flowStateLabel,
   groupInterfaces,
+  mockLoginProfiles,
   interfaceFromRequest,
   issueTarget,
   lineDiff,
@@ -178,5 +181,30 @@ describe("从请求建接口、导入导出", () => {
     expect(() => snapshotFromImport({ name: "a" })).toThrow(/站点/);
     expect(snapshotFromImport({ ...snap(), id: "ms1", revision: 4 })).toEqual(snap());
     expect(exportFileName("退款 改造/v2")).toBe("退款-改造-v2.mock.json");
+  });
+});
+
+describe("流程状态的名字和登录态档案", () => {
+  const content: MockContent = {
+    interfaces: [{ id: "api", label: "详情", match: { method: "GET", path: "/items" }, variants: [{ id: "a", label: "A" }] }],
+    dimensions: [{ id: "role", label: "账号类型", values: [
+      { id: "seller", label: "商家", variants: {}, loginProfile: "测试账号 A" },
+      { id: "agent", label: "代理商", variants: {}, loginProfile: "测试账号 B" }
+    ] }],
+    switches: [],
+    flows: [{ id: "submit", label: "提交", initial: "draft", states: [{ id: "draft", label: "草稿" }, { id: "review" }] }],
+    scenes: [{ id: "s", label: "代理商看列表", dimensions: { role: "agent" }, loginProfile: "测试账号 B" }]
+  };
+
+  test("状态有名字写名字，没有写 id；命中原因里也一样", () => {
+    expect(flowStateLabel(content.flows[0], "draft")).toBe("草稿");
+    expect(flowStateLabel(content.flows[0], "review")).toBe("review");
+    expect(reasonLabel({ kind: "flow", id: "submit", value: "draft" }, content)).toBe("流程 提交：草稿");
+  });
+
+  test("场景和选中的维度取值要用的登录态，同名只列一次", () => {
+    expect(mockLoginProfiles(content, { ...emptyChoices(), scene: "s", dimensions: { role: "agent" } })).toEqual([{ name: "测试账号 B", from: "场景「代理商看列表」" }]);
+    expect(mockLoginProfiles(content, { ...emptyChoices(), dimensions: { role: "seller" } })).toEqual([{ name: "测试账号 A", from: "账号类型「商家」" }]);
+    expect(mockLoginProfiles(content, emptyChoices())).toEqual([]);
   });
 });
