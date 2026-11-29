@@ -15,7 +15,29 @@ updated: 2026-11-30
 
 从 `chrome/src/shared/bridge-replay.ts`、`background/actuator-service.ts` 和 `background/bridge-gate.ts` 读起。扩展声明 bridge-v1:replay，复用步骤执行器执行宿主下发的后半段。逐步结果带 actionDone，预期按宿主正则核对。定位失败、歧义、登录和预期失败交回停止位置与遮盖的页面摘要。
 
-回放写请求带原 taskId、runId 和含页面摘要的 progress，审批沿用原闸门。worker 恢复只交中断现场，不重新执行。界面消息增加技能、完整步号与现场字段，侧边栏「操作」页由界面任务接入。扩展单测及宿主协议核对见 `bridge-replay.test.ts`、`actuator-replay.test.ts` 和 `test/browser-replay-extension.test.ts`。端到端从 `chrome/e2e/bridge-replay.e2e.test.ts` 和 `bridge-real.e2e.test.ts` 读起：真实宿主直接调用工具接口，核对技能批准、逐次审批、临场接手和续放，不启动 Agent。
+回放写请求带原 taskId、runId 和含页面摘要的 progress，审批沿用原闸门。worker 恢复只交中断现场，不重新执行。界面消息增加技能、完整步号与现场字段，侧边栏「操作」页已接入，按 kind、skill、startStep、totalSteps 显示技能名和完整步号。扩展单测及宿主协议核对见 `bridge-replay.test.ts`、`actuator-replay.test.ts` 和 `test/browser-replay-extension.test.ts`。端到端从 `chrome/e2e/bridge-replay.e2e.test.ts` 和 `bridge-real.e2e.test.ts` 读起：真实宿主直接调用工具接口，核对技能批准、逐次审批、临场接手和续放，不启动 Agent。
+
+## 扩展侧边栏的「操作」页：看着助手在本人的浏览器里做事（2026-11-30）
+
+- **行为**：侧边栏多了「操作」页（在诊断和盯住之间）：在不在场和三条依据、任务的步骤和进度、暂停 / 继续 / 停下、等批准的写请求（批准、拒绝、以后不再问，和飞书卡片同一个提问）、登录接管的继续、最近 50 条记录；功能没开、没连 omem、在重连、空闲各有样子。有事等本人时别的页顶上出横幅、导航和 popup 上有数；被操作的标签页顶上一个胶囊写第几步，可暂停、停下，不进截图。管理页「允许助手使用的站点」写真实状态、每个站点最近用过几次，能改这台浏览器的名字。
+- **入口**：从 `chrome/src/sidepanel/ActPanel.vue` 和 `shared/bridge-view.ts` 读起；壳的长连接在 `sidepanel/use-bridge.ts`；页面胶囊是 `background/agent-capsule-service.ts` 加 `inject/agent-capsule.ts`（消息 `omem-act:capsule`）。回放的 kind、skill、startStep、totalSteps 已由后台提供；界面在用、后台还没给的字段（记录的依据、待批准的请求内容）列在 `chrome/docs/changes/bridge/design.md`「界面接线」。
+- **回归**：`chrome/e2e/act-ui.e2e.test.ts`（假 omem 驱动真实通道）、`bridge-view.test.ts`；截图在 `chrome/scripts/shots-act.mjs`。
+
+## 成员贴码登录的文档区分（2026-11-30）
+
+从 `docs/v2/agent-accounts.md` 第 3 节和 `site/features/devices.md` 的成员 AI 小节读起。两处说明补齐贴码登录的提示方式：需要贴回授权码时不发授权卡，直接通知成员到「账号 → 我的 AI 账号」完成。后台模式仍先用下一项，等待模式仍保留原运行。
+
+## 成员后台授权与等待共用登录发起逻辑（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 beginBackendLogin 读起。后台授权提醒与等待授权共用凭据、插件和原生登录的选择、发卡判断及超时配置。需要贴回授权码的原生登录统一引导到账号页，meanwhile 继续尝试下一项，并沿用每天一次的提醒；wait 保留原运行等待。`test/member-ai.test.ts` 覆盖两种模式下不启动贴码登录、不发卡和账号页通知。
+
+## 成员 AI 顺序与后台授权（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 memberRunOrder / selectMemberRunAccount 读起。agents.members.order 逐项配置 own、owner、shared 及模型、强度；运行和对话共用实际账号的可用性检查。成员个人选择、明确指定、编码评审及本人选型沿用原规则。故障切换保持成员配置顺序。
+
+login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一项；kv 按成员、后端和本人时区日期去重，无飞书或发卡失败用账号页通知。授权只影响后续运行；wait 保留原轮等待和恢复。accounts.ts 的 owner 项只借已知且充足的本人额度，最近读取失败即使保留旧窗口也跳过，并遵守账号策略、隔离和凭据出借限制。test/member-ai.test.ts 用假 ACP、登录插件桩和假飞书覆盖。
+
+本人通过 GET/PUT /api/agent-accounts/members 完整读写 order / login，整页设置也返回并保存同一配置。src/auth/settings-sections.ts 的 ownerControls 统一登记权限；成员获授设置编辑权也不能改。list_ai_backends 的 memberAccount 标出成员自己的登录状态和顺序里的借用方式。接口从 src/server/agent-accounts-http.ts 读起；设置页需要接排序清单、模型强度、用途备注和登录策略，测试在 test/member-ai-settings.test.ts。
 
 ## Mock 内容增加状态名称和维度登录态档案（2026-11-30）
 

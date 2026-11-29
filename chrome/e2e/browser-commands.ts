@@ -15,6 +15,7 @@ import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
 import { watchBrowserCommands } from "./watch-browser-commands.ts";
 import { watchUiBrowserCommands } from "./watch-ui-browser-commands.ts";
+import { actUiBrowserCommands } from "./act-ui-browser-commands.ts";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
@@ -166,6 +167,7 @@ export const browserCommands = {
   ...hereBrowserCommands,
   ...watchBrowserCommands,
   ...watchUiBrowserCommands,
+  ...actUiBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
