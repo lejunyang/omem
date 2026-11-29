@@ -1,3 +1,10 @@
+---
+title: 2026-10-13 之后的变化
+summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
+kind: reference
+updated: 2026-11-29
+---
+
 ## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
 
 - **组件**：`chrome/src/shared/ui/` 一套组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），token 在 `tokens.css`，和 `web/src/styles.css` 同名同值，`tokens.test.ts` 比对两边。有逻辑的部分（键盘移动、弹层位置、胶囊规则、JSON 着色、差异折叠、对话框还焦点）是纯函数，配单元测试。组件一览 `chrome/src/ui-gallery.html` 不打进扩展。
@@ -23,13 +30,6 @@
 - **合并**：`source` 增加 `hook`，三来源先后均可合并，DevTools 正文优先；`responseMocked` 留在扩展本地。请求和正文计数同事务保存，worker 醒来按时间索引恢复最近 400 条。桥与后台各校验固定形状、限长 JSON，页面事件只当材料。
 - **从这里读**：`chrome/src/inject/page-hook.ts` → `hook-bodies.ts`、`page-bridge.ts` → `chrome/src/background/recording-service.ts`、`recording-network.ts` → `chrome/src/shared/recording.ts`、`recording-store.ts`。omem 只改 `src/remote/import.ts` 的来源枚举，测试 `test/remote-import.test.ts`。
 - **验证入口**：新增 hook-bodies、page-bridge、page-hook-protocol、recording-network、recording-service 单元测试；无头 Chromium 的录制、popup-mock、panel-network、pick-and-hook 共 13 项通过；包括解析 HTML 时的首批请求、worker 停止再唤醒、未录零 clone、Mock 和 Initiator。浏览器样本和边界见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
-
----
-title: 2026-10-13 之后的变化
-summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
-kind: reference
-updated: 2026-11-29
----
 
 ## Chrome 扩展的报错诊断后台和 clips 接口（2026-11-29）
 
