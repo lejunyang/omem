@@ -153,7 +153,7 @@ function openManagePage(): void {
         <template #sub><span data-testid="popup-mock-summary" :title="mock.summary.value">{{ mock.summary.value }}</span></template>
         <UiCheckbox
           switch
-          :model-value="mock.on.value"
+          :model-value="mock.on.value && !!mock.set.value"
           :disabled="!mock.loaded.value || mock.busy.value || !mock.set.value"
           aria-label="Mock 总开关"
           data-testid="popup-mock-toggle"
@@ -171,7 +171,7 @@ function openManagePage(): void {
             @change="(id) => mock.setScene(String(id))"
           />
           <div v-else class="pop-mock-none">
-            <span>这一页没有 Mock 集</span>
+            <span>在侧边栏把这一页的接口存成场景，或跟助手说要什么数据</span>
             <UiButton size="xs" data-testid="popup-mock-side" @click="openSide('mock')">去侧边栏</UiButton>
           </div>
           <p v-if="mock.error.value" class="pop-error" role="alert">{{ mock.error.value }}</p>
