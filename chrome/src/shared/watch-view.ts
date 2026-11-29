@@ -1,5 +1,5 @@
 import type { DiffLine } from "./ui/code";
-import type { WatchTask } from "./watch-task";
+import type { WatchResult, WatchTask } from "./watch-task";
 import type { WatchWeak } from "./watch-messages";
 
 // 「盯住」界面用的纯函数：侧边栏的「盯住」页、「这一页」的单子、popup 和页面上的标记共用。
@@ -89,6 +89,52 @@ export function watchNextLabel(task: Pick<WatchTask, "paused" | "state" | "inter
 /** 地址给人看：去掉协议和末尾斜杠 */
 export function watchShortUrl(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+// ---------- 变了以后怎样（omem 的处理结果） ----------
+
+/** 卡片上“10:32 变了 · …”后面那一句：命中没有、通知了没有、交给助手没有；tone 给颜色 */
+export interface WatchVerdict {
+  text: string;
+  tone: "ok" | "muted" | "warn" | "danger";
+  /** omem 给的一句理由（展开对比时整句显示）；没有时空串 */
+  reason: string;
+  /** 结果还没出来（还在判断、还没交给 omem） */
+  pending: boolean;
+}
+
+/** 一条结果怎么说（设计稿 side-watch：“命中，已通知你”） */
+export function watchVerdictOf(result: WatchResult): WatchVerdict {
+  const reason = result.reason;
+  if (result.status === "no_rule") return { text: "没有规则处理（规则已停）", tone: "warn", reason: "", pending: false };
+  if (result.status === "error") return { text: reason ? `处理出错：${reason}` : "处理出错", tone: "danger", reason, pending: false };
+  if (result.status === "skipped") return { text: reason ? `跳过了：${reason}` : "跳过了", tone: "muted", reason, pending: false };
+  if (result.matched === false) return { text: reason ? `没命中：${reason}` : "没命中", tone: "muted", reason, pending: false };
+  if (result.matched === null) return { text: reason ? `判断过了：${reason}` : "判断过了", tone: "muted", reason, pending: false };
+  const done = [result.notified ? "已通知你" : "", result.handedToAssistant ? (result.notified ? "也交给了助手" : "已交给助手") : ""].filter(Boolean);
+  return done.length
+    ? { text: `命中，${done.join("，")}`, tone: "ok", reason, pending: false }
+    : { text: "命中，但没有动作交出去", tone: "warn", reason, pending: false };
+}
+
+/** 结果是不是这一次变化的：有事件 id 就按 id 对；旧数据没有 id 时按上报的时间对（omem 存的就是扩展报的时间） */
+export function watchResultFits(result: WatchResult, change: { at: number; eventId?: string }): boolean {
+  return change.eventId ? result.eventId === change.eventId : Math.abs(result.changedAt - change.at) < 1000;
+}
+
+/**
+ * 最近一次变化后来怎样。本地有这次变化的：结果对得上才说结果，对不上就是还在判断（没连 omem 时是还没交出去）；
+ * 本地没有变化正文的（别的浏览器建的）：omem 有结果就说结果。都没有返回 null，卡片上不写这一句。
+ */
+export function watchVerdict(task: Pick<WatchTask, "lastChange" | "lastResult" | "state">): WatchVerdict | null {
+  const change = task.lastChange;
+  const result = task.lastResult;
+  if (change) {
+    if (result && watchResultFits(result, change)) return watchVerdictOf(result);
+    if (task.state === "offline" && !change.eventId) return { text: "还没交给 omem，连上以后补发", tone: "muted", reason: "", pending: true };
+    return { text: "还在判断", tone: "muted", reason: "", pending: true };
+  }
+  return result ? watchVerdictOf(result) : null;
 }
 
 // ---------- 新旧文字的差别 ----------

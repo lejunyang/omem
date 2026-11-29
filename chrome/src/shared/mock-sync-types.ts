@@ -44,6 +44,8 @@ export interface MockProposal {
   baseRevision: number;
   status: "pending" | "accepted" | "rejected";
   runId: string | null;
+  /** 提议属于哪一段 Mock 对话（assist 返回的 conversationId）；没有对话来源（外部 Agent 直接交的）时为 null */
+  conversationId: string | null;
   createdAt: string;
 }
 
@@ -53,7 +55,7 @@ export interface MockProposalPreview extends MockProposal {
   result: MockSnapshot;
 }
 
-export type MockDecision = Pick<MockProposal, "id" | "setId" | "runId"> & {
+export type MockDecision = Pick<MockProposal, "id" | "setId" | "runId" | "conversationId"> & {
   status: "accepted" | "rejected"; space: string; revision?: number;
 };
 
@@ -73,6 +75,8 @@ export interface MockAssistInput {
   sceneId?: string;
   setId?: string;
   space?: string;
+  /** true：这个人对这个集另起一段新对话（之后不带 fresh 的接着新的）；旧对话留在 omem 里 */
+  fresh?: boolean;
   samples: Array<{ method: string; url: string; status: number | null; contentType: string;
     requestBody?: string; responseBody?: string; truncated?: boolean }>;
   clues?: { scripts?: string[]; apiPaths?: string[] };

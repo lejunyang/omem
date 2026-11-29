@@ -486,10 +486,33 @@ try {
       console.log(`盯住页：建任务失败 ${error.message}`);
       return [];
     });
-    // 演示数据：第一条十点半变过一次（审核中 → 失败），第三条暂停，第四条连续三次找不到（失效）
-    await side.evaluate(async ([first, , third, fourth]) => {
-      const at = new Date();
-      at.setHours(10, 32, 0, 0);
+    // 演示数据：第一条十点半变过一次（审核中 → 失败，omem 判断命中、已通知），第三条暂停，第四条连续三次找不到（失效）；
+    // 另有一条是另一台浏览器建的（omem 上有、这台浏览器没有），也盯着退款页，上午变过一次、已交给助手
+    const changedAt = new Date();
+    changedAt.setHours(10, 32, 0, 0);
+    const resultAt = new Date(changedAt.getTime() + 40_000).toISOString();
+    const elsewhereAt = new Date();
+    elsewhereAt.setHours(9, 15, 0, 0);
+    const elsewhereRow = {
+      id: "elsewhere-1", url: refundUrl, label: "批量通过按钮", locator: { css: "#trigger" }, condition: "「批量通过」按钮变成不能点时提醒我，交给助手查一下原因",
+      intervalMinutes: 60, whenClosed: "open_background", baselineText: "", space: "refund", ruleId: "rule-elsewhere-1", paused: false, state: "ok",
+      lastCheckedAt: new Date(Date.now() - 8 * 60_000).toISOString(), lastChangedAt: elsewhereAt.toISOString(),
+      lastResult: { eventId: "event-demo-9", changedAt: elsewhereAt.toISOString(), at: new Date(elsewhereAt.getTime() + 30_000).toISOString(), status: "processed",
+        matched: true, reason: "按钮变灰，可能是额度用完了", notified: false, handedToAssistant: true }
+    };
+    if (ids[0] && watches.rows.get(ids[0])) {
+      watches.rows.get(ids[0]).lastResult = { eventId: "event-demo-1", changedAt: changedAt.toISOString(), at: resultAt, status: "processed", matched: true,
+        reason: "r-88117 从审核中变成失败，渠道说余额不足", notified: true, handedToAssistant: false };
+    }
+    watches.rows.set(elsewhereRow.id, elsewhereRow);
+    context.groups.push({ id: "watches", total: 3, items: [
+      ...ids.slice(0, 2).map((id) => ({ type: "watch", id, title: watches.rows.get(id)?.label ?? "", label: watches.rows.get(id)?.label ?? "", url: refundUrl,
+        condition: watches.rows.get(id)?.condition ?? "", intervalMinutes: 20, state: "ok", paused: false, lastChangedAt: null, spaceId: "refund", ruleId: `rule-${id}` })),
+      { type: "watch", id: elsewhereRow.id, title: elsewhereRow.label, label: elsewhereRow.label, url: refundUrl, condition: elsewhereRow.condition, intervalMinutes: 60,
+        state: "ok", paused: false, lastChangedAt: elsewhereRow.lastChangedAt, spaceId: "refund", ruleId: elsewhereRow.ruleId }
+    ] });
+    await side.evaluate(async ([first, , third, fourth, changed]) => {
+      const at = new Date(changed);
       await chrome.runtime.sendMessage({ type: "omem-watch:pause", id: third, paused: true });
       const { "omem.watch.tasks": tasks = [] } = await chrome.storage.local.get("omem.watch.tasks");
       const now = Date.now();
@@ -497,14 +520,19 @@ try {
         task.lastCheckedAt = task.lastAttemptAt = now - 3 * 60_000;
         if (task.id === first) {
           task.lastChangedAt = at.getTime();
-          task.lastChange = { at: at.getTime(), url: task.url, oldText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 审核中 退款渠道返回“处理中”", newText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 失败 退款渠道返回“余额不足”" };
+          task.lastChange = { at: at.getTime(), url: task.url, oldText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 审核中 退款渠道返回“处理中”", newText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 失败 退款渠道返回“余额不足”", eventId: "event-demo-1" };
         }
         if (task.id === fourth) Object.assign(task, { state: "invalid", missingCount: 3, stateReason: "找不到要盯的元素" });
       }
       await chrome.storage.local.set({ "omem.watch.tasks": tasks });
-    }, ids);
+      // 读回 omem 的处理结果和别处的任务（和收到 browser-watch 事件时一样）
+      await chrome.runtime.sendMessage({ type: "omem-watch:sync" });
+      // 「这一页」重新查一次（前面的截图查过这一页，那时还没有盯住组）
+      await chrome.storage.session.remove("omem.here.cache");
+    }, [...ids, changedAt.getTime()]);
+    await side.reload();
     await here.bringToFront();
-    await here.waitForTimeout(400);
+    await here.waitForTimeout(3800);
     await side.bringToFront();
     await side.reload();
     await side.getByTestId("side-tab-watch").click();
@@ -524,6 +552,30 @@ try {
       });
     });
     await side.keyboard.press("Escape");
+
+    // 变了以后的几种说法：第一条的规则停了（没有规则处理），第二条刚变、omem 还在判断，别处那条没命中（带理由）
+    {
+      const first = watches.rows.get(ids[0]);
+      if (first) Object.assign(first, { state: "rule_stopped", lastResult: { ...first.lastResult, status: "no_rule", matched: null, reason: "没有规则处理", notified: false } });
+      elsewhereRow.lastResult = { ...elsewhereRow.lastResult, matched: false, reason: "按钮还能点，只是文字从“批量通过”换成了“全部通过”", handedToAssistant: false };
+      await side.evaluate(async ([second, at]) => {
+        const { "omem.watch.tasks": tasks = [] } = await chrome.storage.local.get("omem.watch.tasks");
+        for (const task of tasks) {
+          if (task.id !== second) continue;
+          task.lastChangedAt = at;
+          task.lastChange = { at, url: task.url, oldText: "今日退款 ¥ 48,210.00", newText: "今日退款 ¥ 51,960.00", eventId: "event-demo-2" };
+        }
+        await chrome.storage.local.set({ "omem.watch.tasks": tasks });
+        await chrome.runtime.sendMessage({ type: "omem-watch:sync" });
+      }, [ids[1], Date.now() - 60_000]);
+      await side.reload();
+      await side.getByTestId("side-tab-watch").click();
+      await side.getByTestId("watch-verdict").first().waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到处理结果"));
+      await sideShots("watch-{w}-verdicts", async () => {
+        const toggle = side.locator('[data-watch-id="elsewhere-1"]');
+        await toggle.scrollIntoViewIfNeeded().catch(() => undefined);
+      });
+    }
 
     // 失效和没权限：第二条换成没权限（站点没授权时后台写的状态）
     await side.evaluate(async ([, second]) => {
@@ -549,7 +601,10 @@ try {
     await side.evaluate(async (list) => {
       for (const id of list) await chrome.runtime.sendMessage({ type: "omem-watch:delete", id }).catch(() => undefined);
       await chrome.storage.local.remove("omem.watch.tasks");
+      await chrome.storage.session.remove("omem.watch.elsewhere");
     }, ids);
+    watches.rows.clear();
+    context.groups = context.groups.filter((group) => group.id !== "watches");
     await here.close();
     await other.close();
   }

@@ -99,6 +99,7 @@
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台（按标签页；界面里用 `src/shared/use-mock-tab.ts`，popup、侧边栏、DevTools 读的是同一份），监听 `omem-mock:changed`；管理页的集清单（不跟标签页）走 `omem-mock:library`（`background/mock-library-service.ts`）。类型在 `src/shared/mock-messages.ts`，三处界面共用的纯函数在 `shared/mock-view.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
+  - `omem.mock.conversations`（local：每个集“和助手说”的当前对话 id，按连接和集记，最多 100 条，`shared/mock-conversations.ts`；后台在 assist 成功后写，侧边栏按它认提议）
   - IndexedDB `omem-mock` 存 summaries、details、history、locations 和 samples。集缓存和历史按连接隔离，真实样本按标签页和采样会话隔离，关闭标签页清除。
   - `omem.mockRules`、`omem.mockGroups`：旧的“组 + 规则”，已经没有界面，安装或更新时删掉（页面钩子和桥里读它们的旧分支也删了）
   - `omem.networkControls`
@@ -109,6 +110,7 @@
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
   - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
   - `omem.watch.overlay`（盯住的标记侧边栏关着时要不要也显示：`{ always }`，`shared/watch-overlay.ts`；没存过只在侧边栏开着时显示，管理页「这一页、诊断和盯住」改）
+  - `omem.watch.elsewhere`（`chrome.storage.session`：omem 上有、这台浏览器没有的盯住任务（别的浏览器建的），`{ owner, tasks }`，对账时整份重写，只读）
   - `omem.watch.request`（`chrome.storage.session`：页面上点了标记的胶囊、「盯住这里」时站点没授权，后台写、侧边栏「盯住」页读，15 秒内有效）
   - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
