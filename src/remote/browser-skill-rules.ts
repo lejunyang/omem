@@ -9,6 +9,7 @@ import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { BROWSER_STEPS_FILE, browserWrite, validateBrowserSteps, writeKey, type BrowserSteps, type BrowserWrite } from "./browser-steps.ts";
 import { z } from "zod";
+import { createContext, Script } from "node:vm";
 
 const handler = "browser-skill-writes";
 const writesVersion = (writes: BrowserWrite[]) => digest(writes.map(writeKey).sort());
@@ -22,16 +23,26 @@ function pending(app: App, skill: string) {
   return all<{ id: string; context: string }>(app.db,
     "select id,context from asks where status='pending' and tool='browser_replay' and json_extract(context,'$.handler')=? and json_extract(context,'$.skill')=? order by created_at desc limit 200", handler, skill);
 }
-function keptRule(rule: OperationRule, writes: Set<string>) {
+const coversPath = new Script("new RegExp(pattern).test(path)");
+function keptRule(rule: OperationRule, writes: BrowserWrite[]) {
   const m = rule.match;
-  return m.kind === "http" && m.source === "browser" && !!m.methods?.length && m.methods.every(method =>
-    writes.has(JSON.stringify([method, m.host, m.pathRegex])));
+  if (m.kind !== "http" || m.source !== "browser" || !m.methods?.length) return false;
+  if (m.methods.every(method => writes.some(w => w.method === method && w.host === m.host && w.pathRegex === m.pathRegex))) return true;
+  // Only the per-request card issues browser/ IDs with an escaped, anchored literal path.
+  if (!rule.id.startsWith("browser/") || !m.pathRegex) return false;
+  const path = m.pathRegex.slice(1, -1).replace(/\\(.)/g, "$1");
+  if (!path.startsWith("/") || "^" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$" !== m.pathRegex) return false;
+  return m.methods.every(method => writes.some(w => {
+    if (w.method !== method || w.host !== m.host) return false;
+    // Skill files accept regular expressions; keep the same time budget as operation matching.
+    try { return !!coversPath.runInContext(createContext({ pattern: w.pathRegex, path }), { timeout: 25 }); }
+    catch { return false; }
+  }));
 }
 /** Every skill file write/delete shares this lifecycle, including the owner's file editor. */
 export function reconcileSkillBrowserRules(app: App, skill: string, data?: BrowserSteps, runId: string | null = null) {
-  const writes = new Set(data?.writes.map(writeKey));
   const rules = currentRules(app);
-  const next = rules.filter(r => r.scope?.skill !== skill || (data && (r.action !== "allow" || keptRule(r, writes))));
+  const next = rules.filter(r => r.scope?.skill !== skill || (data && (r.action !== "allow" || keptRule(r, data.writes))));
   if (next.length !== rules.length) {
     saveOperationRules(app, next);
     audit(app, OWNER, "browser.skill-rules", skill, { removed: rules.length - next.length });
