@@ -6,6 +6,7 @@ import { one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { startDemo } from "../src/remote/demos.ts";
 import { imageExt } from "../src/sources/clips.ts";
 
 /**
@@ -73,5 +74,99 @@ describe("clips", async () => {
     const bad = await post({ mode: "source", space: "proj-a", text: "x", images: [{ key: "x", data: Buffer.from("<svg/>").toString("base64") }] });
     expect(bad.status).toBe(400);
     expect(imageExt(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe(".jpg");
+  });
+
+  const diagnostic = {
+    capturedAt: 300,
+    page: { title: "订单", url: "https://example.test/orders?token=private-page&tab=all#private-fragment", userAgent: "Browser", viewport: { width: 900, height: 600 } },
+    errors: [
+      { type: "error", at: 250, message: "加载失败", file: "https://example.test/orders.js", line: 42, column: 7,
+        stack: "at load (https://example.test/app.js?ticket=private-stack&id=31)",
+        snippet: '  41  try {\n> 42    load();\n  43    const apiKey = "private-code";' },
+      { type: "console.warn", at: 100, message: '配置 {"password":"private-message"}' },
+    ],
+    failedRequests: [{ at: 200, method: "GET", url: "https://user:private-auth@example.test/api?token=private-request&id=1",
+      type: "fetch", status: 403, error: "访问 | 拒绝\nAuthorization: Bearer private-header", durationMs: 12 }],
+    storageKeys: { local: ["theme"], session: ["token"] },
+  };
+  const stored = (table: "sources" | "messages", id: string) =>
+    one<{ text: string; meta: string }>(app.db, `select text, meta from ${table} where id = ?`, id)!;
+
+  it.each(["source", "ask", "demo"])("saves a redacted diagnostic through %s with its clip metadata", async (target) => {
+    const demo = target === "demo" ? startDemo(app, "owner", { goal: "排查页面报错" }) : undefined;
+    const r = await post({
+      mode: target === "source" ? "source" : "ask", space: demo?.spaceId ?? "proj-a",
+      ...(demo ? { turn: false, conversationId: demo.id } : {}),
+      text: "帮我看看报错", title: "Cookie: private-title", pageUrl: diagnostic.page.url,
+      diagnostic, images: [{ key: "screen", title: "Bearer private-image", data: png }],
+    }, demo ? createApiToken(app, "owner", "chrome") : token);
+    expect(r.status).toBe(200);
+    const result = await r.json();
+    expect(result.mode).toBe(demo ? "note" : target);
+    const record = target === "source" ? stored("sources", result.sourceId) : stored("messages", result.messageId);
+    const image = stored("sources", result.imageSources[0].sourceId);
+    expect(JSON.parse(image.meta).clip.kind).toBe("diagnostic");
+    const meta = JSON.parse(record.meta);
+    expect(meta.clip.kind).toBe("diagnostic");
+    expect(JSON.stringify([record, image])).not.toContain("private-");
+    expect(record.text).toMatch(/^帮我看看报错[\s\S]+## 网页诊断/);
+    expect(record.text).toContain("tab=all");
+    expect(record.text).toContain("900×600 · Browser");
+    expect(record.text.indexOf("配置")).toBeLessThan(record.text.indexOf("加载失败"));
+    expect(record.text).toContain("orders.js:42:7");
+    expect(record.text).toContain("ticket=%5BREDACTED%5D&id=31)");
+    expect(record.text).toContain("```\n  41  try {\n> 42    load();");
+    expect(record.text).toContain("| 403 | 访问 \\| 拒绝 Authorization: [REDACTED] | 12 |");
+    expect(record.text).toContain("sessionStorage 键名：token");
+    if (demo) {
+      expect(meta.demo.kind).toBe("pick");
+      expect(one(app.db, "select id from runs where kind = 'ask' and lane = ?", demo.id)).toBeFalsy();
+    } else if (target === "ask") {
+      expect(result.runId).toBeTruthy();
+    }
+  });
+
+  it("rejects malformed, individually oversized and collectively oversized diagnostics before storing images", async () => {
+    const count = () => one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
+    const before = count();
+    for (const bad of [
+      { errors: [{ type: "other", at: 0, message: "x" }] },
+      { errors: [{ ...diagnostic.errors[0], snippet: ["source line"] }] },
+      { errors: Array(71).fill(diagnostic.errors[0]) },
+      { failedRequests: Array(31).fill(diagnostic.failedRequests[0]) },
+      { storageKeys: { local: { name: "value" }, session: [] } },
+      { storageKeys: { local: Array(201).fill("key"), session: [] } },
+      { errors: [{ ...diagnostic.errors[0], message: "x".repeat(2049) }] },
+      { errors: Array(10).fill({ ...diagnostic.errors[0], snippet: "x".repeat(21_000) }) },
+    ]) {
+      const r = await post({ mode: "source", space: "proj-a", text: "诊断", diagnostic: { ...diagnostic, ...bad }, images: [{ key: "s", data: png }] });
+      expect(r.status).toBe(400);
+    }
+    const tooLong = await post({ mode: "source", space: "proj-a", text: "字".repeat(60_000), diagnostic, images: [{ key: "s", data: png }] });
+    expect(tooLong.status).toBe(413);
+    expect(count()).toBe(before);
+  });
+
+  it.each([[41_000, 0], [58_000, 1]])("fits the rendered clip after a %i-character question", async (length, omitted) => {
+    const question = "问".repeat(length);
+    const r = await post({
+      mode: "source", space: "proj-a", text: question, images: [{ key: "page", data: png }],
+      diagnostic: { ...diagnostic, errors: [
+        { type: "console.warn", at: 9, message: "NEW " + "x".repeat(1000) },
+        { type: "error", at: 1, message: "加载失败", snippet: "> 1 " + "y".repeat(20_000) },
+        { type: "console.error", at: 7, message: "OLD " + "x".repeat(1000) },
+      ] },
+    });
+    expect(r.status).toBe(200);
+    const { sourceId, imageSources } = await r.json();
+    const { text } = stored("sources", sourceId);
+    expect(text.length).toBeLessThanOrEqual(60_000);
+    expect(text.startsWith(question)).toBe(true);
+    expect(text).toContain(imageSources[0].sourceId);
+    expect(text).toContain("加载失败");
+    expect(text).toContain("NEW");
+    expect(text.includes("OLD")).toBe(omitted === 0);
+    expect(text).not.toContain("> 1 ");
+    expect(text.endsWith(`已省略 1 个代码片段、${omitted} 条 console 记录。`)).toBe(true);
   });
 });

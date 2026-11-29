@@ -1,4 +1,7 @@
+import { createDiagnosticService } from "./background/diagnostic-service.ts";
+import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
 import { createDeviceSimulatorService } from "./background/device-simulator-service";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "./shared/diagnostic-console";
 import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
 import { createPickService } from "./background/pick-service";
@@ -177,6 +180,8 @@ const sidepanelService = createSidepanelService();
 // 录制：webRequest、标签页的监听要在 service worker 启动时同步注册。
 const recordingService = createRecordingService();
 recordingService.install();
+const diagnosticService = createDiagnosticService();
+diagnosticService.install();
 const fallbackSimulatorTabs = new Set<number>();
 
 // 「CDP 增强」开关：默认关闭。必须在第一次 attach 前读到，所以 attachDebugger 会等 cdpModeReady。
@@ -184,12 +189,15 @@ let cdpMode: CdpMode = "off";
 const cdpModeReady = loadCdpMode().then((mode) => {
   cdpMode = mode;
 });
+let pageHookRefresh = Promise.resolve();
 void cdpModeReady.then(() => refreshPageHooks());
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !(CDP_MODE_STORAGE_KEY in changes)) return;
-  cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
-  if (cdpMode === "off") void detachAllDebuggers();
+  if (areaName !== "local") return;
+  if (CDP_MODE_STORAGE_KEY in changes) {
+    cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
+    if (cdpMode === "off") void detachAllDebuggers();
+  } else if (!(DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes)) return;
   void refreshPageHooks();
 });
 
@@ -310,6 +318,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
   if (messageType === "omem-net:get-cdp-status") {
     void cdpModeReady.then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
+    return true;
+  }
+  if (isDiagnosticMessageType(messageType)) {
+    void diagnosticService.handleMessage(message as DiagnosticMessage, sender).then(sendResponse).catch((error) => sendResponse(toMessageResponse(error)));
     return true;
   }
   if (recordingService.isMessage(message)) {
@@ -1153,8 +1165,12 @@ async function detachAllDebuggers(): Promise<void> {
   }
 }
 
-async function refreshPageHooks(): Promise<void> {
-  await syncPageHookRegistration(cdpMode === "on").catch(() => undefined);
+function refreshPageHooks(): Promise<void> {
+  // 设置和授权可能接连变化。串行读最新状态，旧注册不会在新注册之后写回。
+  pageHookRefresh = pageHookRefresh.then(async () => {
+    await syncPageHookRegistration(cdpMode === "on", await loadDiagnosticConsole());
+  }).catch(() => undefined);
+  return pageHookRefresh;
 }
 
 async function runHookScript(message: { ruleId?: string; input?: MockScriptInput }): Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }> {

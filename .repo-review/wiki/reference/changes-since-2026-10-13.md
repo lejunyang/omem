@@ -25,6 +25,11 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的报错诊断后台和 clips 接口（2026-11-29）
+
+- **页面材料**从 `chrome/src/background/diagnostic-service.ts` 读起。授权页保留最近的异常，失败请求按标签页写 session。侧边栏通过 `omem-diag:` 取数。
+- **存成诊断**从 `src/sources/clip-diagnostic.ts` 读起。clips 接口校验并再次遮盖材料，按时间、请求表和出错行渲染，沿用提问、保存原件和演示三种去向；侧边栏页面待接。
+
 ## 浏览器 Mock 集由 omem 保存、提议和回退（2026-11-29）
 
 从 `src/mocks/schema.ts` 读模型，从 `src/mocks/http.ts` 和 `docs/v2/browser-extension.md` 第八节看扩展接口。集按空间授权，按站点索引查询。助手的修改先生成可预览的提议，接受后增加一个版本。
