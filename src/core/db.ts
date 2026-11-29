@@ -2699,6 +2699,15 @@ export const migrations: readonly string[] = [
   `create table situation_guest_asks (message_id text primary key, sender_id text not null, at text not null);
    create index situation_guest_sender_at on situation_guest_asks(sender_id,at);
    create index guest_run_sender_at on runs(json_extract(input,'$.senderId'),created_at) where kind='guest';`,
+  `alter table situation_instances add column mode text not null default 'lead' check(mode in ('lead','assist'));
+   create table situation_escalations (
+     id text primary key, instance_id text not null, context_id text not null, scene text not null, note text not null,
+     step integer not null default 0, status text not null, due_at text not null, started_at text not null,
+     step_at text, targets text not null default '[]', responders text not null default '[]', steps text not null default '[]', run_id text not null
+   );
+   create unique index situation_escalation_pending on situation_escalations(instance_id) where status='waiting';
+   create index situation_escalation_due on situation_escalations(status,due_at);
+   create index situation_escalation_instance on situation_escalations(instance_id,started_at);`,
 ];
 
 export type Db = DatabaseSync;
