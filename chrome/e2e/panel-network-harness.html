@@ -37,6 +37,10 @@
       window.chrome = {
         runtime: {
           lastError: undefined,
+          getManifest() {
+            return { manifest_version: 3, name: "omem 助手", version: "0.0.0" };
+          },
+          onMessage: { addListener() {}, removeListener() {} },
           connect() { return { postMessage() {}, disconnect() {} }; },
           sendMessage(_message, callback) {
             const response = { ok: true, mocked: false };
@@ -84,6 +88,7 @@
         devtools: {
           inspectedWindow: {
             tabId: 1,
+            reload() {},
             eval(_expression, callback) {
               callback?.("https://example.com/", undefined);
             }
