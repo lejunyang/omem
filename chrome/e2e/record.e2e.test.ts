@@ -54,7 +54,7 @@ test("不开 DevTools 录 fetch/XHR 正文，跳过 SSE、大正文截断；开�
   expect(result.large.responseBody!.length).toBeLessThanOrEqual(32 * 1024);
   expect(result.large.responseBody).not.toContain("fixture-secret");
   expect(result.originalLargeLength).toBeGreaterThan(1024 * 1024);
-  for (const body of [result.navigationBody, result.navigationBootstrapBody, result.childBootstrapBody, result.childBody, result.resumeBody, result.workerBody]) {
+  for (const body of [result.navigationBody, result.navigationBootstrapBody, result.navigationBootstrapXhrBody, result.childBootstrapBody, result.childBootstrapXhrBody, result.childBody, result.resumeBody, result.workerBody]) {
     expect(JSON.parse(body)).toMatchObject({ amount: 300, token: "[REDACTED]" });
   }
   expect(result.workerRestarted).toBe(true);
@@ -64,5 +64,5 @@ test("不开 DevTools 录 fetch/XHR 正文，跳过 SSE、大正文截断；开�
     expect(record.responseMocked).toBe(true);
     expect(JSON.parse(record.responseBody!)).toEqual({ amount: 900, token: "[REDACTED]" });
   }
-  expect(result.bodies).toBe(11);
+  expect(result.bodies).toBe(13);
 });

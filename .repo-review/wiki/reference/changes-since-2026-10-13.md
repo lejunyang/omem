@@ -1,3 +1,9 @@
+## Chrome 录制补采开关回包前发出的首屏 XHR（2026-11-29）
+
+- **行为**：区分新文档的状态待确认与后台已确认关闭。XHR 在状态待确认时保留有界元信息及完成监听，确认开启后只采当前连续录制区间内的请求，确认关闭或停止时清理；明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒清理，不延迟页面请求。
+- **区间**：`omem-record:hook-state` 增加 `since`，接着录时更新起点，存入本地录制的 `bodyStartedAt`，worker 重醒后恢复；旧录制沿用 `startedAt`。
+- **入口**：从 `chrome/src/inject/hook-bodies.ts` 读起，再看 `page-bridge.ts`、`shared/page-hook-protocol.ts`、`background/recording-service.ts`。单元测试覆盖回包在 send 之后、loadend 前后，以及关闭、区间筛选、数量上限、超时和停止清理；`chrome/e2e/record.e2e.test.ts` 覆盖导航和子标签页解析 HTML 时立即发出的 XHR。
+
 ## Chrome 录制在 CDP 关闭时由页面钩子补响应体（2026-11-29）
 
 - **行为**：采集并入现有 fetch / XHR 包装。桥查询被录标签页的开关，开始给已打开页面补注入，停止取消在读正文。fetch 只克隆符合类型的响应，最多读 512 KiB，正文限 32K 字符；SSE、opaque、二进制和五秒未结束流跳过。XHR 在 loadend 采文本 / JSON，Mock 取改写结果。

@@ -22,7 +22,9 @@ export interface BodyScenarioResult {
   mocked: RecordedRequest[];
   navigationBody: string;
   navigationBootstrapBody: string;
+  navigationBootstrapXhrBody: string;
   childBootstrapBody: string;
+  childBootstrapXhrBody: string;
   childBody: string;
   resumeBody: string;
   workerBody: string;
@@ -52,7 +54,10 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
       request.on("close", () => response.end()); return;
     }
     response.setHeader("content-type", "application/json");
-    response.end(path === "/large" ? large : JSON.stringify({ path, amount: 300, token: "fixture-secret" }));
+    const body = path === "/large" ? large : JSON.stringify({ path, amount: 300, token: "fixture-secret" });
+    // 首屏 XHR 在解析 HTML 时 send，响应稍后完成，让异步录制状态回包有机会赶在 loadend 前。
+    if (path.endsWith("-xhr") && path.startsWith("/boot-")) setTimeout(() => response.end(body), 200);
+    else response.end(body);
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -95,11 +100,13 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     await functions(page, "fetch", "/navigation");
     const navigationBody = (await waitBody("/navigation")).responseBody!;
     const navigationBootstrapBody = (await waitBody("/boot-navigation")).responseBody!;
+    const navigationBootstrapXhrBody = (await waitBody("/boot-navigation-xhr")).responseBody!;
     const popup = page.waitForEvent("popup"); await page.click("#new-tab"); child = await popup;
     await child.waitForLoadState();
     await functions(child, "fetch", "/child");
     const childBody = (await waitBody("/child")).responseBody!;
     const childBootstrapBody = (await waitBody("/boot-child")).responseBody!;
+    const childBootstrapXhrBody = (await waitBody("/boot-child-xhr")).responseBody!;
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:stop" }));
     const clones = await page.evaluate(() => (window as unknown as TestPage).cloneCount);
     await functions(page, "fetch", "/stopped");
@@ -153,9 +160,9 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     const all = await getRequests();
     const status = await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-net:get-cdp-status" }));
     const result: BodyScenarioResult = { beforeClones, afterStopClones, json, xhr, sse, large: big, originalLargeLength, bodies: session.bodies ?? 0, requests: all.length,
-      mockedFetch, mockedXhr, mocked, navigationBody, navigationBootstrapBody, childBootstrapBody, childBody, resumeBody, workerBody, workerRestarted, attachedTabs: status.attachedTabs.length, ...initiators };
+      mockedFetch, mockedXhr, mocked, navigationBody, navigationBootstrapBody, navigationBootstrapXhrBody, childBootstrapBody, childBootstrapXhrBody, childBody, resumeBody, workerBody, workerRestarted, attachedTabs: status.attachedTabs.length, ...initiators };
     if (process.env.OMEM_ARTIFACTS) {
-      const directory = join(process.env.OMEM_ARTIFACTS, "T2");
+      const directory = join(process.env.OMEM_ARTIFACTS, "T3");
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, "录制响应体样本.json"), JSON.stringify(result, null, 2));
     }

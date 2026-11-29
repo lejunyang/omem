@@ -230,6 +230,7 @@ export function createRecordingService() {
   async function resume(): Promise<RecordResponse> {
     if (!session) return { ok: false, error: "没有可以继续的录制。" };
     session.status = "recording";
+    session.bodyStartedAt = Date.now();
     session.stoppedAt = undefined;
     await store.putSession(session);
     await Promise.all(session.tabIds.map(inject));
@@ -294,7 +295,7 @@ export function createRecordingService() {
         const tabId = sender.tab?.id;
         const cdpOff = await loadCdpMode() === "off";
         const tapBodies = cdpOff && typeof tabId === "number" && !!recording(tabId);
-        return { ok: true, tapBodies, sessionId: tapBodies ? session!.id : null };
+        return { ok: true, tapBodies, sessionId: tapBodies ? session!.id : null, since: tapBodies ? session!.bodyStartedAt ?? session!.startedAt : null };
       }
       case "omem-record:hook-body": {
         const tabId = sender.tab?.id;
