@@ -13,6 +13,7 @@ export const FIELDS = {
   "chat.id": "群 / 会话 id",
   "chat.name": "群名",
   "chat.kind": "会话类型（group / p2p）",
+  "chat.event": "群变化（updated / disbanded / member-added）",
   "chat.bots": "群里的机器人（名字）",
   "chat.hasOwnBot": "群里有 omem 自己的机器人（按应用 id 判断，不看名字）",
   "sender.name": "发送人",
@@ -375,7 +376,7 @@ export type RuleEvent = {
   key: string;
   kind: "message" | "chat-new" | "schedule" | "meeting" | "doc" | "object" | "omem";
   at: string;
-  chat?: { id: string; name: string; kind: "group" | "p2p" };
+  chat?: { id: string; name: string; kind: "group" | "p2p"; event?: "updated" | "disbanded" | "member-added" };
   sender?: { id?: string; name: string; email?: string | null; kind: "owner" | "user" | "bot" };
   message?: { id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null };
   /** Origin of incoming chat content, independent of the rule's execution space. */

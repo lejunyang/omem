@@ -2970,6 +2970,35 @@ TraeX 与其他 ACP 的清理补验：
 | 假扩展复判放行，提交请求响应、后续步骤结果或执行失败 | 助手在原运行用 browser_wait 领取最终内容。先等和先交都能取得；其他运行无法领取。 |
 | 读 pending，在侧栏批一次，用 askId 复判两次 | 第一次放行，第二次拒绝；记住授权生成 browser 来源的规则。审计中只有方法、主机、路径和判定信息。 |
 
+### Chrome 扩展的助手通道、执行器与写请求判定（2026-11-29）
+
+在临时数据目录运行测试服务，使用无头测试 Chromium。真实 omem 用例固定假 ACP；不操作日常浏览器和账号。命令与实测结果见 `chrome/docs/changes/bridge/validation.md`。
+
+| 操作 | 预期 |
+| --- | --- |
+| 连接 omem，先留空名单，再加入测试主机 | 空名单没有 hello / poll；加入后登记、领取任务。名单外目标拒绝；名字和 id 在状态消息中可读。 |
+| 读取分页、结构化选择器和截图，填写受控输入框、点击、等待、提取、开后台页再关 | 正文限长，受控输入框接到 input / change；只关闭自己创建的页；截图中没有步骤浮层。 |
+| 以 `limit: 100000` 读取十万字的中文正文，按 `nextStart` 连续读取。分别在字节上限和 `limit` 边界放置 emoji | 每页最多 `limit` 个 UTF-16 单位及 200,000 个 UTF-8 字节。代理对完整，拼接各页得到完整正文。页首 emoji 遇到 `limit: 1` 时，保留 `start`，用 `limit: 2` 重读。 |
+| fill、extract 指定 new_background，click 指定 new_active | 新后台页 input 的实际值为指定内容，提取返回页面数据；新前台页点击后详情可见；原页内容保持原值，open_tab 仍可单独开页。 |
+| 给同一角色与名字放两个按钮；设置不满足的 URL、元素或请求状态预期 | 歧义交回候选，预期失败返回停止位置和已做步骤，后面的步骤不执行。 |
+| 点击后 expect.appears 对上两个同名按钮，后面再放一个填写步骤 | 在 15 秒预期超时前立即返回 ambiguous 与两个候选；停在当前步骤，保留之前的结果，后续填写不执行。missing 仍等到出现或超时。 |
+| 无任务时本人提交；任务内分别返回 allow、deny、pending 后批准、超时、服务断线 | 无任务不调用 judge；allow 才发送。拒绝、超时和失联不发送；批准需带原 askId 复判。fetch、XHR、原生表单及 browser_fetch 使用同一入口。 |
+| 页面出现密码框或跳转到名单外登录主机，处理后发 resume；等待步骤中发 pause / resume / stop；发送取消包 | 密码框高亮并切前台；名单外登录导航先阻止再交给本人。本人的登录处理不受任务拦截；继续后从当前步接着做；暂停等候，停下和取消不执行后续步骤。 |
+| 只执行单步保存，不写请求预期；fetch / XHR 获批后使用 4 秒延迟的透传后改 | 网站实际收到保存，页面收到修改后的响应，原任务结果晚于网站收件且为成功。 |
+| 获批 keepalive 保存实际发出后、响应头返回前立即跳回同源列表 | 网站已收件；按原文档和网络编号核对 200，任务继续读取列表，回包附原请求的 webRequest 状态。旧页先抛 fetch 错误不导致提前结束等待。 |
+| 两笔同址 GraphQL POST 在实际发送前都获批，订单透传后改延迟 1.8 秒、备注延迟 6 秒；订单收件后换页 | 仅网站收到订单；订单核对 200，备注报告未发出。回包分别为 webRequest / response 和 gate / not_sent，后续步骤停止。同址两笔都进入原生入口却无法归属时报告发送状态未核对，单测不把一次发送当两笔。 |
+| 同一保存换文档，但响应头晚于文档离开后 2.5 秒 | 及时返回“已发出、结果未知”和原请求信息，保留已做保存步骤，不执行后续提取，不一直等到原任务超时。 |
+| 两笔同址请求都已登记发送入口，首次网络事件无法唯一关联；旧页完成错误分别早于、晚于 documentLeft | 两笔都保留到核对结束，各返回 gate / unverified 与“发送状态未核对”，附原页面错误；不拿其中一笔的响应猜另一笔成功。 |
+| 获批写请求命中 4 秒延迟透传，在发送前取消任务、开启 CDP 或等到任务到期，分别用 fetch 和 XHR | 六种情况均返回请求失败；延迟结束后网站收到的写请求仍为零。 |
+| 任务点击保存，页面 fetch 或异步 XHR POST 的入口立即或延迟 4 秒返回站内 307 / 308；XHR 分别未命中和命中透传 Mock；任务结束后再手动发同一请求 | 每种任务请求只到获准入口一次，新地址零收件，原任务在响应头返回后交回重定向说明。无任务的 fetch / XHR 及 Mock 透传正常跟随到新地址，judge 数量不增加。 |
+| 任务 XHR 分别读取文本、JSON、ArrayBuffer、Blob；设置请求头、withCredentials 并复用实例，另测 timeout 与响应头阶段 abort | 页面登录和请求头到达网站；响应头在状态 2 可读，下载经历 2 → 3 → 4，loadstart / progress / loadend 有序。响应类型正确，非文本访问 responseText 抛 InvalidStateError；超时和取消发对应事件并交回任务失败。 |
+| 任务 XHR 使用 open 显式凭据、upload API、overrideMimeType、document 响应或 XML 文档正文 | 发送前明确拒绝，网站写请求零收件；不借原生 XHR 绕过重定向判定。 |
+| 未授权页面只经 DevTools 补注入调用栈钩子，CDP 关闭、没有隔离桥；手动 fetch / 异步和同步 XHR POST | 三笔请求正常送达，零 judge，调用栈仍可读取；后续同文档接入任务升级为握手模式，任务写请求先 judge 再送达。无头测试用真实 panel.html，仅 inspectedWindow API 为替身；移除自动脚本模拟未授权入口。 |
+| 页面初始化立即 fetch POST，分别让任务状态 / Mock 配置先返回；助手导航、新开页及无任务各测一次 | 任务写请求在服务器收件前先 judge，绑定原任务和文档。无任务正常初始化，零 judge。握手超时和文档改变由单测验证不发送。 |
+| Mock、录制、判定同时开启 | 判定允许后才进入 Mock，录制记 Mock 后的响应；拒绝没有 Mock 命中和采集。 |
+| 任务点击后停掉 service worker，再发消息唤醒，并重复下发原任务 | 回报中断和已做步骤，任务不再执行；alarm 为 30 秒。 |
+| 开启 CDP，再领任务 | 明确拒绝，写请求不绕过判定。清空名单或切换连接也会取消当前任务。 |
+
 ### 固定技能步骤回放（2026-11-29）
 
 | 操作 | 预期 |
@@ -2998,7 +3027,7 @@ TraeX 与其他 ACP 的清理补验：
 | 提交缺步、乱序的成功结果，或停止现场缺字段；再改正确重交 | result 返回 400，任务仍可正确重交。合法结果保留每步结果，超大提取字段单独截断。 |
 | 未批准接口在不在场时问 judge，带原 taskId 与 progress；本人批一次后复判，执行完交 result | 先给助手 pending、askId、taskId 和停止现场；原任务、请求仍保留。复判只发原请求一次，browser_wait 领取完整结果。 |
 
-验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。真实扩展执行器和真实模型未运行，待扩展接入后验收。
+验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。固定步骤回放尚未用真实扩展或真实模型验收，待扩展回放任务类型接入后执行；普通执行器的实测结果见上节的扩展验证文档。
 
 ## Chrome 扩展：默认不连 CDP 与「选择」（2026-11-10）
 
@@ -3914,9 +3943,19 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 持续跟进的规则：盯一类反复发生的事
 
+运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2`：默认并发 3、每日 12、窗口 240 分钟；两条规则的上限独立；配置时拒绝超过硬顶或非整数时长；续信号使用新的规则窗口。同群两条信号进同一次，过了窗口但还在进行中的也不另开；不同群独立，不调用决策模型。`EXPLAIN QUERY PLAN` 使用 `situation_active_chat`。关闭按群分次仍走原归属判断，不自动绑定群。
+
+运行 `npx vitest run test/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
+
 运行 `pnpm exec vitest run test/situations.test.ts`。用假 ACP 编译开始条件和处理实例；验证规则启停删除两边一致、无模型归最近一次、有模型能另开或忽略、窗口收尾、其他运行看到现状、外来发现和本人发言回流且不重复、提议的确认与拒绝、实例上限。HTTP 字段见 [持续跟进的规则](situations.md)。
 
 运行 `pnpm exec vitest run test/situation-rules.test.ts`（规则页那一面）：生成的规则名没有前缀；`PUT /api/rules/situation:<id>` 直接改条件后记 `origin.manual`，之后换一句话（`save_situation` 或关注接口）返回 `conditionsKept` 且条件不变，`regenerate: true` 才重编并清掉 `manual`；带 `fromSentence` 保存的不算手改；规则页改名、关开关同步到持续跟进，定时触发 422，传别的动作被忽略；规则页删除连同持续跟进一起删；新建可只给条件不写那句话，但选 AI 判断时必须写；成员改、停、删、重编都被拒；启动迁移只去掉 `origin.kind = situation` 的规则名里的“情境：”。
+
+运行 `npx vitest run test/situation-claim.test.ts --maxWorkers=2`：本人、成员、非成员 @ 均进入绑定会话，身份和材料说明明确，回复固定在提问消息下且 @ 提问人，多条合并后按各自 reply_to 分别回复；访客合用每小时限额，关闭 claimChat 不接管。机器人入口不创建提问人会话或访客运行。
+
+运行 `npx vitest run test/situation-escalations.test.ts --maxWorkers=2`：三类步骤按等待顺序执行，重开数据库后仍接续并补查已采集的名单消息；邀请请求返回前收到入群事件也能识别，跨应用身份匹配、同名的其他人不算。接手人的非 @ 发言回到协助会话。名单对象说话或群指令找来的真人加入转 assist，其他人不算；全部失败通知本人；升级名单外不走机器人邀请，保留 lark_invite 审批路径。真实群指令是否被工单系统接受需在目标群试。
+
+运行 `npx vitest run test/situation-marks.test.ts --maxWorkers=2`：影子档的处理回复和快速首条不发群，记录时间、内容、依据和运行；收尾附首批影子与真人后答，用 `read_situation_review` 分页读全；超过 1000 条影子和同时间真人消息不会丢，处理者判影子只能指本次编号。首次响应只记一次，业务归属、结局、协助转换留记录；接口拒绝成员，最多读 1000 条。`test/pull-complete.test.ts` 的本机跟进记录用例验证完整和精简快照均不携带 marks、升级等待、访客限额，合并不覆盖本机记录。
 
 运行 `pnpm exec vitest run test/situations-chat.test.ts`：默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群原件挂到事项；确认改回复档后生效，结束不往群里发小结。
 
