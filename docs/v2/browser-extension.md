@@ -376,7 +376,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `PATCH /api/browser/watches/:id` | `{ label?, condition?, intervalMinutes?, whenClosed?, paused? }` | `{ ok: true }`；标签或条件变了，同步规则的人话说明，保留动作、模型和启停状态 |
 | `DELETE /api/browser/watches/:id` | 无 | `{ ok: true }`；删任务及关联规则；规则已经被删时仍可删任务 |
 | `POST /api/browser/watches/:id/checked` | `{ at, state: "ok" \| "missing" \| "invalid" }` | `{ ok: true }`；记录最后检查时间和状态；比已存心跳更早的上报忽略 |
-| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；地址须与登记地址规范化后相等，换地址先重新登记 |
+| `POST /api/browser/watches/:id/changed` | `{ at, url, oldText, newText }` | `{ ok: true, eventId }`；先更新基线和变化时间，再发事件；不等模型判断或动作完成，处理结果稍后读取 `lastResult`；地址须与登记地址规范化后相等，换地址先重新登记 |
 
 `at` 是带时区的 ISO 8601 字符串，保存、返回时统一为 UTC（如 `2026-11-29T12:00:00.000Z`）。成功是 HTTP 200；字段错误、超过 50 条是 400，成员调用是 403，任务或空间不存在是 404；错误正文 `{ error: "一句说明" }`。
 
@@ -388,7 +388,20 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
 | `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
 | `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
-| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+| 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`、`lastResult`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
+
+`lastResult` 是最近一次变化的处理结果。刚登记或新变化仍在处理中时为 `null`，结果出来后按下表读取。
+
+| `lastResult` 字段 | 含义 |
+| --- | --- |
+| `eventId` / `changedAt` | 对应 `changed` 返回的接收事件 id 和上报变化的 UTC 时间 |
+| `at` | 本次判断或动作结果写入的 UTC 时间 |
+| `status` | `processed` 已判断；`no_rule` 关联规则停用或删除；`skipped` 因模型预算或重复变化跳过；`error` 规则处理出错 |
+| `matched` | `true` 命中、`false` 未命中；没做判断为 `null` |
+| `reason` | 单行理由，最多 300 字符；`no_rule` 时为“没有规则处理” |
+| `notified` / `handedToAssistant` | 成功创建本人通知 / 成功排入或并入助手运行；表示动作已经交出，助手的最终答复另看运行 |
+
+扩展可订阅 `GET /api/events`（SSE）。结果写入后发送 `{type:"changed",entity:"browser-watch",id,spaceId,eventId}`，`id` 是任务 id；事件仅本人可见。收到后重新读取 `GET /api/browser/watches`，按 `lastResult.eventId` 对应变化。较早变化的结果不会覆盖后来的变化；延时动作执行后会更新同一事件的结果，已成功的通知或交助手标记保留。
 
 表 `browser_watches` 以 `(user_id,id)` 为主键，地址查询走 `(user_id,url_key,created_at)` 索引，列表最多 50 条。登记属于当前设备的扩展连接，不随 `pull-data` 迁移；规则仍沿用规则自身的同步方式。
 
@@ -495,7 +508,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
     ] },
     { "id": "watches", "total": 1, "items": [
-      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -511,7 +524,16 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | 盯住任务 | `#/rules?id=<ruleId>`；扩展按任务 id 调第五节接口暂停或删除 |
 | 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
 
-盯住组固定排在技能组后面，不返回基线、条件或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
+| `watches.items` 字段 | 含义 |
+| --- | --- |
+| `id` / `ruleId` | 盯住任务 id / 关联规则 id；操作任务用 `id` |
+| `url` | 登记地址，密钥值已经遮盖；别的浏览器建的任务也返回 |
+| `condition` / `intervalMinutes` | 本人写的条件（最多 500 字符）/ 检查间隔分钟数（5–1440） |
+| `title` / `label` | 任务标签，最多 160 字符 |
+| `state` / `paused` | 关联规则启停后的状态 / 是否暂停检查，含义同第五节 |
+| `lastChangedAt` / `spaceId` | 上次变化的 UTC 时间（未发生为 null）/ 所属空间 |
+
+盯住组固定排在技能组后面，不返回基线或新旧文字；成员即使能读任务的所属空间，也看不到本人的盯住任务。扩展应忽略不认识的 `group.id`，方便后续加组。
 
 没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏那一条只显示地址、不显示计数，也不能点。
 
@@ -554,6 +576,13 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | 流程 | 有状态的流转：某个接口返回了某个变体以后，别的接口换变体，可以记住请求里的值 | 提交成功后详情变成“审核中” |
 | 场景 | 一组维度取值加开关，可带入口地址和一句说明 | 代理商 + 多条订单 + 账号 403 |
 
+| 内容中的可选字段 | 约定 |
+| --- | --- |
+| `flows[].states[].label` | 给人看的状态名称，1–200 字符；省略时仍以状态 id 识别 |
+| `dimensions[].values[].loginProfile` | 要使用的登录态档案名，1–200 字符；与 `scenes[].loginProfile` 同义，宿主只保存名称，登录态留在浏览器 |
+
+两项都可省略，旧内容仍合法。宿主 Zod 模型与共享 JSON Schema 保持一致，扩展的显示和登录态切换由扩展接入。
+
 - **默认放行**：没登记的请求照常发到真实接口。
 - **透传后改**：变体可以写成一份 JSON 合并补丁，扩展先拿到真实响应再套上去。预发和线上页面多半用它，只动要看的那几个字段。
 - **脚本**是逃生口：前面几种表达不了的，仍可写一段脚本（沿用现在的沙箱）。
@@ -582,16 +611,23 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。每项含 space、repo、host、source，可带 pathPrefix 和 environment。repo 可为 null。先查 settings，无匹配时查 mock。主机越具体越优先，同级取最长匹配路径。并列候选一并返回，未知地址返回空数组。 |
 | `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 从 `settings.sites` 读取绑定。每项含 host，可带 pathPrefix、environment（dev、staging、prod）及 repo（仓库空间 id）。本人 PATCH `{settings:{sites:[…]}}` 替换整个站点数组，其他设置沿用原值。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
-| `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
-| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
-| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
+| `POST /api/mocks/assist` | 传 `{setId?,space?,fresh?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。`fresh:true` 新建这个人对这个集的当前对话，之后不带 fresh 的请求续接新的；旧对话保留。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
+| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，每项含 id、setId、baseRevision、status、runId、conversationId、createdAt；取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
+| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId、conversationId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
 
-扩展可在调用 assist 前订阅 `GET /api/events`（SSE），用返回的 runId 识别本轮提议。事件只通知变化，预览按需读取。
+扩展可在调用 assist 前订阅 `GET /api/events`（SSE）。用对话 id 对，不要用 runId：提议的 `conversationId` 对应 assist 返回的 `conversationId`，后续轮或助手另起的运行也归到这个 Mock 对话。`runId` 只标识实际提交提议的运行；事件只通知变化，预览按需读取。
+
+| 新增字段 | 约定 |
+| --- | --- |
+| `assist.fresh` | 可选 boolean，缺省 false；true 新建当前对话。未指定集时本来就每次新建 |
+| `proposal.conversationId` | 列表概要、指定预览、接受/拒绝结果和提议工具返回均包含；没有对话来源时为 null |
+| 提议事件的 `conversationId` | 来自提议保存的对话 id；独立工作会话沿父链归到原 Mock 对话，最多查 32 层，不按集的首次对话猜测 |
+
 
 | 事件 | 客户端动作 |
 | --- | --- |
 | `changed`，entity 为 `mock-set` | id 是集 id，spaceId 是所属空间。刷新列表或当前集。 |
-| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId（可为 null）。按 id 和 proposalId 取详情，依据详情中的 status 显示或收起提议。 |
+| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId、conversationId（后两项可为 null）。按 id 和 proposalId 取详情，依据详情中的 status 显示或收起提议。 |
 | `changed`，entity 为 `space` | id 是空间 id。站点设置变更后，重新查询当前页面的归属。 |
 | `run`、`run-event`、`conversation` | 按各自的 runId 或 conversationId 更新对话。 |
 
@@ -624,7 +660,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 - **助手的工具**（分组 `mock`）：`list_mock_sets`、`read_mock_set`、`propose_mock_change` 和 `link_site`。仓库对得上时照常用读代码的工具。助手不直接改集，`propose_mock_change` 交的是一份改动（加一个变体、给维度加一个取值、加一个场景），带依据。
 - **本人看到的**：侧边栏里出现这份改动的差异，三个动作，“在这个标签页试试”（只改运行状态，页面刷新后立刻看到效果）、“存下来”（集多一个版本）、“不要”。试了不满意就接着说。
 
-样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续原会话，其他成员有各自的对话。
+样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续当前会话，其他成员有各自的对话；传 `fresh:true` 切到新会话，之后默认续接新的。集上首次绑定的 `conversationId` 保留作来源，每个人当前的对话由会话键选择，旧对话不删除。
 
 `mock_proposals` 保存在本机，记录预留或已有的集 id、空间、基础版本、改动、目标变更前的摘要、试套结果、运行、会话和处理状态。接受前可用 result 在本标签页试用。若集的 revision 已变化，宿主核对每项改动的目标并在新版重新试套。集、版本和提议的接受在一个事务中保存。
 
