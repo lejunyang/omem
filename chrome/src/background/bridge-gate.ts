@@ -1,0 +1,190 @@
+import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
+import { GATE_SYNC, inactiveGate, parseGateObservation, parseGateRequest, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { loadAssistantSites } from "../shared/assistant-sites.ts";
+import { loadCdpMode } from "../shared/cdp-mode.ts";
+import { redactBody, redactUrl } from "../shared/recording.ts";
+import { actuatorPattern, loginReason } from "../shared/actuator.ts";
+import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
+import { normalizeStoredList } from "../shared/stored-list.ts";
+import type { createBridgeService } from "./bridge-service.ts";
+import type { TaskControl } from "./bridge-client.ts";
+import { actuatorDelay, type ActuatorGate } from "./actuator-service.ts";
+import { injectPageBridge } from "./page-hook-registration.ts";
+import { awaitBridgeJudgment } from "./bridge-judgment.ts";
+import { createBridgeNetworkGuard } from "./bridge-network-guard.ts";
+
+export const BRIDGE_LEASES_KEY = "omem.bridge.leases";
+export const BRIDGE_TAIL_MS = 2500;
+type Lease = { task: BrowserTask; control: TaskControl; sites: string[]; epoch: string; pending: Set<Promise<unknown>>; error?: string; documents: Set<string> };
+
+/** 唯一判定入口：hook 和表单只报请求材料，任务身份从后台的实际 tab 绑定取得。 */
+export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>): ActuatorGate & { install(): void } {
+  const leases = new Map<number, Lease>();
+  const observations = new Map<number, GateObservation[]>();
+  const guard = createBridgeNetworkGuard();
+  let watch: BridgeWatch = { revision: "", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] };
+  let writes = Promise.resolve();
+  const ready = getStorageItems(chrome.storage.session, [BRIDGE_LEASES_KEY]).then(async items => {
+    // 已丢失原请求的 lease 只能撤销。页面内仍在等的 Promise 收到 inactive 就拒绝。
+    for (const tabId of normalizeStoredList(items[BRIDGE_LEASES_KEY])) if (Number.isInteger(tabId)) await sync(tabId as number).catch(() => undefined);
+  });
+  function save() {
+    const ids = [...leases.keys()];
+    writes = writes.catch(() => undefined).then(() => setStorageItems(chrome.storage.session, { [BRIDGE_LEASES_KEY]: ids }));
+    return writes;
+  }
+  async function sync(tabId: number) { await chrome.tabs.sendMessage(tabId, { type: GATE_SYNC }); }
+  async function refreshWatch() {
+    const c = bridge.client.config();
+    if (!c || !bridge.client.connected()) throw new Error("问不到 omem，请求未发送");
+    const next = await c.request<BridgeWatch>(BRIDGE_PATH + "/watch", { timeoutMs: 7000 });
+    if (bridge.client.config() !== c) throw new Error("连接已切换，请求未发送");
+    if (next.revision !== watch.revision) {
+      watch = next;
+      for (const tabId of leases.keys()) void sync(tabId).catch(() => undefined);
+    }
+    return c;
+  }
+  async function state(tabId: number, sender: chrome.runtime.MessageSender): Promise<HookGateState> {
+    const lease = leases.get(tabId);
+    if (!lease || lease.control.signal.aborted || lease.task.expiresAt <= Date.now() || lease.control.state.phase === "login") return inactiveGate();
+    const sites = await loadAssistantSites(chrome.storage.local);
+    if (await loadCdpMode() === "on") return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
+    if (!matchesAnyHost(sites, sender.url ?? "")) return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
+    return { active: true, sites, watch, expiresAt: lease.task.expiresAt, epoch: lease.epoch };
+  }
+  async function prepare(tabId: number, task: BrowserTask, control: TaskControl) {
+    await ready; control.signal.throwIfAborted();
+    if (leases.get(tabId)?.task.taskId === task.taskId) return;
+    await refreshWatch();
+    const sites = await loadAssistantSites(chrome.storage.local);
+    const lease: Lease = { task, control, sites, epoch: crypto.randomUUID(), pending: new Set(), documents: new Set() };
+    leases.set(tabId, lease); observations.delete(tabId);
+    await save();
+    await guard.arm(tabId, sites);
+    control.signal.addEventListener("abort", () => { void suspend(task.taskId); }, { once: true });
+    const page = await chrome.tabs.get(tabId);
+    if (page.url?.startsWith("http")) { await injectPageBridge(tabId); await sync(tabId); }
+  }
+  async function suspend(taskId: string) {
+    for (const [tabId, lease] of leases) if (lease.task.taskId === taskId) {
+      leases.delete(tabId);
+      await sync(tabId).catch(() => undefined);
+      await guard.remove(tabId); observations.delete(tabId);
+    }
+    await save();
+  }
+  function assert(taskId: string) {
+    const failed = [...leases.values()].find(l => l.task.taskId === taskId && l.error);
+    if (failed) throw new Error(failed.error);
+  }
+  async function judge(raw: unknown, sender: chrome.runtime.MessageSender) {
+    const input = parseGateRequest(raw);
+    const tabId = sender.tab?.id;
+    const lease = tabId === undefined ? undefined : leases.get(tabId);
+    if (!input || tabId === undefined || !lease || input.epoch !== lease.epoch) throw new Error("没有有效的助手任务，请求未发送");
+    const { task, control } = lease;
+    await control.checkpoint();
+    const sites = await loadAssistantSites(chrome.storage.local);
+    const page = await chrome.tabs.get(tabId);
+    if (!matchesAnyHost(sites, input.url) || !matchesAnyHost(sites, sender.url ?? "") || !matchesAnyHost(sites, page.url ?? "")) throw new Error("请求或页面不在允许的站点名单里，未发送");
+    if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手的写请求判定未实现，请求未发送");
+    const c = await refreshWatch();
+    const body = redactBody(input.body);
+    const work = awaitBridgeJudgment({ browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
+      method: input.method, url: input.url, ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
+      contentType: input.contentType, page: { url: page.url!, title: page.title?.slice(0, 500) },
+      ...(task.kind === "act" && { progress: { stoppedAt: control.state.steps[control.state.index]!.id, steps: control.state.results } }) }, task.expiresAt, {
+      judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal, timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),
+      async pending() { await bridge.refreshPending(); return (await c.request<{ pending: BridgePending[] }>(BRIDGE_PATH + "/pending?browser=" + encodeURIComponent(c.identity.id), { timeoutMs: 7000, signal: control.signal })).pending; },
+      presence: async () => (await bridge.presence(tabId)).present,
+      async checkpoint() {
+        await control.checkpoint();
+        if (leases.get(tabId) !== lease || bridge.client.config() !== c) throw new Error("任务或连接已失效，请求未发送");
+        if (sender.frameId === 0 && sender.documentId && !lease.documents.has(sender.documentId)) throw new Error("页面已跳转，请求未发送");
+      },
+      wait: () => actuatorDelay(400, control.signal), now: Date.now,
+      async record(result) {
+        const url = new URL(redactUrl(input.url));
+        await bridge.journal.record({ at: Date.now(), kind: "judgment", taskId: task.taskId, runId: task.runId,
+          description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision }); bridge.broadcast();
+      },
+      async pendingState() { await control.update({ phase: "pending", message: "等本人批准写请求" }); await bridge.refreshPending(); }
+    });
+    try {
+      await work;
+      if (control.state.phase === "pending") await control.update({ phase: "running", message: undefined });
+    } catch (error) { lease.error = (error as Error).message; throw error; }
+
+  }
+  async function settle(taskId: string) {
+    const held = [...leases.values()].filter(l => l.task.taskId === taskId);
+    while (held.some(l => l.pending.size)) await Promise.all(held.flatMap(l => [...l.pending]));
+    assert(taskId);
+  }
+  async function finish(taskId: string) {
+    const held = [...leases.values()].filter(l => l.task.taskId === taskId);
+    if (!held.length) return;
+    // 最后一步之后的 2.5 秒也算助手引起；仍在等审批时原任务一直保持有效。
+    await actuatorDelay(BRIDGE_TAIL_MS, held[0]!.control.signal);
+    await settle(taskId);
+  }
+  function install() {
+    chrome.runtime.onMessage.addListener((message, sender, reply) => {
+      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
+      const tabId = sender.tab.id;
+      const work = async () => {
+        if (message.type === "omem-bridge:hook-state") return { ok: true, state: await state(tabId, sender) };
+        const lease = leases.get(tabId);
+        if (message.type === "omem-bridge:unsupported") {
+          if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
+        } else if (message.type === "omem-bridge:hook-ready") {
+          if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId) {
+            lease.documents.add(sender.documentId); await guard.ready(tabId);
+          }
+        } else if (message.type === "omem-bridge:judge") await judge(message.raw, sender);
+        else {
+          const value = parseGateObservation(message.raw);
+          if (lease && value) observations.set(tabId, [...(observations.get(tabId) ?? []), { ...value, at: Date.now() }].slice(-200));
+        }
+        return { ok: true };
+      };
+      const result = work();
+      const current = leases.get(tabId);
+      if (message.type === "omem-bridge:judge") current?.pending.add(result);
+      void result.then(reply, error => {
+        const lease = leases.get(tabId); if (lease && message.type === "omem-bridge:judge") lease.error = (error as Error).message;
+        reply({ ok: false, error: (error as Error).message });
+      }).finally(() => current?.pending.delete(result));
+      return true;
+    });
+    chrome.tabs.onUpdated.addListener((tabId, change) => {
+      const lease = leases.get(tabId);
+      if (lease && change.status === "loading") {
+        lease.documents.clear();
+        void loadAssistantSites(chrome.storage.local).then(sites => guard.arm(tabId, sites));
+      }
+    });
+    chrome.tabs.onRemoved.addListener(tabId => { leases.delete(tabId); observations.delete(tabId); void guard.remove(tabId); void save(); });
+    chrome.webRequest.onErrorOccurred.addListener(details => {
+      const lease = leases.get(details.tabId);
+      if (!lease || details.error !== "net::ERR_BLOCKED_BY_CLIENT") return;
+      const reason = details.type === "main_frame" && loginReason({ visibleRules: [], url: details.url, sites: lease.sites });
+      if (!reason) { lease.error = "请求被本地站点或启动保护阻止，任务已停下"; return; }
+      // 名单外登录导航先由 DNR 拦下，再解除任务范围让本人处理；不能为了识别登录而放行跳转。
+      void lease.control.update({ phase: "login", tabId: details.tabId, message: reason });
+      void suspend(lease.task.taskId).then(async () => {
+        const tab = await chrome.tabs.update(details.tabId, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }).catch(() => { /* 关页由任务检查点报告。 */ });
+    }, { urls: ["http://*/*", "https://*/*"] });
+    chrome.webRequest.onCompleted.addListener(details => {
+      if (!leases.has(details.tabId)) return;
+      observations.set(details.tabId, [...(observations.get(details.tabId) ?? []), { method: details.method, url: details.url, status: details.statusCode, at: Date.now() }].slice(-200));
+    }, { urls: ["http://*/*", "https://*/*"] });
+  }
+  return { install, prepare, suspend, finish, settle, assert, observed(tabId, since, request) {
+    return !!request && (observations.get(tabId) ?? []).some(r => r.at >= since && r.method === request.method.toUpperCase() && actuatorPattern(request.urlPattern, r.url) && (request.status === undefined || r.status === request.status));
+  } };
+}

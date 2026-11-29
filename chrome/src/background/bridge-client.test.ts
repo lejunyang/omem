@@ -52,3 +52,15 @@ test("worker 恢复后未完成任务交失败，已完成结果只重传", asyn
   const restored = createBridgeJournal({ get: async () => f.values, set: f.set }, {}); await restored.ready;
   expect(restored.entries()[0]).toMatchObject({ delivery: "outbox", result: { ok: false, result: { steps: [{ id: "clicked", ok: true }] } } });
 });
+test("暂停期间并发的步骤和请求等待点都能继续", async () => {
+  const f = fixture(); let waiting = false;
+  f.execute.mockImplementationOnce(async (_task, control) => {
+    f.client.control("parallel", "pause");
+    const steps = [control.checkpoint(), control.checkpoint()]; waiting = true;
+    await Promise.all(steps); return { ok: true };
+  });
+  f.client.configure(f.config); f.packets.push(f.task("parallel")); await f.client.tick();
+  await vi.waitFor(() => expect(waiting).toBe(true)); f.client.control("parallel", "resume");
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
+  expect(f.journal.entries()[0]?.result?.ok).toBe(true);
+});

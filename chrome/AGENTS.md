@@ -75,11 +75,20 @@
 - 诊断的页面缓冲按不可信 JSON 校验并限长，存储只读键名；console 包装会改变 DevTools 来源行，默认关闭。
 - 录制的请求只用 `chrome.webRequest` 观察（不拦截、不连调试器），监听在 service worker 启动时同步注册（`recording-service.ts` 的 `install`），读回当前录制之前到的事件先排队；录制数据存 IndexedDB `omem-record`（`src/shared/recording-store.ts`），每个事件直接写库，不依赖 service worker 的内存。遮盖规则改了要和仓库的 `src/remote/redact.ts` 一起改。
 
+## 助手浏览器通道
+
+- `background/bridge-service.ts` 在启动时同步安装消息、alarm、连接与在场监听；页面开着用 `shared/bridge-side.ts` 保持长连接。名单为空不登记、不 poll。
+- `actuator-service.ts` 的 runSteps 是步骤执行入口，回放复用它。只关闭自己开的标签页；任务恢复只交中断结果，不重放。
+- 页面钩子固定按“写请求判定 → Mock → 录制和采样”执行。新请求入口不得跳过 `bridge-gate.ts`；没有任务时不启动判定。操作窗口为整个任务加最后一步后的 2.5 秒，登录接管暂停拦截。
+- CDP 开启时拒绝助手任务，不能借它跳过请求判定。后台临时 DNR 规则只用 1600000–1699999 号段。
+- 接口、规则表、消息与限制见 `docs/changes/bridge/design.md`。
+
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
+  - `omem.bridge.identity`（local，稳定浏览器 id / 名字）；`omem.bridge.session`（session，任务领取、结果待发和最近 50 条记录）；`omem.bridge.ownedTabs`（session，助手开的标签页）；`omem.bridge.leases`（session，操作窗口的标签页 id）
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台，监听 `omem-mock:changed`。类型在 `src/shared/mock-messages.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
@@ -90,7 +99,7 @@
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
   - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台写；popup 只读它来显示“omem 里有 N 项”）
   - `omem.here.settings`（「这一页」的设置：`{ background, excluded, skipSearch }`，`shared/here-settings.ts`；没存过按默认：侧边栏关着不查、不排除、搜索结果页不查）
-  - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；现在只有管理页读写）
+  - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；管理页编辑，通道、执行器和写请求判定共用硬闸）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
   - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
   - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）

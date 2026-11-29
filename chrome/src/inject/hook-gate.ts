@@ -1,0 +1,92 @@
+import { gateForm, submitGateForm } from "./gate-form.ts";
+import { GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import type { BridgeRequest } from "../shared/bridge-protocol.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { needsBridgeJudge } from "../shared/bridge-state.ts";
+
+export type HookGate = ReturnType<typeof createHookGate>;
+/** 无任务直接返回 undefined，不发事件、不读请求体、不建立等待。 */
+export function createHookGate() {
+  let state = inactiveGate();
+  const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
+  document.addEventListener(GATE_STATE, event => {
+    const raw = (event as CustomEvent).detail;
+    if (typeof raw !== "string" || raw.length > 100_000) return;
+    try {
+      const next = JSON.parse(raw) as HookGateState;
+      if (typeof next.active !== "boolean" || !Array.isArray(next.sites) || !next.watch || !Array.isArray(next.watch.watch)) return;
+      state = next;
+      for (const wait of pending.values()) if (!next.active || wait.epoch !== next.epoch) wait.done(false, "任务已停止，请求未发送");
+    } catch { /* 畸形页面事件不会启动任何动作。 */ }
+  });
+  document.addEventListener(GATE_REPLY, event => {
+    const raw = (event as CustomEvent).detail;
+    if (typeof raw !== "string" || raw.length > 4000) return;
+    try {
+      const v = JSON.parse(raw);
+      if (typeof v.id === "string" && typeof v.ok === "boolean") pending.get(v.id)?.done(v.ok, typeof v.error === "string" ? v.error : undefined);
+    } catch { /* 回复也是页面可见的 JSON，不执行其中的内容。 */ }
+  });
+  function active() { return state.active; }
+  function needed(method: string, url: string) {
+    return active() && (!matchesAnyHost(state.sites, url) || needsBridgeJudge(method, url, state.watch));
+  }
+  function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<void> | undefined {
+    if (!needed(request.method, request.url)) return;
+    if (Date.now() >= state.expiresAt) return Promise.reject(new Error("浏览器任务已超时，请求未发送"));
+    const id = crypto.randomUUID(); const epoch = state.epoch;
+    return new Promise((resolve, reject) => {
+      const done = (ok: boolean, error?: string) => {
+        clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
+        if (ok && state.active && state.epoch === epoch && Date.now() < state.expiresAt && !signal?.aborted) resolve();
+        else reject(new Error(error ?? "写请求已停止，未发送"));
+      };
+      const stop = () => done(false, "写请求已取消，未发送");
+      const timer = setTimeout(() => done(false, "等不到 omem 判定，请求未发送"), Math.max(0, state.expiresAt - Date.now()));
+      pending.set(id, { epoch, done });
+      signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) return stop();
+      document.dispatchEvent(new CustomEvent(GATE_REQUEST, { detail: JSON.stringify({ ...request, id, epoch }) }));
+    });
+  }
+  function observed(method: string, url: string, status: number, at: number) {
+    if (!active()) return;
+    document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
+  }
+  const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
+  return { active, needed, before, observed, unsupported };
+}
+
+/** 有界地取得 JSON / 表单文本；文件和二进制标记为不完整，交给宿主按缺正文处理。 */
+export async function gateBody(body: BodyInit | Document | null | undefined): Promise<{ body?: string; bodyTruncated?: boolean }> {
+  if (body == null) return {};
+  let text: string;
+  if (typeof body === "string") text = body;
+  else if (body instanceof URLSearchParams) text = body.toString();
+  else if (body instanceof FormData) {
+    if ([...body.values()].some(v => typeof v !== "string")) return { bodyTruncated: true };
+    text = new URLSearchParams([...body] as [string, string][]).toString();
+  } else return { bodyTruncated: true };
+  return { body: text.slice(0, 65536), ...(text.length > 65536 && { bodyTruncated: true }) };
+}
+
+/** 程序直接 form.submit 不发 submit 事件，必须在 MAIN world 补同一个判定入口。 */
+export function patchDirectSubmit(gate: HookGate) {
+  const native = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    const method = this.method.toUpperCase(); const url = this.action;
+    if (!gate.needed(method, url)) return native.call(this);
+    const form = this; const value = gateForm(form);
+    if (value.file || (value.target && value.target !== "_self")) { gate.unsupported("form"); return; }
+    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType })!.then(() => {
+      if (JSON.stringify(gateForm(form)) !== JSON.stringify(value)) throw new Error("审批期间表单已变化，请重新提交");
+      submitGateForm(form, value, null, native);
+    }).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+  };
+  // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
+  const beacon = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = (url, data) => {
+    if (gate.active()) { gate.unsupported("beacon"); return false; }
+    return beacon(url, data);
+  };
+}

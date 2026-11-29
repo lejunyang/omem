@@ -30,7 +30,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   let failures = 0;
   let nextAttempt = 0;
   const queue = createTabOperationQueue();
-  const active = new Map<string, { abort: AbortController; resume?: () => void; state: BridgeTaskState }>();
+  const active = new Map<string, { abort: AbortController; waiters: Set<() => void>; state: BridgeTaskState }>();
   function publish(error?: string) { deps.changed(connected, error); }
 
   function configure(next: BridgeConfig | null) {
@@ -46,7 +46,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     if (!task) throw new Error("任务已经结束");
     if (action === "stop") task.abort.abort(new Error("本人已停下任务"));
     else if (action === "pause") task.state.phase = "paused";
-    else { task.state.phase = "running"; task.resume?.(); }
+    else { task.state.phase = "running"; for (const resume of task.waiters) resume(); }
     void deps.journal.save().then(() => publish());
   }
   async function deliver(c: BridgeConfig, entry: BridgeJournalEntry) {
@@ -65,7 +65,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     const entry: BridgeJournalEntry = { taskId: packet.taskId, owner: c.owner, expiresAt: packet.expiresAt, state, delivery: "running" };
     await deps.journal.add(entry);
     const abort = new AbortController();
-    const running: { abort: AbortController; resume?: () => void; state: BridgeTaskState } = { abort, state };
+    const running = { abort, state, waiters: new Set<() => void>() };
     active.set(packet.taskId, running);
     const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), Math.max(0, packet.expiresAt - Date.now()));
     const update = async (patch: Partial<BridgeTaskState>) => { Object.assign(state, patch); await deps.journal.save(); publish(); };
@@ -73,8 +73,10 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       abort.signal.throwIfAborted();
       if (generation !== epoch) throw new Error("连接已切换");
       if (state.phase === "paused" || state.phase === "login") await new Promise<void>((resolve, reject) => {
-        const stop = () => { running.resume = undefined; reject(abort.signal.reason); };
-        running.resume = () => { abort.signal.removeEventListener("abort", stop); running.resume = undefined; resolve(); };
+        // 页面可能并发发出多个待批请求；继续必须唤醒每个等待点，不能覆盖单个回调。
+        const resume = () => { abort.signal.removeEventListener("abort", stop); running.waiters.delete(resume); resolve(); };
+        const stop = () => { running.waiters.delete(resume); reject(abort.signal.reason); };
+        running.waiters.add(resume);
         abort.signal.addEventListener("abort", stop, { once: true });
         if (abort.signal.aborted) stop();
       });
@@ -123,7 +125,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       for (const packet of reply.tasks) if (packet.kind !== "cancel" && !cancelled.has(packet.taskId)) await accept(c, packet, generation);
       failures = 0; nextAttempt = 0;
     } catch (error) {
-      if (epoch !== generation) return;
+      if (epoch !== generation || pollAbort?.signal.aborted) return;
       connected = false;
       nextAttempt = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(failures++, 5));
       publish((error as Error).message);
