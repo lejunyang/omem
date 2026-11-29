@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## DevTools 观察钩子与助手任务钩子分开注入（2026-11-30）
+
+- **行为**：DevTools 在未授权页面只记录调用栈，手动 fetch / XHR POST 不等待不存在的握手。助手任务注入继续等真实 documentId；后续任务可升级观察钩子，面板重复补注入不能解除要求。
+- **入口**：从 `chrome/src/inject/page-hook.ts` 和 `page-hook-observer.ts` 读注入模式，包装共用 `hook-install.ts`。`panel/page-hook-client.ts` 只取观察脚本，构建脚本把两种入口分别打包。
+- **回归**：`chrome/e2e/bridge-observer.e2e.test.ts` 验证真实面板补注入后的三种手动写请求和同文档升级；保留 `bridge-initialize.e2e.test.ts` 的两种初始化返回顺序。
+
+
 ## 保存换页逐笔核对发送状态（2026-11-30）
 
 - **行为**：批准后仍在 Mock 中的请求不再参与网络归属。原生入口先登记并等后台确认，再重查任务范围和截止时间。换页时未到发送入口的请求报告未发出；同址无法区分的发送报告发送状态未核对；唯一核对发送回执后才报告已发出、结果未知。

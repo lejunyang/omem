@@ -1,5 +1,14 @@
 # 验证记录
 
+## T12 分开任务握手与 DevTools 观察入口（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 526 项单测、构建通过，0 失败、0 跳过。观察模式不建立等待；升级收紧模式，同时使尚未发送的旧观察请求范围失效。任务握手、超时和文档变化的测试保留。
+- **定向浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- bridge-observer.e2e.test.ts bridge-initialize.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/双入口握手回归通过.json"`：2 文件 7 项通过，0 失败、0 跳过。手动 fetch、异步和同步 XHR POST 在五秒内正常收件，零 judge，调用栈仍可读；同一文档接入任务后先 judge 再发送。原有两种状态 / Mock 配置顺序下的导航、新开页及手动初始化均通过。
+- **完整浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/扩展完整回归.json"`：30 文件 71 项通过，0 失败、0 跳过；用时 378 秒。包括 Mock / 录制 / 判定共存、真实 omem 接口、worker 恢复、T10 逐笔发送与撤销、T12 初始化与观察入口。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。宿主代码在两项修改期间保持相同，未重复全量测试。
+- **测试环境**：无头 Chromium 加载真实 panel.html；仅 inspectedWindow API 用 Playwright 转发作为替身。启动器的截图权限覆盖全部站点，因此测试移除 MAIN / ISOLATED 自动注册脚本，复现未授权站点只有面板补注入的入口；用完恢复注册。没有改扩展的正式权限或注册逻辑。
+- **首跑失败**：6 项通过、1 项失败。三种手动 POST 都正常，后续任务未给步骤说明，触发既有高亮入口的 replace 错误；补齐测试任务的步骤说明后，原样重跑 7 项通过。
+
 ## T10 逐笔发送与响应归属（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 525 项单测、构建通过，0 失败、0 跳过。
