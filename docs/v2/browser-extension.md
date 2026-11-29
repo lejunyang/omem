@@ -105,17 +105,18 @@ CDP 开启时钩子不在页面里，这时保持现状（靠 DevTools 送来的
 
 ### 对应关系
 
-放在 omem 里算（`src/remote/correlate.ts`），导入时对遮盖后的数据算一次。扩展录的和远程页录的都能用，改算法不用重新发布扩展。
+omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一套逻辑（`src/remote/correlate.ts`）。首次读取时由 Worker 计算，已结束的录制把结果存成目录里的 `correlations.json`。步骤文件或网络文件变化，或者算法版本更新时，缓存会重算。
 
 | 关系 | 怎么认 | 例子 |
 | --- | --- | --- |
-| 这一步引起了哪些请求 | 已有：请求按时间归到同一个标签页里之前最近的一步（`step_id`）。再加一条上限，步骤之后 2.5 秒内发起的才算它引起的 | 点「查询」后 300 毫秒发的 `GET /orders` |
-| 页面上看的内容来自哪个响应字段 | 标记步骤和点击步骤的元素文字，在之前收到的 JSON 响应里按值找，给出字段路径 | 标记“这里看的是状态” → `data.list[0].status` |
-| 请求的参数从哪来 | 请求的查询参数、JSON 正文字段，等于之前某一步填的值、之前某个响应里的字段、或页面地址里的参数 | `orderId` 来自上一个响应的 `data.list[0].id` |
+| 这一步引起了哪些请求 | 沿用 `step_id` 的时间归档。只有动作后 2.5 秒内发起的请求才显示为触发，超过窗口的只显示在该步之后发生 | 点「查询」后 300 毫秒发的 `GET /orders` |
+| 页面上的内容来自哪个响应字段 | 在同标签页先前收到的完整 JSON 响应里，按标记或点击的元素文字查找。aad 标记只有备注时，尝试用备注全文匹配 | 指着「已发货」加标记 → `data.list[0].status` |
+| 请求的参数从哪来 | 查询参数、JSON 正文字段和路径段，按值查录制中先前的输入、已收到的响应和当前标签页最近一次观测到的地址的查询参数 | 路径里的 `8812` 来自 `data.list[0].id` |
 
-- **只认可靠的值**：长度不到 3 的值、布尔、`0`、`1` 这类到处都是的不拿来匹配；同一个值对上多个字段时都列出，标“不唯一”。被遮盖的值（`[REDACTED]`）不参与，所以令牌的来源对不出来。
-- **给助手看**：`read_recording(part="requests")` 的每个接口带上“哪一步引起的”“参数来源”“页面上用到的字段”；`save_skill` 的 `from_recording` 把它们写进 `recording/requests.md`。
-- **技能怎么写**：内置技能 `skill-from-recording` 加一段，接口的参数来源都对得上时优先写成调接口，对不上的步骤仍写页面操作。它只多了材料，写不写、怎么写仍是助手的事。
+- **匹配值** 去掉首尾空白后按值比较，数字及其对应的字符串视为相等。短于三个字符、布尔值、0、1、遮盖值不参与。跳过受保护或已截断的输入、截断或非 JSON 的响应，以及无法确定收到时间的响应。噪音请求不参与。一个值有多个候选时最多列三个，并标“不唯一”。
+- **扫描范围** 最多读取 2,000 步和 5,000 条请求。每份 JSON 最多展开 512 个节点和 16 层，响应合计最多展开 50 万个节点、解析 128 Mi 字符。每个请求最多查看 128 个参数位置，整段最多 5 万个。上限触发时报告已查看的范围。检查参数是否都有候选时，路径中按现有接口归并规则识别出的 ID 也算参数。
+- **工具结果** `read_recording(part="requests")` 显示触发步骤、参数来源和页面上用到的字段，摘要显示对应关系计数。普通列表每类最多显示八条。按完整请求编号筛选可看该次调用的更多关系，打开 `bodies` 时正文也取该次调用。`save_skill` 的 `from_recording` 按同一规则把对应关系和调用示例写到 `recording/requests.md`。
+- **编写技能** 参数来源都核实清楚且响应里能判断成功时，优先把这一步写成调接口。其余步骤仍写页面操作。候选关系由值匹配推断，写进技能前要核对。
 
 ## 三、助手在本人的浏览器里操作
 
@@ -299,18 +300,63 @@ interface WatchTask {
 
 ### 接口
 
-`POST /api/browser/context`，正文 `{ url, title, heading? }`，权限同搜索（`search.use`），只在调用者能读的空间里找。
+`POST /api/browser/context`，正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
+
+原件的飞书可见性沿用 `sourceVisible`：空间开启 `larkAccess` 或文档设为 `lark-access` 时，成员一天内的明确拒绝缓存会在计数和 Wiki 关联前排除该文档。本人豁免；允许缓存、过期缓存和权限未知的文档仍可显示标题。只关联本地权限缓存，不向飞书发请求。
 
 | 返回的一组 | 怎么找 | 最多 |
 | --- | --- | --- |
-| 这个地址的原件 | `sources.uri` 等于或以这个地址为前缀；「选择」存下的看 `meta.pageUrl`（加索引） | 5 |
-| 同站点的原件 | 同一个主机的地址，按最近 | 5 |
-| 引用了它们的 Wiki 页 | `page_cites` | 5 |
-| 内容相近的页面和记忆 | 用标题和一级标题调 `search()`，类型限 `page`、`memory` | 5 |
-| 这个站点上的技能 | `remote_recordings` 里 `skill` 不空、`target` 是这个主机的 | 5 |
-| 这个地址上的盯住任务 | `browser_watches`（第五期） | 全部 |
+| 这个地址的原件（`url-sources`） | `sources.uri` 原样或规范化后相等；剪藏图片、笔记的 `meta.pageUrl` 规范化后相等 | 5 |
+| 同站点的原件（`site-sources`） | 同一 hostname，http/https 和不同端口都算，排除上一组，按最近 | 5 |
+| 引用了它们的 Wiki 页（`wiki`） | 两组全部可见原件经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
+| 内容相近的页面和记忆（`related`） | 标题加一级标题调 `search()`，仅全文、仅 `page`/`memory`，排除已展示的引用页 | 5 |
+| 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
 
-没有任何一组有内容时返回空，侧边栏不显示这一条。
+地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
+
+原件查询在读进程中执行，URI 和 `meta.pageUrl` 都用索引范围缩小到站点候选，再做规范化比较。索引带上结果所需的元数据；成员的有效拒绝缓存命中后，才按主键关联原件元数据和空间设置。只有同路径候选才做完整规范化。只读任务不加载向量索引依赖，向量任务开始时才初始化。
+
+`pageUrl` 用表达式索引，已有剪藏无需回填；剪藏笔记从这一版开始也保存 `pageUrl`。历史笔记没有这个字段时，仍可通过同次剪藏的图片找到来源。
+
+标题为空、少于四个非空白字符或为“首页”“登录”“Welcome”等通用标题时跳过相关组。相关组最多等待 800 ms，超时或检索失败就省略；关闭向量、重排和插件检索，全程不调模型。
+
+返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
+
+```json
+{
+  "groups": [
+    { "id": "url-sources", "total": 1, "items": [
+      { "type": "source", "id": "s-example", "ref": "src:s-example", "title": "退款操作说明", "kind": "web", "spaceId": "project-a", "updatedAt": "2026-11-29T00:00:00Z" }
+    ] },
+    { "id": "site-sources", "total": 1, "items": [
+      { "type": "source", "id": "s-other", "ref": "src:s-other", "title": "订单说明", "kind": "note", "spaceId": "project-a", "updatedAt": "2026-11-28T00:00:00Z" }
+    ] },
+    { "id": "wiki", "total": 1, "items": [
+      { "type": "page", "id": "project-a/refund/guide", "slug": "refund/guide", "title": "退款指南", "spaceId": "project-a" }
+    ] },
+    { "id": "related", "total": 2, "items": [
+      { "type": "page", "id": "project-a/orders/guide", "slug": "orders/guide", "title": "订单指南", "spaceId": "project-a", "snippet": "提交退款前核对订单状态。" },
+      { "type": "memory", "id": "m-example", "ref": "mem:m-example", "title": "退款约定", "spaceId": "project-a", "snippet": "退款前核对订单状态。" }
+    ] },
+    { "id": "skills", "total": 1, "items": [
+      { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
+    ] }
+  ]
+}
+```
+
+扩展按 `group.id` 选择组名，按条目的 `type` 选择链接；显示 `title` 或技能的 `name`/`description`。`ref` 是 omem 引用，`id` 是接口和网页使用的原始 id。网页用 hash 路由，动态值需 URL 编码：
+
+| 条目 | 网页地址 |
+| --- | --- |
+| 原件 | `#/sources/<id>` |
+| Wiki（含相关组里的 page） | `#/wiki/<spaceId>/<slug>`，slug 的每一段分别编码，保留分隔 `/` |
+| 技能 | `#/agents?tab=skills&name=<name>` |
+| 记忆 | `#/memory`；目前没有单条记忆的网页路由，扩展可展示 `snippet` 和 `ref` |
+
+盯住任务留到第五期表存在后再增加组；这版不建表、不返回该组。扩展应忽略不认识的 `group.id`，方便后续加组。
+
+没有任何一组有内容时返回 `{ "groups": [] }`，侧边栏不显示这一条。接口已做，扩展侧边栏未接。
 
 ### 侧边栏
 
@@ -457,7 +503,7 @@ interface WatchTask {
 | 最初的写法 | 现在的写法 | 原因 |
 | --- | --- | --- |
 | 新建 `inject/fetch-xhr-tap.ts` 包 `fetch` 和 XHR | 并进 `inject/page-hook.ts` | 钩子已经包着这两个，再包一层同一个请求会被处理两次 |
-| 对应关系在扩展里算，上传 `apiCorrelations` | 在 omem 导入时算 | 远程页的录制也能用；数据在 omem 里是全的；改算法不用发扩展 |
+| 对应关系在扩展里算，上传 `apiCorrelations` | omem 首次读取时由 Worker 计算，已结束的录制缓存结果 | 远程页录制和已有录制也能用，改算法无需重新发布扩展，读缓存无需重扫响应体 |
 | 回放技能里的步骤（`ReplayPanel`、`GET /api/skills/browser-executable`） | 固定步骤的技能带 `browser/steps.json`，由工具 `browser_replay` 在一次运行里回放，对不上时助手接手；其余技能由助手自己发步骤 | 11-14 去掉回放是因为录的多是每次不同的操作；回放放在运行里，审批、留痕和助手介入才是同一套 |
 | `POST /api/agent/actuate-step` | 工具分组 `browser` 加扩展的长轮询通道 | Agent 的动作一律走工具，由工具层校验和记录 |
 | 失败请求放 service worker 的内存 | 放 `chrome.storage.session` | MV3 的 service worker 会被回收 |
