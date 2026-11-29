@@ -15,7 +15,7 @@
 - 安装依赖：`pnpm install --filter omem-chrome`
 - 类型、单元测试、构建：`pnpm --filter omem-chrome run check`
 - e2e 测试：`pnpm --filter omem-chrome run test:e2e`（无头 Chromium 加载真实构建；首次 `test:e2e:install-browser`）。DevTools 面板的网络页用 `e2e/panel-network-harness.html`（假的 DevTools API 和 storage）；其余几页用 `e2e/panel-page.ts` 的 `openExtensionPanel` 在真实扩展里打开 `panel.html`（补一个 `chrome.devtools` 替身）
-- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告；只有 DevTools 的 Mock 页（旧编辑器）固定只报告
+- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、页面浮层（`overlay-*`，在 `src/overlay-demo.html` 上真的选择和录制，浅色、深色网页各一张）、居中模拟器、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告；只有 DevTools 的 Mock 页（旧编辑器）固定只报告
 - 本地测试页：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/test-page.html`
 
 ## 代码组织规则
@@ -39,9 +39,14 @@
 ## 样式规则
 
 - 页面 HTML 要有 `<!doctype html>`：没有就是 quirks 模式，`body.clientWidth` 变成视口宽，布局和溢出检查都会出错（popup.html 以前就是这样，溢出检查一条都没报）。
-- `UiInput` 把 class 和其他属性给了里面的 `<input>`，要定宽度时在外面包一层 span 再给 span 写样式。`UiSelect` 默认铺满一行，放在一排按钮里时给它 `width: auto`。
-- DevTools 面板的旧样式在 `src/panel/panel.css`，只剩四块（Mock 页、居中模拟器、资源搜索布局、请求表和详情），各自标了谁在用；新页面的版式写 `panel-pages.css` 或组件自己的 `<style>`，不往 `panel.css` 里加。
+- `UiInput` 的 class 和 style 落在外层的 span 上（定宽度、在 grid 里占几列直接写在组件上），别的属性（placeholder、aria-label、data-testid、type、事件）落在里面的 `<input>` 上。`UiSelect` 默认铺满一行，放在一排按钮里时给它 `width: auto`。
+- DevTools 面板的旧样式在 `src/panel/panel.css`，只剩四块（Mock 页的旧控件和它自己的样式、资源搜索布局、请求表和详情），各自标了谁在用；居中模拟器（`src/simulator/`）已换成新组件，不再引它；新页面的版式写 `panel-pages.css` 或组件自己的 `<style>`，不往 `panel.css` 里加。
 - 新界面和动到的界面一律用 `src/shared/ui/` 的组件和 token（设计在 `docs/changes/surfaces/design.md`）：不用浏览器原生的 select、checkbox、radio、`window.confirm` / `prompt`（用 `UiSelect`、`UiCheckbox`、`UiSegmented`、`UiChips`、`confirmDialog`）。token 只在 `shared/ui/tokens.css` 一处，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对）；不要再起 `--border`、`--text-muted` 这类别名，`panel.css` 里旧的别名在动到的文件里换掉。组件样式写在各自的 `.vue` 里，类名带 `ui-` 前缀。
+- **页面浮层**（注入网页的界面：「选择」的工具条和样式卡、录制的控制条和红框，以后的「助手在操作」「盯住」）不能用 Vue 和 `shared/ui` 的组件，一律用 `src/inject/overlay-kit.ts`，不要各写一套：
+  - 宿主用 `createOverlay`（标签名以 `omem-` 开头，行内 `all: initial`，Shadow DOM 是 open 的），版式写在同目录的 `*-style.ts`，颜色只用 token（`overlay-tokens.ts` 构建时从 `tokens.css` 换来，不手抄颜色）；按钮只认 `isTrustedClick`。
+  - 截图时隐藏：工具条、卡片、提示、控制条这类标 `data-capture="hide"`，高亮和距离线这类标 `data-capture="mark"`；截图前调 `hideForCapture`（它藏的是同一页上所有浮层），截完恢复。后台主动截的（录制每步的截图）先发消息让页面藏好再截。
+  - 不被记成操作：录制脚本和「选择」按事件路径上有没有 `omem-` 宿主（`isOverlayNode`）认出浮层，点在上面的不记、不拦。
+  - 摆放的纯函数在 `overlay-place.ts`（单元测试）；跟着元素走用 `follow`；高亮一个元素配一句话用 `highlightElement`，虚线框加小胶囊用 `markRegion`。看样子用 `src/overlay-demo.html`（`scripts/shots.mjs` 的 `overlay-*`）。
 - 组件要有键盘和读屏的基本支持：焦点可见、`aria-*`、Esc 关闭并把焦点还回去。有逻辑的部分（键盘移动、弹层位置、选择规则）放纯函数（`shared/ui/keys.ts`、`code.ts`、`dialog.ts`）配单元测试。
 - 除非明确允许或按钮文本过多，否则按钮宽度不得被压缩；普通文本按钮应保持完整可读，图标按钮需显式使用对应的紧凑样式。
 
@@ -84,6 +89,7 @@
   - `omem.here.settings`（「这一页」的设置：`{ background, excluded, skipSearch }`，`shared/here-settings.ts`；没存过按默认：侧边栏关着不查、不排除、搜索结果页不查）
   - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；现在只有管理页读写）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
+  - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）
   - `omem.popup.mockPausedGroups`（popup 的 Mock 总开关关掉时记下开着的组 id，打开时恢复；Mock 新模型合进来以后随总开关一起换掉）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。

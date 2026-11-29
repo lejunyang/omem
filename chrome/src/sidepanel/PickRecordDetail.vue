@@ -5,7 +5,7 @@ import UiButton from "../shared/ui/UiButton.vue";
 import UiTextarea from "../shared/ui/UiTextarea.vue";
 
 // 「选择」页一条记下的内容展开后：截图、选择器和样式（键值两列）、间距、补充说明、来源，下面一排动作。
-const props = defineProps<{ record: PickRecord; confirmRemove?: boolean }>();
+const props = defineProps<{ record: PickRecord }>();
 const emit = defineEmits<{ saveNote: [note: string]; remove: []; cite: [] }>();
 
 const imageUrl = ref("");
@@ -94,8 +94,7 @@ function host(url: string): string {
       <UiButton size="sm" icon="copy" @click="copyImage">复制图片</UiButton>
       <UiButton size="sm" icon="download" @click="download">下载</UiButton>
       <span class="ui-grow record-copied" role="status">{{ copied }}</span>
-      <UiButton size="sm" :variant="props.confirmRemove ? 'danger-fill' : 'danger'" @click="emit('remove')">{{ props.confirmRemove ? "确认删除" : "删除" }}</UiButton>
+      <UiButton size="sm" variant="danger" data-testid="pick-remove" @click="emit('remove')">删除</UiButton>
     </div>
-    <p v-if="props.confirmRemove" class="record-confirm">再点一次「确认删除」，删除后不能恢复。</p>
   </div>
 </template>
