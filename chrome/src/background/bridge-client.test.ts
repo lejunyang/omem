@@ -1,0 +1,54 @@
+import { expect, test, vi } from "vitest";
+import { createBridgeClient, type BridgeConfig } from "./bridge-client.ts";
+import { createBridgeJournal } from "./bridge-journal.ts";
+import { absentPresence } from "../shared/bridge-state.ts";
+import type { BrowserResult, BrowserTask } from "../shared/bridge-protocol.ts";
+import type { StorageItems } from "../shared/extension-storage.ts";
+import { BRIDGE_SESSION_KEY } from "../shared/bridge-messages.ts";
+
+function fixture() {
+  const values: StorageItems = {};
+  const set = vi.fn(async (items: StorageItems) => { Object.assign(values, structuredClone(items)); });
+  const journal = createBridgeJournal({ get: async () => values, set }, {});
+  const changed = vi.fn();
+  const execute = vi.fn(async (_task: BrowserTask, control: Parameters<Parameters<typeof createBridgeClient>[0]["execute"]>[1]): Promise<BrowserResult> => {
+    await control.checkpoint(); return { ok: true, result: { text: "读到正文" } };
+  });
+  let packets: unknown[] = [];
+  const request = vi.fn(async (path: string) => path.includes("/poll?") ? { tasks: packets.splice(0) } : { ok: true });
+  const client = createBridgeClient({ journal, execute, changed, presence: async () => absentPresence() });
+  const config: BridgeConfig = { identity: { id: "browser", name: "测试 Chrome" }, owner: "test", sites: ["example.test"], version: "1", request: request as BridgeConfig["request"] };
+  const task = (id: string): BrowserTask => ({ taskId: id, runId: "run", kind: "read", tabId: 1, args: {}, expiresAt: Date.now() + 5000 });
+  return { client, config, journal, values, set, execute, request, task, packets };
+}
+test("空名单不登记；重复领取不会重复执行；结果已持久化才发送", async () => {
+  const f = fixture();
+  f.client.configure({ ...f.config, sites: [] }); await f.client.tick(); expect(f.request).not.toHaveBeenCalled();
+  f.client.configure(f.config); f.packets.push(f.task("one")); await f.client.tick();
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
+  f.packets.push(f.task("one")); await f.client.tick();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.request.mock.calls[0]![0]).toContain("/hello");
+  expect(f.values[BRIDGE_SESSION_KEY]).toBeDefined();
+});
+test("取消包优先，同包的被取消任务不执行", async () => {
+  const f = fixture(); f.client.configure(f.config);
+  f.packets.push(f.task("cancelled"), { kind: "cancel", taskId: "cancelled", runId: "run" });
+  await f.client.tick(); expect(f.execute).not.toHaveBeenCalled();
+});
+test("同页排队，取消排队任务后不执行其步骤", async () => {
+  const f = fixture(); let release!: () => void;
+  f.execute.mockImplementationOnce(async () => { await new Promise<void>(r => { release = r; }); return { ok: true, result: {} }; });
+  f.client.configure(f.config); f.packets.push(f.task("first"), f.task("second")); await f.client.tick();
+  expect(f.execute).toHaveBeenCalledTimes(1); f.client.control("second", "stop"); release();
+  await vi.waitFor(() => expect(f.journal.entries().every(e => e.delivery === "sent")).toBe(true));
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.journal.entries()[1]?.result?.error).toContain("停下");
+});
+test("worker 恢复后未完成任务交失败，已完成结果只重传", async () => {
+  const f = fixture(); await f.journal.ready;
+  await f.journal.add({ taskId: "old", owner: "test", expiresAt: Date.now() + 5000, delivery: "running",
+    state: { taskId: "old", runId: "run", kind: "act", phase: "running", steps: [], index: 1, results: [{ id: "clicked", ok: true }] } });
+  const restored = createBridgeJournal({ get: async () => f.values, set: f.set }, {}); await restored.ready;
+  expect(restored.entries()[0]).toMatchObject({ delivery: "outbox", result: { ok: false, result: { steps: [{ id: "clicked", ok: true }] } } });
+});
