@@ -2948,6 +2948,26 @@ TraeX 与其他 ACP 的清理补验：
 | 假扩展复判放行，提交请求响应、后续步骤结果或执行失败 | 助手在原运行用 browser_wait 领取最终内容。先等和先交都能取得；其他运行无法领取。 |
 | 读 pending，在侧栏批一次，用 askId 复判两次 | 第一次放行，第二次拒绝；记住授权生成 browser 来源的规则。审计中只有方法、主机、路径和判定信息。 |
 
+### 固定技能步骤回放（2026-11-29）
+
+| 操作 | 预期 |
+| --- | --- |
+| 保存合法 steps；依次传空步骤、超过 200 步、超过 256K 字符、重复 id / 输入名 / 写接口、未知引用、无定位、无值和错误正则 | 合法文件保存；非法文件返回步骤或字段错误，不覆盖原技能。JSON Schema 与校验 schema 一致。 |
+| 在填密码的定位、敏感输入 example、普通值或说明中写令牌和敏感字段；从受保护录制输入保存普通文字 | 拒绝密码、令牌、常见密钥形态及敏感字段值。受保护填写只能用单个 {{输入名}}，输入不保存 example。 |
+| 用假扩展导入录制，再 read_recording(part=replay) 分页读 | 草稿沿用 role/name/css 和普通输入值，保护输入只留引用；列出输入和来自之前响应的参数线索，给 nextFrom 及未转换步骤。 |
+| save_skill 带 from_recording 与 browser_steps；改成录制没有的定位、步骤编号、主机或写接口，扩大路径正则，加入删除掉步骤的接口 | 合法步骤通过；虚构或扩大范围被拒，原文件保留。files 中直接给 browser/steps.json 也核对来源。 |
+| 保存带 writes 的技能，同一清单再存一次，随后在卡片选择批准或暂不批准 | 技能先保存，未回答的同一清单复用卡片。只有本人能确认；批准才生成本人、browser 来源、scope.skill 的放行规则，暂不批准沿用原审批。 |
+| 在本人不在场时，对已批准技能回放、browser_act、另一个技能及扩展自报技能名分别发同接口请求 | 只有对应宿主 replay 任务享有技能放行；临场或其他技能逐次审批。无 taskId、错误运行或失效任务不能借技能名授权。已有通用拒绝和在场审批保持优先。 |
+| 改 writes 的 note、新增接口、移除接口；再删除步骤文件或技能 | note 不触发重问；新增只确认新接口，移除撤销其规则。删除清理技能规则和待确认卡；普通规则保留。文件编辑走同一生命周期。 |
+| 旧设置页 PUT 整份规则，省略 scope.skill | 宿主按规则 ID 保留已有技能范围，临场请求仍逐次审批。 |
+| browser_replay 缺必填输入、带未知输入、无效 from；再提供字符串、数值、布尔以及可选空值 | 错误在派任务前指出。合法输入按字面替换；example 不作默认值，可选缺值为空。旧扩展收到更新提示，成员无回放工具。 |
+| from 指向第二步，用假扩展领取任务并逐步返回 | kind=replay，skill 在任务顶层，steps 只带后半段，startStep/totalSteps 保留全流程位置。from 包含指定步骤。 |
+| 分别返回 missing、ambiguous、expectation、page_error、login、timeout；模拟动作执行后预期失败 | 结果带 stoppedAt、整份技能里的 stepNumber、宿主生成的 step 和 hint、页面 text，多个匹配带候选，可附截图。actionDone=true 时提醒核实并避免重复提交。 |
+| 提交缺步、乱序的成功结果，或停止现场缺字段；再改正确重交 | result 返回 400，任务仍可正确重交。合法结果保留每步结果，超大提取字段单独截断。 |
+| 未批准接口在不在场时问 judge，带原 taskId 与 progress；本人批一次后复判，执行完交 result | 先给助手 pending、askId、taskId 和停止现场；原任务、请求仍保留。复判只发原请求一次，browser_wait 领取完整结果。 |
+
+验证：`test/browser-replay-steps.test.ts`、`test/browser-replay-rules.test.ts`、`test/browser-replay.test.ts` 使用假扩展及真实工具/HTTP 判定入口。原 `test/browser-bridge*.test.ts` 保持通过。真实扩展执行器和真实模型未运行，待扩展接入后验收。
+
 ## Chrome 扩展：默认不连 CDP 与「选择」（2026-11-10）
 
 “这一页”的后端接口和侧边栏验收见下面的小节；诊断页和管理页见“侧边栏「诊断」页和管理页”。
