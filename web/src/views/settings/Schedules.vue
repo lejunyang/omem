@@ -144,6 +144,35 @@ async function saveWorkState(key: "days" | "people", raw: string, min: number, m
   if (!Number.isFinite(n) || n < min || n > max) return toast(`要在 ${min} 到 ${max} 之间`, "error");
   await saveConfig({ workState: { ...config.value.workState, [key]: n } }, "已保存");
 }
+/** A whole number in [min, max] from an input, or a toast and the old value back. */
+function numIn(e: Event, min: number, max: number, old: number) {
+  const input = e.target as HTMLInputElement;
+  const n = Math.round(Number(input.value));
+  if (!input.value.trim() || !Number.isFinite(n) || n < min || n > max) {
+    input.value = String(old);
+    toast(`要在 ${min} 到 ${max} 之间`, "error");
+    return null;
+  }
+  return n;
+}
+// When the hourly reviews and the nightly dream wait for more (agents/jobs.ts reviewDue, the dream's gate).
+async function saveReviewWait(kind: "memory-review" | "note-review", key: "minBatch" | "maxWaitHours", e: Event) {
+  const area = kind === "memory-review" ? config.value.memory : config.value.notes;
+  const n = numIn(e, 1, key === "minBatch" ? 100 : 168, area.review[key]);
+  if (n === null) return;
+  const patch = { ...area, review: { ...area.review, [key]: n } };
+  await saveConfig(kind === "memory-review" ? { memory: patch } : { notes: patch }, "已保存");
+}
+async function saveDreamGate(key: "minMemories" | "minSaid" | "maxWaitDays", e: Event) {
+  const n = numIn(e, 1, key === "maxWaitDays" ? 30 : 200, config.value.dream.gate[key]);
+  if (n === null) return;
+  await saveConfig({ dream: { ...config.value.dream, gate: { ...config.value.dream.gate, [key]: n } } }, "已保存");
+}
+async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e: Event, max: number) {
+  const n = numIn(e, 1, max, config.value.ingest[key]);
+  if (n === null) return;
+  await saveConfig({ ingest: { ...config.value.ingest, [key]: n } }, "已保存");
+}
 </script>
 
 <template>
@@ -208,6 +237,27 @@ async function saveWorkState(key: "days" | "people", raw: string, min: number, m
               <UiCheckbox :model-value="config.workState.inject" switch aria-label="把近况摘要带进对话" @change="(v) => saveConfig({ workState: { ...config.workState, inject: v } }, '已保存')" />
             </SetRow>
           </div>
+          <div v-else-if="(s.kind === 'memory-review' && config?.memory?.review) || (s.kind === 'note-review' && config?.notes?.review)" class="job-opts">
+            <p class="small muted">每到点看一次各空间，攒够一批才复核，免得为一两条也启动一次复核模型；零星几条最多等到下面的小时数。手动“立即运行”不等。</p>
+            <SetRow label="攒够几条再复核" hint="1–100">
+              <input class="input set-num" type="number" inputmode="numeric" min="1" max="100" aria-label="攒够几条再复核" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.minBatch" @change="saveReviewWait(s.kind as 'memory-review', 'minBatch', $event)" />
+            </SetRow>
+            <SetRow label="不够一批时最多等几小时" hint="1–168；从这个空间上次复核完算起">
+              <input class="input set-num" type="number" inputmode="numeric" min="1" max="168" aria-label="不够一批时最多等几小时" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.maxWaitHours" @change="saveReviewWait(s.kind as 'memory-review', 'maxWaitHours', $event)" />
+            </SetRow>
+          </div>
+          <div v-else-if="s.kind === 'dream' && config?.dream?.gate" class="job-opts">
+            <p class="small muted">没有新的记忆、事项和你说的话时不整理，也不为存量记忆单独启动。变化不多时（下面两项都没到，也没有不足信号、要合并的经验和要提炼的目录）留到之后的晚上一起做，最多隔下面的天数。手动“立即运行”不等。</p>
+            <SetRow label="攒够几条有变化的记忆" hint="1–200">
+              <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="攒够几条有变化的记忆" :value="config.dream.gate.minMemories" @change="saveDreamGate('minMemories', $event)" />
+            </SetRow>
+            <SetRow label="或你说了几句话" hint="1–200">
+              <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="或你说了几句话" :value="config.dream.gate.minSaid" @change="saveDreamGate('minSaid', $event)" />
+            </SetRow>
+            <SetRow label="最多隔几天整理一次" hint="1–30">
+              <input class="input set-num" type="number" inputmode="numeric" min="1" max="30" aria-label="最多隔几天整理一次" :value="config.dream.gate.maxWaitDays" @change="saveDreamGate('maxWaitDays', $event)" />
+            </SetRow>
+          </div>
           <div v-else-if="s.kind === 'lark-curate'" class="job-opts">
             <SetRow label="筛选方向" block>
               <textarea class="textarea" rows="2" aria-label="筛选方向" :value="s.config.direction ?? ''" placeholder="例如：和项目A、后端架构、我负责的模块相关的群；需要我回复或决定的讨论" @change="saveScheduleConfig(s, { direction: ($event.target as HTMLTextAreaElement).value })" />
@@ -218,6 +268,18 @@ async function saveWorkState(key: "days" | "people", raw: string, min: number, m
           <p v-else-if="s.kind === 'outcome-review'" class="small muted">每晚复查几条，在 <RouterLink :to="{ path: '/settings', query: { card: 'reply-outcome' } }">代你回复 → 回复发出后看有没有用</RouterLink> 里设。</p>
         </div>
       </div>
+    </SetCard>
+    <SetCard v-if="config?.ingest" id="set-chat-ingest" title="聊天新消息攒一批再整理" :keys="['ingest']">
+      <template #help>群聊和私聊里来了新消息，不是每来一两句就启动一次整理：零星几句短消息先等一会儿，和之后的消息一起读；没读的攒到下面的行数或字数，就在半分钟内整理。等的时候来了文档，或规则要求马上采集这个群，也不再等。</template>
+      <SetRow label="攒够几行" hint="1–500">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="500" aria-label="攒够几行" :value="config.ingest.chatLines" @change="saveIngest('chatLines', $event, 500)" />
+      </SetRow>
+      <SetRow label="或攒够几个字" hint="1–20000">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="20000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 20000)" />
+      </SetRow>
+      <SetRow label="不够时最多等几分钟" hint="1–240">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="不够时最多等几分钟" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
+      </SetRow>
     </SetCard></template>
   </div>
 </template>
