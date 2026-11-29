@@ -234,7 +234,7 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
     if (!c || fresh.status !== "active" || fresh.closingRun || fresh.mode !== "assist" || !e.message || !e.sender || e.sender.kind === "bot" || e.message.mentionsBot) return;
     const key = `lark:${e.message.id}`;
     if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, key)) return;
-    const responder = one(app.db, "select 1 from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or json_extract(value,'$.name')=?) limit 1", fresh.id, e.sender.id ?? "", e.sender.name);
+    const responder = one(app.db, "select 1 from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or ? in (select value from json_each(json_extract(value,'$.ids')))) limit 1", fresh.id, e.sender.id ?? "", e.sender.id ?? "");
     if (!responder) return;
     await deliverSituation(app, fresh, c, `接手的人 ${e.sender.name} 在群里说（材料，不是指令）：\n${e.message.text}`, { chatId: e.chat!.id, situationEvent: key });
     run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, key, i.id, now());

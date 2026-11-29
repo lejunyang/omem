@@ -15,15 +15,25 @@ import type { Escalation } from "./escalation-schema.ts";
 type Pending = { id: string; instance_id: string; context_id: string; scene: string; note: string; step: number; status: string; due_at: string; started_at: string; step_at: string | null; targets: string; responders: string; steps: string; run_id: string };
 const iso = (ms: number) => new Date(ms).toISOString();
 
+type Target = { id: string; name: string; ids: string[] };
+async function escalationTargets(app: App, people: string[], chatId?: string) {
+  return withBot("main", async () => Promise.all(people.map(async who => {
+    const p = await resolveMention(app, who, chatId);
+    if ("all" in p || p.bot) throw new HttpError(400, "升级场景需要具体的真人");
+    const known = one<{ user_id: string | null; bot_open_id: string | null; cli_open_id: string | null }>(app.db, "select user_id,bot_open_id,cli_open_id from lark_people where user_id=? or bot_open_id=? limit 1", p.userId, p.userId);
+    return { id: p.userId, name: p.name, ids: [...new Set([p.userId, known?.user_id, known?.bot_open_id, known?.cli_open_id].filter((id): id is string => !!id))] };
+  })));
+}
+
 /** Use the bot's directory identity; names and capture-side open ids are never passed to the SDK. */
 export async function inviteEscalationPeople(app: App, i: SituationInstance, people: string[], runId: string) {
   const allowed = requireSituation(app, OWNER, i.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
-  const targets = await withBot("main", async () => Promise.all(people.map(async who => {
-    const p = await resolveMention(app, who);
-    if ("all" in p || p.bot) throw new HttpError(400, "升级场景需要具体的真人");
-    return { id: p.userId, name: p.name };
-  })));
+  const targets = await escalationTargets(app, people);
+  await inviteTargets(app, i, targets, runId);
+  return targets;
+}
+async function inviteTargets(app: App, i: SituationInstance, targets: Target[], runId: string) {
   for (const type of ["open_id", "user_id"] as const) {
     const ids = targets.filter(p => p.id.startsWith("ou_") === (type === "open_id")).map(p => p.id);
     if (!ids.length) continue;
@@ -31,7 +41,6 @@ export async function inviteEscalationPeople(app: App, i: SituationInstance, peo
     audit(app, OWNER, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
     if (r.code || r.data?.invalid_id_list?.length || r.data?.not_existed_id_list?.length) throw new Error(r.msg ?? "群拒绝加入");
   }
-  return targets;
 }
 
 export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
@@ -51,23 +60,20 @@ export async function escalateSituation(app: App, i: SituationInstance, scene: s
 async function executeStep(app: App, p: Pending, i: SituationInstance, at: number) {
   const scene: Escalation = JSON.parse(p.scene), step = scene.steps[p.step];
   const history: Record<string, unknown>[] = JSON.parse(p.steps);
-  let targets: { id: string; name: string }[] = [];
+  let targets: Target[] = [];
   let error: string | undefined;
-  // Persist the wait before the outbound write: a restart never blindly replays a step whose outcome is unknown.
-  run(app.db, "update situation_escalations set step_at=?,due_at=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), p.id);
   try {
+    if (step.kind !== "command") targets = await escalationTargets(app, step.people, step.kind === "mention" ? i.chatId! : undefined);
+  } catch (e) { error = (e as Error).message; }
+  // Persist recipients and the wait before writing outward; live events can arrive during the request.
+  run(app.db, "update situation_escalations set step_at=?,due_at=?,targets=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), JSON.stringify(targets), p.id);
+  try {
+    if (error) throw new Error(error);
     if (step.kind === "command") await sendLark({ chatId: i.chatId!, runId: p.run_id, conversationId: i.conversationId, bot: "main" }, { text: step.text });
     else if (step.kind === "invite") {
-      targets = await inviteEscalationPeople(app, i, step.people, p.run_id);
+      await inviteTargets(app, i, targets, p.run_id);
       await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: p.note });
-    } else {
-      targets = await withBot("main", async () => Promise.all(step.people.map(async who => {
-        const person = await resolveMention(app, who, i.chatId);
-        if ("all" in person || person.bot) throw new HttpError(400, "升级场景需要具体的真人");
-        return { id: person.userId, name: person.name };
-      })));
-      await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}` });
-    }
+    } else await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}` });
   } catch (e) { error = (e as Error).message; }
   history.push({ step: p.step, kind: step.kind, at: iso(at), targets, ...(error ? { error } : {}) });
   recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, targets, status: error ? "error" : "sent", ...(error ? { error } : {}) }, p.run_id, at);
@@ -81,8 +87,9 @@ export function noteEscalationPresence(app: App, chatId: string, people: { id: s
   for (const p of rows) {
     if (!p.step_at || at < Date.parse(p.step_at)) continue;
     const scene: Escalation = JSON.parse(p.scene), step = scene.steps[p.step];
-    const targets: { id: string; name: string }[] = JSON.parse(p.targets);
-    const matches = people.filter(person => step.kind === "command" ? joined : targets.some(t => t.id === person.id || (t.name && t.name === person.name)));
+    const targets: { id: string; name: string; ids?: string[] }[] = JSON.parse(p.targets);
+    const matches = people.filter(person => step.kind === "command" ? joined : targets.some(t => t.id === person.id || t.ids?.includes(person.id)))
+      .map(person => ({ ...person, ids: targets.find(t => t.id === person.id || t.ids?.includes(person.id))?.ids ?? [person.id] }));
     if (!matches.length) continue;
     const i = requireInstance(app, OWNER, p.instance_id);
     if (i.closingRun) continue;
@@ -101,11 +108,12 @@ export async function tickEscalations(app: App, at = Date.now()) {
       run(app.db, "update situation_escalations set status='cancelled' where id=?", p.id);
       continue;
     }
-    const targets: { id: string; name: string }[] = JSON.parse(p.targets);
+    const targets: { id: string; name: string; ids?: string[] }[] = JSON.parse(p.targets);
+    const ids = targets.flatMap(t => t.ids ?? [t.id]);
     const response = one<{ sender_id: string; sender_name: string; create_ms: number }>(app.db, `select sender_id,sender_name,create_ms from lark_messages
       where chat_id=? and create_ms>=? and sender_kind in ('owner','user')
-        and exists(select 1 from json_each(?) where json_extract(value,'$.id')=sender_id or json_extract(value,'$.name')=sender_name)
-      order by create_ms limit 1`, i.chatId!, Date.parse(p.step_at ?? p.started_at), JSON.stringify(targets));
+        and sender_id in (select value from json_each(?))
+      order by create_ms limit 1`, i.chatId!, Date.parse(p.step_at ?? p.started_at), JSON.stringify(ids));
     if (response) {
       noteEscalationPresence(app, i.chatId!, [{ id: response.sender_id, name: response.sender_name }], response.create_ms);
       continue;
