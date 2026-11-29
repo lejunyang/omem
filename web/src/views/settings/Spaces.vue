@@ -10,7 +10,6 @@ import CodeIndexPanel from "../../components/CodeIndexPanel.vue";
 import HelpText from "../../components/HelpText.vue";
 import Icon from "../../components/Icon.vue";
 import MonoLine from "../../components/MonoLine.vue";
-import SpaceSites from "../../components/SpaceSites.vue";
 import RepoLessons from "../../components/RepoLessons.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
 import UiSelect from "../../components/UiSelect.vue";
@@ -211,7 +210,7 @@ async function saveSpace() {
   const s = editing.value;
   if (typeof s.settings.setupCommand === "string" && !s.settings.setupCommand.trim()) delete s.settings.setupCommand;
   // A mirror of another server's space is set up by subscribing, not here.
-  const { mirror: _mirror, browserSites: _browserSites, ...settings } = s.settings;
+  const { mirror: _mirror, ...settings } = s.settings;
   await patch(`/api/spaces/${s.id}`, { name: s.name, description: s.description, settings, guide: guide.value });
   toast("空间已保存", "ok");
   await loadSpaces();
@@ -437,8 +436,6 @@ onMounted(() => {
             </div>
             <span class="hint">添加后导入代码（遵守 .gitignore）；仓库自己的检查命令、目录等在它的“设置”里。</span>
           </div>
-
-          <SpaceSites v-if="original && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="original" class="sp-sec" />
 
           <div class="sp-sec">
             <h4>相关空间</h4>
