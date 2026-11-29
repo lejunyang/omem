@@ -46,6 +46,10 @@ it("protects owner routes, versions edits and preserves scoped rules through the
     const egress = {mode:"all-sandboxed",default:"approve",tunnelWhenUnsure:"deny",inspect:["*.example.org"],waitSeconds:20};
     expect((await server.inject({url:"/api/security/egress",method:"PUT",payload:egress})).json()).toEqual(egress);
     expect((await server.inject({url:"/api/security/egress"})).json()).toMatchObject({...egress,rootGenerated:false,runs:[],pending:[]});
+    const guarded = { id: "present", revision: 1, enabled: true, action: "approve", whenPresent: "ask",
+      match: { kind: "http", source: "browser", host: "example.org" } };
+    expect((await server.inject({ url, method: "PUT", payload: { rules: [guarded] } })).json().rules[0].whenPresent).toBe("ask");
+    expect((await server.inject({ url, method: "PUT", payload: { rules: [{ ...guarded, whenPresent: "allow" }] } })).statusCode).toBe(400);
     const http = { id: "web", revision: 1, enabled: true, action: "log", match: { kind: "http", host: "example.org" } };
     const command = { ...http, id: "cmd", action: "deny", scope: { spaces: ["sample"] }, match: { kind: "command", executable: "acme" } };
     const put = await server.inject({ url, method: "PUT", payload: { rules: [http, command] } });

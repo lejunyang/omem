@@ -762,7 +762,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   const ask = await openAsk(app, { runId: ctx.runId, key: check.requestKey, chain: check.browserId, command, args: [], cwd: page,
     rule: approverRule, index, approver, reason: "", grant: { browser, member: OWNER, kind: "http", ruleId: rule?.id ?? "",
       revision: rule?.revision ?? 0, runKey: check.requestKey, ownerChoices: approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app, "main"))
-        && operationRuleSchema.safeParse(allowRule).success } });
+        && rules.length < 200 && operationRuleSchema.safeParse(allowRule).success } });
   return { decision: "pending", reason: rule ? "rule" : "default", askId: ask.id, message: "在等本人批准" };
 }
 
@@ -862,7 +862,7 @@ export function commandCard(app: App, c: GateContext, runId: string | null, stat
   if (c.argsHash && !c.shown) blocks.push({ note: `参数摘要：${c.argsHash.slice(0,16)} · 规则 ${cardText(c.ruleId ?? "")}（版本 ${c.revision}）` });
   if (info) blocks.push({ markdown: `**发起**：${/^https?:/.test(info.link) ? `[${cardText(truncate(info.title, 80))}](${info.link})` : cardText(truncate(info.title, 80))} · ${cardText(info.who)}${info.rule ? ` · 规则「${cardText(info.rule)}」` : ""}` });
   if (c.reason) blocks.push({ markdown: `**原因（Agent 填写）**：${cardText(truncate(c.reason, 600))}` });
-  if (c.note) blocks.push({ markdown: `**这条命令会改什么**：${cardText(truncate(c.note, 600))}` });
+  if (c.note) blocks.push({ markdown: `**${c.browser ? "审批规则" : "这条命令会改什么"}**：${cardText(truncate(c.note, 600))}` });
   blocks.push({ note: `审批人：${cardText(c.approverName)}（${cardText(c.approverWhy)}）` });
   if (!state) {
     blocks.push({ note: `${new Date(c.expiresAt).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone })} 前有效` });
@@ -871,7 +871,7 @@ export function commandCard(app: App, c: GateContext, runId: string | null, stat
     const by = state.by ? `${cardText(state.by)} ` : "";
     blocks.push({ note: state.kind === "approved" ? `${by}已批准${state.text ? `：${cardText(state.text)}` : ""}` : state.kind === "declined" ? `${by}已拒绝${state.text ? `：${cardText(state.text)}` : ""}` : "已过期，没有批准" });
   }
-  return { title: state ? "命令审批" : "要放行这条命令吗？", color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
+  return { title: c.browser ? (state ? "网页请求审批" : "要放行这个网页请求吗？") : state ? "命令审批" : "要放行这条命令吗？", color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
 }
 
 async function sendCard(app: App, askId: string, c: GateContext, runId: string | null) {

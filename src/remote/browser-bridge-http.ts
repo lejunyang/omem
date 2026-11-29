@@ -24,9 +24,13 @@ export function registerBrowserBridge(server: FastifyInstance, app: App) {
   server.post("/api/browser/bridge/judge", options, async req => judgeBrowser(app, parse(judgeSchema, req.body)));
   server.get("/api/browser/bridge/pending", options, async req => browserPending(app, parse(z.object({ browser: browserId }), req.query).browser));
   server.post("/api/browser/bridge/hello", options, async req => bridge.hello(parse(helloSchema, req.body)));
-  server.get("/api/browser/bridge/poll", options, async req => {
+  server.get("/api/browser/bridge/poll", options, async (req, reply) => {
     const q = parse(z.object({ browser: browserId, presence: z.enum(["0", "1"]) }), req.query);
-    return bridge.poll(q.browser, q.presence === "1");
+    const controller = new AbortController();
+    const close = () => controller.abort();
+    reply.raw.once("close", close);
+    try { return await bridge.poll(q.browser, q.presence === "1", controller.signal); }
+    finally { reply.raw.off("close", close); }
   });
   server.post("/api/browser/bridge/result", { ...options, bodyLimit: 8 * 1024 * 1024 }, async req => {
     const { taskId, ...value } = parse(z.object({

@@ -89,3 +89,26 @@ it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   expect(browserPending(app, "desk").pending).toHaveLength(0);
   expect(await judge({ taskId, askId: pending.askId })).toMatchObject({ decision: "deny" });
 });
+it("扩展通过 HTTP 领任务、看待批、回答、复判和交结果", async () => {
+  const { startServer } = await import("../src/server/http.ts");
+  const { createApiToken } = await import("../src/core/users.ts");
+  const { app, bridge } = fixture();
+  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());
+  const server = await startServer(app, { port: 0, quiet: true });
+  const headers = { authorization: "Bearer " + createApiToken(app, "owner") };
+  const get = (path: string) => server.inject({ url: "/api/browser/bridge/" + path, headers });
+  const post = (path: string, payload: object) => server.inject({ url: "/api/" + path, method: "POST", headers, payload });
+  try {
+    expect((await get("watch")).json()).toMatchObject({ watch: [], excludedHosts: expect.any(Array) });
+    const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "turn" }, "desk", "read", {}, 42);
+    const [task] = (await get("poll?browser=desk&presence=0")).json().tasks;
+    const request = { browserId: "desk", runId: "turn", taskId: task.taskId, url: "https://shop.example.test/orders", method: "PUT", presence: false };
+    const hold = (await post("browser/bridge/judge", request)).json();
+    expect(hold).toMatchObject({ decision: "pending", askId: expect.any(String) });
+    expect((await tool).askId).toBe(hold.askId);
+    expect((await get("pending?browser=desk")).json().pending).toMatchObject([{ runId: "turn", askId: hold.askId }]);
+    expect((await post("asks/" + hold.askId + "/answer", { approved: true, choice: 0 })).statusCode).toBe(200);
+    expect((await post("browser/bridge/judge", { ...request, askId: hold.askId })).json()).toMatchObject({ decision: "allow", reason: "approval" });
+    expect((await post("browser/bridge/result", { taskId: task.taskId, ok: true, result: { text: "完成" } })).statusCode).toBe(200);
+  } finally { await server.close(); }
+});
