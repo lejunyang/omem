@@ -64,7 +64,7 @@ if (!target.__omemActuator) {
       return { ok: false, reason: "cdp", error: "此操作需要开启 CDP 增强；当前助手的 CDP 写请求判定尚未实现" };
     if (!(el instanceof HTMLElement)) return { ok: false, reason: "unsupported", error: "这个元素不支持内容脚本操作" };
     if (el.matches(":disabled,[aria-disabled=true]")) return { ok: false, reason: "disabled", error: "元素当前不可操作" };
-    highlight(el, input.description);
+    highlight(el, input.description ?? input.action);
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (input.action === "click") { el.focus(); el.click(); }
     else if (input.action === "fill") {
@@ -75,7 +75,8 @@ if (!target.__omemActuator) {
     } else if (input.action === "select_option") {
       if (!(el instanceof HTMLSelectElement)) return { ok: false, reason: "unsupported", error: "请定位原生下拉框，定制下拉框用点击步骤" };
       const options = [...el.options].filter(o => o.value === input.value || o.label === input.value);
-      if (options.length !== 1) return { ok: false, reason: options.length ? "ambiguous" : "missing", error: "下拉选项不唯一或不存在" };
+      if (options.length !== 1) return { ok: false, reason: options.length ? "ambiguous" : "missing", error: "下拉选项不唯一或不存在",
+        candidates: options.slice(0, 20).map(candidate) };
       setValue(el, options[0]!.value);
     } else if (input.action === "press_key") pressKey(el, input.value ?? "Enter");
     else if (input.action !== "wait_for") return { ok: false, reason: "unsupported", error: "内容脚本不支持这一步" };
@@ -98,6 +99,8 @@ if (!target.__omemActuator) {
         restoreCapture = () => { restore(); for (const { el, value, priority } of originals) el.style.setProperty("visibility", value, priority); };
         return { ok: true };
       }
+      // 现场读取只取遮盖后的正文，登录框出现时仍须能把现场交回，绝不触发页面动作。
+      if (command.kind === "scene") return { ok: true, ...paginateBrowserText(pageText(document.body), 0, 4000) };
       const blocked = login();
       if (blocked) return { ok: false, reason: "login", login: blocked, error: blocked.reason };
       if (command.kind === "inspect") return { ok: true };

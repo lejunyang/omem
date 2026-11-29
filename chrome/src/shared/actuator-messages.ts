@@ -2,6 +2,7 @@ import type { ActuatorStep } from "./bridge-protocol.ts";
 import type { ActuatorCandidate } from "./actuator.ts";
 export type DomCommand =
   | { kind: "inspect" }
+  | { kind: "scene" }
   | { kind: "read"; start: number; limit: number; selectors?: Record<string, string> }
   | { kind: "step"; step: ActuatorStep }
   | { kind: "capture-hide" } | { kind: "capture-restore" } | { kind: "clear" };

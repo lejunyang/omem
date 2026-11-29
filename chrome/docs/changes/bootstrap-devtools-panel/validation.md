@@ -1,5 +1,9 @@
 # 验证记录
 
+## 回放通道（2026-11-30）
+
+`pnpm --filter omem-chrome run check` 的类型、78 文件 562 项单测和构建通过；`pnpm --filter omem-chrome run test:e2e --` 完整回归 32 文件 97 项通过。回放继续使用同一个执行器、站点名单、storage 适配和审批通道，CDP 默认关闭，权限没有新增。详细命令与恢复边界见 `../bridge/validation.md` 和 `../bridge/design.md`。
+
 ## 环境
 
 - 日期：2026-07-02

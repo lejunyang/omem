@@ -10,6 +10,31 @@
 - **在场**：idle 为 active、被操作页是聚焦窗口前台页、该窗口侧边栏打开，三项同时成立。每次 poll 和 judge 重新查。
 - **恢复**：领取先存 `omem.bridge.session`（session），然后执行。后台重启后正在执行的任务上交中断结果，已完成的只重传结果；同一任务 ID 不再执行。任务结果和判定合计留最近 50 条历史。
 
+## 固定技能步骤回放
+
+回放任务的 `kind` 为 replay，技能名只取任务顶层的 `skill`。宿主已经替换输入，并把 `steps` 切成 `from` 开始的后半段；扩展直接调用同一个步骤执行器，不重新读取技能文件或解释正文。
+
+| 字段 | 执行与结果 |
+| --- | --- |
+| from、startStep、totalSteps | from 包含当前步骤；startStep 从 1 起，totalSteps 为完整技能的总步数。扩展只执行下发的 steps。 |
+| steps[].expect | URL 和请求地址按宿主技能文件的正则核对；元素出现仍用同一个定位器。普通 act 的地址预期保留星号通配。 |
+| 结果 steps[].actionDone | 动作已完成为 true。动作完成、预期失败时本行仍为 ok=false，便于助手核对后决定续放位置。 |
+| stoppedAt、reason、text | 定位失败、歧义、预期失败、页面错误或登录立即停止。text 为遮盖后的当前页面摘要，最多 4,000 个 UTF-16 单位。读不到页面时为空串。 |
+| candidates | 歧义使用 `{locator:{role?,name?,text?,css?},description?}`，最多 20 项、合计 20,000 字节；空定位字段省略。 |
+| 数据预算 | 提取值逐行压缩，全部步骤共用 60,000 字节预算，保留连续步骤账本。截图可选，本版停止现场只交文字与候选。 |
+
+回放的写请求仍先问 judge 再进 Mock 和网络。judge 携带后台持有的 taskId、runId 和 `progress:{steps,stoppedAt,text}`；扩展不自报技能名。pending 把原任务和请求挂住，继续轮询；批准后带原 askId 复判，被拒后当前步骤失败，后续步骤不执行。
+
+步骤核对 expect 时，pending 沿用请求闸等待审批，等待时间不计入单步 timeoutMs。批准并完成请求收尾后，从当前时间重新计算该步的预期截止时间；默认再等 15 秒，最长到任务 expiresAt。拒绝或任务到期仍停在当前步骤，动作不重放。
+
+登录框出现时，回放交回 login 现场并解除任务范围，由助手或本人处理后新建带 from 的回放。普通 act 的登录接管仍等待 resume。暂停、继续、停下沿用原控制消息，任务期限不延长。
+
+worker 被回收时，执行器及在途请求的状态已经丢失。恢复后只补读当前页面，交回“在第 N 步之后中断”，不自动重放。若最后一步已做完但请求收尾尚未确认，仍交该步 actionDone=true、ok=false，请助手先核对结果。已在 outbox 的最终结果保持原样重传。
+
+宿主的 reason 枚举没有名单拒绝、取消和后台中断，扩展统一用 page_error，具体原因写在 error；本地 scene 另带 interruptedAfter。宿主生成 step、stepNumber、skill 和 hint。宿主当前的回放归一化会省略额外的 requests，因此回放工具结果里的请求明细以 expect 和失败说明为准。
+
+真实 omem 联调用 HTTPS 的虚构测试域名。当前宿主 webUrl 校验拒绝 localhost 和 IPv4 地址；页面写请求钩子的 crypto.randomUUID 要求安全上下文，普通 HTTP 域名无法写请求。两项都是既有通道边界。
+
 ## 给界面的约定
 
 类型从 `src/shared/bridge-messages.ts` 读起；宿主任务协议在 `bridge-protocol.ts`。
@@ -21,6 +46,17 @@
 | BridgePending | 等审批请求的方法、主机、路径、askId、runId 与规则名 |
 | BridgeRecord | 最近 50 条任务和判定记录 |
 | BridgeMessage、BridgeReply、BridgeSideMessage | 命令、回复和长连接心跳 |
+
+既有消息的含义和请求参数不变，只扩展状态字段：
+
+| 字段 | 界面呈现 |
+| --- | --- |
+| BridgeTaskState.kind、skill | replay 显示“照技能〈skill〉回放”；act 显示“助手临场操作”。skill 为宿主登记的技能名。 |
+| startStep、totalSteps、index、steps | index 保留本次步骤数组的下标。完整技能步号为 startStep + index；步骤说明读 description，省略时显示 action。 |
+| actionDone、scene | 正在审批时显示 scene.reason=pending 与遮盖摘要；actionDone 说明动作完成情况，不作为网络发送或成功依据。 |
+| BridgeRecord.taskKind、skill、scene | 任务结束后从 recent 中 kind=task 的记录读取现场。scene 包含 stoppedAt、reason、text、stepNumber、step、actionDone 和可选 candidates / interruptedAfter。 |
+
+`tasks` 仍只列正在执行的任务，`recent` 仍是最近 50 条任务与判定记录。失败原因读任务记录的 outcome；不要把同一 taskId 的 judgment 记录当成停止结果。
 
 | 消息 | 请求 | 回复 |
 | --- | --- | --- |
@@ -56,13 +92,14 @@
 - **页面状态**：名单为空是功能关着；有任务或待批准就画任务；通道连上是空闲；没连上时看侧边栏自己的 omem 连接，没有能用的连接写“没连 omem”，有连接且后台给了 error 写“在重连”。
 - **胶囊**：只画在任务的 tabId 上，而且那一页要在名单里（登录跳到名单外时不画）；任务离开进行中列表就撤；页面跳转后 `tabs.onUpdated` 完成时重画。胶囊整块 `data-capture="hide"`，选择、录制和助手自己的截图都不带；按钮只认 isTrusted 的点击，只能暂停、继续、停下，不能批准写请求。
 
+回放字段已接入：`BridgeTaskState.kind: "replay"`、`skill`、`startStep`、`totalSteps` 与界面读法一致。任务卡显示宿主登记的技能名，步号从 startStep 起，总数为 totalSteps。
+
 ### 界面在用、后台还没给的字段
 
 界面按“有就显示”读这些字段，后台加上后自动生效，不用再改界面：
 
 | 类型 | 字段 | 界面怎么用 |
 | --- | --- | --- |
-| BridgeTaskState | `kind: "replay"`、`skill`、`startStep`、`totalSteps` | 写“照技能〈名字〉回放”，步号从 startStep 起，总数是 totalSteps |
 | BridgeTaskState | `candidates`（同 act 结果的候选） | 停在“对上多个元素”时在任务卡里列出 |
 | BridgeTaskState | 结束后留一会儿（phase done / failed、message） | 现在任务结束就从 tasks 里消失，失败原因只在最近的记录里 |
 | BridgeRecord | `reason`（presence / rule / approval / default）、`rule`、`skill` | 记录后面的依据：你在场、规则〈名字〉、你批准的、技能〈名字〉、默认 |
@@ -71,7 +108,7 @@
 
 ## 步骤执行与读取
 
-`background/actuator-service.ts` 的 `runSteps` 执行一组步骤，通道的 act 调它，后续回放也可复用。每一步先检查名单和暂停状态，再核对元素与预期。默认每步 15 秒，同时受宿主任务的 expiresAt 约束。
+`background/actuator-service.ts` 的 `runSteps` 执行一组步骤，通道的 act 与 replay 都调它。每一步先检查名单和暂停状态，再核对元素与预期。默认每步 15 秒，同时受宿主任务的 expiresAt 约束。
 
 - **定位**：角色与名字、文字、CSS 依次尝试。某一级匹配多个就停，最多返回 20 个候选；不降级到下一种定位来掩盖歧义。
 - **输入**：原生 setter 后发送 input、change；支持原生输入、文本域和 contenteditable。press_key 发送键盘事件，并实现 Enter 提交、Tab 焦点切换、选中和删除的常用默认行为。
@@ -90,7 +127,7 @@
 | captcha | 可见的 captcha 标识容器、data-sitekey 或验证码 iframe | 高亮、切前台、等继续 |
 | 登录跳转 | 名单外主机含 login / signin / sso / auth / accounts 独立段 | 先阻止导航、切前台让本人处理，不在名单外执行步骤 |
 
-接管期间暂停任务的请求拦截，让本人正常登录。名单外登录导航已被阻止，本人可手动刷新登录页；回到名单内页面后点继续。继续时重新检查页面与名单，仍有登录框就再次等待。任务总时限不会延长。
+普通 act 接管期间暂停任务的请求拦截，让本人正常登录。名单外登录导航已被阻止，本人可手动刷新登录页；回到名单内页面后点继续。继续时重新检查页面与名单，仍有登录框就再次等待。回放交回 login 结果，由新任务的 from 续放。任务总时限不会延长。
 
 内容脚本无法可靠处理跨域 iframe、文件选择器、拖拽和要求可信键盘事件的网站。它会说明需要 CDP 增强；这一版 CDP 打开时明确拒绝助手任务。
 
@@ -148,6 +185,6 @@ pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒�
 
 - **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
 - **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
-- **界面接线**：见上面「界面接线」。回放任务 kind 尚未接入，界面已按上表的字段名准备好。
+- **界面接线**：见上面「界面接线」。「操作」页和回放均已接入；回放的技能名与完整步号读 kind、skill、startStep、totalSteps。
 - **http 站点（待修）**：`inject/hook-gate.ts` 和 `gate-bridge.ts` 给写请求编号用 `crypto.randomUUID()`，它只在安全上下文里有。名单里的站点是 http 而且不是本机（例如内网的 `http://admin.example.test`）时，任务里的写请求在判定前就报 “crypto.randomUUID is not a function”、不发出，页面自己的 fetch 收到这个错误；点击那一步照样算成功，任务交回成功，助手不知道请求没发。界面那一批截图时发现，截图改用 https 的假站点；`hook-mock-engine.ts` 已有退路写法可照抄。
 - **权限变化**：新增 idle，用于一分钟内的活动状态；alarms 已有。升级扩展时 Chrome 可能提示新增权限。
