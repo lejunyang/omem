@@ -12,6 +12,83 @@ updated: 2026-11-30
 Mock：`shared/mock-conversations.ts` 记每个集的当前对话（`omem.mock.conversations`），`sidepanel/use-mock-assist.ts` 的提议只认 `conversationId` 对得上的，「新对话」让下一句带 `fresh`。流程状态的 `label` 和维度取值的 `loginProfile` 在侧边栏和 DevTools 编辑器里接上，登录态只提示并给「切过去」，不自动切。`assist` 没有 `browser` 字段，没带。
 
 测试：`chrome/e2e/watch-result.e2e.test.ts`；`mock-ui.e2e.test.ts` 的提议改由假 ACP 在运行里交（`test/fake-acp-agent.ts` 的 `FAKE_MOCK_PROPOSE`）；`panel-mock.e2e.test.ts` 加状态名字和登录态档案。
+## 模型目录补入会话确认的新 ID（2026-11-30）
+
+会话确认的新模型 ID 补进实际账号已有的缓存目录，保留原检测时间、显示名和其他模型。列表及候选用完整 ID 查询可用性，大小写和分隔符匹配先于宽松匹配，目录中的 preview 停用不会影响新模型；真实别名继续命中对应模型的停用。恢复计数和重启服务保留目录中的实际 ID，其他账号的目录保持原样。
+
+从 `src/agents/probe.ts` 的 recordModelId、`acp.ts` 的模型选择完成处和 `models.ts` 的 resolveModelOption 读起。`test/queue-policy.test.ts` 在 preview 仍停用时检查 m1 模型行和候选，覆盖别名停用、恢复后的候选，以及账号目录隔离和重启；`test/models.test.ts` 覆盖目录顺序与别名匹配。
+
+## 会话确认的模型 ID 保留原值（2026-11-30）
+
+旧式 ACP 的当前值先与完整模型目录匹配，带斜杠的 ID 保留原样；完整值不在目录且后缀是已确认的强度时才拆分。缓存的别名解析只用于会话确认前，确认后的排队阈值、每日避让、记账、额度窗口与成功清除直接使用实际 ID，旧目录不会把新模型归到 preview。
+
+从 `src/agents/acp.ts` 的当前值解析和 prompt 前置检查、`capacity.ts` 的 queueProfileOf / queuePolicyOf / noteQueueAbandoned / clearDown 读起。`test/queue-policy.test.ts` 覆盖带斜杠的旧式默认模型、旧目录下两种接口的新实际 ID、额度重置与两种恢复；启动时强度后缀兼容见 `test/stall.test.ts`。
+
+## 排队冷却与共享故障独立存放（2026-11-30）
+
+排队冷却独立存放，继续用完整账号、来源和模型键写入、查询与清除。自定义来源带 `queue:` 前缀时，另一后端的共享上游故障与排队冷却互不覆盖，成功和手动恢复也不会串删。后端崩溃与上游失败保留原来的共享范围。
+
+从 `src/agents/capacity.ts` 的冷却存储、markDown / downReason / clearDown / clearOutOfQuota 读起。`test/queue-policy.test.ts` 经假 ACP 与 runner 触发排队，核对带前缀来源仍能接手、自动选型和 AI 列表可用，并覆盖两类冷却共存、成功清除与恢复接口。
+
+## 每日停用拦截保持恢复时间，ACP 探测保存显示名（2026-11-30）
+
+默认模型在打开会话后才确认已停用时，前置拦截继续交给备选链，不增加排队次数或重新写入短时冷却。已有的每日恢复时间保持原值。ACP 配置项和旧式模型接口的探测均保存显示名，选型前的显示名查询和实际模型 ID 共用排队记录。
+
+从 `src/agents/acp.ts` 的 prompt 前置检查与探测输出、`probe.ts` 的探测保存和 `runner.ts` 的可重试错误分类读起。`test/queue-policy.test.ts` 通过探测接口核对显示名，并覆盖默认模型在恢复前 2 分钟被拦截、备选接手和到期恢复。
+
+## 手动恢复按完整账号模型键清除排队冷却（2026-11-30）
+
+恢复接口直接删除传入键对应的排队冷却，保留显式 source 和成员账号前缀。已确定的来源不再按内置后端编号重新解释，其他来源、账号和模型的排队记录保持原样；共享故障沿用按来源和模型清除的逻辑。
+
+从 `src/agents/capacity.ts` 的 clearOutOfQuota / clearSharedDown 读起。`test/queue-policy.test.ts` 通过恢复接口覆盖显式来源与内置编号同名、成员账号前缀、另一模型，以及共享故障的清除范围。
+
+## 排队按后端实际模型 ID 记账（2026-11-30）
+
+点名的模型别名按探测目录和 ACP 一致的匹配方式解析。会话报告当前模型或确认切换后，按实际 ID 查询排队阈值、记次数和匹配每日重置时间；发提示前再次检查每日避让。标准写法、别名和已报告的默认模型共用记录，恢复按钮按实际 ID 清除。
+
+从 `src/agents/models.ts` 的 resolveModelChoice、`capacity.ts` 的队列模型解析和 `acp.ts` 的选择结果读起。队列错误和成功结果携带模型 ID，runner 与 sessions 按它清除对应冷却。`test/queue-policy.test.ts` 覆盖两种 ACP 模型接口、重复发起与恢复，以及未报告 ID 的空键。
+
+## 后端完全访问与角色模式选择分开（2026-11-30）
+
+只有命中后端完全访问名单的可写运行，才从权限配置项选择完全访问。只读、访客、名单外运行和旧的角色完全访问设置沿用原来的 session.modes 路径；配置项缺少完全访问别名时也回到这条路径。
+
+从 `src/agents/runner.ts` 的 backendFull 和 `acp.ts` 的模式选择读起；`sessions.ts` 与 `background-sessions.ts` 按两种设置分别保留会话。`test/full-access.test.ts` 覆盖仅配置项、两套字段共存和配置项缺少完全访问的能力组合。
+
+## 排队短时冷却按实际账号隔离（2026-11-30）
+
+排队超限后的 15 分钟冷却按实际登录账号和模型区分，成员自有账号与本人的账号互不影响。成功运行和按模型手动恢复只清除对应账号的排队冷却；后端故障和上游错误保留原来的共享范围。
+
+从 `src/agents/capacity.ts` 的 queueDownKey、noteFailure、downReason 和 clearDown 读起；`test/queue-policy.test.ts` 经过假 ACP 和 runner 的真实队列错误处理，核对另一账号仍能运行以及按账号清除。
+
+## 编码排队超限直接换备选（2026-11-30）
+
+编码恢复只在后端故障或原会话丢失时先重试原选择。排队、限流和额度不可用直接沿既有备选链接手，避免状态已显示换备选却又给原模型发一次提示。
+
+从 `src/agents/runner.ts` 的编码恢复判断读起；`test/queue-policy.test.ts` 核对首次排队超限仅有一次原模型提示和一次放弃计数，`test/code-delivery-checks.test.ts` 保留后端故障恢复的回归。
+
+## 编码续轮保留同组所有模型的档位身份（2026-11-30）
+
+编码的最低档位从各组完整配置成员判断，原模型进入每日排队避让后仍保留其档位。续轮可用同档备选接手，思考强度、类别范围和排除规则继续校验；低档或强度不足的模型不接手。
+
+从 `src/agents/ai-policy.ts` 的 groupProfiles、`code-recovery.ts` 的 codingCandidateFloor 和 `runner.ts` 的编码续轮选型读起。`test/queue-policy.test.ts` 用假 ACP 覆盖两个后端与同一后端的两个模型，并核对无合格备选时没有新提示。
+
+## 无备选时保留模型的每日排队避让（2026-11-30）
+
+到每日排队放弃阈值的模型，在没有可用备选时仍跳过。后台容量分配返回明确的暂不可用错误，对话结束该轮并说明恢复时间；两条路径都不再向避让中的模型发提示。手动清除和重置到期后恢复，短时故障沿用原来的排序。
+
+从 `src/agents/capacity.ts` 的 queueUnavailableReason / acquire 读起；`sessions.ts` 在逐个尝试时保持每日避让，`runner.ts` 的编码续轮可接着尝试备选。`test/queue-policy.test.ts` 用假 ACP 的提示日志覆盖无备选、清除与到期恢复，读数和接口继续见 `docs/v2/ai-models.md`。
+
+## 按后端配置自身完全访问（2026-11-30）
+
+`agents.backendFullAccess` 列出 source，只有本人和成员的可写 ACP 运行跟随；访客、影子、复盘与只读检查保持原模式。此设置由本人管理，不改变 omem 的命令审批、操作规则、工具权限或沙箱挂载。状态沿用“完全访问”。
+
+从 `src/agents/runner.ts` 的后端模式选择读起；`src/agents/acp.ts` 优先选择 category=mode 配置，旧后端用 session modes，统一经 pickMode 别名匹配。边界矩阵和假 ACP 在 `test/full-access.test.ts`，设置权限在 `test/settings-sections.test.ts`。`docs/v2/ai-models.md` 写明字段、接口及 TraeX 实机权限核对。
+
+## 按模型限制排队和每日避让（2026-11-30）
+
+`agents.queue` 按 profile/source 与可选 model 设置等待秒数、位置阈值和当天放弃次数。位置或时间超限用 queue 错误交给既有备选链；次数与单模型停用写入 kv，成员自有账号分开计数，按本人时区或提供方的每日重置时间恢复。负载接口和 AI 列表返回次数及恢复时间，原额度清除接口可按模型恢复。设置保存整个数组。
+
+从 `src/agents/acp.ts` 的 prompt 队列处理、`capacity.ts` 的 queuePolicyOf / noteQueueAbandoned / queueReport 读起。`quota-command.ts` 提供目录声明的只读额度命令及字段映射，TraeX 每日窗口与插件均接入既有 quotaAvoid。实机队列字段、额度读取和界面读数契约见 `docs/v2/ai-models.md`。测试在 `test/queue-policy.test.ts`、`test/quota-command.test.ts`。
 
 ## 回放等审批不占单步预期时间（2026-11-30）
 
@@ -156,6 +233,7 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
+
 
 ## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
 

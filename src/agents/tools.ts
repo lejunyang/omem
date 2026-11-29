@@ -1208,7 +1208,7 @@ def({
       const own = accountOf(mine(p))?.userId;
       if (a.refresh || !cachedProbe(ctx.app, p.id, own)) { const probe = await probeProfile(mine(p), ctx.app); if (!probe.error) saveProbe(ctx.app, p.id, probe, own); else return JSON.stringify({ profile: p.id, error: probe.error, routing: ctx.app.config.agents.routing }); }
     }
-    const { backendLimitOf, choosableProfiles, downReason, excludedReason, limitOf, perDayOf, recentStats, usedOf, usedToday } = await import("./capacity.ts");
+    const { backendLimitOf, choosableProfiles, downReason, excludedReason, limitOf, perDayOf, recentStats, usedOf, usedToday, queueReport } = await import("./capacity.ts");
     const quota = await import("./quota.ts");
     // Plan limits read in the last 10 minutes are used as they are; older ones are read again (not longer than 15 s).
     const readable = (await quota.quotaProfiles(ctx.app)).filter((p) => !a.profile || p.id === a.profile).map(mine);
@@ -1220,14 +1220,16 @@ def({
     // Load per probed model: in use / limit (0 = the owner excluded it), and the last 7 days.
     const models = (p: (typeof backends)[number]) => {
       const probe = probeFor(ctx.app, mine(p));
-      const names = [...new Set([p.model, ...(probe?.models ?? [])].filter((m): m is string => !!m))];
+      const queues = queueReport(ctx.app, mine({ ...p, model: undefined }));
+      const names = [...new Set([p.model, ...(probe?.models ?? []), ...queues.map(c => c.model)].filter((m): m is string => !!m))];
       return names.map((model) => {
         const q = mine({ ...p, model });
+        const queue = queues.find(c => c.model === model);
         const st = stats.find((s) => s.profile === p.id && s.model === model);
         const rp = replayed.get(`${p.id}|${model}`);
         const off = excludedReason(ctx.app, q) ?? downReason(ctx.app, q);
         const perDay = perDayOf(ctx.app, q);
-        return { model, used: usedOf(ctx.app, q), limit: limitOf(ctx.app, q), ...(perDay !== undefined ? { today: `${usedToday(ctx.app, q)}/${perDay}` } : {}), ...(off ? { unavailable: off } : {}), ...(st ? { recent7d: { done: st.done, failed: st.failed, medianMinutes: st.medianMinutes } } : {}), ...(rp?.length ? { replay28d: rp } : {}) };
+        return { model, ...(queue ? { queue } : {}), used: usedOf(ctx.app, q), limit: limitOf(ctx.app, q), ...(perDay !== undefined ? { today: `${usedToday(ctx.app, q)}/${perDay}` } : {}), ...(off ? { unavailable: off } : {}), ...(st ? { recent7d: { done: st.done, failed: st.failed, medianMinutes: st.medianMinutes } } : {}), ...(rp?.length ? { replay28d: rp } : {}) };
       });
     };
     const tz = ctx.app.config.timezone;
@@ -1240,7 +1242,7 @@ def({
       backends: backends.filter((p) => p.installed && choosable.has(p.id) && (!a.profile || p.id === a.profile)).map((p) => {
         const probe = probeFor(ctx.app, mine(p));
         const q = quota.quotaView(ctx.app, mine(p));
-        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
+        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
       }),
     });
   },

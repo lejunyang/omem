@@ -1,3 +1,4 @@
+import { quotaCommandSchema } from "../agents/quota-command.ts";
 import { z } from "zod";
 import { accountSpecSchema, agentProfileSchema } from "../core/config.ts";
 
@@ -13,5 +14,7 @@ export const pluginBackendSchema = z.object({
   skills: z.object({ read: z.array(text).max(20), write: text }).strict().optional(),
   launchConfig: z.object({ env: envName, model: text.optional(), effort: text.optional() }).strict().optional(),
   egressHosts: z.array(z.string().regex(/^(?:\*\.)?[a-zA-Z0-9.-]+$/)).max(50).optional(),
+  /** A read-only adapter printing normalized quota windows as JSON; covered by backend trust. */
+  quota: quotaCommandSchema.optional(),
   account: accountSpecSchema.optional(),
 }).strict();

@@ -19,7 +19,7 @@ import { startServer } from "../src/server/http.ts";
 it("maps every schema key including optional settings, and reserves identity and host controls", () => {
   expect(Object.keys(settingSections).sort()).toEqual(Object.keys(configSchema.shape).sort());
   expect(ownerSettings).toEqual(expect.arrayContaining(["mentions.reply", "lark.commands", "security", "agents.accounts",
-    "agents.accountIsolation", "host", "https", "shares.expiryDays", "token", "node", "backups"]));
+    "agents.accountIsolation", "agents.backendFullAccess", "host", "https", "shares.expiryDays", "token", "node", "backups"]));
 });
 
 it("projects sections, rejects mixed writes atomically and audits changed keys without values", async () => {
@@ -53,6 +53,7 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
     expect(owner.config.notify.outlets.other).toEqual([]);
     expect(view.home).toBeUndefined();
     expect((await put({ ...view.config, port: app.config.port + 1, timezone: "UTC" })).statusCode).toBe(403);
+    expect((await put({ agents: { backendFullAccess: ["example"] } })).statusCode).toBe(403);
     expect((await put({ browserBridge: { timeoutSeconds: 240 } })).statusCode).toBe(403);
     expect((await put({ remoteGrants: { defaultHours: 4, maxHours: 24 } })).statusCode).toBe(403);
     const hidden = await put({ mentions: { reply: { lark: { group: "auto" } } } });

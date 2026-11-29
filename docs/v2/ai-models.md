@@ -4,6 +4,87 @@
 
 Agent 仍是理解、调查、写作和编码的主体。语音、决策、图片三类模型由 omem 自己经 HTTP 调用，各自只做一件事，配好并通过检查后才启用对应的功能和技能。
 
+## 服务端排队、每日避让与额度读取
+
+`agents.queue` 按后端编号或来源（`sourceOf`）匹配，可再限定模型。模型规则覆盖同后端规则里填写的字段，其余沿用后端规则；未设置等待秒数时沿用 `agents.queueTimeoutMinutes`。
+
+模型规则按实际模型 ID 匹配。ACP 探测保存模型 ID 和显示名，选型前把点名的别名或显示名按 ACP 同一套匹配方式解析。会话报告当前模型或完成切换后，确认的 ID 直接用于排队阈值、每日避让、计数、额度窗口及成功清除；旧探测目录不会重新解释它。同一模型的标准写法、别名和已报告的默认模型共用计数与停用。
+
+运行确认的新 ID 补进实际账号已有的缓存模型目录，保留检测时间和其他模型。列表、候选及后续查询优先匹配完整 ID，再匹配大小写和分隔符，最后做宽松匹配。恢复次数或重启服务后，这个 ID 仍保留，其他模型的停用只影响它们自己。
+
+旧式 ACP 的当前模型值先与会话目录中的完整 ID 匹配。带斜杠的 ID 保留原样；只有完整值不在目录中，且后缀是后端列出或启动时已指定的强度，才拆成模型与强度。
+
+| 字段 | 含义 |
+| --- | --- |
+| `profile` | 后端编号或 source，必填 |
+| `model` | 可选；不填时覆盖该后端全部模型 |
+| `maxWaitSeconds` | 正数；排队超过这些秒就停止当前模型 |
+| `maxPosition` | 非负整数；队列位置超过此值立即停止，等于此值仍等待 |
+| `dailyAfter` | 正整数；同来源、同模型在本地一天里因排队放弃到这个次数，记为当天暂不可用 |
+
+例如 `{ "agents": { "queue": [{ "profile": "backend-a", "maxWaitSeconds": 45, "maxPosition": 10, "dailyAfter": 3 }] } }`。保存走 `PUT /api/settings`，每次提交完整数组，`[]` 清空。
+
+放弃以 `kind: "queue"` 交给现有备选链，状态包含后端、模型、位置和已等秒数。排队时间不计空闲；计时从进入队列开始，位置更新不延长预算。现有对话也会换备选，包括本人点名的 AI。自动选型的对话会保存接手后端供续聊；点名的会话保留原设置，下一轮仍按原指定选择。本次保留这些行为。
+
+计数写进 kv 的 `agent_queue_abandoned`，用来源与模型区分，成员自有账号再按持有人隔离。排队后的 15 分钟短时冷却也按实际账号隔离；成员借用本人的登录时共用同一条冷却，成功运行或手动清除只恢复对应账号的模型。
+
+排队冷却与后端故障、上游错误分开存放，后两者沿用原来的共享避让范围。自定义来源即使以 `queue:` 开头，也不会与其他后端的排队记录相撞，成功或手动恢复只清掉各自的记录。
+
+到 `dailyAfter` 时复用 `markOutOfQuota`，只排除该模型；有该模型的每日额度窗口时按其重置时间，否则按配置时区的下一次 0 点恢复。其他模型保持可用。
+
+每日排队避让在没有可用备选时仍生效。会话打开后才确认默认模型已停用时，也在发提示前停止，有备选就接手。已有停用的前置拦截不增加次数、不重新设置 15 分钟冷却，恢复时间保持原值。没有可用备选时结束这次尝试，说明恢复时间；到期或手动清除后恢复。短时故障仍按原来的排序和兜底规则处理。
+
+编码续轮按省、标准、强组的完整配置成员判断原档位，再选择可用备选。同组有多个模型时，原模型每日避让后仍保留档位身份，同档或更高档的可用模型可以接手；思考强度须不低于原选择，类别范围和排除规则继续生效。排队超限直接尝试备选，不在原模型上再排一次；后端故障或原会话丢失仍先恢复一次原选择。
+
+### 设置页需要的读数
+
+`GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。`model` 返回后端确认的实际 ID；后端未报告模型 ID 时为 `""`。仅本人返回这份读数。
+
+设置页按模型呈现今日放弃次数、恢复时间和 `message`，本地午夜恢复时写“今天排队太多，明天 0 点再用”。
+
+“现在可以用了”调 `DELETE /api/agents/quota/<encodeURIComponent(source + "|" + model)>`，同时清除该模型的推定停用、计数及短时故障冷却。排队冷却按传入的完整账号模型键精确删除；显式 source 与成员账号前缀均保留，其他来源、账号和模型的排队冷却不变。提供方真实额度仍按最近读数避让。
+
+`list_ai_backends` 的每个后端增加 `queue` 数组，已知模型行也带对应 `queue`；暂不可用理由沿用 `models[].unavailable`。每日读数由原有 `quota.windows[]` 返回模型、已用百分比和重置时间。查询只读 kv 主键，不扫描运行事件表；现有接口权限不变。
+
+### TraeX 实机核对（2026-11-30）
+
+本机版本为 TRAE CLI 0.216.0，启动 `traex acp serve -c features.headless_queue_status=true`，经 ACP 新建会话、选择已用尽每日额度的模型，再发“仅回复 OK，不读文件、不调用工具”，12 秒后取消。原始队列结构如下，位置为本次观测值：
+
+```json
+{"sessionUpdate":"session_info_update","_meta":{"trae":{"queueStatus":{"model_quota_low_priority":true,"state":"waiting","position":257,"message":"Too many current requests. Your queue position is 257. Please wait for a while."}}}}
+```
+
+开始排队时 `state` 为 `queued`，`position` 和 `message` 为 null；随后为 `waiting`，位置从 257 降到 253。本次没有预计时长或重置时间字段。`model_quota_low_priority` 是模型额度导致的低优先级标记，本例同时核对到该模型每日额度已用 100%。omem 的每日避让按配置的放弃次数判断。
+
+`traex models --json` 只显示模型说明与当前负载。`traex debug models --remote` 可读每日额度：模型条目的 `business_metadata.internal_daily_usage` 提供 `usagePercent`、`resetTime`（Unix 秒），以及额度总量、已用量和剩余量；没有每日窗口的模型此字段为 null。本机两个模型缓存也有同样的结构。命令行及 ACP 初始化未列出独立的额度读取方法，使用模型目录读取即可，无需模型回合。
+
+目录条目的 `quota` 声明只读命令、参数和字段路径，`quota-command.ts` 将输出映射为带 `model` / `models` 的 `QuotaWindow`，接入既有 `quotaAvoid`。模型名单来自目录，运行时不按后端名或模型名分支。声明同样供受信任插件使用，读取继承账号环境、账号沙箱和网络策略，限 20 秒、1 MiB；失败保留上次窗口和错误。只在提供方报出每日窗口的模型上使用额度避让。
+
+## 按后端选择自身完全访问
+
+`agents.backendFullAccess: string[]` 保存后端的 source。列出的 ACP 后端在本人和成员的可写运行（`allowWrites: true`）中，选择它自身的完全访问模式，运行状态沿用“完全访问”。同 source 的后端别名同样适用。
+
+| 运行 | 新设置是否生效 |
+| --- | --- |
+| 本人或成员的可写 ACP 运行 | 生效 |
+| 未列入 source 名单的后端 | 保持原模式 |
+| 访客、影子、复盘对比、只读检查和评审 | 保持原模式 |
+| 没有 ACP 权限模式的后端 | 保持原方式 |
+
+`prepareRun` 先按现有规则计算 omem 的沙箱、可写范围及工具权限，再选择后端模式；新设置只改变传给 ACP 的完全访问标记。`acpWritable`、命令审批、操作规则和工具令牌保持原值。
+
+这次后端开关命中的运行，优先从 `configOptions` 中 category 为 `mode` 的选项选择完全访问；找不到时回到 `session.modes`。其他运行沿用原来的 `session.modes` 角色模式路径，包括旧的角色和沙箱完全访问设置。两条路径共用 `pickMode` 别名；没有对应模式时在状态中说明。
+
+**界面字段**：提供每个 source 的“后端自身完全访问”开关，保存完整 `agents.backendFullAccess` 数组，`[]` 关闭全部。该字段属于安全设置，仅本人可修改；可从 `GET /api/settings?section=security` 读取，仍经 `PUT /api/settings` 保存。说明文字应区分后端自身审批与 omem 的审批规则。
+
+### TraeX 权限模式核对（2026-11-30）
+
+0.216.0 的 ACP 同时提供 session modes 和 category=mode 配置：`default`（Workspace Edit）、`plan`（Plan）、`auto`（Auto）、`bypass_permissions`（Full Access）。实际调用 `session/set_config_option` 切到 `bypass_permissions` 成功，再切模型后仍保持此模式。
+
+本机用 `sandbox_mode="read-only"` 和 `approval_policy="on-request"` 启动 ACP，再切到 `plan`，发起只读 `curl -I https://example.com`。第一次因网络受限失败，后端随后对联网重试发起自身自动审批，批准后返回 200；这说明只读用途仍可能触发它自己的审批。
+
+ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox read-only` 与 `--ask-for-approval never` 的启动参数组合，但它们不是这次会话提供的权限模式。只读运行继续现有选择，本设置不把它们改成完全访问。
+
 ## API key 与提供方
 
 `config.ai.providers`：编号、名称、类型、接口地址（可选）、要生成的后端；第三方的 key 另有 Anthropic 格式地址（`anthropicUrl`）和后端可用的模型（`models`，第一个是默认；旧设置的单个 `model` 当作只有它一个）。key 不进 config.json，存在 `secrets/ai-keys.json`（权限 600，不随快照和拉取同步），网页只拿到后 4 位（`src/core/ai-keys.ts`）。删掉提供方时一起删掉它的 key。

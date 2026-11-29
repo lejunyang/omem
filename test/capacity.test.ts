@@ -4,7 +4,7 @@ import type { AgentProfile } from "../src/core/config.ts";
 import { acquire, disabledReason, excluded, excludedReason, holdForRun, limitOf, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
 
 const fakeApp = (perModel: number, limits: { profile: string; model?: string; max: number }[] = []) =>
-  ({ config: { agents: { capacity: { perModel, limits } } } }) as unknown as App;
+  ({ config: { agents: { capacity: { perModel, limits } } }, db: { prepare: () => ({ get: () => undefined }) } }) as unknown as App;
 const p = (id: string, model?: string, source?: string): AgentProfile => ({ id, transport: "acp", command: id, args: [], env: {}, idleTimeoutMs: 1000, model, source });
 
 describe("model capacity", () => {
@@ -37,7 +37,7 @@ describe("model capacity", () => {
 
   it("leaves out a backend the owner turned off, its CLI fallback with it, until the time given", () => {
     const now = Date.parse("2026-11-30T03:00:00Z");
-    const app = { config: { timezone: "Asia/Shanghai", agents: { capacity: { perModel: 3, limits: [] }, disabled: {
+    const app = { db: { prepare: () => ({ get: () => undefined }) }, config: { timezone: "Asia/Shanghai", agents: { capacity: { perModel: 3, limits: [] }, disabled: {
       codex: { until: "2026-12-01T00:00:00+08:00", note: "订阅快到期" },
       "key:old": { until: "2026-11-29T00:00:00Z" },
     } } } } as unknown as App;
