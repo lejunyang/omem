@@ -8,35 +8,31 @@ export function createHookEngine(script: (id: string, input: MockScriptInput) =>
   let entries: CompiledInterface[] = [];
   let addresses: CompiledInterface[] = [];
   let enabled = true;
-  const pending = new Map<string, () => void>();
+  const pending = new Map<string, { finish: () => void; done: Promise<void> }>();
   document.addEventListener(MOCK_ACK, event => {
     const id = (event as CustomEvent).detail;
-    if (typeof id === "string") pending.get(id)?.();
+    if (typeof id === "string") pending.get(id)?.finish();
   });
 
-  async function report(entry: CompiledInterface, request: EngineRequest, returned: boolean, patchMiss: boolean) {
+  function report(entry: CompiledInterface, request: EngineRequest, returned: boolean, patchMiss: boolean) {
     const hit: HookHit = { setId: entry.setId, interfaceId: entry.interfaceId, variantId: entry.variant.id,
       method: request.method, url: request.url, body: request.body.slice(0, 32768), returned, patchMiss };
     const id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36);
-    // 后台把新流程状态发回来，再把本轮响应交给页面；断开的桥不能无限挂住请求。
-    await new Promise<void>(resolve => {
-      const finish = () => { clearTimeout(timer); pending.delete(id); resolve(); };
-      const timer = setTimeout(finish, 500);
-      pending.set(id, finish);
-      document.dispatchEvent(new CustomEvent(MOCK_HIT, { detail: JSON.stringify({ id, hit }) }));
-    });
+    // 页面已能收到响应才报告成功。随后发出的请求等这次流转同步完，再取变体。
+    let acknowledge!: () => void;
+    const done = new Promise<void>(resolve => { acknowledge = resolve; });
+    const finish = () => { clearTimeout(timer); pending.delete(id); acknowledge(); };
+    const timer = setTimeout(finish, 500);
+    pending.set(id, { finish, done });
+    document.dispatchEvent(new CustomEvent(MOCK_HIT, { detail: JSON.stringify({ id, hit }) }));
   }
 
-  async function execute(entry: CompiledInterface, request: EngineRequest, real: () => Promise<Response>) {
+  async function execute(entry: CompiledInterface, request: EngineRequest, real: () => Promise<Response>, signal?: AbortSignal | null) {
     const v = entry.variant;
-    await delayVariant(v);
-    if (v.fail) {
-      await report(entry, request, false, false);
-      throw new TypeError("Failed to fetch");
-    }
-    let original: Response | undefined;
-    try { if (needsUpstream(v)) original = await real(); }
-    catch (error) { await report(entry, request, false, v.patch !== undefined); throw error; }
+    await delayVariant(v, signal);
+    signal?.throwIfAborted();
+    if (v.fail) throw new TypeError("Failed to fetch");
+    const original = needsUpstream(v) ? await real() : undefined;
     const upstream = original ? {
       status: original.status, headers: Object.fromEntries(original.headers), text: () => original!.clone().text(),
     } : null;
@@ -51,10 +47,11 @@ export function createHookEngine(script: (id: string, input: MockScriptInput) =>
       Object.defineProperty(response, "url", { value: original?.url || request.url });
       Object.defineProperty(response, "redirected", { value: original?.redirected ?? false });
     }
-    await report(entry, request, true, result.patchMiss);
-    return { response: response!, mocked: !!output };
+    return { response: response!, mocked: !!output, patchMiss: result.patchMiss };
   }
   return {
+    report,
+    waitForReports: () => Promise.all(Array.from(pending.values(), hit => hit.done)),
     update(payload: MockEnginePayload) {
       entries = payload.enabled && !payload.cdp ? payload.entries : [];
       addresses = entries.map(e => ({ ...e, match: { ...e.match, body: undefined, operationName: undefined } }));

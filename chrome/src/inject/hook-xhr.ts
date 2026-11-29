@@ -49,7 +49,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
   };
 
   Xhr.prototype.abort = function (this: XMLHttpRequest) {
-    controllers.get(this)?.abort();
+    const controller = controllers.get(this);
+    if (controller) { controller.abort(); return; }
     const inner = inners.get(this);
     if (inner) {
       inner.abort();
@@ -66,34 +67,46 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
     remember(meta.method, meta.url);
     const xhr = this;
     const controller = new AbortController();
+    const started = performance.now();
+    let timedOut = false;
+    const stopped = () => {
+      if (metas.get(xhr) === meta) finishError(xhr, timedOut ? "timeout" : "abort");
+    };
+    function release() {
+      controller.signal.removeEventListener("abort", stopped);
+      if (controllers.get(xhr) === controller) controllers.delete(xhr);
+    }
     controllers.set(xhr, controller);
+    controller.signal.addEventListener("abort", stopped, { once: true });
     void candidatesFor(meta.url).then(async candidates => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) { release(); return; }
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
       if (entry) {
-        let timedOut = false;
-        const timer = xhr.timeout ? setTimeout(() => { timedOut = true; controller.abort(); }, xhr.timeout) : undefined;
-        const stopped = () => {
-          if (metas.get(xhr) !== meta) return;
-          finishError(xhr, timedOut ? "timeout" : "abort");
-        };
-        controller.signal.addEventListener("abort", stopped, { once: true });
+        const timer = xhr.timeout ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
-          const { response, mocked } = await engine.execute(entry, request, () => nativeFetch(meta.url, {
+          const { response, mocked, patchMiss } = await engine.execute(entry, request, () => nativeFetch(meta.url, {
             method: meta.method, headers: meta.headers, body: body as BodyInit | null,
             credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
-          }));
+          }), controller.signal);
           const bytes = await response.arrayBuffer();
-          if (controller.signal.aborted) return;
+          controller.signal.throwIfAborted();
           meta.mocked = mocked;
           if (mocked) mark(meta.method, meta.url);
           const result = { status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(bytes) };
+          release();
+          engine.report(entry, request, true, patchMiss);
           finish(xhr, response.statusText, response.url, result, bytes);
-        } catch { if (!controller.signal.aborted) finishError(xhr, "error"); }
-        finally { clearTimeout(timer); controller.signal.removeEventListener("abort", stopped); }
+        } catch {
+          engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
+          if (!controller.signal.aborted) finishError(xhr, "error");
+        } finally { clearTimeout(timer); release(); }
         return;
       }
+      release();
       if (!candidates.length) {
         send.call(xhr, body);
         return;
