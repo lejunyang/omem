@@ -10,7 +10,7 @@ import { createRun, registerHandler } from "../agents/runs.ts";
 import { setNodeLevel } from "../sources/attention.ts";
 import { asOwner, cliUser } from "./lark-auth.ts";
 import { larkCli } from "./lark-cli.ts";
-import { CRAWL_HALT, continueCrawl, crawlBusy, crawlLoop, crawlSummary, forgetCrawl, getCrawl, startSpaceCrawl, stopCrawl, wikiChildren, type WikiCrawl } from "./lark-wiki.ts";
+import { CRAWL_HALT, FAILURE_KINDS, continueCrawl, crawlBusy, crawlLoop, crawlSummary, failureKind, forgetCrawl, getCrawl, markCrawlTracked, requeueCrawl, startSpaceCrawl, stopCrawl, wikiChildren, type FailureKind, type WikiCrawl } from "./lark-wiki.ts";
 
 /**
  * Knowledge bases the owner can see in Feishu, read a little every day (read-only, as the owner).
@@ -26,12 +26,16 @@ import { CRAWL_HALT, continueCrawl, crawlBusy, crawlLoop, crawlSummary, forgetCr
  *   later — with a priority (its share of the daily reading) and the level its pages start at
  *   (`propose_knowledge_mapping`). The owner accepts or changes it on the sources page; with
  *   `autoApply` the proposals take effect at once and one notification says what was done.
- * - Reading (nightly): `dailyDocs` docs in all, split across the mapped knowledge bases by
- *   priority. Each mapped one has a crawl from its top-level nodes into its space (lark-wiki.ts);
- *   the night continues it by its share. Pages the space already has are passed over without
- *   spending the budget (their updates come from the docs check); what was read goes to the usual
- *   understanding of new material (scheduleIngest), and the knowledge base's initial level sits on
- *   its catalog node so every page below inherits it.
+ * - Reading: each mapped one has a crawl from its top-level nodes into its space (lark-wiki.ts),
+ *   continued a share at a time — nightly (`dailyDocs` docs in all, split by priority), or all day
+ *   (`readMode: steady`: a few docs every few minutes). Pages the space already has are passed over
+ *   without spending the budget (their updates come from the docs check), and the knowledge base's
+ *   initial level sits on its catalog node so every page below inherits it.
+ * - Digesting: what was read is searchable at once and waits in `lark_kb_pending`; the nightly task
+ *   hands `digestDocs` of it to the usual understanding of new material (scheduleIngest), and the
+ *   owner can hand over what waits whenever there is quota to spare.
+ * - Pages that could not be read are kept one by one with the reason (`lark_kb_failures`) until they
+ *   are read, and can be queued again.
  */
 
 export const KB_STATUSES = ["new", "proposed", "later", "mapped", "ignored"] as const;
@@ -448,6 +452,7 @@ export async function applyMapping(app: App, id: string, m: Mapping, by: "owner"
   const at = now();
   if (m.action === "ignore" || m.action === "later") {
     if (kb.crawlId) stopQuietly(app, kb.crawlId);
+    run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
     run(app.db, "update wiki_spaces set status = ?, decided_at = ?, decided_by = ?, crawl_id = null, updated_at = ? where id = ?", m.action === "ignore" ? "ignored" : "later", at, by, at, id);
     return { kb: getKb(app, id)!, crawl: null, error: null };
   }
@@ -464,6 +469,8 @@ export async function applyMapping(app: App, id: string, m: Mapping, by: "owner"
     target = m.space;
   }
   if (kb.crawlId && kb.targetSpace && kb.targetSpace !== target) stopQuietly(app, kb.crawlId);
+  // What failed on the way into another space is not owed to this one: its own walk finds the pages again.
+  if (kb.targetSpace && kb.targetSpace !== target) run(app.db, "delete from lark_kb_failures where kb_id = ? and space_id = ?", id, kb.targetSpace);
   run(
     app.db,
     `update wiki_spaces set status = 'mapped', target_space = ?, priority = ?, level = ?, daily_share = ?, decided_at = ?, decided_by = ?, paused = 0,
@@ -531,6 +538,10 @@ export const kbActionSchema = z.discriminatedUnion("action", [
   /** Read one batch (its share of the daily budget, or `limit`) now, in the background. */
   z.object({ action: z.literal("read"), limit: z.number().int().min(1).max(500).optional() }),
   z.object({ action: z.literal("update"), priority: z.enum(PRIORITIES).optional(), level: z.enum(KB_LEVELS).optional(), dailyShare: z.number().int().min(0).max(2000).nullable().optional() }),
+  /** Hand what was read of it and still waits to understanding now (all of it, or `limit`). */
+  z.object({ action: z.literal("digest"), limit: z.number().int().min(1).max(5000).optional() }),
+  /** Queue its failed pages again (only these reasons; by default every one a second try can change). */
+  z.object({ action: z.literal("retry"), kinds: z.array(z.enum(FAILURE_KINDS)).max(FAILURE_KINDS.length).optional() }),
 ]);
 export type KbAction = z.infer<typeof kbActionSchema>;
 
@@ -552,6 +563,7 @@ export async function kbAction(app: App, id: string, input: unknown) {
       return applyMapping(app, id, { action: a.action }, "owner");
     case "reset":
       if (kb.crawlId) stopQuietly(app, kb.crawlId);
+      run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
       run(app.db, "update wiki_spaces set status = 'new', proposal = null, scouted_at = null, decided_at = null, decided_by = null, crawl_id = null, paused = 0, updated_at = ? where id = ?", at, id);
       return { kb: getKb(app, id)!, scoutRunId: scheduleScout(app) };
     case "pause":
@@ -572,10 +584,15 @@ export async function kbAction(app: App, id: string, input: unknown) {
       const limit = a.limit ?? shareOf(app, kb);
       return { kb, ...startReading(app, { kb: id, limit }) };
     }
+    case "digest":
+      return { kb, digest: await digestPending(app, { kb: id, limit: a.limit }) };
+    case "retry":
+      if (kb.status !== "mapped") throw new HttpError(409, "这个知识库还没有归入空间");
+      return { kb, retry: await retryFailures(app, { kb: id, kinds: a.kinds }) };
   }
 }
 
-// ---- nightly reading ---------------------------------------------------------------------------
+// ---- reading -----------------------------------------------------------------------------------
 
 /**
  * The day's budget split across knowledge bases: a fixed `dailyShare` first (in priority order),
@@ -603,6 +620,27 @@ export function splitBudget(kbs: Pick<KnowledgeBase, "id" | "priority" | "dailyS
   return out;
 }
 
+/**
+ * A few docs at a time, all day (`readMode: steady`): each goes to the knowledge base that has had
+ * the least of the last day's reading for its priority weight, so a small budget is not all spent on
+ * the first one. A fixed `dailyShare` is that knowledge base's most for a day.
+ */
+export function pickForPace(kbs: Pick<KnowledgeBase, "id" | "priority" | "dailyShare">[], recent: Map<string, number>, docs: number): Map<string, number> {
+  const out = new Map<string, number>();
+  const had = (id: string) => (recent.get(id) ?? 0) + (out.get(id) ?? 0);
+  const ordered = [...kbs].sort((a, b) => RANK[a.priority] - RANK[b.priority]);
+  for (let i = 0; i < Math.max(0, Math.floor(docs)); i++) {
+    let best: (typeof ordered)[number] | null = null;
+    for (const k of ordered) {
+      if (k.dailyShare !== null && k.dailyShare !== undefined && had(k.id) >= k.dailyShare) continue;
+      if (!best || had(k.id) / WEIGHT[k.priority] < had(best.id) / WEIGHT[best.priority]) best = k;
+    }
+    if (!best) break;
+    out.set(best.id, (out.get(best.id) ?? 0) + 1);
+  }
+  return out;
+}
+
 const readable = (app: App) =>
   all<Row>(app.db, `${ROW} where discovered_at is not null and gone_at is null and status = 'mapped' and target_space is not null`).map(toKb).filter((k) => !!findSpace(app, k.targetSpace!));
 
@@ -610,11 +648,6 @@ const readable = (app: App) =>
 function shareOf(app: App, kb: KnowledgeBase) {
   const active = readable(app).filter((k) => !k.paused || k.id === kb.id);
   return Math.max(1, splitBudget(active, app.config.lark.knowledge?.dailyDocs ?? 30).get(kb.id) ?? 1);
-}
-
-/** The material read yesterday is still waiting to be understood: the next night skips this space. */
-function backlog(app: App, spaceId: string) {
-  return !!one(app.db, "select 1 from runs where kind = 'ingest' and space_id = ? and status = 'queued' and coalesce(json_extract(input, '$.note'), '') like '飞书知识库%' limit 1", spaceId);
 }
 
 export type KbReadResult = { kb: string; name: string; space: string; share: number; read: number; known: number; skipped: number; failed: number; done?: boolean; skippedBecause?: string; error?: string };
@@ -633,7 +666,7 @@ async function readOne(app: App, kb: KnowledgeBase, share: number): Promise<KbRe
   continueCrawl(app, c.id, { batch: share, background: false });
   const after = await crawlLoop(app, c.id);
   Object.assign(out, { read: after.read - before.read, known: (after.known ?? 0) - before.known, skipped: after.skipped - before.skipped, failed: after.failed - before.failed, done: after.status === "done" });
-  // Paused on a lost login, a missing permission or a broken network: said, and the night stops there (readDaily).
+  // Paused on a lost login, a missing permission or a broken network: said, and the reading stops there.
   if (after.status === "paused" && after.halted) out.error = after.halted;
   if (out.read || out.known || out.skipped || out.failed)
     run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", now(), kb.id, kb.targetSpace!, out.read, out.known, out.skipped, out.failed);
@@ -642,22 +675,27 @@ async function readOne(app: App, kb: KnowledgeBase, share: number): Promise<KbRe
 
 export type DailyReport = { at: string; budget: number; read: number; results: KbReadResult[]; skipped?: string };
 
-const reading = new WeakMap<App, Promise<DailyReport>>();
-
-/**
- * The nightly reading: `limit` docs (default `dailyDocs`) across the mapped knowledge bases that are
- * not paused (or only `kb`). A knowledge base that runs out of pages leaves its share to the others.
- */
-export async function readKnowledgeDaily(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean } = {}): Promise<DailyReport> {
+const reading = new WeakMap<App, Promise<unknown>>();
+/** One reading at a time (a nightly batch, a manual one, a steady step): the next waits for the one running. */
+async function exclusive<T>(app: App, fn: () => Promise<T>): Promise<T> {
   const running = reading.get(app);
   if (running) await running.catch(() => {});
-  const p = readDaily(app, opts);
+  const p = fn();
   reading.set(app, p);
   try {
     return await p;
   } finally {
     if (reading.get(app) === p) reading.delete(app);
   }
+}
+
+/**
+ * One batch: `limit` docs (default `dailyDocs`) across the mapped knowledge bases that are not paused
+ * (or only `kb`). A knowledge base that runs out of pages leaves its share to the others. What is read
+ * waits for the digest (`digestPending`): reading does not wait for understanding to catch up.
+ */
+export async function readKnowledgeDaily(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean } = {}): Promise<DailyReport> {
+  return exclusive(app, () => readDaily(app, opts));
 }
 
 async function readDaily(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean }): Promise<DailyReport> {
@@ -673,11 +711,6 @@ async function readDaily(app: App, opts: { limit?: number; kb?: string; schedule
   for (const kb of kbs) {
     const share = shares.get(kb.id) ?? 0;
     if (!share) continue;
-    if (!opts.kb && backlog(app, kb.targetSpace!)) {
-      report.results.push({ kb: kb.id, name: kb.name, space: kb.targetSpace!, share, read: 0, known: 0, skipped: 0, failed: 0, skippedBecause: "前面读的还没整理完" });
-      exhausted.add(kb.id);
-      continue;
-    }
     const r = await readOne(app, kb, share);
     report.results.push(r);
     report.read += r.read;
@@ -711,9 +744,295 @@ export function startReading(app: App, opts: { limit?: number; kb?: string } = {
   return { started: true, running: true };
 }
 
+// ---- reading all day ---------------------------------------------------------------------------
+
+/** After a lost login or a broken network, the steady reading waits this long before the next try. */
+const HOLD_MS = 30 * 60_000;
+/** A knowledge base read to the end is looked at again after this long (a new walk starts a week after the last). */
+const DONE_MS = 60 * 60_000;
+type Pace = { last: number; holdUntil: number; hold: string; skip: Map<string, number> };
+const paces = new WeakMap<App, Pace>();
+const pace = (app: App) => {
+  let p = paces.get(app);
+  if (!p) paces.set(app, (p = { last: 0, holdUntil: 0, hold: "", skip: new Map() }));
+  return p;
+};
+/** Why the steady reading is waiting (a lost login, a broken network) and until when; null while it reads. */
+export function paceHold(app: App) {
+  const p = paces.get(app);
+  return p && p.holdUntil > Date.now() ? { until: new Date(p.holdUntil).toISOString(), reason: p.hold } : null;
+}
+
+/**
+ * Called every minute: with `readMode: steady`, `steady.docs` docs every `steady.minutes`, whatever
+ * the hour. Nothing while another reading runs; after an error no page gets past, the next try is in
+ * half an hour.
+ */
+export async function tickKnowledgePace(app: App, at = Date.now()): Promise<DailyReport | null> {
+  const cfg = app.config.lark.knowledge;
+  if (cfg?.readMode !== "steady") return null;
+  const p = pace(app);
+  if (at < p.holdUntil || at - p.last < cfg.steady.minutes * 60_000 - 5_000 || reading.has(app)) return null;
+  p.last = at;
+  return exclusive(app, () => readSteady(app, cfg.steady.docs, p, at));
+}
+
+async function readSteady(app: App, docs: number, p: Pace, at: number): Promise<DailyReport> {
+  const report: DailyReport = { at: now(), budget: docs, read: 0, results: [] };
+  const kbs = readable(app).filter((k) => !k.paused && (p.skip.get(k.id) ?? 0) <= at);
+  if (!kbs.length) return report;
+  const hold = (reason: string) => {
+    p.holdUntil = at + HOLD_MS;
+    p.hold = reason.slice(0, 300);
+    return { ...report, skipped: p.hold };
+  };
+  if (!(await cliUser())) return hold("lark-cli 没有本人登录");
+  const recent = new Map(all<{ id: string; n: number }>(app.db, "select kb_id id, sum(read) n from lark_kb_reads where at > ? group by 1", new Date(at - 86400_000).toISOString()).map((r) => [r.id, r.n]));
+  const out = new Set<string>();
+  for (let left = docs; left > 0; ) {
+    const shares = pickForPace(kbs.filter((k) => !out.has(k.id)), recent, left);
+    if (!shares.size) break;
+    for (const [id, share] of shares) {
+      const r = await readOne(app, kbs.find((k) => k.id === id)!, share);
+      report.results.push(r);
+      report.read += r.read;
+      left -= r.read;
+      recent.set(id, (recent.get(id) ?? 0) + r.read);
+      if (r.error && CRAWL_HALT.test(r.error)) return hold(r.error);
+      if (r.error) p.skip.set(id, at + HOLD_MS);
+      else if (r.done && !r.read) p.skip.set(id, at + DONE_MS);
+      if (r.read < share) out.add(id);
+    }
+  }
+  return report;
+}
+
+// ---- digesting what was read -------------------------------------------------------------------
+
+/** How many docs the nightly task hands to understanding: `digestDocs`, or as many as a night reads. */
+export const digestBudget = (app: App) => app.config.lark.knowledge?.digestDocs ?? app.config.lark.knowledge?.dailyDocs ?? 30;
+
+/** Docs a crawl read wait here (searchable at once) until the digest hands them to understanding. */
+export function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
+  const at = now();
+  const ins = app.db.prepare("insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
+  for (const id of sourceIds) ins.run(id, kbId, spaceId, at);
+}
+
+/** Material handed over earlier is still waiting to be understood: the nightly digest gives this space no more. */
+function backlog(app: App, spaceId: string) {
+  return !!one(app.db, "select 1 from runs where kind = 'ingest' and space_id = ? and status = 'queued' and coalesce(json_extract(input, '$.note'), '') like '飞书知识库%' limit 1", spaceId);
+}
+
+export type DigestReport = { at: string; by: "nightly" | "owner"; handed: number; left: number; spaces: { space: string; handed: number }[]; waiting: string[] };
+
+/**
+ * Hand docs that were read to understanding (the usual ingest of new material, by space). Nightly:
+ * `limit` docs split across the knowledge bases by priority, and a space whose earlier hand-over is
+ * still queued gets no more. Asked for by the owner: everything waiting (or `limit`, or one `kb`),
+ * whatever is queued.
+ */
+export async function digestPending(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean } = {}): Promise<DigestReport> {
+  const report: DigestReport = { at: now(), by: opts.scheduled ? "nightly" : "owner", handed: 0, left: 0, spaces: [], waiting: [] };
+  // Docs deleted since they were read are owed nothing.
+  run(app.db, "delete from lark_kb_pending where not exists (select 1 from sources s where s.id = lark_kb_pending.source_id and s.deleted_at is null)");
+  const rows = all<{ source_id: string; kb_id: string; space_id: string }>(app.db,
+    `select p.source_id, p.kb_id, s.space_id from lark_kb_pending p join sources s on s.id = p.source_id ${opts.kb ? "where p.kb_id = ?" : ""} order by p.read_at, p.rowid`, ...(opts.kb ? [opts.kb] : []));
+  const total = one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n;
+  const byKb = new Map<string, typeof rows>();
+  for (const r of rows) byKb.set(r.kb_id, [...(byKb.get(r.kb_id) ?? []), r]);
+  const busy = new Set<string>();
+  if (opts.scheduled) for (const space of new Set(rows.map((r) => r.space_id))) if (backlog(app, space)) busy.add(space);
+  report.waiting = [...busy];
+  const kbs = [...byKb.keys()].map((id) => ({ id, priority: getKb(app, id)?.priority ?? ("normal" as Priority), dailyShare: null }));
+  const limit = opts.limit ?? (opts.scheduled ? digestBudget(app) : rows.length);
+  // A row of a space that waits is not offered; the share it would have had goes to the others.
+  const open = (id: string) => byKb.get(id)!.filter((r) => !busy.has(r.space_id));
+  const shares = splitBudget(kbs.filter((k) => open(k.id).length), limit);
+  const take = new Map<string, number>();
+  let left = Math.max(0, Math.floor(limit));
+  for (const [id, n] of shares) {
+    const got = Math.min(n, open(id).length);
+    take.set(id, got);
+    left -= got;
+  }
+  for (const [id] of shares) {
+    if (left <= 0) break;
+    const more = Math.min(left, open(id).length - take.get(id)!);
+    take.set(id, take.get(id)! + more);
+    left -= more;
+  }
+  const { scheduleIngest } = await import("../agents/jobs.ts");
+  const handed = new Map<string, number>();
+  for (const [id, n] of take) {
+    if (!n) continue;
+    const batch = open(id).slice(0, n);
+    const name = getKb(app, id)?.name ?? id;
+    const bySpace = new Map<string, string[]>();
+    for (const r of batch) bySpace.set(r.space_id, [...(bySpace.get(r.space_id) ?? []), r.source_id]);
+    for (const [space, ids] of bySpace) {
+      scheduleIngest(app, space, ids, `飞书知识库《${name}》`);
+      handed.set(space, (handed.get(space) ?? 0) + ids.length);
+    }
+    const del = app.db.prepare("delete from lark_kb_pending where source_id = ?");
+    for (const r of batch) del.run(r.source_id);
+    report.handed += batch.length;
+  }
+  report.spaces = [...handed].map(([space, n]) => ({ space, handed: n }));
+  report.left = total - report.handed;
+  run(app.db, "insert into kv(key,value) values('lark_kb_last_digest', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
+  return report;
+}
+export const lastDigest = (app: App) => json<DigestReport | null>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_last_digest'")?.value, null);
+
+/** The nightly task: a batch is read (unless reading goes on all day), then the night's share of what waits goes to understanding. */
+export async function knowledgeNightly(app: App) {
+  const read = app.config.lark.knowledge?.readMode === "steady" ? null : await readKnowledgeDaily(app, { scheduled: true });
+  const digest = await digestPending(app, { scheduled: true });
+  return { read, digest };
+}
+
+// ---- pages that could not be read --------------------------------------------------------------
+
+export const FAILURE_LABELS: Record<FailureKind, string> = {
+  login: "当时飞书登录失效或缺授权",
+  permission: "你没有阅读权限",
+  unsupported: "旧版文档，读不了",
+  gone: "页面已经不在了",
+  network: "网络中断",
+  unknown: "之前没读到，当时没记下原因",
+  other: "其他原因",
+};
+/** Trying again changes nothing for these until something else does (the page is converted, restored). */
+const NO_RETRY: FailureKind[] = ["unsupported", "gone"];
+
+type FailureRow = { space_id: string; url: string; part: string; kb_id: string | null; token: string | null; title: string; kind: string; error: string; tries: number; at: string; retry_at: string | null };
+
+/** Per knowledge base: how many pages are still unread after a failure, by reason; how many of them are queued again, and how many a retry could still queue. */
+function failureCounts(app: App) {
+  const out = new Map<string, { total: number; queued: number; retryable: number; kinds: Partial<Record<FailureKind, number>> }>();
+  for (const r of all<{ kb: string; kind: string; n: number; q: number }>(app.db,
+    "select f.kb_id kb, f.kind, count(*) n, sum(f.retry_at is not null) q from lark_kb_failures f join wiki_spaces w on w.id = f.kb_id and w.target_space = f.space_id where f.part = 'page' group by 1, 2")) {
+    const c = out.get(r.kb) ?? { total: 0, queued: 0, retryable: 0, kinds: {} };
+    c.total += r.n;
+    c.queued += r.q;
+    if (!NO_RETRY.includes(r.kind as FailureKind)) c.retryable += r.n - r.q;
+    c.kinds[r.kind as FailureKind] = r.n;
+    out.set(r.kb, c);
+  }
+  return out;
+}
+
+/** The pages of a knowledge base that could not be read: counts by reason, and the latest `limit` with what Feishu said. */
+export function listFailures(app: App, id: string, opts: { limit?: number } = {}) {
+  const kb = mustKb(app, id);
+  const where = "kb_id = ? and space_id = ? and part = 'page'";
+  const args = [id, kb.targetSpace ?? ""];
+  const kinds = all<{ kind: string; n: number }>(app.db, `select kind, count(*) n from lark_kb_failures where ${where} group by 1 order by n desc`, ...args)
+    .map((r) => ({ kind: r.kind as FailureKind, label: FAILURE_LABELS[r.kind as FailureKind] ?? r.kind, count: r.n, retry: !NO_RETRY.includes(r.kind as FailureKind) }));
+  const rows = all<FailureRow>(app.db, `select * from lark_kb_failures where ${where} order by at desc limit ?`, ...args, Math.max(1, Math.min(1000, opts.limit ?? 200)))
+    .map((r) => ({ url: r.url, title: r.title, kind: r.kind as FailureKind, error: r.error, tries: r.tries, at: r.at, queued: !!r.retry_at }));
+  return { kb: id, total: kinds.reduce((n, k) => n + k.count, 0), kinds, rows };
+}
+
+/**
+ * Put failed pages back at the head of their knowledge base's queue: they are read with its next
+ * batches. `kinds`: only these reasons (by default every reason a second try can change). One
+ * knowledge base, or every mapped one; one being read right now is left for later and named.
+ */
+export async function retryFailures(app: App, opts: { kb?: string; kinds?: FailureKind[] } = {}) {
+  const kinds = opts.kinds?.length ? opts.kinds : FAILURE_KINDS.filter((k) => !NO_RETRY.includes(k));
+  const out = { requeued: 0, kbs: [] as { kb: string; name: string; requeued: number }[], busy: [] as string[], errors: [] as string[] };
+  const targets = readable(app).filter((k) => (opts.kb ? k.id === opts.kb : true));
+  if (opts.kb && !targets.length) throw new HttpError(409, "这个知识库还没有归入空间");
+  for (const kb of targets) {
+    const rows = all<FailureRow>(app.db,
+      `select * from lark_kb_failures where kb_id = ? and space_id = ? and retry_at is null and kind in (${kinds.map(() => "?").join(",")}) order by at`, kb.id, kb.targetSpace!, ...kinds);
+    if (!rows.length) continue;
+    try {
+      const c = await ensureCrawl(app, kb);
+      const nodes = new Map(all<{ token: string; wiki_space_id: string | null; parent_token: string | null; title: string; obj_token: string | null; obj_type: string | null; node_type: string | null; has_child: number | null }>(app.db,
+        "select token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child from wiki_nodes where wiki_space_id = ?", kb.id).map((n) => [n.token, n]));
+      const urls = [...new Set(rows.map((r) => r.url))];
+      const n = requeueCrawl(app, c.id, urls.map((url) => {
+        const row = rows.find((r) => r.url === url)!;
+        const node = row.token ? nodes.get(row.token) : undefined;
+        return {
+          url,
+          title: row.title || node?.title,
+          // The node as the listing gave it saves a lookup; a row without one is looked up when read.
+          node: node?.obj_type ? { spaceId: kb.id, nodeToken: node.token, objToken: node.obj_token ?? "", objType: node.obj_type, nodeType: node.node_type ?? "origin", parentNodeToken: node.parent_token ?? undefined, title: node.title, hasChild: !!node.has_child } : undefined,
+        };
+      }));
+      const at = now();
+      const mark = app.db.prepare("update lark_kb_failures set retry_at = ? where space_id = ? and url = ? and part = ?");
+      for (const r of rows) mark.run(at, r.space_id, r.url, r.part);
+      out.requeued += rows.length;
+      out.kbs.push({ kb: kb.id, name: kb.name, requeued: Math.max(n, urls.length) });
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 409 && /正在读/.test(e.message)) out.busy.push(kb.name);
+      else out.errors.push(`《${kb.name}》：${(e as Error).message.slice(0, 200)}`);
+      if (opts.kb) throw e;
+    }
+  }
+  return out;
+}
+
+/**
+ * Crawls from before failed pages were kept one by one: the pages their walk passed (seen), that are
+ * no longer queued and that the space still lacks, are the ones that failed. Each gets a row — with
+ * the reason when the crawl's own error list still names the page — so they can be seen and tried
+ * again. Once per crawl (`tracked`).
+ */
+export function backfillFailures(app: App) {
+  let added = 0;
+  for (const kb of readable(app)) {
+    if (!kb.crawlId) continue;
+    let c: WikiCrawl;
+    try {
+      c = getCrawl(app, kb.crawlId);
+    } catch {
+      continue;
+    }
+    if (c.tracked || crawlBusy(c.id) || c.spaceId !== kb.targetSpace) continue;
+    if (c.failed > 0) {
+      let origin: string;
+      try {
+        origin = new URL(c.root).origin;
+      } catch {
+        continue;
+      }
+      const queued = new Set(c.queue.map((e) => e.url));
+      const seen = new Set(c.seen);
+      // "标题：飞书说了什么" (a line without a title is the reason the crawl paused, not a page's).
+      const said = new Map<string, string>();
+      for (const e of c.errors) {
+        const i = e.indexOf("：");
+        if (i > 0 && !/^飞书 CLI/.test(e)) said.set(e.slice(0, i), e.slice(i + 1));
+      }
+      const ins = app.db.prepare("insert or ignore into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,'page',?,?,?,?,?,?,1,?)");
+      for (const n of all<{ token: string; title: string }>(app.db, "select token, title from wiki_nodes where wiki_space_id = ? and source_id is null and obj_type in ('docx', 'doc')", kb.id)) {
+        const url = `${origin}/wiki/${n.token}`;
+        if (!seen.has(url) || queued.has(url)) continue;
+        const error = said.get(n.title) ?? "";
+        added += Number(ins.run(c.spaceId, url, kb.id, c.id, n.token, n.title, error ? failureKind(error) : "unknown", error, c.updatedAt).changes);
+      }
+    }
+    markCrawlTracked(app, c.id);
+  }
+  return added;
+}
+
 // ---- what there is to see ----------------------------------------------------------------------
 
-export type KbProgress = { nodes: number; captured: number; read: number; known: number; skipped: number; failed: number; lastReadAt: string | null; crawl: { id: string; status: string; queued: number } | null };
+export type KbProgress = {
+  nodes: number; captured: number; read: number; known: number; skipped: number; failed: number; lastReadAt: string | null;
+  /** Read and waiting for the digest. */
+  pending: number;
+  /** Pages still unread after a failure, by reason; `queued` of them are in the queue again. */
+  missing: { total: number; queued: number; retryable: number; kinds: Partial<Record<FailureKind, number>> } | null;
+  crawl: { id: string; status: string; queued: number; halted?: string } | null;
+};
 
 /** Knowledge bases found by discovery, with progress (`gone` for those no longer listed). */
 export function listKnowledgeBases(app: App, opts: { status?: KbStatus | "gone" | "all" } = {}) {
@@ -721,21 +1040,26 @@ export function listKnowledgeBases(app: App, opts: { status?: KbStatus | "gone" 
   const rows = all<Row>(app.db, `${ROW} where discovered_at is not null and ${where} order by name`, ...(opts.status && opts.status !== "all" && opts.status !== "gone" ? [opts.status] : [])).map(toKb);
   const nodes = new Map(all<{ id: string; n: number; c: number }>(app.db, "select wiki_space_id id, count(*) n, sum(source_id is not null) c from wiki_nodes where wiki_space_id is not null group by 1").map((r) => [r.id, r]));
   const reads = new Map(all<{ id: string; read: number; known: number; skipped: number; failed: number; last: string }>(app.db, "select kb_id id, sum(read) read, sum(known) known, sum(skipped) skipped, sum(failed) failed, max(at) last from lark_kb_reads group by 1").map((r) => [r.id, r]));
+  const pending = new Map(all<{ id: string; n: number }>(app.db, "select kb_id id, count(*) n from lark_kb_pending group by 1").map((r) => [r.id, r.n]));
+  const missing = failureCounts(app);
   return rows.map((kb) => {
     let crawl: KbProgress["crawl"] = null;
     if (kb.crawlId)
       try {
         const c = getCrawl(app, kb.crawlId);
-        crawl = { id: c.id, status: c.status, queued: c.queue.length };
+        crawl = { id: c.id, status: c.status, queued: c.queue.length, ...(c.status === "paused" && c.halted ? { halted: c.halted } : {}) };
       } catch {}
     const n = nodes.get(kb.id);
     const r = reads.get(kb.id);
-    const progress: KbProgress = { nodes: n?.n ?? 0, captured: n?.c ?? 0, read: r?.read ?? 0, known: r?.known ?? 0, skipped: r?.skipped ?? 0, failed: r?.failed ?? 0, lastReadAt: r?.last ?? null, crawl };
+    const progress: KbProgress = {
+      nodes: n?.n ?? 0, captured: n?.c ?? 0, read: r?.read ?? 0, known: r?.known ?? 0, skipped: r?.skipped ?? 0, failed: r?.failed ?? 0, lastReadAt: r?.last ?? null,
+      pending: pending.get(kb.id) ?? 0, missing: kb.status === "mapped" ? (missing.get(kb.id) ?? null) : null, crawl,
+    };
     return { ...kb, progress };
   });
 }
 
-/** Counts by status, discovery and the last night's reading, for the view, a peer and the CLI. */
+/** Counts by status, discovery, the reading and the digest, for the view, a peer and the CLI. */
 export function knowledgeOverview(app: App) {
   const counts = Object.fromEntries(KB_STATUSES.map((s) => [s, 0])) as Record<KbStatus, number> & { gone: number };
   counts.gone = 0;
@@ -743,7 +1067,16 @@ export function knowledgeOverview(app: App) {
     if (r.gone) counts.gone += r.n;
     else if (r.status in counts) counts[r.status as KbStatus] += r.n;
   }
-  return { counts, discovery: { running: discoveryRunning(app), last: lastDiscovery(app) }, reading: { running: readingRunning(app), last: lastReading(app) }, settings: app.config.lark.knowledge };
+  const day = one<{ n: number | null }>(app.db, "select sum(read) n from lark_kb_reads where at > ?", new Date(Date.now() - 86400_000).toISOString())?.n ?? 0;
+  const missing = [...failureCounts(app).values()].reduce((a, c) => ({ total: a.total + c.total, queued: a.queued + c.queued, retryable: a.retryable + c.retryable }), { total: 0, queued: 0, retryable: 0 });
+  return {
+    counts,
+    discovery: { running: discoveryRunning(app), last: lastDiscovery(app) },
+    reading: { running: readingRunning(app), last: lastReading(app), day, hold: paceHold(app) },
+    digest: { pending: one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n, budget: digestBudget(app), last: lastDigest(app) },
+    missing,
+    settings: app.config.lark.knowledge,
+  };
 }
 
 /** “From the knowledge bases since <since>: N docs (space X a, Y b)”, for the brief; empty when nothing was read. */

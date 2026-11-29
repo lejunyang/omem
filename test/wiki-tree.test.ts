@@ -47,6 +47,32 @@ describe("wiki folder tree", () => {
     expect(needs.loose).toHaveLength(7);
     expect(needs.crowded).toEqual([{ folder: "cases", count: 45 }]);
     expect(organizeNeeds(pages.slice(0, 3)).loose).toEqual([]);
+    // Without titles nothing is said about folder names.
+    expect(needs.unnamed).toEqual([]);
+  });
+
+  it("names the folders omem writes to itself, and lists folders a reader of the pages cannot tell by name", () => {
+    const nav = buildNav([
+      { slug: "cases/login-loop", title: "登录后反复跳回登录页", staleSources: 0 },
+      { slug: "people/xiaowang", title: "小王", staleSources: 0 },
+      { slug: "guides/refund", title: "退款怎么操作", staleSources: 0 },
+    ]);
+    expect(nav.map((n) => n.title)).toEqual(["案例", "guides", "人物"]);
+    const needs = organizeNeeds([
+      { slug: "index", title: "首页" },
+      // English over Chinese pages, no index: a reader cannot tell.
+      { slug: "guides/refund", title: "退款怎么操作" },
+      { slug: "guides/settle/cycle", title: "结算周期" },
+      // Titled by its index page.
+      { slug: "engineering/index", title: "工程规范" },
+      { slug: "engineering/build", title: "构建与发布" },
+      // Already in the pages' language; a fixed path with a name of its own; English pages under an English name.
+      { slug: "流程/ingest", title: "材料怎么进来" },
+      { slug: "cases/login-loop", title: "登录后反复跳回登录页" },
+      { slug: "api/overview", title: "API overview" },
+      { slug: "api/errors", title: "Error codes" },
+    ]);
+    expect(needs.unnamed).toEqual([{ folder: "guides", count: 2 }, { folder: "guides/settle", count: 1 }]);
   });
 });
 

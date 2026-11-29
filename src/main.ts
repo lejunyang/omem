@@ -85,7 +85,7 @@ registerScheduleKind("lark-docs-watch", (app) => {
   })().catch((e) => console.warn("[omem] 检查飞书文档更新失败：", e.message));
 });
 
-// Feishu knowledge bases (channels/lark-knowledge.ts): weekly discovery, nightly reading.
+// Feishu knowledge bases (channels/lark-knowledge.ts): weekly discovery, the nightly reading and digest.
 registerScheduleKind("lark-kb-discover", (app) => {
   import("./channels/lark-knowledge.ts")
     .then((m) => m.discoverKnowledgeBases(app, { scheduled: true }))
@@ -101,7 +101,7 @@ registerScheduleKind("item-provider-sync", (app) => void import("./items/provide
 registerScheduleKind("platform-sync", (app) => void import("./plugins/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 registerScheduleKind("lark-kb-read", (app) => {
   import("./channels/lark-knowledge.ts")
-    .then((m) => m.readKnowledgeDaily(app, { scheduled: true }))
+    .then((m) => m.knowledgeNightly(app))
     .catch((e) => console.warn("[omem] 读飞书知识库失败：", e.message));
 });
 
@@ -267,6 +267,18 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     import("./channels/lark-wiki.ts")
       .then((m) => m.resumeCrawls(app))
       .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));
+    // Knowledge bases: pages that failed before reasons were kept get their rows (once per crawl), and
+    // with `readMode: steady` a few docs are read every few minutes (nothing happens in nightly mode).
+    import("./channels/lark-knowledge.ts")
+      .then((m) => {
+        const n = m.backfillFailures(app);
+        if (n) console.log(`[omem] 飞书知识库：补记了 ${n} 个之前没读到的页面，可以在知识库页重试`);
+      })
+      .catch((e) => console.warn("[omem] 补记知识库没读到的页面失败：", e.message));
+    setInterval(() => {
+      if (app.config.lark.knowledge?.readMode !== "steady") return;
+      import("./channels/lark-knowledge.ts").then((m) => m.tickKnowledgePace(app)).catch((e) => console.warn("[omem] 持续读飞书知识库失败：", e.message));
+    }, 60_000).unref();
     // Compressing attachments: a job cut off by the restart carries on; media.auto picks up new files.
     void import("./core/media.ts").then((m) => {
       try {

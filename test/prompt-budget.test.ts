@@ -26,15 +26,17 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // main 的预算已计入长期 AI 规则和查数结果的存放约定。MCP 对话另含长任务跟进工具说明。
   // 实测 2026-11-29：技能目录每行不再带文件路径之后（11 个内置技能，少约 1,800 字）。
   "assistant": ["agent", 19735, 18854, 1679, 1581],
-  "ingest": ["ingest", 10342, 10251, 4763, 4763],
+  // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
+  "ingest": ["ingest", 10465, 10374, 4884, 4884],
   "archivist": ["archive", 4743, 4743, 2570, 2570],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
   "ai-policy-writer": ["ai-policy-draft", 2973, 2973, 1958, 1958],
   "archive-rule-writer": ["archive-rule-draft", 3091, 3091, 2091, 2091],
-  "wiki-planner": ["wiki-plan", 5896, 5896, 3723, 3723],
+  // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
+  "wiki-planner": ["wiki-plan", 5990, 5990, 3802, 3802],
   "wiki-writer": ["wiki-write", 6090, 6090, 3722, 3722],
   "wiki-linter": ["wiki-lint", 5111, 5216, 2492, 2492],
-  "wiki-organizer": ["wiki-organize", 4349, 4454, 2446, 2446],
+  "wiki-organizer": ["wiki-organize", 4593, 4698, 2712, 2712],
   "wiki-checker": ["wiki-write", 6403, 6403, 4035, 4035],
   "heartbeat": ["heartbeat", 7546, 7455, 3407, 3407],
   "dreamer": ["dream", 10446, 10250, 4908, 4908],

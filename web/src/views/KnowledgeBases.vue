@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { get, post, put } from "../api";
-import HelpText from "../components/HelpText.vue";
+import { get, post } from "../api";
 import Icon from "../components/Icon.vue";
 import Skeleton from "../components/Skeleton.vue";
 import UiSegmented from "../components/UiSegmented.vue";
@@ -36,15 +35,29 @@ type Kb = {
   paused: boolean;
   /** Its documents that sit in another space (文档里的链接跟着读进了别的空间、最近打开的留在个人空间); kept: put there by hand. */
   strays: { away: number; kept: number; spaces: Record<string, number> } | null;
-  progress: { nodes: number; captured: number; read: number; known: number; skipped: number; failed: number; lastReadAt: string | null; crawl: { status: string; queued: number } | null };
+  progress: {
+    nodes: number; captured: number; read: number; known: number; skipped: number; failed: number; lastReadAt: string | null;
+    /** Read and waiting to be handed to understanding. */
+    pending: number;
+    /** Pages still unread after a failure; `queued` of them are in the queue again. */
+    missing: { total: number; queued: number; retryable: number; kinds: Record<string, number> } | null;
+    crawl: { status: string; queued: number; halted?: string } | null;
+  };
 };
 type Report = { at: string; found?: number; added?: number; gone?: number; walked?: number; errors?: string[]; skipped?: string; read?: number; budget?: number };
 type Overview = {
   counts: Record<Status | "gone", number>;
   discovery: { running: boolean; last: Report | null };
-  reading: { running: boolean; last: Report | null };
-  settings: { direction: string; autoApply: "off" | "safe" | "all"; dailyDocs: number };
+  reading: { running: boolean; last: Report | null; day: number; hold: { until: string; reason: string } | null };
+  digest: { pending: number; budget: number; last: { at: string; handed: number; left: number; waiting: string[] } | null };
+  missing: { total: number; queued: number; retryable: number };
+  settings: { direction: string; autoApply: "off" | "safe" | "all"; dailyDocs: number; readMode?: "nightly" | "steady"; steady?: { minutes: number; docs: number } };
   kbs: Kb[];
+};
+type Failures = {
+  total: number;
+  kinds: { kind: string; label: string; count: number; retry: boolean }[];
+  rows: { url: string; title: string; kind: string; error: string; tries: number; at: string; queued: boolean }[];
 };
 
 const STATUS: Record<Status, string> = { new: "还没判断", proposed: "待确认", later: "先放着", mapped: "已归入", ignored: "不读" };
@@ -63,8 +76,6 @@ const busy = ref<string | null>(null);
 async function load() {
   try {
     data.value = await get<Overview>("/api/lark/kb");
-    form.direction = data.value.settings.direction;
-    form.dailyDocs = data.value.settings.dailyDocs;
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -163,7 +174,7 @@ async function act(k: Kb, body: Record<string, unknown>, done?: string) {
   try {
     const r = await post<{ error?: string | null }>(`/api/lark/kb/${encodeURIComponent(k.id)}`, body);
     if (body.action === "create" || (body.action === "accept" && k.proposal?.action === "create")) await loadSpaces();
-    toast(r?.error ? `已处理，目录暂时没读到：${r.error}（夜里会再试）` : (done ?? "已处理"), r?.error ? "error" : "ok");
+    toast(r?.error ? `已处理，目录暂时没读到：${r.error}（下一批读取时会再试）` : (done ?? "已处理"), r?.error ? "error" : "ok");
     editing.value = null;
     await load();
   } catch (e) {
@@ -224,7 +235,7 @@ function startEdit(k: Kb) {
 function saveEdit(k: Kb) {
   if (edit.mode === "map") {
     if (!edit.space) return toast("选一个空间", "error");
-    return act(k, { action: "map", space: edit.space, priority: edit.priority, level: edit.level }, `已归入「${spaceName(edit.space)}」，夜里开始读`);
+    return act(k, { action: "map", space: edit.space, priority: edit.priority, level: edit.level }, `已归入「${spaceName(edit.space)}」，${steady.value ? "接下来会读到它" : "夜里开始读"}`);
   }
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(edit.id.trim())) return toast("空间 id 用小写字母、数字和连字符，至少两个字符", "error");
   if (!edit.name.trim() || !edit.description.trim()) return toast("写上新空间的名称和一句说明", "error");
@@ -234,21 +245,63 @@ async function setShare(k: Kb, raw: string) {
   const v = raw.trim();
   const n = v === "" ? null : Math.max(0, Math.min(2000, Math.round(Number(v))));
   if (n !== null && !Number.isFinite(n)) return;
-  await act(k, { action: "update", dailyShare: n }, n === null ? "按优先级分每晚的篇数" : `每晚固定读 ${n} 篇`);
+  await act(k, { action: "update", dailyShare: n }, n === null ? "按优先级分篇数" : steady.value ? `每天最多读 ${n} 篇` : `每晚固定读 ${n} 篇`);
 }
 
-// Settings: the direction the scout follows, auto-apply, the nightly budget.
-const form = reactive({ direction: "", dailyDocs: 30 });
-const settingsOpen = ref(false);
-async function saveSettings(patch: Record<string, unknown>, note = "已保存") {
+/** Reading goes on all day, a few docs at a time (设置 → 采集 → 飞书知识库), not in one nightly batch. */
+const steady = computed(() => data.value?.settings.readMode === "steady");
+
+// Read and waiting: handed to understanding by the nightly task, or now.
+async function digestNow(k?: Kb) {
+  const n = k ? k.progress.pending : (data.value?.digest.pending ?? 0);
+  if (!n) return;
+  const ok = await confirmDialog(`把 ${n} 篇交给助理整理？`, {
+    message: `${k ? `《${k.name}》读到` : "读到"}还没整理的 ${n} 篇现在就排队整理（按空间一轮最多 40 篇，一轮接一轮），会用到模型额度。不点的话每晚交 ${data.value?.digest.budget ?? 0} 篇。`,
+    okText: "现在整理",
+  });
+  if (!ok) return;
+  busy.value = k?.id ?? "digest";
   try {
-    const r = await put<{ settings: Overview["settings"] }>("/api/lark/kb/settings", patch);
-    if (data.value) data.value.settings = r.settings;
-    toast(note, "ok");
+    const r = await post<{ handed: number; left: number }>("/api/lark/kb/digest", k ? { kb: k.id } : {});
+    toast(`交给整理 ${r.handed} 篇${r.left ? `，还有 ${r.left} 篇等着` : ""}`, "ok");
+    await load();
   } catch (e) {
     toast((e as Error).message, "error");
+  } finally {
+    busy.value = null;
   }
 }
+
+// Pages that could not be read: why, and trying them again.
+const failuresOf = ref<string | null>(null);
+const failures = ref<Failures | null>(null);
+async function toggleFailures(k: Kb) {
+  if (failuresOf.value === k.id) return void (failuresOf.value = null);
+  failuresOf.value = k.id;
+  failures.value = null;
+  try {
+    failures.value = await get<Failures>(`/api/lark/kb/${encodeURIComponent(k.id)}/failures`);
+  } catch (e) {
+    toast((e as Error).message, "error");
+    failuresOf.value = null;
+  }
+}
+type Retried = { requeued: number; busy: string[]; errors: string[] };
+async function retry(k: Kb | null, kinds?: string[]) {
+  busy.value = k?.id ?? "retry";
+  try {
+    const r = await post<Retried>("/api/lark/kb/retry", { ...(k ? { kb: k.id } : {}), ...(kinds ? { kinds } : {}) });
+    const later = r.busy.length ? `；${r.busy.length} 个知识库正在读，等这一批读完再点` : "";
+    toast(r.requeued ? `${r.requeued} 个页面排到了队列最前，${steady.value ? "接下来" : "下一批"}先读它们${later}` : `没有可以重试的页面${later}`, r.errors.length ? "error" : "ok");
+    await load();
+    if (k && failuresOf.value === k.id) failures.value = await get<Failures>(`/api/lark/kb/${encodeURIComponent(k.id)}/failures`);
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    busy.value = null;
+  }
+}
+const missingText = (m: { total: number; queued: number }) => `没读到 ${m.total} 篇${m.queued ? `（${m.queued === m.total ? "都" : `${m.queued} 篇`}已重新排队）` : ""}`;
 async function discover() {
   try {
     const r = await post<{ started: boolean }>("/api/lark/kb/discover");
@@ -261,7 +314,7 @@ async function discover() {
 async function readNow() {
   try {
     const r = await post<{ started: boolean }>("/api/lark/kb/read", {});
-    toast(r.started ? "开始读一批，读完交给整理" : "已经在读了", "ok");
+    toast(r.started ? "开始读一批，读到的先存着等整理" : "已经在读了", "ok");
     await load();
   } catch (e) {
     toast((e as Error).message, "error");
@@ -274,10 +327,19 @@ const lastDiscovery = computed(() => {
   return `${relTime(d.at)}发现 ${d.found ?? 0} 个，新出现 ${d.added ?? 0}${d.gone ? `，看不到了 ${d.gone}` : ""}`;
 });
 const lastReading = computed(() => {
-  const r = data.value?.reading.last;
+  const d = data.value;
+  if (!d) return "";
+  if (steady.value) return `全天持续读，每 ${d.settings.steady?.minutes ?? 5} 分钟 ${d.settings.steady?.docs ?? 1} 篇 · 最近 24 小时读了 ${d.reading.day} 篇`;
+  const r = d.reading.last;
   if (!r) return "还没读过";
   if (r.skipped) return `${relTime(r.at)}：${r.skipped}`;
-  return `${relTime(r.at)}读了 ${r.read ?? 0} 篇（每晚 ${r.budget ?? 0} 篇）`;
+  return `${relTime(r.at)}读了 ${r.read ?? 0} 篇（每晚 ${d.settings.dailyDocs} 篇）`;
+});
+const digestText = computed(() => {
+  const g = data.value?.digest;
+  if (!g) return "";
+  const pace = g.budget ? `每晚交 ${g.budget} 篇` : "只在你点的时候整理";
+  return g.pending ? `读到还没整理的 ${g.pending} 篇，${pace}` : `没有等整理的（${pace}）`;
 });
 </script>
 
@@ -287,7 +349,7 @@ const lastReading = computed(() => {
       <div class="grow">
         <router-link to="/sources" class="back small"><Icon name="left" :size="14" />原件</router-link>
         <h1>飞书知识库</h1>
-        <p>你在飞书里能看到的知识库：助理提议放进哪个空间，每晚读一些进来；只读，不改动知识库。</p>
+        <p>你在飞书里能看到的知识库：助理提议放进哪个空间，按设置的节奏读进来，再交给整理；只读，不改动知识库。</p>
       </div>
       <div class="row wrap gap">
         <button class="btn sm" :disabled="data?.discovery.running" @click="discover"><Icon name="search" :size="14" />{{ data?.discovery.running ? "发现中…" : "立即发现" }}</button>
@@ -298,32 +360,27 @@ const lastReading = computed(() => {
     <Skeleton v-if="loading" variant="cards" :rows="4" />
     <template v-else-if="data">
       <div class="card pad stack status">
-        <div class="row wrap gap small">
-          <span class="muted">发现：{{ lastDiscovery }}</span>
-          <span class="muted">夜读：{{ lastReading }}</span>
-          <span class="spacer" />
-          <button class="btn ghost sm" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Icon name="settings" :size="14" />{{ settingsOpen ? "收起设置" : "设置" }}</button>
+        <div class="facts small">
+          <div class="fact"><span class="muted k">发现</span><span class="v">{{ lastDiscovery }}</span></div>
+          <div class="fact">
+            <span class="muted k">读取</span><span class="v">{{ lastReading }}</span>
+            <router-link class="btn ghost sm" :to="{ path: '/settings', query: { card: 'lark-kb' } }"><Icon name="settings" :size="14" />读取和整理的设置</router-link>
+          </div>
+          <div v-if="data.reading.hold" class="fact"><span class="muted k" /><span class="v warn-text">读取停住了：{{ data.reading.hold.reason }}（{{ fmtTime(data.reading.hold.until) }} 再试）</span></div>
+          <div class="fact">
+            <span class="muted k">整理</span><span class="v">{{ digestText }}</span>
+            <button v-if="data.digest.pending" class="btn sm" :disabled="busy === 'digest'" @click="digestNow()">现在整理</button>
+          </div>
+          <div v-if="data.missing.total" class="fact">
+            <span class="muted k">没读到</span><span class="v">{{ data.missing.total }} 篇{{ data.missing.queued ? `，${data.missing.queued === data.missing.total ? "都" : `${data.missing.queued} 篇`}已重新排队` : "" }}；原因在各知识库的“没读到”里</span>
+            <button v-if="data.missing.retryable" class="btn sm" :disabled="busy === 'retry'" @click="retry(null)">全部重试</button>
+          </div>
         </div>
         <div v-if="strayTotal" class="row wrap gap small strays">
           <span>已归入空间的知识库里，有 {{ strayTotal }} 篇文档在别的空间（被别处的文档链接带进去的，或你最近打开后留在个人空间的）。</span>
           <button class="btn sm" :disabled="busy === '*'" @click="rehome()">全部收回</button>
         </div>
         <p v-for="(e, i) in data.discovery.last?.errors ?? []" :key="i" class="muted small">{{ e }}</p>
-        <div v-if="settingsOpen" class="stack settings">
-          <label class="field">
-            <span>你的方向（助理按它判断哪些知识库值得读、放进哪里）</span>
-            <textarea v-model="form.direction" class="textarea" rows="3" placeholder="例如：我负责项目 A 的退款和结算；想补齐支付风控的背景知识；行政、活动类不用读" @change="saveSettings({ direction: form.direction }, '已保存方向，先放着的会重新判断')" />
-          </label>
-          <div class="row wrap gap">
-            <label class="field share">
-              <span>每晚读几篇</span>
-              <input v-model.number="form.dailyDocs" class="input sm" type="number" inputmode="numeric" min="0" max="2000" @change="saveSettings({ dailyDocs: Math.max(0, Math.min(2000, Math.round(Number(form.dailyDocs) || 0))) }, '已保存每晚的篇数')" />
-            </label>
-            <UiSegmented class="apply-mode" :model-value="data.settings.autoApply" :options="[{ value: 'off', label: '等我确认' }, { value: 'safe', label: '归入和忽略直接生效' }, { value: 'all', label: '全部直接生效' }]" aria-label="建议生效方式" @change="(v) => saveSettings({ autoApply: v }, '已保存建议生效方式')" />
-          </div>
-          <HelpText>归入已有空间和“不读”的建议可以直接生效，随时能在这里改回；新建空间的建议仍然等你确认。</HelpText>
-          <p class="muted small">定时：每周日发现一次，每晚 2:30 读取，时间在设置 → 定时任务里改。空间里已有的文档不重复读，读到的按空间交给整理。</p>
-        </div>
       </div>
 
       <div class="toolbar row wrap">
@@ -372,10 +429,30 @@ const lastReading = computed(() => {
                 <span>归入「{{ spaceName(k.targetSpace) }}」</span>
                 <UiSelect :model-value="k.priority" size="sm" width="110px" aria-label="优先级" :options="priorityOptions" :disabled="busy === k.id" @change="(v) => act(k, { action: 'update', priority: v }, '已改优先级')" />
                 <UiSelect :model-value="k.level" size="sm" width="110px" aria-label="初始关注程度" :options="levelOptions" :disabled="busy === k.id" @change="(v) => act(k, { action: 'update', level: v }, '已改关注程度')" />
-                <label class="pace muted">每晚<input class="input sm num" type="number" inputmode="numeric" min="0" max="2000" :value="k.dailyShare ?? ''" placeholder="自动" aria-label="每晚固定读几篇，空着按优先级分" @change="setShare(k, ($event.target as HTMLInputElement).value)" />篇</label>
+                <label class="pace muted">{{ steady ? "每天最多" : "每晚" }}<input class="input sm num" type="number" inputmode="numeric" min="0" max="2000" :value="k.dailyShare ?? ''" placeholder="自动" :aria-label="steady ? '每天最多读几篇，空着按优先级分' : '每晚固定读几篇，空着按优先级分'" @change="setShare(k, ($event.target as HTMLInputElement).value)" />篇</label>
               </div>
               <div class="muted">
-                已读 {{ k.progress.read }} 篇<template v-if="k.progress.known"> · 空间里已有 {{ k.progress.known }}</template><template v-if="k.progress.failed"> · 失败 {{ k.progress.failed }}</template> · 目录里见过 {{ k.progress.nodes }} 个页面<template v-if="k.progress.crawl"> · {{ k.progress.crawl.status === "done" ? "已读完，下周再看有没有新页面" : `还有 ${k.progress.crawl.queued} 项待看` }}</template><template v-if="k.progress.lastReadAt"> · 最近 {{ fmtTime(k.progress.lastReadAt) }}</template>
+                已读 {{ k.progress.read }} 篇<template v-if="k.progress.pending"> · 其中 {{ k.progress.pending }} 篇等整理</template><template v-if="k.progress.known"> · 空间里已有 {{ k.progress.known }}</template> · 目录里见过 {{ k.progress.nodes }} 个页面<template v-if="k.progress.crawl"> · {{ k.progress.crawl.status === "done" ? "已读完，下周再看有没有新页面" : `还有 ${k.progress.crawl.queued} 项待看` }}</template><template v-if="k.progress.lastReadAt"> · 最近 {{ fmtTime(k.progress.lastReadAt) }}</template>
+              </div>
+              <div v-if="k.progress.crawl?.halted" class="warn-text halted">读到一半停住了：{{ k.progress.crawl.halted }}。停住的那篇还在队列里，下一批从它接着读。</div>
+              <div v-if="k.progress.missing" class="row wrap gap missing">
+                <button class="linkish" :aria-expanded="failuresOf === k.id" @click="toggleFailures(k)">{{ missingText(k.progress.missing) }}<Icon name="down" :size="13" :class="{ flip: failuresOf === k.id }" /></button>
+                <button v-if="k.progress.missing.retryable" class="btn ghost sm" :disabled="busy === k.id" @click="retry(k)">重试</button>
+              </div>
+              <div v-if="failuresOf === k.id" class="failures">
+                <Skeleton v-if="!failures" :rows="3" />
+                <template v-else>
+                  <div class="row wrap gap kinds">
+                    <span v-for="g in failures.kinds" :key="g.kind" class="kind">{{ g.label }} <strong>{{ g.count }}</strong><button v-if="g.retry && failures.kinds.filter((x) => x.retry).length > 1" class="btn ghost sm" :disabled="busy === k.id" @click="retry(k, [g.kind])">只重试这些</button><span v-else-if="!g.retry" class="muted">重试也读不了</span></span>
+                  </div>
+                  <ul class="fail-list">
+                    <li v-for="f in failures.rows" :key="f.url">
+                      <a :href="f.url" target="_blank" rel="noopener" class="ellipsis" :title="f.title || f.url">{{ f.title || f.url }}</a>
+                      <span class="muted ellipsis why" :title="f.error">{{ failures.kinds.find((g) => g.kind === f.kind)?.label ?? f.kind }}{{ f.tries > 1 ? ` · 试过 ${f.tries} 次` : "" }}{{ f.queued ? " · 已重新排队" : "" }}</span>
+                    </li>
+                  </ul>
+                  <p v-if="failures.total > failures.rows.length" class="muted">只列了最近的 {{ failures.rows.length }} 篇，共 {{ failures.total }} 篇。</p>
+                </template>
               </div>
               <div v-if="k.strays?.away" class="row wrap gap strays">
                 <span>另有 {{ k.strays.away }} 篇在别的空间：{{ strayText(k) }}</span>
@@ -405,14 +482,15 @@ const lastReading = computed(() => {
 
             <div v-else-if="!k.goneAt" class="row wrap gap actions">
               <template v-if="k.status === 'proposed'">
-                <button class="btn primary sm" :disabled="busy === k.id" @click="act(k, { action: 'accept' }, k.proposal?.action === 'create' ? '已新建空间并归入，夜里开始读' : '已采纳')">采纳</button>
+                <button class="btn primary sm" :disabled="busy === k.id" @click="act(k, { action: 'accept' }, k.proposal?.action === 'create' ? '已新建空间并归入' : '已采纳')">采纳</button>
                 <button class="btn ghost sm" @click="startEdit(k)">改目标</button>
                 <button v-if="k.proposal?.action !== 'ignore'" class="btn ghost sm" :disabled="busy === k.id" @click="ignore(k)">不读</button>
                 <button v-if="k.proposal?.action !== 'later'" class="btn ghost sm" :disabled="busy === k.id" @click="act(k, { action: 'later' }, '先放着')">先放着</button>
               </template>
               <template v-else-if="k.status === 'mapped'">
                 <button class="btn ghost sm" :disabled="busy === k.id || k.paused || data.reading.running" @click="act(k, { action: 'read' }, '开始读一批')"><Icon name="play" :size="13" />现在读一批</button>
-                <button class="btn ghost sm" :disabled="busy === k.id" @click="act(k, { action: k.paused ? 'resume' : 'pause' }, k.paused ? '继续每晚读取' : '已暂停')">{{ k.paused ? "继续" : "暂停" }}</button>
+                <button v-if="k.progress.pending" class="btn ghost sm" :disabled="busy === k.id" @click="digestNow(k)">整理这 {{ k.progress.pending }} 篇</button>
+                <button class="btn ghost sm" :disabled="busy === k.id" @click="act(k, { action: k.paused ? 'resume' : 'pause' }, k.paused ? '继续读取' : '已暂停')">{{ k.paused ? "继续" : "暂停" }}</button>
                 <button class="btn ghost sm" @click="startEdit(k)">改目标</button>
                 <button class="btn ghost sm danger" :disabled="busy === k.id" @click="ignore(k)">不读</button>
               </template>
@@ -454,23 +532,107 @@ const lastReading = computed(() => {
   margin-bottom: 14px;
   gap: 8px;
 }
-.settings {
+/* 发现 / 读取 / 整理 / 没读到: a label column, what is true now, and the one thing to do about it. */
+.facts {
+  display: grid;
+  gap: 6px;
   min-width: 0;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.fact .v {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.warn-text {
+  color: var(--warn);
+}
+.halted {
+  overflow-wrap: anywhere;
+}
+.missing {
+  align-items: center;
+}
+.linkish {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--warn);
+  cursor: pointer;
+}
+.linkish .flip {
+  transform: rotate(180deg);
+}
+.linkish:hover {
+  text-decoration: underline;
+}
+.failures {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.kinds {
+  gap: 4px 14px;
+}
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.fail-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
-  padding-top: 6px;
+  padding: 4px 0;
+  min-width: 0;
+}
+.fail-list li + li {
   border-top: 1px solid var(--line);
 }
-.settings > .row, .apply-mode {
-  min-width: 0;
+.fail-list .why {
+  text-align: right;
 }
-.apply-mode :deep(button) {
-  white-space: normal;
-  height: auto;
-  min-height: 30px;
-  line-height: 1.4;
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.share {
-  width: 140px;
+@media (max-width: 640px) {
+  .fact {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .fact .k {
+    grid-column: 1 / -1;
+  }
+  .fact .k:empty {
+    display: none;
+  }
+  .fail-list li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fail-list .why {
+    text-align: left;
+  }
 }
 .toolbar {
   gap: 8px 12px;
