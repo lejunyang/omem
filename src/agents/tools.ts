@@ -3594,7 +3594,9 @@ const deliveryNote = (d: import("../channels/lark-send.ts").Delivery) =>
 async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../channels/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   const originalContent = content;
   const send = await import("../channels/lark-send.ts");
-  const situationQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
+  const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
+  const situationQuestion = t.reply_to && lastQuestion ? situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
+  if (lastQuestion && !situationQuestion) throw new HttpError(403, "只能回复本轮接管的提问消息");
   const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
   if (situationQuestion && questionInstance?.chatId) {
     if ((t.chat_id && t.chat_id !== questionInstance.chatId) || t.user_id) throw new HttpError(403, "这次提问只能回复在绑定群里");
