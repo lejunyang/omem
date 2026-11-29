@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { stopWorker } from "../src/agents/runs.ts";
 import { readSkillFile } from "../src/agents/specs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { saveContext } from "../src/channels/listen.ts";
@@ -20,6 +21,8 @@ import { getRecording, readRecording } from "../src/remote/recordings.ts";
 describe("recordings imported from the Chrome extension", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-rec-import-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
+  // The organize tests verify the queued message, without starting an installed agent.
+  stopWorker();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const owner = createApiToken(app, "owner", "chrome");
@@ -42,13 +45,13 @@ describe("recordings imported from the Chrome extension", async () => {
       { at: t + 2000, tab: 7, kind: "action", action: { kind: "input", label: "商户号", role: "textbox", tag: "input", type: "text", selector: "input#merchant", value: "B-1001", url: page } },
       // The extension found nothing secret about this field; its label says otherwise.
       { at: t + 3000, tab: 7, kind: "action", action: { kind: "input", label: "操作密码", role: "textbox", tag: "input", type: "text", value: "hunter2", url: page } },
-      { at: t + 4000, tab: 7, kind: "mark", action: { kind: "mark", label: "可退金额", role: "status", selector: "div.balance", note: "这里看的是还能退多少钱", url: page } },
+      { at: t + 4000, tab: 7, kind: "mark", action: { kind: "mark", label: "可退金额", text: "300", role: "status", selector: "div.balance", note: "这里看的是还能退多少钱", url: page } },
       { at: t + 5000, tab: 7, kind: "action", action: { kind: "click", label: "开通", role: "button", tag: "button", selector: "button#grant", url: page }, screenshot: "s1" },
       { at: t + 9000, tab: 7, kind: "action", action: { kind: "navigate", url: "https://admin.example.test/merchants/1001", title: "商户详情" } },
     ],
     network: [
       { at: t + 100, tab: 7, method: "GET", url: "https://admin.example.test/static/app.3f2a.js", type: "Script", status: 200, durationMs: 12 },
-      { at: t + 1200, tab: 7, method: "GET", url: "https://admin.example.test/api/merchants/1001", type: "XHR", status: 200, responseBody: '{"name":"B-1001","balance":300}', mimeType: "application/json", source: "devtools" },
+      { at: t + 1200, tab: 7, method: "GET", url: "https://admin.example.test/api/merchants/1001", type: "XHR", status: 200, durationMs: 100, responseBody: '{"name":"B-1001","balance":300}', mimeType: "application/json", source: "devtools" },
       ...[1, 2, 3, 4, 5, 6].map((n) => ({ at: t + 2100 + n, tab: 7, method: "GET", url: `https://admin.example.test/api/orders?page=${n}`, type: "XHR", status: 200 })),
       { at: t + 5100, tab: 7, method: "OPTIONS", url: "https://admin.example.test/api/refund/grant", type: "Other", status: 204 },
       {
@@ -89,19 +92,23 @@ describe("recordings imported from the Chrome extension", async () => {
     expect(JSON.parse(grant.request.postData)).toEqual({ merchant: "B-1001", csrf_token: "[REDACTED]", amount: 300 });
 
     // What an agent reads: the steps (no walkthrough here), the owner's mark, the screenshot it can open.
-    const summary = readRecording(app, rec.id, "owner", {});
+    const summary = await readRecording(app, rec.id, "owner", {});
     expect(summary).toMatch(/录制 rec\w+（Chrome 扩展，done）/);
     expect(summary).toMatch(/本人加的标记 1 处，请求 13 个（带响应体的 1 个）/);
     expect(summary).toContain("#1 点击「退款设置」（tab，在「商户 B-1001」下） @ https://admin.example.test/merchants?tab=refund");
     expect(summary).toContain("#3 填写「操作密码」（受保护，内容未记录）");
     expect(summary).toContain("#4 备注（指着「可退金额」）：这里看的是还能退多少钱（status）");
+    expect(summary).toContain("1 处页面内容找到了响应字段");
     expect(summary).toContain("#6 打开页面「商户详情」 @ https://admin.example.test/merchants/1001");
     expect(summary).toContain(`截图：${join(rec.dir, steps[5].screenshots[0].path)}`);
     // Requests grouped like aad's: the paged list is not polling (no responses to compare), the rest is noise.
-    const apis = readRecording(app, rec.id, "owner", { part: "requests" });
+    const apis = await readRecording(app, rec.id, "owner", { part: "requests" });
     expect(apis).toMatch(/共 3 个接口[^]*略去[^]*\n1\. POST admin\.example\.test\/api\/refund\/grant → 200（第 5 步）[^]*GET admin\.example\.test\/api\/orders → 200 ×6（第 2 步）/);
+    expect(apis).toContain("触发步骤：第 5 步「开通」 [req-10]");
+    expect(apis).toContain("页面上用到的字段：第 4 步「可退金额」的元素文字 ← [req-2] `balance`");
+    expect(apis).toContain("[req-10] 请求体 `amount` ← [req-2] 响应 `balance`");
     expect(apis).not.toMatch(/collect|app\.3f2a/);
-    expect(readRecording(app, rec.id, "owner", { part: "requests", filter: "merchants", bodies: true })).toContain('响应体：{"name":"B-1001","balance":300}');
+    expect(await readRecording(app, rec.id, "owner", { part: "requests", filter: "merchants", bodies: true })).toContain('响应体：{"name":"B-1001","balance":300}');
 
     // Handed to the assistant: a new conversation, naming the item.
     expect(body.conversationId).toBeTruthy();
@@ -112,11 +119,119 @@ describe("recordings imported from the Chrome extension", async () => {
     // And save_skill takes the endpoints from it as from a 远程 recording.
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
     expect((await callTool(ctx, "list_recordings", {})).text).toContain(`${rec.id}（Chrome 扩展`);
+    expect((await callTool(ctx, "read_recording", { id: rec.id, part: "requests", filter: "req-2" })).text)
+      .toContain("页面上用到的字段：第 4 步「可退金额」的元素文字 ← [req-2] `balance`");
     const saved = await callTool(ctx, "save_skill", { name: "grant-refund-chrome", description: "给商户开通退款权限", body: "## 步骤\n…", from_recording: rec.id, recording_requests: ["POST /api/refund/grant"], attach: false });
     expect(saved.isError).toBe(false);
     const kept = readSkillFile(app, "grant-refund-chrome", "recording/requests.md");
     expect(kept).toMatch(/1\. POST admin\.example\.test\/api\/refund\/grant[^]*"csrf_token":"\[REDACTED\]"/);
+    expect(kept).toContain("[req-10] 请求体 `amount` ← [req-2] 响应 `balance`");
     expect(kept).not.toContain("abc-secret-token");
+  });
+
+  it("keeps the chosen retry's bodies and correlations together in reads and skill files", async () => {
+    const response = await post({
+      organize: false,
+      startedAt: t,
+      steps: [
+        { at: t + 100, tab: 7, kind: "action", action: { kind: "input", label: "订单号", value: "8101" } },
+        { at: t + 200, tab: 7, kind: "action", action: { kind: "click", label: "提交" } },
+        { at: t + 500, tab: 7, kind: "mark", action: { kind: "mark", text: "订单无效" } },
+        { at: t + 600, tab: 7, kind: "action", action: { kind: "input", label: "订单号", value: "8812" } },
+        { at: t + 700, tab: 7, kind: "action", action: { kind: "click", label: "重新提交" } },
+        { at: t + 1000, tab: 7, kind: "mark", action: { kind: "mark", label: "提交结果", text: "提交成功" } },
+      ],
+      network: [
+        { at: t + 250, tab: 7, method: "POST", url: "https://example.test/orders/submit?source=first", status: 400, durationMs: 100,
+          requestBody: '{"order":"8101"}', responseBody: '{"error":"订单无效"}' },
+        { at: t + 750, tab: 7, method: "POST", url: "https://example.test/orders/submit?source=retry", status: 200, durationMs: 100,
+          requestBody: '{"order":"8812"}', responseBody: '{"result":"提交成功"}' },
+        // req-20 shares the selected number's prefix, but belongs to another endpoint.
+        ...Array.from({ length: 18 }, (_, n) => ({ at: t + 1100 + n, tab: 7, method: "GET", url: "https://example.test/orders/history" })),
+      ],
+    });
+    expect(response.status).toBe(200);
+    const { recording: rec } = await response.json() as { recording: { id: string } };
+    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
+    const read = await callTool(ctx, "read_recording", { id: rec.id, part: "requests", filter: "req-2", bodies: true });
+    expect(read.isError).toBe(false);
+    const saved = await callTool(ctx, "save_skill", {
+      name: "submit-order-retry", description: "提交订单", body: "## 步骤\n提交订单。", from_recording: rec.id, recording_requests: ["req-2"], attach: false,
+    });
+    expect(saved.isError).toBe(false);
+    const kept = readSkillFile(app, "submit-order-retry", "recording/requests.md");
+    for (const output of [read.text, kept]) {
+      expect(output).toContain("POST example.test/orders/submit → 200（第 5 步） [req-2]");
+      expect(output).toContain("触发步骤：第 5 步「重新提交」 [req-2]");
+      expect(output).toContain("[req-2] 请求体 `order` ← 第 4 步「订单号」的输入");
+      expect(output).toContain("第 6 步「提交结果」的元素文字 ← [req-2] `result`");
+      expect(output).toContain("参数：?source=retry");
+      expect(output).toContain('请求体：{"order":"8812"}');
+      expect(output).toContain('响应体：{"result":"提交成功"}');
+      expect(output).not.toMatch(/\[req-1\]|\[req-20\]|orders\/history|8101|订单无效|source=first/);
+    }
+
+    const grouped = await readRecording(app, rec.id, "owner", { part: "requests", filter: "POST /orders/submit", bodies: true });
+    expect(grouped).toContain("400/200 ×2（第 2、5 步） [req-1]");
+    expect(grouped).toContain('请求体：{"order":"8101"}');
+
+    const both = await callTool(ctx, "save_skill", {
+      name: "submit-order-both", description: "提交订单", body: "## 步骤\n提交订单。", from_recording: rec.id, recording_requests: ["req-1", "req-2"], attach: false,
+    });
+    expect(both.isError).toBe(false);
+    const examples = readSkillFile(app, "submit-order-both", "recording/requests.md");
+    expect(examples).toContain('调用 [req-1] → 400\n   参数：?source=first\n   请求体：{"order":"8101"}\n   响应体：{"error":"订单无效"}');
+    expect(examples).toContain('调用 [req-2] → 200\n   参数：?source=retry\n   请求体：{"order":"8812"}\n   响应体：{"result":"提交成功"}');
+    expect(examples).not.toContain("orders/history");
+  });
+
+  it("reuses the worker cache and refreshes it when either recording file changes", async () => {
+    const response = await post({
+      organize: false,
+      startedAt: t,
+      steps: [
+        { at: t + 100, tab: 7, kind: "action", action: { kind: "input", label: "订单号", value: "8812" } },
+        { at: t + 500, tab: 7, kind: "mark", action: { kind: "mark", text: "已确认" } },
+        { at: t + 600, tab: 7, kind: "action", action: { kind: "click", label: "查看详情" } },
+      ],
+      network: [
+        { at: t + 200, tab: 7, method: "GET", url: "https://example.test/detail?order=8812", durationMs: 100, responseBody: '{"status":"已确认"}', source: "hook" },
+        { at: t + 3200, tab: 7, method: "GET", url: "https://example.test/late", requestBodyTruncated: true, responseBodyTruncated: true },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const { recording: rec } = await response.json() as { recording: { id: string; dir: string } };
+    const cache = join(rec.dir, "correlations.json");
+    const network = join(rec.dir, "evidence", "network.jsonl");
+    expect(JSON.parse(readFileSync(network, "utf8").trim().split("\n")[1])).toMatchObject({ request: { postDataTruncated: true }, body_truncated: true });
+
+    const [summary, requests] = await Promise.all([
+      readRecording(app, rec.id, "owner", {}),
+      readRecording(app, rec.id, "owner", { part: "requests" }),
+    ]);
+    expect(summary).toContain("1 个接口的参数都有单一候选，1 处页面内容找到了响应字段");
+    expect(requests).toMatch(/GET example\.test\/late[^\n]*（发生在第 3 步后） \[req-2\]$/);
+    expect(requests).toContain("查询 `order` ← 第 1 步「订单号」的输入");
+    expect(existsSync(cache)).toBe(true);
+    utimesSync(cache, 1, 1);
+    const cachedAt = statSync(cache).mtimeMs;
+
+    const httpResult = await fetch(`${app.baseUrl}/api/remote/recordings/${rec.id}`, { headers: { authorization: `Bearer ${owner}` } });
+    expect(httpResult.status).toBe(200);
+    expect(await httpResult.json()).toMatchObject({ text: summary });
+    expect(statSync(cache).mtimeMs).toBe(cachedAt);
+
+    appendFileSync(network, JSON.stringify({
+      id: "req-extra", page_id: "tab-7", started_ms: t + 200, finished_ms: t + 250,
+      request: { method: "GET", url: "https://example.test/extra" }, response: { status: 200 },
+      body: '{"status":"待确认","alternate":"已确认"}',
+    }) + "\n");
+    expect(await readRecording(app, rec.id, "owner", { part: "requests", filter: "req-extra" })).toContain("`alternate`（不唯一）");
+
+    appendFileSync(join(rec.dir, "steps.jsonl"), JSON.stringify({
+      id: 4, page_id: "tab-7", at_ms: t + 3400, kind: "mark", action: { text: "待确认" },
+    }) + "\n");
+    expect(await readRecording(app, rec.id, "owner", {})).toContain("2 处页面内容找到了响应字段");
   });
 
   it("puts the organizing message in a 关注's conversation, or only keeps it", async () => {
