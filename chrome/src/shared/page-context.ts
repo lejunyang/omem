@@ -1,5 +1,6 @@
 import { normalizeStoredList } from "./stored-list";
 import { redactUrl } from "./recording";
+import { matchesAnyHost } from "./host-patterns";
 
 // 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（原件、Wiki、技能、相近的页面和记忆）。
 // 接口是 omem 的 POST /api/browser/context（仓库 src/search/browser-context.ts，返回形状见
@@ -48,17 +49,51 @@ export function pageContextUrl(raw: string | undefined): string | null {
   return url.href;
 }
 
-export type PageContextSkip = "not-web" | "incognito" | "offline" | "too-long" | "closed";
+export type PageContextSkip = "not-web" | "incognito" | "offline" | "too-long" | "closed" | "excluded" | "search";
+
+/** 搜索结果页：几家常见搜索引擎的结果页路径加查询参数。搜索词就在地址里，默认不发给 omem（管理页可以关掉这条）。 */
+const SEARCH_PAGES: Array<{ host: RegExp; path: RegExp; param: string }> = [
+  { host: /(^|\.)google\.[a-z.]+$/, path: /^\/search$/, param: "q" },
+  { host: /(^|\.)bing\.com$/, path: /^\/search$/, param: "q" },
+  { host: /(^|\.)baidu\.com$/, path: /^\/s$/, param: "wd" },
+  { host: /(^|\.)baidu\.com$/, path: /^\/s$/, param: "word" },
+  { host: /(^|\.)duckduckgo\.com$/, path: /^\/$/, param: "q" },
+  { host: /(^|\.)sogou\.com$/, path: /^\/(web|sogou)$/, param: "query" },
+  { host: /(^|\.)so\.com$/, path: /^\/s$/, param: "q" },
+  { host: /^search\.yahoo\.com$/, path: /^\/search$/, param: "p" },
+  { host: /(^|\.)yandex\.[a-z.]+$/, path: /^\/search\/?$/, param: "text" }
+];
+
+export function isSearchResultPage(raw: string | undefined): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw ?? "");
+  } catch {
+    return false;
+  }
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  return SEARCH_PAGES.some((page) => page.host.test(url.hostname) && page.path.test(path) && url.searchParams.has(page.param));
+}
 
 /**
- * 该不该查：侧边栏关着、不是网页、无痕窗口、没连上 omem、地址太长都不查（返回原因）；能查返回 null。
+ * 该不该查：侧边栏关着（又没开“侧边栏关着也查”）、不是网页、无痕窗口、本人排除的站点、搜索结果页、没连上 omem、
+ * 地址太长都不查（返回原因）；能查返回 null。
  * 侧边栏开着才查是默认（docs/v2/browser-extension.md 第六节）：查询会把看过的地址发给 omem。
+ * settings 不带时等于默认设置（不排除站点，但搜索结果页不查）。
  */
-export function pageContextSkip(input: { url: string | undefined; incognito?: boolean; sidepanelOpen: boolean; connected: boolean }): PageContextSkip | null {
-  if (!input.sidepanelOpen) return "closed";
+export function pageContextSkip(input: {
+  url: string | undefined;
+  incognito?: boolean;
+  sidepanelOpen: boolean;
+  connected: boolean;
+  settings?: { background?: boolean; excluded?: readonly string[]; skipSearch?: boolean };
+}): PageContextSkip | null {
+  if (!input.sidepanelOpen && !input.settings?.background) return "closed";
   const key = pageContextUrl(input.url);
   if (!key) return "not-web";
   if (input.incognito) return "incognito";
+  if (matchesAnyHost(input.settings?.excluded ?? [], key)) return "excluded";
+  if ((input.settings?.skipSearch ?? true) && isSearchResultPage(input.url)) return "search";
   if (!input.connected) return "offline";
   if (key.length > PAGE_CONTEXT_URL_MAX) return "too-long";
   return null;
@@ -176,6 +211,15 @@ export function pageContextHash(item: ContextItem): string {
   if (item.type === "page") return `/wiki/${encodeURIComponent(item.spaceId)}/${item.slug.split("/").map(encodeURIComponent).join("/")}`;
   if (item.type === "skill") return `/agents?tab=skills&name=${encodeURIComponent(item.name)}`;
   return "/memory";
+}
+
+/**
+ * 工具栏图标上的数（“侧边栏关着也查”开着时）：和「这一页」那一行同一个算法，原件、Wiki、技能的合计；
+ * 只有相近内容时用相近的数。没有内容返回空字符串（清掉角标）；上千写 999+，图标上放不下更长的。
+ */
+export function pageContextBadgeText(result: PageContextResult | null | undefined): string {
+  const total = pageContextCounts(result).reduce((sum, part) => sum + part.n, 0);
+  return total <= 0 ? "" : total > 999 ? "999+" : String(total);
 }
 
 // ---------- 缓存（chrome.storage.session，后台读写） ----------

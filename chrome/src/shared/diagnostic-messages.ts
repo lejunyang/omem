@@ -39,12 +39,16 @@ export interface DiagnosticSummary {
   errorCount: number;
   failedRequestCount: number;
   late: boolean;
+  /** 这个站点有没有持续的授权（失败请求、预装的报错缓冲都靠它）；侧边栏据此显示「授权这个站点」。 */
+  siteGranted: boolean;
   /** 逐项说明缺的权限；部分材料可读时仍返回成功。 */
   missingPermissions: string[];
 }
 
 export type DiagnosticMessage =
-  | { type: "omem-diag:summary" | "omem-diag:snapshot"; tabId?: number }
+  | { type: "omem-diag:summary"; tabId?: number }
+  /** screenshot 为 false 时不截图：侧边栏列条目时用（截图有每秒两次的配额，只在发送时截） */
+  | { type: "omem-diag:snapshot"; tabId?: number; screenshot?: boolean }
   | { type: "omem-diag:page-changed" };
 
 export const DIAGNOSTIC_CHANGED = "omem-diag:changed";

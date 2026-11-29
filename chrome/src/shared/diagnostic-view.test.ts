@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import type { ClipDiagnostic } from "./diagnostic-messages";
+import {
+  diagnosticEntries,
+  errorKey,
+  errorLabel,
+  filterCounts,
+  formatDuration,
+  requestKey,
+  requestPath,
+  samePage,
+  shortLocation,
+  snippetWindow,
+  splitStack,
+  withoutRemoved
+} from "./diagnostic-view";
+
+const typeError = { type: "error" as const, message: "Uncaught TypeError: Cannot read properties of undefined (reading 'refundAmount')", file: "https://shop.example.test/src/RefundDrawer.tsx?t=1", line: 88, column: 31 };
+const diagnostic: ClipDiagnostic = {
+  capturedAt: 100,
+  page: { url: "https://shop.example.test/admin/refunds", title: "退款", userAgent: "ua", viewport: { width: 800, height: 600 } },
+  errors: [
+    { ...typeError, at: 10 },
+    { type: "console.warn", at: 12, message: "[表格] 每行要有唯一的 key" },
+    { ...typeError, at: 30, snippet: "> 88 | sum + it.refund.refundAmount" },
+    { ...typeError, at: 20 }
+  ],
+  failedRequests: [
+    { at: 25, method: "POST", url: "https://shop.example.test/api/refunds/batch-approve", status: 500, type: "xmlhttprequest", durationMs: 1800 },
+    { at: 5, method: "GET", url: "https://cdn.example.test/img/logo.png", status: 404, type: "image", durationMs: 220 }
+  ],
+  storageKeys: { local: [], session: [] }
+};
+
+describe("「诊断」页的列表", () => {
+  it("同一处报错合成一条记次数，取最近一次；和请求混排按时间倒序", () => {
+    const entries = diagnosticEntries(diagnostic);
+    expect(entries.map((entry) => [entry.group, entry.at, entry.times])).toEqual([
+      ["errors", 30, 3],
+      ["requests", 25, 1],
+      ["console", 12, 1],
+      ["requests", 5, 1]
+    ]);
+    expect(entries[0].error?.snippet).toContain("refundAmount");
+    expect(filterCounts(entries)).toEqual({ all: 6, errors: 3, requests: 2, console: 1 });
+  });
+
+  it("去掉的条目发送前剔掉：报错去掉同一处的全部次数，请求逐条", () => {
+    const removed = new Set([errorKey(diagnostic.errors[0]), requestKey(diagnostic.failedRequests[1])]);
+    const kept = withoutRemoved(diagnostic, removed);
+    expect(kept.errors.map((error) => error.type)).toEqual(["console.warn"]);
+    expect(kept.failedRequests.map((request) => request.status)).toEqual([500]);
+    // 原快照不动（撤销后还要用）
+    expect(diagnostic.errors).toHaveLength(4);
+  });
+
+  it("种类、位置、请求地址、耗时的写法", () => {
+    expect(errorLabel(diagnostic.errors[0])).toEqual({ kind: "TypeError", message: "Cannot read properties of undefined (reading 'refundAmount')" });
+    expect(errorLabel({ type: "unhandledrejection", at: 0, message: "超时了" })).toEqual({ kind: "Promise 拒绝", message: "超时了" });
+    expect(errorLabel({ type: "resource", at: 0, message: "img 加载失败", file: "https://cdn.example.test/a.png" }).kind).toBe("资源");
+    expect(errorLabel({ type: "console.error", at: 0, message: "x" }).kind).toBe("console.error");
+    expect(shortLocation(typeError)).toBe("RefundDrawer.tsx:88");
+    expect(requestPath(diagnostic.failedRequests[0].url, diagnostic.page.url)).toBe("/api/refunds/batch-approve");
+    expect(requestPath(diagnostic.failedRequests[1].url, diagnostic.page.url)).toBe("cdn.example.test/img/logo.png");
+    expect(formatDuration(220)).toBe("220 毫秒");
+    expect(formatDuration(1800)).toBe("1.8 秒");
+    expect(formatDuration(undefined)).toBe("");
+  });
+
+  it("调用栈：自己的代码在前，依赖库的帧单独计数", () => {
+    const stack = [
+      "TypeError: boom",
+      "    at calcTotal (https://shop.example.test/src/RefundDrawer.tsx:88:31)",
+      "    at renderWithHooks (https://shop.example.test/node_modules/.vite/deps/react-dom.js:16305:18)",
+      "    at RefundDrawer (https://shop.example.test/src/RefundDrawer.tsx:142:18)"
+    ].join("\n");
+    const { own, lib } = splitStack(stack);
+    expect(own).toHaveLength(2);
+    expect(own[0]).toContain("calcTotal");
+    expect(lib).toHaveLength(1);
+    expect(splitStack(undefined)).toEqual({ own: [], lib: [] });
+  });
+
+  it("代码片段只取出错行前后几行；格式对不上不画", () => {
+    const snippet = Array.from({ length: 31 }, (_, i) => `${i === 15 ? ">" : " "} ${73 + i} | line ${73 + i}`).join("\n");
+    expect(snippetWindow(snippet, 2)).toEqual({ start: 86, mark: 88, code: ["line 86", "line 87", "line 88", "line 89", "line 90"].join("\n") });
+    expect(snippetWindow("随便一段文字")).toBeNull();
+    expect(snippetWindow(undefined)).toBeNull();
+  });
+
+  it("只改了查询算同一页，换了路径或站点算换页", () => {
+    expect(samePage("https://shop.example.test/a?x=1", "https://shop.example.test/a?x=2#top")).toBe(true);
+    expect(samePage("https://shop.example.test/a", "https://shop.example.test/b")).toBe(false);
+    expect(samePage(undefined, "https://shop.example.test/a")).toBe(false);
+  });
+});
