@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inflate, placeCallout, placeCorner, placeLabel, placeTag } from "./overlay-place";
+import { inflate, pickRegionCandidate, placeCallout, placeCorner, placeLabel, placeTag } from "./overlay-place";
 
 const viewport = { width: 1000, height: 700 };
 
@@ -34,6 +34,18 @@ describe("浮层的摆放", () => {
 
   it("胶囊横跨框的上边，离右边 10px", () => {
     expect(placeTag({ x: 100, y: 100, width: 400, height: 120 }, { width: 200, height: 20 }, viewport)).toEqual({ x: 290, y: 90 });
+  });
+
+  it("框的区域落到包住它的最小元素上，太大的不要", () => {
+    const region = { x: 100, y: 100, width: 200, height: 80 };
+    const rects = [
+      { x: 120, y: 110, width: 40, height: 20 }, // 区域里的一小块：没包住
+      { x: 96, y: 96, width: 210, height: 90 }, // 卡片：包住了
+      { x: 0, y: 0, width: 1000, height: 700 } // 整页
+    ];
+    expect(pickRegionCandidate(rects, region)).toBe(1);
+    expect(pickRegionCandidate([rects[0], rects[2]], region)).toBe(-1);
+    expect(pickRegionCandidate([], region)).toBe(-1);
   });
 
   it("框往外扩", () => {
