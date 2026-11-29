@@ -125,6 +125,12 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.object ? e.object.change ?? "status" : undefined;
       case "object.note":
         return e.object?.note;
+      case "omem.watchId": return e.omem?.watchId;
+      case "omem.label": return e.omem?.label;
+      case "omem.url": return e.omem?.url;
+      case "omem.condition": return e.omem?.condition;
+      case "omem.oldText": return e.omem?.oldText;
+      case "omem.newText": return e.omem?.newText;
       case "omem.type":
         return e.omem?.type;
       case "omem.title":
@@ -213,7 +219,10 @@ export async function evaluate(c: Condition, read: FieldReader): Promise<boolean
     return false;
   }
   if ("not" in c) return !(await evaluate(c.not, read));
-  return leafMatches(c, await read(c.field));
+  const value = await read(c.field);
+  // Extension-generated ids are case sensitive, as are their database keys.
+  if (c.field === "omem.watchId" && c.op === "equals") return value === c.value;
+  return leafMatches(c, value);
 }
 
 /** Fields a condition reads (to know whether the event can be judged without lookups). */
