@@ -29,7 +29,7 @@ import { runBackend } from "./dispatch.ts";
 import { backgroundTurn } from "./background-sessions.ts";
 import { backendAvailable } from "./availability.ts";
 import { NetworkUnavailableError, networkReason, refreshForRun } from "./network-policy.ts";
-import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
+import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, ModelUnavailableError, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
 import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
@@ -984,7 +984,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
   const tierProfiles = coding ? (["cheap", "standard", "strong"] as const).map(tier => {
-    const pick = groupPick(app, tier, scope);
+    // Tiers describe the required capability even while the configured model is unavailable.
+    const pick = groupPick(app, tier, scope, true);
     if (!pick) return undefined;
     try { return resolveRunProfile(app, { actor, profileId: pick.profile, model: pick.model, effort: pick.effort }); }
     catch { return undefined; }
@@ -1235,8 +1236,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         slot = await acquire(app, retry || (coding || pinned) && i === 0 ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, onWait: (text) => emit({ type: "status", text }) });
       } catch (e) {
         if (i === 0) revokeToolToken(base.token);
-        if (coding && !input.signal?.aborted && isBackendDown(e) && i < chain.length - 1) {
-          leftBecause = { busy: false, untouched: true, why: (e as Error).message, first: i === 0 };
+        if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {
+          leftBecause = { busy: e instanceof ModelUnavailableError, untouched: true, why: (e as Error).message, first: i === 0 };
           await reorder(i + 1, (e as Error).message);
           continue;
         }

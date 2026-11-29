@@ -1,13 +1,14 @@
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
-import { acquire, clearOutOfQuota, excluded, excludedReason, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf } from "../src/agents/capacity.ts";
+import { acquire, clearOutOfQuota, excluded, excludedReason, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
 import { openAcp, runAcp } from "../src/agents/acp.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { startServer } from "../src/server/http.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
-import { threadTurn } from "../src/agents/sessions.ts";
+import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/agents/threads.ts";
 import { createRun } from "../src/agents/runs.ts";
 
@@ -108,6 +109,103 @@ describe("provider queue policy", () => {
       expect(outOfQuotaUntil(app, p, new Date(now))).toBe("2026-11-02T05:00:00.000Z");
       expect(queueReport(app, p, Date.parse("2026-11-02T05:00:00Z"))).toEqual([]);
     } finally { app.db.close(); }
+  });
+
+  it("never allocates a slot to daily queue avoidance, including the last excluded fallback", async () => {
+    const app = testApp();
+    const queued = fake("queued"), spare = fake("spare", false);
+    app.config.agents.queue = [{ profile: "queued", dailyAfter: 1 }];
+    app.config.agents.capacity.limits = [{ profile: "spare", max: 0 }];
+    try {
+      noteQueueAbandoned(app, queued);
+      await expect(acquire(app, [queued], { runId: null })).rejects.toThrow(/当前没有可用模型.*queued.*今天排队太多.*恢复/);
+      expect(usedOf(app, queued)).toBe(0);
+      // Existing explicit use of a model with limit 0 stays available, without reviving the queued one.
+      const slot = await acquire(app, [queued, spare], { runId: null });
+      expect(slot.index).toBe(1);
+      expect(usedOf(app, queued)).toBe(0);
+      slot.release();
+    } finally { app.db.close(); }
+  });
+
+  it("continues coding recovery on an available fallback without prompting the daily-avoided model", async () => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const queued = fake("queued"), spare = fake("spare", false);
+    const log = resolve(app.home, "queue-prompts.jsonl");
+    queued.env.FAKE_PROMPT_LOG = log;
+    app.config.agents.profiles = [queued, spare];
+    app.config.agents.default = "queued";
+    app.config.agents.fallback = [{ profile: "spare" }];
+    app.config.agents.tiers = { standard: { profile: "queued" }, strong: { profile: "spare" } };
+    app.config.agents.queue = [{ profile: "queued", dailyAfter: 1 }];
+    try {
+      noteQueueAbandoned(app, queued);
+      const result = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结",
+        codingRecovery: { freshTask: () => "继续本轮", onSession() {} } });
+      expect(result.profileId).toBe("spare");
+      expect(existsSync(log)).toBe(false);
+      expect(queueReport(app)[0].abandonedToday).toBe(1);
+    } finally { app.db.close(); }
+  }, 30_000);
+
+  it("keeps daily avoidance when a waiting run wakes after the active run abandons its queue", async () => {
+    const app = testApp();
+    const queued = fake("queued");
+    app.config.agents.queue = [{ profile: "queued", dailyAfter: 1 }];
+    app.config.agents.capacity.perModel = 1;
+    try {
+      const active = await acquire(app, [queued], { runId: null });
+      const waiting = acquire(app, [queued], { runId: null });
+      noteQueueAbandoned(app, queued);
+      active.release();
+      await expect(waiting).rejects.toThrow(/当前没有可用模型.*今天排队太多/);
+      expect(usedOf(app, queued)).toBe(0);
+    } finally { app.db.close(); }
+  });
+
+  describe.each(["background", "conversation"] as const)("daily queue avoidance in %s", path => {
+    it.each(["clear", "reset"] as const)("sends no new prompt without usable alternatives until %s", async restore => {
+      const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+      app.config.timezone = "Asia/Shanghai";
+      const log = resolve(app.home, "queue-prompts.jsonl");
+      const spareLog = resolve(app.home, "spare-prompts.jsonl");
+      const queued = fake("queued"), spare = fake("spare", false);
+      queued.env.FAKE_PROMPT_LOG = log;
+      spare.env.FAKE_PROMPT_LOG = spareLog;
+      app.config.agents.profiles = [queued, spare];
+      app.config.agents.default = "queued";
+      app.config.agents.fallback = [{ profile: "spare" }];
+      app.config.agents.queue = [{ profile: "queued", maxPosition: 2, dailyAfter: 1 }];
+      const thread = createThread(app, { channel: "web", spaceId: "personal" });
+      addMessage(app, thread.id, "user", "总结");
+      const turn = () => {
+        if (path === "background") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
+        const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+        return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+      };
+      try {
+        await expect(runAcp(queued, { app, cwd: process.cwd(), prompt: "hi" }, () => {})).rejects.toMatchObject({ kind: "queue" });
+        expect(queueReport(app)[0]).toMatchObject({ abandonedToday: 1, until: expect.any(String) });
+        app.config.agents.capacity.limits = [{ profile: "spare", max: 0 }];
+        // Repeated automatic runs must keep the daily marker even when the fallback chain is empty.
+        for (let i = 0; i < 2; i++) await expect(turn()).rejects.toThrow(/当前没有可用模型.*queued.*今天排队太多.*恢复/);
+        expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+        expect(existsSync(spareLog)).toBe(false);
+        expect(queueReport(app)[0].abandonedToday).toBe(1);
+        if (restore === "clear") clearOutOfQuota(app, "queued|m1");
+        else {
+          const until = outOfQuotaUntil(app, queued)!;
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(new Date(until));
+        }
+        expect(excluded(app, queued)).toBe(false);
+        queued.env.FAKE_QUEUE = "1";
+        app.config.agents.queue[0].maxPosition = 3;
+        expect((await turn()).profileId).toBe("queued");
+        expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
+        expect(existsSync(spareLog)).toBe(false);
+      } finally { releaseAll(); vi.useRealTimers(); app.db.close(); }
+    }, 30_000);
   });
 
   it("keeps a member's own account apart from the owner's and tracks an unspecified default model", () => {
