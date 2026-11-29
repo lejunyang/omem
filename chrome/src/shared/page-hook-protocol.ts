@@ -71,6 +71,8 @@ export interface HookRulesPayload {
 export interface PageHookApi {
   version: number;
   setRules(json: string): void;
+  /** 只可升级为任务入口；不能由页面或 DevTools 降级解除握手。 */
+  requireBridge(): void;
   initiator(key: string): RequestInitiator | null;
   mocked(key: string): boolean;
 }

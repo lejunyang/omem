@@ -1,3 +1,11 @@
+import { bridgeObserverCommands } from "./bridge-observer-command.ts";
+import { bridgeSafetyCommands } from "./bridge-safety-commands.ts";
+import { bridgeDocumentCommands } from "./bridge-document-command.ts";
+import { bridgeRedirectCommands } from "./bridge-redirect-command.ts";
+import { bridgeXhrCommands } from "./bridge-xhr-command.ts";
+import { bridgeInitializeCommands } from "./bridge-initialize-command.ts";
+import { realBridgeCommands } from "./bridge-real-browser-command.ts";
+import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
 import { mockUiBrowserCommands } from "./mock-ui-browser-commands.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
@@ -130,6 +138,14 @@ interface PanelHarnessRequest {
 }
 
 export const browserCommands = {
+  ...bridgeBrowserCommands,
+  ...bridgeSafetyCommands,
+  ...bridgeObserverCommands,
+  ...bridgeDocumentCommands,
+  ...bridgeRedirectCommands,
+  ...bridgeXhrCommands,
+  ...bridgeInitializeCommands,
+  ...realBridgeCommands,
   runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,

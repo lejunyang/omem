@@ -4,6 +4,7 @@ import type { App } from "../core/app.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { findItem, itemEvents } from "../items/store.ts";
+import { situationMarks } from "./marks.ts";
 import { finishSituation, listSituations, requireInstance, startSituation } from "./instances.ts";
 
 export function registerSituationRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
@@ -18,6 +19,11 @@ export function registerSituationRoutes(server: FastifyInstance, app: App, who: 
     return r.data;
   }
   const id = (req: FastifyRequest) => (req.params as { id: string }).id;
+  server.get("/api/situations/:contextId/marks", async req => {
+    const userId = owner(req);
+    const query = parse(z.object({ from: z.string().datetime().optional(), to: z.string().datetime().optional() }), req.query);
+    return situationMarks(app, userId, (req.params as { contextId: string }).contextId, query.from, query.to);
+  });
   server.get("/api/situation-instances", async req => {
     const userId = owner(req);
     return listSituations(app, userId, parse(z.object({ contextId: z.string().optional(), status: z.enum(["active", "ended"]).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query));

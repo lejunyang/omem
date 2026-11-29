@@ -1,3 +1,6 @@
+import { createBridgeService } from "./background/bridge-service.ts";
+import { createBridgeGate } from "./background/bridge-gate.ts";
+import { createActuatorService } from "./background/actuator-service.ts";
 import { matchMockInterface } from "./shared/mock-compile.ts";
 import { createMockTabService } from "./background/mock-tab-service.ts";
 import { createCdpMock, mockFetchPatterns } from "./background/mock-cdp.ts";
@@ -171,6 +174,11 @@ diagnosticService.install();
 // 侧边栏顶部的「这一页」：侧边栏开着时，当前网页停留 3 秒后查 omem 里有什么（同样要同步注册监听）。
 createContextService().install();
 createWatchService().install();
+const browserBridge = createBridgeService((task, control) => browserActuator.execute(task, control));
+const browserGate = createBridgeGate(browserBridge);
+const browserActuator = createActuatorService(browserGate);
+browserGate.install();
+browserBridge.install();
 // 页面上盯住的标记：侧边栏开着时（或管理页打开了“关着也显示”）在当前网页上画
 createWatchMarksService().install();
 const fallbackSimulatorTabs = new Set<number>();
@@ -206,6 +214,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     cdpMode = normalizeCdpMode(changes[CDP_MODE_STORAGE_KEY].newValue);
     if (cdpMode === "off") void detachAllDebuggers();
     mockTabs.invalidate();
+    void refreshPageHooks();
   }
   if (DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes) void refreshPageHooks();
 });

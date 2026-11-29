@@ -3,8 +3,7 @@ import { checkHostPattern, type HostPatternCheck, normalizeHostPatterns } from "
 
 // 管理页「允许助手使用的站点」（仓库 docs/v2/browser-extension.md 第四节「站点名单」）：
 // 加进来就是同意助手在这个站点上读页面、用这台浏览器的登录；写请求另有审批（第四节「审的是写请求」）。
-// 默认空。现在只有管理页读写这份名单：助手操作浏览器的通道（第三期）上线后由它在每次请求前查，
-// 名单之外的一律拒绝。所以这里的模型只管存、校验和匹配，不带“已经生效”的假设。
+// 默认空。管理页编辑，通道与执行器在每次任务和请求前检查；名单之外一律拒绝。
 
 export const ASSISTANT_SITES_STORAGE_KEY = "omem.assistant.sites";
 

@@ -22,6 +22,8 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.chat?.id;
       case "chat.name":
         return e.chat?.name;
+      case "chat.event":
+        return e.chat?.event;
       case "chat.kind":
         return e.chat?.kind;
       case "chat.bots":

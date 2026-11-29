@@ -433,6 +433,15 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
  */
 export async function deliverFirst(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<Delivered> {
   const replyTo = messages.at(-1)?.id ?? "";
+  if (input.situation) {
+    const { requireInstance } = await import("../situations/instances.ts");
+    const { requireSituation } = await import("../situations/settings.ts");
+    const i = requireInstance(app, input.userId, input.situation.instanceId);
+    if (requireSituation(app, input.userId, i.contextId).knobs.reply === "shadow") {
+      if (o.outcome !== "quiet") (await import("../situations/marks.ts")).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
+      return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
+    }
+  }
   // Nothing to answer and nothing the user needs to see: no card, only the run and the handling ledger say so
   // (a situation's handler follows this time up all the same).
   if (o.outcome === "quiet") {
@@ -452,6 +461,10 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
   try {
     const sent = await sendTo(app, r, input, to, body, buttons, payload, why);
+    if (sent.to === "chat" && input.situation) {
+      const i = (await import("../situations/instances.ts")).requireInstance(app, input.userId, input.situation.instanceId);
+      (await import("../situations/marks.ts")).recordSituationMark(app, i, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(i.startedAt) }, r.id);
+    }
     if (sent.to !== "none") noteSent(app, input, messages, sent.to, r.id);
     return { to: sent.to, why, messageId: sent.messageId, interactionId: sent.interactionId, chatId: payload.chatId, replyTo, at: now() };
   } catch (e) {
