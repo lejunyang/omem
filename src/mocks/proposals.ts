@@ -133,6 +133,10 @@ export function decideProposal(app: App, setId: string, pid: string, user: strin
     if (row.status !== "pending") throw new HttpError(409, "提议已处理");
     let revision: number | undefined;
     if (accept) {
+      if (row.baseRevision) {
+        const deleted = one<{ revision: number }>(app.db, "select revision from mock_sets where id=? and status='deleted'", setId);
+        if (deleted) throw new MockConflict(deleted.revision, "集已删除");
+      }
       const set = row.baseRevision ? getMockSet(app, setId) : null;
       const latest = set?.revision ?? 0;
       const changes: Change[] = JSON.parse(row.changes);
