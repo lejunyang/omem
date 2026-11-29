@@ -88,3 +88,19 @@ it("替换和断开的轮询不领取新任务，取消运行后旧令牌不能�
     expect((await bridge.poll("home", false)).tasks).toMatchObject([{ kind: "cancel", taskId: task.taskId }]);
   } finally { untrack(); }
 });
+
+it("短等到期仍可续等，同一任务再次挂起后沿用原期限", async () => {
+  const { bridge, read } = fixture();
+  vi.useFakeTimers();
+  const sent = read(2);
+  const { taskId } = (await bridge.poll("home", false)).tasks[0]!;
+  const job = bridge.claimed("home", taskId)!;
+  bridge.hold(job, "first", () => {});
+  expect(await sent).toMatchObject({ taskId, askId: "first" });
+  const firstWait = bridge.wait("r1", taskId);
+  bridge.hold(job, "second", () => {});
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await firstWait).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(105_000);
+  expect(await bridge.wait("r1", taskId)).toMatchObject({ ok: false, error: expect.stringContaining("超时") });
+});

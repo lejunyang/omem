@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 浏览器审批后的执行结果（2026-11-29）
+
+从 `src/remote/browser-bridge.ts` 的 `hold` 和 `wait` 读起。首次挂起交回审批号与任务号。扩展执行后，同一轮助手用任务号领取最终响应、后续步骤或失败原因；结束运行时清理。
+
 ## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
 
 - **组件**：`chrome/src/shared/ui/` 一套组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），token 在 `tokens.css`，和 `web/src/styles.css` 同名同值，`tokens.test.ts` 比对两边。有逻辑的部分（键盘移动、弹层位置、胶囊规则、JSON 着色、差异折叠、对话框还焦点）是纯函数，配单元测试。组件一览 `chrome/src/ui-gallery.html` 不打进扩展。

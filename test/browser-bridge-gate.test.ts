@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { answerAsk } from "../src/agents/asks.ts";
 import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { all, run } from "../src/core/db.ts";
@@ -98,11 +99,14 @@ it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   const pending = await judge({ taskId, runId: "r1", progress });
   expect(await tool).toMatchObject({ askId: pending.askId, ok: false, result: { ...progress, reason: "pending" } });
   expect(await judge({ taskId, runId: "other" })).toMatchObject({ decision: "deny" });
+  const waiting = bridge.wait("r1", taskId);
   app.emit({ type: "run", runId: "r1", status: "cancelled" });
+  expect(await waiting).toMatchObject({ ok: false, error: expect.stringContaining("运行已结束") });
+  expect(await bridge.wait("r1", taskId)).toMatchObject({ error: expect.stringContaining("本轮没有") });
   expect(browserPending(app, "desk").pending).toHaveLength(0);
   expect(await judge({ taskId, askId: pending.askId })).toMatchObject({ decision: "deny" });
 });
-it("扩展通过 HTTP 领任务、看待批、回答、复判和交结果", async () => {
+it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手可领取 %s 的最终结果", async scenario => {
   const { startServer } = await import("../src/server/http.ts");
   const { createApiToken } = await import("../src/core/users.ts");
   const { app, bridge } = fixture();
@@ -113,15 +117,30 @@ it("扩展通过 HTTP 领任务、看待批、回答、复判和交结果", asyn
   const post = (path: string, payload: object) => server.inject({ url: "/api/" + path, method: "POST", headers, payload });
   try {
     expect((await get("watch")).json()).toMatchObject({ watch: [], excludedHosts: expect.any(Array) });
-    const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "turn" }, "desk", "read", {}, 42);
+    const ctx: ToolContext = { app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
+    bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:fetch", "bridge-v1:act"] });
+    const target = { url: "https://shop.example.test/orders", tabId: 42 };
+    const steps = [{ id: "save", description: "保存", action: "click" }, { id: "summary", description: "读取摘要", action: "extract" }];
+    const tool = scenario === "act" ? callTool(ctx, "browser_act", { ...target, steps })
+      : callTool(ctx, "browser_fetch", { ...target, path: "/orders", method: "PUT" });
     const [task] = (await get("poll?browser=desk&presence=0")).json().tasks;
     const request = { browserId: "desk", runId: "turn", taskId: task.taskId, url: "https://shop.example.test/orders", method: "PUT", presence: false };
     const hold = (await post("browser/bridge/judge", request)).json();
     expect(hold).toMatchObject({ decision: "pending", askId: expect.any(String) });
-    expect((await tool).askId).toBe(hold.askId);
+    const first = JSON.parse((await tool).text.split("\n").at(-1)!);
+    expect(first).toMatchObject({ askId: hold.askId, taskId: task.taskId, result: { reason: "pending" } });
+    const args = { taskId: first.taskId };
+    expect((await callTool({ ...ctx, runId: "other" }, "browser_wait", args)).text).toContain("本轮没有");
+    const waiting = scenario === "fetch" ? callTool(ctx, "browser_wait", args) : undefined;
     expect((await get("pending?browser=desk")).json().pending).toMatchObject([{ runId: "turn", askId: hold.askId }]);
     expect((await post("asks/" + hold.askId + "/answer", { approved: true, choice: 0 })).statusCode).toBe(200);
     expect((await post("browser/bridge/judge", { ...request, askId: hold.askId })).json()).toMatchObject({ decision: "allow", reason: "approval" });
-    expect((await post("browser/bridge/result", { taskId: task.taskId, ok: true, result: { text: "完成" } })).statusCode).toBe(200);
+    const final = scenario === "failed" ? { ok: false, error: "执行时标签页已关闭" } : scenario === "act"
+      ? { ok: true, result: { steps: [{ id: "save", ok: true }, { id: "summary", ok: true, data: { count: 3 } }] } }
+      : { ok: true, result: { status: 201, text: "订单已保存" } };
+    expect((await post("browser/bridge/result", { taskId: task.taskId, ...final })).statusCode).toBe(200);
+    const received = await (waiting ?? callTool(ctx, "browser_wait", args));
+    expect(received.text).toContain("外来材料");
+    expect(JSON.parse(received.text.split("\n").at(-1)!)).toMatchObject(final);
   } finally { await server.close(); }
 });

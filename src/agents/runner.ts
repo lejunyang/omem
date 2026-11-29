@@ -598,7 +598,7 @@ export function prepareRun(
   }
   for (const t of input.addTools ?? []) tools.add(t);
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
-    for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch"]) tools.delete(t);
+    for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait"]) tools.delete(t);
   // A replay arm reads and nothing else, whatever its role or profile may do elsewhere.
   if (input.replay) for (const t of [...tools]) if (!input.replay.tools.includes(t)) tools.delete(t);
   if (input.boardAccess) {
