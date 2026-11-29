@@ -31,9 +31,9 @@ function fixture() {
   return { app, input, draft: (params = {}) => draftOperationRule(app, proposalSchema.parse({ ...input, ...params })) };
 }
 
-it("用所有调用核对接口形状，保存来源和步骤，查询串不入规则", () => {
+it("用所有调用核对接口形状，保存来源和步骤，查询串不入规则", async () => {
   const { app, draft, input } = fixture();
-  expect(readRecording(app, input.recording_id, "owner", { part: "requests" })).toContain("第 1 步 [req-1]、第 2 步 [req-2]");
+  expect(await readRecording(app, input.recording_id, "owner", { part: "requests" })).toContain("第 1 步 [req-1]、第 2 步 [req-2]");
   expect(draft({ request_id: "req-2" })).toMatchObject({ rule: { recording: { step: 2 } }, stepLabel: "取消另一笔订单" });
   expect(draft()).toMatchObject({
     rule: { action: "approve", approval: { approver: "caller" }, recording: { id: input.recording_id, requestId: "req-1", step: 1 },
