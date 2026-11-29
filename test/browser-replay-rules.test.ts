@@ -137,3 +137,38 @@ it.each(['file', 'skill', 'writes'])("旧设置草稿在 %s 撤销技能授权�
     expect(await f.gate(f.name)).toMatchObject({ decision: 'pending', reason: 'default' });
   } finally { await server.close(); }
 });
+
+it.each(['/orders/1234/save', '/orders/a+b/save'])("只改步骤说明保留逐次审批记住的具体路径 %s，移除接口才撤销", async path => {
+  const f = fixture(); f.save();
+  await answerAsk(f.app, listAsks(f.app, { status: 'pending' })[0]!.id, { by: 'owner', choice: 1 });
+  const request = await f.gate(f.name, path);
+  expect(request).toMatchObject({ decision: 'pending' });
+  expect(getAsk(f.app, request.askId!).options[1]!.label).toBe('以后不再审批');
+  await answerAsk(f.app, request.askId!, { by: 'owner', choice: 1, approved: true });
+  const [rule] = currentRules(f.app);
+  expect(rule!.id).toMatch(/^browser\//);
+  expect(rule!.scope).toMatchObject({ skill: f.name });
+  expect(await f.gate(f.name, path)).toMatchObject({ decision: 'allow', reason: 'rule' });
+  const edited = { ...f.data, steps: f.data.steps.map(s => ({ ...s, description: '补充步骤说明' })) };
+  saveSkillFile(f.app, f.name, BROWSER_STEPS_FILE, JSON.stringify(edited));
+  expect(currentRules(f.app)).toEqual([rule]);
+  expect(await f.gate(f.name, path)).toMatchObject({ decision: 'allow', reason: 'rule' });
+  expect(await f.gate(f.name, '/orders/5678/save')).toMatchObject({ decision: 'pending' });
+  expect(await f.gate(undefined, path)).toMatchObject({ decision: 'pending' });
+  saveSkillFile(f.app, f.name, BROWSER_STEPS_FILE, JSON.stringify({ ...edited, writes: [] }));
+  expect(currentRules(f.app)).toEqual([]);
+  expect(await f.gate(f.name, path)).toMatchObject({ decision: 'pending' });
+});
+
+it("具体路径授权按现有清单覆盖范围保留，不将旧的接口模式当成具体路径", async () => {
+  const f = fixture(); f.save();
+  await answerAsk(f.app, listAsks(f.app, { status: 'pending' })[0]!.id, { by: 'owner', choice: 0 });
+  const pattern = currentRules(f.app)[0]!;
+  saveOperationRules(f.app, [pattern, { ...pattern, id: 'browser/exact-path', match: { ...pattern.match, kind: 'http', host: f.site, pathRegex: '^/orders/1234/save$' } }]);
+  f.save({ ...f.data, writes: [{ ...f.data.writes[0]!, pathRegex: '^/orders/(1234|5678)/save$' }] });
+  expect(currentRules(f.app).map(r => r.id)).toEqual(['browser/exact-path']);
+  expect(await f.gate(f.name)).toMatchObject({ decision: 'allow' });
+  f.save({ ...f.data, writes: [{ ...f.data.writes[0]!, pathRegex: '^/orders/5678/save$' }] });
+  expect(currentRules(f.app)).toEqual([]);
+  expect(await f.gate(f.name)).toMatchObject({ decision: 'pending' });
+});
