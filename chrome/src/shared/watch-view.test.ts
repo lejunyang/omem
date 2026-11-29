@@ -13,8 +13,10 @@ import {
   watchNavStatus,
   watchNextLabel,
   watchShownState,
+  watchVerdict,
   watchWeakness
 } from "./watch-view";
+import type { WatchResult } from "./watch-task";
 
 const MINUTE = 60_000;
 
@@ -155,5 +157,41 @@ describe("盯住的标记什么时候显示（omem.watch.overlay）", () => {
     await saveWatchOverlay(storage.area, { always: true }, {});
     expect(storage.data[WATCH_OVERLAY_STORAGE_KEY]).toEqual({ always: true });
     await expect(loadWatchOverlay(storage.area, {})).resolves.toEqual({ always: true });
+  });
+});
+
+describe("变了以后怎样", () => {
+  const change = { at: 1_000_000, url: "https://example.test/a", oldText: "审核中", newText: "失败", eventId: "event-1" };
+  const result = (patch: Partial<WatchResult> = {}): WatchResult => ({
+    eventId: "event-1", changedAt: 1_000_000, at: 1_005_000, status: "processed", matched: true, reason: "状态变成失败",
+    notified: true, handedToAssistant: false, ...patch
+  });
+
+  it("命中：通知了、交给助手了、两样都做了、都没做", () => {
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result() })).toMatchObject({ text: "命中，已通知你", tone: "ok" });
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ notified: false, handedToAssistant: true }) })?.text).toBe("命中，已交给助手");
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ handedToAssistant: true }) })?.text).toBe("命中，已通知你，也交给了助手");
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ notified: false }) })).toMatchObject({ tone: "warn" });
+  });
+
+  it("没命中带理由；规则停了；跳过和出错", () => {
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ matched: false, reason: "只是时间变了" }) })?.text).toBe("没命中：只是时间变了");
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ status: "no_rule", matched: null, reason: "没有规则处理" }) })?.text).toBe("没有规则处理（规则已停）");
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ status: "skipped", matched: null, reason: "模型预算用完" }) })?.text).toBe("跳过了：模型预算用完");
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ status: "error", matched: null, reason: "动作失败" }) })).toMatchObject({ tone: "danger" });
+  });
+
+  it("结果是上一次变化的：还在判断；没连 omem、这次还没交出去：说清楚", () => {
+    expect(watchVerdict({ state: "ok", lastChange: change, lastResult: result({ eventId: "event-0" }) })).toMatchObject({ text: "还在判断", pending: true });
+    expect(watchVerdict({ state: "ok", lastChange: change })).toMatchObject({ text: "还在判断", pending: true });
+    expect(watchVerdict({ state: "offline", lastChange: { ...change, eventId: undefined } })?.text).toBe("还没交给 omem，连上以后补发");
+  });
+
+  it("旧数据没有事件 id 时按上报的时间对；别处建的（没有变化正文）有结果就说", () => {
+    const old = { ...change, eventId: undefined };
+    expect(watchVerdict({ state: "ok", lastChange: old, lastResult: result({ eventId: "x" }) })?.text).toBe("命中，已通知你");
+    expect(watchVerdict({ state: "ok", lastChange: old, lastResult: result({ eventId: "x", changedAt: 2_000_000 }) })?.text).toBe("还在判断");
+    expect(watchVerdict({ state: "ok", lastResult: result() })?.text).toBe("命中，已通知你");
+    expect(watchVerdict({ state: "ok" })).toBeNull();
   });
 });

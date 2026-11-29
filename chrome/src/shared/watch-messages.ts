@@ -1,5 +1,5 @@
 import type { ElementContext } from "./element-context.ts";
-import type { WatchPatch, WatchTask, WatchWhenClosed } from "./watch-task.ts";
+import type { ElsewhereWatch, WatchPatch, WatchTask, WatchWhenClosed } from "./watch-task.ts";
 
 export interface WatchCreateInput {
   url: string;
@@ -18,14 +18,20 @@ export type WatchMessage =
   | { type: "omem-watch:update"; id: string; patch: WatchPatch }
   | { type: "omem-watch:pause"; id: string; paused: boolean }
   | { type: "omem-watch:delete" | "omem-watch:check"; id: string }
-  | { type: "omem-watch:highlight"; id: string; tabId?: number };
+  | { type: "omem-watch:highlight"; id: string; tabId?: number }
+  /** 也在这台浏览器上盯一个别处建的任务：在 tabId（已打开那一页）上按 omem 登记的定位读基线，接成本地任务 */
+  | { type: "omem-watch:adopt"; id: string; tabId: number }
+  /** omem 发来 browser-watch 的变化事件（处理结果出来了）：重新对账，读回 lastResult。侧边栏的事件订阅转来的 */
+  | { type: "omem-watch:sync" };
 
 export type WatchOutcome = "checked" | "skipped" | "no_permission" | "deferred" | "invalid";
 export type WatchResponse =
-  | { ok: true; tasks: WatchTask[] }
+  /** elsewhere：omem 上有、这台浏览器没有的（只读）；带 tabId 时只给这个地址上的 */
+  | { ok: true; tasks: WatchTask[]; elsewhere?: ElsewhereWatch[] }
   | { ok: true; task: WatchTask; outcome?: WatchOutcome }
   | { ok: true; id: string }
   | { ok: true; highlighted: true }
+  | { ok: true; synced: true }
   | { ok: false; error: string };
 
 export const WATCH_CHANGED = "omem-watch:changed";
@@ -108,5 +114,5 @@ export function isWatchMessage(message: unknown): message is WatchMessage {
   const type = (message as { type?: unknown } | null)?.type;
   return type === "omem-watch:list" || type === "omem-watch:create" || type === "omem-watch:update" ||
     type === "omem-watch:pause" || type === "omem-watch:delete" || type === "omem-watch:check" ||
-    type === "omem-watch:highlight";
+    type === "omem-watch:highlight" || type === "omem-watch:adopt" || type === "omem-watch:sync";
 }

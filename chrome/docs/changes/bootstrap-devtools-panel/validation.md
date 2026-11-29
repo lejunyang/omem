@@ -374,3 +374,10 @@
 - **storage**：`omem.mockRules`、`omem.mockGroups` 在 `runtime.onInstalled` 时删掉，不迁移（本人说过旧规则不用兼容）。新集的存储不变（IndexedDB `omem-mock`，加了一个只读的 `MockCache.all()` 给管理页列本地集）。
 - **e2e**：`mock-ui.e2e.test.ts`（侧边栏连真实 omem：选集、切场景、维度、开关、临时覆盖、命中、存成场景、和助手说到存下来、409；管理页导入导出删除）、`panel-mock.e2e.test.ts`（从请求里加接口、新变体、补丁预览、校验报错、保存、冲突后重新套、回退）、`popup.e2e.test.ts`（场景下拉、总开关）。旧的四个 DevTools Mock 用例和后台 CDP 旧规则改写用例删了：编辑由新的用例覆盖，CDP 改写由 `mock-sets.e2e`（CDP 开）覆盖；`pick-and-hook`、`record` 里原来靠旧规则造的固定响应改成本地 Mock 集（`e2e/mock-local-set.ts`）。
 - **没验的**：真实的侧边栏面板和停靠的 DevTools 窗口（e2e 和截图都是当成普通标签页打开的）；真实 Agent 交提议（e2e 直接调 `propose_mock_change` 工具接口）。
+
+## 2026-11-30 盯住的处理结果、别的浏览器建的任务，Mock 的新对话和按对话认提议
+
+- **改动**：盯住任务存 omem 给的处理结果（`lastResult`）和变化的事件 id（`lastChange.eventId`）；对账时把 omem 上有、本地没有的任务写进 `chrome.storage.session` 的 `omem.watch.elsewhere`；新消息 `omem-watch:adopt`（接手）、`omem-watch:sync`（重新对账）。扩展页面那条 `GET /api/events` 订阅（和 Mock 共用，不另开）收到 `browser-watch` 时发 `omem-watch:sync`。Mock 的 `assist` 带 `fresh`，后台把每个集的当前对话记在 `chrome.storage.local` 的 `omem.mock.conversations`，新命令 `conversation`；侧边栏的提议按 `conversationId` 认，旧的“按 runId 或集 id 也认”删了。
+- **storage**：新字段和两个新键都只加不改：旧任务没有 `lastResult`、`eventId` 照样读；两个新键读空不回写，也认数字键对象（`watch-task.test.ts`、`mock-conversations.test.ts`）。
+- **e2e**：新增 `watch-result.e2e.test.ts`（假 omem 带事件流：别处的任务和它的判断、「这一页」单子写条件、还在判断 → 事件到了换成结果、没命中和理由、规则停了、接手）；`mock-ui.e2e.test.ts` 的助手那段改成由假 ACP 在运行里交提议（`FAKE_MOCK_PROPOSE`，提议带对话 id），加了不是这段对话的提议不显示、同一张卡只出现一次、新对话（提示、撤销、omem 里多一段对话、再打开只认新的那段）；`panel-mock.e2e.test.ts` 加了流程状态起名字、维度取值选登录态档案、保存后侧边栏显示。
+- **没验的**：真实 Chrome 的侧边栏面板；真实 omem 的规则真的跑完以后发 `browser-watch` 事件（e2e 用假服务发）；两台真实浏览器之间接手；「切过去」登录态后页面上的账号真的换了（e2e 只看按钮在）。

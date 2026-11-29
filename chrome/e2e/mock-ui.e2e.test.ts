@@ -29,11 +29,20 @@ describe("Mock 界面 e2e", () => {
     expect(r.waiting).toBe(true);
     expect(r.proposalTitle).toBe("给「退款列表」改一个变体");
     expect(r.proposalDiff).toContain('"total": 3');
+    expect(r.cardsOnce).toBe(1);
     expect(r.afterTry).toEqual({ total: 3, list: [1, 2, { id: 3, status: "failed" }] });
     expect(r.trialNotice).toBe(true);
     expect(r.acceptedRevision).toBe(3);
     expect(r.afterAccept).toEqual(r.afterTry);
+    // 不是这段对话交的提议（没有对话来源）不显示
+    expect(r.strangerCards).toBe(0);
     expect(r.conflictText).toContain("集已经被别人改过");
+    // 新对话：清掉卡片、提示下一句开新对话、能撤销；发出以后 omem 里多一段对话；再打开只认新的那一段
+    expect(r.freshNotice).toContain("下一句会开一个新对话");
+    expect(r.cardsAfterNew).toBe(0);
+    expect(r.cardsAfterUndo).toBe(1);
+    expect(r.talksAfter).toBe(r.talksBefore + 1);
+    expect(r.cardsAfterReopen).toBe(0);
   });
 
   test("admin page: import with validation, export and delete Mock sets", async () => {

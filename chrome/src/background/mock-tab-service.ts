@@ -12,6 +12,7 @@ import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import { createMockTabStore, type StoredMockTab } from "./mock-tab-store.ts";
 import { appendHit, appendSample, forgetObservations, getHits, getSamples, sampleCount, resetSamples } from "./mock-observations.ts";
 import { changeMockChoice } from "./mock-choice.ts";
+import { mockConversationStore } from "../shared/mock-conversations.ts";
 
 type Connection = Awaited<ReturnType<typeof currentMockConnection>>;
 interface Page {
@@ -45,6 +46,7 @@ function endTrial(state: StoredMockTab) {
 
 export function createMockTabService(deps: Dependencies) {
   const store = createMockTabStore();
+  const conversations = mockConversationStore(chrome.storage.local);
   const queue = createTabOperationQueue();
   const pages = new Map<number, Page>();
   const notify = (tabId: number, event?: unknown) => chrome.runtime.sendMessage({ type: MOCK_CHANGED, tabId, event }).catch(() => undefined);
@@ -187,6 +189,7 @@ export function createMockTabService(deps: Dependencies) {
         }
         case "revisions": return sync.revisions(m.id);
         case "proposals": return sync.proposals(m.id);
+        case "conversation": return conversations.current(p.connection.owner, m.id);
         case "proposal": return sync.preview(m.id, m.proposal);
         case "samples": return samples();
         case "link":
@@ -200,9 +203,13 @@ export function createMockTabService(deps: Dependencies) {
           const scripts = results[0]?.result;
           const matches = await sync.location(p.url.href);
           if (m.setId?.startsWith("local-")) throw new Error("请先将本地集存到 omem，再让助手修改");
-          return sync.assist({ pageTitle: p.title.slice(0, 500), pageUrl: redactUrl(p.url.href), text: m.text, setId: m.setId,
+          const reply = await sync.assist({ pageTitle: p.title.slice(0, 500), pageUrl: redactUrl(p.url.href), text: m.text, setId: m.setId,
             space: m.space ?? (matches.length === 1 ? matches[0].space : undefined), sceneId: m.setId ? state.selections[m.setId]?.scene : undefined,
+            ...(m.fresh ? { fresh: true } : {}),
             ...mockAssistFields(await samples(), Array.isArray(scripts) ? scripts.filter(s => typeof s === "string").slice(0, 60) : [], p.url.href) });
+          // 记下这个集当前的对话：侧边栏关了再开时按它认提议（omem 对同一人同一集续接这一段，fresh 时换成新的）
+          if (m.setId) await conversations.remember(p.connection.owner, m.setId, reply.conversationId).catch(() => undefined);
+          return reply;
         }
         case "publish": reload = true; return sync.publishLocal(m.id, m.space);
         case "create": reload = true; return sync.create(m.space, m.data);
@@ -211,6 +218,11 @@ export function createMockTabService(deps: Dependencies) {
         case "revert": reload = true; return sync.revert(m.id, m.revision, m.baseRevision);
         case "accept": case "reject": {
           const result = await sync.decide(m.id, m.proposal, m.op);
+          // 助手新建的集（预留 id）存下来以后，提议所在的对话就是这个集的当前对话
+          if (m.op === "accept" && result.conversationId) {
+            const known = await conversations.current(p.connection.owner, m.id);
+            if (!known) await conversations.remember(p.connection.owner, m.id, result.conversationId).catch(() => undefined);
+          }
           if (state.preview?.id === m.id) {
             if (m.op === "reject") endTrial(state);
             else { state.preview = null; delete state.beforeTrial; }
