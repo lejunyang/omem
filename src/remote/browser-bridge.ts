@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { stopRequested } from "../agents/runs.ts";
 import type { ToolContext } from "../agents/tools.ts";
 import type { App, AppEvent } from "../core/app.ts";
+import { audit } from "../auth/permissions.ts";
+import { OWNER } from "../core/users.ts";
+import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 
+export const writeMethods = ["POST", "PUT", "PATCH", "DELETE"] as const;
+export const webUrl = z.httpUrl().max(8192);
 export const browserId = z.string().min(1).max(128);
 export const helloSchema = z.object({
   browserId, name: z.string().min(1).max(160), version: z.string().min(1).max(80),
@@ -20,7 +26,7 @@ type Packet = BrowserTask | Cancel;
 export interface BrowserResult {
   ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string;
 }
-type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: () => void };
+type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: (deliver?: boolean) => void };
 type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
 export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
 const online = (b: Browser) => Date.now() - b.seen <= 90_000;
@@ -67,7 +73,7 @@ export class BrowserBridge {
     app.events.once("close", () => {
       app.events.off("event", onEvent);
       for (const job of this.jobs.values()) { job.cleanup.clear(); this.end(job, { ok: false, error: "服务已关闭" }); }
-      for (const b of this.browsers.values()) b.wake?.();
+      for (const b of this.browsers.values()) b.wake?.(false);
     });
   }
 
@@ -92,50 +98,70 @@ export class BrowserBridge {
   private take(b: Browser): Packet[] {
     const packets: Packet[] = b.cancels.splice(0);
     const busy = new Set<number>();
+    let exclusive = false;
     for (const j of this.jobs.values()) {
       if (j.browser !== b) continue;
       const tab = j.task.tabId;
-      if (tab !== undefined && busy.has(tab)) continue;
-      if (tab !== undefined) busy.add(tab);
+      if (j.task.kind !== "tabs") {
+        const steps = j.task.args.steps as { tab?: unknown; action?: string }[] | undefined;
+        const spansTabs = tab === undefined || steps?.some(s => s.action === "open_tab" || (s.tab && s.tab !== "current"));
+        const waiting = exclusive || (spansTabs ? busy.size > 0 : busy.has(tab!));
+        if (spansTabs) exclusive = true;
+        else busy.add(tab!);
+        if (waiting) continue;
+      }
       if (j.claimed) continue;
       j.claimed = true;
       packets.push(j.task);
     }
     return packets;
   }
-  async poll(id: string, presence: boolean) {
+  async poll(id: string, presence: boolean, signal?: AbortSignal) {
     const b = this.connected(id);
-    b.wake?.();
+    b.wake?.(false);
     b.seen = Date.now();
     b.presentAt = presence ? b.seen : null;
     const tasks = this.take(b);
     if (tasks.length) return { tasks };
-    await new Promise<void>(resolve => {
-      const timer = setTimeout(() => b.wake?.(), 25_000);
-      b.wake = () => { clearTimeout(timer); delete b.wake; resolve(); };
+    return new Promise<{ tasks: Packet[] }>(resolve => {
+      const stop = () => finish(false);
+      const timer = setTimeout(stop, 25_000);
+      const finish = (deliver = true) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+        delete b.wake;
+        resolve({ tasks: deliver ? this.take(b) : [] });
+      };
+      b.wake = finish;
+      signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) stop();
     });
-    return { tasks: this.take(b) };
   }
 
-  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number): Promise<BrowserResult> {
+  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000): Promise<BrowserResult> {
     const browser = this.browsers.get(id);
     if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
+    if (stopRequested(ctx.runId) || !one(ctx.app.db, "select 1 from runs where id=? and status='running'", ctx.runId))
+      return Promise.resolve({ ok: false, error: "运行已结束，请在当前对话重试" });
     if (!browser.info.capabilities.includes("bridge-v1:" + kind))
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
-    const ms = ctx.app.config.browserBridge.timeoutSeconds * 1000;
-    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt: Date.now() + ms };
+    const ms = expiresAt - Date.now();
+    if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
+    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt };
+    const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
+    audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host });
     return new Promise(resolve => {
       const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
       const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false };
       this.jobs.set(task.taskId, job);
-      browser.wake?.();
+      queueMicrotask(() => browser.wake?.());
     });
   }
   claimed(id: string, taskId?: string, runId?: string) {
     const b = this.browsers.get(id);
     const job = taskId ? this.jobs.get(taskId) : [...this.jobs.values()].find(j => j.claimed && j.browser === b && j.task.runId === runId);
-    return job?.claimed && job.browser === b && (!runId || job.task.runId === runId) ? job : undefined;
+    return job?.claimed && job.task.expiresAt > Date.now() && job.browser === b && (!runId || job.task.runId === runId) ? job : undefined;
   }
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
@@ -148,7 +174,7 @@ export class BrowserBridge {
     this.jobs.delete(job.task.taskId);
     for (const close of job.cleanup.values()) close();
     job.resolve(value);
-    job.browser.wake?.();
+    queueMicrotask(() => job.browser.wake?.());
   }
   private cancel(job: Job, error: string) {
     if (job.claimed) {

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import type { ToolContext } from "../src/agents/tools.ts";
+import { run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
@@ -8,6 +9,7 @@ import { testApp } from "./helpers.ts";
 const info = { browserId: "home", name: "Chrome", version: "1", sites: ["example.test"], capabilities: ["bridge-v1:read"] };
 function fixture() {
   const app = testApp();
+  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
   const ctx: ToolContext = { app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
   const bridge = browserBridge(app);
   bridge.hello(info);
@@ -29,9 +31,8 @@ it("长轮询报告在场，25 秒返回，90 秒离线", async () => {
 });
 it("各标签页独立领取，同页收到结果后才发下一项", async () => {
   const { bridge, read } = fixture();
-  const poll = bridge.poll("home", false);
   const first = read(2), next = read(2), other = read(3);
-  const { tasks } = await poll;
+  const { tasks } = await bridge.poll("home", false);
   expect(tasks).toHaveLength(2);
   bridge.result(tasks[0]!.taskId, { ok: true, result: { text: "页".repeat(100_000), data: "a".repeat(200_000), screenshot: "A".repeat(4 * 1024 * 1024 + 4) } });
   expect(await first).toMatchObject({ ok: true, truncated: ["data", "text", "screenshot"] });
@@ -66,4 +67,24 @@ it("通道只接受本人的 bearer 令牌", async () => {
     expect((await hello(createApiToken(app, member.id))).statusCode).toBe(403);
     expect((await hello(createApiToken(app, "owner"))).statusCode).toBe(200);
   } finally { await server.close(); }
+});
+it("替换和断开的轮询不领取新任务，取消运行后旧令牌不能再排队", async () => {
+  const { app, bridge, read } = fixture();
+  const { stopRun, trackAbort } = await import("../src/agents/runs.ts");
+  const old = bridge.poll("home", true);
+  const abandoned = new AbortController();
+  const closed = bridge.poll("home", false, abandoned.signal);
+  abandoned.abort();
+  expect((await old).tasks).toEqual([]);
+  expect((await closed).tasks).toEqual([]);
+  const poll = bridge.poll("home", false);
+  const result = read(1);
+  const task = (await poll).tasks[0]!;
+  const untrack = trackAbort("r1", new AbortController());
+  try {
+    await stopRun(app, "r1");
+    expect(await result).toMatchObject({ ok: false });
+    expect(await read(1)).toMatchObject({ ok: false });
+    expect((await bridge.poll("home", false)).tasks).toMatchObject([{ kind: "cancel", taskId: task.taskId }]);
+  } finally { untrack(); }
 });
