@@ -94,3 +94,28 @@ test("回放最终结果的待发送日志恢复后原样重传，不改成中�
   client.configure(f.config); await client.tick();
   expect(restored.entries()[0]?.result).toEqual(output); expect(f.execute).not.toHaveBeenCalled();
 });
+
+test("同 id 运行中重发只确认领取，已完成的重发原结果", async () => {
+  const f = fixture(); let finish!: () => void;
+  f.execute.mockImplementationOnce(async () => { await new Promise<void>(resolve => { finish = resolve; }); return { ok: true, result: { writes: 1 } }; });
+  f.client.configure(f.config); f.packets.push(f.task("same")); await f.client.tick();
+  f.packets.push(f.task("same")); await f.client.tick();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.request.mock.calls.filter(([path]) => path.endsWith("/ack"))).toHaveLength(2);
+  finish(); await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
+  const first = structuredClone(f.journal.entries()[0]?.result);
+  f.packets.push(f.task("same")); await f.client.tick();
+  expect(f.request.mock.calls.filter(([path]) => path.endsWith("/result"))).toHaveLength(2);
+  expect(f.execute).toHaveBeenCalledTimes(1); expect(f.journal.entries()[0]?.result).toEqual(first);
+});
+test("在场上报不打断正在等待任务的轮询", async () => {
+  const f = fixture(); let reply!: (value: unknown) => void;
+  const pending = new Promise(resolve => { reply = resolve; });
+  f.request.mockImplementation(async path => path.includes("/poll?") ? await pending as { tasks: unknown[] } : { ok: true });
+  f.client.configure(f.config); const poll = f.client.tick();
+  await vi.waitFor(() => expect(f.request.mock.calls.some(([path]) => path.includes("/poll?"))).toBe(true));
+  await f.client.reportPresence();
+  expect(f.request).toHaveBeenCalledWith(expect.stringContaining("/presence"), expect.objectContaining({ body: { browser: "browser", presence: false } }));
+  reply({ tasks: [f.task("after-presence")] }); await poll;
+  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledTimes(1));
+});

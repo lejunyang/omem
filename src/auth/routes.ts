@@ -140,6 +140,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/browser/bridge/pending": "owner",
   "POST /api/browser/bridge/hello": "owner",
   "GET /api/browser/bridge/poll": "owner",
+  "POST /api/browser/bridge/ack": "owner",
+  "POST /api/browser/bridge/presence": "owner",
   "POST /api/browser/bridge/result": "owner",
   "GET /api/browser/site": "self",
   "POST /api/spaces/:id/sites": "owner",

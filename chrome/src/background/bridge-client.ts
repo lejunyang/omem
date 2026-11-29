@@ -69,7 +69,14 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     await deps.journal.save();
   }
   async function accept(c: BridgeConfig, packet: BrowserTask, generation: number) {
-    if (deps.journal.entries().some(e => e.taskId === packet.taskId && e.owner === c.owner)) return;
+    const acknowledge = () => c.request(BRIDGE_PATH + "/ack", { body: { browser: c.identity.id, taskId: packet.taskId }, timeoutMs: 7000 });
+    const previous = deps.journal.entries().find(e => e.taskId === packet.taskId && e.owner === c.owner);
+    if (previous) {
+      // 同 id 正在跑只确认领取；已经做完直接重交持久化结果，绝不再点一次。
+      if (previous.result) await deliver(c, previous);
+      else await acknowledge();
+      return;
+    }
     const state: BridgeTaskState = { taskId: packet.taskId, runId: packet.runId, kind: packet.kind, tabId: packet.tabId,
       phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
       ...(packet.kind === "replay" && replayTaskFields(packet)) };
@@ -116,6 +123,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       // 切换连接后保留原归属，不能把旧结果发给新服务器。
       if (config?.owner === c.owner) await deliver(c, entry);
     }).catch(() => { /* 交结果失败保留 outbox，下次轮询先补交。 */ });
+    await acknowledge();
   }
   async function pollOnce() {
     await deps.journal.ready;
@@ -150,7 +158,13 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     polling = pollOnce().finally(() => { polling = undefined; });
     return polling;
   }
-  return { configure, control, tick, config: () => config, connected: () => connected,
-    delay: () => Math.max(100, nextAttempt - Date.now()), active: () => active,
-    interruptPoll: () => pollAbort?.abort() };
+  async function reportPresence() {
+    const c = config;
+    if (!c || !connected) return;
+    const value = await deps.presence();
+    if (config !== c) return;
+    await c.request(BRIDGE_PATH + "/presence", { body: { browser: c.identity.id, presence: value.present }, timeoutMs: 7000 });
+  }
+  return { configure, control, tick, reportPresence, config: () => config, connected: () => connected,
+    delay: () => Math.max(100, nextAttempt - Date.now()), active: () => active };
 }
