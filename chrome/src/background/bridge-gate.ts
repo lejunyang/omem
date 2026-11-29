@@ -125,6 +125,8 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     const held = [...leases.values()].filter(l => l.task.taskId === taskId);
     while (held.some(l => l.pending.size || l.requests.pending().length)) await Promise.all(held.flatMap(l => [...l.pending, ...l.requests.pending()]));
     for (const lease of held) lease.control.signal.throwIfAborted();
+    const failed = held.find(lease => lease.error);
+    if (failed) throw new Error(failed.error);
     assert(taskId);
   }
   async function finish(taskId: string) {
@@ -149,8 +151,9 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
           }
         } else if (message.type === "omem-bridge:judge") {
           const input = parseGateRequest(message.raw);
-          if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.start(input.id, sender);
+          if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.start(input.id, sender, input);
           await judge(message.raw, sender);
+          if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.approve(input.id);
         } else if (message.type === "omem-bridge:request-complete") {
           const value = parseGateCompletion(message.raw);
           if (lease && value?.epoch === lease.epoch) lease.requests.finish(value, sender);
@@ -177,13 +180,26 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     chrome.tabs.onUpdated.addListener((tabId, change) => {
       const lease = leases.get(tabId);
       if (lease && change.status === "loading") {
+        lease.requests.documentLeft();
         lease.documents.clear();
         void loadAssistantSites(chrome.storage.local).then(sites => guard.arm(tabId, sites));
       }
     });
-    chrome.tabs.onRemoved.addListener(tabId => { leases.get(tabId)?.requests.close(); leases.delete(tabId); observations.delete(tabId); void guard.remove(tabId); void save(); });
+    chrome.tabs.onRemoved.addListener(tabId => {
+      const lease = leases.get(tabId); lease?.requests.documentLeft(true); lease?.requests.close();
+      leases.delete(tabId); observations.delete(tabId); void guard.remove(tabId); void save();
+    });
+    const networkFilter = { urls: ["http://*/*", "https://*/*"] };
+    chrome.webRequest.onSendHeaders.addListener(details => { leases.get(details.tabId)?.requests.sent(details); }, networkFilter);
+    chrome.webRequest.onHeadersReceived.addListener(details => {
+      const lease = leases.get(details.tabId);
+      lease?.requests.response(details.requestId, { status: details.statusCode });
+      if (lease) observations.set(details.tabId, [...(observations.get(details.tabId) ?? []),
+        { method: details.method, url: details.url, status: details.statusCode, at: Date.now() }].slice(-200));
+    }, networkFilter);
     chrome.webRequest.onErrorOccurred.addListener(details => {
       const lease = leases.get(details.tabId);
+      lease?.requests.response(details.requestId, { error: details.error });
       if (!lease || details.error !== "net::ERR_BLOCKED_BY_CLIENT") return;
       const reason = details.type === "main_frame" && loginReason({ visibleRules: [], url: details.url, sites: lease.sites });
       if (!reason) { lease.error = "请求被本地站点或启动保护阻止，任务已停下"; return; }
@@ -195,11 +211,14 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       }).catch(() => { /* 关页由任务检查点报告。 */ });
     }, { urls: ["http://*/*", "https://*/*"] });
     chrome.webRequest.onCompleted.addListener(details => {
+      leases.get(details.tabId)?.requests.response(details.requestId, { status: details.statusCode });
       if (!leases.has(details.tabId)) return;
       observations.set(details.tabId, [...(observations.get(details.tabId) ?? []), { method: details.method, url: details.url, status: details.statusCode, at: Date.now() }].slice(-200));
     }, { urls: ["http://*/*", "https://*/*"] });
   }
-  return { install, prepare, suspend, finish, settle, assert, observed(tabId, since, request) {
+  return { install, prepare, suspend, finish, settle, assert,
+    receipts: taskId => [...leases.values()].filter(l => l.task.taskId === taskId).flatMap(l => l.requests.receipts()).map(r => ({ ...r, url: redactUrl(r.url) })),
+    observed(tabId, since, request) {
     return !!request && (observations.get(tabId) ?? []).some(r => r.at >= since && r.method === request.method.toUpperCase() && actuatorPattern(request.urlPattern, r.url) && (request.status === undefined || r.status === request.status));
   } };
 }

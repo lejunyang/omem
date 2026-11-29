@@ -21,7 +21,7 @@ input.addEventListener('input',()=>{if(input.value!==tracked){tracked=input.valu
 async function jsonBody(req: IncomingMessage) {
   const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk); return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
-export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number } = {}) {
+export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number } = {}) {
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
   const judges: JudgeInput[] = [];
@@ -69,11 +69,17 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
             .catch(e=>window.errors.push(e.message));
         </script></head><body><h1>项目 A 初始化</h1></body></html>`);
       }
-      if (["/", "/page", "/form"].includes(url.pathname)) {
+      if (url.pathname === "/save-status") return json({ saved: writes.includes("/write/pending") });
+      if (["/", "/page", "/form", "/list"].includes(url.pathname)) {
         if (req.method === "POST") writes.push(url.pathname);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
       }
-      if (url.pathname.startsWith("/write/")) { writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname); return json({ ok: true, value: 1, token: "secret" }); }
+      if (url.pathname.startsWith("/write/")) {
+        writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname);
+        if (options.writeDelayMs) await new Promise(r => setTimeout(r, options.writeDelayMs));
+        if (res.destroyed) return;
+        return json({ ok: true, value: 1, token: "secret" });
+      }
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }

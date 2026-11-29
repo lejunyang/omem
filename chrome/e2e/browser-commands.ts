@@ -1,4 +1,5 @@
 import { bridgeSafetyCommands } from "./bridge-safety-commands.ts";
+import { bridgeDocumentCommands } from "./bridge-document-command.ts";
 import { bridgeRedirectCommands } from "./bridge-redirect-command.ts";
 import { bridgeInitializeCommands } from "./bridge-initialize-command.ts";
 import { realBridgeCommands } from "./bridge-real-browser-command.ts";
@@ -137,6 +138,7 @@ interface PanelHarnessRequest {
 export const browserCommands = {
   ...bridgeBrowserCommands,
   ...bridgeSafetyCommands,
+  ...bridgeDocumentCommands,
   ...bridgeRedirectCommands,
   ...bridgeInitializeCommands,
   ...realBridgeCommands,

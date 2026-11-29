@@ -71,11 +71,21 @@
 
 1. **先判定**：fetch / XHR 在 MAIN world 挂起；原生 submit 事件在隔离世界拦下，程序直接调用 form.submit 也进入判定。每次判定重查名单、CDP、任务期限和当前在场。
 2. **后 Mock**：allow 后才取 Mock 候选并执行；批准绑定任务批次和原截止时间，进入 Mock 与原生发送前重查。延迟透传期间取消、到期、登录接管或开启 CDP 会撤销尚未发送的许可；deny、断线、判定超时使 fetch reject / XHR error，原生表单不导航。被拒的请求不会进入 Mock。
-3. **最后采集**：录制与采样看到页面实际收到的响应，包括 Mock 后的正文。后台 webRequest 仅观察，用于请求 expect；不连接 debugger。
+3. **最后采集**：录制与采样看到页面实际收到的响应，包括 Mock 后的正文。后台 webRequest 观察请求 expect，并在原文档离开后核对已发出的请求；不连接 debugger。
 
 任务内获准的 fetch 写请求禁止自动跳转。非 CDP 无法再次拦截浏览器内部重定向，收到重定向就以原请求 id 和 epoch 报告完成错误，后台核对原文档后再交任务结果；无任务保留页面的 fetch 参数。
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
+
+原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成；旧页先抛出 fetch 错误也保留请求记录。后台用原 documentId、frameId、方法、URL 唯一关联 `onSendHeaders` 的 requestId，再按该编号核对响应头。
+
+| 原文档离开后的结果 | 任务处理 |
+| --- | --- |
+| 唯一关联，收到成功响应头 | 交回网络状态，继续下一步 |
+| 响应头为重定向或 HTTP 错误 | 交回原请求的失败，停下 |
+| 网络错误、同址并发无法唯一对应、2.5 秒内未收到响应头 | 报告“已发出、结果未知”，停下 |
+
+这 2.5 秒仍受原任务期限限制。成功与失败回包都可附 `result.requests`，每条为 `{id,method,url,source:"webRequest",outcome:"response"|"unknown",status?}`，URL 遮盖后返回。`response` 只核对响应头，不代表旧文档收到正文或完成了 Mock 后处理。
 
 pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒）。每 400 毫秒读取待审批；该项消失后携原 askId 和原请求复判，只有 allow 才发。侧边栏回答走现有 asks/answer，不另建审批。
 
