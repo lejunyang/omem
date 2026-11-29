@@ -1,6 +1,6 @@
 # 网页报错诊断
 
-扩展把主文档最近的报错和当前标签页的失败请求留在浏览器里。本人取快照后，侧边栏可以让本人删去无关条目，选「问 omem」「存为原件」或记进当前演示。侧边栏页面待接。
+扩展把主文档最近的报错和当前标签页的失败请求留在浏览器里。本人在侧边栏的「诊断」页看到这一页攒下的条目，去掉无关的，选「问 omem」「存为原件」或记进当前演示。
 
 ## 采集和权限
 
@@ -20,11 +20,21 @@
 
 | 消息 | 侧边栏怎样使用 |
 | --- | --- |
-| `omem-diag:summary { tabId? }` | 从 `summary` 读 `tabId`、`errorCount`、`failedRequestCount`、`late` 和 `missingPermissions: string[]`。两个计数包括当前可见的所有条目 |
-| `omem-diag:snapshot { tabId? }` | 同时返回 `summary` 和 `snapshot: DiagnosticSnapshot`。快照中 `diagnostic: ClipDiagnostic` 是可筛选的材料，`screenshot?: string` 是可视区的 data URL |
+| `omem-diag:summary { tabId? }` | 从 `summary` 读 `tabId`、`errorCount`、`failedRequestCount`、`late`、`siteGranted` 和 `missingPermissions: string[]`。两个计数包括当前可见的所有条目；`siteGranted` 是这个站点有没有持续授权（界面据此显示「授权这个站点」） |
+| `omem-diag:snapshot { tabId?, screenshot? }` | 同时返回 `summary` 和 `snapshot: DiagnosticSnapshot`。快照中 `diagnostic: ClipDiagnostic` 是可筛选的材料，`screenshot?: string` 是可视区的 data URL。`screenshot: false` 时不截图（侧边栏列条目时用，截图占每秒两次的配额） |
 | `omem-diag:changed { tabId }` | 扩展广播变化通知，300 毫秒内合并。收到当前标签页的通知后重读摘要，切换标签页时重新查询 |
 
 把筛选后的快照和 `{ mode, space, text, demo? }` 交给 `buildDiagnosticClip`。截图进入 `images`。本人留空时使用「帮我看看这一页的报错」。演示复用 `clipForDemo` 指定的会话、空间和 `turn: false`。
+
+## 侧边栏「诊断」页
+
+`src/sidepanel/DiagnosticPanel.vue`，数据在 `use-diagnostic.ts`，纯函数在 `src/shared/diagnostic-view.ts`。
+
+- **跟着哪个标签页**：侧边栏所在窗口的当前标签页；当前标签页是扩展自己的页面（侧边栏被当成标签页打开，开发、截图、测试）时用这个窗口里最近看过的网页。切标签页、当前页换了地址、收到这个标签页的 `omem-diag:changed`、权限变了时重读；连续的变化合并成一次（400 毫秒）。
+- **读什么**：摘要一直读（导航角标）；这一页看得见（IntersectionObserver）时读不截图的快照列条目。条目：同一处报错（种类、信息、文件、行列一样）合成一条带次数，失败请求逐条，按时间倒序；分段 全部 / 报错 / 请求 / console 的数按次数算，和角标同一个口径。一屏先列 20 条，更早的折成“还有 N 条更早的 · 展开”。
+- **去掉和撤销**：按 key 记在页面里（报错是种类、信息和位置，请求是时间、方法和地址），换了页（源或路径变了）清空；撤销撤最后一次。发送时重新取一次快照（勾了「带上截图」才截），用 `withoutRemoved` 剔掉去掉的，再交给 `buildDiagnosticClip`。
+- **缺什么说清楚**：`siteGranted` 为假时顶上一条“没授权给扩展：收不到失败的请求，报错只能记到你打开诊断以后的”和「授权这个站点」（`chrome.permissions.request`，侧边栏的点击算用户手势）；连快照都取不到时写“还读不到这一页的报错”。`omem.diagnostic.console` 关着时，列表下面一个开关和一句“开了以后 DevTools 的 Console 里这些消息的来源行会显示成扩展脚本”。
+- **发送**：和「选择」页共用 `use-clip-send.ts`、`SendResult.vue`（问 omem 后轮询回答，存为原件给链接，演示中记进演示）。
 
 ## 代码片段和上限
 
