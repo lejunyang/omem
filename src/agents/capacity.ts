@@ -223,8 +223,9 @@ const downMap = (app: App) => {
   if (!m) { m = new Map(); downs.set(app, m); }
   return m;
 };
-export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" = "backend", ms = DOWN_MS) {
-  downMap(app).set(scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+const queueDownKey = (p: AgentProfile) => `queue:${accountScope(p)}${keyOf(p)}`;
+export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
+  downMap(app).set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -238,7 +239,7 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
     return `${p.id} 刚出故障，15 分钟内排在其他后端之后`;
   }
   if (kind === "queue") {
-    markDown(app, p, why, now, "model");
+    markDown(app, p, why, now, "queue");
     return `${label} 排队太久，15 分钟内排在其他模型之后`;
   }
   let m = strikes.get(app);
@@ -253,7 +254,7 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
-  for (const k of [sourceOf(p), keyOf(p)]) {
+  for (const k of [sourceOf(p), keyOf(p), queueDownKey(p)]) {
     const e = m?.get(k);
     if (e && e.until > now) return e.why;
   }
@@ -262,6 +263,7 @@ export function downReason(app: App, p: AgentProfile, now = Date.now()): string 
 export function clearDown(app: App, p: AgentProfile) {
   downs.get(app)?.delete(sourceOf(p));
   downs.get(app)?.delete(keyOf(p));
+  downs.get(app)?.delete(queueDownKey(p));
   strikes.get(app)?.delete(keyOf(p));
 }
 

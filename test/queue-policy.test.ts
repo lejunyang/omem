@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
-import { acquire, clearOutOfQuota, excluded, excludedReason, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
 import { openAcp, runAcp } from "../src/agents/acp.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { startServer } from "../src/server/http.ts";
@@ -12,6 +12,7 @@ import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/agents/threads.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 
 const fake = (id: string, queued = true) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...(queued ? { FAKE_TRAE: "1", FAKE_QUEUE: "3000" } : {}) }, idleTimeoutMs: 20_000 });
@@ -288,6 +289,40 @@ describe("provider queue policy", () => {
       expect(excluded(app, member)).toBe(true);
     } finally { app.db.close(); }
   });
+
+  it.skipIf(process.platform !== "linux")("isolates queue cooldown by the running account and clears only that account's queue", async () => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const owner = fake("queued"), spare = fake("spare", false);
+    const member = { ...owner, ownAccount: { userId: "member", backend: owner.id, home: app.home, env: {}, hide: [], ro: [] } };
+    app.config.agents.profiles = [member, spare];
+    app.config.agents.default = owner.id;
+    app.config.agents.fallback = [{ profile: spare.id }];
+    app.config.agents.queue = [{ profile: owner.id, maxPosition: 2, dailyAfter: 3 }];
+    // Linux account isolation uses a shell fixture; ACP and account bookkeeping keep the running profile.
+    const bwrap = resolve(app.home, "fake-bwrap");
+    writeFileSync(bwrap, '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', { mode: 0o700 });
+    setSandboxSupportForTests({ ok: true, bwrap });
+    try {
+      expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" })).profileId).toBe(spare.id);
+      expect(downReason(app, member)).toMatch(/排队/);
+      expect(downReason(app, owner)).toBeNull();
+      expect(queueReport(app, member)[0].abandonedToday).toBe(1);
+      owner.env.FAKE_QUEUE = "1";
+      app.config.agents.queue[0].maxPosition = 3;
+      app.config.agents.profiles[0] = owner;
+      expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" })).profileId).toBe(owner.id);
+      expect(downReason(app, member)).toMatch(/排队/);
+      noteFailure(app, owner, "queue", "owner queue");
+      clearDown(app, member);
+      expect(downReason(app, owner)).toBe("owner queue");
+      noteFailure(app, member, "queue", "member queue");
+      clearOutOfQuota(app, "acct:member/queued|m1");
+      expect(downReason(app, member)).toBeNull();
+      expect(downReason(app, owner)).toBe("owner queue");
+      clearOutOfQuota(app, "queued|m1");
+      expect(downReason(app, owner)).toBeNull();
+    } finally { setSandboxSupportForTests(undefined); app.db.close(); }
+  }, 30_000);
 
   it("round-trips complete queue arrays in settings and reports/clears a model through the existing routes", async () => {
     const app = testApp();
