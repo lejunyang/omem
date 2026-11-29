@@ -82,6 +82,10 @@ updated: 2026-11-30
 - **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
 - **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
 - **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
+## 角色整个交给一个 AI 组，组里可以“额度充足才用”和“挑空位多的”（2026-11-30）
+
+从 `src/agents/ai-policy.ts` 的 `profilesFor` 和 `roleGroupProfiles` 读起。`agents.roleGroups`（`src/core/config.ts`）把内置角色对到一个 AI 组：`runner.ts` 的 `resolveRunProfile` 在运行没点名 AI 时取组里现在第一个能用的（模型、强度按组里写的，不再套 `roleModels`），`failoverProfiles` 把组里其余能用的排在角色原来的备选前面；都用不了时照旧用角色自己的后端。组项新加 `quota: ok`（`src/core/ai-policy-schema.ts`）：只在 `quotaPressure` 读到额度且没有压力时可用，可用时排在其他项前面；组新加 `spread`：同样能用的几项按空位数（`limitOf - usedOf`）从多到少排。类别规则（`scopedProfiles`）和运行前选型（`choose-ai.ts`）也按组的 `spread` 排。测试在 `test/ai-policy.test.ts`。
+
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
