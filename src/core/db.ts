@@ -2684,6 +2684,14 @@ export const migrations: readonly string[] = [
    );
    create index browser_watches_url on browser_watches(user_id,url_key,created_at);
    create index browser_watches_rule on browser_watches(rule_id);`,
+  `create table holiday_days (
+     source_key text not null, date text not null, off integer not null check(off in (0,1)),
+     name text, fetched_at text not null, primary key(source_key,date)
+   );
+   create table holiday_fetches (
+     source_key text not null, year integer not null, fetched_at text, count integer not null default 0,
+     attempted_at text not null, error text, primary key(source_key,year)
+   );`,
 ];
 
 export type Db = DatabaseSync;
