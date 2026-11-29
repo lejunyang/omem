@@ -76,7 +76,7 @@ export function createDeviceSimulatorService(deps: Dependencies) {
         await send(tabId, "Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true }, sessionId);
         await send(tabId, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] }, sessionId);
       } catch (error) {
-        void chrome.runtime.sendMessage({ type: "advanced-network:simulator-error", tabId, error: String(error) }).catch(() => undefined);
+        void chrome.runtime.sendMessage({ type: "omem-device:simulator-error", tabId, error: String(error) }).catch(() => undefined);
       } finally {
         // 即使某个实验命令不支持也必须解除暂停，不能让目标网页永久挂起。
         await send(tabId, "Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => undefined);

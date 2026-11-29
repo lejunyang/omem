@@ -3,6 +3,8 @@ import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
 import { createPickService } from "./background/pick-service";
 import { createRecordingService } from "./background/recording-service";
+import { createSidepanelService } from "./background/sidepanel-service";
+import { isSidepanelMessage } from "./shared/sidepanel";
 import {
   CDP_MODE_STORAGE_KEY,
   type CdpMode,
@@ -60,13 +62,13 @@ import {
 
 interface MockMessage {
   type:
-    | "advanced-network:enable-cdp-observer"
-    | "advanced-network:disable-cdp-observer"
-    | "advanced-network:get-initiator"
-    | "advanced-network:get-mock-status"
-    | "advanced-network:set-network-controls"
-    | "advanced-network:sync-mock-rules"
-    | "advanced-network:disable-mock";
+    | "omem-net:enable-cdp-observer"
+    | "omem-net:disable-cdp-observer"
+    | "omem-net:get-initiator"
+    | "omem-mock:get-status"
+    | "omem-net:set-network-controls"
+    | "omem-mock:sync-rules"
+    | "omem-mock:disable";
   tabId: number;
   rules?: MockRule[];
   groups?: MockGroup[];
@@ -141,8 +143,8 @@ interface RawCdpInitiator {
 
 const DEBUGGER_VERSION = "1.3";
 const MOCK_OFFSCREEN_URL = "mock-offscreen.html";
-const FILTER_PRESET_STORAGE_KEY = "advancedNetwork.filterPresets";
-const DEVTOOLS_PANEL_PORT_NAME = "advanced-network-devtools-panel";
+const FILTER_PRESET_STORAGE_KEY = "omem.filterPresets";
+const DEVTOOLS_PANEL_PORT_NAME = "omem-devtools-panel";
 const INACTIVE_ICON_PATHS = iconPaths("inactive");
 const ACTIVE_ICON_PATHS = iconPaths("active");
 const tabRules = new Map<number, MockRule[]>();
@@ -171,6 +173,7 @@ const pickService = createPickService({
   isCdpEnabled: () => cdpMode === "on",
   releaseDebugger: (tabId) => maybeDetachDebugger(tabId)
 });
+const sidepanelService = createSidepanelService();
 // 录制：webRequest、标签页的监听要在 service worker 启动时同步注册。
 const recordingService = createRecordingService();
 recordingService.install();
@@ -193,9 +196,10 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 chrome.permissions.onAdded.addListener(() => void refreshPageHooks());
 chrome.permissions.onRemoved.addListener(() => void refreshPageHooks());
 
-// 侧栏（拾取篮）不随工具栏图标打开：图标仍然打开 popup，侧栏由 popup 按钮或快捷键打开。
+// 侧边栏不随工具栏图标打开：图标仍然打开 popup，侧边栏由 popup 按钮、快捷键或页面里的工具条打开。
 void chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => undefined);
 chrome.commands?.onCommand.addListener((command, tab) => {
+  void sidepanelService.handleCommand(command, tab).catch(() => undefined);
   void pickService.handleCommand(command, tab).catch(() => undefined);
 });
 
@@ -278,7 +282,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   const messageType = (message as { type?: string } | null)?.type;
-  if (messageType === "advanced-network:configure-simulator") {
+  if (messageType === "omem-device:configure-simulator") {
     const config = message as { profile?: unknown; orientation?: unknown };
     void cdpModeReady
       .then(() =>
@@ -293,23 +297,30 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       .catch((error) => sendResponse(toMessageResponse(error)));
     return true;
   }
-  if (messageType === "advanced-network:hook-mocked") {
+  if (messageType === "omem-mock:hook-mocked") {
     const { method, url } = message as { method?: string; url?: string };
     if (typeof sender.tab?.id === "number" && method && url) rememberMockedRequest(sender.tab.id, method, url);
     return false;
   }
-  if (messageType === "advanced-network:hook-run-script") {
+  if (messageType === "omem-mock:hook-run-script") {
     void runHookScript(message as { ruleId?: string; input?: MockScriptInput })
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     return true;
   }
-  if (messageType === "advanced-network:get-cdp-status") {
+  if (messageType === "omem-net:get-cdp-status") {
     void cdpModeReady.then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
     return true;
   }
   if (recordingService.isMessage(message)) {
     void recordingService
+      .handleMessage(message, sender)
+      .then(sendResponse)
+      .catch((error) => sendResponse(toMessageResponse(error)));
+    return true;
+  }
+  if (isSidepanelMessage(message)) {
+    void sidepanelService
       .handleMessage(message, sender)
       .then(sendResponse)
       .catch((error) => sendResponse(toMessageResponse(error)));
@@ -338,7 +349,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
 
   if (isDeviceEmulationRuntimeMessage(message)) {
-    if (message.type === "advanced-network:get-device-emulation-state") {
+    if (message.type === "omem-device:get-state") {
       sendResponse({
         ok: true,
         state: tabDeviceEmulations.get(message.tabId) ?? null
@@ -382,7 +393,7 @@ chrome.debugger.onDetach.addListener((source) => {
     attachedTabs.delete(source.tabId);
     tabDeviceEmulations.delete(source.tabId);
     if (simulatorService.has(source.tabId)) {
-      void chrome.runtime.sendMessage({ type: "advanced-network:simulator-error", tabId: source.tabId, error: "模拟连接已断开，请点击应用并载入重新连接。" }).catch(() => undefined);
+      void chrome.runtime.sendMessage({ type: "omem-device:simulator-error", tabId: source.tabId, error: "模拟连接已断开，请点击应用并载入重新连接。" }).catch(() => undefined);
     }
     simulatorService.clear(source.tabId);
     clearDeviceEmulationReplayTimer(source.tabId);
@@ -395,14 +406,14 @@ chrome.cookies.onChanged.addListener((changeInfo) => {
 });
 
 async function handleMessage(message: MockMessage): Promise<MessageResponse> {
-  if (message.type === "advanced-network:disable-mock") {
+  if (message.type === "omem-mock:disable") {
     tabRules.delete(message.tabId);
     await maybeDetachDebugger(message.tabId);
     return { ok: true };
   }
 
   await cdpModeReady;
-  if (message.type === "advanced-network:enable-cdp-observer") {
+  if (message.type === "omem-net:enable-cdp-observer") {
     // 不用 CDP 时调用栈由页面钩子记录，这里什么都不连。
     if (cdpMode !== "on") return { ok: true, mode: "hook" };
     observedTabs.add(message.tabId);
@@ -411,20 +422,20 @@ async function handleMessage(message: MockMessage): Promise<MessageResponse> {
     return { ok: true, mode: "cdp" };
   }
 
-  if (message.type === "advanced-network:disable-cdp-observer") {
+  if (message.type === "omem-net:disable-cdp-observer") {
     observedTabs.delete(message.tabId);
     await maybeDetachDebugger(message.tabId);
     return { ok: true };
   }
 
-  if (message.type === "advanced-network:get-initiator") {
+  if (message.type === "omem-net:get-initiator") {
     return {
       ok: true,
       initiator: tabInitiators.get(message.tabId)?.get(requestKey(message.method ?? "", message.url ?? ""))
     };
   }
 
-  if (message.type === "advanced-network:get-mock-status") {
+  if (message.type === "omem-mock:get-status") {
     return {
       ok: true,
       mocked: tabMockedRequests
@@ -433,7 +444,7 @@ async function handleMessage(message: MockMessage): Promise<MessageResponse> {
     };
   }
 
-  if (message.type === "advanced-network:set-network-controls") {
+  if (message.type === "omem-net:set-network-controls") {
     const controls = normalizeNetworkControlSettings(message.controls);
     if (cdpMode !== "on") {
       // 关闭时不记下这些设置：否则之后开启 CDP、做完别的事（如整页截图）也会因为它们一直连着调试器。
@@ -448,7 +459,7 @@ async function handleMessage(message: MockMessage): Promise<MessageResponse> {
     return { ok: true };
   }
 
-  if (message.type === "advanced-network:sync-mock-rules") {
+  if (message.type === "omem-mock:sync-rules") {
     const rules = normalizeMockRules(message.rules).filter((rule) => rule.enabled);
     const groups = normalizeMockGroups(message.groups);
     tabRules.set(message.tabId, rules);
@@ -478,14 +489,14 @@ async function handleMessage(message: MockMessage): Promise<MessageResponse> {
 async function handleDeviceEmulationMessage(
   message: DeviceEmulationMessage
 ): Promise<DeviceEmulationMessageResponse> {
-  if (message.type === "advanced-network:get-device-emulation-state") {
+  if (message.type === "omem-device:get-state") {
     return {
       ok: true,
       state: tabDeviceEmulations.get(message.tabId) ?? null
     };
   }
 
-  if (message.type === "advanced-network:set-device-emulation") {
+  if (message.type === "omem-device:set") {
     const profile = normalizeDeviceProfile(message.profile);
     if (!profile) {
       return { ok: false, error: "设备配置无效，无法启用模拟。" };
@@ -511,7 +522,7 @@ async function handleDeviceEmulationMessage(
     };
   }
 
-  if (message.type === "advanced-network:refresh-device-emulation") {
+  if (message.type === "omem-device:refresh") {
     const state = tabDeviceEmulations.get(message.tabId);
     if (!state) {
       return { ok: true, state: null };
@@ -525,7 +536,7 @@ async function handleDeviceEmulationMessage(
     return { ok: true, state: nextState };
   }
 
-  if (message.type === "advanced-network:device-viewport-changed") {
+  if (message.type === "omem-device:viewport-changed") {
     // DevTools 分界线拖动和 dock 开关不会触发 windows.onBoundsChanged，只能由面板侧 inspectedWindow 轮询发现。
     if (tabDeviceEmulations.has(message.tabId)) {
       scheduleDeviceEmulationReplay(message.tabId, 180);
@@ -533,7 +544,7 @@ async function handleDeviceEmulationMessage(
     return { ok: true, state: tabDeviceEmulations.get(message.tabId) ?? null };
   }
 
-  if (message.type === "advanced-network:disable-device-emulation") {
+  if (message.type === "omem-device:disable") {
     const uaRecoveryRequired = await disableDeviceEmulation(message.tabId);
     return {
       ok: true,
@@ -552,13 +563,13 @@ function isMockMessage(value: unknown): value is MockMessage {
 
   const type = (value as { type?: unknown }).type;
   return (
-    type === "advanced-network:enable-cdp-observer" ||
-    type === "advanced-network:disable-cdp-observer" ||
-    type === "advanced-network:get-initiator" ||
-    type === "advanced-network:get-mock-status" ||
-    type === "advanced-network:set-network-controls" ||
-    type === "advanced-network:sync-mock-rules" ||
-    type === "advanced-network:disable-mock"
+    type === "omem-net:enable-cdp-observer" ||
+    type === "omem-net:disable-cdp-observer" ||
+    type === "omem-net:get-initiator" ||
+    type === "omem-mock:get-status" ||
+    type === "omem-net:set-network-controls" ||
+    type === "omem-mock:sync-rules" ||
+    type === "omem-mock:disable"
   );
 }
 
@@ -569,11 +580,11 @@ function isDeviceEmulationRuntimeMessage(value: unknown): value is DeviceEmulati
   }
   const type = (value as { type?: unknown }).type;
   return (
-    type === "advanced-network:get-device-emulation-state" ||
-    type === "advanced-network:set-device-emulation" ||
-    type === "advanced-network:disable-device-emulation" ||
-    type === "advanced-network:refresh-device-emulation" ||
-    type === "advanced-network:device-viewport-changed"
+    type === "omem-device:get-state" ||
+    type === "omem-device:set" ||
+    type === "omem-device:disable" ||
+    type === "omem-device:refresh" ||
+    type === "omem-device:viewport-changed"
   );
 }
 
@@ -741,7 +752,7 @@ function handleDevToolsPanelPort(port: chrome.runtime.Port): void {
   let tabId: number | null = null;
   const handleMessage = (message: unknown): void => {
     const candidate = message as { type?: unknown; tabId?: unknown };
-    if (candidate.type !== "advanced-network:devtools-panel-connected" || typeof candidate.tabId !== "number") {
+    if (candidate.type !== "omem-net:devtools-panel-connected" || typeof candidate.tabId !== "number") {
       return;
     }
     tabId = candidate.tabId;
@@ -873,7 +884,7 @@ async function runMockScript(rule: MockRule, input: MockScriptInput): Promise<Mo
   await ensureMockOffscreenDocument();
 
   const response = (await chrome.runtime.sendMessage({
-    type: "advanced-network:run-mock-script",
+    type: "omem-mock:run-script",
     id: crypto.randomUUID(),
     script: rule.script,
     input
@@ -899,7 +910,7 @@ async function ensureMockOffscreenDocument(): Promise<void> {
     .createDocument({
       url: MOCK_OFFSCREEN_URL,
       reasons: [chrome.offscreen.Reason.IFRAME_SCRIPTING],
-      justification: "Run Advanced Network mock scripts in an isolated sandbox iframe."
+      justification: "Run omem mock scripts in an isolated sandbox iframe."
     })
     .finally(() => {
       creatingOffscreenDocument = null;
@@ -1118,10 +1129,10 @@ function isDebuggerUnavailableMessage(message: string): boolean {
 function debuggerRecoveryHint(message: string): string {
   const normalized = message.toLowerCase();
   if (normalized.includes("another debugger")) {
-    return "请关闭其他正在调试该页面的工具或扩展，然后切回「高级网络」面板重试。";
+    return "请关闭其他正在调试该页面的工具或扩展，然后切回 DevTools 的「omem」面板重试。";
   }
 
-  return "请在 chrome://extensions 重新加载「高级网络」扩展，刷新被检查页面，重新打开 DevTools；Chrome 出现调试器访问提示时选择「允许」。";
+  return "请在 chrome://extensions 重新加载「omem 助手」扩展，刷新被检查页面，重新打开 DevTools；Chrome 出现调试器访问提示时选择「允许」。";
 }
 
 async function detachAllDebuggers(): Promise<void> {

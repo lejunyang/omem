@@ -1,4 +1,4 @@
-// 拾取界面的样式，放进 Shadow DOM。颜色与扩展其他界面一致（omem 的 token），不跟随页面主题，保证在任何页面上都看得清。
+// 页面上「选择」界面（工具条、样式卡、提示）的样式，放进 Shadow DOM。颜色与扩展其他界面一致（omem 的 token），不跟随页面主题，保证在任何页面上都看得清。
 export const OVERLAY_CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }

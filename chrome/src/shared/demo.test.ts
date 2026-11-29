@@ -41,7 +41,7 @@ describe("演示的状态", () => {
     expect(demoElapsed("不是时间", start)).toBe("00:00");
     expect(demoAbout(normalizeDemo(raw)!)).toBe("关注「值班群」");
     expect(demoAbout({ context: null, item: { id: "i1", title: "商户 B 退款权限" } })).toBe("事项「商户 B 退款权限」");
-    expect(demoCountsText(normalizeDemo(raw)!)).toBe("录制 2 · 拾取 2");
+    expect(demoCountsText(normalizeDemo(raw)!)).toBe("录制 2 · 选中 2");
     expect(demoCountsText({ entries: { recording: 0, pick: 0, lark: 0, remote: 0 } })).toBe("还没有记下东西");
   });
 
@@ -59,7 +59,7 @@ describe("演示的状态", () => {
     expect(parseDemoTarget("context:")).toEqual({});
   });
 
-  it("演示中拾取发到演示的对话、不起一轮，截图存进演示的空间；不在演示中原样发", () => {
+  it("演示中在页面上选的内容发到演示的对话、不起一轮，截图存进演示的空间；不在演示中原样发", () => {
     const clip = { mode: "source" as const, space: "personal", title: "t", text: "x", pageUrl: "", images: [] };
     expect(clipForDemo(clip, null)).toBe(clip);
     expect(clipForDemo(clip, { conversationId: "c1", spaceId: "proj-a" })).toEqual({ ...clip, mode: "ask", space: "proj-a", conversationId: "c1", turn: false });

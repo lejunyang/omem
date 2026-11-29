@@ -2,7 +2,7 @@ import { cropBox, MAX_CANVAS_SIDE, type PickRecord, pickTitle } from "../shared/
 import { isPickMessageType, type PickCommitPayload, type PickMessage, type PickResponse, type PickStartMode } from "../shared/pick-messages";
 import { addPickRecord, broadcastPickChanged } from "../shared/pick-store";
 
-// 拾取的后台部分：注入页面界面、截图（captureVisibleTab 或 CDP）、裁剪 / 拼接、存进 IndexedDB。
+// 「选择」（代码里叫 pick）的后台部分：注入页面界面、截图（captureVisibleTab 或 CDP）、裁剪 / 拼接、存进 IndexedDB。
 
 interface Dependencies {
   attachDebugger: (tabId: number) => Promise<void>;
@@ -18,7 +18,6 @@ const CAPTURE_INTERVAL_MS = 560;
 const THUMB_WIDTH = 360;
 
 export const PICK_COMMAND_ELEMENT = "pick-element";
-export const PICK_COMMAND_BASKET = "open-pick-basket";
 
 export function createPickService(deps: Dependencies) {
   const frames = new Map<number, Array<{ scrollY: number; dataUrl: string }>>();
@@ -34,7 +33,7 @@ export function createPickService(deps: Dependencies) {
   async function start(mode: PickStartMode, tabId?: number): Promise<PickResponse> {
     const tab = typeof tabId === "number" ? await chrome.tabs.get(tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
     if (typeof tab?.id !== "number") return { ok: false, error: "没有找到当前标签页。" };
-    if (tab.url && !/^(https?|file):/.test(tab.url)) return { ok: false, error: "浏览器内置页面和扩展商店不能拾取。" };
+    if (tab.url && !/^(https?|file):/.test(tab.url)) return { ok: false, error: "浏览器内置页面和扩展商店里不能选择元素和截图。" };
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [OVERLAY_FILE] });
       await chrome.scripting.executeScript({
@@ -107,15 +106,6 @@ export function createPickService(deps: Dependencies) {
     switch (message.type) {
       case "omem-pick:start":
         return start(message.mode, message.tabId);
-      case "omem-pick:open-basket": {
-        const windowId = message.windowId ?? sender.tab?.windowId;
-        if (typeof windowId !== "number") return { ok: false, error: "没有找到窗口。" };
-        // 需要用户手势：从页面里的按钮转过来时可能被拒，界面会提示改用快捷键。
-        return chrome.sidePanel.open({ windowId }).then(
-          () => ({ ok: true }),
-          (error: unknown) => ({ ok: false, error: String(error) })
-        );
-      }
       case "omem-pick:grab-begin":
         if (typeof sender.tab?.id === "number") frames.set(sender.tab.id, []);
         return { ok: true, cdp: deps.isCdpEnabled() };
@@ -129,15 +119,11 @@ export function createPickService(deps: Dependencies) {
       case "omem-pick:commit":
         return commit(message.payload, sender);
       default:
-        return { ok: false, error: "未知的拾取消息。" };
+        return { ok: false, error: "未知的选择消息。" };
     }
   }
 
   async function handleCommand(command: string, tab?: chrome.tabs.Tab): Promise<void> {
-    if (command === PICK_COMMAND_BASKET && typeof tab?.windowId === "number") {
-      await chrome.sidePanel.open({ windowId: tab.windowId });
-      return;
-    }
     if (command === PICK_COMMAND_ELEMENT) await start("element", tab?.id);
   }
 

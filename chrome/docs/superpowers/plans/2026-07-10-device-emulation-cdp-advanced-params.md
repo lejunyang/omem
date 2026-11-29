@@ -4,7 +4,7 @@
 
 **Goal:** 恢复设备模拟默认稳定行为，并在设备模拟面板暴露 `Emulation.setDeviceMetricsOverride` 官方高级参数供手动调试。
 
-**Architecture:** `src/shared/device-emulation.ts` 继续负责设备配置模型、normalizer 和 CDP 参数转换；高级参数作为 `DeviceProfile` 的可选调试配置持久化到 `advancedNetwork.deviceProfiles`。`DeviceEmulationPanel.vue` 增加折叠式“CDP 高级参数”区，所有实验参数都必须显式启用才会下发。
+**Architecture:** `src/shared/device-emulation.ts` 继续负责设备配置模型、normalizer 和 CDP 参数转换；高级参数作为 `DeviceProfile` 的可选调试配置持久化到 `omem.deviceProfiles`。`DeviceEmulationPanel.vue` 增加折叠式“CDP 高级参数”区，所有实验参数都必须显式启用才会下发。
 
 **Tech Stack:** Chrome Extension MV3、Chrome DevTools Protocol `Emulation.setDeviceMetricsOverride`、Vue 3、TypeScript、Vitest、Vitest Browser Mode。
 
