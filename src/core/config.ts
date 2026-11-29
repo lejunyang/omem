@@ -749,7 +749,12 @@ export const configSchema = z.object({
    * move what it judged to belong to a business space (off: its judgement waits for the owner);
    * `nightly` caps how many sources the nightly check hands it again.
    */
-  archive: z.object({ autoMove: z.boolean().default(true), nightly: z.number().int().min(0).max(500).default(60) }).default({ autoMove: true, nightly: 60 }),
+  archive: z.object({
+    autoMove: z.boolean().default(true),
+    nightly: z.number().int().min(0).max(500).default(60),
+    /** Members' Feishu documents are filed into the team spaces they may capture into (sources/member-homing.ts); each member can turn their own off. */
+    members: z.boolean().default(true),
+  }).default({ autoMove: true, nightly: 60, members: true }),
   /**
    * Commands an agent's processes may not run unchecked (docs/v2/command-gate.md): a wrapper of the
    * same name in front of PATH asks omem first. Only the owner changes this (PUT /api/security/command-rules).

@@ -6,10 +6,11 @@ import { studyBrief } from "./study-brief.ts";
 import { labelReplies, replyLine } from "./reply-outcomes.ts";
 import { releaseLater } from "../core/notify.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../core/notify-outcome.ts";
-import { canWrite, OWNER, scopeFor } from "../core/users.ts";
+import { canWrite, OWNER, scopeFor, userName } from "../core/users.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../sources/attention.ts";
 import { can } from "../auth/permissions.ts";
 import { sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
+import { memberOfSpace, teamSpacesFor } from "../sources/member-homing.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../sources/homing.ts";
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
@@ -619,7 +620,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
 
 registerHandler("archive", async ctx => {
   const ids = (ctx.run.input.sourceIds ?? []) as string[];
-  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string }[] = [];
+  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; member?: string; stay?: string; allowed?: string[] }[] = [];
   let completed = false;
   try {
     for (const id of ids) {
@@ -643,7 +644,9 @@ registerHandler("archive", async ctx => {
           continue;
         }
         const again = previousJudgement(ctx.app, id);
-        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}) });
+        // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
+        const member = memberOfSpace(ctx.app, s.spaceId);
+        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
       } catch (error) {
         run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
         ctx.event("status", { text: `原件 ${id} 暂未归档：${(error as Error).message}` });
@@ -657,7 +660,7 @@ registerHandler("archive", async ctx => {
       if (Object.keys(e).length) c.evidence = e;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些原件的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因）：${JSON.stringify(candidates)}`, null);
+    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些原件的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, null);
     completed = true;
     return { summary: r.text.trim() };
   } finally {

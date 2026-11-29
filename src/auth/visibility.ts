@@ -128,6 +128,24 @@ export async function sourceReadable(app: App, userId: string, sourceId: string)
   return askFeishu(app, userId, rowOf(app, sourceId)!);
 }
 
+/**
+ * What Feishu says about this person viewing the document, whatever the space's setting: true or
+ * false (kept a day), null when it cannot be asked — not a Feishu document, no connection, a failed
+ * call. For deciding whether a member's document may become a team's (sources/member-homing.ts).
+ */
+export async function feishuMayView(app: App, userId: string, sourceId: string): Promise<boolean | null> {
+  const r = rowOf(app, sourceId);
+  if (!r || !docToken(r)) return null;
+  const kept = () => one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
+  const fresh = (c: ReturnType<typeof kept>) => !!c && Date.now() - Date.parse(c.checked_at) < DAY_MS;
+  const before = kept();
+  if (fresh(before)) return !!before!.allowed;
+  if (await askFeishu(app, userId, r)) return true;
+  // “No” leaves an answer behind; “could not ask” does not.
+  const after = kept();
+  return fresh(after) ? !!after!.allowed : null;
+}
+
 export async function requireReadable(app: App, userId: string, sourceId: string) {
   if (!(await sourceReadable(app, userId, sourceId))) throw new HttpError(403, "这份原件只对部分人开放（受限，或要你在飞书里有阅读权限）");
 }
