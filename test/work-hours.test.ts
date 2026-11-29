@@ -1,3 +1,10 @@
+import Fastify from "fastify";
+import { checkRoute } from "../src/auth/routes.ts";
+import { changedSettings, settingsView } from "../src/auth/settings-sections.ts";
+import { createUser } from "../src/core/users.ts";
+import { registerWorkHoursRoutes } from "../src/core/work-hours-http.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { HttpError } from "../src/core/util.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +18,49 @@ import type { App } from "../src/core/app.ts";
 const apps: App[] = [];
 const fixture = () => { const app = testApp(); app.config.timezone = "Asia/Shanghai"; apps.push(app); return app; };
 const hour = 3600_000;
+describe("工作时间接口", () => {
+  async function api(app: App) {
+    createUser(app, { id: "reader", name: "只读者" }); createUser(app, { id: "ordinary", name: "成员" });
+    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('reader','settings.assistant.view','global','','allow','2026-11-29','owner','2026-11-29')");
+    const server = Fastify();
+    server.addHook("preHandler", req => checkRoute(app, req, String(req.headers["x-test-user"] ?? "owner")));
+    server.setErrorHandler((e, _req, reply) => reply.status(e instanceof HttpError ? e.status : 500).send({ error: e instanceof Error ? e.message : String(e) }));
+    registerWorkHoursRoutes(server, app, async () => '{"days":[]}');
+    return server;
+  }
+  it("读给能看助手设置的人，保存和刷新仅本人；普通设置写入也不能绕过", async () => {
+    const app = fixture(), server = await api(app);
+    try {
+      for (const url of ["/api/work-hours", "/api/work-hours/days?calendar=duty&year=2026"]) {
+        expect((await server.inject({ url, headers: { "x-test-user": "reader" } })).statusCode).toBe(200);
+        expect((await server.inject({ url, headers: { "x-test-user": "ordinary" } })).statusCode).toBe(403);
+      }
+      const preview = { calendar: "duty", from: "2026-11-27T10:00:00+08:00", to: "2026-11-27T21:00:00+08:00" };
+      const p = await server.inject({ method: "POST", url: "/api/work-hours/preview", headers: { "x-test-user": "reader" }, payload: preview });
+      expect(p.statusCode).toBe(200); expect(p.json().workedMs).toBe(8 * hour);
+      expect((await server.inject({ method: "POST", url: "/api/work-hours/preview", headers: { "x-test-user": "ordinary" }, payload: preview })).statusCode).toBe(403);
+      for (const method of ["PUT", "POST"] as const) expect((await server.inject({ method, url: method === "PUT" ? "/api/work-hours" : "/api/work-hours/refresh", headers: { "x-test-user": "reader" }, payload: method === "PUT" ? defaultWorkHours() : { calendar: "duty" } })).statusCode).toBe(403);
+      const settings = structuredClone(app.config); settings.workHours.calendars[0].name = "改名";
+      expect(() => changedSettings(app.config, settings, () => true, false)).toThrow("权限");
+      expect(settingsView(app.config, s => s === "assistant", false).workHours).toEqual(app.config.workHours);
+      const saved = await server.inject({ method: "PUT", url: "/api/work-hours", payload: { ...defaultWorkHours(), default: "natural" } });
+      expect(saved.statusCode).toBe(200); expect(loadConfig(app.home).workHours.default).toBe("natural");
+      const refreshed = await server.inject({ method: "POST", url: "/api/work-hours/refresh", payload: { calendar: "duty" } });
+      expect(refreshed.statusCode).toBe(200); expect(refreshed.json().refresh[0].sources[0].count).toBe(0);
+    } finally { await server.close(); }
+  });
+  it("接口拒绝非法输入，年度明细返回手动来源，每日任务默认开启", async () => {
+    const app = fixture(), server = await api(app);
+    try {
+      for (const payload of [{ calendar: "duty", from: "2026-11-27T10:00:00", to: "2026-11-27T21:00:00Z" }, { calendar: "absent", from: "2026-11-27T10:00:00Z", to: "2026-11-27T21:00:00Z" }]) expect((await server.inject({ method: "POST", url: "/api/work-hours/preview", payload })).statusCode).toBe(400);
+      expect((await server.inject({ method: "PUT", url: "/api/work-hours", payload: { default: "bad", calendars: [] } })).statusCode).toBe(400);
+      expect((await server.inject({ url: "/api/work-hours/days?calendar=duty&year=bad" })).statusCode).toBe(400);
+      app.config.workHours.calendars[0].holidays.add = ["2026-11-27"];
+      expect((await server.inject({ url: "/api/work-hours/days?calendar=duty&year=2026" })).json().days).toEqual([{ date: "2026-11-27", off: true, name: null, sources: ["manual:add"] }]);
+      ensureDefaultSchedules(app); expect(listSchedules(app).find(s => s.kind === "holiday-refresh")).toMatchObject({ enabled: true, cron: "0 1 * * *" });
+    } finally { await server.close(); }
+  });
+});
 describe("节假日来源和刷新", () => {
   it("解析 holiday-cn 放假和调休、list 和 Nager 样例", () => {
     const source = defaultWorkHours().calendars[0].holidays.sources[0];
@@ -43,6 +93,20 @@ describe("节假日来源和刷新", () => {
     expect(breakdown(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")[0].missingSources).toEqual([]);
     await refreshHolidays(app, "duty", async () => '{"days":[]}', at);
     expect(workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")).toBe(8 * hour);
+  });
+  it("list、ICS、Nager 的刷新结果进入工作用时和年度明细", async () => {
+    const app = fixture(), c = app.config.workHours.calendars[0], at = new Date("2026-11-29T00:00:00Z");
+    const cases = [
+      { source: { kind: "json" as const, url: "https://example.com/days", format: "list" as const }, text: '[{"date":"2026-11-27","off":true},{"date":"2026-11-28","off":false}]', total: 8 * hour },
+      { source: { kind: "ics" as const, url: "https://example.com/days.ics" }, text: "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20261127\nEND:VEVENT\nEND:VCALENDAR", total: 0 },
+      { source: { kind: "nager" as const, country: "US" }, text: '[{"date":"2026-11-27","name":"Public holiday"}]', total: 0 },
+    ];
+    for (const sample of cases) {
+      c.holidays.sources = [sample.source];
+      await refreshHolidays(app, "duty", async () => sample.text, at);
+      expect(workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-28T21:00:00+08:00")).toBe(sample.total);
+      expect(calendarDays(app, "duty", 2026)[0]).toMatchObject({ date: "2026-11-27", off: true, sources: [sourceKey(sample.source)] });
+    }
   });
   it("首次抓取失败标缺来源并按星期算；同来源并发只请求一次", async () => {
     const app = fixture(), at = new Date("2026-11-29T00:00:00Z");
