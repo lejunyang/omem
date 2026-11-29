@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 成员借用本人登录时的命令和登录引导（2026-11-29）
+
+- **沙箱里借用本人 AI 登录的成员运行**：后端不能按成员隔离（这一轮借本人的 AI 登录、在本人沙箱里跑）时，带登录的命令只能经执行器，执行器要求命令身份和运行身份一致，声明为只读的命令一直被拒（d42 起）。现在打开“本人的登录兜底”时，宿主用本人的登录跑完再交回（`credentialExecution` 的 `executor` 参数，即垫片要了执行器流）；其余命令的拒绝原因说清是“借的只是 AI 登录”（`command-executor.ts`）。
+- **本人的登录也没权限**：兜底跑出来是 denied 时，把申请链接发给发起人（`inviteCredential` 的 `ownerDenied`，他没登录时说明登录链接另发），运行事件里的说明告诉 Agent 要把没查到的和要申请什么告诉对方。
+- **提醒成员登录自己的 AI 账号**：`recordIsolation` 遇到成员借用本人登录的后端时调 `remindOwnAiLogin`（每人每个后端每天一次）：插件凭据供给这个后端的，直接发起那份凭据的登录；否则通知指到 账号 → 我的 AI 账号（kv 键 `ai-login-reminded:<成员>:<后端>`）。
+- **测试**：`credential-execution.test.ts` 两条（沙箱运行兜底、本人也没权限），`agent-accounts.test.ts` 一条（提醒每天一次、本人和已登录的不提醒）。
+
 ## Chrome 扩展的 Mock 新界面（2026-11-29）
 
 - **侧边栏「Mock」页**（`chrome/src/sidepanel/MockPanel.vue`，页面 id `mock`）：这个标签页的总开关、用哪个集、复制复现链接；场景卡（场景、维度胶囊、开关胶囊、流程小段、临时覆盖）、命中记录、“把这一页现在的接口存成一个场景”（`MockSampleCard.vue`，存进当前集或新建集）；底部“和助手说”（`use-mock-assist.ts`：按集分对话，提议经后台转来的 `omem-mock:changed` 事件认出，改动卡的试试 / 存下来 / 不要，409 让助手在新版本上重交）。页面看得见时开采样。

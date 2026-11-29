@@ -166,8 +166,15 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
   }
   const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason: "发起人的登录查不到，用本人的登录兜底", text, audited: "credentials.command" });
   if (!ran || ran === "unavailable") return { execution: last, notice: `无法在${userName(app, OWNER)}的环境中执行此命令` };
-  if (!ran.aborted) await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
-  return { execution: ran.execution, notice: text };
+  if (ran.aborted) return { execution: ran.execution, notice: text };
+  const outcome: { reason?: string; applyUrl?: string | null } =
+    await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
+  if (outcome.reason !== "denied") return { execution: ran.execution, notice: text };
+  // The owner's login has no access either: the requester is told where to apply with his own account.
+  const url = outcome.applyUrl ?? null;
+  if (url) inviteCredential(app, requester, method, "denied", { command: display, applyUrl: url, covered: false, ownerDenied: true, loggedIn: reason === "denied" });
+  return { execution: ran.execution, notice: `${text}${userName(app, OWNER)}的${method.name}也没有这个资源的权限` +
+    (url ? `；已把申请链接发给${name}，他用自己的${method.name}登录后去申请` : "，资源服务没有给申请链接") + "。把没查到的和要申请什么告诉对方。" };
 }
 
 /**
