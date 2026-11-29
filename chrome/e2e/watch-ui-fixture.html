@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>示例商城 · 退款管理</title>
+<style>
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #f3f5f9; color: #1d2433; }
+  main { max-width: 900px; margin: 0 auto; padding: 72px 24px 24px; }
+  .cards { display: flex; gap: 16px; }
+  .card { flex: 1; padding: 16px; border-radius: 8px; background: #fff; }
+  .card h2 { margin: 0 0 6px; font-size: 13px; color: #667085; font-weight: 500; }
+  .card p { margin: 0; font-size: 24px; font-weight: 600; }
+</style>
+<main>
+  <h1>退款管理</h1>
+  <div class="cards">
+    <section class="card" id="watch-area"><h2>待处理</h2></section>
+    <section class="card" id="other"><h2>今日退款</h2><p>¥ 12,486.50</p></section>
+  </div>
+</main>
+<script>
+  // 要盯的那一块从测试服务取：文字和 id 都可以换（换 id 模拟页面改版、旧的定位失效）；text 为 null 时不渲染
+  fetch("/fixture/state").then((response) => response.json()).then(({ text, id }) => {
+    if (text === null) return;
+    const value = document.createElement("p");
+    value.id = id;
+    value.textContent = text;
+    document.querySelector("#watch-area").append(value);
+  });
+</script>
+</html>

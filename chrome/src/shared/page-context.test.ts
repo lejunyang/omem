@@ -85,7 +85,7 @@ const sample = {
     { id: "site-sources", total: 3, items: [{ type: "source", id: "s-2", title: "订单说明", kind: "note", spaceId: "project-a", updatedAt: "2026-11-28T00:00:00Z" }] },
     { id: "wiki", total: 1, items: [{ type: "page", id: "project-a/refund/guide", slug: "refund/guide", title: "退款指南", spaceId: "project-a" }] },
     { id: "related", total: 2, items: [{ type: "memory", id: "m-1", ref: "mem:m-1", title: "退款约定", spaceId: "project-a", snippet: "退款前核对订单状态。" }] },
-    { id: "watches", total: 1, items: [{ type: "watch", id: "w-1" }] },
+    { id: "actions", total: 1, items: [{ type: "action", id: "a-1" }] },
     { id: "skills", total: 2, items: [{ type: "skill", name: "refund-guide", description: "查询订单并核对退款状态。" }, { type: "skill" }] }
   ]
 };
@@ -120,6 +120,23 @@ describe("接口返回", () => {
     expect(pageContextHash({ type: "page", id: "x", slug: "退款/第 2 步", title: "", spaceId: "项目 A" })).toBe("/wiki/%E9%A1%B9%E7%9B%AE%20A/%E9%80%80%E6%AC%BE/%E7%AC%AC%202%20%E6%AD%A5");
     expect(pageContextHash(related.items[0])).toBe("/memory");
     expect(pageContextHash(skills.items[0])).toBe("/agents?tab=skills&name=refund-guide");
+  });
+
+  it("盯住任务一组：认得，链到规则页；不算进那一行的计数（盯住的数以本地为准）", () => {
+    const result = normalizePageContext({
+      groups: [
+        ...sample.groups,
+        { id: "watches", total: 2, items: [{ type: "watch", id: "w-1", title: "订单状态", label: "订单状态", state: "ok", paused: false, ruleId: "rule 1", lastChangedAt: "2026-11-29T12:00:00.000Z" }, { type: "watch" }] }
+      ]
+    });
+    const watches = result.groups.find((group) => group.id === "watches")!;
+    expect(watches.items).toEqual([{ type: "watch", id: "w-1", title: "订单状态", state: "ok", paused: false, ruleId: "rule 1", lastChangedAt: "2026-11-29T12:00:00.000Z" }]);
+    expect(pageContextHash(watches.items[0])).toBe("/rules?id=rule%201");
+    expect(pageContextCounts(result)).toEqual([
+      { n: 4, label: "原件" },
+      { n: 1, label: "Wiki" },
+      { n: 2, label: "技能" }
+    ]);
   });
 });
 
