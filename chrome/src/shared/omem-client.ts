@@ -119,6 +119,7 @@ export interface OmemPeer {
 // ---------- 发送 ----------
 
 export interface ClipRequest {
+  browser?: { id: string; tabId: number; url: string; title: string };
   mode: "ask" | "source";
   space: string;
   title: string;
