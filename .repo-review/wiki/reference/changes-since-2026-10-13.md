@@ -27,7 +27,7 @@ updated: 2026-11-29
 ## 本人浏览器的服务端通道与审批（2026-11-29）
 
 - **运行与工具**：从 `src/remote/browser-bridge.ts` 看轮询、按页排队与运行取消。`browser-tools.ts` 将本轮提问的标签页作为默认目标。
-- **写请求**：从 `browser-bridge-gate.ts` 看飞书排除、在场心跳和审计。审批使用原有操作规则与卡片，按 askId 核销。扩展所需字段在 `docs/v2/browser-extension.md` 第三节。
+- **写请求**：从 `browser-bridge-gate.ts` 看飞书排除、在场心跳和审计。扩展和宿主共用的排除名单包含飞书公共后缀和租户主机。租户主机与知识库链接共用 `knowledgeOrigin`，先取配置，再按已采集文档推断。审批使用原有操作规则与卡片，按 askId 核销。扩展所需字段在 `docs/v2/browser-extension.md` 第三节。
 
 ## Chrome 录制补采状态回包前的首屏 fetch（2026-11-29）
 
