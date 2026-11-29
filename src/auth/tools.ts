@@ -8,6 +8,7 @@ import { can, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.
 const toolCapabilities: Record<string, ToolCapability> = {
   // Asking a member for the owner (items/member-progress.ts): only the owner's runs, the handler checks again.
   ask_member_progress: "owner",
+  propose_mock_change: "sources.edit", link_site: "owner",
   add_users: "owner", attention_rules: "owner", save_flow: "owner", lark_invite: "owner",
   lark_read: "connector.use", lark_doc_authorize: "owner",
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "owner",
