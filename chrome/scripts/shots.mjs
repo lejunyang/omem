@@ -1,5 +1,8 @@
 // 改界面后截图并检查溢出：侧边栏（加载真实构建，320 和 400 宽，几种状态）、组件一览（src/ui-gallery.html）、
+// 页面浮层（src/overlay-demo.html 这张假的商家后台上真的进入「选择」、真的录制，浅色和深色网页各一张；?agent=1 是浮层小库的两种现成画法）、
+// 居中模拟器（simulator.html，1280 和 640 宽）、
 // 管理页（options.html，1440 和 390 宽，各分类）、popup（真实构建，360 宽）和 DevTools 面板（e2e 的 harness 模拟 DevTools API，1280×600 和 560 宽）。
+// 浮层的深浅跟着系统：加 --dark 时浏览器是深色，浮层也是深色。
 // 用法：pnpm run build && node scripts/shots.mjs <输出目录> [--dark] [--only=名字前缀,…] [--report-only]
 //
 // 溢出检查用仓库的 scripts/overflow-check.ts（和网页的 scripts/screens.ts 同一套规则）：列出超出视口、伸出自己的框、
@@ -135,6 +138,96 @@ try {
     await page.close();
   }
 
+  // ---------- 页面浮层：假的商家后台上真的选、真的录（浅色网页、深色网页各一组） ----------
+  if (["overlay", "simulator"].some((prefix) => !only.length || only.some((item) => item.startsWith(prefix) || prefix.startsWith(item)))) {
+    const ext = await browser.newPage();
+    await ext.goto(extUrl("popup.html"));
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 1280, height: 760 });
+    const tabOf = (url) => ext.evaluate(async (target) => (await chrome.tabs.query({})).find((tab) => tab.url === target)?.id ?? -1, url);
+    for (const bg of ["", "dark"]) {
+      const tag = bg ? "-darkpage" : "";
+      const url = `${origin}/src/overlay-demo.html${bg ? "?bg=dark" : ""}`;
+      await page.goto(url);
+      await page.locator("#bulk").waitFor();
+      const tabId = await tabOf(url);
+
+      // 选择：主元素“审核中”，Shift 加选“批量通过”量距离（稿子 overlay-pick）
+      await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
+      await page.bringToFront();
+      await page.locator("omem-pick-root .toolbar").waitFor({ state: "visible" });
+      await page.click("#tag-2");
+      await page.click("#time-2", { modifiers: ["Shift"] });
+      // 鼠标停在主元素上：悬停框不画（主元素本身不画盒模型）
+      await page.hover("#tag-2");
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-pick${tag}`);
+      // 悬停另一个元素：盒模型和到主元素的距离
+      await page.hover("#query");
+      await page.waitForTimeout(150);
+      await shoot(page, `overlay-pick-hover${tag}`);
+      // 记下：右下角“已记下 #N · 去侧边栏看”
+      await page.keyboard.press("Enter");
+      await page.locator("omem-pick-root .toast").waitFor({ state: "visible", timeout: 10_000 });
+      // 鼠标移到提示上（浮层上不画悬停框）
+      await page.hover("omem-pick-root .toast");
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-pick-saved${tag}`);
+      // 区域
+      await page.keyboard.press("r");
+      await page.mouse.move(230, 70);
+      await page.mouse.down();
+      await page.mouse.move(700, 170, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+      await shoot(page, `overlay-pick-region${tag}`);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+
+      // 录制：右下角的控制条和细红框；点一下“查询”算一步；控制条上「加标记」，指“待处理”，写一句（稿子 overlay-record）
+      await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
+      await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-record:start", goal: "看退款管理页", tabId: id }), tabId);
+      await page.bringToFront();
+      await page.locator("omem-record-root .rec-bar").waitFor({ state: "visible", timeout: 10_000 });
+      await page.click("#query");
+      await page.locator("omem-record-root .rec-steps").filter({ hasText: "1 步" }).waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：控制条没有等到 1 步"));
+      await page.waitForTimeout(2200);
+      await shoot(page, `overlay-record${tag}`);
+      await page.locator('omem-record-root [data-action="mark"]').click();
+      await page.hover("#stat-pending");
+      await page.waitForTimeout(150);
+      await shoot(page, `overlay-record-point${tag}`);
+      await page.click("#stat-pending");
+      await page.locator("omem-record-root .mark-pop input").fill("这里看的是待处理的单数");
+      await page.waitForTimeout(150);
+      await shoot(page, `overlay-record-mark${tag}`);
+      await page.locator("omem-record-root .mark-pop input").press("Escape");
+      await page.locator('omem-record-root [data-action="stop"]').click();
+      await page.locator("omem-record-root .rec-toast").waitFor({ state: "visible", timeout: 5000 }).catch(() => undefined);
+      await page.waitForTimeout(150);
+      await shoot(page, `overlay-record-stopped${tag}`);
+      await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
+
+      // 浮层小库的两种现成画法：助手正在点的元素、盯住的那一块（还没有对应的功能，演示页自己调）
+      await page.goto(`${url}${bg ? "&" : "?"}agent=1`);
+      await page.locator("omem-agent-demo .callout").waitFor({ state: "visible" });
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-agent${tag}`);
+    }
+
+    // 居中模拟器：1280 和 640 宽
+    await page.goto(extUrl(`simulator.html?${new URLSearchParams({ url: `${origin}/e2e/pick-fixture.html`, profile: "iphone-15" })}`));
+    await page.getByTestId("simulator-frame").waitFor({ timeout: 10_000 }).catch(() => console.log("模拟器：没有等到画布"));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(800);
+    await shoot(page, "simulator");
+    await page.setViewportSize({ width: 640, height: 800 });
+    await page.waitForTimeout(400);
+    await shoot(page, "simulator-640");
+    await page.close();
+    await ext.close();
+  }
+
   // ---------- 侧边栏 ----------
   const side = await browser.newPage();
   const fixture = await browser.newPage();
@@ -201,6 +294,12 @@ try {
   await side.keyboard.type("帮我看看是不是同一个样式引起的");
   await side.locator(".record-row").nth(1).click();
   await sideShots("pick-{w}");
+  // 删除一条：扩展自己的确认框（不是浏览器的 confirm），点「取消」不删
+  await sideShots("pick-{w}-confirm", async () => {
+    if (!(await side.getByTestId("ui-dialog").count())) await side.getByTestId("pick-remove").click();
+    await side.getByTestId("ui-dialog").waitFor();
+  });
+  await side.getByTestId("ui-dialog-cancel").click();
 
   // 「这一页」点开
   await sideShots("here-{w}", async () => {

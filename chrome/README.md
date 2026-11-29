@@ -77,7 +77,8 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 新界面一律用 `src/shared/ui/` 的组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），不用浏览器原生的 select、checkbox、radio 和 `window.confirm`。token 在 `src/shared/ui/tokens.css`，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对两边）。页面先引入 `shared/ui/base.css`，最外层放一个 `UiDialogHost`。设计在 [docs/changes/surfaces/design.md](docs/changes/surfaces/design.md)。
 
 - **组件一览**：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/ui-gallery.html`（`?theme=dark` 看深色），不打进扩展。
-- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。只有 DevTools 的 Mock 页（还是旧编辑器）只报告。
+- **页面浮层**：注入网页的界面（「选择」的工具条和样式卡、录制的控制条和红框）不能用 Vue 组件，一律用 `src/inject/overlay-kit.ts`：它建一个 `omem-` 开头的宿主和 Shadow DOM，把 `tokens.css` 构建时换到 `:host` 上（颜色和其余界面一样，深浅跟着系统），带按钮、分段、勾选、标签、框这些样式，截图前 `hideForCapture` 藏起同一页上所有浮层的工具条一类，`highlightElement`（高亮一个元素并配一句话）和 `markRegion`（虚线框加小胶囊）两个现成画法给以后的「助手在操作」「盯住」用。演示页 `http://127.0.0.1:5173/overlay-demo.html?agent=1`（`?bg=dark` 换深色网页）。
+- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,popup,panel]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），popup 按 360 宽截在线、切换登录态、没连上且正在录制三种，DevTools 面板按 1280×600 截各页、再按 560 宽截两页，页面浮层在一张假的商家后台（`src/overlay-demo.html`，浅色、深色网页各一组）上真的选择、真的录制，居中模拟器按 1280 和 640 宽，最后截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。只有 DevTools 的 Mock 页（还是旧编辑器）只报告。
 
 ## 选择
 
@@ -85,7 +86,8 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 - 开始：popup 的「选择」一栏（元素 / 区域 / 可视区 / 整页），侧边栏「选择」页顶部的同一组按钮，或 `Alt+Shift+X`（选择页面元素）。
 - 元素：悬停看盒模型，单击选中主元素，右侧显示文本、盒子、背景与效果的样式；`Shift` + 单击加次元素，显示和主元素的距离；按住 `Alt` 可以操作页面本身（比如先展开菜单）。
-- `Enter` 记下（截图默认带高亮和距离线），`Esc` 先清选中、再退出。快捷键：`E` 元素、`R` 区域、`V` 可视区、`P` 整页。
+- `Enter` 记下（截图默认带高亮和距离线，工具条上的「标注」关掉就不带），`Esc` 先清选中、再退出。快捷键：`E` 元素、`R` 区域、`V` 可视区、`P` 整页，页面底部的提示条随时写着现在能按什么。
+- 侧边栏「选择」页里删除一条、清空，都先弹扩展自己的确认框。
 - 侧边栏「选择」页：点卡片看大图、样式、间距、写说明；「引用」或在输入框里输入 `#` 把记下的内容插进去，前后写描述；「复制为 Markdown」，或「问 omem」「存为原件」（见下）。
 
 截图和记录存在扩展自己的 IndexedDB，发给 omem 之前不出浏览器。
@@ -107,9 +109,9 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 | omem 连接 | 连接列表（用这条、重新登录、改名、删除）、默认发到的空间、添加连接（本机 / 远程地址 / 配对的设备） |
 | 允许助手使用的站点 | 主机模式名单（`*.example.test`、`localhost:5173`，不收协议和路径），`chrome.storage.local` 的 `omem.assistant.sites`。助手操作浏览器的功能上线后生效，现在没有功能读它 |
 | 这一页和诊断 | 「这一页」侧边栏关着也查、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个） |
-| 其他 | CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
+| 其他 | 录制时网页上的控制条和红框（`omem.record.overlay`）、CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
 
-代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `assistant-sites.ts`、`here-settings.ts`（单元测试 `host-patterns.test.ts`）。e2e `e2e/admin.e2e.test.ts`。
+代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `assistant-sites.ts`、`here-settings.ts`、`record-overlay.ts`（单元测试 `host-patterns.test.ts`、`record-overlay.test.ts`）。e2e `e2e/admin.e2e.test.ts`。
 
 ## 盯住
 
@@ -124,6 +126,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 侧边栏切到「录制」：写一句要教助手什么，选标签页，「开始录制」，照平常做一遍，「停止」后删掉多余的步骤，点「整理成技能」（交给 omem 的助手整理）或「只保存」。录制中工具栏图标显示 REC。
 
 - 记下打开的页面、点击、填写、提交、Enter（元素的名字、角色、CSS 路径、所在标题），点击和换页后截可视区；从被录页打开的新标签页一起录。「加标记」写一句“这里看的是……”，可先在页面上指一个元素。
+- 录制中网页右下角有一条控制条（计时、记了几步、「加标记」「停止」），网页四周一圈细红框；在控制条上加标记是就地指元素、弹一个小框写说明。两样都不进步骤截图（后台截图前让页面藏起来），点它们也不算一步；管理页「其他」里可以分别关掉（`omem.record.overlay`，`src/shared/record-overlay.ts`）。代码 `src/inject/recorder.ts`、`recorder-style.ts`；e2e `e2e/record-overlay.e2e.test.ts`。
 - 密码、验证码、卡号一类的输入框只记“填了”。请求用 `chrome.webRequest` 只观察（不连调试器）：方法、地址、状态、耗时、请求头和请求体；CDP 关闭时，页面钩子在录制期间补上 fetch / XHR 的文字响应体，不用开 DevTools；CDP 开启时仍靠 DevTools 补响应体。两边都有时优先保留 DevTools 的一份。SSE、二进制和五秒未结束的流跳过，大正文限量读取并标出截断。cookie、令牌、密码在扩展里就换成占位，规则同 omem 远程录制（aad 的 `redact_network`）。
 - 录制中的数据在 IndexedDB `omem-record`，上传成功或放弃后清空。上传接口 `POST /api/remote/recordings/import`（只有 omem 的本人），omem 写成和远程页浏览器录制一样的文件。设计和边界见仓库的 `docs/v2/remote.md`「在自己的 Chrome 里录」。
 

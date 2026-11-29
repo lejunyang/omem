@@ -7,6 +7,7 @@ import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
+import { recordOverlayBrowserCommands } from "./record-overlay-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
 import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
 import type { Page, BrowserContext } from "playwright";
@@ -175,6 +176,7 @@ export const browserCommands = {
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
+  ...recordOverlayBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
   ...mockSetsBrowserCommands,

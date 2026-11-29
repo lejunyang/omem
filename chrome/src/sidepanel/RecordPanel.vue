@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { importFieldsForDemo } from "../shared/demo";
 import type { RecordingTarget } from "../shared/omem-client";
+import { formatElapsed } from "../shared/record-overlay";
 import { stepTitle } from "../shared/recording";
 import UiBadge from "../shared/ui/UiBadge.vue";
 import UiButton from "../shared/ui/UiButton.vue";
+import { confirmDialog } from "../shared/ui/dialog";
 import UiDot from "../shared/ui/UiDot.vue";
 import UiNotice from "../shared/ui/UiNotice.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
@@ -39,8 +41,6 @@ const tabChoices = ref<TabChoice[]>([]);
 const tabId = ref<number | null>(null);
 const marking = ref(false);
 const note = ref("");
-const confirmDiscard = ref(false);
-const confirmRemove = ref<string | null>(null);
 const targets = ref<RecordingTarget[]>([]);
 const target = ref("");
 const editedGoal = ref("");
@@ -87,8 +87,8 @@ const marks = computed(() => items.value.filter((item) => item.step.action.kind 
 const elapsed = computed(() => {
   const s = session.value;
   if (!s) return "";
-  const seconds = Math.max(0, Math.round(((s.stoppedAt ?? now.value) - s.startedAt) / 1000));
-  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  // 和页面上控制条的计时同一个写法（shared/record-overlay.ts）
+  return formatElapsed((s.stoppedAt ?? now.value) - s.startedAt);
 });
 
 const isOwner = computed(() => props.omem.status.value.state === "ok" && props.omem.status.value.me.id === "owner");
@@ -132,24 +132,16 @@ function cancelMark(): void {
   pointed.value = null;
 }
 
+// 删步骤、放弃整段录制都用扩展自己的确认框（shared/ui/dialog.ts）问一次：删掉的步骤和截图找不回来。
 async function remove(id: string): Promise<void> {
-  if (confirmRemove.value !== id) {
-    confirmRemove.value = id;
-    setTimeout(() => confirmRemove.value === id && (confirmRemove.value = null), 3000);
-    return;
-  }
-  confirmRemove.value = null;
-  await rec.deleteStep(id);
+  const index = items.value.findIndex((item) => item.step.id === id);
+  const ok = await confirmDialog(index >= 0 ? `删掉第 ${index + 1} 步？` : "删掉这一步？", { message: "这一步和它的截图都不会交给 omem，不能恢复。", okText: "删掉", danger: true });
+  if (ok) await rec.deleteStep(id);
 }
 
 async function discard(): Promise<void> {
-  if (!confirmDiscard.value) {
-    confirmDiscard.value = true;
-    setTimeout(() => (confirmDiscard.value = false), 3000);
-    return;
-  }
-  confirmDiscard.value = false;
-  await rec.discard();
+  const ok = await confirmDialog("放弃这段录制？", { message: `记下的 ${items.value.length} 步、请求和截图都会清掉，不能恢复。`, okText: "放弃", danger: true });
+  if (ok) await rec.discard();
 }
 
 async function upload(organize: boolean): Promise<void> {
@@ -272,13 +264,12 @@ function time(value: number): string {
               <div class="rec-step-sub">
                 {{ host(item.step.action.url) }} · {{ time(item.step.at) }}<template v-if="item.step.action.heading"> · {{ item.step.action.heading }}</template>
               </div>
-              <p v-if="confirmRemove === item.step.id" class="record-confirm">再点一次 ✕ 删掉这一步</p>
             </div>
             <a v-if="item.thumbUrl" class="rec-step-thumb" :href="item.thumbUrl" target="_blank" rel="noreferrer" title="看截图"><img :src="item.thumbUrl" alt="" /></a>
             <UiButton
               class="rec-step-delete"
               size="xs"
-              :variant="confirmRemove === item.step.id ? 'danger' : 'ghost'"
+              variant="ghost"
               icon="x"
               label="删掉这一步（试错、多余的操作）"
               @click="remove(item.step.id)"
@@ -297,7 +288,7 @@ function time(value: number): string {
         <template v-else>上传失败：{{ uploadState.message }}</template>
       </div>
       <div class="composer-actions">
-        <UiButton size="sm" :variant="confirmDiscard ? 'danger' : 'ghost'" data-testid="record-discard" @click="discard">{{ confirmDiscard ? "确认放弃" : "放弃" }}</UiButton>
+        <UiButton size="sm" variant="ghost" data-testid="record-discard" @click="discard">放弃</UiButton>
         <span class="send-hint" :title="uploadHint">{{ uploadHint }}</span>
         <UiButton v-if="demoCurrent" size="sm" variant="primary" :disabled="!canUpload" title="存进 omem、记进这次演示，演示结束时一起整理" data-testid="record-demo" @click="upload(false)">记进演示</UiButton>
         <template v-else>
