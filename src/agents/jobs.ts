@@ -1,3 +1,4 @@
+import "../core/holidays.ts";
 import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";
 import { kindBrief } from "../plugins/formats.ts";
