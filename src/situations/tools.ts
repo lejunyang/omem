@@ -61,7 +61,7 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
   const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
   if (!ctx.runId || !i || i.userId !== OWNER) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
   const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined;
-  if (!update && !a.chat) throw new HttpError(400, "请给现状、延长时间、小结或这一次的群");
+  if (!update && !a.chat) throw new HttpError(400, "请给现状、模式、延长时间、小结或这一次的群");
   write(i.spaceId);
   const runId = ctx.runId;
   const patch = { mode: a.mode, current: a.current, extendMinutes: a.extend_minutes, summary: a.summary };

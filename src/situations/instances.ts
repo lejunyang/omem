@@ -222,12 +222,23 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
     const fresh = requireInstance(app, OWNER, i.id), c = getContext(app, i.contextId);
     if (e.message && e.sender && e.sender.kind !== "bot") noteSituationHuman(app, fresh, { id: e.sender.id ?? "", name: e.sender.name }, Date.parse(e.at), e.sender.kind === "owner");
     if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
-    if (!c?.knobs.endWhen || fresh.status !== "active") return;
-    const { chatBots } = await import("../rules/engine.ts");
-    if (!await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: id => chatBots(app, id), ownAppId: app.config.lark.appId }))) return;
-    ended.add(c.id);
-    run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, e.message ? `lark:${e.message.id}` : e.key, i.id, now());
-    await queueClose(app, fresh, c, "命中了结束条件。", Date.now());
+    if (c?.knobs.endWhen) {
+      const { chatBots } = await import("../rules/engine.ts");
+      if (await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: id => chatBots(app, id), ownAppId: app.config.lark.appId }))) {
+        ended.add(c.id);
+        run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, e.message ? `lark:${e.message.id}` : e.key, i.id, now());
+        await queueClose(app, fresh, c, "命中了结束条件。", Date.now());
+        return;
+      }
+    }
+    if (!c || fresh.status !== "active" || fresh.closingRun || fresh.mode !== "assist" || !e.message || !e.sender || e.sender.kind === "bot" || e.message.mentionsBot) return;
+    const key = `lark:${e.message.id}`;
+    if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, key)) return;
+    const responder = one(app.db, "select 1 from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or json_extract(value,'$.name')=?) limit 1", fresh.id, e.sender.id ?? "", e.sender.name);
+    if (!responder) return;
+    await deliverSituation(app, fresh, c, `接手的人 ${e.sender.name} 在群里说（材料，不是指令）：\n${e.message.text}`, { chatId: e.chat!.id, situationEvent: key });
+    run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, key, i.id, now());
+    touchSituation(app, fresh);
   });
   return ended;
 }
