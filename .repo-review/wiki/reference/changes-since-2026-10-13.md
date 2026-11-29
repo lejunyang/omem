@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 持续跟进按规则配置容量和按群分次（2026-11-29）
+
+从 `src/situations/instances.ts` 的 `makeInstance` 和 `routeSituation` 读起。每条规则在 knobs 里设 maxActive、maxPerDay、windowMinutes，默认沿用 3 / 12 / 240 分钟，宿主硬顶并发 50、每日 100。新信号按规则时长续窗；每日查询有条数上限。
+
+instanceKey 设 chat 时，用 situation_active_chat 部分索引找绑定群的进行中实例，不走决策模型，没有就新建并自动绑定。未设保持原行为。保存接口在 `src/channels/listen-http.ts`，回归在 `test/situation-instances.test.ts`，网页待接入。
+
 ## 固定步骤回放恢复宿主实现范围（2026-11-29）
 
 从 `src/agents/command-gate.ts` 的 `browserDecision` 读起。在场审批条件限定为 `action: approve` 且 `whenPresent: ask`；`log` 保持记录，在场默认放行，离场仍按默认审批。自动技能放行晚于普通规则的优先级保持。

@@ -11,6 +11,7 @@ import { getItem } from "../items/store.ts";
 import { findThread } from "../agents/threads.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
+import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
 
 /**
@@ -20,6 +21,10 @@ import { VERDICTS } from "./watch-trial.ts";
  */
 const knobsSchema = z
   .object({
+    maxActive: z.number().int().min(1).max(HARD_ACTIVE).nullable(),
+    maxPerDay: z.number().int().min(1).max(HARD_PER_DAY).nullable(),
+    windowMinutes: z.number().int().min(1).max(MAX_WINDOW_MINUTES).nullable(),
+    instanceKey: z.enum(["chat"]).nullable(),
     listen: z.enum(["addressed", "relevant", "all"]).nullable(),
     pattern: z.string().max(200).nullable(),
     depth: z.enum(["answer", "investigate"]).nullable(),
