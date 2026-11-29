@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展用本地登录站复验用户状态（2026-11-29）
+
+- **捕获和切换**。停用档案可以直接捕获顶层 Web Storage。应用按来源取 `localStorage`，按标签页取 `sessionStorage`。切换成功才写启用标记，刷新或重启后给匹配新文档重装监听。入口 `chrome/src/background/user-state-service.ts`。
+- **Cookie 和规则**。保留 host-only、路径和第一方分区。清空按完整身份删除多余项。父域 Cookie 需授权父域。标签页规则保留端口和路径大小写，Cookie 仍由浏览器跨同主机端口共享。从 `chrome/src/background/user-state-cookies.ts` 和 `chrome/src/shared/user-state-profiles.ts` 读起。
+- **验证**。本地登录 e2e 核对 A/B 服务端身份、刷新前后账号、两种覆盖方式、同源 iframe、停用和浏览器重启。限制及界面待办见 `chrome/docs/changes/user-state-profiles/validation.md`。
+
 ## Chrome 扩展：omem 的侧边栏拆成壳和页面，「拾取」改叫「选择」，扩展的旧名统一改成 omem（2026-11-29）
 
 - **起因**：本人说「拾取篮」「拾取」太抽象，侧边栏也不该只用来放选中的内容，之后还要加别的页（诊断当前页、回放技能、远程借用的确认、盯住页面、当前页相关的原件和技能）。扩展里还留着最早的名字（DevTools 面板、页面标题、storage 键、消息类型）。
