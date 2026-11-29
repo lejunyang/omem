@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { App, AppEvent } from "../src/core/app.ts";
 import { all, one } from "../src/core/db.ts";
-import { createApiToken, createUser } from "../src/core/users.ts";
+import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { startServer } from "../src/server/http.ts";
@@ -194,4 +194,45 @@ describe("browser watches", () => {
     expect(listBrowserWatches(app, "owner")[0].baselineText).toBe("待处理");
     expect(judge).not.toHaveBeenCalled();
   });
+  it("浏览器上下文的 GET 与 POST 都返回最后一组盯住任务，规范化地址且只展示五条", async () => {
+    for (let i = 0; i < 7; i++) await create(`watch-${i}`);
+    await create("elsewhere", { url: "https://other.example.com" });
+    const first = listBrowserWatches(app, "owner")[0];
+    saveRule(app, { ...getRule(app, first.ruleId), temporary: undefined, enabled: false }, "user", "owner");
+    await server.inject({ method: "PATCH", url: `/api/browser/watches/${first.id}`, payload: { paused: true } });
+    await changed("失败", undefined, first.id);
+    const url = "https://SHOP.example.com/orders/?token=other&utm_source=x#heading";
+    const get = await server.inject(`/api/browser/context?url=${encodeURIComponent(url)}`);
+    const postResult = await post("/api/browser/context", { url });
+    expect(get.statusCode).toBe(200);
+    expect(postResult.statusCode).toBe(200);
+    expect(get.json()).toEqual(postResult.json());
+    expect(get.json().groups).toHaveLength(1);
+    expect(get.json().groups.at(-1)).toMatchObject({ id: "watches", total: 7, items: expect.any(Array) });
+    const items = get.json().groups[0].items;
+    expect(items).toHaveLength(5);
+    expect(items[0]).toEqual({ type: "watch", id: first.id, label: "订单状态", title: "订单状态", spaceId: "personal", ruleId: first.ruleId,
+      state: "rule_stopped", paused: true, lastChangedAt: "2026-11-29T12:00:00.000Z" });
+    expect(JSON.stringify(get.json())).not.toContain("baselineText");
+    expect(JSON.stringify(get.json())).not.toContain("elsewhere");
+    expect((await server.inject("/api/browser/context?url=file:///page")).statusCode).toBe(400);
+    expect(judge).not.toHaveBeenCalled();
+  });
+  it("浏览器上下文不向成员暴露本人的盯住任务，即使成员能访问任务所属空间", async () => {
+    createSpace(app, { id: "project-a", name: "项目 A" });
+    await create("watch-1", { space: "project-a" });
+    createUser(app, { id: "member-a", name: "小王" });
+    addMember(app, "project-a", "member-a", "contributor");
+    const token = createApiToken(app, "member-a", "browser");
+    const headers = { authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" };
+    for (const response of [
+      await server.inject({ method: "GET", url: `/api/browser/context?url=${encodeURIComponent(task().url)}`, headers }),
+      await server.inject({ method: "POST", url: "/api/browser/context", payload: { url: task().url }, headers }),
+    ]) {
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ groups: [] });
+    }
+    expect(judge).not.toHaveBeenCalled();
+  });
+
 });
