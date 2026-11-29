@@ -16,7 +16,7 @@ const name = z.string().trim().min(1).max(80);
 const note = z.string().trim().min(1).max(2000);
 const recognize = z.string().trim().min(1).max(1000);
 export const saveSituationArgs = z.object({ id: z.string().optional(), name: name.optional(), note: note.optional(), recognize: recognize.optional().describe("一句话描述什么时候开始跟进，宿主编成触发条件"),
-  reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、先给本人看、直接发；不填就不改"),
+  reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、影子、先给本人看、直接发；不填就不改"),
   space: z.string().optional(), spec: name.optional(), owner_requested: z.boolean().optional().describe("只有本人这轮明确要建或改才写 true；自己提议留空，回复后等卡片确认") });
 export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(100).describe("持续跟进规则的确切名字或 id"), about: note });
 export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
