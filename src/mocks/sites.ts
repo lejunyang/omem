@@ -36,9 +36,10 @@ export function resolveBrowserSite(app: App, userId: string, url: string): Brows
       ? `select s.id space, rule.value->>'repo' repo, rule.value->>'host' host,
            rule.value->>'pathPrefix' pathPrefix, rule.value->>'environment' environment
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
-         where json_type(s.settings,'$.sites')='array'`
+         where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`
       : `select m.space_id space,m.repo,ms.host_pattern host,nullif(ms.path_prefix,'/') pathPrefix,null environment
-         from mock_set_sites ms join mock_sets m on m.id=ms.set_id`;
+         from mock_set_sites ms join mock_sets m on m.id=ms.set_id
+         join spaces s on s.id=m.space_id where m.status='active' and s.kind!='worktree'`;
     const rows = all<{space: string; repo: string | null; host: string; pathPrefix: string | null; environment: BrowserSite["environment"] | null}>(app.db,
       `with candidates as (${candidates}), ranked as (
          select c.space,r.id repo,c.host,c.pathPrefix,c.environment,
