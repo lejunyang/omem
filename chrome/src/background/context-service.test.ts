@@ -18,6 +18,7 @@ function setup(tabs: TabInfo[]) {
   let active = tabs[0];
   let now = 1_000_000;
   let loggedIn = true;
+  let recording = false;
   const badges = new Map<number, string>();
   const fetchContext = vi.fn(async (_connectionId: string, _body: { url: string; title?: string; heading?: string }): Promise<unknown> => answer);
   const deps: ContextServiceDeps = {
@@ -29,7 +30,8 @@ function setup(tabs: TabInfo[]) {
     now: () => now,
     ownPageUrl: "chrome-extension://ext/sidepanel.html",
     backgroundConnection: async () => (loggedIn ? { connectionId: "c-bg" } : null),
-    setBadge: (tabId, text) => badges.set(tabId, text)
+    setBadge: (tabId, text) => badges.set(tabId, text),
+    globalBadgeBusy: async () => recording
   };
   const service = createContextService(deps);
   const messages: PageContextStateMessage[] = [];
@@ -53,6 +55,7 @@ function setup(tabs: TabInfo[]) {
     service,
     badges,
     logout: () => (loggedIn = false),
+    setRecording: (on: boolean) => (recording = on),
     advance: (ms: number) => (now += ms)
   };
 }
@@ -183,6 +186,22 @@ describe("侧边栏关着也查", () => {
     expect(t.badges.has(8)).toBe(false);
     await t.service.setSettings({ background: false, excluded: [], skipSearch: true }, [1]);
     expect(t.badges.get(7)).toBe("");
+  });
+
+  it("录制中不标数（REC 优先），已标的清掉；录完标回来", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.badges.get(7)).toBe("2");
+    t.setRecording(true);
+    await t.service.recheckBadges();
+    expect(t.badges.get(7)).toBe("");
+    await t.switchTo(tab(7, "https://shop.example.test/a"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.badges.get(7)).toBe("");
+    t.setRecording(false);
+    await t.service.recheckBadges();
+    expect(t.badges.get(7)).toBe("2");
   });
 
   it("没登录（没有可用的连接）不查", async () => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
 import HostListEditor from "./HostListEditor.vue";
-import SetRow from "./SetRow.vue";
+import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
 // 管理页「这一页和诊断」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts），
@@ -15,21 +15,23 @@ defineProps<{ settings: AdminSettings }>();
     <h2 id="adm-here-title">这一页</h2>
     <p class="adm-lead">侧边栏顶部那一行：当前网页在 omem 里有哪些原件、Wiki 和技能。停留 3 秒后查，同一个地址 15 分钟内只查一次，不调模型。</p>
     <div>
-      <SetRow title="侧边栏关着也查" hint="有内容时在工具栏图标上标个数。开了以后，你看过的页面地址会发给 omem。">
+      <UiSetRow bare wrap title="侧边栏关着也查" sub="有内容时在工具栏图标上标个数。开了以后，你看过的页面地址会发给 omem。">
         <UiCheckbox :model-value="settings.here.value.background" switch aria-label="侧边栏关着也查" data-testid="admin-here-background" @change="(on) => settings.setHere({ background: on })" />
-      </SetRow>
-      <SetRow title="搜索结果页不查" hint="搜索词就在地址里，默认不发给 omem。">
+      </UiSetRow>
+      <UiSetRow bare wrap divided title="搜索结果页不查" sub="搜索词就在地址里，默认不发给 omem。">
         <UiCheckbox :model-value="settings.here.value.skipSearch" switch aria-label="搜索结果页不查" data-testid="admin-here-search" @change="(on) => settings.setHere({ skipSearch: on })" />
-      </SetRow>
-      <SetRow title="排除的站点" hint="这些站点上不查，地址不会发给 omem。无痕窗口本来就不查。" block>
-        <HostListEditor
+      </UiSetRow>
+      <UiSetRow bare wrap divided title="排除的站点" sub="这些站点上不查，地址不会发给 omem。无痕窗口本来就不查。">
+        <template #under>
+          <HostListEditor
           :items="settings.here.value.excluded"
           label="排除的站点"
           empty="没有排除的站点。"
           testid="admin-here-excluded"
-          @change="(items) => settings.setHere({ excluded: items })"
-        />
-      </SetRow>
+            @change="(items) => settings.setHere({ excluded: items })"
+          />
+        </template>
+      </UiSetRow>
     </div>
   </section>
 
@@ -37,9 +39,9 @@ defineProps<{ settings: AdminSettings }>();
     <h2 id="adm-diag-title">诊断</h2>
     <p class="adm-lead">已授权的站点上，扩展一直留着最近的报错和失败的请求，侧边栏「诊断」页里看、交给 omem。</p>
     <div>
-      <SetRow title="也记下 console.warn 和 console.error" hint="开了以后，DevTools 的 Console 里这些消息的来源行会显示成扩展脚本，所以默认关。异常、未处理的拒绝和资源加载失败一直会记。">
+      <UiSetRow bare wrap title="也记下 console.warn 和 console.error" sub="开了以后，DevTools 的 Console 里这些消息的来源行会显示成扩展脚本，所以默认关。异常、未处理的拒绝和资源加载失败一直会记。">
         <UiCheckbox :model-value="settings.consoleOn.value" switch aria-label="也记下 console.warn 和 console.error" data-testid="admin-console" @change="settings.setConsole" />
-      </SetRow>
+      </UiSetRow>
     </div>
   </section>
 </template>

@@ -12,7 +12,7 @@ import UiSegmented from "../shared/ui/UiSegmented.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
 import LoginPending from "../sidepanel/LoginPending.vue";
 import type { OmemContext } from "../sidepanel/use-omem";
-import SetRow from "./SetRow.vue";
+import UiSetRow from "../shared/ui/UiSetRow.vue";
 
 // 管理页「omem 连接」（设计说明第 6 节）：连接列表（当前用哪条、重新登录、改名、删除）、默认发到的空间、添加连接
 // （本机 / 远程地址 / 配对的设备）。原来在侧边栏连接行下面展开，管理页做出来后搬到这里；侧边栏只留快速切换。
@@ -150,9 +150,9 @@ async function remove(id: string, label: string): Promise<void> {
 
     <LoginPending :omem="omem" />
 
-    <SetRow v-if="status.state === 'ok' && spaceOptions.length" title="默认发到的空间" hint="当前这条连接；侧边栏连接行上也能临时换">
+    <UiSetRow bare wrap divided v-if="status.state === 'ok' && spaceOptions.length" title="默认发到的空间" sub="当前这条连接；侧边栏连接行上也能临时换">
       <UiSelect :model-value="space" :options="spaceOptions" size="sm" aria-label="默认发到的空间" data-testid="admin-space" @change="(id) => omem.setSpace(String(id))" />
-    </SetRow>
+    </UiSetRow>
   </section>
 
   <section class="adm-card" aria-labelledby="adm-add-title">

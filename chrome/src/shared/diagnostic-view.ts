@@ -1,4 +1,5 @@
 import type { ClipDiagnostic, DiagnosticError, FailedRequest } from "./diagnostic-messages";
+import { redactUrl } from "./recording";
 
 // 侧边栏「诊断」页的纯函数（设计稿 side-diag，设计说明 chrome/docs/changes/surfaces/design.md 3.3）：
 // 把后台的快照整理成列表（同一处报错合成一条带 ×N）、去掉的条目怎么认、发送前怎么剔掉、调用栈和代码片段怎么显示。
@@ -133,6 +134,21 @@ export function snippetWindow(snippet: string | undefined, around = 3): { start:
   if (at < 0) return null;
   const slice = parsed.slice(Math.max(0, at - around), at + around + 1);
   return { start: slice[0].no, mark: parsed[at].no, code: slice.map((row) => row.code).join("\n") };
+}
+
+/**
+ * 这条失败请求是不是上一页的：后台在同一个标签页里同源换页时保留失败请求（跨源才清），每条记着发生时的页面地址
+ * （遮盖后的）。和当前地址按同一套遮盖比较；没记地址的（旧数据、刚装好扩展）算当前页的，不往下藏。
+ * 报错不分：页面缓冲随文档重建，留下的都是当前文档的。
+ */
+export function isPreviousPage(entry: DiagnosticEntry, pageUrl: string): boolean {
+  const page = entry.request?.page;
+  if (!page || !pageUrl) return false;
+  try {
+    return redactUrl(pageUrl) !== page;
+  } catch {
+    return false;
+  }
 }
 
 /** 源和路径都没变算同一页（只改了查询或片段）：这时保留本人去掉的条目；换了页才清掉。 */
