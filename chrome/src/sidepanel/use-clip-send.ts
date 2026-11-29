@@ -1,3 +1,4 @@
+import type { BridgeReply } from "../shared/bridge-messages.ts";
 import { onBeforeUnmount, ref } from "vue";
 import type { DemoInfo } from "../shared/demo";
 import type { ClipRequest } from "../shared/omem-client";
@@ -33,6 +34,11 @@ export function useClipSend(omem: OmemContext, demo: DemoContext) {
     state.value = { phase: "sending", mode };
     try {
       const clip = await build({ mode: mode === "source" ? "source" : "ask", space: omem.space.value, demo: inDemo });
+      if (mode === "ask") {
+        const window = await chrome.windows.getCurrent();
+        const context = await chrome.runtime.sendMessage({ type: "omem-bridge:context", windowId: window.id }) as BridgeReply;
+        if (context.ok && context.browser) clip.browser = context.browser;
+      }
       const result = await omem.send(clip);
       if (result.mode === "note") {
         state.value = { phase: "done", mode: "demo", goal: inDemo?.goal ?? "", link: omem.webUrl(`/ask/${result.conversationId}`) };

@@ -20,6 +20,8 @@ import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleI
  */
 /** `only`: the rules this event is for (the fast check reaches only rules set to it, fast.ts). */
 export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule) => boolean) {
+  const { endSituationSignal } = await import("../situations/instances.ts");
+  const ended = await endSituationSignal(app, e);
   let rules: Rule[];
   try {
     rules = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === e.kind && meetingFromOk(r, e) && inScope(app, r, e) && (!only || only(r)));
@@ -31,6 +33,7 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
   startJudging(e.key);
   try {
     for (const rule of rules) {
+      if (rule.origin && "kind" in rule.origin && ended.has(rule.origin.contextId)) continue;
       try {
         await consider(app, rule, e);
       } catch (err) {
