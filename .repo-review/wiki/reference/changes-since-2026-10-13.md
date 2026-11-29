@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的「诊断」页和管理页（2026-11-29）
+
+- **诊断页**：侧边栏第三页（id `diagnostic`，`chrome/src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`）跟着当前标签页，导航角标是这一页攒的条数；同一处报错合成一条带 ×N，点开看调用栈和出错处前后几行，条目可去掉、撤销，发送时重取快照（含截图）再剔掉去掉的。纯函数在 `chrome/src/shared/diagnostic-view.ts`。后台补了两处：摘要带 `siteGranted`，`omem-diag:snapshot` 可带 `screenshot: false`（列条目时不占截图配额）。
+- **发送共用**：「选择」「诊断」两页的发送和发送后的显示抽成 `chrome/src/sidepanel/use-clip-send.ts`、`SendResult.vue`。
+- **管理页**：`chrome/src/options/`（manifest 的 `options_page`）：omem 连接（从侧边栏搬来，侧边栏只留快速切换 `ConnectionMenu.vue` 和齿轮）、允许助手使用的站点（`omem.assistant.sites`，主机模式，校验在 `chrome/src/shared/host-patterns.ts`；助手操作浏览器上线前没有功能读它）、这一页和诊断（`omem.here.settings`：侧边栏关着也查并在图标上按标签页标数、排除的站点、搜索结果页不查，后台 `context-service.ts` 读；console 采集）、其他（CDP 增强、快捷键、版本）。
+- **合 main 之后**：管理页的设置行换成 `chrome/src/shared/ui/UiSetRow.vue`（加了 `bare`、`wrap` 两个默认关的选项）；诊断的失败请求不记浏览器自己的 `/favicon.ico`，每条带发生时的页面地址 `page`（发给 omem 前去掉），同标签页同源换页后上一页的折成一组；“侧边栏关着也查”在录制中不标数（REC 优先）。popup 和 DevTools 面板的「管理页」入口、报错胶囊在 `admin.e2e.test.ts` 里点过。
+- **测试和截图**：e2e `chrome/e2e/diagnostic-panel.e2e.test.ts`、`admin.e2e.test.ts` 起真实 omem；原来经侧边栏连接 omem 的用例改经管理页（`e2e/admin-browser-commands.ts` 的 `connectViaAdmin`）。`chrome/scripts/shots.mjs` 加诊断页三种状态和管理页各类。和稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
+
 ## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
 
 - **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关（`mock-switch.ts`：关掉时记下开着的组到 `omem.popup.mockPausedGroups`，打开时恢复）、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。

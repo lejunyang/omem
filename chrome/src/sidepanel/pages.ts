@@ -1,5 +1,6 @@
 import type { Component } from "vue";
 import type { IconName } from "../shared/ui/icons";
+import DiagnosticPanel from "./DiagnosticPanel.vue";
 import PickPanel from "./PickPanel.vue";
 import RecordPanel from "./RecordPanel.vue";
 
@@ -62,6 +63,15 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     persistent: true,
     preferWhenLive: true,
     liveLabel: "录制中"
+  },
+  {
+    id: "diagnostic",
+    title: "诊断",
+    icon: "diag",
+    hint: "这一页攒下的报错和失败的请求，写一句话交给 omem",
+    component: DiagnosticPanel,
+    // 导航上的报错数要跟着当前标签页一直更新
+    persistent: true
   }
 ];
 
