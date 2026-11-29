@@ -2,11 +2,20 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
-import { MemoryIndex, setVectorIndex, vectorIndex, type VectorChange } from "./vectors.ts";
+import type { VectorChange } from "./vectors.ts";
+import { registerBrowserUrlFunctions } from "./browser-context-query.ts";
 
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
-// Large spaces' matrices are kept as files next to the library: the next process reads them back.
-setVectorIndex(new MemoryIndex({ snapshotDir: join(dirname(process.argv[2]), "cache", "vectors") }));
+registerBrowserUrlFunctions(db);
+// SQL reads do not load the vector engine. Its matrices are initialized only for vector jobs.
+let vectors: typeof import("./vectors.ts") | undefined;
+async function vectorEngine() {
+  if (!vectors) {
+    vectors = await import("./vectors.ts");
+    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(dirname(process.argv[2]), "cache", "vectors") }));
+  }
+  return vectors;
+}
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
 process.removeAllListeners("warning");
@@ -19,7 +28,7 @@ process.on("disconnect", () => process.exit(0));
 process.on("message", (message: { id: number; job: ReadJob; op?: string; change?: VectorChange }) => {
   if (message.op === "invalidate") {
     // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
-    if (message.change?.op === "clear") vectorIndex().clear();
+    if (message.change?.op === "clear") vectors?.vectorIndex().clear();
     return;
   }
   clearTimeout(idle);
@@ -34,10 +43,17 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => db.prepare(job.sql).all(...job.params));
+      else if (job.op === "browser-context") {
+        const { queryBrowserContext } = await import("./browser-context-worker.ts");
+        result = await queryBrowserContext(db, job);
+      }
       else if (job.op === "watch-origins") {
         const { watchRunSourceSpaces } = await import("../core/message-origins.ts");
         result = watchRunSourceSpaces({ db }, job.runId, job.granted);
-      } else if (job.op === "prepare") result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
+      } else if (job.op === "prepare") {
+        const { vectorIndex } = await vectorEngine();
+        result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
+      }
       else if (job.op === "rerank") {
         const { rerankLocally, rerankLoadError } = await import("./rerank.ts");
         result = await measure("rerank.score", () => rerankLocally({ db, config: job.config } as App, job.query, job.passages, job.timeoutMs));
@@ -53,12 +69,13 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
           const q = job.vector ?? (await measure("vector.embed", () => mod.embedLocally(app, [job.query], "query")))[0];
           if (!q) result = [];
           else {
+            const { vectorIndex } = await vectorEngine();
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
             result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit));
           }
         }
       }
-      process.send?.({ id, result, phases, stats: vectorIndex().stats() });
+      process.send?.({ id, result, phases, stats: vectors?.vectorIndex().stats() ?? { spaces: 0, vectors: 0, bytes: 0 } });
     } catch (e) { process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}` }); }
     finally { armIdle(); }
   });
