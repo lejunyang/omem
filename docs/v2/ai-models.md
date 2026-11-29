@@ -34,7 +34,9 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 `GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。`model` 返回后端确认的实际 ID；后端未报告模型 ID 时为 `""`。仅本人返回这份读数。
 
-设置页按模型呈现今日放弃次数、恢复时间和 `message`，本地午夜恢复时写“今天排队太多，明天 0 点再用”。“现在可以用了”调 `DELETE /api/agents/quota/<encodeURIComponent(source + "|" + model)>`，同时清除该模型的推定停用、计数及短时故障冷却。提供方真实额度仍按最近读数避让。
+设置页按模型呈现今日放弃次数、恢复时间和 `message`，本地午夜恢复时写“今天排队太多，明天 0 点再用”。
+
+“现在可以用了”调 `DELETE /api/agents/quota/<encodeURIComponent(source + "|" + model)>`，同时清除该模型的推定停用、计数及短时故障冷却。排队冷却按传入的完整账号模型键精确删除；显式 source 与成员账号前缀均保留，其他来源、账号和模型的排队冷却不变。提供方真实额度仍按最近读数避让。
 
 `list_ai_backends` 的每个后端增加 `queue` 数组，已知模型行也带对应 `queue`；暂不可用理由沿用 `models[].unavailable`。每日读数由原有 `quota.windows[]` 返回模型、已用百分比和重置时间。查询只读 kv 主键，不扫描运行事件表；现有接口权限不变。
 

@@ -276,11 +276,14 @@ export function downReason(app: App, p: AgentProfile, now = Date.now()): string 
   }
   return null;
 }
-export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
+function clearSharedDown(app: App, p: AgentProfile) {
   downs.get(app)?.delete(sourceOf(p));
   downs.get(app)?.delete(keyOf(p));
-  downs.get(app)?.delete(queueDownKey(app, { ...p, model: queueModel }));
   strikes.get(app)?.delete(keyOf(p));
+}
+export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
+  clearSharedDown(app, p);
+  downs.get(app)?.delete(queueDownKey(app, { ...p, model: queueModel }));
 }
 
 /**
@@ -344,8 +347,9 @@ export function clearOutOfQuota(app: App, source: string) {
   const counts = queueCounts(app);
   delete counts[source];
   saveQueueCounts(app, counts);
+  downs.get(app)?.delete(`queue:${source}`);
   const [account, model] = source.split("|");
-  clearDown(app, { id: account, model } as AgentProfile);
+  clearSharedDown(app, { id: account, source: account, model } as AgentProfile);
 }
 /** The owner's accounts that are spent (users' own accounts are theirs, not listed here). */
 export function outOfQuotaList(app: App) {
