@@ -132,6 +132,8 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 下表的短路径以 `/api/browser/bridge` 开头。接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
 
+当前连接只按生效的归属、地址、令牌、浏览器身份、站点集合和 CDP 能力判变化。增改删无关连接、修改连接显示名或默认空间不会中止任务。开启 CDP 的拒绝先于任务代次检查，同时切换连接也给出 CDP 原因。
+
 | 接口 | 请求 | 返回与客户端行为 |
 | --- | --- | --- |
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch/replay`（每项各写一个完整名字；实现回放后才声明 bridge-v1:replay）。更新名单时重报。 |
