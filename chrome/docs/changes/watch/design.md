@@ -15,7 +15,8 @@
 | 暂停 | 定时跳过；可用「立刻查一次」显式读取。已存待发报告仍可补发 |
 | omem 不可达 | 初次登记失败直接给界面错误。已有任务继续更新本地基线，每项保留最新的一条待报变化，连接恢复后补发 |
 | 有待发报告 | 每轮尝试补发当前连接的待发状态和变化，补发独立于三项读页名额。omem 确认收到后清除对应的待发记录 |
-| 重新启动或切连接 | 用 GET 对账。清理服务端已删的已登记本地任务，补建没有登记凭据的旧任务；其他浏览器的任务由原浏览器检查 |
+| 重新启动或切连接 | 用 GET 对账。清理服务端已删的已登记本地任务，补建没有登记凭据的旧任务；其他浏览器的任务由原浏览器检查，这台浏览器只列出来（见“别的浏览器建的”） |
+| 处理结果出来了 | omem 发 `browser-watch` 的变化事件。侧边栏或 DevTools 开着时，扩展页面那条事件订阅（和 Mock 共用的 `GET /api/events`）把它转成 `omem-watch:sync`，后台重新对账、读回每项的 `lastResult`；订阅（重）连上时也对一次账。都关着时等下一次对账 |
 
 单个浏览器最多保存 20 项。连接地址、经由的设备和账号用来判断本地任务归属。切回原连接后继续检查并补发此前的变化。后台只处理和列出当前连接的本地任务。规则停用或删除由 omem 回传，界面可显示「规则已停」并保留本地定位状态。
 
@@ -41,15 +42,17 @@
 
 | `omem-watch:` 后缀 | 请求字段 | `ok: true` 时的结果 |
 | --- | --- | --- |
-| `list` | 可带 `tabId`，带时只列该标签页地址上的任务 | `tasks: WatchTask[]` |
+| `list` | 可带 `tabId`，带时只列该标签页地址上的任务 | `tasks: WatchTask[]`，另有 `elsewhere: ElsewhereWatch[]`（omem 上有、这台浏览器没有的，带 `tabId` 时同样只给这个地址的） |
 | `create` | `input: WatchCreateInput`，含 `url`、`element`、`condition`、`whenClosed`，可带 `tabId`、`label`、`intervalMinutes`、`space` | `task: WatchTask` |
 | `update` | `id`、`patch: WatchPatch`，可改标签、条件、间隔、关页行为、暂停状态 | `task: WatchTask` |
 | `pause` | `id`、`paused`，`false` 表示继续 | `task: WatchTask` |
 | `delete` | `id` | `id` |
 | `check` | `id` | `task`、`outcome`（读过、跳过、没权限、顺延或失效） |
 | `highlight` | `id`，可带目标 `tabId` | `highlighted: true`。只在已打开的匹配标签页上闪现，供本人确认区域 |
+| `adopt` | `id`（别处的任务）、`tabId`（已打开的原页面） | `task: WatchTask`。按 omem 登记的定位读一次基线，用同一 id 重新登记（规则、暂停不变），存成本地任务并补报一次 `ok`；页面里找不到唯一的那一块、omem 没给定位时报错，界面转成「重新选一块」 |
+| `sync` | 无 | `synced: true`。重新对账（事件订阅收到 `browser-watch` 时发） |
 
-失败统一返回 `{ ok: false, error: string }`。任务的 `paused`、`ruleStopped` 分开显示。`state` 取 `ok`、`missing`、`invalid`、`no_permission`、`offline`；`stateReason` 是可以直接展示的说明。时间字段是毫秒时间戳，`lastChange` 提供最近的变化前后，`baselineTruncated` 表明当前基线已截断。用 `ruleId` 可以链接到 omem 的规则页。
+失败统一返回 `{ ok: false, error: string }`。任务的 `paused`、`ruleStopped` 分开显示。`lastResult` 是 omem 对最近一次变化的处理结果（`eventId`、`changedAt`、`at`、`status`、`matched`、`reason`、`notified`、`handedToAssistant`，时间换成毫秒），`lastChange.eventId` 是上报这次变化时 omem 给的事件 id：两者对上才算这次变化的结果（旧数据没有 id 时按上报时间对），对不上界面写“还在判断”。新的变化出来时后台清掉旧的 `lastResult`。`state` 取 `ok`、`missing`、`invalid`、`no_permission`、`offline`；`stateReason` 是可以直接展示的说明。时间字段是毫秒时间戳，`lastChange` 提供最近的变化前后，`baselineTruncated` 表明当前基线已截断。用 `ruleId` 可以链接到 omem 的规则页。
 
 ## 页面里发来的消息（界面那一批加的）
 
@@ -65,13 +68,17 @@
 
 另外 `omem-pick:start` 可带 `relocate: { id, label }`：进入「选择」后工具条上的按钮变成「换成这一块」，选好以后发 `relocate`。
 
+## 别的浏览器建的
+
+对账时 GET 列表里本地没有的任务（多半是别的浏览器建的）存在 `chrome.storage.session` 的 `omem.watch.elsewhere`（`{ owner, tasks }`，只认同一个连接，最多 50 条，GET 成功才整份重写），`list` 一起返回。它们只读：没有新旧文字和基线，状态、检查时间、`lastResult` 都是那边报给 omem 的；定位锚点取 omem 登记的，坏了就没有。界面上能看条件和状态、跳到规则、「也在这台浏览器上盯」（`adopt`）；在原页面上「重新选一块」（`relocate`）对还没接手的任务也有效，新选的那一块就是接手用的定位。接手以后两台浏览器各自按间隔看，变化都交给同一条规则。
+
 ## 页面上的标记
 
 `src/background/watch-marks.ts` 决定在哪画：侧边栏的「盯住」页（常驻）连 `omem-watch:marks` 端口、发 `{ type: "omem-watch:marks-window", windowId }`，后台在这个窗口当前的网页上画；端口断了（侧边栏关了）就撤。管理页打开“侧边栏关着时也显示”（`omem.watch.overlay` 的 `always`，`shared/watch-overlay.ts`）后每个窗口当前的网页都画。只画有站点权限的网页、当前连接的任务，状态是没权限的不画；任务、连接、设置、站点权限变了，切了标签页、页面加载完都重画。页面脚本 `inject/watch-marks.js` 用 `markRegion` 画虚线框加胶囊（标签 + 状态点），元素找不到就不画、页面有变化时再找，不计入找不到的次数。标记标 `data-capture="hide"`，任何截图都不带；点胶囊发 `open-side` 带 `focus`。
 
 ## 界面
 
-侧边栏「盯住」页（`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`）用 `list`（全部、带 `tabId` 各一次）分出“这一页上的”“别的页面”，收到 `omem-watch:changed` 重读；立刻看一次、暂停、改、删、高亮都走上面那组消息。“在页面上看”对别的页面的任务先开一个标签页、等加载完再 `highlight`。「这一页」（`use-here-watches.ts`）和 popup 用带 `tabId` 的 `list` 数本地任务，omem 的上下文接口返回的 `watches` 组里本地没有的再加上（`watch-view.ts` 的 `hereWatchCount`）。显示用的纯函数（状态、间隔、时间、按词比对、分组、角标）都在 `shared/watch-view.ts`。
+侧边栏「盯住」页（`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`）用 `list`（全部、带 `tabId` 各一次）分出“这一页上的”“别的页面”（别处建的按地址一样分组，标“另一台浏览器上建的”），收到 `omem-watch:changed` 重读；变化那一块的标题后面写 omem 的处理结果（`watch-view.ts` 的 `watchVerdict`：命中，已通知你 / 命中，已交给助手 / 没命中：理由 / 跳过了 / 处理出错 / 没有规则处理（规则已停）/ 还在判断），展开对比时整句理由写在下面；立刻看一次、暂停、改、删、高亮都走上面那组消息。“在页面上看”对别的页面的任务先开一个标签页、等加载完再 `highlight`。「这一页」（`use-here-watches.ts`）和 popup 用带 `tabId` 的 `list` 数本地任务，omem 的上下文接口返回的 `watches` 组里本地没有的再加上（`watch-view.ts` 的 `hereWatchCount`）；「这一页」的单子里每条写条件那句话，别处建的标出来、链到规则页。显示用的纯函数（状态、间隔、时间、按词比对、分组、角标）都在 `shared/watch-view.ts`。
 
 ## omem 对接
 

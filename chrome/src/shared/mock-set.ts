@@ -35,10 +35,13 @@ export type MockInterface = Sourced & {
 
 export interface MockContent {
   interfaces: MockInterface[];
-  dimensions: (Named & { values: (Sourced & { variants: Bindings })[] })[];
+  /** 维度取值的 loginProfile：切到这个取值时要用的登录态档案名（和场景上的同义，登录态本身留在浏览器） */
+  dimensions: (Named & { values: (Sourced & { variants: Bindings; loginProfile?: string })[] })[];
   switches: (Named & { variants: Bindings })[];
   flows: (Named & { initial: string; states: {
     id: string;
+    /** 给人看的状态名；没有时界面写 id */
+    label?: string;
     variants?: Bindings;
     on?: { interface: string; variant: string; goto?: string; remember?: Bindings }[];
   }[] })[];

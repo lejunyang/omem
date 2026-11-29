@@ -4,13 +4,13 @@ import {
   type WatchPageResponse, type WatchPrepare, type WatchResponse, type WatchSideRequest
 } from "../shared/watch-messages.ts";
 import {
-  locatorFromElement, publicWatchTask, WATCH_CONDITION_MAX, WATCH_LABEL_MAX, WATCH_MAX_TASKS, watchAddress, watchInterval, watchTaskStore, watchUrl,
-  type StoredWatchTask, type WatchPatch, type WatchTask
+  elsewhereWatchStore, locatorFromElement, publicWatchTask, WATCH_CONDITION_MAX, WATCH_LABEL_MAX, WATCH_MAX_TASKS, watchAddress, watchInterval, watchTaskStore, watchUrl,
+  type ElsewhereWatch, type StoredWatchTask, type WatchLocator, type WatchPatch, type WatchTask
 } from "../shared/watch-task.ts";
 import { watchWeakness } from "../shared/watch-view.ts";
 import { openSidepanel } from "./sidepanel-service.ts";
 import { observeWatch, reportWatch, selectWatchBatch, watchOffline, watchOnline, type WatchTicket } from "./watch-checks.ts";
-import { activeWatchConnection, belongsToWatchConnection, newWatchId, reconcileWatches, type WatchConnection } from "./watch-omem.ts";
+import { activeWatchConnection, belongsToWatchConnection, elsewhereWatches, newWatchId, reconcileWatches, type RemoteWatch, type WatchConnection } from "./watch-omem.ts";
 import { createWatchPageReader } from "./watch-page.ts";
 
 export const WATCH_ALARM = "omem.watch.minute";
@@ -18,6 +18,8 @@ const DISCONNECTED = "请先连接 omem，再管理盯住任务";
 
 export interface WatchServiceDeps {
   store: ReturnType<typeof watchTaskStore>;
+  /** omem 上有、本地没有的任务（session 区；测试里可以不给，当作没有） */
+  elsewhere?: ReturnType<typeof elsewhereWatchStore>;
   reader: ReturnType<typeof createWatchPageReader>;
   connection(): Promise<WatchConnection>;
   now(): number;
@@ -57,8 +59,9 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
   /** 连接失败时保留原件和待发正文，由闹钟重试对账。GET 成功后才根据缺席项判断删除。 */
   async function sync(tasks: StoredWatchTask[], connection: WatchConnection): Promise<StoredWatchTask[]> {
     let next = tasks;
+    let rows: RemoteWatch[] | undefined;
     try {
-      next = await reconcileWatches(tasks, connection);
+      next = await reconcileWatches(tasks, connection, (list) => { rows = list; });
       needsSync = !connection.api;
     } catch {
       needsSync = true;
@@ -69,6 +72,10 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
       return task.pendingChange || task.pendingCheck ? task : watchOnline(task);
     });
     await save(tasks, next);
+    // GET 成功了才重写“别处的”：断线时保留上次看到的
+    if (rows && connection.owner && deps.elsewhere) {
+      await deps.elsewhere.write(connection.owner, elsewhereWatches(rows, next.filter((task) => belongsToWatchConnection(task, connection))));
+    }
     return next;
   }
 
@@ -115,6 +122,44 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     }
   }
 
+  /** 别处的任务：本地已经有同 id 的（刚接手的）不再列 */
+  async function readElsewhere(connection: WatchConnection, current: StoredWatchTask[]): Promise<ElsewhereWatch[]> {
+    const ids = new Set(current.map((task) => task.id));
+    return ((await deps.elsewhere?.read(connection.owner)) ?? []).filter((task) => !ids.has(task.id));
+  }
+
+  /**
+   * 也在这台浏览器上盯：在已打开的原页面上按定位读一次基线，用同一个 id 重新登记（omem 那边是更新，规则、暂停不变），
+   * 存成本地任务并补报一次 ok。locator 不给就用 omem 登记的；读不到唯一的一块时让本人重新选。
+   */
+  async function adopt(id: string, tab: { id: number; url: string }, tasks: StoredWatchTask[], connection: WatchConnection, locator?: WatchLocator): Promise<WatchTask> {
+    if (!connection.api || !connection.owner) throw new Error(DISCONNECTED);
+    const current = tasks.filter((task) => belongsToWatchConnection(task, connection));
+    const remote = (await readElsewhere(connection, current)).find((task) => task.id === id);
+    if (!remote) throw new Error("这个盯住任务已经不在了");
+    if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多盯住 20 块内容");
+    if (watchUrl(tab.url) !== watchUrl(remote.url)) throw new Error("这是另一个页面：请在原来盯的页面上接手");
+    const use = locator ?? remote.locator;
+    if (!use) throw new Error("omem 上没有这一块的位置：在那个页面上重新选一块");
+    const read = await deps.reader.capture({ url: remote.url, locator: use }, tab.id);
+    if (read.kind === "no_permission") throw new Error("请先授权这个站点");
+    if (read.kind !== "read") throw new Error("在这个页面上找不到唯一的这一块：重新选一块");
+    const at = deps.now();
+    const { elsewhere: _elsewhere, locator: _locator, ...fields } = remote;
+    const task: StoredWatchTask = {
+      ...fields, locator: use, owner: connection.owner,
+      baselineText: read.value.text, baselineHash: read.value.hash, baselineTruncated: read.value.truncated,
+      state: "ok", stateReason: undefined, missingCount: 0, lastCheckedAt: at, lastAttemptAt: at,
+      // 别处的那次变化没有新旧文字，这台浏览器从现在的样子开始比
+      lastChange: undefined, pendingCheck: { at, state: "ok" }
+    };
+    const { ruleId } = await connection.api.register(task);
+    const reported = await reportWatch({ ...task, ruleId }, connection.api);
+    await save(tasks, [...tasks, reported]);
+    if (deps.elsewhere) await deps.elsewhere.write(connection.owner, (await deps.elsewhere.read(connection.owner)).filter((item) => item.id !== id));
+    return publicWatchTask(reported);
+  }
+
   async function create(input: WatchCreateInput, tasks: StoredWatchTask[], connection: WatchConnection): Promise<WatchResponse> {
     if (!connection.api || !connection.owner) throw new Error("请先连接 omem，再盯住这里");
     if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多盯住 20 块内容");
@@ -148,10 +193,21 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     const connection = await deps.connection();
     const tasks = await deps.store.read();
     const current = tasks.filter((task) => belongsToWatchConnection(task, connection));
+    if (message.type === "omem-watch:sync") {
+      await sync(tasks, connection);
+      deps.broadcast();
+      return { ok: true, synced: true };
+    }
     if (message.type === "omem-watch:list") {
-      if (message.tabId === undefined) return { ok: true, tasks: current.map(publicWatchTask) };
+      const others = connection.api ? await readElsewhere(connection, current) : [];
+      if (message.tabId === undefined) return { ok: true, tasks: current.map(publicWatchTask), elsewhere: others };
       const url = watchUrl(await deps.reader.tabUrl(message.tabId));
-      return { ok: true, tasks: current.filter((task) => watchUrl(task.url) === url).map(publicWatchTask) };
+      const here = (task: { url: string }) => watchUrl(task.url) === url;
+      return { ok: true, tasks: current.filter(here).map(publicWatchTask), elsewhere: others.filter(here) };
+    }
+    if (message.type === "omem-watch:adopt") {
+      const url = await deps.reader.tabUrl(message.tabId);
+      return { ok: true, task: await adopt(message.id, { id: message.tabId, url: url ?? "" }, tasks, connection) };
     }
     if (message.type === "omem-watch:create") return create(message.input, tasks, connection);
     const task = current.find((item) => item.id === message.id);
@@ -207,10 +263,12 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     const connection = await deps.connection();
     const tasks = await deps.store.read();
     const task = tasks.find((item) => item.id === id && belongsToWatchConnection(item, connection));
+    const locator = locatorFromElement(element);
+    // 别处建的、还没接手的：重新选的这一块就是接手时用的定位
+    if (!task && locator) return adopt(id, tab, tasks, connection, locator);
     if (!task) throw new Error("这个盯住任务已经不在了");
     if (!connection.api) throw new Error(DISCONNECTED);
     if (watchUrl(tab.url) !== watchUrl(task.url)) throw new Error("这是另一个页面：请在原来盯的页面上重新选");
-    const locator = locatorFromElement(element);
     if (!locator) throw new Error("请在网页上重新选择要盯的元素");
     const read = await deps.reader.capture({ url: task.url, locator }, tab.id);
     if (read.kind === "no_permission") throw new Error("请先授权这个站点");
@@ -306,6 +364,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
 function chromeDeps(): WatchServiceDeps {
   return {
     store: watchTaskStore(chrome.storage.local),
+    elsewhere: elsewhereWatchStore(chrome.storage.session),
     reader: createWatchPageReader(),
     connection: activeWatchConnection,
     now: () => Date.now(),

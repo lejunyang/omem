@@ -1,13 +1,25 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections, resolveEndpoint } from "../shared/connections.ts";
 import { getStorageItems } from "../shared/extension-storage.ts";
 import { omemRequest } from "../shared/omem-client.ts";
-import { isWatchCheckState, normalizeWatchTask, type StoredWatchTask, type WatchChange, type WatchCheck, type WatchPatch, type WatchTask } from "../shared/watch-task.ts";
+import {
+  isWatchCheckState, normalizeElsewhereWatch, normalizeWatchResult, normalizeWatchTask, type ElsewhereWatch, type StoredWatchTask, type WatchChange,
+  type WatchCheck, type WatchPatch, type WatchResult, type WatchTask
+} from "../shared/watch-task.ts";
 
 const WATCH_PATH = "/api/browser/watches";
 const WATCH_OMEM_TIMEOUT = 7000;
 type Registration = Pick<WatchTask, "id" | "url" | "label" | "locator" | "condition" | "intervalMinutes" | "whenClosed" | "baselineText" | "space">;
 type RemoteWatch = Pick<StoredWatchTask, "id" | "paused" | "lastCheckedAt" | "lastChangedAt" | "space" |
-  "label" | "condition" | "intervalMinutes" | "whenClosed"> & { ruleId: string; state: WatchCheck["state"] | "rule_stopped" };
+  "label" | "condition" | "intervalMinutes" | "whenClosed"> & {
+  ruleId: string;
+  state: WatchCheck["state"] | "rule_stopped";
+  /** 最近一次变化的处理结果；还在判断或没变过时没有 */
+  lastResult?: WatchResult;
+  /** 这一行原样转成“别处的任务”（本地没有时给「盯住」页看、接手用） */
+  elsewhere?: ElsewhereWatch;
+};
+
+export type { RemoteWatch };
 
 export interface WatchApi {
   list(): Promise<RemoteWatch[]>;
@@ -15,7 +27,8 @@ export interface WatchApi {
   update(id: string, patch: WatchPatch): Promise<void>;
   remove(id: string): Promise<void>;
   checked(id: string, check: WatchCheck): Promise<void>;
-  changed(id: string, change: WatchChange): Promise<void>;
+  /** 返回 omem 给这次变化的事件 id（旧版 omem 不给时没有） */
+  changed(id: string, change: WatchChange): Promise<{ eventId?: string }>;
 }
 
 export interface WatchConnection {
@@ -47,14 +60,16 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
       // 对账会根据缺席项判断删除。格式错误时保留本地任务，不能把坏行当成远程删除。
       return rows.map((raw): RemoteWatch => {
         const task = normalizeWatchTask(raw);
-        const row = raw as { state?: unknown; lastCheckedAt?: unknown; lastChangedAt?: unknown } | null;
+        const row = raw as { state?: unknown; lastCheckedAt?: unknown; lastChangedAt?: unknown; lastResult?: unknown } | null;
         const state = row?.state;
         if (!task?.ruleId || (!isWatchCheckState(state) && state !== "rule_stopped")) throw new Error("omem 返回的盯住任务格式不对");
         const { id, ruleId, paused, label, condition, intervalMinutes, whenClosed, space } = task;
         return {
           id, ruleId, state, paused, label, condition, intervalMinutes, whenClosed, space,
           lastCheckedAt: fromIso(row?.lastCheckedAt),
-          lastChangedAt: fromIso(row?.lastChangedAt)
+          lastChangedAt: fromIso(row?.lastChangedAt),
+          lastResult: normalizeWatchResult(row?.lastResult),
+          elsewhere: normalizeElsewhereWatch(raw)
         };
       });
     },
@@ -68,7 +83,10 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
     async update(id, body) { await request(path(id), { method: "PATCH", body }); },
     async remove(id) { await request(path(id), { method: "DELETE" }); },
     async checked(id, { at, state }) { await request(`${path(id)}/checked`, { body: { at: new Date(at).toISOString(), state } }); },
-    async changed(id, change) { await request(`${path(id)}/changed`, { body: { ...change, at: new Date(change.at).toISOString() } }); }
+    async changed(id, { at, url, oldText, newText }) {
+      const result = await request<{ eventId?: unknown }>(`${path(id)}/changed`, { body: { at: new Date(at).toISOString(), url, oldText, newText } });
+      return typeof result?.eventId === "string" && result.eventId ? { eventId: result.eventId.slice(0, 100) } : {};
+    }
   };
 }
 
@@ -96,10 +114,18 @@ export function belongsToWatchConnection(task: StoredWatchTask, connection: Watc
   return !task.owner || task.owner === connection.owner;
 }
 
+/** 本地没有的那些（别的浏览器建的，或这台浏览器的记录丢了）：给「盯住」页列出来 */
+export function elsewhereWatches(rows: RemoteWatch[], tasks: StoredWatchTask[]): ElsewhereWatch[] {
+  const local = new Set(tasks.map((task) => task.id));
+  return rows.flatMap((row) => (!local.has(row.id) && row.elsewhere ? [row.elsewhere] : []));
+}
+
 /** 旧本地记录未确认登记过才能补建。已知 ruleId 消失说明服务端删了，不能重新创建。 */
-export async function reconcileWatches(tasks: StoredWatchTask[], connection: WatchConnection): Promise<StoredWatchTask[]> {
+export async function reconcileWatches(tasks: StoredWatchTask[], connection: WatchConnection, onList?: (rows: RemoteWatch[]) => void): Promise<StoredWatchTask[]> {
   if (!connection.api || !connection.owner) return tasks;
-  const byId = new Map((await connection.api.list()).map((watch) => [watch.id, watch]));
+  const rows = await connection.api.list();
+  onList?.(rows);
+  const byId = new Map(rows.map((watch) => [watch.id, watch]));
   const result: StoredWatchTask[] = [];
   for (const task of tasks) {
     if (!belongsToWatchConnection(task, connection)) {
@@ -138,7 +164,9 @@ export async function reconcileWatches(tasks: StoredWatchTask[], connection: Wat
         stateReason: undefined,
         missingCount: remote.state === "invalid" ? 3 : remote.state === "missing" ? 1 : 0
       }),
-      lastChangedAt: Math.max(task.lastChangedAt ?? 0, remote.lastChangedAt ?? 0) || undefined
+      lastChangedAt: Math.max(task.lastChangedAt ?? 0, remote.lastChangedAt ?? 0) || undefined,
+      // 处理结果以 omem 为准（它只留最近一次变化的）；对不对得上本地这次变化由界面按事件 id 和时间判断
+      lastResult: remote.lastResult
     });
   }
   return result;

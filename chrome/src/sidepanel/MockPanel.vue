@@ -6,6 +6,7 @@ import { reasonLabel, shortTime, variantKind } from "../shared/mock-view";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
 import UiEmpty from "../shared/ui/UiEmpty.vue";
+import UiIcon from "../shared/ui/UiIcon.vue";
 import UiNotice from "../shared/ui/UiNotice.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
 import UiSkeleton from "../shared/ui/UiSkeleton.vue";
@@ -365,6 +366,11 @@ const devtoolsHint = ref(false);
     </div>
 
     <footer class="side-foot mk-foot">
+      <!-- 点了「新对话」还没发：下一句带 fresh，omem 另起一段；不打扰，能撤销 -->
+      <p v-if="assist.current.value?.fresh" class="mk-fresh" role="status" data-testid="mock-assist-fresh">
+        <UiIcon name="spark" size="xs" /><span class="ui-grow">下一句会开一个新对话</span>
+        <button v-if="assist.current.value.undo" type="button" class="ui-link" data-testid="mock-assist-fresh-undo" @click="assist.undoReset()">撤销</button>
+      </p>
       <UiTextarea
         v-model="text"
         :rows="2"

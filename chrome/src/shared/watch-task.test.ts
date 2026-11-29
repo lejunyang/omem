@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeWatchTasks, watchAddress, watchTaskStore, watchUrl, WATCH_TASKS_KEY } from "./watch-task.ts";
+import {
+  elsewhereWatchStore, normalizeElsewhereWatches, normalizeWatchResult, normalizeWatchTasks, watchAddress, watchTaskStore, watchUrl,
+  WATCH_ELSEWHERE_KEY, WATCH_TASKS_KEY
+} from "./watch-task.ts";
 
 const task = {
   id: "example", url: "https://example.test/status?utm_source=test#details",
@@ -36,5 +39,52 @@ describe("盯住任务存储", () => {
     await store.write(normalizeWatchTasks([task]));
     expect(set).toHaveBeenCalledWith({ [WATCH_TASKS_KEY]: expect.any(Array) }, expect.any(Function));
     expect(await store.read()).toEqual(normalizeWatchTasks([task]));
+  });
+});
+
+describe("处理结果和别处的任务", () => {
+  const result = { eventId: "event-1", changedAt: "2026-11-29T12:00:00.000Z", at: "2026-11-29T12:00:05.000Z", status: "processed",
+    matched: false, reason: "  只是\n时间变了 ", notified: false, handedToAssistant: false };
+
+  it("omem 的 ISO 时间和本地存的毫秒都认；理由压成一行；缺 eventId 或状态不认识的不要", () => {
+    const parsed = normalizeWatchResult(result)!;
+    expect(parsed).toMatchObject({ eventId: "event-1", changedAt: Date.parse(result.changedAt), matched: false, reason: "只是 时间变了" });
+    expect(normalizeWatchResult(parsed)).toEqual(parsed);
+    expect(normalizeWatchResult({ ...result, eventId: "" })).toBeUndefined();
+    expect(normalizeWatchResult({ ...result, status: "maybe" })).toBeUndefined();
+    expect(normalizeWatchResult({ ...result, matched: "yes" })?.matched).toBeNull();
+  });
+
+  it("旧任务没有结果和事件 id 照样读；有的读回来", () => {
+    const [old] = normalizeWatchTasks([task]);
+    expect(old.lastResult).toBeUndefined();
+    const [withResult] = normalizeWatchTasks([{ ...task, lastResult: result,
+      lastChange: { at: 5, url: task.url, oldText: "a", newText: "b", eventId: "event-1" } }]);
+    expect(withResult.lastResult?.eventId).toBe("event-1");
+    expect(withResult.lastChange?.eventId).toBe("event-1");
+  });
+
+  it("别处的任务只认同一个连接；rule_stopped 拆成标记；没有定位也能列；数字键对象", () => {
+    const row = { id: "remote-1", url: "https://example.test/orders", label: "订单", condition: "出现失败就叫我", intervalMinutes: 30,
+      whenClosed: "open_background", paused: false, state: "rule_stopped", ruleId: "rule-1", lastChangedAt: "2026-11-29T12:00:00.000Z", lastResult: result };
+    const list = normalizeElsewhereWatches({ owner: "a", tasks: { 0: row, 1: { ...row, id: "remote-2", locator: { css: "#orders" } }, 2: { id: "bad" } } }, "a");
+    expect(list.map((item) => item.id)).toEqual(["remote-1", "remote-2"]);
+    expect(list[0]).toMatchObject({ elsewhere: true, state: "ok", ruleStopped: true, lastChangedAt: Date.parse(row.lastChangedAt) });
+    expect(list[0].locator).toBeUndefined();
+    expect(list[1].locator).toEqual({ css: "#orders" });
+    expect(normalizeElsewhereWatches({ owner: "a", tasks: [row] }, "b")).toEqual([]);
+    expect(normalizeElsewhereWatches([row], "a")).toEqual([]);
+  });
+
+  it("别处的任务读空 key 不写回，写入带连接", async () => {
+    let data: Record<string, unknown> = {};
+    const set = vi.fn(async (items: Record<string, unknown>) => { data = items; });
+    const store = elsewhereWatchStore({ get: async () => data, set }, {});
+    expect(await store.read("a")).toEqual([]);
+    expect(set).not.toHaveBeenCalled();
+    await store.write("a", normalizeElsewhereWatches({ owner: "a", tasks: [{ id: "r", url: "https://example.test/", condition: "变了" }] }, "a"));
+    expect(Object.keys(data)).toEqual([WATCH_ELSEWHERE_KEY]);
+    expect((await store.read("a")).map((item) => item.id)).toEqual(["r"]);
+    expect(await store.read("b")).toEqual([]);
   });
 });
