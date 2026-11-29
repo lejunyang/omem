@@ -14,7 +14,9 @@ import SavePresetDialog from "./SavePresetDialog.vue";
 
 // 「网络」页（设计说明第 4 节、稿子 panel-network）：一行工具条，下面请求表和详情，底部一行计数和提示。
 // 请求列表、筛选、Mock 标记的数据都在 use-panel-context.ts，这里只摆位置。
-const { enabledMockCount, footerMessage, footerMessageIsError, grantSitePermission, hookMode, sitePermission, statsText } = useInjectedPanelContext();
+// mockOn：被检查的标签页开着 Mock 集（App 里读的运行状态）。
+defineProps<{ mockOn: boolean }>();
+const { footerMessage, footerMessageIsError, grantSitePermission, hookMode, sitePermission, statsText } = useInjectedPanelContext();
 </script>
 
 <template>
@@ -25,7 +27,7 @@ const { enabledMockCount, footerMessage, footerMessageIsError, grantSitePermissi
     <FilterManagerPanel />
     <DebuggerWarning />
     <!-- 不用 CDP 时 Mock 靠页面钩子：站点没授权就只能在面板打开后注入，页面最早的请求赶不上。 -->
-    <UiNotice v-if="hookMode && enabledMockCount > 0 && sitePermission === 'missing'" class="net-notice" tone="warn">
+    <UiNotice v-if="hookMode && mockOn && sitePermission === 'missing'" class="net-notice" tone="warn">
       Mock 由页面钩子处理（只改 fetch / XHR）。授权这个站点以后，刷新页面时从第一个请求开始生效，不开 DevTools 也生效。
       <template #actions><UiButton size="xs" @click="grantSitePermission">授权这个站点</UiButton></template>
     </UiNotice>

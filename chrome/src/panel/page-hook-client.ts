@@ -1,8 +1,8 @@
-import type { MockGroup, MockRule } from "../shared/mock-rules";
 import type { RequestInitiator } from "../shared/network";
-import { type HookRulesPayload, hookRequestKey, PAGE_HOOK_GLOBAL } from "../shared/page-hook-protocol";
+import { hookRequestKey, PAGE_HOOK_GLOBAL } from "../shared/page-hook-protocol";
 
-// 面板这一侧和页面钩子打交道：没授权的站点由这里用 inspectedWindow.eval 注入钩子、下发规则、读调用栈。
+// 面板这一侧和页面钩子打交道：没授权的站点由这里用 inspectedWindow.eval 注入钩子、读调用栈和是不是 Mock 的。
+// Mock 集的内容不经这里下发：没授权的站点上页面钩子没有桥，Mock 集要先授权站点（侧边栏和 DevTools 的 Mock 页里有按钮）。
 // 已授权站点的钩子由内容脚本注入，这里重复注入是幂等的（钩子发现已安装就只补发 ready）。
 
 let hookSource: Promise<string> | null = null;
@@ -24,13 +24,6 @@ export async function injectPageHook(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-export async function pushRulesToPageHook(rules: MockRule[], groups: MockGroup[]): Promise<void> {
-  // 没有桥时「JS 修改响应」无法送进沙箱，scriptBridge=false 让钩子放行这类规则。
-  const payload: HookRulesPayload = { rules: rules.filter((rule) => rule.enabled), groups, scriptBridge: false };
-  const json = JSON.stringify(JSON.stringify(payload));
-  await evalInInspected(`window[${JSON.stringify(PAGE_HOOK_GLOBAL)}]?.setRules(${json}); true`);
 }
 
 export async function readHookInitiator(method: string, url: string): Promise<RequestInitiator | null> {

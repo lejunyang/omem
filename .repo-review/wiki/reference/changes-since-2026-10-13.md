@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展的 Mock 新界面（2026-11-29）
+
+- **侧边栏「Mock」页**（`chrome/src/sidepanel/MockPanel.vue`，页面 id `mock`）：这个标签页的总开关、用哪个集、复制复现链接；场景卡（场景、维度胶囊、开关胶囊、流程小段、临时覆盖）、命中记录、“把这一页现在的接口存成一个场景”（`MockSampleCard.vue`，存进当前集或新建集）；底部“和助手说”（`use-mock-assist.ts`：按集分对话，提议经后台转来的 `omem-mock:changed` 事件认出，改动卡的试试 / 存下来 / 不要，409 让助手在新版本上重交）。页面看得见时开采样。
+- **DevTools「Mock」页**（`chrome/src/panel/components/mock/`、`use-mock-editor.ts`）替掉旧的 `MockManagerPanel`：接口 → 变体 → 变体编辑三列（固定返回、透传后改带真实响应的差异预览、脚本）、维度表、开关、流程、场景、历史；草稿按集留在面板里，保存带 baseRevision，409 后 `rebaseDraft` 重新套。网络页右键“加到 Mock 集”。
+- **popup** 的 Mock 一行加场景下拉；**管理页**加「Mock 集」（`options/MockSetsSection.vue`，导入校验、导出、删除、本地集存到 omem），后台新消息 `omem-mock:library`（`background/mock-library-service.ts`，`MockSync.listAll`、`MockCache.all`）。
+- **共用**：`chrome/src/shared/use-mock-tab.ts`（三处读同一份标签页状态）、`shared/mock-view.ts`（纯函数，测试 `mock-view.test.ts`）；`shared/mock-connection.ts` 的 `mockEventBus` 让扩展页面收到 run 事件。
+- **删掉的**：旧编辑器和 `use-mock-context.ts`、面板上下文里的旧规则、后台的 `omem-mock:sync-rules` / `omem-mock:disable` 和 CDP 里的旧分支、`omem.mockRules` / `omem.mockGroups`（安装或更新时删）；随后也删了页面钩子和桥里读旧键的分支（`inject/page-hook.ts`、`hook-xhr.ts`、`hook-request.ts`、`page-bridge.ts`）和 `shared/mock-rules.ts`、`mock-response.ts`。
+- **测试和截图**：e2e `mock-ui.e2e.test.ts`（侧边栏连真实 omem，提议经 `propose_mock_change` 工具接口交；管理页导入导出）、`panel-mock.e2e.test.ts`（编辑、保存、冲突、回退）、`popup.e2e.test.ts`（场景下拉）；「选择」和录制的 e2e 改用本地集做固定响应（`e2e/mock-local-set.ts`）。截图在 `chrome/scripts/shots-mock.mjs`，溢出检查严格。设计说明 `chrome/docs/changes/surfaces/design.md` 第 11.10 节。
+
 ## Chrome 扩展「盯住」的界面（2026-11-29）
 
 - **入口**：「选择」工具条上「记下」前面的「盯住这里」（`chrome/src/inject/pick-overlay.ts`）：选中一个元素，或框了一块且能落到包住它、又不比它大太多的元素上（`overlay-place.ts` 的 `pickRegionCandidate`）。点了在样式卡的位置出表单（`inject/watch-form.ts`、`watch-form-style.ts`）：要盯的是什么（元素名字，太长用所在标题）、变成什么样叫我（必填，三个例子）、间隔（5 / 20 / 60 / 自定）、没开着时（后台打开 / 跳过）。打开前问后台 `omem-watch:prepare`：没连 omem、满 20 个、站点没授权、定位不唯一时直接说并给出路（打开管理页、去侧边栏授权或管理）；归一化后字太少、全是时间时提醒（`shared/watch-view.ts` 的 `watchWeakness`）。表单开着时「选择」的悬停和快捷键停掉，Esc 收起表单；`onKey` 改成看 `composedPath()[0]`，Shadow DOM 里的输入框打字不再触发快捷键。

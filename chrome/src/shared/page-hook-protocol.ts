@@ -1,4 +1,3 @@
-import type { MockGroup, MockRule } from "./mock-rules";
 import type { InitiatorStackFrame, RequestInitiator } from "./network";
 
 // 页面钩子（MAIN world）与桥（ISOLATED world）之间用 document 上的 CustomEvent 通信，detail 一律是 JSON 字符串：
@@ -63,12 +62,9 @@ export function parseHookBody(json: unknown): HookBodyPayload | null {
   }
 }
 
+/** 桥交给钩子的配置：Mock 集的编译结果（旧的“组 + 规则”已删）。 */
 export interface HookRulesPayload {
   engine?: import("./mock-hook-wire.ts").MockEnginePayload;
-  rules: MockRule[];
-  groups: MockGroup[];
-  /** 桥能把「JS 修改响应」送去后台沙箱；面板 eval 注入时没有桥，这类规则只能放行。 */
-  scriptBridge: boolean;
 }
 
 /** 面板通过 inspectedWindow.eval 读写的页面钩子接口。 */
