@@ -52,8 +52,8 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const filter = restrictedSourceFilter(app, who(req));
     const plans = new Map(all<{ id: string; title: string }>(app.db, `select id,title from sources where id in (select value from json_each(?))
       and deleted_at is null and ${filter.sql} and (? is null or space_id in (select value from json_each(?)))
-      and (?='owner' or kind!='doc' or json_extract(meta,'$.documentId') is null or not exists (
-        select 1 from spaces s where s.id=sources.space_id and json_extract(s.settings,'$.larkAccess'))
+      and (?='owner' or kind!='doc' or json_extract(meta,'$.documentId') is null or (visibility!='lark-access' and not exists (
+        select 1 from spaces s where s.id=sources.space_id and json_extract(s.settings,'$.larkAccess')))
         or exists(select 1 from source_access a where a.user_id=? and a.source_id=sources.id and a.allowed=1 and a.checked_at>?))`,
       JSON.stringify(list.map(m => planId(m.planRef))), ...filter.params, sourceSpaces ? 1 : null, JSON.stringify(sourceSpaces ?? []),
       who(req), who(req), new Date(Date.now() - 86400000).toISOString()).map(row => [row.id, row]));

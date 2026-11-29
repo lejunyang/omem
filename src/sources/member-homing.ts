@@ -1,9 +1,7 @@
 import type { App } from "../core/app.ts";
 import { can } from "../auth/permissions.ts";
-import { feishuMayView } from "../auth/visibility.ts";
 import { all, one, run } from "../core/db.ts";
-import { findSpace } from "../core/spaces.ts";
-import { OWNER, activeUser, findUser, listUsers, userName } from "../core/users.ts";
+import { OWNER, findUser } from "../core/users.ts";
 import { json, now } from "../core/util.ts";
 
 /**
@@ -15,13 +13,16 @@ import { json, now } from "../core/util.ts";
  * (`capture.route`, the 编辑 role) and automatic moves are on; the owner turns it off for everyone
  * (`archive.members`), a member for themselves (`settings.larkDocs.teamHoming`).
  *
- * What keeps it from showing a team more than Feishu would:
+ * What it is kept to:
  * - only Feishu documents (never chats, calendar, minutes, a hand-made import, or a copy that carries
  *   other files as its reader saw them);
- * - only into a space the member may capture into;
- * - only when Feishu's own permission is respected there: the space filters by source permission
- *   (`settings.larkAccess`), or every person who reads the space was asked, with their own
- *   connection, and may view the document. One who may not, or cannot be asked, keeps it where it is.
+ * - only into a space the member may capture into.
+ *
+ * Once filed, everyone who reads that space reads the document: that is what filing it there is for.
+ * A member who wants theirs read in full only by those Feishu lets view them says so
+ * (`settings.larkDocs.teamHomingByAccess`, off unless they turn it on): the document then carries
+ * that as its own property (`sources.visibility = 'lark-access'`, src/auth/visibility.ts), apart
+ * from the space's setting, and a manager of the space may change it on the document.
  */
 
 /** The member whose personal space this is; null for the owner's, or for a space that is not personal. */
@@ -48,22 +49,8 @@ export function memberHomingOn(app: App, userId: string) {
 export const promotable = (s: { kind: string; meta?: Record<string, unknown> | null }) =>
   s.kind === "doc" && typeof s.meta?.documentId === "string" && !!s.meta.documentId && !s.meta.perReader;
 
-/**
- * Whether everyone who reads `target` may see this document in Feishu too. A space that filters by
- * source permission needs no asking (each reader is asked when they open it). Otherwise each reader
- * other than the owner and the member is asked with their own connection; the answer is kept a day.
- */
-export async function teamMayView(app: App, sourceId: string, target: string, member: string): Promise<{ ok: true } | { ok: false; why: string }> {
-  if (findSpace(app, target)?.settings.larkAccess) return { ok: true };
-  const readers = listUsers(app).filter(activeUser).map((u) => u.id).filter((u) => u !== OWNER && u !== member && can(app, u, "space.read", target));
-  for (const u of readers) {
-    const v = await feishuMayView(app, u, sourceId);
-    if (v === false) return { ok: false, why: `${userName(app, u)} 在飞书里看不了这篇文档` };
-    if (v === null) return { ok: false, why: `核对不了 ${userName(app, u)} 在飞书里能不能看这篇文档（没连飞书、缺文档权限或一时连不上）` };
-  }
-  return { ok: true };
-}
-
+/** The member asked for their filed documents to be read in full only by those Feishu lets view them. */
+export const memberHomingByAccess = (app: App, userId: string) => findUser(app, userId)?.settings.larkDocs?.teamHomingByAccess === true;
 
 /**
  * Documents already in members' personal spaces from before this existed (or from while it was off):

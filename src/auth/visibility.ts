@@ -17,6 +17,9 @@ import { authFetch } from "./providers.ts";
  *   by those Feishu says may view it, asked with their own connection and kept for a day
  *   (`source_access`); without a connection, not at all. Search shows such a hit's title only until
  *   the person's access is known.
+ * - `lark-access`: the same check as the document's own property, whatever its space's setting — a
+ *   member's document filed into a team space when they asked for that (sources/member-homing.ts),
+ *   or one a manager set so.
  *
  * Neither ever leaves this server (core/federation.ts) or goes into a share link (core/shares.ts).
  */
@@ -26,9 +29,14 @@ type Row = { id: string; space_id: string; kind: string; visibility: string; met
 const rowOf = (app: App, id: string) => one<Row>(app.db, "select id, space_id, kind, visibility, meta from sources where id = ?", id);
 const larkAccessSpace = (app: App, spaceId: string) => !!findSpace(app, spaceId)?.settings.larkAccess;
 const docToken = (r: Row) => (r.kind === "doc" ? (json<{ documentId?: string }>(r.meta, {}).documentId ?? null) : null);
+/** Read in full only by those Feishu lets view it: the space's setting, or the document's own. */
+const feishuDecides = (app: App, r: Row) => !!docToken(r) && (r.visibility === "lark-access" || larkAccessSpace(app, r.space_id));
+export type Visibility = "space" | "restricted" | "lark-access";
 
-export function setVisibility(app: App, sourceId: string, visibility: "space" | "restricted", viewers: string[] = []) {
-  if (!rowOf(app, sourceId)) throw new HttpError(404, "原件不存在");
+export function setVisibility(app: App, sourceId: string, visibility: Visibility, viewers: string[] = []) {
+  const r = rowOf(app, sourceId);
+  if (!r) throw new HttpError(404, "原件不存在");
+  if (visibility === "lark-access" && !docToken(r)) throw new HttpError(400, "只有飞书文档能按飞书权限显示");
   run(app.db, "update sources set visibility = ? where id = ?", visibility, sourceId);
   for (const v of viewers) run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'granted',?) on conflict(source_id,user_id) do nothing", sourceId, v, now());
 }
@@ -51,7 +59,7 @@ export function readableSourceIds(app: App, userId: string, ids: string[], space
   return new Set(all<{ id: string }>(app.db, `select sources.id from sources join spaces on spaces.id=sources.space_id
     where sources.id in (select value from json_each(?)) and ${restricted.sql}
     ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
-    and (coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 or sources.kind!='doc'
+    and ((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
       or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
       or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`,
     JSON.stringify(ids), ...restricted.params, ...(spaceId ? [spaceId] : []), userId, new Date(Date.now()-DAY_MS).toISOString()).map(r => r.id));
@@ -69,7 +77,7 @@ export function keptHereIds(app: App, ids: string[]) {
   const rows = all<Row & { larkAccess: unknown }>(app.db, `select s.id, s.space_id, s.visibility, s.kind, s.meta,
     json_extract(p.settings, '$.larkAccess') larkAccess from sources s join spaces p on p.id = s.space_id
     where s.id in (select value from json_each(?))`, JSON.stringify(ids));
-  return new Set(rows.filter(r => r.visibility === "restricted" || (r.larkAccess && docToken(r))).map(r => r.id));
+  return new Set(rows.filter(r => r.visibility === "restricted" || ((r.larkAccess || r.visibility === "lark-access") && docToken(r))).map(r => r.id));
 }
 export function keptHere(app: App, sourceId: string) {
   return keptHereIds(app, [sourceId]).has(sourceId);
@@ -81,7 +89,7 @@ export function sourceVisible(app: App, userId: string, sourceId: string): boole
   const r = rowOf(app, sourceId);
   if (!r || !can(app, userId, "sources.view", r.space_id)) return false;
   if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", sourceId, userId)) return false;
-  if (larkAccessSpace(app, r.space_id) && docToken(r)) {
+  if (feishuDecides(app, r)) {
     const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
     if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
     return "check";
@@ -126,24 +134,6 @@ export async function sourceReadable(app: App, userId: string, sourceId: string)
   const v = sourceVisible(app, userId, sourceId);
   if (v !== "check") return v;
   return askFeishu(app, userId, rowOf(app, sourceId)!);
-}
-
-/**
- * What Feishu says about this person viewing the document, whatever the space's setting: true or
- * false (kept a day), null when it cannot be asked — not a Feishu document, no connection, a failed
- * call. For deciding whether a member's document may become a team's (sources/member-homing.ts).
- */
-export async function feishuMayView(app: App, userId: string, sourceId: string): Promise<boolean | null> {
-  const r = rowOf(app, sourceId);
-  if (!r || !docToken(r)) return null;
-  const kept = () => one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
-  const fresh = (c: ReturnType<typeof kept>) => !!c && Date.now() - Date.parse(c.checked_at) < DAY_MS;
-  const before = kept();
-  if (fresh(before)) return !!before!.allowed;
-  if (await askFeishu(app, userId, r)) return true;
-  // “No” leaves an answer behind; “could not ask” does not.
-  const after = kept();
-  return fresh(after) ? !!after!.allowed : null;
 }
 
 export async function requireReadable(app: App, userId: string, sourceId: string) {

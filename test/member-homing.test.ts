@@ -3,9 +3,10 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { listRuns } from "../src/agents/runs.ts";
 import { docCaptureOf, setDocCapture } from "../src/channels/lark-doc-filter.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { createSpace, updateSpace } from "../src/core/spaces.ts";
+import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
+import { sourceVisible } from "../src/auth/visibility.ts";
 import { memberHomingOn, sweepMemberHoming, teamSpacesFor } from "../src/sources/member-homing.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
@@ -76,50 +77,62 @@ describe("a member's documents becoming team knowledge", () => {
     expect(sourceRoute(app, ruled.id)).toMatchObject({ mode: "fallback", pending: 1 });
   });
 
-  it("goes only where the member may capture into, and only when everyone reading that space may view it in Feishu", async () => {
+  it("goes only where the member may capture into, and is then the whole space's to read", async () => {
     const app = setup();
-    const [a, b, c, d] = ["甲", "乙", "丙", "丁"].map((n) => upsertSource(app, doc(n)));
+    const [a, b] = ["甲", "乙"].map((n) => upsertSource(app, doc(n)));
     // A space the member only reads: refused. The archivist's “personal” is where it is, not the owner's space.
     expect((await classify(app, a.id, "project-b")).isError).toBe(true);
     expect(getSource(app, a.id).spaceId).toBe("personal-ann");
     expect((await classify(app, a.id, "personal")).isError).toBe(false);
     expect(getSource(app, a.id).spaceId).toBe("personal-ann");
     expect(sourceRoute(app, a.id)).toMatchObject({ pending: 0, verdict: "personal" });
-    // 小波 reads 项目 A and cannot be asked (no connection): the document stays, with the reason.
-    const unknown = await classify(app, b.id, "project-a");
-    expect(unknown.isError).toBe(false);
-    expect(unknown.text).toMatch(/没有归过去.*核对不了 小波/);
-    expect(getSource(app, b.id).spaceId).toBe("personal-ann");
-    expect(sourceRoute(app, b.id)).toMatchObject({ pending: 0, verdict: "unsure", suggested: JSON.stringify(["project-a"]) });
-    // Feishu says 小波 may not view it: it stays.
-    feishuSays(app, c.id, "bob", false);
-    expect((await classify(app, c.id, "project-a")).text).toMatch(/小波 在飞书里看不了/);
-    expect(getSource(app, c.id).spaceId).toBe("personal-ann");
-    // Feishu says 小波 may: it becomes the team's, with who brought it in and why.
-    feishuSays(app, d.id, "bob", true);
-    const moved = await classify(app, d.id, "project-a");
+    // Filed: nobody's Feishu permission is asked about. 小波 only reads 项目 A, has no connection, and reads it.
+    const moved = await classify(app, b.id, "project-a");
     expect(moved.text).toMatch(/已归档到 project-a/);
-    expect(getSource(app, d.id).spaceId).toBe("project-a");
-    expect(sourceRoute(app, d.id)).toMatchObject({ mode: "ai", origin_space: "personal-ann", pending: 0 });
-    expect(one(app.db, "select evidence from source_viewers where source_id = ? and user_id = 'ann'", d.id)).toEqual({ evidence: "captured" });
-    expect(JSON.parse(one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ?", d.id)!.detail)).toMatchObject({ member: "ann" });
+    expect(moved.text).not.toMatch(/飞书里能看/);
+    expect(getSource(app, b.id)).toMatchObject({ spaceId: "project-a", visibility: "space" });
+    expect(sourceVisible(app, "bob", b.id)).toBe(true);
+    expect(sourceRoute(app, b.id)).toMatchObject({ mode: "ai", origin_space: "personal-ann", pending: 0 });
+    expect(one(app.db, "select evidence from source_viewers where source_id = ? and user_id = 'ann'", b.id)).toEqual({ evidence: "captured" });
+    const detail = JSON.parse(one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ?", b.id)!.detail);
+    expect(detail).toMatchObject({ member: "ann" });
+    expect(detail.byAccess).toBeUndefined();
     // Captured again later, it stays the team's.
-    upsertSource(app, { ...doc("丁"), text: "# 项目 A 丁\n\n改成按订单对账。\n" });
-    expect(all(app.db, "select id from sources where uri = ? and deleted_at is null", doc("丁").uri)).toHaveLength(1);
-    expect(getSource(app, d.id).spaceId).toBe("project-a");
+    upsertSource(app, { ...doc("乙"), text: "# 项目 A 乙\n\n改成按订单对账。\n" });
+    expect(all(app.db, "select id from sources where uri = ? and deleted_at is null", doc("乙").uri)).toHaveLength(1);
+    expect(getSource(app, b.id).spaceId).toBe("project-a");
   });
 
-  it("needs no asking in a space that filters by source permission", async () => {
+  it("keeps Feishu's own permission on the document when the member asked for that", async () => {
     const app = setup();
-    updateSpace(app, "project-a", { settings: { larkAccess: true } });
+    // Off unless they turn it on; theirs to set, not the owner's own.
+    expect(docCaptureOf(app, "ann").teamHoming).toMatchObject({ byAccess: false });
+    await setDocCapture(app, "ann", { teamHomingByAccess: true });
+    expect(docCaptureOf(app, "ann").teamHoming).toMatchObject({ on: true, byAccess: true });
     const d = upsertSource(app, doc("甲"));
-    expect((await classify(app, d.id, "project-a")).text).toMatch(/已归档到 project-a/);
-    expect(getSource(app, d.id).spaceId).toBe("project-a");
+    const moved = await classify(app, d.id, "project-a");
+    expect(moved.text).toMatch(/已归档到 project-a.*只有在飞书里能看这篇的人读得到全文/);
+    // The document's own property, in a space that does not filter by source permission.
+    expect(getSource(app, d.id)).toMatchObject({ spaceId: "project-a", visibility: "lark-access" });
+    expect(JSON.parse(one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ?", d.id)!.detail)).toMatchObject({ member: "ann", byAccess: true });
+    // 小波 is asked when reading it (no answer yet); Feishu's no keeps the text from 小波, its yes shows it.
+    expect(sourceVisible(app, "bob", d.id)).toBe("check");
+    feishuSays(app, d.id, "bob", false);
+    expect(sourceVisible(app, "bob", d.id)).toBe(false);
+    run(app.db, "update source_access set allowed = 1 where source_id = ? and user_id = 'bob'", d.id);
+    expect(sourceVisible(app, "bob", d.id)).toBe(true);
+    expect(sourceVisible(app, "owner", d.id)).toBe(true);
+    // Turned off again: what is filed from now on is the space's to read; what was filed keeps its property.
+    await setDocCapture(app, "ann", { teamHomingByAccess: false });
+    const e = upsertSource(app, doc("乙"));
+    await classify(app, e.id, "project-a");
+    expect(getSource(app, e.id)).toMatchObject({ spaceId: "project-a", visibility: "space" });
+    expect(getSource(app, d.id).visibility).toBe("lark-access");
   });
 
   it("is turned off by the owner for everyone or by a member for themselves; documents from before are picked up a batch a night", async () => {
     const app = setup();
-    expect(docCaptureOf(app, "ann").teamHoming).toEqual({ on: true, active: true, spaces: ["项目 A"] });
+    expect(docCaptureOf(app, "ann").teamHoming).toEqual({ on: true, active: true, spaces: ["项目 A"], byAccess: false });
     expect(docCaptureOf(app, "bob").teamHoming).toBeUndefined();
     // The member's own switch.
     await setDocCapture(app, "ann", { teamHoming: false });

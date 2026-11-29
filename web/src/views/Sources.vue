@@ -231,13 +231,19 @@ watch(level, load);
 /** After a level or a note changed: the detail, the counts and the list's badges. */
 // Who may see a source beyond its space (src/auth/visibility.ts): the owner and the space's managers decide.
 const managesSpace = (space: string) => !state.me || state.me.role === "owner" || !!state.me.manages?.includes(space);
+/** “按飞书权限” is a Feishu document's own property (apart from its space's setting): offered for those only. */
+const visibilityOptions = (s: Source) => [
+  { value: "space", label: "空间成员" },
+  ...(s.kind === "doc" && s.meta?.documentId ? [{ value: "lark-access", label: "按飞书权限" }] : []),
+  { value: "restricted", label: "受限" },
+];
 async function setVisibility(v: string) {
   const s = detail.value?.source;
   if (!s) return;
   try {
-    const r = await put<{ visibility: "space" | "restricted" }>(`/api/sources/${s.id}/visibility`, { visibility: v });
+    const r = await put<{ visibility: "space" | "restricted" | "lark-access" }>(`/api/sources/${s.id}/visibility`, { visibility: v });
     (s as Source & { visibility?: string }).visibility = r.visibility;
-    toast(r.visibility === "restricted" ? "已设为受限：只有你和这个空间的管理者能看" : "空间成员都能看", "ok");
+    toast(r.visibility === "restricted" ? "已设为受限：只有你和这个空间的管理者能看" : r.visibility === "lark-access" ? "只有飞书里能看这篇的人读得到全文" : "空间成员都能看", "ok");
   } catch (e) {
     toast((e as Error).message, "error");
   }
@@ -505,8 +511,8 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
           <div v-if="!detail.source.deletedAt && managesSpace(detail.source.spaceId) && detail.source.spaceId.split('-')[0] !== 'personal'" class="row wrap small visibility">
             <span class="muted">谁能看</span>
-            <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="[{ value: 'space', label: '空间成员' }, { value: 'restricted', label: '受限' }]" @change="setVisibility" />
-            <span class="muted">受限的原件只有记下的人和空间管理者能看，不会分享出去，共享空间的页面也不能引用它。</span>
+            <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="visibilityOptions(detail.source)" @change="setVisibility" />
+            <span class="muted">{{ (detail.source as Source & { visibility?: string }).visibility === 'lark-access' ? "按飞书权限：飞书里能看这篇的人才读得到全文，其他人只看到标题；不会分享出去。" : "受限的原件只有记下的人和空间管理者能看，不会分享出去，共享空间的页面也不能引用它。" }}</span>
           </div>
           <div v-if="detail.citedBy.length" class="cited small">
             被引用：<router-link v-for="p in detail.citedBy" :key="p.page_id" :to="`/wiki/${p.page_id.split('/')[0]}/${p.page_id.split('/').slice(1).join('/')}`" class="badge accent">{{ p.title }}</router-link>

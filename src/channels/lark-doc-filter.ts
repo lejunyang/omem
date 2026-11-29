@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
 import { findSpace } from "../core/spaces.ts";
 import { findUser, OWNER, updateUser } from "../core/users.ts";
-import { memberHomingOn, memberHomingWanted, teamSpacesFor } from "../sources/member-homing.ts";
+import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor } from "../sources/member-homing.ts";
 import { larkCli } from "./lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 
@@ -22,17 +22,24 @@ export type DocCapture = {
   /** Skip everything in their personal document library (default on for members, off for the owner). */
   skipLibrary: boolean;
   exclude: DocRule[];
-  /** Members with a team space to capture into: whether their documents are filed there (their own switch; `active`: in effect now), and the spaces' names. */
-  teamHoming?: { on: boolean; active: boolean; spaces: string[] };
+  /**
+   * Members with a team space to capture into: whether their documents are filed there (their own switch;
+   * `active`: in effect now), the spaces' names, and `byAccess`: once filed, read in full only by those
+   * Feishu lets view the document (off unless they turn it on).
+   */
+  teamHoming?: { on: boolean; active: boolean; spaces: string[]; byAccess: boolean };
 };
-/** `teamHoming`: false when the member turned off having their documents filed into team spaces (sources/member-homing.ts). */
-export type DocCaptureSettings = { skipLibrary?: boolean; exclude?: DocRule[]; teamHoming?: boolean };
+/**
+ * `teamHoming`: false when the member turned off having their documents filed into team spaces;
+ * `teamHomingByAccess`: true when the ones filed keep Feishu's own permission (sources/member-homing.ts).
+ */
+export type DocCaptureSettings = { skipLibrary?: boolean; exclude?: DocRule[]; teamHoming?: boolean; teamHomingByAccess?: boolean };
 const MAX_RULES = 100;
 
 function teamHomingOf(app: App, userId: string): Pick<DocCapture, "teamHoming"> {
   const spaces = teamSpacesFor(app, userId);
   if (!spaces.length || app.config.archive.members === false) return {};
-  return { teamHoming: { on: memberHomingWanted(app, userId), active: memberHomingOn(app, userId), spaces: spaces.map((id) => findSpace(app, id)?.name ?? id) } };
+  return { teamHoming: { on: memberHomingWanted(app, userId), active: memberHomingOn(app, userId), spaces: spaces.map((id) => findSpace(app, id)?.name ?? id), byAccess: memberHomingByAccess(app, userId) } };
 }
 
 export function docCaptureOf(app: App, userId: string): DocCapture {
@@ -88,7 +95,7 @@ async function describe(app: App, userId: string, rule: DocRule): Promise<DocRul
   }
 }
 
-export async function setDocCapture(app: App, userId: string, patch: { on?: boolean; skipLibrary?: boolean; teamHoming?: boolean; add?: string; remove?: string }) {
+export async function setDocCapture(app: App, userId: string, patch: { on?: boolean; skipLibrary?: boolean; teamHoming?: boolean; teamHomingByAccess?: boolean; add?: string; remove?: string }) {
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个用户");
   if (patch.on !== undefined && userId === OWNER) throw new HttpError(400, "你自己的在 设置 → 采集 → 飞书文档 里开关");
@@ -101,7 +108,7 @@ export async function setDocCapture(app: App, userId: string, patch: { on?: bool
     if (!exclude.some((r) => r.kind === rule.kind && r.token === rule.token)) exclude = [...exclude, await describe(app, userId, rule)];
   }
   if (patch.remove) exclude = exclude.filter((r) => r.token !== patch.remove);
-  const larkDocs: DocCaptureSettings = { ...(u.settings.larkDocs ?? {}), exclude, ...(patch.skipLibrary !== undefined ? { skipLibrary: patch.skipLibrary } : {}), ...(patch.teamHoming !== undefined && userId !== OWNER ? { teamHoming: patch.teamHoming } : {}) };
+  const larkDocs: DocCaptureSettings = { ...(u.settings.larkDocs ?? {}), exclude, ...(patch.skipLibrary !== undefined ? { skipLibrary: patch.skipLibrary } : {}), ...(patch.teamHoming !== undefined && userId !== OWNER ? { teamHoming: patch.teamHoming } : {}), ...(patch.teamHomingByAccess !== undefined && userId !== OWNER ? { teamHomingByAccess: patch.teamHomingByAccess } : {}) };
   updateUser(app, userId, { settings: { larkDocs, ...(patch.on !== undefined ? { larkCapture: { ...(u.settings.larkCapture ?? {}), docs: patch.on } } : {}) } });
   return docCaptureOf(app, userId);
 }
