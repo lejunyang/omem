@@ -1,3 +1,4 @@
+import { recordSituationMark, noteSituationHuman } from "./marks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, newId } from "../core/util.ts";
@@ -69,6 +70,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
     }
   } catch (e) { error = (e as Error).message; }
   history.push({ step: p.step, kind: step.kind, at: iso(at), targets, ...(error ? { error } : {}) });
+  recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, targets, status: error ? "error" : "sent", ...(error ? { error } : {}) }, p.run_id, at);
   run(app.db, "update situation_escalations set targets=?,steps=? where id=?", JSON.stringify(targets), JSON.stringify(history), p.id);
 }
 
@@ -84,7 +86,10 @@ export function noteEscalationPresence(app: App, chatId: string, people: { id: s
     if (!matches.length) continue;
     run(app.db, "update situation_escalations set status='succeeded',responders=?,due_at=? where id=? and status='waiting'", JSON.stringify(matches), iso(at), p.id);
     const i = requireInstance(app, OWNER, p.instance_id);
+    if (i.closingRun) continue;
     updateSituation(app, i, { mode: "assist" }, p.run_id);
+    recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, status: "succeeded", responders: matches, elapsedMs: at - Date.parse(p.started_at), stepElapsedMs: at - Date.parse(p.step_at) }, p.run_id, at);
+    if (!joined) for (const person of matches) noteSituationHuman(app, i, person, at);
   }
 }
 
@@ -97,12 +102,14 @@ export async function tickEscalations(app: App, at = Date.now()) {
       continue;
     }
     const scene: Escalation = JSON.parse(p.scene);
+    recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: scene.steps[p.step].kind, status: "timeout", elapsedMs: at - Date.parse(p.step_at ?? p.started_at) }, p.run_id, at);
     if (p.step + 1 < scene.steps.length) {
       p.step++;
       run(app.db, "update situation_escalations set step=? where id=?", p.step, p.id);
       await executeStep(app, p, i, at);
     } else {
       run(app.db, "update situation_escalations set status='failed' where id=?", p.id);
+      recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, status: "failed", elapsedMs: at - Date.parse(p.started_at) }, p.run_id, at);
       notify(app, { userId: OWNER, title: `「${i.title}」没有人接手`, body: `按「${scene.scene}」找${scene.role}的步骤都试过了。\n\n${p.note}`, runId: p.run_id, link: `#/runs/${p.run_id}` });
     }
   }

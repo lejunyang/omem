@@ -34,7 +34,7 @@ const knobsSchema = z
     listen: z.enum(["addressed", "relevant", "all"]).nullable(),
     pattern: z.string().max(200).nullable(),
     depth: z.enum(["answer", "investigate"]).nullable(),
-    reply: z.enum(["none", "draft", "auto"]).nullable(),
+    reply: z.enum(["none", "draft", "auto", "shadow"]).nullable(),
     promoteAfter: z.number().int().min(1).max(50).nullable(),
     ownerAsks: z.enum(["notify", "draft", "answer"]).nullable(),
     othersAsks: z.enum(["leave", "handle"]).nullable(),

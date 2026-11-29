@@ -91,7 +91,7 @@
 
 ### 6. 回复质量：先影子，再草稿，再自动
 
-- **影子**（新增回复档位 `shadow`）：照常查、照常写想回的话，但不发，记成这一次的“影子回复”。这一次结束后和群里真人最后给的答复对比（沿用回复结果的复查），按经验文档的场景统计答对、答错、不该答。
+- **影子**（`knobs.reply: "shadow"`）：照常查、用 `lark_send` 写想回的话，宿主不发，只记 `shadow`。首轮快速通道同样不发；已有草稿改到影子档后不能再发。收尾提示附最多 1000 条影子及其后最多 1000 条真人答复，由处理者用 `mark_situation(kind="shadow-verdict", shadow=编号, verdict="correct" | "wrong" | "should-not-answer", evidence=依据)` 逐条判定。
 - **草稿**：影子在某个场景上够准以后，本人把规则改成“先给我看”。
 - **自动**：草稿照发够次数后，沿用现有的升档询问（`promoteAfter`），本人点了才改成直接发。以后可以只对答得准的场景直接发（`autoScenes`）。
 - **硬条件**：任何档位下，没有依据的回复都不发。
@@ -109,7 +109,8 @@
 | **怎么结的** | 自己答完、引导走（不是本业务）、升级后解决、没有结论 |
 | **回复** | 影子、草稿、自动各多少；草稿照发、改了再发、不发；影子答对率 |
 
-- **记录**：开始和结束在 `situation_instances` 里已有。新表 `situation_marks` 记这一次的首次回应、每次升级（场景、原因类别、找的谁、怎么找的、成没成）、怎么结的：发出回复、执行升级时由宿主写，“是不是本业务、怎么结的”由处理者用新工具 `mark_situation` 写。
+- **记录**：`situation_marks(seq, instance_id, context_id, kind, at, data, run_id)` 记 first-response、escalation、shadow、mode、business、outcome、shadow-verdict。首次响应有唯一索引；宿主记录机器人实际发出、本人或升级对象发言，每次只记一次。升级逐步记 sent/error/timeout/succeeded/failed，接手对象第一次发言记 responded 和耗时。处理者用 `mark_situation` 写 business（belongs/guide）、outcome（answered/guided/escalated-resolved/inconclusive）和影子判定，均要求 evidence。
+- **读取**：本人 `GET /api/situations/:contextId/marks?from=<ISO>&to=<ISO>`，最多 1000 条、按时间倒序，data 返回对象。索引 `(context_id, kind, at)` 和 `(context_id, at)`；记录和升级等待是本机表，不跨设备恢复。t3 在这些记录上统计，t1 不做数据页。
 
 ### 8. 工作时间：可以有几种口径
 

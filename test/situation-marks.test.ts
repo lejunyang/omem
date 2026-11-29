@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import Fastify from "fastify";
+import { testApp } from "./helpers.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { saveContext } from "../src/channels/listen.ts";
+import { routeSituation, listSituations } from "../src/situations/instances.ts";
+import { recordSituationMark, situationMarks } from "../src/situations/marks.ts";
+import { situationPrompt } from "../src/situations/prompt.ts";
+import { registerSituationRoutes } from "../src/situations/http.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { setLarkClient } from "../src/channels/lark-send.ts";
+import { deliverFirst } from "../src/rules/first-look.ts";
+vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
+afterEach(() => setLarkClient(null));
+async function setup() {
+  const app = testApp();
+  app.config.lark.ownerOpenId = "ou_owner";
+  const c = saveContext(app, { kind: "situation", name: "项目 A", note: "调查", knobs: { instanceKey: "chat", reply: "shadow", batchMinutes: 0 } });
+  await routeSituation(app, c, { key: "first", kind: "message", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "first", type: "text", text: "问题", mentionsBot: false, mentionsOwner: false } }, "rule");
+  const i = listSituations(app, "owner", { contextId: c.id })[0];
+  const r = one<{ id: string }>(app.db, "select id from runs where lane=?", i.conversationId)!;
+  const ctx = { app, runId: r.id, userId: "owner", actor: "agent" as const, role: "assistant" as const, spaceId: "personal", spaces: null, tools: null };
+  return { app, c, i, r, ctx };
+}
+describe("影子回复和按单记录", () => {
+  it("影子档不发消息且保留运行和依据，收尾带上影子与后来真人答复", async () => {
+    const { app, c, i, r, ctx } = await setup();
+    const send = vi.fn();
+    setLarkClient({ im: { message: { create: send, reply: send } } } as never);
+    expect(await callTool(ctx, "lark_send", { chat_id: "oc_demo", text: "已核对 [原件](src:demo#L1)" })).toMatchObject({ isError: false, text: expect.stringContaining("影子") });
+    expect(send).not.toHaveBeenCalled();
+    const shadow = one<{ seq: number; run_id: string }>(app.db, "select seq,run_id from situation_marks where kind='shadow'")!;
+    expect(shadow.run_id).toBe(r.id);
+    run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('later','oc_demo','小林','user','最后确认恢复',?)", Date.now() + 1000);
+    const prompt = situationPrompt(app, i, "已有材料", true, true);
+    expect(prompt).toContain(`影子 ${shadow.seq}`);
+    expect(prompt).toContain("最后确认恢复");
+    expect((await callTool(ctx, "mark_situation", { kind: "shadow-verdict", shadow: shadow.seq, verdict: "correct", evidence: "真人确认恢复" })).isError).toBe(false);
+    const fast = createRun(app, { kind: "first-look", title: "先看", userId: "owner", lane: i.conversationId, input: {} });
+    const delivery = await deliverFirst(app, fast, { source: "situation", userId: "owner", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, messages: [], brief: "", probes: [], to: "chat", direct: true, situation: { instanceId: i.id, contextId: c.id, name: "项目 A", text: "", event: {} } }, [], { outcome: "answered", text: "先看结论", evidence: "查到记录", by: "model" });
+    expect(delivery.to).toBe("none");
+    expect(send).not.toHaveBeenCalled();
+    expect(all(app.db, "select seq from situation_marks where kind='shadow'")).toHaveLength(2);
+    app.db.close();
+  });
+
+  it("first-response只记一次，处理者仅能记本次判断，读接口本人可用且限制条数", async () => {
+    const { app, c, i, ctx } = await setup();
+    recordSituationMark(app, i, "first-response", { by: "bot" }, ctx.runId);
+    recordSituationMark(app, i, "first-response", { by: "owner" }, ctx.runId);
+    expect(all(app.db, "select seq from situation_marks where kind='first-response'")).toHaveLength(1);
+    for (const a of [{ kind: "business", belongs: false, guide: "找项目 B", evidence: "范围说明" }, { kind: "outcome", outcome: "guided", evidence: "引导到项目 B" }, { mode: "assist" }]) {
+      expect((await callTool(ctx, "kind" in a ? "mark_situation" : "update_situation", a)).isError).toBe(false);
+    }
+    expect((await callTool({ ...ctx, runId: null }, "mark_situation", { kind: "business", belongs: true, evidence: "范围" })).isError).toBe(true);
+    expect((await callTool(ctx, "mark_situation", { kind: "shadow-verdict", shadow: 9999, verdict: "wrong", evidence: "不是本次" })).isError).toBe(true);
+    const server = Fastify();
+    let user = "owner";
+    registerSituationRoutes(server, app, () => user);
+    expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).json()).toHaveLength(4);
+    user = "member";
+    expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).statusCode).toBe(403);
+    for (let n = 0; n < 1005; n++) recordSituationMark(app, i, "business", { belongs: true }, ctx.runId);
+    expect(situationMarks(app, "owner", c.id)).toHaveLength(1000);
+    await server.close();
+    app.db.close();
+  });
+});
