@@ -62,6 +62,16 @@ describe("recordings imported from the Chrome extension", async () => {
     images: [{ key: "s1", data: `data:image/png;base64,${png}` }, { key: "unused", data: png }],
   };
 
+  it("imports a hook response body and keeps its source, truncation and redaction", async () => {
+    const r = await post({ ...recording, organize: false, network: [{ at: t + 1000, tab: 7, method: "GET", url: "https://admin.example.test/api/body", type: "Fetch", status: 200, mimeType: "application/json", source: "hook", responseBody: '{"amount":300,"token":"sample-secret"}', responseBodyTruncated: true }] });
+    expect(r.status).toBe(200);
+    const { recording: rec } = await r.json() as { recording: { dir: string; summary: { responseBodies: number } } };
+    expect(rec.summary.responseBodies).toBe(1);
+    const request = JSON.parse(readFileSync(join(rec.dir, "evidence", "network.jsonl"), "utf8").trim());
+    expect(request).toMatchObject({ source: "hook", body_truncated: true, response: { status: 200 } });
+    expect(JSON.parse(request.body)).toEqual({ amount: 300, token: "[REDACTED]" });
+  });
+
   it("keeps it in the layout read_recording reads, with secrets taken out", async () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", title: "商户 B 退款权限", kind: "todo" }, "user");
     const r = await post({ ...recording, itemId: item.id });

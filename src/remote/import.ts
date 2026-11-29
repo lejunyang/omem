@@ -65,7 +65,7 @@ export const importSchema = z.object({
         responseBody: z.string().max(MAX_BODY * 2).optional(),
         responseBodyTruncated: z.boolean().optional(),
         error: str(400).optional(),
-        source: z.enum(["webRequest", "devtools"]).optional(),
+        source: z.enum(["webRequest", "devtools", "hook"]).optional(),
       }),
     )
     .max(MAX_REQUESTS)
