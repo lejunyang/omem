@@ -536,7 +536,7 @@ type BrowserGrant = {
   browserId: string; method: string; host: string; path: string; rule: string;
   requestKey: string; rulesVersion: string; allowRule: OperationRule;
 };
-export type BrowserCheck = { browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number };
+export type BrowserCheck = { browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
 export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string };
 
 /** Gate requests waiting for an ask's answer (in this process). */
@@ -608,6 +608,7 @@ async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof ope
 /** Both ACP and PATH consult the current rule again before using an approval. */
 export async function gateOperation(app: App, ctx: ToolContext, op: Operation, req: {browser?: BrowserCheck; approver?: string; reason?: string; stage?: "before-wrapper" | "wrapper"; /** An HTTP request's page, shown to the approver. */ page?: string} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
   const who = operationWho(ctx);
+  if (op.kind === "http" && op.source === "browser" && req.browser?.skill) who.skill = req.browser.skill;
   const evaluate = (): PolicyDecision | Promise<PolicyDecision> => egress ? egress.evaluate() : commandPolicy(app, op, who);
   const decision = await evaluate();
   if (req.browser && op.kind === "http") return browserDecision(app, ctx, op, decision, req.browser, req.page ?? "");
@@ -744,7 +745,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   }
   if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
   if (rule && action === "allow") return { decision: "allow", reason: "rule" };
-  if (check.present && rule?.whenPresent !== "ask") return { decision: "allow", reason: "presence" };
+  if (check.present && !(action === "approve" && rule?.whenPresent === "ask")) return { decision: "allow", reason: "presence" };
   const command = requestLine(op);
   const index = rule ? rules.indexOf(rule) : -1;
   const approverRule: CommandRule = { command, args: "", note: rule?.title ?? rule?.id ?? "未配置放行规则",
@@ -754,7 +755,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   const match = rule?.match.kind === "http" ? rule.match : undefined;
   const allowRule: OperationRule = {
     id: "browser/" + randomUUID(), revision: 1, enabled: true, title: command, action: "allow",
-    scope: { ...rule?.scope, members: [OWNER] },
+    scope: { ...rule?.scope, members: [OWNER], ...(check.skill ? { skill: check.skill } : {}) },
     match: { kind: "http", source: "browser", methods: [op.method], host: url.hostname,
       pathRegex: "^" + url.pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", body: match?.body },
   };
