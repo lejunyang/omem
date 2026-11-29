@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 自动技能放行晚于普通操作规则（2026-11-29）
+
+从 `src/agents/operation-policy.ts` 的 `decide` 读起。自动生成的 `browser-skill/` 放行规则最后参与判定，普通规则之间保留保存顺序。先批准技能、后加到列表末尾的通用拒绝和“在场也要问”仍生效。
+
+回归在 `test/browser-replay-rule-order.test.ts`，经过批准技能、设置整表保存及请求判定。
+
 ## 通知撤回技能后同步接口授权（2026-11-29）
 
 从 `src/agents/behavior-changes.ts` 的文件恢复读起。通知里撤回技能改动时，恢复全部文件后调用浏览器授权同步，按恢复后的 writes 撤销移除的接口，保留有效授权。技能或步骤附件消失时清理规则和待确认卡；恢复未批准的接口重新确认。
