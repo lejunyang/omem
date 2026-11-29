@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ask } from "../agents/jobs.ts";
-import { createThread } from "../agents/threads.ts";
+import { createThread, reattachThread } from "../agents/threads.ts";
 import { can } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { one, run, withinTx } from "../core/db.ts";
@@ -19,6 +19,7 @@ const bodyText = z.string().max(32 * 1024);
 const clueList = z.array(z.string().min(1).max(2048)).max(60);
 const assistBody = z.strictObject({
   setId: z.string().min(1).max(100).optional(),
+  fresh: z.boolean().optional(),
   space: z.string().min(1).max(100).optional(),
   pageUrl: address, pageTitle: z.string().max(500).optional(),
   sceneId: mockContentSchema.shape.scenes.element.shape.id.optional(),
@@ -50,23 +51,23 @@ function sampleMaterial(input: Input, pageUrl: string) {
   }, null, 2);
 }
 
-// A shared set keeps its originating conversation. Each other member returns to their own
-// conversation through its channel key. addMessage indexes transcripts in the thread's space.
-function assistConversation(app: App, user: string, set: SetRow | undefined) {
+// The set keeps its originating conversation; the per-user channel key selects the current one.
+function assistConversation(app: App, user: string, set: SetRow | undefined, fresh: boolean) {
   const space = personalSpaceId(user);
   return withinTx(app.db, () => {
-    if (set?.conversationId) {
-      const original = one<{ id: string }>(app.db, `select id from conversations where id=? and user_id=?
-        and space_id=? and channel='mock-assist' and status='active'`, set.conversationId, user, space);
-      if (original) return original.id;
-    }
     const key = set ? JSON.stringify([set.id, user]) : null;
-    if (key) {
+    if (!fresh && key) {
       const existing = one<{ id: string }>(app.db, `select id from conversations where channel='mock-assist'
         and external_id=? and status='active' and space_id=? and user_id=? limit 1`, key, space, user);
       if (existing) return existing.id;
     }
+    if (!fresh && set?.conversationId) {
+      const original = one<{ id: string }>(app.db, `select id from conversations where id=? and user_id=?
+        and space_id=? and channel='mock-assist' and status='active'`, set.conversationId, user, space);
+      if (original) return original.id;
+    }
     const thread = createThread(app, { spaceId: space, userId: user, channel: "mock-assist", key, title: "Mock 助手" });
+    if (key) reattachThread(app, thread.id, "mock-assist", key);
     if (set && !set.conversationId)
       run(app.db, "update mock_sets set conversation_id=? where id=? and conversation_id is null", thread.id, set.id);
     return thread.id;
@@ -100,7 +101,7 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
       ...(input.sceneId ? [`当前场景：${input.sceneId}`] : []), ...target,
       `采样原件：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
     ].join("\n");
-    const conversationId = assistConversation(app, user, set);
+    const conversationId = assistConversation(app, user, set, input.fresh ?? false);
     const { runId } = await ask(app, { userId: user, conversationId, text });
     return { conversationId, runId };
   });
