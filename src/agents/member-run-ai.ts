@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { findThread, type ThreadMessage } from "./threads.ts";
 import { backendAvailable } from "./availability.ts";
-import { accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type MemberAccountUse } from "./accounts.ts";
+import { accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "./credential-wait.ts";
 import { ResumeAfterAiLogin, addRunEvent, setRunOutput } from "./runs.ts";
 import { canStartLogin, startCredentialLogin } from "./credentials.ts";
@@ -40,21 +40,31 @@ export function memberOrderCandidates(app: App, userId: string, order: MemberRun
   });
 }
 
+function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where: Parameters<typeof sendAiLoginCard>[1]) {
+  const { chatId, recipient } = loginDestination(app, where);
+  const credential = credentialKindsForBackend(entry.id).find(m => canStartLogin(app, userId, m));
+  const plugin = loginMethodsFor(entry.id)[0];
+  const native = entry.account.login;
+  return {
+    canSendCard: !!((chatId || recipient) && (credential || plugin || (native && !native.input))),
+    timeout: credential || plugin ? 660_000 : native?.timeoutMs ?? 600_000,
+    start: () => credential ? startCredentialLogin(app, userId, credential.kind, undefined, false)
+      : startLogin(app, userId, entry.id, plugin?.key ?? "native", false),
+  };
+}
+
 /** No run is registered as waiting: authorization only affects later turns. */
-function inviteMeanwhile(app: App, userId: string, entry: import("./accounts.ts").AccountEntry,
+function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
   where: Parameters<typeof sendAiLoginCard>[1], runId: string | null) {
   if (!claimAiLoginReminder(app, userId, entry.id)) return;
   const remind = () => notify(app, { userId, title: "请登录 " + entry.name,
     body: "请到 账号 → 我的 AI 账号 登录 " + entry.name + "。这次先尝试其他可用 AI，授权完成后下次就能用你自己的账号。",
     link: "#/account", ...(runId ? { runId } : {}) });
-  const { chatId, recipient } = loginDestination(app, where);
-  const credential = credentialKindsForBackend(entry.id).find(m => canStartLogin(app, userId, m));
-  const plugin = loginMethodsFor(entry.id)[0];
-  if (!(chatId || recipient) || !(credential || plugin || entry.account.login)) { remind(); return; }
+  const { canSendCard, start } = beginBackendLogin(app, userId, entry, where);
+  if (!canSendCard) { remind(); return; }
   // Starting a login may take up to a minute to return a link. The run continues during that time.
   void (async () => {
-    const reply = credential ? await startCredentialLogin(app, userId, credential.kind, undefined, false)
-      : await startLogin(app, userId, entry.id, plugin?.key ?? "native", false);
+    const reply = await start();
     if (!reply.done && !loggedIn(app, userId, entry.id)) {
       await sendAiLoginCard(app, where, entry.name,
         "请用自己的账号授权。这次先尝试其他可用 AI，授权后下次就能用你自己的。", reply, true);
@@ -139,14 +149,9 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   const meanwhile = app.config.agents.members.login === "meanwhile";
   if (plan.kind === "login" && meanwhile && !o.revising) inviteMeanwhile(app, userId, plan.entry, where, runId);
   if (plan.kind === "login" && !meanwhile && runId && !o.revising) {
-    const { chatId, recipient } = loginDestination(app, where);
     const entry = plan.entry;
-    const credential = credentialKindsForBackend(entry.id).find(m => canStartLogin(app, userId, m));
-    const plugin = loginMethodsFor(entry.id)[0];
-    const native = entry.account.login;
-    const canSendCard = (chatId || recipient) && (credential || plugin || (native && !native.input));
+    const { canSendCard, start, timeout } = beginBackendLogin(app, userId, entry, where);
     if (canSendCard || o.waitForLogin) {
-      const timeout = credential || plugin ? 660_000 : native?.timeoutMs ?? 600_000;
       const deadline = Date.now() + timeout + 60_000;
       waitForBackendLogin(app, runId, { userId, backend: entry.id, name: entry.name, pick: { profile: raw.id, model: raw.model, effort: raw.effort }, deadline: new Date(deadline).toISOString(), threadId, replyTo, inThread });
       event(plan.reason, { account: { holder: userId, profile: raw.id, reason: plan.reason, waiting: true, pinned: !!o.pinned } });
@@ -157,8 +162,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       };
       if (canSendCard) {
         try {
-          const reply = credential ? await startCredentialLogin(app, userId, credential.kind, undefined, false)
-            : await startLogin(app, userId, entry.id, plugin?.key ?? "native", false);
+          const reply = await start();
           o.signal?.throwIfAborted();
           if (reply.done || loggedIn(app, userId, entry.id)) backendLoginReady(app, userId, entry.id);
           else await sendAiLoginCard(app, where, entry.name, plan.reason + "。请用自己的账号授权，完成后这次运行会继续。", reply);

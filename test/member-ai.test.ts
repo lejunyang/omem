@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { accountEntry, ensureAccountHome, memberAccountPlan, selectedMemberAccount, stopAccountLogins } from "../src/agents/accounts.ts";
+import * as accounts from "../src/agents/accounts.ts";
 import { clearDown, markDown, markOutOfQuota } from "../src/agents/capacity.ts";
 import { aiLoginWait, backendLoginReady } from "../src/agents/credential-wait.ts";
 import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";
@@ -60,6 +61,8 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       profile("codex"), profile("alternate"), {
         ...profile("qr-demo"), account: { cli: qrCli, owns: [".demo"], login: { args: ["login"], url: "https://\\S+", qrArgs: ["login"] }, status: { args: ["status"] } },
       },
+      { ...profile("input-demo"), account: { cli: qrCli, owns: [".demo"],
+        login: { args: ["login"], url: "https://\\S+", input: "请贴回授权码" }, status: { args: ["status"] } } },
     ] },
   }));
   setSandboxSupportForTests({ ok: true, bwrap });
@@ -181,6 +184,45 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     expect((await choose(null, "web-only")).id).toBe("alternate");
     const notices = all(app.db, "select * from notifications where user_id=? and title=?", "web-only", "请登录 Codex");
     expect(notices).toHaveLength(1);
+  });
+
+  it.each(["meanwhile", "wait"] as const)("贴码登录不发卡，改走账号页提醒：%s", async login => {
+    app.config.agents.members = { login, order: [
+      { profile: "input-demo", use: "own" }, { profile: "alternate", use: "shared" },
+    ] };
+    const start = vi.spyOn(accounts, "startLogin").mockResolvedValue({ url: "https://auth.example.test/code", input: true });
+    const r = createRun(app, { kind: "ask", userId: "ann", title: "贴码授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: {} });
+    run(app.db, "update runs set status='running' where id=?", r.id);
+    const p = allProfiles(app.config).find(p => p.id === "input-demo")!;
+    const pick = () => selectMemberRunAccount(app, p, { userId: "ann", runId: r.id, order: memberRunOrder(app) });
+    try {
+      for (let i = 0; i < 2; i++) {
+        if (login === "meanwhile") {
+          expect((await pick()).id).toBe("alternate");
+          expect(aiLoginWait(app, r.id)).toBeUndefined();
+        } else {
+          await expect(pick()).rejects.toBeInstanceOf(ResumeAfterAiLogin);
+          expect(aiLoginWait(app, r.id)).toMatchObject({ backend: "input-demo", pick: { profile: "input-demo" } });
+        }
+      }
+      const notices = all<{ body: string; link: string }>(app.db,
+        "select body,link from notifications where user_id=? and json_extract(context,'$.runId')=?", "ann", r.id);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({ body: expect.stringContaining("我的 AI 账号"), link: "#/account" });
+      expect(start).not.toHaveBeenCalled();
+      expect(card).not.toHaveBeenCalled();
+      expect(ephemeral).not.toHaveBeenCalled();
+      expect(image).not.toHaveBeenCalled();
+      if (login === "wait") {
+        ensureAccountHome(app, "ann", accountEntry(app, p.id)!);
+        run(app.db, "insert into kv(key,value) values('agent_account:ann:input-demo','{\"state\":\"logged-in\"}')");
+        backendLoginReady(app, "ann", p.id);
+        expect((await pick()).id).toBe("input-demo");
+      }
+    } finally {
+      start.mockRestore();
+      run(app.db, "update runs set status='cancelled' where id=?", r.id);
+    }
   });
 
   it.each([20, 90, null])("只在本人额度已知且充足时借用指定模型：%s", async percent => {
