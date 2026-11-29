@@ -1,5 +1,5 @@
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
-import { GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
@@ -138,7 +138,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   function install() {
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-complete", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
+      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-sending", "omem-bridge:request-complete", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
       const tabId = sender.tab.id;
       const work = async () => {
         if (message.type === "omem-bridge:hook-state") return { ok: true, state: { ...await state(tabId, sender), documentId: sender.documentId } };
@@ -154,6 +154,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
           if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.start(input.id, sender, input);
           await judge(message.raw, sender);
           if (message.completion === true && lease && input?.epoch === lease.epoch) lease.requests.approve(input.id);
+        } else if (message.type === "omem-bridge:request-sending") {
+          const value = parseGateSending(message.raw);
+          if (!lease || value?.epoch !== lease.epoch) throw new Error("原任务已失效，请求未发送");
+          await lease.control.checkpoint();
+          if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手请求未发送");
+          lease.requests.sending(value.id, sender);
         } else if (message.type === "omem-bridge:request-complete") {
           const value = parseGateCompletion(message.raw);
           if (lease && value?.epoch === lease.epoch) lease.requests.finish(value, sender);

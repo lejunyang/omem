@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createHookGate } from "./hook-gate.ts";
-import { GATE_COMPLETE, GATE_REQUEST, GATE_REPLY, GATE_STATE, inactiveGate } from "../shared/bridge-hook.ts";
+import { GATE_COMPLETE, GATE_REQUEST, GATE_REPLY, GATE_STATE, GATE_SENDING, GATE_SEND_REPLY, inactiveGate } from "../shared/bridge-hook.ts";
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 beforeEach(() => vi.stubGlobal("window", new EventTarget()));
 test("没有任务时所有写请求零判定、零事件", () => {
@@ -118,4 +118,20 @@ test("原文档离开撤销尚未发送的许可，恢复相同状态也不能�
   window.dispatchEvent(new Event("pagehide"));
   doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
   expect(() => permit!.assert()).toThrow("已停止"); permit!.release();
+});
+
+test("发送入口先等后台确认，等待中撤销仍拒绝发送", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc); const gate = createHookGate();
+  const state = { active: true, epoch: "task", sites: ["example.test"], expiresAt: Date.now() + 5000, watch: { revision: "1", watch: [], siteWriteMethods: [] } };
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
+  doc.addEventListener(GATE_REQUEST, e => doc.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: JSON.parse((e as CustomEvent).detail).id, ok: true }) })));
+  let id = ""; doc.addEventListener(GATE_SENDING, e => { id = JSON.parse((e as CustomEvent).detail).id; });
+  const permit = (await gate.before({ method: "POST", url: "https://example.test/api" }))!;
+  let sent = false; const sending = permit.sending().then(() => { sent = true; });
+  await Promise.resolve(); expect(sent).toBe(false);
+  doc.dispatchEvent(new CustomEvent(GATE_SEND_REPLY, { detail: JSON.stringify({ id, ok: true }) }));
+  await sending; expect(sent).toBe(true);
+  const stopped = expect(permit.sending()).rejects.toThrow("已停止");
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...state, active: false }) }));
+  await stopped; permit.release();
 });

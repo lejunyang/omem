@@ -180,6 +180,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
       scope?.assert();
       permit?.assert();
       const real = async () => {
+        await permit?.sending();
         scope?.assert();
         permit?.assert();
         // 批准只覆盖原地址；非 CDP 无法拦住浏览器内部的 307/308 再判定。
