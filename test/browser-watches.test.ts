@@ -13,6 +13,8 @@ import * as decision from "../src/core/decision.ts";
 import * as runner from "../src/agents/runner.ts";
 import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { takeSteering } from "../src/agents/steer.ts";
+import { fireAfterWait } from "../src/rules/engine.ts";
+import type { RuleAction, RuleEvent } from "../src/rules/types.ts";
 import { changedBrowserWatch, listBrowserWatches, saveBrowserWatch } from "../src/browser/watches.ts";
 
 let app: App;
@@ -51,7 +53,7 @@ describe("browser watches", () => {
     const first = await create("watch-1", { space: "project-a", baselineText: "文".repeat(8000) });
     let watches = (await server.inject("/api/browser/watches")).json().watches;
     expect(watches).toHaveLength(1);
-    expect(watches[0]).toMatchObject({ ...task(), url: "https://shop.example.com/orders?token=%5BREDACTED%5D", baselineText: "文".repeat(200), space: "project-a", ruleId: first.ruleId, state: "ok", paused: false, lastCheckedAt: null, lastChangedAt: null });
+    expect(watches[0]).toMatchObject({ ...task(), url: "https://shop.example.com/orders?token=%5BREDACTED%5D", baselineText: "文".repeat(200), space: "project-a", ruleId: first.ruleId, state: "ok", paused: false, lastCheckedAt: null, lastChangedAt: null, lastResult: null });
     const r = getRule(app, first.ruleId);
     expect(r).toMatchObject({ enabled: true, judge: "code+ai", judgeWith: "decision", trigger: { event: "omem", omemTypes: ["browser.watch.changed"] },
       conditions: { field: "omem.watchId", op: "equals", value: "watch-1" }, actions: [{ type: "notify" }] });
@@ -109,6 +111,10 @@ describe("browser watches", () => {
     expect(response.json()).toEqual({ ok: true, eventId: expect.any(String) });
     await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(1));
     if (match) await vi.waitFor(() => expect(listFirings(app, w.ruleId)).toHaveLength(1));
+    await vi.waitFor(() => expect(listBrowserWatches(app, "owner").find(x => x.id === w.id)?.lastResult).toMatchObject({
+      eventId: response.json().eventId, changedAt: "2026-11-29T12:00:00.000Z", status: "processed", matched: match,
+      reason: match ? "出现失败行" : "还在处理", notified: match, handedToAssistant: false, at: expect.any(String),
+    }));
     expect(received).toEqual([{ type: "omem", at: "2026-11-29T12:00:00.000Z", eventId: response.json().eventId,
       event: { type: "browser.watch.changed", id: w.id, watchId: w.id, title: "订单状态", label: "订单状态", url: "https://shop.example.com/orders?token=%5BREDACTED%5D", condition: task().condition, oldText: "待处理", newText, space: "personal" } }]);
     expect(one<{ baseline_text: string }>(app.db, "select baseline_text from browser_watches where id=?", w.id)?.baseline_text).toBe(newText);
@@ -154,6 +160,7 @@ describe("browser watches", () => {
     });
     await changed("第一次失败");
     await vi.waitFor(() => expect(listFirings(app, w.ruleId)).toHaveLength(1));
+    expect(listBrowserWatches(app, "owner")[0].lastResult).toMatchObject({ matched: true, notified: false, handedToAssistant: true });
     const first = all<{ id: string }>(app.db, "select id from runs where kind='agent'")[0];
     expect(getRun(app, first.id).status).toBe("queued");
     expect(execute).not.toHaveBeenCalled();
@@ -202,6 +209,10 @@ describe("browser watches", () => {
     expect(bus).toHaveBeenCalledWith(expect.objectContaining({ type: "omem", event: expect.objectContaining({ newText: "失败" }) }));
     expect(judge).not.toHaveBeenCalled();
     expect(listBrowserWatches(app, "owner")[0].baselineText).toBe("失败");
+    await vi.waitFor(() => expect(listBrowserWatches(app, "owner")[0].lastResult).toMatchObject({
+      status: "no_rule", matched: null, reason: "没有规则处理", notified: false, handedToAssistant: false,
+    }));
+    expect(bus).toHaveBeenCalledWith(expect.objectContaining({ type: "changed", entity: "browser-watch", id: w.id, spaceId: "personal" }));
     await create();
     expect(listBrowserWatches(app, "owner")[0].state).toBe("rule_stopped");
     if (state === "stopped") {
@@ -214,6 +225,52 @@ describe("browser watches", () => {
     await create("Watch"); await create("watch");
     await changed("失败", undefined, "Watch");
     await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(1));
+  });
+  it("changed 不等模型，结果出来发刷新事件，理由单行且最多 300 字符", async () => {
+    let resolve!: (value: { yes: boolean; by: "general"; reason: string }) => void;
+    judge.mockImplementation(() => new Promise(done => { resolve = done; }));
+    const w = await create();
+    const bus = vi.fn(); app.events.on("event", bus);
+    const response = await changed("失败");
+    expect(response.statusCode).toBe(200);
+    await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+    expect(listBrowserWatches(app, "owner")[0].lastResult).toBeNull();
+    expect(bus.mock.calls.some(([e]) => e.type === "changed" && e.entity === "browser-watch")).toBe(false);
+    resolve({ yes: false, by: "general", reason: "还在处理\n" + "文".repeat(400) });
+    await vi.waitFor(() => expect(listBrowserWatches(app, "owner")[0].lastResult).not.toBeNull());
+    const result = (await server.inject("/api/browser/watches")).json().watches[0].lastResult;
+    expect(result.reason).toHaveLength(300);
+    expect(result.reason).not.toContain("\n");
+    expect(bus).toHaveBeenCalledWith({ type: "changed", entity: "browser-watch", id: w.id, spaceId: "personal", eventId: response.json().eventId });
+  });
+  it("较早变化的模型结果晚到时不覆盖最近变化，也不发旧结果刷新", async () => {
+    let resolve!: (value: { yes: boolean; by: "general"; reason: string }) => void;
+    judge.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    await create();
+    const first = await changed("第一次失败");
+    await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+    const second = await changed("第二次失败", "2026-11-29T12:01:00Z");
+    await vi.waitFor(() => expect(listBrowserWatches(app, "owner")[0].lastResult?.eventId).toBe(second.json().eventId));
+    const bus = vi.fn(); app.events.on("event", bus);
+    resolve({ yes: false, by: "general", reason: "第一次未命中" });
+    await judge.mock.results[0].value;
+    await new Promise<void>(done => setImmediate(done));
+    expect(listBrowserWatches(app, "owner")[0].lastResult?.eventId).toBe(second.json().eventId);
+    expect(bus).not.toHaveBeenCalledWith(expect.objectContaining({ entity: "browser-watch", eventId: first.json().eventId }));
+  });
+  it("延时动作更新同次变化的结果，保留已经通知的标记", async () => {
+    const w = await create();
+    saveRule(app, { ...getRule(app, w.ruleId), temporary: undefined, actions: [
+      { type: "notify" }, { type: "delay", minutes: 1 }, { type: "agent", spec: "assistant", reply: "none" },
+    ] }, "user", "owner");
+    const response = await changed("失败");
+    await vi.waitFor(() => expect(listBrowserWatches(app, "owner")[0].lastResult).toMatchObject({ notified: true, handedToAssistant: false }));
+    const queued = one<{ id: string }>(app.db, "select id from runs where kind='rule-fire'")!;
+    const input = getRun(app, queued.id).input as { key: string; event: RuleEvent; actions: RuleAction[]; reason: string };
+    await fireAfterWait(app, w.ruleId, input.key, input.event, { actions: input.actions, reason: input.reason });
+    expect(listBrowserWatches(app, "owner")[0].lastResult).toMatchObject({
+      eventId: response.json().eventId, matched: true, notified: true, handedToAssistant: true,
+    });
   });
   it("成员读不到、改不了本人任务；不能登记自己的任务", async () => {
     await create();
@@ -252,7 +309,7 @@ describe("browser watches", () => {
     expect(judge).not.toHaveBeenCalled();
   });
   it("浏览器上下文的 GET 与 POST 都返回最后一组盯住任务，规范化地址且只展示五条", async () => {
-    for (let i = 0; i < 7; i++) await create(`watch-${i}`);
+    for (let i = 0; i < 7; i++) await create(`watch-${i}`, { intervalMinutes: 5 + i });
     await create("elsewhere", { url: "https://other.example.com" });
     const first = listBrowserWatches(app, "owner")[0];
     saveRule(app, { ...getRule(app, first.ruleId), temporary: undefined, enabled: false }, "user", "owner");
@@ -269,7 +326,10 @@ describe("browser watches", () => {
     const items = get.json().groups[0].items;
     expect(items).toHaveLength(5);
     expect(items[0]).toEqual({ type: "watch", id: first.id, label: "订单状态", title: "订单状态", spaceId: "personal", ruleId: first.ruleId,
+      url: "https://shop.example.com/orders?token=%5BREDACTED%5D", condition: task().condition, intervalMinutes: 5,
       state: "rule_stopped", paused: true, lastChangedAt: "2026-11-29T12:00:00.000Z" });
+    expect(items[1]).toMatchObject({ id: "watch-1", condition: task().condition, intervalMinutes: 6, paused: false });
+    expect(JSON.stringify(get.json())).not.toContain("secret");
     expect(JSON.stringify(get.json())).not.toContain("baselineText");
     expect(JSON.stringify(get.json())).not.toContain("elsewhere");
     expect((await server.inject("/api/browser/context?url=file:///page")).statusCode).toBe(400);

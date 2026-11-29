@@ -11,6 +11,30 @@ updated: 2026-11-30
 
 回放写请求带原 taskId、runId 和含页面摘要的 progress，审批沿用原闸门。worker 恢复只交中断现场，不重新执行。界面消息增加技能、完整步号与现场字段，侧边栏「操作」页由界面任务接入。扩展单测及宿主协议核对见 `bridge-replay.test.ts`、`actuator-replay.test.ts` 和 `test/browser-replay-extension.test.ts`。端到端从 `chrome/e2e/bridge-replay.e2e.test.ts` 和 `bridge-real.e2e.test.ts` 读起：真实宿主直接调用工具接口，核对技能批准、逐次审批、临场接手和续放，不启动 Agent。
 
+## Mock 内容增加状态名称和维度登录态档案（2026-11-30）
+
+从 `src/mocks/schema.ts` 和 `skills/omem/references/mock-content.schema.json` 读起。流程每个状态可带 `label`，维度每个取值可带 `loginProfile`，均为可选的 1–200 字符名称；后者与场景的同名字段同义。旧内容仍合法，宿主只保存登录态档案名。第八节与 Mock 工具说明同步；schema 一致性和现有扩展编译兼容见 `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts`。
+
+
+## Mock 助手切换新对话，提议按对话关联（2026-11-30）
+
+从 `src/mocks/assist.ts` 和 `proposals.ts` 读起。`POST /api/mocks/assist` 支持 `fresh:true` 新建个人当前对话，默认续接新的；旧对话保留，其他成员不受影响。提议的 `conversationId` 返回到列表、预览、接受/拒绝结果、工具返回和 `changed/mock-proposal` 事件；独立工作会话按最多 32 层父链归到原 Mock 对话。扩展用对话 id 对，不要用实际提议运行的 `runId`。
+
+第八节列出接口与事件约定，`test/mocks-assist.test.ts`、`test/mocks-proposals.test.ts` 用桩及工具接口验证。
+
+
+## 页面上下文的盯住组返回任务配置（2026-11-30）
+
+从 `src/search/browser-context.ts` 和 `browser-context-query.ts` 读起。`watches.items` 增加已遮盖的 `url`、完整 `condition` 和 `intervalMinutes`，保留任务 `id`、`paused`、状态、上次变化和规则链接。每组最多五条，计数和字段仍只返回本人的可访问空间；成员即使能读所属空间也看不到任务。接口约定见 `docs/v2/browser-extension.md` 第六节。
+
+
+## 浏览器盯住任务返回异步规则处理结果（2026-11-30）
+
+从 `src/browser/watches.ts` 的 `lastResult` 读起，再看 `src/rules/engine.ts` 和 `omem-events.ts`。每次变化记录命中、单行理由（最多 300 字符）、通知和交助手动作以及时间；规则停用或删除记“没有规则处理”。`changed` 立即返回，结果写入后发仅本人可见的 `changed/browser-watch` 事件。事件 id 防止旧判断覆盖新变化，延时动作保留已完成的动作标记。
+
+接口字段见 `docs/v2/browser-extension.md` 第五节，模型桩与事件回归见 `test/browser-watches.test.ts`。
+
+
 ## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
 
 从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。
@@ -41,7 +65,8 @@ updated: 2026-11-30
 
 - **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
 - **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
-- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+- **终端不带令牌**：常驻服务器上两个同时的豆包提问里，MCP 调用各落在自己的运行，但终端里的 `omem tool` 报“无效的工具令牌”：豆包的终端命令在共用的后台服务里执行，环境是先启动它的那个进程的（过期了就 401，还活着就会落到别人的运行；命令拦截的垫片也读这个令牌）。现在豆包进程的环境里不放 `OMEM_TOKEN`（`withoutRunToken`，ACP 和 `-p` 两条路都是），ACP 会话的说明里加一段（`DOUBAO_ACP_NOTE`）：omem 工具只用 MCP，受保护的命令行在豆包里不执行。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）、`doubao-cli.test.ts` 一条（环境去掉令牌）。
 
 ## 保存后换文档按原请求核对网络结果（2026-11-30）
 
@@ -88,6 +113,10 @@ updated: 2026-11-30
 - **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
 - **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
 - **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
+## 角色整个交给一个 AI 组，组里可以“额度充足才用”和“挑空位多的”（2026-11-30）
+
+从 `src/agents/ai-policy.ts` 的 `profilesFor` 和 `roleGroupProfiles` 读起。`agents.roleGroups`（`src/core/config.ts`）把内置角色对到一个 AI 组：`runner.ts` 的 `resolveRunProfile` 在运行没点名 AI 时取组里现在第一个能用的（模型、强度按组里写的，不再套 `roleModels`），`failoverProfiles` 把组里其余能用的排在角色原来的备选前面；都用不了时照旧用角色自己的后端。组项新加 `quota: ok`（`src/core/ai-policy-schema.ts`）：只在 `quotaPressure` 读到额度且没有压力时可用，可用时排在其他项前面；组新加 `spread`：同样能用的几项按空位数（`limitOf - usedOf`）从多到少排。类别规则（`scopedProfiles`）和运行前选型（`choose-ai.ts`）也按组的 `spread` 排。测试在 `test/ai-policy.test.ts`。
+
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
