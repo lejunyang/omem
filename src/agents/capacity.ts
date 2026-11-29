@@ -81,10 +81,24 @@ export function releaseRun(runId: string) {
  * one of its models) whose usage quota ran out and has not reset yet, or a model that reached the
  * owner's daily cap for it.
  */
-export const excluded = (app: App, p: AgentProfile) => !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p);
+/**
+ * The owner turned this backend off (`agents.disabled`, keyed by its account): why, or null. A
+ * member's own login of it is theirs and stays usable; an `until` in the past has run out.
+ */
+export function disabledReason(app: App, p: AgentProfile, now = Date.now()): string | null {
+  if (accountOf(p)) return null;
+  const e = app.config.agents.disabled?.[sourceOf(p)];
+  if (!e || (e.until && Date.parse(e.until) <= now)) return null;
+  const until = e.until ? `，${new Date(e.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复` : "";
+  return `本人停用了 ${sourceOf(p)}${until}${e.note ? `（${e.note}）` : ""}`;
+}
+
+export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p);
 
 /** Why the option is left out of automatic choices, in words, or null. */
 export function excludedReason(app: App, p: AgentProfile): string | null {
+  const off = disabledReason(app, p);
+  if (off) return off;
   const network = networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";

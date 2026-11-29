@@ -2,8 +2,14 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-11-29
+updated: 2026-11-30
 ---
+
+## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
+
+从 `src/agents/capacity.ts` 的 `disabledReason` 读起：`agents.disabled` 按来源（`codex` 含它的命令行后备，`key:<编号>`、`peer:<设备>:<agent>`）记本人停用的后端，可带 `until` 到时自动恢复；它进 `excluded` / `excludedReason`，自动选型、兜底链、角色默认和对话都跳过它，成员自己登录的同一后端不受影响。设置页在 `web/src/components/AiBackend.vue` 的“停用”小节，卡片头显示“已停用”。
+
+API key 的“检查”（`src/server/http.ts` 的 `POST /api/ai/providers/:id/test`）改成试全部已填的模型 / 接入点，可带 `models` 只查几个（页面添加后立即查这一个），返回 `models[]` 逐个结果；`src/core/ai-keys.ts` 的 `noteModelAccess` 对列表里没有的模型也记下调用返回的名字。`web/src/components/AiModels.vue` 把接入点改成一行一个：能否调用、失败原因、单独检查，以及“用在哪些角色”。
 
 ## 工作时间口径、公开节假日与用时接口（2026-11-29）
 
