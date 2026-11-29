@@ -1,3 +1,4 @@
+import { bridgeHttpCommands } from "./bridge-http-command.ts";
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
 import { replayBridgeCommands } from "./bridge-replay-command.ts";
 import { realReplayCommands } from "./bridge-replay-real-command.ts";
@@ -146,6 +147,7 @@ export const browserCommands = {
   ...bridgeBrowserCommands,
   ...bridgeSafetyCommands,
   ...bridgeObserverCommands,
+  ...bridgeHttpCommands,
   ...bridgeDocumentCommands,
   ...bridgeRedirectCommands,
   ...bridgeXhrCommands,

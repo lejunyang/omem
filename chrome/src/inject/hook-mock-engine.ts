@@ -1,3 +1,4 @@
+import { requestId } from "./request-id.ts";
 import { matchMockInterface, type CompiledInterface } from "../shared/mock-compile.ts";
 import { delayVariant, needsUpstream, resolveVariant } from "../shared/mock-execute.ts";
 import { MOCK_ACK, MOCK_HIT, scriptKey, type HookHit, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
@@ -30,7 +31,7 @@ export function createHookEngine(script: (id: string, input: MockScriptInput, si
   function report(entry: CompiledInterface, request: EngineRequest, returned: boolean, patchMiss: boolean) {
     const hit: HookHit = { setId: entry.setId, interfaceId: entry.interfaceId, variantId: entry.variant.id,
       method: request.method, url: request.url, body: request.body.slice(0, 32768), returned, patchMiss };
-    const id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36);
+    const id = requestId();
     // 页面已能收到响应才报告成功。随后发出的请求等这次流转同步完，再取变体。
     let acknowledge!: () => void;
     const done = new Promise<void>(resolve => { acknowledge = resolve; });

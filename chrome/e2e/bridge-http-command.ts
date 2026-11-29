@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import type { BrowserCommand } from "vitest/node";
+import type { BrowserContext } from "playwright";
+import { bridgeHtml, startBridgeFixture } from "./bridge-fixture.ts";
+
+/** 用 route 提供非回环 HTTP 页面，不依赖系统 hosts，也不用本人的浏览器。 */
+const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
+  const { context } = ctx as unknown as { context: BrowserContext };
+  const fixture = await startBridgeFixture();
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
+  const ext = await context.newPage(); const page = await context.newPage();
+  await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
+  const keys = ["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.cdpMode"];
+  const before = await ext.evaluate(keys => chrome.storage.local.get(keys), keys);
+  const origin = "http://project-a.test";
+  try {
+    await page.route(origin + "/**", route => route.fulfill({ contentType: "text/html", body: bridgeHtml }));
+    await ext.evaluate(url => chrome.storage.local.set({
+      "omem.connections": [{ id: "bridge-http", name: "测试连接", url, token: "om_fixture", kind: "local", createdAt: 1 }],
+      "omem.connection.active": "bridge-http", "omem.assistant.sites": ["project-a.test"], "omem.cdpMode": "off"
+    }), fixture.origin);
+    await ext.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.connected);
+    await page.goto(origin + "/page");
+    assert.equal(await page.evaluate(() => isSecureContext), false);
+    assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
+    const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
+    for (const mode of ["deny", "internal"] as const) {
+      if (mode === "internal") await page.evaluate(() => {
+        window.Headers = class { constructor() { throw new Error("测试判定内部错误"); } } as typeof Headers;
+      });
+      const task = fixture.task("act", tabId, { origin, steps: [{ id: mode, action: "click", locator: { css: mode === "deny" ? "#deny" : "#allow" } }] });
+      const deadline = Date.now() + 25_000;
+      while (!fixture.results.has(task.taskId)) {
+        if (Date.now() > deadline) throw new Error("HTTP 失败回传超时");
+        await new Promise(r => setTimeout(r, 50));
+      }
+      const output = fixture.results.get(task.taskId)!;
+      assert.equal(output.ok, false, JSON.stringify(output));
+      assert.deepEqual(output.result?.steps, []);
+      assert.match(output.error!, mode === "deny" ? /规则拒绝/ : /测试判定内部错误/);
+    }
+    assert.equal(fixture.judges.length, 1); assert.deepEqual(fixture.writes, []);
+  } finally {
+    await page.close();
+    await ext.evaluate(async ({ keys, before }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(before); }, { keys, before });
+    await ext.close(); await fixture.close();
+  }
+};
+export const bridgeHttpCommands = { runBridgeHttp };
