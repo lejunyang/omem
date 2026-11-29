@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 成员 AI 顺序与后台授权（2026-11-30）
+
+从 `src/agents/member-run-ai.ts` 的 memberRunOrder / selectMemberRunAccount 读起。agents.members.order 逐项配置 own、owner、shared 及模型、强度；运行和对话共用实际账号的可用性检查。成员个人选择、明确指定、编码评审及本人选型沿用原规则。故障切换保持成员配置顺序。
+
+login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一项；kv 按成员、后端和本人时区日期去重，无飞书或发卡失败用账号页通知。授权只影响后续运行；wait 保留原轮等待和恢复。accounts.ts 的 owner 项只借已知且充足的本人额度，并遵守账号策略、隔离和凭据出借限制。test/member-ai.test.ts 用假 ACP、登录插件桩和假飞书覆盖。
+
 ## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
 
 从 `src/agents/capacity.ts` 的 `disabledReason` 读起：`agents.disabled` 按来源（`codex` 含它的命令行后备，`key:<编号>`、`peer:<设备>:<agent>`）记本人停用的后端，可带 `until` 到时自动恢复；它进 `excluded` / `excludedReason`，自动选型、兜底链、角色默认和对话都跳过它，成员自己登录的同一后端不受影响。设置页在 `web/src/components/AiBackend.vue` 的“停用”小节，卡片头显示“已停用”。
