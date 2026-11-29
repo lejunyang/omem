@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type { NetworkRecord } from "../shared/network";
+import { mockCommand } from "../shared/mock-messages";
+import { useMockTab } from "../shared/use-mock-tab";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import { useDeviceEmulationContext } from "../shared/use-device-emulation-context";
 import { useUserStateContext } from "../shared/use-user-state-context";
 import DeviceEmulationPanel from "./components/DeviceEmulationPanel.vue";
-import MockManagerPanel from "./components/MockManagerPanel.vue";
+import MockEditorPage from "./components/mock/MockEditorPage.vue";
 import NetworkPage from "./components/NetworkPage.vue";
 import PanelNav, { type PanelPage } from "./components/PanelNav.vue";
 import RequestContextMenu from "./components/RequestContextMenu.vue";
 import ResourceSearchPanel from "./components/ResourceSearchPanel.vue";
 import UserStatePanel from "./components/UserStatePanel.vue";
 import { useInspectedViewportWatcher } from "./use-inspected-viewport-watcher";
-import { provideMockContext } from "./use-mock-context";
+import { type RealResponse, useMockEditor } from "./use-mock-editor";
 import { providePanelContext, usePanelContext } from "./use-panel-context";
 import { useResourceSearchContext } from "./use-resource-search-context";
 
@@ -30,19 +33,56 @@ useInspectedViewportWatcher({
   isEnabled: () => deviceEmulation.enabled.value
 });
 providePanelContext(panel);
-provideMockContext(panel);
 
-const { cdpEnabled, closeRequestMenu, enabledMockCount, setCdpMode, showMockManager } = panel;
+const { cdpEnabled, closeRequestMenu, setCdpMode } = panel;
 const page = ref<PanelPage>("network");
-/** 被检查页面的地址：「登录态」新建档案时默认用它的站点 */
+/** 被检查页面的地址：「登录态」新建档案时默认用它的站点；新建 Mock 集时默认用它的主机 */
 const inspectedUrl = ref("");
 
-// Mock 页就是原来网络页上那块“全部 Mock”（MockManagerPanel，这次不改它的内容）：它靠 showMockManager 显示。
-// 进 Mock 页时打开它；右键菜单“从这条请求建 Mock”会把它打开，这时跳到 Mock 页。
-watch(page, (value) => (showMockManager.value = value === "mock"), { immediate: true });
-watch(showMockManager, (open) => {
-  if (open && page.value !== "mock") page.value = "mock";
-});
+// Mock：被检查的标签页的运行状态（和侧边栏、popup 是同一份），编辑状态（草稿）在 App 里建一次，切页不丢。
+const inspectedTab = ref<number | null>(chrome.devtools.inspectedWindow.tabId);
+const mockTab = useMockTab(inspectedTab, { hits: true });
+const mockEditor = useMockEditor(mockTab, { inspectedUrl, realResponses });
+const mockOn = computed(() => mockTab.active.value);
+
+/**
+ * 这一页的真实请求：网络页记下的（最近 300 条，正文没读的到用时再读）加上后台的采样（侧边栏开着 Mock 页时在采）。
+ * “用真实响应填”、透传后改的预览、“从这一页的请求里加”都从这里找。
+ */
+async function realResponses(): Promise<RealResponse[]> {
+  const fromPanel: RealResponse[] = panel.records.value.slice(-300).map((record) => ({
+    method: record.method,
+    url: record.url,
+    status: record.status ?? 0,
+    mimeType: record.mimeType,
+    at: record.startedAt,
+    body: record.bodyState === "loaded" && !record.bodyEncoding ? record.responseBody : undefined,
+    load: async () => {
+      if (record.bodyState === "unloaded") await panel.loadResponseBody(record);
+      return record.bodyState === "loaded" && !record.bodyEncoding ? record.responseBody : undefined;
+    }
+  }));
+  const reply = await mockCommand(chrome.devtools.inspectedWindow.tabId, "samples", {}).catch(() => null);
+  const fromSamples: RealResponse[] = reply?.ok
+    ? reply.value.map((sample) => ({ method: sample.method, url: sample.url, status: sample.status, mimeType: sample.contentType, at: sample.at, body: sample.responseBodyTruncated ? undefined : sample.responseBody }))
+    : [];
+  return [...fromPanel, ...fromSamples];
+}
+
+/** 网络页右键“加到 Mock 集”：读出正文，在当前的集里建接口和“真实”变体，跳到 Mock 页 */
+async function addToMock(record: NetworkRecord): Promise<void> {
+  closeRequestMenu();
+  if (record.bodyState === "unloaded") await panel.loadResponseBody(record);
+  await mockEditor.addFromRequest({
+    method: record.method,
+    url: record.url,
+    status: record.status ?? 0,
+    mimeType: record.mimeType,
+    at: record.startedAt,
+    body: record.bodyState === "loaded" && !record.bodyEncoding ? record.responseBody : undefined
+  });
+  page.value = "mock";
+}
 
 function readInspectedUrl(): void {
   chrome.devtools.inspectedWindow.eval("location.href", (result) => {
@@ -87,26 +127,17 @@ async function getInspectedViewportSize(): Promise<{ width: number; height: numb
 
 <template>
   <div class="pn-app" @click="closeRequestMenu">
-    <PanelNav v-model="page" :mock-on="enabledMockCount > 0" :cdp-on="cdpEnabled" @cdp="(on) => setCdpMode(on ? 'on' : 'off')" />
+    <PanelNav v-model="page" :mock-on="mockOn" :cdp-on="cdpEnabled" @cdp="(on) => setCdpMode(on ? 'on' : 'off')" />
 
     <div class="pn-main">
-      <NetworkPage v-if="page === 'network'" />
-      <section v-else-if="page === 'mock'" class="pn-page mock-page" data-testid="panel-mock-page">
-        <header class="pn-bar">
-          <strong>Mock</strong>
-          <span class="ui-muted pn-bar-note ui-ellipsis">按组管理规则：命中的请求换响应头、换响应体或用脚本改；网络页右键一条请求也能直接建</span>
-        </header>
-        <!-- 旧的 Mock 编辑器原样放进来（里面还有原生控件）；新的接口 × 变体编辑等 Mock 新模型合进来以后再换 -->
-        <div class="mock-page-body legacy-mock">
-          <MockManagerPanel />
-        </div>
-      </section>
+      <NetworkPage v-if="page === 'network'" :mock-on="mockOn" />
+      <MockEditorPage v-else-if="page === 'mock'" :editor="mockEditor" :real-responses="realResponses" />
       <UserStatePanel v-else-if="page === 'user-state'" :context="userState" :inspected-url="inspectedUrl" :reload-tab="reloadInspected" />
       <DeviceEmulationPanel v-else-if="page === 'device-emulation'" :context="deviceEmulation" />
       <ResourceSearchPanel v-else :context="resourceSearch" />
     </div>
 
-    <RequestContextMenu />
+    <RequestContextMenu @add-to-mock="addToMock" />
     <UiDialogHost />
   </div>
 </template>

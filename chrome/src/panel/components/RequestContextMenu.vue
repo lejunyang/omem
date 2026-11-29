@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type { NetworkRecord } from "../../shared/network";
 import { useInjectedPanelContext } from "../use-panel-context";
 
-const { contextMenu, copyActions, copyFromContextMenu, createMockFromContextMenu } = useInjectedPanelContext();
+// 请求列表的右键菜单：复制几种格式；“加到 Mock 集”在当前的集里建这个接口和一个来自真实响应的变体，跳到 Mock 页（App 处理）。
+const { contextMenu, copyActions, copyFromContextMenu } = useInjectedPanelContext();
+const emit = defineEmits<{ addToMock: [record: NetworkRecord] }>();
 </script>
 
 <template>
@@ -20,8 +23,6 @@ const { contextMenu, copyActions, copyFromContextMenu, createMockFromContextMenu
       {{ action.label }}
     </button>
     <hr />
-    <button type="button" @click="createMockFromContextMenu('replace-headers')">Mock：替换响应头</button>
-    <button type="button" @click="createMockFromContextMenu('replace-body')">Mock：替换响应体</button>
-    <button type="button" @click="createMockFromContextMenu('script')">Mock：JS 修改响应</button>
+    <button type="button" data-testid="request-add-to-mock" @click="contextMenu.record && emit('addToMock', contextMenu.record)">加到 Mock 集</button>
   </div>
 </template>

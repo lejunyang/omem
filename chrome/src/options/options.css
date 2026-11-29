@@ -176,6 +176,62 @@ body {
   max-width: 640px;
 }
 
+/* Mock 集：一行一个集，名字和一行说明，右边是本机 / omem、存到 omem、导出、删除 */
+.adm-card-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.adm-mock-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.adm-mock-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.adm-mock-list li:first-child {
+  border-top: 0;
+}
+.adm-mock-list li > .ui-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.adm-mock-main {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 1px;
+  min-width: 0;
+}
+.adm-mock-main b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.adm-mock-main small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.adm-mock-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.adm-mock-space {
+  width: 150px;
+}
+
 @media (max-width: 760px) {
   .adm-page {
     padding: 16px 14px 48px;
