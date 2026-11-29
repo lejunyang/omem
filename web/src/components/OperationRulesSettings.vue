@@ -126,6 +126,7 @@ function clean(d: Draft): OperationRule {
     if (args.length) match.args = args;
   }
   const out: OperationRule = { id: r.id, revision: r.revision, enabled: r.enabled, match: r.pack ? r.match : match, action: r.action };
+  if (r.whenPresent !== undefined) out.whenPresent = r.whenPresent;
   const title = keep("title", r.title);
   if (title !== undefined) out.title = r.pack ? r.title : title.trim() || title;
   const scope = cleanScope(r.scope);
@@ -383,6 +384,10 @@ function onPacksChanged() {
               <UiSegmented :model-value="d.rule.action" size="sm" aria-label="怎么处理" :options="ACTIONS" @change="(a) => setAction(d, a)" />
             </div>
             <div v-if="d.rule.action === 'approve'" class="op-grid">
+              <div v-if="d.rule.match.kind === 'http'" class="field wide">
+                <UiCheckbox :model-value="d.rule.whenPresent === 'ask'" switch size="sm" aria-label="在场也要问" @change="(checked) => (d.rule.whenPresent = checked ? 'ask' : 'default')">在场也要问</UiCheckbox>
+                <span class="hint">开启后，即使你正在浏览器前操作，匹配的写请求也要批准</span>
+              </div>
               <div class="field"><span>谁来批</span><UiSelect v-model="d.pick" size="sm" aria-label="谁来批" :options="pickOptions" /></div>
               <div class="field"><span>等多久</span><UiSelect :model-value="d.rule.approval?.waitSeconds ?? 90" size="sm" aria-label="等多久" :options="WAITS" @change="(n) => setWait(d, n as number)" /><span class="hint">没等到批准就先返回，批准后再唤醒 Agent 重做</span></div>
               <label v-if="d.pick === 'lark'" class="field wide"><span>飞书用户的名字或邮箱</span><input v-model="d.larkName" class="input sm" placeholder="如 小王 或 xiaowang@example.com" /></label>
