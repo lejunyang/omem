@@ -27,7 +27,7 @@ export function nearestHeading(element: Element): string {
     current = current.parentElement;
     if (current && /^H[1-4]$/.test(current.tagName)) return clipText(current.textContent ?? "", 80).value;
   }
-  return clipText(document.querySelector("h1")?.textContent ?? "", 80).value;
+  return clipText(element.ownerDocument.querySelector("h1")?.textContent ?? "", 80).value;
 }
 
 export function elementContext(element: Element): ElementContext {

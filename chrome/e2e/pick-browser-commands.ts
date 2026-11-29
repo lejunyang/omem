@@ -22,6 +22,10 @@ export interface PickScenarioResult {
   draftIsArray: boolean;
   draftRefCount: number;
   attachedAfter: number;
+  /** 浮层用了扩展的 token（构建时从 tokens.css 换来的）：工具条的底色、“标注”勾选框的底色 */
+  toolbarBackground: string;
+  marksBoxBackground: string;
+  hint: string;
 }
 
 type CommandContext = { context: BrowserContext };
@@ -181,7 +185,12 @@ const runPickScenario: BrowserCommand<[string], PickScenarioResult> = async (com
     const started = await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
     if (!started?.ok) throw new Error(`start failed: ${JSON.stringify(started)}`);
     await page.bringToFront();
+    const toolbar = page.locator("omem-pick-root .toolbar");
+    await toolbar.waitFor({ state: "visible" });
+    const toolbarBackground = await toolbar.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const marksBoxBackground = await toolbar.locator('[data-role="marks"] .box').evaluate((element) => getComputedStyle(element).backgroundColor);
     await page.click("#submit");
+    const hint = (await page.locator("omem-pick-root .hint-pill").textContent()) ?? "";
     await page.click("#cancel", { modifiers: ["Shift"] });
     await page.keyboard.press("Enter");
     await waitForRecords(ext, 1);
@@ -242,7 +251,10 @@ const runPickScenario: BrowserCommand<[string], PickScenarioResult> = async (com
       chipText,
       draftIsArray: Array.isArray(draft),
       draftRefCount: Array.isArray(draft) ? draft.filter((segment: { type: string }) => segment.type === "ref").length : 0,
-      attachedAfter: (await status(ext)).attachedTabs.length
+      attachedAfter: (await status(ext)).attachedTabs.length,
+      toolbarBackground,
+      marksBoxBackground,
+      hint
     };
   } finally {
     await side.close();

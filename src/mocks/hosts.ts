@@ -1,9 +1,8 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 
-const dns = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
-export const hostName = z.string().min(1).max(253).refine(host => dns.test(host) ||
-  (host.startsWith("[") && host.endsWith("]") && isIP(host.slice(1, -1)) === 6), "请输入主机名");
+import { dns, hostName } from "./host-name.ts";
+export { hostName };
 export const hostPatternSchema = z.string().min(1).max(253).refine(host => host.startsWith("*.")
   ? dns.test(host.slice(2)) && !isIP(host.slice(2)) : hostName.safeParse(host).success, "请输入主机名或 *. 后缀").toLowerCase();
 
