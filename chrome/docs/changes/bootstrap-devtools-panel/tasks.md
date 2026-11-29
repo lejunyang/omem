@@ -108,3 +108,8 @@
 - [x] 遮盖和敏感输入框规则（同 omem 的 `src/remote/redact.ts`），IndexedDB `omem-record`。
 - [x] 单元测试 `src/shared/recording.test.ts`，e2e `e2e/record.e2e.test.ts`。
 - [ ] 有界面的真实 Chrome 上验：授权弹窗、指出元素、DevTools 开着时的响应体、上传后助手整理。
+
+## 2026-11-29 网页报错诊断
+
+- [x] 授权页面缓冲、按标签页记录失败请求、诊断消息、三种 clip 去向。
+- [ ] 侧边栏接入诊断页。
