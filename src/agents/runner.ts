@@ -1,4 +1,4 @@
-import { waitForPolicy, groupPick, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
+import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { guardUrlNow } from "../remote/browser-guard.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
@@ -983,14 +983,16 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   input = { ...input, ...executionArgs(execution) };
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
-  const tierProfiles = coding ? (["cheap", "standard", "strong"] as const).map(tier => {
-    // Tiers describe the required capability even while the configured model is unavailable.
-    const pick = groupPick(app, tier, scope, true);
+  const tiers = ["cheap", "standard", "strong"] as const;
+  // Capability comes from every configured member, regardless of its current availability.
+  const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];
+  const meetsFloor = coding ? (await import("./code-recovery.ts")).codingCandidateFloor(resolveRunProfile(app, { ...input, actor }), tierMembers) : (_profile: AgentProfile) => true;
+  const tierProfiles = coding ? tiers.map(tier => {
+    const pick = groupPick(app, tier, scope, false, meetsFloor);
     if (!pick) return undefined;
     try { return resolveRunProfile(app, { actor, profileId: pick.profile, model: pick.model, effort: pick.effort }); }
     catch { return undefined; }
   }) : [];
-  const meetsFloor = coding ? (await import("./code-recovery.ts")).codingCandidateFloor(resolveRunProfile(app, { ...input, actor }), tierProfiles) : (_profile: AgentProfile) => true;
   if (coding?.resumeAI && input.resumeSessionId) {
     const { profile, model, effort } = coding.resumeAI;
     const resumed = { profileId: profile, model, effort };
