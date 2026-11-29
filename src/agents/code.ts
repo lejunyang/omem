@@ -891,8 +891,18 @@ ${input.task}
   }
   // Only Git work on a work branch: its commits are on the branch already, and what came in is not this work to review.
   if (skipCoder && worktrees.some((w) => w.commits)) {
+    const said = truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600);
+    // Work driven by tasks that was done: its confirm card was taken back when this round was queued; it comes again after a full check.
+    if (taskWork) {
+      const conflicts = midRound.reduce((n, x) => n + x.conflicts, synced && typeof synced === "object" ? synced.conflicts : 0);
+      const after = await (await import("./code-loop.ts")).confirmAfterSync(app, run.id, conflicts, { runId: run.id, signal: ctx.signal, event: ctx.event });
+      if (after) {
+        notify(app, { title: `${after.title}：${run.title}`, body: [said, after.text].filter(Boolean).join("\n\n"), link: `#/runs/${run.id}` });
+        return { verdict: after.verdict };
+      }
+    }
     ctx.output({ verdict: "synced" });
-    notify(app, { title: `同步完成：${run.title}`, body: truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600), link: `#/runs/${run.id}` });
+    notify(app, { title: `同步完成：${run.title}`, body: said, link: `#/runs/${run.id}` });
     return { verdict: "synced" };
   }
   if (!diffs.length && !taskMode) {

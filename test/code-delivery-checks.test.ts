@@ -139,6 +139,40 @@ describe("逐项交付和阶段检查", () => {
     expect(read().output.repositoryCheckEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ mode: "focused", baseline: passed, passed: true })]));
   });
 
+  it("做完的交办只合入目标分支的新提交：没冲突就对合并后的提交跑全量、再发确认卡；有冲突或还有待做项不发", async () => {
+    const task = issue("调整金额", ["refund.ts"]);
+    const sha = commit("refund.ts", "退款金额\n\nOmem-Task: T1");
+    updateTask(app, root.id, task.seq, { state: "done", coderRun: root.id, commits: { "project-a": [sha] } });
+    expect(await runStageChecks(app, getRun(app, root.id), [], signal, vi.fn())).toBe(true);
+    sql(app.db, "update runs set status='done' where id=?", root.id);
+    // What main brought in: a commit of someone else's, now on the work branch.
+    const merged = commit("other.ts", "别人合进 main 的改动");
+    const round = () => {
+      const r = createRun(app, { kind: "code", spaceId: "project-a", title: "交办第 2 轮：同步工作分支到 main（只处理冲突）", input: { continueFrom: root.id, syncOnly: true, task: "同步", repos: ["project-a"], checkCommand, round: 2 } });
+      sql(app.db, "update runs set status='running' where id=?", r.id);
+      setRunOutput(app, r.id, { repos: [{ space: "project-a", check: null }] });
+      return r;
+    };
+    const { confirmAfterSync } = await import("../src/agents/code-loop.ts");
+    const rc = (id: string) => ({ runId: id, signal, event: vi.fn() });
+    const conflicted = round();
+    expect(await confirmAfterSync(app, conflicted.id, 2, rc(conflicted.id))).toMatchObject({ verdict: "synced", text: expect.stringContaining("2 处冲突") });
+    expect(listAsks(app, { status: "pending" }).filter((a) => a.handler === "review-done")).toHaveLength(0);
+    const clean = round();
+    const after = await confirmAfterSync(app, clean.id, 0, rc(clean.id));
+    expect(after).toMatchObject({ verdict: "approved" });
+    expect(getRun(app, clean.id).output.repositoryCheckEvidence).toEqual([expect.objectContaining({ head: merged, passed: true, mode: "full" })]);
+    expect(getRun(app, clean.id).output.reviewSkipped).toContain("沿用上一轮的评审");
+    const card = listAsks(app, { status: "pending" }).find((a) => a.handler === "review-done");
+    expect(card?.question).toContain(`全量通过于 ${merged.slice(0, 12)}`);
+    // Work not done yet: the sync round leaves it to go on as before.
+    issue("还要改的");
+    const open = round();
+    expect(await confirmAfterSync(app, open.id, 0, rc(open.id))).toBeNull();
+    // The card's notification goes out after this returns.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
   it("给出不重叠组和容量，新会话只接未完项并看到现有提交和进展", () => {
     const first = issue("金额", ["src/refund.ts"]);
     issue("金额测试", ["src"]);
