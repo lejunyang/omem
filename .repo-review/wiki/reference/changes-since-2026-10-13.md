@@ -5,6 +5,20 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 浏览器上下文：飞书拒绝缓存参与原件计数和 Wiki 关联（2026-11-29）
+
+- **修复**：成员浏览同地址或同站点时，空间开启 `larkAccess` 或文档设为 `lark-access`，一天内的拒绝缓存会在原件计数和 Wiki 关联前排除该文档。仅引用它的 Wiki 不再由它引出。本人仍可见；允许缓存、过期缓存和权限未知沿用搜索的标题可见行为。
+- **查询**：候选按 `(source_id,user_id)` 联合主键关联 `source_access`，命中有效拒绝才按主键读取原件元数据和空间设置；原有 URI、`pageUrl` 和引用索引保持使用。不逐条调用权限工具，不在线请求飞书。
+- **从哪里读**：`src/search/browser-context-query.ts` 的候选分类过滤；规则对照 `src/auth/visibility.ts` 的 `sourceVisible`。`test/browser-context.test.ts` 覆盖成员、空间管理者、本人、各类缓存、`pageUrl`、计数、Wiki 关联和索引计划。
+
+## 浏览器上下文：只检索的接口（2026-11-29）
+
+- **行为**：`POST /api/browser/context` 接收页面地址、可选标题和一级标题，返回同地址原件、同站点原件、引用它们的 Wiki、相关页面和记忆、本站录制的启用技能。每组最多五条并带总数；空组省略。接口已做，扩展侧边栏未接，盯住任务暂不返回。
+- **权限与隐私**：沿用 `search.use`，再按各类内容的查看权限裁剪；原件受限可见性和成员录制的归属也参与过滤。查询不保存原件、运行或查询诊断。标题检索只走全文，不调模型或插件，超过 800 ms 省略相关组。
+- **查询**：地址先遮盖密钥、去追踪参数和普通片段，保留前端路由。URI 和剪藏 `pageUrl` 在读进程里按索引范围找候选；迁移追加 URI 大小写兼容索引、`pageUrl` 表达式索引和录制 target 索引。剪藏笔记现在也保存 `pageUrl`。
+- **性能与验证**：真实库只读快照包含 115,382 份原件、1,679,701 个分块。9,213 份原件的最大站点，后续 20 次完整 HTTP 热查询中位数 77.34 ms、P95 78.50 ms；首次启动读进程 265.34 ms，首批热查询中位数 121.87 ms，仍超过 100 ms 目标。类型检查通过，11 个测试文件的 124 个用例通过。测量口径见 `docs/v2/acceptance.md` 的浏览器上下文小节。
+- **从哪里读**：`src/search/browser-context.ts` 是调用者权限与超时入口，`browser-context-query.ts` 是原件、Wiki 和技能查询，`browser-context-worker.ts` 核对技能清单，`browser-url.ts` 是纯规范化函数；HTTP 和权限登记在 `src/server/http.ts`、`src/auth/routes.ts`。返回 JSON、字段和网页链接见 `docs/v2/browser-extension.md` 第六期，测试在 `test/browser-context.test.ts`。
+
 ## 按完整请求编号读取成功重试的正文（2026-11-29）
 
 - 从 `src/remote/recordings.ts` 的请求选择读起。`read_recording` 和技能的 `recording/requests.md` 都从指定调用取状态、查询参数、正文和对应关系。Worker 在缓存里为每次调用保留限长正文。

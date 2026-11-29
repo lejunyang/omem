@@ -2626,6 +2626,10 @@ export const migrations: readonly string[] = [
      primary key (space_id, url, part)
    );
    create index if not exists lark_kb_failures_kb on lark_kb_failures(kb_id, kind);`,
+  // Browser context: URI ranges, including old mixed-case hosts and clips' original page URLs.
+  `create index sources_uri_browser on sources(uri collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index sources_page_url on sources(json_extract(meta, '$.pageUrl') collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+   create index remote_recordings_target on remote_recordings(target collate nocase, skill, created_at, user_id) where skill is not null and skill != '';`,
 ];
 
 export type Db = DatabaseSync;
