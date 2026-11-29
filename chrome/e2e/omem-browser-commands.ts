@@ -67,7 +67,14 @@ export async function startOmem(): Promise<{ url: string; stop: () => void; chil
     child,
     stop: () => {
       child.kill();
-      setTimeout(() => rmSync(home, { recursive: true, force: true }), 1000);
+      // Windows 上 omem 进程退出后数据库文件可能还被占着一会儿：删不掉就留给系统清临时目录，不能让定时器里的异常打断整轮 e2e
+      setTimeout(() => {
+        try {
+          rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+        } catch {
+          // 留着
+        }
+      }, 1000);
     }
   };
 }

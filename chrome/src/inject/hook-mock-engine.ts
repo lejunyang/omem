@@ -21,7 +21,6 @@ async function waitForResponse<T>(signal: AbortSignal | null | undefined, prepar
 export function createHookEngine(script: (id: string, input: MockScriptInput, signal?: AbortSignal | null) => Promise<MockScriptOutput | null>) {
   let entries: CompiledInterface[] = [];
   let addresses: CompiledInterface[] = [];
-  let enabled = true;
   const pending = new Map<string, { finish: () => void; done: Promise<void> }>();
   document.addEventListener(MOCK_ACK, event => {
     const id = (event as CustomEvent).detail;
@@ -69,11 +68,9 @@ export function createHookEngine(script: (id: string, input: MockScriptInput, si
     update(payload: MockEnginePayload) {
       entries = payload.enabled && !payload.cdp ? payload.entries : [];
       addresses = entries.map(e => ({ ...e, match: { ...e.match, body: undefined, operationName: undefined } }));
-      enabled = payload.enabled && !payload.cdp;
     },
     mayMatch: (method: string, url: string) => !!matchMockInterface(addresses, { method, url }),
     active: () => entries.length > 0,
-    legacyEnabled: () => enabled,
     match: (r: EngineRequest) => matchMockInterface(entries, r), execute,
   };
 }

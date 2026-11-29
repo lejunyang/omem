@@ -426,7 +426,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
             rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
         };
         try {
-          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal);
+          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return loan;
           // Outcomes are reported only for the requester's own environment (the owner's HOME is not theirs).
