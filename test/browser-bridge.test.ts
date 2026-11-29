@@ -104,3 +104,27 @@ it("短等到期仍可续等，同一任务再次挂起后沿用原期限", asyn
   await vi.advanceTimersByTimeAsync(105_000);
   expect(await bridge.wait("r1", taskId)).toMatchObject({ ok: false, error: expect.stringContaining("超时") });
 });
+
+it("响应发出后被对端中止，同一浏览器重新 poll 收到原任务，确认后不再重发", async () => {
+  const { bridge, read } = fixture();
+  const abort = new AbortController();
+  const poll = bridge.poll("home", false, abort.signal);
+  const output = read(1);
+  const first = (await poll).tasks[0]!;
+  abort.abort();
+  const resent = (await bridge.poll("home", true)).tasks;
+  expect(resent).toEqual([first]);
+  expect(() => bridge.acknowledge("other", first.taskId)).toThrow("已失效");
+  bridge.acknowledge("home", first.taskId);
+  const stop = new AbortController();
+  const empty = bridge.poll("home", false, stop.signal); stop.abort();
+  expect((await empty).tasks).toEqual([]);
+  bridge.result(first.taskId, { ok: true }); expect(await output).toEqual({ ok: true });
+});
+it("独立上报在场不唤醒或丢弃挂着的 poll", async () => {
+  const { bridge, read } = fixture();
+  const poll = bridge.poll("home", false);
+  bridge.presence("home", true); expect(bridge.isPresent("home")).toBe(true);
+  const output = read(1); const task = (await poll).tasks[0]!;
+  bridge.result(task.taskId, { ok: true }); await output;
+});
