@@ -5,11 +5,17 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 遮盖字段所在父对象也转单次审批（2026-11-30）
+
+HTTP 字段规则读取包含遮盖字段的父对象时，按信息缺失转单次审批。遮盖字段的子路径同样处理；数组其他元素、同级普通字段和名字相似的字段继续正常匹配。
+
+从 `src/agents/operation-policy.ts` 的字段规则判定读起。`test/operation-policy.test.ts` 覆盖父子路径、数组与同级字段，`test/browser-bridge-gate.test.ts` 检查在场也转单次审批。
+
 ## 操作状态补齐来源、失败现场和审批依据（2026-11-30）
 
 任务状态提供歧义候选、运行标题、发起人及会话来源，结束状态保留 30 秒。记录提供在场、规则、技能、批准和默认依据；待批请求带有界的遮盖后正文、原因和能否记住批准。
 
-写请求地址与正文在离开扩展前遮盖。规则要读取的 JSON 路径被遮盖时转为单次批准，其他字段沿用规则匹配。原请求 id 区分遮盖后相同的请求；响应和页面内容沿用通用遮盖边界。页面正文、提取值与错误文字复用录制的完整敏感键判定，pwd、ticket、credential 和回跳字段也遮盖。
+写请求地址与正文在离开扩展前遮盖。规则要读取的 JSON 路径被遮盖，或要匹配的父对象包含遮盖字段时，转为单次批准，其他字段沿用规则匹配。原请求 id 区分遮盖后相同的请求；响应和页面内容沿用通用遮盖边界。页面正文、提取值与错误文字复用录制的完整敏感键判定，pwd、ticket、credential 和回跳字段也遮盖。
 
 从 `chrome/src/shared/bridge-messages.ts`、`bridge-protocol.ts`、`bridge-redaction.ts` 和 `src/remote/browser-bridge-gate.ts`、`src/agents/operation-policy.ts`、`command-gate.ts` 读起。发起信息从运行和会话主键查询，不扫描运行事件。
 
