@@ -3,7 +3,8 @@ import { BODY_LIMIT, wantsBody } from "../shared/recording.ts";
 
 export const BODY_READ_LIMIT = 512 * 1024;
 export const BODY_READ_TIMEOUT_MS = 5000;
-export const XHR_TAP_LIMIT = 128;
+export const PENDING_TAP_LIMIT = 128;
+export const PENDING_BODY_BYTES = 4 * 1024 * 1024;
 
 /** 没有结束的流无法提前识别：最多等五秒，取消克隆并丢掉不完整材料，原响应不受影响。 */
 export async function readResponseBody(response: Response, signal: AbortSignal): Promise<{ body: string; truncated: boolean } | null> {
@@ -51,12 +52,14 @@ export async function readResponseBody(response: Response, signal: AbortSignal):
   }
 }
 
-/** 与现有 fetch/XHR 包装共用，停止或换一次录制时取消所有在读的克隆。 */
+type BodyMaterial = Omit<HookBodyPayload, "sessionId">;
+
+/** fetch/XHR 共用握手、区间筛选和清理；只在初次状态待确认时限制数量、预算和等待。 */
 export function createBodyTap() {
-  // undefined 是新文档尚未完成握手，sessionId 为 null 是后台已确认关闭，两者不能共用提前返回。
+  // undefined 是新文档尚未完成握手，sessionId 为 null 是后台已确认关闭。
   let recording: HookRecordingState | undefined;
-  let controller = new AbortController();
-  const xhrs = new Map<XMLHttpRequest, { settle(): void; cleanup(): void }>();
+  let pendingBytes = 0;
+  const taps = new Map<object, { settle(): void; cancel(): void }>();
   document.addEventListener(HOOK_EVENT_RECORDING, (event) => {
     const json = (event as CustomEvent).detail;
     if (typeof json !== "string" || json.length > 200) return;
@@ -66,69 +69,87 @@ export function createBodyTap() {
       if (state.tapBodies && (!state.sessionId || !Number.isFinite(state.since) || state.since! < 0)) return;
       if (!state.tapBodies && (state.sessionId !== null || state.since !== null)) return;
       if (recording?.sessionId === state.sessionId && recording.since === state.since) return;
-      // 初次确认保留首屏 XHR；停止、换录制或接着录时清掉上一段的监听和克隆。
-      if (recording) {
-        controller.abort();
-        controller = new AbortController();
-        for (const entry of xhrs.values()) entry.cleanup();
-      }
+      // 初次确认保留首屏请求；停止、换录制或接着录时取消上一段的监听和克隆。
+      if (recording) for (const entry of taps.values()) entry.cancel();
       recording = state;
-      for (const entry of xhrs.values()) entry.settle();
+      for (const entry of taps.values()) entry.settle();
     } catch {
       // 页面能伪造开关；后台仍按发送标签页和录制 ID 核验，只收录制材料。
     }
   });
 
-  function emit(payload: Omit<HookBodyPayload, "sessionId">, id: string): void {
-    if (id !== recording?.sessionId) return;
-    document.dispatchEvent(new CustomEvent(HOOK_EVENT_BODY, { detail: JSON.stringify({ ...payload, sessionId: id }) }));
+  /** 先占握手预算再装监听 / clone，完成后也留在队列里等确认，取消时释放材料引用。 */
+  function track(key: object, at: number, bytes: number, cleanup: () => void = () => undefined) {
+    taps.get(key)?.cancel();
+    if (recording && (!recording.sessionId || at < recording.since!)) return;
+    if (!recording && (taps.size >= PENDING_TAP_LIMIT || pendingBytes + bytes > PENDING_BODY_BYTES)) return;
+    const controller = new AbortController();
+    let reserved = recording ? 0 : bytes;
+    pendingBytes += reserved;
+    let material: (() => BodyMaterial | null) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const releaseBudget = () => { pendingBytes -= reserved; reserved = 0; clearTimeout(timer); };
+    const cancel = () => {
+      releaseBudget();
+      material = undefined;
+      taps.delete(key);
+      controller.abort();
+      cleanup();
+    };
+    const settle = () => {
+      if (!recording) return;
+      releaseBudget();
+      if (!recording.sessionId || at < recording.since!) { cancel(); return; }
+      if (!material) return;
+      const payload = material();
+      if (payload) document.dispatchEvent(new CustomEvent(HOOK_EVENT_BODY, { detail: JSON.stringify({ ...payload, sessionId: recording.sessionId }) }));
+      cancel();
+    };
+    taps.set(key, { settle, cancel });
+    if (!recording) timer = setTimeout(cancel, BODY_READ_TIMEOUT_MS);
+    return {
+      signal: controller.signal, cancel,
+      complete(next: () => BodyMaterial | null) {
+        if (controller.signal.aborted) return;
+        material = next;
+        settle();
+      }
+    };
   }
 
   return {
     fetch(response: Response, method: string, url: string, at: number, mocked: boolean): void {
       const mimeType = response.headers.get("content-type") ?? "";
-      if (!recording?.sessionId || at < recording.since! || response.type === "opaque" || response.type === "opaqueredirect" || !response.body || !wantsBody("Fetch", mimeType)) return;
-      const id = recording.sessionId;
-      // 只在录制时 clone；异步 reader 不进页面 fetch 的返回链，不改变原响应的读取和取消。
+      if (response.type === "opaque" || response.type === "opaqueredirect" || !response.body || !wantsBody("Fetch", mimeType)) return;
+      const entry = track({}, at, BODY_READ_LIMIT);
+      if (!entry) return;
+      // 首屏响应可能早于状态回包；待确认时允许有界 clone，避免丢失已被页面消费的正文。
+      // 每个预留 512 KiB，合计 4 MiB（最多 8 个 fetch），与 XHR 合计最多 128 项、等五秒。
+      // 立即有界读取，不能只留未读的 tee：页面读原响应会让它持续缓冲。只暂存最多 32K 字符，
+      // 确认录制后才上报；关闭 / 超时取消并释放。已确认关闭的页面在 track 处返回，零采集 clone。
       try {
-        const signal = controller.signal;
-        void readResponseBody(response.clone(), signal).then((result) => {
-          // reader 刚读完、发送回调还没运行时也可能停止再接着录，沿用这次读取的 signal 区分。
-          if (result && !signal.aborted) emit({ method, url, at, status: response.status, type: "Fetch", mimeType, ...result, mocked }, id);
+        void readResponseBody(response.clone(), entry.signal).then((result) => {
+          if (result) entry.complete(() => ({ method, url, at, status: response.status, type: "Fetch", mimeType, ...result, mocked }));
+          else entry.cancel();
         });
       } catch {
+        entry.cancel();
         // 已被页面消费或无法克隆时跳过材料，页面仍拿原响应。
       }
     },
     xhr(xhr: XMLHttpRequest, method: string, url: string, at: number, mocked: () => boolean): void {
-      xhrs.get(xhr)?.cleanup();
-      if (recording && (!recording.sessionId || at < recording.since!)) return;
-      // 只暂存元信息和 XHR 引用，不读正文、不延迟原 send；上限和握手超时防止长期积压。
-      if (!recording && xhrs.size >= XHR_TAP_LIMIT) return;
-      let completed = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const cleanup = () => {
-        clearTimeout(timer);
-        xhr.removeEventListener("loadend", loadend);
-        xhrs.delete(xhr);
-      };
-      const settle = () => {
-        if (!recording) return;
-        clearTimeout(timer);
-        const id = recording.sessionId;
-        if (!id || at < recording.since!) { cleanup(); return; }
-        if (!completed) return;
-        cleanup();
-        if (!xhr.status || !["", "text", "json"].includes(xhr.responseType)) return;
+      const cleanup = () => { xhr.removeEventListener("loadend", loadend); };
+      const entry = track(xhr, at, 0, cleanup);
+      if (!entry) return;
+      // XHR 已由浏览器持有响应；待确认只保留引用和监听，不提前复制正文、不延迟原 send。
+      const loadend = () => entry.complete(() => {
+        if (!xhr.status || !["", "text", "json"].includes(xhr.responseType)) return null;
         const mimeType = xhr.getResponseHeader("content-type") ?? "";
-        if (!wantsBody("XHR", mimeType)) return;
+        if (!wantsBody("XHR", mimeType)) return null;
         const body = xhr.responseType === "json" ? JSON.stringify(xhr.response) : xhr.responseText;
-        emit({ method, url, at, status: xhr.status, type: "XHR", mimeType, body: body.slice(0, BODY_LIMIT), truncated: body.length > BODY_LIMIT, mocked: mocked() }, id);
-      };
-      const loadend = () => { completed = true; settle(); };
-      xhrs.set(xhr, { settle, cleanup });
+        return { method, url, at, status: xhr.status, type: "XHR", mimeType, body: body.slice(0, BODY_LIMIT), truncated: body.length > BODY_LIMIT, mocked: mocked() };
+      });
       xhr.addEventListener("loadend", loadend, { once: true });
-      if (!recording) timer = setTimeout(cleanup, BODY_READ_TIMEOUT_MS);
     }
   };
 }

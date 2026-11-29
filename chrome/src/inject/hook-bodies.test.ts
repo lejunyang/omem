@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BODY_LIMIT } from "../shared/recording.ts";
 import { HOOK_EVENT_BODY, HOOK_EVENT_RECORDING, parseHookBody } from "../shared/page-hook-protocol.ts";
-import { BODY_READ_LIMIT, BODY_READ_TIMEOUT_MS, XHR_TAP_LIMIT, createBodyTap, readResponseBody } from "./hook-bodies.ts";
+import { BODY_READ_LIMIT, BODY_READ_TIMEOUT_MS, PENDING_BODY_BYTES, PENDING_TAP_LIMIT, createBodyTap, readResponseBody } from "./hook-bodies.ts";
 
 const response = (body = '{"ok":true}', type = "application/json") => new Response(body, { headers: { "content-type": type } });
 const url = "https://example.test/api";
@@ -107,7 +107,7 @@ describe("共用钩子的采集开关", () => {
   it("待确认 XHR 数量有界，五秒无回包清理监听且不补采", async () => {
     vi.useFakeTimers();
     const tap = createBodyTap();
-    const pending = Array.from({ length: XHR_TAP_LIMIT }, () => makeXhr());
+    const pending = Array.from({ length: PENDING_TAP_LIMIT }, () => makeXhr());
     for (const { xhr } of pending) tap.xhr(xhr, "GET", url, 100, () => false);
     const extra = makeXhr();
     const add = vi.spyOn(extra.xhr, "addEventListener");
@@ -142,7 +142,7 @@ describe("共用钩子的采集开关", () => {
 
   it("初始化完成后的 XHR 沿用原范围，不受握手数量上限限制", () => {
     const tap = createBodyTap(); state(true);
-    const pending = Array.from({ length: XHR_TAP_LIMIT + 1 }, () => makeXhr());
+    const pending = Array.from({ length: PENDING_TAP_LIMIT + 1 }, () => makeXhr());
     for (const { xhr } of pending) tap.xhr(xhr, "GET", url, 100, () => false);
     for (const { xhr, body } of pending) {
       xhr.dispatchEvent(new Event("loadend"));
@@ -150,8 +150,127 @@ describe("共用钩子的采集开关", () => {
     }
   });
 
-  it("没录时不 clone，正文在后台慢读，原响应可立即读取", async () => {
+  it.each([false, true])("首屏 fetch 在读取完成之前 / 之后确认录制：完成在先 %s", async completedFirst => {
     const tap = createBodyTap();
+    const original = response();
+    const cloned = original.clone();
+    const clone = vi.spyOn(original, "clone").mockReturnValue(cloned);
+    const reader = vi.spyOn(cloned.body!, "getReader");
+    const events: unknown[] = [];
+    document.addEventListener(HOOK_EVENT_BODY, e => events.push(parseHookBody((e as CustomEvent).detail)));
+    tap.fetch(original, "GET", url, 100, true);
+    expect(clone).toHaveBeenCalledOnce();
+    if (completedFirst) {
+      expect(await original.text()).toBe('{"ok":true}');
+      await vi.waitFor(() => expect(cloned.body!.locked).toBe(false));
+    }
+    expect(events).toHaveLength(0);
+    state(true, "record-1", 50);
+    if (!completedFirst) expect(await original.text()).toBe('{"ok":true}');
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(reader).toHaveBeenCalledOnce();
+    expect(events[0]).toMatchObject({ type: "Fetch", sessionId: "record-1", at: 100, body: '{"ok":true}', mocked: true });
+  });
+
+  it.each([false, true])("待确认 fetch 确认关闭或早于区间时取消，之后不补采：%s", inactive => {
+    const tap = createBodyTap();
+    const original = response();
+    const cancel = vi.fn();
+    const clone = vi.spyOn(original, "clone").mockReturnValue(new Response(new ReadableStream({ cancel })));
+    const emit = vi.fn(); document.addEventListener(HOOK_EVENT_BODY, emit);
+    tap.fetch(original, "GET", url, 100, false);
+    expect(clone).toHaveBeenCalledOnce();
+    state(!inactive, "record-1", 200);
+    expect(cancel).toHaveBeenCalledOnce();
+    state(true, "record-1", 0);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("已读完的待确认 fetch 在关闭后释放材料，重新开启不补采", async () => {
+    const tap = createBodyTap();
+    const original = response();
+    const cloned = original.clone();
+    vi.spyOn(original, "clone").mockReturnValue(cloned);
+    const emit = vi.fn(); document.addEventListener(HOOK_EVENT_BODY, emit);
+    tap.fetch(original, "GET", url, 100, false);
+    await original.text();
+    await vi.waitFor(() => expect(cloned.body!.locked).toBe(false));
+    state(false); state(true, "record-1", 50);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("待确认 fetch 五秒超时取消流、丢掉已读材料，释放预算后仍可接收新请求", async () => {
+    vi.useFakeTimers();
+    const tap = createBodyTap();
+    const original = response();
+    const cancel = vi.fn();
+    vi.spyOn(original, "clone").mockReturnValue(new Response(new ReadableStream({ cancel })));
+    const emit = vi.fn(); document.addEventListener(HOOK_EVENT_BODY, emit);
+    tap.fetch(original, "GET", url, 100, false);
+    const completed = response(); tap.fetch(completed, "GET", url, 100, false);
+    await completed.text();
+    await vi.advanceTimersByTimeAsync(BODY_READ_TIMEOUT_MS);
+    expect(cancel).toHaveBeenCalledOnce();
+    state(true, "record-1", 50);
+    expect(emit).not.toHaveBeenCalled();
+    const next = response(); tap.fetch(next, "GET", url, 100, false);
+    await next.text();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(emit).toHaveBeenCalledOnce();
+  });
+
+  it("待确认 fetch 按每份读取上限预留总字节，完成材料等确认期间也占预算", async () => {
+    const tap = createBodyTap();
+    const originals = Array.from({ length: PENDING_BODY_BYTES / BODY_READ_LIMIT }, () => response());
+    const clones = originals.map(original => vi.spyOn(original, "clone"));
+    for (const original of originals) tap.fetch(original, "GET", url, 100, false);
+    await Promise.all(originals.map(original => original.text()));
+    const extra = response(); const extraClone = vi.spyOn(extra, "clone");
+    tap.fetch(extra, "GET", url, 100, false);
+    expect(clones.every(clone => clone.mock.calls.length === 1)).toBe(true);
+    expect(extraClone).not.toHaveBeenCalled();
+    state(false);
+    const off = response(); const offClone = vi.spyOn(off, "clone");
+    tap.fetch(off, "GET", url, 100, false);
+    expect(offClone).not.toHaveBeenCalled();
+  });
+
+  it("fetch 和 XHR 共用待确认个数，超时统一释放监听和字节预算", async () => {
+    vi.useFakeTimers();
+    const tap = createBodyTap();
+    const xhrs = Array.from({ length: PENDING_TAP_LIMIT - 1 }, () => makeXhr());
+    for (const { xhr } of xhrs) tap.xhr(xhr, "GET", url, 100, () => false);
+    const original = response(); const clone = vi.spyOn(original, "clone");
+    tap.fetch(original, "GET", url, 100, false);
+    const extra = response(); const extraClone = vi.spyOn(extra, "clone");
+    tap.fetch(extra, "GET", url, 100, false);
+    expect(clone).toHaveBeenCalledOnce(); expect(extraClone).not.toHaveBeenCalled();
+    const extraXhr = makeXhr(); const add = vi.spyOn(extraXhr.xhr, "addEventListener");
+    tap.xhr(extraXhr.xhr, "GET", url, 100, () => false);
+    expect(add).not.toHaveBeenCalled();
+    await original.text();
+    await vi.advanceTimersByTimeAsync(BODY_READ_TIMEOUT_MS);
+    tap.fetch(extra, "GET", url, 100, false);
+    expect(extraClone).toHaveBeenCalledOnce();
+    state(false);
+    for (const { xhr, body } of xhrs) { xhr.dispatchEvent(new Event("loadend")); expect(body).not.toHaveBeenCalled(); }
+  });
+
+  it("待确认首屏大 fetch 立即限量读取，原响应保持完整", async () => {
+    const tap = createBodyTap();
+    const original = response("x".repeat(BODY_READ_LIMIT * 2));
+    const events: unknown[] = [];
+    document.addEventListener(HOOK_EVENT_BODY, e => events.push(parseHookBody((e as CustomEvent).detail)));
+    tap.fetch(original, "GET", url, 100, false);
+    expect((await original.text()).length).toBe(BODY_READ_LIMIT * 2);
+    expect(events).toHaveLength(0);
+    state(true, "record-1", 50);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0]).toMatchObject({ body: "x".repeat(BODY_LIMIT), truncated: true });
+  });
+
+  it("没录时不 clone，正文在后台慢读，原响应可立即读取", async () => {
+    const tap = createBodyTap(); state(false);
     const original = response();
     const clone = vi.spyOn(original, "clone");
     tap.fetch(original, "GET", url, 1, false);
@@ -172,10 +291,11 @@ describe("共用钩子的采集开关", () => {
   });
 
   it.each(["text/event-stream", "image/png", "text/css", "text/javascript", "application/octet-stream"])("跳过 %s，不 clone", type => {
-    const tap = createBodyTap(); state(true);
+    const tap = createBodyTap();
     const original = response("data", type);
     const clone = vi.spyOn(original, "clone");
     tap.fetch(original, "GET", url, 1, false);
+    state(true); tap.fetch(original, "GET", url, 1, false);
     expect(clone).not.toHaveBeenCalled();
   });
 
