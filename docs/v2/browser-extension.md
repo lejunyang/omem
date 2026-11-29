@@ -126,7 +126,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 ### 通道
 
-宿主已实现内存通道。扩展主动登记、领任务、上交结果；服务重启后重新登记。扩展通道与执行器已接入；侧边栏「操作」页及回放任务类型另行实现。
+宿主已实现内存通道、固定步骤文件和回放工具。扩展主动登记、领任务、上交结果；服务重启后重新登记。扩展通道与普通执行器已接入；侧边栏「操作」页和扩展回放任务类型待接。回放任务协议见下面的扩展调用约定。
 
 #### 扩展调用约定
 
@@ -134,16 +134,16 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 | 接口 | 请求 | 返回与客户端行为 |
 | --- | --- | --- |
-| POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch`（每项各写一个完整名字）。更新名单时重报。 |
+| POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch/replay`（每项各写一个完整名字；实现回放后才声明 bridge-v1:replay）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
 | GET watch | 无参数 | `{revision,watch:[{host,methods}],siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
-| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`，供助手看到挂起位置和已完成步骤。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
+| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
 | POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
 
-**领到的任务**带 `{kind,taskId,runId,tabId?,args,expiresAt}`。expiresAt 是 Unix 毫秒，单次工具调用总时限由 `browserBridge.timeoutSeconds` 指定（默认 120 秒，范围 1–600）。宿主按页排队。取消包为 `{kind:"cancel",taskId,runId}`。先处理取消，再开始新任务；扩展同样须按实际页面串行，自己的计时器到期也要停。
+**领到的任务**带 `{kind,taskId,runId,tabId?,args,expiresAt,skill?}`。只有 replay 任务带宿主登记的 skill。expiresAt 是 Unix 毫秒，单次工具调用总时限由 `browserBridge.timeoutSeconds` 指定（默认 120 秒，范围 1–600）。宿主按页排队。取消包为 `{kind:"cancel",taskId,runId}`。先处理取消，再开始新任务；扩展同样须按实际页面串行，自己的计时器到期也要停。
 
 | kind | args | result 对象 |
 | --- | --- | --- |
@@ -151,6 +151,22 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。start、limit 和 nextStart 是正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的结果。 |
 | act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
+| replay | `{origin,site,from,startStep,totalSteps,steps:[ActuatorStep]}`；任务顶层带 skill | `{steps:[{id,ok,actionDone,data?}],stoppedAt?,reason?,text?,candidates?,screenshot?}`。from 是本次第一步的 id，startStep 是它在完整技能里的步号（从 1 起）。steps 已替换输入，只包含本次要执行的后半段。 |
+
+回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。单步 timeoutMs 到期即停止，同时受任务 expiresAt 限制。
+
+| expect 条件 | 扩展核对什么 |
+| --- | --- |
+| urlPattern | 用 JavaScript 正则匹配当前完整 URL。 |
+| appears | 用同一套定位查元素是否出现。 |
+| request | 等待本步开始后的响应，核对方法和完整 URL 正则。status 给了就核对状态码。 |
+
+- **通过**：顶层 ok=true，steps 必须包含本次任务的每一步，顺序和 id 原样保留。每行的 ok=true 表示动作和预期都通过，actionDone=true 表示动作已执行。
+- **停止**：顶层 ok=false，error 写现场原因。result 给已通过的连续前缀、stoppedAt、reason 和当前页面文字 text；也可给本步的失败行（ok=false，actionDone 表示动作是否已执行）。此后不能继续执行。reason 为 missing、ambiguous、expectation、page_error、login、pending 或 timeout；ambiguous 必须带 `candidates:[{locator:{role?,name?,text?,css?},description?}]`。截图可选。
+- **宿主补齐**：结果里的 step、stepNumber、skill、hint 从原任务生成。step 保留动作、定位和预期，不回显 value。成功结果缺步、顺序不符或停止现场缺字段，result 接口回 400，任务仍有效，可修正后重交。
+- **等待审批**：写请求的 judge 必须带原 taskId 和 `progress:{steps,stoppedAt,text,candidates?,screenshot?}`。steps 的行同回放结果，最多 200 行。pending 通过这个进度交给助手，保留原请求和任务，继续轮询。不要用 result 把审批暂停当作最终失败；批准或拒绝后的最终结果才交 result。
+
+回放任务和同页的 act/read/fetch 共用排队与取消。续放仍建一个新任务；from 包含该步，扩展不用恢复上次的执行器状态。写请求携带的 skill 可用于诊断，授权只取宿主保存的任务标记。缺 taskId、任务不是这个浏览器已领取的任务、运行已结束时，不能享有技能授权。
 
 **执行前**核对标签页当前 origin。扩展每一步、每个目标页和重定向都重新检查自己的名单；fetch 固定同源，忽略任何授予跨源或提供凭据的页面内容。拦截必须先于可能触发请求的步骤。执行器要覆盖页面自己的请求和表单提交，覆盖不了就停止该操作并说明原因。
 
@@ -158,7 +174,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 **在场**按第四节三项条件逐请求计算。poll 报告本人在场后只有 30 秒有效，judge 还须对当前操作页报 true。后台页一律报 false。在场变化时及时续报。
 
-**上交前**沿用录制遮盖规则处理地址、响应、候选及截图中的敏感内容。正文和其余结构化字段各限 UTF-8 200,000 字节，PNG 截图以纯 base64 传，解码上限 3 MiB。过大的结构化结果退为 `jsonPrefix`，超限截图整张省略并标记。扩展应在本地先限长，result 请求体上限 8 MiB。
+**上交前**沿用录制遮盖规则处理地址、响应、候选及截图中的敏感内容。正文和其余结构化字段各限 UTF-8 200,000 字节，PNG 截图以纯 base64 传，解码上限 3 MiB。过大的结构化结果退为 `jsonPrefix`，超限截图整张省略并标记。回放优先保留逐步记录，超大的步骤 data 单独退为 jsonPrefix 并标 steps.data；候选超限省略尾部并标 candidates。扩展应在本地先限长，result 请求体上限 8 MiB。
 
 ### 工具
 
@@ -170,7 +186,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | `browser_read` | 读一个标签页：正文文字、按选择器取的结构化数据、可选的可视区截图 |
 | `browser_act` | 在一个标签页里执行一串步骤（见下） |
 | `browser_wait` | 用首次挂起时的 taskId 领取扩展最终响应、步骤结果或失败原因。每次等 15 秒，仍在执行或等审批时可续等至原任务到期。 |
-| `browser_replay` | 下一件交办：照技能里存的固定步骤回放，对不上时停下把现场交回（见「固定步骤直接回放」） |
+| `browser_replay` | 读取技能步骤、替换输入并派 replay 任务；对不上交回现场，用 from 按步骤 id 续放。宿主已实现，扩展回放任务类型待接。 |
 | `browser_fetch` | 在某个站点的页面里发一个同源请求，带着页面的登录（第四期） |
 
 步骤是工具和扩展之间的约定：
@@ -180,7 +196,7 @@ type ActuatorAction = "navigate" | "open_tab" | "close_tab" | "click" | "fill" |
 
 interface ActuatorStep {
   id: string;
-  description: string;
+  description?: string;
   action: ActuatorAction;
   tab?: "current" | "new_active" | "new_background" | { tabId: number };
   locator?: { role?: string; name?: string; text?: string; css?: string };
@@ -201,24 +217,55 @@ interface ActuatorStep {
 
 扩展通道、内容脚本执行器和写请求判定已接入后台。`bridge-service.ts` 同步注册监听，30 秒 alarm 续接，侧边栏页面用 `shared/bridge-side.ts` 保持长连接。领取先存 session，worker 重启只交中断结果，不重复执行。名单为空不登记，连接和名单改变重新 hello。
 
-执行器支持上述全部步骤与三类 expect，结果先遮盖再限长。`actuator-service.ts` 的 runSteps 可由回放复用；本次未接 replay 任务类型。侧边栏提问已带 browser 上下文，「操作」页由界面任务接 `shared/bridge-messages.ts`，消息清单见 [扩展设计](../../chrome/docs/changes/bridge/design.md)。
+执行器支持上述全部步骤与三类 expect，结果先遮盖再限长。`actuator-service.ts` 的 runSteps 可由回放复用；扩展回放任务类型待接，实现后才声明 bridge-v1:replay。侧边栏提问已带 browser 上下文，「操作」页由界面任务接 `shared/bridge-messages.ts`，消息清单见 [扩展设计](../../chrome/docs/changes/bridge/design.md)。
 
-### 固定步骤直接回放，对不上时助手接手（后续）
+### 固定步骤直接回放，对不上时助手接手
 
-2026-11-14 去掉过回放（[remote.md](remote.md)「回放」），因为录的多是每次内容不同的操作，照搬没有用。这里分两种情况：
+每次点的、填的位置都相同，只有几个值变化的事，可以给技能附 `browser/steps.json`。每次需要读内容、判断对象或选择路径的事，仍由助手按 Markdown 做法使用 `browser_act`。2026-11-14 去掉的是照搬 aad 的 workflow 和页面回放按钮，固定技能的回放现在放在一次助手运行里。
 
-- **步骤固定的事**（每次点的、填的位置都一样，只有几个值不同）：技能带一份步骤，扩展照着一步步执行，顺利时不花模型的 token。
-- **其余的事**：技能仍只是 Markdown，助手读了以后用 `browser_act` 自己决定每一步。
+步骤文件的类型如下，完整 JSON Schema 在 `skills/omem/references/browser-steps.schema.json`，校验入口为 `src/remote/browser-steps.ts`。
 
-步骤从哪来、怎么跑：
+```ts
+interface BrowserSteps {
+  site: string;                  // 录制起始页的主机名
+  recording: string;             // 录制编号
+  inputs: { name: string; label: string; example?: string; required?: boolean }[];
+  steps: (ActuatorStep & { sourceStep?: number })[];
+  writes: { method: "POST" | "PUT" | "PATCH" | "DELETE"; host: string; pathRegex: string; note?: string }[];
+}
+```
 
-- **写技能时定**：助手从录制整理技能时判断这件事是不是固定步骤。是的话 `save_skill` 的 `from_recording` 多带一份 `browser/steps.json`：去掉试错的步骤，每次会变的值换成输入名（`{{订单号}}`），每步可以带一条预期（`expect`：地址变成什么样、哪个元素出现、哪个请求返回成功）。
-- **回放在一次运行里**：工具 `browser_replay`（技能名、各输入的值、从哪个标签页开始）。宿主把步骤发给扩展，扩展逐步执行并核对预期，全部通过就把结果交回。
-- **对不上就停下交给助手**：元素找不到或对上多个、预期没满足、页面报错、出现登录框时，扩展停在这一步，把做到哪、这一步是什么、页面现在的样子（文字、候选元素、可选截图）交回。助手结合本人这次要办的事和技能正文，用 `browser_act` 补上或绕过，再用 `browser_replay` 的 `from` 从后面某一步接着放，或者干脆自己做完。
-- **审批不因为是回放而跳过**：回放引起的写请求和 `browser_act` 的一样要判定（见第四期「审的是写请求」）。
-- **放了几次都在同一步对不上**：助手可以提议改技能里的那一步（`save_skill` 更新 `browser/steps.json`），和改技能正文一样要留痕。
+| 字段与限制 | 保存与执行时的行为 |
+| --- | --- |
+| inputs | `{{name}}` 引用已声明的输入；值可填在 value、定位和预期中。required 默认 true，可选缺值替换为空串，example 只作录制核对。模板按字面替换，调用者提供编码或转义后的值。 |
+| steps | 最多 200 步，id 唯一，description 可选。填写、点击等动作须有定位，navigate/fill 等须有值；提取须有字段和 CSS。from 按步骤 id 续放，包含该步。 |
+| sourceStep | save_skill 保存时每步必须引用本次录制的步骤编号。宿主核对动作、定位和导航地址。动态定位与地址用 example 还原录制值再核对。 |
+| writes | 只接受保留步骤关联的录制写请求；方法、主机、路径模式必须与草稿一致。按 requests.ts 的 ID 归并生成 `^/orders/[^/]+/save$`，固定段转义。主机规则沿用现有格式，不支持端口或 IPv6 范围。 |
+| 密钥与大小 | 文件最多 256K 字符。密码、令牌、敏感字段值及常见密钥形态拒绝保存；受保护的 fill 只能是一个输入名引用，对应输入不保存 example。 |
 
-侧边栏里“在这个站点上用某个技能”的按钮，做的是开一轮对话让助手用这个技能；有步骤的技能，助手第一步就是回放。
+扩展录制的 `read_recording(part="replay")` 从录制直接转成草稿，保留角色、名字、CSS 和普通填写原值。`variableHints.inputs` 标出填写值，`variableHints.responses` 指向来自之前响应的请求参数；`omitted` 列未转换的步骤。from/limit 按草稿位置翻页，nextFrom 给下一页。最多转 200 步，剩余步骤列入 omitted；草稿要由助手整理后才能保存。
+
+表单的 submit 只作提交证据，不转成点击表单。同页同框架内，submit 与前一个提交按钮点击或回车相隔不超过一秒，且 CSS 祖先路径能确认控件属于该表单时，宿主在 `submissions` 返回 `{submitStep,sourceStep}`。草稿只移除重复的 submit 记录，保留按钮点击或回车。回车后又有点击时，提交关联到最后的按钮动作；录制未区分人工与默认点击，助手核对后再删试错。提交请求仍认可这个动作的 sourceStep，删掉冗余记录不会丢失写接口出处。
+
+无法确认关联的 submit 列入 `omitted` 和 `unconverted:[{sourceStep,reason}]`。定位被截断、控件在表单外或提交异步延迟超过一秒时，由助手核对原录制并接手；这些请求不会借用别的动作进入 writes。
+
+助手删试错、声明输入、加预期并筛 writes，再用 `save_skill(browser_steps=整份内容, from_recording=录制编号)` 保存。定位或写接口没有录制出处时，错误会指出步骤和字段。正文及接口摘要仍保存在原来的技能文件体系中；aad 的 workflow 不搬进技能。
+
+`browser_replay({skill,inputs,tab?,from?,browser?})` 读取已启用技能，校验必填输入并替换，再发 replay 任务。开始回放时标签页的主机必须与 site 相同；从中间继续时使用当前已允许的页面。任务形状和逐步结果见上面的扩展调用约定。
+
+元素找不到、多个候选、预期未满足、页面报错或登录时，扩展停下交回现场。助手用 `browser_act` 处理，再从后面的步骤续放；动作已执行但预期没满足时，先检查结果。审批暂停由 `browser_wait` 领取原任务结果。同一步连续失败由助手判断是否提议修改技能，宿主不计数或自动重试。
+
+保存时尚未批准的 writes 会合成一张确认清单。本人确认才新增 `scope:{members:["owner"],skill:"技能名"}`、`match.source:"browser"` 的放行规则。自动生成的 `browser-skill/` 放行在普通规则之后参与匹配；普通规则保留原顺序，之后新增的拒绝及“在场也要问”同样优先。`browser_act`、其他技能和无任务的请求不带这个技能范围；扩展自报的名字不参与判定。
+
+writes 改动时撤销移除接口的授权，保留仍在清单里的授权，新增接口重新确认。删除技能或步骤文件清理规则及未回答的清单。本人暂不确认也能保存技能，写请求沿用通用审批。旧设置页省略 scope.skill 时，宿主按规则 ID 保留已有技能范围；当前已撤销的宿主授权 ID 从整表保存中跳过，防止旧草稿恢复放行。
+
+逐次审批卡记住的具体路径由 `browser/` 规则记录。保存时以现有 writes 的方法、主机和路径模式核对覆盖关系；路径仍被清单覆盖就保留，改说明或 note 不撤销。清单批准的 `browser-skill/` 接口模式仍按原模式核对，不借具体路径规则扩大授权。
+
+从通知撤回技能更新时，恢复完全部文件；撤回内容含 `browser/steps.json` 时按恢复的 writes 同步授权。撤掉的接口恢复逐次审批，仍有效的授权保留；撤回后技能或步骤文件消失时按删除清理，恢复的未批准接口按现有流程确认。
+
+恢复的是不符合步骤格式的历史普通附件时，文件按原字节保留。按无有效写接口清单清理该技能授权和待确认卡，随后报告撤回成功。只撤回正文不重发接口确认，也不改已有授权。
+
+侧边栏里“在这个站点上用某个技能”的按钮开一轮对话，让助手先读技能再执行。有固定步骤的可以直接回放；扩展应只在支持 bridge-v1:replay 后显示回放能力。
 
 ### 本人看得见、停得下
 
@@ -266,9 +313,11 @@ interface ActuatorStep {
 | 规则里写“拒绝”的 | 拒绝 | 拒绝 |
 | 规则里标了“在场也要问”的 | 问 | 问 |
 
+HTTP 审批规则通过 `action: "approve"`、`whenPresent: "ask"` 配置在场审批，已批准技能的回放也遵守。`log` 只记录，在场按默认放行；离场仍默认审批。规则保存沿用 `PUT /api/security/operation-rules`。固定步骤回放交办只实现宿主能力，扩展执行器和网页设置由各自交办处理。
+
 “见过的”指三种：
 
-- **技能里录下来的（后续）**：保存带步骤的技能时，列出它会调的写接口，本人批一次，之后照这个技能回放不再问（存成只对这个技能生效的放行规则）。
+- **技能里录下来的**：保存带步骤的技能时，列出尚未批准的写接口；本人确认后存成只对该技能回放生效的放行规则。扩展回放任务类型待接。
 - **批准时选了“以后不再审批”的**。
 - **本人写了放行规则的**。
 

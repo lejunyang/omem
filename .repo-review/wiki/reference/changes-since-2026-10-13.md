@@ -15,6 +15,65 @@ updated: 2026-11-29
 - **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
 - **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
 
+## 固定步骤回放恢复宿主实现范围（2026-11-29）
+
+从 `src/agents/command-gate.ts` 的 `browserDecision` 读起。在场审批条件限定为 `action: approve` 且 `whenPresent: ask`；`log` 保持记录，在场默认放行，离场仍按默认审批。自动技能放行晚于普通规则的优先级保持。
+
+撤除回放交办新增的网页开关、类型和保存字段，以及专用页面脚本；现有 scope 保存逻辑保留。回放交办只实现宿主能力，扩展与网页沿用各自交办的实现。`test/browser-replay-presence.test.ts` 经假扩展领取宿主任务后验证通用拒绝及在场 approve/log 行为。
+
+## 通知撤回固定步骤升级可恢复普通历史附件（2026-11-29）
+
+从 `src/agents/behavior-changes.ts` 的文件恢复读起。撤回文件包含 `browser/steps.json` 时，恢复后的有效步骤同步写接口授权；恢复的是普通历史附件时按无有效清单清理授权和未回答卡片，原文件字节完整保留，通知正常报告撤回成功。只撤回正文仍保留接口确认和授权。
+
+回归在 `test/browser-replay-undo.test.ts`，覆盖普通 JSON、非 JSON 和非 UTF-8 历史附件升级、批准、撤回后的文件、授权、卡片与通知结果。
+
+## 自动技能放行晚于普通操作规则（2026-11-29）
+
+从 `src/agents/operation-policy.ts` 的 `decide` 读起。自动生成的 `browser-skill/` 放行规则最后参与判定，普通规则之间保留保存顺序。先批准技能、后加到列表末尾的通用拒绝和“在场也要问”仍生效。
+
+回归在 `test/browser-replay-rule-order.test.ts`，经过批准技能、设置整表保存及请求判定。
+
+## 通知撤回技能后同步接口授权（2026-11-29）
+
+从 `src/agents/behavior-changes.ts` 的文件恢复读起。通知里撤回技能改动时，恢复全部文件；撤回清单包含 browser/steps.json 时调用浏览器授权同步，按恢复后的 writes 撤销移除的接口，保留有效授权。技能或步骤附件消失时清理规则和待确认卡；恢复未批准的接口重新确认。只撤回正文不重发清单，也不改变授权。
+
+`test/browser-replay-undo.test.ts` 用同一录制和假扩展验证：旧步骤发 POST、更新加入清单并批准、通知撤回、新开同名回放返回 pending。也覆盖撤回创建、旧清单授权保留和过期卡取消。
+
+## 技能编辑保留仍被清单覆盖的具体路径授权（2026-11-29）
+
+从 `src/remote/browser-skill-rules.ts` 的授权清理读起。清单确认的接口模式与逐次审批记住的具体路径分开核对。具体路径仍被同方法、同主机的 writes 模式覆盖时保留；只改步骤说明不会撤销同一订单的授权。移除接口或收窄到不再覆盖该路径时清理。
+
+`test/browser-replay-rules.test.ts` 覆盖真实逐次审批、修改说明、移除接口及含正则特殊字符的路径。接口模式不按具体路径解释。
+
+## 旧设置草稿保持浏览器授权撤销结果（2026-11-29）
+
+从 `src/server/http.ts` 的操作规则整表保存入口读起。宿主签发的 `browser-skill/`、`browser/` 授权 ID 在当前规则里已不存在时，从提交列表中跳过；仍存在的规则继续保留旧页面省略的技能范围。
+
+`test/browser-replay-rules.test.ts` 覆盖先读取规则、再删除技能或步骤文件或清空 writes、最后保存旧负载。无关规则正常保存，临场和原技能的离场请求继续审批。
+
+## 表单提交草稿关联实际动作（2026-11-29）
+
+从 `src/remote/recording-submissions.ts` 和 `recording-worker.ts` 读起。宿主把同页同框架、一秒内且 CSS 可确认同一表单的 submit 关联到提交按钮点击或回车。草稿移除重复 submit，保留真实按钮或回车动作；保存时提交请求认可这个动作的 sourceStep。
+
+无法可靠关联的 submit 列为未转换，不生成点击表单。回归在 `test/browser-replay-submissions.test.ts`，覆盖草稿、删冗余步骤后保存、虚构写接口及无法关联的记录。
+
+## 固定浏览器技能步骤与回放范围（2026-11-29）
+
+从 `src/remote/browser-steps.ts`、`browser-replay.ts` 和 `browser-skill-rules.ts` 读起。固定流程可以带 `browser/steps.json`，最多 200 步、256K 字符。扩展录制的 replay 读法返回草稿和变量线索。save_skill 核对步骤编号、定位、受保护输入与写接口出处。其余技能继续按 Markdown 做法由助手操作。
+
+`browser_replay` 替换输入、按步骤 id 续放，派独立 replay 任务。回放协议要求扩展逐步核对预期，停下时返回页面文字、原因和候选。宿主补步骤信息和接手提示。未批准写请求仍走审批及 browser_wait，原任务不因审批暂停而结束。
+
+技能写接口经本人确认后生成 scope.skill 范围的放行规则。判定从宿主已领取任务取技能名，browser_act、其他技能和扩展谎报的名字不命中。删技能或步骤文件清理授权，变更 writes 保留仍有效的接口并重新确认新增项。旧设置页省略技能范围时，宿主保存接口保留已有范围。
+
+扩展任务、逐步结果和停止现场协议在 `docs/v2/browser-extension.md` 第三节。自动验证使用 `test/browser-replay*.test.ts` 的假扩展，扩展回放任务类型与侧栏待接。
+
+## 成员借用本人登录时的命令和登录引导（2026-11-29）
+
+- **沙箱里借用本人 AI 登录的成员运行**：后端不能按成员隔离（这一轮借本人的 AI 登录、在本人沙箱里跑）时，带登录的命令只能经执行器，执行器要求命令身份和运行身份一致，声明为只读的命令一直被拒（d42 起）。现在打开“本人的登录兜底”时，宿主用本人的登录跑完再交回（`credentialExecution` 的 `executor` 参数，即垫片要了执行器流）；其余命令的拒绝原因说清是“借的只是 AI 登录”（`command-executor.ts`）。
+- **本人的登录也没权限**：兜底跑出来是 denied 时，把申请链接发给发起人（`inviteCredential` 的 `ownerDenied`，他没登录时说明登录链接另发），运行事件里的说明告诉 Agent 要把没查到的和要申请什么告诉对方。
+- **提醒成员登录自己的 AI 账号**：`recordIsolation` 遇到成员借用本人登录的后端时调 `remindOwnAiLogin`（每人每个后端每天一次）：插件凭据供给这个后端的，直接发起那份凭据的登录；否则通知指到 账号 → 我的 AI 账号（kv 键 `ai-login-reminded:<成员>:<后端>`）。
+- **测试**：`credential-execution.test.ts` 两条（沙箱运行兜底、本人也没权限），`agent-accounts.test.ts` 一条（提醒每天一次、本人和已登录的不提醒）。
+
 ## Chrome 扩展的 Mock 新界面（2026-11-29）
 
 - **侧边栏「Mock」页**（`chrome/src/sidepanel/MockPanel.vue`，页面 id `mock`）：这个标签页的总开关、用哪个集、复制复现链接；场景卡（场景、维度胶囊、开关胶囊、流程小段、临时覆盖）、命中记录、“把这一页现在的接口存成一个场景”（`MockSampleCard.vue`，存进当前集或新建集）；底部“和助手说”（`use-mock-assist.ts`：按集分对话，提议经后台转来的 `omem-mock:changed` 事件认出，改动卡的试试 / 存下来 / 不要，409 让助手在新版本上重交）。页面看得见时开采样。
