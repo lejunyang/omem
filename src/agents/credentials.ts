@@ -176,7 +176,7 @@ function context(app: App, id: string, m: CredentialMethod, signal: AbortSignal,
     } else accountStatePaths(app, id, provision.paths);
   }
   const env = id === OWNER ? process.env : credentialMemberEnv(app, id, m);
-  return { userId: id, home, env: { ...env, HOME: home }, signal, settings: m.settings(), secret: {
+  return { userId: id, home, env: { ...env, HOME: home }, signal, settings: m.settings(), userSettings: m.userSettings(id), secret: {
     async get() { signal.throwIfAborted(); const c = findConnection(app, id, secretProvider(m.kind)); return c ? connectionSecrets(app, c.id)?.accessToken ?? null : null; },
     async set(value) {
       signal.throwIfAborted();
