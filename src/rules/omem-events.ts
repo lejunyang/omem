@@ -1,6 +1,6 @@
 import type { App, AppEvent } from "../core/app.ts";
 import { one } from "../core/db.ts";
-import { json, truncate } from "../core/util.ts";
+import { json, sha256, truncate } from "../core/util.ts";
 import type { OmemFacts, RuleEvent } from "./types.ts";
 
 /**
@@ -28,7 +28,7 @@ function listening(app: App) {
 }
 
 /** Hand one of omem's events to the rules (awaited in tests; callers elsewhere let it go). */
-export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Date()) {
+export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Date(), eventId?: string) {
   if (!listening(app)) return false;
   // Whatever a run did (an item it made, a stage it finished), the rule behind that run is behind it too.
   if (facts.runId && !facts.ruleId) {
@@ -38,12 +38,13 @@ export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Dat
     if (rule) facts = { ...facts, ruleId: rule.id };
   }
   let map = recent.get(app); if (!map) recent.set(app, map = new Map());
-  const dedupe = `${facts.type}:${facts.id}:${facts.status ?? ""}`;
+  const state = facts.type === "browser.watch.changed" ? sha256(facts.newText ?? "") : facts.status ?? "";
+  const dedupe = `${facts.type}:${facts.id}:${state}`;
   const last = map.get(dedupe);
   if (last !== undefined && at.getTime() - last < THROTTLE_MS) return false;
   map.set(dedupe, at.getTime());
   if (map.size > 2000) for (const [k, t] of map) if (at.getTime() - t >= THROTTLE_MS) map.delete(k);
-  const event: RuleEvent = { key: `omem:${dedupe}:${at.toISOString()}`, kind: "omem", at: at.toISOString(), omem: facts, via: "omem" };
+  const event: RuleEvent = { key: eventId ?? `omem:${dedupe}:${at.toISOString()}`, kind: "omem", at: at.toISOString(), omem: facts, via: "omem" };
   const { dispatchRuleEvent } = await import("./engine.ts");
   await dispatchRuleEvent(app, event);
   return true;
@@ -133,7 +134,7 @@ export function attachOmemEvents(app: App) {
     } catch (err) {
       console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`);
     }
-    if (facts) void dispatchOmemEvent(app, facts).catch((err) => console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`));
+    if (facts) void dispatchOmemEvent(app, facts, e.type === "omem" && e.at ? new Date(e.at) : new Date(), e.type === "omem" ? e.eventId : undefined).catch((err) => console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`));
   };
   app.events.on("event", listener);
   app.events.once("close", () => { app.events.off("event", listener); attached.delete(app); });

@@ -1,5 +1,6 @@
 import type { AcpHandle } from "./acp.ts";
 import type { App } from "../core/app.ts";
+import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { addRunEvent, cancelRun, queuedInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
@@ -120,8 +121,6 @@ function ending(app: App, runId: string) {
   return !!one<{ r: string | null }>(app.db, "select json_extract(output, '$.replacedBy') r from runs where id = ?", runId)?.r;
 }
 
-type Trigger = { messageId: string | null; topicId: string | null; at: string; summary: string };
-
 /**
  * The same rule fired again in this chat while this run works on it (rules/actions.ts joinLane): the
  * triggers waiting in the lane's next run come to this one, which drops that run.
@@ -131,7 +130,7 @@ function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?
   const next = queuedInLane(app, lane, "agent");
   if (!next || next.input.firstLook || (next.input.rule as { id?: string } | undefined)?.id !== input.rule?.id) return null;
   if ((next.input.rule as { mergeReply?: string }).mergeReply === "separate") return null;
-  const triggers = (next.input.triggers as Trigger[] | undefined) ?? [];
+  const triggers = (next.input.triggers as RuleTrigger[] | undefined) ?? [];
   if (!triggers.length) return null;
   setRunOutput(app, next.id, { steeredInto: runId });
   cancelRun(app, next.id);
@@ -144,13 +143,14 @@ function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?
 }
 
 /** The joined triggers as the agent reads them, and how to answer them (also for a run that starts with several, jobs.ts). */
-export function triggerNote(triggers: Trigger[], more: number, canPost: boolean, when: string, separate = false) {
+export function triggerNote(triggers: RuleTrigger[], more: number, canPost: boolean, when: string, separate = false) {
+  const materials = triggers.map((t, i) => `## 追加事件 ${i + 1}${t.messageId ? `（飞书消息 ${t.messageId}${t.topicId ? `，话题 ${t.topicId}` : ""}）` : ""}\n\n${t.material ?? t.summary}\n`);
   // Separate replies (rules/actions.ts): a wave waited together, each still done and answered on its own.
   if (separate)
     return [
       `# ${when}同一条规则又触发了 ${triggers.length + more} 次，这一轮一起处理`,
       "",
-      ...triggers.map((t) => `- ${t.summary.replace(/\n+/g, " ")}${t.messageId ? `（飞书消息 ${t.messageId}${t.topicId ? `，话题 ${t.topicId}` : ""}）` : ""}`),
+      ...materials,
       more ? `- ……另有 ${more} 条，没有列出` : "",
       "",
       "连同本条，每一条都要独立完成任务说明里的操作、核对它自己的结果；调查可以复用，同一个报警重复出现的，结论可以指向第一次的处理，但它自己的操作仍要做。先处理看起来最紧急的（如 P0、影响面大的），再处理其余的。",
@@ -161,7 +161,7 @@ export function triggerNote(triggers: Trigger[], more: number, canPost: boolean,
   return [
     `# ${when}同一条规则又触发了 ${triggers.length + more} 次`,
     "",
-    ...triggers.map((t) => `- ${t.summary.replace(/\n+/g, " ")}${t.messageId ? `（飞书消息 ${t.messageId}${t.topicId ? `，话题 ${t.topicId}` : ""}）` : ""}`),
+    ...materials,
     more ? `- ……另有 ${more} 条，没有列出` : "",
     "",
     "它们并进了你这一轮：不用重新开始，结合它们接着处理。原因相同的一起下结论，不要逐条重复同样的话；",

@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { listBrowserWatches } from "../browser/watches.ts";
 import type { App } from "../core/app.ts";
-import { accessibleSpaces, scopeFor } from "../core/users.ts";
+import { accessibleSpaces, OWNER, scopeFor } from "../core/users.ts";
 import { spacesWithCapability } from "../auth/capabilities.ts";
-import { can, spacesWith } from "../auth/permissions.ts";
+import { can, isOwner, spacesWith } from "../auth/permissions.ts";
 import { visibleHits } from "../auth/visibility.ts";
 import { skillsOutsideScope } from "../agents/specs.ts";
 import { browserContentQuery, normalizeBrowserUrl } from "./browser-url.ts";
@@ -47,6 +48,13 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   if (items.length) {
     const index = result.groups.findIndex(g => g.id === "skills");
     result.groups.splice(index < 0 ? result.groups.length : index, 0, { id: "related", total: items.length, items: items.slice(0, 5) });
+  }
+  if (userId === OWNER && isOwner(app, userId)) {
+    const watches = listBrowserWatches(app, userId, input.url).filter(w => permitted === null || permitted.includes(w.space));
+    if (watches.length) result.groups.push({ id: "watches", total: watches.length, items: watches.slice(0, 5).map(w => ({
+      type: "watch", id: w.id, title: w.label, label: w.label, state: w.state, paused: w.paused,
+      lastChangedAt: w.lastChangedAt, spaceId: w.space, ruleId: w.ruleId,
+    })) });
   }
   return result;
 }
