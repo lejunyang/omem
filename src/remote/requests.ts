@@ -110,13 +110,13 @@ export function endpoints(records: any[]): Endpoint[] {
 }
 
 const WRITE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-export const isWrite = (e: Endpoint) => WRITE.has(e.method);
+export const isWrite = (e: Pick<Endpoint, "method">) => WRITE.has(e.method);
 
 /** The request of an endpoint best shown as its example: one that sent a body, else one that got one. */
 export const example = (e: Endpoint) => e.requests.find((r) => bodyText(r.sent)) ?? e.requests.find((r) => bodyText(r.got) && String(r.status).startsWith("2")) ?? e.requests[0];
 
 /** Counts of what was set aside, as one phrase: "埋点 62 个、轮询 14 个". */
-export function noiseNote(list: Endpoint[]): string {
+export function noiseNote(list: { noise: string | null; requests: readonly unknown[] }[]): string {
   const n = new Map<string, number>();
   for (const e of list) if (e.noise) n.set(e.noise, (n.get(e.noise) ?? 0) + e.requests.length);
   return [...n].map(([k, v]) => `${k} ${v} 个`).join("、");

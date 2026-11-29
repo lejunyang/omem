@@ -141,24 +141,27 @@ describe("remote operation", () => {
     expect(organizeText(getRecording(app, r.id))).toMatch(new RegExp(`录制 ${r.id}.*给商户开通退款权限[^]*2 个动作[^]*12 个请求[^]*skill-from-recording`));
 
     // What an agent reads: the walkthrough, steps with their requests, request bodies (already redacted).
-    expect(readRecording(app, r.id, "owner", {})).toMatch(/要做的事：给商户开通退款权限[^]*填写「商户号」/);
-    const steps = readRecording(app, r.id, "owner", { part: "steps" });
+    expect(await readRecording(app, r.id, "owner", {})).toMatch(/要做的事：给商户开通退款权限[^]*填写「商户号」/);
+    const steps = await readRecording(app, r.id, "owner", { part: "steps" });
     expect(steps).toContain("#1 填写「商户号」：B-1001（textbox） @ https://example.test/admin");
     expect(steps).toContain("请求：POST https://example.test/api/refund/grant → 200");
-    const requests = readRecording(app, r.id, "owner", { part: "requests", filter: "refund", bodies: true });
+    const requests = await readRecording(app, r.id, "owner", { part: "requests", filter: "refund", bodies: true });
     expect(requests).toMatch(/POST example\.test\/api\/refund\/grant → 200（第 2 步） \[req-7\][^]*"merchant":"B-1001","token":"\[REDACTED\]"[^]*\{"ok":true\}/);
     // Noise set aside: telemetry, the preflight, the script, the polling; one line per endpoint, writes first.
-    const apis = readRecording(app, r.id, "owner", { part: "requests" });
+    const apis = await readRecording(app, r.id, "owner", { part: "requests" });
     expect(apis).toMatch(/共 2 个接口[^]*略去[^]*埋点 3 个[^]*\n1\. POST example\.test\/api\/refund\/grant[^]*\n2\. GET example\.test\/api\/merchants\/:id → 200（第 1 步）/);
+    expect(apis).toContain("触发步骤：第 2 步「开通」 [req-7]");
+    expect(apis).toContain("[req-7] 请求体 `merchant` ← 第 1 步「商户号」的输入、[req-2] 响应 `name`（不唯一）");
+    expect(apis).toContain("页面上用到的字段：第 3 步「已启用」的备注 ← [req-2] `status`");
     expect(apis).not.toMatch(/collect|qr\/check|app\.3f2a/);
-    const everything = readRecording(app, r.id, "owner", { part: "requests", noise: true });
+    const everything = await readRecording(app, r.id, "owner", { part: "requests", noise: true });
     expect(everything).toMatch(/monitor_browser\/collect → 204 ×3（不在哪一步里） \[埋点\]/);
     expect(everything).toMatch(/GET example\.test\/api\/qr\/check → 200 ×5[^\n]*\[轮询\]/);
     expect(everything).toMatch(/OPTIONS [^\n]*\[预检\]/);
     expect(everything).toMatch(/app\.3f2a\.js[^\n]*\[静态资源\]/);
-    expect(readRecording(app, r.id, "owner", {})).toMatch(/## 调用的接口（2 个；略去[^]*- POST example\.test\/api\/refund\/grant（第 2 步）/);
-    expect(readRecording(app, r.id, "owner", { part: "requests", filter: "nothing" })).toMatch(/没有/);
-    expect(() => readRecording(app, r.id, "someone-else", {})).toThrow(/没有录制/);
+    expect(await readRecording(app, r.id, "owner", {})).toMatch(/## 调用的接口（2 个；略去[^]*- POST example\.test\/api\/refund\/grant（第 2 步）/);
+    expect(await readRecording(app, r.id, "owner", { part: "requests", filter: "nothing" })).toMatch(/没有/);
+    await expect(readRecording(app, r.id, "someone-else", {})).rejects.toThrow(/没有录制/);
 
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
     const listed = await callTool(ctx, "list_recordings", {});
@@ -170,6 +173,8 @@ describe("remote operation", () => {
     expect(skill.files).toEqual(["recording/requests.md"]);
     const kept = readSkillFile(app, "grant-refund", "recording/requests.md");
     expect(kept).toMatch(/去掉了静态资源 1 个、埋点 3 个、预检 1 个、轮询 5 个，[^]*1\. POST example\.test\/api\/refund\/grant[^]*"merchant":"B-1001"[^]*2\. GET example\.test\/api\/merchants\/:id/);
+    expect(kept).toContain("页面上用到的字段：第 3 步「已启用」的备注 ← [req-2] `status`");
+    expect(kept).toContain("[req-7] 请求体 `merchant`");
     expect(kept).not.toMatch(/collect|qr\/check/);
     expect(getRecording(app, r.id).skill).toBe("grant-refund");
     // The agent picks the endpoints the task used.
@@ -194,7 +199,7 @@ describe("remote operation", () => {
     expect(calls()).toContainEqual(["record", "desktop.fake:notepad", "--until-stdin-closes", "--save", `omem-${started.id}`, "--overwrite"]);
     const r = (await api("DELETE", `/api/remote/sessions/${desk.id}/recording?organize=0`)).body.recording;
     expect(r).toMatchObject({ status: "done", target: "desktop.fake:notepad", summary: { replayable: 1, skipped: 1, workflow: true } });
-    expect(readRecording(app, r.id, "owner", {})).toMatch(/#1 \{"type":"click"\} → button「保存」 @ notepad\.exe[^]*无法识别操作的元素/);
+    expect(await readRecording(app, r.id, "owner", {})).toMatch(/#1 \{"type":"click"\} → button「保存」 @ notepad\.exe[^]*无法识别操作的元素/);
 
 
     expect((await api("DELETE", `/api/remote/sessions/${desk.id}`)).status).toBe(200);

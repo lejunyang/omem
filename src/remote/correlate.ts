@@ -144,7 +144,6 @@ function visitFields(body: unknown, budget: number, visit: (path: string, value:
 }
 
 type Page = {
-  inputs: ValueIndex<InputSource>;
   responses: ValueIndex<ResponseSource>;
   addresses: Map<string, { url: string; values: ValueIndex<AddressSource> }>;
 };
@@ -197,12 +196,13 @@ const decodeSegment = (segment: string) => {
   try { return decodeURIComponent(segment); } catch { return segment; }
 };
 
-function requestParameters(q: RecordedRequest, req: Req, page: Page, budget: number) {
+type EarlierValues = { inputs: ValueIndex<InputSource>; responses: ValueIndex<ResponseSource> };
+
+function requestParameters(q: RecordedRequest, req: Req, earlier: EarlierValues, address: ValueIndex<AddressSource> | undefined, budget: number) {
   const parameters: RequestCorrelation["parameters"] = [];
   let scanned = 0;
   let complete = true;
   let limited = false;
-  const address = addressAt(page, q.frame_id);
   const inspect = (part: Parameter["part"], path: string, value: unknown, required = true) => {
     if (scanned >= budget || path.length > MAX_PATH_LENGTH) {
       limited = true;
@@ -210,7 +210,7 @@ function requestParameters(q: RecordedRequest, req: Req, page: Page, budget: num
     }
     scanned++;
     const key = matchable(value);
-    const found = key ? matches<ParameterSource>(page.inputs.get(key), page.responses.get(key), address?.get(key)) : undefined;
+    const found = key ? matches<ParameterSource>(earlier.inputs.get(key), earlier.responses.get(key), address?.get(key)) : undefined;
     if (found?.sources.length) parameters.push({ part, path, ...found });
     if (required || found?.sources.length) complete &&= !!found?.sources.length && !found.ambiguous;
     return true;
@@ -249,7 +249,8 @@ type Event =
   | { at: number; kind: "request" | "response"; pageId: string; req: Req; record: RecordedRequest };
 const eventOrder = { page: 0, request: 1, input: 2, response: 3 } as const;
 
-/** Values are indexed once, in the order they were available in each tab. Only evidence pointers leave this function. */
+/** Index evidence as it became available. Page text uses its own tab's index, while a request can
+ * carry a value copied from another tab. Only evidence pointers leave this function. */
 export function correlate(steps: RecordedStep[], records: RecordedRequest[], grouped: Endpoint[] = endpoints(records.slice(0, RECORDING_LIMITS.requests))): Correlations {
   const result: Correlations = {
     requests: [], pageContent: [],
@@ -271,8 +272,8 @@ export function correlate(steps: RecordedStep[], records: RecordedRequest[], gro
   for (const step of keptSteps) {
     const at = step.at_ms;
     const pageId = pageIdOf(step);
-    if (at == null || !pageId) continue;
-    events.push({ at, kind: "page", pageId, step });
+    if (at == null) continue;
+    if (pageId) events.push({ at, kind: "page", pageId, step });
     const a = step.action;
     if (a?.kind === "input" && !a.protected && !a.truncated && !a.value_truncated) {
       events.push({ at: Math.max(at, a.at_ms ?? at), kind: "input", pageId, step });
@@ -285,24 +286,25 @@ export function correlate(steps: RecordedStep[], records: RecordedRequest[], gro
     const pageId = pageIdOf(record);
     events.push({ at, kind: "request", pageId, req, record });
     const finished = record.finished_ms ?? (record.duration_ms != null ? at + record.duration_ms : undefined);
-    if (pageId && finished != null && finished >= at && req.got != null && !record.body_truncated && !record.responseBodyTruncated && !record.response?.body_truncated && !record.body_base64) {
+    if (finished != null && finished >= at && req.got != null && !record.body_truncated && !record.responseBodyTruncated && !record.response?.body_truncated && !record.body_base64) {
       events.push({ at: finished, kind: "response", pageId, req, record });
     }
   }
   events.sort((a, b) => a.at - b.at || eventOrder[a.kind] - eventOrder[b.kind]);
   const pages = new Map<string, Page>();
+  const earlier: EarlierValues = { inputs: new Map(), responses: new Map() };
   const c = result.coverage;
   let responseNodes = 0;
   let responseChars = 0;
   for (const event of events) {
     let page = pages.get(event.pageId);
-    if (!page) pages.set(event.pageId, page = { inputs: new Map(), responses: new Map(), addresses: new Map() });
+    if (!page) pages.set(event.pageId, page = { responses: new Map(), addresses: new Map() });
     if (event.kind === "page") {
       setAddress(page, event.step);
       result.pageContent.push(...pageText(event.step, page.responses));
     } else if (event.kind === "input") {
       const key = matchable(event.step.action?.value);
-      if (key) indexValue(page.inputs, key, { kind: "input", stepId: event.step.id });
+      if (key) indexValue(earlier.inputs, key, { kind: "input", stepId: event.step.id });
     } else if (event.kind === "response") {
       const length = typeof event.req.got === "string" ? event.req.got.length : 0;
       if (responseNodes >= RESPONSE_NODES || length > BODY_SIZE || responseChars + length > RESPONSE_CHARS) {
@@ -314,7 +316,11 @@ export function correlate(steps: RecordedStep[], records: RecordedRequest[], gro
       if (body === undefined) continue;
       const scan = visitFields(body, Math.min(BODY_NODES, RESPONSE_NODES - responseNodes), (path, value) => {
         const key = matchable(value);
-        if (key) indexValue(page.responses, key, { kind: "response", requestId: event.req.id, path });
+        if (key) {
+          const source = { kind: "response" as const, requestId: event.req.id, path };
+          indexValue(earlier.responses, key, source);
+          if (event.pageId) indexValue(page.responses, key, source);
+        }
         return true;
       });
       responseNodes += scan.nodes;
@@ -326,14 +332,14 @@ export function correlate(steps: RecordedStep[], records: RecordedRequest[], gro
       const step = req.step == null ? undefined : byStep.get(req.step);
       const causedBy = step?.kind === "action" && step.at_ms != null && at >= step.at_ms && at - step.at_ms <= CAUSE_MS
         && (!event.pageId || !step.page_id || event.pageId === pageIdOf(step)) ? step.id : undefined;
-      const scan = requestParameters(record, req, page, Math.min(PARAMETERS_PER_REQUEST, PARAMETERS - c.parametersScanned));
+      const scan = requestParameters(record, req, earlier, addressAt(page, record.frame_id), Math.min(PARAMETERS_PER_REQUEST, PARAMETERS - c.parametersScanned));
       c.parametersScanned += scan.scanned;
       if (scan.limited) c.limitedRequests++;
       result.requests.push({
         requestId: req.id,
         ...(causedBy == null ? {} : { causedBy }),
         parameters: scan.parameters,
-        allParametersMatched: scan.complete && scan.parameters.length > 0,
+        allParametersMatched: scan.complete,
       });
     }
   }
