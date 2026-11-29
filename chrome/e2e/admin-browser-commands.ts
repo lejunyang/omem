@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
+import { openExtensionPanel } from "./panel-page";
 
 // 扩展管理页（options.html）的 e2e：连接的添加（真实 omem 的确认页）、切换和删除，站点名单的增删和格式校验，
 // 几个开关写进 storage。另外导出 connectViaAdmin：侧边栏的连接管理搬到管理页以后，别的用例经它连 omem。
@@ -7,6 +8,11 @@ import type { BrowserCommand } from "vitest/node";
 export interface AdminScenarioResult {
   /** 侧边栏点“管理连接”时打开的是管理页 */
   openedFromSide: boolean;
+  /** popup 头部的齿轮、DevTools 面板导航底部的「管理页」都切到管理页 */
+  openedFromPopup: boolean;
+  openedFromPanel: boolean;
+  /** popup 的报错胶囊要求侧边栏落到哪一页 */
+  popupDiagView: string;
   connectionsAfterAdd: string[];
   activeAfterSwitch: string;
   sideNameAfterSwitch: string;
@@ -50,7 +56,7 @@ export async function connectViaAdmin(context: BrowserContext, admin: Page, exte
   return ((await status.textContent()) ?? "").replace(/^.*已连上 · /, "").trim();
 }
 
-const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (commandContext) => {
+const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (commandContext, origin) => {
   const { context } = commandContext as unknown as CommandContext;
   const { startOmem } = await import("./omem-browser-commands");
   const first = await startOmem();
@@ -89,7 +95,56 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await side.getByTestId("manage-connections").click();
     // openOptionsPage：管理页已经开着时切到那个标签页（不开新的），没开时开一个；看当前标签页是不是管理页
     await side.waitForTimeout(500);
-    const openedFromSide = await side.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url?.includes("/options.html") ?? false);
+    const activeIsAdmin = () => side.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url?.includes("/options.html") ?? false);
+    const openedFromSide = await activeIsAdmin();
+
+    // popup 和 DevTools 面板里的「管理页」入口（manifest 有 options_page 才出现）、popup 的报错胶囊
+    const diagUrl = `${origin}/e2e/diagnostic-fixture.html`;
+    const target = await context.newPage();
+    await target.goto(diagUrl);
+    await target.click("#trigger");
+    const openPopup = async () => {
+      const popup = await context.newPage();
+      // popup 在普通标签页里打开时“当前标签页”是它自己：把 active+currentWindow 指到测试页上（同 scripts/shots.mjs）
+      await popup.addInitScript((url) => {
+        const query = chrome.tabs.query.bind(chrome.tabs);
+        chrome.tabs.query = ((info: chrome.tabs.QueryInfo) => (info?.active && info?.currentWindow ? query({ url }) : query(info))) as typeof chrome.tabs.query;
+      }, diagUrl);
+      await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+      return popup;
+    };
+    let popup = await openPopup();
+    await popup.getByTestId("popup-manage").click();
+    await side.waitForTimeout(500);
+    const openedFromPopup = await activeIsAdmin();
+    if (!popup.isClosed()) await popup.close();
+    await target.bringToFront();
+    const panel = await openExtensionPanel(context);
+    await panel.getByTestId("panel-manage").click();
+    await side.waitForTimeout(500);
+    const openedFromPanel = await activeIsAdmin();
+    await panel.close();
+    await side.evaluate(() => chrome.storage.session.remove("omem.sidepanel.pendingView"));
+    await side.waitForFunction(
+      async (url) => {
+        const [tab] = await chrome.tabs.query({ url });
+        const reply = tab?.id === undefined ? null : await chrome.runtime.sendMessage({ type: "omem-diag:summary", tabId: tab.id });
+        return (reply?.summary?.errorCount ?? 0) > 0;
+      },
+      diagUrl,
+      { timeout: 10_000, polling: 300 }
+    );
+    popup = await openPopup();
+    await popup.getByTestId("popup-diag").click();
+    await side.waitForTimeout(500);
+    const popupDiagView = await side.evaluate(async () => ((await chrome.storage.session.get("omem.sidepanel.pendingView"))["omem.sidepanel.pendingView"] as { view?: string } | undefined)?.view ?? "");
+    if (!popup.isClosed()) await popup.close();
+    await target.close();
+    // 开着的侧边栏收到“要显示诊断页”会把它记成上次停的页：清掉，别的用例打开侧边栏时仍从「选择」开始
+    await side.evaluate(async () => {
+      await chrome.storage.session.remove("omem.sidepanel.pendingView");
+      await chrome.storage.local.remove("omem.sidepanel.view");
+    });
 
     // 2. 站点名单：带协议的拒绝并说明，主机模式规范化后存进去，移除一条
     await admin.bringToFront();
@@ -116,7 +171,7 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     // 4. 其他：CDP 增强、快捷键、版本
     await admin.getByTestId("admin-nav-other").click();
     await admin.getByTestId("admin-cdp").click();
-    const shortcuts = await admin.locator("[data-testid=admin-other] ~ .adm-card .adm-row").count();
+    const shortcuts = await admin.locator("[data-testid=admin-other] ~ .adm-card .ui-setrow").count();
     const version = (await admin.getByTestId("admin-version").textContent()) ?? "";
     const hashAfterNav = await admin.evaluate(() => location.hash);
     await admin.waitForTimeout(300);
@@ -126,6 +181,9 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await admin.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
     return {
       openedFromSide,
+      openedFromPopup,
+      openedFromPanel,
+      popupDiagView,
       connectionsAfterAdd,
       activeAfterSwitch,
       sideNameAfterSwitch,

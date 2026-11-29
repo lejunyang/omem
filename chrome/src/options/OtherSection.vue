@@ -3,7 +3,7 @@ import { onMounted, ref } from "vue";
 import { useCdpMode } from "../shared/use-cdp-mode";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
-import SetRow from "./SetRow.vue";
+import UiSetRow from "../shared/ui/UiSetRow.vue";
 
 // 管理页「其他」：CDP 增强（和 popup、DevTools 面板里是同一个开关 omem.cdpMode）、快捷键（只读）、版本号。
 // 快捷键只能在 Chrome 自己的页面 chrome://extensions/shortcuts 改，扩展打不开 chrome:// 的地址，所以给一段可以复制的文字。
@@ -28,19 +28,19 @@ async function copy(): Promise<void> {
   <section class="adm-card" aria-labelledby="adm-cdp-title" data-testid="admin-other">
     <h2 id="adm-cdp-title">CDP 增强</h2>
     <div>
-      <SetRow title="开启 CDP 增强" hint="DevTools 面板里的 Initiator、禁用缓存、限速和一部分 Mock 要用它。开着时 Chrome 会在所有窗口顶部显示调试提示条，没有功能要用时自动断开。">
+      <UiSetRow bare wrap title="开启 CDP 增强" sub="DevTools 面板里的 Initiator、禁用缓存、限速和一部分 Mock 要用它。开着时 Chrome 会在所有窗口顶部显示调试提示条，没有功能要用时自动断开。">
         <UiCheckbox :model-value="cdp.mode.value === 'on'" switch :disabled="!cdp.loaded.value" aria-label="开启 CDP 增强" data-testid="admin-cdp" @change="(on) => cdp.setMode(on ? 'on' : 'off')" />
-      </SetRow>
+      </UiSetRow>
     </div>
   </section>
 
   <section class="adm-card" aria-labelledby="adm-keys-title">
     <h2 id="adm-keys-title">快捷键</h2>
     <div>
-      <SetRow v-for="command in commands" :key="command.name" :title="command.description!">
+      <UiSetRow bare wrap v-for="(command, index) in commands" :key="command.name" :divided="index > 0" :title="command.description!">
         <kbd v-if="command.shortcut" class="adm-kbd">{{ command.shortcut }}</kbd>
         <span v-else class="ui-muted">没设</span>
-      </SetRow>
+      </UiSetRow>
     </div>
     <p class="adm-lead">
       要改快捷键，在地址栏打开 <code>{{ SHORTCUTS_URL }}</code>（扩展不能直接打开这个地址）。

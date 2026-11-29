@@ -317,6 +317,8 @@
 ## 2026-11-29 侧边栏「诊断」页和管理页
 
 - **storage**：新键 `omem.assistant.sites`（主机模式数组）、`omem.here.settings`（`{ background, excluded, skipSearch }`）。没存过读出默认值、不回写；数字键对象（`{ "0": … }`）读成列表；写入时整份写、先过 normalizer。单元测试 `src/shared/host-patterns.test.ts`。`omem.diagnostic.console` 沿用，诊断页和管理页是同一个开关。
-- **Chrome API**：`options_page` + `chrome.runtime.openOptionsPage()`；`chrome.action.setBadgeText` / `setBadgeBackgroundColor` 带 `tabId`（“侧边栏关着也查”开着时，录制的全局 REC 会被这个标签页的数盖住）；诊断页「授权这个站点」用 `chrome.permissions.request`（侧边栏里的点击算用户手势）；快捷键用 `chrome.commands.getAll()` 只读。
+- **Chrome API**：`options_page` + `chrome.runtime.openOptionsPage()`；`chrome.action.setBadgeText` / `setBadgeBackgroundColor` 带 `tabId`（“侧边栏关着也查”开着时才标；录制中全局角标有字（REC）时不标、已标的清掉，录完标回来，`chrome.action.getBadgeText({})` 判断，不读录制服务的状态）；诊断页「授权这个站点」用 `chrome.permissions.request`（侧边栏里的点击算用户手势）；快捷键用 `chrome.commands.getAll()` 只读。
 - **e2e**：`e2e/diagnostic-panel.e2e.test.ts`、`e2e/admin.e2e.test.ts`（真实 omem）；原来经侧边栏连接的 `omem-send`、`omem-demo` 改经管理页。没授权的站点在 e2e 里做不出来（e2e 给了 `<all_urls>`），由 `scripts/shots.mjs` 另起一个只给 omem 地址授权的浏览器截图核对。
+- **失败请求**：浏览器自己拿根路径的 `/favicon.ico`（类型图片或其他）失败不记（`shared/diagnostic-data.ts` 的 `isBrowserIconRequest`）。每条记着发生时的页面地址 `page`（遮盖后），同标签页同源换页（含单页应用改地址）时更新；发给 omem 前去掉（omem 的接口严格校验，不收这个字段）。单元测试 `diagnostic-requests.test.ts`、`diagnostic-data.test.ts`、`diagnostic-clip.test.ts`，e2e 里同源换页后上一页的折成一组。
+- **入口**：popup 头部的齿轮、DevTools 面板导航底部的「管理页」都打开管理页，popup 的报错胶囊要求侧边栏落到 `diagnostic`（`admin.e2e.test.ts` 核对）；popup 读的 `omem.here.cache` 键和形状没变（键是连接 id 加规范化地址，侧边栏关着时也用当前选中的连接）。
 - **没验的**：真正的侧边栏面板（e2e 和截图里侧边栏都是普通标签页，截图要让网页在前台，e2e 发送前把测试页切到前台）、授权弹窗、工具栏图标上的数。

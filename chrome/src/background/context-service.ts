@@ -29,7 +29,8 @@ import {
 // - 非 http(s)、无痕窗口、没连上 omem、本人排除的站点、搜索结果页不查；这时侧边栏只显示地址。
 // - 管理页打开“侧边栏关着也查”（shared/here-settings.ts）后，没开侧边栏的窗口也照样查，用当前选中的连接；
 //   开着这一项时，有内容就在工具栏图标上按标签页标个数（chrome.action.setBadgeText 带 tabId），没内容清掉。
-//   录制中的“REC”是不带 tabId 的全局角标，带 tabId 的数会盖住它（只在这个标签页上），录制页的计时不受影响。
+//   录制优先：录制中工具栏上是不带 tabId 的全局角标“REC”，带 tabId 的数会盖住它，所以录制中不标数、已标的清掉，
+//   录完再按各窗口最近一次的结果标回来。录不录看全局角标有没有字（deps.globalBadgeBusy），不读录制服务的内部状态。
 // - 页面的第一个 h1 用 scripting 读，只有已经有这个站点的权限时才读，不为它弹授权；没权限就只带地址和标题。
 // 查询经 omem 的 POST /api/browser/context，全程不调模型；失败了侧边栏安静地只显示地址，不缓存失败。
 
@@ -57,6 +58,8 @@ export interface ContextServiceDeps {
   backgroundConnection(): Promise<{ connectionId: string } | null>;
   /** 工具栏图标上这个标签页的数；空字符串清掉 */
   setBadge(tabId: number, text: string): void;
+  /** 全局角标正被别的功能占着（录制中的 REC）：这时不标数 */
+  globalBadgeBusy(): Promise<boolean>;
 }
 
 interface Watcher {
@@ -81,14 +84,26 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
   function post(windowId: number, state: PageContextState | null): void {
     lastState.set(windowId, state);
     watchers.get(windowId)?.post({ type: "omem-here:state", state });
-    if (!state || !settings.background) return;
-    // 等待、查询中时不动角标：同一页从缓存读回或查完再定，免得数字闪一下
-    if (state.status === "waiting" || state.status === "loading") return;
-    const text = state.status === "ready" ? pageContextBadgeText(state.result) : "";
+    if (state) void updateBadge(state);
+  }
+
+  /** 按一次结果标数或清掉；等待、查询中不动（免得数字闪一下）；录制中不标。 */
+  async function updateBadge(state: PageContextState): Promise<void> {
+    if (!settings.background || state.status === "waiting" || state.status === "loading") return;
+    let text = state.status === "ready" ? pageContextBadgeText(state.result) : "";
+    if (text && (await deps.globalBadgeBusy().catch(() => false))) text = "";
+    if (!settings.background) return;
     if (!text && !badged.has(state.tabId)) return;
     deps.setBadge(state.tabId, text);
     if (text) badged.add(state.tabId);
     else badged.delete(state.tabId);
+  }
+
+  /** 录制开始、停止以后：录制中清掉所有数；录完按各窗口最近一次的结果标回来。 */
+  async function recheckBadges(): Promise<void> {
+    if (!settings.background) return;
+    if (await deps.globalBadgeBusy().catch(() => false)) return clearBadges();
+    for (const state of lastState.values()) if (state) await updateBadge(state);
   }
 
   function clearBadges(): void {
@@ -215,6 +230,11 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
     void loadHereSettings(chrome.storage.local)
       .catch(() => DEFAULT_HERE_SETTINGS)
       .then(async (loaded) => setSettings(loaded, await windows()));
+    // 录制的开始、接着录、停止、放弃都是发给后台的 omem-record: 消息：等录制服务改完全局角标再看一次
+    chrome.runtime.onMessage.addListener((message: unknown) => {
+      const type = (message as { type?: unknown } | null)?.type;
+      if (typeof type === "string" && /^omem-record:(start|resume|stop|discard|upload)/.test(type)) setTimeout(() => void recheckBadges(), 600);
+    });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (HERE_SETTINGS_STORAGE_KEY in changes) void windows().then((ids) => setSettings(normalizeHereSettings(changes[HERE_SETTINGS_STORAGE_KEY].newValue), ids));
@@ -232,7 +252,7 @@ export function createContextService(deps: ContextServiceDeps = chromeDeps()) {
     chrome.windows.onRemoved.addListener((windowId) => watchers.delete(windowId));
   }
 
-  return { install, connect, refresh, setSettings };
+  return { install, connect, refresh, setSettings, recheckBadges };
 }
 
 function chromeDeps(): ContextServiceDeps {
@@ -276,6 +296,9 @@ function chromeDeps(): ContextServiceDeps {
     setBadge(tabId, text) {
       void chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
       if (text) void chrome.action.setBadgeBackgroundColor({ tabId, color: "#3b5bdb" }).catch(() => undefined);
+    },
+    async globalBadgeBusy() {
+      return !!(await chrome.action.getBadgeText({}));
     }
   };
 }

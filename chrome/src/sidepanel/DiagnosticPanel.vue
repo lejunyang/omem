@@ -1,29 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { buildDiagnosticClip } from "../shared/diagnostic-clip";
-import {
-  type DiagnosticEntry,
-  type DiagnosticFilter,
-  errorLabel,
-  filterCounts,
-  formatDuration,
-  isWriteMethod,
-  matchesFilter,
-  requestPath,
-  shortLocation,
-  snippetWindow,
-  splitStack
-} from "../shared/diagnostic-view";
+import { type DiagnosticFilter, filterCounts, isPreviousPage, matchesFilter } from "../shared/diagnostic-view";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
-import UiCode from "../shared/ui/UiCode.vue";
 import UiEmpty from "../shared/ui/UiEmpty.vue";
-import UiIcon from "../shared/ui/UiIcon.vue";
 import UiNotice from "../shared/ui/UiNotice.vue";
 import UiSegmented from "../shared/ui/UiSegmented.vue";
 import UiSkeleton from "../shared/ui/UiSkeleton.vue";
 import UiTextarea from "../shared/ui/UiTextarea.vue";
 import type { PageStatus } from "./pages";
+import DiagnosticItem from "./DiagnosticItem.vue";
 import SendResult from "./SendResult.vue";
 import { type SendMode, useClipSend } from "./use-clip-send";
 import type { DemoContext } from "./use-demo";
@@ -66,6 +53,7 @@ watch(
   () => {
     openKey.value = null;
     showAll.value = false;
+    showPrevious.value = false;
     filter.value = "all";
   }
 );
@@ -77,7 +65,11 @@ const filterOptions = computed(() => [
   { value: "requests" as const, label: `请求 ${counts.value.requests}` },
   { value: "console" as const, label: `console ${counts.value.console}` }
 ]);
-const filtered = computed(() => entries.value.filter((entry) => matchesFilter(entry, filter.value)));
+/** 当前页的条目和“上一页的”（同标签页同源换页前的失败请求，默认收起） */
+const inFilter = computed(() => entries.value.filter((entry) => matchesFilter(entry, filter.value)));
+const filtered = computed(() => inFilter.value.filter((entry) => !isPreviousPage(entry, target.value?.url ?? "")));
+const previous = computed(() => inFilter.value.filter((entry) => isPreviousPage(entry, target.value?.url ?? "")));
+const showPrevious = ref(false);
 const shown = computed(() => (showAll.value ? filtered.value : filtered.value.slice(0, FIRST)));
 const hidden = computed(() => filtered.value.length - shown.value.length);
 const hasAny = computed(() => entries.value.length > 0 || removed.value.length > 0);
@@ -95,28 +87,6 @@ const showConsoleSwitch = computed(() => !consoleOn.value && loaded.value && !no
 
 function toggle(key: string): void {
   openKey.value = openKey.value === key ? null : key;
-}
-
-function time(value: number): string {
-  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-}
-
-function tone(entry: DiagnosticEntry): string {
-  if (entry.request) return "is-request";
-  return entry.error?.type === "console.warn" ? "is-warn" : "is-error";
-}
-
-/** 调用栈：自己的代码最多列 6 层，地址里和页面同源的部分去掉（窄的侧边栏里只看得见路径），其余折成一行。 */
-function stackOf(entry: DiagnosticEntry): { own: string[]; more: number } {
-  const { own, lib } = splitStack(entry.error?.stack);
-  let origin = "";
-  try {
-    origin = target.value ? new URL(target.value.url).origin : "";
-  } catch {
-    origin = "";
-  }
-  const first = own.slice(0, 6).map((frame) => (origin ? frame.split(origin).join("") : frame));
-  return { own: first, more: own.length - first.length + lib.length };
 }
 
 const canSend = computed(() => omemStatus.value.state === "ok" && (!!omemSpace.value || !!demoCurrent.value) && !!target.value && sendState.value?.phase !== "sending");
@@ -170,49 +140,34 @@ function clearAfterSend(): void {
         <UiSegmented v-model="filter" :options="filterOptions" aria-label="按种类筛" size="xs" block data-testid="diag-filter" />
 
         <ul class="diag-list" aria-label="报错和失败的请求">
-          <li v-for="entry in shown" :key="entry.key" class="diag-item" :class="[tone(entry), { 'is-open': openKey === entry.key }]" data-testid="diag-item">
-            <div class="diag-top">
-              <template v-if="entry.request">
-                <span class="ui-method" :class="{ 'is-write': isWriteMethod(entry.request.method), 'is-delete': entry.request.method === 'DELETE' }">{{ entry.request.method }}</span>
-                <span class="ui-status is-bad">{{ entry.request.status ?? entry.request.error ?? "失败" }}</span>
-                <span class="diag-where">{{ [formatDuration(entry.request.durationMs), time(entry.at)].filter(Boolean).join(" · ") }}</span>
-              </template>
-              <template v-else-if="entry.error">
-                <span class="diag-kind">{{ errorLabel(entry.error).kind }}</span>
-                <span class="diag-where">{{ [shortLocation(entry.error), time(entry.at)].filter(Boolean).join(" · ") }}</span>
-                <span v-if="entry.times > 1" class="diag-times" :aria-label="`出现了 ${entry.times} 次`">×{{ entry.times }}</span>
-              </template>
-              <UiButton class="diag-x" size="xs" variant="ghost" icon="x" label="去掉这条" data-testid="diag-remove" @click="diag.remove(entry.key)" />
-            </div>
-            <button class="diag-msg" :class="{ 'is-mono': !!entry.request }" type="button" :aria-expanded="openKey === entry.key" data-testid="diag-toggle" @click="toggle(entry.key)">
-              {{ entry.request ? requestPath(entry.request.url, target?.url ?? "") : errorLabel(entry.error!).message }}
-            </button>
-            <template v-if="openKey === entry.key">
-              <div v-if="entry.request" class="diag-detail">
-                <span>{{ entry.request.url }}</span>
-                <span class="ui-muted">{{ [entry.request.type, entry.request.error].filter(Boolean).join(" · ") }}</span>
-              </div>
-              <template v-else-if="entry.error">
-                <div v-if="stackOf(entry).own.length || stackOf(entry).more" class="diag-stack" data-testid="diag-stack">
-                  <span v-for="(frame, index) in stackOf(entry).own" :key="index" :title="frame">{{ frame }}</span>
-                  <span v-if="stackOf(entry).more" class="is-lib">… 还有 {{ stackOf(entry).more }} 层，都在依赖库里</span>
-                </div>
-                <UiCode
-                  v-if="snippetWindow(entry.error.snippet)"
-                  :code="snippetWindow(entry.error.snippet)!.code"
-                  :start="snippetWindow(entry.error.snippet)!.start"
-                  :mark="[snippetWindow(entry.error.snippet)!.mark]"
-                  lines
-                  label="出错处的代码"
-                  data-testid="diag-snippet"
-                />
-                <p v-if="!stackOf(entry).own.length && !entry.error.snippet" class="ui-muted diag-none">浏览器没有给出调用栈和代码位置。</p>
-              </template>
-            </template>
-          </li>
+          <DiagnosticItem
+            v-for="entry in shown"
+            :key="entry.key"
+            :entry="entry"
+            :open="openKey === entry.key"
+            :page-url="target?.url ?? ''"
+            @toggle="toggle(entry.key)"
+            @remove="diag.remove(entry.key)"
+          />
         </ul>
         <UiButton v-if="hidden > 0" size="sm" variant="ghost" block data-testid="diag-more" @click="showAll = true">还有 {{ hidden }} 条更早的 · 展开</UiButton>
-        <p v-if="!filtered.length" class="ui-muted diag-none">这一类没有条目。</p>
+        <p v-if="!filtered.length && !previous.length" class="ui-muted diag-none">这一类没有条目。</p>
+        <section v-if="previous.length" class="diag-previous" data-testid="diag-previous">
+          <UiButton size="sm" variant="ghost" block :aria-expanded="showPrevious" data-testid="diag-previous-toggle" @click="showPrevious = !showPrevious">
+            上一页的 {{ previous.length }} 条（同一个标签页里换页前的失败请求） · {{ showPrevious ? "收起" : "展开" }}
+          </UiButton>
+          <ul v-if="showPrevious" class="diag-list" aria-label="上一页的失败请求">
+            <DiagnosticItem
+              v-for="entry in previous"
+              :key="entry.key"
+              :entry="entry"
+              :open="openKey === entry.key"
+              :page-url="target?.url ?? ''"
+              @toggle="toggle(entry.key)"
+              @remove="diag.remove(entry.key)"
+            />
+          </ul>
+        </section>
         <p v-if="removed.length" class="diag-undo" role="status" data-testid="diag-undo">
           去掉了 {{ removed.length }} 条，发送时不带上 ·
           <button class="ui-link" type="button" @click="diag.undo()">撤销</button>

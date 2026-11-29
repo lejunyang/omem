@@ -186,7 +186,7 @@
 
 ### 11.1 组件和截图检查
 
-- **组件**在 `chrome/src/shared/ui/`：第 7 节的清单除 toast 组件（只有样式 `.ui-toast`）以外都做了，另加 `UiSheet`（从上方落下的单子）、`UiSetRow`（设置行：图标、名字、一行说明、右边控件、下面一行，popup、管理页共用）、`UiExtraIcon.vue` 和 `extra-icons.ts`（钥匙、手机、侧边栏、脉搏、漏斗、更多、上下箭头、问号：`icons.ts` 里还没有的，等两边稳定后并过去；没有改 `index.ts`，用的地方直接从文件引）。token 在 `tokens.css`，和网页同名同值，`tokens.test.ts` 逐个比对两边。组件的样式写在各自的 `.vue` 里，类名都带 `ui-` 前缀。
+- **组件**在 `chrome/src/shared/ui/`：第 7 节的清单除 toast 组件（只有样式 `.ui-toast`）以外都做了，另加 `UiSheet`（从上方落下的单子）、`UiSetRow`（设置行：图标、名字、一行说明、右边控件、下面一行，popup、管理页共用；管理页用的 `bare` 不留图标格、`wrap` 说明换行写全，两项默认关，popup 不变）、`UiExtraIcon.vue` 和 `extra-icons.ts`（钥匙、手机、侧边栏、脉搏、漏斗、更多、上下箭头、问号：`icons.ts` 里还没有的，等两边稳定后并过去；没有改 `index.ts`，用的地方直接从文件引）。token 在 `tokens.css`，和网页同名同值，`tokens.test.ts` 逐个比对两边。组件的样式写在各自的 `.vue` 里，类名都带 `ui-` 前缀。
 - **组件一览**：`chrome/src/ui-gallery.html`，只在开发和截图时经 vite 打开，不打进扩展；`?theme=dark` 看深色。里面有六页导航和「这一页」的演示。
 - **截图**：`chrome/scripts/shots.mjs` 起一个假的 omem，在 e2e 的测试页上真的选元素、真的录一段、真的出几次错，截侧边栏 320 / 400 宽的各个状态、组件一览、popup（在线、切换登录态以后、没连上且正在录制）、DevTools 面板各页（1280×600 和 560 宽）、管理页各类（1440 / 390，整页），溢出检查一律严格，只有 DevTools 的 Mock 页只报告（还是旧编辑器）。诊断页“站点没授权”那一张另起一个只给 omem 地址授权的浏览器截。
 - **溢出检查的漏报**：`scripts/overflow-check.ts` 修了第一批里 popup 一条都没报的原因：`popup.html` 没有 doctype，quirks 模式下 `body.clientWidth` 是视口宽，比视口宽的 body 看起来像在视口边上裁掉了。
@@ -251,7 +251,7 @@ Mock 页里留下的原生控件（`MockManagerPanel.vue`，等新编辑界面�
 
 ### 11.5 管理页
 
-`src/options/`，manifest 的 `options_page`：omem 连接（从侧边栏搬来）、允许助手使用的站点、这一页和诊断、其他四类，设置行用 `shared/ui/UiSetRow.vue`。
+`src/options/`，manifest 的 `options_page`：omem 连接（从侧边栏搬来）、允许助手使用的站点、这一页和诊断、其他四类，设置行用 `shared/ui/UiSetRow.vue`（`bare wrap`）。popup 头部的齿轮、DevTools 导航底部的「管理页」都打开它。
 
 | 地方 | 稿子 | 实现 | 为什么 |
 | --- | --- | --- | --- |

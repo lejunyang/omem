@@ -8,13 +8,16 @@ declare module "vitest/browser" {
   }
 }
 
-test("管理页：连接的添加、切换、删除，站点名单的校验和增删，开关写进 storage", { timeout: 180_000 }, async () => {
+test("管理页：连接的添加、切换、删除，站点名单的校验和增删，开关写进 storage；popup 和面板的入口能打开管理页、报错胶囊落到诊断页", { timeout: 180_000 }, async () => {
   const result = await commands.runAdminScenario(window.location.origin);
   expect(result.connectionsAfterAdd).toEqual(["第一台", "第二台"]);
   expect(result.activeAfterSwitch).toBe("第一台");
   expect(result.sideNameAfterSwitch).toBe("第一台");
   expect(result.connectionsAfterRemove).toEqual(["第一台"]);
   expect(result.openedFromSide).toBe(true);
+  expect(result.openedFromPopup).toBe(true);
+  expect(result.openedFromPanel).toBe(true);
+  expect(result.popupDiagView).toBe("diagnostic");
   expect(result.siteError).toContain("协议");
   expect(result.sites).toEqual(["*.example.test", "admin.example.test:8080"]);
   expect(result.hereSettings).toEqual({ background: true, excluded: ["*.internal.example.test"], skipSearch: false });

@@ -19,6 +19,11 @@ export interface FailedRequest {
   status?: number;
   error?: string;
   durationMs?: number;
+  /**
+   * 请求发生时这个标签页的页面地址（遮盖后的）：同一个标签页里同源换页时失败请求会保留，侧边栏据此把上一页的分开。
+   * 只在扩展里用，发给 omem 前去掉（omem 的接口不收这个字段，见 shared/diagnostic-clip.ts）。
+   */
+  page?: string;
 }
 
 export interface ClipDiagnostic {

@@ -98,7 +98,8 @@ export async function connectSidepanel(context: BrowserContext, side: Page, exte
   await side.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await clearPickRecords(side);
   // 同一次运行里的几个用例共用一个扩展 profile：先删掉上一个用例连过的 omem（它已经停了）。
-  await side.evaluate((keys) => chrome.storage.local.remove(keys), [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY]);
+  // 上次停的页也清掉：前面的用例可能让侧边栏停在别的页，这里的步骤都在「选择」页
+  await side.evaluate((keys) => chrome.storage.local.remove(keys), [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY, "omem.sidepanel.view"]);
   const admin = await context.newPage();
   await admin.setViewportSize({ width: 1440, height: 900 });
   try {

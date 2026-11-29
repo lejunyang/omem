@@ -22,7 +22,7 @@
 
 - `src/panel/App.vue` 只负责组合页面、绑定顶层状态和协调子模块，不允许继续把新功能完整堆进单文件。面板的导航在 `components/PanelNav.vue`（页面 id 是 e2e 的 `panel-tab-<id>`），每一页是独立组件；网络页的记录在 `usePanelContext`，放在 App 里，切到别的页也一直在记。
 - popup（`src/popup/`）只放状态和开关（设计说明第 2 节）：编辑表单一律放 DevTools 面板或管理页。popup 读的东西不触发查询（报错数问后台已攒下的摘要，「这一页」只读后台写的缓存），连接状态沿用 `sidepanel/use-omem.ts`，不另写一套；打开侧边栏直接调 `background/sidepanel-service.ts` 的 `openSidepanel`（popup 里有用户手势）。
-- 管理页（`src/options/`，manifest 的 `options_page`）：一类设置一个组件（连接、站点、这一页和诊断、其他），`OptionsApp.vue` 只管分类和 `#` 路由；设置行 `SetRow.vue` 暂放这里，`shared/ui` 有了通用的再换。存进 storage 的模型放 `shared/`。不放没有后台的分类。
+- 管理页（`src/options/`，manifest 的 `options_page`）：一类设置一个组件（连接、站点、这一页和诊断、其他），`OptionsApp.vue` 只管分类和 `#` 路由；设置行用 `shared/ui/UiSetRow.vue`（`bare` 不留图标格、`wrap` 说明换行写全）。存进 storage 的模型放 `shared/`。不放没有后台的分类。
 - 侧边栏（`src/sidepanel/`）：`SidepanelApp.vue` 只是壳（连接行、演示横幅、「这一页」、六格导航 `SideNav.vue`、放页面的位置），每一页是独立组件，在 `pages.ts` 注册（id、标题、图标、组件、是否常驻）；不放点不开的占位页。「这一页」的查询在后台 `background/context-service.ts`（侧边栏经 `omem-here:side` 长连接告诉它窗口和连接，断开就不再查），纯函数在 `shared/page-context.ts`。新页面不要写进壳里；跨页的状态（omem 连接、演示）由壳传给各页。打开侧边栏走 `omem-side:open`（`src/shared/sidepanel.ts`），可带 `view` 指定页面，不要在别的服务里各自调 `chrome.sidePanel.open`（popup 里有用户手势，可以直接调）。
 - 新增功能优先拆分到独立文件：
   - 可复用业务模型放入 `src/shared/`。

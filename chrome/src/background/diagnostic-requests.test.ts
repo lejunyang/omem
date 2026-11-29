@@ -53,7 +53,7 @@ it("冷启动排队，终态只留失败，合并落盘并保留最近三十条"
   expect(h.set).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1000);
   expect(h.set).toHaveBeenCalledTimes(1);
-  expect(h.stored[key]).toEqual({ origin, requests: rows });
+  expect(h.stored[key]).toEqual({ origin, page: origin + "/", requests: rows });
 });
 
 it("同站跳转保留，跨站和关闭清除持久状态，旧请求和定时写不会复活", async () => {
@@ -75,4 +75,17 @@ it("同站跳转保留，跨站和关闭清除持久状态，旧请求和定时�
   h.removed.fire(7);
   await vi.advanceTimersByTimeAsync(2000);
   expect(h.stored).toEqual({});
+});
+
+it("浏览器自己拿 /favicon.ico 失败不记；每条记着发生时的页面地址，同站换页后的记新地址", async () => {
+  const h = setup();
+  h.completed.fire({ ...event(1), url: origin + "/favicon.ico", type: "image" });
+  h.completed.fire({ ...event(2), url: origin + "/static/favicon.ico", type: "image" });
+  h.update(origin + "/list?token=secret");
+  h.completed.fire(event(3));
+  h.update(origin + "/detail");
+  h.completed.fire(event(4));
+  const rows = await h.read(origin + "/detail");
+  expect(rows.map((row) => row.url)).toEqual([origin + "/static/favicon.ico", origin + "/api?token=%5BREDACTED%5D", origin + "/api?token=%5BREDACTED%5D"]);
+  expect(rows.map((row) => row.page)).toEqual([origin + "/", origin + "/list?token=%5BREDACTED%5D", origin + "/detail"]);
 });
