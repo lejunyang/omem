@@ -1102,6 +1102,22 @@ function viewOf(app: App, userId: string, e: AccountEntry, withQuota = false): A
   };
 }
 
+/** Account hints for a member choosing an execution; never expose another person's login details. */
+export function memberBackendAccountView(app: App, userId: string, p: AgentProfile) {
+  if (!isAiMember(app, userId)) return;
+  const entry = accountEntryFor(app, p);
+  const own = !!entry && loggedIn(app, userId, entry.id);
+  const missing = app.config.agents.members.login === "meanwhile" ? "没登录（会先用别的）" : "没登录（等待授权）";
+  return {
+    loggedIn: own,
+    status: entry ? own ? "你自己登录了" : missing : "共享后端",
+    order: app.config.agents.members.order.filter(item => item.profile === p.id).map(item => ({
+      use: item.use, model: item.model, effort: item.effort,
+      status: item.use === "owner" ? "借本人的（额度充足时）" : item.use === "shared" ? "共享后端" : own ? "你自己登录了" : missing,
+    })),
+  };
+}
+
 /** One person's backends and states (GET /api/me/agent-accounts), with their own plan quota where it can be read. */
 export function myAccounts(app: App, userId: string) {
   const s = sandboxSupport();
