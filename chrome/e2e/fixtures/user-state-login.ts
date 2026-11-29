@@ -62,12 +62,18 @@ function serveLogin(request: IncomingMessage, response: ServerResponse): void {
     const account = logout ? "B" : path.at(-1)!;
     response.setHeader("Set-Cookie", loginCookies(account, logout ? 0 : 3600));
     response.writeHead(204).end();
+  } else if (request.method === "POST" && path === "/keep-cookie") {
+    response.setHeader("Set-Cookie", "keep=yes; Path=/; SameSite=Lax");
+    response.writeHead(204).end();
   } else if (path === "/whoami" || path === "/scoped/cookies") {
     const account = /(?:^|; )__Host-session=([AB])(?:;|$)/.exec(cookies)?.[1] ?? null;
     response.setHeader("Content-Type", "application/json");
     response.end(JSON.stringify(path === "/whoami" ? { account } : { cookies }));
-  } else if (path === "/account" || path === "/frame") {
+  } else if (path === "/account" || path === "/frame" || path === "/partition") {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (path === "/partition") {
+      response.setHeader("Set-Cookie", "variant=embedded; Path=/; Secure; SameSite=None; Partitioned");
+    }
     response.end(path === "/account" ? page : '<!doctype html><output id="frame">同站子页</output>');
   } else {
     response.writeHead(404).end();
@@ -84,8 +90,9 @@ export async function startLoginSite(host: string) {
   const { port } = server.address() as AddressInfo;
   return {
     origin: `http://${host}:${port}`,
-    close: () => new Promise<void>((resolve, reject) =>
-      server.close((error) => error ? reject(error) : resolve())
-    )
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    })
   };
 }

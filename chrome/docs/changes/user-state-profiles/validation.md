@@ -169,3 +169,45 @@
 | 重启与 iframe | 扩展持久化档案和启用标记。Web Storage 注入只处理顶层，同源 iframe 由浏览器共享相应存储。 |
 
 复验夹具使用绑定在 `127.0.0.1` 的两个随机端口，以不同主机名隔开 Cookie。页面点击登录 A/B 后，服务端下发会话 Cookie 和几种作用域的 Cookie，页面再写入令牌和标签页标记。账号以 `/whoami` 的 Cookie 校验为准。
+
+## 2026-11-29 Chromium 本地登录复验
+
+两个站用不同主机名和回环端口。主站由服务器校验会话 Cookie，页面在加载后请求 `/whoami` 显示账号。测试使用 Playwright 无头 Chromium 148，并加载构建后的扩展。
+
+| 验证项 | 结果 |
+| --- | --- |
+| 捕获 A、退出、登录 B、捕获 B | 能用。两份停用档案分别保存 Cookie、`localStorage` 令牌和当前标签页的 `sessionStorage` 标记。 |
+| 开启、A/B 往返切换 | 能用。只有一份启用档案。每次切换后 `/whoami` 都识别目标账号，页面刷新后显示同一账号，令牌和原标签页标记随之切换。 |
+| 清空后覆盖／只覆盖档案键 | 能用。清空模式删掉多余的普通 Cookie、分区 Cookie 和两类存储键。只覆盖模式保留额外的 Cookie 和键。 |
+| 域名规则 | 能用。不同主机的站点不受影响；指定端口会筛选标签页和 Web Storage。同主机的 Cookie 共享到其他端口，父域 Cookie 也会共享给其子域。 |
+| 已打开的标签页 | 有限制。立即更换浏览器里的数据；已经渲染的账号要手动刷新。popup 只提示应用了几个匹配标签页。 |
+| 停用 | 能用。停止回写档案，保留浏览器当前账号和已写入的值。 |
+| 重启 Chromium | 有限制。关闭进程，用同一个隔离浏览器目录重开，启用标记仍在，新页面会重新装 Storage 监听。夹具会话 Cookie 带有效期，重开后仍有效；会话型 Cookie 和新标签页的 `sessionStorage` 由浏览器管理。 |
+| 同源 iframe | 能用。它读到与顶层相同的 Cookie 和 Web Storage。扩展只对顶层执行捕获、覆盖和 Storage 方法监听。 |
+| 跨站 iframe | 有限制。实测另一顶层站点的 CHIPS 分区继续可读，主站档案切换不会修改它。扩展未捕获或覆盖该 iframe 的 Web Storage。 |
+
+### 发现的问题
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 捕获停用档案后缺少令牌和标签页标记 | 快照发给了只接收启用档案的变更监听 | 捕获时直接读匹配顶层标签页的隔离 world，等待快照落盘再返回 |
+| 应用带 `__Host-` 的档案时 Chromium 拒绝恢复会话 | 写入时为 host-only Cookie 补了 `Domain` | 写入时按原身份保留域、路径和分区，host-only 省略 `Domain` |
+| 同名 Cookie 串到另一个路径或分区；清空后可能残留分区 Cookie | 默认枚举只见普通 Cookie，按 URL 和名称删除无法指定完整身份 | 显式读取分区键；按存储区、域、路径、分区分别写入，用相同身份写到期值清掉多余 Cookie |
+| 用带端口或大写路径的规则时匹配偏离预期 | 原解析丢掉端口，整条规则转了小写 | 标签页匹配使用端口和原路径大小写。Cookie 按浏览器的域与路径范围匹配 |
+| 启用前捕获可能缺权限，单协议授权只读到一部分 Cookie | 捕获没申请权限，Chromium 按 Cookie 的 Secure 属性检查 HTTPS／HTTP 授权 | 捕获和开启都从点击申请权限；接管 Cookie 时申请规则内主机的两个协议，页面匹配仍按规则中的协议 |
+| 两个标签页收到同一个 `sessionStorage`；刷新后 Storage 不再回写 | 应用取任意一份标签页快照，原监听只装在被应用的文档 | 按标签页取快照。刷新、新开页及重启后在加载完成时给匹配页装监听 |
+| 切换过程中快照可能回灌，失败时 popup 仍显示已开启 | 旧桥接固定了首份档案，页面写入监听可能收到扩展覆盖；popup 先写启用标记 | 覆盖在隔离 world 执行；后台串行处理切换、捕获和回写，应用成功才持久化启用标记 |
+| 账号文字仍是旧值，停用后仍留在目标账号 | 页面缓存了上次渲染，停用只取消接管 | 交给界面补刷新提示和停用说明。当前可用 `omem-user-state:apply-profile` 的 `ok`、`matchedTabs`，以及 `disable-profile` 的 `ok` |
+
+### 浏览器边界
+
+- **父域授权**。只授权具体子域时，Chromium 不会向扩展返回父域 Cookie。需要保存父域 Cookie 时，把父域或覆盖它的通配规则加进档案。
+- **分区 Cookie**。回环 HTTP 上的 Chromium 148 接受 `Secure; SameSite=None; Partitioned`，同名未分区、分区和不同路径的 Cookie 可以共存，已核实第一方分区可捕获、恢复和清理。普通 HTTP 站点的 Secure Cookie 行为不能由回环试验外推。
+- **Web Storage**。应用只写当时已打开且匹配的顶层标签页。新开页面加载完成后开始监听，加载完成前和子 frame 的写入不在此监听范围。新标签页没有对应的 `sessionStorage` 快照。禁用或退出站点是否让服务器会话失效取决于站点，夹具的退出只让浏览器丢弃 Cookie。
+- **权限覆盖**。实验包括全部测试 host 权限和仅当前主机双协议授权。原生权限弹窗、生产站点、旧版 Chromium、同站跨源 iframe 的 Web Storage 留待实机覆盖。
+
+验证文件为 `e2e/user-state-login.e2e.test.ts` 和 `e2e/popup-user-state.e2e.test.ts`。前者在匹配页、不同主机和同主机不同端口上分别检查，也关闭并重开了隔离的 Chromium 进程。
+
+- `pnpm --filter omem-chrome run check` 通过。29 个单元测试文件、205 个用例，扩展类型和构建通过。
+- `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/popup-user-state.e2e.test.ts` 通过。2 个文件、6 个用例。运行时用 `E2E_BROWSER_EXECUTABLE_PATH` 选择本机已有的 Playwright Chromium 148。
+- 根目录 `npm run typecheck` 通过。指定的 6 个根仓库 Vitest 文件共 71 个用例通过。
