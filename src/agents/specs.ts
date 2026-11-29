@@ -15,6 +15,7 @@ import { categoryStatus } from "../core/ai-keys.ts";
 import { TOOL_GROUPS, unknownGroups } from "./tool-help.ts";
 import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../remote/browser-steps.ts";
+import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 
 /**
  * What the assistant learns to delegate to, kept as files in the library
@@ -321,6 +322,7 @@ export function saveSkillFile(app: App, name: string, path: string, raw: string,
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, raw);
   commitLibrary(app.libraryDir, `user: edit skill ${name}/${path}`);
+  if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name, validateBrowserSteps(raw));
 }
 
 export function deleteSkillFile(app: App, name: string, path: string) {
@@ -329,9 +331,10 @@ export function deleteSkillFile(app: App, name: string, path: string) {
   readSkillFile(app, name, path);
   rmSync(file);
   commitLibrary(app.libraryDir, `user: delete skill ${name}/${path}`);
+  if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name);
 }
 
-export function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string> }, actor: "user" | "agent" = "agent") {
+export function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string>; runId?: string | null }, actor: "user" | "agent" = "agent") {
   checkName(input.name);
   if (!input.description.trim()) throw new HttpError(400, "技能需要一句描述：做什么、什么时候用");
   if (!input.body.trim()) throw new HttpError(400, "技能正文不能为空");
@@ -350,6 +353,7 @@ export function saveSkill(app: App, input: { name: string; description: string; 
     writeFileSync(join(dir, rel), content);
   }
   commitLibrary(app.libraryDir, `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);
+  if (input.files?.[BROWSER_STEPS_FILE] !== undefined) reconcileSkillBrowserRules(app, input.name, validateBrowserSteps(input.files[BROWSER_STEPS_FILE]), input.runId);
   return readSkill(app, input.name);
 }
 
@@ -379,6 +383,7 @@ export function deleteSkill(app: App, name: string, actor: "user" | "agent" = "u
   skillPath(app, name, "SKILL.md");
   if (!existsSync(dir)) throw new HttpError(404, `没有名为 ${name} 的技能`);
   rmSync(dir, { recursive: true, force: true });
+  reconcileSkillBrowserRules(app, name);
   // A skill taken over from an agent's folder keeps its entry, switched off: installed there again,
   // it comes back off rather than on (agent-skills.ts).
   const groups = loadSkillGroups(app);

@@ -16,7 +16,7 @@ export type Operation =
   | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; tunnel?: boolean }
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
-export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null };
+export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string };
 export function operationWho(ctx: ToolContext): OperationWho {
   // A rule run working for a member it switched to (act_as, runAsFor member): rules and `approver: caller` see that member.
   return { member: actingFor(ctx) ?? ctx.userId ?? OWNER, role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId };
@@ -131,6 +131,7 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
 export function ruleApplies(rule: OperationRule, who: OperationWho) {
   const s = rule.scope;
   return rule.enabled && !((s?.members && !s.members.includes(who.member)) ||
+    (s?.skill && s.skill !== who.skill) ||
     (s?.roles && !s.roles.some(r => r === who.role || r === who.profile)) ||
     (s?.spaces && !s.spaces.includes(who.space ?? "")) || (s?.backends && !s.backends.includes(who.backend ?? "")));
 }
