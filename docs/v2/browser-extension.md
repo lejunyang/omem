@@ -153,6 +153,10 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
 | replay | `{origin,site,from,startStep,totalSteps,steps:[ActuatorStep]}`；任务顶层带 skill | `{steps:[{id,ok,actionDone,data?}],stoppedAt?,reason?,text?,candidates?,screenshot?}`。from 是本次第一步的 id，startStep 是它在完整技能里的步号（从 1 起）。steps 已替换输入，只包含本次要执行的后半段。 |
 
+扩展普通任务在原文档离开后，按原 documentId、frameId、方法和 URL 唯一关联浏览器的 requestId，核对已发出请求的响应头。最多再等 2.5 秒，仍受原任务期限限制；无法核对时交回“已发出、结果未知”，停下后续步骤。
+
+结果可附 `requests:[{id,method,url,source:"webRequest",outcome:"response"|"unknown",status?}]`，URL 按录制规则遮盖。`response` 表示核对到响应头；旧文档的正文接收与 Mock 后处理不在该结果内。同址并发无法唯一对应时保留未知，不猜成功。文档离开会撤销尚未发送的许可。
+
 回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。单步 timeoutMs 到期即停止，同时受任务 expiresAt 限制。
 
 | expect 条件 | 扩展核对什么 |
