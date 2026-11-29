@@ -58,14 +58,14 @@ omem 的侧边栏是一个壳：顶部是 omem 的连接（连哪个 omem、发�
 侧边栏切到「录制」：写一句要教助手什么，选标签页，「开始录制」，照平常做一遍，「停止」后删掉多余的步骤，点「整理成技能」（交给 omem 的助手整理）或「只保存」。录制中工具栏图标显示 REC。
 
 - 记下打开的页面、点击、填写、提交、Enter（元素的名字、角色、CSS 路径、所在标题），点击和换页后截可视区；从被录页打开的新标签页一起录。「加标记」写一句“这里看的是……”，可先在页面上指一个元素。
-- 密码、验证码、卡号一类的输入框只记“填了”。请求用 `chrome.webRequest` 只观察（不连调试器）：方法、地址、状态、耗时、请求头和请求体；同时开着这个页面的 DevTools 时，devtools 页面补上响应体。cookie、令牌、密码在扩展里就换成占位，规则同 omem 远程录制（aad 的 `redact_network`）。
+- 密码、验证码、卡号一类的输入框只记“填了”。请求用 `chrome.webRequest` 只观察（不连调试器）：方法、地址、状态、耗时、请求头和请求体；CDP 关闭时，页面钩子在录制期间补上 fetch / XHR 的文字响应体，不用开 DevTools；CDP 开启时仍靠 DevTools 补响应体。两边都有时优先保留 DevTools 的一份。SSE、二进制和五秒未结束的流跳过，大正文限量读取并标出截断。cookie、令牌、密码在扩展里就换成占位，规则同 omem 远程录制（aad 的 `redact_network`）。
 - 录制中的数据在 IndexedDB `omem-record`，上传成功或放弃后清空。上传接口 `POST /api/remote/recordings/import`（只有 omem 的本人），omem 写成和远程页浏览器录制一样的文件。设计和边界见仓库的 `docs/v2/remote.md`「在自己的 Chrome 里录」。
 
 ## 演示
 
 侧边栏顶部的「演示」：写一句要教什么（可选一个关注或事项），「开始演示」后顶部一直有一条横幅（计时、记下了什么、结束）。演示中「选择」页只有「记进演示」（发到演示的对话、不起一轮，`POST /api/clips` 带 `turn: false`），录制停止后只有「记进演示」（上传带 `demoId`）。结束时选「整理成经验」「整理成技能」或「只结束」，omem 收进本人这段时间在飞书里发的消息，交给助手整理。演示的状态只在 omem 那边（网页和飞书命令也能开始、结束），扩展不存 storage，开着侧边栏时每 15 秒读一次 `GET /api/demos`。只有 omem 的本人能演示。设计见仓库的 `docs/v2/remote.md`「演示」；代码 `src/shared/demo.ts`（单元测试 `demo.test.ts`）、`src/sidepanel/DemoBar.vue`、`use-demo.ts`。
 
-代码：`src/background/recording-service.ts`（注入、步骤、webRequest、截图、REC）、`src/inject/recorder.ts`（页面里的记录脚本和指出元素）、`src/panel/recording-bridge.ts`（DevTools 开着时补响应体）、`src/shared/recording.ts`（遮盖、敏感输入框、合并、上传内容，单元测试 `recording.test.ts`）、`src/sidepanel/RecordPanel.vue`；e2e `e2e/record.e2e.test.ts`。
+代码：`src/background/recording-service.ts`（生命周期、步骤、截图、REC）、`src/background/recording-network.ts`（webRequest 与钩子 / DevTools 合并）、`src/inject/hook-bodies.ts`（响应体限量读取）、`src/inject/recorder.ts`（页面里的记录脚本和指出元素）、`src/panel/recording-bridge.ts`（DevTools 开着时补响应体）、`src/shared/recording.ts`（遮盖、敏感输入框、合并、上传内容，单元测试 `recording.test.ts`）、`src/sidepanel/RecordPanel.vue`；e2e `e2e/record.e2e.test.ts`。
 
 ## 连接 omem
 

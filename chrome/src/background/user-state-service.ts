@@ -1,495 +1,202 @@
-import { getStorageItems, setStorageItemsAndVerify } from "../shared/extension-storage";
-import type { UserStateMessage, UserStateMessageResponse } from "../shared/user-state-messages";
+import { getStorageItems, setStorageItemsAndVerify } from "../shared/extension-storage.ts";
+import type { UserStateMessage, UserStateMessageResponse, UserStateStorageChange } from "../shared/user-state-messages.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
+  USER_STATE_PROFILE_STORAGE_KEY,
   cookieIdentityKey,
   normalizeUserStateProfiles,
-  patternMatchesUrl,
   storageScopeKey,
   tabStorageKey,
-  USER_STATE_PROFILE_STORAGE_KEY,
-  type StoredCookie,
+  userStateProfileMatchesUrl,
+  withSingleActiveProfile,
   type StoredWebStorage,
-  type UserStateProfile,
-  withSingleActiveProfile
-} from "../shared/user-state-profiles";
+  type UserStateProfile
+} from "../shared/user-state-profiles.ts";
+import {
+  planUserStateStorage, recordUserStateSnapshot, topLevelStorageEntries
+} from "../shared/user-state-storage-plan.ts";
+import { accessUserStateStorage, type UserStateStorageRequest } from "../inject/user-state-storage-access.ts";
+import {
+  applyUserStateCookies, captureUserStateCookies, observedUserStateCookie, userStateManagesCookie
+} from "./user-state-cookies.ts";
 
-const cookieOperationGuard = new Map<string, number>();
-const storageOperationGuard = new Set<string>();
-let storageWriteQueue: Promise<void> = Promise.resolve();
+let operationQueue: Promise<unknown> = Promise.resolve();
 
-export async function handleUserStateMessage(message: UserStateMessage): Promise<UserStateMessageResponse> {
-  if (message.type === "omem-user-state:disable-profile") {
-    await persistProfiles((profiles) => withSingleActiveProfile(profiles, null));
-    return { ok: true };
-  }
+/** 切换、捕获、Cookie 和 Storage 回写都经过同一个队列，避免读到同一份旧档案后互相覆盖。 */
+function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  const next = operationQueue.then(operation);
+  operationQueue = next.catch(() => undefined);
+  return next;
+}
 
-  if (message.type === "omem-user-state:apply-profile") {
-    const operationId = createOperationId();
-    const matchedTabs = await applyProfileToMatchingTabs(message.profile, operationId);
-    await persistProfiles((profiles) => withSingleActiveProfile(upsertProfile(profiles, message.profile), message.profile.id));
-    return { ok: true, matchedTabs };
-  }
-
-  if (message.type === "omem-user-state:capture") {
-    const matchedTabs = await captureProfileFromMatchingTabs(message.profile);
-    return { ok: true, matchedTabs };
-  }
-
+export function handleUserStateMessage(
+  message: UserStateMessage, sender?: chrome.runtime.MessageSender
+): Promise<UserStateMessageResponse> {
   if (message.type === "omem-user-state:storage-changed") {
-    await handleStorageChangedMessage(message);
-    return { ok: true };
+    const tabId = sender?.tab?.id;
+    const url = sender?.url;
+    if (sender?.frameId !== 0 || tabId === undefined || !url) {
+      return Promise.resolve({ ok: false });
+    }
+    return enqueue(async () => {
+      await updateStorage(message, tabId, url);
+      return { ok: true };
+    });
   }
 
-  return { ok: false, error: "Unknown user state message." };
-}
-
-export async function handleUserStateCookieChange(changeInfo: chrome.cookies.CookieChangeInfo): Promise<void> {
-  const profile = await loadActiveProfile();
-  if (!profile?.controls.cookie) {
-    return;
-  }
-
-  const storedCookie = toStoredCookie(changeInfo.cookie);
-  const key = cookieIdentityKey(storedCookie);
-  if (consumeCookieGuard(key)) {
-    return;
-  }
-  if (!cookieMatchesProfile(storedCookie, profile)) {
-    return;
-  }
-
-  await persistProfiles((profiles) =>
-    profiles.map((item) => {
-      if (item.id !== profile.id) {
-        return item;
+  if (sender && !sender.url?.startsWith(chrome.runtime.getURL(""))) return Promise.resolve({ ok: false });
+  return enqueue(async () => {
+    const profiles = await loadProfiles();
+    if (message.type === "omem-user-state:disable-profile") {
+      await saveProfiles(withSingleActiveProfile(profiles, null));
+      return { ok: true };
+    }
+    // popup 发快照是为兼容旧调用，已有档案以后台收到操作时读到的最新数据为准。
+    const profile = profiles.find((item) => item.id === message.profile.id) ?? message.profile;
+    const tabs = await matchingTabs(profile);
+    if (message.type === "omem-user-state:capture") {
+      await captureProfile(profile, profiles, tabs);
+    } else {
+      if (profile.controls.cookie) await applyUserStateCookies(profile);
+      if (profile.controls.webStorage) {
+        // 某个标签页失败时，也等其余写入结束才释放队列，避免交错覆盖下一份档案。
+        const results = await Promise.allSettled(tabs.map((tab) => applyToTab(profile, tab)));
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
       }
-      const nextJar = item.cookieJar.filter((cookie) => cookieIdentityKey(cookie) !== key);
-      return {
-        ...item,
-        cookieJar: changeInfo.removed ? nextJar : [...nextJar, storedCookie],
-        updatedAt: Date.now()
-      };
-    })
-  );
-}
-
-async function applyProfileToMatchingTabs(profile: UserStateProfile, operationId: string): Promise<number> {
-  const tabs = await queryTabs();
-  const matchedTabs = tabs.filter((tab) => typeof tab.id === "number" && tab.url && profileMatchesUrl(profile, tab.url));
-
-  if (profile.controls.cookie) {
-    await applyProfileCookies(profile, operationId);
-  }
-
-  if (profile.controls.webStorage) {
-    await Promise.all(
-      matchedTabs.map((tab) => applyProfileStorageToTab(profile, tab.id as number, tab.url ?? "", operationId))
-    );
-  }
-
-  return matchedTabs.length;
-}
-
-async function captureProfileFromMatchingTabs(profile: UserStateProfile): Promise<number> {
-  const tabs = await queryTabs();
-  const matchedTabs = tabs.filter((tab) => typeof tab.id === "number" && tab.url && profileMatchesUrl(profile, tab.url));
-  if (profile.controls.cookie) {
-    await captureProfileCookies(profile);
-  }
-  if (profile.controls.webStorage) {
-    await Promise.all(matchedTabs.map((tab) => installStorageBridgeAndHook(profile, tab.id as number)));
-  }
-  return matchedTabs.length;
-}
-
-async function applyProfileCookies(profile: UserStateProfile, operationId: string): Promise<void> {
-  if (profile.applyMode === "clear-then-apply") {
-    const cookies = await getCookies({});
-    await Promise.all(
-      cookies
-        .map(toStoredCookie)
-        .filter((cookie) => cookieMatchesProfile(cookie, profile))
-        .map((cookie) => removeCookie(cookie, operationId))
-    );
-  }
-  await Promise.all(profile.cookieJar.map((cookie) => setCookie(cookie, operationId)));
-}
-
-async function captureProfileCookies(profile: UserStateProfile): Promise<void> {
-  const cookies = (await getCookies({})).map(toStoredCookie).filter((cookie) => cookieMatchesProfile(cookie, profile));
-  await persistProfiles((profiles) =>
-    profiles.map((item) => (item.id === profile.id ? { ...item, cookieJar: cookies, updatedAt: Date.now() } : item))
-  );
-}
-
-async function applyProfileStorageToTab(
-  profile: UserStateProfile,
-  tabId: number,
-  tabUrl: string,
-  operationId: string
-): Promise<void> {
-  await installStorageBridgeAndHook(profile, tabId);
-  const origin = safeOrigin(tabUrl);
-  const targetStorage = Object.values(profile.storageByScope).find((storage) => storage.scope.origin === origin);
-  storageOperationGuard.add(operationId);
-  await executeScript({
-    target: { tabId },
-    world: "MAIN",
-    func: applyWebStorageState,
-    args: [operationId, profile.applyMode, targetStorage?.localStorage ?? {}, targetStorage?.sessionStorageByTab ?? {}]
+      await saveProfiles(withSingleActiveProfile(upsert(profiles, profile), profile.id));
+    }
+    return { ok: true, matchedTabs: tabs.length };
   });
-  setTimeout(() => storageOperationGuard.delete(operationId), 2000);
 }
 
-async function installStorageBridgeAndHook(profile: UserStateProfile, tabId: number): Promise<void> {
-  await executeScript({
-    target: { tabId },
+export function handleUserStateCookieChange(change: chrome.cookies.CookieChangeInfo): Promise<void> {
+  const cookie = observedUserStateCookie(change);
+  if (!cookie) return Promise.resolve();
+  return enqueue(async () => {
+    const profiles = await loadProfiles();
+    const profile = profiles.find((item) => item.enabled);
+    if (!profile?.controls.cookie || !userStateManagesCookie(profile, cookie)) return;
+    const cookieJar = profile.cookieJar.filter((item) => cookieIdentityKey(item) !== cookieIdentityKey(cookie));
+    if (!change.removed) cookieJar.push(cookie);
+    await saveProfiles(upsert(profiles, { ...profile, cookieJar, updatedAt: Date.now() }));
+  });
+}
+
+/** 刷新和重启会换掉文档。重新装监听，保留浏览器已有的数据，不重放清空策略。 */
+export function observeUserStateTab(tabId: number, url: string): Promise<void> {
+  return enqueue(async () => {
+    const profile = (await loadProfiles()).find((item) => item.enabled);
+    if (profile?.controls.webStorage && userStateProfileMatchesUrl(profile, url)) {
+      await accessTab({ id: tabId, url }, { type: "observe", profileId: profile.id });
+    }
+  });
+}
+
+type MatchingTab = { id: number; url: string };
+
+async function matchingTabs(profile: UserStateProfile): Promise<MatchingTab[]> {
+  return (await chrome.tabs.query({})).flatMap(({ id, url }) =>
+    id !== undefined && url && userStateProfileMatchesUrl(profile, url) ? [{ id, url }] : []
+  );
+}
+
+async function captureProfile(profile: UserStateProfile, profiles: UserStateProfile[], tabs: MatchingTab[]): Promise<void> {
+  const cookieJar = profile.controls.cookie ? await captureUserStateCookies(profile) : profile.cookieJar;
+  const storageByScope = { ...profile.storageByScope };
+  if (profile.controls.webStorage) {
+    const snapshots = await Promise.all(tabs.map((tab) => accessTab(tab, { type: "capture" })));
+    // 捕获可以在停用时进行。直接保存各标签页的快照，不依赖只收启用档案的监听消息。
+    const seenOrigins = new Set<string>();
+    for (const [index, { id, url }] of tabs.entries()) {
+      const origin = new URL(url).origin;
+      if (!seenOrigins.has(origin)) {
+        for (const entry of topLevelStorageEntries(profile, origin)) delete storageByScope[storageScopeKey(entry.scope)];
+        seenOrigins.add(origin);
+      }
+      recordUserStateSnapshot(storageByScope, origin, id, snapshots[index]!);
+    }
+  }
+  await saveProfiles(upsert(profiles, { ...profile, cookieJar, storageByScope, updatedAt: Date.now() }));
+}
+
+async function applyToTab(profile: UserStateProfile, tab: MatchingTab): Promise<void> {
+  await accessTab(tab, {
+    type: "apply",
+    profileId: profile.id,
+    plan: planUserStateStorage(profile, new URL(tab.url).origin, tab.id)
+  });
+}
+
+async function accessTab(tab: MatchingTab, request: UserStateStorageRequest) {
+  const [injection] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
     world: "ISOLATED",
-    func: installUserStateBridge,
-    args: [profile.id]
+    func: accessUserStateStorage,
+    args: [request, new URL(tab.url).origin]
   });
-  await executeScript({
-    target: { tabId },
-    world: "MAIN",
-    func: installUserStateStorageHook,
-    args: [profile.id]
-  });
-}
-
-async function handleStorageChangedMessage(message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>) {
-  if (message.source === "extension" || (message.operationId && storageOperationGuard.has(message.operationId))) {
-    return;
+  if (!injection || injection.result === undefined) throw new Error("无法访问匹配标签页的 Web Storage");
+  if (request.type !== "capture") {
+    // 绑到同一文档。访问过程中若标签页跳站，不会把钩子补装到新页面。
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, documentIds: [injection.documentId] },
+      world: "MAIN",
+      files: ["inject/user-state-storage-hook.js"]
+    });
   }
-
-  storageWriteQueue = storageWriteQueue.then(() => updateProfileStorage(message));
-  await storageWriteQueue;
+  return injection.result;
 }
 
-async function updateProfileStorage(
-  message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>
-): Promise<void> {
+async function updateStorage(message: UserStateStorageChange, tabId: number, url: string): Promise<void> {
   const profiles = await loadProfiles();
-  const profile = profiles.find((item) => item.id === message.profileId && item.enabled && item.controls.webStorage);
-  if (!profile || !profileMatchesUrl(profile, message.url)) {
-    return;
-  }
-
-  const scope = {
-    origin: message.origin,
-    topLevelSite: message.topLevelSite,
-    frameUrl: message.frameUrl
-  };
+  const profile = profiles.find((item) => item.id === message.profileId && item.enabled);
+  if (!profile?.controls.webStorage || !userStateProfileMatchesUrl(profile, url)) return;
+  const origin = new URL(url).origin;
+  const scope = { origin, topLevelSite: origin, frameUrl: origin };
   const scopeKey = storageScopeKey(scope);
-  const tabKey = tabStorageKey(message.tabId ?? 0, message.frameId ?? 0);
-  const current = profile.storageByScope[scopeKey] ?? {
-    scope,
-    localStorage: {},
-    sessionStorageByTab: {}
+  const tabKey = tabStorageKey(tabId);
+  const current = topLevelStorageEntries(profile, origin)[0] ?? {
+    scope, localStorage: {}, sessionStorageByTab: {}
   };
-  const nextStorage = applyStorageMutation(current, tabKey, message);
-
-  await persistProfiles((items) =>
-    items.map((item) =>
-      item.id === profile.id
-        ? {
-            ...item,
-            storageByScope: {
-              ...item.storageByScope,
-              [scopeKey]: nextStorage
-            },
-            updatedAt: Date.now()
-          }
-        : item
-    )
-  );
+  const local = message.area === "localStorage";
+  const values = local ? current.localStorage : planUserStateStorage(profile, origin, tabId).sessionStorage;
+  const next = mutateStorage(values, message);
+  const entry: StoredWebStorage = {
+    scope,
+    localStorage: local ? next : current.localStorage,
+    sessionStorageByTab: local ? current.sessionStorageByTab : { ...current.sessionStorageByTab, [tabKey]: next }
+  };
+  await saveProfiles(upsert(profiles, {
+    ...profile,
+    storageByScope: { ...profile.storageByScope, [scopeKey]: entry },
+    updatedAt: Date.now()
+  }));
 }
 
-function applyStorageMutation(
-  storage: StoredWebStorage,
-  tabKey: string,
-  message: Extract<UserStateMessage, { type: "omem-user-state:storage-changed" }>
-): StoredWebStorage {
-  const isLocal = message.area === "localStorage";
-  const target = isLocal ? storage.localStorage : storage.sessionStorageByTab[tabKey] ?? {};
-  const nextTarget = { ...target };
-  if (message.action === "snapshot" && message.snapshot) {
-    return isLocal
-      ? { ...storage, localStorage: message.snapshot }
-      : { ...storage, sessionStorageByTab: { ...storage.sessionStorageByTab, [tabKey]: message.snapshot } };
-  }
-  if (message.action === "clear") {
-    return isLocal
-      ? { ...storage, localStorage: {} }
-      : { ...storage, sessionStorageByTab: { ...storage.sessionStorageByTab, [tabKey]: {} } };
-  }
-  if (message.action === "removeItem" && message.key) {
-    delete nextTarget[message.key];
-  }
-  if (message.action === "setItem" && message.key && typeof message.value === "string") {
-    nextTarget[message.key] = message.value;
-  }
-  return isLocal
-    ? { ...storage, localStorage: nextTarget }
-    : { ...storage, sessionStorageByTab: { ...storage.sessionStorageByTab, [tabKey]: nextTarget } };
-}
-
-async function loadActiveProfile(): Promise<UserStateProfile | null> {
-  const items = await getStorageItems(chrome.storage.local, [
-    USER_STATE_PROFILE_STORAGE_KEY,
-    ACTIVE_USER_STATE_PROFILE_STORAGE_KEY
-  ]);
-  const activeId = items[ACTIVE_USER_STATE_PROFILE_STORAGE_KEY];
-  return normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]).find(
-    (profile) => profile.enabled && profile.id === activeId
-  ) ?? null;
+function mutateStorage(values: Record<string, string>, message: UserStateStorageChange): Record<string, string> {
+  if (message.action === "snapshot") return message.snapshot;
+  if (message.action === "setItem") return { ...values, [message.key]: message.value };
+  const next = { ...values };
+  delete next[message.key];
+  return next;
 }
 
 async function loadProfiles(): Promise<UserStateProfile[]> {
-  const items = await getStorageItems(chrome.storage.local, USER_STATE_PROFILE_STORAGE_KEY);
-  return normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]);
+  const items = await getStorageItems(chrome.storage.local, [USER_STATE_PROFILE_STORAGE_KEY, ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]);
+  const profiles = normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]);
+  return withSingleActiveProfile(profiles, typeof items[ACTIVE_USER_STATE_PROFILE_STORAGE_KEY] === "string"
+    ? items[ACTIVE_USER_STATE_PROFILE_STORAGE_KEY] : null);
 }
 
-async function persistProfiles(updater: (profiles: UserStateProfile[]) => UserStateProfile[]): Promise<void> {
-  const profiles = updater(await loadProfiles());
-  const activeProfile = profiles.find((profile) => profile.enabled);
+async function saveProfiles(profiles: UserStateProfile[]): Promise<void> {
   await setStorageItemsAndVerify(chrome.storage.local, {
     [USER_STATE_PROFILE_STORAGE_KEY]: profiles,
-    [ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]: activeProfile?.id ?? null
+    [ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]: profiles.find((profile) => profile.enabled)?.id ?? null
   });
 }
 
-function upsertProfile(profiles: UserStateProfile[], profile: UserStateProfile): UserStateProfile[] {
-  if (profiles.some((item) => item.id === profile.id)) {
-    return profiles.map((item) => (item.id === profile.id ? profile : item));
-  }
-  return [...profiles, profile];
-}
-
-function profileMatchesUrl(profile: UserStateProfile, url: string): boolean {
-  return profile.matchPatterns.some((pattern) => patternMatchesUrl(pattern, url));
-}
-
-function cookieMatchesProfile(cookie: StoredCookie, profile: UserStateProfile): boolean {
-  const host = cookie.domain.replace(/^\./, "");
-  return profile.matchPatterns.some(
-    (pattern) => patternMatchesUrl(pattern, `https://${host}${cookie.path}`) || patternMatchesUrl(pattern, `http://${host}${cookie.path}`)
-  );
-}
-
-function toStoredCookie(cookie: chrome.cookies.Cookie): StoredCookie {
-  const partitionKey = (cookie as chrome.cookies.Cookie & { partitionKey?: unknown }).partitionKey;
-  return {
-    storeId: cookie.storeId,
-    partitionKey,
-    name: cookie.name,
-    value: cookie.value,
-    domain: cookie.domain,
-    path: cookie.path,
-    secure: cookie.secure,
-    httpOnly: cookie.httpOnly,
-    sameSite: cookie.sameSite,
-    expirationDate: cookie.expirationDate
-  };
-}
-
-async function setCookie(cookie: StoredCookie, operationId: string): Promise<void> {
-  const url = `${cookie.secure ? "https" : "http"}://${cookie.domain.replace(/^\./, "")}${cookie.path || "/"}`;
-  addCookieGuard(cookie, operationId);
-  await chrome.cookies.set(
-    compactObject({
-      url,
-      name: cookie.name,
-      value: cookie.value,
-      domain: cookie.domain,
-      path: cookie.path,
-      secure: cookie.secure,
-      httpOnly: cookie.httpOnly,
-      sameSite: cookie.sameSite,
-      expirationDate: cookie.expirationDate,
-      storeId: cookie.storeId,
-      partitionKey: cookie.partitionKey
-    }) as unknown as chrome.cookies.SetDetails
-  );
-}
-
-async function removeCookie(cookie: StoredCookie, operationId: string): Promise<void> {
-  const url = `${cookie.secure ? "https" : "http"}://${cookie.domain.replace(/^\./, "")}${cookie.path || "/"}`;
-  addCookieGuard(cookie, operationId);
-  await chrome.cookies.remove(
-    compactObject({
-      url,
-      name: cookie.name,
-      storeId: cookie.storeId,
-      partitionKey: cookie.partitionKey
-    }) as unknown as chrome.cookies.Details
-  );
-}
-
-function addCookieGuard(cookie: StoredCookie, operationId: string): void {
-  cookieOperationGuard.set(cookieIdentityKey(cookie), Date.now() + 3000);
-  cookieOperationGuard.set(`${operationId}:${cookieIdentityKey(cookie)}`, Date.now() + 3000);
-}
-
-function consumeCookieGuard(key: string): boolean {
-  const expiresAt = cookieOperationGuard.get(key);
-  if (!expiresAt) {
-    return false;
-  }
-  cookieOperationGuard.delete(key);
-  return expiresAt > Date.now();
-}
-
-function getCookies(details: chrome.cookies.GetAllDetails): Promise<chrome.cookies.Cookie[]> {
-  return chrome.cookies.getAll(details);
-}
-
-function queryTabs(): Promise<chrome.tabs.Tab[]> {
-  return chrome.tabs.query({});
-}
-
-function executeScript<Args extends unknown[]>(details: chrome.scripting.ScriptInjection<Args, void>): Promise<void> {
-  return chrome.scripting.executeScript(details).then(() => undefined);
-}
-
-function compactObject(value: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
-}
-
-function safeOrigin(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return "";
-  }
-}
-
-function createOperationId(): string {
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function installUserStateBridge(profileId: string): void {
-  const marker = "__omemUserStateBridgeInstalled";
-  if ((window as unknown as Record<string, unknown>)[marker]) {
-    return;
-  }
-  (window as unknown as Record<string, unknown>)[marker] = true;
-  window.addEventListener("message", (event) => {
-    if (event.source !== window || !event.data || event.data.type !== "omem-user-state:storage-changed") {
-      return;
-    }
-    chrome.runtime.sendMessage({
-      ...event.data,
-      profileId
-    });
-  });
-}
-
-function installUserStateStorageHook(profileId: string): void {
-  const stateKey = "__omemUserStateHook";
-  const windowState = window as unknown as Record<string, { profileId?: string; applyingOperationId?: string } | undefined>;
-  if (windowState[stateKey]) {
-    windowState[stateKey] = { ...windowState[stateKey], profileId };
-    return;
-  }
-  windowState[stateKey] = { profileId };
-  const originalSetItem = Storage.prototype.setItem;
-  const originalRemoveItem = Storage.prototype.removeItem;
-  const originalClear = Storage.prototype.clear;
-
-  function storageArea(storage: Storage): "localStorage" | "sessionStorage" {
-    return storage === window.localStorage ? "localStorage" : "sessionStorage";
-  }
-
-  function snapshot(storage: Storage): Record<string, string> {
-    return Object.fromEntries(Array.from({ length: storage.length }, (_, index) => {
-      const key = storage.key(index) ?? "";
-      return [key, storage.getItem(key) ?? ""];
-    }).filter(([key]) => key));
-  }
-
-  function emit(storage: Storage, action: string, key?: string | null, value?: string | null): void {
-    const state = windowState[stateKey];
-    if (state?.applyingOperationId) {
-      return;
-    }
-    window.postMessage(
-      {
-        type: "omem-user-state:storage-changed",
-        profileId: state?.profileId ?? profileId,
-        source: "browser",
-        url: location.href,
-        origin: location.origin,
-        topLevelSite: location.origin,
-        frameUrl: location.href,
-        area: storageArea(storage),
-        action,
-        key,
-        value
-      },
-      "*"
-    );
-  }
-
-  Storage.prototype.setItem = function setItem(key: string, value: string): void {
-    originalSetItem.call(this, key, value);
-    emit(this, "setItem", key, value);
-  };
-  Storage.prototype.removeItem = function removeItem(key: string): void {
-    originalRemoveItem.call(this, key);
-    emit(this, "removeItem", key, null);
-  };
-  Storage.prototype.clear = function clear(): void {
-    originalClear.call(this);
-    emit(this, "clear", null, null);
-  };
-  window.addEventListener("storage", (event) => {
-    const storage = event.storageArea === window.localStorage ? window.localStorage : window.sessionStorage;
-    emit(storage, event.key ? "setItem" : "clear", event.key, event.newValue);
-  });
-  [window.localStorage, window.sessionStorage].forEach((storage) => {
-    window.postMessage(
-      {
-        type: "omem-user-state:storage-changed",
-        profileId,
-        source: "browser",
-        url: location.href,
-        origin: location.origin,
-        topLevelSite: location.origin,
-        frameUrl: location.href,
-        area: storageArea(storage),
-        action: "snapshot",
-        snapshot: snapshot(storage)
-      },
-      "*"
-    );
-  });
-}
-
-function applyWebStorageState(
-  operationId: string,
-  applyMode: "clear-then-apply" | "patch-only",
-  localStorageState: Record<string, string>,
-  sessionStorageByTab: Record<string, Record<string, string>>
-): void {
-  function applyTargetStorage(
-    storage: Storage,
-    nextValues: Record<string, string>,
-    mode: "clear-then-apply" | "patch-only"
-  ): void {
-    if (mode === "clear-then-apply") {
-      storage.clear();
-    }
-    Object.entries(nextValues).forEach(([key, value]) => storage.setItem(key, value));
-  }
-
-  const stateKey = "__omemUserStateHook";
-  const windowState = window as unknown as Record<string, { applyingOperationId?: string } | undefined>;
-  windowState[stateKey] = { ...windowState[stateKey], applyingOperationId: operationId };
-  try {
-    applyTargetStorage(window.localStorage, localStorageState, applyMode);
-    applyTargetStorage(window.sessionStorage, Object.values(sessionStorageByTab)[0] ?? {}, applyMode);
-  } finally {
-    windowState[stateKey] = { ...windowState[stateKey], applyingOperationId: undefined };
-  }
+function upsert(profiles: UserStateProfile[], profile: UserStateProfile): UserStateProfile[] {
+  return profiles.some((item) => item.id === profile.id)
+    ? profiles.map((item) => item.id === profile.id ? profile : item)
+    : [...profiles, profile];
 }
