@@ -6,21 +6,24 @@ import { type OmemConnection, resolveEndpoint } from "./connections";
 export class OmemError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly revision?: number
   ) {
     super(message);
     this.name = "OmemError";
   }
 }
 
-async function readError(response: Response): Promise<string> {
+async function readError(response: Response): Promise<OmemError> {
   const text = await response.text().catch(() => "");
+  let message = text || `${response.status} ${response.statusText}`;
+  let revision: number | undefined;
   try {
-    const body = JSON.parse(text) as { error?: string; message?: string };
-    return body.error || body.message || text;
-  } catch {
-    return text || `${response.status} ${response.statusText}`;
-  }
+    const body = JSON.parse(text);
+    message = body.error || body.message || message;
+    revision = body.revision;
+  } catch { /* 代理也可能返回纯文本错误。 */ }
+  return new OmemError(response.status === 401 ? "登录已失效：重新连接这一项" : message, response.status, revision);
 }
 
 export async function omemRequest<T>(
@@ -46,10 +49,7 @@ export async function omemRequest<T>(
     if ((error as Error).name === "TimeoutError") throw new OmemError("omem 没有响应（超时）", 0);
     throw new OmemError(`连不上 omem：${(error as Error).message}。确认它在运行、地址正确`, 0);
   }
-  if (!response.ok) {
-    const message = await readError(response);
-    throw new OmemError(response.status === 401 ? "登录已失效：重新连接这一项" : message, response.status);
-  }
+  if (!response.ok) throw await readError(response);
   return (await response.json()) as T;
 }
 
