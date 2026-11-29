@@ -192,6 +192,13 @@
 - **浏览器存储**。在 Chromium 中运行 `pnpm --filter omem-chrome run test:e2e -- e2e/mock-sync.e2e.test.ts`，7 项通过。用真实 IndexedDB 和 Web Locks 验证连接、转发设备和登录凭据隔离，以及本地并发保存和发布。
 - **请求与订阅**。浏览器用例用可控的 HTTP 应答复现断网、403、409 和提议处理。`pnpm --filter omem-chrome run check` 的 261 项单测通过，涵盖 SSE 鉴权、分块和取消。宿主的 `test/mocks-*.test.ts` 共 47 项通过。
 
+### 按场景在页面钩子与 CDP 执行 Mock 集
+
+- **真实页面**。无头测试 Chromium 使用独立配置，连接本地 omem 和回环测试站。两条路径均验证切场景、透传补丁、补丁失败、脚本、延迟、断网、流程记值、标签页覆盖、复现链接和关闭总开关。录制读到页面实际看到的正文。
+- **回归命令**。`pnpm --filter omem-chrome run test:e2e e2e/mock-sets.e2e.test.ts e2e/mock-sync.e2e.test.ts e2e/popup-mock.e2e.test.ts e2e/record.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/user-state-login.e2e.test.ts`，7 文件 25 项通过。测试只使用缓存的 Playwright Chromium 和假 ACP。
+- **单元与构建**。`pnpm --filter omem-chrome run check`，40 文件 291 项通过，扩展类型和构建通过。运行 `npm run typecheck` 及宿主的 Mock 契约、schema 和六个共用测试文件，8 文件 102 项通过。
+- **界面边界**。现有 popup 的手工规则仍由旧路径匹配。新的侧边栏、面板编辑器和 popup 开关另行接入。复现链接和版本冲突的处理见[执行与对接说明](../mock-sets/design.md)。
+
 ## 发现问题
 
 - `@types/chrome` 中 `chrome.devtools.network.getHAR()` 仍表现为旧回调签名，官方文档已显示 Promise 形式；当前实现使用局部类型适配。
