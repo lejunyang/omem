@@ -9,14 +9,16 @@ import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { browserBridge, browserId, webUrl, writeMethods } from "./browser-bridge.ts";
+import { normalizeReplayResult, replayProgressSchema } from "./browser-replay.ts";
 
 export const judgeSchema = z.object({
   browserId, runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
   method: z.enum(["GET", "HEAD", ...writeMethods]), url: webUrl, presence: z.boolean(),
   body: z.string().max(65536).optional(), bodyTruncated: z.boolean().optional(), contentType: z.string().max(256).optional(),
-  progress: z.object({ stoppedAt: z.string().max(128), steps: z.array(z.object({
+  progress: z.union([replayProgressSchema, z.object({ stoppedAt: z.string().max(128), steps: z.array(z.object({
     id: z.string().max(128), ok: z.boolean(), data: z.unknown().optional(),
-  })).max(100) }).optional(),
+  })).max(100) })]).optional(),
+  skill: z.string().max(48).optional(),
   page: z.object({ url: webUrl, title: z.string().max(500).optional() }).optional(),
 });
 const ownerContext = (app: App): ToolContext => ({ app, runId: null, role: "assistant", userId: OWNER, spaceId: "personal", spaces: null, actor: "agent", tools: null });
@@ -45,10 +47,13 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   if ((req.taskId || req.runId) && !job)
     return finish({ decision: "deny", reason: "default", message: "任务已失效，请停止操作" });
   if (req.method === "GET" || req.method === "HEAD") return finish({ decision: "allow", reason: "default" });
+  if (job?.task.kind === "replay" && !req.taskId) return finish({ decision: "deny", reason: "default", message: "回放的写请求需要带原 taskId" });
+  if (job?.task.kind === "replay") normalizeReplayResult(job.task, { ok: false, result: { ...req.progress, reason: "pending" } });
   const page = req.page ? new URL(req.page.url) : null;
   const requestKey = digest([req.browserId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, req.body]);
   const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req), bodyTruncated: req.bodyTruncated },
     { page: page ? page.origin + page.pathname : "", browser: { browserId: req.browserId, present, requestKey, askId: req.askId,
+      skill: job?.task.kind === "replay" ? job.task.skill : undefined,
       expiresAt: job?.task.expiresAt ?? Date.now() + app.config.browserBridge.timeoutSeconds * 1000 } });
   if (job) {
     if (!bridge.claimed(req.browserId, job.task.taskId)) {

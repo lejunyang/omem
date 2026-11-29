@@ -7,6 +7,7 @@ import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
+import { normalizeReplayResult } from "./browser-replay.ts";
 
 export const writeMethods = ["POST", "PUT", "PATCH", "DELETE"] as const;
 export const webUrl = z.httpUrl().max(8192);
@@ -17,9 +18,9 @@ export const helloSchema = z.object({
   capabilities: z.array(z.string().min(1).max(64)).max(64),
 });
 export type BrowserInfo = z.infer<typeof helloSchema>;
-export type TaskKind = "tabs" | "read" | "act" | "fetch";
+export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay";
 export interface BrowserTask {
-  taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number;
+  taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number; skill?: string;
 }
 export type Cancel = { kind: "cancel"; runId: string; taskId: string };
 type Packet = BrowserTask | Cancel;
@@ -142,7 +143,7 @@ export class BrowserBridge {
     });
   }
 
-  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000): Promise<BrowserResult> {
+  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string): Promise<BrowserResult> {
     const browser = this.browsers.get(id);
     if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
@@ -152,9 +153,9 @@ export class BrowserBridge {
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
     const ms = expiresAt - Date.now();
     if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
-    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt };
+    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
-    audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host });
+    audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
       const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
       const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false };
@@ -171,7 +172,8 @@ export class BrowserBridge {
     job.cleanup.set(askId, cancel);
     const { taskId, runId } = job.task;
     if (this.heldResults.has(taskId)) return;
-    job.resolve({ ...limited({ ok: false, error: "在等本人批准", result: { ...progress, reason: "pending" } }), askId, taskId });
+    const value = { ok: false, error: "在等本人批准", result: { ...progress, reason: "pending" } };
+    job.resolve({ ...limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value), askId, taskId });
     // end() now delivers the outcome to browser_wait, even if the extension finishes first.
     const result = new Promise<BrowserResult>(resolve => { job.resolve = resolve; });
     this.heldResults.set(taskId, { runId, result });
@@ -189,7 +191,7 @@ export class BrowserBridge {
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
     if (!job?.claimed) throw new HttpError(409, "任务已失效，请丢弃结果");
-    this.end(job, limited(value));
+    this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value));
     return { ok: true };
   }
   private end(job: Job, value: BrowserResult) {
