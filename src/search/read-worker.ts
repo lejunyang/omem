@@ -3,8 +3,10 @@ import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
 import { MemoryIndex, setVectorIndex, vectorIndex, type VectorChange } from "./vectors.ts";
+import { registerBrowserUrlFunctions } from "./browser-context-query.ts";
 
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
+registerBrowserUrlFunctions(db);
 // Large spaces' matrices are kept as files next to the library: the next process reads them back.
 setVectorIndex(new MemoryIndex({ snapshotDir: join(dirname(process.argv[2]), "cache", "vectors") }));
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
@@ -34,6 +36,10 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => db.prepare(job.sql).all(...job.params));
+      else if (job.op === "browser-context") {
+        const { queryBrowserContext } = await import("./browser-context-worker.ts");
+        result = await queryBrowserContext(db, job);
+      }
       else if (job.op === "watch-origins") {
         const { watchRunSourceSpaces } = await import("../core/message-origins.ts");
         result = watchRunSourceSpaces({ db }, job.runId, job.granted);
