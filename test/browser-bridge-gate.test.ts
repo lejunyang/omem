@@ -40,6 +40,17 @@ it("读放行；规则按来源和顺序；不在场默认问，在场放行或�
   try { expect(await judge({ presence: true })).toMatchObject({ decision: "pending", reason: "default" }); }
   finally { clock.mockRestore(); }
 });
+it("正文截断只影响确实要读正文的那条规则", async () => {
+  const { app, judge } = fixture();
+  const match = { kind: "http" as const, host: "shop.example.test" };
+  saveOperationRules(app, [
+    { id: "preview", enabled: true, revision: 1, match: { ...match, pathRegex: "^/preview$" }, action: "allow" },
+    { id: "body", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.note", regex: ".+" } }, action: "deny" },
+  ]);
+  expect(await judge({ url: "https://shop.example.test/preview", bodyTruncated: true })).toMatchObject({ decision: "allow" });
+  expect(await judge({ bodyTruncated: true })).toMatchObject({ decision: "deny", message: expect.stringContaining("正文已截断") });
+});
+
 it("飞书公共域和配置的租户优先于放行；审计没有查询串和请求体", async () => {
   const { app, judge } = fixture();
   app.config.lark.knowledge.origin = "https://docs.example.test";
@@ -80,10 +91,12 @@ it("记住的规则只开给本人的浏览器、这个方法和路径", async (
 it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   const { app, bridge, judge } = fixture();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
-  const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "r1" }, "desk", "read", {}, 3);
+  bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:act"] });
+  const tool = bridge.send({ app, actor: "agent", tools: null, spaces: null, spaceId: "personal", runId: "r1" }, "desk", "act", { steps: [] }, 3);
   const { taskId } = (await bridge.poll("desk", false)).tasks[0]!;
-  const pending = await judge({ taskId, runId: "r1" });
-  expect(await tool).toMatchObject({ askId: pending.askId, ok: false });
+  const progress = { stoppedAt: "save", steps: [{ id: "edit", ok: true }] };
+  const pending = await judge({ taskId, runId: "r1", progress });
+  expect(await tool).toMatchObject({ askId: pending.askId, ok: false, result: { ...progress, reason: "pending" } });
   expect(await judge({ taskId, runId: "other" })).toMatchObject({ decision: "deny" });
   app.emit({ type: "run", runId: "r1", status: "cancelled" });
   expect(browserPending(app, "desk").pending).toHaveLength(0);

@@ -3,7 +3,7 @@ import type { ToolContext } from "../agents/tools.ts";
 import { cancelAsk } from "../agents/asks.ts";
 import { gateOperation, type Decision } from "../agents/command-gate.ts";
 import { browserRuleWatch, parsedBody } from "../agents/http-gate.ts";
-import { currentRules, digest, hostMatches, operationWho, ruleApplies } from "../agents/operation-policy.ts";
+import { digest } from "../agents/operation-policy.ts";
 import { audit } from "../auth/permissions.ts";
 import { browserLarkHost, excludedBrowserHosts, larkBrowserMessage } from "../channels/lark-host.ts";
 import type { App } from "../core/app.ts";
@@ -15,6 +15,9 @@ export const judgeSchema = z.object({
   browserId, runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
   method: z.enum(["GET", "HEAD", ...writeMethods]), url: webUrl, presence: z.boolean(),
   body: z.string().max(65536).optional(), bodyTruncated: z.boolean().optional(), contentType: z.string().max(256).optional(),
+  progress: z.object({ stoppedAt: z.string().max(128), steps: z.array(z.object({
+    id: z.string().max(128), ok: z.boolean(), data: z.unknown().optional(),
+  })).max(100) }).optional(),
   page: z.object({ url: webUrl, title: z.string().max(500).optional() }).optional(),
 });
 const ownerContext = (app: App): ToolContext => ({ app, runId: null, role: "assistant", userId: OWNER, spaceId: "personal", spaces: null, actor: "agent", tools: null });
@@ -46,13 +49,9 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   if (req.method === "GET" || req.method === "HEAD") return finish({ decision: "allow", reason: "default" });
   if (browserLarkHost(app, url.hostname) || (req.page && browserLarkHost(app, new URL(req.page.url).hostname)))
     return finish({ decision: "deny", reason: "rule", message: larkBrowserMessage });
-  if (req.bodyTruncated && currentRules(app).some(r => r.match.kind === "http" && r.match.body &&
-      (!r.match.source || r.match.source === "browser") && hostMatches(r.match.host, url.hostname) &&
-      (!r.match.methods || r.match.methods.some(m => m.toUpperCase() === req.method)) && ruleApplies(r, operationWho(ctx))))
-    return finish({ decision: "deny", reason: "rule", message: "正文已截断，无法完整核对这个站点的请求体规则" });
   const page = req.page ? new URL(req.page.url) : null;
   const requestKey = digest([req.browserId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, req.body]);
-  const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req) },
+  const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req), bodyTruncated: req.bodyTruncated },
     { page: page ? page.origin + page.pathname : "", browser: { browserId: req.browserId, present, requestKey, askId: req.askId,
       expiresAt: job?.task.expiresAt ?? Date.now() + app.config.browserBridge.timeoutSeconds * 1000 } });
   if (job) {
@@ -62,8 +61,7 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
     }
     if (decision.decision === "pending" && decision.askId) {
       const id = decision.askId;
-      job.cleanup.set(id, () => cancelAsk(app, id, "浏览器任务已结束"));
-      job.resolve({ ok: false, askId: id, error: "在等本人批准" });
+      bridge.hold(job, id, () => cancelAsk(app, id, "浏览器任务已结束"), req.progress);
     }
   }
   return finish(decision);
