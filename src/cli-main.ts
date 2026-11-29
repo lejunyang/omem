@@ -857,7 +857,7 @@ kb.command("discover")
     for (const e of r.errors) console.log(`  ${e}`);
   });
 kb.command("read")
-  .description("立即从已归入空间的知识库读一批（默认每晚的篇数），读到的交给整理")
+  .description("立即从已归入空间的知识库读一批（默认每晚的篇数）；读到的先存着，每晚按篇数交给整理，或用 digest 现在交")
   .option("--limit <n>", "读多少篇")
   .option("--kb <id>", "只读这一个知识库")
   .action(async (o) => {
@@ -867,6 +867,31 @@ kb.command("read")
     if (r.skipped) return console.log(r.skipped);
     for (const x of r.results) console.log(`《${x.name}》→ ${x.space}：读了 ${x.read}/${x.share}，已有 ${x.known}，不是文档 ${x.skipped}，失败 ${x.failed}${x.done ? "，读完了" : ""}${x.skippedBecause ? `，跳过：${x.skippedBecause}` : ""}${x.error ? `，出错：${x.error}` : ""}`);
     console.log(`共读 ${r.read} 篇`);
+  });
+kb.command("digest")
+  .description("把读到、还没整理的文档现在交给整理（要服务在运行才会执行整理）")
+  .option("--limit <n>", "交多少篇（默认全部）")
+  .option("--kb <id>", "只交这一个知识库的")
+  .action(async (o) => {
+    const app = open();
+    const k = await import("./channels/lark-knowledge.ts");
+    const r = await k.digestPending(app, { limit: o.limit ? Number(o.limit) : undefined, kb: o.kb });
+    console.log(`交给整理 ${r.handed} 篇${r.spaces.length ? `（${r.spaces.map((s) => `${s.space} ${s.handed}`).join("、")}）` : ""}，还有 ${r.left} 篇等着`);
+  });
+kb.command("failures <id>")
+  .description("一个知识库没读到的页面和原因；--retry 把它们重新排到队列最前")
+  .option("--retry", "重新排队，下一批读取时再试")
+  .option("--limit <n>", "列出多少条", "30")
+  .action(async (id, o) => {
+    const app = open();
+    const k = await import("./channels/lark-knowledge.ts");
+    if (o.retry) {
+      const r = await k.retryFailures(app, { kb: id });
+      return console.log(`重新排队 ${r.requeued} 个页面`);
+    }
+    const r = k.listFailures(app, id, { limit: Number(o.limit) });
+    console.log(`没读到 ${r.total} 个页面：${r.kinds.map((x) => `${x.label} ${x.count}`).join("；") || "无"}`);
+    for (const x of r.rows) console.log(`  ${x.title || x.url}  ${k.FAILURE_LABELS[x.kind]}${x.tries > 1 ? `（试过 ${x.tries} 次）` : ""}${x.queued ? "，已重新排队" : ""}${x.error ? `  ${x.error.slice(0, 120)}` : ""}`);
   });
 kb.command("map <id> <action>")
   .description("处理一个知识库：accept / map / create / ignore / later / reset / pause / resume / update")

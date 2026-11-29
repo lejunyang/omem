@@ -2611,6 +2611,21 @@ export const migrations: readonly string[] = [
    create index if not exists ci_watches_root on ci_watches(root_run_id);
    create index if not exists ci_watches_lineage on ci_watches(lineage, created_at);
    create index if not exists ci_watches_commit on ci_watches(repo, sha);`,
+  // Feishu knowledge bases (channels/lark-knowledge.ts): docs read and waiting to be handed to
+  // understanding (reading and digesting keep their own pace), and the pages a crawl could not read,
+  // one row each with the reason, until they are read. Both are this device's own reading.
+  `create table if not exists lark_kb_pending (
+     source_id text primary key, kb_id text not null, space_id text not null, read_at text not null
+   );
+   create index if not exists lark_kb_pending_kb on lark_kb_pending(kb_id, read_at);
+   create table if not exists lark_kb_failures (
+     space_id text not null, url text not null, part text not null default 'page',
+     kb_id text, crawl_id text, token text, title text not null default '',
+     kind text not null default 'other', error text not null default '',
+     tries integer not null default 1, at text not null, retry_at text,
+     primary key (space_id, url, part)
+   );
+   create index if not exists lark_kb_failures_kb on lark_kb_failures(kb_id, kind);`,
 ];
 
 export type Db = DatabaseSync;

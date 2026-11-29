@@ -504,12 +504,27 @@ export const peerCommands: Record<string, Command> = {
     run: async (app) => (await import("../channels/lark-knowledge.ts")).startDiscovery(app),
   },
   "lark-kb-read": {
-    description: "立即从已归入空间的飞书知识库读一批（只读）：limit 篇（默认每晚的篇数），kb 只读这一个知识库；在后台运行，结果看 lark-kb-list 的 reading",
+    description: "立即从已归入空间的飞书知识库读一批（只读）：limit 篇（默认每晚的篇数），kb 只读这一个知识库；在后台运行，结果看 lark-kb-list 的 reading。读到的先存着等整理（lark-kb-digest）",
     schema: z.object({ limit: z.number().int().min(1).max(500).optional(), kb: z.string().regex(/^[\w-]{1,80}$/).optional() }),
     run: async (app, a) => {
       const k = await import("../channels/lark-knowledge.ts");
       if (a.kb && k.getKb(app, a.kb)?.status !== "mapped") throw new HttpError(409, `知识库 ${a.kb} 还没有归入空间`);
       return k.startReading(app, a);
+    },
+  },
+  "lark-kb-digest": {
+    description: "把飞书知识库里读到、还没整理的文档现在交给整理（按空间排队的 ingest 运行）：默认全部，limit 限制篇数，kb 只交这一个知识库的",
+    schema: z.object({ limit: z.number().int().min(1).max(5000).optional(), kb: z.string().regex(/^[\w-]{1,80}$/).optional() }),
+    run: async (app, a) => (await import("../channels/lark-knowledge.ts")).digestPending(app, a),
+  },
+  "lark-kb-failures": {
+    description: "一个飞书知识库没读到的页面：按原因的数量和最近的若干条（标题、原因、试过几次）；retry: true 把它们重新排到队列最前，下一批读取时再试（kinds 只重试这些原因：login / permission / network / unknown / other / unsupported / gone）。不带 kb 且 retry 时重试所有已归入的知识库",
+    schema: z.object({ kb: z.string().regex(/^[\w-]{1,80}$/).optional(), retry: z.boolean().default(false), kinds: z.array(z.enum(["login", "permission", "unsupported", "gone", "network", "unknown", "other"])).max(7).optional(), limit: z.number().int().min(1).max(200).default(30) }),
+    run: async (app, a) => {
+      const k = await import("../channels/lark-knowledge.ts");
+      if (a.retry) return k.retryFailures(app, { kb: a.kb, kinds: a.kinds });
+      if (!a.kb) throw new HttpError(400, "列出没读到的页面要给 kb；所有知识库的数量看 lark-kb-list 的 progress.missing");
+      return k.listFailures(app, a.kb, { limit: a.limit });
     },
   },
   "lark-kb-map": {

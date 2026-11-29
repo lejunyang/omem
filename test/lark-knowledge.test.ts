@@ -5,7 +5,8 @@ import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { importLarkDocument } from "../src/channels/lark-docs.ts";
 import {
-  discoverKnowledgeBases, getKb, kbAction, listKnowledgeBases, notifyProposals, proposeMapping, readKnowledgeDaily, readsSince, setKbThrottleForTests, splitBudget, walkSample,
+  backfillFailures, digestPending, discoverKnowledgeBases, getKb, kbAction, knowledgeNightly, knowledgeOverview, listFailures, listKnowledgeBases, notifyProposals, pickForPace, proposeMapping,
+  readKnowledgeDaily, readsSince, retryFailures, setKbThrottleForTests, splitBudget, tickKnowledgePace, walkSample,
 } from "../src/channels/lark-knowledge.ts";
 import { getCrawl, listCrawls } from "../src/channels/lark-wiki.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -25,7 +26,7 @@ type Kb = { id: string; name: string; description?: string; type?: string };
  * A fake lark-cli with several knowledge bases: the listing (`+space-list`, paged or not), the
  * personal library, nodes by token (top-level ones have no parent), and docs fetched by node token.
  */
-function fakeLark(state: { kbs: Kb[]; nodes: Record<string, Node>; more?: boolean; noLibrary?: boolean; loggedIn?: boolean }) {
+function fakeLark(state: { kbs: Kb[]; nodes: Record<string, Node>; more?: boolean; noLibrary?: boolean; loggedIn?: boolean; fail?: Record<string, string> }) {
   const calls: string[][] = [];
   setLarkCliForTests(async (args) => {
     calls.push(args);
@@ -65,6 +66,7 @@ function fakeLark(state: { kbs: Kb[]; nodes: Record<string, Node>; more?: boolea
       const token = flag("--doc")!.split("/").pop()!;
       const n = state.nodes[token];
       if (!n) throw new Error("not found");
+      if (state.fail?.[token]) throw new Error(state.fail[token]);
       return { ok: true, data: { document: { document_id: `obj_${token}`, revision_id: 1, content: `<title>${n.title}</title>\n${n.title} 的正文，讲的是退款流程。` } } };
     }
     throw new Error(`unexpected ${args.join(" ")}`);
@@ -262,7 +264,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
   });
 });
 
-describe("feishu knowledge bases: nightly reading", () => {
+describe("feishu knowledge bases: reading and digesting", () => {
   it("splits the budget by priority, with fixed shares first", () => {
     const kb = (id: string, priority: "high" | "normal" | "low", dailyShare: number | null = null) => ({ id, priority, dailyShare });
     expect(Object.fromEntries(splitBudget([kb("l", "low"), kb("h", "high"), kb("n", "normal")], 30))).toEqual({ h: 15, n: 10, l: 5 });
@@ -272,7 +274,7 @@ describe("feishu knowledge bases: nightly reading", () => {
     expect(Object.fromEntries(splitBudget([kb("f", "normal", 50)], 10))).toEqual({ f: 10 });
   });
 
-  it("reads each knowledge base's share, passes over pages the space has, gives a finished one's share to the others and hands them to understanding", async () => {
+  it("reads each knowledge base's share, passes over pages the space has, gives a finished one's share to the others; what was read waits for the digest", async () => {
     const app = testApp();
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
@@ -295,22 +297,145 @@ describe("feishu knowledge bases: nightly reading", () => {
     expect(r.results.find((x) => x.kb === "kb-b")).toMatchObject({ read: 1, done: true });
     expect(all(app.db, "select id from sources where space_id = 'project-a' and kind = 'doc'")).toHaveLength(6);
     expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress).toMatchObject({ read: 5, known: 1 });
-    // Understanding: the usual ingest runs, one per space.
+    expect(readsSince(app, "2000-01-01")).toBe("从飞书知识库读了 6 篇（项目 A 5 篇、退款业务 1 篇）");
+    // Read, searchable, not handed to understanding yet.
+    expect(listRuns(app, { kind: "ingest" })).toHaveLength(0);
+    expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress.pending).toBe(5);
+    expect(knowledgeOverview(app).digest).toMatchObject({ pending: 6, budget: 30 });
+    // The nightly digest: its budget split across the knowledge bases, the usual ingest runs, one per space.
+    const night = await digestPending(app, { scheduled: true, limit: 4 });
+    expect(night).toMatchObject({ by: "nightly", handed: 4, left: 2 });
     const ingest = listRuns(app, { kind: "ingest" });
     expect(ingest.map((x) => x.spaceId).sort()).toEqual(["project-a", "refund"]);
     expect(String(ingest[0].input.note)).toMatch(/^飞书知识库/);
-    expect(readsSince(app, "2000-01-01")).toBe("从飞书知识库读了 6 篇（项目 A 5 篇、退款业务 1 篇）");
-    // While yesterday's material waits to be understood, the space is skipped.
-    const next = await readKnowledgeDaily(app, { limit: 6 });
-    expect(next.read).toBe(0);
-    expect(next.results.find((x) => x.kb === "kb-a")!.skippedBecause).toMatch(/还没整理完/);
-    // Once understood, the rest is read; a paused knowledge base is left alone.
-    run(app.db, "update runs set status = 'done' where kind = 'ingest'");
+    expect(ingest.reduce((n, x) => n + (x.input.sourceIds as string[]).length, 0)).toBe(4);
+    // Reading does not wait for understanding: the rest is read; a paused knowledge base is left alone.
     await kbAction(app, "kb-b", { action: "pause" });
-    const third = await readKnowledgeDaily(app, { limit: 6 });
-    expect(third.results.every((x) => x.kb === "kb-a")).toBe(true);
-    expect(third.read).toBe(2);
+    const next = await readKnowledgeDaily(app, { limit: 6 });
+    expect(next.results.every((x) => x.kb === "kb-a")).toBe(true);
+    expect(next.read).toBe(2);
     expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress.crawl).toMatchObject({ status: "done", queued: 0 });
+    // The digest does: a space whose earlier hand-over is still queued gets no more that night.
+    const waits = await digestPending(app, { scheduled: true });
+    expect(waits).toMatchObject({ handed: 0, left: 4, waiting: ["project-a"] });
+    // Asked for by the owner, everything goes, one knowledge base or all.
+    const asked = await kbAction(app, "kb-a", { action: "digest" });
+    expect("digest" in asked && asked.digest).toMatchObject({ by: "owner", handed: 4, left: 0 });
+    expect(one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n).toBe(0);
+    const handed = listRuns(app, { kind: "ingest" }).flatMap((x) => x.input.sourceIds as string[]);
+    expect(new Set(handed).size).toBe(8);
+  });
+
+  it("the nightly task reads a batch and hands the night's share to understanding; digestDocs 0 leaves it to the owner", async () => {
+    const app = testApp();
+    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 5) });
+    await discoverKnowledgeBases(app);
+    await kbAction(app, "kb-a", { action: "map", space: "project-a" });
+    app.config.lark.knowledge = { ...app.config.lark.knowledge, dailyDocs: 2 };
+    const first = await knowledgeNightly(app);
+    expect(first.read).toMatchObject({ read: 2 });
+    expect(first.digest).toMatchObject({ handed: 2, left: 0 });
+    run(app.db, "update runs set status = 'done' where kind = 'ingest'");
+    app.config.lark.knowledge = { ...app.config.lark.knowledge, digestDocs: 0 };
+    const second = await knowledgeNightly(app);
+    expect(second.read).toMatchObject({ read: 2 });
+    expect(second.digest).toMatchObject({ handed: 0, left: 2 });
+  });
+
+  it("steady reading: a few docs every few minutes, shared by what each has had; the nightly task then only digests", async () => {
+    const kb = (id: string, priority: "high" | "normal" | "low", dailyShare: number | null = null) => ({ id, priority, dailyShare });
+    // One doc goes to the least served for its weight; a fixed share is the most for a day.
+    expect(Object.fromEntries(pickForPace([kb("n", "normal"), kb("h", "high")], new Map(), 1))).toEqual({ h: 1 });
+    expect(Object.fromEntries(pickForPace([kb("n", "normal"), kb("h", "high")], new Map([["h", 3]]), 1))).toEqual({ n: 1 });
+    expect(Object.fromEntries(pickForPace([kb("n", "normal"), kb("h", "high")], new Map(), 5))).toEqual({ h: 3, n: 2 });
+    expect(Object.fromEntries(pickForPace([kb("f", "high", 1), kb("l", "low")], new Map([["f", 1]]), 2))).toEqual({ l: 2 });
+
+    const app = testApp();
+    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
+    fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }, { id: "kb-b", name: "退款小库" }], nodes: { ...docs("a", "kb-a", 6), ...docs("b", "kb-b", 1) } });
+    await discoverKnowledgeBases(app);
+    await kbAction(app, "kb-a", { action: "map", space: "project-a" });
+    await kbAction(app, "kb-b", { action: "map", space: "refund" });
+    const t0 = Date.now();
+    // Nightly mode: the ticker does nothing.
+    expect(await tickKnowledgePace(app, t0)).toBeNull();
+    app.config.lark.knowledge = { ...app.config.lark.knowledge, readMode: "steady", steady: { minutes: 5, docs: 2 } };
+    const first = await tickKnowledgePace(app, t0);
+    expect(first!.read).toBe(2);
+    expect(first!.results.map((x) => x.kb).sort()).toEqual(["kb-a", "kb-b"]);
+    // Not before the interval is over.
+    expect(await tickKnowledgePace(app, t0 + 60_000)).toBeNull();
+    // B is read to the end: its part goes to A.
+    const second = await tickKnowledgePace(app, t0 + 5 * 60_000);
+    expect(second!.read).toBe(2);
+    expect(second!.results.filter((x) => x.read).every((x) => x.kb === "kb-a")).toBe(true);
+    expect(listRuns(app, { kind: "ingest" })).toHaveLength(0);
+    // The nightly task reads nothing more and hands over what waits.
+    const night = await knowledgeNightly(app);
+    expect(night.read).toBeNull();
+    expect(night.digest).toMatchObject({ handed: 4, left: 0 });
+    expect(knowledgeOverview(app).reading.day).toBe(4);
+  });
+
+  it("keeps each page that could not be read with the reason until it is read, and queues them again when asked", async () => {
+    const app = testApp();
+    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const state = { kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 4), fail: { a1: "api unknown 3380004 No permission to operate on this document", a2: "something odd" } as Record<string, string> };
+    fakeLark(state);
+    await discoverKnowledgeBases(app);
+    await kbAction(app, "kb-a", { action: "map", space: "project-a" });
+    const r = await readKnowledgeDaily(app, { limit: 10 });
+    expect(r.results[0]).toMatchObject({ read: 2, failed: 2, done: true });
+    const kb = () => listKnowledgeBases(app).find((k) => k.id === "kb-a")!;
+    expect(kb().progress.missing).toEqual({ total: 2, queued: 0, retryable: 2, kinds: { permission: 1, other: 1 } });
+    const f = listFailures(app, "kb-a");
+    expect(f.total).toBe(2);
+    expect(f.rows.find((x) => x.title === "a 文档 1")).toMatchObject({ kind: "permission", tries: 1, queued: false, url: expect.stringContaining("/wiki/a1") });
+    expect(f.kinds.find((x) => x.kind === "permission")).toMatchObject({ label: "你没有阅读权限", count: 1, retry: true });
+    // One of them can be read now: both are queued again at the head, the finished crawl opens.
+    delete state.fail.a2;
+    const again = await kbAction(app, "kb-a", { action: "retry" });
+    expect("retry" in again && again.retry).toMatchObject({ requeued: 2 });
+    expect(kb().progress).toMatchObject({ missing: { total: 2, queued: 2 }, crawl: { status: "paused", queued: 2 } });
+    // Asked twice, nothing is queued twice.
+    expect((await retryFailures(app, {})).requeued).toBe(0);
+    const second = await readKnowledgeDaily(app, { limit: 10 });
+    expect(second.results[0]).toMatchObject({ read: 1, failed: 1, done: true });
+    expect(kb().progress.missing).toEqual({ total: 1, queued: 0, retryable: 1, kinds: { permission: 1 } });
+    expect(listFailures(app, "kb-a").rows[0]).toMatchObject({ title: "a 文档 1", tries: 2, queued: false });
+    expect(knowledgeOverview(app).missing).toEqual({ total: 1, queued: 0, retryable: 1 });
+    // Not read any more: nothing is owed.
+    await kbAction(app, "kb-a", { action: "ignore" });
+    expect(one<{ n: number }>(app.db, "select count(*) n from lark_kb_failures")!.n).toBe(0);
+  });
+
+  it("a lost login pauses the reading with the page still queued, and failures from before reasons were kept get their rows once", async () => {
+    const app = testApp();
+    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const state = { kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 3), fail: { a1: "authentication token_missing need_user_authorization" } as Record<string, string> };
+    fakeLark(state);
+    await discoverKnowledgeBases(app);
+    await kbAction(app, "kb-a", { action: "map", space: "project-a" });
+    const r = await readKnowledgeDaily(app, { limit: 10 });
+    expect(r.skipped).toMatch(/token_missing/);
+    const kb = () => listKnowledgeBases(app).find((k) => k.id === "kb-a")!;
+    expect(kb().progress).toMatchObject({ read: 1, missing: null, crawl: { status: "paused", queued: 2 } });
+    expect(kb().progress.crawl!.halted).toMatch(/token_missing/);
+    // An old crawl: a page failed, was dropped from the queue, and only the crawl's error list says why.
+    state.fail = { a1: "api unknown 3380004 No permission to operate on this document" };
+    await readKnowledgeDaily(app, { limit: 10 });
+    expect(kb().progress.missing).toMatchObject({ total: 1 });
+    const id = kb().crawlId!;
+    run(app.db, "delete from lark_kb_failures");
+    const old = getCrawl(app, id);
+    delete old.tracked;
+    run(app.db, "update kv set value = ? where key = ?", JSON.stringify(old), "lark_wiki_crawl/" + id);
+    expect(backfillFailures(app)).toBe(1);
+    expect(listFailures(app, "kb-a").rows[0]).toMatchObject({ title: "a 文档 1", kind: "permission" });
+    expect(getCrawl(app, id).tracked).toBe(true);
+    expect(backfillFailures(app)).toBe(0);
   });
 
   it("gives every page of a knowledge base its initial level, and only-searchable pages are not digested", async () => {
@@ -320,6 +445,7 @@ describe("feishu knowledge bases: nightly reading", () => {
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-h", { action: "map", space: "archive", level: "reference" });
     await readKnowledgeDaily(app, { limit: 3 });
+    await digestPending(app);
     const rows = all<{ node_level: string; node_level_by: string }>(app.db, "select node_level, node_level_by from sources where space_id = 'archive'");
     expect(rows).toHaveLength(3);
     expect(rows.every((r) => r.node_level === "reference" && r.node_level_by === "owner")).toBe(true);
