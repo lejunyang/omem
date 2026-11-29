@@ -51,6 +51,28 @@
 
 失败统一返回 `{ ok: false, error: string }`。任务的 `paused`、`ruleStopped` 分开显示。`state` 取 `ok`、`missing`、`invalid`、`no_permission`、`offline`；`stateReason` 是可以直接展示的说明。时间字段是毫秒时间戳，`lastChange` 提供最近的变化前后，`baselineTruncated` 表明当前基线已截断。用 `ruleId` 可以链接到 omem 的规则页。
 
+## 页面里发来的消息（界面那一批加的）
+
+「选择」的「盯住这里」、「重新选一块」和页面上的标记是内容脚本，发不了上面那组（后台只认扩展页面）。另加一组只认扩展自己的内容脚本的消息（同样在 `watch-messages.ts`）：地址和标签页一律取 `sender.tab`，不信消息里带的；无痕窗口不认。读写任务的和上面那组进同一个队列。
+
+| `omem-watch:` 后缀 | 请求字段 | 结果 |
+| --- | --- | --- |
+| `prepare` | `element`（同 `create`）、`rawLength`（元素归一化前的可见字数） | `prepare: { count, max, blocked?, weak?, preview? }`。`blocked` 按 `offline` → `full` → `no_permission` → `unstable` 的顺序只报第一个；`weak` 是 `short`（归一化后不到 4 个字）或 `time`（原文有字、去掉时间后几乎没剩），用后台 `fingerprintWatchText` 的结果判断（`watch-view.ts` 的 `watchWeakness`）；`preview` 是归一化文字的前 120 字 |
+| `create-here` | `input`：`create` 的字段去掉 `url`、`tabId` | `task`；失败时带 `blocked`，页面按原因给出路 |
+| `relocate` | `id`、`element` | `task`。只认原页面（规范化地址相同）；换定位、重读基线，用同一 id 重新登记（规则不变），状态回到 `ok`、找不到的次数清零，立即补报一次 `ok` |
+| `open-side` | 可带 `focus`（任务 id）、`grant` | `opened`。打开侧边栏的「盯住」页；`focus` 定位到那一条，`grant` 让侧边栏给“授权这个站点”（页面里调不了 `permissions.request`）。请求写在 `chrome.storage.session` 的 `omem.watch.request`（`{ focus?, grantOrigin?, windowId, at }`，15 秒内有效） |
+| `open-admin` | 无 | `opened`。没连 omem 时从表单打开管理页 |
+
+另外 `omem-pick:start` 可带 `relocate: { id, label }`：进入「选择」后工具条上的按钮变成「换成这一块」，选好以后发 `relocate`。
+
+## 页面上的标记
+
+`src/background/watch-marks.ts` 决定在哪画：侧边栏的「盯住」页（常驻）连 `omem-watch:marks` 端口、发 `{ type: "omem-watch:marks-window", windowId }`，后台在这个窗口当前的网页上画；端口断了（侧边栏关了）就撤。管理页打开“侧边栏关着时也显示”（`omem.watch.overlay` 的 `always`，`shared/watch-overlay.ts`）后每个窗口当前的网页都画。只画有站点权限的网页、当前连接的任务，状态是没权限的不画；任务、连接、设置、站点权限变了，切了标签页、页面加载完都重画。页面脚本 `inject/watch-marks.js` 用 `markRegion` 画虚线框加胶囊（标签 + 状态点），元素找不到就不画、页面有变化时再找，不计入找不到的次数。标记标 `data-capture="hide"`，任何截图都不带；点胶囊发 `open-side` 带 `focus`。
+
+## 界面
+
+侧边栏「盯住」页（`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`）用 `list`（全部、带 `tabId` 各一次）分出“这一页上的”“别的页面”，收到 `omem-watch:changed` 重读；立刻看一次、暂停、改、删、高亮都走上面那组消息。“在页面上看”对别的页面的任务先开一个标签页、等加载完再 `highlight`。「这一页」（`use-here-watches.ts`）和 popup 用带 `tabId` 的 `list` 数本地任务，omem 的上下文接口返回的 `watches` 组里本地没有的再加上（`watch-view.ts` 的 `hereWatchCount`）。显示用的纯函数（状态、间隔、时间、按词比对、分组、角标）都在 `shared/watch-view.ts`。
+
 ## omem 对接
 
 `src/background/watch-omem.ts` 使用现有 Bearer 连接。它负责登记和对账、转换 ISO 8601 时间、解析列表的 `{ watches }`。检查状态 `ok`、`missing`、`invalid` 才上报。不变的内容只更新本地，每项相同状态的心跳 30 分钟至多一次；检查状态变化立即上报。完整 HTTP 约定见 [方案第五节](../../../../docs/v2/browser-extension.md#五盯住页面上的一块)。
