@@ -4,6 +4,7 @@ import type { BrowserCommand } from "vitest/node";
 import { startOmem, connectSidepanel } from "./omem-browser-commands.ts";
 import { extensionPage, readStore } from "./record-browser-commands.ts";
 import type { MockContent } from "../src/shared/mock-set.ts";
+import { HOOK_EVENT_SCRIPT, HOOK_EVENT_SCRIPT_RESULT } from "../src/shared/page-hook-protocol.ts";
 import type { MockMutation } from "../src/shared/mock-messages.ts";
 
 const content: MockContent = {
@@ -12,11 +13,14 @@ const content: MockContent = {
     { id: "patch", label: "改字段", patch: { n: 6 } }, { id: "slow", label: "慢", body: "slow", delayMs: 120 },
     { id: "script", label: "脚本", script: 'return { ...response, body: "scripted" }' },
     { id: "off", label: "断网", fail: true }, { id: "after", label: "提交后", body: { id: "{{chosen}}" } },
-  ] }, { id: "submit", label: "提交", match: { method: "POST", path: "/api/submit" }, variants: [{ id: "ok", label: "成功", body: {}, delayMs: 250 }] }],
+  ] }, { id: "submit", label: "提交", match: { method: "POST", path: "/api/submit" }, variants: [
+    { id: "ok", label: "成功", body: {}, delayMs: 250 },
+    { id: "async", label: "异步提交", script: 'await new Promise(r => setTimeout(r, 750)); return { ...response, body: "finished" };' },
+  ] }],
   dimensions: [], switches: [{ id: "empty", label: "空", variants: { items: "empty" } }],
   scenes: [{ id: "none", label: "没有订单", switches: ["empty"] }],
   flows: [{ id: "order", label: "订单", initial: "start", states: [
-    { id: "start", on: [{ interface: "submit", variant: "ok", goto: "done", remember: { chosen: "$.id" } }] },
+    { id: "start", on: ["ok", "async"].map(variant => ({ interface: "submit", variant, goto: "done", remember: { chosen: "$.id" } })) },
     { id: "done", variants: { items: "after" } },
   ] }],
 };
@@ -109,6 +113,37 @@ const runMockSets: BrowserCommand<[boolean], string[]> = async (ctx, cdp) => {
     });
     if (cancelled.join() !== "AbortError,AbortError,abort:0,timeout:0") throw new Error("取消或超时事件不符 " + cancelled);
     await page.waitForTimeout(350);
+    if (!cdp) {
+      await change({ kind: "override", setId: id, id: "submit", value: "async" });
+      // 桥发出脚本请求意味着上游正文已读完，用同一请求的实际回包核对取消顺序。
+      const order = await page.evaluate(async ([start, finish]) => {
+        const events: string[] = [];
+        const controller = new AbortController();
+        const reason = new Error("结束本次试用");
+        const lateReply = new Promise<void>(resolve => {
+          document.addEventListener(start, event => {
+            const request = JSON.parse((event as CustomEvent).detail);
+            const onReply = (event: Event) => {
+              const reply = JSON.parse((event as CustomEvent).detail);
+              if (reply.id !== request.id) return;
+              document.removeEventListener(finish, onReply);
+              events.push(reply.ok ? reply.result.body : "script-error");
+              resolve();
+            };
+            document.addEventListener(finish, onReply);
+            setTimeout(() => controller.abort(reason), 20);
+          }, { once: true });
+        });
+        await fetch("/api/submit?cancel=script", { method: "POST", body: '{"id":27}', signal: controller.signal })
+          .then(() => events.push("load"), error => events.push(error === reason ? "aborted" : "wrong-reason"));
+        await lateReply;
+        return events.join(",");
+      }, [HOOK_EVENT_SCRIPT, HOOK_EVENT_SCRIPT_RESULT]);
+      if (order !== "aborted,finished") throw new Error("脚本执行期间取消 fetch 的顺序不符 " + order);
+      const hits = (await command("hits") as { url: string; returned: boolean }[]).filter(h => h.url.endsWith("?cancel=script"));
+      if (hits.length !== 1 || hits[0].returned) throw new Error("迟到脚本回包改变了取消命中");
+      await change({ kind: "override", setId: id, id: "submit", value: null });
+    }
     const afterCancel = await command("state");
     const cancelHits = (await command("hits") as { url: string; returned: boolean }[]).filter(h => h.url.includes("cancel="));
     if (!cancelHits.length || cancelHits.some(h => h.returned) || afterCancel.state.selections[id]?.flows.order === "done" || afterCancel.state.remembered[id]?.chosen !== undefined) {
