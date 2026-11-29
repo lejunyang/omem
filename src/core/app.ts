@@ -15,7 +15,7 @@ export type AppEvent =
   | { type: "run-event"; runId: string; seq: number; event: { type: string; data: unknown; at: string } }
   | { type: "notification"; id: string; title: string; body: string; link?: string | null }
   | { type: "changed"; entity: "source" | "page" | "memory" | "item" | "card" | "space" | "requirement" | "code-task" | "rule" | "design" | "mock-set"; id: string; spaceId?: string }
-  | { type: "changed"; entity: "mock-proposal"; id: string; proposalId: string; spaceId: string; runId: string | null }
+  | { type: "changed"; entity: "mock-proposal"; id: string; proposalId: string; spaceId: string; runId: string | null; conversationId: string | null }
   | { type: "changed"; entity: "browser-watch"; id: string; spaceId: string; eventId: string }
   | { type: "ask"; id: string; status: string; conversationId: string | null }
   | { type: "conversation"; conversationId: string }

@@ -604,16 +604,23 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。每项含 space、repo、host、source，可带 pathPrefix 和 environment。repo 可为 null。先查 settings，无匹配时查 mock。主机越具体越优先，同级取最长匹配路径。并列候选一并返回，未知地址返回空数组。 |
 | `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 从 `settings.sites` 读取绑定。每项含 host，可带 pathPrefix、environment（dev、staging、prod）及 repo（仓库空间 id）。本人 PATCH `{settings:{sites:[…]}}` 替换整个站点数组，其他设置沿用原值。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
-| `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
-| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
-| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
+| `POST /api/mocks/assist` | 传 `{setId?,space?,fresh?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。`fresh:true` 新建这个人对这个集的当前对话，之后不带 fresh 的请求续接新的；旧对话保留。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
+| `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，每项含 id、setId、baseRevision、status、runId、conversationId、createdAt；取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
+| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId、conversationId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
 
-扩展可在调用 assist 前订阅 `GET /api/events`（SSE），用返回的 runId 识别本轮提议。事件只通知变化，预览按需读取。
+扩展可在调用 assist 前订阅 `GET /api/events`（SSE）。用对话 id 对，不要用 runId：提议的 `conversationId` 对应 assist 返回的 `conversationId`，后续轮或助手另起的运行也归到这个 Mock 对话。`runId` 只标识实际提交提议的运行；事件只通知变化，预览按需读取。
+
+| 新增字段 | 约定 |
+| --- | --- |
+| `assist.fresh` | 可选 boolean，缺省 false；true 新建当前对话。未指定集时本来就每次新建 |
+| `proposal.conversationId` | 列表概要、指定预览、接受/拒绝结果和提议工具返回均包含；没有对话来源时为 null |
+| 提议事件的 `conversationId` | 来自提议保存的对话 id；独立工作会话沿父链归到原 Mock 对话，最多查 32 层，不按集的首次对话猜测 |
+
 
 | 事件 | 客户端动作 |
 | --- | --- |
 | `changed`，entity 为 `mock-set` | id 是集 id，spaceId 是所属空间。刷新列表或当前集。 |
-| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId（可为 null）。按 id 和 proposalId 取详情，依据详情中的 status 显示或收起提议。 |
+| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId、conversationId（后两项可为 null）。按 id 和 proposalId 取详情，依据详情中的 status 显示或收起提议。 |
 | `changed`，entity 为 `space` | id 是空间 id。站点设置变更后，重新查询当前页面的归属。 |
 | `run`、`run-event`、`conversation` | 按各自的 runId 或 conversationId 更新对话。 |
 
@@ -646,7 +653,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 - **助手的工具**（分组 `mock`）：`list_mock_sets`、`read_mock_set`、`propose_mock_change` 和 `link_site`。仓库对得上时照常用读代码的工具。助手不直接改集，`propose_mock_change` 交的是一份改动（加一个变体、给维度加一个取值、加一个场景），带依据。
 - **本人看到的**：侧边栏里出现这份改动的差异，三个动作，“在这个标签页试试”（只改运行状态，页面刷新后立刻看到效果）、“存下来”（集多一个版本）、“不要”。试了不满意就接着说。
 
-样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续原会话，其他成员有各自的对话。
+样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续当前会话，其他成员有各自的对话；传 `fresh:true` 切到新会话，之后默认续接新的。集上首次绑定的 `conversationId` 保留作来源，每个人当前的对话由会话键选择，旧对话不删除。
 
 `mock_proposals` 保存在本机，记录预留或已有的集 id、空间、基础版本、改动、目标变更前的摘要、试套结果、运行、会话和处理状态。接受前可用 result 在本标签页试用。若集的 revision 已变化，宿主核对每项改动的目标并在新版重新试套。集、版本和提议的接受在一个事务中保存。
 
