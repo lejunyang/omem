@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { HOOK_RECORDING_SYNC } from "../src/shared/page-hook-protocol.ts";
 import type { PageHookApi } from "../src/shared/page-hook-protocol.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
@@ -55,9 +56,8 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     }
     response.setHeader("content-type", "application/json");
     const body = path === "/large" ? large : JSON.stringify({ path, amount: 300, token: "fixture-secret" });
-    // 首屏 XHR 在解析 HTML 时 send，响应稍后完成，让异步录制状态回包有机会赶在 loadend 前。
-    if (path.endsWith("-xhr") && path.startsWith("/boot-")) setTimeout(() => response.end(body), 200);
-    else response.end(body);
+    // 首屏 fetch / XHR 都立即响应，不能用服务端延迟掩盖状态握手竞态。
+    response.end(body);
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -69,9 +69,11 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
     await page.goto(origin);
     await page.waitForFunction(() => Boolean((window as unknown as { __omemPageHook?: unknown }).__omemPageHook));
+    const tabId = await ext.evaluate(async target => (await chrome.tabs.query({})).find(tab => tab.url === target)?.id ?? -1, `${origin}/`);
+    // 钩子已安装不等于状态已确认；明确等关闭回包，再检查零 clone。
+    await ext.evaluate(({ id, type }) => chrome.tabs.sendMessage(id, { type }), { id: tabId, type: HOOK_RECORDING_SYNC });
     await functions(page, "fetch", "/before");
     const beforeClones = await page.evaluate(() => (window as unknown as TestPage).cloneCount);
-    const tabId = await ext.evaluate(async target => (await chrome.tabs.query({})).find(tab => tab.url === target)?.id ?? -1, `${origin}/`);
     const started = await ext.evaluate(id => chrome.runtime.sendMessage({ type: "omem-record:start", goal: "响应体测试", tabId: id }), tabId);
     if (!started.ok) throw new Error(JSON.stringify(started));
     await functions(page, "fetch", "/json");
@@ -80,17 +82,18 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     const originalLargeLength = (await functions(page, "fetch", "/large")).length;
     const getRequests = () => readStore(ext, "requests") as Promise<RecordedRequest[]>;
     // 后台写库异步：等正文与 webRequest 的合并完成，再继续下一段时序。
-    const waitBody = async (path: string) => {
+    const waitRecord = async (path: string, body = true) => {
       let match: RecordedRequest | undefined;
       for (let i = 0; i < 100; i++) {
-        match = (await getRequests()).find(r => new URL(r.url).pathname === path && r.responseBody !== undefined);
+        match = (await getRequests()).find(r => new URL(r.url).pathname === path && (!body || (r.responseBody !== undefined && r.durationMs !== undefined)));
         if (match) return match;
         await page.waitForTimeout(50);
       }
-      throw new Error(`正文没有入库：${path}；${JSON.stringify(await getRequests())}`);
+      throw new Error(`请求${body ? "正文" : ""}没有入库：${path}；${JSON.stringify(await getRequests())}`);
     };
+    const waitBody = (path: string) => waitRecord(path);
     const json = await waitBody("/json"), xhr = await waitBody("/xhr"), big = await waitBody("/large");
-    const sse = (await getRequests()).find(r => r.url.endsWith("/sse"))!;
+    const sse = await waitRecord("/sse", false);
     const initiators = await page.evaluate(origin => {
       const hook = (window as unknown as { __omemPageHook: PageHookApi }).__omemPageHook;
       return { fetchInitiator: !!hook.initiator(`GET ${origin}/json`)?.stack?.length, xhrInitiator: !!hook.initiator(`GET ${origin}/xhr`)?.stack?.length };
@@ -123,23 +126,30 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     // ServiceWorker 域给出真正的运行状态，关闭调试目标未必终止执行。
     const versions: Array<{ versionId: string; scriptURL: string; runningStatus: string }> = [];
     cdp.on("ServiceWorker.workerVersionUpdated", event => versions.push(...event.versions));
-    await cdp.send("ServiceWorker.enable");
-    await page.waitForTimeout(200);
-    const version = versions.find(v => v.scriptURL === target.url);
-    if (!version) throw new Error("没有收到扩展 worker 版本");
-    // Playwright 会附着 worker；停止要等明确的 stopped 事件，再用下一条消息唤醒。
-    const stopped = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("worker 没有进入 stopped 状态")), 5000);
-      cdp.on("ServiceWorker.workerVersionUpdated", event => {
-        if (event.versions.some(v => v.versionId === version.versionId && v.runningStatus === "stopped")) {
-          clearTimeout(timer); resolve();
-        }
+    // 版本发现和 stopped / running 都等事件；固定睡眠会在慢机器上错过版本或重启完成。
+    const waitVersion = (predicate: (version: typeof versions[number]) => boolean, label: string, from = 0) =>
+      new Promise<typeof versions[number]>((resolve, reject) => {
+        const check = () => {
+          const match = versions.slice(from).find(predicate);
+          if (!match) return;
+          clearTimeout(timer); cdp.off("ServiceWorker.workerVersionUpdated", check); resolve(match);
+        };
+        const timer = setTimeout(() => {
+          cdp.off("ServiceWorker.workerVersionUpdated", check); reject(new Error(label));
+        }, 5000);
+        cdp.on("ServiceWorker.workerVersionUpdated", check);
+        check();
       });
-    });
+    const discovered = waitVersion(v => v.scriptURL === target.url && v.runningStatus === "running", "没有收到扩展 worker 版本");
+    await cdp.send("ServiceWorker.enable");
+    const version = await discovered;
+    const stopped = waitVersion(v => v.versionId === version.versionId && v.runningStatus === "stopped", "worker 没有进入 stopped 状态", versions.length);
     await cdp.send("ServiceWorker.stopWorker", { versionId: version.versionId });
     await stopped;
-    await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:state" }));
+    const restarted = waitVersion(v => v.versionId === version.versionId && v.runningStatus === "running", "worker 没有重新运行", versions.length);
+    // 第一条页面请求直接唤醒 worker，不能先发状态消息替它完成恢复。
     await functions(page, "fetch", "/worker");
+    await restarted;
     const workerBody = (await waitBody("/worker")).responseBody!;
     // Chrome 可复用同一版本的 targetId，以 stopped → running 的事件验证执行实例重启。
     const stoppedIndex = versions.findIndex(v => v.versionId === version.versionId && v.runningStatus === "stopped");
@@ -162,7 +172,7 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     const result: BodyScenarioResult = { beforeClones, afterStopClones, json, xhr, sse, large: big, originalLargeLength, bodies: session.bodies ?? 0, requests: all.length,
       mockedFetch, mockedXhr, mocked, navigationBody, navigationBootstrapBody, navigationBootstrapXhrBody, childBootstrapBody, childBootstrapXhrBody, childBody, resumeBody, workerBody, workerRestarted, attachedTabs: status.attachedTabs.length, ...initiators };
     if (process.env.OMEM_ARTIFACTS) {
-      const directory = join(process.env.OMEM_ARTIFACTS, "T3");
+      const directory = join(process.env.OMEM_ARTIFACTS, "T2");
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, "录制响应体样本.json"), JSON.stringify(result, null, 2));
     }

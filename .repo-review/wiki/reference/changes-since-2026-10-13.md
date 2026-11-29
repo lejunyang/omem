@@ -3,6 +3,7 @@
 - **修复**：fetch 在新文档状态待确认时也保留正文。fetch / XHR 共用握手队列和录制区间筛选，确认开启才上报，关闭、超时和停止统一清理。
 - **上限**：队列合计最多 128 项、等待五秒。fetch 每份预留现有 512 KiB 读取上限，预算合计 4 MiB，最多八份；立即限量读克隆并暂存最多 32K 字符，避免未读 tee 随原响应消费持续积压。XHR 只保留引用和监听。确认关闭后不再 clone。
 - **入口**：从 `chrome/src/inject/hook-bodies.ts` 的共用队列读起，边界测试在 `hook-bodies.test.ts`。已开页面的开始消息等桥同步完成；新标签页首屏走同一握手；worker 先恢复持久状态再处理第一条请求。浏览器回归记录见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
+- **验证**：无头 Chromium 录制文件连续十次通过，每次 2 项；共用钩子和登录态五文件 17 项通过。驱动等待关闭回包、请求合并和 worker 状态事件；worker 恢复由第一条页面请求触发。驱动在 `chrome/e2e/record-body-browser-commands.ts`，`chrome/scripts/run-e2e.mjs` 支持从仓库根调用。
 
 ## Chrome 录制补采开关回包前发出的首屏 XHR（2026-11-29）
 
