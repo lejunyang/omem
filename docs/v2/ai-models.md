@@ -44,6 +44,31 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 目录条目的 `quota` 声明只读命令、参数和字段路径，`quota-command.ts` 将输出映射为带 `model` / `models` 的 `QuotaWindow`，接入既有 `quotaAvoid`。模型名单来自目录，运行时不按后端名或模型名分支。声明同样供受信任插件使用，读取继承账号环境、账号沙箱和网络策略，限 20 秒、1 MiB；失败保留上次窗口和错误。只在提供方报出每日窗口的模型上使用额度避让。
 
+## 按后端选择自身完全访问
+
+`agents.backendFullAccess: string[]` 保存后端的 source。列出的 ACP 后端在本人和成员的可写运行（`allowWrites: true`）中，选择它自身的完全访问模式，运行状态沿用“完全访问”。同 source 的后端别名同样适用。
+
+| 运行 | 新设置是否生效 |
+| --- | --- |
+| 本人或成员的可写 ACP 运行 | 生效 |
+| 未列入 source 名单的后端 | 保持原模式 |
+| 访客、影子、复盘对比、只读检查和评审 | 保持原模式 |
+| 没有 ACP 权限模式的后端 | 保持原方式 |
+
+`prepareRun` 先按现有规则计算 omem 的沙箱、可写范围及工具权限，再选择后端模式；新设置只改变传给 ACP 的完全访问标记。`acpWritable`、命令审批、操作规则和工具令牌保持原值。
+
+ACP 优先选择 `configOptions` 中 category 为 `mode` 的选项，旧式后端仍用 `session.modes`；两者共用 `pickMode` 别名。没有对应模式时保留角色模式，并在状态中说明后端没有完全访问模式。
+
+**界面字段**：提供每个 source 的“后端自身完全访问”开关，保存完整 `agents.backendFullAccess` 数组，`[]` 关闭全部。该字段属于安全设置，仅本人可修改；可从 `GET /api/settings?section=security` 读取，仍经 `PUT /api/settings` 保存。说明文字应区分后端自身审批与 omem 的审批规则。
+
+### TraeX 权限模式核对（2026-11-30）
+
+0.216.0 的 ACP 同时提供 session modes 和 category=mode 配置：`default`（Workspace Edit）、`plan`（Plan）、`auto`（Auto）、`bypass_permissions`（Full Access）。实际调用 `session/set_config_option` 切到 `bypass_permissions` 成功，再切模型后仍保持此模式。
+
+本机用 `sandbox_mode="read-only"` 和 `approval_policy="on-request"` 启动 ACP，再切到 `plan`，发起只读 `curl -I https://example.com`。第一次因网络受限失败，后端随后对联网重试发起自身自动审批，批准后返回 200；这说明只读用途仍可能触发它自己的审批。
+
+ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox read-only` 与 `--ask-for-approval never` 的启动参数组合，但它们不是这次会话提供的权限模式。只读运行继续现有选择，本设置不把它们改成完全访问。
+
 ## API key 与提供方
 
 `config.ai.providers`：编号、名称、类型、接口地址（可选）、要生成的后端；第三方的 key 另有 Anthropic 格式地址（`anthropicUrl`）和后端可用的模型（`models`，第一个是默认；旧设置的单个 `model` 当作只有它一个）。key 不进 config.json，存在 `secrets/ai-keys.json`（权限 600，不随快照和拉取同步），网页只拿到后 4 位（`src/core/ai-keys.ts`）。删掉提供方时一起删掉它的 key。

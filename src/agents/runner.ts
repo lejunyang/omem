@@ -29,7 +29,7 @@ import { runBackend } from "./dispatch.ts";
 import { backgroundTurn } from "./background-sessions.ts";
 import { backendAvailable } from "./availability.ts";
 import { NetworkUnavailableError, networkReason, refreshForRun } from "./network-policy.ts";
-import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil } from "./capacity.ts";
+import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
 import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
@@ -668,6 +668,8 @@ export function prepareRun(
   const accessMode = runAccess(reconciling ? "per-role" : app.config.agents.fullAccess, {
     owner: userId === OWNER && !input.shadow && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead, guest: guestTurn, box: isolation.box, allowWrites, legacyFull,
   });
+  const acpBackend = profile.transport === "acp" || (profile.transport === "doubao-cli" && doubaoFeatures(profile).acp);
+  const backendFull = acpBackend && allowWrites && !guestTurn && !input.shadow && app.config.agents.backendFullAccess.includes(sourceOf(profile));
   const memorySpaces = spacesWithCapability(app, userId, "memories.view");
   const guide = spaceGuide(app, space.id).trim();
   // A coding run (a round, its reviews and helpers) also gets what its repositories say about themselves.
@@ -739,6 +741,7 @@ export function prepareRun(
     isolation,
     workspace,
     ...accessMode,
+    fullAccess: accessMode.fullAccess || backendFull,
     profile,
     capabilities,
     tools,

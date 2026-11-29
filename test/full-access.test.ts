@@ -7,9 +7,11 @@ import { claudeArgs, codexArgs } from "../src/agents/cli.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
 import { getRule, saveRule } from "../src/rules/store.ts";
-import { OWNER } from "../src/core/users.ts";
+import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 import { prepareRun } from "../src/agents/runner.ts";
+import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
+import { aiUsageText } from "../src/agents/types.ts";
 import { roleOverlay, setRoleFullAccess, updateRoleMeta } from "../src/agents/builtin-roles.ts";
 
 describe("完全访问", () => {
@@ -124,4 +126,72 @@ it("uses the prepared global mode on an unboxed fake ACP", async () => {
       } finally { handle.close(); }
     }
   } finally { app.db.close(); }
+});
+
+
+it("enables only the selected ACP backend's mode for writable owner/member runs", async () => {
+  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  const profile = agentProfileSchema.parse({ id: "alias", source: "sample", transport: "acp", command: process.execPath,
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_LEGACY: "1" } });
+  type Input = Partial<Parameters<typeof prepareRun>[1]>;
+  try {
+    createSpace(app, { id: "project", name: "项目 A" });
+    createUser(app, { id: "member", name: "小林" }); addMember(app, "project", "member");
+    const cases: [Input, boolean][] = [
+      [{}, true],
+      [{ userId: "member", spaceId: "project" }, true],
+      [{ actor: { role: "summarizer" } }, false],
+      [{ actor: { role: "guest" } }, false],
+      [{ guestTurn: true }, false],
+      [{ shadow: { parentRunId: null } }, false],
+      [{ replay: { view: {}, tools: [] } }, false],
+      [{ reviewCheck: true }, false],
+      [{ reviewLead: true }, false],
+      [{ investigationTools: [] }, false],
+      [{ itemTakeoverRead: true }, false],
+      [{ boardAccess: "read" }, false],
+      [{ profile: { ...profile, source: "other" } }, false],
+      [{ profile: { ...profile, transport: "codex-cli" } }, false],
+    ];
+    for (const [input, expected] of cases) {
+      const prep = () => prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null, ...input });
+      app.config.agents.backendFullAccess = [];
+      const before = prep();
+      app.config.agents.backendFullAccess = ["sample"];
+      const after = prep();
+      try {
+        expect(before.fullAccess).toBe(false);
+        expect(after.fullAccess, JSON.stringify(input)).toBe(expected);
+        expect(after.acpWritable).toBe(before.acpWritable);
+        expect(after.allowWrites).toBe(before.allowWrites);
+        expect(after.doubaoPermission).toBe(before.doubaoPermission);
+        expect(after.tools).toEqual(before.tools);
+        expect(after.workspace).toEqual(before.workspace);
+        expect(after.isolation.box?.readOnly).toBe(before.isolation.box?.readOnly);
+        const context = (token: string) => {
+          const c = toolContextForToken(app, token)!;
+          return { spaces: c.spaces, writable: c.writable, tools: c.tools, shadow: c.shadow, userId: c.userId };
+        };
+        expect(context(after.token)).toEqual(context(before.token));
+      } finally { revokeToolToken(before.token); revokeToolToken(after.token); }
+    }
+    const prepared = prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null });
+    const handle = await openAcp(profile, { cwd: process.cwd(), modes: prepared.modes, fullAccess: prepared.fullAccess, acpWritable: prepared.acpWritable });
+    try {
+      expect(JSON.parse((await handle.prompt("check", () => {})).text).mode).toBe("yolo");
+      expect(aiUsageText(profile, prepared.fullAccess ? "完全访问" : undefined)).toContain("完全访问");
+    } finally { handle.close(); revokeToolToken(prepared.token); }
+  } finally { app.db.close(); }
+});
+
+it("selects permission config options when the backend offers no session modes", async () => {
+  const profile = agentProfileSchema.parse({ id: "config-mode", transport: "acp", command: process.execPath,
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_CONFIG_MODE: "1" } });
+  for (const fullAccess of [false, true]) {
+    const handle = await openAcp(profile, { cwd: process.cwd(), modes: ["read-only"], fullAccess });
+    try {
+      const result = JSON.parse((await handle.prompt("check", () => {})).text);
+      expect(result.mode).toBe(fullAccess ? "bypass_permissions" : "read-only");
+    } finally { handle.close(); }
+  }
 });

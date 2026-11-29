@@ -555,22 +555,29 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     }
     touch();
     // Permission mode: prefer the role's choice when the agent offers it.
-    const modes = session.modes?.availableModes ?? [];
-    const full = opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes.map((m) => m.id)) : undefined;
-    if (opts.fullAccess && !opts.probe && !taken) emit({ type: "status", text: full ? `完全访问：${full}（${opts.ownSandbox || accountOf(profile) ? "后端自己的沙箱和审批关了，边界是 omem 的沙箱" : "命令不进沙箱、不审批"}）` : "这个后端没有完全访问模式，仍按沙箱和审批运行" });
+    let options = session.configOptions ?? [];
+    const modeOption = options.find(o => o.category === "mode");
+    const modes = modeOption ? optionValues(modeOption) : (session.modes?.availableModes ?? []).map(m => m.id);
+    const currentMode = modeOption?.currentValue ?? session.modes?.currentModeId;
+    const full = opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes) : undefined;
+    if (opts.fullAccess && !opts.probe && !taken) emit({ type: "status", text: full ? `完全访问：${full}（后端自己的审批已关闭，omem 的权限和操作规则照常生效）` : "这个后端没有完全访问模式，仍按沙箱和审批运行" });
     // Claude Code's auto mode checks each action on Anthropic's servers: on a third party's key that check
     // is unreachable and every action needing it is refused ("Classifier unavailable"). Ask as default does.
-    const picked = full ?? pickMode(opts.modes ?? [], modes.map((m) => m.id));
-    const noAuto = !!profile.keyModels && (picked ?? session.modes?.currentModeId) === "auto";
-    const wanted = noAuto ? pickMode(["default"], modes.map((m) => m.id)) ?? picked : picked;
-    if (wanted && session.modes?.currentModeId !== wanted) await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
-    let options = session.configOptions ?? [];
+    const picked = full ?? pickMode(opts.modes ?? [], modes);
+    const noAuto = !!profile.keyModels && (picked ?? currentMode) === "auto";
+    const wanted = noAuto ? pickMode(["default"], modes) ?? picked : picked;
+    if (wanted && currentMode !== wanted) {
+      if (modeOption) {
+        const reply = await Promise.race([connection.setSessionConfigOption({ sessionId, configId: modeOption.id, value: wanted }), failed]);
+        options = reply.configOptions ?? options;
+      } else await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
+    }
     const agentName = init.agentInfo?.name ?? profile.command;
     if (opts.probe) {
       const effortsByModel = await probeEfforts(connection, sessionId, options, failed);
       const probe = {
         agent: `${init.agentInfo?.name ?? profile.command} ${init.agentInfo?.version ?? ""}`.trim(),
-        modes: modes.map((m) => m.id),
+        modes,
         options: [
           ...options.map((o) => ({ id: o.id, category: (o as { category?: string }).category ?? null, current: (o as { currentValue?: string }).currentValue ?? null, values: optionValues(o) })),
           ...(!options.some(isModelOption) && session.models?.availableModels?.length
@@ -967,7 +974,7 @@ const MODE_ALIASES: Record<string, string[]> = {
   default: ["default", "normal", "code"],
   acceptEdits: ["acceptEdits", "accept-edits", "auto_edit", "autoEdit", "auto-edit"],
   auto: ["auto", "agent", "act"],
-  // No sandbox and no approvals; only when the owner turned on 完全访问 for the run.
+  // The backend's full-access mode, selected by the host for this run.
   "full-access": ["agent-full-access", "full-access", "bypassPermissions", "bypass_permissions", "danger-full-access", "yolo"],
 };
 export function pickMode(wanted: string[], available: string[]) {
