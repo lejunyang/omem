@@ -49,7 +49,9 @@ export function contextForBinding(app: App, instance: SituationInstance) {
 export function bindSituationChat(app: App, instance: SituationInstance, chatId: string, name: string, runId: string) {
   const fresh = requireInstance(app, instance.userId, instance.id);
   const context = contextForBinding(app, fresh);
-  run(app.db, "update situation_instances set chat_id=? where id=?", chatId, fresh.id);
+  run(app.db, `update situation_instances set chat_id=?,quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
+    coalesce((select create_ms/1000.0 from lark_messages where chat_id=? and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),
+    'unixepoch','+' || ? || ' days') end where id=?`, chatId, context.knobs.quietDays ?? null, chatId, context.knobs.quietDays ?? null, fresh.id);
   updateThread(app, fresh.conversationId, { settings: { lark: larkScopeOf(context, chatId) } });
   if (fresh.chatId !== chatId) {
     const action = fresh.chatId ? `把这一次的群从 ${fresh.chatId} 换成` : "绑定这一次的群";

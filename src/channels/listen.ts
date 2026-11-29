@@ -1,3 +1,4 @@
+import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import type { App } from "../core/app.ts";
@@ -31,6 +32,8 @@ export type ListenKnobs = {
   maxPerDay?: number;
   windowMinutes?: number;
   instanceKey?: "chat";
+  endWhen?: Condition;
+  quietDays?: number;
   /** addressed: only messages for the owner or the bot; relevant: what the screening finds related to the brief; all: everything. */
   listen: "addressed" | "relevant" | "all";
   /** Only messages matching this (a regular expression), before any screening. */
@@ -279,6 +282,12 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
       const value = knobs[key];
       if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > maximum)) throw new HttpError(400, `${key} 应为 1–${maximum} 的整数`);
     }
+    if (knobs.endWhen !== undefined) {
+      const result = conditionSchema.safeParse(knobs.endWhen);
+      if (!result.success) throw new HttpError(400, "endWhen 需要有效的规则条件");
+      knobs.endWhen = result.data;
+    }
+    if (knobs.quietDays !== undefined && (!Number.isInteger(knobs.quietDays) || knobs.quietDays < 1 || knobs.quietDays > 365)) throw new HttpError(400, "quietDays 应为 1–365 的整数");
     if (knobs.instanceKey !== undefined && knobs.instanceKey !== "chat") throw new HttpError(400, "instanceKey 只能设为 chat");
   }
   if (knobs.pattern) {
@@ -332,6 +341,11 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const ctx = getContext(app, id)!;
   if (kind !== "default" && kind !== "situation") ensureConversation(app, ctx);
   indexChats(app, [...new Set([...(prev?.chats ?? []), ...chats])]);
+  if (kind === "situation" && input.knobs && "quietDays" in input.knobs) {
+    run(app.db, `update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
+      coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instances.chat_id and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),
+      'unixepoch','+' || ? || ' days') end where context_id=? and status='active'`, knobs.quietDays ?? null, knobs.quietDays ?? null, id);
+  }
   return getContext(app, id)!;
 }
 
