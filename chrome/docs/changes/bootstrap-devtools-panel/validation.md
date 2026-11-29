@@ -274,3 +274,13 @@
 - **worker 恢复**：测试驱动用 ServiceWorker 域停止扩展 worker，等 `stopped` 事件后以消息重新唤醒，收到 `running` 后原页面继续录；IndexedDB 请求和计数保留。
 - **产物**：`T2/录制响应体样本.json`、`e2e-results.json`、`e2e.log`、`unit-results.json`、`unit.log` 和 `chrome-check.log`，随交办交付。新 e2e 驱动另外用 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts`（在 `chrome/` 下）类型检查通过。
 - **待人工复验与取舍**：真实站点和打开 DevTools 的 HAR 客户端交付路径待验，三来源优先级已做单元验证。五秒上限也会跳过耗时更长的有限响应；文本或截断后无法解析的 JSON 沿用现有整体遮盖规则。未做性能压测。
+
+## 2026-11-29 首屏 XHR 的录制状态握手
+
+- **采集时序**：新文档的状态待确认时先保留 XHR 元信息和完成监听，最多 128 个、等待五秒。回包在 send 后、loadend 前后均可采当前区间的正文。确认关闭、请求早于区间、握手超时及停止均不补采；已确认录制的 XHR 不受握手数量上限限制。
+- **区间恢复**：`omem-record:hook-state` 返回当前连续录制的 `since`，接着录时更新本地 `bodyStartedAt`；worker 重醒后恢复它，旧记录沿用 `startedAt`。原始录制开始时间保持不变。
+- **检查**：`npm run typecheck` 通过。`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：6 文件、71 项通过，0 失败、0 跳过。`npm --prefix chrome run check`：类型、34 文件 245 单测、构建通过，0 失败、0 跳过。要求的 `pnpm --filter omem-chrome run check` 仍因依赖软链接触发 `ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH`，npm 执行同一包检查脚本。
+- **浏览器用例**：`npm --prefix chrome run test:e2e -- e2e/record.e2e.test.ts e2e/popup-mock.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/pick-and-hook.e2e.test.ts`，通过 `E2E_BROWSER_EXECUTABLE_PATH` 指定缓存中的无头测试 Chromium：4 文件、13 项通过，0 失败、0 跳过。导航和子标签页在解析 HTML 时立即发 XHR，分别覆盖 json 和默认 responseType，正文采集并遮盖，样本带正文计数为 13。
+- **驱动类型**：在 `chrome/` 下运行 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts e2e/record-browser-commands.ts`，通过。
+- **步骤用例的时间次序**：点击触发输入框失焦时，填写与点击可能使用相同的毫秒时间戳，按时间排序后顺序受 UUID 影响。驱动先让验证码输入框失焦，再按实际落库结果等待三个填写步骤，之后点击；七步内容、遮盖、截图和删除断言保留。失败样本和最终样本随 T3 交付。
+- **性能与边界**：状态待确认的 XHR 多保留一个引用、元信息、loadend 监听及五秒定时器，不增加网络请求，不延迟页面 send，也不提前读正文。确认关闭及停止会清理监听。超过握手数量或等待上限的请求跳过；真实站点与高并发性能压测仍待验，正文协议上限的统一留待后续修改项。

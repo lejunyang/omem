@@ -32,7 +32,7 @@ function installBridge(): void {
     const state = await chrome.runtime.sendMessage({ type: "omem-record:hook-state" }).catch(() => ({ tapBodies: false, sessionId: null }));
     // 较早的查询晚回来时不覆盖停止 / 开始之后的新状态。
     if (current !== query) return;
-    const next: HookRecordingState = { tapBodies: state?.tapBodies === true, sessionId: typeof state?.sessionId === "string" ? state.sessionId : null };
+    const next: HookRecordingState = { tapBodies: state?.tapBodies === true, sessionId: typeof state?.sessionId === "string" ? state.sessionId : null, since: Number.isFinite(state?.since) ? state.since : null };
     document.dispatchEvent(new CustomEvent(HOOK_EVENT_RECORDING, { detail: JSON.stringify(next) }));
   }
 

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BODY_LIMIT } from "../shared/recording.ts";
 import { HOOK_EVENT_BODY, HOOK_EVENT_RECORDING, parseHookBody } from "../shared/page-hook-protocol.ts";
-import { BODY_READ_LIMIT, BODY_READ_TIMEOUT_MS, createBodyTap, readResponseBody } from "./hook-bodies.ts";
+import { BODY_READ_LIMIT, BODY_READ_TIMEOUT_MS, XHR_TAP_LIMIT, createBodyTap, readResponseBody } from "./hook-bodies.ts";
 
 const response = (body = '{"ok":true}', type = "application/json") => new Response(body, { headers: { "content-type": type } });
 const url = "https://example.test/api";
 let document: EventTarget;
-const state = (tapBodies: boolean, sessionId = "record-1") => document.dispatchEvent(new CustomEvent(HOOK_EVENT_RECORDING, { detail: JSON.stringify({ tapBodies, sessionId: tapBodies ? sessionId : null }) }));
+const state = (tapBodies: boolean, sessionId = "record-1", since = 0) => document.dispatchEvent(new CustomEvent(HOOK_EVENT_RECORDING, { detail: JSON.stringify({ tapBodies, sessionId: tapBodies ? sessionId : null, since: tapBodies ? since : null }) }));
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 beforeEach(() => { document = new EventTarget(); vi.stubGlobal("document", document); });
@@ -51,6 +51,105 @@ describe("响应流读取", () => {
 });
 
 describe("共用钩子的采集开关", () => {
+  const makeXhr = () => {
+    const xhr = Object.assign(new EventTarget(), { status: 200, responseType: "text", getResponseHeader: () => "application/json" });
+    const body = vi.fn(() => '{"ok":true}');
+    Object.defineProperty(xhr, "responseText", { get: body });
+    return { xhr: xhr as unknown as XMLHttpRequest, body };
+  };
+
+  it.each([["之前", false], ["之后", true]] as const)("首屏 XHR 先 send，状态回包在 loadend %s 时仍按区间采集", (_when, completedFirst) => {
+    const tap = createBodyTap();
+    const { xhr, body } = makeXhr();
+    const events: unknown[] = [];
+    document.addEventListener(HOOK_EVENT_BODY, e => events.push(parseHookBody((e as CustomEvent).detail)));
+    tap.xhr(xhr, "GET", url, 100, () => true);
+    if (completedFirst) xhr.dispatchEvent(new Event("loadend"));
+    expect(body).not.toHaveBeenCalled();
+    state(true, "record-1", 50);
+    if (!completedFirst) {
+      expect(body).not.toHaveBeenCalled();
+      xhr.dispatchEvent(new Event("loadend"));
+    }
+    expect(body).toHaveBeenCalledOnce();
+    expect(events).toEqual([expect.objectContaining({ at: 100, body: '{"ok":true}', mocked: true })]);
+  });
+
+  it.each([false, true])("初次确认关闭或请求早于录制起点时不读正文：%s", inactive => {
+    const tap = createBodyTap();
+    const { xhr, body } = makeXhr();
+    const remove = vi.spyOn(xhr, "removeEventListener");
+    tap.xhr(xhr, "GET", url, 100, () => false);
+    xhr.dispatchEvent(new Event("loadend"));
+    state(!inactive, "record-1", 200);
+    expect(body).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith("loadend", expect.any(Function));
+    state(true, "record-1", 0);
+    expect(body).not.toHaveBeenCalled();
+  });
+
+  it("已确认未录时不装监听，开始或接着录不会补旧 XHR", () => {
+    const tap = createBodyTap(); state(false);
+    const { xhr, body } = makeXhr();
+    const add = vi.spyOn(xhr, "addEventListener");
+    tap.xhr(xhr, "GET", url, 100, () => false);
+    expect(add).not.toHaveBeenCalled();
+    state(true, "record-1", 50);
+    xhr.dispatchEvent(new Event("loadend"));
+    expect(body).not.toHaveBeenCalled();
+    state(false);
+    state(true, "record-1", 200);
+    tap.xhr(xhr, "GET", url, 150, () => false);
+    xhr.dispatchEvent(new Event("loadend"));
+    expect(body).not.toHaveBeenCalled();
+  });
+
+  it("待确认 XHR 数量有界，五秒无回包清理监听且不补采", async () => {
+    vi.useFakeTimers();
+    const tap = createBodyTap();
+    const pending = Array.from({ length: XHR_TAP_LIMIT }, () => makeXhr());
+    for (const { xhr } of pending) tap.xhr(xhr, "GET", url, 100, () => false);
+    const extra = makeXhr();
+    const add = vi.spyOn(extra.xhr, "addEventListener");
+    tap.xhr(extra.xhr, "GET", url, 100, () => false);
+    expect(add).not.toHaveBeenCalled();
+    const remove = vi.spyOn(pending[0].xhr, "removeEventListener");
+    await vi.advanceTimersByTimeAsync(BODY_READ_TIMEOUT_MS);
+    expect(remove).toHaveBeenCalledWith("loadend", expect.any(Function));
+    state(true, "record-1", 50);
+    for (const { xhr, body } of [...pending, extra]) {
+      xhr.dispatchEvent(new Event("loadend"));
+      expect(body).not.toHaveBeenCalled();
+    }
+    const next = makeXhr();
+    tap.xhr(next.xhr, "GET", url, 100, () => false);
+    next.xhr.dispatchEvent(new Event("loadend"));
+    expect(next.body).toHaveBeenCalledOnce();
+  });
+
+  it("停止清理初次握手保留的 XHR，接着录不接上一段正文", () => {
+    const tap = createBodyTap();
+    const { xhr, body } = makeXhr();
+    const remove = vi.spyOn(xhr, "removeEventListener");
+    tap.xhr(xhr, "GET", url, 100, () => false);
+    state(true, "record-1", 50);
+    state(false);
+    expect(remove).toHaveBeenCalledWith("loadend", expect.any(Function));
+    state(true, "record-1", 200);
+    xhr.dispatchEvent(new Event("loadend"));
+    expect(body).not.toHaveBeenCalled();
+  });
+
+  it("初始化完成后的 XHR 沿用原范围，不受握手数量上限限制", () => {
+    const tap = createBodyTap(); state(true);
+    const pending = Array.from({ length: XHR_TAP_LIMIT + 1 }, () => makeXhr());
+    for (const { xhr } of pending) tap.xhr(xhr, "GET", url, 100, () => false);
+    for (const { xhr, body } of pending) {
+      xhr.dispatchEvent(new Event("loadend"));
+      expect(body).toHaveBeenCalledOnce();
+    }
+  });
+
   it("没录时不 clone，正文在后台慢读，原响应可立即读取", async () => {
     const tap = createBodyTap();
     const original = response();

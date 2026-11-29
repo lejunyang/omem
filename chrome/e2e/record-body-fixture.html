@@ -17,6 +17,12 @@ window.readSse = async () => {
   const reader = response.body.getReader(); await reader.read(); await reader.cancel();
 };
 // 新页面在解析 HTML 时立即发请求，检查 document_start 的开关握手。
-if (location.search.includes("navigation=")) window.jsonFetch("/boot-navigation");
-if (location.search.includes("child=")) window.jsonFetch("/boot-child");
+if (location.search.includes("navigation=")) {
+  window.jsonFetch("/boot-navigation");
+  window.jsonXhr("/boot-navigation-xhr", "json");
+}
+if (location.search.includes("child=")) {
+  window.jsonFetch("/boot-child");
+  window.jsonXhr("/boot-child-xhr");
+}
 </script></body></html>
