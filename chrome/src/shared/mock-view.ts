@@ -67,7 +67,8 @@ export function reasonLabel(reason: CompiledInterface["reason"], content?: MockC
       return `开关 ${name(content?.switches)}`;
     case "flow": {
       const flow = content?.flows.find((item) => item.id === reason.id);
-      return `流程 ${flow?.label ?? reason.id}${reason.value ? "：" + reason.value : ""}`;
+      const state = reason.value ? (flow ? flowStateLabel(flow, reason.value) : reason.value) : "";
+      return `流程 ${flow?.label ?? reason.id}${state ? "：" + state : ""}`;
     }
     case "override":
       return "临时覆盖";
@@ -104,6 +105,29 @@ export function flowChain(flow: MockContent["flows"][number]): string[] {
   }
   for (const state of flow.states) if (!order.includes(state.id)) order.push(state.id);
   return order;
+}
+
+/** 流程状态给人看的名字：有 label 用 label，没有写 id */
+export function flowStateLabel(flow: Pick<MockContent["flows"][number], "states">, id: string): string {
+  return flow.states.find((state) => state.id === id)?.label || id;
+}
+
+/**
+ * 现在这组选择要用的登录态档案（场景的 loginProfile 和选中的维度取值的 loginProfile，同一个名字只列一次）。
+ * 扩展只提示、给“切过去”，不自动切：切登录态会改这个站点的 Cookie 和存储，要本人点。
+ */
+export function mockLoginProfiles(content: MockContent, choice: MockChoices | undefined): Array<{ name: string; from: string }> {
+  const list: Array<{ name: string; from: string }> = [];
+  const add = (name: string | undefined, from: string) => {
+    if (name && !list.some((item) => item.name === name)) list.push({ name, from });
+  };
+  const scene = content.scenes.find((item) => item.id === choice?.scene);
+  add(scene?.loginProfile, `场景「${scene?.label}」`);
+  for (const dimension of content.dimensions) {
+    const value = dimension.values.find((item) => item.id === choice?.dimensions[dimension.id]);
+    add(value?.loginProfile, `${dimension.label}「${value?.label}」`);
+  }
+  return list;
 }
 
 /** 当前场景和“已改动”：手动改过维度或开关，和场景写的不一样了。 */

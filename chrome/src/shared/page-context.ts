@@ -129,7 +129,7 @@ export interface ContextSkill {
   name: string;
   description: string;
 }
-/** 这个地址上的盯住任务（omem 那边登记的，可能是别的浏览器建的）：不带条件和新旧文字 */
+/** 这个地址上的盯住任务（omem 那边登记的，可能是别的浏览器建的）：带条件、地址和间隔，不带基线和新旧文字 */
 export interface ContextWatch {
   type: "watch";
   id: string;
@@ -138,6 +138,10 @@ export interface ContextWatch {
   paused: boolean;
   ruleId: string;
   lastChangedAt?: string;
+  /** 本人写的条件（旧版 omem 不给时没有，界面退回写标签） */
+  condition?: string;
+  url?: string;
+  intervalMinutes?: number;
 }
 export type ContextItem = ContextSource | ContextPage | ContextMemory | ContextSkill | ContextWatch;
 export type ContextGroupId = "url-sources" | "site-sources" | "wiki" | "related" | "skills" | "watches";
@@ -177,7 +181,14 @@ function normalizeItem(value: unknown): ContextItem | null {
   if (item.type === "memory" && str(item.id)) return { type: "memory", id: str(item.id), title: str(item.title) || "记忆", spaceId: str(item.spaceId), ...(str(item.snippet) ? { snippet: str(item.snippet) } : {}) };
   if (item.type === "skill" && str(item.name)) return { type: "skill", name: str(item.name), description: str(item.description) };
   if (item.type === "watch" && str(item.id)) {
-    return { type: "watch", id: str(item.id), title: str(item.title) || str(item.label) || "盯住", state: str(item.state), paused: item.paused === true, ruleId: str(item.ruleId), ...(str(item.lastChangedAt) ? { lastChangedAt: str(item.lastChangedAt) } : {}) };
+    const interval = typeof item.intervalMinutes === "number" && Number.isFinite(item.intervalMinutes) ? Math.round(item.intervalMinutes) : undefined;
+    return {
+      type: "watch", id: str(item.id), title: str(item.title) || str(item.label) || "盯住", state: str(item.state), paused: item.paused === true, ruleId: str(item.ruleId),
+      ...(str(item.lastChangedAt) ? { lastChangedAt: str(item.lastChangedAt) } : {}),
+      ...(str(item.condition).trim() ? { condition: str(item.condition).trim().slice(0, 500) } : {}),
+      ...(str(item.url) ? { url: str(item.url).slice(0, 2000) } : {}),
+      ...(interval !== undefined && interval > 0 ? { intervalMinutes: interval } : {})
+    };
   }
   return null;
 }
