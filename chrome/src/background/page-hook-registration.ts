@@ -1,9 +1,15 @@
 // 不用 CDP 时，Mock、调用栈和居中模拟器的环境脚本都靠内容脚本进入页面。
 // 只对用户授权过的站点注册（optional_host_permissions），没授权的站点由 DevTools 面板用 inspectedWindow.eval 补注入。
 
+import { loadDiagnosticConsole } from "../shared/diagnostic-console";
+
 export const PAGE_HOOK_SCRIPT_ID = "omem-page-hook";
 export const PAGE_BRIDGE_SCRIPT_ID = "omem-page-bridge";
 export const SIMULATOR_ENV_SCRIPT_ID = "omem-simulator-env";
+
+const RUNTIME_BUFFER_ID = "omem-runtime-buffer";
+const DIAGNOSTIC_BRIDGE_ID = "omem-diagnostic-bridge";
+const DIAGNOSTIC_BRIDGE_FILE = "inject/diagnostic-bridge.js";
 
 export const PAGE_HOOK_FILE = "inject/page-hook.js";
 export const PAGE_BRIDGE_FILE = "inject/page-bridge.js";
@@ -23,24 +29,47 @@ export function webOriginPatterns(origins: readonly string[] | undefined): strin
   return [...patterns].sort();
 }
 
-/**
- * 按当前授权和 CDP 开关重新注册内容脚本。
- * CDP 开启时桥只下发采样开关，页面钩子不执行 Mock；模拟器环境脚本只在模拟器 frame 名带参数时才生效，两种模式都保留。
- */
-export async function syncPageHookRegistration(): Promise<string[]> {
-  const granted = await chrome.permissions.getAll().catch(() => ({ origins: [] as string[] }));
-  const matches = webOriginPatterns(granted.origins);
-  const registered = await chrome.scripting.getRegisteredContentScripts().catch(() => [] as chrome.scripting.RegisteredContentScript[]);
-  const ours = registered.map((script) => script.id).filter((id) => [PAGE_HOOK_SCRIPT_ID, PAGE_BRIDGE_SCRIPT_ID, SIMULATOR_ENV_SCRIPT_ID].includes(id));
-  if (ours.length) await chrome.scripting.unregisterContentScripts({ ids: ours }).catch(() => undefined);
-  if (!matches.length) return [];
+/** 两种注入共用同一套缓冲和桥。MAIN 的第一个文件决定首次安装的 late 标记。 */
+function diagnosticFiles(late: boolean, consoleEnabled: boolean): string[] {
+  const files = [late ? "inject/runtime-buffer-late.js" : "inject/runtime-buffer.js"];
+  if (consoleEnabled) files.push("inject/runtime-console.js");
+  return files;
+}
 
+/** 本人打开诊断时，后台借 activeTab 补装在当前主文档；导航中途换页不把注入接到新文档。 */
+export async function injectDiagnosticBuffer(tabId: number): Promise<void> {
+  const consoleEnabled = await loadDiagnosticConsole();
+  const [bridge] = await chrome.scripting.executeScript({
+    target: { tabId }, world: "ISOLATED", files: [DIAGNOSTIC_BRIDGE_FILE]
+  });
+  await chrome.scripting.executeScript({
+    target: { tabId, documentIds: [bridge.documentId!] }, world: "MAIN", files: diagnosticFiles(true, consoleEnabled)
+  });
+}
+
+/** 只管理自己的注册；更新授权和 console 开关时原位改已有脚本，避免两次 API 调用之间漏掉新导航。 */
+export async function syncPageHookRegistration(consoleEnabled: boolean): Promise<string[]> {
+  const granted = await chrome.permissions.getAll();
+  const matches = webOriginPatterns(granted.origins);
+  const common = { matches, runAt: "document_start", persistAcrossSessions: true } as const;
   const scripts: chrome.scripting.RegisteredContentScript[] = [
-    { id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true },
-    { id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], matches, allFrames: true, runAt: "document_start", world: "MAIN", persistAcrossSessions: true },
-    { id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], matches, allFrames: true, runAt: "document_start", world: "ISOLATED", persistAcrossSessions: true }
+    { ...common, id: SIMULATOR_ENV_SCRIPT_ID, js: [SIMULATOR_ENV_FILE], allFrames: true, world: "MAIN" },
+    { ...common, id: RUNTIME_BUFFER_ID, js: diagnosticFiles(false, consoleEnabled), world: "MAIN" },
+    { ...common, id: DIAGNOSTIC_BRIDGE_ID, js: [DIAGNOSTIC_BRIDGE_FILE], world: "ISOLATED" },
+    // CDP 接管 Mock 时，页面桥仍需在新文档启动时同步采样状态。
+    { ...common, id: PAGE_HOOK_SCRIPT_ID, js: [PAGE_HOOK_FILE], allFrames: true, world: "MAIN" },
+    { ...common, id: PAGE_BRIDGE_SCRIPT_ID, js: [PAGE_BRIDGE_FILE], allFrames: true, world: "ISOLATED" }
   ];
-  await chrome.scripting.registerContentScripts(scripts);
+  const ownedIds = [PAGE_HOOK_SCRIPT_ID, PAGE_BRIDGE_SCRIPT_ID, SIMULATOR_ENV_SCRIPT_ID, RUNTIME_BUFFER_ID, DIAGNOSTIC_BRIDGE_ID];
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: ownedIds });
+  const desired = matches.length ? scripts : [];
+  const removed = registered.filter(old => !desired.some(script => script.id === old.id));
+  if (removed.length) await chrome.scripting.unregisterContentScripts({ ids: removed.map(script => script.id) });
+  const existing = new Set(registered.map(script => script.id));
+  const updates = desired.filter(script => existing.has(script.id));
+  if (updates.length) await chrome.scripting.updateContentScripts(updates);
+  const added = desired.filter(script => !existing.has(script.id));
+  if (added.length) await chrome.scripting.registerContentScripts(added);
   return matches;
 }
 

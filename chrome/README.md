@@ -38,11 +38,19 @@ Mock 集可保存在 omem，也可先存在本机，之后选空间发布。各�
 
 ## 侧边栏
 
-omem 的侧边栏是一个壳：顶部是 omem 的连接（连哪个 omem、发到哪个空间）和演示横幅，下面按页切换，现在有「选择」和「录制」两页。
+omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发到哪个空间、「演示」）、演示中的横幅、「这一页」、六格导航，再下面是当前页，现在有「选择」和「录制」两页。
 
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
 - **停在哪一页**：记住上次停的那一页（`chrome.storage.local` 的 `omem.sidepanel.view`）；正在录制时打开先显示「录制」；从页面工具条打开时显示「选择」。
-- **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。页面多了导航横向滚动，标签不会被压窄。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
+- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查；非 http(s) 页面和无痕窗口不查；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
+- **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、图标、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。导航是六格等分（图标在上、字在下），不到六页时按六格的宽度靠左排；不要放点不开的占位页。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
+
+## 界面组件和截图检查
+
+新界面一律用 `src/shared/ui/` 的组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），不用浏览器原生的 select、checkbox、radio 和 `window.confirm`。token 在 `src/shared/ui/tokens.css`，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对两边）。页面先引入 `shared/ui/base.css`，最外层放一个 `UiDialogHost`。设计在 [docs/changes/surfaces/design.md](docs/changes/surfaces/design.md)。
+
+- **组件一览**：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/ui-gallery.html`（`?theme=dark` 看深色），不打进扩展。
+- **截图和溢出检查**：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=side-pick,ui-gallery]`。侧边栏按 320 和 400 宽截各个状态（数据来自脚本里起的假 omem 和 e2e 测试页），再截组件一览；列出超出视口、伸出自己的框、被裁掉又不是省略号的元素，有就退出码 1。`--report-only`（或 `OVERFLOW_REPORT_ONLY=1`）只报告。popup 和 DevTools 面板还没搬到新组件，它们的问题只报告。
 
 ## 选择
 
@@ -55,6 +63,12 @@ omem 的侧边栏是一个壳：顶部是 omem 的连接（连哪个 omem、发�
 
 截图和记录存在扩展自己的 IndexedDB，发给 omem 之前不出浏览器。
 
+## 诊断
+
+已授权的网页会保留最近 20 条异常、Promise 拒绝或资源失败，以及标签页最近 30 条失败请求。console 采集默认关闭，打开后另留 50 条警告和错误。取快照时可带上报错位置的同源代码、可视区截图和存储键名。
+
+后台和 omem 接口已接通，侧边栏的「诊断」页待接。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
+
 ## 录制
 
 侧边栏切到「录制」：写一句要教助手什么，选标签页，「开始录制」，照平常做一遍，「停止」后删掉多余的步骤，点「整理成技能」（交给 omem 的助手整理）或「只保存」。录制中工具栏图标显示 REC。
@@ -65,7 +79,7 @@ omem 的侧边栏是一个壳：顶部是 omem 的连接（连哪个 omem、发�
 
 ## 演示
 
-侧边栏顶部的「演示」：写一句要教什么（可选一个关注或事项），「开始演示」后顶部一直有一条横幅（计时、记下了什么、结束）。演示中「选择」页只有「记进演示」（发到演示的对话、不起一轮，`POST /api/clips` 带 `turn: false`），录制停止后只有「记进演示」（上传带 `demoId`）。结束时选「整理成经验」「整理成技能」或「只结束」，omem 收进本人这段时间在飞书里发的消息，交给助手整理。演示的状态只在 omem 那边（网页和飞书命令也能开始、结束），扩展不存 storage，开着侧边栏时每 15 秒读一次 `GET /api/demos`。只有 omem 的本人能演示。设计见仓库的 `docs/v2/remote.md`「演示」；代码 `src/shared/demo.ts`（单元测试 `demo.test.ts`）、`src/sidepanel/DemoBar.vue`、`use-demo.ts`。
+侧边栏连接行上的「演示」：写一句要教什么（可选一个关注或事项），「开始演示」后连接行下面一直有一条蓝色横幅（计时、记下了什么、结束）。演示中「选择」页只有「记进演示」（发到演示的对话、不起一轮，`POST /api/clips` 带 `turn: false`），录制停止后只有「记进演示」（上传带 `demoId`）。结束时选「整理成经验」「整理成技能」或「只结束」，omem 收进本人这段时间在飞书里发的消息，交给助手整理。演示的状态只在 omem 那边（网页和飞书命令也能开始、结束），扩展不存 storage，开着侧边栏时每 15 秒读一次 `GET /api/demos`。只有 omem 的本人能演示。设计见仓库的 `docs/v2/remote.md`「演示」；代码 `src/shared/demo.ts`（单元测试 `demo.test.ts`）、`src/sidepanel/DemoBar.vue`、`use-demo.ts`。
 
 代码：`src/background/recording-service.ts`（生命周期、步骤、截图、REC）、`src/background/recording-network.ts`（webRequest 与钩子 / DevTools 合并）、`src/inject/hook-bodies.ts`（响应体限量读取）、`src/inject/recorder.ts`（页面里的记录脚本和指出元素）、`src/panel/recording-bridge.ts`（DevTools 开着时补响应体）、`src/shared/recording.ts`（遮盖、敏感输入框、合并、上传内容，单元测试 `recording.test.ts`）、`src/sidepanel/RecordPanel.vue`；e2e `e2e/record.e2e.test.ts`。
 
