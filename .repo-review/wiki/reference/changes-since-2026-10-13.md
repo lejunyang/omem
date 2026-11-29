@@ -5,19 +5,25 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 操作状态补齐来源、失败现场和审批依据（2026-11-30）
+
+任务状态提供歧义候选、运行标题、发起人及会话来源，结束状态保留 30 秒。记录提供在场、规则、技能、批准和默认依据；待批请求带有界的遮盖后正文、原因和能否记住批准。
+
+写请求地址与正文在离开扩展前遮盖。规则要读取的 JSON 路径被遮盖时转为单次批准，其他字段沿用规则匹配。原请求 id 区分遮盖后相同的请求；响应和页面内容沿用通用遮盖边界。
+
+从 `chrome/src/shared/bridge-messages.ts`、`bridge-protocol.ts`、`bridge-redaction.ts` 和 `src/remote/browser-bridge-gate.ts`、`src/agents/operation-policy.ts`、`command-gate.ts` 读起。发起信息从运行和会话主键查询，不扫描运行事件。
+
 ## 浏览器任务确认领取后才结束重发（2026-11-30）
 
 宿主在 poll 响应后继续保留未确认任务，再次轮询按原 id 重发。扩展先存领取账本再确认；运行中不重复执行，已完成的任务重交原结果。焦点、在场和侧边栏变化使用独立上报，不打断携带任务的响应。
 
 从 `src/remote/browser-bridge.ts` 的 acknowledge、`browser-bridge-http.ts` 的 ack / presence 和 `chrome/src/background/bridge-client.ts`、`bridge-service.ts` 读起。两端单测覆盖响应被对端中止、持久幂等与在场上报。
 
-
 ## HTTP 页写请求异常回传步骤失败（2026-11-30）
 
 注入脚本共用可在非安全上下文使用的消息 id。请求在登记前读取正文或准备判定时出错，也将当前文档与任务范围内的失败材料交给后台。普通操作和回放都在请求核对完成后记录步骤成功；末步保留请求收尾窗口。
 
 从 `chrome/src/inject/request-id.ts`、`hook-gate.ts`、`gate-bridge.ts` 和 `chrome/src/background/bridge-gate.ts`、`actuator-service.ts` 读起。`chrome/e2e/bridge-http.e2e.test.ts` 用非回环 HTTP 测试页覆盖规则拒绝及登记前内部错误；执行器单测覆盖写请求失败不记点击成功。
-
 
 ## 模型目录补入会话确认的新 ID（2026-11-30）
 
@@ -135,25 +141,21 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 
 从 `src/mocks/schema.ts` 和 `skills/omem/references/mock-content.schema.json` 读起。流程每个状态可带 `label`，维度每个取值可带 `loginProfile`，均为可选的 1–200 字符名称；后者与场景的同名字段同义。旧内容仍合法，宿主只保存登录态档案名。第八节与 Mock 工具说明同步；schema 一致性和现有扩展编译兼容见 `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts`。
 
-
 ## Mock 助手切换新对话，提议按对话关联（2026-11-30）
 
 从 `src/mocks/assist.ts` 和 `proposals.ts` 读起。`POST /api/mocks/assist` 支持 `fresh:true` 新建个人当前对话，默认续接新的；旧对话保留，其他成员不受影响。提议的 `conversationId` 返回到列表、预览、接受/拒绝结果、工具返回和 `changed/mock-proposal` 事件；独立工作会话按最多 32 层父链归到原 Mock 对话。扩展用对话 id 对，不要用实际提议运行的 `runId`。
 
 第八节列出接口与事件约定，`test/mocks-assist.test.ts`、`test/mocks-proposals.test.ts` 用桩及工具接口验证。
 
-
 ## 页面上下文的盯住组返回任务配置（2026-11-30）
 
 从 `src/search/browser-context.ts` 和 `browser-context-query.ts` 读起。`watches.items` 增加已遮盖的 `url`、完整 `condition` 和 `intervalMinutes`，保留任务 `id`、`paused`、状态、上次变化和规则链接。每组最多五条，计数和字段仍只返回本人的可访问空间；成员即使能读所属空间也看不到任务。接口约定见 `docs/v2/browser-extension.md` 第六节。
-
 
 ## 浏览器盯住任务返回异步规则处理结果（2026-11-30）
 
 从 `src/browser/watches.ts` 的 `lastResult` 读起，再看 `src/rules/engine.ts` 和 `omem-events.ts`。每次变化记录命中、单行理由（最多 300 字符）、通知和交助手动作以及时间；规则停用或删除记“没有规则处理”。`changed` 立即返回，结果写入后发仅本人可见的 `changed/browser-watch` 事件。事件 id 防止旧判断覆盖新变化，延时动作保留已完成的动作标记。
 
 接口字段见 `docs/v2/browser-extension.md` 第五节，模型桩与事件回归见 `test/browser-watches.test.ts`。
-
 
 ## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
 
@@ -173,13 +175,11 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 - **入口**：从 `chrome/src/inject/page-hook.ts` 和 `page-hook-observer.ts` 读注入模式，包装共用 `hook-install.ts`。`panel/page-hook-client.ts` 只取观察脚本，构建脚本把两种入口分别打包。
 - **回归**：`chrome/e2e/bridge-observer.e2e.test.ts` 验证真实面板补注入后的三种手动写请求和同文档升级；保留 `bridge-initialize.e2e.test.ts` 的两种初始化返回顺序。
 
-
 ## 保存换页逐笔核对发送状态（2026-11-30）
 
 - **行为**：批准后仍在 Mock 中的请求不再参与网络归属。原生入口先登记并等后台确认，再重查任务范围和截止时间。换页时未到发送入口的请求报告未发出；同址无法区分的发送报告发送状态未核对；唯一核对发送回执后才报告已发出、结果未知。
 - **入口**：从 `chrome/src/background/bridge-requests.ts` 的发送生命周期读起，再看 `bridge-gate.ts`、`inject/hook-gate.ts` 和 `gate-bridge.ts`。fetch / XHR 的原生入口沿用同一许可。
 - **回归**：`chrome/e2e/bridge-document.e2e.test.ts` 覆盖两笔同址获批、不同 Mock 延迟、服务端只收到订单的换页场景；保留单笔换页和取消、CDP、到期零收件回归。
-
 
 ## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
 
@@ -240,7 +240,6 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 ## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
 
 Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
-
 
 ## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
 

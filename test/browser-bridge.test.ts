@@ -128,3 +128,12 @@ it("独立上报在场不唤醒或丢弃挂着的 poll", async () => {
   const output = read(1); const task = (await poll).tasks[0]!;
   bridge.result(task.taskId, { ok: true }); await output;
 });
+
+it("任务来源只按运行和会话主键查询，带标题、渠道和发起人", async () => {
+  const { app, bridge, read } = fixture();
+  run(app.db, "insert into conversations(id,space_id,title,channel,created_at,updated_at) values('source','personal','项目 A','web',?,?)", new Date().toISOString(), new Date().toISOString());
+  run(app.db, "update runs set title='核对项目 A',input=? where id='r1'", JSON.stringify({ conversationId: "source" }));
+  const output = read(1); const task = (await bridge.poll("home", true)).tasks[0]!;
+  expect(task).toMatchObject({ runTitle: "核对项目 A", initiator: { channel: "web", conversationId: "source", conversationTitle: "项目 A" } });
+  bridge.result(task.taskId, { ok: true }); await output;
+});

@@ -1,3 +1,4 @@
+import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
 import { GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
@@ -98,9 +99,9 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     const c = await refreshWatch();
     const body = redactBody(input.body);
     const progress = task.kind === "replay" ? replayProgress(control.state, await actuatorScene(tabId, sites)) : undefined;
-    const work = awaitBridgeJudgment({ browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
-      method: input.method, url: input.url, ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
-      contentType: input.contentType, page: { url: page.url!, title: page.title?.slice(0, 500) },
+    const work = awaitBridgeJudgment({ browserId: c.identity.id, requestId: input.id, taskId: task.taskId, runId: task.runId,
+      method: input.method, url: redactUrl(input.url), redactedBodyPaths: [...new Set([...(input.redactedBodyPaths ?? []), ...redactedBodyPaths(body, input.body)])], ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
+      contentType: input.contentType, page: { url: redactUrl(page.url!), title: page.title?.slice(0, 500) },
       ...(progress ? { progress } : task.kind === "act" ? { progress: { stoppedAt: control.state.steps[control.state.index]!.id, steps: control.state.results } } : {}) }, task.expiresAt, {
       judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal, timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),
       async pending() { await bridge.refreshPending(); return (await c.request<{ pending: BridgePending[] }>(BRIDGE_PATH + "/pending?browser=" + encodeURIComponent(c.identity.id), { timeoutMs: 7000, signal: control.signal })).pending; },
@@ -114,7 +115,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       async record(result) {
         const url = new URL(redactUrl(input.url));
         await bridge.journal.record({ at: Date.now(), kind: "judgment", taskId: task.taskId, runId: task.runId,
-          description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision }); bridge.broadcast();
+          description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision, reason: result.reason === "rule" && result.skill ? "skill" : result.reason, rule: result.rule, skill: result.skill }); bridge.broadcast();
       },
       async pendingState() {
         const index = control.state.index;

@@ -130,15 +130,17 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 #### 扩展调用约定
 
-下表的短路径以 `/api/browser/bridge` 开头。六个接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
+下表的短路径以 `/api/browser/bridge` 开头。接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
 
 | 接口 | 请求 | 返回与客户端行为 |
 | --- | --- | --- |
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch/replay`（每项各写一个完整名字；实现回放后才声明 bridge-v1:replay）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
+| POST ack | `{browser:<id>,taskId}` | 扩展持久保存领取后确认。确认或结果前同一浏览器再 poll 会按原 id 重发；运行中只确认，已完成直接重交原结果。 |
+| POST presence | `{browser:<id>,presence:boolean}` | 独立更新在场；焦点、活动和侧边栏变化不取消正在挂着的 poll。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
 | GET watch | 无参数 | `{revision,watch:[{host,methods}],siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
-| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
+| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,redactedBodyPaths?,requestId?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?,rule?,skill?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是遮盖后最多 65536 字符的文本；有截断须标明。redactedBodyPaths 列出被遮盖的 JSON 字段，规则读到这些路径时转为单次审批。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
 | POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
@@ -158,6 +160,8 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 结果可附 `requests:[{id,method,url,source:"webRequest"|"gate",outcome:"response"|"unknown"|"not_sent"|"unverified",status?}]`，URL 按录制规则遮盖。`response` 表示核对到响应头；旧文档的正文接收与 Mock 后处理不在该结果内。
 
 原生入口前先登记发送状态并等待后台确认，仅已进入发送入口的请求参与网络归属。同址并发无法唯一对应时用 gate / unverified 报告“发送状态未核对”；旧页报错仍保留逐笔核对，错误作为补充。仍在 Mock 中且已撤销的请求用 gate / not_sent 报告“请求未发出”。只有唯一核对到 onSendHeaders 才用“已发出、结果未知”。文档离开会撤销尚未发送的许可。
+
+任务另带可选 `runTitle` 和 `initiator:{name?,channel?,conversationId?,conversationTitle?}`，均由宿主按原运行查询。扩展的 `BridgeTaskState` 保留这些字段、歧义 `candidates`、结束时间 `finishedAt`；done / failed 状态留 30 秒，message 写失败原因。运行历史账本仍按原数量保留，用于重复领取时重交结果。
 
 回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。核对 expect 时，pending 等审批不计入单步 timeoutMs；批准并完成请求收尾后重新计算该步的预期截止时间，默认再等 15 秒。单步超时、审批拒绝或任务 expiresAt 到期仍停下，动作不重放。
 
@@ -353,7 +357,9 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 ### 其余的边界
 
 - **飞书网页不特殊对待**：飞书域名和别的站点一样，本人加进名单才会被碰，读放行，写请求按上面的规则判定。名单里有飞书域名时，助手能在飞书网页上以本人的登录做写操作（包括网页版里发消息）。根目录 `AGENTS.md`「渠道」列出了这项例外。想让飞书域名下的写请求每次都问，加一条主机是飞书域名、标了“在场也要问”的审批规则即可。
-- **交回前遮盖**：响应和页面内容在扩展里按录制的规则遮一遍再交给 omem，cookie、令牌不出浏览器。
+- **交回前遮盖**：写请求的地址、页面地址和正文先按录制规则遮盖，再发 judge。扩展内的原 URL 只用于关联实际网络事件，不交给 omem。`requestId` 标识原请求，复判沿用它；不同请求的敏感内容即使遮成一样，也分别审批。
+- **字段规则**：`redactedBodyPaths` 列出已遮盖的 JSON 路径，遮盖父对象也影响其子路径。规则要匹配的值被遮盖时，转为单次批准，`remember:false`；其余字段照常匹配。正文截断仍沿用原拒绝语义。响应和页面内容由通用结果边界再次遮盖。
+- **审批和记录**：pending 增加遮盖后的 `body`（最多 4,000 字符）、`reason` 和 boolean `remember`。记录增加 `reason`、`rule`、`skill`；原有判定 reason 的语义保持不变，记录按技能字段显示技能依据。
 - **留痕**：每次借用写 `audit_events`（哪次运行、哪个浏览器、方法、主机、路径、判定），「操作」页留最近的记录。
 
 通道只认本人的令牌。有多台在线浏览器时，优先取提问来源；其他情况由助手从 browser_tabs 的结果指定 browserId。
