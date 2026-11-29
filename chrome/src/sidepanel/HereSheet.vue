@@ -1,17 +1,35 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { CONTEXT_GROUP_TITLES, type ContextItem, type PageContextResult, pageContextHash } from "../shared/page-context";
 import type { IconName } from "../shared/ui/icons";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiDot from "../shared/ui/UiDot.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
 import UiSheet from "../shared/ui/UiSheet.vue";
+import type { WatchTask } from "../shared/watch-task";
+import { WATCH_STATE_LABELS, watchShownState, watchStateTone } from "../shared/watch-view";
+import type { HereWatches } from "./use-here-watches";
 
 /**
  * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的原件、Wiki、相近的页面和记忆、技能，
  * 每项链到 omem 网页上对应的地方（webUrl 由连接算；经配对设备转的连接没有网页地址，就只列不链）。
- * 技能后面的「在这一页上用」和盯住任务要等后面的功能，这一版不放按钮。
+ * 盯着这一页的任务放在最后：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；别的浏览器建的只链到规则页。
+ * 技能后面的「在这一页上用」要等后面的功能，这一版不放按钮。
  */
-const props = defineProps<{ open: boolean; result: PageContextResult | null; webUrl: (hash: string) => string | null }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ open: boolean; result: PageContextResult | null; webUrl: (hash: string) => string | null; watches?: HereWatches }>();
+const emit = defineEmits<{ close: []; "open-watch": [id: string] }>();
+const watchError = ref("");
+const watchBusy = ref<string | null>(null);
+
+/** 单子里的暂停 / 继续：直接调后台，失败写在这一组下面 */
+async function togglePause(task: WatchTask): Promise<void> {
+  if (!props.watches || watchBusy.value) return;
+  watchBusy.value = task.id;
+  watchError.value = (await props.watches.setPaused(task.id, !task.paused)) ?? "";
+  watchBusy.value = null;
+}
+const localWatches = computed(() => props.watches?.local.value ?? []);
+const remoteWatches = computed(() => props.watches?.remote.value ?? []);
 
 const SOURCE_KINDS: Record<string, string> = { web: "网页", note: "笔记", doc: "文档", chat: "聊天", image: "图片", clip: "剪藏", code: "代码", meeting: "会议" };
 
@@ -19,6 +37,7 @@ function icon(item: ContextItem): IconName {
   if (item.type === "page") return "book";
   if (item.type === "memory") return "spark";
   if (item.type === "skill") return "wand";
+  if (item.type === "watch") return "watch";
   return item.kind === "image" ? "image" : "page";
 }
 
@@ -34,6 +53,7 @@ function sub(item: ContextItem): string {
   if (item.type === "source") return [SOURCE_KINDS[item.kind] ?? item.kind, day(item.updatedAt)].filter(Boolean).join(" · ");
   if (item.type === "page") return item.snippet || "Wiki";
   if (item.type === "memory") return item.snippet || "记忆";
+  if (item.type === "watch") return "别的浏览器在盯 · 在规则页里看";
   return item.description;
 }
 
@@ -41,8 +61,9 @@ function title(item: ContextItem): string {
   return item.type === "skill" ? item.name : item.title;
 }
 
+// 盯住的那一组不按 omem 返回的列：本地的为准，单独画在最后（见模板）
 const groups = computed(() =>
-  (props.result?.groups ?? []).map((group) => ({
+  (props.result?.groups ?? []).filter((group) => group.id !== "watches").map((group) => ({
     ...group,
     title: CONTEXT_GROUP_TITLES[group.id],
     rows: group.items.map((item) => ({ item, href: props.webUrl(pageContextHash(item)) }))
@@ -73,6 +94,38 @@ const groups = computed(() =>
         </span>
         <UiIcon v-if="row.href" name="ext" size="xs" class="here-item-ext" />
       </component>
+    </section>
+    <section v-if="localWatches.length || remoteWatches.length" class="here-group" aria-label="盯着这一页的" data-testid="here-watches">
+      <h3 class="here-group-title">
+        <span>{{ CONTEXT_GROUP_TITLES.watches }}</span><span class="here-group-total">{{ localWatches.length + remoteWatches.length }}</span>
+      </h3>
+      <div v-for="task in localWatches" :key="task.id" class="here-item here-watch" data-testid="here-watch">
+        <UiDot :tone="watchStateTone(watchShownState(task))" :label="WATCH_STATE_LABELS[watchShownState(task)]" />
+        <button type="button" class="here-item-main here-watch-open" title="在「盯住」页里看这一条" @click="emit('open-watch', task.id)">
+          <span>{{ task.condition }}</span>
+          <small>{{ task.label }} · {{ WATCH_STATE_LABELS[watchShownState(task)] }}</small>
+        </button>
+        <UiButton
+          v-if="task.state !== 'invalid'"
+          size="xs"
+          :data-testid="task.paused ? 'here-watch-resume' : 'here-watch-pause'"
+          :busy="watchBusy === task.id"
+          @click="togglePause(task)"
+        >{{ task.paused ? "继续" : "暂停" }}</UiButton>
+      </div>
+      <component
+        :is="props.webUrl(pageContextHash(item)) ? 'a' : 'div'"
+        v-for="item in remoteWatches"
+        :key="item.id"
+        class="here-item"
+        :href="props.webUrl(pageContextHash(item)) ?? undefined"
+        target="_blank"
+        rel="noreferrer"
+      >
+        <UiIcon name="watch" size="sm" />
+        <span class="here-item-main"><span>{{ item.title }}</span><small>{{ sub(item) }}</small></span>
+      </component>
+      <p v-if="watchError" class="here-hint" role="alert">{{ watchError }}</p>
     </section>
   </UiSheet>
 </template>
@@ -142,6 +195,18 @@ a.here-item:hover {
 }
 .here-item-ext {
   opacity: 0;
+}
+.here-watch-open {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.here-watch-open:hover span {
+  color: var(--accent);
 }
 a.here-item:hover .here-item-ext,
 a.here-item:focus-visible .here-item-ext {

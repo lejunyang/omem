@@ -79,7 +79,7 @@
 
 ## 界面
 
-2026-11-29 接上了四处界面，读写都经上面的消息，设计说明在 [surfaces/design.md](../surfaces/design.md) 第 11.9 节。
+2026-11-29 接上了四处界面，读写都经上面的消息，设计说明在 [surfaces/design.md](../surfaces/design.md) 第 11.10 节。
 
 - **共用**：`shared/use-mock-tab.ts` 按 tabId 读 state、发 change，收到 `omem-mock:changed` 合并 150 毫秒后重读；失败抛 `MockCommandError`（带 status 和 409 时的 current）。纯函数在 `shared/mock-view.ts`（变体的种类、命中原因、出处、接口分组、流程顺序、逐行差异、补丁预览、提议画成改动卡、草稿改了几处、409 后重新套、采样场景并进已有的集、从一条请求建接口、导入校验），单元测试 `mock-view.test.ts`。
 - **侧边栏**（`sidepanel/MockPanel.vue`）：跟着本窗口当前的网页（`use-web-tab.ts`）；页面看得见时开采样，切走或换标签页时关旧页的；“和助手说”在 `use-mock-assist.ts`：按集分对话（没有集时按站点），提议按 runId 或集 id 认，试用用 try / endTrial，存下来用 accept，409 时让助手在新版本上重交一份。

@@ -22,11 +22,19 @@ import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/p
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
 import { elementContext, pageContext } from "./dom-context";
 import { createOverlay, esc, icon, isOverlayNode, isTrustedClick, nextPaint } from "./overlay-kit";
-import { placeCorner, placeLabel } from "./overlay-place";
+import { pickRegionCandidate, placeCorner, placeLabel } from "./overlay-place";
 import { PICK_OVERLAY_CSS } from "./pick-overlay-style";
+import { createWatchForm } from "./watch-form";
+import { WATCH_FORM_CSS } from "./watch-form-style";
+
+/** 失效的盯住任务「重新选一块」：进入「选择」时带上，选好以后换掉它的定位（inject/watch-form.ts 的 relocate） */
+export interface PickRelocate {
+  id: string;
+  label: string;
+}
 
 interface PickApi {
-  activate(mode: PickStartMode): void;
+  activate(mode: PickStartMode, relocate?: PickRelocate | null): void;
 }
 
 declare global {
@@ -47,10 +55,11 @@ function createPicker(): PickApi {
   let dragStart: { x: number; y: number } | null = null;
   let withMarks = true;
   let busy = false;
+  let relocating: PickRelocate | null = null;
 
   const kit = createOverlay({
     name: "omem-pick-root",
-    css: PICK_OVERLAY_CSS,
+    css: PICK_OVERLAY_CSS + WATCH_FORM_CSS,
     html: `
     <div class="layer marks" data-capture="mark"></div>
     <div class="layer hover" data-capture="hide"></div>
@@ -66,6 +75,7 @@ function createPicker(): PickApi {
       <span class="vsep"></span>
       <button type="button" class="check" role="checkbox" aria-checked="true" data-role="marks" title="截图里保留高亮和距离线"><span class="box">${icon("check")}</span>标注</button>
       <span class="vsep"></span>
+      <button type="button" class="btn" data-action="watch" disabled title="写一句“变成什么样叫我”，扩展定时看这一块，变了交给 omem 判断">${icon("watch")}<span class="watch-label">盯住这里</span></button>
       <button type="button" class="btn primary" data-action="commit" disabled title="记下（Enter）">记下<kbd>Enter</kbd></button>
       <button type="button" class="btn ghost icon" data-action="sidepanel" title="打开侧边栏，看记下的内容（Alt+Shift+S）" aria-label="打开侧边栏">${icon("side")}</button>
       <button type="button" class="btn ghost icon" data-action="close" title="退出（Esc）" aria-label="退出">${icon("x")}</button>
@@ -84,6 +94,19 @@ function createPicker(): PickApi {
   const hint = $<HTMLDivElement>(".hint-pill");
   const commitButton = $<HTMLButtonElement>('[data-action="commit"]');
   const marksToggle = $<HTMLButtonElement>('[data-role="marks"]');
+  const watchButton = $<HTMLButtonElement>('[data-action="watch"]');
+  const watchForm = createWatchForm({
+    kit,
+    toast: (text, ok, action) => showToast(text, ok, action),
+    onClose: () => {
+      if (active) render();
+    },
+    onDone: () => {
+      primary = null;
+      secondaries.length = 0;
+      region = null;
+    }
+  });
 
   // 工具条和样式卡上的按钮只认本人真的点（网页脚本 dispatch 的点击不算，见 overlay-kit 的说明）。
   toolbar.addEventListener("click", (event) => {
@@ -94,6 +117,7 @@ function createPicker(): PickApi {
     if (action === "viewport") void commit("viewport");
     if (action === "page") void commit("page");
     if (action === "commit") void commit(mode === "region" ? "region" : "element");
+    if (action === "watch") void startWatch();
     if (action === "sidepanel") openSidepanel();
     if (action === "close") deactivate();
     if (button === marksToggle) {
@@ -140,7 +164,7 @@ function createPicker(): PickApi {
 
   // 页面事件在捕获阶段拦下：元素模式下点击只用来选取，不触发页面行为；按住 Alt 时放行，方便先展开菜单再选。
   const onMove = (event: MouseEvent) => {
-    if (!active || mode !== "element" || isOurs(event) || event.altKey) return;
+    if (!active || mode !== "element" || isOurs(event) || event.altKey || watchForm.isOpen()) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target !== hovered) {
       hovered = target;
@@ -153,6 +177,8 @@ function createPicker(): PickApi {
     event.stopPropagation();
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    // 表单是给上一次选中的元素的：换了选择就收起（写了一半的不留）
+    if (watchForm.isOpen()) watchForm.close();
     if (event.shiftKey && primary && target !== primary) {
       const index = secondaries.indexOf(target);
       if (index >= 0) secondaries.splice(index, 1);
@@ -171,11 +197,25 @@ function createPicker(): PickApi {
   };
   const onKey = (event: KeyboardEvent) => {
     if (!active || busy) return;
-    const editing = isOurs(event) && (event.target as Element)?.tagName === "INPUT";
+    // 在文档上捕获时，Shadow DOM 里的输入框被换成了宿主元素：真正的目标要看 composedPath 的第一个
+    const inner = event.composedPath()[0] as Element | undefined;
+    const editing = isOurs(event) && (inner?.tagName === "INPUT" || inner?.tagName === "TEXTAREA");
+    // 「盯住这里」的表单开着：Esc 收起表单，其余按键都留给表单（不当成「选择」的快捷键）
+    if (watchForm.isOpen()) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        watchForm.close();
+      }
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (region || primary) {
+      if (relocating && !region && !primary) {
+        relocating = null;
+        render();
+      } else if (region || primary) {
         region = null;
         primary = null;
         secondaries.length = 0;
@@ -207,7 +247,8 @@ function createPicker(): PickApi {
     render();
   }
 
-  function activate(startMode: PickStartMode): void {
+  function activate(startMode: PickStartMode, relocate: PickRelocate | null = null): void {
+    relocating = relocate && typeof relocate.id === "string" ? { id: relocate.id, label: String(relocate.label ?? "") } : null;
     if (!active) {
       active = true;
       kit.mount();
@@ -228,6 +269,8 @@ function createPicker(): PickApi {
   }
 
   function deactivate(): void {
+    watchForm.close();
+    relocating = null;
     active = false;
     hovered = null;
     primary = null;
@@ -246,6 +289,43 @@ function createPicker(): PickApi {
     return mode === "region" ? Boolean(region) : Boolean(primary);
   }
 
+  /** 框的区域落到哪个元素上：区域中心那一点往外第一个把区域包住、又不比区域大太多的元素；落不到返回 null。 */
+  function regionElement(): Element | null {
+    if (!region) return null;
+    const stack = document.elementsFromPoint(region.x + region.width / 2, region.y + region.height / 2).filter((element) => !isOverlayNode(element) && element !== document.documentElement);
+    const index = pickRegionCandidate(stack.map(rectOf), region);
+    return index >= 0 ? stack[index] : null;
+  }
+
+  /** 「盯住这里」：重新选一块时直接换定位；否则出表单。 */
+  async function startWatch(): Promise<void> {
+    if (!canCommit() || busy) return;
+    const target = mode === "region" ? regionElement() : primary;
+    if (!target) {
+      showToast("框的这一块落不到一个元素上：换成「元素」点一张卡片或一张表", false);
+      return;
+    }
+    if (relocating) {
+      busy = true;
+      try {
+        if (await watchForm.relocate(relocating.id, target)) {
+          relocating = null;
+          primary = null;
+          secondaries.length = 0;
+          region = null;
+          render();
+        }
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    toast.hidden = true;
+    hovered = null;
+    await watchForm.open(target);
+    render();
+  }
+
   // ---------- 绘制 ----------
 
   function render(): void {
@@ -254,10 +334,15 @@ function createPicker(): PickApi {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     }
     catcher.hidden = mode !== "region";
-    commitButton.disabled = !canCommit();
+    commitButton.disabled = !canCommit() || watchForm.isOpen();
+    watchButton.disabled = !canCommit() || watchForm.isOpen();
+    watchButton.classList.toggle("primary", Boolean(relocating));
+    watchButton.querySelector(".watch-label")!.textContent = relocating ? "换成这一块" : "盯住这里";
+    commitButton.hidden = Boolean(relocating);
     // 底部一条快捷键提示（设计稿 overlay-pick 底部的深色胶囊），跟着现在能做什么变。
-    hint.innerHTML =
-      mode === "region"
+    hint.innerHTML = relocating
+      ? `重新选要盯的一块（原来是「${esc(relocating.label)}」）· 选好点「换成这一块」 · <kbd>Esc</kbd> 不换了`
+      : mode === "region"
         ? region
           ? `${Math.round(region.width)} × ${Math.round(region.height)} · <kbd>Enter</kbd> 记下 · <kbd>Esc</kbd> 重选`
           : `拖动框选一块区域 · <kbd>E</kbd> 回到选元素 · <kbd>Esc</kbd> 退出`
@@ -325,7 +410,7 @@ function createPicker(): PickApi {
   }
 
   function renderCard(): void {
-    if (mode !== "element" || !primary) {
+    if (mode !== "element" || !primary || watchForm.isOpen()) {
       card.hidden = true;
       return;
     }
@@ -487,14 +572,17 @@ function createPicker(): PickApi {
   }
 
   let toastTimer = 0;
-  function showToast(text: string, ok: boolean): void {
+  /** 右下角的提示。action 不带时，成功的提示上是“去侧边栏看”（「选择」页）；「盯住」的提示带自己的按钮。 */
+  function showToast(text: string, ok: boolean, action?: { label: string; run(): void }): void {
     toast.hidden = false;
     toast.classList.toggle("error", !ok);
     toast.innerHTML = ok
-      ? `<span class="ok">${icon("check")}</span><span>${esc(text)}</span><button type="button" class="btn ghost xs" data-action="sidepanel">去侧边栏看</button>`
+      ? `<span class="ok">${icon("check")}</span><span>${esc(text)}</span><button type="button" class="btn ghost xs" data-action="sidepanel">${esc(action?.label ?? "去侧边栏看")}</button>`
       : `<span>${esc(text)}</span>`;
     toast.querySelector("button")?.addEventListener("click", (event) => {
-      if (isTrustedClick(event)) openSidepanel();
+      if (!isTrustedClick(event)) return;
+      if (action) action.run();
+      else openSidepanel();
     });
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toast.hidden = true), 4000);
