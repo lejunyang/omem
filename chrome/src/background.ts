@@ -6,6 +6,7 @@ import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
 import { createPickService } from "./background/pick-service";
 import { createRecordingService } from "./background/recording-service";
+import { createContextService } from "./background/context-service";
 import { createSidepanelService } from "./background/sidepanel-service";
 import { isSidepanelMessage } from "./shared/sidepanel";
 import {
@@ -182,6 +183,8 @@ const recordingService = createRecordingService();
 recordingService.install();
 const diagnosticService = createDiagnosticService();
 diagnosticService.install();
+// 侧边栏顶部的「这一页」：侧边栏开着时，当前网页停留 3 秒后查 omem 里有什么（同样要同步注册监听）。
+createContextService().install();
 const fallbackSimulatorTabs = new Set<number>();
 
 // 「CDP 增强」开关：默认关闭。必须在第一次 attach 前读到，所以 attachDebugger 会等 cdpModeReady。

@@ -2,14 +2,21 @@
 import { computed, ref, watch } from "vue";
 import { connectionLabel, DEFAULT_LOCAL_URL } from "../shared/connections";
 import type { OmemPeer } from "../shared/omem-client";
+import UiButton from "../shared/ui/UiButton.vue";
+import UiInput from "../shared/ui/UiInput.vue";
+import UiNotice from "../shared/ui/UiNotice.vue";
+import UiSegmented from "../shared/ui/UiSegmented.vue";
+import UiSelect from "../shared/ui/UiSelect.vue";
 import type { OmemContext } from "./use-omem";
 
 // 管理连接：列表（切换、重新登录、改名、删除）和新建（本机 / 远程地址 / 配对的设备）。
+// 设计说明里连接的管理以后搬到管理页；管理页做出来之前仍在侧边栏点连接时展开在连接行下面。
 const props = defineProps<{ omem: OmemContext }>();
 const emit = defineEmits<{ close: [] }>();
 
 const { connections, activeId, pending } = props.omem;
-const kind = ref<"local" | "remote" | "peer">(connections.value.length ? "remote" : "local");
+type Kind = "local" | "remote" | "peer";
+const kind = ref<Kind>(connections.value.length ? "remote" : "local");
 const name = ref("");
 const url = ref(DEFAULT_LOCAL_URL);
 const via = ref("");
@@ -22,6 +29,13 @@ const renameText = ref("");
 const confirmRemove = ref<string | null>(null);
 
 const directConnections = computed(() => connections.value.filter((item) => item.kind !== "peer" && item.token));
+const kindOptions = computed(() => [
+  { value: "local" as Kind, label: "本机" },
+  { value: "remote" as Kind, label: "远程地址" },
+  { value: "peer" as Kind, label: "配对的设备", disabled: !directConnections.value.length, title: directConnections.value.length ? "" : "先添加并登录一条本机或远程连接" }
+]);
+const viaOptions = computed(() => directConnections.value.map((item) => ({ value: item.id, label: item.name })));
+const peerOptions = computed(() => peers.value.map((item) => ({ value: item.id, label: item.id, hint: item.via ? `经 ${item.via}` : undefined })));
 
 watch(kind, (value) => {
   error.value = "";
@@ -92,9 +106,9 @@ async function remove(id: string): Promise<void> {
 
 <template>
   <section class="connections" aria-label="omem 连接">
-    <header class="connections-header">
+    <header class="connections-head">
       <strong>连接 omem</strong>
-      <button class="button button-ghost" type="button" @click="emit('close')">完成</button>
+      <UiButton size="xs" variant="ghost" @click="emit('close')">完成</UiButton>
     </header>
 
     <ul v-if="connections.length" class="connection-list">
@@ -102,46 +116,32 @@ async function remove(id: string): Promise<void> {
         <button class="connection-pick" type="button" :aria-pressed="item.id === activeId" @click="omem.setActive(item.id)">
           <span class="connection-radio" aria-hidden="true" />
           <span class="connection-text">
-            <input
-              v-if="renaming === item.id"
-              v-model="renameText"
-              class="filter-input"
-              aria-label="名称"
-              @click.stop
-              @keydown.enter.prevent="finishRename"
-              @blur="finishRename"
-            />
+            <UiInput v-if="renaming === item.id" v-model="renameText" size="sm" aria-label="名称" @click.stop @enter="finishRename" @blur="finishRename" />
             <b v-else>{{ item.name }}</b>
-            <small class="muted">{{ connectionLabel(item, connections) }}{{ item.user ? ` · ${item.user.name}` : "" }}</small>
+            <small>{{ connectionLabel(item, connections) }}{{ item.user ? ` · ${item.user.name}` : "" }}</small>
           </span>
         </button>
         <div class="connection-actions">
-          <button v-if="item.kind !== 'peer'" class="button button-ghost" type="button" @click="relogin(item.id)">{{ item.token ? "重新登录" : "登录" }}</button>
-          <button class="button button-ghost" type="button" @click="startRename(item.id, item.name)">改名</button>
-          <button class="button button-ghost" :class="{ 'button-danger': confirmRemove === item.id }" type="button" @click="remove(item.id)">
-            {{ confirmRemove === item.id ? "确认删除" : "删除" }}
-          </button>
+          <UiButton v-if="item.kind !== 'peer'" size="xs" variant="ghost" @click="relogin(item.id)">{{ item.token ? "重新登录" : "登录" }}</UiButton>
+          <UiButton size="xs" variant="ghost" @click="startRename(item.id, item.name)">改名</UiButton>
+          <UiButton size="xs" :variant="confirmRemove === item.id ? 'danger' : 'ghost'" @click="remove(item.id)">{{ confirmRemove === item.id ? "确认删除" : "删除" }}</UiButton>
         </div>
       </li>
     </ul>
 
-    <div v-if="pending" class="login-pending" role="status">
-      <strong>在打开的页面里点「允许」</strong>
-      <span>确认码 <code>{{ pending.code }}</code>，和页面上显示的一致再允许。{{ pending.browserUser ? `浏览器里已登录为 ${pending.browserUser}，点一下即可。` : "浏览器里还没登录这个 omem，先登录再允许。" }}</span>
-      <div class="login-pending-actions">
+    <UiNotice v-if="pending" tone="accent" class="login-pending">
+      <strong>在打开的页面里点「允许」</strong><br />
+      确认码 <code>{{ pending.code }}</code>，和页面上显示的一致再允许。{{ pending.browserUser ? `浏览器里已登录为 ${pending.browserUser}，点一下即可。` : "浏览器里还没登录这个 omem，先登录再允许。" }}
+      <template #actions>
         <a :href="pending.url" target="_blank" rel="noreferrer">重新打开确认页</a>
-        <button class="button button-ghost" type="button" @click="omem.cancelLogin()">取消</button>
-      </div>
-    </div>
+        <UiButton size="xs" variant="ghost" @click="omem.cancelLogin()">取消</UiButton>
+      </template>
+    </UiNotice>
 
     <form class="connection-form" @submit.prevent="add">
       <strong>添加连接</strong>
-      <div class="segmented" role="radiogroup" aria-label="连接方式">
-        <button type="button" role="radio" :aria-checked="kind === 'local'" :class="{ on: kind === 'local' }" @click="kind = 'local'">本机</button>
-        <button type="button" role="radio" :aria-checked="kind === 'remote'" :class="{ on: kind === 'remote' }" @click="kind = 'remote'">远程地址</button>
-        <button type="button" role="radio" :aria-checked="kind === 'peer'" :class="{ on: kind === 'peer' }" :disabled="!directConnections.length" :title="directConnections.length ? '' : '先添加并登录一条本机或远程连接'" @click="kind = 'peer'">配对的设备</button>
-      </div>
-      <p class="muted form-hint">
+      <UiSegmented v-model="kind" :options="kindOptions" aria-label="连接方式" block />
+      <p class="ui-hint">
         {{
           kind === "local"
             ? "这台电脑上运行的 omem。连接时会打开 omem 的确认页，点「允许」后扩展拿到一个只给它用的令牌（账号页可以撤销）。"
@@ -150,30 +150,109 @@ async function remove(id: string): Promise<void> {
               : "经一条已登录的连接转到它配对的设备（omem peer 那套），不用在那台设备上单独登录。"
         }}
       </p>
-      <label v-if="kind !== 'peer'" class="field">
-        <span>地址</span>
-        <input v-model="url" class="filter-input" :placeholder="kind === 'local' ? DEFAULT_LOCAL_URL : 'https://omem.example.com'" required />
+      <label v-if="kind !== 'peer'" class="ui-field">
+        <span class="ui-field-label">地址</span>
+        <UiInput v-model="url" :placeholder="kind === 'local' ? DEFAULT_LOCAL_URL : 'https://omem.example.com'" required />
       </label>
       <template v-else>
-        <label class="field">
-          <span>经过</span>
-          <select v-model="via" class="preset-select">
-            <option v-for="item in directConnections" :key="item.id" :value="item.id">{{ item.name }}</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>设备</span>
-          <select v-model="peer" class="preset-select" :disabled="!peers.length">
-            <option v-for="item in peers" :key="item.id" :value="item.id">{{ item.id }}{{ item.via ? `（经 ${item.via}）` : "" }}</option>
-          </select>
-        </label>
+        <div class="ui-field">
+          <span class="ui-field-label">经过</span>
+          <UiSelect v-model="via" :options="viaOptions" aria-label="经过哪条连接" empty-text="没有已登录的连接" />
+        </div>
+        <div class="ui-field">
+          <span class="ui-field-label">设备</span>
+          <UiSelect v-model="peer" :options="peerOptions" aria-label="转到哪台设备" empty-text="这条连接没有配对的设备" />
+        </div>
       </template>
-      <label class="field">
-        <span>名称</span>
-        <input v-model="name" class="filter-input" placeholder="可不填" />
+      <label class="ui-field">
+        <span class="ui-field-label">名称</span>
+        <UiInput v-model="name" placeholder="可不填" />
       </label>
-      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-      <button class="button button-primary" type="submit" :disabled="busy">{{ busy ? "连接中…" : kind === "peer" ? "添加" : "连接并登录" }}</button>
+      <UiNotice v-if="error" tone="danger" class="form-error">{{ error }}</UiNotice>
+      <UiButton variant="primary" type="submit" :busy="busy">{{ busy ? "连接中…" : kind === "peer" ? "添加" : "连接并登录" }}</UiButton>
     </form>
   </section>
 </template>
+
+<style>
+.connections {
+  display: grid;
+  gap: 10px;
+  max-height: 70vh;
+  padding: 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.connections-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.connection-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connection-list li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.connection-list li.is-active {
+  background: var(--accent-soft);
+}
+.connection-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.connection-radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.is-active .connection-radio {
+  border: 4px solid var(--accent);
+}
+.connection-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.connection-text b {
+  font-weight: 550;
+}
+.connection-text small {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding-left: 18px;
+}
+.connection-form {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+</style>
