@@ -1,13 +1,27 @@
 import { describe, expect, test } from "vitest";
 import { commands } from "vitest/browser";
-import type { NoCdpScenarioResult, PickScenarioResult } from "./pick-browser-commands";
+import type { NoCdpScenarioResult, PickScenarioResult, SidepanelScenarioResult } from "./pick-browser-commands";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
     runNoCdpScenario: (origin: string) => Promise<NoCdpScenarioResult>;
     runPickScenario: (origin: string) => Promise<PickScenarioResult>;
+    runSidepanelScenario: () => Promise<SidepanelScenarioResult>;
   }
 }
+
+describe("侧边栏", () => {
+  test("记住上次停的页面，打开时要求的页面优先，过期的要求不算", async () => {
+    expect(await commands.runSidepanelScenario()).toEqual({
+      initial: "pick",
+      savedAfterClick: "record",
+      afterReload: "record",
+      afterRequestWhileOpen: "pick",
+      afterRequestOnLoad: "pick",
+      staleRequestIgnored: "record"
+    });
+  });
+});
 
 describe("默认不用 CDP", () => {
   test("面板的几条消息都不连接调试器，Mock 由页面钩子改写 fetch 和 XHR", async () => {
@@ -25,8 +39,8 @@ describe("默认不用 CDP", () => {
   });
 });
 
-describe("拾取", () => {
-  test("元素、区域、整页都能记下，拾取篮能引用", async () => {
+describe("选择（pick）", () => {
+  test("元素、区域、整页都能记下，侧边栏里能引用", async () => {
     const result = await commands.runPickScenario(window.location.origin);
     expect(result.records.map((record) => record.kind)).toEqual(["element", "region", "page"]);
     const [element, region, page] = result.records;
@@ -36,7 +50,7 @@ describe("拾取", () => {
     expect(region.title).toBe("区域 340×160");
     // 整页高于视口：逐屏拼接后的图比一屏高。
     expect(page.height).toBeGreaterThan(760);
-    expect(result.basketCards).toBe(3);
+    expect(result.pickCards).toBe(3);
     expect(result.chipText).toBe("#1 按钮 button#submit");
     expect(result.draftIsArray).toBe(true);
     expect(result.draftRefCount).toBe(1);

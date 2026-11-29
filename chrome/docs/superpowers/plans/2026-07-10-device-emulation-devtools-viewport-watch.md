@@ -18,7 +18,7 @@
 
 - [x] **Step 1: Add viewport-change message**
 
-Add `advanced-network:device-viewport-changed` with `tabId` and viewport snapshot.
+Add `omem-device:viewport-changed` with `tabId` and viewport snapshot.
 
 - [x] **Step 2: Handle viewport-change in background**
 
@@ -44,7 +44,7 @@ When snapshot changes, wait for changes to settle before sending `device-viewpor
 
 - [x] **Step 3: Connect port**
 
-Open runtime port named `advanced-network-devtools-panel` and post the inspected tab id; disconnect on unmount.
+Open runtime port named `omem-devtools-panel` and post the inspected tab id; disconnect on unmount.
 
 ### Task 3: Docs And Validation
 

@@ -1,7 +1,7 @@
 import type { PageContext } from "./element-context";
 import type { PickElement, PickKind, PickRect, PickSpacing } from "./pick";
 
-// popup / 侧栏 / 页面内容脚本 与后台之间的拾取消息。
+// popup / 侧边栏 / 页面内容脚本 与后台之间「选择」（代码里叫 pick）的消息。打开侧边栏的消息在 shared/sidepanel.ts。
 
 export type PickStartMode = "element" | "region" | "viewport" | "page";
 
@@ -23,7 +23,6 @@ export interface PickCommitPayload {
 
 export type PickMessage =
   | { type: "omem-pick:start"; mode: PickStartMode; tabId?: number }
-  | { type: "omem-pick:open-basket"; windowId?: number }
   | { type: "omem-pick:grab-begin" }
   | { type: "omem-pick:grab"; scrollY: number }
   | { type: "omem-pick:commit"; payload: PickCommitPayload }

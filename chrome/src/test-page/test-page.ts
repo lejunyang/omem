@@ -25,7 +25,7 @@ function bind(id: string, handler: () => Promise<void>): void {
 async function fetchJson(url: string): Promise<void> {
   const response = await fetch(`${url}?ts=${Date.now()}`, {
     headers: {
-      "x-advanced-network-demo": "fetch"
+      "x-omem-demo": "fetch"
     }
   });
   const text = await response.text();
@@ -36,7 +36,7 @@ async function xhr(url: string): Promise<void> {
   const text = await new Promise<string>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("GET", `${url}?xhr=1&ts=${Date.now()}`);
-    request.setRequestHeader("x-advanced-network-demo", "xhr");
+    request.setRequestHeader("x-omem-demo", "xhr");
     request.addEventListener("load", () => resolve(`${request.status}\n${request.responseText}`));
     request.addEventListener("error", () => reject(new Error("XHR failed")));
     request.send();

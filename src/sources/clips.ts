@@ -10,7 +10,7 @@ import { importText } from "./import.ts";
 import { upsertSource } from "./store.ts";
 
 /**
- * A clip from a client that is not omem itself (the browser extension's 拾取篮): text with
+ * A clip from a client that is not omem itself (the side panel of the browser extension, its 「选择」 page): text with
  * screenshots, either asked as a question or kept as an original.
  *
  * Each screenshot becomes an image original (`kind: image`, `meta.original`), so an agent reading it
@@ -98,7 +98,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
   const imageSources = images.map((i) => ({ key: i.key, sourceId: i.sourceId }));
 
   if (input.mode === "source") {
-    const title = input.title.trim() || text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页拾取";
+    const title = input.title.trim() || text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页上选中的内容";
     const note = importText(app, input.space, { title, text, kind: "note", uri: `clip/${clip}` });
     const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };

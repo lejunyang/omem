@@ -5,8 +5,8 @@ import type { RecordingTarget } from "../shared/omem-client";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
 
-// 侧栏顶部的「演示」：没在演示时是一个按钮，点开写要教什么、选连着的关注或事项；
-// 演示中是一条醒目的横幅（计时、记下了什么、结束），拾取篮和录制的发送都改成记进这次演示。
+// 侧边栏顶部的「演示」：没在演示时是一个按钮，点开写要教什么、选连着的关注或事项；
+// 演示中是一条醒目的横幅（计时、记下了什么、结束），「选择」页和录制的发送都改成记进这次演示。
 // 只有 omem 的本人能演示（服务端也只认本人），别的账号不显示。
 
 const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
@@ -61,7 +61,7 @@ async function stop(organize: "skill" | "lessons" | "none"): Promise<void> {
         <span v-if="about">{{ about }} · </span><span data-testid="demo-counts">{{ demoCountsText(current) }}</span>
         <a v-if="link" :href="link" target="_blank" rel="noreferrer">对话</a>
       </div>
-      <p class="demo-tip">拾取和录制都记进这次演示；你在飞书里发的消息结束时一起收。</p>
+      <p class="demo-tip">在页面上选的内容和录制都记进这次演示；你在飞书里发的消息结束时一起收。</p>
       <div v-if="stopping" class="demo-actions">
         <button
           v-for="(choice, index) in choices"
@@ -106,7 +106,7 @@ async function stop(organize: "skill" | "lessons" | "none"): Promise<void> {
           <option v-for="t in targets.filter((x) => x.kind === 'item')" :key="t.id" :value="`item:${t.id}`">{{ t.name }}</option>
         </optgroup>
       </select>
-      <p class="demo-tip muted">开始后在页面上做一遍、指给助手看（拾取、录制），需要时在飞书里照常回人。结束时助手把这一段整理成技能或经验，先跟你确认。</p>
+      <p class="demo-tip muted">开始后在页面上做一遍、指给助手看（选元素、截图、录制），需要时在飞书里照常回人。结束时助手把这一段整理成技能或经验，先跟你确认。</p>
       <div class="demo-actions">
         <span class="grow" />
         <button class="button button-ghost" type="button" @click="opening = false">取消</button>
@@ -115,7 +115,7 @@ async function stop(organize: "skill" | "lessons" | "none"): Promise<void> {
     </template>
 
     <div v-else class="demo-idle">
-      <button class="button button-ghost" type="button" data-testid="demo-open" title="把一件事做给助手看：拾取、录制和你在飞书里发的消息都记进一次演示，结束时整理成技能或经验" @click="opening = true">
+      <button class="button button-ghost" type="button" data-testid="demo-open" title="把一件事做给助手看：在页面上选的内容、录制和你在飞书里发的消息都记进一次演示，结束时整理成技能或经验" @click="opening = true">
         <i class="demo-dot" aria-hidden="true" />演示
       </button>
       <span v-if="ended" class="demo-ended muted" data-testid="demo-ended">

@@ -304,7 +304,7 @@ export const browserCommands = {
       const testPageUrl = await openTestPage(testPage, origin);
       tabId = await getTabIdForPage(extensionPage, testPageUrl);
       const initialState = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:get-device-emulation-state",
+        type: "omem-device:get-state",
         tabId
       });
       if (!initialState.ok) {
@@ -317,11 +317,11 @@ export const browserCommands = {
         name: "E2E Device",
         width: 375,
         height: 812,
-        userAgent: "AdvancedNetworkDeviceE2E/1.0",
+        userAgent: "OmemDeviceE2E/1.0",
         platform: "iPhone"
       };
       const enableResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:set-device-emulation",
+        type: "omem-device:set",
         tabId,
         profile,
         settings: {
@@ -355,16 +355,16 @@ export const browserCommands = {
         userAgent: navigator.userAgent
       }));
       const stateResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:get-device-emulation-state",
+        type: "omem-device:get-state",
         tabId
       });
       const [, disableResult] = await Promise.all([
-        sendExtensionMessage(extensionPage, { type: "advanced-network:refresh-device-emulation", tabId }),
-        sendExtensionMessage(extensionPage, { type: "advanced-network:disable-device-emulation", tabId })
+        sendExtensionMessage(extensionPage, { type: "omem-device:refresh", tabId }),
+        sendExtensionMessage(extensionPage, { type: "omem-device:disable", tabId })
       ]);
       await testPage.waitForTimeout(500);
       const disabledState = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:get-device-emulation-state",
+        type: "omem-device:get-state",
         tabId
       });
 
@@ -385,7 +385,7 @@ export const browserCommands = {
     } finally {
       if (tabId !== undefined) {
         await sendExtensionMessage(extensionPage, {
-          type: "advanced-network:disable-device-emulation",
+          type: "omem-device:disable",
           tabId
         }).catch(() => undefined);
       }
@@ -499,17 +499,17 @@ export const browserCommands = {
         controls: { cookie: true, webStorage: false }
       });
       const applyCookieResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:user-state-apply-profile",
+        type: "omem-user-state:apply-profile",
         profile: cookieProfile
       });
       if (!applyCookieResult.ok) {
         throw new Error(`Failed to apply cookie-only profile: ${applyCookieResult.error ?? "unknown error"}`);
       }
       await firstPage.evaluate(() => {
-        document.cookie = "advanced_network_e2e=browser-cookie; path=/; SameSite=Lax";
+        document.cookie = "omem_e2e=browser-cookie; path=/; SameSite=Lax";
       });
       await waitForUserStateProfile(extensionPage, (profile) =>
-        profile.id === cookieProfile.id && profile.cookieJar.some((cookie) => cookie.name === "advanced_network_e2e")
+        profile.id === cookieProfile.id && profile.cookieJar.some((cookie) => cookie.name === "omem_e2e")
       );
 
       const storageProfile = createUserStateProfile({
@@ -520,19 +520,19 @@ export const browserCommands = {
         controls: { cookie: false, webStorage: true }
       });
       const applyStorageResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:user-state-apply-profile",
+        type: "omem-user-state:apply-profile",
         profile: storageProfile
       });
       if (!applyStorageResult.ok) {
         throw new Error(`Failed to apply storage profile: ${applyStorageResult.error ?? "unknown error"}`);
       }
       await firstPage.evaluate(() => {
-        localStorage.setItem("advanced-network-e2e-storage", "browser-storage");
+        localStorage.setItem("omem-e2e-storage", "browser-storage");
       });
       await waitForUserStateProfile(extensionPage, (profile) =>
         profile.id === storageProfile.id &&
         Object.values(profile.storageByScope).some((storage) =>
-          storage.localStorage["advanced-network-e2e-storage"] === "browser-storage"
+          storage.localStorage["omem-e2e-storage"] === "browser-storage"
         )
       );
 
@@ -549,14 +549,14 @@ export const browserCommands = {
               topLevelSite: originUrl.origin,
               frameUrl: firstPageUrl
             },
-            localStorage: { "advanced-network-e2e-storage": "profile-storage" },
+            localStorage: { "omem-e2e-storage": "profile-storage" },
             sessionStorageByTab: {}
           }
         },
         updatedAt: Date.now()
       };
       const switchResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:user-state-apply-profile",
+        type: "omem-user-state:apply-profile",
         profile: switchingProfile
       });
       if (!switchResult.ok) {
@@ -565,12 +565,12 @@ export const browserCommands = {
       const profiles = normalizeUserStateProfiles(
         await getExtensionStorage<unknown>(extensionPage, USER_STATE_PROFILE_STORAGE_KEY)
       );
-      await waitForLocalStorageValue(firstPage, "advanced-network-e2e-storage", "profile-storage", {
+      await waitForLocalStorageValue(firstPage, "omem-e2e-storage", "profile-storage", {
         label: "first tab",
         matchedTabs: switchResult.matchedTabs ?? 0,
         profiles
       });
-      await waitForLocalStorageValue(secondPage, "advanced-network-e2e-storage", "profile-storage", {
+      await waitForLocalStorageValue(secondPage, "omem-e2e-storage", "profile-storage", {
         label: "second tab",
         matchedTabs: switchResult.matchedTabs ?? 0,
         profiles
@@ -579,18 +579,18 @@ export const browserCommands = {
 
       return {
         cookieOnlyProfileCookieValue:
-          cookieOnlyProfile?.cookieJar.find((cookie) => cookie.name === "advanced_network_e2e")?.value ?? "",
-        firstTabStorageValue: await firstPage.evaluate(() => localStorage.getItem("advanced-network-e2e-storage")),
+          cookieOnlyProfile?.cookieJar.find((cookie) => cookie.name === "omem_e2e")?.value ?? "",
+        firstTabStorageValue: await firstPage.evaluate(() => localStorage.getItem("omem-e2e-storage")),
         matchedTabs: switchResult.matchedTabs ?? 0,
-        secondTabStorageValue: await secondPage.evaluate(() => localStorage.getItem("advanced-network-e2e-storage")),
+        secondTabStorageValue: await secondPage.evaluate(() => localStorage.getItem("omem-e2e-storage")),
         storageProfileValue:
           profiles
             .flatMap((profile) => Object.values(profile.storageByScope))
-            .find((storage) => storage.localStorage["advanced-network-e2e-storage"] === "browser-storage")
-            ?.localStorage["advanced-network-e2e-storage"] ?? ""
+            .find((storage) => storage.localStorage["omem-e2e-storage"] === "browser-storage")
+            ?.localStorage["omem-e2e-storage"] ?? ""
       };
     } finally {
-      await sendExtensionMessage(extensionPage, { type: "advanced-network:user-state-disable-profile" }).catch(() => undefined);
+      await sendExtensionMessage(extensionPage, { type: "omem-user-state:disable-profile" }).catch(() => undefined);
       await extensionPage.close();
       await firstPage.close();
       await secondPage.close();
@@ -707,7 +707,7 @@ export const browserCommands = {
         "function mock({ request, response }) {",
         "  return {",
         "    status: response.status,",
-        "    headers: { ...response.headers, 'x-e2e-script': request.headers['x-advanced-network-demo'] || '1' },",
+        "    headers: { ...response.headers, 'x-e2e-script': request.headers['x-omem-demo'] || '1' },",
         "    body: JSON.stringify({ scripted: true, path: request.pathname, originalLength: response.body.length })",
         "  };",
         "}"
@@ -779,7 +779,7 @@ export const browserCommands = {
       };
 
       const syncResult = await sendExtensionMessage(extensionPage, {
-        type: "advanced-network:sync-mock-rules",
+        type: "omem-mock:sync-rules",
         tabId,
         pageUrl: testPageUrl,
         rules: [rule],
@@ -800,7 +800,7 @@ export const browserCommands = {
     } finally {
       if (tabId !== undefined) {
         await sendExtensionMessage(extensionPage, {
-          type: "advanced-network:disable-mock",
+          type: "omem-mock:disable",
           tabId
         }).catch(() => undefined);
       }
@@ -814,15 +814,15 @@ export const browserCommands = {
 async function emitPanelRequest(page: Page, request: string | PanelHarnessRequest): Promise<void> {
   await page.evaluate((requestInput) => {
     const harness = (window as unknown as {
-      __advancedNetworkHarness: { emitRequest: (input: string | PanelHarnessRequest) => void };
-    }).__advancedNetworkHarness;
+      __omemHarness: { emitRequest: (input: string | PanelHarnessRequest) => void };
+    }).__omemHarness;
     harness.emitRequest(requestInput);
   }, request);
 }
 
 async function emitPanelNavigation(page: Page, url: string): Promise<void> {
   await page.evaluate((navigationUrl) => {
-    const harness = (window as unknown as { __advancedNetworkHarness: { emitNavigated: (url: string) => void } }).__advancedNetworkHarness;
+    const harness = (window as unknown as { __omemHarness: { emitNavigated: (url: string) => void } }).__omemHarness;
     harness.emitNavigated(navigationUrl);
   }, url);
 }
@@ -851,10 +851,10 @@ async function openExtensionPopup(context: BrowserContext): Promise<Page> {
 
 /** 切换「CDP 增强」并等后台读到（storage.onChanged 是异步的）。 */
 export async function setCdpModeForTest(page: Page, mode: "on" | "off"): Promise<void> {
-  await page.evaluate((value) => chrome.storage.local.set({ "advancedNetwork.cdpMode": value }), mode);
+  await page.evaluate((value) => chrome.storage.local.set({ "omem.cdpMode": value }), mode);
   // waitForFunction 不会等待返回的 Promise，这里自己轮询。
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    const status = (await page.evaluate(() => chrome.runtime.sendMessage({ type: "advanced-network:get-cdp-status" }))) as { mode?: string } | undefined;
+    const status = (await page.evaluate(() => chrome.runtime.sendMessage({ type: "omem-net:get-cdp-status" }))) as { mode?: string } | undefined;
     if (status?.mode === mode) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -889,9 +889,9 @@ async function getExtensionStorage<T>(page: Page, key: string): Promise<T | unde
 
 async function resetTestPageState(page: Page): Promise<void> {
   await page.evaluate(() => {
-    localStorage.removeItem("advanced-network-e2e-storage");
-    sessionStorage.removeItem("advanced-network-e2e-storage");
-    document.cookie = "advanced_network_e2e=; path=/; max-age=0; SameSite=Lax";
+    localStorage.removeItem("omem-e2e-storage");
+    sessionStorage.removeItem("omem-e2e-storage");
+    document.cookie = "omem_e2e=; path=/; max-age=0; SameSite=Lax";
   });
 }
 

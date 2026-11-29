@@ -40,7 +40,7 @@ export interface PendingLogin {
 
 const LOGIN_CLIENT = "omem 浏览器扩展（Chrome）";
 
-/** 拾取篮里的 omem 连接：存多条、切换、登录、检查状态、列空间和设备、发送。 */
+/** 侧边栏顶部的 omem 连接：存多条、切换、登录、检查状态、列空间和设备、发送。 */
 export function useOmem() {
   const connections = shallowRef<OmemConnection[]>([]);
   const activeId = ref<string>("");
@@ -213,7 +213,7 @@ export function useOmem() {
     if (name.trim()) await update(id, { name: name.trim() });
   }
 
-  /** 发拾取篮：默认发到选中的空间；演示中由调用方指定演示的空间和对话（shared/demo.ts clipForDemo）。 */
+  /** 发「选择」页的内容：默认发到选中的空间；演示中由调用方指定演示的空间和对话（shared/demo.ts clipForDemo）。 */
   async function send(clip: Omit<ClipRequest, "space"> & { space?: string }): Promise<ClipResponse> {
     const connection = active.value;
     if (!connection) throw new Error("还没有连接 omem");

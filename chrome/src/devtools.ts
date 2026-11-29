@@ -1,7 +1,7 @@
 import { installRecordingBridge } from "./panel/recording-bridge";
 
 chrome.devtools.panels.create(
-  "高级网络",
+  "omem",
   "icons/panel.svg",
   "panel.html",
   () => {
