@@ -23,7 +23,7 @@ export function installGateBridge() {
   document.addEventListener("omem:hook-ready", () => { push(); });
   document.addEventListener("omem:gate-unsupported", event => {
     const reason = (event as CustomEvent).detail;
-    if (state.active && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason });
+    if (state.active && ["form", "beacon", "sync-xhr", "redirect"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason });
   });
   document.addEventListener(GATE_REQUEST, event => {
     const raw = (event as CustomEvent).detail;

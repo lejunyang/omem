@@ -357,7 +357,7 @@
 
 - **新标签页执行**：`chrome.tabs.create` / `update` 完成后继续派发动作。`bridge.e2e.test.ts` 覆盖后台页填写、提取和前台页点击，核对实际 DOM 和任务返回数据；使用假服务和隔离的无头 Chromium。
 
-延迟透传回归另覆盖 fetch / XHR 获批后取消、开启 CDP 和到期，网站收到的写请求均为零。新增 bridge 的 e2e 检查“判定 → Mock → 录制”顺序，以及没有任务时手动提交不判定。CDP 模式继续由 Fetch 域负责 Mock；助手任务在 CDP 开启时拒绝。验证命令、数量与未覆盖边界见 [bridge 验证记录](../bridge/validation.md)。
+延迟透传回归另覆盖 fetch / XHR 获批后取消、开启 CDP 和到期，网站收到的写请求均为零。页面写重定向另检查 307 / 308：任务只发获准入口，无任务正常跟随。新增 bridge 的 e2e 检查“判定 → Mock → 录制”顺序，以及没有任务时手动提交不判定。CDP 模式继续由 Fetch 域负责 Mock；助手任务在 CDP 开启时拒绝。验证命令、数量与未覆盖边界见 [bridge 验证记录](../bridge/validation.md)。
 
 ## 2026-11-29 Mock 的新界面
 

@@ -175,9 +175,16 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
       remember(method, url);
       await candidatesFor(url);
       permit?.assert();
-      const real = () => {
+      const real = async () => {
         permit?.assert();
-        return originalFetch.call(this as typeof globalThis, input, init);
+        // 批准只覆盖原地址；非 CDP 无法拦住浏览器内部的 307/308 再判定。
+        const write = !!permit && /^(POST|PUT|PATCH|DELETE)$/.test(method);
+        const response = await originalFetch.call(this as typeof globalThis, input, write ? { ...init, redirect: "manual" } : init);
+        if (write && (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400))) {
+          gate.unsupported("redirect");
+          throw new Error("写请求发生重定向，新地址需要单独判定，请求已停下");
+        }
+        return response;
       };
       if (engine.mayMatch(method, url)) {
         const request = { method, url, headers: Object.fromEntries(new Headers(init?.headers ?? (isRequest ? input.headers : undefined))),
