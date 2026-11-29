@@ -14,6 +14,8 @@ export type Policy = z.infer<typeof policySchema>;
 const groupItemFields = {
   hours: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
   note: z.string().max(2000).optional(),
+  /** `ok`: only while this account's plan quota is known and not under pressure (quota.ts quotaPressure); unknown counts as no. */
+  quota: z.enum(["ok"]).optional(),
 };
 const groupItem = z.object({
   profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional(), ...groupItemFields,
@@ -25,6 +27,8 @@ const writtenItem = z.object({ ai: z.string().min(1), ...groupItemFields }).stri
 export const groupsSchema = z.array(z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), name: z.string().trim().min(1),
   items: z.array(z.union([groupItem, writtenItem])).max(100),
+  /** Items equally usable now go to the one with the most free room, not always the first (several backends of one standing). */
+  spread: z.boolean().optional(),
 }).strict()).max(100);
 export type AiGroup = z.infer<typeof groupsSchema>[number];
 export const builtinGroups = { strong: "强", standard: "标准", cheap: "省" } as const;

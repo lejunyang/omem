@@ -1,4 +1,4 @@
-import { waitForPolicy, groupPick, policyScope, policyReason, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
+import { waitForPolicy, groupPick, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { guardUrlNow } from "../remote/browser-guard.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
@@ -447,6 +447,13 @@ export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: s
   const spec = "spec" in input.actor ? input.actor.spec : null;
   const roleName = spec ? "assistant" : (input.actor as { role: RoleName }).role;
   const role = !spec;
+  // A role on an AI group (`agents.roleGroups`): the group's first usable item, its model and level as the group says.
+  const grouped = role && !input.profileId ? roleGroupProfiles(app, roleName)[0] : undefined;
+  if (grouped) {
+    const profile: AgentProfile = { ...grouped, model: input.model ?? grouped.model, effort: input.effort ?? grouped.effort };
+    if (input.model && input.model !== grouped.model && input.effort === undefined) profile.effort = undefined;
+    return profile;
+  }
   const baseProfile = input.profileId
     ? allProfiles(app.config).find((p) => p.id === input.profileId)
     : spec?.agent
@@ -890,7 +897,7 @@ export function actorScope(app: App, actor: Actor, kind?: string) {
 
 export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own?: AgentProfile, userId?: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
-  const list = [first, ...(own ? [own] : []), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
+  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
   return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId || !excluded(app, p)));
 }
 

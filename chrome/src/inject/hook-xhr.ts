@@ -1,7 +1,10 @@
+import { gateBody, type GatePermit, type HookGate } from "./hook-gate.ts";
 import type { MockScriptOutput } from "../shared/mock-script.ts";
 import type { BodyTap } from "./hook-bodies.ts";
 import type { HookEngine } from "./hook-mock-engine.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
+import { sendHookRequest } from "./hook-send.ts";
+import { readXhrResponse } from "./hook-xhr-response.ts";
 
 interface XhrMeta {
   method: string;
@@ -9,20 +12,33 @@ interface XhrMeta {
   async: boolean;
   headers: Record<string, string>;
   mocked: boolean;
+  credentials: boolean;
+  mimeOverride: boolean;
 }
 
 /**
- * XHR 只在命中 Mock 集的接口时接管：用原生 fetch 真正发请求（或直接给出变体），
+ * 命中 Mock 或取得任务许可的异步 XHR 用原生 fetch 真正发请求（或直接给出变体），
  * 再在页面持有的那个 XHR 实例上覆盖 readyState / status / response 等只读属性并派发事件。
- * 没命中的请求完全走原生实现。同步 XHR 不接管。
+ * 任务许可走同一个禁止重定向的入口；本人手动且未命中 Mock 的请求保留原生实现。
  */
-export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch): void {
+export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch, gate: HookGate): void {
   const Xhr = window.XMLHttpRequest;
   if (typeof Xhr !== "function") return;
   const metas = new WeakMap<XMLHttpRequest, XhrMeta>();
   const controllers = new WeakMap<XMLHttpRequest, AbortController>();
   const inners = new WeakMap<XMLHttpRequest, XMLHttpRequest>();
   const { open, send, setRequestHeader, abort } = Xhr.prototype;
+  const uploadUsed = new WeakSet<XMLHttpRequest>();
+  const upload = Object.getOwnPropertyDescriptor(Xhr.prototype, "upload")!;
+  // Fetch 无法提供 XHR 上传事件。任务中使用 upload API 的实例明确拒绝，手动请求原样工作。
+  Object.defineProperty(Xhr.prototype, "upload", { ...upload, get(this: XMLHttpRequest) {
+    uploadUsed.add(this); return upload.get!.call(this);
+  } });
+  const overrideMimeType = Xhr.prototype.overrideMimeType;
+  Xhr.prototype.overrideMimeType = function (mime) {
+    const meta = metas.get(this); if (meta) meta.mimeOverride = true;
+    return overrideMimeType.call(this, mime);
+  };
 
   // 用 arguments 原样转交：两参数调用时不能补成五个参数（user/password 传 undefined 会被当成显式凭据）。
   Xhr.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL) {
@@ -35,7 +51,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       }
       inners.delete(this);
     }
-    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {}, mocked: false });
+    metas.set(this, { method: String(method).toUpperCase(), url: absoluteUrl(url), async, headers: {}, mocked: false,
+      credentials: arguments.length > 3, mimeOverride: false });
     // eslint-disable-next-line prefer-rest-params
     return (open as (...args: unknown[]) => void).apply(this, Array.from(arguments));
   } as typeof Xhr.prototype.open;
@@ -60,52 +77,83 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
   Xhr.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const meta = metas.get(this);
     if (!meta) return send.call(this, body);
-    tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
-    if (!meta.async) return send.call(this, body);
+    const tapRequest = () => tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
+    if (!meta.async) {
+      if (!gate.initialized() && /^(POST|PUT|PATCH|DELETE)$/.test(meta.method)) throw new Error("页面尚未握手，同步 XHR 请求未发送");
+      if (gate.needed(meta.method, meta.url)) { gate.unsupported("sync-xhr"); finishError(this, "error"); throw new Error("助手任务内的同步 XHR 无法等待审批，请求未发送"); }
+      tapRequest(); return send.call(this, body);
+    }
     remember(meta.method, meta.url);
     const xhr = this;
     const controller = new AbortController();
     const started = performance.now();
     let timedOut = false;
+    let permit: GatePermit | undefined;
+    let scope: ReturnType<HookGate["scope"]> | undefined;
     const stopped = () => {
-      if (metas.get(xhr) === meta) finishError(xhr, timedOut ? "timeout" : "abort");
+      if (metas.get(xhr) === meta) { release(new Error("XHR 请求已取消")); finishError(xhr, timedOut ? "timeout" : "abort"); }
     };
-    function release() {
+    function release(error?: unknown) {
+      permit?.release(error);
       controller.signal.removeEventListener("abort", stopped);
       if (controllers.get(xhr) === controller) controllers.delete(xhr);
     }
     controllers.set(xhr, controller);
     controller.signal.addEventListener("abort", stopped, { once: true });
-    void candidatesFor(meta.url).then(async () => {
+    const authorize = async () => {
+      await gate.ready(meta.method, controller.signal);
+      scope = /^(POST|PUT|PATCH|DELETE)$/.test(meta.method) || gate.needed(meta.method, meta.url) ? gate.scope() : undefined;
+      if (gate.needed(meta.method, meta.url)) permit = await gate.before({ method: meta.method, url: meta.url,
+        ...await gateBody(body), contentType: Object.entries(meta.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] }, controller.signal);
+      controller.signal.throwIfAborted(); tapRequest();
+      return candidatesFor(meta.url);
+    };
+    void authorize().then(async () => {
       if (controller.signal.aborted) { release(); return; }
+      scope?.assert();
+      permit?.assert();
+      if (permit && (meta.credentials || meta.mimeOverride || uploadUsed.has(xhr) || xhr.responseType === "document" || body instanceof Document)) {
+        throw new Error("助手任务内的 XHR 不支持 open 凭据、upload、文档响应/正文或 overrideMimeType，请求未发送");
+      }
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
-      if (entry) {
+      // 无 Mock 的任务写请求也必须接管；原生 XHR 无法关闭 307/308 自动重定向。
+      if (entry || permit) {
         const timer = xhr.timeout ? setTimeout(() => {
           timedOut = true;
           controller.abort();
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
-          const { response, mocked, patchMiss } = await engine.execute(entry, request, () => nativeFetch(meta.url, {
-            method: meta.method, headers: meta.headers, body: body as BodyInit | null,
-            credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
-          }), controller.signal);
-          const bytes = await response.arrayBuffer();
+          xhr.dispatchEvent(new ProgressEvent("loadstart")); controller.signal.throwIfAborted();
+          const real = () => sendHookRequest(nativeFetch, meta.url, {
+              method: meta.method, headers: meta.headers, body: body as BodyInit | null,
+              credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
+            }, meta.method, permit, scope);
+          const { response, mocked, patchMiss } = entry ? await engine.execute(entry, request, real, controller.signal)
+            : { response: await real(), mocked: false, patchMiss: false };
+          const { bytes, text } = await readXhrResponse(xhr, response, controller.signal);
           controller.signal.throwIfAborted();
           meta.mocked = mocked;
           if (mocked) mark(meta.method, meta.url);
-          const result = { status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(bytes) };
+          const result = { status: response.status, headers: Object.fromEntries(response.headers), body: text };
           release();
-          engine.report(entry, request, true, patchMiss);
+          if (entry) engine.report(entry, request, true, patchMiss);
           finish(xhr, response.statusText, response.url, result, bytes);
-        } catch {
-          engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
+        } catch (error) {
+          release(error);
+          if (entry) engine.report(entry, request, false, !controller.signal.aborted && entry.variant.patch !== undefined);
           if (!controller.signal.aborted) finishError(xhr, "error");
         } finally { clearTimeout(timer); release(); }
         return;
       }
-      release();
+      scope?.assert();
+      // 原生 XHR 的完成由 loadend 确认；发起 send 不能提前结束后台的请求跟踪。
+      controller.signal.removeEventListener("abort", stopped); controllers.delete(xhr);
+      xhr.addEventListener("loadend", () => release(xhr.status === 0 ? new Error("XHR 请求失败") : undefined), { once: true });
       send.call(xhr, body);
+    }).catch(error => {
+      release(error);
+      if (!controller.signal.aborted) { finishError(xhr, "error"); xhr.dispatchEvent(new CustomEvent("omem:request-denied", { detail: String(error) })); }
     });
   };
 
@@ -126,7 +174,10 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     define("status", result.status);
     define("statusText", statusText);
     define("responseURL", url);
-    define("responseText", result.body);
+    Object.defineProperty(xhr, "responseText", { configurable: true, get: () => {
+      if (xhr.responseType !== "" && xhr.responseType !== "text") throw new DOMException("responseText 只适用于文本响应", "InvalidStateError");
+      return result.body;
+    } });
     define("response", bytes && xhr.responseType === "arraybuffer" ? bytes : bytes && xhr.responseType === "blob" ? new Blob([bytes], { type: lookup.get("content-type") }) : convertBody(result.body, xhr.responseType, lookup.get("content-type") ?? ""));
     Object.defineProperty(xhr, "getAllResponseHeaders", { configurable: true, value: () => headerLines.join("\r\n") + (headerLines.length ? "\r\n" : "") });
     Object.defineProperty(xhr, "getResponseHeader", { configurable: true, value: (name: string) => lookup.get(String(name).toLowerCase()) ?? null });
