@@ -17,6 +17,8 @@ const answer = { groups: [{ id: "url-sources", total: 2, items: [{ type: "source
 function setup(tabs: TabInfo[]) {
   let active = tabs[0];
   let now = 1_000_000;
+  let loggedIn = true;
+  const badges = new Map<number, string>();
   const fetchContext = vi.fn(async (_connectionId: string, _body: { url: string; title?: string; heading?: string }): Promise<unknown> => answer);
   const deps: ContextServiceDeps = {
     activeTab: async () => active,
@@ -25,7 +27,9 @@ function setup(tabs: TabInfo[]) {
     cache: memoryArea(),
     runtime: {},
     now: () => now,
-    ownPageUrl: "chrome-extension://ext/sidepanel.html"
+    ownPageUrl: "chrome-extension://ext/sidepanel.html",
+    backgroundConnection: async () => (loggedIn ? { connectionId: "c-bg" } : null),
+    setBadge: (tabId, text) => badges.set(tabId, text)
   };
   const service = createContextService(deps);
   const messages: PageContextStateMessage[] = [];
@@ -46,6 +50,9 @@ function setup(tabs: TabInfo[]) {
       await service.refresh(1);
     },
     close: () => onDisconnect(),
+    service,
+    badges,
+    logout: () => (loggedIn = false),
     advance: (ms: number) => (now += ms)
   };
 }
@@ -137,5 +144,52 @@ describe("「这一页」的查询", () => {
     await t.switchTo(tab(3, "chrome-extension://ext/sidepanel.html"));
     expect(t.messages.at(-1)).toEqual(before);
     expect(t.messages.at(-1)?.state?.url).toBe("shop.example.test/a");
+  });
+
+  it("本人排除的站点、搜索结果页不查；搜索页那一项关掉以后照查", async () => {
+    const t = setup([tab(7, "https://admin.example.test/a")]);
+    await t.service.setSettings({ background: false, excluded: ["*.example.test"], skipSearch: true }, []);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    await t.switchTo(tab(8, "https://www.bing.com/search?q=%E9%80%80%E6%AC%BE"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+    expect(t.messages.map((m) => m.state?.skip)).toEqual(["excluded", "search"]);
+    await t.service.setSettings({ background: false, excluded: [], skipSearch: false }, [1]);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("侧边栏关着也查", () => {
+  it("默认关：侧边栏没开的窗口不查，也不标数", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    await t.service.refresh(1);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+    expect(t.badges.size).toBe(0);
+  });
+
+  it("开了以后用当前选中的连接查，有内容在图标上标数；关掉时清掉角标", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).toHaveBeenCalledWith("c-bg", expect.objectContaining({ url: "https://shop.example.test/a" }));
+    expect(t.badges.get(7)).toBe("2");
+    // 没有内容的一页：清掉之前没标过的不调用
+    t.fetchContext.mockResolvedValueOnce({ groups: [] });
+    await t.switchTo(tab(8, "https://shop.example.test/b"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.badges.has(8)).toBe(false);
+    await t.service.setSettings({ background: false, excluded: [], skipSearch: true }, [1]);
+    expect(t.badges.get(7)).toBe("");
+  });
+
+  it("没登录（没有可用的连接）不查", async () => {
+    const t = setup([tab(7, "https://shop.example.test/a")]);
+    t.logout();
+    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
   });
 });
