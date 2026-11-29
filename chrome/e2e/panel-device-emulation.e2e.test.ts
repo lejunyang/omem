@@ -2,19 +2,20 @@ import { describe, expect, test } from "vitest";
 import { commands } from "vitest/browser";
 import type {
   DeviceEmulationCdpScenarioResult,
-  DeviceEmulationPopupProfileScenarioResult
+  DeviceEmulationPanelProfileScenarioResult
 } from "./browser-commands";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    runDeviceEmulationPopupProfileScenario: () => Promise<DeviceEmulationPopupProfileScenarioResult>;
+    runDeviceEmulationPanelProfileScenario: () => Promise<DeviceEmulationPanelProfileScenarioResult>;
     runDeviceEmulationCdpScenario: (origin: string) => Promise<DeviceEmulationCdpScenarioResult>;
   }
 }
 
-describe("popup device emulation e2e", () => {
+// 设备模拟的细项从 popup 搬到了 DevTools 的 omem 面板「设备模拟」页（popup 只剩开关和当前设备）。
+describe("DevTools 设备模拟页 e2e", () => {
   test("creates and reloads custom device profiles", async () => {
-    const result = await commands.runDeviceEmulationPopupProfileScenario();
+    const result = await commands.runDeviceEmulationPanelProfileScenario();
 
     expect(result).toMatchObject({
       createdProfileName: "E2E Device",
