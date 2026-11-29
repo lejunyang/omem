@@ -3,7 +3,9 @@ import { z } from "zod";
 const line = z.string().trim().min(1).max(2000);
 const lines = z.array(line).max(40);
 const answer = z.object({ questionId: line, answer: line, basis: line });
-const question = z.object({ questionId: line.optional(), question: line.max(200), options: z.array(line.max(200)).min(2).max(8), prefer: line.max(200), why: line.max(500) })
+const question = z.object({ questionId: line.optional(), question: line.max(200), options: z.array(line.max(200)).min(2).max(8), prefer: line.max(200), why: line.max(500),
+  deliveries: z.array(line.max(40)).min(1).max(20).optional()
+    .describe("等本人确认推送的交付的 ask id（宿主列在“等本人确认推送的交付”）；第一个选项写确认推送，本人选它时宿主逐个确认") })
   .refine(q => q.options.includes(q.prefer), "倾向填写所列选项之一");
 export const reportSchema = z.object({
   status: z.enum(["on-track", "drifting", "stuck", "needs-owner", "done"]),

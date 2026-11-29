@@ -1,6 +1,6 @@
 import { autoFollowFor, backfillAutoFollow } from "../src/agents/auto-follow.ts";
 import { changeLongTask, getLongTask } from "../src/agents/long-tasks.ts";
-import { supervisorFacts } from "../src/agents/supervisor.ts";
+import { supervisorFacts, supervisorHours } from "../src/agents/supervisor.ts";
 import { submitSupervisorReport } from "../src/agents/supervisor-report.ts";
 import { answerWorkerQuestion } from "../src/agents/supervisor-code.ts";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -249,6 +249,29 @@ it("跟进选了这一轮不跑以后补记的试验，归到研究最近的方�
   expect(itemFlow(app, item.id)!.roundClosedAt).toBeNull();
 });
 
+it("跟进判定自己跟进的研究的发现：只改状态、要写依据；交给改受跟进的预算限制", async () => {
+  const f = await setup({}, "manual", true), { app, item, s } = f;
+  const task = autoFollowFor(app, "study", item.id)!;
+  run(app.db, "update long_tasks set status='active' where id=?", task.id);
+  await proposeDirections(app, { item: item.id, directions: [planned(1)] }, f.by());
+  await answerWorkerQuestion(app, task.id, s("plan").askId!, planned(1).goal);
+  await result(f, "failed");
+  const id = recordFinding(app, { item: item.id, kind: "defect", title: "缺参时退出码是 0", repro: "一段话", trials: [trials(app, item.id)[0].id] });
+  const sup = createRun(app, { kind: "supervise", title: "跟进", lane: `supervisor:${task.id}`, input: { longTaskId: task.id }, userId: "owner" });
+  run(app.db, "update runs set status='running' where id=?", sup.id);
+  const call = (name: string, a: object) => callTool({ ...ctx(f, sup.id), role: "supervisor" }, name, { item: item.id, ...a });
+  expect((await call("revise_study_finding", { finding: id, title: "改个标题", state: "confirmed", reason: "复现过" })).text).toContain("只判定状态");
+  expect((await call("revise_study_finding", { finding: id, state: "fixed", reason: "看着像改好了" })).isError).toBe(true);
+  expect((await call("revise_study_finding", { finding: id, state: "confirmed" })).text).toContain("依据");
+  expect((await call("revise_study_finding", { finding: id, state: "confirmed", reason: "按复现办法在空目录里重跑，退出码确实是 0" })).isError).toBe(false);
+  expect(findings(app, item.id)[0]).toMatchObject({ state: "confirmed", state_reason: expect.stringContaining("跟进判定：按复现办法") });
+  const other = upsertItem(app, undefined, { spaceId: "personal", title: "别的研究", kind: "watch" }, "user");
+  expect((await callTool({ ...ctx(f, sup.id), role: "supervisor" }, "queue_study_fixes", { item: other.id, findings: [id] })).text).toContain("自己跟进的研究");
+  run(app.db, "update long_tasks set budget=json_set(budget,'$.hours',0) where id=?", task.id);
+  expect((await call("queue_study_fixes", { findings: [id] })).text).toContain("工作时长");
+  expect(findings(app, item.id)[0].fix_queued_at).toBeNull();
+});
+
 it("本人说过不用跟进后可以再交给跟进，开关关着也行；等本人答的下一轮改问跟进，不留两张", async () => {
   const f = await setup({}, "manual", true), { app, item, s } = f;
   const first = autoFollowFor(app, "study", item.id)!;
@@ -281,10 +304,13 @@ it("本人说过不用跟进后可以再交给跟进，开关关着也行；等�
 it("任务书的必问事项按原选项发给本人，回答记在同一个方向上", async () => {
   const f = await setup({}, "manual", true), { app, item } = f;
   const task = autoFollowFor(app, "study", item.id)!, goal = "继续试验";
+  // Long since the follow-up started, with nothing worked: still in budget. Out of work hours: the owner decides.
   run(app.db, "update long_tasks set created_at=? where id=?", new Date(Date.now() - (task.budget.hours + 1) * 3_600_000).toISOString(), task.id);
+  expect(supervisorHours(app, getLongTask(app, task.id))).toBe(0);
+  run(app.db, "update long_tasks set budget=json_set(budget,'$.hours',0) where id=?", task.id);
   await proposeDirections(app, { item: item.id, directions: [{ ...planned(1), goal }] }, f.by());
   const questionId = f.s("plan").askId!;
-  await expect(answerWorkerQuestion(app, task.id, questionId, goal)).rejects.toThrow("预算");
+  await expect(answerWorkerQuestion(app, task.id, questionId, goal)).rejects.toThrow("工作时长");
   expect(getAsk(app, questionId).status).toBe("pending");
   const round = one<{ id: string }>(app.db, "select id from runs where lane=?", "supervisor:" + task.id)!;
   run(app.db, "update runs set status='running' where id=?", round.id);
