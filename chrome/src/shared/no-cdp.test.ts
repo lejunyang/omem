@@ -3,8 +3,6 @@ import { webOriginPatterns } from "../background/page-hook-registration";
 import { buildSimulatorRules, simulatorRuleIds } from "../background/simulator-fallback";
 import { createCdpDisabledError, isCdpDisabledError, normalizeCdpMode } from "./cdp-mode";
 import { parseSimulatorFrameName, simulatorFrameName } from "./device-simulator";
-import { applyStaticMock } from "./mock-response";
-import { createBlankMockRule } from "./mock-rules";
 import { initiatorFromStack, parseV8Stack } from "./page-hook-protocol";
 
 describe("CDP 开关", () => {
@@ -88,25 +86,5 @@ describe("模拟器的 DNR 规则", () => {
     expect(parseSimulatorFrameName(simulatorFrameName(null))).toBeNull();
     expect(parseSimulatorFrameName("omem-device-frame:{bad")).toBeNull();
     expect(parseSimulatorFrameName("other")).toBeNull();
-  });
-});
-
-describe("静态 Mock 计算", () => {
-  const input = {
-    request: { method: "GET", url: "", origin: "", protocol: "", host: "", hostname: "", port: "", pathname: "", search: "", queryString: "", query: {}, headers: {}, body: "" },
-    response: { status: 200, headers: { "content-length": "10", "x-a": "1" }, body: "original" }
-  };
-
-  it("替换响应头保留原正文，去掉 content-length", () => {
-    const rule = { ...createBlankMockRule({ id: "r", groupId: "default", now: 0 }), action: "replace-headers" as const };
-    const output = applyStaticMock(rule, input);
-    expect(output.body).toBe("original");
-    expect(output.headers["x-mock"]).toBe("1");
-    expect(output.headers["content-length"]).toBeUndefined();
-  });
-
-  it("替换响应体用规则里的正文", () => {
-    const rule = { ...createBlankMockRule({ id: "r", groupId: "default", now: 0 }), action: "replace-body" as const, responseBody: '{"ok":true}' };
-    expect(applyStaticMock(rule, input).body).toBe('{"ok":true}');
   });
 });

@@ -233,14 +233,34 @@ export function highlightElement(
  * 在一块内容上画虚线框加小胶囊（设计稿 overlay-agent：盯住的那一块，“盯住 · 超过五万提醒 · 每 30 分钟”）。
  * 胶囊横跨框的上边、靠右。
  */
-export function markRegion(overlay: Overlay, target: Element, text: string, options: { icon?: IconName | ExtraIconName } = {}): FollowHandle {
+export function markRegion(
+  overlay: Overlay,
+  target: Element,
+  text: string,
+  options: {
+    icon?: IconName | ExtraIconName;
+    /** 胶囊里的状态点（盯住的正常、找不到、失效） */
+    dot?: () => "ok" | "warn" | "danger" | "muted";
+    /** 胶囊可以点（只认本人真的点）：这时它是一个按钮，title 是读屏和悬停的说明 */
+    onClick?: () => void;
+    title?: string;
+  } = {}
+): FollowHandle {
   const box = document.createElement("div");
   box.className = "box watch";
   box.dataset.capture = "hide";
-  const tag = document.createElement("span");
-  tag.className = "tag";
+  const tag = document.createElement(options.onClick ? "button" : "span");
+  tag.className = options.onClick ? "tag clickable" : "tag";
   tag.dataset.capture = "hide";
-  const render = (value: string) => (tag.innerHTML = `${options.icon ? icon(options.icon, "xs") : ""}${esc(value)}`);
+  if (options.onClick) {
+    (tag as HTMLButtonElement).type = "button";
+    if (options.title) tag.title = options.title;
+    tag.addEventListener("click", (event) => {
+      if (isTrustedClick(event)) options.onClick?.();
+    });
+  }
+  const render = (value: string) =>
+    (tag.innerHTML = `${options.icon ? icon(options.icon, "xs") : ""}${options.dot ? `<i class="dot tag-dot is-${options.dot()}"></i>` : ""}<span class="tag-text">${esc(value)}</span>`);
   render(text);
   overlay.layer.append(box, tag);
   overlay.mount();

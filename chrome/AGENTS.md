@@ -3,7 +3,7 @@
 ## 项目目标
 
 - omem 仓库里的 Chrome 扩展（pnpm workspace 包 `omem-chrome`，目录 `chrome/`）。仓库根目录的 AGENTS.md 同样适用（公开仓库、不写真实信息、提交约定）；这里只写扩展自己的约定。
-- 核心能力：popup（这一页的状态和几个开关，不放编辑表单）、DevTools 的「omem」面板（左栏导航：网络——请求观测、高级筛选、筛选方案、响应搜索、Initiator、Network 控制项；Mock；登录态；设备模拟；资源搜索），以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
+- 核心能力：popup（这一页的状态和几个开关，不放编辑表单）、DevTools 的「omem」面板（左栏导航：网络——请求观测、高级筛选、筛选方案、响应搜索、Initiator、Network 控制项；Mock；登录态；设备模拟；资源搜索），以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）、「盯住」页（盯住页面上的一块，变了交给 omem 的规则；入口是「选择」工具条上的「盯住这里」，页面上的标记由后台 `background/watch-marks.ts` 画；约定在 `docs/changes/watch/design.md`）、「Mock」页（这个标签页的场景、维度、开关和流程，命中记录，存成场景，和助手说要什么数据；编辑在 DevTools 的 Mock 页）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
 - 报错诊断在已授权的主文档保留最近的异常，后台按标签页保留失败请求。侧边栏经 `omem-diag:` 消息取摘要和快照，接口见 `docs/changes/diagnostics/design.md`。
 - 界面上的名字：扩展叫「omem 助手」，DevTools 面板和侧边栏都叫 omem；指侧边栏时用 Chrome 自己的叫法「侧边栏」。以前的“用户状态”界面上叫「登录态」（代码标识符、消息前缀、storage 键里的 `user-state` 不改）。「选择」是功能名，单独出现、可能被读成普通动词时加「」。不再用「拾取」「拾取篮」和扩展最早的旧名。
 - 需求、设计、任务和验证记录维护在 `docs/` 下；「不用 CDP 的默认模式」和「选择」（pick）的设计在 `docs/changes/no-cdp-and-pick/`。
@@ -15,7 +15,7 @@
 - 安装依赖：`pnpm install --filter omem-chrome`
 - 类型、单元测试、构建：`pnpm --filter omem-chrome run check`
 - e2e 测试：`pnpm --filter omem-chrome run test:e2e`（无头 Chromium 加载真实构建；首次 `test:e2e:install-browser`）。DevTools 面板的网络页用 `e2e/panel-network-harness.html`（假的 DevTools API 和 storage）；其余几页用 `e2e/panel-page.ts` 的 `openExtensionPanel` 在真实扩展里打开 `panel.html`（补一个 `chrome.devtools` 替身）
-- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、页面浮层（`overlay-*`，在 `src/overlay-demo.html` 上真的选择和录制，浅色、深色网页各一张）、居中模拟器、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告；只有 DevTools 的 Mock 页（旧编辑器）固定只报告
+- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、页面浮层（`overlay-*`，在 `src/overlay-demo.html` 上真的选择和录制，浅色、深色网页各一张）、居中模拟器、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告。Mock 的几张（`side-mock-*`、`panel-mock-*`、`popup-mock`、`admin-mocks-*`）在 `scripts/shots-mock.mjs`，假网站 `shop.example.test` 用 route 接住
 - 本地测试页：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/test-page.html`
 
 ## 代码组织规则
@@ -40,9 +40,9 @@
 
 - 页面 HTML 要有 `<!doctype html>`：没有就是 quirks 模式，`body.clientWidth` 变成视口宽，布局和溢出检查都会出错（popup.html 以前就是这样，溢出检查一条都没报）。
 - `UiInput` 的 class 和 style 落在外层的 span 上（定宽度、在 grid 里占几列直接写在组件上），别的属性（placeholder、aria-label、data-testid、type、事件）落在里面的 `<input>` 上。`UiSelect` 默认铺满一行，放在一排按钮里时给它 `width: auto`。
-- DevTools 面板的旧样式在 `src/panel/panel.css`，只剩四块（Mock 页的旧控件和它自己的样式、资源搜索布局、请求表和详情），各自标了谁在用；居中模拟器（`src/simulator/`）已换成新组件，不再引它；新页面的版式写 `panel-pages.css` 或组件自己的 `<style>`，不往 `panel.css` 里加。
+- DevTools 面板的旧样式在 `src/panel/panel.css`，只剩三块（资源搜索借用的几个小标题、资源搜索布局、请求表和详情），各自标了谁在用；Mock 页的编辑器版式在 `src/panel/mock-editor.css`；居中模拟器（`src/simulator/`）已换成新组件，不再引它；新页面的版式写 `panel-pages.css` 或组件自己的 `<style>`，不往 `panel.css` 里加。
 - 新界面和动到的界面一律用 `src/shared/ui/` 的组件和 token（设计在 `docs/changes/surfaces/design.md`）：不用浏览器原生的 select、checkbox、radio、`window.confirm` / `prompt`（用 `UiSelect`、`UiCheckbox`、`UiSegmented`、`UiChips`、`confirmDialog`）。token 只在 `shared/ui/tokens.css` 一处，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对）；不要再起 `--border`、`--text-muted` 这类别名，`panel.css` 里旧的别名在动到的文件里换掉。组件样式写在各自的 `.vue` 里，类名带 `ui-` 前缀。
-- **页面浮层**（注入网页的界面：「选择」的工具条和样式卡、录制的控制条和红框，以后的「助手在操作」「盯住」）不能用 Vue 和 `shared/ui` 的组件，一律用 `src/inject/overlay-kit.ts`，不要各写一套：
+- **页面浮层**（注入网页的界面：「选择」的工具条和样式卡、录制的控制条和红框、「盯住这里」的表单和盯住的标记，以后的「助手在操作」）不能用 Vue 和 `shared/ui` 的组件，一律用 `src/inject/overlay-kit.ts`，不要各写一套：
   - 宿主用 `createOverlay`（标签名以 `omem-` 开头，行内 `all: initial`，Shadow DOM 是 open 的），版式写在同目录的 `*-style.ts`，颜色只用 token（`overlay-tokens.ts` 构建时从 `tokens.css` 换来，不手抄颜色）；按钮只认 `isTrustedClick`。
   - 截图时隐藏：工具条、卡片、提示、控制条这类标 `data-capture="hide"`，高亮和距离线这类标 `data-capture="mark"`；截图前调 `hideForCapture`（它藏的是同一页上所有浮层），截完恢复。后台主动截的（录制每步的截图）先发消息让页面藏好再截。
   - 不被记成操作：录制脚本和「选择」按事件路径上有没有 `omem-` 宿主（`isOverlayNode`）认出浮层，点在上面的不记、不拦。
@@ -90,11 +90,10 @@
 - 重要 key：
   - `omem.bridge.identity`（local，稳定浏览器 id / 名字）；`omem.bridge.session`（session，任务领取、结果待发和最近 50 条记录）；`omem.bridge.ownedTabs`（session，助手开的标签页）；`omem.bridge.leases`（session，操作窗口的标签页 id）
   - `omem.filterPresets`
-  - Mock 集的界面通过 `omem-mock:command` 调后台，监听 `omem-mock:changed`。类型在 `src/shared/mock-messages.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
+  - Mock 集的界面通过 `omem-mock:command` 调后台（按标签页；界面里用 `src/shared/use-mock-tab.ts`，popup、侧边栏、DevTools 读的是同一份），监听 `omem-mock:changed`；管理页的集清单（不跟标签页）走 `omem-mock:library`（`background/mock-library-service.ts`）。类型在 `src/shared/mock-messages.ts`，三处界面共用的纯函数在 `shared/mock-view.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
   - IndexedDB `omem-mock` 存 summaries、details、history、locations 和 samples。集缓存和历史按连接隔离，真实样本按标签页和采样会话隔离，关闭标签页清除。
-  - `omem.mockRules`
-  - `omem.mockGroups`
+  - `omem.mockRules`、`omem.mockGroups`：旧的“组 + 规则”，已经没有界面，安装或更新时删掉（页面钩子和桥里读它们的旧分支也删了）
   - `omem.networkControls`
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
   - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台写；popup 只读它来显示“omem 里有 N 项”）
@@ -102,6 +101,8 @@
   - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；管理页编辑，通道、执行器和写请求判定共用硬闸）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
   - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
+  - `omem.watch.overlay`（盯住的标记侧边栏关着时要不要也显示：`{ always }`，`shared/watch-overlay.ts`；没存过只在侧边栏开着时显示，管理页「这一页、诊断和盯住」改）
+  - `omem.watch.request`（`chrome.storage.session`：页面上点了标记的胶囊、「盯住这里」时站点没授权，后台写、侧边栏「盯住」页读，15 秒内有效）
   - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。

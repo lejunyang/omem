@@ -80,6 +80,12 @@ export class MockCache {
     return [...sets.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  /** 这个范围里的全部概要（管理页列出本机的集），不按站点筛。 */
+  async all(): Promise<MockSetSummary[]> {
+    const rows: (MockSetSummary & { hostKeys?: string[][] })[] = await result((await openMockDatabase()).transaction("summaries").objectStore("summaries").getAll(this.range()));
+    return rows.map(({ hostKeys: _keys, ...set }) => set).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   get(id: string) { return this.read<MockSet>("details", id); }
   location(page: string) { return this.read<MockLocation[]>("locations", page); }
   saveLocation(page: string, matches: MockLocation[]) {

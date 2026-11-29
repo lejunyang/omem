@@ -11,6 +11,7 @@ import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import UiDot from "../shared/ui/UiDot.vue";
 import UiExtraIcon from "../shared/ui/UiExtraIcon.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
+import UiSelect from "../shared/ui/UiSelect.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import { useCdpMode } from "../shared/use-cdp-mode";
 import { useOmem } from "../sidepanel/use-omem";
@@ -27,7 +28,7 @@ import { formatElapsed, usePopupPage } from "./use-popup-page";
 const omem = useOmem();
 const { status, active, activeId } = omem;
 const page = usePopupPage(activeId);
-const { tab, diag, hereCount, recording, recordingSeconds } = page;
+const { tab, diag, hereCount, watchCount, recording, recordingSeconds } = page;
 const cdp = useCdpMode();
 const mock = useMockSwitch(tab);
 const pickError = ref("");
@@ -117,9 +118,12 @@ function openManagePage(): void {
           <small class="ui-ellipsis" :title="tab?.display">{{ tab?.display ?? "" }}</small>
         </div>
       </div>
-      <div v-if="diagTotal || hereCount" class="pop-facts">
+      <div v-if="diagTotal || hereCount || watchCount" class="pop-facts">
         <button v-if="diagTotal" type="button" class="pop-fact" :title="diagTitle" data-testid="popup-diag" @click="openSide('diagnostic')">
           <UiBadge tone="danger"><UiIcon name="diag" size="xs" />{{ diagTotal }} 条报错</UiBadge>
+        </button>
+        <button v-if="watchCount" type="button" class="pop-fact" title="这一页上盯着的内容 · 在侧边栏的「盯住」里看" data-testid="popup-watch" @click="openSide('watch')">
+          <UiBadge tone="accent"><UiIcon name="watch" size="xs" />盯住 {{ watchCount }}</UiBadge>
         </button>
         <button v-if="hereCount" type="button" class="pop-fact" title="这一页在 omem 里有什么 · 在侧边栏里看" data-testid="popup-here" @click="openSide()">
           <UiBadge><UiIcon name="page" size="xs" />omem 里有 {{ hereCount }} 项</UiBadge>
@@ -146,15 +150,32 @@ function openManagePage(): void {
     <section class="pop-toggles" aria-label="开关">
       <UiSetRow title="Mock" data-testid="popup-mock">
         <template #icon><UiIcon name="mock" /></template>
-        <template #sub><span data-testid="popup-mock-summary" title="规则在 DevTools 的 omem 面板「Mock」页里编辑">{{ mock.summary.value }} · 去 DevTools 里编辑</span></template>
+        <template #sub><span data-testid="popup-mock-summary" :title="mock.summary.value">{{ mock.summary.value }}</span></template>
         <UiCheckbox
           switch
-          :model-value="mock.on.value"
-          :disabled="!mock.loaded.value || mock.busy.value"
+          :model-value="mock.on.value && !!mock.set.value"
+          :disabled="!mock.loaded.value || mock.busy.value || !mock.set.value"
           aria-label="Mock 总开关"
           data-testid="popup-mock-toggle"
           @change="mock.setOn"
         />
+        <template v-if="mock.set.value || mock.noSet.value" #under>
+          <UiSelect
+            v-if="mock.set.value"
+            size="sm"
+            :model-value="mock.scene.value"
+            :options="mock.sceneOptions.value"
+            :disabled="mock.busy.value || !mock.set.value.scenes.length"
+            aria-label="这个标签页用哪个场景"
+            data-testid="popup-mock-scene"
+            @change="(id) => mock.setScene(String(id))"
+          />
+          <div v-else class="pop-mock-none">
+            <span>在侧边栏把这一页的接口存成场景，或跟助手说要什么数据</span>
+            <UiButton size="xs" data-testid="popup-mock-side" @click="openSide('mock')">去侧边栏</UiButton>
+          </div>
+          <p v-if="mock.error.value" class="pop-error" role="alert">{{ mock.error.value }}</p>
+        </template>
       </UiSetRow>
       <PopupLoginState :tab="tab" />
       <PopupDevice :tab="tab" :cdp-on="cdp.mode.value === 'on'" />

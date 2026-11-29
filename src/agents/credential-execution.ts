@@ -123,10 +123,12 @@ export function ownerFallback(app: App, ctx: ToolContext) {
 
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
 
-async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal) {
+async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
   // In a run that borrows the owner's HOME the command would otherwise just run with the owner's login.
-  const isolated = ctx.commandHomeUser === requester;
+  // A sandboxed run cannot: its wrapper only runs credential commands through the executor, which
+  // keeps the run's own identity, so the owner's login answers here as in an isolated run.
+  const ownHome = ctx.commandHomeUser === requester, isolated = ownHome || executor;
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
   const name = userName(app, requester);
   let last: Execution | undefined, reason: keyof typeof REASON_TEXT = "none", applyUrl: string | null = null;
@@ -141,7 +143,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
       if (last.code === 0 || !result.reason || result.reason === "failed") return { execution: last };
       reason = result.reason;
       applyUrl = result.applyUrl ?? null;
-    } else if (isolated) return { notice: `无法用${name}自己的${method.name}运行这条命令` };
+    } else if (ownHome) return { notice: `无法用${name}自己的${method.name}运行这条命令` };
     // Not isolated and his login cannot be started here: the owner's login below still answers.
   }
   const hold = credentialHold(app, OWNER, kind);
@@ -199,7 +201,7 @@ export async function memberExecution(ctx: ToolContext & { runId: string }, entr
 }
 
 /** Called only after the command gate allows the original argv in this run. Never called from an outcome report. */
-export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal) {
+export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
@@ -207,7 +209,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const readOnly = command.readOnly?.find(parsed.matches);
   if (!readOnly) return;
   const display = [command.name, ...(readOnly.subcommand ?? [])].join(" ");
-  if (ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal);
+  if (ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);
   if (ctx.commandHomeUser !== requester || usableCredential(app, requester, kind)) return;
   const resource = commandResource(command, args, parsed);
   if (!resource || !method.precheck) return;

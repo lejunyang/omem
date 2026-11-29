@@ -145,6 +145,16 @@ kbd {
   background: var(--accent); color: var(--accent-ink); font-size: 11px; line-height: 1; white-space: nowrap;
   max-width: min(360px, calc(100vw - 16px)); overflow: hidden; text-overflow: ellipsis;
 }
+.tag .tag-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tag.clickable { pointer-events: auto; border: 0; margin: 0; font: inherit; font-size: 11px; cursor: pointer; }
+.tag.clickable:hover { filter: brightness(1.08); }
+.tag.clickable:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* 胶囊是蓝底：状态点加一圈底色才分得开 */
+.tag-dot { width: 7px; height: 7px; box-shadow: 0 0 0 1px var(--accent-ink); }
+.tag-dot.is-ok { background: var(--ok); }
+.tag-dot.is-warn { background: var(--warn); }
+.tag-dot.is-danger { background: var(--danger); }
+.tag-dot.is-muted { background: var(--line-strong); }
 
 /* 一块浮起的小面板（样式卡、加标记的弹层、提示） */
 .card {
