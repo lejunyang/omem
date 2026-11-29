@@ -73,6 +73,22 @@ it("给查询、路径和 JSON 字段匹配来源，按请求发起时的页面�
   expect(result.requests.find(r => r.requestId === "after")?.parameters).toEqual([]);
 });
 
+it("参数可以来自另一标签页的输入或响应，页面地址和页面文字仍按标签页找", () => {
+  const steps = [
+    step(1, 200, { kind: "input", value: "order-8812", url: site + "/orders?shop=shop-175" }),
+    step(2, 500, { text: "已确认" }, "mark", "tab-8"),
+  ];
+  const result = correlate(steps, [
+    request("data", 300, 1, "/data", '{"data":{"id":8812,"status":"已确认"}}'),
+    { ...request("details", 650, 2, "/details/8812?order=order-8812&shop=shop-175"), page_id: "tab-8" },
+  ]);
+  expect(result.pageContent).toEqual([]);
+  expect(result.requests[1]).toMatchObject({ requestId: "details", allParametersMatched: false, parameters: [
+    { part: "query", path: "order", sources: [{ kind: "input", stepId: 1 }] },
+    { part: "path", path: "2", sources: [{ kind: "response", requestId: "data", path: "data.id" }] },
+  ] });
+});
+
 it("短值、布尔、遮盖、受保护输入和不完整响应都不匹配", () => {
   const steps = [
     step(1, 200, { kind: "input", value: "protected-value", protected: true }),

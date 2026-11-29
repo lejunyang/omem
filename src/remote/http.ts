@@ -182,7 +182,7 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/remote/recordings/:id", async (req) => {
     const r = getRecording(app, (req.params as { id: string }).id, who(req));
-    return { ...r, text: readRecording(app, r.id, who(req), { part: "summary" }) };
+    return { ...r, text: await readRecording(app, r.id, who(req), { part: "summary" }) };
   });
   server.post("/api/remote/recordings/:id/organize", async (req) => {
     const b = q(z.object({ conversationId: z.string().optional() }), req.body);
