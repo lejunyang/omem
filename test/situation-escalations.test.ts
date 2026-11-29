@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { App } from "../src/core/app.ts";
-import { one } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
@@ -60,6 +60,22 @@ describe("升级步骤的持久等待", () => {
     await tickEscalations(app, at + 500_000);
     expect(sent).toHaveLength(3);
     app.db.close();
+  });
+
+  it("重启漏掉实时事件后，按群消息查到名单响应就停止后续步骤", async () => {
+    const { app, i, r, sent } = await setup();
+    const at = Date.now();
+    await escalateSituation(app, i, scene.id, "请核对", r.id, at);
+    await tickEscalations(app, at + 120_000);
+    run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,content,create_ms) values('respond','oc_demo','ou_lin','小林','user','我来查',?)", at + 130_000);
+    const home = app.home;
+    app.db.close();
+    const restarted = App.open(home);
+    await tickEscalations(restarted, at + 240_000);
+    expect(requireInstance(restarted, "owner", i.id).mode).toBe("assist");
+    expect(sent).toHaveLength(3);
+    expect(one(restarted.db, "select data from situation_marks where kind='escalation' and json_extract(data,'$.status')='responded'")).toBeTruthy();
+    restarted.db.close();
   });
 
   it("群指令拉来真人算接手；升级名单外邀请走原审批分支，不用机器人拉", async () => {
