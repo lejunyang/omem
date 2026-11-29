@@ -139,7 +139,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch`（每项各写一个完整名字）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
-| GET watch | 无参数 | `{revision,watch:[{host,methods}],excludedHosts,siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。excludedHosts 为固定排除的飞书主机后缀，匹配本身及点分隔的子域。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
+| GET watch | 无参数 | `{revision,watch:[{host,methods}],excludedHosts,siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。excludedHosts 固定排除三个飞书公共后缀及租户主机，匹配主机本身和子域。租户主机优先取 `lark.knowledge.origin`。留空时，按更新时间取最近 500 篇仍在库的 HTTPS 飞书 wiki 或 docx 文档，选其中最常见的来源地址。没有匹配文档时只排除公共后缀。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`，供助手看到挂起位置和已完成步骤。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
