@@ -1,0 +1,257 @@
+import { compileMockSets, advanceMockFlows, matchMockInterface, type CompiledInterface } from "../shared/mock-compile.ts";
+import { currentMockConnection, connectionChanged } from "../shared/mock-connection.ts";
+import { type MockTabState, emptyChoices, readProjectRuntime, readReproduction, reproductionLink, reproductionParam } from "../shared/mock-session.ts";
+import { MOCK_CHANGED, type MockCommand, type MockPageView } from "../shared/mock-messages.ts";
+import { parseSampleBody } from "../shared/page-hook-protocol.ts";
+import { MOCK_ENGINE_SYNC, parseHit, type HookHit, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
+import { mockAssistFields, mockContentFromSamples, sampleFromEvent } from "../shared/mock-samples.ts";
+import { redactUrl } from "../shared/recording.ts";
+import type { MockSet, MockSetSummary } from "../shared/mock-sync-types.ts";
+import { createTabOperationQueue } from "./tab-operation-queue.ts";
+import { createMockTabStore } from "./mock-tab-store.ts";
+import { appendHit, appendSample, forgetObservations, getHits, getSamples, sampleCount, resetSamples } from "./mock-observations.ts";
+import { changeMockChoice } from "./mock-choice.ts";
+
+type Connection = Awaited<ReturnType<typeof currentMockConnection>>;
+interface Page {
+  url: URL; title: string; state: MockTabState; sets: MockSet[]; summaries: MockSetSummary[]; offline: boolean;
+  connection: Connection; entries: CompiledInterface[];
+}
+type Dependencies = {
+  isCdp: () => Promise<boolean>;
+  configure: (tab: number) => Promise<void>;
+};
+const ownerOf = (p: Page) => JSON.stringify([p.state.owner, p.url.origin]);
+
+export function createMockTabService(deps: Dependencies) {
+  const store = createMockTabStore();
+  const queue = createTabOperationQueue();
+  const pages = new Map<number, Page>();
+  const notify = (tabId: number, event?: unknown) => chrome.runtime.sendMessage({ type: MOCK_CHANGED, tabId, event }).catch(() => undefined);
+  const push = (tabId: number) => chrome.tabs.sendMessage(tabId, { type: MOCK_ENGINE_SYNC }).catch(() => undefined);
+  function compile(p: Page) {
+    const ids = p.state.preview ? [...p.state.setIds.filter(id => id !== p.state.preview!.id), p.state.preview.id] : p.state.setIds;
+    const sets = ids.flatMap(id => {
+      if (p.state.preview?.id === id) return [p.state.preview];
+      const set = p.sets.find(s => s.id === id);
+      return set ? [{ id, content: set.content }] : [];
+    });
+    const choices = Object.fromEntries(sets.map(({ id }) => [id, { ...emptyChoices(), ...p.state.selections[id], overrides: { ...p.state.selections[id]?.overrides, ...p.state.drafts[id] }, remembered: p.state.remembered[id] ?? {} }]));
+    p.entries = p.state.enabled ? compileMockSets(sets, choices) : [];
+  }
+
+  async function load(tab: number, refresh = false): Promise<Page> {
+    const info = await chrome.tabs.get(tab);
+    const url = URL.parse(info.url ?? info.pendingUrl ?? "");
+    if (!url || !["http:", "https:"].includes(url.protocol)) {
+      pages.delete(tab);
+      throw new Error("请选一个网页标签页");
+    }
+    url.searchParams.delete(reproductionParam);
+    const prior = pages.get(tab);
+    if (!refresh && prior && prior.url.origin === url.origin && prior.url.pathname === url.pathname) {
+      prior.url = url;
+      prior.title = info.title ?? "";
+      return prior;
+    }
+    const connection = await currentMockConnection();
+    if (prior?.url.origin !== url.origin || prior.url.pathname !== url.pathname || prior.connection.owner !== connection.owner) pages.delete(tab);
+    const state = await store.load(tab, url.origin, connection.owner);
+    const list = await connection.sync.list(url.href).catch(error => { pages.delete(tab); throw error; });
+    const sets = await Promise.all(list.sets.filter(s => state.setIds.includes(s.id)).map(s => connection.sync.get(s.id, s.revision)));
+    const p = { url, title: info.title ?? "", state, sets, summaries: list.sets, offline: list.offline, connection, entries: [] };
+    compile(p);
+    pages.set(tab, p);
+    return p;
+  }
+  async function fetchSelected(p: Page, ids: string[]) {
+    const missing = p.summaries.filter(s => ids.includes(s.id) && !p.sets.some(set => set.id === s.id));
+    p.sets.push(...await Promise.all(missing.map(s => p.connection.sync.get(s.id, s.revision))));
+  }
+
+  async function view(tab: number, p: Page): Promise<MockPageView> {
+    const count = await sampleCount(tab, p.state.sampleSession);
+    return { state: p.state, compiled: p.entries, offline: p.offline, sampleCount: count,
+      sets: p.summaries };
+  }
+  async function refresh(tab: number, event?: unknown) {
+    try { await queue(tab, () => load(tab, true)); }
+    finally { await deps.configure(tab); void push(tab); void notify(tab, event); }
+  }
+  function invalidate(event?: unknown) {
+    for (const tab of pages.keys()) void refresh(tab, event).catch(() => undefined);
+  }
+  async function engine(p?: Page): Promise<MockEnginePayload> {
+    const cdp = await deps.isCdp();
+    // 页面只知道该变体要进沙箱，脚本原文留在扩展里。
+    const entries = cdp ? [] : (p?.entries ?? []).map(e => e.variant.script ? { ...e, variant: { ...e.variant, script: "sandbox" } } : e);
+    return { enabled: p?.state.enabled ?? true, cdp, sampling: p?.state.sampling ?? false, entries };
+  }
+  async function handleHit(tab: number, p: Page, e: CompiledInterface, hit: HookHit) {
+    await appendHit(tab, ownerOf(p), { setId: e.setId, interfaceId: e.interfaceId, variantId: e.variant.id,
+      method: hit.method, url: redactUrl(hit.url), at: Date.now(), patchMiss: hit.patchMiss, returned: hit.returned, reason: e.reason });
+    const content = p.state.preview?.id === e.setId ? p.state.preview.content : p.sets.find(s => s.id === e.setId)?.content;
+    if (hit.returned && content?.flows.length) {
+      const choices = p.state.selections[e.setId] ?? emptyChoices();
+      const selection = { ...choices, remembered: p.state.remembered[e.setId] ?? {} };
+      const next = advanceMockFlows(content, selection, e, hit.body);
+      if (next !== selection) {
+        p.state.selections[e.setId] = { ...choices, flows: next.flows ?? {} };
+        p.state.remembered[e.setId] = next.remembered ?? {};
+        compile(p);
+        await store.save(tab, p.state);
+        void push(tab);
+      }
+    }
+    void notify(tab);
+  }
+  async function handleHook(type: string, message: Record<string, unknown>, sender: chrome.runtime.MessageSender) {
+    const tab = sender.tab!.id!;
+    return queue(tab, async () => {
+      const p = await load(tab, type === "omem-mock:open-link");
+      if (!sender.url || new URL(sender.url).origin !== p.url.origin) return { engine: await engine() };
+      if (type === "omem-mock:open-link" && sender.frameId === 0) {
+        try {
+          const raw = new URL(sender.url).searchParams.get(reproductionParam);
+          if (raw === null) return {};
+          const combination = readReproduction(raw, p.offline ? null : p.connection.server, p.summaries.filter(s => s.space !== null).map(s => s.id));
+          await fetchSelected(p, combination.setIds);
+          Object.assign(p.state, combination, { preview: null, drafts: {}, remembered: {}, notice: undefined });
+        } catch (error) { p.state.notice = error instanceof SyntaxError ? "复现组合格式无效" : String(error); }
+        compile(p);
+        await store.save(tab, p.state);
+        await deps.configure(tab);
+        void notify(tab);
+      }
+      if (type === "omem-mock:project-runtime" && sender.frameId === 0) {
+        const runtime = readProjectRuntime(message.json);
+        if (runtime) { p.state.runtime = runtime; await store.save(tab, p.state); void notify(tab); }
+      }
+      if (type === "omem-mock:sample-body" && p.state.sampling) {
+        const b = parseSampleBody(message.json);
+        if (b && await deps.isCdp()) {
+          // Fetch 域的替换在页面钩子以下；采样只把真实响应作为“真实”变体的来源。
+          const e = matchMockInterface(p.entries, { ...b, body: b.requestBody });
+          if (e && !(e.variant.passthrough && e.variant.patch === undefined && !e.variant.headers && !e.variant.status)) return {};
+        }
+        const sample = b && sampleFromEvent(b, p.url.href);
+        if (sample) { await appendSample(tab, p.state.sampleSession, sample); void notify(tab); }
+      }
+      if (type === "omem-mock:hook-hit" && !await deps.isCdp()) {
+        const report = parseHit(message.raw);
+        const e = report && matchMockInterface(p.entries, report.hit);
+        if (e && report && e.setId === report.hit.setId && e.interfaceId === report.hit.interfaceId && e.variant.id === report.hit.variantId) {
+          await handleHit(tab, p, e, report.hit);
+        }
+      }
+      return type === "omem-mock:hook-engine" || type === "omem-mock:hook-hit" ? { engine: await engine(p) } : {};
+    });
+  }
+
+  async function command(m: MockCommand) {
+    const tab = m.tabId;
+    let reload = false;
+    let changed = false;
+    const value = await queue(tab, async () => {
+      const p = await load(tab);
+      const { state, connection: { sync } } = p;
+      const samples = () => getSamples(tab, state.sampleSession);
+      switch (m.op) {
+        case "state": return view(tab, p);
+        case "hits": return getHits(tab, ownerOf(p));
+        case "site": return sync.location(p.url.href);
+        case "get": return sync.get(m.id);
+        case "revisions": return sync.revisions(m.id);
+        case "proposals": return sync.proposals(m.id);
+        case "proposal": return sync.preview(m.id, m.proposal);
+        case "samples": return samples();
+        case "link":
+          if (!p.connection.server || !state.setIds.length || state.preview || state.setIds.some(id => Object.keys(state.drafts[id] ?? {}).length) || state.setIds.some(id => !p.sets.find(s => s.id === id)?.space)) {
+            throw new Error("请选择已存到同一个 omem 的集");
+          }
+          return reproductionLink(p.url.href, p.connection.server, state);
+        case "assist": {
+          const results = await chrome.scripting.executeScript({ target: { tabId: tab },
+            func: () => Array.from(document.scripts).slice(0, 60).map(s => s.src.slice(0, 2048)) }).catch(() => []);
+          const scripts = results[0]?.result;
+          const matches = await sync.location(p.url.href);
+          if (m.setId?.startsWith("local-")) throw new Error("请先将本地集存到 omem，再让助手修改");
+          return sync.assist({ pageTitle: p.title.slice(0, 500), pageUrl: redactUrl(p.url.href), text: m.text, setId: m.setId,
+            space: m.space ?? (matches.length === 1 ? matches[0].space : undefined), sceneId: m.setId ? state.selections[m.setId]?.scene : undefined,
+            ...mockAssistFields(await samples(), Array.isArray(scripts) ? scripts.filter(s => typeof s === "string").slice(0, 60) : [], p.url.href) });
+        }
+        case "publish": reload = true; return sync.publishLocal(m.id, m.space);
+        case "create": reload = true; return sync.create(m.space, m.data);
+        case "save": reload = true; return sync.update(m.id, m.baseRevision, m.data, m.note);
+        case "delete": reload = true; return sync.remove(m.id, m.baseRevision);
+        case "revert": reload = true; return sync.revert(m.id, m.revision, m.baseRevision);
+        case "accept": case "reject": {
+          const result = await sync.decide(m.id, m.proposal, m.op);
+          if (state.preview?.id === m.id) state.preview = null;
+          await store.save(tab, state);
+          reload = true; return result;
+        }
+        case "try": {
+          const proposal = await sync.preview(m.id, m.proposal);
+          state.preview = { id: m.id, content: proposal.result.content };
+          state.enabled = true;
+          break;
+        }
+        case "endTrial": state.preview = null; break;
+        case "change": {
+          const mutation = m.mutation;
+          await fetchSelected(p, mutation.kind === "sets" ? mutation.ids : "setId" in mutation ? [mutation.setId] : []);
+          changeMockChoice(state, mutation, p.sets);
+          break;
+        }
+        case "sampling": state.sampling = m.enabled; break;
+        case "sampleScene": state.sampling = true; break;
+      }
+      compile(p);
+      await store.save(tab, state, m.op === "change" && !state.preview);
+      changed = true;
+      if (m.op === "sampling") return (await samples()).length;
+      if (m.op === "sampleScene") return mockContentFromSamples(await samples());
+      return view(tab, p);
+    });
+    if (reload) {
+      await refresh(tab);
+      for (const other of pages.keys()) if (other !== tab) void refresh(other).catch(() => undefined);
+    } else if (changed) { await deps.configure(tab); await push(tab); void notify(tab); }
+    return value;
+  }
+  function install() {
+    chrome.runtime.onStartup.addListener(() => void resetSamples());
+    chrome.tabs.onRemoved.addListener(tab => {
+      void queue(tab, async () => { pages.delete(tab); await Promise.all([store.remove(tab), forgetObservations(tab)]); });
+    });
+    chrome.tabs.onActivated.addListener(({ tabId }) => { void refresh(tabId).catch(() => undefined); });
+    chrome.tabs.onUpdated.addListener((tab, change) => {
+      if (change.status !== "loading" && !change.url) return;
+      void queue(tab, async () => {
+        const p = await load(tab, true);
+        if (change.status === "loading") { p.state.runtime = null; await store.save(tab, p.state); }
+      }).finally(() => deps.configure(tab)).catch(() => undefined);
+    });
+    chrome.storage.onChanged.addListener((changes, area) => { if (connectionChanged(changes, area)) invalidate(); });
+    chrome.runtime.onMessage.addListener((m, sender, reply) => {
+      const type = m?.type;
+      const surface = sender.url?.startsWith(chrome.runtime.getURL(""));
+      if (surface && type === "omem-mock:invalidate") { invalidate(m.event); return; }
+      const ui = surface && type === "omem-mock:command" && Number.isInteger(m.tabId);
+      const hook = typeof sender.tab?.id === "number" && ["hook-engine", "open-link", "project-runtime", "sample-body", "hook-hit"].some(k => type === "omem-mock:" + k);
+      if (!ui && !hook) return;
+      const call = ui ? command(m).then(value => ({ ok: true, value })) : handleHook(type, m, sender);
+      void call.then(reply).catch(async error => {
+        const current = ui && error.status === 409 && m.id ? await (await currentMockConnection()).sync.get(m.id).catch(() => undefined) : undefined;
+        reply({ ok: false, error: String(error.message ?? error), status: error.status, current });
+      });
+      return true;
+    });
+  }
+  return { install, entries: (tab: number) => pages.get(tab)?.entries ?? [], enabled: (tab: number) => pages.get(tab)?.state.enabled ?? true,
+    invalidate, cdpHit: (tab: number, e: CompiledInterface, hit: HookHit) => queue(tab, async () => {
+      const p = pages.get(tab);
+      if (p && p.entries.includes(e)) await handleHit(tab, p, e, hit);
+    }) };
+}
