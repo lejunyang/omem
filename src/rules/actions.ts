@@ -33,9 +33,9 @@ const outputsOf = (extra: Extra, limit?: number) => (extra.outputs?.length ? ste
  */
 export const ruleLane = (ruleId: string, chatId?: string | null) => `rule:${ruleId}:${chatId ?? "-"}`;
 /** One trigger a run handles: the first is its own task, the rest joined while it was in progress. */
-export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; summary: string };
+export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; summary: string; /** Agent material; older queued runs have only the summary. */ material?: string };
 const MAX_TRIGGERS = 60;
-const triggerOf = (e: RuleEvent): RuleTrigger => ({ messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600) });
+const triggerOf = (e: RuleEvent): RuleTrigger => ({ messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600), material: eventSummary(e, 8000) });
 
 /**
  * Where this trigger goes: into the lane's waiting run (joined), or a new run in the lane — after the
@@ -403,7 +403,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
     `本人的规则：${rule.description}`,
     reason ? `判断：${reason}` : "",
     "",
-    `# 事件\n\n${eventSummary(e, 8000)}`,
+    `# 事件\n\n${slot.triggers[0].material}`,
     e.message ? `\n（飞书消息 ${e.message.id}${e.message.topicId ? `，话题 ${e.message.topicId}` : ""}；需要更多上下文用 read_source 读这个群的聊天原件或 read_conversation）` : "",
     // A document change posting into the rule's chat: it may answer under an earlier message there.
     e.kind === "doc" && chatId && reply !== "none" ? `\n（要发到的群是 ${chatId}。要回到群里对应的某条消息下：用 search / read_source 读这个群的聊天原件，或 lark_read 的 im +chat-messages-list，找到那条消息的 id，再用 lark_send 的 reply_to（in_thread=true 发在它的话题里）；要 @ 修改人时 mentions 填事件里的修改人 id。）` : "",
