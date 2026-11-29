@@ -17,7 +17,7 @@ import { isFollowOptOut, registerThreadSender, retryChannelReply } from "../agen
 import { getRun, setRunOutput } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { addNotificationSink, deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../core/notify.ts";
+import { addNotificationSink, setPushChannel, deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../core/notify.ts";
 import { larkOpenIdOf, OWNER } from "../core/users.ts";
 import { botOfChannel, withBot } from "../core/bot-context.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../sources/import.ts";
@@ -610,6 +610,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
     addNotificationSink(n => outlet.push(n));
+    setPushChannel(app, "lark", true);
     setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
   }
 

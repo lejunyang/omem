@@ -189,6 +189,18 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   diag: { description: "健康状态：版本、计数、定时任务、最近失败、飞书采集状态", schema: z.object({}), run: (app) => diag(app) },
+  // A device of the owner's with no Feishu bot (a laptop keeping a backup) has its backup notice sent
+  // from here. Only this one kind of notice, to the owner; `pushed`: whether this device reaches them.
+  "backup-alert": {
+    description: "另一台设备的备份没成功：在这里提醒本人（经这台的飞书机器人）",
+    schema: z.object({ from: z.string().min(1).max(80), title: z.string().min(1).max(120), body: z.string().max(1500).default("") }).strict(),
+    run: async (app, a) => {
+      const { notify, pushesToOwner } = await import("./notify.ts");
+      const pushed = pushesToOwner(app);
+      if (pushed) notify(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
+      return { pushed };
+    },
+  },
   logs: {
     description: "服务日志最后几行（stream=out|err）",
     schema: z.object({ lines: z.number().int().min(1).max(5000).default(200), stream: z.enum(["out", "err"]).default("out") }),

@@ -154,7 +154,7 @@ async function needsSync(app: App, s: Repo, force?: boolean) {
 
 // ------------------------------------------------------------------ overlays
 
-type OverlaySettings = { runId?: string; repo?: string; branch?: string; path?: string; usedAt?: string; commit?: string };
+type OverlaySettings = { runId?: string; repo?: string; branch?: string; path?: string; usedAt?: string; commit?: string; dropping?: string };
 
 const days = (iso: string | null | undefined, at: number) => (iso ? (at - Date.parse(iso)) / 86400_000 : Infinity);
 
@@ -173,7 +173,9 @@ export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropp
   for (const r of all<{ id: string; settings: string; updated_at: string }>(app.db, "select id, settings, updated_at from spaces where kind = 'worktree'")) {
     const st = JSON.parse(r.settings || "{}") as OverlaySettings;
     let drop = false;
-    if (st.runId) drop = delegationOver(app, st.runId, at);
+    // A drop that a restart cut short: go on with it.
+    if (st.dropping) drop = true;
+    else if (st.runId) drop = delegationOver(app, st.runId, at);
     else if (st.branch) {
       if (!followed.get(st.repo ?? "")?.has(st.branch)) {
         const idle = days(st.usedAt ?? r.updated_at, at);
@@ -181,7 +183,7 @@ export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropp
       }
     }
     if (drop) {
-      dropWorktreeSpace(app, r.id);
+      void dropWorktreeSpace(app, r.id);
       dropped.push(r.id);
     }
   }
@@ -336,7 +338,7 @@ export function codeIndexView(app: App, id: string) {
   const config = codeIndexConfig(s);
   const overlays = all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'")
     .map((r) => ({ id: r.id, ...(JSON.parse(r.settings || "{}") as OverlaySettings & { baseRef?: string; committedAt?: string }) }))
-    .filter((r) => r.repo === id && !r.runId);
+    .filter((r) => r.repo === id && !r.runId && !r.dropping);
   return {
     space: id,
     git: git_,

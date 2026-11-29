@@ -1143,7 +1143,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.delete("/api/spaces/:id/branches/index", async (req) => {
     const s = repoFor(req, who(req));
     const o = q(z.object({ branch: z.string().min(1) }), req.query);
-    dropWorktreeSpace(app, branchIndexes(app, s.id).find((x) => x.settings.branch === o.branch)?.id ?? "");
+    void dropWorktreeSpace(app, branchIndexes(app, s.id).find((x) => x.settings.branch === o.branch)?.id ?? "");
     return { ok: true };
   });
   server.post("/api/review-branch", async (req) => {
