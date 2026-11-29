@@ -989,6 +989,8 @@ backends:
 
 id 自动变成 `<插件>:<id>`，与内置后端进入同一个目录。还可声明 archiveArgs、sessionHistory、npm、model、effort、skills 和 account。sessionHistory 沿用 codex-rollout 格式；account 沿用账号目录、登录、状态、退出及 tokenEnv 契约。env 只写变量名，值使用运行环境和账号设置，不写清单。
 
+后端可加 `quota: { command, args, mapping? }`，由受信任的只读命令读取额度，不启动模型回合。省略 mapping 时 stdout 输出 `{ windows: QuotaWindow[] }`；每个窗口有 name、usedPercent，可带 model、models、windowMinutes、resetsAt（ISO）。mapping 提供 items、model、usedPercent、resetsAt 的字符串路径数组，以及 windowMinutes 和 resetUnit（seconds / milliseconds / iso）；items 指向模型数组，其余路径相对每个模型，缺少用量的模型跳过。命令继承所用账号的环境、沙箱和网络策略，20 秒超时、最多 1 MiB 输出；后台沿用额度缓存，不把诊断输出当额度。后端专属接口与字段路径保存在插件清单中。
+
 完整声明进入信任指纹，按目录信任的开发插件修改后端声明也要重新确认。卸载、停用或撤销信任立即移出目录，已保存配置保留来源，走后端不可用路径；旧命令不能继续启动。差异由目录字段和 ACP 能力表达。
 
 `GET /api/settings?section=ai` 的 agents 与 `GET /api/profile-options` 的 backends 条目含 `pluginBackend: { plugin, name, available, reason? }`。`GET /api/plugins` 列出后端和启动命令供信任页核对。`GET /api/flows` 返回 signals、runners、gates，流程行含 checks；阶段详情含 pluginEvidence、gateReview、waitingSignal 与运行链接。网页（流程定义页、事项的流程、设置 → AI）按这些字段显示：流程定义页的停用标记来自校验的 unavailableReferences 和列表的 unavailableChecks，信号名称来自 stageSummaries；事项的运行器和信号名称来自 carrier.runner、waitingSignal；被拦下阶段的“还在等 / 选了什么、什么时候”来自 gateReview.ask；后端的停用来自 unavailableBackends。只有运行器的用途和检查的名称仍从 `GET /api/flows` 的 runners、gates 读（事项阶段只带 id）。

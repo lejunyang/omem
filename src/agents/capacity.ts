@@ -1,8 +1,9 @@
 import type { App } from "../core/app.ts";
+import { Cron } from "croner";
 import { all, one, run } from "../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
-import { quotaAvoid } from "./quota.ts";
+import { quotaAvoid, quotaOf } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
 
@@ -26,6 +27,59 @@ export function sourceOf(p: AgentProfile) {
   return p.source ?? builtinProfiles.find((b) => b.id === p.id)?.source ?? p.id;
 }
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
+
+/** Model rules override backend rules field by field; omitted fields keep the backend default. */
+export function queuePolicyOf(app: App, p: AgentProfile) {
+  const rules = app.config.agents.queue.filter(r => r.profile === p.id || r.profile === sourceOf(p));
+  return { ...rules.find(r => !r.model), ...rules.find(r => r.model === p.model) };
+}
+
+const QUEUE_KEY = "agent_queue_abandoned";
+const QUEUE_DAILY_MESSAGE = "今天排队太多，明天 0 点再用";
+type QueueCount = { source: string; model: string; day: string; abandonedToday: number };
+function queueCounts(app: App): Record<string, QueueCount> {
+  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUEUE_KEY)?.value ?? "{}"); } catch { return {}; }
+}
+function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUEUE_KEY, JSON.stringify(counts));
+}
+const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+/** Called once when a prompt's provider queue budget or position threshold is exceeded. */
+export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
+  const day = localDay(app, now);
+  const quotas = quotaState(app);
+  const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
+  const key = accountScope(p) + keyOf(p);
+  const entry = counts[key]?.day === day ? counts[key] : { source: sourceOf(p), model: p.model ?? "", day, abandonedToday: 0 };
+  entry.abandonedToday++;
+  counts[key] = entry;
+  saveQueueCounts(app, counts);
+  const threshold = queuePolicyOf(app, p).dailyAfter;
+  if (threshold !== undefined && entry.abandonedToday >= threshold) {
+    const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
+    const model = p.model?.toLowerCase();
+    const reset = model && quotaOf(app, p)?.windows.find(w => w.windowMinutes === 1440 && w.resetsAt && Date.parse(w.resetsAt) > now &&
+      (w.models ? w.models.includes(model) : w.model === model))?.resetsAt;
+    const until = reset ? new Date(reset) : midnight;
+    const message = reset ? `今天排队太多，${until.toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 再用` : QUEUE_DAILY_MESSAGE;
+    markOutOfQuota(app, p, message, new Date(now), until, true, "queue");
+  }
+}
+
+/** Counters for this account only; other members' accounts never appear in settings or tools. */
+export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
+  const day = localDay(app, now), scope = p ? accountScope(p) : "";
+  const quotas = quotaState(app);
+  return Object.entries(queueCounts(app)).filter(([key, c]) => {
+    const active = quotas[key]?.reason === "queue" && Date.parse(quotas[key].until) > now;
+    const own = scope ? key.startsWith(scope) : !key.startsWith("acct:");
+    return (c.day === day || active) && own && (!p || (c.source === sourceOf(p) && (!p.model || c.model === p.model)));
+  }).map(([key, c]) => {
+    const q = quotas[key];
+    return { ...c, day, abandonedToday: c.day === day ? c.abandonedToday : 0, ...(q?.reason === "queue" && Date.parse(q.until) > now ? { until: q.until, message: q.message } : {}) };
+  });
+}
 
 const limitsFor = (app: App, p: AgentProfile) => {
   const src = sourceOf(p);
@@ -102,8 +156,8 @@ export function excludedReason(app: App, p: AgentProfile): string | null {
   const network = networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";
-  const until = outOfQuotaUntil(app, p);
-  if (until) return `额度用完，${new Date(until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
+  const quota = outOfQuotaEntry(app, p);
+  if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
   return dailyCapReached(app, p);
 }
 
@@ -218,7 +272,7 @@ export function clearDown(app: App, p: AgentProfile) {
  * the fallbacks right away instead of failing one by one. Kept in kv: a restart does not forget it.
  */
 const QUOTA_KEY = "agent_quota_exhausted";
-function quotaState(app: App): Record<string, { until: string; message: string }> {
+function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue" }> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY)?.value ?? "{}"); } catch { return {}; }
 }
 /**
@@ -231,19 +285,22 @@ const accountScope = (p: AgentProfile) => {
   return a ? `acct:${a.userId}/` : "";
 };
 export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
+  return outOfQuotaEntry(app, p, at)?.until ?? null;
+}
+function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
   // The owner's account being spent says nothing about a user's own, nor the other way round.
   const scope = accountScope(p);
   const st = quotaState(app);
-  for (const k of [sourceOf(p), ...(p.model ? [keyOf(p)] : [])]) {
+  for (const k of [sourceOf(p), keyOf(p)]) {
     const e = st[scope + k];
-    if (e && Date.parse(e.until) > at.getTime()) return e.until;
+    if (e && Date.parse(e.until) > at.getTime()) return e;
   }
   return null;
 }
 /** `until`: when the provider's own words do not say (an API key's relay knows the kind of limit, not the time). */
-export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model)) {
+export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
   const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
-  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300) };
+  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
   return until;
 }
@@ -252,6 +309,11 @@ export function clearOutOfQuota(app: App, source: string) {
   const st = quotaState(app);
   delete st[source];
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
+  const counts = queueCounts(app);
+  delete counts[source];
+  saveQueueCounts(app, counts);
+  const [account, model] = source.split("|");
+  clearDown(app, { id: account, model } as AgentProfile);
 }
 /** The owner's accounts that are spent (users' own accounts are theirs, not listed here). */
 export function outOfQuotaList(app: App) {
