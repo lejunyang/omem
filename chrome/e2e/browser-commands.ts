@@ -7,6 +7,8 @@ import { recordBrowserCommands } from "./record-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
 import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
 import type { Page, BrowserContext } from "playwright";
+import { openExtensionPanel, showPanelPage } from "./panel-page";
+import { popupBrowserCommands } from "./popup-browser-commands";
 import type { BrowserCommand } from "vitest/node";
 import {
   DEFAULT_MOCK_GROUP_ID,
@@ -43,20 +45,25 @@ type PlaywrightCommandContext = {
   };
 };
 
-export interface UserStatePopupScenarioResult {
+export interface UserStatePanelScenarioResult {
   activeProfileId: string | null | undefined;
+  createdPatterns: string[];
   profileCount: number;
   profileName: string;
   profilePatterns: string[];
+  applyMode: string;
   cookieEnabled: boolean;
   storageEnabled: boolean;
   reloadedName: string;
-  reloadedPatterns: string;
+  reloadedPatterns: string[];
   reloadedStorageEnabled: boolean;
+  reloadedApplyMode: string | null;
+  invalidPatternRejected: boolean;
 }
 
 export interface UserStateDeleteScenarioResult {
   profileCountAfterCreate: number;
+  profileCountAfterCancel: number;
   profileCountAfterDelete: number;
   emptyStateVisible: boolean;
 }
@@ -69,7 +76,7 @@ export interface UserStateCookieStorageSyncScenarioResult {
   storageProfileValue: string;
 }
 
-export interface MockPopupScenarioResult {
+export interface MockPanelScenarioResult {
   groupName: string;
   groupPageUrlContains: string;
   ruleName: string;
@@ -122,9 +129,11 @@ export interface PanelToolbarPanelsScenarioResult {
   moreBeforeFilters: boolean;
   dialogClosedAfterSave: boolean;
   enabledFilterBadgeText: string;
+  presetKeptAfterCancel: boolean;
+  presetDeletedAfterConfirm: boolean;
 }
 
-export interface DeviceEmulationPopupProfileScenarioResult {
+export interface DeviceEmulationPanelProfileScenarioResult {
   createdProfileName: string;
   createdProfileWidth: number;
   reloadedProfileVisible: boolean;
@@ -170,6 +179,7 @@ export const browserCommands = {
   ...adminBrowserCommands,
   ...hereBrowserCommands,
   ...userStateBrowserCommands,
+  ...popupBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
     try {
@@ -214,13 +224,13 @@ export const browserCommands = {
       });
       await page.getByTestId("request-row").first().click();
 
-      await page.getByRole("button", { name: "Payload" }).click();
+      await page.getByTestId("detail-tab-payload").click();
       await page.getByTestId("payload-json-toggle").click();
       const payloadTreeVisible = await page.getByTestId("payload-json-tree").isVisible();
       await page.getByTestId("json-toggle-$.user.roles").click();
       const payloadNestedValueVisible = await page.getByText('"admin"').isVisible();
 
-      await page.getByRole("button", { name: "Response" }).click();
+      await page.getByTestId("detail-tab-response").click();
       await page.getByTestId("response-json-toggle").click();
       const responseTreeVisible = await page.getByTestId("response-json-tree").isVisible();
       await page.getByTestId("json-toggle-$.data.tags").click();
@@ -242,43 +252,51 @@ export const browserCommands = {
       await page.goto(`${origin}/e2e/panel-network-harness.html`);
       await page.getByTestId("panel-preserve-log").waitFor();
 
-      await page.getByRole("button", { name: /^全部筛选/ }).click();
-      await page.getByRole("button", { name: "更多" }).click();
+      await page.getByTestId("panel-presets").click();
+      await page.getByTestId("panel-more").click();
       const moreBeforeFilters = await page.evaluate(() => {
-        const morePanel = [...document.querySelectorAll(".action-panel")].find((panel) =>
-          panel.textContent?.includes("更多操作")
-        );
-        const filterPanel = [...document.querySelectorAll(".action-panel")].find((panel) =>
-          panel.textContent?.includes("全部筛选")
-        );
+        const morePanel = document.querySelector('[data-testid="panel-more-panel"]');
+        const filterPanel = document.querySelector('[data-testid="panel-preset-panel"]');
         return Boolean(
           morePanel && filterPanel && (morePanel.compareDocumentPosition(filterPanel) & Node.DOCUMENT_POSITION_FOLLOWING)
         );
       });
 
-      await page.getByPlaceholder("筛选，例如：/api/users method:POST status:2xx keyword:traceId url~/api\\/users/i").fill("url:toolbar-panel-e2e");
-      await page.getByRole("button", { name: "保存筛选" }).click();
+      await page.getByTestId("panel-filter").fill("url:toolbar-panel-e2e");
+      await page.getByTestId("panel-save-preset").click();
       await page.getByTestId("save-preset-dialog").waitFor();
       await page.getByTestId("save-preset-name").fill("toolbar panel e2e");
       await page.getByTestId("save-preset-confirm").click();
       await page.getByTestId("save-preset-dialog").waitFor({ state: "detached" });
       const dialogClosedAfterSave = (await page.getByTestId("save-preset-dialog").count()) === 0;
-      const enabledFilterBadgeText = await page.locator(".button-badge").first().innerText();
+      const enabledFilterBadgeText = await page.getByTestId("panel-presets-count").innerText();
+
+      // 删除筛选方案走扩展自己的确认框（不再是 window.confirm）：取消不删，确认才删
+      const presetRow = page.getByTestId("panel-preset-row");
+      await presetRow.getByRole("button", { name: "删除" }).click();
+      await page.getByTestId("ui-dialog-cancel").click();
+      const presetKeptAfterCancel = (await presetRow.count()) === 1;
+      await presetRow.getByRole("button", { name: "删除" }).click();
+      await page.getByTestId("ui-dialog-ok").click();
+      await presetRow.waitFor({ state: "detached" });
+      const presetDeletedAfterConfirm = (await presetRow.count()) === 0;
 
       return {
         moreBeforeFilters,
         dialogClosedAfterSave,
-        enabledFilterBadgeText
+        enabledFilterBadgeText,
+        presetKeptAfterCancel,
+        presetDeletedAfterConfirm
       };
     } finally {
       await page.close();
     }
   }),
-  runDeviceEmulationPopupProfileScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+  runDeviceEmulationPanelProfileScenario: createPlaywrightCommand(async (context) => {
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
-      await page.getByTestId("popup-tab-device-emulation").click();
+      await showPanelPage(page, "device-emulation");
       await page.getByTestId("device-emulation-panel").waitFor();
 
       await page.getByTestId("device-create-profile").click();
@@ -294,15 +312,14 @@ export const browserCommands = {
 
       const profiles = normalizeDeviceProfiles(await getExtensionStorage<unknown>(page, DEVICE_PROFILE_STORAGE_KEY));
       await page.reload();
-      await page.getByTestId("popup-tab-device-emulation").click();
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll("option")].some((option) => option.textContent?.includes("E2E Device"))
-      );
+      await showPanelPage(page, "device-emulation");
+      const reloadedRow = page.getByTestId("device-profile-row").filter({ hasText: "E2E Device" });
+      await reloadedRow.waitFor();
 
       return {
         createdProfileName: profiles.find((profile) => profile.name === "E2E Device")?.name ?? "",
         createdProfileWidth: profiles.find((profile) => profile.name === "E2E Device")?.width ?? 0,
-        reloadedProfileVisible: (await page.locator("option").filter({ hasText: "E2E Device" }).count()) > 0,
+        reloadedProfileVisible: await reloadedRow.isVisible(),
         profileCount: profiles.length
       };
     } finally {
@@ -409,37 +426,41 @@ export const browserCommands = {
       await testPage.close();
     }
   }),
-  runUserStatePopupScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+  runUserStatePanelScenario: createPlaywrightCommand(async (context) => {
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
-      await page.getByTestId("popup-tab-user-state").click();
+      await showPanelPage(page, "user-state");
+      await page.getByText("还没有登录态档案").waitFor();
 
-      await page.getByTestId("user-state-draft-pattern").fill("http://127.0.0.1:*/*");
-      await page.getByTestId("user-state-draft-pattern").press("Enter");
-      await page.getByTestId("user-state-draft-pattern").fill("https://sso.example.com/*");
+      // 新建：站点默认取被检查的页面（替身里是 https://example.com/）
       await page.getByTestId("user-state-add-profile").click();
-      await waitForUserStateProfile(page, (profile) =>
-        profile.matchPatterns.includes("http://127.0.0.1:*/*") &&
-        profile.matchPatterns.includes("https://sso.example.com/*")
-      );
+      const created = await waitForUserStateProfile(page, (profile) => profile.matchPatterns.length > 0);
       await page.getByTestId("user-state-cookie-control").waitFor();
-
       const cookieEnabled = await page.getByTestId("user-state-cookie-control").isChecked();
-      const storageInitiallyEnabled = await page.getByTestId("user-state-storage-control").isChecked();
-      if (storageInitiallyEnabled) {
+      if (await page.getByTestId("user-state-storage-control").isChecked()) {
         throw new Error("Storage control should be disabled by default.");
       }
 
-      await page.getByTestId("user-state-profile-name").fill("E2E 用户状态");
-      await waitForUserStateProfile(page, (profile) => profile.name === "E2E 用户状态");
-      await page.getByTestId("user-state-profile-patterns").fill("http://127.0.0.1:*/*\nhttps://sso.example.com/*");
+      await page.getByTestId("user-state-profile-name").fill("E2E 登录态");
+      await waitForUserStateProfile(page, (profile) => profile.name === "E2E 登录态");
+      // 「用在」：去掉默认的站点，加两个；认不出的不加
+      await page.getByRole("button", { name: `不用在 ${created.matchPatterns[0]}` }).click();
+      const patternInput = page.getByTestId("user-state-pattern-input");
+      await patternInput.fill("不是站点 /*");
+      await patternInput.press("Enter");
+      const invalidPatternRejected = await page.getByText("认不出这个站点").isVisible();
+      await patternInput.fill("http://127.0.0.1:*/*");
+      await patternInput.press("Enter");
+      await patternInput.fill("https://sso.example.com/*");
+      await patternInput.press("Enter");
       await waitForUserStateProfile(page, (profile) =>
-        profile.matchPatterns.includes("http://127.0.0.1:*/*") &&
-        profile.matchPatterns.includes("https://sso.example.com/*")
+        profile.matchPatterns.join(",") === "http://127.0.0.1:*/*,https://sso.example.com/*"
       );
-      await page.getByTestId("user-state-storage-control").check({ force: true });
+      await page.getByTestId("user-state-storage-control").check();
       await waitForUserStateProfile(page, (profile) => profile.controls.webStorage);
+      await page.getByTestId("user-state-apply-mode").getByRole("radio", { name: "先清空再覆盖" }).click();
+      await waitForUserStateProfile(page, (profile) => profile.applyMode === "clear-then-apply");
 
       const storedProfiles = normalizeUserStateProfiles(
         await getExtensionStorage<unknown>(page, USER_STATE_PROFILE_STORAGE_KEY)
@@ -447,46 +468,58 @@ export const browserCommands = {
       const activeProfileId = await getExtensionStorage<string | null>(page, ACTIVE_USER_STATE_PROFILE_STORAGE_KEY);
 
       await page.reload();
-      await page.getByTestId("popup-tab-user-state").click();
+      await showPanelPage(page, "user-state");
+      await page.getByTestId("user-state-profile-name").waitFor();
 
       return {
         activeProfileId,
+        createdPatterns: created.matchPatterns,
         profileCount: storedProfiles.length,
         profileName: storedProfiles[0]?.name ?? "",
         profilePatterns: storedProfiles[0]?.matchPatterns ?? [],
+        applyMode: storedProfiles[0]?.applyMode ?? "",
         cookieEnabled,
         storageEnabled: Boolean(storedProfiles[0]?.controls.webStorage),
         reloadedName: await page.getByTestId("user-state-profile-name").inputValue(),
-        reloadedPatterns: await page.getByTestId("user-state-profile-patterns").inputValue(),
-        reloadedStorageEnabled: await page.getByTestId("user-state-storage-control").isChecked()
+        reloadedPatterns: await page.locator(".login-chip > span").allInnerTexts(),
+        reloadedStorageEnabled: await page.getByTestId("user-state-storage-control").isChecked(),
+        reloadedApplyMode: await page.getByTestId("user-state-apply-mode").getByRole("radio", { checked: true }).textContent(),
+        invalidPatternRejected
       };
     } finally {
       await page.close();
     }
   }),
   runUserStateDeleteScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
-      await page.getByTestId("popup-tab-user-state").click();
-      await page.getByTestId("user-state-draft-pattern").fill("https://delete.example/*");
+      await showPanelPage(page, "user-state");
       await page.getByTestId("user-state-add-profile").click();
-      await waitForUserStateProfile(page, (profile) => profile.matchPatterns.includes("https://delete.example/*"));
+      await waitForUserStateProfile(page, (profile) => profile.matchPatterns.length > 0);
 
       const profilesAfterCreate = normalizeUserStateProfiles(
         await getExtensionStorage<unknown>(page, USER_STATE_PROFILE_STORAGE_KEY)
       );
+      // 删除要在确认框里再点一次：取消不删
       await page.getByTestId("user-state-delete-profile").click();
+      await page.getByTestId("ui-dialog-cancel").click();
+      const profileCountAfterCancel = normalizeUserStateProfiles(
+        await getExtensionStorage<unknown>(page, USER_STATE_PROFILE_STORAGE_KEY)
+      ).length;
+      await page.getByTestId("user-state-delete-profile").click();
+      await page.getByTestId("ui-dialog-ok").click();
       await waitForExtensionStorage(page, [USER_STATE_PROFILE_STORAGE_KEY], (items) =>
         normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]).length === 0
       );
 
       return {
         profileCountAfterCreate: profilesAfterCreate.length,
+        profileCountAfterCancel,
         profileCountAfterDelete: normalizeUserStateProfiles(
           await getExtensionStorage<unknown>(page, USER_STATE_PROFILE_STORAGE_KEY)
         ).length,
-        emptyStateVisible: await page.getByText("暂无用户配置").isVisible()
+        emptyStateVisible: await page.getByText("还没有登录态档案").isVisible()
       };
     } finally {
       await page.close();
@@ -611,10 +644,11 @@ export const browserCommands = {
       await secondPage.close();
     }
   }),
-  runMockPopupScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+  runMockPanelScenario: createPlaywrightCommand(async (context) => {
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
+      await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-group").click();
       await page.getByTestId("mock-group-name").fill("E2E Mock 组");
@@ -632,7 +666,10 @@ export const browserCommands = {
       const persisted = await waitForMockRule(page, "E2E Mock 组", "E2E Mock 规则");
 
       await page.reload();
-      const reloadedGroupVisible = await page.locator(".mock-group-row").filter({ hasText: "E2E Mock 组" }).isVisible();
+      await showPanelPage(page, "mock");
+      const reloadedGroup = page.locator(".mock-group-row").filter({ hasText: "E2E Mock 组" });
+      await reloadedGroup.waitFor();
+      const reloadedGroupVisible = await reloadedGroup.isVisible();
       const reloadedRulePersisted = Boolean(await findMockRule(page, "E2E Mock 组", "E2E Mock 规则"));
 
       return {
@@ -648,9 +685,10 @@ export const browserCommands = {
     }
   }),
   runMockCancelDraftScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
+      await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
       const draftVisibleBeforeCancel = await page.locator(".mock-rule-draft").isVisible();
@@ -668,9 +706,10 @@ export const browserCommands = {
     }
   }),
   runMockJsonBodyScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
+      await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
       await page.getByTestId("mock-draft-name").fill("E2E JSON Mock");
@@ -708,9 +747,10 @@ export const browserCommands = {
     }
   }),
   runMockScriptScenario: createPlaywrightCommand(async (context) => {
-    const page = await openExtensionPopup(context);
+    const page = await openExtensionPanel(context);
     try {
       await clearExtensionStorage(page);
+      await showPanelPage(page, "mock");
 
       await page.getByTestId("mock-add-rule").click();
       await page.getByTestId("mock-draft-name").fill("E2E JS Mock");
@@ -1058,8 +1098,10 @@ function findMockRuleInStorage(items: Record<string, unknown>, groupName: string
 async function waitForUserStateProfile(
   page: Page,
   predicate: (profile: ReturnType<typeof normalizeUserStateProfiles>[number]) => boolean
-): Promise<void> {
+): Promise<ReturnType<typeof normalizeUserStateProfiles>[number]> {
   await waitForExtensionStorage(page, [USER_STATE_PROFILE_STORAGE_KEY], (items) =>
     normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]).some(predicate)
   );
+  const profiles = normalizeUserStateProfiles(await getExtensionStorage<unknown>(page, USER_STATE_PROFILE_STORAGE_KEY));
+  return profiles.find(predicate)!;
 }

@@ -37,13 +37,15 @@ describe("panel network e2e", () => {
     });
   });
 
-  test("keeps more actions panel above filter panel and closes save dialog", async () => {
+  test("keeps more actions panel above filter panel, closes save dialog and confirms preset deletion", async () => {
     const result = await commands.runPanelToolbarPanelsScenario(window.location.origin);
 
     expect(result).toEqual({
       moreBeforeFilters: true,
       dialogClosedAfterSave: true,
-      enabledFilterBadgeText: "1"
+      enabledFilterBadgeText: "1",
+      presetKeptAfterCancel: true,
+      presetDeletedAfterConfirm: true
     });
   });
 });
