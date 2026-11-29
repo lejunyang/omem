@@ -70,6 +70,17 @@ it("uses the most specific Mock rule, returns tied spaces and prefers explicit s
   expect(resolveBrowserSite(app, OWNER, page)).toEqual([{ ...binding, space, source: "settings" }]);
 });
 
+it("excludes temporary worktree spaces from both sources of site matches", () => {
+  const worktree = createSpace(app, { id: "review", name: "临时工作区", kind: "worktree" });
+  const site = { host: binding.host };
+  updateSpace(app, worktree.id, { settings: { sites: [site] } });
+  saveMockSet(app, {
+    name: "临时场景", sites: [site], repo: null,
+    content: { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] },
+  }, { space: worktree.id, baseRevision: 0, user: OWNER, note: "测试" });
+  expect(resolveBrowserSite(app, OWNER, page)).toEqual([]);
+});
+
 it("only the owner can confirm the exact proposal and repeated calls reuse the pending ask", async () => {
   const ctx = toolContext();
   expect(() => linkSiteTool.handler({ ...ctx, userId: "reader" }, proposal)).toThrow();
