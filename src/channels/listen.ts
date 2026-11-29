@@ -34,6 +34,7 @@ export type ListenKnobs = {
   instanceKey?: "chat";
   endWhen?: Condition;
   quietDays?: number;
+  claimChat?: boolean;
   /** addressed: only messages for the owner or the bot; relevant: what the screening finds related to the brief; all: everything. */
   listen: "addressed" | "relevant" | "all";
   /** Only messages matching this (a regular expression), before any screening. */
