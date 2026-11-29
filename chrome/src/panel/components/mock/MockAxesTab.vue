@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { getStorageItems } from "../../../shared/extension-storage";
 import type { MockContent } from "../../../shared/mock-set";
-import { flowChain, interfaceTitle, nextId } from "../../../shared/mock-view";
+import { flowChain, flowStateLabel, interfaceTitle, nextId } from "../../../shared/mock-view";
+import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../../../shared/user-state-profiles";
 import { confirmDialog, promptDialog } from "../../../shared/ui/dialog";
 import UiBadge from "../../../shared/ui/UiBadge.vue";
 import UiButton from "../../../shared/ui/UiButton.vue";
@@ -16,6 +18,8 @@ import MockPairs from "./MockPairs.vue";
 // 「维度、开关和流程」页签（稿子 panel-mock-scenes）：左边按“维度 / 开关 / 流程”列出来，右边编辑选中的那个。
 // 维度是一张表：行是接口、列是取值，格子里选这个取值让接口用哪个变体（“不变”就是不受这根轴影响）；
 // 开关是一组“接口 → 变体”；流程是状态和流转（表单式：某个接口返回某个变体以后去哪个状态、记住请求里的哪个值）。
+// 维度表最后一行给每个取值选登录态档案（和场景上的同义，切到这个取值时提示用哪一份）；流程的每个状态可以起个名字（label，
+// 侧边栏的小段写它），id 不变，流转仍按 id 指。
 
 const props = defineProps<{ editor: MockEditor }>();
 const { editor } = props;
@@ -49,6 +53,22 @@ function apiTitle(id: string): string {
 function variantOptions(apiId: string, keep = true) {
   const api = content.value.interfaces.find((item) => item.id === apiId);
   return [...(keep ? [{ value: "", label: "不变" }] : []), ...(api?.variants ?? []).map((variant) => ({ value: variant.id, label: variant.label }))];
+}
+
+/** 本机登录态档案的名字（DevTools「登录态」页存的），给维度取值选；取值上写着、本机没有的也列出来，免得看不到现在的值 */
+const profiles = ref<string[]>([]);
+onMounted(async () => {
+  const items = await getStorageItems(chrome.storage.local, USER_STATE_PROFILE_STORAGE_KEY).catch(() => ({}) as Record<string, unknown>);
+  profiles.value = normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]).map((profile) => profile.name);
+});
+function loginOptions(current: string | undefined) {
+  return [{ value: "", label: "不用" }, ...[...new Set([...profiles.value, ...(current ? [current] : [])])].map((name) => ({ value: name, label: name }))];
+}
+function setLogin(value: Dimension["values"][number], name: unknown): void {
+  editor.edit(() => {
+    if (typeof name === "string" && name) value.loginProfile = name;
+    else delete value.loginProfile;
+  });
 }
 
 /** 维度表的行：哪个取值里出现过的接口，加上本人刚“加一个接口”还没选变体的 */
@@ -160,9 +180,17 @@ function setStateVariant(state: Flow["states"][number], apiId: string, variantId
   });
 }
 
+/** 状态的名字：空着就去掉（界面回到写 id） */
+function setStateLabel(state: Flow["states"][number], value: string): void {
+  editor.edit(() => {
+    if (value.trim()) state.label = value.slice(0, 200);
+    else delete state.label;
+  });
+}
+
 /** 流程记住的值在响应体里的写法 */
 const PLACEHOLDER = "{{名字}}";
-const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" }, ...target.states.map((state) => ({ value: state.id, label: state.id }))];
+const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" }, ...target.states.map((state) => ({ value: state.id, label: state.label || state.id }))];
 </script>
 
 <template>
@@ -204,7 +232,7 @@ const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" },
           @click="editor.selectedAxis.value = 'flow:' + item.id"
         >
           <b class="ui-ellipsis">{{ item.label }}</b>
-          <small class="ui-ellipsis">{{ flowChain(item).join(" → ") }}</small>
+          <small class="ui-ellipsis">{{ flowChain(item).map((id) => flowStateLabel(item, id)).join(" → ") }}</small>
         </button>
       </div>
       <div class="mke-add3">
@@ -251,6 +279,21 @@ const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" },
                   </td>
                   <td><UiButton size="xs" variant="ghost" icon="x" :label="`这根轴不管 ${apiTitle(apiId)}`" @click="removeDimRow(selected.item as Dimension, apiId)" /></td>
                 </tr>
+                <tr v-if="(selected.item as Dimension).values.length" class="mke-login-row" data-testid="mock-dimension-login">
+                  <td class="mke-login-head" title="切到这个取值时提示用哪一份登录态（档案在「登录态」页）">登录态档案</td>
+                  <td v-for="value in (selected.item as Dimension).values" :key="value.id">
+                    <UiSelect
+                      variant="inline"
+                      size="sm"
+                      :model-value="value.loginProfile ?? ''"
+                      :options="loginOptions(value.loginProfile)"
+                      :aria-label="`${value.label} 时用哪份登录态`"
+                      :data-testid="`mock-dimension-login-${value.id}`"
+                      @change="(name) => setLogin(value, name)"
+                    />
+                  </td>
+                  <td />
+                </tr>
               </tbody>
             </table>
           </div>
@@ -278,11 +321,20 @@ const stateOptions = (target: Flow) => [{ value: "", label: "停在这一步" },
           <p class="mke-hint">从开头的状态起，某个接口返回了某个变体以后去下一个状态；每个状态可以让几个接口换变体，也可以记住请求里的值（响应里写 {{ PLACEHOLDER }} 取用）。</p>
           <label class="ui-field mke-auto">
             <span class="ui-field-label">从哪个状态开始</span>
-            <UiSelect size="sm" :model-value="flow.initial" :options="flow.states.map((state) => ({ value: state.id, label: state.id }))" aria-label="开始的状态" @change="(id) => editor.edit(() => (flow!.initial = String(id)))" />
+            <UiSelect size="sm" :model-value="flow.initial" :options="flow.states.map((state) => ({ value: state.id, label: state.label || state.id }))" aria-label="开始的状态" @change="(id) => editor.edit(() => (flow!.initial = String(id)))" />
           </label>
           <article v-for="(state, index) in flow.states" :key="state.id" class="mke-state">
             <div class="mke-sub">
-              <h4>{{ state.id }}<small v-if="state.id === flow.initial"> · 开头</small></h4>
+              <h4 class="mke-state-id" :title="`流转里用 ${state.id} 指这一步`">{{ state.id }}<small v-if="state.id === flow.initial"> · 开头</small></h4>
+              <UiInput
+                class="mke-state-name"
+                size="sm"
+                :model-value="state.label ?? ''"
+                placeholder="名字（侧边栏上显示）"
+                :aria-label="`状态 ${state.id} 的名字`"
+                :data-testid="`mock-flow-label-${state.id}`"
+                @update:model-value="(value) => setStateLabel(state, value)"
+              />
               <span class="ui-grow" />
               <UiButton size="xs" variant="ghost" icon="trash" :label="`删掉状态 ${state.id}`" :disabled="flow.states.length < 2" @click="removeState(flow, index)" />
             </div>

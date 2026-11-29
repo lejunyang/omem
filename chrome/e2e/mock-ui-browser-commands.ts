@@ -94,16 +94,28 @@ export interface SidepanelMockResult {
   waiting: boolean;
   proposalTitle: string;
   proposalDiff: string;
+  cardsOnce: number;
   afterTry: unknown;
   trialNotice: boolean;
   acceptedRevision: number;
   afterAccept: unknown;
+  strangerCards: number;
   conflictText: string;
+  freshNotice: string;
+  cardsAfterNew: number;
+  cardsAfterUndo: number;
+  talksBefore: number;
+  talksAfter: number;
+  cardsAfterReopen: number;
 }
 
 const runSidepanelMockScenario: BrowserCommand<[], SidepanelMockResult> = async (commandContext) => {
   const { context } = commandContext as unknown as CommandContext;
-  const omem = await startOmem();
+  // 助手那一轮要交的提议：排在这个文件里，假 ACP 每轮取一份（FAKE_MOCK_PROPOSE，test/fake-acp-agent.ts）
+  const queueDir = await mkdtemp(join(tmpdir(), "omem-mock-propose-"));
+  const proposeQueue = join(queueDir, "propose.json");
+  await writeFile(proposeQueue, "[]");
+  const omem = await startOmem({ FAKE_MOCK_PROPOSE: proposeQueue });
   const { server, origin } = await startSite();
   const extensionId = await extensionIdOf(context);
   const side = await context.newPage();
@@ -182,27 +194,32 @@ const runSidepanelMockScenario: BrowserCommand<[], SidepanelMockResult> = async 
     const savedScene = (afterSample.content as MockContent).scenes.find((scene) => scene.label === "刚才的真实数据")?.id;
     const savedRevision: number = afterSample.revision;
 
-    // 和助手说：发出后显示本人这句话和等待
-    await side.getByTestId("mock-assist-text").fill("退款列表返回 3 条，其中一条是失败");
-    await side.getByTestId("mock-assist-send").click();
-    await side.getByTestId("mock-assist-mine").waitFor({ timeout: 15_000 });
-    const mine = (await side.getByTestId("mock-assist-mine").innerText()).trim();
-    const waiting = await side.getByTestId("mock-assist-waiting").isVisible();
-
-    // 助手交回提议：用 omem 的工具接口（和 Agent 调的是同一个 propose_mock_change）
-    const propose = async (body: object) => {
-      const reply = await api("/api/tools/propose_mock_change", { body: { setId, changes: [{
-        kind: "variant", interface: "items", reason: "要一条失败的退款", from: { kind: "code", ref: "src:refund-api#L12-L40" }, value: { id: "many", label: "多条", status: 200, body }
-      }] } });
-      if (reply?.isError) throw new Error("propose_mock_change：" + reply.text);
-      return reply;
+    // 和助手说：发出后显示本人这句话和等待（这一轮助手没交改动，跑完说一句）
+    const say = async (words: string) => {
+      await side.getByTestId("mock-assist-text").fill(words);
+      await side.getByTestId("mock-assist-send").click();
+      await side.getByTestId("mock-assist-mine").filter({ hasText: words }).waitFor({ timeout: 15_000 });
     };
-    await propose({ total: 3, list: [1, 2, { id: 3, status: "failed" }] });
+    await say("退款列表返回 3 条，其中一条是失败");
+    const mine = (await side.getByTestId("mock-assist-mine").first().innerText()).trim();
+    const waiting = await side.getByTestId("mock-assist-waiting").isVisible();
+    await side.getByText(/没有交回改动/).waitFor({ timeout: 30_000 });
+
+    // 助手在这段对话里交回提议：假 ACP 的下一轮从运行里调 propose_mock_change，提议带着这段对话的 id
+    const change = (body: object) => ({ setId, changes: [{
+      kind: "variant", interface: "items", reason: "要一条失败的退款", from: { kind: "code", ref: "src:refund-api#L12-L40" }, value: { id: "many", label: "多条", status: 200, body }
+    }] });
+    const queue = async (body: object) => writeFile(proposeQueue, JSON.stringify([change(body)]));
+    await queue({ total: 3, list: [1, 2, { id: 3, status: "failed" }] });
+    await say("就按这个改");
     const card = side.getByTestId("mock-proposal").first();
-    await card.waitFor({ timeout: 15_000 });
+    await card.waitFor({ timeout: 30_000 });
     const proposalTitle = (await card.locator("h3").first().innerText()).trim();
     const proposalDiff = (await card.locator(".ui-diff").innerText()).replace(/\s+/g, " ");
     await side.getByTestId("mock-assist-waiting").waitFor({ state: "detached" });
+    // 事件和“读回等着的提议”可能同时到：同一张卡只出现一次
+    await side.waitForTimeout(1500);
+    const cardsOnce = await side.getByTestId("mock-proposal").count();
 
     // 在这个标签页试试：先把列表指到“多条”，试用的改动立刻生效
     await side.getByTestId("mock-scene-line").click();
@@ -219,9 +236,16 @@ const runSidepanelMockScenario: BrowserCommand<[], SidepanelMockResult> = async 
     const acceptedRevision: number = (await api("/api/mocks/" + setId)).revision;
     const afterAccept = await waitFetch(page, "/api/items", (v) => v.total === 3, "存下来以后的列表");
 
-    // 409：再交一份改同一个变体的提议，在本人点“存下来”之前别人把这个变体改了
-    await propose({ total: 4, list: [] });
-    await side.getByTestId("mock-proposal").first().waitFor({ timeout: 15_000 });
+    // 不是这段对话的提议不显示：用本人的令牌直接交一份（没有对话来源，conversationId 是 null）
+    const stranger = await api("/api/tools/propose_mock_change", { body: change({ total: 7, list: [] }) });
+    if (stranger?.isError) throw new Error("propose_mock_change：" + stranger.text);
+    await side.waitForTimeout(2500);
+    const strangerCards = await side.getByTestId("mock-proposal").count();
+
+    // 409：这段对话里再交一份改同一个变体的提议，在本人点“存下来”之前别人把这个变体改了
+    await queue({ total: 4, list: [] });
+    await say("再改成 4 条");
+    await side.getByTestId("mock-proposal").first().waitFor({ timeout: 30_000 });
     const latest = await api("/api/mocks/" + setId);
     const changed = structuredClone(latest.content) as MockContent;
     changed.interfaces[0].variants.find((variant) => variant.id === "many")!.body = { total: 8, list: [] };
@@ -230,17 +254,43 @@ const runSidepanelMockScenario: BrowserCommand<[], SidepanelMockResult> = async 
     await side.getByTestId("mock-proposal-conflict").waitFor({ timeout: 15_000 });
     const conflictText = (await side.getByTestId("mock-proposal-conflict").innerText()).replace(/\s+/g, " ");
 
-    return { navDot, repoLine, afterScene, afterDimension, afterSwitchOff, overrideRow, afterClear, hitsText, sampleCount, savedScene, savedRevision, mine, waiting, proposalTitle, proposalDiff, afterTry, trialNotice, acceptedRevision, afterAccept, conflictText };
+    // 新对话：清掉记录和卡片，输入框上方提示下一句会开新对话；能撤销
+    const mockTalks = async () => ((await api("/api/conversations")) as Array<{ channel: string }>).filter((item) => item.channel === "mock-assist").length;
+    await side.getByTestId("mock-assist-new").click();
+    const freshNotice = (await side.getByTestId("mock-assist-fresh").innerText()).replace(/\s+/g, " ");
+    const cardsAfterNew = await side.getByTestId("mock-proposal").count();
+    await side.getByTestId("mock-assist-fresh-undo").click();
+    const cardsAfterUndo = await side.getByTestId("mock-proposal").count();
+    await side.getByTestId("mock-assist-new").click();
+    const talksBefore = await mockTalks();
+    await say("换一件事：账号没有退款权限");
+    await side.getByTestId("mock-assist-fresh").waitFor({ state: "detached" });
+    const talksAfter = await mockTalks();
+    // 关掉侧边栏再开：当前对话是新的那一段，旧对话里等着的提议和别人交的都不读回来
+    await side.reload();
+    await side.getByTestId("mock-assist").waitFor({ timeout: 15_000 });
+    await side.waitForTimeout(2500);
+    const cardsAfterReopen = await side.getByTestId("mock-proposal").count();
+
+    return { navDot, repoLine, afterScene, afterDimension, afterSwitchOff, overrideRow, afterClear, hitsText, sampleCount, savedScene, savedRevision, mine, waiting,
+      proposalTitle, proposalDiff, cardsOnce, afterTry, trialNotice, acceptedRevision, afterAccept, strangerCards, conflictText,
+      freshNotice, cardsAfterNew, cardsAfterUndo, talksBefore, talksAfter, cardsAfterReopen };
   } finally {
     await side.evaluate(() => chrome.storage.local.remove(["omem.connections", "omem.connection.active", "omem.sidepanel.view"])).catch(() => undefined);
     await Promise.all([side.close(), page.close()]);
     omem.stop();
     await stopSite(server);
+    await rm(queueDir, { recursive: true, force: true }).catch(() => undefined);
   }
 };
 
 export interface PanelMockResult {
   flowBind: string;
+  flowLabel: string;
+  dimensionLogin: string;
+  sideFlow: string[];
+  sideLogin: string;
+  sideLoginButton: boolean;
   addedInterface: string;
   dirtyBadge: string;
   savedNote: string;
@@ -270,6 +320,9 @@ const runPanelMockScenario: BrowserCommand<[], PanelMockResult> = async (command
   };
   try {
     await ext.evaluate(() => chrome.storage.local.remove(["omem.connections", "omem.connection.active"]));
+    // 本机一份登录态档案：维度取值可以选它
+    await ext.evaluate(() => chrome.storage.local.set({ "omem.userStateProfiles": [{ id: "profile-a", name: "测试账号 A", enabled: false, matchPatterns: ["127.0.0.1"],
+      controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: 1, updatedAt: 1 }] }));
     await page.goto(origin + "/orders");
     tabId = await ext.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id ?? -1, origin + "/orders");
     const content: MockContent = { interfaces: [{ id: "items", label: "退款列表", match: { method: "GET", path: "/api/items" }, variants: [{ id: "real", label: "真实", passthrough: true }] }], dimensions: [], switches: [], flows: [], scenes: [] };
@@ -349,9 +402,42 @@ const runPanelMockScenario: BrowserCommand<[], PanelMockResult> = async (command
     await panel.getByTestId("mock-flow-add-start").click();
     await panel.getByRole("option", { name: /\/api\/items/ }).click();
     const flowBind = (await panel.getByTestId("mock-flow-binds-start").innerText()).replace(/\s+/g, " ");
-    await panel.getByTestId("mock-editor-discard").click();
+    // 状态起个名字（侧边栏的小段写它）
+    await panel.getByTestId("mock-flow-label-start").fill("等提交");
+
+    // 维度：加一根“账号类型”、一个取值“商家”，这个取值用本机的登录态档案「测试账号 A」
+    await panel.getByTestId("mock-add-dimension").click();
+    await panel.getByRole("dialog").locator("input").fill("账号类型");
+    await panel.getByRole("dialog").getByRole("button", { name: "加上" }).click();
+    await panel.getByTestId("mock-dimension-add-value").click();
+    await panel.getByRole("dialog").locator("input").fill("商家");
+    await panel.getByRole("dialog").getByRole("button", { name: "加上" }).click();
+    await panel.locator("[data-testid^=mock-dimension-login-]").first().click();
+    await panel.getByRole("option", { name: "测试账号 A" }).click();
+    await panel.getByTestId("mock-editor-save").click();
+    await panel.getByTestId("mock-editor-saved").getByText(/第 6 版/).waitFor();
+    const named = (await command("get", { id: setId })).content as MockContent;
+    const flowLabel = named.flows[0]?.states.find((state) => state.id === "start")?.label ?? "";
+    const dimension = named.dimensions[0];
+    const dimensionLogin = dimension?.values[0]?.loginProfile ?? "";
+
+    // 侧边栏：流程那一排写名字；切到这个取值，提示要用的登录态（本机有这份，给「切过去」）
+    await command("change", { mutation: { kind: "dimension", setId, id: dimension.id, value: dimension.values[0].id } });
+    const side = await context.newPage();
+    await side.setViewportSize({ width: 400, height: 900 });
+    await side.goto(ext.url().replace(/\/[^/]*$/, "/sidepanel.html"));
+    await side.evaluate(() => chrome.storage.local.set({ "omem.sidepanel.view": "mock" }));
+    await page.bringToFront();
+    await side.bringToFront();
+    await side.reload();
+    await side.getByTestId("mock-scene-card").waitFor({ timeout: 15_000 });
+    const sideFlow = (await side.locator("[data-testid^=mock-flow-] .mk-flow-step").allTextContents()).map((text) => text.trim());
+    const sideLogin = (await side.getByTestId("mock-login").innerText()).replace(/\s+/g, " ");
+    const sideLoginButton = await side.getByTestId("mock-login-use").isVisible();
+    await side.evaluate(() => chrome.storage.local.remove("omem.sidepanel.view"));
+    await side.close();
     return {
-      flowBind,
+      flowBind, flowLabel, dimensionLogin, sideFlow, sideLogin, sideLoginButton,
       addedInterface, dirtyBadge, savedNote, savedRevision, savedVariant, previewText, conflictShown, rebasedRevision, rebasedHasBoth, issueText,
       revertedRevision: reverted.revision,
       revertedVariants: (reverted.content as MockContent).interfaces.flatMap((item) => item.variants.map((variant) => variant.id))
@@ -363,6 +449,7 @@ const runPanelMockScenario: BrowserCommand<[], PanelMockResult> = async (command
       const set = await command("get", { id: setId }).catch(() => null);
       if (set) await command("delete", { id: setId, baseRevision: set.revision }).catch(() => undefined);
     }
+    await ext.evaluate(() => chrome.storage.local.remove("omem.userStateProfiles")).catch(() => undefined);
     await panel?.close();
     await page.close();
     await ext.close();

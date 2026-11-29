@@ -57,8 +57,8 @@ export const DEMO_SET = {
     ],
     dimensions: [
       { id: "role", label: "账号类型", values: [
-        { id: "merchant", label: "商家", variants: { me: "merchant" } },
-        { id: "agent", label: "代理商", variants: { me: "agent", summary: "own", settlement: "denied" } },
+        { id: "merchant", label: "商家", variants: { me: "merchant" }, loginProfile: "测试账号 A" },
+        { id: "agent", label: "代理商", variants: { me: "agent", summary: "own", settlement: "denied" }, loginProfile: "测试账号 B · 代理商" },
         { id: "ops", label: "平台运营", variants: { me: "ops", summary: "all" } }
       ] },
       { id: "list", label: "退款列表", values: [
@@ -75,10 +75,10 @@ export const DEMO_SET = {
       { id: "slow", label: "慢 3 秒", variants: { approve: "slow" } }
     ],
     flows: [{ id: "apply", label: "退款申请流程", initial: "draft", states: [
-      { id: "draft", on: [{ interface: "approve", variant: "ok", goto: "submitted" }] },
-      { id: "submitted", variants: { detail: "pending" }, on: [{ interface: "approve", variant: "ok", goto: "reviewing" }] },
-      { id: "reviewing", variants: { detail: "reviewing" }, on: [{ interface: "approve", variant: "ok", goto: "done" }] },
-      { id: "done", variants: { detail: "done" } }
+      { id: "draft", label: "草稿", on: [{ interface: "approve", variant: "ok", goto: "submitted" }] },
+      { id: "submitted", label: "已提交", variants: { detail: "pending" }, on: [{ interface: "approve", variant: "ok", goto: "reviewing" }] },
+      { id: "reviewing", label: "审核中", variants: { detail: "reviewing" }, on: [{ interface: "approve", variant: "ok", goto: "done" }] },
+      { id: "done", label: "完成", variants: { detail: "done" } }
     ] }],
     scenes: [
       { id: "agent-one-failed", label: "代理商看多条退款，其中一条失败", dimensions: { role: "agent", list: "many" }, switches: ["list-timeout"], entryUrl: "/admin/refunds", description: "代理商账号、列表多条", loginProfile: "测试账号 B · 代理商" },
@@ -93,7 +93,7 @@ const OTHER_SET = { id: "ms-onboard", space: "merchant", name: "商户入驻（�
 
 /** 助手交回的提议：给“多条”换成三条、其中一条失败（依据代码和 10:41 的真实响应） */
 const PROPOSAL = {
-  id: "mp-1", setId: DEMO_SET.id, baseRevision: 14, status: "pending", runId: "run-assist", createdAt: "2026-11-29T02:45:00.000Z", space: "refund",
+  id: "mp-1", setId: DEMO_SET.id, baseRevision: 14, status: "pending", runId: "run-assist", conversationId: "c-mock", createdAt: "2026-11-29T02:45:00.000Z", space: "refund",
   changes: [{ kind: "variant", interface: "refunds", reason: "要一条余额不足的失败退款", from: { kind: "code", ref: "src:refund-api#L12-L40" }, value: {
     id: "many", label: "多条（含一条失败）", status: 200, body: list([row("r-88102", "示例商城 · 华东一店", 58, "pending"), row("r-88117", "示例商城 · 华东二店", 300, "pending"), row("r-88131", "示例商城 · 华东二店", 128.5, "failed", { failReason: "余额不足" })])
   } }]
@@ -134,7 +134,7 @@ export function createMockApi() {
       // 助手“写好了”：过一会儿交回提议（和 omem 发的是同一种事件）
       setTimeout(() => {
         state.proposal = true;
-        emit({ type: "changed", entity: "mock-proposal", id: DEMO_SET.id, proposalId: PROPOSAL.id, spaceId: "refund", runId: "run-assist" });
+        emit({ type: "changed", entity: "mock-proposal", id: DEMO_SET.id, proposalId: PROPOSAL.id, spaceId: "refund", runId: "run-assist", conversationId: "c-mock" });
       }, 400);
       return true;
     }
@@ -207,7 +207,12 @@ export async function shootMock({ browser, extUrl, shoot, wanted, omemUrl, api, 
       "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url, token: "om_demo", space: "refund", createdAt: 1 }],
       "omem.connection.active": "c-demo",
       "omem.sidepanel.view": "mock",
-      "omem.cdpMode": "off"
+      "omem.cdpMode": "off",
+      // 本机的登录态档案：场景要用的「测试账号 B · 代理商」正在用，维度取值要用的「测试账号 A」本机也有
+      "omem.userStateProfiles": [
+        { id: "p-a", name: "测试账号 A", enabled: false, matchPatterns: ["shop.example.test"], controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: 1, updatedAt: 1 },
+        { id: "p-b", name: "测试账号 B · 代理商", enabled: true, matchPatterns: ["shop.example.test"], controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: 1, updatedAt: 1 }
+      ]
     });
   }, omemUrl);
   const tabId = await side.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id ?? -1, PAGE);
@@ -256,6 +261,13 @@ export async function shootMock({ browser, extUrl, shoot, wanted, omemUrl, api, 
   await side.getByTestId("mock-proposal-conflict").waitFor({ timeout: 10_000 }).catch(() => log("侧边栏 Mock：没有出现冲突"));
   await sideShots("-conflict", () => side.getByTestId("mock-proposal-conflict").scrollIntoViewIfNeeded());
   await side.getByTestId("mock-proposal-restore").click().catch(() => undefined);
+  // 新对话：下一句开一段新对话，输入框上方一行提示（能撤销）
+  await side.getByTestId("mock-assist-new").click();
+  await side.getByTestId("mock-assist-fresh").waitFor({ timeout: 5000 }).catch(() => log("侧边栏 Mock：没有“下一句会开一个新对话”"));
+  await sideShots("-fresh", () => side.getByTestId("mock-assist-fresh").scrollIntoViewIfNeeded());
+  await side.getByTestId("mock-assist-fresh-undo").click().catch(() => undefined);
+  // 登录态档案只给侧边栏这几张用：popup 那一张不带登录态一行
+  await side.evaluate(() => chrome.storage.local.remove("omem.userStateProfiles"));
 
   // 空的：别的站点，没有集
   const other = await browser.newPage();

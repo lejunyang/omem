@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeWatchTask, type StoredWatchTask, type WatchCheck, type WatchChange } from "../shared/watch-task.ts";
+import { normalizeElsewhereWatch, normalizeWatchTask, type ElsewhereWatch, type StoredWatchTask, type WatchCheck, type WatchChange } from "../shared/watch-task.ts";
 import { observeWatch, selectWatchBatch } from "./watch-checks.ts";
 import { newWatchId, reconcileWatches, watchApi, type WatchApi, type WatchConnection } from "./watch-omem.ts";
 import type { WatchRead } from "./watch-page.ts";
@@ -31,7 +31,7 @@ function apiFor(initial: StoredWatchTask[] = []) {
     update: vi.fn<WatchApi["update"]>().mockResolvedValue(undefined),
     remove: vi.fn<WatchApi["remove"]>().mockResolvedValue(undefined),
     checked: vi.fn<WatchApi["checked"]>().mockResolvedValue(undefined),
-    changed: vi.fn<WatchApi["changed"]>().mockResolvedValue(undefined)
+    changed: vi.fn<WatchApi["changed"]>().mockResolvedValue({})
   } satisfies WatchApi;
 }
 
@@ -46,8 +46,13 @@ function harness(initial: StoredWatchTask[] = [], api = apiFor(initial)) {
   const capture = vi.fn().mockResolvedValue(read("通过", "a"));
   const readPage = vi.fn<(task: StoredWatchTask) => Promise<WatchRead>>().mockResolvedValue(read("通过", "a"));
   const broadcast = vi.fn();
+  let others: { owner: string; tasks: ElsewhereWatch[] } | null = null;
+  const elsewhere = {
+    read: vi.fn(async (who: string | undefined) => (others && others.owner === who ? structuredClone(others.tasks) : [])),
+    write: vi.fn(async (who: string, tasks: ElsewhereWatch[]) => { others = { owner: who, tasks: structuredClone(tasks) }; })
+  };
   const deps = {
-    store, reader: { capture, read: readPage, highlight: vi.fn(), tabUrl: vi.fn() },
+    store, elsewhere, reader: { capture, read: readPage, highlight: vi.fn(), tabUrl: vi.fn() },
     now: () => at, newId: () => "new-task", broadcast, connection: async () => connection
   };
   return {
@@ -134,7 +139,7 @@ describe("盯住的检查队列", () => {
     await check();
     const last: WatchChange = { at: 11 * MINUTE, url, oldText: "处理中", newText: "失败" };
     expect((await h.store.read())[0]).toMatchObject({ state: "offline", baselineText: "失败", pendingChange: last });
-    h.api.changed.mockReset().mockResolvedValue(undefined);
+    h.api.changed.mockReset().mockResolvedValue({});
     h.api.checked.mockReset().mockResolvedValue(undefined);
     const restarted = createWatchService(h.deps);
     await restarted.refresh();
@@ -319,5 +324,72 @@ describe("页面里的「盯住这里」和「重新选一块」", () => {
     expect(stored.stateReason).toBeUndefined();
     const other = await h.service.handlePageMessage({ type: "omem-watch:relocate", id: "a", element }, { ...tab, url: "https://example.test/other" });
     expect(other).toMatchObject({ ok: false, error: expect.stringContaining("另一个页面") });
+  });
+});
+
+describe("变了以后怎样、别的浏览器建的任务", () => {
+  const result = { eventId: "event-9", changedAt: 1, at: 2, status: "processed" as const, matched: true, reason: "失败了", notified: true, handedToAssistant: false };
+
+  it("上报变化时记下 omem 给的事件 id；新的变化清掉旧结果", async () => {
+    const h = harness([task("a", { lastResult: result })]);
+    h.api.changed.mockResolvedValue({ eventId: "event-10" });
+    h.readPage.mockResolvedValue(read("失败", "b"));
+    await h.service.refresh();
+    h.advance(10 * MINUTE);
+    await h.service.tick();
+    const stored = (await h.store.read())[0];
+    expect(stored.lastChange).toMatchObject({ newText: "失败", eventId: "event-10" });
+    expect(stored.lastResult).toBeUndefined();
+  });
+
+  it("对账带回 lastResult；收到 sync 消息重新对账并广播", async () => {
+    const api = apiFor([task("a")]);
+    api.list.mockResolvedValue([{ ...row(task("a")), lastResult: result }]);
+    const h = harness([task("a")], api);
+    expect(await h.service.handleMessage({ type: "omem-watch:sync" })).toEqual({ ok: true, synced: true });
+    expect((await h.store.read())[0].lastResult).toEqual(result);
+    expect(h.deps.broadcast).toHaveBeenCalled();
+  });
+
+  it("omem 上有、本地没有的列成别处的任务（只给当前连接），带 tabId 时只给这个地址的", async () => {
+    const remote = { ...row(task("remote")), url: "https://example.test/orders", elsewhere: normalizeElsewhereWatch({ ...task("remote"), url: "https://example.test/orders", state: "ok" }) };
+    const api = apiFor([task("a")]);
+    api.list.mockResolvedValue([row(task("a")), remote]);
+    const h = harness([task("a")], api);
+    await h.service.refresh();
+    const all = await h.service.handleMessage({ type: "omem-watch:list" });
+    expect(all).toMatchObject({ ok: true, tasks: [{ id: "a" }], elsewhere: [{ id: "remote", elsewhere: true }] });
+    h.deps.reader.tabUrl.mockResolvedValue(url);
+    expect(await h.service.handleMessage({ type: "omem-watch:list", tabId: 3 })).toMatchObject({ elsewhere: [] });
+    h.useConnection({ owner: "connection-b", api: apiFor() });
+    expect(await h.service.handleMessage({ type: "omem-watch:list" })).toMatchObject({ tasks: [], elsewhere: [] });
+  });
+
+  it("也在这台浏览器上盯：按登记的定位读基线、同 id 重新登记、补报 ok；读不到时让本人重新选", async () => {
+    const remoteTask = task("remote", { paused: true, lastResult: result });
+    const api = apiFor();
+    api.list.mockResolvedValue([{ ...row(remoteTask), elsewhere: normalizeElsewhereWatch({ ...remoteTask, state: "ok" }) }]);
+    const h = harness([], api);
+    await h.service.refresh();
+    h.deps.reader.tabUrl.mockResolvedValue(url);
+    h.deps.reader.capture.mockResolvedValueOnce({ kind: "missing", reason: "找不到" });
+    expect(await h.service.handleMessage({ type: "omem-watch:adopt", id: "remote", tabId: 4 })).toMatchObject({ ok: false, error: expect.stringContaining("重新选一块") });
+    h.deps.reader.capture.mockResolvedValueOnce(read("待处理", "c"));
+    const adopted = await h.service.handleMessage({ type: "omem-watch:adopt", id: "remote", tabId: 4 });
+    expect(adopted).toMatchObject({ ok: true, task: { id: "remote", ruleId: "rule-remote", paused: true, baselineText: "待处理", state: "ok" } });
+    expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ id: "remote", locator: { css: "#state" } }));
+    expect(api.checked).toHaveBeenCalledWith("remote", expect.objectContaining({ state: "ok" }));
+    expect(await h.service.handleMessage({ type: "omem-watch:list" })).toMatchObject({ tasks: [{ id: "remote" }], elsewhere: [] });
+  });
+
+  it("别处的任务在原页面上重新选一块：用新选的定位接手", async () => {
+    const api = apiFor();
+    api.list.mockResolvedValue([{ ...row(task("remote")), elsewhere: normalizeElsewhereWatch({ ...task("remote"), locator: undefined, state: "ok" }) }]);
+    const h = harness([], api);
+    await h.service.refresh();
+    h.deps.reader.capture.mockResolvedValueOnce(read("新的", "d"));
+    const tab = { id: 7, url, windowId: 1 } as chrome.tabs.Tab & { id: number };
+    const response = await h.service.handlePageMessage({ type: "omem-watch:relocate", id: "remote", element: { path: "#picked", attributes: {}, name: "", heading: "" } }, tab);
+    expect(response).toMatchObject({ ok: true, task: { id: "remote", locator: { css: "#picked" }, baselineText: "新的" } });
   });
 });

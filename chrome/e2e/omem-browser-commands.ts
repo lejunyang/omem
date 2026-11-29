@@ -36,7 +36,8 @@ function freePort(): Promise<number> {
   });
 }
 
-export async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
+/** agentEnv：加给假 ACP 的环境变量（例如 FAKE_MOCK_PROPOSE：让这一轮从运行里交一份 Mock 提议） */
+export async function startOmem(agentEnv: Record<string, string> = {}): Promise<{ url: string; stop: () => void; child: ChildProcess; home: string }> {
   const home = mkdtempSync(join(tmpdir(), "omem-chrome-e2e-"));
   // 就算定时任务或对话被测试唤醒，也只允许启动仓库里的假 ACP。
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [
@@ -46,7 +47,7 @@ export async function startOmem(): Promise<{ url: string; stop: () => void; chil
   // 提问走真实的 omem 接口，执行后端固定为测试 ACP，不发现或启动本机的 Agent。
   writeFileSync(join(home, "config.json"), JSON.stringify({
     agents: { default: "fixture", profiles: [{ id: "fixture", transport: "acp", command: process.execPath,
-      args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+      args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", ...agentEnv } }] },
     sessions: { mergeMs: 0 }
   }));
   const child = spawn(process.execPath, [join(repoRoot, "src/cli.ts"), "serve", "--port", String(port)], {
@@ -65,6 +66,7 @@ export async function startOmem(): Promise<{ url: string; stop: () => void; chil
   return {
     url,
     child,
+    home,
     stop: () => {
       child.kill();
       // Windows 上 omem 进程退出后数据库文件可能还被占着一会儿：删不掉就留给系统清临时目录，不能让定时器里的异常打断整轮 e2e

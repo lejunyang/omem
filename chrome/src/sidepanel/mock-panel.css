@@ -162,6 +162,45 @@
 .mk-override-variant {
   color: var(--ink-2);
 }
+/* 场景、维度取值要用的登录态档案：一行一个，右边“在用”或「切过去」 */
+.mk-logins {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mk-logins li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+}
+.mk-logins li > .ui-icon {
+  flex: none;
+  color: var(--muted);
+}
+.mk-logins li > .ui-ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.mk-logins small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mk-login-on {
+  flex: none;
+  color: var(--ok);
+}
+.mk-login-missing {
+  flex: none;
+  color: var(--muted);
+}
+.mk-login-note {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 
 /* 收成一行的场景（助手交回改动时） */
 .mk-scene-line {
@@ -364,4 +403,18 @@
 }
 .mk-foot .send-hint {
   margin: 0;
+}
+/* 点了「新对话」以后、发下一句之前：输入框上方一行小字，能撤销 */
+.mk-fresh {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mk-fresh .ui-icon {
+  flex: none;
+  color: var(--accent);
 }

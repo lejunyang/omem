@@ -15,6 +15,7 @@ import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
 import { watchBrowserCommands } from "./watch-browser-commands.ts";
 import { watchUiBrowserCommands } from "./watch-ui-browser-commands.ts";
+import { watchResultBrowserCommands } from "./watch-result-browser-commands.ts";
 import { actUiBrowserCommands } from "./act-ui-browser-commands.ts";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
@@ -167,6 +168,7 @@ export const browserCommands = {
   ...hereBrowserCommands,
   ...watchBrowserCommands,
   ...watchUiBrowserCommands,
+  ...watchResultBrowserCommands,
   ...actUiBrowserCommands,
   ...userStateBrowserCommands,
   ...popupBrowserCommands,
