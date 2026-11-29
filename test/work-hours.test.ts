@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configSchema, defaultWorkHours, loadConfig, saveConfig, workHoursSchema } from "../src/core/config.ts";
 import { workedMs, breakdown, calendarDays } from "../src/core/work-hours.ts";
-import { sourceKey } from "../src/core/holidays.ts";
+import { sourceKey, parseHolidays, refreshHolidays, holidayStatus, holidayConnection } from "../src/core/holidays.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
@@ -11,6 +11,53 @@ import type { App } from "../src/core/app.ts";
 const apps: App[] = [];
 const fixture = () => { const app = testApp(); app.config.timezone = "Asia/Shanghai"; apps.push(app); return app; };
 const hour = 3600_000;
+describe("节假日来源和刷新", () => {
+  it("解析 holiday-cn 放假和调休、list 和 Nager 样例", () => {
+    const source = defaultWorkHours().calendars[0].holidays.sources[0];
+    expect(parseHolidays(source, JSON.stringify({ days: [{ name: "节日", date: "2026-01-01", isOffDay: true }, { name: "调休", date: "2026-01-04", isOffDay: false }] }))).toEqual([{ name: "节日", date: "2026-01-01", off: true }, { name: "调休", date: "2026-01-04", off: false }]);
+    expect(parseHolidays({ kind: "json", url: "https://example.com/days", format: "list" }, '[{"date":"2026-01-01","off":true}]')).toEqual([{ date: "2026-01-01", off: true }]);
+    expect(parseHolidays({ kind: "nager", country: "US" }, '[{"date":"2026-01-01","localName":"新年","name":"New Year"}]')).toEqual([{ date: "2026-01-01", off: true, name: "新年" }]);
+  });
+  it("ICS 只计全天 VEVENT，DTEND 排他，处理折行和跨年", () => {
+    const days = parseHolidays({ kind: "ics", url: "https://example.com/days.ics" }, ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261231", "DTEND;VALUE=DATE:20270102", "SUMMARY:公开", " 日历\\,假期", "END:VEVENT", "BEGIN:VEVENT", "DTSTART:20260101T100000Z", "SUMMARY:定时会议", "END:VEVENT", "END:VCALENDAR"].join("\r\n"));
+    expect(days).toEqual([{ date: "2026-12-31", off: true, name: "公开日历,假期" }, { date: "2027-01-01", off: true, name: "公开日历,假期" }]);
+  });
+  it("拒绝错误数据和超大响应", () => {
+    const s = defaultWorkHours().calendars[0].holidays.sources[0];
+    expect(() => parseHolidays(s, '{"days":[{"date":"2026-02-30","isOffDay":true}]}')).toThrow();
+    expect(() => parseHolidays(s, "x".repeat(2 * 1024 * 1024 + 1))).toThrow("2 MB");
+    expect(() => parseHolidays({ kind: "ics", url: "https://example.com" }, "bad")).toThrow("完整");
+  });
+  it("刷新当年和下一年、失败沿用旧值，成功刷新作废缓存", async () => {
+    const app = fixture();
+    const request = vi.fn(async (url: string, signal: AbortSignal) => { expect(signal).toBeInstanceOf(AbortSignal); const year = url.includes("2027") ? 2027 : 2026; return JSON.stringify({ days: [{ date: `${year}-11-27`, name: "假日", isOffDay: true }] }); });
+    const at = new Date("2026-11-29T00:00:00Z");
+    await refreshHolidays(app, "duty", request, at);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([expect.stringContaining("2026.json"), expect.stringContaining("2027.json")]));
+    expect(workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")).toBe(0);
+    await refreshHolidays(app, "duty", async () => { throw new Error("网络超时"); }, at);
+    const state = holidayStatus(app, "duty")[0].sources[0];
+    expect(state.error).toContain("网络超时"); expect(state.fetchedAt).not.toBeNull(); expect(state.count).toBe(2);
+    expect(state.years.every(y => y.error && y.attempted_at && y.fetched_at)).toBe(true);
+    expect(breakdown(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")[0].missingSources).toEqual([]);
+    await refreshHolidays(app, "duty", async () => '{"days":[]}', at);
+    expect(workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")).toBe(8 * hour);
+  });
+  it("首次抓取失败标缺来源并按星期算；同来源并发只请求一次", async () => {
+    const app = fixture(), at = new Date("2026-11-29T00:00:00Z");
+    const request = vi.fn(async () => { await new Promise(r => setTimeout(r, 10)); throw new Error("离线"); });
+    await Promise.all([refreshHolidays(app, "duty", request, at), refreshHolidays(app, "duty", request, at)]);
+    expect(request).toHaveBeenCalledTimes(2);
+    const day = breakdown(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")[0];
+    expect(day.workedMs).toBe(8 * hour); expect(day.missingSources).toHaveLength(1);
+  });
+  it("复用宿主的代理环境，NO_PROXY 可以指定直连", () => {
+    expect(holidayConnection("https://example.com/days", { HTTPS_PROXY: "http://127.0.0.1:7890" })).toEqual({ type: "proxy", url: "http://127.0.0.1:7890" });
+    expect(holidayConnection("https://example.com/days", { HTTPS_PROXY: "http://127.0.0.1:7890", NO_PROXY: ".example.com" })).toEqual({ type: "system" });
+    expect(() => holidayConnection("https://example.com", { ALL_PROXY: "socks5://127.0.0.1:1080" })).toThrow("HTTP(S)");
+  });
+});
 afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
 describe("工作时间设置与计算", () => {
   it("默认口径独立且保存时保留其他设置", () => {
