@@ -40,6 +40,11 @@ test("刷新保留状态，同站点只继承组合，关页和停用继承分�
     expect(await store.load(1, "site", "owner")).toEqual(original);
     expect(await store.load(2, "site", "owner")).toMatchObject({ setIds: ["one"], sampling: false, remembered: {} });
     expect((await store.load(1, "site", "other")).setIds).toEqual([]);
+    // 更新前留下的试用只有 id 和 content，保留原组合，允许用户重新打开提议。
+    const oldTab = { ...original, preview: { id: "trial", content: {} } };
+    data["omem.mock.tab.1"] = oldTab;
+    expect(await store.load(1, "site", "owner")).toEqual(original);
+    expect(data["omem.mock.tab.1"]).toBe(oldTab);
     original.inherit = false;
     await store.save(1, original, true);
     await store.remove(1);

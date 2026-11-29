@@ -3,7 +3,7 @@ import { MockCache, mockCacheScope } from "../shared/mock-cache.ts";
 import { subscribeMockEvents, type MockEvent } from "../shared/mock-events.ts";
 import { OmemError, omemRequest } from "../shared/omem-client.ts";
 import { clipBody, redactUrl } from "../shared/recording.ts";
-import { snapshotOf, type MockAssistInput, type MockDecision, type MockLocation, type MockProposal,
+import { mockSetDetail, snapshotOf, type MockAssistInput, type MockDecision, type MockLocation, type MockProposal,
   type MockProposalPreview, type MockRevision, type MockSet, type MockSetSummary, type MockSnapshot } from "../shared/mock-sync-types.ts";
 
 export type * from "../shared/mock-sync-types.ts";
@@ -30,11 +30,6 @@ async function localSet(id: string) {
   const set = await local.get(id);
   if (!set) throw new OmemError("本地集不存在", 404);
   return set;
-}
-
-function detail(data: MockSnapshot, saved: Saved): MockSet {
-  return { ...data, ...saved, ...(saved.space === null ? { updatedBy: "local", updatedAt: new Date().toISOString() } : {}),
-    scenes: data.content.scenes.map(({ id, label }) => ({ id, label })) };
 }
 
 /** 为一次选定的连接创建实例；切换连接或重新登录时重建。空连接可读写本地集。 */
@@ -116,7 +111,7 @@ export class MockSync {
     const snapshot = snapshotOf(data);
     if (space === null) {
       const saved = { id: "local-" + crypto.randomUUID(), space, revision: 1 };
-      await local.save(detail(snapshot, saved), { localNote: note });
+      await local.save(mockSetDetail(snapshot, saved), { localNote: note });
       return saved;
     }
     return this.saveRemote("/api/mocks", "POST", snapshot, { space, note });
@@ -130,7 +125,7 @@ export class MockSync {
       // 宿主只返回版本号；缓存保留宿主规范化后的字段，不编造更新人、时间。
       const snapshot = { ...data, name: data.name.trim(), repo: data.repo?.trim() ?? null,
         sites: data.sites.map(site => ({ ...site, host: site.host.toLowerCase() })) };
-      await cache.save(detail(snapshot, saved), { sitesChanged: true });
+      await cache.save(mockSetDetail(snapshot, saved), { sitesChanged: true });
       return saved;
     });
   }
@@ -139,7 +134,7 @@ export class MockSync {
     const current = await localSet(id);
     if (current.revision !== baseRevision) throw new OmemError("本地集已更新，请重新读取", 409, current.revision);
     const saved = { id, space: null, revision: baseRevision + 1 };
-    await local.save(detail(data, saved), { localNote: note });
+    await local.save(mockSetDetail(data, saved), { localNote: note });
     return saved;
   }
 

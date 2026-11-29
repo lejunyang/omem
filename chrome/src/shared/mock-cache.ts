@@ -1,5 +1,5 @@
 import type { MockLocation, MockRevision, MockSet, MockSetSummary } from "./mock-sync-types.ts";
-import { matchesPage } from "./mock-sync-types.ts";
+import { matchesPage, summaryOf } from "./mock-sync-types.ts";
 
 let database: Promise<IDBDatabase> | undefined;
 const stores = ["summaries", "details", "locations", "history"];
@@ -109,14 +109,14 @@ export class MockCache {
   }
 
   save(set: MockSet, options: { localNote?: string; sitesChanged?: boolean } = {}) {
-    const { content, updatedAt, updatedBy, ...summary } = set;
+    const summary = summaryOf(set);
     return this.write(tx => {
       this.putSummary(tx, summary);
       tx.objectStore("details").put(set, [this.scope, set.id]);
       if (options.sitesChanged) tx.objectStore("locations").delete(this.range());
       if (options.localNote !== undefined) {
         const history = tx.objectStore("history");
-        history.put({ set, revision: set.revision, note: options.localNote, updatedAt, updatedBy }, [this.scope, set.id, set.revision]);
+        history.put({ set, revision: set.revision, note: options.localNote, updatedAt: set.updatedAt, updatedBy: set.updatedBy }, [this.scope, set.id, set.revision]);
         if (set.revision > 50) history.delete([this.scope, set.id, set.revision - 50]);
       }
     });
