@@ -644,7 +644,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
 
   // ------------------------------------------------------------------- spaces
   const spaceView = (space: ReturnType<typeof getSpace>, req: FastifyRequest) => who(req) === OWNER ? space
-    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess } };
+    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites } };
   server.get("/api/spaces", async (req) => {
     const counts = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id").map((r) => [r.space_id, r.n]));
     const pages = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id").map((r) => [r.space_id, r.n]));

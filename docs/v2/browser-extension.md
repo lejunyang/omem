@@ -365,7 +365,7 @@ interface WatchTask {
 
 #### 扩展调用约定
 
-集的可编辑字段为 `name, sites, repo, content`。每个站点写 `{host, pathPrefix?}`，例如 `{"host":"*.example.test","pathPrefix":"/orders"}`。省略路径时按整个主机匹配。成员读取跟随空间，编辑、接受及拒绝提议需要该空间的 `sources.edit`。
+集的可编辑字段为 `name, sites, repo, content`。repo 填本仓库空间或下属仓库空间的 id，缺省为 null。每个站点写 `{host, pathPrefix?}`，例如 `{"host":"*.example.test","pathPrefix":"/orders"}`。省略路径时按整个主机匹配。成员读取跟随空间，编辑、接受及拒绝提议需要该空间的 `sources.edit`。
 
 | 接口 | 请求与返回 |
 | --- | --- |
