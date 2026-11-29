@@ -58,6 +58,8 @@ describe("complete portable pulls", () => {
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
+      // Public holiday cache is refreshed with this device's work-hour settings and network exit.
+      "holiday_days", "holiday_fetches",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
       "ci_watches",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
@@ -80,6 +82,23 @@ describe("complete portable pulls", () => {
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
+  });
+
+  it.each([false, true])("holiday caches stay local in snapshots and merges (strip=%s)", async strip => {
+    const local = testApp(), remote = testApp();
+    for (const [app, key] of [[local, "local-cache"], [remote, "remote-cache"]] as const) {
+      run(app.db, "insert into holiday_days values(?,?,?,?,?)", key, "2026-01-01", 1, "新年", "2026-11-29");
+      run(app.db, "insert into holiday_fetches values(?,?,?,?,?,?)", key, 2026, "2026-11-29", 1, "2026-11-29", null);
+    }
+    const copy = await snapshot(remote, { parts: ["files"], strip });
+    try {
+      const opened = App.open(copy.dbDir);
+      try { expect(all(opened.db, "select * from holiday_days")).toEqual([]); expect(all(opened.db, "select * from holiday_fetches")).toEqual([]); }
+      finally { opened.db.close(); }
+      mergeLibrary(local, copy);
+      expect(all(local.db, "select source_key from holiday_days")).toEqual([{ source_key: "local-cache" }]);
+      expect(all(local.db, "select source_key from holiday_fetches")).toEqual([{ source_key: "local-cache" }]);
+    } finally { cleanupFetched(copy); local.db.close(); remote.db.close(); }
   });
 
   it.each([{ legacy: false, strip: true }, { legacy: true, strip: false }])(
