@@ -135,4 +135,49 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     await page.close(); await ext.close(); await fixture.close();
   }
 };
-export const bridgeBrowserCommands = { runBridgeScenario };
+/** 经真实 storage 与任务领取验证配置边界，审批未结束时修改无关连接不能中止原任务。 */
+const runBridgeConnections: BrowserCommand<[], void> = async commandContext => {
+  const { context } = commandContext as unknown as { context: BrowserContext };
+  const fixture = await startBridgeFixture();
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
+  const ext = await context.newPage(); const page = await context.newPage();
+  try {
+    await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
+    const connection = { id: "current", name: "测试连接", kind: "local", url: fixture.origin, token: "om_fixture", createdAt: 1 };
+    await ext.evaluate(connection => chrome.storage.local.set({ "omem.connections": [connection], "omem.connection.active": connection.id,
+      "omem.assistant.sites": ["127.0.0.1"], "omem.cdpMode": "off" }), connection);
+    await until(() => fixture.hellos.length > 0);
+    await page.goto(fixture.origin + "/page");
+    const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
+    const result = async (task: { taskId: string }) => { await until(() => fixture.results.has(task.taskId)); return fixture.results.get(task.taskId)!; };
+    const pending = fixture.task("act", tabId, { steps: [{ id: "save", action: "click", locator: { css: "#pending" } }] });
+    await fixture.waitApproval(pending.taskId);
+    const hellos = fixture.hellos.length;
+    const other = { ...connection, id: "other", url: "https://other.example.test" };
+    for (const connections of [[connection, other], [{ ...other, name: "其他连接" }, { ...connection, name: "重命名", space: "project-a" }], [connection]]) {
+      await ext.evaluate(connections => chrome.storage.local.set({ "omem.connections": connections }), connections);
+      // 独立 tabs 任务作为 poll 的确认点：不要靠 sleep 猜 configure 已经结束。
+      assert.equal((await result(fixture.task("tabs"))).ok, true);
+      assert.equal(fixture.results.has(pending.taskId), false);
+      assert.equal(fixture.hellos.length, hellos);
+    }
+    const askId = [...fixture.asks.entries()].find(([, ask]) => ask.input.taskId === pending.taskId)![0];
+    const answer = await ext.evaluate(askId => chrome.runtime.sendMessage({ type: "omem-bridge:answer", askId, approved: true }), askId);
+    assert.equal(answer.ok, true); assert.equal((await result(pending)).ok, true);
+    assert.equal(fixture.writes.filter(path => path === "/write/pending").length, 1);
+    const switched = fixture.task("act", tabId, { steps: [{ id: "wait", action: "wait_for", locator: { css: "#never" } }] });
+    await ext.waitForFunction(async taskId => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.tasks.some((t: { taskId: string; phase: string }) => t.taskId === taskId && t.phase === "running"), switched.taskId);
+    // 两个连接可指向同一 endpoint；选择的身份换了仍需停下，旧结果保留原归属。
+    await ext.evaluate(connection => chrome.storage.local.set({ "omem.connections": [connection, { ...connection, id: "replacement" }], "omem.connection.active": "replacement" }), connection);
+    await ext.waitForFunction(async taskId => (await chrome.storage.session.get("omem.bridge.session"))["omem.bridge.session"].entries.some((e: { taskId: string; result?: { error?: string } }) => e.taskId === taskId && /连接或站点名单已改变/.test(e.result?.error ?? "")), switched.taskId);
+    await ext.evaluate(connection => chrome.storage.local.set({ "omem.connection.active": connection.id }), connection);
+    assert.match((await result(switched)).error!, /连接或站点名单已改变/);
+    // 同时更换令牌与开启 CDP，经配置监听领取任务，优先得到 CDP 错误。
+    await ext.evaluate(connection => chrome.storage.local.set({ "omem.connections": [{ ...connection, token: "om_new" }], "omem.cdpMode": "on" }), connection);
+    const cdp = await result(fixture.task("read", tabId));
+    assert.equal(cdp.ok, false); assert.match(cdp.error!, /CDP/);
+    await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
+    assert.equal((await result(fixture.task("read", tabId))).ok, true);
+  } finally { await page.close(); await ext.close(); await fixture.close(); }
+};
+export const bridgeBrowserCommands = { runBridgeScenario, runBridgeConnections };

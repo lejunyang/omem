@@ -1,5 +1,17 @@
 # 验证记录
 
+## 连接变更与通道用例隔离（2026-11-30）
+
+- **配置边界**：storage 通知先比较当前连接归属、实际地址和令牌、浏览器身份、站点集合及 CDP 能力。无关连接增改删、连接显示名和默认空间变化不重新登记、不中止任务；名单换序和重复项也不影响任务。直连与 peer 的地址、令牌、登录用户变化，以及有效连接切换仍停止任务。
+- **CDP 原因**：开启 CDP 时先报明确的 CDP 拒绝，再检查任务代次。领取落盘与配置切换交错、同时清空名单或删除连接也保留 CDP 原因。关闭 CDP 后恢复正常领取。
+- **用例隔离**：所有通道 browser command 使用独立的临时 Chromium profile，共用现有启动参数和构建产物。首次启动先经 `omem-net:get-cdp-status` 等后台注册队列完成，再创建测试页。每条结束后关闭浏览器并删除临时资料目录；连接、session 账本和 IndexedDB 不继承其他用例。假服务仍使用随机端口。构建与浏览器验证串行。
+- **相关单测**：`npm --prefix chrome run test -- src/background/bridge-client.test.ts src/background/bridge-service.test.ts src/background/bridge-gate.test.ts src/background/bridge-judgment.test.ts src/background/actuator-replay.test.ts`：5 文件 45 项通过，零失败、零跳过。包含原任务重发幂等与独立在场上报。
+- **扩展检查**：`npm --prefix chrome run check`：类型、84 文件 619 项单测、构建通过，零失败、零跳过。pnpm 在符号链接 node_modules 下报 `ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH`，因此使用 npm 调用同一组项目脚本。
+- **真实配置入口**：`npm --prefix chrome run test:e2e -- bridge.e2e.test.ts --reporter=default`：1 文件 2 项通过，零失败、零跳过。待批任务经无关连接增改删后批准，只发一次；有效连接切换停止，CDP 与令牌同时改变时拒绝，关闭后恢复读取。
+- **首次注册**：独立 profile 未等待内容脚本注册时，通道整组 49 项通过、3 项 XHR 失败。XHR 实例在钩子注册前创建会撞上启动保护或按手动请求执行。增加注册完成确认后，`npm --prefix chrome run test:e2e -- bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/XHR注册完成后回归.json"`：1 文件 4 项通过，零失败、零跳过。首次失败报告保留为 `T5/首次独立资料目录回归.json`。
+- **最终通道回归**：`npm --prefix chrome run test:e2e -- bridge --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/通道端到端回归.json"`：10 文件 52 项通过，零失败、零跳过，耗时 391 秒。包括延迟 308 的 fetch / XHR / Mock 透传、CDP 边界、有效连接切换、回放、真实 omem 联调、请求撤销、跨文档和观察入口。
+- **后续验收**：通道定向回归的 JSON 报告随修改项交付。合入工作分支后，由编码负责人执行完整 e2e 连续三遍并汇总结果；本项按分工不运行根目录全量检查。
+
 ## 回放等待审批与单步期限（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、78 文件 566 项单测及构建通过，零失败、零跳过。

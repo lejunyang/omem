@@ -8,6 +8,7 @@ import type { createBridgeJournal } from "./bridge-journal.ts";
 import { replayFailure, replayTaskFields } from "../shared/bridge-replay.ts";
 import { ActuatorError } from "../shared/actuator.ts";
 import { actuatorScene } from "./actuator-page.ts";
+import type { CdpMode } from "../shared/cdp-mode.ts";
 
 export interface TaskControl {
   signal: AbortSignal;
@@ -15,7 +16,10 @@ export interface TaskControl {
   update(patch: Partial<BridgeTaskState>): Promise<void>;
   checkpoint(): Promise<void>;
 }
-export interface BridgeConfig { identity: BridgeIdentity; owner: string; sites: string[]; version: string; request: BridgeHttp }
+export interface BridgeConfig {
+  identity: BridgeIdentity; owner: string; sites: string[]; version: string; request: BridgeHttp;
+  endpoint: { base: string; token: string };
+}
 export interface BridgeClientDeps {
   journal: ReturnType<typeof createBridgeJournal>;
   presence(tabId?: number): Promise<BridgePresence>;
@@ -26,6 +30,7 @@ export interface BridgeClientDeps {
 /** 一个通道只有一个 poll；取消先处理，任务独立运行，审批期间仍能接收取消。 */
 export function createBridgeClient(deps: BridgeClientDeps) {
   let config: BridgeConfig | null = null;
+  let cdpMode: CdpMode = "off";
   let connected = false;
   let epoch = 0;
   let polling: Promise<void> | undefined;
@@ -36,13 +41,25 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   const active = new Map<string, { abort: AbortController; waiters: Set<() => void>; state: BridgeTaskState }>();
   function publish(error?: string) { deps.changed(connected, error); }
 
-  function configure(next: BridgeConfig | null) {
+  function configure(next: BridgeConfig | null, mode: CdpMode = "off") {
+    next = next?.sites.length ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
+    // storage 会因别的连接、显示名或默认空间变化而通知；只比较实际通道，不能用新建的 request 闭包判变化。
+    if (cdpMode === mode && (config === next || (config && next && config.owner === next.owner &&
+      config.endpoint.base === next.endpoint.base && config.endpoint.token === next.endpoint.token &&
+      config.identity.id === next.identity.id && config.identity.name === next.identity.name &&
+      config.version === next.version &&
+      JSON.stringify(config.sites) === JSON.stringify(next.sites)))) return false;
     epoch++;
-    config = next?.sites.length ? next : null;
+    config = next;
+    // 名单清空或连接删除时 config 为空，能力开关仍决定正在领取任务的拒绝原因。
+    cdpMode = mode;
     connected = false; nextAttempt = 0; failures = 0;
     pollAbort?.abort();
-    for (const task of active.values()) task.abort.abort(new Error("连接或站点名单已改变，任务已停止"));
+    const reason = cdpMode === "on" ? new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行")
+      : new Error("连接或站点名单已改变，任务已停止");
+    for (const task of active.values()) task.abort.abort(reason);
     publish();
+    return true;
   }
   function control(taskId: string, action: "pause" | "resume" | "stop") {
     const task = active.get(taskId);
@@ -88,6 +105,8 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), Math.max(0, packet.expiresAt - Date.now()));
     const update = async (patch: Partial<BridgeTaskState>) => { Object.assign(state, patch); await deps.journal.save(); publish(); };
     const checkpoint = async () => {
+      // CDP 能力闸先于代次检查；配置读取与 journal.add 交错时也必须给出真正的拒绝原因。
+      if (cdpMode === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
       abort.signal.throwIfAborted();
       if (generation !== epoch) throw new Error("连接已切换");
       if (state.kind === "replay" && state.phase === "login") throw new ActuatorError("login", state.message ?? "页面要求登录，回放已停下");

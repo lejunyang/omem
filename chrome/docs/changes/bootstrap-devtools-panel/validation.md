@@ -4,6 +4,8 @@
 
 `pnpm --filter omem-chrome run check` 的类型、78 文件 562 项单测和构建通过；`pnpm --filter omem-chrome run test:e2e --` 完整回归 32 文件 97 项通过。回放继续使用同一个执行器、站点名单、storage 适配和审批通道，CDP 默认关闭，权限没有新增。详细命令与恢复边界见 `../bridge/validation.md` 和 `../bridge/design.md`。
 
+连接 storage 监听只在生效配置改变时停止任务，无关连接增改删保留任务；CDP 开启优先报告 CDP 拒绝。通道用例各用独立临时浏览器资料目录。`npm --prefix chrome run check` 的类型、84 文件 619 项单测和构建通过，配置监听相关单测 45 项及真实通道主文件 2 项通过；命令和隔离方式见 `../bridge/validation.md` 的“连接变更与通道用例隔离”。
+
 ## 环境
 
 - 日期：2026-07-02

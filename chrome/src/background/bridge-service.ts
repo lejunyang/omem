@@ -7,7 +7,7 @@ import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { omemRequest } from "../shared/omem-client.ts";
 import { BRIDGE_PATH, type BridgePending, type BrowserResult, type BrowserTask } from "../shared/bridge-protocol.ts";
 import { PAGE_CONTEXT_PORT } from "../shared/page-context.ts";
-import { CDP_MODE_STORAGE_KEY } from "../shared/cdp-mode.ts";
+import { CDP_MODE_STORAGE_KEY, normalizeCdpMode } from "../shared/cdp-mode.ts";
 import { createBridgeJournal } from "./bridge-journal.ts";
 import { createBridgeClient, type BridgeConfig, type TaskControl } from "./bridge-client.ts";
 
@@ -54,8 +54,10 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
   async function configure() {
     const generation = ++configuration;
     await initialized;
-    const [items, sites] = await Promise.all([getStorageItems(chrome.storage.local, [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY]), loadAssistantSites(chrome.storage.local)]);
+    const [items, sites] = await Promise.all([getStorageItems(chrome.storage.local, [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY, CDP_MODE_STORAGE_KEY, BRIDGE_IDENTITY_KEY]), loadAssistantSites(chrome.storage.local)]);
     if (generation !== configuration) return;
+    identity = bridgeIdentity(items[BRIDGE_IDENTITY_KEY]) ?? identity;
+    state.browser = identity;
     const all = normalizeConnections(items[CONNECTIONS_STORAGE_KEY]);
     const selected = items[ACTIVE_CONNECTION_STORAGE_KEY];
     const connection = typeof selected === "string" ? all.find(c => c.id === selected) : all[0];
@@ -63,14 +65,14 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
     if (sites.length && connection) {
       try {
         const endpoint = resolveEndpoint(connection, all);
-        if (endpoint.token.startsWith("om_")) config = { identity, sites, version: chrome.runtime.getManifest().version,
+        if (endpoint.token.startsWith("om_")) config = { identity, sites, endpoint, version: chrome.runtime.getManifest().version,
           owner: JSON.stringify([connection.id, endpoint.base, (connection.kind === "peer" ? all.find(c => c.id === connection.via) : connection)?.user?.id ?? ""]),
           request: (path, options) => omemRequest(endpoint, path, options) };
       } catch { /* 连接已删除时按离线处理，不找另一条连接代发。 */ }
     }
     state.enabled = sites.length > 0;
+    if (!client.configure(config, normalizeCdpMode(items[CDP_MODE_STORAGE_KEY]))) { broadcast(); return; }
     state.pending = [];
-    client.configure(config);
     wake();
   }
   function wake() {
@@ -109,7 +111,7 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
     chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === BRIDGE_ALARM) wake(); });
     void chrome.alarms.create(BRIDGE_ALARM, { periodInMinutes: 0.5 });
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY, ASSISTANT_SITES_STORAGE_KEY, CDP_MODE_STORAGE_KEY].some(k => k in changes)) void configure();
+      if (area === "local" && [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY, ASSISTANT_SITES_STORAGE_KEY, CDP_MODE_STORAGE_KEY, BRIDGE_IDENTITY_KEY].some(k => k in changes)) void configure();
     });
     chrome.runtime.onMessage.addListener((raw, sender, reply) => {
       const commands = ["omem-bridge:state", "omem-bridge:rename", "omem-bridge:control", "omem-bridge:answer", "omem-bridge:context"];
