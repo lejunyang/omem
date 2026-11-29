@@ -139,6 +139,22 @@ it("静默排查的规则也带上以谁的身份运行", async () => {
   expect(input.task).toContain("act_as");
 });
 
+it("命令判定拿到调用者自己的插件设置，插件全局配置仍是本人的", async () => {
+  const { registerCredential, credentialMethod } = await import("../src/agents/credential-registry.ts");
+  const { judgeCredential } = await import("../src/agents/credentials.ts");
+  const values: Record<string, Record<string, string>> = { owner: { reply: "owner", shared: "本人配的名单" }, ann: { reply: "bot", shared: "" } };
+  const drop = registerCredential("fixture", { id: "judged", name: "示例登录", login: async () => ({ user: "demo" }),
+    provides: { commands: [{ name: "sample-judged", readOnly: [{ subcommand: ["show"] }], state: [".judged"] }] } },
+    () => values.owner, app, (userId) => values[userId] ?? {});
+  try {
+    const seen: unknown[] = [];
+    const judge = async (_call: unknown, ctx: { settings: unknown; userSettings: unknown }) => { seen.push([ctx.settings, ctx.userSettings]); return { action: "allow" as const }; };
+    const method = credentialMethod("fixture:judged")!;
+    for (const member of ["ann", "owner"]) await judgeCredential(app, method, judge, { command: "sample-judged", argv: ["show"], cwd: home, member, runId: null });
+    expect(seen).toEqual([[values.owner, values.ann], [values.owner, values.owner]]);
+  } finally { drop(); }
+});
+
 it("插件设置按人存，成员改的只是自己的；标了 members 的插件工具成员也能用", () => {
   const fields: SettingField[] = [{ key: "reply", label: "回复方式", description: "", type: "select", options: ["notify", "bot"], default: "notify" }];
   expect(savePluginSettings(app, "demo", fields, "ann", "personal", { reply: "bot" })).toMatchObject({ reply: "bot" });
