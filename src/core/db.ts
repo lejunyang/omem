@@ -2655,6 +2655,12 @@ export const migrations: readonly string[] = [
      delete from mock_set_revisions where set_id=new.set_id and revision <=
        (select max(revision)-50 from mock_set_revisions where set_id=new.set_id);
    end;`,
+  `create table mock_proposals (
+     id text primary key, set_id text not null, space_id text not null references spaces(id) on delete cascade,
+     base_revision integer not null, changes text not null, guards text not null, result text not null,
+     status text not null default 'pending', run_id text, conversation_id text, created_at text not null
+   );
+   create index mock_proposals_set on mock_proposals(set_id,status,id);`,
 ];
 
 export type Db = DatabaseSync;
