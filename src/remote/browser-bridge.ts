@@ -21,7 +21,7 @@ export interface BrowserResult {
   ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string;
 }
 type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: () => void };
-type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout };
+type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
 export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
 const online = (b: Browser) => Date.now() - b.seen <= 90_000;
 const present = (b: Browser) => b.presentAt !== null && Date.now() - b.presentAt <= 30_000;
@@ -66,7 +66,7 @@ export class BrowserBridge {
     app.events.on("event", onEvent);
     app.events.once("close", () => {
       app.events.off("event", onEvent);
-      for (const job of this.jobs.values()) this.end(job, { ok: false, error: "服务已关闭" });
+      for (const job of this.jobs.values()) { job.cleanup.clear(); this.end(job, { ok: false, error: "服务已关闭" }); }
       for (const b of this.browsers.values()) b.wake?.();
     });
   }
@@ -127,14 +127,15 @@ export class BrowserBridge {
     const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt: Date.now() + ms };
     return new Promise(resolve => {
       const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
-      const job = { task, ctx, browser, resolve, timer, claimed: false };
+      const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false };
       this.jobs.set(task.taskId, job);
       browser.wake?.();
     });
   }
-  claimed(id: string, taskId: string) {
-    const job = this.jobs.get(taskId);
-    return job?.claimed && job.browser === this.connected(id) ? job : undefined;
+  claimed(id: string, taskId?: string, runId?: string) {
+    const b = this.browsers.get(id);
+    const job = taskId ? this.jobs.get(taskId) : [...this.jobs.values()].find(j => j.claimed && j.browser === b && j.task.runId === runId);
+    return job?.claimed && job.browser === b && (!runId || job.task.runId === runId) ? job : undefined;
   }
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
@@ -145,6 +146,7 @@ export class BrowserBridge {
   private end(job: Job, value: BrowserResult) {
     clearTimeout(job.timer);
     this.jobs.delete(job.task.taskId);
+    for (const close of job.cleanup.values()) close();
     job.resolve(value);
     job.browser.wake?.();
   }
