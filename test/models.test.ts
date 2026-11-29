@@ -15,6 +15,9 @@ describe("model name normalization", () => {
     // a bare version must not match a family it never names
     expect(resolveModelOption("6.1", ["gpt-6.1-sol"]).matched).toBe(false);
     expect(resolveModelOption("exact-id", ["exact-id"]).value).toBe("exact-id");
+    expect(resolveModelOption("M1", ["m1-preview", "m1"]).value).toBe("m1");
+    expect(resolveModelOption("M-1", ["m1-preview", "m1"]).value).toBe("m1");
+    expect(resolveModelOption("M-1-PREVIEW", ["m1", "m1-preview"]).value).toBe("m1-preview");
     const miss = resolveModelOption("gpt-99", ["gpt-6.1-sol", "claude"]);
     expect(miss).toEqual({ value: "gpt-99", matched: false });
   });

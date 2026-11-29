@@ -13,9 +13,9 @@ import { addMessage, createThread, getThread, threadMessages } from "../src/agen
 import { createRun } from "../src/agents/runs.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, recordModelId, saveProbe } from "../src/agents/probe.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { chooseAI } from "../src/agents/choose-ai.ts";
+import { candidateProfiles, chooseAI } from "../src/agents/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { run } from "../src/core/db.ts";
@@ -532,6 +532,27 @@ describe("provider queue policy", () => {
     } finally { releaseAll(); vi.useRealTimers(); app.db.close(); }
   }, 30_000);
 
+  it("keeps confirmed catalog IDs in the running account across restarts and quota recovery", () => {
+    const app = testApp();
+    const owner = fake("queued");
+    const member = { ...owner, ownAccount: { userId: "member", backend: owner.id, home: app.home, env: {}, hide: [], ro: [] } };
+    const known = { at: new Date().toISOString(), agent: "fake", models: ["m1-preview"], efforts: [] };
+    saveProbe(app, owner.id, known);
+    saveProbe(app, member.id, known, "member");
+    try {
+      recordModelId(app, member, "m1");
+      recordModelId(app, member, "m1");
+      clearOutOfQuota(app, "acct:member/queued|m1");
+      expect(cachedProbe(app, owner.id)?.models).toEqual(["m1-preview"]);
+      expect(cachedProbe(app, member.id, "member")?.models).toEqual(["m1-preview", "m1"]);
+      const restarted = testApp(app.home);
+      try {
+        expect(queueProfileOf(restarted, { ...member, model: "M-1" }).model).toBe("m1");
+        expect(queueProfileOf(restarted, { ...owner, model: "m1" }).model).toBe("m1-preview");
+      } finally { restarted.db.close(); }
+    } finally { app.db.close(); }
+  });
+
   it.each([
     { legacy: true, model: "vendor/m1", oldProbe: false },
     { legacy: true, model: "m1", oldProbe: true },
@@ -573,16 +594,35 @@ describe("provider queue policy", () => {
       app.config.agents.queue[0].maxPosition = 3;
       profile.env.FAKE_QUEUE = "1";
       expect((await turn()).profileId).toBe(profile.id);
-      if (oldProbe) expect(downReason(app, preview)).toBe("preview cooldown");
-      clearOutOfQuota(app, "codex|m1-preview");
+      if (oldProbe) {
+        expect(downReason(app, preview)).toBe("preview cooldown");
+        app.config.agents.routing.automatic = true;
+        app.config.agents.routing.candidates = [model, "M-1", "M1", preview.model].map(model => ({ profile: profile.id, model, when: "日常总结" }));
+        expect(candidateProfiles(app).map(p => p.model)).toEqual([model, "M-1", "M1"]);
+        const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: profile.id });
+        expect(listing.isError, listing.text).toBe(false);
+        const rows = JSON.parse(listing.text).backends[0].models;
+        expect(rows.find((p: { model: string }) => p.model === model).unavailable).toBeUndefined();
+        expect(rows.find((p: { model: string }) => p.model === preview.model).unavailable).toBe("preview queue");
+      }
       expect(downReason(app, actual)).toBeNull();
       app.config.agents.queue[0].maxPosition = 2;
       await expect(turn()).rejects.toMatchObject({ kind: "queue", model });
       expect(queueReport(app)).toEqual([expect.objectContaining({ source: "codex", model, abandonedToday: 2, until: reset })]);
       await expect(turn()).rejects.toMatchObject({ kind: "unavailable", model });
+      if (oldProbe) {
+        expect(excluded(app, { ...profile, model: "M-1" })).toBe(true);
+        expect(excluded(app, { ...profile, model: "M1" })).toBe(true);
+        expect(downReason(app, { ...profile, model: "M-1" })).toMatch(/排队/);
+        expect(candidateProfiles(app)).toEqual([]);
+      }
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
       clearOutOfQuota(app, `codex|${model}`);
       expect(queueReport(app)).toEqual([]);
+      if (oldProbe) {
+        expect(candidateProfiles(app).map(p => p.model)).toEqual([model, "M-1", "M1"]);
+        expect(queueUnavailableReason(app, preview)).toContain("preview queue");
+      }
       profile.env.FAKE_QUEUE = "1";
       app.config.agents.queue[0].maxPosition = 3;
       expect((await turn()).profileId).toBe(profile.id);
