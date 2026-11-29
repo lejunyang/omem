@@ -23,7 +23,7 @@ describe("user state background service", () => {
     const { handleUserStateCookieChange, handleUserStateMessage } = await import("./user-state-service");
 
     await handleUserStateMessage({
-      type: "advanced-network:user-state-apply-profile",
+      type: "omem-user-state:apply-profile",
       profile
     });
     expect(chromeMock.cookies.set).toHaveBeenCalledOnce();
@@ -56,7 +56,7 @@ describe("user state background service", () => {
     const { handleUserStateMessage } = await import("./user-state-service");
 
     await handleUserStateMessage({
-      type: "advanced-network:user-state-storage-changed",
+      type: "omem-user-state:storage-changed",
       profileId: profile.id,
       source: "extension",
       url: "https://example.com/account",
@@ -86,7 +86,7 @@ describe("user state background service", () => {
     const { handleUserStateMessage } = await import("./user-state-service");
 
     await handleUserStateMessage({
-      type: "advanced-network:user-state-storage-changed",
+      type: "omem-user-state:storage-changed",
       profileId: profile.id,
       source: "browser",
       url: "https://example.com/account",

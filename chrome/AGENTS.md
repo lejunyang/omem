@@ -3,8 +3,9 @@
 ## 项目目标
 
 - omem 仓库里的 Chrome 扩展（pnpm workspace 包 `omem-chrome`，目录 `chrome/`）。仓库根目录的 AGENTS.md 同样适用（公开仓库、不写真实信息、提交约定）；这里只写扩展自己的约定。
-- 核心能力：DevTools「网络」面板（请求观测、高级筛选、筛选方案、响应搜索、Mock、Initiator、Network 控制项）、资源搜索、用户状态、设备模拟，「拾取」（截图、元素样式、间距，侧栏拾取篮），以及「录制」（侧栏，把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）和「演示」（侧栏顶部，进行中时拾取和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
-- 需求、设计、任务和验证记录维护在 `docs/` 下；「不用 CDP 的默认模式」和「拾取」的设计在 `docs/changes/no-cdp-and-pick/`。
+- 核心能力：DevTools 的「omem」面板（请求观测、高级筛选、筛选方案、响应搜索、Mock、Initiator、Network 控制项）、资源搜索、用户状态、设备模拟，以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
+- 界面上的名字：扩展叫「omem 助手」，DevTools 面板和侧边栏都叫 omem；指侧边栏时用 Chrome 自己的叫法「侧边栏」。「选择」是功能名，单独出现、可能被读成普通动词时加「」。不再用「拾取」「拾取篮」和扩展最早的旧名。
+- 需求、设计、任务和验证记录维护在 `docs/` 下；「不用 CDP 的默认模式」和「选择」（pick）的设计在 `docs/changes/no-cdp-and-pick/`。
 
 ## 开发命令
 
@@ -19,6 +20,7 @@
 ## 代码组织规则
 
 - `src/panel/App.vue` 只负责组合页面、绑定顶层状态和协调子模块，不允许继续把新功能完整堆进单文件。
+- 侧边栏（`src/sidepanel/`）：`SidepanelApp.vue` 只是壳（omem 连接、演示横幅、页面导航、放页面的位置），每一页是独立组件，在 `pages.ts` 注册（id、标题、组件、是否常驻）。新页面不要写进壳里；跨页的状态（omem 连接、演示）由壳传给各页。打开侧边栏走 `omem-side:open`（`src/shared/sidepanel.ts`），可带 `view` 指定页面，不要在别的服务里各自调 `chrome.sidePanel.open`（popup 里有用户手势，可以直接调）。
 - 新增功能优先拆分到独立文件：
   - 可复用业务模型放入 `src/shared/`。
   - 面板状态和副作用放入 `src/panel/` 的 composable 或服务模块。
@@ -37,7 +39,7 @@
 
 ## CDP（chrome.debugger）
 
-- 默认不连接：一连接 Chrome 就在所有窗口顶部显示调试提示条，扩展无法隐藏。开关是 `advancedNetwork.cdpMode`（`src/shared/cdp-mode.ts`），默认 `off`。
+- 默认不连接：一连接 Chrome 就在所有窗口顶部显示调试提示条，扩展无法隐藏。开关是 `omem.cdpMode`（`src/shared/cdp-mode.ts`），默认 `off`。
 - `background.ts` 的 `attachDebugger` 是唯一的连接入口，关闭时抛 `CdpDisabledError`，回复带 `cdpDisabled: true`；界面据此显示「需要开启 CDP 增强」，不当成故障、不弹调试器警告。不要绕过它直接调 `chrome.debugger.attach`。
 - 新功能先想不用 CDP 怎么做：页面里的事交给页面钩子（`src/inject/page-hook.ts`）或内容脚本，请求头交给 declarativeNetRequest，资源读 `chrome.devtools.inspectedWindow`；确实只能靠 CDP 的，关闭时置灰并说明，CDP 开启后才可用。
 - 开启时也要用完就断：没有功能需要时由 `maybeDetachDebugger` 断开；DevTools 关闭（面板 port 断开）时停掉调用栈观察。
@@ -56,17 +58,19 @@
 - DevTools API 在运行时可能仍是 callback 风格，不要直接假设 Promise；必须使用兼容封装。
 - `debugger`、`offscreen` 等权限变更后，需要重新加载扩展，并在 Chrome 权限提示中允许。
 - 依赖 CDP 的 Mock、Initiator、禁用缓存和限速功能，都必须处理 debugger 不可用和 CDP 未开启两种回复。
-- 拾取的截图走 `chrome.tabs.captureVisibleTab`（只认 activeTab 或 `<all_urls>`，单个站点权限不够；每秒最多 2 次），记录存 IndexedDB `omem-pick`（`src/shared/pick-store.ts`），不放 `chrome.storage.local`。
+- 「选择」的截图走 `chrome.tabs.captureVisibleTab`（只认 activeTab 或 `<all_urls>`，单个站点权限不够；每秒最多 2 次），记录存 IndexedDB `omem-pick`（`src/shared/pick-store.ts`），不放 `chrome.storage.local`。
 - 录制的请求只用 `chrome.webRequest` 观察（不拦截、不连调试器），监听在 service worker 启动时同步注册（`recording-service.ts` 的 `install`），读回当前录制之前到的事件先排队；录制数据存 IndexedDB `omem-record`（`src/shared/recording-store.ts`），每个事件直接写库，不依赖 service worker 的内存。遮盖规则改了要和仓库的 `src/remote/redact.ts` 一起改。
 
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
-  - `advancedNetwork.filterPresets`
-  - `advancedNetwork.mockRules`
-  - `advancedNetwork.mockGroups`
-  - `advancedNetwork.networkControls`
+  - `omem.filterPresets`
+  - `omem.mockRules`
+  - `omem.mockGroups`
+  - `omem.networkControls`
+  - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。
 - Chrome storage 或 DevTools 展示中可能出现 `{ "0": item }` 这种数字键对象，列表 normalizer 必须兼容。

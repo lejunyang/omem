@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## Chrome 扩展：omem 的侧边栏拆成壳和页面，「拾取」改叫「选择」，扩展的旧名统一改成 omem（2026-11-29）
+
+- **起因**：本人说「拾取篮」「拾取」太抽象，侧边栏也不该只用来放选中的内容，之后还要加别的页（诊断当前页、回放技能、远程借用的确认、盯住页面、当前页相关的原件和技能）。扩展里还留着最早的名字（DevTools 面板、页面标题、storage 键、消息类型）。
+- **壳和页面**：`chrome/src/sidepanel/SidepanelApp.vue` 只管 omem 连接、演示横幅、页面导航和放页面的位置；各页在 `pages.ts` 注册（id、标题、组件、`persistent`、`preferWhenLive`），「选择」页是新的 `PickPanel.vue`（原来堆在壳里），「录制」页 `RecordPanel.vue` 改成 `emit("status", { live })`。导航单独一行，页面多了横向滚动，标签不压窄。上次停的页存 `chrome.storage.local` 的 `omem.sidepanel.view`；打开时的优先级：要求的页 > 正在录制 > 上次停的 > 第一页。
+- **打开侧边栏**：消息 `omem-pick:open-basket` 换成 `omem-side:open`（可带 `view`，`src/shared/sidepanel.ts`，后台 `src/background/sidepanel-service.ts`）；要求的页先写进 `chrome.storage.session` 的 `omem.sidepanel.pendingView`（带窗口和时间，15 秒内有效），侧边栏加载时读一次、开着时从 `onChanged` 收到。快捷键命令 `open-pick-basket` 改成 `open-sidepanel`；popup 顶部加「打开侧边栏」，页面工具条的按钮叫「侧边栏」，“已记下”提示里是「去侧边栏看」，都落在「选择」页。
+- **改名**：界面、注释和文档里「拾取」改叫「选择」（代码标识符 `pick`、消息前缀 `omem-pick:`、IndexedDB `omem-pick` 不变）；演示对话里的文字从“我指给你看（拾取，…）”改成“我指给你看（页面上选中的内容，…）”，时间线一行是“选中的内容：…”（`src/remote/demos.ts`、`skill-from-demo`）。DevTools 面板、各页面标题、提示文字里扩展最早的名字统一改叫 omem。
+- **存储键和消息换名**：`chrome.storage.local` 的键统一是 `omem.<名>`（`omem.mockRules`、`omem.mockGroups`、`omem.filterPresets`、`omem.networkControls`、`omem.cdpMode`、`omem.deviceProfiles`、`omem.userStateProfiles`、`omem.activeUserStateProfileId`、`omem.resourceSearchIgnoredResources` 等）；消息按模块分前缀 `omem-net:`、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`。不迁移：升级后以前存的 Mock 规则、筛选方案、用户状态、设备配置等不会带过来（本人定的，旧数据基本没用）。
+- **没验的**：`chrome.sidePanel.open` 要用户手势，从页面工具条和快捷键真正打开侧边栏只能在真实 Chrome 里看。
+
 ## 成员的文档移进团队空间不再核对各人的飞书权限；文档自己的“按飞书权限显示”（2026-11-29）
 
 - **起因**：上一节的做法在移之前要每个能读空间的人都用自己的飞书连接核对过能看，团队空间里只读成员多、不少没连飞书，文档几乎移不过去。本人定了：移进空间就是给空间里的人看的。

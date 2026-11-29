@@ -8,11 +8,11 @@ import {
 
 export type DeviceEmulationMessage =
   | {
-      type: "advanced-network:get-device-emulation-state";
+      type: "omem-device:get-state";
       tabId: number;
     }
   | {
-      type: "advanced-network:set-device-emulation";
+      type: "omem-device:set";
       tabId: number;
       profile: DeviceProfile;
       settings: DeviceEmulationSettings;
@@ -20,16 +20,16 @@ export type DeviceEmulationMessage =
       availableSize?: AvailableViewportSize;
     }
   | {
-      type: "advanced-network:disable-device-emulation";
+      type: "omem-device:disable";
       tabId: number;
     }
   | {
-      type: "advanced-network:refresh-device-emulation";
+      type: "omem-device:refresh";
       tabId: number;
       availableSize?: AvailableViewportSize;
     }
   | {
-      type: "advanced-network:device-viewport-changed";
+      type: "omem-device:viewport-changed";
       tabId: number;
       viewport: DeviceViewportSnapshot;
     };
@@ -59,10 +59,10 @@ export function isDeviceEmulationMessage(value: unknown): value is DeviceEmulati
 
   const type = (value as { type?: unknown }).type;
   return (
-    type === "advanced-network:get-device-emulation-state" ||
-    type === "advanced-network:set-device-emulation" ||
-    type === "advanced-network:disable-device-emulation" ||
-    type === "advanced-network:refresh-device-emulation" ||
-    type === "advanced-network:device-viewport-changed"
+    type === "omem-device:get-state" ||
+    type === "omem-device:set" ||
+    type === "omem-device:disable" ||
+    type === "omem-device:refresh" ||
+    type === "omem-device:viewport-changed"
   );
 }

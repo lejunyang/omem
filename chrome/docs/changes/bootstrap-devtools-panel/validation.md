@@ -251,6 +251,14 @@
 ## 2026-11-20 录制
 
 - 单元测试 `src/shared/recording.test.ts`（15 项）：敏感输入框、地址 / 请求头 / 请求体的遮盖（再遮一次不变、先遮后截断）、webRequest 和 DevTools 类型、两边记录的合并（哪边先到都一样）、HAR 转换、输入合并、步骤说法、上传内容的截图和请求上限。
-- e2e `e2e/record.e2e.test.ts`：真实 Chromium 加载构建，开始录制后 REC 角标出现；填写三个输入框（密码、验证码只记“受保护”）、点击（有截图）、标记、点链接换页，步骤依次写进 `omem-record`；webRequest 记下 POST，地址里的 `access_token` 和请求体里的密码换成占位，请求头的 authorization 遮掉，整份数据里找不到原值；停止后角标消失；侧栏录制页列出 7 步，点两次 ✕ 后剩 6 步。侧栏改成两页后拾取的 e2e 照常通过。
+- e2e `e2e/record.e2e.test.ts`：真实 Chromium 加载构建，开始录制后 REC 角标出现；填写三个输入框（密码、验证码只记“受保护”）、点击（有截图）、标记、点链接换页，步骤依次写进 `omem-record`；webRequest 记下 POST，地址里的 `access_token` 和请求体里的密码换成占位，请求头的 authorization 遮掉，整份数据里找不到原值；停止后角标消失；侧栏录制页列出 7 步，点两次 ✕ 后剩 6 步。侧栏改成两页后 pick 的 e2e 照常通过。
 - 侧栏录制页的浅色和深色截图看过（未开始、录制中带标记输入框、已停止），400 宽没有横向溢出。
 - 没自动化的：`chrome.permissions.request` 的授权弹窗（e2e 的 manifest 直接带 `<all_urls>`）、在页面上指出元素（e2e 只发了不带元素的标记）、DevTools 开着时 `onRequestFinished` 补响应体（自动化里打不开 DevTools 页面，只有 HAR 转换和合并的单元测试）、service worker 被回收后接着录。风险：回收后合并用的最近记录只在内存里，同一个请求可能记两条。替代验证：在真实 Chrome 里录一段，在 `chrome://serviceworker-internals` 停掉 worker 后接着操作，看步骤和请求是否接着记。
+
+## 2026-11-29 侧边栏的壳和改名
+
+- 改动：侧边栏拆成壳（`SidepanelApp.vue`）和页面（`pages.ts` 注册，「选择」页 `PickPanel.vue`、「录制」页 `RecordPanel.vue`）；打开侧边栏改成通用消息 `omem-side:open`（`src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`），快捷键命令 `open-pick-basket` 改为 `open-sidepanel`；新增 storage 键 `omem.sidepanel.view`（local，上次停的页）和 `omem.sidepanel.pendingView`（session，打开时要求的页）。界面上「拾取」「拾取篮」改叫「选择」和 omem 的侧边栏，扩展最早的名字统一改叫 omem。storage 键统一换成 `omem.<名>`，消息换成 `omem-net:` / `omem-mock:` / `omem-resources:` / `omem-user-state:` / `omem-device:`，不迁移：升级后以前存的 Mock 规则、筛选方案、用户状态、设备配置不会带过来。
+- 单元测试 `src/shared/sidepanel.test.ts`：只认注册过的页面 id；读回上次停的页；旧版本存的、数字键对象、没有这个 key 都当没存过且读时不回写；要求的页面过期、给别的窗口、页面不认识都不算。
+- e2e `e2e/pick-and-hook.e2e.test.ts`「侧边栏」：点录制后 `omem.sidepanel.view` 为 record，重开仍在录制；侧边栏开着时往 session 写要求的页面会切到「选择」（onChanged），加载时读到要求的页面优先于上次停的页，过期的要求不生效。其余 e2e（选择、录制、连接 omem 发送、演示）全部通过。
+- 截图：浅色、深色下侧边栏 320 和 400 宽（选择页带两条记录、录制页）、popup、页面工具条和「已记下」提示看过；在导航里临时加到六个标签，320 宽时横向滚动，标签不被压窄。
+- 没自动化的：`chrome.sidePanel.open` 要用户手势，e2e 里没有手势，没测从页面工具条的「侧边栏」按钮和快捷键真正打开侧边栏；那条路只测了打开之后“显示哪一页”的部分。替代验证：在真实 Chrome 里选一个元素，点工具条的「侧边栏」和提示里的「去侧边栏看」，看侧边栏打开并停在「选择」页；先切到「录制」再点一次，看是否切回「选择」。

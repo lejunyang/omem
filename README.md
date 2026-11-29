@@ -117,7 +117,7 @@ skills/         omem 工具分组说明 (skills/omem/) 与首次启动播种的�
 plugins/        内置插件（english 英语练习与口语陪练、connect 500+ 平台连接器及 8 大深度平台包）
 packages/       @omem-ai/cli 轻量远程命令行客户端、@omem-ai/plugin-sdk 插件开发 SDK
 vscode/         VS Code 插件（omem-vscode，代码行内处理评审、按修改项与方案决定看 diff）
-chrome/         Chrome 扩展（omem-chrome，UI 拾取走查、网页操作录制与演示、免 CDP 提示条的网络调试与 Mock）
+chrome/         Chrome 扩展（omem-chrome，在页面上选元素做 UI 走查、网页操作录制与演示、免 CDP 提示条的网络调试与 Mock）
 web/            Vue 3 + TypeScript 前端网页
 site/           VitePress 文档站
 ```

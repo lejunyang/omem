@@ -1,4 +1,4 @@
-// 拾取时记下的元素信息（发给 omem 用）：位置、属性、文本、精简后的 HTML、子元素概况。
+// 「选择」时记下的元素信息（发给 omem 用）：位置、属性、文本、精简后的 HTML、子元素概况。
 // 元素可能很大（整个列表、整页容器），所以每一项都有上限：文本留头尾、HTML 只展开几层、子元素按种类计数。
 // 这里的函数只依赖一个很小的节点接口，单元测试可以用普通对象代替 DOM。
 
@@ -33,7 +33,7 @@ export interface PageContext {
   devicePixelRatio: number;
   scroll: { x: number; y: number };
   userAgent: string;
-  /** 拾取时页面上选中的文字 */
+  /** 记下时页面上选中的文字 */
   selection: string;
 }
 

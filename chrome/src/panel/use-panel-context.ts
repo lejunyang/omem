@@ -65,7 +65,7 @@ const CONTEXT_MENU_WIDTH = 220;
 const CONTEXT_MENU_HEIGHT = 280;
 const CONTEXT_MENU_MARGIN = 8;
 
-const panelContextKey: InjectionKey<PanelContext> = Symbol("AdvancedNetworkPanelContext");
+const panelContextKey: InjectionKey<PanelContext> = Symbol("OmemPanelContext");
 
 export function usePanelContext() {
   const records = ref<NetworkRecord[]>([]);
@@ -178,7 +178,7 @@ export function usePanelContext() {
   onBeforeUnmount(() => {
     chrome.storage.onChanged.removeListener(handleCdpModeChange);
     void chrome.runtime
-      .sendMessage({ type: "advanced-network:disable-cdp-observer", tabId: chrome.devtools.inspectedWindow.tabId })
+      .sendMessage({ type: "omem-net:disable-cdp-observer", tabId: chrome.devtools.inspectedWindow.tabId })
       .catch(() => undefined);
     uninstallNetworkListeners();
     uninstallPanelVisibilitySync();
@@ -232,7 +232,7 @@ export function usePanelContext() {
   async function enableCdpObserver(): Promise<void> {
     try {
       const response = (await chrome.runtime.sendMessage({
-        type: "advanced-network:enable-cdp-observer",
+        type: "omem-net:enable-cdp-observer",
         tabId: chrome.devtools.inspectedWindow.tabId
       })) as RuntimeResponse | undefined;
       if (!response?.ok) {
@@ -293,7 +293,7 @@ export function usePanelContext() {
     }
     try {
       const response = (await chrome.runtime.sendMessage({
-        type: "advanced-network:get-initiator",
+        type: "omem-net:get-initiator",
         tabId: chrome.devtools.inspectedWindow.tabId,
         method: record.method,
         url: record.url
@@ -310,7 +310,7 @@ export function usePanelContext() {
   async function enrichMockStatus(record: NetworkRecord): Promise<void> {
     try {
       const response = (await chrome.runtime.sendMessage({
-        type: "advanced-network:get-mock-status",
+        type: "omem-mock:get-status",
         tabId: chrome.devtools.inspectedWindow.tabId,
         method: record.method,
         url: record.url
@@ -410,7 +410,7 @@ export function usePanelContext() {
     }
     try {
       const response = (await chrome.runtime.sendMessage({
-        type: "advanced-network:set-network-controls",
+        type: "omem-net:set-network-controls",
         tabId: chrome.devtools.inspectedWindow.tabId,
         controls: getNetworkControls()
       })) as RuntimeResponse | undefined;
@@ -440,7 +440,7 @@ export function usePanelContext() {
     try {
       const pageUrl = await getInspectedPageUrl();
       const response = (await chrome.runtime.sendMessage({
-        type: enabledRules.length ? "advanced-network:sync-mock-rules" : "advanced-network:disable-mock",
+        type: enabledRules.length ? "omem-mock:sync-rules" : "omem-mock:disable",
         tabId: chrome.devtools.inspectedWindow.tabId,
         rules: enabledRules,
         groups: mockGroups.value,
@@ -811,7 +811,7 @@ export function usePanelContext() {
       log: {
         version: "1.2",
         creator: {
-          name: "高级网络",
+          name: "omem 助手",
           version: "0.1.0"
         },
         entries: records.value.map((record) => record.har)
@@ -823,7 +823,7 @@ export function usePanelContext() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `advanced-network-${Date.now()}.har`;
+    link.download = `omem-network-${Date.now()}.har`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -951,7 +951,7 @@ export function providePanelContext(context: PanelContext): void {
 export function useInjectedPanelContext(): PanelContext {
   const context = inject(panelContextKey);
   if (!context) {
-    throw new Error("Advanced Network panel context is not provided.");
+    throw new Error("omem panel context is not provided.");
   }
   return context;
 }

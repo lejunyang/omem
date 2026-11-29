@@ -56,7 +56,7 @@ try {
     ["GET", "https://shop.example.com/static/app.js", "console.log(1)"],
     ["GET", "https://shop.example.com/api/user/profile", JSON.stringify({ name: "小王" })]
   ]) {
-    await page.evaluate(([m, u, b]) => window.__advancedNetworkHarness.emitRequest({ method: m, url: u, responseBody: b }), [method, url, body]);
+    await page.evaluate(([m, u, b]) => window.__omemHarness.emitRequest({ method: m, url: u, responseBody: b }), [method, url, body]);
   }
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(outDir, `panel${suffix}.png`) });

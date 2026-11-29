@@ -4,14 +4,14 @@ import { draftToMarkdown, normalizeDraft, PICK_DRAFT_STORAGE_KEY, type PickDraft
 import type { PickResponse, PickStartMode } from "../shared/pick-messages";
 import { clearPickRecords, deletePickRecords, listPickRecords, PICK_CHANGED_MESSAGE, updatePickNote } from "../shared/pick-store";
 
-export interface BasketItem {
+export interface PickItem {
   record: PickRecord;
   thumbUrl: string;
 }
 
-/** 拾取篮的数据和操作：读 IndexedDB、监听后台的变化通知、草稿存 chrome.storage.local。 */
-export function usePickBasket() {
-  const items = shallowRef<BasketItem[]>([]);
+/** 侧边栏「选择」页的数据和操作：读 IndexedDB 里记下的元素和截图、监听后台的变化通知、草稿存 chrome.storage.local。 */
+export function usePick() {
+  const items = shallowRef<PickItem[]>([]);
   const loading = ref(true);
   const draft = ref<PickDraftSegment[]>([]);
   const draftLoaded = ref(false);
@@ -71,8 +71,8 @@ export function usePickBasket() {
     if (response?.ok) return;
     needsPermission.value = Boolean(response?.needsPermission);
     notice.value = response?.needsPermission
-      ? "从侧栏开始需要页面权限。可以点工具栏的 omem 图标或按 Alt+Shift+X 开始（会自动获得当前页权限），或者授权在所有网站上拾取。"
-      : response?.error || "无法在这个页面上拾取。";
+      ? "从侧边栏开始需要页面权限。可以点工具栏的 omem 图标或按 Alt+Shift+X 开始（会自动获得当前页权限），或者授权在所有网站上选元素和截图。"
+      : response?.error || "这个页面上不能选元素和截图。";
   }
 
   /** 截图（captureVisibleTab）只认 activeTab 或 <all_urls>，单个站点的权限不够，所以这里申请的是 <all_urls>。 */
@@ -80,7 +80,7 @@ export function usePickBasket() {
     const granted = await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
     if (granted) {
       needsPermission.value = false;
-      notice.value = "已授权，可以直接从侧栏开始拾取。";
+      notice.value = "已授权，可以直接从侧边栏开始选。";
     }
   }
 

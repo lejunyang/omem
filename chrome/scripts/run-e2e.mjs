@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const manifestPath = new URL("../dist/manifest.json", import.meta.url);
-// <all_urls>：拾取截图（captureVisibleTab）只认 activeTab 或 <all_urls>，测试里没有用户点击，只能直接授予。
+// <all_urls>：「选择」的截图（captureVisibleTab）只认 activeTab 或 <all_urls>，测试里没有用户点击，只能直接授予。
 const e2eHostPermissions = ["http://127.0.0.1/*", "http://localhost/*", "<all_urls>"];
 const vitestArgs = process.argv.slice(2).filter((arg) => arg !== "--");
 
