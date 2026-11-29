@@ -2661,6 +2661,7 @@ export const migrations: readonly string[] = [
      status text not null default 'pending', run_id text, conversation_id text, created_at text not null
    );
    create index mock_proposals_set on mock_proposals(set_id,status,id);`,
+  `create index spaces_with_mock_sites on spaces(id) where json_type(settings,'$.sites')='array';`,
 ];
 
 export type Db = DatabaseSync;
