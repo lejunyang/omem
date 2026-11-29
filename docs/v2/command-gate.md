@@ -102,7 +102,11 @@ aad 的执行点在 Agent 操作的浏览器里（`src/agents/http-gate.ts`）�
 
 请求体只有是 JSON 时才参与 `body.jsonPath` 的匹配，表单和二进制不匹配任何请求体条件。卡片、通知和审计里一个请求写成“方法 主机 路径”，不带查询串和请求体；批准绑定的是方法、主机、路径和规则里指定的那个请求体字段，换一个路径要重新批准。
 
-本人的 Chrome 扩展使用 `/api/browser/bridge/watch` 和 `judge`。GET、HEAD 放行；写请求按同一套 HTTP 匹配顺序执行。没有规则或仅记录时，无人在场默认审批。在场需要同一浏览器最近 30 秒的在场心跳和请求自己的在场报告。审批规则加 `whenPresent: "ask"` 后，在场也照问。设置接口 `PUT /api/security/operation-rules` 按规则 id 保留旧客户端省略的“在场也要问”。显式传 `whenPresent: "default"` 恢复默认在场行为。拒绝和放行规则在两种状态下都生效。加入站点名单的飞书网页同样按这些规则处理。卡片记住的放行规则限定本人、browser 来源、方法、主机和路径；有原规则时保留其范围和正文条件。具体轮询与审批协议见[扩展调用约定](browser-extension.md#扩展调用约定)。
+本人的 Chrome 扩展使用 `/api/browser/bridge/watch` 和 `judge`。GET、HEAD 放行；写请求按同一套 HTTP 匹配顺序执行。没有规则或仅记录时，无人在场默认审批。在场需要同一浏览器最近 30 秒的在场心跳和请求自己的在场报告。拒绝和放行规则在两种状态下都生效。加入站点名单的飞书网页同样按这些规则处理。
+
+设置 → 安全 → 操作规则中，HTTP「要批准」规则提供「在场也要问」开关。开启保存 `whenPresent: "ask"`，在场写请求也要批准；关闭保存 `whenPresent: "default"`，恢复默认在场行为。加载已有规则和切换匹配类型、处理方式时保留开关值。`PUT /api/security/operation-rules` 仍按规则 id 保留旧客户端省略的在场审批标记。
+
+卡片记住的放行规则限定本人、browser 来源、方法、主机和路径；有原规则时保留其范围和正文条件。具体轮询与审批协议见[扩展调用约定](browser-extension.md#扩展调用约定)。
 
 技能的步骤文件列出 `writes`，保存后宿主为尚未批准的接口发一张确认，列出方法、主机和路径模式。本人确认才写入 `action: "allow"`、`match.source: "browser"`、`scope: { members: ["owner"], skill: "save-order" }` 的规则。自动生成的 `browser-skill/` 放行最后参与判定；普通规则保持原顺序，批准技能后再新增的通用拒绝和“在场也要问”仍优先。暂不批准也能保存技能，无人在场时未获放行的请求照常逐次审批。
 
