@@ -137,6 +137,7 @@ CDP 开启时钩子不在页面里，这时保持现状（靠 DevTools 送来的
 | `browser_tabs` | 列在线的浏览器，和其中允许站点上开着的标签页（标题、地址） |
 | `browser_read` | 读一个标签页：正文文字、按选择器取的结构化数据、可选的可视区截图 |
 | `browser_act` | 在一个标签页里执行一串步骤（见下） |
+| `browser_replay` | 照技能里存的固定步骤回放，对不上时停下把现场交回（见「固定步骤直接回放」） |
 | `browser_fetch` | 在某个站点的页面里发一个同源请求，带着页面的登录（第四期） |
 
 步骤是工具和扩展之间的约定：
@@ -152,6 +153,8 @@ interface ActuatorStep {
   locator?: { role?: string; name?: string; text?: string; css?: string };
   value?: string;
   extract?: Record<string, string>;
+  /** 回放时用：这一步做完应该看到什么，没看到就停下交给助手 */
+  expect?: { urlPattern?: string; appears?: ActuatorStep["locator"]; request?: { method: string; urlPattern: string; status?: number } };
   timeoutMs?: number;
 }
 ```
@@ -161,9 +164,22 @@ interface ActuatorStep {
 - **CDP**：跨域 iframe、文件选择框、拖拽这些内容脚本做不了的，CDP 关着时回答“需要开启 CDP 增强”，不自动打开。
 - **读到的内容是材料**：页面文字交回时照 `src/sources/guard.ts` 加注入标记。
 
-### 不做照搬步骤的回放
+### 固定步骤直接回放，对不上时助手接手
 
-2026-11-14 去掉过回放（[remote.md](remote.md)「回放」）：录的多是每次内容不同的操作。这里不恢复它。技能仍是 Markdown，助手读了技能以后自己决定每一步发什么，页面变了能当场调整。侧边栏里“在这个站点上用某个技能”的按钮，做的是开一轮对话，让助手照这个技能在当前页上做。
+2026-11-14 去掉过回放（[remote.md](remote.md)「回放」），因为录的多是每次内容不同的操作，照搬没有用。这里分两种情况：
+
+- **步骤固定的事**（每次点的、填的位置都一样，只有几个值不同）：技能带一份步骤，扩展照着一步步执行，顺利时不花模型的 token。
+- **其余的事**：技能仍只是 Markdown，助手读了以后用 `browser_act` 自己决定每一步。
+
+步骤从哪来、怎么跑：
+
+- **写技能时定**：助手从录制整理技能时判断这件事是不是固定步骤。是的话 `save_skill` 的 `from_recording` 多带一份 `browser/steps.json`：去掉试错的步骤，每次会变的值换成输入名（`{{订单号}}`），每步可以带一条预期（`expect`：地址变成什么样、哪个元素出现、哪个请求返回成功）。
+- **回放在一次运行里**：工具 `browser_replay`（技能名、各输入的值、从哪个标签页开始）。宿主把步骤发给扩展，扩展逐步执行并核对预期，全部通过就把结果交回。
+- **对不上就停下交给助手**：元素找不到或对上多个、预期没满足、页面报错、出现登录框时，扩展停在这一步，把做到哪、这一步是什么、页面现在的样子（文字、候选元素、可选截图）交回。助手结合本人这次要办的事和技能正文，用 `browser_act` 补上或绕过，再用 `browser_replay` 的 `from` 从后面某一步接着放，或者干脆自己做完。
+- **审批不因为是回放而跳过**：回放里的每一步和 `browser_act` 走同样的两道闸（见第四期）。
+- **放了几次都在同一步对不上**：助手可以提议改技能里的那一步（`save_skill` 更新 `browser/steps.json`），和改技能正文一样要留痕。
+
+侧边栏里“在这个站点上用某个技能”的按钮，做的是开一轮对话让助手用这个技能；有步骤的技能，助手第一步就是回放。
 
 ### 本人看得见、停得下
 
@@ -279,7 +295,7 @@ interface WatchTask {
 | --- | --- | --- |
 | 新建 `inject/fetch-xhr-tap.ts` 包 `fetch` 和 XHR | 并进 `inject/page-hook.ts` | 钩子已经包着这两个，再包一层同一个请求会被处理两次 |
 | 对应关系在扩展里算，上传 `apiCorrelations` | 在 omem 导入时算 | 远程页的录制也能用；数据在 omem 里是全的；改算法不用发扩展 |
-| 回放技能里的步骤（`ReplayPanel`、`GET /api/skills/browser-executable`） | 助手读技能后自己发步骤 | 技能没有结构化步骤，回放在 11-14 特意去掉过 |
+| 回放技能里的步骤（`ReplayPanel`、`GET /api/skills/browser-executable`） | 固定步骤的技能带 `browser/steps.json`，由工具 `browser_replay` 在一次运行里回放，对不上时助手接手；其余技能由助手自己发步骤 | 11-14 去掉回放是因为录的多是每次不同的操作；回放放在运行里，审批、留痕和助手介入才是同一套 |
 | `POST /api/agent/actuate-step` | 工具分组 `browser` 加扩展的长轮询通道 | Agent 的动作一律走工具，由工具层校验和记录 |
 | 失败请求放 service worker 的内存 | 放 `chrome.storage.session` | MV3 的 service worker 会被回收 |
 | 诊断拼成 Markdown 走现有的 clip | clip 加 `diagnostic` 字段，omem 里渲染 | omem 能再遮盖一次、限长 |
