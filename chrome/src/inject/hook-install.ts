@@ -4,6 +4,7 @@
 // 构建为独立 IIFE（scripts/build-inject.mjs），不能依赖扩展页面的模块闭包。
 import { createHookGate, gateBody, patchDirectSubmit, type HookGate, type GatePermit } from "./hook-gate.ts";
 import { patchXhr } from "./hook-xhr.ts";
+import { sendHookRequest } from "./hook-send.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { createHookEngine, type HookEngine } from "./hook-mock-engine.ts";
 import { MOCK_SAMPLE, MOCK_SAMPLING } from "../shared/mock-hook-wire.ts";
@@ -209,4 +210,3 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
   Object.defineProperty(patched, "name", { value: "fetch" });
   window.fetch = patched as typeof window.fetch;
 }
-import { sendHookRequest } from "./hook-send.ts";

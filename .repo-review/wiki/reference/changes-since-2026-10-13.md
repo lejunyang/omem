@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
+
+从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。
+
+`hook-xhr-response.ts` 保留常用响应类型、响应头、下载状态和事件。无法保留上传、显式凭据、XML 或 MIME 覆写语义时，任务在发送前明确拒绝。`bridge-redirect.e2e.test.ts` 覆盖普通及 Mock 透传 XHR，`bridge-xhr.e2e.test.ts` 核对响应类型、页面凭据、实例复用、超时、取消和拒绝。
+
 ## 同址写请求归属不明时保留旧页错误与逐笔状态（2026-11-30）
 
 从 `chrome/src/background/bridge-requests.ts` 读起。两笔同址请求都到发送入口后，旧页完成错误也保留核对，不提前清除歧义记录。核对结束仍无法区分时逐笔返回 gate / unverified，报告发送状态未核对，并附页面错误。许可撤销和唯一网络归属规则沿用原实现。
