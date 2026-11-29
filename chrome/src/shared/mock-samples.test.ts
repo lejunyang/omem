@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { mockAssistFields, mockContentFromSamples, recentMockSamples, sampleFromEvent } from "./mock-samples.ts";
 import type { HookBodyPayload } from "./page-hook-protocol.ts";
+import { mockContentSchema } from "./mock-set.ts";
 import { BODY_LIMIT, OPAQUE, REDACTED } from "./recording.ts";
 
 const page = "https://shop.example.test/orders";
@@ -74,6 +75,7 @@ it("对接口去重后取最近 60 条；脚本和路径线索分别去重、限
 it("场景绑定每个接口的真实变体，保留采样来源、HTTP 状态和遮盖后的正文", () => {
   const result = sample({ status: 404, body: '{"message":"missing"}' });
   const content = mockContentFromSamples([result, sample({ method: "POST", at: event.at - 500 })]);
+  expect(mockContentSchema.parse(content)).toEqual(content);
   const scene = content.scenes[0];
   const toggle = content.switches.find(s => scene.switches?.includes(s.id))!;
   expect(scene).toMatchObject({ entryUrl: page, from: { kind: "sample", at: new Date(event.at).toISOString(), pageUrl: page } });
@@ -106,6 +108,7 @@ it("60 个大响应仍符合整份内容的容量，优先保留最近的正文"
     at: event.at + i, url: page + "/endpoint-" + i, body: JSON.stringify({ text: "x".repeat(32750) })
   }, longPage));
   const content = mockContentFromSamples(samples);
+  expect(mockContentSchema.safeParse(content).success).toBe(true);
   expect(JSON.stringify(content).length).toBeLessThanOrEqual(2 * 1024 * 1024);
   expect(content.interfaces).toHaveLength(60);
   expect(content.interfaces[0].variants[0]).toHaveProperty("body");
