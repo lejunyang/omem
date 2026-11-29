@@ -1,0 +1,552 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Mock 内容（紧凑 JSON 最多 2M 字符）。id 在各自的列表内唯一，引用须指向对应父项中的 id。",
+  "type": "object",
+  "properties": {
+    "interfaces": {
+      "maxItems": 1024,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "label": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "from": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^[A-Z][A-Z0-9-]*$"
+              },
+              "path": {
+                "$ref": "#/$defs/__schema4"
+              },
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "query": {
+                "$ref": "#/$defs/__schema5"
+              },
+              "body": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "jsonPath": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "equals": {
+                      "$ref": "#/$defs/__schema7"
+                    }
+                  },
+                  "required": [
+                    "jsonPath",
+                    "equals"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "operationName": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[_A-Za-z][_0-9A-Za-z]*$"
+              }
+            },
+            "required": [
+              "method",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "variants": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "description": "替换响应体、修补真实响应、断网、脚本四种效果互斥。passthrough 可单用或与 patch 同用；delayMs 可叠加。",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "label": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "from": {
+                  "$ref": "#/$defs/__schema2"
+                },
+                "status": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 599
+                },
+                "headers": {
+                  "$ref": "#/$defs/__schema5"
+                },
+                "body": {
+                  "$ref": "#/$defs/__schema8"
+                },
+                "patch": {
+                  "$ref": "#/$defs/__schema8"
+                },
+                "passthrough": {
+                  "type": "boolean"
+                },
+                "delayMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 600000
+                },
+                "fail": {
+                  "type": "boolean"
+                },
+                "script": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "match",
+          "variants"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dimensions": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "label": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "values": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "label": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "from": {
+                  "$ref": "#/$defs/__schema2"
+                },
+                "variants": {
+                  "$ref": "#/$defs/__schema9"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "variants"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "values"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "switches": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "label": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "variants": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "variants"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "flows": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "label": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "initial": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "states": {
+            "minItems": 1,
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "variants": {
+                  "$ref": "#/$defs/__schema9"
+                },
+                "on": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "interface": {
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "variant": {
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "goto": {
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "remember": {
+                        "description": "变量名 → 此次请求里的 JSON 路径",
+                        "type": "object",
+                        "propertyNames": {
+                          "$ref": "#/$defs/__schema0"
+                        },
+                        "additionalProperties": {
+                          "$ref": "#/$defs/__schema6"
+                        }
+                      }
+                    },
+                    "required": [
+                      "interface",
+                      "variant"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "initial",
+          "states"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "scenes": {
+      "maxItems": 1024,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "label": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "from": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "dimensions": {
+            "description": "维度 id → 该维度的取值 id",
+            "$ref": "#/$defs/__schema10"
+          },
+          "switches": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema0"
+            }
+          },
+          "entryUrl": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/__schema4"
+              },
+              {
+                "$ref": "#/$defs/__schema3"
+              }
+            ]
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "loginProfile": {
+            "$ref": "#/$defs/__schema1"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "interfaces",
+    "dimensions",
+    "switches",
+    "flows",
+    "scenes"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+    },
+    "__schema1": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "__schema2": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sample"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "pageUrl": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind",
+            "at",
+            "pageUrl"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "code"
+            },
+            "ref": {
+              "type": "string",
+              "maxLength": 256,
+              "pattern": "^src:[A-Za-z0-9_-]+#L([1-9]\\d{0,8})-L([1-9]\\d{0,8})$"
+            }
+          },
+          "required": [
+            "kind",
+            "ref"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "repo-mock"
+            },
+            "repo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "commit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "path",
+            "commit"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "manual"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema3": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^/\\\\\\s\\x00-\\x1f\\x7f?#]+[^\\\\\\s\\x00-\\x1f\\x7f]*$"
+    },
+    "__schema4": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^\\/(?!\\/)[^\\\\\\s\\x00-\\x1f\\x7f]*$"
+    },
+    "__schema5": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192
+      }
+    },
+    "__schema6": {
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^\\$(?:\\.[\\w-]+|\\[\\d+\\])*$"
+    },
+    "__schema7": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema7"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema7"
+          }
+        }
+      ]
+    },
+    "__schema8": {
+      "description": "最多 256K 字符；字符串按原文、其他 JSON 值按紧凑 JSON 计。",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema7"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema7"
+          }
+        }
+      ]
+    },
+    "__schema9": {
+      "description": "接口 id → 该接口内的变体 id",
+      "$ref": "#/$defs/__schema10"
+    },
+    "__schema10": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/__schema0"
+      }
+    }
+  }
+}
