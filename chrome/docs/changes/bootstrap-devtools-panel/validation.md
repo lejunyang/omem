@@ -307,3 +307,10 @@
 - **共用钩子回归**：同一浏览器执行 `node chrome/scripts/run-e2e.mjs e2e/popup-mock.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/user-state-login.e2e.test.ts e2e/popup-user-state.e2e.test.ts` 一次：5 文件、17 项通过，0 失败、0 跳过；各文件依次为 5、3、3、3、3 项。
 - **驱动类型检查**：在 `chrome/` 下执行 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts e2e/record-browser-commands.ts`，通过。
 - **产物与边界**：每次报告和日志在 `T2/record-01` 至 `record-10`（`.json` / `.log`），另有连续十次汇总、录制响应体样本、共用钩子报告与最终扩展检查日志。Windows、真实站点和高并发性能压测未跑。4 MiB 是采集读取的预留预算；XHR 不额外复制正文，浏览器自身响应缓冲及单个流 chunk 的分配由浏览器管理。
+
+## 2026-11-29 侧边栏「诊断」页和管理页
+
+- **storage**：新键 `omem.assistant.sites`（主机模式数组）、`omem.here.settings`（`{ background, excluded, skipSearch }`）。没存过读出默认值、不回写；数字键对象（`{ "0": … }`）读成列表；写入时整份写、先过 normalizer。单元测试 `src/shared/host-patterns.test.ts`。`omem.diagnostic.console` 沿用，诊断页和管理页是同一个开关。
+- **Chrome API**：`options_page` + `chrome.runtime.openOptionsPage()`；`chrome.action.setBadgeText` / `setBadgeBackgroundColor` 带 `tabId`（“侧边栏关着也查”开着时，录制的全局 REC 会被这个标签页的数盖住）；诊断页「授权这个站点」用 `chrome.permissions.request`（侧边栏里的点击算用户手势）；快捷键用 `chrome.commands.getAll()` 只读。
+- **e2e**：`e2e/diagnostic-panel.e2e.test.ts`、`e2e/admin.e2e.test.ts`（真实 omem）；原来经侧边栏连接的 `omem-send`、`omem-demo` 改经管理页。没授权的站点在 e2e 里做不出来（e2e 给了 `<all_urls>`），由 `scripts/shots.mjs` 另起一个只给 omem 地址授权的浏览器截图核对。
+- **没验的**：真正的侧边栏面板（e2e 和截图里侧边栏都是普通标签页，截图要让网页在前台，e2e 发送前把测试页切到前台）、授权弹窗、工具栏图标上的数。
