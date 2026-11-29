@@ -7,6 +7,7 @@
 - **新增浏览器集成**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts bridge-real.e2e.test.ts`：2 文件 2 项通过。一个假服务场景覆盖通道、名单、执行、审批、恢复和共存；另一个起真实 omem 验证登记、待审批、批准与原请求复判，固定使用 fake ACP。
 - **全套扩展 e2e**：`pnpm --filter omem-chrome run test:e2e`：23 文件 50 项通过，0 失败、0 跳过。涵盖原有 21 文件及新增 2 文件。
 - **写路径补验**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts`：1 文件 1 项通过。全套通过后补入 XHR 拒绝、表单 pending 后批准 / 拒绝、超时与断线，以及 browser_fetch pending 后批准，再运行完整通道场景验证。
+- **正文分页**：`pnpm --filter omem-chrome exec vitest run src/shared/actuator.test.ts` 通过 11 项。长中文和 emoji 的分页结果经回包解析与通用限长后可拼回全文。`pnpm --filter omem-chrome run typecheck` 通过，`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts` 构建并通过 1 项。
 - **根目录类型**：`npm run typecheck` 通过。
 - **宿主回归**：`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/browser-bridge-http.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：实际存在的 8 文件 88 项通过。当前没有独立的 browser-bridge-http.test.ts，HTTP 验证在 browser-bridge.test.ts 中。未运行根目录全量测试。
 
