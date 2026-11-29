@@ -41,6 +41,9 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
     try {
       if (url.pathname === "/login-redirect") { res.writeHead(302, { location: origin.replace("127.0.0.1", "login.localhost") + "/external-login" }); return res.end(); }
       if (url.pathname === "/external-login") { loginVisits.push(url.pathname); return res.end("login"); }
+      if (/^\/redirect\/(307|308)$/.test(url.pathname)) {
+        writes.push(url.pathname); res.writeHead(Number(url.pathname.split("/")[2]), { location: "/write/redirected" }); return res.end();
+      }
       if (["/", "/page", "/form"].includes(url.pathname)) {
         if (req.method === "POST") writes.push(url.pathname);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);

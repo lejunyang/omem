@@ -1,5 +1,11 @@
 # 验证记录
 
+## 页面写请求重定向（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 503 项单测、构建通过，0 失败、0 跳过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-redirect.e2e.test.ts`：1 文件 2 项通过。307 / 308 分别只发送到获准入口，交回重定向错误；同文档任务结束后手动 POST 正常跟随，新地址收到请求且 judge 不增加。
+- **实现边界**：获准 fetch 写请求的所有重定向都停止。浏览器 manual 返回的 opaqueredirect 不暴露 Location，助手需按页面现场另发请求；无任务保留原参数。
+
 ## 延迟透传的批准范围（2026-11-29）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 502 项单测、构建通过。追加原截止时间用例后，`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts --maxWorkers=2`：1 文件 6 项通过。
