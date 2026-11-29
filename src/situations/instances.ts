@@ -88,7 +88,7 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
   if (!t || !findItem(app, i.itemId)) return null;
   if ((t.settings.spec ?? "assistant") !== c.spec) updateThread(app, t.id, { settings: { ...t.settings, spec: c.spec === "assistant" ? undefined : c.spec } });
   const r = await receive(app, { userId: i.userId, conversationId: t.id, channel: LISTEN_CHANNEL, itemId: i.itemId,
-    speaker: "持续跟进", text, meta: { addressed: true, sourceSpaces: [i.spaceId], ...meta, situation: i.id, ...(closing ? { situationClose: true } : {}) },
+    speaker: meta.situationOwner ? undefined : "持续跟进", text, meta: { addressed: true, sourceSpaces: [i.spaceId], ...meta, situation: i.id, ...(closing ? { situationClose: true } : {}) },
     mergeMs: closing ? 0 : Math.min(c.knobs.batchMinutes * 60_000, 30_000), fixedWindow: true });
   return r.runId;
 }

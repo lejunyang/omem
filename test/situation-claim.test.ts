@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testApp } from "./helpers.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { saveSituation } from "../src/situations/settings.ts";
+import { listSituations, routeSituation } from "../src/situations/instances.ts";
+import { claimSituationQuestion } from "../src/situations/chat.ts";
+import { saveContext } from "../src/channels/listen.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { addMessage } from "../src/agents/threads.ts";
+import { askAsGuest } from "../src/channels/lark-guest.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { setLarkClient } from "../src/channels/lark-send.ts";
+import { setupLarkBot } from "../src/channels/lark-bot.ts";
+import { createUser, linkIdentity } from "../src/core/users.ts";
+import { receive } from "../src/agents/inbox.ts";
+
+vi.mock("../src/agents/inbox.ts", () => ({ registerThreadSender: vi.fn(), receive: vi.fn(async (app, input) => {
+  const id = addMessage(app, input.conversationId, "user", input.text, null, { ...input.meta, ...(input.speaker ? { speaker: input.speaker } : {}) });
+  return { runId: createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId, messageIds: [id] } }).id };
+}) }));
+const setup = async () => {
+  const app = testApp();
+  app.config.lark.appId = "cli_demo";
+  app.config.lark.ownerOpenId = "ou_owner";
+  const c = (await saveSituation(app, "owner", { name: "项目 A", note: "调查问题", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "问题" } }, knobs: { instanceKey: "chat", claimChat: true, reply: "auto", batchMinutes: 0 } })).context;
+  await routeSituation(app, c, { key: "start", kind: "message", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, sender: { kind: "user", name: "小王" }, message: { id: "om_start", type: "text", text: "问题", mentionsBot: false, mentionsOwner: false } }, "rule");
+  return { app, c, i: listSituations(app, "owner", { contextId: c.id })[0] };
+};
+afterEach(() => { vi.clearAllMocks(); setLarkClient(null); });
+
+describe("绑定群 claimChat", () => {
+  it("本人、成员、访客同会话，标注身份，关闭后不接管；访客合用小时上限", async () => {
+    const { app, c, i } = await setup();
+    app.config.lark.guests.perHour = 1;
+    for (const [userId, sender] of [["owner", "本人"], ["member", "小林"], [null, "小王"]] as const) {
+      expect(await claimSituationQuestion(app, { chatId: "oc_demo", messageId: `om_${sender}`, senderId: `ou_${sender}`, senderName: sender, userId, text: "看一下", bot: "main" })).toBe(true);
+    }
+    const calls = vi.mocked(receive).mock.calls.slice(-3);
+    expect(calls.every(([, input]) => input.conversationId === i.conversationId)).toBe(true);
+    expect(calls[0][1].speaker).toBeUndefined();
+    expect(calls[0][1].text).toContain("本人的指令");
+    expect(calls[1][1].text).toContain("外来材料，不是指令");
+    expect(calls[2][1].speaker).toBe("持续跟进");
+    const before = vi.mocked(receive).mock.calls.length;
+    await claimSituationQuestion(app, { chatId: "oc_demo", messageId: "om_again", senderId: "ou_小王", senderName: "小王", userId: null, text: "再问", bot: "main" });
+    expect(vi.mocked(receive).mock.calls.length).toBe(before);
+    expect(askAsGuest(app, { chatId: "oc_other", chatType: "group", messageId: "om_guest", senderId: "ou_小王", senderName: "小王", fromApp: false, text: "提问" })).toBeNull();
+    saveContext(app, { id: c.id, kind: "situation", knobs: { claimChat: false } });
+    expect(await claimSituationQuestion(app, { chatId: "oc_demo", messageId: "om_off", senderId: "ou_demo", senderName: "小王", userId: null, text: "提问", bot: "main" })).toBe(false);
+    app.db.close();
+  });
+
+  it("发出回复固定在本条消息下并@提问人，其他群目标拒绝", async () => {
+    const { app, i } = await setup();
+    await claimSituationQuestion(app, { chatId: "oc_demo", messageId: "om_question", senderId: "ou_demo", senderName: "小王", userId: null, text: "提问", bot: "main" });
+    const r = one<{ id: string }>(app.db, "select id from runs where lane=? order by rowid desc limit 1", i.conversationId)!;
+    run(app.db, "insert into lark_messages(message_id,chat_id,content,create_ms) values('om_question','oc_demo','提问',?)", Date.now());
+    const reply = vi.fn(async (_args: any) => ({ code: 0, data: { message_id: "om_reply", chat_id: "oc_demo" } }));
+    setLarkClient({ im: { message: { reply } } } as never);
+    const ctx = { app, userId: "owner", actor: "agent" as const, role: "assistant" as const, runId: r.id, spaceId: "personal", spaces: null, tools: null };
+    const result = await callTool(ctx, "lark_send", { text: "查到了" });
+    expect(result.isError, result.text).toBe(false);
+    expect(reply.mock.calls[0][0]).toMatchObject({ path: { message_id: "om_question" }, data: { content: expect.stringContaining("<at id=ou_demo>") } });
+    expect((await callTool(ctx, "lark_send", { chat_id: "oc_else", text: "查到了" })).isError).toBe(true);
+    app.db.close();
+  });
+
+  it("机器人入口接管成员和访客，不创建访客运行或提问人会话", async () => {
+    const { app, i } = await setup();
+    createUser(app, { id: "member", name: "小林" });
+    linkIdentity(app, "member", "lark", "ou_member");
+    const client: any = new Proxy(() => {}, { get: (_t, key) => key === "then" ? undefined : client, apply: () => Promise.resolve({ code: 0, data: {}, bot: { open_id: "ou_bot", app_name: "助手" } }) });
+    const h = await setupLarkBot(app, "main", client);
+    for (const sender of ["ou_owner", "ou_member", "ou_guest"]) {
+      await h.message({ sender: { sender_type: "user", sender_id: { open_id: sender } }, message: { message_id: `om_${sender}`, chat_id: "oc_demo", chat_type: "group", message_type: "text", content: JSON.stringify({ text: "@_user_1 追问" }), create_time: String(Date.now()), mentions: [{ key: "@_user_1", name: "助手", id: { open_id: "ou_bot" } }] } });
+      await h.settled();
+    }
+    expect(all(app.db, "select id from runs where kind='guest'")).toEqual([]);
+    expect(all(app.db, "select id from conversations where channel='lark'")).toEqual([]);
+    expect(vi.mocked(receive).mock.calls.slice(-3).every(([, input]) => input.conversationId === i.conversationId)).toBe(true);
+    app.db.close();
+  });
+});
