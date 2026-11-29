@@ -11,6 +11,7 @@ import { fmt } from "../lib/time";
 import Icon from "./Icon.vue";
 import MonoLine from "./MonoLine.vue";
 import UiSelect from "./UiSelect.vue";
+import UiDateTime from "./UiDateTime.vue";
 import AiNetworkConditions from "./AiNetworkConditions.vue";
 import MachineLogin from "./MachineLogin.vue";
 
@@ -242,6 +243,19 @@ async function useAgain(source: string) {
   await del(`/api/agents/quota/${encodeURIComponent(source)}`);
   emit("reload");
 }
+/** Turned off by the owner (`agents.disabled`, by account): left out of every choice until `until`. */
+type Off = { until?: string; note?: string; at?: string };
+const disabledMap = computed(() => (props.config.agents.disabled ?? {}) as Record<string, Off>);
+const off = computed(() => {
+  const e = disabledMap.value[props.source];
+  return e && (!e.until || Date.parse(e.until) > Date.now()) ? e : null;
+});
+function setDisabled(on: boolean, until?: string | null) {
+  const next = { ...disabledMap.value };
+  if (on) next[props.source] = { ...(until ? { until } : {}), ...(next[props.source]?.note ? { note: next[props.source].note } : {}), at: new Date().toISOString() };
+  else delete next[props.source];
+  emit("save", { disabled: next }, on ? `已停用 ${name.value}${until ? `，${when2(until)} 恢复` : ""}` : `已恢复使用 ${name.value}`);
+}
 const when2 = (iso: string) => fmt(iso, { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 const chosen = computed(() => routing.value.automatic && memberOf.value.some((m) => m.id === "candidates"));
 </script>
@@ -253,6 +267,7 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
       <span class="be-name"><strong>{{ name }}</strong><span class="muted small">（{{ kinds }}）</span></span>
       <span class="be-meta small muted mono">{{ [primary.model && modelName(probe, primary.model), primary.effort].filter(Boolean).join(" · ") || "后端默认模型" }}</span>
       <span class="be-tags">
+        <span v-if="off" class="badge danger" :title="off.until ? `${when2(off.until)} 恢复` : '到恢复为止'">已停用</span>
         <span v-if="running" class="badge">在用 {{ running }}</span>
         <span v-if="chosen" class="badge">候选</span>
         <span v-if="quotaShort" class="badge" :class="{ warn: quota?.avoid }">{{ quotaShort }}</span>
@@ -266,6 +281,24 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
       <p v-if="primary.pluginBackend" class="small" :class="primary.pluginBackend.available ? 'muted' : 'warn-text'">{{ primary.pluginBackend.available ? `这个后端来自插件 ${primary.pluginBackend.name}，启动命令写在它的清单里。` : `现在用不了：${primary.pluginBackend.reason ?? "它的插件停用了"}（来自插件 ${primary.pluginBackend.name}）。` }}<RouterLink :to="{ path: '/settings', query: { tab: 'plugins', plugin: primary.pluginBackend.plugin } }">去插件页</RouterLink></p>
 
       <MachineLogin v-if="isOwner && !primary.peer" :backend="source" @changed="emit('changed')" />
+
+      <section class="part">
+        <h4>停用</h4>
+        <p v-if="off" class="small warn-text">已停用{{ off.until ? `，${when2(off.until)} 自动恢复` : "，到你点“恢复使用”为止" }}：所有运行都不用它，指定了它的角色和对话也换到别的后端。</p>
+        <p v-else class="small muted">额度快用完、订阅要到期时先停掉它：所有运行都不用它，指定了它的角色和对话也换到别的后端。成员自己登录的 {{ name }} 不受影响。</p>
+        <div v-if="isOwner" class="row wrap small">
+          <template v-if="!off">
+            <button class="btn sm" @click="setDisabled(true)">停用</button>
+            <span class="muted">或停到</span>
+            <UiDateTime class="off-until" :model-value="null" aria-label="停用到" placeholder="选恢复时间" @change="(v) => v && setDisabled(true, v)" />
+          </template>
+          <template v-else>
+            <button class="btn sm primary" @click="setDisabled(false)">恢复使用</button>
+            <span class="muted">恢复时间</span>
+            <UiDateTime class="off-until" :model-value="off.until ?? null" aria-label="停用到" placeholder="一直停用" @change="(v) => setDisabled(true, v)" />
+          </template>
+        </div>
+      </section>
 
       <section class="part">
         <h4>默认模型</h4>
@@ -390,6 +423,10 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
 </template>
 
 <style scoped>
+.off-until {
+  width: 240px;
+  max-width: 100%;
+}
 .be { border-top: 1px solid var(--line); }
 .be:first-child { border-top: 0; }
 .be-head {

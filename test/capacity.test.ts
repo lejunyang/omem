@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import type { AgentProfile } from "../src/core/config.ts";
-import { acquire, excluded, holdForRun, limitOf, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, disabledReason, excluded, excludedReason, holdForRun, limitOf, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
 
 const fakeApp = (perModel: number, limits: { profile: string; model?: string; max: number }[] = []) =>
   ({ config: { agents: { capacity: { perModel, limits } } } }) as unknown as App;
@@ -33,6 +33,21 @@ describe("model capacity", () => {
     expect((await acquire(app, [p("traex", "cheap")], { runId: "r3" })).index).toBe(0);
     hold.release();
     s.release();
+  });
+
+  it("leaves out a backend the owner turned off, its CLI fallback with it, until the time given", () => {
+    const now = Date.parse("2026-11-30T03:00:00Z");
+    const app = { config: { timezone: "Asia/Shanghai", agents: { capacity: { perModel: 3, limits: [] }, disabled: {
+      codex: { until: "2026-12-01T00:00:00+08:00", note: "订阅快到期" },
+      "key:old": { until: "2026-11-29T00:00:00Z" },
+    } } } } as unknown as App;
+    expect(disabledReason(app, p("codex", "gpt-6.2-sol"), now)).toMatch(/本人停用了 codex，12\/01 00:00 恢复（订阅快到期）/);
+    expect(disabledReason(app, p("codex-cli"), now)).toMatch(/停用/);
+    // An API key's codex is another account: not affected.
+    expect(disabledReason(app, p("codex@openai", undefined, "key:openai"), now)).toBeNull();
+    expect(disabledReason(app, p("codex@old", undefined, "key:old"), now)).toBeNull();
+    expect(excluded(app, p("codex"))).toBe(Date.now() < Date.parse("2026-12-01T00:00:00+08:00"));
+    expect(excludedReason(app, p("traex"))).toBeNull();
   });
 
   it("counts an ACP agent and its CLI fallback as one account, and caps a backend across its models", async () => {

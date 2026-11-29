@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 启动时写强度的后端：检测结果里没列强度的模型照样可以指定强度（2026-11-30）
+
+Codex 的适配器模型目录旧时，会列出新模型却不带思考强度（例如 OpenAI key 生成的 `codex@<编号>` 上的新模型）。原来交办校验（`src/agents/execution.ts` 的 `validateExecution`）把这种空列表当“这个模型没有强度”拒掉 `high`，运行时（`src/agents/acp.ts` 的 `openAcpOnce`）也不把强度写进启动配置，悄悄按默认强度跑。现在目录条目带 `launchConfig.effort` 的后端，空列表算“不知道”：校验放行，启动时照样写进去；列表里有别的强度而没有这一档时仍然拒绝。测试在 `test/execution.test.ts`。
+
+## 停用后端，API key 的接入点逐个检查和指派角色（2026-11-30）
+
+从 `src/agents/capacity.ts` 的 `disabledReason` 读起：`agents.disabled` 按来源（`codex` 含它的命令行后备，`key:<编号>`、`peer:<设备>:<agent>`）记本人停用的后端，可带 `until` 到时自动恢复；它进 `excluded` / `excludedReason`，自动选型、兜底链、角色默认和对话都跳过它，成员自己登录的同一后端不受影响。设置页在 `web/src/components/AiBackend.vue` 的“停用”小节，卡片头显示“已停用”。
+
+API key 的“检查”（`src/server/http.ts` 的 `POST /api/ai/providers/:id/test`）改成试全部已填的模型 / 接入点，可带 `models` 只查几个（页面添加后立即查这一个），返回 `models[]` 逐个结果；`src/core/ai-keys.ts` 的 `noteModelAccess` 对列表里没有的模型也记下调用返回的名字。`web/src/components/AiModels.vue` 把接入点改成一行一个：能否调用、失败原因、单独检查，以及“用在哪些角色”。
+
 ## 工单跟进宿主边界与影子完整复查（2026-11-30）
 
 从 `src/situations/escalations.ts` 的 executeStep、tickEscalations 和 `marks.ts` 的 readSituationReview 读起。升级外发前保存收件名单和等待期限，按已知跨应用身份匹配真人，避免同名误认；定时恢复查已采集的名单消息，接手人的非 @ 消息送回协助会话。安静检查排队后重读 quietUntil，避免同时有真人发言却提前收尾。
