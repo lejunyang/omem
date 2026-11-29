@@ -5,7 +5,6 @@ import { gateOperation, type Decision } from "../agents/command-gate.ts";
 import { browserRuleWatch, parsedBody } from "../agents/http-gate.ts";
 import { digest } from "../agents/operation-policy.ts";
 import { audit } from "../auth/permissions.ts";
-import { browserLarkHost, excludedBrowserHosts, larkBrowserMessage } from "../channels/lark-host.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
@@ -26,8 +25,7 @@ export function bridgeWatch(app: App) {
   // Before polling there is no run space or backend. Include every such scope the owner could use.
   const { revision, watch } = browserRuleWatch(app, r =>
     (!r.scope?.members || r.scope.members.includes(OWNER)) && (!r.scope?.roles || r.scope.roles.includes("assistant")));
-  const excludedHosts = excludedBrowserHosts(app);
-  return { revision: digest([revision, excludedHosts, writeMethods]).slice(0, 16), watch, siteWriteMethods: writeMethods, excludedHosts };
+  return { revision: digest([revision, writeMethods]).slice(0, 16), watch, siteWriteMethods: writeMethods };
 }
 
 export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): Promise<Decision> {
@@ -47,10 +45,7 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   if ((req.taskId || req.runId) && !job)
     return finish({ decision: "deny", reason: "default", message: "任务已失效，请停止操作" });
   if (req.method === "GET" || req.method === "HEAD") return finish({ decision: "allow", reason: "default" });
-  const excluded = excludedBrowserHosts(app);
   const page = req.page ? new URL(req.page.url) : null;
-  if (browserLarkHost(excluded, url.hostname) || (page && browserLarkHost(excluded, page.hostname)))
-    return finish({ decision: "deny", reason: "rule", message: larkBrowserMessage });
   const requestKey = digest([req.browserId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, req.body]);
   const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req), bodyTruncated: req.bodyTruncated },
     { page: page ? page.origin + page.pathname : "", browser: { browserId: req.browserId, present, requestKey, askId: req.askId,

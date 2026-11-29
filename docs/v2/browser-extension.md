@@ -139,7 +139,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch`（每项各写一个完整名字）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
-| GET watch | 无参数 | `{revision,watch:[{host,methods}],excludedHosts,siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。excludedHosts 固定排除三个飞书公共后缀及租户主机，匹配主机本身和子域。租户主机优先取 `lark.knowledge.origin`。留空时，从飞书已采集且仍在库的文档中列出所有非公共主机，每个主机只列一次。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
+| GET watch | 无参数 | `{revision,watch:[{host,methods}],siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`，供助手看到挂起位置和已完成步骤。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
@@ -154,7 +154,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
 
-**执行前**核对标签页当前 origin。扩展每一步、每个目标页和重定向都重新检查自己的名单；fetch 固定同源，忽略任何授予跨源或提供凭据的页面内容。拦截必须先于可能触发请求的步骤。飞书页面和目的主机上的动作、fetch、写请求固定拒绝。执行器要覆盖页面自己的请求和表单提交，覆盖不了就停止该操作并说明原因。
+**执行前**核对标签页当前 origin。扩展每一步、每个目标页和重定向都重新检查自己的名单；fetch 固定同源，忽略任何授予跨源或提供凭据的页面内容。拦截必须先于可能触发请求的步骤。执行器要覆盖页面自己的请求和表单提交，覆盖不了就停止该操作并说明原因。
 
 **审批往返**只在 allow 时发送挂起的原请求一次。deny、取消、过期、失联都停止发送。pending 时保存请求和 askId，继续 poll；工具向助手返回 askId、taskId 和已有进度。收到回答后，带原字段、askId 和当下的 presence 再调 judge。此时重新核对规则和一次性授权。丢失原请求、任务结束或扩展重启后丢弃挂起请求。侧栏正在审批时也可用 askId 查现有提问。任务仍有效时，执行完毕或中途失败都向 result 提交完整执行结果。助手在原运行用 browser_wait(taskId) 领取，扩展先交回的结果也保留到领取或运行结束。
 
@@ -268,7 +268,7 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 
 ### 其余的边界
 
-- **飞书网页不特殊对待**：飞书域名和别的站点一样，本人加进名单才会被碰，读放行，写请求按上面的规则判定。这意味着名单里有飞书域名时，助手能在飞书网页上以本人的登录做写操作（包括网页版里发消息），所以根目录 `AGENTS.md`「渠道」里“以本人身份写飞书只有这几处”的清单要加上这一条。想让飞书域名下的写请求每次都问，加一条主机是飞书域名、标了“在场也要问”的规则即可。
+- **飞书网页**：本人把飞书主机加入扩展名单后，助手可以在网页中使用本人的登录操作，包括发送消息。读请求放行，写请求按操作规则判定。为飞书主机配置“在场也要问”的审批规则后，本人在场时也会收到审批卡片。
 - **交回前遮盖**：响应和页面内容在扩展里按录制的规则遮一遍再交给 omem，cookie、令牌不出浏览器。
 - **留痕**：每次借用写 `audit_events`（哪次运行、哪个浏览器、方法、主机、路径、判定），「操作」页留最近的记录。
 

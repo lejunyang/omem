@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { hostMatches } from "../agents/operation-policy.ts";
 import type { ToolContext } from "../agents/tools.ts";
-import { browserLarkHost, excludedBrowserHosts, larkBrowserMessage } from "../channels/lark-host.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
@@ -85,34 +84,26 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: A
   const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
   if (targetTab === undefined && (kind !== "fetch" || !targetUrl)) return "请用 browser_tabs 选择标签页，调用时带 tabId";
   const otherTabs = "steps" in params ? params.steps.flatMap(s => typeof s.tab === "object" && s.tab.tabId !== targetTab ? [s.tab.tabId] : []) : [];
-  const list = !targetUrl || otherTabs.length ? await getTabs(ctx, b, deadline) : null;
-  const excluded = kind === "read" ? [] : excludedBrowserHosts(ctx.app);
-  if (list) {
+  if (!targetUrl || otherTabs.length) {
+    const list = await getTabs(ctx, b, deadline);
     if (!list.ok) return list.error ?? "无法读取标签页清单，请刷新扩展";
     targetUrl ??= list.tabs.find(t => t.tabId === targetTab)?.url;
-    for (const id of otherTabs) {
-      const tab = list.tabs.find(t => t.tabId === id);
-      if (!tab) return siteHint;
-      if (browserLarkHost(excluded, new URL(tab.url).hostname)) return larkBrowserMessage;
-    }
+    if (otherTabs.some(id => !list.tabs.some(t => t.tabId === id))) return siteHint;
   }
   if (!targetUrl) return "标签页已关闭或站点不在名单里，请本人允许站点后重新调用 browser_tabs";
   const page = new URL(targetUrl);
-  const check = (u: URL) => browserLarkHost(excluded, u.hostname) ? larkBrowserMessage : !allowed(b, u) ? siteHint : null;
-  let error = check(page);
-  if (!error && "steps" in params) {
+  if (!allowed(b, page)) return siteHint;
+  if ("steps" in params) {
     let base = page;
     for (const step of params.steps) {
       if (step.action !== "navigate" && step.action !== "open_tab") continue;
       if (!step.value && step.action === "open_tab") continue;
       const u = step.value && URL.parse(step.value, base);
       if (!u) return "导航步骤需要有效地址";
-      error = check(u);
-      if (error) break;
+      if (!allowed(b, u)) return siteHint;
       base = u;
     }
   }
-  if (error) return error;
   if ("path" in params && URL.parse(params.path, page)?.origin !== page.origin) return "browser_fetch 只接受当前页面的同源路径";
   const reply = await bridge.send(ctx, id, kind, { ...params, origin: page.origin }, targetTab, deadline);
   return material(ctx, reply, deadline);
