@@ -2686,6 +2686,16 @@ export const migrations: readonly string[] = [
    create index browser_watches_rule on browser_watches(rule_id);`,
   `create index situation_active_chat on situation_instances(chat_id,context_id,started_at desc)
     where status='active' and chat_id is not null;`,
+  `create index lark_chat_human_time on lark_messages(chat_id,create_ms desc)
+    where sender_kind in ('owner','user');
+   alter table situation_instances add column quiet_until text;
+   create index situation_quiet_due on situation_instances(user_id,quiet_until) where status='active' and quiet_until is not null;
+   create trigger situation_human_insert after insert on lark_messages when new.sender_kind in ('owner','user') begin
+     update situation_instances set quiet_until=strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||
+       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')
+       where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||
+       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days'));
+   end;`,
 ];
 
 export type Db = DatabaseSync;

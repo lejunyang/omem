@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 持续跟进结束条件与安静期限（2026-11-29）
+
+从 `src/situations/instances.ts` 的 endSituationSignal、queueClose 和 closeDueSituations 读起。绑定群的结束条件在规则开始判断前处理，不受开始条件约束，不交普通处理。endWhen 复用规则条件树；chat.event 提供 updated/disbanded，机器人订阅群变化入口。
+
+quietDays 以群里最后真人说话续期，quiet_until 存在实例上，消息入库触发器和实时信号维护它；定时收尾用部分索引按到期取最多 30 条，机器人不续期。原窗口到期仍走相同收尾。回归在 `test/situation-instances.test.ts`。
+
 ## 持续跟进按规则配置容量和按群分次（2026-11-29）
 
 从 `src/situations/instances.ts` 的 `makeInstance` 和 `routeSituation` 读起。每条规则在 knobs 里设 maxActive、maxPerDay、windowMinutes，默认沿用 3 / 12 / 240 分钟，宿主硬顶并发 50、每日 100。新信号按规则时长续窗；每日查询有条数上限。
