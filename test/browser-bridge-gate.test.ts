@@ -52,14 +52,21 @@ it("正文截断只影响确实要读正文的那条规则", async () => {
   expect(await judge({ bodyTruncated: true })).toMatchObject({ decision: "deny", message: expect.stringContaining("正文已截断") });
 });
 
-it("飞书公共域和配置的租户优先于放行；审计没有查询串和请求体", async () => {
-  const { app, judge } = fixture();
-  app.config.lark.knowledge.origin = "https://docs.example.test";
-  saveOperationRules(app, [{ id: "allow", revision: 1, enabled: true, match: { kind: "http", host: "*.example.test" }, action: "allow" }]);
-  for (const host of ["tenant.larkoffice.com", "docs.example.test", "a.docs.example.test."]) {
-    expect(await judge({ url: "https://" + host + "/write?private=query-secret" })).toMatchObject({ decision: "deny", reason: "rule" });
-  }
-  expect(await judge({ page: { url: "https://docs.example.test/path" } })).toMatchObject({ decision: "deny" });
+it("名单内的飞书站点按通用规则判定，在场也要问时创建审批并保留脱敏审计", async () => {
+  const { app, bridge, judge, poll } = fixture();
+  const host = "tenant.larkoffice.com";
+  bridge.hello({ ...bridge.list()[0]!, sites: [host] });
+  void poll();
+  const req = { url: `https://${host}/write?private=query-secret`, presence: true };
+  expect(await judge(req)).toMatchObject({ decision: "allow", reason: "presence" });
+  saveOperationRules(app, [{ id: "confirm", revision: 1, enabled: true, match: { kind: "http", source: "browser", host },
+    action: "approve", whenPresent: "ask" }]);
+  expect(await judge({ ...req, method: "GET" })).toMatchObject({ decision: "allow" });
+  const decision = await judge(req);
+  expect(decision).toMatchObject({ decision: "pending", reason: "rule", askId: expect.any(String) });
+  expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, method: "POST", host, path: "/write" }]);
+  await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+  expect(await judge({ ...req, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
   const audit = JSON.stringify(all(app.db, "select * from audit_events where action='browser.judge'"));
   expect(audit).toContain("desk");
   expect(audit).not.toMatch(/query-secret|body-secret/);
@@ -116,7 +123,7 @@ it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手�
   const get = (path: string) => server.inject({ url: "/api/browser/bridge/" + path, headers });
   const post = (path: string, payload: object) => server.inject({ url: "/api/" + path, method: "POST", headers, payload });
   try {
-    expect((await get("watch")).json()).toMatchObject({ watch: [], excludedHosts: expect.any(Array) });
+    expect((await get("watch")).json()).toEqual({ revision: expect.any(String), watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
     const ctx: ToolContext = { app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
     bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:fetch", "bridge-v1:act"] });
     const target = { url: "https://shop.example.test/orders", tabId: 42 };

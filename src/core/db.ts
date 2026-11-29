@@ -2673,6 +2673,7 @@ export const migrations: readonly string[] = [
   `create index sources_lark_doc_origin on sources(substr(uri, 1, instr(substr(uri, 9), '/') + 7))
     where kind='doc' and deleted_at is null and json_extract(meta,'$.via')='lark-cli'
     and (uri glob 'https://*/*' or uri glob 'http://*/*');`,
+  `drop index if exists sources_lark_doc_origin;`,
 ];
 
 export type Db = DatabaseSync;
