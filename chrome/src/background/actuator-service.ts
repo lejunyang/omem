@@ -178,14 +178,13 @@ export function createActuatorService(gate: ActuatorGate) {
       await control.update({ tabId: current, ...(task.kind === "replay" && { actionDone: true }) });
       await expectStep(current, step, task, control, since, deadline);
       const results = [...control.state.results, { id: step.id, ok: true, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
-      if (task.kind !== "replay") await control.update({ results });
       // click 后可能同步导航；下一步前检查新主机和登录框。
       if (step.action !== "close_tab") requireSuccess(await invoke(current, { kind: "inspect" }, task, control));
       // 这一步引起的请求判定、发送和响应也核对完才记成功；否则最后一步被拒会误报成功。
-      if (task.kind === "replay") {
-        await gate.settle(task.taskId); gate.assert(task.taskId);
-        await control.update({ results });
-      }
+      if (index === steps.length - 1) await gate.finish(task.taskId);
+      else await gate.settle(task.taskId);
+      gate.assert(task.taskId);
+      await control.update({ results });
     }
     return { ok: true, result: { steps: control.state.results } };
   }
@@ -197,7 +196,7 @@ export function createActuatorService(gate: ActuatorGate) {
     async function work() {
       try {
         const value = await runTaskOnTab(task, id, control);
-        await gate.finish(task.taskId);
+        if (task.kind !== "act" && task.kind !== "replay") await gate.finish(task.taskId);
         return value;
       } finally { collect(gate.receipts(task.taskId)); await gate.suspend(task.taskId); }
     }

@@ -94,6 +94,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       if (metas.get(xhr) === meta) { release(new Error("XHR 请求已取消")); finishError(xhr, timedOut ? "timeout" : "abort"); }
     };
     function release(error?: unknown) {
+      if (error !== undefined && !permit) gate.failure(error);
       permit?.release(error);
       controller.signal.removeEventListener("abort", stopped);
       if (controllers.get(xhr) === controller) controllers.delete(xhr);

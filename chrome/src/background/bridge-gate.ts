@@ -1,5 +1,5 @@
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
-import { GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
@@ -149,12 +149,15 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   function install() {
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-sending", "omem-bridge:request-complete", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
+      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-sending", "omem-bridge:request-complete", "omem-bridge:request-failed", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
       const tabId = sender.tab.id;
       const work = async () => {
         if (message.type === "omem-bridge:hook-state") return { ok: true, state: { ...await state(tabId, sender), documentId: sender.documentId } };
         const lease = leases.get(tabId);
-        if (message.type === "omem-bridge:unsupported") {
+        if (message.type === "omem-bridge:request-failed") {
+          const value = parseGateFailure(message.raw);
+          if (lease && value?.epoch === lease.epoch && sender.documentId && lease.documents.has(sender.documentId)) lease.error = value.error;
+        } else if (message.type === "omem-bridge:unsupported") {
           if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
         } else if (message.type === "omem-bridge:hook-ready") {
           if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId && message.documentId === sender.documentId) {
