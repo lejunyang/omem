@@ -44,7 +44,7 @@ export type ListenKnobs = {
   /** answer: only what can be answered at once; investigate: look into what is worth it (skills, logs, code). */
   depth: "answer" | "investigate";
   /** none: never post; draft: the owner sees each reply first; auto: post directly. */
-  reply: "none" | "draft" | "auto";
+  reply: "none" | "draft" | "auto" | "shadow";
   /** The owner asked for direct replies: drafts first until they say the replies may go out by themselves. */
   wantsAuto?: boolean;
   /** Drafts in a row sent as drafted before the host asks about going direct. */

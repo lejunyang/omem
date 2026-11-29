@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 持续跟进影子回复和按单记录（2026-11-29）
+
+从 `src/situations/marks.ts` 读起。reply=shadow 不发处理回复和首轮快速回复，保存内容、依据、时间和运行；收尾带影子和真人后答，用 mark_situation 判 correct/wrong/should-not-answer。宿主另记首次响应、升级步骤及结果、协助转换；处理者记业务归属和结局。
+
+`GET /api/situations/:contextId/marks?from&to` 只有本人可读，最多 1000 条，按规则和时间索引读取。marks、升级等待和访客限额是本机表，快照不携带。回归在 `test/situation-marks.test.ts`，网页和统计页后续接入。
+
 ## 持续跟进按场景升级并转协助（2026-11-29）
 
 从 `src/situations/escalations.ts` 读起。规则 knobs.escalations 定义场景、原因、角色、固定步骤和等待分钟数，处理者用 escalate_situation 交场景 id 和卡点。机器人按 command、invite、mention 顺序尝试，持久步骤和期限由既有检查接续，重启不重发结果不明的步骤。

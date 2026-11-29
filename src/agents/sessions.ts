@@ -412,8 +412,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const situationReply = situation && getContext(app, situation.contextId)?.knobs.reply;
   // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
-  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation"] : t.channel === "listen" ? ["track_problem"] : []),
-    ...((situationReply === "draft" || situationReply === "auto") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : [])];
+  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation"] : t.channel === "listen" ? ["track_problem"] : []),
+    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : [])];
   // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
   const guestSenderId = guestSender(messages);
   const guestTurn = guestSenderId !== undefined;

@@ -2708,6 +2708,13 @@ export const migrations: readonly string[] = [
    create unique index situation_escalation_pending on situation_escalations(instance_id) where status='waiting';
    create index situation_escalation_due on situation_escalations(status,due_at);
    create index situation_escalation_instance on situation_escalations(instance_id,started_at);`,
+  `create table situation_marks (
+     seq integer primary key, instance_id text not null, context_id text not null, kind text not null, at text not null, data text not null, run_id text
+   );
+   create index situation_marks_context_kind_at on situation_marks(context_id,kind,at);
+   create index situation_marks_context_at on situation_marks(context_id,at);
+   create index situation_marks_instance_kind on situation_marks(instance_id,kind,seq);
+   create unique index situation_first_response on situation_marks(instance_id) where kind='first-response';`,
 ];
 
 export type Db = DatabaseSync;

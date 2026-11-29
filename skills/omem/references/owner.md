@@ -98,6 +98,7 @@
 - `start_situation(name, about)`：本人明确开始一次；`name` 是现有持续跟进规则的名字或 id，`about` 是这次的范围。
 - `update_situation(current?, extend_minutes?, summary?)`：仅这一次的处理会话；更新现状、延长窗口或用小结结束。复查用窗口内的 `wake`，异常用 `notify` 私下说。
 - `escalate_situation(escalation, note)`：仅持续跟进处理运行。`escalation` 选规则名单的 id；`note` 写给接手的人，讲清卡点、已查结果和要他做什么。宿主依次发固定群指令、用机器人邀请名单中的人或 @ 人，每步等 `waitMinutes`，没有接手就下一步，全部失败私下告诉本人。成功后转协助，不主动下结论，只在被 @ 或查到对方要的东西时回。`update_situation(mode="lead")` 可恢复主导。
+- `mark_situation(kind, evidence, …)`：仅本次处理运行。`business` 填 `belongs` 和非本业务时的 `guide`；`outcome` 填 answered（自己答完）、guided（引导走）、escalated-resolved（升级后解决）、inconclusive（没有结论）；`shadow-verdict` 填本次影子编号 `shadow`、correct / wrong / should-not-answer 的 `verdict`。每项判断都带依据。
 - `propose_situation(item_id, name, note, recognize, steps, until)`：仅事项收尾的教学轮；依据本人逐步指挥的至少三轮，给出步骤及下次自主做到哪一步。提议由本人处理，不自动启用。
-- `save_situation` 可选 `reply`（这一次的群里）：`none` 不发群消息（默认）、`draft` 先给本人看、`auto` 直接发。不填不改，自己提议改档时卡片会列出变化；只在本人明确要求时传 `owner_requested=true` 直接保存。
+- `save_situation` 可选 `reply`（这一次的群里）：`none` 不发群消息（默认）、`shadow` 调查并记录想回的文字但不发群、`draft` 先给本人看、`auto` 直接发。不填不改，自己提议改档时卡片会列出变化；只在本人明确要求时传 `owner_requested=true` 直接保存。
 - `update_situation` 可选 `chat`：说明要求往群里发且允许发时，先确认这一次对应的群，用群的 `chat_id` 绑定。只接受本人所在的群，每次只绑一个，重新绑定替换。绑定不发送；用 `lark_send(chat_id=…)` 发说明要求群里看的内容，只该本人知道的用 `notify`。机器人不在群里且有 `lark_invite` 时，只能邀请 omem 自己的机器人进这一次的群。小结提交不发送；说明要求群里看，就在结束前发。
