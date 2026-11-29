@@ -82,6 +82,36 @@ describe("complete portable pulls", () => {
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
   });
 
+  it.each([true, false])("keeps situation marks, escalation waits and guest limits on their own device (strip=%s)", async strip => {
+    const local = testApp(), remote = testApp();
+    for (const [app, id] of [[local, "local"], [remote, "remote"]] as const) {
+      run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,'2026-11-29')", id, id);
+      run(app.db, "insert into situation_marks(instance_id,context_id,kind,at,data) values(?,'demo','shadow','2026-11-29','{}')", id);
+      run(app.db, "insert into situation_escalations(id,instance_id,context_id,scene,note,status,due_at,started_at,run_id) values(?,?,'demo','{}','卡点','waiting','2026-11-29','2026-11-29','demo-run')", id, id);
+    }
+    const f = await snapshot(remote, { parts: ["files"], strip });
+    let closed = false;
+    try {
+      const copied = App.open(f.dbDir);
+      for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(all(copied.db, `select * from ${table}`)).toEqual([]);
+      copied.db.close();
+      mergeLibrary(local, f);
+      expect(all(local.db, "select id from situation_escalations")).toEqual([{ id: "local" }]);
+      expect(all(local.db, "select message_id from situation_guest_asks")).toEqual([{ message_id: "local" }]);
+      expect(all(local.db, "select instance_id from situation_marks")).toEqual([{ instance_id: "local" }]);
+      local.db.close();
+      closed = true;
+      overwriteLocal(local.home, f);
+      const reopened = App.open(local.home);
+      for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(all(reopened.db, `select * from ${table}`)).toEqual([]);
+      reopened.db.close();
+    } finally {
+      if (!closed) local.db.close();
+      remote.db.close();
+      cleanupFetched(f);
+    }
+  });
+
   it.each([{ legacy: false, strip: true }, { legacy: true, strip: false }])(
     "removes provider links and pending writes while retaining the imported item (legacy=$legacy, strip=$strip)", async ({ legacy, strip }) => {
     const app = testApp();
