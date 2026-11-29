@@ -122,15 +122,15 @@ export function createBridgeService(execute: (task: BrowserTask, control: TaskCo
       if (![BRIDGE_PORT, PAGE_CONTEXT_PORT].includes(port.name) || !port.sender?.url?.startsWith(chrome.runtime.getURL("sidepanel.html"))) return;
       port.onMessage.addListener(raw => {
         if (["omem-bridge:watch", "omem-here:watch"].includes(raw?.type) && Number.isInteger(raw.windowId)) {
-          if (panels.get(port) !== raw.windowId) client.interruptPoll();
-          panels.set(port, raw.windowId); wake();
+          
+          panels.set(port, raw.windowId); void client.reportPresence().catch(() => undefined); wake();
         }
       });
-      port.onDisconnect.addListener(() => { panels.delete(port); void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
+      port.onDisconnect.addListener(() => { panels.delete(port); void presence().then(p => { state.presence = p; broadcast(); void client.reportPresence().catch(() => undefined); wake(); }); });
     });
-    chrome.idle.onStateChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
-    chrome.windows.onFocusChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
-    chrome.tabs.onActivated.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); client.interruptPoll(); wake(); }); });
+    chrome.idle.onStateChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); void client.reportPresence().catch(() => undefined); wake(); }); });
+    chrome.windows.onFocusChanged.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); void client.reportPresence().catch(() => undefined); wake(); }); });
+    chrome.tabs.onActivated.addListener(() => { void presence().then(p => { state.presence = p; broadcast(); void client.reportPresence().catch(() => undefined); wake(); }); });
     void configure();
   }
   return { install, message, client, journal, presence, refreshPending, snapshot, broadcast };

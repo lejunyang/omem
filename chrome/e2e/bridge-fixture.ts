@@ -96,6 +96,7 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }
+      if (["/api/browser/bridge/ack", "/api/browser/bridge/presence"].includes(url.pathname)) return json({ ok: true });
       if (url.pathname === "/api/browser/bridge/result") { const { taskId, ...result } = await jsonBody(req); results.set(taskId, result); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
