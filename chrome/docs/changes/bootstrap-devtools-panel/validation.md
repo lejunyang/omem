@@ -262,3 +262,11 @@
 - e2e `e2e/pick-and-hook.e2e.test.ts`「侧边栏」：点录制后 `omem.sidepanel.view` 为 record，重开仍在录制；侧边栏开着时往 session 写要求的页面会切到「选择」（onChanged），加载时读到要求的页面优先于上次停的页，过期的要求不生效。其余 e2e（选择、录制、连接 omem 发送、演示）全部通过。
 - 截图：浅色、深色下侧边栏 320 和 400 宽（选择页带两条记录、录制页）、popup、页面工具条和「已记下」提示看过；在导航里临时加到六个标签，320 宽时横向滚动，标签不被压窄。
 - 没自动化的：`chrome.sidePanel.open` 要用户手势，e2e 里没有手势，没测从页面工具条的「侧边栏」按钮和快捷键真正打开侧边栏；那条路只测了打开之后“显示哪一页”的部分。替代验证：在真实 Chrome 里选一个元素，点工具条的「侧边栏」和提示里的「去侧边栏看」，看侧边栏打开并停在「选择」页；先切到「录制」再点一次，看是否切回「选择」。
+
+## 2026-11-29 页面钩子录制响应体
+
+- **实现检查**：`npm run typecheck` 通过。`npx vitest run test/remote-import.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：7 文件、76 项通过，0 失败、0 跳过。
+- **扩展检查**：`npm --prefix chrome run check`：类型检查通过，34 文件、236 单测通过，构建通过。`pnpm --filter omem-chrome run check` 被 pnpm 11 的 `ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH` 拒绝（依赖目录是复用主仓库的软链接）；npm 跑的是同一条包脚本。
+- **已覆盖的边界**：512 KiB 读取上限、32K 字符截断、UTF-8 分块、五秒流超时、SSE / opaque / 二进制排除、XHR responseType、未录零 clone、停止取消、桥查询竞态、坏形状与超长事件、三来源六种先后、DevTools 优先、Mock 标记、worker 恢复和计数。
+- **性能**：没在录的 fetch 不增加采集 clone。录制中符合类型的 fetch 增加一个 clone、reader 和五秒定时器；读取最多 512 KiB，保留字符串最多 32K。XHR 使用已收到的响应，不增加请求。每份正文过一次 JSON 事件和扩展消息，后台校验、遮盖并与请求一起写 IndexedDB。
+- **浏览器验证**：录制 e2e 与 popup-mock、panel-network、pick-and-hook 的回归结果随对应测试补齐。真实站点和打开 DevTools 的客户端交付路径待人工复验。

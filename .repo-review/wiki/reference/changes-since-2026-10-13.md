@@ -1,3 +1,10 @@
+## Chrome 录制在 CDP 关闭时由页面钩子补响应体（2026-11-29）
+
+- **行为**：采集并入现有 fetch / XHR 包装。桥查询被录标签页的开关，开始给已打开页面补注入，停止取消在读正文。fetch 只克隆符合类型的响应，最多读 512 KiB，正文限 32K 字符；SSE、opaque、二进制和五秒未结束流跳过。XHR 在 loadend 采文本 / JSON，Mock 取改写结果。
+- **合并**：`source` 增加 `hook`，三来源先后均可合并，DevTools 正文优先；`responseMocked` 留在扩展本地。请求和正文计数同事务保存，worker 醒来按时间索引恢复最近 400 条。桥与后台各校验固定形状、限长 JSON，页面事件只当材料。
+- **从这里读**：`chrome/src/inject/page-hook.ts` → `hook-bodies.ts`、`page-bridge.ts` → `chrome/src/background/recording-service.ts`、`recording-network.ts` → `chrome/src/shared/recording.ts`、`recording-store.ts`。omem 只改 `src/remote/import.ts` 的来源枚举，测试 `test/remote-import.test.ts`。
+- **验证入口**：新增 hook-bodies、page-bridge、page-hook-protocol、recording-network、recording-service 单元测试；浏览器验证与边界见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
+
 ---
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
