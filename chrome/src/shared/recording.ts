@@ -249,6 +249,9 @@ export function mergeRequests(first: RecordedRequest, second: RecordedRequest): 
   const visible = second.responseMocked ? second : first.responseMocked ? first : body;
   const web = second.source === "webRequest" ? second : first;
   const extra = web === first ? second : first;
+  // 请求体沿用已有 DevTools 优先规则；来源合并后用 partners 认出带过 HAR 的那一方。
+  const sentRank = (r: RecordedRequest) => r.requestBody === undefined ? 0 : (r.source === "devtools" || r.partners?.devtools !== undefined) ? 2 : 1;
+  const sent = sentRank(second) > sentRank(first) ? second : first;
   return {
     ...extra, ...web,
     id: first.id,
@@ -257,8 +260,8 @@ export function mergeRequests(first: RecordedRequest, second: RecordedRequest): 
     mimeType: visible.responseMocked ? visible.mimeType : web.mimeType || extra.mimeType,
     requestHeaders: web.requestHeaders ?? extra.requestHeaders,
     responseHeaders: web.responseHeaders ?? extra.responseHeaders,
-    requestBody: web.requestBody ?? extra.requestBody,
-    requestBodyTruncated: web.requestBody !== undefined ? web.requestBodyTruncated : extra.requestBodyTruncated,
+    requestBody: sent.requestBody,
+    requestBodyTruncated: sent.requestBodyTruncated,
     responseBody: body.responseBody,
     responseBodyTruncated: body.responseBodyTruncated,
     responseMocked: first.responseMocked || second.responseMocked || undefined,
