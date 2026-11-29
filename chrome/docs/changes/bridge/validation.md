@@ -1,5 +1,12 @@
 # 验证记录
 
+## 慢返回重定向与请求完成回归（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 513 项单测、类型和构建通过，0 失败、0 跳过。
+- **全套浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T11/完整浏览器回归.json"`：28 文件 67 项通过，0 失败、0 跳过。包括单步保存、立即及延迟 4 秒的 307/308、表单、XHR、Mock 与录制、真实 omem 的审批及 worker 恢复。
+- **慢返回断言**：保存只有一个点击，无请求预期。响应头返回前原任务没有结果；随后任务返回重定向错误，新地址零收件。同文档任务结束后手动请求正常跟随，judge 不增加。
+- **待后续验证**：评审新增的“未授权站点经 DevTools 仅补注入 MAIN 钩子”场景未包含在本轮测试中；T12 按要求下一轮先回退再重做。
+
 ## 正常收尾等待保存请求完成（2026-11-29）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 512 项单测、类型和构建通过。随后补入完成事件形状校验，`pnpm --filter omem-chrome exec vitest run src/shared/bridge-hook.test.ts --maxWorkers=2`：1 文件 3 项通过。

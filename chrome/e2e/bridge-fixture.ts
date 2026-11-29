@@ -21,7 +21,7 @@ input.addEventListener('input',()=>{if(input.value!==tracked){tracked=input.valu
 async function jsonBody(req: IncomingMessage) {
   const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk); return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
-export async function startBridgeFixture(options: { delayMs?: number } = {}) {
+export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number } = {}) {
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
   const judges: JudgeInput[] = [];
@@ -29,6 +29,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   const writes: string[] = [];
   const events: string[] = [];
   const writeResults: { path: string; taskIds: string[] }[] = [];
+  const redirectResults: { path: string; taskIds: string[] }[] = [];
   const loginVisits: string[] = [];
   const asks = new Map<string, { approved?: boolean; input: JudgeInput }>();
   const mockSet = { id: "bridge-mock", name: "测试写响应", space: "personal", revision: 1,
@@ -44,7 +45,11 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
       if (url.pathname === "/login-redirect") { res.writeHead(302, { location: origin.replace("127.0.0.1", "login.localhost") + "/external-login" }); return res.end(); }
       if (url.pathname === "/external-login") { loginVisits.push(url.pathname); return res.end("login"); }
       if (/^\/redirect\/(307|308)$/.test(url.pathname)) {
-        writes.push(url.pathname); res.writeHead(Number(url.pathname.split("/")[2]), { location: "/write/redirected" }); return res.end();
+        writes.push(url.pathname);
+        if (options.redirectDelayMs) await new Promise(r => setTimeout(r, options.redirectDelayMs));
+        if (res.destroyed) return;
+        redirectResults.push({ path: url.pathname, taskIds: [...results.keys()] });
+        res.writeHead(Number(url.pathname.split("/")[2]), { location: "/write/redirected" }); return res.end();
       }
       if (url.pathname === "/initialize") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -97,7 +102,7 @@ export async function startBridgeFixture(options: { delayMs?: number } = {}) {
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, judges, hellos, writes, writeResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, results, judges, hellos, writes, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     task(kind: BrowserTask["kind"], tabId?: number, args: Record<string, unknown> = {}, ms = 20_000) {
       const task: BrowserTask = { kind, taskId: randomUUID(), runId: "test-run", tabId, args: { origin, ...args }, expiresAt: Date.now() + ms }; queue.push(task); return task;
     }, async close() { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }

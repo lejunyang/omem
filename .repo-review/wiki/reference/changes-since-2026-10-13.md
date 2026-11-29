@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 慢返回的写重定向交回原任务（2026-11-29）
+
+从 `chrome/src/inject/page-hook.ts` 的原生发送入口与 `background/bridge-requests.ts` 读起。获准 fetch 在原任务期限内等到响应头，重定向以原请求 id、epoch 和文档关联的完成错误交回助手；不再通过当前页面任务状态报告。manual 不跟随新地址，也不暴露 Location。
+
+`bridge-redirect.e2e.test.ts` 覆盖立即及延迟 4 秒的 307/308：响应头返回前没有任务成功结果，原任务收到重定向错误，新地址零收件，无任务仍正常跟随。
+
 ## 获批请求完成后再结束助手任务（2026-11-29）
 
 从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 的收尾读起。判定后继续跟踪原请求，直到页面完成 Mock 和实际发送，再决定任务结果；正常收尾不会提前撤销许可。请求完成按原 id、任务 epoch 和 Chrome 文档核对，取消和原任务到期仍结束等待并撤销未发送请求。
