@@ -88,6 +88,24 @@ export class MockSync {
     });
   }
 
+  /**
+   * 不按站点：本人在这个连接上能读的全部集，加上这台浏览器里的本地集（管理页的列表）。
+   * 断线时退回缓存里见过的；没有连接时只有本地集。
+   */
+  async listAll(): Promise<{ sets: MockSetSummary[]; offline: boolean }> {
+    const localSets = await local.all();
+    if (!this.cache) return { sets: localSets, offline: true };
+    return this.connected(async cache => {
+      try {
+        const sets = await pages<MockSetSummary>(async after => (await this.request<{ sets: MockSetSummary[] }>("/api/mocks?" + new URLSearchParams({ after }))).sets);
+        return { sets: [...sets, ...localSets], offline: false };
+      } catch (error) {
+        if (!disconnected(error)) throw error;
+        return { sets: [...await cache.all(), ...localSets], offline: true };
+      }
+    });
+  }
+
   /** 列表已给出版本时直接复用同版详情；省略版本会向宿主取最新。 */
   async get(id: string, revision?: number): Promise<MockSet> {
     if (isLocal(id)) return localSet(id);

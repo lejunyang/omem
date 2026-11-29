@@ -1,9 +1,7 @@
-import type { MockRule } from "../shared/mock-rules.ts";
-import type { HeaderPair } from "../shared/network.ts";
 import type { MockScriptOutput } from "../shared/mock-script.ts";
 import type { BodyTap } from "./hook-bodies.ts";
 import type { HookEngine } from "./hook-mock-engine.ts";
-import { absoluteUrl, type Remember, type Candidates, type MockFor } from "./hook-request.ts";
+import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 
 interface XhrMeta {
   method: string;
@@ -14,11 +12,11 @@ interface XhrMeta {
 }
 
 /**
- * XHR 只在命中候选规则时接管：用一个内部的原生 XHR 真正发请求，拿到结果算出 Mock，
+ * XHR 只在命中 Mock 集的接口时接管：用原生 fetch 真正发请求（或直接给出变体），
  * 再在页面持有的那个 XHR 实例上覆盖 readyState / status / response 等只读属性并派发事件。
- * 没有候选规则的请求完全走原生实现。同步 XHR 不接管。
+ * 没命中的请求完全走原生实现。同步 XHR 不接管。
  */
-export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch): void {
+export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: BodyTap, engine: HookEngine, mark: Remember, nativeFetch: typeof fetch): void {
   const Xhr = window.XMLHttpRequest;
   if (typeof Xhr !== "function") return;
   const metas = new WeakMap<XMLHttpRequest, XhrMeta>();
@@ -78,7 +76,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
     }
     controllers.set(xhr, controller);
     controller.signal.addEventListener("abort", stopped, { once: true });
-    void candidatesFor(meta.url).then(async candidates => {
+    void candidatesFor(meta.url).then(async () => {
       if (controller.signal.aborted) { release(); return; }
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
@@ -107,47 +105,9 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, mockFor:
         return;
       }
       release();
-      if (!candidates.length) {
-        send.call(xhr, body);
-        return;
-      }
-      takeOver(xhr, meta, candidates, body);
+      send.call(xhr, body);
     });
   };
-
-  function takeOver(xhr: XMLHttpRequest, meta: XhrMeta, candidates: MockRule[], body?: Document | XMLHttpRequestBodyInit | null): void {
-    const inner = new Xhr();
-    inners.set(xhr, inner);
-    open.call(inner, meta.method, meta.url, true);
-    for (const [name, value] of Object.entries(meta.headers)) setRequestHeader.call(inner, name, value);
-    inner.withCredentials = xhr.withCredentials;
-    inner.timeout = xhr.timeout;
-    // 内部统一按文本取，Mock 算完后再按页面要求的 responseType 转换。
-    const forward = (type: string) => () => {
-      Object.defineProperty(xhr, "readyState", { configurable: true, get: () => 4 });
-      Object.defineProperty(xhr, "status", { configurable: true, get: () => 0 });
-      xhr.dispatchEvent(new Event("readystatechange"));
-      xhr.dispatchEvent(new ProgressEvent(type));
-      xhr.dispatchEvent(new ProgressEvent("loadend"));
-    };
-    inner.addEventListener("error", forward("error"));
-    inner.addEventListener("timeout", forward("timeout"));
-    inner.addEventListener("abort", forward("abort"));
-    inner.addEventListener("load", () => {
-      const headers = parseRawHeaders(inner.getAllResponseHeaders());
-      void mockFor(
-        candidates,
-        { method: meta.method, url: meta.url, headers: meta.headers, body: typeof body === "string" ? body : "" },
-        { status: inner.status, headers, readBody: async () => inner.responseText }
-      )
-        .catch(() => null)
-        .then((result) => {
-          meta.mocked = !!result;
-          finish(xhr, inner.statusText, inner.responseURL, result ?? { status: inner.status, headers: Object.fromEntries(headers.map((h) => [h.name, h.value])), body: inner.responseText });
-        });
-    });
-    send.call(inner, body as XMLHttpRequestBodyInit | null);
-  }
 
   function finishError(xhr: XMLHttpRequest, event: string) {
     for (const [key, value] of Object.entries({ readyState: 4, status: 0, statusText: "", response: null, responseText: "", responseURL: "" })) {
@@ -188,15 +148,4 @@ function convertBody(text: string, responseType: XMLHttpRequestResponseType, con
   if (responseType === "arraybuffer") return new TextEncoder().encode(text).buffer;
   if (responseType === "document") return new DOMParser().parseFromString(text, contentType.includes("xml") ? "application/xml" : "text/html");
   return text;
-}
-
-function parseRawHeaders(raw: string): HeaderPair[] {
-  return raw
-    .trim()
-    .split(/[\r\n]+/)
-    .filter(Boolean)
-    .map((line) => {
-      const index = line.indexOf(":");
-      return { name: line.slice(0, index).trim(), value: line.slice(index + 1).trim() };
-    });
 }
