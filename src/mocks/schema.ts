@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hostName } from "./hosts.ts";
 
 const bodyLimit = 256 * 1024;
 const contentLimit = 2 * 1024 * 1024;
@@ -30,7 +31,7 @@ const fields = z.record(z.string().min(1).max(256), z.string().max(8192));
 const match = z.strictObject({
   method: z.string().max(32).regex(/^[A-Z][A-Z0-9-]*$/),
   path,
-  host: z.string().min(1).max(253).optional(),
+  host: hostName.optional().describe("精确主机名，不含协议、端口或路径"),
   query: fields.optional(),
   body: z.array(z.strictObject({ jsonPath, equals: json })).max(64).optional(),
   operationName: z.string().max(256).regex(/^[_A-Za-z][_0-9A-Za-z]*$/).optional(),
@@ -61,7 +62,7 @@ const variants = selections.describe("接口 id → 该接口内的变体 id");
 const transition = z.strictObject({
   interface: id, variant: id, goto: id.optional(),
   remember: z.record(id, jsonPath).optional().describe("变量名 → 此次请求里的 JSON 路径"),
-});
+}).refine(on => on.goto !== undefined || Object.keys(on.remember ?? {}).length > 0, "流程触发时请指定 goto 或要记住的字段").describe("goto 或非空 remember 至少填一项");
 const state = z.strictObject({ id, variants: variants.optional(), on: z.array(transition).max(256).optional() });
 const content = z.strictObject({
   interfaces: z.array(z.strictObject({ ...sourced, match, variants: z.array(variant).max(256) })).max(1024),

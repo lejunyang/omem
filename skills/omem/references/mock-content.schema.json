@@ -30,6 +30,7 @@
                 "$ref": "#/$defs/__schema4"
               },
               "host": {
+                "description": "精确主机名，不含协议、端口或路径",
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 253
@@ -237,6 +238,7 @@
                   "maxItems": 256,
                   "type": "array",
                   "items": {
+                    "description": "goto 或非空 remember 至少填一项",
                     "type": "object",
                     "properties": {
                       "interface": {
