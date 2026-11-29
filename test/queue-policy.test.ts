@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
-import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, markDown, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueReport, sourceOf, usedOf } from "../src/agents/capacity.ts";
 import { openAcp, runAcp } from "../src/agents/acp.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { startServer } from "../src/server/http.ts";
@@ -324,6 +324,44 @@ describe("provider queue policy", () => {
       expect(downReason(app, owner)).toBeNull();
     } finally { setSandboxSupportForTests(undefined); app.db.close(); }
   }, 30_000);
+
+  it.each([false, true])("clears queue cooldown using the exact reported source key (member: %s)", async member => {
+    const app = testApp();
+    const server = await startServer(app, { port: 0, quiet: true });
+    const owner = { ...fake("custom"), source: "codex-cli" };
+    const own = { ...owner, ownAccount: { userId: "member", backend: owner.id, home: app.home, env: {}, hide: [], ro: [] } };
+    const target = member ? own : owner;
+    const counterpart = member ? owner : own;
+    const otherSource = { ...fake("codex-cli"), source: undefined, ...(member ? { ownAccount: own.ownAccount } : {}) };
+    const otherModel = { ...target, model: "m2" };
+    app.config.agents.queue = [{ profile: "codex-cli", dailyAfter: 1 }, { profile: "codex", dailyAfter: 1 }];
+    try {
+      expect(sourceOf(target)).toBe("codex-cli");
+      expect(sourceOf(otherSource)).toBe("codex");
+      for (const p of [target, counterpart, otherSource, otherModel]) {
+        noteQueueAbandoned(app, p);
+        noteFailure(app, p, "queue", "queue wait");
+      }
+      const otherReason = downReason(app, otherSource);
+      const key = `${member ? "acct:member/" : ""}codex-cli|m1`;
+      expect((await server.inject({ method: "DELETE", url: "/api/agents/quota/" + encodeURIComponent(key) })).statusCode).toBe(200);
+      expect(downReason(app, target)).toBeNull();
+      expect(outOfQuotaUntil(app, target)).toBeNull();
+      expect(queueReport(app, target)).toEqual([]);
+      expect(downReason(app, counterpart)).toBe("queue wait");
+      expect(downReason(app, otherSource)).toBe(otherReason);
+      expect(downReason(app, otherModel)).toBe("queue wait");
+      for (const p of [counterpart, otherSource, otherModel]) expect(outOfQuotaUntil(app, p)).not.toBeNull();
+      if (!member) {
+        markDown(app, target, "custom crash");
+        markDown(app, otherSource, "other crash");
+        expect((await server.inject({ method: "DELETE", url: "/api/agents/quota/" + encodeURIComponent(key) })).statusCode).toBe(200);
+        expect(downReason(app, target)).toBeNull();
+        expect(downReason(app, otherSource)).toBe("other crash");
+        expect(downReason(app, counterpart)).toBe("queue wait");
+      }
+    } finally { await server.close(); app.db.close(); }
+  });
 
   it("round-trips complete queue arrays in settings and reports/clears a model through the existing routes", async () => {
     const app = testApp();
