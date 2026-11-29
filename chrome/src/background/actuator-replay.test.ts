@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createActuatorService, type ActuatorGate } from "./actuator-service.ts";
+import { actuatorDelay, createActuatorService, type ActuatorGate } from "./actuator-service.ts";
 import type { TaskControl } from "./bridge-client.ts";
 import type { BrowserTask } from "../shared/bridge-protocol.ts";
 import { replayTaskFields } from "../shared/bridge-replay.ts";
@@ -26,7 +26,7 @@ beforeEach(() => {
   const state = { taskId: task.taskId, runId: task.runId, kind: task.kind, phase: "running" as const, index: 0, results: [], ...replayTaskFields(task) };
   control = { state, signal: new AbortController().signal, checkpoint: async () => {}, update: async patch => { Object.assign(state, patch); } };
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 test("从中间开始只执行下发步骤，每一步回报 actionDone 并复用正则预期", async () => {
   control.state.steps[0]!.expect = { urlPattern: "^https://example\\.test/orders/\\d+$", request: { method: "POST", urlPattern: "/orders/\\d+$" } };
   const output = await createActuatorService(gate).execute(task, control);
@@ -40,6 +40,61 @@ test("预期不满足时当前动作已执行，后一步不执行", async () =>
   const output = await createActuatorService(gate).execute(task, control);
   expect(output).toMatchObject({ ok: false, result: { reason: "expectation", stoppedAt: "save", text: "项目 A token=[REDACTED]", steps: [{ id: "save", ok: false, actionDone: true }] } });
   expect(invoke.mock.calls.some(([, c]) => c.kind === "step" && c.step.id === "read")).toBe(false);
+});
+test.each(["appears", "request"] as const)("%s 预期在步骤超时后批准仍成功，动作和写请求各一次", async kind => {
+  vi.useFakeTimers();
+  task.expiresAt = Date.now() + 60_000;
+  const step = control.state.steps[0]!;
+  if (kind === "request") step.timeoutMs = 1500;
+  step.expect = kind === "appears" ? { appears: { css: "#saved" } } : { request: { method: "POST", urlPattern: "/save$", status: 200 } };
+  let writes = 0; let saved = false;
+  let approval: Promise<void>;
+  invoke.mockImplementation(async (_tab, command) => {
+    if (command.kind === "step" && command.step.action === "click") {
+      control.state.phase = "pending";
+      approval = new Promise(resolve => setTimeout(() => {
+        writes++; control.state.phase = "running"; resolve();
+        setTimeout(() => { saved = true; }, 500);
+      }, 20_000));
+    }
+    return command.kind === "step" && command.step.action === "wait_for" && !saved ? { ok: false, reason: "missing" } : { ok: true };
+  });
+  vi.mocked(gate.settle).mockImplementation(async () => { if (control.state.phase === "pending") await approval; });
+  vi.mocked(gate.observed).mockImplementation(() => saved);
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(control.state.phase).toBe("pending"); expect(control.state.results).toEqual([]);
+  expect(writes).toBe(0); expect(gate.suspend).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await output).toMatchObject({ ok: true, result: { steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: true, actionDone: true }] } });
+  expect(writes).toBe(1);
+  expect(invoke.mock.calls.filter(([, command]) => command.kind === "step" && command.step.action === "click")).toHaveLength(1);
+});
+test.each(["拒绝", "任务到期"])("等待审批超过单步超时后%s仍停在当前步骤", async outcome => {
+  vi.useFakeTimers();
+  const abort = new AbortController(); control.signal = abort.signal;
+  task.expiresAt = Date.now() + (outcome === "任务到期" ? 18_000 : 60_000);
+  control.state.steps[0]!.expect = { appears: { css: "#saved" } };
+  invoke.mockImplementation(async (_tab, command) => {
+    if (command.kind === "step" && command.step.action === "click") control.state.phase = "pending";
+    return { ok: true };
+  });
+  vi.mocked(gate.settle).mockImplementation(async () => {
+    if (control.state.phase !== "pending") return;
+    await actuatorDelay(20_000, control.signal);
+    throw new Error("写请求已拒绝");
+  });
+  // 与通道客户端的总期限计时器一致，等审批不延长任务期限。
+  const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), task.expiresAt - Date.now());
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(gate.suspend).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await output).toMatchObject({ ok: false, error: outcome === "拒绝" ? "写请求已拒绝" : "浏览器任务超时", result: {
+    reason: "page_error", stoppedAt: "save", steps: [{ id: "save", ok: false, actionDone: true }]
+  } });
+  expect(invoke.mock.calls.some(([, command]) => command.kind === "step" && command.step.id === "read")).toBe(false);
+  clearTimeout(timer);
 });
 test.each(["missing", "ambiguous", "page"])("执行器 %s 失败时交回当前步骤，动作没有成功", async reason => {
   invoke.mockImplementation(async (_tab, command) => command.kind === "step" ? { ok: false, reason, error: "页面失败",

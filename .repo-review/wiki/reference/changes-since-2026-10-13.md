@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 回放等审批不占单步预期时间（2026-11-30）
+
+从 `chrome/src/background/actuator-service.ts` 的预期检查读起。写请求进入 pending 后，沿用请求闸等待审批；批准并完成请求收尾后，重新计算单步预期期限，任务总期限不延长。本人在默认 15 秒之后才批准时，原请求仍只发送一次，随后核对 expect 并继续回放。拒绝或任务到期仍交回当前步骤失败。
+
+`chrome/src/background/actuator-replay.test.ts` 覆盖元素、请求预期的延迟批准、晚拒绝和总期限。`chrome/e2e/bridge-replay-command.ts` 在假服务上延后 20 秒批准，核对 pending 现场、零提前发送及最终成功。消息、权限和恢复协议沿用现有约定。
+
 ## Chrome 扩展接入技能回放（2026-11-30）
 
 从 `chrome/src/shared/bridge-replay.ts`、`background/actuator-service.ts` 和 `background/bridge-gate.ts` 读起。扩展声明 bridge-v1:replay，复用步骤执行器执行宿主下发的后半段。逐步结果带 actionDone，预期按宿主正则核对。定位失败、歧义、登录和预期失败交回停止位置与遮盖的页面摘要。

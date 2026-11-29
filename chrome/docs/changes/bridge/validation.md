@@ -1,5 +1,14 @@
 # 验证记录
 
+## 回放等待审批与单步期限（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、78 文件 566 项单测及构建通过，零失败、零跳过。
+- **延迟审批**：`pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts --maxWorkers=2`：12 项通过，零失败、零跳过。元素预期使用默认 15 秒，请求预期使用 1.5 秒；20 秒后批准均成功，动作与写请求各一次。晚拒绝和任务总期限到期均停在当前步骤，后一步不执行。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主回归**：`npx vitest run test/browser-replay-extension.test.ts test/browser-replay.test.ts test/browser-replay-presence.test.ts test/browser-replay-rule-order.test.ts test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/宿主相关回归.json"`：12 文件 134 项通过，零失败、零跳过。
+- **完整浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/扩展完整回归.json"`：32 文件 97 项一次通过，耗时 523 秒，零失败、零跳过。回放 pending-allow 在待审批 20 秒后才答，批准前原任务保持 pending、零发送和零最终结果；批准后只发送一次，元素与请求预期均通过，后续步骤成功。真实 omem 的技能批准、逐次审批、临场接手与 from 续放保持通过。
+- **边界**：审批等待仍受任务 expiresAt 约束；消息、扩展权限与 worker 恢复约定沿用原实现。根目录全量测试按交办要求未跑；真实账号、日常 Chrome 和 Windows 真机未验。
+
 ## 扩展技能回放的接线（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、78 文件 562 项单测及构建通过，零失败、零跳过。覆盖回放解析、from、失败现场、步骤账本、旧日志与数字键日志、后台中断与结果重传；现场读取在注入前拒绝名单外页面，恢复摘要也按不可信回包遮盖并限长。
