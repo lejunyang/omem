@@ -17,6 +17,7 @@ test("授权页从首段脚本记录报错，开关控制 console，两类记录
   expect(startup).toEqual(expect.arrayContaining([
     expect.objectContaining({ type: "error", message: expect.stringContaining("startup"), file: expect.stringContaining("diagnostic-fixture.html") }),
     expect.objectContaining({ type: "unhandledrejection", message: "rejected", stack: expect.stringContaining("diagnostic-fixture.html") }),
+    expect.objectContaining({ type: "resource", file: expect.stringContaining("missing-diagnostic.css") }),
     expect.objectContaining({ type: "resource", file: expect.stringContaining("missing-diagnostic.js") }),
     expect.objectContaining({ type: "resource", file: expect.stringContaining("missing-diagnostic.png") })
   ]));
@@ -31,6 +32,8 @@ test("授权页从首段脚本记录报错，开关控制 console，两类记录
   const last = errors.at(-1)!;
   expect(last.type).toBe("console.warn");
   expect(last.message).toHaveLength(2048);
+  expect(last.message).toContain("<button> 参数中的异常");
+  expect(last.message).not.toContain("节点正文");
   expect(last.message).toContain("id: 42");
   expect(last.message).toContain("[Getter]");
   expect(last.message).toContain("10 ");
