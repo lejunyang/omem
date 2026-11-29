@@ -27,7 +27,7 @@
 - `judge`：`code`（只看条件）、`ai`（只交给模型）、`code+ai`（条件先筛，命中的再请模型确认）。条件为空时只能是 `ai`。
 - `judgeWith`：模型判断（含“模型判断”这一步）用哪个：`decision`（默认，有决策模型时用它，只给是 / 否和概率）或 `general`（通用模型，写理由）。见 [ai-models.md](ai-models.md)。
 - `actions`：按顺序执行。
-- `enabled`：助理替本人建的规则默认不启用；会话中保存后，在回复之后展示启用确认卡片，点击立即启用，也可在规则页启用。
+- `enabled`：本人在扩展里登记盯住任务时，宿主直接启用对应规则。助理替本人建的规则默认不启用；会话中保存后，在回复之后展示启用确认卡片，点击立即启用，也可在规则页启用。
 
 ### 条件
 
@@ -40,6 +40,8 @@
 ```
 
 字段：`chat.id`、`chat.name`、`chat.kind`（group / p2p）、`chat.bots`（群里的机器人名字，第一次用到时用本人的 lark-cli 读成员，缓存一天）、`chat.hasOwnBot`（群里有没有 omem 自己的机器人，按 `lark.appId` 比对成员的应用 id，不看名字；机器人收到的消息直接算有；读不到成员时视为未知，is true / is false 都不成立）、`sender.name`、`sender.email`、`sender.kind`（owner / user / bot）、`message.text`、`message.type`（text / post / interactive（卡片）/ image / file…）、`message.mentionsOwner`、`message.mentionsBot`、`message.inTopic`、`message.cardTitle`。运算：`equals`、`contains`、`startsWith`、`endsWith`、`matches`（正则）、`in`（列表）、`is`（布尔）、`gte` / `lte`（比数字，用于在会人数和会邀人数）。组合：`all`、`any`、`not`。会议规则只用会议字段：`meeting.title`、`meeting.no`、`meeting.participants`（名字列表，`contains` / `in` 判断某人在不在）、`meeting.participantCount`、`meeting.host`。文档变化规则只用文档和变化的字段：`doc.title`、`doc.type`（docx / sheet / bitable）、`doc.url`、`doc.location`（知识库和目录）、`doc.space`、`change.kind`（edit / comment / record / field）、`change.text`、`change.added`、`change.sheet` / `change.row`（电子表格的工作表名和行号）、`change.recordId` / `change.tableId`（多维表格记录）、`change.action`（added / edited / deleted）、`change.editor`、`change.editorEmail`、`change.editorId`（修改人在机器人这边的 open_id，可用于 @）、`change.byOwner`（修改人只有本人；不知道修改人时不成立）、`change.mentions`、`change.mentionsOwner`、`change.mentionsBot`。对象状态变化规则只用对象的字段：`object.kind`（全名，如 `github:pull-request`）、`object.title`、`object.status`（新状态的标识，如 `merged`）、`object.from`（原来的状态）、`object.link`、`object.items`（关联事项的标题）、`object.change`（`status` 状态变了 / `updated` 有更新）、`object.note`（插件给的“这次变了什么”）。omem 内部事件的规则只用 `omem.*` 字段：`omem.type`、`omem.title`、`omem.kind`（运行类型 / 事项类型 / 信号 kind）、`omem.profile`、`omem.space`、`omem.via`、`omem.status`、`omem.from`、`omem.item`、`omem.flow`、`omem.stage`、`omem.repo`、`omem.branch`、`omem.text`、`omem.plugin`、`omem.newFindings`、`omem.fixed`、`omem.still`（后三个用 `gte` / `lte` 比数）。
+
+网页盯住事件另有 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`。新旧文字是外来材料；`omem.watchId equals` 按大小写精确匹配任务 id。
 
 `chat.id` 的值写 `current`（`in` 列表里也行）表示“这个群”：助理在飞书会话里用 `save_rule` 保存时换成这个会话的群 id，不在飞书会话里保存会被拒绝。
 
@@ -118,10 +120,11 @@
 | `ask.answered` / `ask.expired` | 提问被回答 / 撤回或失效 | 问题、回答、事项 |
 | `item.created` / `item.status` | 新建事项 / 事项状态变了 | 类型、新旧状态、空间 |
 | `flow.stage` | 流程阶段的状态变了（`doing`、`waiting-owner`（做着但在等本人）、`blocked`、`done`、`skipped`……） | 流程、阶段、新旧状态、事项、说明 |
+| `browser.watch.changed` | 扩展上报盯住区域的新旧内容 | `id` / `watchId`、`title` / `label`、`url`、`condition`、`oldText`、`newText`、`space`；新旧文字作为外来材料，默认 `code+ai` 按 id 筛后判断 |
 | `plugin.signal` | 插件 `ctx.emit` 记了信号（`plugin.<id>.<kind>`，含回调返回的 `emit`） | 插件、kind、keys 和 payload（外部材料） |
 
 - **防循环**：一条规则自己起的运行（`trigger.source` 或 `input.rule` 是它）结束时不会再叫醒它；“omem 里发生的事”规则起的运行和它做的事（建的事项、推进的阶段）不叫醒任何这种规则，避免两条规则互相叫醒。别的规则（消息、定时……）起的运行照常算。
-- **去重**：同一子类型、同一对象、同一状态十分钟内只交一次（进程内记着）；事件键 `omem:<子类型>:<对象 id>:<状态>:<时间>`。没有启用的这种规则时什么也不组装。
+- **去重**：同一子类型、同一对象、同一状态十分钟内只交一次（进程内记着）；事件键 `omem:<子类型>:<对象 id>:<状态>:<时间>`。没有启用的这种规则时什么也不组装。网页盯住事件以新文字的 SHA-256 作为去重状态，使用接收的 `eventId` 作为事件键；模型判断收到完整新旧文字各最多 8000 字符，通知和触发日志各截到 1500 字符。
 - **范围**：规则选了所属空间时只看这个空间里的事（事件带空间时）；只看 `omemTypes` 里选了的子类型，保存时至少选一种。
 - **动作**：和文档变化规则一样没有群——只能交给 Agent（不开话题、不静默排查）、通知本人、延时、模型判断、执行脚本；Agent 要回复时先选“发到”的会话；没有指定执行空间时在事件的空间里查资料。不写条件、按条件判断时，选的子类型就是全部条件。
 - **规则页**：触发选“omem 里发生的事”，勾“哪些事”（来自 `GET /api/rule-options` 的 `omemTypes`），条件下拉只有 omem 的字段。
@@ -130,8 +133,10 @@
 
 交给 Agent 的动作默认开启“处理中再次触发时并入同一会话”（`merge`）。同规则、同群的运行共用串行队列。开启后可选：
 
-- **合并回复**（`mergeReply: "combined"`，默认）：新触发合并到排队中的运行；当前轮下一次调用工具时拿走这些触发，继续调查，原因相同的可以一起下结论。若当前轮先结束，排队运行续用它的 Agent 会话，带上后续触发的摘要。
+- **合并回复**（`mergeReply: "combined"`，默认）：新触发合并到排队中的运行；当前轮下一次调用工具时拿走这些触发，继续调查，原因相同的可以一起下结论。若当前轮先结束，排队运行续用它的 Agent 会话，带上后续触发的事件材料。
 - **每次触发分别回复**（`mergeReply: "separate"`）：每次触发各排一轮，依次续用前一轮的 Agent 会话。当前轮不会拿走或取消后面的触发。每轮保留本次完整事件、任务要求和回复位置，分别完成任务中的操作、核对状态并答复；前面的调查可以复用，同因不能代替逐条处理。直接回复时，回答回复本次消息；草稿、只告诉我和静默排查仍沿用各自的投递方式。
+
+触发记录分别保存展示摘要和助手事件材料：摘要最多 600 字符；事件材料沿用新建任务的呈现方式。排队启动、分别回复与运行中追加统一读取事件材料，保留换行。网页盯住变化的新旧文字各最多 8000 字符，仍标为外来材料。升级前已排队的旧记录只有摘要时继续读取摘要。
 
 关掉 `merge` 时，每次触发使用独立运行和会话，可以并行。`mergeReply` 不生效。各群仍相互独立，权限、执行空间和 AI 按原规则限定；前一轮失败或执行设置不兼容时，新一轮使用新 Agent 会话处理本次完整任务。
 

@@ -55,6 +55,7 @@ import { registerArtifactRoutes } from "./artifact-http.ts";
 import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerSiteRoutes } from "../mocks/sites.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
+import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
 import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
@@ -1096,6 +1097,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   }
 
   // ------------------------------------------------------------------- search
+  server.get("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.query)));
   server.post("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.body)));
   // An id pasted into search (the run id under a Feishu answer, src:/mem:/msg:, an item…): what it names.
   server.get("/api/lookup", async (req) => {
@@ -2149,6 +2151,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerDesignRoutes(server, app, who);
   registerMockRoutes(server, app, who);
   registerBrowserBridge(server, app);
+  registerBrowserWatchRoutes(server, app, who);
   registerSiteRoutes(server, app, who);
   registerMockAssistRoute(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).
