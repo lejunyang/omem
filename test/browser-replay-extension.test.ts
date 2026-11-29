@@ -21,6 +21,10 @@ it("扩展 pending 进度与 worker 中断结果都通过宿主的连续前缀�
   const s = state(); s.index = 1; s.results = [{ id: "save", ok: true, actionDone: true }];
   expect(() => normalizeReplayResult(task, { ok: false, result: { ...replayProgress(s, "项目 A"), reason: "pending" } })).not.toThrow();
   expect(() => normalizeReplayResult(task, interruptedReplay(s))).not.toThrow();
+  s.index = 0; s.actionDone = true;
+  expect(normalizeReplayResult(task, interruptedReplay(s)).result).toMatchObject({ stoppedAt: "read", steps: [
+    { id: "save", ok: true, actionDone: true }, { id: "read", ok: false, actionDone: false }
+  ] });
   s.results.push({ id: "read", ok: true, actionDone: true });
   expect(() => normalizeReplayResult(task, interruptedReplay(s))).not.toThrow();
 });
@@ -29,4 +33,12 @@ it("超大提取结果仍能逐步交给宿主核对", () => {
     { id: "save", ok: true, actionDone: true, data: { text: "字".repeat(100_000) } }, { id: "read", ok: true, actionDone: true, data: null }
   ] } });
   expect(normalizeReplayResult(task, result).result?.steps).toHaveLength(2);
+});
+it("200 个长步骤 id 和需转义的提取值在宿主归一化后仍低于结构预算", () => {
+  const steps = Array.from({ length: 200 }, (_, i) => ({ id: "字".repeat(120) + i, action: "extract" }));
+  const packet = { ...task, args: { ...task.args, steps, startStep: 1, totalSteps: 200, from: steps[0].id } };
+  const result = limitReplayResult({ ok: true, result: { steps: steps.map(s => ({ id: s.id, ok: true, actionDone: true, data: "\\\"".repeat(3000) })) } });
+  const normalized = normalizeReplayResult(packet, result);
+  expect(normalized.result?.steps).toHaveLength(200);
+  expect(Buffer.byteLength(JSON.stringify(normalized.result))).toBeLessThan(200_000);
 });
