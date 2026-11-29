@@ -17,6 +17,7 @@ import {
 import type { NetworkRecord } from "../shared/network";
 import { FILTER_FIELD_OPTIONS } from "./panel-options";
 import type { AppendMode } from "./panel-types";
+import { confirmDialog } from "../shared/ui/dialog";
 import { loadFilterPresetsFromStorage, persistFilterPresetsToStorage } from "./persistent-state";
 
 export function useFilterManager(input: {
@@ -126,7 +127,8 @@ export function useFilterManager(input: {
       input.message.value = "请先选择要删除的筛选方案。";
       return;
     }
-    if (!window.confirm(`确定删除筛选方案“${preset.name}”吗？`)) {
+    // 用扩展自己的确认框（shared/ui/dialog.ts），不用 window.confirm：DevTools 面板里原生对话框会挡住整个 DevTools。
+    if (!(await confirmDialog(`删除筛选方案“${preset.name}”？`, { message: "删掉以后不能恢复。", okText: "删除", danger: true }))) {
       return;
     }
 

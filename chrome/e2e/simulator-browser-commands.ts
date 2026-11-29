@@ -143,10 +143,14 @@ const runUiLayoutScenario: BrowserCommand<[string], { panelFits: boolean; popupF
     await page.screenshot({ scale: "css", path: "e2e/__screenshots__/panel-device-narrow.png" });
     const worker = context.serviceWorkers()[0];
     const extensionId = new URL(worker.url()).host;
-    await page.setViewportSize({ width: 760, height: 600 });
+    // popup 宽 360（设计说明第 2 节），高不超过 Chrome 给 popup 的上限 600
+    await page.setViewportSize({ width: 360, height: 600 });
     await page.goto(`chrome-extension://${extensionId}/popup.html`);
-    await page.getByTestId("popup-tab-device-emulation").click();
-    const popupFits = await page.evaluate(() => document.querySelector(".popup-app")!.getBoundingClientRect().height <= 600);
+    await page.getByTestId("popup-device").waitFor();
+    const popupFits = await page.evaluate(() => {
+      const box = document.querySelector(".popup")!.getBoundingClientRect();
+      return box.height <= 600 && box.width <= 360 && document.documentElement.scrollWidth <= 360;
+    });
     await page.waitForTimeout(200);
     await page.screenshot({ scale: "css", path: "e2e/__screenshots__/popup-device.png" });
     if (errors.length) throw new Error(errors.join("\n"));

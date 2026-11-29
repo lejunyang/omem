@@ -321,3 +321,9 @@
 - **共用钩子回归**：同一浏览器执行 `node chrome/scripts/run-e2e.mjs e2e/popup-mock.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/user-state-login.e2e.test.ts e2e/popup-user-state.e2e.test.ts` 一次：5 文件、17 项通过，0 失败、0 跳过；各文件依次为 5、3、3、3、3 项。
 - **驱动类型检查**：在 `chrome/` 下执行 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts e2e/record-browser-commands.ts`，通过。
 - **产物与边界**：每次报告和日志在 `T2/record-01` 至 `record-10`（`.json` / `.log`），另有连续十次汇总、录制响应体样本、共用钩子报告与最终扩展检查日志。Windows、真实站点和高并发性能压测未跑。4 MiB 是采集读取的预留预算；XHR 不额外复制正文，浏览器自身响应缓冲及单个流 chunk 的分配由浏览器管理。
+
+## 2026-11-29 popup 重写、DevTools 面板的新外壳
+
+- 改动：popup 只剩状态和开关；Mock 的编辑、登录态档案、设备模拟的细项都在 DevTools 面板（左栏导航）。新增 storage 键 `omem.popup.mockPausedGroups`（local，popup 的 Mock 总开关关掉时记下开着的组，打开时只恢复这几组；读的时候只认字符串数组，数字键对象也认，没有记录或记的组都删了时打开全部组，单元测试 `src/popup/mock-switch.test.ts`）。popup 只读「这一页」的缓存 `omem.here.cache`（session），不写。
+- e2e：`popup.e2e.test.ts`（总开关关了再开、登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
+- 边界：面板 e2e 不是真实停靠的 DevTools 窗口（被检查页面是替身里的 `https://example.com/`），popup 也是在普通标签页里打开、截图脚本和 e2e 把“当前标签页”指到测试页上。真实 DevTools 和真实 popup 弹窗待真机看。
