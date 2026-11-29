@@ -5,12 +5,12 @@ import { builtinGroups, type AiGroup, type Policy } from "../core/ai-policy-sche
 import { HttpError } from "../core/util.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { backendAvailable } from "./availability.ts";
-import { downReason, excluded, hasRoom } from "./capacity.ts";
+import { downReason, excluded, hasRoom, limitOf, usedOf } from "./capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "./backend-names.ts";
 import { pairedIn } from "../core/peers.ts";
 import { cachedProbe } from "./probe.ts";
 import { modelFamily } from "./families.ts";
-import { quotaAvoid } from "./quota.ts";
+import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -61,21 +61,39 @@ function effectivePick(item: PickAI, base: AgentProfile | undefined): PickAI {
   };
 }
 
-export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[]) {
+/**
+ * A group's items in the order to try them now: usable ones first, then those that are full, out of
+ * their hours, nearly spent or just broke down, then the unusable. An item marked `quota: ok` is usable
+ * only while its account's quota is known and not under pressure, and then before the others. `spread`: among items equally usable,
+ * the one with the most free slots goes first (ties keep the owner's order), so busy ones hand over to the others.
+ */
+export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false) {
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
-  return items.flatMap(item => {
+  const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
+  return items.flatMap((item, index) => {
     const base = profiles.find(p => p.id === item.profile);
     if (!base) return [];
     const { model, effort } = effectivePick(item, base);
     const p = { ...base, model, effort };
-    const available = backendAvailable(p, app.home) && !excluded(app, p);
+    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.reason; })();
+    const available = ample && backendAvailable(p, app.home) && !excluded(app, p);
     const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p) || !!downReason(app, p);
-    return [{ p, item, available, rank: available ? Number(delayed) : 2 }];
-  }).sort((a, b) => a.rank - b.rank);
+    return [{ p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index }];
+  }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
+}
+/**
+ * A role set to run on a group (`agents.roleGroups`): the group's items in the order to try them now,
+ * the usable ones only; empty when the role has none or none is usable (the role's own backend then).
+ */
+export function roleGroupProfiles(app: App, role: string): AgentProfile[] {
+  const id = app.config.agents.roleGroups?.[role];
+  if (!id) return [];
+  const group = app.config.agents.groups.find(g => g.id === id);
+  return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread).filter(x => x.available).map(x => x.p);
 }
 export function groupPick(app: App, id: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean): PickAI | undefined {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
-  const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config)).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
+  const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
   return found && pickOf(found.p);
 }
 export type PolicyScope = {
@@ -122,7 +140,8 @@ export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): strin
 export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false) {
   if (!scope || (!scope.use.length && !scope.deny.length)) return options;
   const catalog = allProfiles(app.config);
-  const ordered = scope.groups.flatMap(g => profilesFor(app, g.items, catalog).filter(x => x.available).map(x => x.p));
+  const spreads = (id: string) => !!app.config.agents.groups.find(g => g.id === id)?.spread;
+  const ordered = scope.groups.flatMap(g => profilesFor(app, g.items, catalog, spreads(g.id)).filter(x => x.available).map(x => x.p));
   const available = (p: AgentProfile) => backendAvailable(p, app.home) && !excluded(app, p);
   const needAlternative = includeOther && !scope.use.length && !options.some(p => !policyReason(scope, p) && available(p));
   const rest = needAlternative ? catalog.filter(available) : [];

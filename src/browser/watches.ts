@@ -9,6 +9,7 @@ import { redactUrl } from "../remote/redact.ts";
 import { normalizeBrowserUrl } from "../search/browser-url.ts";
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
 import type { OmemFacts } from "../rules/types.ts";
+import type { BrowserWatchResult } from "./watch-results.ts";
 
 const urlSchema = z.string().min(1).max(2000).refine(v => normalizeBrowserUrl(v) !== null, "地址必须是 http(s) URL").transform(redactUrl);
 const fields = {
@@ -40,11 +41,13 @@ type Row = {
   interval_minutes: number; when_closed: "open_background" | "skip"; baseline_text: string; rule_id: string;
   state: "ok" | "missing" | "invalid"; paused: number; last_checked_at: string | null; last_changed_at: string | null;
   created_at: string; updated_at: string;
+  last_result: string | null;
 };
 export type BrowserWatch = {
   id: string; url: string; label: string; locator: z.output<typeof watchSchema>["locator"]; condition: string;
   intervalMinutes: number; whenClosed: Row["when_closed"]; baselineText: string; space: string; ruleId: string;
   state: WatchState; paused: boolean; lastCheckedAt: string | null; lastChangedAt: string | null;
+  lastResult: BrowserWatchResult | null;
 };
 function requireOwner(app: App, user: string) {
   if (user !== OWNER || !isOwner(app, user)) throw new HttpError(403, "只有本人可以盯住网页内容");
@@ -97,7 +100,7 @@ export function saveBrowserWatch(app: App, user: string, value: unknown) {
   });
 }
 const columns = `w.id,w.url,w.label,w.locator,w.condition,w.interval_minutes,w.when_closed,substr(w.baseline_text,1,200) baseline_text,
-  w.space_id,w.rule_id,w.paused,w.last_checked_at,w.last_changed_at,
+  w.space_id,w.rule_id,w.paused,w.last_checked_at,w.last_changed_at,w.last_result,
   case when coalesce(r.enabled,0)=0 then 'rule_stopped' else w.state end state`;
 export function listBrowserWatches(app: App, user: string, url?: string): BrowserWatch[] {
   requireOwner(app, user);
@@ -110,6 +113,7 @@ export function listBrowserWatches(app: App, user: string, url?: string): Browse
       id: row.id, url: row.url, label: row.label, locator: JSON.parse(row.locator), condition: row.condition,
       intervalMinutes: row.interval_minutes, whenClosed: row.when_closed, baselineText: row.baseline_text, space: row.space_id,
       ruleId: row.rule_id, state: row.state, paused: !!row.paused, lastCheckedAt: row.last_checked_at, lastChangedAt: row.last_changed_at,
+      lastResult: row.last_result === null ? null : JSON.parse(row.last_result),
     }));
 }
 export function patchBrowserWatch(app: App, user: string, id: string, value: unknown) {
@@ -143,8 +147,9 @@ export function changedBrowserWatch(app: App, user: string, id: string, value: u
   const row = rowOf(app, user, id);
   const input = parseWatch(watchChangedSchema, value);
   if (normalizeBrowserUrl(input.url) !== normalizeBrowserUrl(row.url)) throw new HttpError(400, "变化的地址与盯住任务不一致，请先更新任务地址");
-  run(app.db, "update browser_watches set baseline_text=?,last_changed_at=?,updated_at=? where user_id=? and id=?", input.newText, input.at, now(), user, id);
   const eventId = newId("event");
+  run(app.db, "update browser_watches set baseline_text=?,last_changed_at=?,last_event_id=?,last_result=null,updated_at=? where user_id=? and id=?",
+    input.newText, input.at, eventId, now(), user, id);
   const facts: OmemFacts = { type: "browser.watch.changed", id, watchId: id, title: row.label, label: row.label, url: input.url,
     condition: row.condition, oldText: input.oldText, newText: input.newText, space: row.space_id };
   app.emit({ type: "omem", event: facts, at: input.at, eventId });
