@@ -4,23 +4,19 @@ import type { ToolContext } from "../agents/tools.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
+import { actuatorStep } from "./browser-steps.ts";
+import { BROWSER_STEPS_FILE, validateBrowserSteps } from "./browser-steps.ts";
+import { replayArguments, replayInputs } from "./browser-replay.ts";
+import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../agents/specs.ts";
+import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
+import { HttpError } from "../core/util.ts";
+export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
 
 const tabId = z.number().int().nonnegative();
 export const browserOrigin = z.object({ id: browserId, tabId, url: webUrl.transform(redactUrl), title: z.string().max(500) });
 export type BrowserOrigin = z.output<typeof browserOrigin>;
 const target = { browserId: browserId.optional(), tabId: tabId.optional(), url: webUrl.optional() };
-const locator = z.object({ role: z.string().optional(), name: z.string().optional(), text: z.string().optional(), css: z.string().optional() }).strict();
 const selectors = z.record(z.string(), z.string().min(1).max(2048));
-export const actuatorStep = z.object({
-  id: z.string().min(1).max(128), description: z.string().max(500),
-  action: z.enum(["navigate", "open_tab", "close_tab", "click", "fill", "press_key", "select_option", "wait_for", "extract"]),
-  tab: z.union([z.enum(["current", "new_active", "new_background"]), z.object({ tabId })]).optional(),
-  locator: locator.optional(), value: z.string().max(60_000).optional(), extract: selectors.optional(),
-  expect: z.object({ urlPattern: z.string().optional(), appears: locator.optional(),
-    request: z.object({ method: z.string(), urlPattern: z.string(), status: z.number().int().optional() }).optional() }).optional(),
-  timeoutMs: z.number().int().positive().max(600_000).optional(),
-}).strict();
-export type ActuatorStep = z.output<typeof actuatorStep>;
 const readSchema = z.object({ ...target, start: z.number().int().nonnegative().default(0), limit: z.number().int().positive().max(200_000).default(20_000),
   selectors: selectors.optional(), screenshot: z.boolean().default(false) });
 const actSchema = z.object({ ...target, steps: z.array(actuatorStep).min(1).max(100) });
@@ -67,8 +63,9 @@ export const tabsTool = {
   },
 };
 
-type Args = z.output<typeof readSchema> | z.output<typeof actSchema> | z.output<typeof fetchSchema>;
-async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: Args) {
+type Args = z.output<typeof readSchema> | z.output<typeof actSchema> | z.output<typeof fetchSchema> |
+  (ReturnType<typeof replayArguments> & { skill: string; browserId?: string; tabId?: number; url?: string });
+async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "replay", args: Args) {
   const bridge = browserBridge(ctx.app);
   const browsers = bridge.list();
   if (!browsers.length) return offlineMessage;
@@ -93,6 +90,7 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: A
   if (!targetUrl) return "标签页已关闭或站点不在名单里，请本人允许站点后重新调用 browser_tabs";
   const page = new URL(targetUrl);
   if (!allowed(b, page)) return siteHint;
+  if ("site" in params && params.startStep === 1 && page.hostname !== params.site) return `请用 browser_tabs 选择 ${params.site} 上的起始标签页`;
   if ("steps" in params) {
     let base = page;
     for (const step of params.steps) {
@@ -105,7 +103,8 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: A
     }
   }
   if ("path" in params && URL.parse(params.path, page)?.origin !== page.origin) return "browser_fetch 只接受当前页面的同源路径";
-  const reply = await bridge.send(ctx, id, kind, { ...params, origin: page.origin }, targetTab, deadline);
+  const { skill, ...taskParams } = "skill" in params ? params : { ...params, skill: undefined };
+  const reply = await bridge.send(ctx, id, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
   return material(ctx, reply, deadline);
 }
 export const readTool = { name: "browser_read", description: "读取标签页正文、选择器字段或可视区截图。", schema: readSchema,
@@ -114,6 +113,23 @@ export const actTool = { name: "browser_act", description: "在标签页依次�
   handler: (ctx: ToolContext, a: z.output<typeof actSchema>) => perform(ctx, "act", a) };
 export const fetchTool = { name: "browser_fetch", description: "在已允许站点的页面里发送同源请求，使用页面自己的登录。", write: true, schema: fetchSchema,
   handler: (ctx: ToolContext, a: z.output<typeof fetchSchema>) => perform(ctx, "fetch", a) };
+
+const replaySchema = z.object({ skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), inputs: replayInputs,
+  tab: tabId.optional(), from: z.string().min(1).max(128).optional(), browser: browserId.optional() });
+export const replayTool = {
+  name: "browser_replay", description: "回放技能的固定浏览器步骤，对不上时交回现场；from 按步骤 id 续放。", write: true,
+  schema: replaySchema,
+  async handler(ctx: ToolContext, a: z.infer<typeof replaySchema>) {
+    if (ctx.boardAccess && skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces).has(a.skill)) throw new HttpError(404, `没有名为 ${a.skill} 的技能`);
+    const skill = readSkill(ctx.app, a.skill);
+    if (skill.status !== "active" || !skillEnabled(loadSkillGroups(ctx.app), a.skill)) throw new HttpError(400, "请本人先启用这个技能");
+    if (!skillUsable(ctx.app, skill)) throw new HttpError(400, "这个技能所需的能力还没配置，请先读技能的前提");
+    if (!skill.files.includes(BROWSER_STEPS_FILE)) throw new HttpError(400, "技能没有固定浏览器步骤，请 read_skill 后用 browser_act 执行");
+    const data = validateBrowserSteps(readSkillFile(ctx.app, a.skill, BROWSER_STEPS_FILE));
+    const params = replayArguments(data, a.inputs, a.from);
+    return perform(ctx, "replay", { ...params, skill: a.skill, browserId: a.browser, tabId: a.tab });
+  },
+};
 
 export const waitTool = {
   name: "browser_wait", description: "等待本轮已挂起的浏览器任务，领取最终响应或步骤结果。",
