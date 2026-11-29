@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
-import { endpoints, example, isWrite, noiseNote, type Endpoint } from "./requests.ts";
+import type { ParameterSource } from "./correlate.ts";
+import { readRecordingEvidence, type RecordingEndpoint, type RecordingEvidence } from "./recording-evidence.ts";
+import { endpoints, isWrite, noiseNote } from "./requests.ts";
 
 /**
  * Recordings made in remote sessions (docs/v2/remote.md): what someone did in a browser page or a
@@ -164,11 +166,12 @@ function replayLine(s: any, i: number): string {
 }
 
 /** What read_recording shows: the summary, steps, requests, or the walkthrough aad wrote. */
-export function readRecording(app: App, id: string, userId: string, o: { part?: "summary" | "steps" | "requests" | "replay"; from?: number; limit?: number; filter?: string; bodies?: boolean; noise?: boolean }) {
+export async function readRecording(app: App, id: string, userId: string, o: { part?: "summary" | "steps" | "requests" | "replay"; from?: number; limit?: number; filter?: string; bodies?: boolean; noise?: boolean }) {
   const r = getRecording(app, id, userId);
   const part = o.part ?? "summary";
   const limit = Math.min(Math.max(o.limit ?? 30, 1), 100);
   const from = Math.max(o.from ?? 1, 1);
+  const evidence = r.kind === "browser" && part !== "replay" ? await readRecordingEvidence(r.dir, r.status !== "recording") : null;
   if (part === "summary") {
     const s = r.summary;
     const walkthrough = existsSync(join(r.dir, "walkthrough.md")) ? readFileSync(join(r.dir, "walkthrough.md"), "utf8") : "";
@@ -183,7 +186,7 @@ export function readRecording(app: App, id: string, userId: string, o: { part?: 
       ext
         ? `动作 ${s.actions ?? 0} 个，本人加的标记 ${s.marks ?? 0} 处，请求 ${s.requests ?? 0} 个（带响应体的 ${s.responseBodies ?? 0} 个），截图 ${s.screenshots ?? 0} 张`
         : `动作 ${s.actions ?? 0} 个，可回放 ${s.replayable ?? 0} 步，跳过 ${s.skipped ?? 0} 个，请求 ${s.requests ?? 0} 个，截图 ${s.screenshots ?? 0} 张${s.workflow ? "；有 workflow.yaml" : ""}`,
-      ext ? "本人在自己的 Chrome 里用 omem 扩展录的：标记是本人说明那里看的是什么；没有可回放的步骤。" + (s.requests && !s.responseBodies ? "录的时候没开扩展的 DevTools 面板，请求只有地址、状态、请求头和请求体，没有响应体。" : "") : "",
+      ext ? "本人在自己的 Chrome 里用 omem 扩展录的：标记是本人说明那里看的是什么；没有可回放的步骤。" + (s.requests && !s.responseBodies ? "这次录制的请求里没有响应体。" : "") : "",
       r.skill ? `已整理成技能：${r.skill}` : "",
       walkthrough
         ? `\n## aad 写的操作说明\n\n${truncate(walkthrough, 12_000)}`
@@ -192,9 +195,9 @@ export function readRecording(app: App, id: string, userId: string, o: { part?: 
           : recorded.length
             ? `\n## 步骤\n\n${recorded.slice(0, 60).map((x) => stepLine(x, r.dir)).join("\n")}${recorded.length > 60 ? `\n……共 ${recorded.length} 步，part=steps from=61 接着看` : ""}`
             : "",
-      apiOverview(r.dir),
+      evidence ? apiOverview(evidence) : "",
       replay?.skipped?.length ? `\n## 没能成为步骤的操作\n\n${replay.skipped.slice(0, 20).map((x: any) => `- ${x.reason ?? ""}${x.summary ? `：${typeof x.summary === "string" ? x.summary : JSON.stringify(x.summary)}` : ""}`).join("\n")}` : "",
-      "\n录制时可能有试错和多余的操作：按要做的事挑出真正完成它的那几步和接口。part=steps 看每一步（带引起的变化和请求），part=requests 看接口（bodies=true 带请求体和响应体），part=replay 看可回放的步骤。",
+      "\n录制时可能有试错和多余的操作：按要做的事挑出真正完成它的那几步和接口。part=steps 看每一步（带引起的变化和请求），part=requests 看接口和字段来源（bodies=true 带请求体和响应体），part=replay 看可回放的步骤。",
     ].filter(Boolean).join("\n");
   }
   if (part === "replay") {
@@ -206,45 +209,125 @@ export function readRecording(app: App, id: string, userId: string, o: { part?: 
   if (part === "steps") {
     const steps = jsonLines(join(r.dir, "steps.jsonl"));
     if (!steps.length) return readRecording(app, id, userId, { part: "replay", from, limit });
-    const noisy = new Set(recordingEndpoints(r.dir).filter((e) => e.noise).flatMap((e) => e.requests.map((q) => `${q.method} ${q.url}`)));
+    const noisy = new Set((evidence?.endpoints ?? []).filter((e) => e.noise).flatMap((e) => e.requests.map((q) => `${q.method} ${q.url}`)));
     const page = steps.filter((s) => s.id >= from).slice(0, limit);
     return page.map((s) => stepLine({ ...s, network: (s.network ?? []).filter((n: any) => !noisy.has(`${String(n.method ?? "").toUpperCase()} ${n.url ?? ""}`)) }, r.dir)).join("\n") + (steps.some((s) => s.id > (page.at(-1)?.id ?? 0)) ? `\n……from=${(page.at(-1)?.id ?? 0) + 1} 接着看` : "");
   }
-  const list = recordingEndpoints(r.dir);
-  if (!list.length) return "这次录制没有记下请求。";
+  if (!evidence?.endpoints.length) return "这次录制没有记下请求。";
+  const list = evidence.endpoints;
   const want = (o.filter ?? "").toLowerCase();
-  const matches = (e: Endpoint) => !want || haystack(e).includes(want);
+  const matches = (e: RecordingEndpoint) => !want || matchesEndpoint(e, want);
   const shown = ordered(list.filter((e) => (o.noise || !e.noise) && matches(e)));
   const skipped = o.noise ? "" : noiseNote(list.filter((e) => e.noise && matches(e)));
   if (!shown.length) return want ? `没有地址、方法或编号包含“${o.filter}”的接口${skipped ? `（略去的${skipped}里有，noise=true 看）` : ""}。` : `这次录制只有${skipped}，没有别的接口。`;
   const page = shown.slice(from - 1, from - 1 + limit);
+  const context = evidenceContext(evidence);
   return [
     `共 ${shown.length} 个接口（同一个接口的多次调用合成一行）${skipped ? `，另略去${skipped}（noise=true 也列出）` : ""}；先列写操作。`,
-    ...page.map((e, i) => endpointText(e, from + i, !!o.bodies)),
+    coverageText(evidence),
+    ...page.map((e, i) => endpointText(e, from + i, !!o.bodies, context, want ? [want] : [])),
     shown.length > from - 1 + limit ? `……from=${from + limit} 接着看` : "",
   ].filter(Boolean).join("\n");
 }
 
 /** What a filter or a pick is matched against: "POST /api/x", the host-qualified endpoint, any address or request id. */
-const haystack = (e: Endpoint) => [e.key, `${e.method} ${e.path}`, ...e.requests.flatMap((q) => [`${q.method} ${q.path}`, q.url, q.id])].join(" ").toLowerCase();
+function matchesEndpoint(e: RecordingEndpoint, want: string) {
+  return e.key.toLowerCase().includes(want) || `${e.method} ${e.path}`.toLowerCase().includes(want)
+    || e.requests.some(q => [`${q.method} ${q.path}`, q.url, q.id].some(value => value.toLowerCase().includes(want)));
+}
 
 /** Writes first (they are what a task does), then reads; each in the order it was first called. */
-const ordered = (list: Endpoint[]) => [...list.filter(isWrite), ...list.filter((e) => !isWrite(e))];
+const ordered = (list: RecordingEndpoint[]) => [...list.filter(isWrite), ...list.filter((e) => !isWrite(e))];
 
-function endpointText(e: Endpoint, n: number, bodies: boolean): string {
-  const steps = e.steps.length ? `（第 ${e.steps.slice(0, 6).join("、")}${e.steps.length > 6 ? " 等" : ""} 步）` : "（不在哪一步里）";
-  const ex = example(e);
+function evidenceContext(evidence: RecordingEvidence) {
+  const requests = new Map(evidence.correlations.requests.map(q => [q.requestId, q]));
+  const titles = new Map(evidence.titles);
+  const fields = new Map<string, string[]>();
+  const stepTitle = (id: number) => `第 ${id} 步${titles.get(id) ? `「${titles.get(id)}」` : ""}`;
+  const element = { text: "元素文字", label: "元素标签", name: "元素名称", note: "备注" };
+  for (const mark of evidence.correlations.pageContent) {
+    for (const source of mark.sources) {
+      const lines = fields.get(source.requestId) ?? [];
+      lines.push(`${stepTitle(mark.stepId)}的${element[mark.element]} ← [${source.requestId}] \`${source.path}\`${mark.ambiguous ? "（不唯一）" : ""}`);
+      fields.set(source.requestId, lines);
+    }
+  }
+  return { requests, fields, stepTitle };
+}
+
+type EvidenceContext = ReturnType<typeof evidenceContext>;
+
+function limitedList(list: string[], total: number) {
+  return list.join("；") + (total > list.length ? `；另有 ${total - list.length} 条` : "");
+}
+
+function correlationLines(e: RecordingEndpoint, ctx: EvidenceContext, selected: string[]) {
+  if (e.noise) return [];
+  const picked = e.requests.filter(q => selected.includes(q.id.toLowerCase()));
+  const related = picked.length ? picked : e.requests;
+  const limit = picked.length ? 128 : 8;
+  const sourceText = (source: ParameterSource) => {
+    if (source.kind === "response") return `[${source.requestId}] 响应 \`${source.path}\``;
+    if (source.kind === "input") return `${ctx.stepTitle(source.stepId)}的输入`;
+    return `${ctx.stepTitle(source.stepId)}的页面地址参数 \`${source.parameter}\``;
+  };
+  const caused = new Map<number, string>();
+  const parameters: string[] = [];
+  const fields: string[] = [];
+  let parameterCount = 0, fieldCount = 0;
+  for (const { id } of related) {
+    const result = ctx.requests.get(id);
+    if (result?.causedBy != null && !caused.has(result.causedBy)) caused.set(result.causedBy, id);
+    const params = result?.parameters ?? [];
+    parameterCount += params.length;
+    for (const param of params.slice(0, limit - parameters.length)) {
+      const label = param.part === "path" ? `路径第 ${param.path} 段` : `${param.part === "body" ? "请求体" : "查询"} \`${param.path}\``;
+      parameters.push(`[${id}] ${label} ← ${param.sources.map(sourceText).join("、")}${param.ambiguous ? "（不唯一）" : ""}`);
+    }
+    const responseFields = ctx.fields.get(id) ?? [];
+    fieldCount += responseFields.length;
+    fields.push(...responseFields.slice(0, limit - fields.length));
+  }
+  const coverage = related.some(({ id }) => ctx.requests.get(id)?.parameters.length)
+    && related.every(({ id }) => ctx.requests.get(id)?.allParametersMatched);
+  return [
+    caused.size ? `   触发步骤：${limitedList([...caused].slice(0, limit).map(([step, id]) => `${ctx.stepTitle(step)} [${id}]`), caused.size)}` : "",
+    parameters.length ? `   参数来源${coverage ? "（均有单一候选）" : ""}：${limitedList(parameters, parameterCount)}` : "",
+    fields.length ? `   页面上用到的字段：${limitedList(fields, fieldCount)}` : "",
+  ].filter(Boolean);
+}
+
+function endpointText(e: RecordingEndpoint, n: number, bodies: boolean, ctx: EvidenceContext, selected: string[]): string {
+  const stepIds = e.steps.slice(0, 6).join("、") + (e.steps.length > 6 ? " 等" : "");
+  const temporal = !e.noise && e.requests.some(q => q.step != null && ctx.requests.get(q.id)?.causedBy !== q.step);
+  const steps = e.steps.length ? (temporal ? `（发生在第 ${stepIds} 步后）` : `（第 ${stepIds} 步）`) : "（不在哪一步里）";
+  const ex = e.example;
   // A single endpoint can be called by several buttons. Keep a selectable request
   // number for each displayed step, even when the body example came from another.
   const refs = e.steps.length > 1 ? e.steps.slice(0, 6).map(step => {
     const request = e.requests.find(r => r.step === step);
     return `第 ${step} 步 [${request!.id}]`;
   }).join("、") : "";
-  const head = `${n}. ${e.method} ${e.host}${e.path} → ${e.statuses.slice(0, 3).join("/")}${e.requests.length > 1 ? ` ×${e.requests.length}` : ""}${steps}${e.noise ? ` [${e.noise}]` : ""} [${ex.id}]${refs ? `\n   分步请求：${refs}` : ""}`;
-  if (!bodies) return head;
-  const body = (v: unknown) => (v == null || v === "" ? "" : truncate(typeof v === "string" ? v : JSON.stringify(v), 1_500));
-  const query = ex.url.includes("?") ? truncate(ex.url.slice(ex.url.indexOf("?")), 300) : "";
-  return [head, query ? `   参数：${query}` : "", body(ex.sent) ? `   请求体：${body(ex.sent)}` : "", body(ex.got) ? `   响应体：${body(ex.got)}` : ""].filter(Boolean).join("\n");
+  const head = `${n}. ${e.method} ${e.host}${e.path} → ${e.statuses.slice(0, 3).join("/")}${e.requests.length > 1 ? ` ×${e.requests.length}` : ""}${steps}${e.noise ? ` [${e.noise}]` : ""} [${ex.id}]${refs ? `
+   分步请求：${refs}` : ""}`;
+  const query = bodies && ex.url.includes("?") ? truncate(ex.url.slice(ex.url.indexOf("?")), 300) : "";
+  return [head, ...correlationLines(e, ctx, selected),
+    query ? `   参数：${query}` : "",
+    bodies && ex.sent ? `   请求体：${ex.sent}` : "",
+    bodies && ex.got ? `   响应体：${ex.got}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+function coverageText(evidence: RecordingEvidence) {
+  const c = evidence.correlations.coverage;
+  const partial = c.limitedResponses[0];
+  const notes = [
+    partial ? `${c.limitedResponses.length} 个响应只看了部分字段（如 [${partial.requestId}] 只看了前 ${partial.fields} 个字段）` : "",
+    c.responsesSkipped ? `${c.responsesSkipped} 个响应超出扫描上限` : "",
+    c.limitedRequests ? `${c.limitedRequests} 个请求只扫描了部分参数（共扫描 ${c.parametersScanned} 个位置）` : "",
+    c.requestsSkipped || c.stepsSkipped || evidence.filesLimited.length ? "只读取了录制文件的前部" : "",
+  ].filter(Boolean);
+  return notes.length ? `对应关系扫描了 ${c.responsesScanned} 个响应的 ${c.responseFields} 个字段，${notes.join("；")}。` : "";
 }
 
 /**
@@ -253,35 +336,43 @@ function endpointText(e: Endpoint, n: number, bodies: boolean): string {
  * fragments) is what the agent picked; without it, everything but the noise. The replay steps and
  * aad's full walkthrough stay with the recording: they hold every detour the person took.
  */
-export function skillFilesOf(app: App, id: string, userId: string, keep?: string[]): Record<string, string> {
+export async function skillFilesOf(app: App, id: string, userId: string, keep?: string[]): Promise<Record<string, string>> {
   const r = getRecording(app, id, userId);
-  const list = recordingEndpoints(r.dir);
+  if (r.kind !== "browser") return {};
+  const evidence = await readRecordingEvidence(r.dir, r.status !== "recording");
+  const list = evidence.endpoints;
   const wanted = keep?.map((k) => k.trim().toLowerCase()).filter(Boolean);
   const chosen = wanted?.length
-    ? list.filter((e) => wanted.some((k) => haystack(e).includes(k)))
+    ? list.filter((e) => wanted.some((k) => matchesEndpoint(e, k)))
     : list.filter((e) => !e.noise).slice(0, 60);
   if (!chosen.length) return {};
   const skipped = noiseNote(list.filter((e) => e.noise));
+  const context = evidenceContext(evidence);
   return {
     "recording/requests.md": [
       "# 录制时调用的接口",
       "",
       `录制 ${r.id}（${r.createdAt.slice(0, 10)}）。${wanted?.length ? "整理技能时挑出的接口。" : `${skipped ? `去掉了${skipped}，` : ""}同一个接口合成一条。`}cookie、令牌、密码等敏感值录制时已替换成占位；请求体和响应体只保留开头。`,
       "",
-      ...ordered(chosen).map((e, i) => endpointText(e, i + 1, true)),
+      coverageText(evidence),
+      ...ordered(chosen).map((e, i) => endpointText(e, i + 1, true, context, wanted ?? [])),
       "",
     ].join("\n"),
   };
 }
 
 /** The endpoints a recording called, for the summary: what the task most likely went through. */
-function apiOverview(dir: string): string {
-  const list = recordingEndpoints(dir);
-  if (!list.length) return "";
+function apiOverview(evidence: RecordingEvidence): string {
+  const list = evidence.endpoints;
   const kept = ordered(list.filter((e) => !e.noise));
   const skipped = noiseNote(list.filter((e) => e.noise));
+  const requests = new Map(evidence.correlations.requests.map(q => [q.requestId, q]));
+  const matched = kept.filter(e => e.requests.some(q => requests.get(q.id)?.parameters.length)
+    && e.requests.every(q => requests.get(q.id)?.allParametersMatched)).length;
   return [
-    `\n## 调用的接口（${kept.length} 个${skipped ? `；略去${skipped}` : ""}）\n`,
+    list.length ? `\n## 调用的接口（${kept.length} 个${skipped ? `；略去${skipped}` : ""}）\n` : "",
+    `录制对应关系：${matched} 个接口的参数都有单一候选，${evidence.correlations.pageContent.length} 处页面内容找到了响应字段。`,
+    coverageText(evidence),
     ...kept.slice(0, 25).map((e) => `- ${e.method} ${e.host}${e.path}${e.requests.length > 1 ? ` ×${e.requests.length}` : ""}${e.steps.length ? `（第 ${e.steps.slice(0, 4).join("、")} 步）` : ""}`),
     kept.length > 25 ? `- ……共 ${kept.length} 个，part=requests 翻页` : "",
   ].filter(Boolean).join("\n");

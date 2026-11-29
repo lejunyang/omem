@@ -86,16 +86,16 @@ function mcp() {
     },
     browser_record_start: () => ((recording = scratch()), { recording: true, out: recording }),
     browser_record_stop: () => {
-      const step = (id: number, action: Record<string, unknown>, network: unknown[] = []) => JSON.stringify({ id, at_ms: id, page_id: "PAGE1", frame_id: "", kind: "action", action: { url: "https://example.test/admin", ...action }, changes: [], screenshots: [], network });
-      writeFileSync(join(recording, "steps.jsonl"), [JSON.stringify({ id: 0, kind: "baseline", action: { title: "后台" } }), step(1, { kind: "input", label: "商户号", value: "B-1001", control: { role: "textbox", name: "商户号" } }), step(2, { kind: "click", label: "开通", control: { role: "button", name: "开通" } }, [{ method: "POST", url: "https://example.test/api/refund/grant", status: 200 }])].join("\n") + "\n");
+      const step = (id: number, action: Record<string, unknown>, network: unknown[] = []) => JSON.stringify({ id, at_ms: 800 + id * 200, page_id: "PAGE1", frame_id: "", kind: "action", action: { url: "https://example.test/admin", ...action }, changes: [], screenshots: [], network });
+      writeFileSync(join(recording, "steps.jsonl"), [JSON.stringify({ id: 0, kind: "baseline", action: { title: "后台" } }), step(1, { kind: "input", label: "商户号", value: "B-1001", control: { role: "textbox", name: "商户号" } }), step(2, { kind: "click", label: "开通", control: { role: "button", name: "开通" } }, [{ method: "POST", url: "https://example.test/api/refund/grant", status: 200 }]), JSON.stringify({ id: 3, at_ms: 1400, page_id: "PAGE1", kind: "mark", action: { note: "已启用" } })].join("\n") + "\n");
       mkdirSync(join(recording, "evidence"), { recursive: true });
       // The one call the task made, among what a page sends on its own: scripts, telemetry, a preflight, polling.
       const net = [
         { id: "req-1", type: "Script", request: { method: "GET", url: "https://example.test/static/app.3f2a.js" }, response: { status: 200 } },
-        { id: "req-2", type: "Fetch", request: { method: "GET", url: "https://example.test/api/merchants/1001" }, response: { status: 200 }, step_id: 1, body: '{"name":"B-1001"}' },
+        { id: "req-2", type: "Fetch", page_id: "PAGE1", started_ms: 1100, finished_ms: 1130, request: { method: "GET", url: "https://example.test/api/merchants/1001" }, response: { status: 200 }, step_id: 1, body: '{"name":"B-1001","status":"已启用"}' },
         ...[3, 4, 5].map((n) => ({ id: `req-${n}`, type: "XHR", request: { method: "POST", url: "https://mon.example.test/monitor_browser/collect", postData: '[{"events":[{"event":"click"}]}]' }, response: { status: 204 } })),
         { id: "req-6", type: "Preflight", request: { method: "OPTIONS", url: "https://example.test/api/refund/grant" }, response: { status: 204 } },
-        { id: "req-7", type: "Fetch", step_id: 2, count: 1, request: { method: "POST", url: "https://example.test/api/refund/grant", postData: '{"merchant":"B-1001","token":"[REDACTED]"}' }, response: { status: 200 }, body: '{"ok":true}' },
+        { id: "req-7", type: "Fetch", page_id: "PAGE1", started_ms: 1300, finished_ms: 1330, step_id: 2, count: 1, request: { method: "POST", url: "https://example.test/api/refund/grant", postData: '{"merchant":"B-1001","token":"[REDACTED]"}' }, response: { status: 200 }, body: '{"ok":true}' },
         ...[8, 9, 10, 11, 12].map((n) => ({ id: `req-${n}`, type: "XHR", request: { method: "GET", url: `https://example.test/api/qr/check?t=${n}` }, response: { status: 200 }, body: '{"status":"waiting"}' })),
       ];
       writeFileSync(join(recording, "evidence", "network.jsonl"), net.map((q) => JSON.stringify(q)).join("\n") + "\n");
