@@ -444,7 +444,7 @@ async function restore(app: App, { target, files }: Change) {
     paths.push(p);
   }
   commitLibrary(app.libraryDir, `user: undo agent change to ${target.kind} ${target.id}`, paths);
-  if (target.kind === "skill") {
+  if (target.kind === "skill" && paths.includes(`_skills/${target.id}/${BROWSER_STEPS_FILE}`)) {
     const prefix = `_skills/${target.id}/`;
     const hasSteps = existsSync(libraryPath(app, prefix + "SKILL.md")) && existsSync(libraryPath(app, prefix + BROWSER_STEPS_FILE));
     reconcileSkillBrowserRules(app, target.id, hasSteps ? validateBrowserSteps(readSkillFile(app, target.id, BROWSER_STEPS_FILE)) : undefined);
