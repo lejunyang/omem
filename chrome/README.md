@@ -28,6 +28,14 @@ pnpm --filter omem-chrome run build
 
 不开 CDP 时 Mock 靠页面钩子：给站点授权后（面板里「授权此站点」），钩子在页面最开始注入，不打开 DevTools 也生效；没授权时由面板在打开后注入，页面最早的几个请求赶不上。设计和取舍见 [docs/changes/no-cdp-and-pick/design.md](docs/changes/no-cdp-and-pick/design.md)。
 
+## 接口 Mock
+
+同一接口可以准备“有数据”“空列表”“服务失败”等变体。场景把多个接口的选择放在一起；流程可以在提交成功后切换详情响应。需要沿用真实数据时，可只修改 JSON 里的几个字段。
+
+Mock 集可保存在 omem，也可先存在本机，之后选空间发布。各标签页独立选择场景。复现链接让有权读取同一集的人打开相同组合。实际页面的接口样本可生成带“真实”变体的场景，也可交给助手起草改动。
+
+当前 popup 和 DevTools 的组与规则仍可使用。新集的执行、同步及试用消息已就绪，侧边栏的场景页和 DevTools 新编辑器待接入。[执行规则和界面对接](docs/changes/mock-sets/design.md)
+
 ## 侧边栏
 
 omem 的侧边栏是一个壳：顶部是 omem 的连接（连哪个 omem、发到哪个空间）和演示横幅，下面按页切换，现在有「选择」和「录制」两页。

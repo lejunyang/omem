@@ -116,3 +116,10 @@
 - [x] 三来源合并、DevTools 正文优先，页面事件双重校验，IndexedDB 计数和最近请求恢复。
 - [x] 单元测试覆盖采集类型、截断、流、伪造事件、合并与生命周期。
 - [x] 无 DevTools 的录制 e2e：JSON fetch / XHR、SSE、大响应、未录零 clone、停止、接着录、导航首批请求、子标签页和 worker 停止后重醒；Mock 与 Initiator 回归。
+
+## Mock 集
+
+- [x] 页面的 fetch / 异步 XHR 与 CDP Fetch 共用接口匹配、变体选择和响应计算。
+- [x] 按标签页切换场景、推进流程、覆盖变体、采样、查看命中和复现组合。
+- [x] 同步 omem 的集、版本和提议，离线读缓存，本地集可存入空间。
+- [x] 验证实际页面响应、录制正文和原有 popup 操作。新界面对接见 [Mock 集设计](../mock-sets/design.md)。
