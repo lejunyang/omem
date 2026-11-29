@@ -469,21 +469,6 @@ body {
   padding: 0 12px;
 }
 
-/* ---------- Mock 页（里面是旧的 MockManagerPanel，见 panel.css 第 2 块） ---------- */
-.mock-page-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.mock-page-body .mock-panel {
-  flex: 1;
-  max-height: none;
-  border-bottom: 0;
-}
-
 /* ---------- 登录态 ---------- */
 .login-cols {
   grid-template-columns: 250px minmax(0, 1fr);
