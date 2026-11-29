@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## Chrome 扩展接入技能回放（2026-11-30）
+
+从 `chrome/src/shared/bridge-replay.ts`、`background/actuator-service.ts` 和 `background/bridge-gate.ts` 读起。扩展声明 bridge-v1:replay，复用步骤执行器执行宿主下发的后半段。逐步结果带 actionDone，预期按宿主正则核对。定位失败、歧义、登录和预期失败交回停止位置与遮盖的页面摘要。
+
+回放写请求带原 taskId、runId 和含页面摘要的 progress，审批沿用原闸门。worker 恢复只交中断现场，不重新执行。界面消息增加技能、完整步号与现场字段，侧边栏「操作」页由界面任务接入。扩展单测及宿主协议核对见 `bridge-replay.test.ts`、`actuator-replay.test.ts` 和 `test/browser-replay-extension.test.ts`。
+
 ## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
 
 从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。

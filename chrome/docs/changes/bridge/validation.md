@@ -1,5 +1,12 @@
 # 验证记录
 
+## 扩展技能回放的接线（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、77 文件 557 项单测及构建通过，零失败、零跳过。覆盖回放解析、from、失败现场、步骤账本、旧日志与数字键日志、后台中断与结果重传。
+- **宿主协议**：`npx vitest run test/browser-replay-extension.test.ts --maxWorkers=2`：11 项通过。直接用宿主的结果校验核对扩展产出的停止现场、审批进度、中断与大提取结果。
+- **宿主回归**：`npx vitest run test/browser-replay-extension.test.ts test/browser-replay.test.ts test/browser-replay-presence.test.ts test/browser-replay-rule-order.test.ts test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：12 文件 132 项通过，零失败、零跳过。根目录全量测试按交办要求未跑。
+
+
 ## 任务异步 XHR 的重定向与响应语义（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、75 文件 534 项单测、构建通过，零失败、零跳过。首跑在移除原生分支中已不可能存在的许可调用后通过；发送入口六项单测覆盖发送确认期间撤销、四种写方法的跳转与无任务参数保留。
