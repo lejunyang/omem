@@ -322,7 +322,7 @@ Mock 页原来的 `MockManagerPanel.vue`（4 个 `select`、2 个 `checkbox`、�
 
 ### 11.10 Mock（侧边栏、DevTools、popup、管理页）
 
-2026-11-29。四处都经后台的 `omem-mock:command` 读写同一份标签页状态（`shared/use-mock-tab.ts`），管理页的清单走 `omem-mock:library`；纯函数在 `shared/mock-view.ts`。旧的“组 + 规则”编辑器、面板里给它的上下文、后台的旧消息和 CDP 旧分支、旧的 storage 键都删了（页面钩子里的旧分支还在，不动 `inject/page-hook.ts`）。截图在 `scripts/shots-mock.mjs`：假 omem 上一个演示集（示例商城 · 退款改造），假网站 `shop.example.test` 用 route 接住，溢出检查严格。
+2026-11-29。四处都经后台的 `omem-mock:command` 读写同一份标签页状态（`shared/use-mock-tab.ts`），管理页的清单走 `omem-mock:library`；纯函数在 `shared/mock-view.ts`。旧的“组 + 规则”编辑器、面板里给它的上下文、后台的旧消息和 CDP 旧分支、旧的 storage 键都删了（页面钩子和桥里读旧键的分支、`shared/mock-rules.ts`、`mock-response.ts` 随后也删了）。截图在 `scripts/shots-mock.mjs`：假 omem 上一个演示集（示例商城 · 退款改造），假网站 `shop.example.test` 用 route 接住，溢出检查严格。
 
 | 地方 | 稿子 | 实现 | 为什么 |
 | --- | --- | --- | --- |
@@ -342,7 +342,7 @@ Mock 页原来的 `MockManagerPanel.vue`（4 个 `select`、2 个 `checkbox`、�
 | DevTools：变体编辑 | 名字、用在几个场景、复制、删除 | 同样；多一行“出处：采样 · 10:41 / 代码 · 第 12–40 行 / 手工”；断网打开时收起响应头和响应体 | 第八节要求显示出处；断网和响应体在模型里互斥 |
 | DevTools：响应体 | JSON 着色的代码块 | 等宽文本框 + 行号，输入时校验，不合法时一行红字写第几行，草稿里留上一份合法的 | 要能编辑；着色的可编辑框要另写编辑器 |
 | DevTools：维度表 | 取值可以连带登录态档案 | 没有这一项；登录态档案写在场景上 | 模型里维度取值没有登录态字段，场景有 `loginProfile` |
-| DevTools：流程 | 没画 | 开头的状态、每个状态让哪些接口换变体（键值）、流转（当某接口返回某变体 → 去哪个状态，记住请求里的值） | 表单式，不画图 |
+| DevTools：流程 | 没画 | 开头的状态、每个状态让哪些接口换变体（接口和变体都从下拉里选）、流转（当某接口返回某变体 → 去哪个状态，记住请求里的值） | 表单式，不画图 |
 | DevTools：校验 | 没画 | 保存前按同一份 schema 校验，顶上列出哪几处不对（“接口「退款列表」的变体「多条」 · body”），服务端的报错原样一条 | |
 | DevTools：离开提醒 | 没画 | 草稿按集留在面板里，切页、换集都不丢；关掉 DevTools 时浏览器自己的“离开此页”提示 | 切页不丢就不用在切页时问 |
 | popup | 开关 + 场景下拉 | 见第 11.3 节 | |
