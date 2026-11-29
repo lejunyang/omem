@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testApp } from "./helpers.ts";
+import { all, run } from "../src/core/db.ts";
+import { getContext, saveContext } from "../src/channels/listen.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { saveSituation } from "../src/situations/settings.ts";
+import { finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../src/situations/instances.ts";
+import type { RuleEvent } from "../src/rules/types.ts";
+
+vi.mock("../src/agents/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
+vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn() }));
+import { decide } from "../src/core/decision.ts";
+
+afterEach(() => vi.clearAllMocks());
+const event = (id: string, chat = "oc_demo"): RuleEvent => ({ key: id, kind: "message", at: new Date().toISOString(), via: "test", chat: { id: chat, name: "项目 A", kind: "group" }, sender: { id: "ou_demo", kind: "user", name: "小王" }, message: { id, text: "新问题", type: "text", mentionsOwner: false, mentionsBot: false } });
+const make = async (app: ReturnType<typeof testApp>, knobs = {}) => (await saveSituation(app, "owner", { name: "项目 A 跟进", note: "调查问题", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "问题" } }, knobs: { batchMinutes: 0, ...knobs } })).context;
+
+describe("持续跟进每条规则的窗口和按群分次", () => {
+  it("默认值保持 3、12、4 小时；新开与续信号使用规则时长", async () => {
+    const app = testApp();
+    const c = await make(app);
+    expect(c.knobs).toMatchObject({ maxActive: 3, maxPerDay: 12, windowMinutes: 240 });
+    const { instance } = await startSituation(app, "owner", c.id, "默认一次");
+    expect(Date.parse(instance.windowUntil) - Date.parse(instance.startedAt)).toBe(240 * 60_000);
+    saveContext(app, { id: c.id, kind: "situation", knobs: { windowMinutes: 3 * 24 * 60 } });
+    const at = Date.now();
+    touchSituation(app, instance, at);
+    expect(requireInstance(app, "owner", instance.id).windowUntil).toBe(new Date(at + 3 * 86400_000).toISOString());
+    app.db.close();
+  });
+
+  it("各规则的并发与每天次数独立；硬顶和非法时长在保存边界拒绝", async () => {
+    const app = testApp();
+    const c = await make(app, { maxActive: 1, maxPerDay: 2 });
+    const a = await startSituation(app, "owner", c.id, "第一张");
+    await expect(startSituation(app, "owner", c.id, "第二张")).rejects.toThrow(/同时/);
+    finishSituation(app, "owner", a.instance.id);
+    const b = await startSituation(app, "owner", c.id, "第二张");
+    finishSituation(app, "owner", b.instance.id);
+    await expect(startSituation(app, "owner", c.id, "第三张")).rejects.toThrow(/今天/);
+    const other = await make(app, { maxActive: 10, maxPerDay: 20 });
+    await expect(startSituation(app, "owner", other.id, "另一类")).resolves.toBeTruthy();
+    for (const knobs of [{ maxActive: 51 }, { maxPerDay: 101 }, { windowMinutes: 0 }, { windowMinutes: 0.5 }, { windowMinutes: 43201 }]) {
+      expect(() => saveContext(app, { id: c.id, kind: "situation", knobs })).toThrow();
+    }
+    app.db.close();
+  });
+
+  it("同群两条信号并入一次，不同群新开，不调用决策模型且查询使用部分索引", async () => {
+    const app = testApp();
+    const c = await make(app, { instanceKey: "chat", reply: "auto", maxActive: 10 });
+    await routeSituation(app, c, event("first"), "rule");
+    const [first] = listSituations(app, "owner", { contextId: c.id });
+    expect(first.chatId).toBe("oc_demo");
+    run(app.db, "update situation_instances set window_until=? where id=?", "2000-01-01T00:00:00.000Z", first.id);
+    await routeSituation(app, c, event("next"), "rule");
+    await routeSituation(app, c, event("other", "oc_other"), "rule");
+    expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(2);
+    expect(all(app.db, "select instance_id from situation_seen where context_id=? and key in ('lark:first','lark:next')", c.id)).toEqual([{ instance_id: first.id }, { instance_id: first.id }]);
+    expect(decide).not.toHaveBeenCalled();
+    const plan = all<{ detail: string }>(app.db, "explain query plan select id from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 1", "oc_demo", c.id);
+    expect(plan.map(p => p.detail).join(" ")).toContain("situation_active_chat");
+    app.db.close();
+  });
+
+  it("未开启按群分次时保留决策归属且不自动绑定", async () => {
+    const app = testApp();
+    const c = await make(app);
+    await routeSituation(app, c, event("first"), "rule");
+    const [first] = listSituations(app, "owner", { contextId: c.id });
+    expect(first.chatId).toBeNull();
+    vi.mocked(decide).mockResolvedValueOnce({ choice: first.id } as never);
+    await routeSituation(app, getContext(app, c.id)!, event("next"), "rule");
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(1);
+    app.db.close();
+  });
+});

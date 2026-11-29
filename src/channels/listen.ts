@@ -1,4 +1,5 @@
 import { instanceOfThread } from "../situations/instances.ts";
+import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
@@ -25,6 +26,11 @@ import { findAgentSpec } from "../agents/specs.ts";
  */
 export type ListenKind = "place" | "item" | "situation" | "default";
 export type ListenKnobs = {
+  /** 持续跟进：每条规则的并发、新开次数和无新信号的窗口。 */
+  maxActive?: number;
+  maxPerDay?: number;
+  windowMinutes?: number;
+  instanceKey?: "chat";
   /** addressed: only messages for the owner or the bot; relevant: what the screening finds related to the brief; all: everything. */
   listen: "addressed" | "relevant" | "all";
   /** Only messages matching this (a regular expression), before any screening. */
@@ -124,7 +130,7 @@ export const DEFAULT_KNOBS: ListenKnobs = {
 const KIND_KNOBS: Record<ListenKind, Partial<ListenKnobs>> = {
   place: {},
   item: { reply: "none", listen: "relevant", assist: "act" },
-  situation: { reply: "none", meetings: "off", backlog: "off" },
+  situation: { reply: "none", meetings: "off", backlog: "off", maxActive: DEFAULT_ACTIVE, maxPerDay: DEFAULT_PER_DAY, windowMinutes: DEFAULT_WINDOW_MINUTES },
   default: { listen: "addressed" },
 };
 /** Who replies when several 关注 got the same message: the most specific. */
@@ -268,6 +274,13 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const spec = input.spec ?? prev?.spec ?? "assistant";
   if (spec !== "assistant" && !findAgentSpec(app, spec)) throw new HttpError(400, `没有 Agent 档案 ${spec}：先建好处理它的 Agent（说明怎么处理、用哪些技能和工具），或交给 assistant`);
   const knobs = { ...(prev?.knobs ?? { ...DEFAULT_KNOBS, ...KIND_KNOBS[kind] }), ...input.knobs };
+  if (kind === "situation") {
+    for (const [key, maximum] of [["maxActive", HARD_ACTIVE], ["maxPerDay", HARD_PER_DAY], ["windowMinutes", MAX_WINDOW_MINUTES]] as const) {
+      const value = knobs[key];
+      if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > maximum)) throw new HttpError(400, `${key} 应为 1–${maximum} 的整数`);
+    }
+    if (knobs.instanceKey !== undefined && knobs.instanceKey !== "chat") throw new HttpError(400, "instanceKey 只能设为 chat");
+  }
   if (knobs.pattern) {
     try {
       new RegExp(knobs.pattern);
