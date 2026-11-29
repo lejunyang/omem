@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { actuatorPattern, locateCandidates, LOGIN_RULES, loginReason } from "./actuator.ts";
-import { limitBrowserResult, utf8Prefix } from "./bridge-results.ts";
+import { parseDomReply } from "./actuator-messages.ts";
+import { limitBrowserResult, paginateBrowserText, utf8Prefix } from "./bridge-results.ts";
 const rows = [
   { role: "button", name: "提交", text: "提交", css: "#save" },
   { role: "link", name: "详情", text: "查看详情", css: "#detail" },
@@ -22,6 +23,38 @@ test("登录规则表覆盖密码、验证码和名单外登录主机", () => {
 test("预期地址的星号匹配，正则字符按字面解释", () => {
   expect(actuatorPattern("https://example.test/orders/*?done=1", "https://example.test/orders/2?done=1")).toBe(true);
   expect(actuatorPattern("https://example.test/", "https://exampleXtest/")).toBe(false);
+});
+test.each([
+  { name: "长中文原本一页读完", text: "甲乙丙丁".repeat(25_000), limit: 100_000, ends: [66_666, 100_000] },
+  { name: "字节边界落在 emoji 内", text: `${"甲".repeat(66_666)}😀乙`, limit: 100_000, ends: [66_666, 66_669] },
+  { name: "limit 取最大值时不能拆开代理对", text: `${"a".repeat(199_999)}😀b`, limit: 200_000, ends: [199_999, 200_002] },
+  { name: "两种预算恰好用完", text: `${"a".repeat(200_000)}b`, limit: 200_000, ends: [200_000, 200_001] },
+  { name: "limit 取最小值时仍能读取单个 UTF-16 单位", text: "甲乙", limit: 1, ends: [1, 2] },
+])("$name 的正文经结果限长后可以按游标拼回", ({ text, limit, ends }) => {
+  let start = 0;
+  const pages = [];
+  for (const end of ends) {
+    const domReply = parseDomReply({ ok: true, ...paginateBrowserText(text, start, limit) });
+    const { ok, ...result } = domReply;
+    const reply = limitBrowserResult({ ok, result });
+    const page = reply.result?.text as string;
+    expect(reply.truncated).toBeUndefined();
+    expect(page).toBe(text.slice(start, end));
+    expect(page.length).toBeLessThanOrEqual(limit);
+    expect(new TextEncoder().encode(page).length).toBeLessThanOrEqual(200_000);
+    expect(reply.result?.nextStart).toBe(end < text.length ? start + page.length : undefined);
+    pages.push(page);
+    start = reply.result?.nextStart as number;
+  }
+  expect(pages.join("")).toBe(text);
+});
+test("limit 为 1 遇到代理对时保留起点，改用 2 后可继续", () => {
+  const text = "甲😀乙";
+  const first = paginateBrowserText(text, 0, 1);
+  expect(first).toEqual({ text: "甲", nextStart: 1 });
+  const start = first.nextStart!;
+  expect(() => paginateBrowserText(text, start, 1)).toThrow("请保留当前 start，将 limit 调到至少 2 后重读");
+  expect(paginateBrowserText(text, start, 2)).toEqual({ text: "😀", nextStart: 3 });
 });
 test("结果先遮盖，再按字节截断；超大结构退为前缀，图片超限整张省略", () => {
   expect(utf8Prefix("你好😀!", 9)).toBe("你好");
