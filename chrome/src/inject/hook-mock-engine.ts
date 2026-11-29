@@ -4,7 +4,21 @@ import { MOCK_ACK, MOCK_HIT, scriptKey, type HookHit, type MockEnginePayload } f
 import { createMockScriptRequest, type MockScriptInput, type MockScriptOutput } from "../shared/mock-script.ts";
 
 export interface EngineRequest { method: string; url: string; headers: Record<string, string>; body: string }
-export function createHookEngine(script: (id: string, input: MockScriptInput) => Promise<MockScriptOutput | null>) {
+/** 请求取消就结束对响应处理的等待；仍在进行的正文读取或沙箱回包不能交付给页面。 */
+async function waitForResponse<T>(signal: AbortSignal | null | undefined, prepare: () => Promise<T>): Promise<T> {
+  if (!signal) return prepare();
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => { abort = () => reject(signal.reason); });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([cancelled, prepare()]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export function createHookEngine(script: (id: string, input: MockScriptInput, signal?: AbortSignal | null) => Promise<MockScriptOutput | null>) {
   let entries: CompiledInterface[] = [];
   let addresses: CompiledInterface[] = [];
   let enabled = true;
@@ -36,8 +50,8 @@ export function createHookEngine(script: (id: string, input: MockScriptInput) =>
     const upstream = original ? {
       status: original.status, headers: Object.fromEntries(original.headers), text: () => original!.clone().text(),
     } : null;
-    const result = await resolveVariant(v, upstream, response =>
-      script(scriptKey(entry), { request: createMockScriptRequest(request), response }));
+    const result = await waitForResponse(signal, () => resolveVariant(v, upstream, response =>
+      script(scriptKey(entry), { request: createMockScriptRequest(request), response }, signal)));
     const output = result.output ?? result.metadata;
     let response = original;
     if (output) {

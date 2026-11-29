@@ -1,3 +1,7 @@
+## Mock 异步脚本回包前可以取消请求（2026-11-29）
+
+从 `chrome/src/inject/hook-mock-engine.ts` 读响应处理的取消边界。页面钩子解除脚本回调和超时定时器，fetch 随即以调用方的原因拒绝。沙箱稍后交回的结果不参与命中和流程流转。
+
 ## 取消或超时的延迟 Mock 保持原流程状态（2026-11-29）
 
 从 `chrome/src/inject/hook-mock-engine.ts` 和 `chrome/src/background/mock-cdp.ts` 读命中上报。fetch 取消和 XHR 终止或超时都保留已有流程及记值，成功交付的响应才触发流转。
