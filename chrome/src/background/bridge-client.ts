@@ -78,7 +78,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       return;
     }
     const state: BridgeTaskState = { taskId: packet.taskId, runId: packet.runId, kind: packet.kind, tabId: packet.tabId,
-      phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
+      runTitle: packet.runTitle, initiator: packet.initiator, phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
       ...(packet.kind === "replay" && replayTaskFields(packet)) };
     const entry: BridgeJournalEntry = { taskId: packet.taskId, owner: c.owner, expiresAt: packet.expiresAt, state, delivery: "running" };
     await deps.journal.add(entry);
@@ -115,6 +115,8 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       }
       state.phase = entry.result.ok ? "done" : "failed";
       state.message = entry.result.error;
+      state.finishedAt = Date.now();
+      state.candidates = (entry.result.result?.candidates ?? state.scene?.candidates) as BridgeTaskState["candidates"];
       entry.delivery = "outbox";
       await deps.journal.record({ at: Date.now(), kind: "task", taskId: packet.taskId, runId: packet.runId,
         description: packet.kind, outcome: entry.result.ok ? "完成" : entry.result.error ?? "失败",

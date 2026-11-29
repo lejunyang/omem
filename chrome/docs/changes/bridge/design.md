@@ -94,17 +94,23 @@ worker 被回收时，执行器及在途请求的状态已经丢失。恢复后�
 
 回放字段已接入：`BridgeTaskState.kind: "replay"`、`skill`、`startStep`、`totalSteps` 与界面读法一致。任务卡显示宿主登记的技能名，步号从 startStep 起，总数为 totalSteps。
 
-### 界面在用、后台还没给的字段
+### 操作页的后台字段
 
-界面按“有就显示”读这些字段，后台加上后自动生效，不用再改界面：
+后台通过原 state 消息提供以下字段；发起来源字段的界面呈现由任务卡接线：
 
 | 类型 | 字段 | 界面怎么用 |
 | --- | --- | --- |
 | BridgeTaskState | `candidates`（同 act 结果的候选） | 停在“对上多个元素”时在任务卡里列出 |
-| BridgeTaskState | 结束后留一会儿（phase done / failed、message） | 现在任务结束就从 tasks 里消失，失败原因只在最近的记录里 |
+| BridgeTaskState | 结束后留一会儿（phase done / failed、message） | 完成和失败状态保留 30 秒，message 写原因 |
 | BridgeRecord | `reason`（presence / rule / approval / default）、`rule`、`skill` | 记录后面的依据：你在场、规则〈名字〉、你批准的、技能〈名字〉、默认 |
 | BridgePending | `body`（遮盖后的请求内容摘要）、`reason`、`remember` | 展开看请求内容；没有规则名时的原因；卡片没有“以后不再审批”时藏掉那个链接 |
-| BridgeState | 发起这次运行的人和来源（“小王在飞书里说的”） | 任务卡第二行 |
+| BridgeTaskState | `runTitle`、`initiator:{name?,channel?,conversationId?,conversationTitle?}` | 运行标题及发起人、渠道和会话；字段取宿主原运行，不采信页面 |
+
+任务持久登记后发 `POST /api/browser/bridge/ack {browser,taskId}`。宿主收到确认或结果前重发同一任务 id；扩展正在执行的只重确认，已经完成的重交原结果。`POST /api/browser/bridge/presence {browser,presence}` 单独更新在场，保留正在挂着的 poll。
+
+判定请求在离开扩展前按 `redactUrl` / `redactBody` 遮盖。原 URL 仅留在本地请求跟踪里用于核对 webRequest；JSON `redactedBodyPaths` 标出遮盖的位置，字段规则读取这些位置时只允许单次批准。`requestId` 保持原请求身份，遮盖后相同的正文不会合并审批。pending 的 body 限 4,000 字符，remember 来自实际卡片的 ownerChoices；未知字段审批为 false。记录保留 reason、rule、skill。
+
+注入脚本共用 HTTP 上可用的消息 id；登记前内部错误也回传失败材料。普通步骤和回放都在请求核对后才记成功，末步保留 2.5 秒收尾窗口。
 
 ## 步骤执行与读取
 

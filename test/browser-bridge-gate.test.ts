@@ -151,3 +151,24 @@ it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手�
     expect(JSON.parse(received.text.split("\n").at(-1)!)).toMatchObject(final);
   } finally { await server.close(); }
 });
+
+it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹配，待批摘要有界", async () => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", true);
+  const match = { kind: "http" as const, host: "shop.example.test", body: { jsonPath: "$.credentials.token", regex: "^secret$" } };
+  saveOperationRules(app, [{ id: "token-rule", title: "敏感字段规则", enabled: true, revision: 1, match, action: "deny" }]);
+  const input = { requestId: "request-one", body: '{"credentials":{"token":"secret"},"amount":5}', presence: true };
+  const decision = await judge(input);
+  expect(decision).toMatchObject({ decision: "pending", reason: "rule", rule: "敏感字段规则" });
+  expect(browserPending(app, "desk").pending).toMatchObject([{ body: '{"credentials":"[REDACTED]","amount":5}', remember: false, reason: expect.stringContaining("已遮盖") }]);
+  await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+  expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+  expect(await judge({ ...input, requestId: "request-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+  saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.amount", regex: "^5$" } }, action: "deny" }]);
+  expect(await judge(input)).toMatchObject({ decision: "deny", reason: "rule" });
+  saveOperationRules(app, []);
+  const pending = await judge({ body: JSON.stringify({ note: "x".repeat(6000), token: "secret" }) });
+  const row = browserPending(app, "desk").pending.find(p => p.askId === pending.askId)!;
+  expect(String(row.body).length).toBeLessThanOrEqual(4000); expect(row.remember).toBe(true);
+  expect(String(row.body)).not.toContain("secret");
+});

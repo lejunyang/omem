@@ -3019,6 +3019,8 @@ TraeX 与其他 ACP 的清理补验：
 | 任务 XHR 使用 open 显式凭据、upload API、overrideMimeType、document 响应或 XML 文档正文 | 发送前明确拒绝，网站写请求零收件；不借原生 XHR 绕过重定向判定。 |
 | 未授权页面只经 DevTools 补注入调用栈钩子，CDP 关闭、没有隔离桥；手动 fetch / 异步和同步 XHR POST | 三笔请求正常送达，零 judge，调用栈仍可读取；后续同文档接入任务升级为握手模式，任务写请求先 judge 再送达。无头测试用真实 panel.html，仅 inspectedWindow API 为替身；移除自动脚本模拟未授权入口。 |
 | 页面初始化立即 fetch POST，分别让任务状态 / Mock 配置先返回；助手导航、新开页及无任务各测一次 | 任务写请求在服务器收件前先 judge，绑定原任务和文档。无任务正常初始化，零 judge。握手超时和文档改变由单测验证不发送。 |
+| 写请求含敏感 URL 查询和嵌套 JSON 字段，规则分别匹配被遮盖字段和普通字段 | judge 不带密钥原值；被遮盖字段转单次审批，remember=false；普通字段仍匹配规则。pending 有界 body、reason、remember，记录有 rule / skill 依据。 |
+| 普通任务歧义或结束后查询 state，运行有发起会话 | candidates、runTitle、initiator 和 finishedAt 可读；完成及失败状态保留 30 秒，之后退出 tasks，最近记录仍保留。 |
 | Mock、录制、判定同时开启 | 判定允许后才进入 Mock，录制记 Mock 后的响应；拒绝没有 Mock 命中和采集。 |
 | 任务点击后停掉 service worker，再发消息唤醒，并重复下发原任务 | 回报中断和已做步骤，任务不再执行；alarm 为 30 秒。 |
 | poll 的任务响应发出后被对端中止，随后同浏览器重连；扩展重复收到同 id | 确认前按同 id 重发；运行中只确认领取，完成后重交原结果。侧边栏及焦点变化独立上报在场，挂着的 poll 保留。 |

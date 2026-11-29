@@ -119,3 +119,12 @@ test("在场上报不打断正在等待任务的轮询", async () => {
   reply({ tasks: [f.task("after-presence")] }); await poll;
   await vi.waitFor(() => expect(f.execute).toHaveBeenCalledTimes(1));
 });
+
+test("任务来源和歧义候选随结束状态保留", async () => {
+  const f = fixture();
+  const candidate = { role: "button", name: "保存", css: "#save" };
+  f.execute.mockResolvedValueOnce({ ok: false, error: "对上多个元素", result: { candidates: [candidate] } });
+  f.client.configure(f.config); f.packets.push({ ...f.task("ambiguous"), runTitle: "核对项目 A", initiator: { channel: "web", conversationTitle: "项目 A" } });
+  await f.client.tick(); await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
+  expect(f.journal.entries()[0]?.state).toMatchObject({ phase: "failed", finishedAt: expect.any(Number), message: "对上多个元素", candidates: [candidate], runTitle: "核对项目 A", initiator: { channel: "web" } });
+});

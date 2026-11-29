@@ -21,6 +21,7 @@ export type BrowserInfo = z.infer<typeof helloSchema>;
 export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay";
 export interface BrowserTask {
   taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number; skill?: string;
+  runTitle?: string; initiator?: { name?: string; channel?: string; conversationId?: string; conversationTitle?: string };
 }
 export type Cancel = { kind: "cancel"; runId: string; taskId: string };
 type Packet = BrowserTask | Cancel;
@@ -153,7 +154,13 @@ export class BrowserBridge {
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
     const ms = expiresAt - Date.now();
     if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
-    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
+    const source = one<{ runTitle: string; name: string | null; channel: string | null; conversationId: string | null; conversationTitle: string | null }>(ctx.app.db,
+      `select r.title runTitle, u.name, c.channel, c.id conversationId, c.title conversationTitle from runs r
+       left join conversations c on c.id=json_extract(r.input,'$.conversationId')
+       left join users u on u.id=coalesce(r.user_id,'owner') where r.id=?`, ctx.runId);
+    const initiator = source ? { name: source.name?.slice(0, 160), channel: source.channel?.slice(0, 80),
+      conversationId: source.conversationId ?? undefined, conversationTitle: source.conversationTitle?.slice(0, 500) } : undefined;
+    const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
     audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {

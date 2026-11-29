@@ -24,6 +24,7 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
     assert.equal(await page.evaluate(() => isSecureContext), false);
     assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
+    await page.locator("#deny").evaluate(el => el.setAttribute("onclick", "window.write('deny?token=private')"));
     for (const mode of ["deny", "internal"] as const) {
       if (mode === "internal") await page.evaluate(() => {
         window.Headers = class { constructor() { throw new Error("测试判定内部错误"); } } as typeof Headers;
@@ -39,7 +40,11 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       assert.deepEqual(output.result?.steps, []);
       assert.match(output.error!, mode === "deny" ? /规则拒绝/ : /测试判定内部错误/);
     }
-    assert.equal(fixture.judges.length, 1); assert.deepEqual(fixture.writes, []);
+    assert.equal(fixture.judges.length, 1);
+    assert.equal(new URL(fixture.judges[0]!.url).searchParams.get("token"), "[REDACTED]");
+    assert.equal(JSON.parse(fixture.judges[0]!.body!).token, "[REDACTED]");
+    assert.deepEqual(fixture.judges[0]!.redactedBodyPaths, ["$.token"]);
+    assert.deepEqual(fixture.writes, []);
   } finally {
     await page.close();
     await ext.evaluate(async ({ keys, before }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(before); }, { keys, before });
