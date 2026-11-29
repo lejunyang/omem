@@ -3340,15 +3340,41 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.put("/api/lark/kb/settings", async (req) => {
     ownerOnly(req);
-    const b = q(z.object({ direction: z.string().max(4000).optional(), autoApply: z.enum(["off", "safe", "all"]).optional(), dailyDocs: z.number().int().min(0).max(2000).optional() }), req.body ?? {});
+    const b = q(z.object({
+      direction: z.string().max(4000).optional(), autoApply: z.enum(["off", "safe", "all"]).optional(), dailyDocs: z.number().int().min(0).max(2000).optional(),
+      readMode: z.enum(["nightly", "steady"]).optional(),
+      steady: z.object({ minutes: z.number().int().min(1).max(1440), docs: z.number().int().min(1).max(200) }).optional(),
+      // null: follow what a night reads.
+      digestDocs: z.number().int().min(0).max(5000).nullable().optional(),
+    }), req.body ?? {});
     const changed = b.direction !== undefined && b.direction.trim() !== (app.config.lark.knowledge?.direction ?? "").trim();
     const next = structuredClone(app.config);
-    next.lark.knowledge = { ...next.lark.knowledge, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
+    next.lark.knowledge = { ...next.lark.knowledge, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined && v !== null)) };
+    if (b.digestDocs === null) delete next.lark.knowledge.digestDocs;
     saveConfig(next, app.home);
     Object.assign(app.config, next);
     // A changed direction brings the knowledge bases put aside back to the scout.
     if (changed) (await import("../channels/lark-knowledge.ts")).directionChanged(app);
     return { settings: app.config.lark.knowledge };
+  });
+  // What was read and waits goes to understanding now (all of it, or `limit`; one knowledge base with `kb`).
+  server.post("/api/lark/kb/digest", async (req) => {
+    ownerOnly(req);
+    const b = q(z.object({ limit: z.number().int().min(1).max(5000).optional(), kb: z.string().max(80).optional() }), req.body ?? {});
+    return (await import("../channels/lark-knowledge.ts")).digestPending(app, b);
+  });
+  // Pages that could not be read: one knowledge base's, with the reasons; and queueing them again (every mapped one, or `kb`).
+  server.get("/api/lark/kb/:id/failures", async (req) => {
+    ownerOnly(req);
+    const o = q(z.object({ limit: z.coerce.number().int().min(1).max(1000).optional() }), req.query ?? {});
+    return (await import("../channels/lark-knowledge.ts")).listFailures(app, (req.params as { id: string }).id, o);
+  });
+  server.post("/api/lark/kb/retry", async (req) => {
+    ownerOnly(req);
+    const k = await import("../channels/lark-knowledge.ts");
+    const { FAILURE_KINDS } = await import("../channels/lark-wiki.ts");
+    const b = q(z.object({ kb: z.string().max(80).optional(), kinds: z.array(z.enum(FAILURE_KINDS)).max(FAILURE_KINDS.length).optional() }), req.body ?? {});
+    return k.retryFailures(app, b);
   });
   // Documents of filed knowledge bases that sit in another space (sources/kb-home.ts): list, bring home, and directories filed elsewhere.
   server.get("/api/lark/kb-home", async (req) => {

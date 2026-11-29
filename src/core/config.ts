@@ -1232,15 +1232,23 @@ export const configSchema = z.object({
        * scout's map/ignore proposals take effect in safe mode, creates too in all; off waits for the owner.
        * `origin`: host of the doc links (e.g. https://tenant.larkoffice.com); by default the one most
        * captured docs use.
+       *
+       * Reading and digesting keep their own pace. `readMode` nightly reads `dailyDocs` with the
+       * nightly task; steady reads `steady.docs` every `steady.minutes` all day and the nightly task
+       * reads nothing. What was read waits (searchable, not digested) until the nightly task hands
+       * `digestDocs` of it to understanding (unset: as many as `dailyDocs`; 0: only when the owner asks).
        */
       knowledge: z
         .object({
           direction: z.string().max(4000).default(""),
           autoApply: z.preprocess((v) => v === true ? "all" : v === false ? "off" : v, z.enum(["off", "safe", "all"]).default("safe")),
           dailyDocs: z.number().int().min(0).max(2000).default(30),
+          readMode: z.enum(["nightly", "steady"]).default("nightly"),
+          steady: z.object({ minutes: z.number().int().min(1).max(1440).default(5), docs: z.number().int().min(1).max(200).default(1) }).default({ minutes: 5, docs: 1 }),
+          digestDocs: z.number().int().min(0).max(5000).optional(),
           origin: z.string().url().optional(),
         })
-        .default({ direction: "", autoApply: "safe", dailyDocs: 30 }),
+        .default({ direction: "", autoApply: "safe", dailyDocs: 30, readMode: "nightly", steady: { minutes: 5, docs: 1 } }),
     })
     .default({
       enabled: false,
@@ -1278,7 +1286,7 @@ export const configSchema = z.object({
       guests: { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false },
       commands: { enabled: false, ai: "/ai", group: "/ai拉群", signature: "（此消息由 AI 代发）", context: 30, signedVia: "lark-cli" },
       invite: { botApproval: false },
-      knowledge: { direction: "", autoApply: "safe", dailyDocs: 30 },
+      knowledge: { direction: "", autoApply: "safe", dailyDocs: 30, readMode: "nightly", steady: { minutes: 5, docs: 1 } },
     }),
   telegram: z
     .object({

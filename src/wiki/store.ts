@@ -305,16 +305,19 @@ export const folderOf = (slug: string) => (slug.includes("/") ? slug.slice(0, sl
 /**
  * The folder tree of a space, from page paths: `a/b/c` is page `c` in folder `a/b`. A folder
  * takes its name from its own `index` page (`a/b/index`, which then opens when the folder is
- * clicked) and from the last path segment otherwise. The space's `index` page is the home and
- * not in the tree. At each level pages come first, then folders, both in path order.
+ * clicked), from `FOLDER_NAMES` when it is one of the paths omem itself writes to, and from the
+ * last path segment otherwise. The space's `index` page is the home and not in the tree. At each
+ * level pages come first, then folders, both in path order.
  */
+/** Top-level folders omem's own roles and code write to by a fixed path: what they are called for a reader. */
+export const FOLDER_NAMES: Record<string, string> = { cases: "案例", people: "人物", state: "现状" };
 export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSources">[]): NavNode[] {
   const root: NavNode = { title: "", children: [] };
   const folders = new Map<string, NavNode>([["", root]]);
   const folder = (path: string): NavNode => {
     const have = folders.get(path);
     if (have) return have;
-    const node: NavNode = { title: path.slice(path.lastIndexOf("/") + 1), folder: path, count: 0, stale: 0, children: [] };
+    const node: NavNode = { title: FOLDER_NAMES[path] ?? path.slice(path.lastIndexOf("/") + 1), folder: path, count: 0, stale: 0, children: [] };
     folders.set(path, node);
     folder(folderOf(path)).children.push(node);
     return node;
@@ -366,22 +369,46 @@ export function folderOverview(pages: Pick<PageSummary, "slug">[], maxLines = 60
   return lines.slice(0, maxLines).join("\n") + (lines.length > maxLines ? `\n…另有 ${lines.length - maxLines} 个目录` : "");
 }
 
-/** What needs sorting into folders: pages left at the top level, and folders holding too many pages directly. */
+/**
+ * What needs sorting into folders: pages left at the top level, folders holding too many pages
+ * directly, and folders a reader cannot tell by name — the name is in Latin letters while the pages
+ * under it are titled in Chinese, and no `index` page gives it a title (`title` of the pages is
+ * needed for this one; without titles nothing is reported). The last kind alone does not start a
+ * run on its own (wiki/upkeep.ts): it is dealt with when a pass runs for another reason or is asked for.
+ */
 export const LOOSE_PAGES = 6;
 export const CROWDED_PAGES = 40;
-export function organizeNeeds(pages: Pick<PageSummary, "slug">[]) {
+const CJK = /[\u3400-\u9fff]/;
+export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: string })[]) {
   const direct = new Map<string, string[]>();
+  const titled = new Set<string>();
+  /** Per folder (pages below it at any depth): how many there are, and how many are titled in Chinese. */
+  const under = new Map<string, { n: number; cjk: number }>();
   for (const p of pages) {
-    if (p.slug === "index" || p.slug.endsWith("/index")) continue;
+    if (p.slug === "index") continue;
+    if (p.slug.endsWith("/index")) {
+      titled.add(folderOf(p.slug));
+      continue;
+    }
     const d = folderOf(p.slug);
     direct.set(d, [...(direct.get(d) ?? []), p.slug]);
+    for (let f = d; f; f = folderOf(f)) {
+      const u = under.get(f) ?? { n: 0, cjk: 0 };
+      u.n++;
+      if (p.title && CJK.test(p.title)) u.cjk++;
+      under.set(f, u);
+    }
   }
   const loose = direct.get("") ?? [];
   const crowded = [...direct]
     .filter(([d, l]) => d && l.length > CROWDED_PAGES)
     .map(([folder, l]) => ({ folder, count: l.length }))
     .sort((a, b) => b.count - a.count);
-  return { loose: loose.length >= LOOSE_PAGES ? loose : [], crowded };
+  const unnamed = [...under]
+    .filter(([f, u]) => !titled.has(f) && !FOLDER_NAMES[f] && !CJK.test(f.slice(f.lastIndexOf("/") + 1)) && u.cjk * 2 > u.n)
+    .map(([folder, u]) => ({ folder, count: u.n }))
+    .sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  return { loose: loose.length >= LOOSE_PAGES ? loose : [], crowded, unnamed };
 }
 
 // ------------------------------------------------------------------ moving pages

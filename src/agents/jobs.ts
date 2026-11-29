@@ -705,7 +705,10 @@ registerHandler("ingest", async (ctx) => {
       const replyNote = replies ? `\n  助手在这个会话里以往的回答（按之后大家说的话判断）：${replies}` : "";
       const chatKind = (s.meta as { chatKind?: string }).chatKind;
       const kindNote = chatKind ? `，${({ p2p: "单聊", bot: "机器人单聊（通知类）", group: "群聊", topic: "话题群" } as Record<string, string>)[chatKind] ?? chatKind}` : "";
-      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
+      // A page of a Feishu knowledge base: where it sits there says which pages belong together.
+      const wiki = s.meta as { wikiSpaceName?: string; wikiPath?: string };
+      const placeNote = wiki.wikiPath ? `，在知识库${wiki.wikiSpaceName ? `《${wiki.wikiSpaceName}》` : ""}的目录：${wiki.wikiPath}` : "";
+      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
     } catch {
       return `- 原件 ${id}（已不存在）`;
     }
@@ -1187,9 +1190,10 @@ const ORGANIZE_PAGES = 150;
 const ORGANIZE_ROUNDS = 12;
 
 /**
- * Sort a space's pages into folders: pages left at the top level, and folders that hold too many
- * pages directly. The role decides folder names and which page goes where (move_page); a long
- * backlog carries on in the next run while a pass still moves pages.
+ * Sort a space's pages into folders: pages left at the top level, folders that hold too many
+ * pages directly, and folders whose name a reader of the pages cannot tell (Latin letters over
+ * Chinese pages, no index title). The role decides folder names and which page goes where
+ * (move_page); a long backlog carries on in the next run while a pass still changes something.
  */
 registerHandler("wiki-organize", async (ctx) => {
   const spaceId = ctx.run.spaceId!;
@@ -1197,7 +1201,7 @@ registerHandler("wiki-organize", async (ctx) => {
   syncWiki(ctx.app, spaceId);
   const before = listPages(ctx.app, spaceId);
   const needs = organizeNeeds(before);
-  if (!needs.loose.length && !needs.crowded.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
+  if (!needs.loose.length && !needs.crowded.length && !needs.unnamed.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
   const titles = new Map(before.map((p) => [p.slug, p.title]));
   const line = (slug: string) => `- ${slug}「${titles.get(slug)}」`;
   const task = [
@@ -1206,19 +1210,23 @@ registerHandler("wiki-organize", async (ctx) => {
     needs.crowded.length
       ? `直接放了很多页的目录：${needs.crowded.map((c) => `${c.folder}/（${c.count}）`).join("、")}。先处理 ${needs.crowded[0].folder}/：用 list_pages(folder="${needs.crowded[0].folder}", direct=true, limit=${ORGANIZE_PAGES}) 读标题和摘要，按主题拆成子目录。这一轮最多处理 ${ORGANIZE_PAGES} 页，没处理完的留给下一轮。`
       : "",
+    needs.unnamed.length
+      ? `这些目录的名字是英文，里面的页面是中文的，读者看目录认不出放的是什么：${needs.unnamed.slice(0, 40).map((u) => `${u.folder}/（${u.count} 页）`).join("、")}${needs.unnamed.length > 40 ? ` 等 ${needs.unnamed.length} 个` : ""}。按“目录名”一节处理：能用中文说清的整个目录改名，产品名、系统名这类本来就是英文的写一页 index 说明。`
+      : "",
   ]
     .filter(Boolean)
     .join("\n\n");
   const r = await agent(ctx, "wiki-organizer", spaceId, task, [spaceId]);
   const after = listPages(ctx.app, spaceId);
   const now = new Set(after.map((p) => p.slug));
-  const moved = before.filter((p) => !now.has(p.slug)).length;
+  // Pages that left their path, and folders that got a title of their own.
+  const moved = before.filter((p) => !now.has(p.slug)).length + Math.max(0, needs.unnamed.length - organizeNeeds(after).unnamed.length);
   const again = organizeNeeds(after);
   const round = input.round ?? 1;
-  if (moved > 0 && (again.loose.length || again.crowded.length) && round < ORGANIZE_ROUNDS)
+  if (moved > 0 && (again.loose.length || again.crowded.length || again.unnamed.length) && round < ORGANIZE_ROUNDS)
     createRun(ctx.app, { kind: "wiki-organize", spaceId, title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });
   const q = quietOf(ctx, r.text);
-  return { ...q, quiet: moved === 0 && q.quiet, moved, loose: again.loose.length, crowded: again.crowded.length };
+  return { ...q, quiet: moved === 0 && q.quiet, moved, loose: again.loose.length, crowded: again.crowded.length, unnamed: again.unnamed.length };
 });
 
 // --------------------------------------------------------------------- sync

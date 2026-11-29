@@ -219,6 +219,8 @@ export type WikiCrawl = {
   startedAt: string;
   updatedAt: string;
   by?: string;
+  /** Pages that fail are kept one by one in `lark_kb_failures` (crawls started before that are backfilled once). */
+  tracked?: boolean;
 };
 
 const split = new WeakSet<App>();
@@ -272,7 +274,7 @@ export function forgetCrawl(app: App, id: string) {
 }
 
 /** Being read right now in this process (a background loop holds it). */
-export const crawlBusy = (id: string) => driving.has(id);
+export const crawlBusy = (id: string) => driving.has(id) || looping.has(id);
 
 /**
  * Start reading a whole knowledge base into a space: its top-level nodes are queued (read now, one
@@ -309,6 +311,7 @@ export async function startSpaceCrawl(app: App, input: { spaceId: string; wikiSp
     startedAt: at,
     updatedAt: at,
     by: input.by,
+    tracked: true,
   };
   put(app, c);
   return crawlSummary(c);
@@ -350,6 +353,7 @@ export async function startCrawl(app: App, input: { spaceId: string; url: string
     startedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     by: input.by,
+    tracked: true,
   };
   put(app, c);
   if (opts.background !== false) drive(app, c.id);
@@ -372,6 +376,15 @@ export function continueCrawl(app: App, id: string, opts: { batch?: number | nul
   return crawlSummary(c);
 }
 
+/** The crawl's earlier failures have their rows now (lark-knowledge.ts `backfillFailures`). */
+export function markCrawlTracked(app: App, id: string) {
+  const c = getCrawl(app, id);
+  if (c.tracked) return;
+  c.tracked = true;
+  // Not a step of the crawl: a finished one keeps the time it finished (a new walk starts a week after).
+  run(app.db, "update kv set value = ? where key = ?", JSON.stringify(c), ONE + c.id);
+}
+
 export function stopCrawl(app: App, id: string) {
   const c = getCrawl(app, id);
   c.status = "stopped";
@@ -385,6 +398,8 @@ export function resumeCrawls(app: App) {
 }
 
 const driving = new Set<string>();
+/** Crawls whose queue a loop holds right now, whoever started it (the background drive, a batch awaited by the nightly reading). */
+const looping = new Set<string>();
 
 /** Errors no page of a crawl gets past (lark-cli.ts wording, old and new): the crawl pauses on them. */
 export const CRAWL_HALT = /缺少飞书权限|登录不可用|没有可用的飞书个人登录|已撤回同意或账号不可用|token_missing|need_user_authorization|不接受你的授权|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|请检查登录和网络/i;
@@ -402,16 +417,20 @@ function drive(app: App, id: string) {
 /** Read queued nodes one by one until the batch, the queue or `maxDocs` runs out; progress is saved after each. */
 export async function crawlLoop(app: App, id: string) {
   const c = getCrawl(app, id);
-  if (!c.reader) return readCrawl(app, id);
+  looping.add(id);
   try {
+    if (!c.reader) return await readCrawl(app, id);
     return await asRuleLarkUser(app, c.reader, () => readCrawl(app, id), { feature: "docs" });
   } catch (e) {
+    if (!c.reader) throw e;
     const current = getCrawl(app, id);
     if (current.status !== "running") return current;
     current.status = "paused";
     current.halted = (e as Error).message.slice(0, 300);
     put(app, current);
     return current;
+  } finally {
+    looping.delete(id);
   }
 }
 
@@ -470,10 +489,13 @@ async function readCrawl(app: App, id: string) {
             relinkParent(app, p.id, entry.url, r.id, title);
         }
       }
+      // Read, already there, or not a doc: whatever kept it from being read before is over.
+      clearFailure(app, c.spaceId, entry.url, "page");
     } catch (e) {
       if (halt(e)) return c;
       c.failed++;
       if (c.errors.length < 50) c.errors.push(`${entry.title ?? entry.url}：${(e as Error).message.slice(0, 200)}`);
+      noteFailure(app, c, entry, node, "page", (e as Error).message);
     }
     // A page that could not be read still leads to its children (one with no access may have readable ones).
     // A shortcut's children belong to its origin, which is in the tree elsewhere.
@@ -493,10 +515,12 @@ async function readCrawl(app: App, id: string) {
             c.queue.push({ url, depth: entry.depth - 1, title: n.title, node: n });
           }
           if (more) c.skipped++;
+          clearFailure(app, c.spaceId, entry.url, "children");
         } catch (e) {
           if (halt(e)) return c;
           c.failed++;
           if (c.errors.length < 50) c.errors.push(`${entry.title ?? entry.url} 的子页面：${(e as Error).message.slice(0, 200)}`);
+          noteFailure(app, c, entry, node, "children", (e as Error).message);
         }
       }
     }
@@ -504,6 +528,77 @@ async function readCrawl(app: App, id: string) {
     steps++;
     put(app, c);
   }
+}
+
+/**
+ * Why a page could not be read, in the groups the owner sees: the login was gone or lacks a scope,
+ * the owner has no access to the page, a kind lark-cli cannot read, the page is gone, the network.
+ * `unknown`: a failure from before reasons were kept (lark-knowledge.ts `backfillFailures`).
+ */
+export const FAILURE_KINDS = ["login", "permission", "unsupported", "gone", "network", "unknown", "other"] as const;
+export type FailureKind = (typeof FAILURE_KINDS)[number];
+export function failureKind(message: string): FailureKind {
+  if (/token_missing|need_user_authorization|登录不可用|没有可用的飞书个人登录|已撤回同意|不接受你的授权|缺少飞书权限|请检查登录/i.test(message)) return "login";
+  if (/no permission|lacks? (view|read)|permission denied|forbidden|无权限|没有权限|3380004|131006|1770032/i.test(message)) return "permission";
+  if (/unsupported document type|3380002|不支持/i.test(message)) return "unsupported";
+  if (/not found|not exist|已删除|已被删除|deleted|131005|1770002/i.test(message)) return "gone";
+  if (/ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out|超时/i.test(message)) return "network";
+  return "other";
+}
+
+const tokenOf = (url: string) => {
+  try {
+    return new URL(url).pathname.split("/").pop() || null;
+  } catch {
+    return null;
+  }
+};
+
+/** One row per page a crawl could not read (`part`: the page itself, or the listing of its children), kept until it is read. */
+function noteFailure(app: App, c: WikiCrawl, entry: Entry, node: WikiNode | null, part: "page" | "children", message: string) {
+  try {
+    run(app.db, `insert into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,?,?,?,?,?,?,?,1,?)
+      on conflict(space_id, url, part) do update set kb_id = coalesce(excluded.kb_id, lark_kb_failures.kb_id), crawl_id = excluded.crawl_id,
+      title = case when excluded.title != '' then excluded.title else lark_kb_failures.title end, kind = excluded.kind, error = excluded.error,
+      tries = lark_kb_failures.tries + 1, at = excluded.at, retry_at = null`,
+      c.spaceId, entry.url, part, c.wikiSpaceId ?? (node?.spaceId || null), c.id, node?.nodeToken || tokenOf(entry.url), entry.title ?? node?.title ?? "",
+      failureKind(message), message.slice(0, 300), new Date().toISOString());
+  } catch (e) {
+    console.warn(`[omem] 没记下知识库页面读取失败的原因：${(e as Error).message}`);
+  }
+}
+function clearFailure(app: App, spaceId: string, url: string, part: "page" | "children") {
+  try {
+    run(app.db, "delete from lark_kb_failures where space_id = ? and url = ? and part = ?", spaceId, url, part);
+  } catch {}
+}
+
+/**
+ * Put pages back at the head of a crawl's queue (pages that failed, tried again): a finished crawl
+ * opens again, paused, and reads them with its next batch. Not while the crawl is being read — the
+ * loop holds its own copy of the queue.
+ */
+export function requeueCrawl(app: App, id: string, entries: { url: string; title?: string; node?: WikiNode }[]) {
+  const c = getCrawl(app, id);
+  if (c.status === "stopped") throw new HttpError(409, "这个爬取已经停止");
+  if (driving.has(id) || looping.has(id)) throw new HttpError(409, "这个知识库正在读，等这一批读完再重试");
+  const queued = new Set(c.queue.map((e) => e.url));
+  const seen = new Set(c.seen);
+  const add: Entry[] = [];
+  for (const e of entries) {
+    if (queued.has(e.url)) continue;
+    queued.add(e.url);
+    if (!seen.has(e.url)) {
+      seen.add(e.url);
+      c.seen.push(e.url);
+    }
+    add.push({ url: e.url, depth: c.depth, title: e.title, node: e.node });
+  }
+  if (!add.length) return 0;
+  c.queue.unshift(...add);
+  if (c.status === "done") c.status = "paused";
+  put(app, c);
+  return add.length;
 }
 
 async function finish(app: App, c: WikiCrawl) {
@@ -519,17 +614,22 @@ async function finish(app: App, c: WikiCrawl) {
 async function handOver(app: App, c: WikiCrawl, done: boolean) {
   const handed = json<Record<string, number>>(one<{ value: string }>(app.db, "select value from kv where key = ?", `${KEY}:${c.id}`)?.value, {});
   const fresh = c.ids.slice(handed.n ?? 0);
+  // A whole knowledge base (lark-knowledge.ts) is read at its own pace: what was read waits there for the nightly digest.
+  const deferred = !!c.wikiSpaceId && c.by === "lark-knowledge";
   if (fresh.length) {
     // Folder levels (a knowledge base set to “only searchable”) reach the new pages before deciding what to digest.
     if (one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) (await import("../sources/attention.ts")).applyNodeLevels(app, c.spaceId);
-    const { scheduleIngest } = await import("../agents/jobs.ts");
-    scheduleIngest(app, c.spaceId, fresh, `飞书知识库《${c.rootTitle ?? c.root}》`);
+    if (deferred) (await import("./lark-knowledge.ts")).deferDigest(app, c.wikiSpaceId!, c.spaceId, fresh);
+    else {
+      const { scheduleIngest } = await import("../agents/jobs.ts");
+      scheduleIngest(app, c.spaceId, fresh, `飞书知识库《${c.rootTitle ?? c.root}》`);
+    }
   }
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `${KEY}:${c.id}`, JSON.stringify({ n: c.ids.length }));
   if (done)
     notify(app, {
       title: `飞书知识库读取完成：《${c.rootTitle ?? c.root}》`,
-      body: `读了 ${c.read} 篇${c.known ? `，${c.known} 篇空间里已有、没再读` : ""}${c.failed ? `，${c.failed} 篇失败` : ""}${c.skipped ? `，${c.skipped} 个页面没读（不是文档、超出层数或总量）` : ""}，已交给整理。`,
+      body: `读了 ${c.read} 篇${c.known ? `，${c.known} 篇空间里已有、没再读` : ""}${c.failed ? `，${c.failed} 篇失败` : ""}${c.skipped ? `，${c.skipped} 个页面没读（不是文档、超出层数或总量）` : ""}，${deferred ? "读到的按每晚的节奏交给整理" : "已交给整理"}。`,
       urgency: "silent",
     });
 }

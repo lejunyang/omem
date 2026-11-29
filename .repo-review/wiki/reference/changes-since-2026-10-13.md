@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 飞书知识库：读取和整理分开、全天持续读、没读到的页面能看原因和重试；Wiki 目录名用中文（2026-11-29）
+
+- **起因**：常驻服务器上 30 个已归入的知识库读了 2,740 篇、失败 2,410 篇。失败的绝大多数是早先登录失效时逐页记成失败并移出了队列（后来才改成暂停），只留下计数和前 50 条报错，看不到原因也没法重试；读取又被“前面读的还没整理完”卡住，一晚只读得动几个库。
+- **读取和整理分开**：`lark-wiki.ts` 的 `handOver` 对整库爬取不再直接 `scheduleIngest`，改调 `deferDigest` 记进 `lark_kb_pending`。`lark-knowledge.ts`：`digestPending`（每晚按 `digestDocs` 分给各库，前一批还在排队的空间不交；本人要的全部交）、`knowledgeNightly`（定时任务 `lark-kb-read` 现在调它：先读一批、再交一批）、`tickKnowledgePace` / `pickForPace`（`readMode: steady`，每分钟的节拍里按间隔读几篇，分给最近一天按权重读得最少的库，固定份额是一天的上限）。读取不再看整理的积压。
+- **失败逐篇记**：表 `lark_kb_failures`（空间 + 链接 + 页面 / 子页面列表为键，原因分类 `failureKind`、原文、试过几次、重新排队的时间），读到、已有或不是文档时清掉。`requeueCrawl` 把页面放回队首（读完的爬取重新变成暂停；正在读的拒绝），`retryFailures` 按知识库或全部重试，默认不重试旧版文档和已删除的。`backfillFailures` 启动时给没有 `tracked` 标记的旧爬取补记：走过（seen）、不在队列里、空间里还没有的文档页，原因取爬取自己留下的报错，取不到记“当时没记下原因”。
+- **接口和界面**：`POST /api/lark/kb/digest`、`GET /api/lark/kb/:id/failures`、`POST /api/lark/kb/retry`，`PUT /api/lark/kb/settings` 多了 `readMode` / `steady` / `digestDocs`；远程命令 `lark-kb-digest`、`lark-kb-failures`，命令行 `omem lark kb digest` / `failures`。设置从知识库页搬到 设置 → 采集 → 飞书知识库（卡片 `lark-kb`）；知识库页首改成 发现 / 读取 / 整理 / 没读到 四行，各库显示待整理篇数、停住的原因、没读到的清单。两张新表都是本机的，不随拉取走。
+- **Wiki 目录**：英文目录名来自角色说明里“目录用英文短横线”的要求，不是代码里的分类。`wiki-planner`、`wiki-organizer`、`ingest` 改成目录名用页面标题的语言、知识库文档写成的页面参照知识库的层级；ingest 任务里知识库文档带上“在知识库《…》的目录：A / B”（原件 meta 的 `wikiPath`）。`organizeNeeds` 多一类 `unnamed`：名字没有中文、下面的页面多数是中文标题、又没有 index 页的目录，整理运行（手动点的，或因散落、太挤自动起的）顺带让 `wiki-organizer` 改名或写 index，单为改名不自动起运行；`buildNav` 给固定路径 `cases` / `people` / `state` 显示中文名（`FOLDER_NAMES`）。
+- **没验的**：真实飞书上的全天持续读和重试；真实模型按新说明给目录改名的效果。
+
 ## 删交办索引不再卡住主线程；备份失败经别的设备发到飞书（2026-11-29）
 
 - **起因**：常驻服务器的服务日志里，确认交办（`POST /api/asks/:id/answer`）时“事件循环卡了”187 秒、97 秒，清理过期索引时 112 秒，每条 `delete from chunks where source_id = ?` 0.4 秒。是 `dropWorktreeSpace` 在一个调用里逐个 `purgeSource` 整个 `wt-` / `br-` 空间（插件仓库的交办几千个文件）。那台库大、有向量，页面不在缓存里时每份原件的删除都要读盘；本机 SSD 上同样的删除 30 份只要 19 毫秒，所以只改成批量语句不够。

@@ -208,6 +208,42 @@ setNodeLevel(app, "refund", "wn:wn_old", "reference", "agent", { reason: "已被
 setAttention(app, [kbPrd], "focus", "owner");
 addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "outdated", note: "现在按已发货的行计算", ref: `src:${kbPrd}#L3-L3`, by: "agent" });
 
+// ---- 原件 → 知识库 (the `sources-kb` shot): one knowledge base filed and being read — some docs wait to
+// be digested, a few pages could not be read — one with a proposal, one put aside, one not read.
+{
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  const sample = (titles: string[]) => JSON.stringify({ roots: titles.map((title) => ({ title, type: "docx", children: [], more: false })), rootCount: titles.length, more: false, at: ago(30) });
+  run(app.db, `update wiki_spaces set description = '交易中台的需求、方案和复盘', space_type = 'team', discovered_at = ?, last_seen_at = ?, status = 'mapped', target_space = 'refund',
+    priority = 'high', level = 'normal', decided_at = ?, decided_by = 'owner', crawl_id = 'wc_demo', sample = ?, updated_at = ? where id = 'kb_demo'`,
+    ago(200), ago(30), ago(190), sample(["交易中台", "退款改造", "结算对账", "上线复盘"]), ago(1));
+  const more = (id: string, name: string, description: string, status: string, titles: string[], proposal: unknown) =>
+    run(app.db, "insert into wiki_spaces(id, name, description, space_type, discovered_at, last_seen_at, status, sample, proposal, scouted_at, updated_at) values(?,?,?,?,?,?,?,?,?,?,?)",
+      id, name, description, "team", ago(200), ago(30), status, sample(titles), proposal ? JSON.stringify(proposal) : null, ago(29), ago(29));
+  more("kb_risk", "支付风控手册", "风控规则、案例和处置流程", "proposed", ["规则总览", "拦截案例", "申诉处理"],
+    { action: "create", newSpace: { id: "payment-risk", name: "支付风控", kind: "topic", description: "支付风控的规则、案例与处置" }, priority: "normal", level: "normal", reason: "和你写的“想补齐支付风控的背景知识”对得上，现有空间里没有合适的", by: "kb-scout", runId: null, at: ago(29), direction: "" });
+  more("kb_fe", "前端工程规范", "组件、构建和发布约定", "later", ["组件规范", "构建与发布"],
+    { action: "later", priority: "low", level: "reference", reason: "和退款、结算关系不大，先放着", by: "kb-scout", runId: null, at: ago(29), direction: "" });
+  more("kb_admin", "行政与活动", "团建、报销和办公指引", "ignored", ["差旅报销制度", "团建安排"], null);
+  run(app.db, "insert into kv(key, value) values('lark_kb_discovery', ?)", JSON.stringify({ at: ago(30), found: 4, added: 1, gone: 0, walked: 1, errors: [] }));
+  run(app.db, "insert into kv(key, value) values('lark_kb_last_read', ?)", JSON.stringify({ at: ago(1), budget: 30, read: 5, results: [] }));
+  const pages = ["退款对账口径", "结算周期说明", "资金流水字段", "退款失败重试", "逆向物流对接", "售后工单流转", "优惠分摊示例", "对账差异排查"];
+  recordWikiNodes(app, pages.map((title, i) => kbNode(`wn_p${i}`, title, "wn_root")), { spaceName: "项目 A 知识库" });
+  const at = ago(1);
+  run(app.db, "insert into kv(key, value) values(?, ?)", "lark_wiki_crawl/wc_demo", JSON.stringify({
+    id: "wc_demo", spaceId: "refund", root: `${LARK}/wiki/space/kb_demo`, rootTitle: "项目 A 知识库", wikiSpaceId: "kb_demo", skipCaptured: true, known: 2, depth: 50, maxDocs: 100000, batch: 5, status: "paused",
+    queue: pages.slice(3).map((title, i) => ({ url: `${LARK}/wiki/wn_p${i + 3}`, depth: 49, title })), seen: [], read: 12, failed: 3, skipped: 1, ids: [], errors: [], startedAt: ago(190), updatedAt: at, by: "lark-knowledge", tracked: true,
+  }));
+  run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", ago(26), "kb_demo", "refund", 7, 2, 1, 2);
+  run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", at, "kb_demo", "refund", 5, 0, 0, 1);
+  for (const id of [kbPrd, kbOld]) run(app.db, "insert into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)", id, "kb_demo", "refund", at);
+  const failed = (i: number, kind: string, error: string, tries = 1) =>
+    run(app.db, "insert into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values('refund', ?, 'page', 'kb_demo', 'wc_demo', ?, ?, ?, ?, ?, ?)",
+      `${LARK}/wiki/wn_p${i}`, `wn_p${i}`, pages[i], kind, error, tries, ago(26 - i));
+  failed(0, "permission", "飞书 CLI：api unknown 3380004 No permission to operate on this document: the current user lacks view or edit access.", 2);
+  failed(1, "login", "飞书 CLI：authentication token_missing need_user_authorization");
+  failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
+}
+
 // ---- Wiki: one page drawing on several kinds of material ----------------------------------------
 writePage(app, "shop", "refund/amount", {
   meta: { title: "退款金额怎么算", summary: "部分发货、优惠分摊和尾差的规则，以及它们在代码里的位置", kind: "concept", tags: ["退款"] },
@@ -2007,6 +2043,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "sources", path: `/sources/${prd}` },
   { name: "sources-catalog", path: `/sources/${kbPrd}`, space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund", "chat:group", "chat:oc_demo_team", "lark-drive", "@refund-web@", "@refund-web@dir:src"]) } },
+  { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
   { name: "memory", path: "/memory" },
   { name: "items", path: `/items/${item.id}` },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { get, post, put } from "../../api";
 import { state, toast } from "../../store";
@@ -31,7 +31,7 @@ const SUBS: { value: Sub; label: string }[] = [
   { value: "platforms", label: "其他平台" },
 ];
 const route = useRoute();
-const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms" };
+const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms" };
 const sub = ref<Sub>(fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs"));
 
 // 关注: only how many there are, and where they live now.
@@ -122,6 +122,23 @@ function saveCapture(patch: Record<string, unknown>, note = "已保存") {
   void saveConfig({ lark: { ...config.value.lark, capture: { ...config.value.lark.capture, ...patch } } }, note);
 }
 
+// Feishu knowledge bases: how they are read and digested (the list itself is on 原件 → 知识库).
+type KbSettings = { direction: string; autoApply: "off" | "safe" | "all"; dailyDocs: number; readMode: "nightly" | "steady"; steady: { minutes: number; docs: number }; digestDocs?: number };
+const kb = computed<KbSettings>(() => ({ readMode: "nightly", steady: { minutes: 5, docs: 1 }, ...config.value.lark.knowledge }));
+const kbDirection = ref("");
+watch(() => config.value?.lark.knowledge?.direction, (d) => (kbDirection.value = d ?? ""), { immediate: true });
+/** Through the knowledge-base interface, not the whole configuration: a changed direction sends the ones put aside back to the scout. */
+async function saveKb(patch: Record<string, unknown>, note = "已保存") {
+  try {
+    const r = await put<{ settings: KbSettings }>("/api/lark/kb/settings", patch);
+    config.value.lark.knowledge = r.settings;
+    toast(note, "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
+const steadyPerDay = computed(() => Math.round((1440 / Math.max(1, kb.value.steady.minutes)) * kb.value.steady.docs));
+
 type Crawl = { id: string; rootTitle?: string; root: string; status: "running" | "paused" | "done" | "stopped"; read: number; queued: number; failed: number; skipped: number; depth: number; maxDocs: number; batch: number | null; updatedAt: string; errors: string[] };
 const crawls = ref<Crawl[]>([]);
 const crawlLabel: Record<Crawl["status"], string> = { running: "进行中", paused: "已暂停", done: "已完成", stopped: "已停止" };
@@ -206,6 +223,29 @@ onMounted(() => {
           <input class="input set-num" type="number" inputmode="numeric" min="1" max="90" aria-label="多少天内打开的" :value="config.lark.capture.recentDocsDays ?? 7" @change="saveCapture({ recentDocsDays: intIn($event, 1, 90, 7) })" />
         </SetRow>
         <div class="set-pad"><LarkDocExclusions :disabled="!config.lark.capture.recentDocs" /></div>
+      </SetCard>
+
+      <SetCard v-if="isOwner" id="set-lark-kb" title="飞书知识库" :keys="['lark.knowledge']">
+        <template #help>归入空间的知识库按这里的节奏读进来。读到的马上能搜到，再按每晚的篇数交给助理整理；想多整理一些，在知识库页点“现在整理”。只读，不改动知识库。</template>
+        <template #aside><RouterLink class="btn ghost sm" to="/sources/kb">去看知识库</RouterLink></template>
+        <SetRow label="读取节奏" :hint="kb.readMode === 'steady' ? '不挑时间，隔一会儿读几篇' : '跟着定时任务“每晚读飞书知识库”，默认 2:30'">
+          <UiSegmented :model-value="kb.readMode" size="sm" aria-label="读取节奏" :options="[{ value: 'nightly', label: '每晚一批' }, { value: 'steady', label: '全天持续读' }]" @change="(v) => saveKb({ readMode: v }, v === 'steady' ? '改成全天持续读，一分钟内开始' : '改成每晚读一批')" />
+        </SetRow>
+        <SetRow v-if="kb.readMode !== 'steady'" label="每晚读几篇" hint="按各知识库的优先级分，读完的把份额让给别的">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="2000" aria-label="每晚读几篇" :value="kb.dailyDocs" @change="saveKb({ dailyDocs: intIn($event, 0, 2000, 30) }, '已保存每晚读的篇数')" />
+        </SetRow>
+        <SetRow v-else label="多久读一次" :hint="`照这样一天约 ${steadyPerDay} 篇；登录失效或断网时停半小时再试`">
+          <span class="kb-pace">每<input class="input set-num" type="number" inputmode="numeric" min="1" max="1440" aria-label="每隔几分钟读一次" :value="kb.steady.minutes" @change="saveKb({ steady: { ...kb.steady, minutes: intIn($event, 1, 1440, 5) } }, '已保存读取间隔')" />分钟读<input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="每次读几篇" :value="kb.steady.docs" @change="saveKb({ steady: { ...kb.steady, docs: intIn($event, 1, 200, 1) } }, '已保存每次读的篇数')" />篇</span>
+        </SetRow>
+        <SetRow label="每晚整理几篇" hint="读到的里面每晚交这么多给助理整理；0 = 只在你点“现在整理”时整理">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="5000" aria-label="每晚整理几篇" :value="kb.digestDocs ?? kb.dailyDocs" @change="saveKb({ digestDocs: intIn($event, 0, 5000, kb.dailyDocs) }, '已保存每晚整理的篇数')" />
+        </SetRow>
+        <SetRow label="助理的归属建议" hint="归入已有空间和“不读”可以直接生效，随时能改回">
+          <UiSegmented class="kb-apply" :model-value="kb.autoApply" size="sm" aria-label="建议生效方式" :options="[{ value: 'off', label: '等我确认' }, { value: 'safe', label: '归入和不读直接生效' }, { value: 'all', label: '新建空间也直接生效' }]" @change="(v) => saveKb({ autoApply: v }, '已保存建议生效方式')" />
+        </SetRow>
+        <SetRow block label="你的方向" hint="助理按它判断哪些知识库值得读、放进哪个空间">
+          <textarea v-model="kbDirection" class="textarea" rows="3" aria-label="你的方向" placeholder="例如：我负责项目 A 的退款和结算；想补齐支付风控的背景知识；行政、活动类不用读" @change="saveKb({ direction: kbDirection }, '已保存方向，先放着的会重新判断')" />
+        </SetRow>
       </SetCard>
 
       <SetCard v-if="crawls.length" title="知识库爬取">
@@ -303,6 +343,23 @@ onMounted(() => {
 }
 .kinds-head + :deep(.set-row) {
   border-top: 0;
+}
+.kb-pace {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.kb-apply {
+  min-width: 0;
+}
+.kb-apply :deep(button) {
+  white-space: normal;
+  height: auto;
+  min-height: 28px;
+  line-height: 1.4;
 }
 .crawl {
   display: grid;
