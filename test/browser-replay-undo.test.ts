@@ -1,0 +1,95 @@
+import { expect, it } from "vitest";
+import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { currentRules } from "../src/agents/operation-policy.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { findSkill, readSkillFile, saveSkill } from "../src/agents/specs.ts";
+import { callTool, type ToolContext } from "../src/agents/tools.ts";
+import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
+import { judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
+import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
+import { replayFixture } from "./browser-replay-fixtures.ts";
+import { run as dbRun } from "../src/core/db.ts";
+import { listNotifications } from "../src/core/notify.ts";
+
+function fixture() {
+  const f = replayFixture();
+  const name = 'save-order';
+  const run = createRun(f.app, { kind: 'ask', title: '整理技能', input: {}, spaceId: 'personal' });
+  dbRun(f.app.db, "update runs set status='running' where id=?", run.id);
+  const ctx: ToolContext = { app: f.app, runId: run.id, actor: 'agent', role: 'assistant', userId: 'owner', tools: null, spaces: null, spaceId: 'personal', browser: { id: 'desk', tabId: 7, url: `https://${f.site}/orders`, title: '订单' } };
+  const bridge = browserBridge(f.app);
+  bridge.hello({ browserId: 'desk', name: '浏览器', version: '1', sites: [f.site], capabilities: ['bridge-v1:tabs', 'bridge-v1:replay'] });
+  const notice = () => listNotifications(f.app).filter(n => n.askId).map(n => getAsk(f.app, n.askId!)).find(a => a.handler === 'behavior-change' && a.status === 'pending')!;
+  const update = async (data = f.data) => {
+    const result = await callTool(ctx, 'save_skill', { name, description: '保存订单', body: '填写并保存', attach: false, from_recording: f.recording.id, browser_steps: data });
+    expect(result.isError, result.text).toBe(false);
+    return notice();
+  };
+  const replay = async () => {
+    const result = callTool(ctx, 'browser_replay', { skill: name, inputs: { order: '8812' } });
+    const discovery = (await bridge.poll('desk', false)).tasks[0]!;
+    expect(discovery.kind).toBe('tabs');
+    bridge.result(discovery.taskId, { ok: true, result: { tabs: [{ tabId: 7, title: '订单', url: `https://${f.site}/orders`, active: true }] } });
+    const task = (await bridge.poll('desk', false)).tasks[0]! as BrowserTask;
+    const judged = await judgeBrowser(f.app, judgeSchema.parse({ browserId: 'desk', taskId: task.taskId, runId: run.id, presence: false, method: 'POST', url: `https://${f.site}/orders/8812/save`, progress: { stoppedAt: 'save', steps: [{ id: 'edit', ok: true, actionDone: true }], text: '订单待保存' } }));
+    if (judged.decision === 'allow') bridge.result(task.taskId, { ok: true, result: { steps: [{ id: 'edit', ok: true, actionDone: true }, { id: 'save', ok: true, actionDone: true }] } });
+    await result;
+    return judged;
+  };
+  const approve = async () => {
+    const ask = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
+    await answerAsk(f.app, ask.id, { by: 'owner', choice: 0 });
+  };
+  return { ...f, name, ctx, update, replay, approve, notice };
+}
+
+it("通知撤回添加的写接口后，新开同名回放仍会提交，但重新等待审批", async () => {
+  const f = fixture();
+  const prior = { ...f.data, writes: [] };
+  saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存', files: { [BROWSER_STEPS_FILE]: JSON.stringify(prior) } }, 'user');
+  const notice = await f.update();
+  await f.approve();
+  expect(await f.replay()).toMatchObject({ decision: 'allow', reason: 'rule' });
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  expect(getAsk(f.app, notice.id).result).toBe('本人撤回了这次改动。');
+  expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(prior);
+  expect(currentRules(f.app)).toEqual([]);
+  expect(await f.replay()).toMatchObject({ decision: 'pending', askId: expect.any(String) });
+});
+
+it.each(['skill', 'steps'])("撤回创建的 %s 时，清理技能授权和未回答清单", async mode => {
+  const f = fixture();
+  if (mode === 'steps') saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存' }, 'user');
+  const notice = await f.update();
+  await f.approve();
+  // The same coalesced change adds a second interface and leaves its approval pending.
+  await f.update({ ...f.data, steps: [...f.data.steps, { id: 'logout', sourceStep: 3, action: 'fill', locator: { css: '#login' }, value: '{{secret}}' }],
+    inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
+  const freshNotice = f.notice();
+  expect(freshNotice.id).not.toBe(notice.id);
+  const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
+  await answerAsk(f.app, freshNotice.id, { by: 'owner', choice: 1 });
+  expect(currentRules(f.app)).toEqual([]);
+  expect(getAsk(f.app, pending.id).status).toBe('cancelled');
+  if (mode === 'skill') expect(findSkill(f.app, f.name)).toBeNull();
+  else expect(() => readSkillFile(f.app, f.name, BROWSER_STEPS_FILE)).toThrow(/文件不存在/);
+});
+
+it("撤回后保留旧清单有效授权，取消新清单确认，并为恢复的未批准接口重新确认", async () => {
+  const f = fixture();
+  saveSkill(f.app, { name: f.name, description: '保存订单', body: '填写并保存', files: { [BROWSER_STEPS_FILE]: JSON.stringify(f.data) } }, 'user');
+  await f.approve();
+  const approved = currentRules(f.app)[0]!;
+  const notice = await f.update({ ...f.data, steps: [...f.data.steps, { id: 'logout', sourceStep: 3, action: 'fill', locator: { css: '#login' }, value: '{{secret}}' }],
+    inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
+  const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  expect(currentRules(f.app)).toEqual([approved]);
+  expect(getAsk(f.app, pending.id).status).toBe('cancelled');
+  const removed = await f.update({ ...f.data, writes: [] });
+  expect(currentRules(f.app)).toEqual([]);
+  await answerAsk(f.app, removed.id, { by: 'owner', choice: 1 });
+  expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(f.data);
+  expect(currentRules(f.app)).toEqual([]);
+  expect(listAsks(f.app, { status: 'pending' }).filter(a => a.handler === 'browser-skill-writes')).toHaveLength(1);
+});
