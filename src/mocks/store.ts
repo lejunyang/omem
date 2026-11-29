@@ -38,6 +38,12 @@ function summary(row: SummaryRow) {
     repo: row.repo, revision: row.revision, scenes: JSON.parse(row.scenes) as SceneSummary[] };
 }
 
+export function getMockSpace(app: App, id: string) {
+  const row = one<{ space: string }>(app.db, "select space_id space from mock_sets where id=? and status='active'", id);
+  if (!row) throw new HttpError(404, "Mock 集不存在");
+  return row.space;
+}
+
 export function getMockSet(app: App, id: string) {
   const row = one<Row>(app.db, `select ${summaryColumns},content,updated_by updatedBy,updated_at updatedAt
     from mock_sets where id=? and status='active'`, id);
@@ -96,10 +102,10 @@ export function mockRevisions(app: App, id: string) {
 }
 
 export function revertMockSet(app: App, id: string, revision: number, baseRevision: number, user: string) {
-  const set = getMockSet(app, id);
+  const space = getMockSpace(app, id);
   const row = one<{snapshot: string}>(app.db, "select snapshot from mock_set_revisions where set_id=? and revision=?", id, revision);
   if (!row) throw new HttpError(404, "找不到这一版 Mock 集");
-  return saveMockSet(app, JSON.parse(row.snapshot), { id, space: set.space, baseRevision, user, note: `恢复第 ${revision} 版` });
+  return saveMockSet(app, JSON.parse(row.snapshot), { id, space, baseRevision, user, note: `恢复第 ${revision} 版` });
 }
 
 export function deleteMockSet(app: App, id: string, user: string) {
