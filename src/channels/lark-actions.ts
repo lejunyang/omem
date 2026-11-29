@@ -302,9 +302,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
         if (p.situationChat) {
           const { situationOfRun, situationChatScope, situationSendError } = await import("../situations/chat.ts");
           const situation = situationOfRun(app, inter.runId, OWNER);
-          if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat))
+          if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
+              (await import("./listen.ts")).getContext(app, situation.contextId)?.knobs.reply === "shadow")
             throw new Error("这一次的群或回复档已改，请不要发这条草稿");
-          await deliverLark(p.target, p.content, p.delivery).catch(error => { throw situationSendError(error); });
+          const sent = await deliverLark(p.target, p.content, p.delivery).catch(error => { throw situationSendError(error); });
+          (await import("../situations/marks.ts")).recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } else await deliverLark(p.target, p.content, p.delivery);
       } catch (e) {
         // Not sent: the buttons stay usable for another try.

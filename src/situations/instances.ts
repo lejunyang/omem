@@ -1,3 +1,4 @@
+import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { decide } from "../core/decision.ts";
@@ -202,7 +203,10 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
   if (!canWrite(app, i.userId, i.spaceId)) throw new HttpError(403, "不能写这个空间的跟进");
   if (patch.summary !== undefined) return finishSituation(app, i.userId, i.id, patch.summary, runId);
   if (i.closingRun) throw new HttpError(409, "窗口已到，请用小结结束这一次");
-  if (patch.mode !== undefined) run(app.db, "update situation_instances set mode=? where id=?", patch.mode, i.id);
+  if (patch.mode !== undefined) {
+    run(app.db, "update situation_instances set mode=? where id=?", patch.mode, i.id);
+    recordSituationMark(app, i, "mode", { mode: patch.mode }, runId);
+  }
   if (patch.current !== undefined) run(app.db, "update situation_instances set current=? where id=?", patch.current, i.id);
   const minutes = patch.extendMinutes;
   if (minutes !== undefined) run(app.db, "update situation_instances set window_until=max(window_until,?) where id=?", iso(Date.now() + minutes * 60_000), i.id);
@@ -216,11 +220,13 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
   const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
   for (const i of rows) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, OWNER, i.id), c = getContext(app, i.contextId);
+    if (e.message && e.sender && e.sender.kind !== "bot") noteSituationHuman(app, fresh, { id: e.sender.id ?? "", name: e.sender.name }, Date.parse(e.at), e.sender.kind === "owner");
     if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
     if (!c?.knobs.endWhen || fresh.status !== "active") return;
     const { chatBots } = await import("../rules/engine.ts");
     if (!await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: id => chatBots(app, id), ownAppId: app.config.lark.appId }))) return;
     ended.add(c.id);
+    run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, e.message ? `lark:${e.message.id}` : e.key, i.id, now());
     await queueClose(app, fresh, c, "命中了结束条件。", Date.now());
   });
   return ended;

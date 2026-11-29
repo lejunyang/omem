@@ -856,7 +856,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (postedByOmem(m.messageId)) return;
       if (!m.fromApp) {
         personSpoke(m.chatId, m.topicId);
-        (await import("../situations/escalations.ts")).noteEscalationPresence(app, m.chatId, [{ id: m.senderId, name: m.senderName }]);
+        const { endSituationSignal } = await import("../situations/instances.ts");
+        await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
       }
       if (asksBot && !m.fromApp) {
         const { claimSituationQuestion } = await import("../situations/chat.ts");
@@ -1192,7 +1193,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const { dispatchRuleEvent } = await import("../rules/engine.ts");
       if (!data.chat_id) return {};
       await dispatchRuleEvent(app, { kind: "chat-new", key: `chat:${data.chat_id}:${event}:${data.event_id ?? data.update_time ?? data.name ?? ""}`, at: new Date().toISOString(), via: "bot", bot: ref,
-        chat: { id: data.chat_id, name: data.name ?? data.after?.name ?? groupName(data.chat_id), kind: "group", event } });
+        chat: { id: data.chat_id, name: data.after_change?.name ?? data.name ?? groupName(data.chat_id), kind: "group", event } });
       return {};
     },
     /** The handling of the last message (tests wait for it). */
