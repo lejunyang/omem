@@ -59,3 +59,9 @@ test("写请求在最后一步被拒也标该步失败；名单外站点直接�
   task.args.origin = "https://outside.test";
   expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("名单"), result: { reason: "page_error" } });
 });
+test("回放只交约定的步骤结果，大请求回执不会挤掉账本", async () => {
+  gate.receipts = () => Array.from({ length: 100 }, (_, i) => ({ id: String(i), method: "POST", url: "https://example.test/" + "a".repeat(8000), source: "gate", outcome: "response", status: 200 }));
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: true, result: { steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: true, actionDone: true }] } });
+  expect(output.result?.jsonPrefix).toBeUndefined(); expect(output.result?.requests).toBeUndefined();
+});
