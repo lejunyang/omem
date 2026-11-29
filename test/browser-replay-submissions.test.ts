@@ -27,7 +27,7 @@ function fixture(kind: "click" | "enter", change?: (steps: RecordingImport["step
 it.each(["click", "enter"] as const)("%s → submit → POST 草稿只执行提交动作，删冗余记录后仍可保存接口", async kind => {
   const f = fixture(kind);
   const draft = JSON.parse(await readRecording(f.app, f.recording.id, "owner", { part: "replay" }));
-  expect(draft.submissions).toEqual([{ submitStep: 3, sourceStep: 2, redundantSteps: [] }]);
+  expect(draft.submissions).toEqual([{ submitStep: 3, sourceStep: 2 }]);
   expect(draft.unconverted).toEqual([]);
   expect(draft.browser_steps.steps.map((s: any) => s.action)).toEqual(["navigate", "fill", kind === "click" ? "click" : "press_key"]);
   expect(draft.browser_steps.steps[2]).toMatchObject({ sourceStep: 2, locator: { css: kind === "click" ? "form#order > button#save" : "form#order > input#id" },
@@ -43,13 +43,20 @@ it.each(["click", "enter"] as const)("%s → submit → POST 草稿只执行提�
   await expect(verifySkillBrowserSteps(f.app, f.recording.id, "owner", { ...data, writes: [{ ...data.writes[0]!, pathRegex: "^/invented$" }] })).rejects.toThrow(/未在保留步骤/);
 });
 
-it("回车引起默认按钮点击再 submit 时，只回放回车并保留提交请求出处", async () => {
-  const f = fixture("enter", steps => steps.splice(2, 0, { at: 505, tab: 7, kind: "action", action: { kind: "click", tag: "button", type: "submit", selector: "form#order > button#save" } }));
+it("只读 textarea 按回车后人工点击提交，保留真实点击并将 POST 归给按钮", async () => {
+  const f = fixture("enter", steps => {
+    steps[1]!.action = { kind: 'enter', tag: 'textarea', label: '待提交文本', selector: 'form#order > textarea#preview' };
+    steps.splice(2, 0, { at: 505, tab: 7, kind: "action", action: { kind: "click", tag: "button", type: "submit", selector: "form#order > button#save" } });
+  });
   const draft = JSON.parse(await readRecording(f.app, f.recording.id, "owner", { part: "replay" }));
-  expect(draft.submissions).toEqual([{ submitStep: 4, sourceStep: 2, redundantSteps: [3] }]);
-  expect(draft.browser_steps.steps.map((s: any) => s.sourceStep)).toEqual([0, 1, 2]);
+  expect(draft.submissions).toEqual([{ submitStep: 4, sourceStep: 3 }]);
+  expect(draft.browser_steps.steps.map((s: any) => [s.sourceStep, s.action])).toEqual([[0, 'navigate'], [1, 'fill'], [2, 'press_key'], [3, 'click']]);
   await expect(verifySkillBrowserSteps(f.app, f.recording.id, "owner", draft.browser_steps)).resolves.toEqual(draft.browser_steps);
   expect(draft.browser_steps.writes).toHaveLength(1);
+  const withoutEnter = { ...draft.browser_steps, steps: draft.browser_steps.steps.filter((s: any) => s.sourceStep !== 2) };
+  await expect(verifySkillBrowserSteps(f.app, f.recording.id, "owner", withoutEnter)).resolves.toEqual(withoutEnter);
+  const withoutClick = { ...draft.browser_steps, steps: draft.browser_steps.steps.filter((s: any) => s.sourceStep !== 3) };
+  await expect(verifySkillBrowserSteps(f.app, f.recording.id, "owner", withoutClick)).rejects.toThrow(/未在保留步骤/);
 });
 
 it.each([

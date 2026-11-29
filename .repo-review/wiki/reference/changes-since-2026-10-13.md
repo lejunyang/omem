@@ -19,7 +19,7 @@ updated: 2026-11-29
 
 ## 表单提交草稿关联实际动作（2026-11-29）
 
-从 `src/remote/recording-submissions.ts` 和 `recording-worker.ts` 读起。宿主把同页同框架、一秒内且 CSS 可确认同一表单的 submit 关联到提交按钮点击或回车。草稿只保留实际动作，回车引起的默认点击也去重；保存时提交请求认可这个动作的 sourceStep。
+从 `src/remote/recording-submissions.ts` 和 `recording-worker.ts` 读起。宿主把同页同框架、一秒内且 CSS 可确认同一表单的 submit 关联到提交按钮点击或回车。草稿移除重复 submit，保留真实按钮或回车动作；保存时提交请求认可这个动作的 sourceStep。
 
 无法可靠关联的 submit 列为未转换，不生成点击表单。回归在 `test/browser-replay-submissions.test.ts`，覆盖草稿、删冗余步骤后保存、虚构写接口及无法关联的记录。
 
