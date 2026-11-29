@@ -2,6 +2,7 @@ import type { BridgeRequest, BridgeWatch } from "./bridge-protocol.ts";
 export const GATE_STATE = "omem:gate-state";
 export const GATE_REQUEST = "omem:gate-request";
 export const GATE_REPLY = "omem:gate-reply";
+export const GATE_FAILURE = "omem:gate-failure";
 export const GATE_COMPLETE = "omem:gate-complete";
 export const GATE_SENDING = "omem:gate-sending";
 export const GATE_SEND_REPLY = "omem:gate-send-reply";
@@ -46,4 +47,14 @@ export function parseGateObservation(raw: unknown): GateObservation | null {
   try { v = JSON.parse(raw); } catch { return null; }
   if (!v || typeof v.method !== "string" || v.method.length > 16 || typeof v.url !== "string" || v.url.length > 8192 || !Number.isInteger(v.status) || v.status < 0 || v.status > 599 || !Number.isFinite(v.at)) return null;
   return { method: v.method, url: v.url, status: v.status, at: v.at };
+}
+
+/** 登记前的内部错误也要交回；页面只能报告当前文档的失败材料。 */
+export function parseGateFailure(raw: unknown): { epoch: string; error: string } | null {
+  if (typeof raw !== "string" || raw.length > 5000) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v.epoch === "string" && v.epoch.length <= 128 && typeof v.error === "string" && v.error.length <= 2000
+      ? { epoch: v.epoch, error: v.error } : null;
+  } catch { return null; }
 }

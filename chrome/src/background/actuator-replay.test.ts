@@ -120,3 +120,11 @@ test("回放只交约定的步骤结果，大请求回执不会挤掉账本", as
   expect(output).toMatchObject({ ok: true, result: { steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: true, actionDone: true }] } });
   expect(output.result?.jsonPrefix).toBeUndefined(); expect(output.result?.requests).toBeUndefined();
 });
+
+test("普通操作最后一步的写请求失败时不把点击记成成功", async () => {
+  task.kind = "act"; control.state.kind = "act";
+  control.state.steps = task.args.steps as typeof control.state.steps;
+  vi.mocked(gate.finish).mockRejectedValue(new Error("判定内部错误，请求未发出"));
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, error: "判定内部错误，请求未发出", result: { stoppedAt: "read", steps: [{ id: "save", ok: true }] } });
+});

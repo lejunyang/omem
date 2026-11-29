@@ -152,30 +152,30 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
     const method = (init?.method ?? (isRequest ? (input as Request).method : "GET")).toUpperCase();
     const url = absoluteUrl(isRequest ? (input as Request).url : (input as string | URL));
     const signal = init?.signal === undefined && isRequest ? input.signal : init?.signal;
-    signal?.throwIfAborted();
-    const at = Date.now();
-    await gate.ready(method, signal);
-    const scope = /^(POST|PUT|PATCH|DELETE)$/.test(method) || gate.needed(method, url) ? gate.scope() : undefined;
-    // 先问再取 Mock 候选；没有任务时不读取 body，也不多等一次异步判定。
     let permit: GatePermit | undefined;
-    if (gate.needed(method, url)) {
-      let body = await gateBody(init?.body);
-      if (isRequest && init?.body === undefined && input.body) {
-        const reader = input.clone().body!.getReader();
-        const decoder = new TextDecoder(); let text = ""; let truncated = false;
-        try {
-          while (true) {
-            const chunk = await reader.read(); if (chunk.done) break;
-            text += decoder.decode(chunk.value, { stream: true });
-            if (text.length > 65536) { truncated = true; break; }
-          }
-        } finally { void reader.cancel().catch(() => undefined); }
-        body = { body: text.slice(0, 65536), bodyTruncated: truncated };
-      }
-      scope?.assert();
-      permit = await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
-    }
     try {
+      signal?.throwIfAborted();
+      const at = Date.now();
+      await gate.ready(method, signal);
+      const scope = /^(POST|PUT|PATCH|DELETE)$/.test(method) || gate.needed(method, url) ? gate.scope() : undefined;
+      // 先问再取 Mock 候选；没有任务时不读取 body，也不多等一次异步判定。
+      if (gate.needed(method, url)) {
+        let body = await gateBody(init?.body);
+        if (isRequest && init?.body === undefined && input.body) {
+          const reader = input.clone().body!.getReader();
+          const decoder = new TextDecoder(); let text = ""; let truncated = false;
+          try {
+            while (true) {
+              const chunk = await reader.read(); if (chunk.done) break;
+              text += decoder.decode(chunk.value, { stream: true });
+              if (text.length > 65536) { truncated = true; break; }
+            }
+          } finally { void reader.cancel().catch(() => undefined); }
+          body = { body: text.slice(0, 65536), bodyTruncated: truncated };
+        }
+        scope?.assert();
+        permit = await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
+      }
       remember(method, url);
       await candidatesFor(url);
       scope?.assert();
@@ -203,7 +203,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
       const response = await real();
       tap.fetch(response, method, url, at, false, typeof init?.body === "string" ? init.body : undefined);
       return response;
-    } catch (error) { permit?.release(error); throw error; }
+    } catch (error) { if (!permit) gate.failure(error); permit?.release(error); throw error; }
     finally { permit?.release(); }
   };
   // 保留 fetch.toString() 等探测的观感，避免个别站点检测到被改写后降级。

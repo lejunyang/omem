@@ -1,5 +1,6 @@
+import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
 import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
@@ -76,7 +77,7 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
   function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<GatePermit> | undefined {
     if (!needed(request.method, request.url)) return;
     if (Date.now() >= state.expiresAt) return Promise.reject(new Error("浏览器任务已超时，请求未发送"));
-    const id = crypto.randomUUID(); const epoch = state.epoch; const expiresAt = state.expiresAt;
+    const id = requestId(); const epoch = state.epoch; const expiresAt = state.expiresAt;
     // 批准只属于这次任务；Mock 的延迟不能把它变成脱离任务的发送许可。
     let revoked = false;
     let released = false;
@@ -132,8 +133,13 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
     if (!active()) return;
     document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
   }
+  function failure(error: unknown) {
+    if (!state.active) return;
+    document.dispatchEvent(new CustomEvent(GATE_FAILURE, { detail: JSON.stringify({ epoch: state.epoch,
+      error: `写请求失败，请求未完成：${error instanceof Error ? error.message : String(error)}`.slice(0, 2000) }) }));
+  }
   const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
-  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported };
+  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported, failure };
 }
 
 /** 有界地取得 JSON / 表单文本；文件和二进制标记为不完整，交给宿主按缺正文处理。 */
@@ -157,7 +163,7 @@ export function patchDirectSubmit(gate: HookGate) {
     if (!gate.initialized() && /^(POST|PUT|PATCH|DELETE)$/.test(method)) {
       const form = this;
       void gate.ready(method)!.then(() => HTMLFormElement.prototype.submit.call(form))
-        .catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+        .catch(error => { gate.failure(error); form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })); });
       return;
     }
     if (!gate.needed(method, url)) return native.call(this);
@@ -170,7 +176,7 @@ export function patchDirectSubmit(gate: HookGate) {
         submitGateForm(form, value, null, native);
       } catch (error) { permit?.release(error); throw error; }
       finally { permit?.release(); }
-    }).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+    }).catch(error => { gate.failure(error); form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })); });
   };
   // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
   const beacon = navigator.sendBeacon.bind(navigator);
