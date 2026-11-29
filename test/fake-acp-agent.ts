@@ -62,7 +62,7 @@ const legacy = process.env.FAKE_LEGACY === "1";
 // FAKE_CONFIG_MODE=1: advertise permissions only as a category=mode config option.
 const configMode = process.env.FAKE_CONFIG_MODE === "1";
 const permissionOptions = () => [{ id: "permission", name: "Permission", category: "mode", type: "select", currentValue: state.mode,
-  options: ["default", "read-only", "autoEdit", "bypass_permissions"].map(value => ({ value, name: value })) }];
+  options: ["default", "read-only", "autoEdit", ...(process.env.FAKE_CONFIG_NO_FULL ? [] : ["bypass_permissions"])].map(value => ({ value, name: value })) }];
 // FAKE_STALL=before: print the traex skills notice, then never answer (provider not starting).
 // FAKE_STALL=after: answer one chunk, then hang (a stalled turn).
 const stall = process.env.FAKE_STALL;
@@ -105,7 +105,9 @@ new AgentSideConnection(
       cwds.set(id, p.cwd);
       const system = newSystems.shift();
       if (system !== undefined) systems.set(id, system);
-      if (configMode) return { sessionId: id, configOptions: permissionOptions() } as never;
+      if (configMode) return { sessionId: id, configOptions: permissionOptions(), ...(process.env.FAKE_CONFIG_WITH_MODES ? {
+        modes: { currentModeId: state.mode, availableModes: ["default", "read-only", "yolo"].map(value => ({ id: value, name: value })) }
+      } : {}) } as never;
       if (legacy)
         return {
           sessionId: id,

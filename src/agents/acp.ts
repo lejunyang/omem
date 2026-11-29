@@ -110,6 +110,7 @@ export type AcpOpenOptions = {
   allowWrites?: boolean;
   modes?: string[];
   fullAccess?: boolean;
+  backendFull?: boolean;
   acpWritable?: boolean;
   env?: Record<string, string>;
   /** Continue an earlier agent session (resume, or load when only that is offered). */
@@ -557,9 +558,10 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // Permission mode: prefer the role's choice when the agent offers it.
     let options = session.configOptions ?? [];
     const modeOption = options.find(o => o.category === "mode");
-    const modes = modeOption ? optionValues(modeOption) : (session.modes?.availableModes ?? []).map(m => m.id);
-    const currentMode = modeOption?.currentValue ?? session.modes?.currentModeId;
-    const full = opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes) : undefined;
+    const optionFull = opts.backendFull && !opts.probe && modeOption ? pickMode(["full-access"], optionValues(modeOption)) : undefined;
+    const modes = (session.modes?.availableModes ?? []).map(m => m.id);
+    const currentMode = optionFull ? modeOption?.currentValue : session.modes?.currentModeId;
+    const full = optionFull ?? (opts.fullAccess && !opts.probe ? pickMode(["full-access"], modes) : undefined);
     if (opts.fullAccess && !opts.probe && !taken) emit({ type: "status", text: full ? `完全访问：${full}（后端自己的审批已关闭，omem 的权限和操作规则照常生效）` : "这个后端没有完全访问模式，仍按沙箱和审批运行" });
     // Claude Code's auto mode checks each action on Anthropic's servers: on a third party's key that check
     // is unreachable and every action needing it is refused ("Classifier unavailable"). Ask as default does.
@@ -567,7 +569,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const noAuto = !!profile.keyModels && (picked ?? currentMode) === "auto";
     const wanted = noAuto ? pickMode(["default"], modes) ?? picked : picked;
     if (wanted && currentMode !== wanted) {
-      if (modeOption) {
+      if (optionFull && modeOption) {
         const reply = await Promise.race([connection.setSessionConfigOption({ sessionId, configId: modeOption.id, value: wanted }), failed]);
         options = reply.configOptions ?? options;
       } else await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
@@ -950,7 +952,7 @@ export async function cleanupAcpSession(profile: AgentProfile, sessionId: string
 /** One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). */
 export async function runAcp(profile: AgentProfile, req: AgentRequest & { app?: App }, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   const host = req.hostSlot && req.runId && !req.probe ? { runId: req.runId, slot: req.hostSlot } : undefined;
-  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, host }, emit);
+  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, host }, emit);
   try {
     if (req.probe) return { text: "", stopReason: "probe", agent: handle.agent, probe: handle.probe };
     if (req.signal?.aborted) throw new Error("CANCELLED");

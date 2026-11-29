@@ -9,7 +9,7 @@ import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
 import { getRule, saveRule } from "../src/rules/store.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
-import { prepareRun } from "../src/agents/runner.ts";
+import { prepareRun, runRole } from "../src/agents/runner.ts";
 import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { aiUsageText } from "../src/agents/types.ts";
 import { roleOverlay, setRoleFullAccess, updateRoleMeta } from "../src/agents/builtin-roles.ts";
@@ -162,6 +162,7 @@ it("enables only the selected ACP backend's mode for writable owner/member runs"
       try {
         expect(before.fullAccess).toBe(false);
         expect(after.fullAccess, JSON.stringify(input)).toBe(expected);
+        expect(after.backendFull).toBe(expected);
         expect(after.acpWritable).toBe(before.acpWritable);
         expect(after.allowWrites).toBe(before.allowWrites);
         expect(after.doubaoPermission).toBe(before.doubaoPermission);
@@ -184,14 +185,38 @@ it("enables only the selected ACP backend's mode for writable owner/member runs"
   } finally { app.db.close(); }
 });
 
-it("selects permission config options when the backend offers no session modes", async () => {
+it("uses permission config options only for the backend setting, preserving legacy role modes", async () => {
   const profile = agentProfileSchema.parse({ id: "config-mode", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_CONFIG_MODE: "1" } });
-  for (const fullAccess of [false, true]) {
-    const handle = await openAcp(profile, { cwd: process.cwd(), modes: ["read-only"], fullAccess });
+  for (const [fullAccess, backendFull] of [[false, false], [true, false], [true, true]]) {
+    const handle = await openAcp(profile, { cwd: process.cwd(), modes: ["read-only"], fullAccess, backendFull });
     try {
       const result = JSON.parse((await handle.prompt("check", () => {})).text);
-      expect(result.mode).toBe(fullAccess ? "bypass_permissions" : "read-only");
+      expect(result.mode).toBe(backendFull ? "bypass_permissions" : "default");
     } finally { handle.close(); }
   }
+});
+
+it("keeps session modes for roles and falls back to them when config options have no full access", async () => {
+  const profile = agentProfileSchema.parse({ id: "both-modes", transport: "acp", command: process.execPath,
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_CONFIG_MODE: "1", FAKE_CONFIG_WITH_MODES: "1" } });
+  for (const [fullAccess, backendFull, noFull, expected] of [[false, false, false, "read-only"], [true, false, false, "yolo"], [true, true, false, "bypass_permissions"], [true, true, true, "yolo"]] as const) {
+    const handle = await openAcp({ ...profile, env: { ...profile.env, ...(noFull ? { FAKE_CONFIG_NO_FULL: "1" } : {}) } }, { cwd: process.cwd(), modes: ["read-only"], fullAccess, backendFull });
+    try { expect(JSON.parse((await handle.prompt("check", () => {})).text).mode).toBe(expected); }
+    finally { handle.close(); }
+  }
+});
+
+it.each(["coder", "summarizer", "guest"] as const)("preserves config-only modes outside backend full access for %s", async role => {
+  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  const profile = agentProfileSchema.parse({ id: "config-mode", source: "sample", transport: "acp", command: process.execPath,
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_CONFIG_MODE: "1" } });
+  app.config.agents.profiles = [profile]; app.config.agents.default = profile.id;
+  try {
+    for (const enabled of [false, true]) {
+      app.config.agents.backendFullAccess = enabled ? ["sample"] : [];
+      const result = await runRole(app, { role, spaceId: "personal", runId: null, task: "check" });
+      expect(JSON.parse(result.text).mode).toBe(enabled && role === "coder" ? "bypass_permissions" : "default");
+    }
+  } finally { app.db.close(); }
 });

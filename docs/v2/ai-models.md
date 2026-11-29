@@ -63,7 +63,7 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 `prepareRun` 先按现有规则计算 omem 的沙箱、可写范围及工具权限，再选择后端模式；新设置只改变传给 ACP 的完全访问标记。`acpWritable`、命令审批、操作规则和工具令牌保持原值。
 
-ACP 优先选择 `configOptions` 中 category 为 `mode` 的选项，旧式后端仍用 `session.modes`；两者共用 `pickMode` 别名。没有对应模式时保留角色模式，并在状态中说明后端没有完全访问模式。
+这次后端开关命中的运行，优先从 `configOptions` 中 category 为 `mode` 的选项选择完全访问；找不到时回到 `session.modes`。其他运行沿用原来的 `session.modes` 角色模式路径，包括旧的角色和沙箱完全访问设置。两条路径共用 `pickMode` 别名；没有对应模式时在状态中说明。
 
 **界面字段**：提供每个 source 的“后端自身完全访问”开关，保存完整 `agents.backendFullAccess` 数组，`[]` 关闭全部。该字段属于安全设置，仅本人可修改；可从 `GET /api/settings?section=security` 读取，仍经 `PUT /api/settings` 保存。说明文字应区分后端自身审批与 omem 的审批规则。
 
