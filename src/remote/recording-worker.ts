@@ -10,7 +10,7 @@ import { endpoints, example, type Endpoint } from "./requests.ts";
 import { recordedLocator, type BrowserRecordedStep } from "./browser-steps.ts";
 import { recordingSubmissions } from "./recording-submissions.ts";
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 const MAX_FILE_BYTES = 384 * 1024 * 1024;
 const { dir, cacheable }: { dir: string; cacheable: boolean } = workerData;
 const stepsFile = join(dir, "steps.jsonl");

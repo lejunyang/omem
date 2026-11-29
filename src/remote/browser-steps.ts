@@ -100,7 +100,7 @@ export function draftBrowserSteps(recording: string, site: string, evidence: Rec
   const inputs: BrowserSteps["inputs"] = [];
   const steps: BrowserSteps["steps"] = [];
   const omitted: number[] = [];
-  const linked = new Set(evidence.submissions.flatMap(s => [s.submitStep, ...s.redundantSteps]));
+  const linked = new Set(evidence.submissions.map(s => s.submitStep));
   const unconverted: { sourceStep: number; reason: string }[] = [];
   for (const source of evidence.browserSteps) {
     if (linked.has(source.id)) continue;
