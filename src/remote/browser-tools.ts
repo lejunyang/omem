@@ -81,7 +81,7 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch", args: A
   if (!b) return offlineMessage;
   const sameBrowser = origin?.id === id ? origin : undefined;
   const targetTab = requestedTab ?? (requestedUrl && kind === "fetch" ? undefined : sameBrowser?.tabId);
-  let targetUrl = requestedUrl ?? (targetTab === sameBrowser?.tabId ? sameBrowser?.url : undefined);
+  let targetUrl = requestedUrl;
   const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
   if (targetTab === undefined && (kind !== "fetch" || !targetUrl)) return "请用 browser_tabs 选择标签页，调用时带 tabId";
   const otherTabs = "steps" in params ? params.steps.flatMap(s => typeof s.tab === "object" && s.tab.tabId !== targetTab ? [s.tab.tabId] : []) : [];
