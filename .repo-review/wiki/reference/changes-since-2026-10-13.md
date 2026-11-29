@@ -1,3 +1,10 @@
+## Chrome 扩展的 popup 重写、DevTools 面板的新外壳（2026-11-29）
+
+- **popup**：`chrome/src/popup/` 重写，宽 360，只有状态和开关：连接（沿用侧边栏的 `use-omem.ts`）、这一页的报错数（`omem-diag:summary`，点了经 `omem-side:open` 打开侧边栏的 `diagnostic` 页）和“omem 里有 N 项”（只读 `chrome.storage.session` 的「这一页」缓存，不触发查询）、选择四种方式、录制（录制中显示计时和停止）、Mock 总开关（`mock-switch.ts`：关掉时记下开着的组到 `omem.popup.mockPausedGroups`，打开时恢复）、登录态切换（`PopupLoginState.vue`，切换后提示刷新）、设备模拟、CDP 增强。不再引 `panel.css`；`popup.html` 补了 doctype。
+- **DevTools 面板**：左栏导航 `panel/components/PanelNav.vue`（网络、Mock、登录态、设备模拟、资源搜索，底部 CDP 增强，manifest 有 options 页时显示管理页入口）；网络页拆成 `NetworkPage.vue`，工具条收进“更多”，详情节标题改中文，删除筛选方案用 `confirmDialog`；登录态（`UserStatePanel.vue`，纯函数 `panel/login-state-view.ts`）和设备模拟从 `shared/components/` 挪到 `panel/components/` 并换新组件。Mock 页是原来的 `MockManagerPanel` 原样放进来（`canCloseMockManager` 改 false）。
+- **样式**：面板先引 `shared/ui/base.css`，版式在 `panel/panel-pages.css`；`panel.css` 去掉 `:root` 别名和不再用的规则，剩下的分四块标明谁在用（Mock 页、居中模拟器、资源搜索布局、请求表和详情）。居中模拟器也改为先引 `base.css`。
+- **检查**：`scripts/overflow-check.ts` 修了漏报：没有 doctype 的页面在 quirks 模式下 `body.clientWidth` 是视口宽，比视口宽的 body 看起来像在视口边上裁掉，什么都不报。`chrome/scripts/shots.mjs` 加 popup（在线、切换登录态、没连上且在录）和面板各页，溢出检查改严格，只有 Mock 页只报告。e2e 新增 `popup.e2e.test.ts`，`e2e/panel-page.ts` 给真实扩展里的 `panel.html` 补 `chrome.devtools` 替身；原来三个 popup 的 e2e 改名为 `panel-mock`、`panel-user-state`、`panel-device-emulation`。设计与稿子的出入见 `chrome/docs/changes/surfaces/design.md` 第 11 节。
+
 ## Chrome 扩展的组件、侧边栏的新壳和「这一页」（2026-11-29）
 
 - **组件**：`chrome/src/shared/ui/` 一套组件（按钮、输入、下拉、勾选和开关、分段、页签、胶囊、角标、提示条、对话框、空状态、骨架、列表行、代码块、差异块、单子），token 在 `tokens.css`，和 `web/src/styles.css` 同名同值，`tokens.test.ts` 比对两边。有逻辑的部分（键盘移动、弹层位置、胶囊规则、JSON 着色、差异折叠、对话框还焦点）是纯函数，配单元测试。组件一览 `chrome/src/ui-gallery.html` 不打进扩展。
