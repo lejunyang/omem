@@ -1,3 +1,5 @@
+import { realBridgeCommands } from "./bridge-real-browser-command.ts";
+import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
@@ -172,6 +174,8 @@ interface PanelHarnessRequest {
 }
 
 export const browserCommands = {
+  ...bridgeBrowserCommands,
+  ...realBridgeCommands,
   runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
