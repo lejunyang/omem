@@ -1,0 +1,116 @@
+import type { App } from "../core/app.ts";
+import { all, one, run } from "../core/db.ts";
+import { HttpError, newId } from "../core/util.ts";
+import { OWNER } from "../core/users.ts";
+import { notify } from "../core/notify.ts";
+import { audit } from "../auth/permissions.ts";
+import { withBot } from "../core/bot-context.ts";
+import { larkClientFor, sendLark } from "../channels/lark-send.ts";
+import { resolveMention } from "../channels/lark-people.ts";
+import { requireInstance, updateSituation, type SituationInstance } from "./instances.ts";
+import { requireSituation } from "./settings.ts";
+import type { Escalation } from "./escalation-schema.ts";
+
+type Pending = { id: string; instance_id: string; context_id: string; scene: string; note: string; step: number; status: string; due_at: string; started_at: string; step_at: string | null; targets: string; responders: string; steps: string; run_id: string };
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Use the bot's directory identity; names and capture-side open ids are never passed to the SDK. */
+export async function inviteEscalationPeople(app: App, i: SituationInstance, people: string[], runId: string) {
+  const allowed = requireSituation(app, OWNER, i.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
+  if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
+  const targets = await withBot("main", async () => Promise.all(people.map(async who => {
+    const p = await resolveMention(app, who);
+    if ("all" in p || p.bot) throw new HttpError(400, "升级场景需要具体的真人");
+    return { id: p.userId, name: p.name };
+  })));
+  for (const type of ["open_id", "user_id"] as const) {
+    const ids = targets.filter(p => p.id.startsWith("ou_") === (type === "open_id")).map(p => p.id);
+    if (!ids.length) continue;
+    const r = await larkClientFor("main").im.chatMembers.create({ path: { chat_id: i.chatId! }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: ids } });
+    audit(app, OWNER, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
+    if (r.code || r.data?.invalid_id_list?.length || r.data?.not_existed_id_list?.length) throw new Error(r.msg ?? "群拒绝加入");
+  }
+  return targets;
+}
+
+export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
+  const fresh = requireInstance(app, OWNER, i.id), c = requireSituation(app, OWNER, i.contextId);
+  if (fresh.status !== "active" || fresh.closingRun) throw new HttpError(409, "这一次已在收尾");
+  if (!fresh.chatId) throw new HttpError(400, "先绑定这一次的群");
+  const selected = c.knobs.escalations?.find(e => e.id === scene);
+  if (!selected) throw new HttpError(400, "没有这个升级场景，请按本人的名单选择");
+  const existing = one<Pending>(app.db, "select * from situation_escalations where instance_id=? and status='waiting'", i.id);
+  if (existing) return "这一次已在等待接手，不重复升级。";
+  const id = newId("esc");
+  run(app.db, "insert into situation_escalations(id,instance_id,context_id,scene,note,status,due_at,started_at,run_id) values(?,?,?,?,?,'waiting',?,?,?)", id, i.id, c.id, JSON.stringify(selected), note, iso(at), iso(at), runId);
+  await executeStep(app, one<Pending>(app.db, "select * from situation_escalations where id=?", id)!, fresh, at);
+  return `已按「${selected.scene}」开始找${selected.role}，由宿主按步骤等待和接续。`;
+}
+
+async function executeStep(app: App, p: Pending, i: SituationInstance, at: number) {
+  const scene: Escalation = JSON.parse(p.scene), step = scene.steps[p.step];
+  const history: Record<string, unknown>[] = JSON.parse(p.steps);
+  let targets: { id: string; name: string }[] = [];
+  let error: string | undefined;
+  // Persist the wait before the outbound write: a restart never blindly replays a step whose outcome is unknown.
+  run(app.db, "update situation_escalations set step_at=?,due_at=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), p.id);
+  try {
+    if (step.kind === "command") await sendLark({ chatId: i.chatId!, runId: p.run_id, conversationId: i.conversationId, bot: "main" }, { text: step.text });
+    else if (step.kind === "invite") {
+      targets = await inviteEscalationPeople(app, i, step.people, p.run_id);
+      await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: p.note });
+    } else {
+      targets = await withBot("main", async () => Promise.all(step.people.map(async who => {
+        const person = await resolveMention(app, who, i.chatId);
+        if ("all" in person || person.bot) throw new HttpError(400, "升级场景需要具体的真人");
+        return { id: person.userId, name: person.name };
+      })));
+      await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}` });
+    }
+  } catch (e) { error = (e as Error).message; }
+  history.push({ step: p.step, kind: step.kind, at: iso(at), targets, ...(error ? { error } : {}) });
+  run(app.db, "update situation_escalations set targets=?,steps=? where id=?", JSON.stringify(targets), JSON.stringify(history), p.id);
+}
+
+/** A named person spoke or entered the group; command steps may discover whoever the ticket bot brought in. */
+export function noteEscalationPresence(app: App, chatId: string, people: { id: string; name: string }[], at = Date.now(), joined = false) {
+  const rows = all<Pending>(app.db, `select e.* from situation_instances s join situation_escalations e on e.instance_id=s.id
+    where s.chat_id=? and s.status='active' and s.chat_id is not null and e.status='waiting' limit 100`, chatId);
+  for (const p of rows) {
+    if (!p.step_at || at < Date.parse(p.step_at)) continue;
+    const scene: Escalation = JSON.parse(p.scene), step = scene.steps[p.step];
+    const targets: { id: string; name: string }[] = JSON.parse(p.targets);
+    const matches = people.filter(person => step.kind === "command" ? joined : targets.some(t => t.id === person.id || (t.name && t.name === person.name)));
+    if (!matches.length) continue;
+    run(app.db, "update situation_escalations set status='succeeded',responders=?,due_at=? where id=? and status='waiting'", JSON.stringify(matches), iso(at), p.id);
+    const i = requireInstance(app, OWNER, p.instance_id);
+    updateSituation(app, i, { mode: "assist" }, p.run_id);
+  }
+}
+
+export async function tickEscalations(app: App, at = Date.now()) {
+  const rows = all<Pending>(app.db, "select * from situation_escalations where status='waiting' and due_at<=? order by due_at limit 30", iso(at));
+  for (const p of rows) {
+    const i = requireInstance(app, OWNER, p.instance_id);
+    if (i.status !== "active" || i.closingRun) {
+      run(app.db, "update situation_escalations set status='cancelled' where id=?", p.id);
+      continue;
+    }
+    const scene: Escalation = JSON.parse(p.scene);
+    if (p.step + 1 < scene.steps.length) {
+      p.step++;
+      run(app.db, "update situation_escalations set step=? where id=?", p.step, p.id);
+      await executeStep(app, p, i, at);
+    } else {
+      run(app.db, "update situation_escalations set status='failed' where id=?", p.id);
+      notify(app, { userId: OWNER, title: `「${i.title}」没有人接手`, body: `按「${scene.scene}」找${scene.role}的步骤都试过了。\n\n${p.note}`, runId: p.run_id, link: `#/runs/${p.run_id}` });
+    }
+  }
+}
+
+export function assistNote(app: App, i: SituationInstance) {
+  if (i.mode !== "assist") return "";
+  const row = one<{ responders: string }>(app.db, "select responders from situation_escalations where instance_id=? and status='succeeded' order by started_at desc limit 1", i.id);
+  const people: { name: string }[] = JSON.parse(row?.responders ?? "[]");
+  return `已经找了${people.map(p => p.name).join("、") || "接手的人"}，现在以他们为主：不主动在群里下结论，只在被 @ 或查到对方要的东西时回，查什么跟着对方说的来。需要重新主导时用 update_situation(mode=lead)。`;
+}

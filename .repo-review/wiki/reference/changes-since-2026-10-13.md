@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-29
 ---
 
+## 持续跟进按场景升级并转协助（2026-11-29）
+
+从 `src/situations/escalations.ts` 读起。规则 knobs.escalations 定义场景、原因、角色、固定步骤和等待分钟数，处理者用 escalate_situation 交场景 id 和卡点。机器人按 command、invite、mention 顺序尝试，持久步骤和期限由既有检查接续，重启不重发结果不明的步骤。
+
+找到接手对象后实例 mode 转 assist，之后的说明要求跟着对方查询，不主动下结论；update_situation 可恢复 lead。列表内邀请用机器人身份，列表外保留原批准路径。`test/situation-escalations.test.ts` 覆盖顺序、重启、失败通知和协助。
+
 ## 持续跟进接管绑定群的提问（2026-11-29）
 
 从 `src/situations/chat.ts` 的 claimSituationQuestion 读起。本人建的规则打开 claimChat 后，绑定群内真人 @ 都进本人的实例会话，沿用档案和空间；本人是指令，其他人是材料。非成员和普通访客合用小时限额，超限静默，关闭后照旧。

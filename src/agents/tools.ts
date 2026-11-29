@@ -14,7 +14,7 @@ import { groupPick, policyScope } from "./ai-policy.ts";
 import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
 import { beforeBehavior, changeWords, noteBehavior } from "./behavior-changes.ts";
-import { saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
+import { escalateSituationArgs, escalateFromTurn, saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
 import { allowSituationInvite, situationQuestionOfRun, situationChatScope, situationOfRun, situationSendError } from "../situations/chat.ts";
 import { changeSchema, stepReportSchema, type StepOperation } from "../items/change-step-store.ts";
 import { boardLarkCommand, boardLarkDocument, requireBoardLarkMessages } from "./board-lark-read.ts";
@@ -4139,8 +4139,14 @@ def({
   }),
   handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人可以用本人身份拉人进群");
+    const situationInvite = allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
+    if (situationInvite === "bot") {
+      if (a.invites[0].bots?.length) throw new HttpError(400, "升级邀请只接受名单中的真人");
+      const i = situationOfRun(ctx.app, ctx.runId, OWNER)!;
+      const targets = await (await import("../situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
+      return `已用机器人邀请${targets.map(p => p.name).join("、")}进这一次的群。`;
+    }
     ownerOnly(ctx, "messages");
-    allowSituationInvite(ctx.app, ctx.runId, ctx.userId ?? OWNER, a);
     const empty = a.invites.filter((i) => !i.people?.length && !i.bots?.length).map((i) => i.chat_id);
     if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
     const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
@@ -4342,8 +4348,11 @@ def({ name: "save_situation", write: true, schema: saveSituationArgs,
 def({ name: "start_situation", write: true, schema: startSituationArgs,
   description: "本人明确说某件事已经开始或现在要开始时，用已有持续跟进规则的名字或 id 和这次的范围手动开一次跟进。不要把假设或询问当开始。",
   handler: (ctx, a) => startFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
+def({ name: "escalate_situation", write: true, schema: escalateSituationArgs,
+  description: "持续跟进答不了时选本人的升级场景 id，note 写给接手的人：卡在哪、已查到什么、要你做什么。宿主按名单依次尝试并等待，不自行换人。",
+  handler: (ctx, a) => escalateFromTurn(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 def({ name: "update_situation", write: true, schema: updateSituationArgs,
-  description: "更新本次运行所在的这一次跟进：现状；chat 绑定这一次对应的群；extend_minutes 从现在至少盯多久；summary 交小结并结束这一次，不发群消息。",
+  description: "更新本次运行所在的这一次跟进：现状；chat 绑定这一次对应的群；extend_minutes 从现在至少盯多久；summary 交小结并结束这一次，不发群消息；mode 设 lead 主导或 assist 协助。",
   handler: (ctx, a) => updateFromTurn(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 def({ name: "propose_situation", write: true, schema: proposeSituationArgs,
   description: "事项收尾时提议一条持续跟进的规则：三条以上本人教过的步骤、下次自主做到哪一步，再加名字、说明、一句话描述什么时候开始。只把提议交给本人，不直接启用。",
