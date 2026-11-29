@@ -55,5 +55,11 @@ describe("选择（pick）", () => {
     expect(result.draftIsArray).toBe(true);
     expect(result.draftRefCount).toBe(1);
     expect(result.attachedAfter).toBe(0);
+    // 浮层带着扩展的 token（e2e 浏览器是浅色）：工具条是 --panel 白底，“标注”勾着是 --accent 蓝底
+    expect(result.toolbarBackground).toBe("rgb(255, 255, 255)");
+    expect(result.marksBoxBackground).toBe("rgb(47, 91, 211)");
+    // 选中以后底部提示换成下一步能做什么
+    expect(result.hint).toContain("Shift");
+    expect(result.hint).toContain("Enter");
   });
 });

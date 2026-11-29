@@ -1,0 +1,186 @@
+/* 演示页的假网站（示例商城的商家后台）：故意用和 omem 不同的样子；?bg=dark 换成深色的网站，看浮层在深色网页上清不清楚。 */
+:root {
+  --s-bg: #eef1f6;
+  --s-card: #fff;
+  --s-ink: #1d2433;
+  --s-muted: #6b7488;
+  --s-line: #dde3ee;
+  --s-head: #17357a;
+  --s-nav-on: #e8eefc;
+}
+:root.dark {
+  --s-bg: #0f1420;
+  --s-card: #182033;
+  --s-ink: #dfe5f0;
+  --s-muted: #8f9ab0;
+  --s-line: #273049;
+  --s-head: #0b1a3d;
+  --s-nav-on: #1d2a4a;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--s-bg);
+}
+.site {
+  display: grid;
+  grid-template-rows: 52px 1fr;
+  height: 100vh;
+  color: var(--s-ink);
+  font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+}
+.site header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 0 20px;
+  color: #fff;
+  background: var(--s-head);
+}
+.site header b {
+  font-size: 16px;
+}
+.site header span {
+  font-size: 13px;
+  opacity: 0.75;
+}
+.site header .who {
+  margin-left: auto;
+}
+.body {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  min-height: 0;
+}
+nav {
+  padding: 14px 0;
+  background: var(--s-card);
+  border-right: 1px solid var(--s-line);
+}
+nav a {
+  display: block;
+  padding: 8px 20px;
+  color: var(--s-muted);
+  text-decoration: none;
+}
+nav a.on {
+  color: var(--s-ink);
+  font-weight: 600;
+  background: var(--s-nav-on);
+  border-right: 3px solid #3b6ad8;
+}
+main {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+  padding: 20px 24px;
+}
+h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.stat {
+  padding: 14px 16px;
+  background: var(--s-card);
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.stat small {
+  color: var(--s-muted);
+}
+.stat div {
+  font-size: 24px;
+  font-weight: 700;
+}
+.tbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.tbar .grow {
+  flex: 1;
+}
+.tbar input {
+  width: 260px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--s-ink);
+  background: var(--s-card);
+  border: 1px solid var(--s-line);
+  border-radius: 4px;
+}
+.sbtn {
+  height: 32px;
+  padding: 0 14px;
+  color: var(--s-ink);
+  font: inherit;
+  background: var(--s-card);
+  border: 1px solid var(--s-line);
+  border-radius: 4px;
+}
+.sbtn.pri {
+  color: #fff;
+  background: #2a54b8;
+  border-color: #2a54b8;
+}
+table.t {
+  width: 100%;
+  overflow: hidden;
+  background: var(--s-card);
+  border-collapse: collapse;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.t th,
+.t td {
+  padding: 10px 14px;
+  font-size: 13.5px;
+  text-align: left;
+  border-bottom: 1px solid var(--s-line);
+}
+.t th {
+  color: var(--s-muted);
+  font-weight: 500;
+}
+.t th.c {
+  width: 36px;
+}
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 12px;
+  border-radius: 3px;
+}
+.tag.p {
+  color: #a36100;
+  background: #fff4e0;
+}
+.tag.f {
+  color: #b42318;
+  background: #fde8e8;
+}
+.tag.o {
+  color: #1c7a43;
+  background: #e3f5ea;
+}
+.cb {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  background: var(--s-card);
+  border: 1px solid var(--s-line);
+  border-radius: 3px;
+}
+.cb.on {
+  background: #2a54b8;
+  border-color: #2a54b8;
+}

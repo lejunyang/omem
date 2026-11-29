@@ -1,25 +1,193 @@
-/* 展示缩放放在 iframe 外层，不改写业务页面 DOM，也不使用截图流。 */
-.simulator-app { height: 100vh; display: grid; grid-template-columns: 264px minmax(0, 1fr); grid-template-rows: 72px minmax(0, 1fr) 48px; background: var(--bg); font-size: 13px; }
-.simulator-header { grid-column: 1 / -1; display: flex; gap: 24px; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--border); }
-.simulator-brand { display: flex; gap: 12px; align-items: center; flex-shrink: 0; }
-.simulator-brand strong { font-size: 16px; letter-spacing: .3px; }
-.simulator-brand small { display: block; color: var(--text-muted); margin-top: 4px; }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--primary); color: white; font-weight: 750; font-size: 18px; }
-.simulator-address { display: flex; flex: 1; gap: 8px; max-width: 720px; margin: auto; }
-.simulator-address input { min-width: 0; flex: 1; border: 1px solid var(--border); background: var(--bg-muted); border-radius: 8px; padding: 8px 12px; color: var(--text); }
-.simulator-settings { overflow: auto; display: flex; flex-direction: column; gap: 18px; padding: 24px 20px; border-right: 1px solid var(--border); }
-.simulator-section-title { display: flex; justify-content: space-between; font-weight: 650; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.simulator-section-title span { color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.simulator-stage { min-width: 0; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 48px 36px; background-color: var(--bg-muted); background-image: radial-gradient(var(--border) .7px, transparent .7px); background-size: 16px 16px; position: relative; }
-.simulator-device-space { position: relative; flex-shrink: 0; }
-.simulator-device { transform-origin: top left; outline: 8px solid #222c3a; border-radius: 20px; box-shadow: 0 20px 70px #0f172a30; overflow: hidden; background: white; }
-.simulator-device iframe { display: block; border: 0; width: 100%; height: 100%; background: white; }
-.simulator-caption { position: absolute; top: calc(100% + 22px); width: 100%; text-align: center; white-space: nowrap; color: var(--text-muted); font: 11px ui-monospace, monospace; letter-spacing: .4px; }
-.simulator-footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 11px; }
-.simulator-footer button { margin-left: auto; }
-.simulator-error { background: var(--bg); color: var(--danger); padding: 18px; border: 1px solid var(--danger); border-radius: 10px; max-width: 480px; z-index: 1; }
-.simulator-boundaries { color: var(--text-muted); line-height: 1.7; font-size: 11px; }
-.simulator-identity .device-field { margin-top: 12px; }
-.simulator-app summary { cursor: pointer; }
-@media (max-width: 700px) { .simulator-app { grid-template-columns: 210px minmax(0, 1fr); } .simulator-header { padding: 12px; gap: 12px; } .simulator-brand small, .simulator-header > button, .simulator-footer > span:last-child { display: none; } }
-.simulator-permission { display: grid; gap: 10px; justify-items: start; color: var(--ink-2); border-color: var(--line); background: var(--warn-soft); }
+/*
+ * 居中模拟器（SimulatorApp.vue）的版式。控件都是 shared/ui 的组件，这里只排位置；颜色一律用 tokens.css 的 token。
+ * 展示缩放放在 iframe 外层，不改写业务页面 DOM，也不用截图流。
+ */
+.sim-app {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr) 40px;
+  height: 100vh;
+  background: var(--bg);
+}
+
+.sim-header {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.sim-brand {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+}
+.sim-brand strong {
+  display: block;
+  font-size: 14px;
+}
+.sim-brand small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.sim-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--panel);
+  background: var(--ink);
+  font-weight: 700;
+}
+.sim-address {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.sim-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.sim-group {
+  display: grid;
+  gap: 10px;
+}
+.sim-group h2 {
+  padding-bottom: 6px;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.sim-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sim-apply {
+  display: grid;
+  gap: 6px;
+}
+.sim-more {
+  display: grid;
+  gap: 8px;
+}
+.sim-more > summary {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.sim-more[open] > summary {
+  margin-bottom: 4px;
+}
+.sim-limits p {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.sim-limits p + p {
+  margin-top: 6px;
+}
+
+.sim-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 48px 36px;
+  overflow: auto;
+  background-color: var(--sunken);
+  background-image: radial-gradient(var(--line-strong) 0.7px, transparent 0.7px);
+  background-size: 16px 16px;
+}
+.sim-notice {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 1;
+  width: min(480px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+.sim-device-space {
+  position: relative;
+  flex-shrink: 0;
+}
+.sim-device {
+  overflow: hidden;
+  background: #fff;
+  border-radius: 20px;
+  outline: 8px solid #222c3a;
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+}
+.sim-device iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  border: 0;
+}
+.sim-caption {
+  position: absolute;
+  top: calc(100% + 20px);
+  width: 100%;
+  color: var(--muted);
+  font: 11px var(--mono);
+  text-align: center;
+  white-space: nowrap;
+}
+.sim-loading {
+  color: var(--muted);
+}
+
+.sim-footer {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+  padding: 0 12px 0 16px;
+  color: var(--muted);
+  font-size: 11.5px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.sim-footer > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 窄窗口：设置栏变窄，品牌小字、在普通标签页打开、底部提示收起 */
+@media (max-width: 760px) {
+  .sim-app {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .sim-header {
+    gap: 10px;
+    padding: 0 10px;
+  }
+  .sim-brand small,
+  .sim-open,
+  .sim-foot-tip {
+    display: none;
+  }
+}
