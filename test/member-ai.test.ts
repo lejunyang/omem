@@ -197,6 +197,42 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     }
   });
 
+  it("本人上次额度读取失败时，即使保留了充足的旧窗口也不借用", async () => {
+    used(10);
+    run(app.db, "update kv set value=json_set(value,'$.codex.error','fixture read failure') where key='agent_quota'");
+    app.config.agents.members.order = [{ profile: "codex", use: "owner" }, { profile: "alternate", use: "shared" }];
+    expect((await choose()).id).toBe("alternate");
+  });
+
+  it("运行借用本人时使用该项模型，额度耗尽后只切换到顺序内的共享后端", async () => {
+    used(10);
+    app.config.agents.members.order = [
+      { profile: "codex", use: "owner", model: "m2", effort: "low" }, { profile: "alternate", use: "shared" },
+    ];
+    const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile, request) => {
+      if (profile.id === "codex") {
+        expect(profile).toMatchObject({ model: "m2", effort: "low" });
+        expect(request.strictSelection).toEqual({ model: true, effort: true });
+        throw new Error("You've hit your usage limit");
+      }
+      return { agent: "fixture", text: "完成", stopReason: "end_turn" };
+    });
+    try {
+      const result = await runRole(app, { role: "assistant", userId: "ann", task: "核对说明", spaceId: "personal-ann", runId: null });
+      expect(result.ai.profile).toBe("alternate");
+      expect(backend.mock.calls.map(c => c[1].id)).toEqual(["codex", "alternate"]);
+    } finally { backend.mockRestore(); }
+  });
+
+  it("顺序中的共享后端失败时，不借用顺序外的本人登录", async () => {
+    app.config.agents.members.order = [{ profile: "alternate", use: "shared" }];
+    const backend = vi.spyOn(dispatch, "runBackend").mockRejectedValue(new Error("connection closed"));
+    try {
+      await expect(runRole(app, { role: "assistant", userId: "ann", task: "核对说明", spaceId: "personal-ann", runId: null })).rejects.toThrow();
+      expect(backend.mock.calls.map(c => c[1].id)).toEqual(["alternate"]);
+    } finally { backend.mockRestore(); }
+  });
+
   it("成员已有自己的账号时 order 的 own 优先于额度充足的本人账号", async () => {
     order();
     ensureAccountHome(app, "ann");

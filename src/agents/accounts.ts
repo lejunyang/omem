@@ -14,7 +14,7 @@ import { loginMethod, loginMethodsFor, type AgentLoginContext, type AgentLoginMe
 import { backendAvailable } from "./availability.ts";
 import { outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import { accountCatalog, type AccountSpec, type CatalogEntry } from "./catalog.ts";
-import { forgetQuota, quotaKind, quotaPressure, quotaView, refreshQuota } from "./quota.ts";
+import { forgetQuota, quotaKind, quotaOf, quotaPressure, quotaView, refreshQuota } from "./quota.ts";
 import { canonical, defaultLoginPaths } from "./own-sandbox.ts";
 import { accountOf, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
 import { launch, stop } from "./spawn.ts";
@@ -410,6 +410,7 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
       return { kind: "blocked", reason: "后端账号策略或严格隔离不允许借用本人登录" };
     if (tight) return { kind: "blocked", reason: "本人额度紧张（" + tight + "）" };
     if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
+    if (quotaOf(app, p)?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
     const loan = selectCredential(app, userId, entry.id, true, supported, true);
     const reason = "本人 " + entry.name + " 额度充足，借用本人登录" + (p.model ? " · " + p.model : "");
     if (loan) return selected({ ...p, [credentialUse]: loan }, OWNER, reason);
