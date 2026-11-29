@@ -5,7 +5,7 @@ import { autoFollowFor, ensureAutoFollow } from "../agents/auto-follow.ts";
 import { cancelAsk, conversationOfRun, createAsk, getAsk, type Ask } from "../agents/asks.ts";
 import { handOwnerTasksToFollow } from "../agents/code-tasks.ts";
 import { followAiLabel, type LongTask } from "../agents/long-tasks.ts";
-import { wakeSupervisor } from "../agents/supervisor.ts";
+import { supervisorHours, wakeSupervisor } from "../agents/supervisor.ts";
 import { findThread } from "../agents/threads.ts";
 import { CLOSED_STATUSES, getItem } from "../items/store.ts";
 import { changeStage, getStage, itemFlow, itemStages, type ItemFlow } from "../flows/store.ts";
@@ -86,8 +86,8 @@ export function checkStudyGate(app: App, ask: Ask, ctx: Record<string, unknown>,
     const follow = autoFollowFor(app, "study", id);
     if (by !== "supervisor" || !follow || follow.status !== "active" || follow.id !== ctx.supervisorTaskId || follow.userId !== item.userId)
       throw new HttpError(403, "只有事项本人或当前负责跟进的助手可以选择");
-    if (startsWork && Date.now() >= Date.parse(follow.createdAt) + follow.budget.hours * 3_600_000)
-      throw new HttpError(409, "跟进总时长预算已用完，继续研究前请本人决定");
+    if (startsWork && supervisorHours(app, follow) >= follow.budget.hours)
+      throw new HttpError(409, `跟进已用完 ${follow.budget.hours} 小时的工作时长，继续研究前请本人决定`);
     if (choice === null) throw new HttpError(400, "请按研究关卡的原选项回答");
   }
   if (!f || f.endedAt || f.startedAt !== ctx.startedAt || f.round !== ctx.round || getStage(app, id, String(ctx.stageId)).askId !== ask.id)

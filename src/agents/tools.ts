@@ -2685,21 +2685,45 @@ def({
     return (await import("../studies/service.ts")).recordFollowTrial(ctx.app, ctx.runId, a);
   },
 });
+/** The study's follow-up acts on its own study only, while it is following and has not reported this round. */
+async function followedStudy(ctx: ToolContext, item: string, startsWork: boolean) {
+  const { longTaskForRun, workBudgetStop } = await import("./supervisor-code.ts");
+  const task = longTaskForRun(ctx.app, ctx.runId ?? null);
+  if (!task || task.sourceKind !== "study" || task.sourceId !== item) throw new HttpError(403, "跟进只能处理自己跟进的研究");
+  if (task.status !== "active") throw new HttpError(409, "只有推进中的跟进可以处理研究的发现");
+  if (one(ctx.app.db, "select 1 from runs where id=? and json_extract(output,'$.supervisorReport') is not null", ctx.runId))
+    throw new HttpError(409, "本轮已交报告");
+  const stop = startsWork ? workBudgetStop(ctx.app, task) : null;
+  if (stop) throw new HttpError(409, `${stop}。要本人加预算的写进 askOwner`);
+  return task;
+}
 def({
-  name: "revise_study_finding",description: "本人在对话里要改一条研究发现时用：重写标题或正文（Markdown，分条件 / 现象 / 为什么是问题 / 建议几段，第一次改时宿主留原文）、改类型，或改状态（confirmed 认可、rejected 不算、later 以后再说、fixed 已改好，reason 写依据，比如修复的提交或交办）。只改本人明确要改的，不自己判发现成不成立。", write: true, schema: reviseStudyFindingSchema,
+  name: "revise_study_finding",description: "改一条研究发现：重写标题或正文（Markdown，分条件 / 现象 / 为什么是问题 / 建议几段，第一次改时宿主留原文）、改类型，或改状态（confirmed 认可、rejected 不算、later 以后再说、fixed 已改好，reason 写依据，比如修复的提交或交办）。本人在对话里要改时只改本人明确要改的；跟进研究时可以判定新发现的状态（不改标题正文、不标已改好），reason 写核对的依据。", write: true, schema: reviseStudyFindingSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
     const store = await import("../studies/store.ts");
+    if (ctx.role === "supervisor") {
+      await followedStudy(ctx, a.item, false);
+      if (a.title || a.repro || a.kind || !a.state || a.state === "fixed") throw new HttpError(400, "跟进只判定状态（confirmed / rejected / later），改正文或标已改好由本人做");
+      if (!a.reason?.trim()) throw new HttpError(400, "跟进判定发现要在 reason 写依据");
+      a = { ...a, reason: `跟进判定：${a.reason.trim()}` };
+    }
     store.assertOwner(ctx.app, a.item, ctx.userId ?? OWNER);
     return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
   },
 });
 def({
-  name: "queue_study_fixes", description: "本人在对话里说把研究的哪些发现交给改时用：一次交多条（不限轮次和类型），宿主按交的顺序一次交办一条，用研究范围里指定的 AI 改代码和评审，评审通过的自动标为已改好，没过的留给本人。研究范围要允许改代码。note 是给每条交办都带上的要求。不要替本人挑哪些该改。", write: true, schema: queueStudyFixesSchema,
+  name: "queue_study_fixes", description: "把研究的发现交给改：一次交多条（不限轮次和类型），宿主按交的顺序一次交办一条，用研究范围里指定的 AI 改代码和评审（ai 换掉它，之后的修复都用新的），评审通过的自动标为已改好，没过的留给本人。研究范围要允许改代码。note 是给每条交办都带上的要求。本人在对话里说交哪些时照本人的挑；跟进研究时在任务书和本人补充允许改代码的范围内交已认可的发现，受跟进预算限制。", write: true, schema: queueStudyFixesSchema,
   handler: async (ctx, a) => {
     flowItem(ctx, a.item, "write");
+    if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
     const q = await import("../studies/fix-queue.ts");
     return (await import("../flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
+      if (a.ai) {
+        const scope = await import("../studies/scope.ts");
+        const current = scope.studyScope(ctx.app, a.item).fixAI;
+        scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId ?? OWNER);
+      }
       const n = q.queueFixes(ctx.app, a.item, a.findings, a.note, ctx.userId ?? OWNER);
       const started = await q.tickFixQueue(ctx.app, a.item);
       return `已交给改 ${n} 条，按顺序一次交办一条${started ? `；第一条的交办：${started.workId}` : "；前面还有在改的"}。`;

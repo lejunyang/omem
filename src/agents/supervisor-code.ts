@@ -7,7 +7,7 @@ import { fieldsText } from "./ui-blocks.ts";
 import { createRun, runUser } from "./runs.ts";
 import { followCodePlan } from "./code-auto-follow.ts";
 import { autoFollowFor } from "./auto-follow.ts";
-import { supervisorRounds, wakeSupervisor } from "./supervisor.ts";
+import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.ts";
 
 /** Helpers and review runs inherit the work of their parent. A continuation belongs to its original delegation. */
 export function longTaskForRun(app: App, runId: string | null): LongTask | null {
@@ -34,7 +34,7 @@ export function longTaskForRun(app: App, runId: string | null): LongTask | null 
 
 export function workBudgetStop(app: App, task: LongTask, rootId?: string): string | null {
   if (task.status !== "active") return "长任务当前未在推进，先查看任务状态";
-  if (Date.now() >= Date.parse(task.createdAt) + task.budget.hours * 3_600_000) return "长任务已达到总时长预算，需要本人加预算";
+  if (supervisorHours(app, task) >= task.budget.hours) return `长任务已用完 ${task.budget.hours} 小时的工作时长，需要本人加预算`;
   const used = supervisorRounds(app, task, rootId);
   if (used.total >= task.budget.codeRounds) return `长任务已用完 ${task.budget.codeRounds} 个工作轮次，需要本人加预算`;
   if (used.local >= app.config.agents.autoAdvance.codeRoundsMax) return "本次交办已达单个交办的编码轮次上限";
