@@ -4,6 +4,46 @@
 
 Agent 仍是理解、调查、写作和编码的主体。语音、决策、图片三类模型由 omem 自己经 HTTP 调用，各自只做一件事，配好并通过检查后才启用对应的功能和技能。
 
+## 服务端排队、每日避让与额度读取
+
+`agents.queue` 按后端编号或来源（`sourceOf`）匹配，可再限定模型。模型规则覆盖同后端规则里填写的字段，其余沿用后端规则；未设置等待秒数时沿用 `agents.queueTimeoutMinutes`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `profile` | 后端编号或 source，必填 |
+| `model` | 可选；不填时覆盖该后端全部模型 |
+| `maxWaitSeconds` | 正数；排队超过这些秒就停止当前模型 |
+| `maxPosition` | 非负整数；队列位置超过此值立即停止，等于此值仍等待 |
+| `dailyAfter` | 正整数；同来源、同模型在本地一天里因排队放弃到这个次数，记为当天暂不可用 |
+
+例如 `{ "agents": { "queue": [{ "profile": "backend-a", "maxWaitSeconds": 45, "maxPosition": 10, "dailyAfter": 3 }] } }`。保存走 `PUT /api/settings`，每次提交完整数组，`[]` 清空。
+
+放弃以 `kind: "queue"` 交给现有备选链，状态包含后端、模型、位置和已等秒数。排队时间不计空闲；计时从进入队列开始，位置更新不延长预算。现有对话也会换备选，包括本人点名的 AI。自动选型的对话会保存接手后端供续聊；点名的会话保留原设置，下一轮仍按原指定选择。本次保留这些行为。
+
+计数写进 kv 的 `agent_queue_abandoned`，用来源与模型区分，成员自有账号再按持有人隔离。到 `dailyAfter` 时复用 `markOutOfQuota`，只排除该模型；有该模型的每日额度窗口时按其重置时间，否则按配置时区的下一次 0 点恢复。其他模型保持可用。
+
+### 设置页需要的读数
+
+`GET /api/agents/load` 增加 `queue: [{ source, model, day, abandonedToday, until?, message? }]`。`day` 按 `config.timezone` 计算，`until` 为 ISO 时间；有它表示因反复排队暂时避让。默认模型未指定时 `model` 为 `""`。仅本人返回这份读数。
+
+设置页按模型呈现今日放弃次数、恢复时间和 `message`，本地午夜恢复时写“今天排队太多，明天 0 点再用”。“现在可以用了”调 `DELETE /api/agents/quota/<encodeURIComponent(source + "|" + model)>`，同时清除该模型的推定停用、计数及短时故障冷却。提供方真实额度仍按最近读数避让。
+
+`list_ai_backends` 的每个后端增加 `queue` 数组，已知模型行也带对应 `queue`；暂不可用理由沿用 `models[].unavailable`。每日读数由原有 `quota.windows[]` 返回模型、已用百分比和重置时间。查询只读 kv 主键，不扫描运行事件表；现有接口权限不变。
+
+### TraeX 实机核对（2026-11-30）
+
+本机版本为 TRAE CLI 0.216.0，启动 `traex acp serve -c features.headless_queue_status=true`，经 ACP 新建会话、选择已用尽每日额度的模型，再发“仅回复 OK，不读文件、不调用工具”，12 秒后取消。原始队列结构如下，位置为本次观测值：
+
+```json
+{"sessionUpdate":"session_info_update","_meta":{"trae":{"queueStatus":{"model_quota_low_priority":true,"state":"waiting","position":257,"message":"Too many current requests. Your queue position is 257. Please wait for a while."}}}}
+```
+
+开始排队时 `state` 为 `queued`，`position` 和 `message` 为 null；随后为 `waiting`，位置从 257 降到 253。本次没有预计时长或重置时间字段。`model_quota_low_priority` 是模型额度导致的低优先级标记，本例同时核对到该模型每日额度已用 100%。omem 的每日避让按配置的放弃次数判断。
+
+`traex models --json` 只显示模型说明与当前负载。`traex debug models --remote` 可读每日额度：模型条目的 `business_metadata.internal_daily_usage` 提供 `usagePercent`、`resetTime`（Unix 秒），以及额度总量、已用量和剩余量；没有每日窗口的模型此字段为 null。本机两个模型缓存也有同样的结构。命令行及 ACP 初始化未列出独立的额度读取方法，使用模型目录读取即可，无需模型回合。
+
+目录条目的 `quota` 声明只读命令、参数和字段路径，`quota-command.ts` 将输出映射为带 `model` / `models` 的 `QuotaWindow`，接入既有 `quotaAvoid`。模型名单来自目录，运行时不按后端名或模型名分支。声明同样供受信任插件使用，读取继承账号环境、账号沙箱和网络策略，限 20 秒、1 MiB；失败保留上次窗口和错误。只在提供方报出每日窗口的模型上使用额度避让。
+
 ## API key 与提供方
 
 `config.ai.providers`：编号、名称、类型、接口地址（可选）、要生成的后端；第三方的 key 另有 Anthropic 格式地址（`anthropicUrl`）和后端可用的模型（`models`，第一个是默认；旧设置的单个 `model` 当作只有它一个）。key 不进 config.json，存在 `secrets/ai-keys.json`（权限 600，不随快照和拉取同步），网页只拿到后 4 位（`src/core/ai-keys.ts`）。删掉提供方时一起删掉它的 key。

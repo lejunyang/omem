@@ -1,4 +1,5 @@
 import { withNetworkPolicy } from "./network-policy.ts";
+import { readCommandQuota } from "./quota-command.ts";
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -38,7 +39,7 @@ export type QuotaWindow = {
   /** Model names advertised by a provider's group; [] means display only (scope unknown). */
   models?: string[];
 };
-export type QuotaSnapshot = { at: string; via: "codex-app-server" | "claude-usage" | "antigravity-usage" | "event"; plan?: string; windows: QuotaWindow[]; error?: string };
+export type QuotaSnapshot = { at: string; via: "codex-app-server" | "claude-usage" | "antigravity-usage" | "command" | "event"; plan?: string; windows: QuotaWindow[]; error?: string };
 
 const KEY = "agent_quota";
 const DAY = 86_400_000;
@@ -310,6 +311,7 @@ const RETRY_AFTER_ERROR = 6 * 3_600_000;
 export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60_000): Promise<QuotaSnapshot | null> {
   const kind = quotaKind(p);
   if (!kind || p.keyRef) return null;
+  const via = typeof kind === "object" ? "command" : kind;
   const source = quotaKey(p);
   const old = store(app)[source];
   // maxAgeMs 0: the owner asked to read now, failed or not.
@@ -320,13 +322,13 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
   if (running) return running;
   const job = (async () => {
     try {
-      const r = await withNetworkPolicy(app, p, {}, (profile, signal) => kind === "codex-app-server" ? readCodex(profile, signal)
+      const r = await withNetworkPolicy(app, p, {}, (profile, signal) => typeof kind === "object" ? readCommandQuota(profile, kind, signal) : kind === "codex-app-server" ? readCodex(profile, signal)
         : kind === "antigravity-usage" ? readAntigravityQuota(profile, signal) : readClaude(app, profile, signal));
-      const snap: QuotaSnapshot = { at: new Date().toISOString(), via: kind, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows };
+      const snap: QuotaSnapshot = { at: new Date().toISOString(), via, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows };
       save(app, source, snap);
       return snap;
     } catch (e) {
-      const snap: QuotaSnapshot = { ...(old ?? { windows: [] }), at: new Date().toISOString(), via: kind, error: (e as Error).message.slice(0, 300) };
+      const snap: QuotaSnapshot = { ...(old ?? { windows: [] }), at: new Date().toISOString(), via, error: (e as Error).message.slice(0, 300) };
       save(app, source, snap);
       return snap;
     } finally {
