@@ -1092,6 +1092,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   }
 
   // ------------------------------------------------------------------- search
+  server.get("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.query)));
   server.post("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.body)));
   // An id pasted into search (the run id under a Feishu answer, src:/mem:/msg:, an item…): what it names.
   server.get("/api/lookup", async (req) => {

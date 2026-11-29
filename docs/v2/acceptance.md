@@ -2996,7 +2996,7 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 这一页在 omem 里有什么：接口（2026-11-29）
 
-用 `test/browser-context.test.ts` 验证 `POST /api/browser/context`，不启动真实 Agent 或浏览器。
+用 `test/browser-context.test.ts`、`test/browser-watches.test.ts` 验证 `GET` / `POST /api/browser/context`，不启动真实 Agent 或浏览器。
 
 | 操作 | 预期 | 状态 |
 | --- | --- | --- |
@@ -3011,6 +3011,8 @@ TraeX 与其他 ACP 的清理补验：
 | 本站点录制关联了启用、停用、草稿、已删除技能和其他人的录制 | 只列仍存在且启用的技能，名称去重；成员只查自己的录制 | HTTP 测试覆盖 |
 | 空库命中；非 http(s)、缺 URL 或字段超长 | 空命中返回 `{ groups: [] }`；无效输入返回 400 | HTTP 测试覆盖 |
 | 搜索耗时超过 800 ms | 相关组省略，其余组照常返回；查询不增加原件、运行或运行事件 | 单元测试覆盖 |
+| 同地址登记超过五个盯住任务，停用一条规则并暂停检查 | GET 与 POST 都在最后返回 watches 组，最多五条、总数完整；标签、状态、暂停、上次变化和规则链接齐全，不含基线或条件 | HTTP 测试覆盖 |
+| 成员能读盯住任务所属空间，查询相同页面 | 不返回本人的任务和数量；上下文查询不调用模型 | HTTP 测试覆盖 |
 | 对实际原件查询执行 `EXPLAIN QUERY PLAN` | 地址、主机和 `pageUrl` 均使用索引，Wiki 引用走 `page_cites_source`；权限缓存按 `(source_id,user_id)` 联合主键查，原件元数据和空间设置按主键关联 | 单元测试覆盖 |
 
 2026-11-29 15:58（Asia/Shanghai），在本机真实库的一致性快照上追加本期索引，用完整 HTTP 请求和 JSON 接收测量。源库连接只读，测量时主连接启用 `query_only`，检索读进程也只读。快照包含 115,382 份原件、1,679,701 个分块、1,583 页 Wiki、2,300 条记忆。
