@@ -4,7 +4,7 @@ import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
-import { actTool, fetchTool, readTool, tabsTool, type BrowserOrigin } from "../remote/browser-tools.ts";
+import { actTool, fetchTool, readTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
 import { linkSiteTool } from "../mocks/sites.ts";
 import { siteQuerySchema } from "../mocks/hosts.ts";
@@ -1745,6 +1745,7 @@ def(tabsTool);
 def(readTool);
 def(actTool);
 def(fetchTool);
+def(waitTool);
 def({
   name: "list_mock_sets", description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",
   schema: siteQuerySchema.extend({ space: z.string().max(100).optional() }),

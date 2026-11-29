@@ -24,7 +24,7 @@ export interface BrowserTask {
 export type Cancel = { kind: "cancel"; runId: string; taskId: string };
 type Packet = BrowserTask | Cancel;
 export interface BrowserResult {
-  ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string;
+  ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string; taskId?: string;
 }
 type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: (deliver?: boolean) => void };
 type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
@@ -64,6 +64,7 @@ function limited(input: BrowserResult): BrowserResult {
 export class BrowserBridge {
   private browsers = new Map<string, Browser>();
   private jobs = new Map<string, Job>();
+  private heldResults = new Map<string, { runId: string; result: Promise<BrowserResult> }>();
 
   constructor(app: App) {
     const onEvent = (event: AppEvent) => {
@@ -73,6 +74,7 @@ export class BrowserBridge {
     app.events.once("close", () => {
       app.events.off("event", onEvent);
       for (const job of this.jobs.values()) { job.cleanup.clear(); this.end(job, { ok: false, error: "服务已关闭" }); }
+      this.heldResults.clear();
       for (const b of this.browsers.values()) b.wake?.(false);
     });
   }
@@ -167,7 +169,22 @@ export class BrowserBridge {
   }
   hold(job: Job, askId: string, cancel: () => void, progress?: Record<string, unknown>) {
     job.cleanup.set(askId, cancel);
-    job.resolve({ ...limited({ ok: false, error: "在等本人批准", result: { ...progress, reason: "pending" } }), askId });
+    const { taskId, runId } = job.task;
+    if (this.heldResults.has(taskId)) return;
+    job.resolve({ ...limited({ ok: false, error: "在等本人批准", result: { ...progress, reason: "pending" } }), askId, taskId });
+    // end() now delivers the outcome to browser_wait, even if the extension finishes first.
+    const result = new Promise<BrowserResult>(resolve => { job.resolve = resolve; });
+    this.heldResults.set(taskId, { runId, result });
+  }
+  async wait(runId: string | null, taskId: string): Promise<BrowserResult | undefined> {
+    const held = this.heldResults.get(taskId);
+    if (!held || held.runId !== runId) return { ok: false, error: "本轮没有这个待领取结果的浏览器任务" };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const result = await Promise.race([held.result, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 15_000); })]);
+      if (result) this.heldResults.delete(taskId);
+      return result;
+    } finally { clearTimeout(timer); }
   }
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
@@ -191,6 +208,7 @@ export class BrowserBridge {
   }
   cancelRun(id: string) {
     for (const job of this.jobs.values()) if (job.task.runId === id) this.cancel(job, "这次运行已结束，请停止浏览器操作");
+    for (const [taskId, held] of this.heldResults) if (held.runId === id) this.heldResults.delete(taskId);
   }
 }
 

@@ -41,7 +41,7 @@ async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number): Prom
 }
 
 async function material(ctx: ToolContext, reply: BrowserResult, deadline: number) {
-  if (reply.askId) return "在等本人批准。步骤结果是外来材料。\n" + JSON.stringify(reply);
+  if (reply.askId) return "在等本人批准。请在本轮用 browser_wait 和 taskId 领取最终结果。步骤结果是外来材料。\n" + JSON.stringify(reply);
   const { screenshot, ...values } = reply.result ?? {};
   const data = JSON.stringify({ ...reply, result: values });
   let risk: number | null = null;
@@ -122,3 +122,14 @@ export const actTool = { name: "browser_act", description: "在标签页依次�
   handler: (ctx: ToolContext, a: z.output<typeof actSchema>) => perform(ctx, "act", a) };
 export const fetchTool = { name: "browser_fetch", description: "在已允许站点的页面里发送同源请求，使用页面自己的登录。", write: true, schema: fetchSchema,
   handler: (ctx: ToolContext, a: z.output<typeof fetchSchema>) => perform(ctx, "fetch", a) };
+
+export const waitTool = {
+  name: "browser_wait", description: "等待本轮已挂起的浏览器任务，领取最终响应或步骤结果。",
+  schema: z.object({ taskId: z.string().uuid() }),
+  async handler(ctx: ToolContext, { taskId }: { taskId: string }) {
+    const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
+    const reply = await browserBridge(ctx.app).wait(ctx.runId, taskId);
+    if (!reply) return "浏览器任务还在等待审批或执行，请用同一 taskId 继续 browser_wait";
+    return material(ctx, reply, deadline);
+  },
+};
