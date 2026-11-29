@@ -1,3 +1,4 @@
+import { hereBrowserCommands } from "./here-browser-commands";
 import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
@@ -158,6 +159,7 @@ export const browserCommands = {
   ...recordBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,
+  ...hereBrowserCommands,
   ...userStateBrowserCommands,
   runPanelNetworkPreserveLogScenario: createPlaywrightCommand(async (context, origin: string) => {
     const page = await context.newPage();
