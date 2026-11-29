@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { App } from "../core/app.ts";
-import type { CommandRule, OperationRule } from "../core/config.ts";
+import { operationRuleSchema, type CommandRule, type OperationRule } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC, HttpError, now, truncate, webLink } from "../core/util.ts";
 import { activeUser, findUser, listUsers, OWNER, userName } from "../core/users.ts";
@@ -491,6 +491,7 @@ async function approverFor(app: App, rule: CommandRule, nominated: string | unde
 
 /** What an ask of this kind keeps in its context. */
 type OperationGrant = {
+  browser?: BrowserGrant;
   judge?: string; judgeReason?: string; keyed?: boolean;
   /** The judge's "以后不再审批" and the choice that picks it (its index among the card's options). */
   remember?: Remember; rememberChoice?: number;
@@ -531,7 +532,12 @@ type GateContext = Partial<OperationGrant> & {
   used?: number;
 };
 
-export type Decision = { decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string };
+type BrowserGrant = {
+  browserId: string; method: string; host: string; path: string; rule: string;
+  requestKey: string; rulesVersion: string; allowRule: OperationRule;
+};
+export type BrowserCheck = { browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number };
+export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string };
 
 /** Gate requests waiting for an ask's answer (in this process). */
 const waiting = new Map<string, Set<(a: Ask) => void>>();
@@ -600,10 +606,11 @@ async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof ope
 }
 
 /** Both ACP and PATH consult the current rule again before using an approval. */
-export async function gateOperation(app: App, ctx: ToolContext, op: Operation, req: {approver?: string; reason?: string; stage?: "before-wrapper" | "wrapper"; /** An HTTP request's page, shown to the approver. */ page?: string} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
+export async function gateOperation(app: App, ctx: ToolContext, op: Operation, req: {browser?: BrowserCheck; approver?: string; reason?: string; stage?: "before-wrapper" | "wrapper"; /** An HTTP request's page, shown to the approver. */ page?: string} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
   const who = operationWho(ctx);
   const evaluate = (): PolicyDecision | Promise<PolicyDecision> => egress ? egress.evaluate() : commandPolicy(app, op, who);
   const decision = await evaluate();
+  if (req.browser && op.kind === "http") return browserDecision(app, ctx, op, decision, req.browser, req.page ?? "");
   if (decision.plugin) {
     const detail = { plugin: decision.plugin, action: decision.rule ? decision.action : "abstain", reason: decision.reason, runId: ctx.runId };
     audit(app, who.member, "command.judge", decision.plugin, detail);
@@ -714,6 +721,52 @@ function useGrant(app: App, id: string, wrapperTurn: string | null, reserveForTu
     and coalesce(json_extract(context,'$.used'),0)=0`, id, wrapperTurn).changes > 0;
 }
 
+/** A held extension request resumes only with its own card and after checking today's rules. */
+async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation, {kind: "http"}>, policy: PolicyDecision,
+  check: BrowserCheck, page: string): Promise<Decision> {
+  const { rule, action } = policy;
+  const url = new URL(op.url);
+  const rules = currentRules(app);
+  const rulesVersion = digest(rules.map(r => [r.id, r.revision]));
+  if (action === "unavailable") return { decision: "deny", reason: "rule", message: "正文已截断，无法核对这条请求体规则" };
+  if (check.askId) {
+    const row = one<{ context: string; status: string; approved: number }>(app.db, "select context,status,approved from asks where id=?", check.askId);
+    const grant = row && (safeJson(row.context) as GateContext);
+    if (!grant?.browser || grant.browser.requestKey !== check.requestKey || grant.expiresAt <= now()
+        || row?.status === "cancelled" || (row?.status === "answered" && !row.approved))
+      return { decision: "deny", reason: "approval", message: "这个请求的审批已拒绝、失效或不匹配" };
+    if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
+    if (row!.status === "pending") return { decision: "pending", reason: "approval", askId: check.askId };
+    const remembered = rule?.id === grant.browser.allowRule.id && action === "allow";
+    if ((!remembered && grant.browser.rulesVersion !== rulesVersion) || !useGrant(app, check.askId, null))
+      return { decision: "deny", reason: "approval", message: "规则已变化或一次授权已使用" };
+    return { decision: "allow", reason: "approval" };
+  }
+  if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
+  if (rule && action === "allow") return { decision: "allow", reason: "rule" };
+  if (check.present && rule?.whenPresent !== "ask") return { decision: "allow", reason: "presence" };
+  const command = requestLine(op);
+  const index = rule ? rules.indexOf(rule) : -1;
+  const approverRule: CommandRule = { command, args: "", note: rule?.title ?? rule?.id ?? "未配置放行规则",
+    action: "approve", approver: rule?.approval?.approver ?? "owner", approvers: rule?.approval?.approvers ?? [],
+    reuse: "once", waitSeconds: 1, expireHours: Math.min(check.expiresAt - Date.now(), (rule?.approval?.expiresSeconds ?? 86400) * 1000) / 3600_000 };
+  const approver = await approverFor(app, approverRule, undefined, OWNER);
+  const match = rule?.match.kind === "http" ? rule.match : undefined;
+  const allowRule: OperationRule = {
+    id: "browser/" + randomUUID(), revision: 1, enabled: true, title: command, action: "allow",
+    scope: { ...rule?.scope, members: [OWNER] },
+    match: { kind: "http", source: "browser", methods: [op.method], host: url.hostname,
+      pathRegex: "^" + url.pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", body: match?.body },
+  };
+  const browser = { browserId: check.browserId, requestKey: check.requestKey, rulesVersion, method: op.method,
+    host: url.host, path: url.pathname, rule: approverRule.note, allowRule };
+  const ask = await openAsk(app, { runId: ctx.runId, key: check.requestKey, chain: check.browserId, command, args: [], cwd: page,
+    rule: approverRule, index, approver, reason: "", grant: { browser, member: OWNER, kind: "http", ruleId: rule?.id ?? "",
+      revision: rule?.revision ?? 0, runKey: check.requestKey, ownerChoices: approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app, "main"))
+        && rules.length < 200 && operationRuleSchema.safeParse(allowRule).success } });
+  return { decision: "pending", reason: rule ? "rule" : "default", askId: ask.id, message: "在等本人批准" };
+}
+
 async function openAsk(
   app: App,
   c: { grant: OperationGrant; runId: string | null; key: string; chain: string; command: string; args: string[]; cwd: string; rule: CommandRule; index: number; approver: Approver; reason: string },
@@ -752,9 +805,9 @@ async function openAsk(
     `审批人：${c.approver.name}（${c.approver.why}）`,
   ].filter(Boolean).join("\n\n");
   // The web shows it to the approver (the owner for someone without an omem account); Feishu gets the card below.
-  const ask = createAsk(app, { runId: c.runId, conversationId: null, userId: c.approver.userId, kind: "approval", question, options: (c.grant.judge ? [...(c.grant.keyed ? ["只这一次", "本轮对同一对象放行"] : ["只这一次"]), ...(c.grant.remember ? [rememberLabel(c.grant.remember)] : [])] : c.grant.ownerChoices ? ["只这一次","这次运行里的同类操作","以后按这条规则放行"] : ["只这一次"]).map(label => ({label})), tool: c.grant.kind, args: { command: c.command, args: c.grant.shown ?? c.args, cwd: c.cwd }, context, allowText: true });
+  const ask = createAsk(app, { runId: c.runId, conversationId: null, userId: c.approver.userId, kind: "approval", question, options: (c.grant.browser ? ["只这一次", ...(c.grant.ownerChoices ? ["以后不再审批"] : [])] : c.grant.judge ? [...(c.grant.keyed ? ["只这一次", "本轮对同一对象放行"] : ["只这一次"]), ...(c.grant.remember ? [rememberLabel(c.grant.remember)] : [])] : c.grant.ownerChoices ? ["只这一次","这次运行里的同类操作","以后按这条规则放行"] : ["只这一次"]).map(label => ({label})), tool: c.grant.kind, args: { command: c.command, args: c.grant.shown ?? c.args, cwd: c.cwd }, context, allowText: true });
   const sending = sendCard(app, ask.id, context, c.runId).catch((e: Error) => console.warn(`[omem] 命令审批卡片没发出去：${e.message}`));
-  if (c.grant.egressFallback === undefined) await sending;
+  if (c.grant.egressFallback === undefined && !c.grant.browser) await sending;
   // Past its time nobody can approve it any more.
   setTimeout(() => void expireCommandAsks(app).catch(() => {}), c.rule.expireHours * 3600_000 + 1000).unref();
   return ask;
@@ -803,23 +856,23 @@ export function commandCard(app: App, c: GateContext, runId: string | null, stat
   const info = runInfo(app, runId);
   const blocks: Record<string, unknown>[] = [
     { markdown: `\`\`\`\n${fence(truncate(commandLine(c.command, c.shown ?? c.args), 1500))}\n\`\`\`` },
-    { fields: [{ label: c.kind === "http" ? "页面" : "目录", value: truncate(c.cwd || "（未知）", 200) }, { label: "规则", value: c.judge ?? (c.kind === "http" ? `第 ${c.rule + 1} 条` : `第 ${c.rule + 1} 条（${c.command}）`) }] },
+    { fields: [{ label: c.kind === "http" ? "页面" : "目录", value: truncate(c.cwd || "（未知）", 200) }, { label: "规则", value: c.browser?.rule ?? c.judge ?? (c.kind === "http" ? `第 ${c.rule + 1} 条` : `第 ${c.rule + 1} 条（${c.command}）`) }] },
   ];
   if (c.judgeReason) blocks.push({ note: "插件判定：" + cardText(c.judgeReason) });
   if (c.fieldSummary) blocks.push({ note: `规则检查的字段：${cardText(c.fieldSummary)}` });
   if (c.argsHash && !c.shown) blocks.push({ note: `参数摘要：${c.argsHash.slice(0,16)} · 规则 ${cardText(c.ruleId ?? "")}（版本 ${c.revision}）` });
   if (info) blocks.push({ markdown: `**发起**：${/^https?:/.test(info.link) ? `[${cardText(truncate(info.title, 80))}](${info.link})` : cardText(truncate(info.title, 80))} · ${cardText(info.who)}${info.rule ? ` · 规则「${cardText(info.rule)}」` : ""}` });
   if (c.reason) blocks.push({ markdown: `**原因（Agent 填写）**：${cardText(truncate(c.reason, 600))}` });
-  if (c.note) blocks.push({ markdown: `**这条命令会改什么**：${cardText(truncate(c.note, 600))}` });
+  if (c.note) blocks.push({ markdown: `**${c.browser ? "审批规则" : "这条命令会改什么"}**：${cardText(truncate(c.note, 600))}` });
   blocks.push({ note: `审批人：${cardText(c.approverName)}（${cardText(c.approverWhy)}）` });
   if (!state) {
     blocks.push({ note: `${new Date(c.expiresAt).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone })} 前有效` });
-    blocks.push({ buttons: [{ text: "只这一次", value: "approve", style: "primary" }, ...(c.judge ? [...(c.keyed ? [{ text: "本轮对同一对象放行", value: "run" }] : []), ...(c.remember && c.rememberChoice ? [{ text: rememberLabel(c.remember), value: ["approve", "run", "always"][c.rememberChoice] }] : [])] : c.ownerChoices ? [...(runId ? [{ text: "这次运行里的同类操作", value: "run" }] : []), { text: "以后按这条规则放行", value: "always" }] : []), { text: "拒绝", value: "decline", style: "danger" }] });
+    blocks.push({ buttons: [{ text: "只这一次", value: "approve", style: "primary" }, ...(c.browser ? (c.ownerChoices ? [{ text: "以后不再审批", value: "always" }] : []) : c.judge ? [...(c.keyed ? [{ text: "本轮对同一对象放行", value: "run" }] : []), ...(c.remember && c.rememberChoice ? [{ text: rememberLabel(c.remember), value: ["approve", "run", "always"][c.rememberChoice] }] : [])] : c.ownerChoices ? [...(runId ? [{ text: "这次运行里的同类操作", value: "run" }] : []), { text: "以后按这条规则放行", value: "always" }] : []), { text: "拒绝", value: "decline", style: "danger" }] });
   } else {
     const by = state.by ? `${cardText(state.by)} ` : "";
     blocks.push({ note: state.kind === "approved" ? `${by}已批准${state.text ? `：${cardText(state.text)}` : ""}` : state.kind === "declined" ? `${by}已拒绝${state.text ? `：${cardText(state.text)}` : ""}` : "已过期，没有批准" });
   }
-  return { title: state ? "命令审批" : "要放行这条命令吗？", color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
+  return { title: c.browser ? (state ? "网页请求审批" : "要放行这个网页请求吗？") : state ? "命令审批" : "要放行这条命令吗？", color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
 }
 
 async function sendCard(app: App, askId: string, c: GateContext, runId: string | null) {
@@ -850,7 +903,8 @@ export async function decideCommandCard(app: App, payload: { askId?: string }, a
   let ask = getAsk(app, id);
   if (ask.status === "pending") {
     const { answerAsk } = await import("./asks.ts");
-    ask = await answerAsk(app, id, { approved: approve, by, choice: ask.options.length ? choice : undefined });
+    const index = choice === 2 && ask.options[1]?.label === "以后不再审批" ? 1 : choice;
+    ask = await answerAsk(app, id, { approved: approve, by, choice: ask.options.length ? index : undefined });
   }
   const c = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
   return commandCard(app, c, ask.runId, settled(app, ask));
@@ -865,7 +919,7 @@ export async function expireCommandAsks(app: App) {
     const c = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", r.id)?.context) as GateContext;
     record(app, ask.runId, "omem", "command.expire", { command: c.command, args: c.args, cwd: c.cwd, approver: c.approverName, result: "审批过期，没有放行", rule: c.rule, askId: r.id });
     await closeCard(app, ask, c).catch(() => {});
-    await tellRun(app, ask, c, `命令 \`${truncate(commandLine(c.command, c.args), 300)}\` 的审批过期了（${c.approverName} 没有批准）。没有执行；还需要的话告诉本人。`);
+    if (!c.browser) await tellRun(app, ask, c, `命令 \`${truncate(commandLine(c.command, c.args), 300)}\` 的审批过期了（${c.approverName} 没有批准）。没有执行；还需要的话告诉本人。`);
   }
   return due.length;
 }
@@ -899,6 +953,18 @@ async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
 registerAskHandler("command-gate", async (app, ask, context) => {
   const c = context as unknown as GateContext;
   const by = settled(app, ask).by ?? ask.answeredBy ?? "";
+  if (c.browser) {
+    if (ask.approved && ask.choice === 1) {
+      const rules = [...currentRules(app)];
+      const at = c.ruleId ? rules.findIndex(r => r.id === c.ruleId) : -1;
+      rules.splice(at < 0 ? rules.length : at, 0, c.browser.allowRule);
+      saveOperationRules(app, rules);
+    }
+    audit(app, ask.answeredBy ?? OWNER, "browser.answer", c.command, { browserId: c.browser.browserId, runId: ask.runId,
+      method: c.browser.method, host: c.browser.host, path: c.browser.path, askId: ask.id, approved: ask.approved, reason: "approval" });
+    await closeCard(app, getAsk(app, ask.id), c).catch(() => {});
+    return;
+  }
   if (ask.approved && c.ruleId) {
     const remember = !!(c.judge && c.remember && ask.choice === c.rememberChoice);
     // This call goes through once; later ones pass because the plugin's own list now has them.
@@ -931,6 +997,11 @@ registerAskHandler("command-gate", async (app, ask, context) => {
   const c = context as GateContext;
   if (c.callerOnly && by !== ask.userId) throw new HttpError(403, "只有这次运行的调用者能批准");
   if (c.expiresAt <= now()) throw new Error("审批卡片已过期");
+  if (c.browser) {
+    if ((answer.choice ?? 0) > 0 && (answer.choice !== 1 || by !== OWNER || !c.ownerChoices ||
+        digest(currentRules(app).map(r => [r.id, r.revision])) !== c.browser.rulesVersion)) throw new HttpError(403, "规则已变化或没有记住授权的权限");
+    return;
+  }
   if (c.judge && c.remember && answer.choice === c.rememberChoice) {
     if (by !== ask.userId && by !== OWNER) throw new HttpError(403, "只有审批人能设成以后不再审批");
     return;

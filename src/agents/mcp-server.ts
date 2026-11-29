@@ -2,9 +2,11 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { packageVersion } from "../core/version.ts";
 
+export type ImageToolOutput = { text: string; image: { mimeType: string; data: string } };
+
 export type ToolBackend = {
   list(): Promise<{ name: string; description: string; inputSchema: Record<string, unknown> }[]>;
-  call(name: string, args: unknown): Promise<{ text: string; isError: boolean }>;
+  call(name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"] }>;
 };
 
 /** An MCP server whose tools are served by a backend (in-process registry or HTTP). */
@@ -22,7 +24,7 @@ export function createMcpServer(backend: ToolBackend) {
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const r = await backend.call(request.params.name, request.params.arguments ?? {});
-    return { content: [{ type: "text", text: r.text }], isError: r.isError };
+    return { content: [{ type: "text", text: r.text }, ...(r.image ? [{ type: "image", ...r.image }] : [])], isError: r.isError };
   });
   return server;
 }

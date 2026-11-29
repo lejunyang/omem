@@ -10,7 +10,10 @@ import { createRun, registerHandler } from "../agents/runs.ts";
 import { setNodeLevel } from "../sources/attention.ts";
 import { asOwner, cliUser } from "./lark-auth.ts";
 import { larkCli } from "./lark-cli.ts";
+import { knowledgeOrigin } from "./lark-host.ts";
 import { CRAWL_HALT, FAILURE_KINDS, continueCrawl, crawlBusy, crawlLoop, crawlSummary, failureKind, forgetCrawl, getCrawl, markCrawlTracked, requeueCrawl, startSpaceCrawl, stopCrawl, wikiChildren, type FailureKind, type WikiCrawl } from "./lark-wiki.ts";
+
+export { knowledgeOrigin };
 
 /**
  * Knowledge bases the owner can see in Feishu, read a little every day (read-only, as the owner).
@@ -166,17 +169,6 @@ function mustKb(app: App, id: string) {
   const kb = getKb(app, id);
   if (!kb) throw new HttpError(404, `没有这个知识库：${id}（先运行发现）`);
   return kb;
-}
-
-/** Host of doc links built from node tokens: the setting, else the one most captured Feishu docs use. */
-export function knowledgeOrigin(app: App) {
-  const set = app.config.lark.knowledge?.origin;
-  if (set) return set.replace(/\/+$/, "");
-  const row = one<{ origin: string }>(
-    app.db,
-    `select substr(uri, 1, instr(substr(uri, 9), '/') + 7) origin, count(*) n from (select uri from sources where kind = 'doc' and deleted_at is null and (uri like 'https://%/wiki/%' or uri like 'https://%/docx/%') order by updated_at desc limit 500) group by 1 order by n desc limit 1`,
-  );
-  return row?.origin || "https://www.feishu.cn";
 }
 
 /** Hash of the owner's direction, so a proposal knows which direction it answered. */

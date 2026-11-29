@@ -1,3 +1,4 @@
+import { cancelBrowserRun } from "../remote/browser-bridge.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { runPredicate, type RunAudience } from "../auth/run-scope.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "./work-board.ts";
@@ -730,6 +731,7 @@ export function cancelRun(app: App, id: string) {
 
 /** The queue transition is synchronous. Flow actions also await cancellation of the external job. */
 export function stopRun(app: App, id: string, failure?: string) {
+  cancelBrowserRun(app, id);
   const r = getRun(app, id);
   if ((r.status === "running" || r.status === "queued") && (r.input.boardDevice as import("./work-device.ts").BoardDevice | undefined)?.mode === "remote") {
     cancelBoard(app, String(r.input.agentWorkId), String(r.input.boardTaskId), id);

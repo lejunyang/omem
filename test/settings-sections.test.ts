@@ -53,6 +53,7 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
     expect(owner.config.notify.outlets.other).toEqual([]);
     expect(view.home).toBeUndefined();
     expect((await put({ ...view.config, port: app.config.port + 1, timezone: "UTC" })).statusCode).toBe(403);
+    expect((await put({ browserBridge: { timeoutSeconds: 240 } })).statusCode).toBe(403);
     expect((await put({ remoteGrants: { defaultHours: 4, maxHours: 24 } })).statusCode).toBe(403);
     const hidden = await put({ mentions: { reply: { lark: { group: "auto" } } } });
     expect(hidden.statusCode).toBe(403);
@@ -194,7 +195,7 @@ it("旧 agents.manage 成员可改档案摘要，凭据、目录、私有记忆�
     app.config.agents.roleModels.reviewer = { example: { model: "example-model", effort: "high" } };
     const roleRow = { name: role.name, description: role.description };
     const roleSummary = { ...roleRow, defaults: { agent: "example", byBackend: app.config.agents.roleModels.reviewer } };
-    expect((await server.inject({ url: "/api/roles", headers })).json()).toContainEqual(roleRow);
+    expect((await server.inject({ url: "/api/roles", headers })).json()).toContainEqual({ ...roleRow, group: "编码与评审" });
     const memberRole = await server.inject({ url: roleUrl, headers });
     expect(memberRole.statusCode).toBe(200);
     expect(memberRole.json()).toEqual(roleSummary);
