@@ -1,3 +1,4 @@
+import { captureVisible } from "./capture-visible.ts";
 import { cropBox, MAX_CANVAS_SIDE, type PickRecord, pickTitle } from "../shared/pick";
 import { isPickMessageType, type PickCommitPayload, type PickMessage, type PickResponse, type PickStartMode } from "../shared/pick-messages";
 import { addPickRecord, broadcastPickChanged } from "../shared/pick-store";
@@ -13,23 +14,12 @@ interface Dependencies {
 }
 
 const OVERLAY_FILE = "inject/pick-overlay.js";
-// Chrome 限制每秒最多 2 次 captureVisibleTab，留一点余量。
-const CAPTURE_INTERVAL_MS = 560;
 const THUMB_WIDTH = 360;
 
 export const PICK_COMMAND_ELEMENT = "pick-element";
 
 export function createPickService(deps: Dependencies) {
   const frames = new Map<number, Array<{ scrollY: number; dataUrl: string }>>();
-  let lastCapture = 0;
-
-  async function captureVisible(windowId: number): Promise<string> {
-    const wait = lastCapture + CAPTURE_INTERVAL_MS - Date.now();
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    lastCapture = Date.now();
-    return chrome.tabs.captureVisibleTab(windowId, { format: "png" });
-  }
-
   async function start(mode: PickStartMode, tabId?: number): Promise<PickResponse> {
     const tab = typeof tabId === "number" ? await chrome.tabs.get(tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
     if (typeof tab?.id !== "number") return { ok: false, error: "没有找到当前标签页。" };
@@ -59,7 +49,7 @@ export function createPickService(deps: Dependencies) {
       image = buffered.length ? await stitch(buffered, payload) : await capturePageWithCdp(tab.id, payload);
       if (buffered.length > 1) notice = [notice, "逐屏拼接：固定定位的元素只保留在第一屏。"].filter(Boolean).join(" ");
     } else {
-      const dataUrl = await captureVisible(tab.windowId);
+      const dataUrl = await captureVisible(tab.id, tab.windowId, { format: "png" }, tab.url);
       image = await crop(dataUrl, payload);
     }
     const bitmap = await createImageBitmap(image);
@@ -112,7 +102,7 @@ export function createPickService(deps: Dependencies) {
       case "omem-pick:grab": {
         const tab = sender.tab;
         if (typeof tab?.id !== "number" || typeof tab.windowId !== "number") return { ok: false, error: "只能从页面里截图。" };
-        const dataUrl = await captureVisible(tab.windowId);
+        const dataUrl = await captureVisible(tab.id, tab.windowId, { format: "png" }, tab.url);
         frames.get(tab.id)?.push({ scrollY: message.scrollY, dataUrl });
         return { ok: true };
       }

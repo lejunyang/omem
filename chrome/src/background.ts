@@ -1,3 +1,5 @@
+import { createDiagnosticService } from "./background/diagnostic-service.ts";
+import { isDiagnosticMessageType, type DiagnosticMessage } from "./shared/diagnostic-messages.ts";
 import { createDeviceSimulatorService } from "./background/device-simulator-service";
 import { syncPageHookRegistration } from "./background/page-hook-registration";
 import { clearSimulatorFallback, configureSimulatorFallback } from "./background/simulator-fallback";
@@ -177,6 +179,8 @@ const sidepanelService = createSidepanelService();
 // 录制：webRequest、标签页的监听要在 service worker 启动时同步注册。
 const recordingService = createRecordingService();
 recordingService.install();
+const diagnosticService = createDiagnosticService();
+diagnosticService.install();
 const fallbackSimulatorTabs = new Set<number>();
 
 // 「CDP 增强」开关：默认关闭。必须在第一次 attach 前读到，所以 attachDebugger 会等 cdpModeReady。
@@ -310,6 +314,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
   if (messageType === "omem-net:get-cdp-status") {
     void cdpModeReady.then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
+    return true;
+  }
+  if (isDiagnosticMessageType(messageType)) {
+    void diagnosticService.handleMessage(message as DiagnosticMessage, sender).then(sendResponse).catch((error) => sendResponse(toMessageResponse(error)));
     return true;
   }
   if (recordingService.isMessage(message)) {
