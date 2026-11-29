@@ -126,7 +126,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 ### 通道
 
-宿主已实现内存通道、固定步骤文件和回放工具。扩展主动登记、领任务、上交结果；服务重启后重新登记。扩展通道、普通执行器和侧边栏「操作」页已接入；扩展回放任务类型待接。回放任务协议见下面的扩展调用约定。
+宿主已实现内存通道、固定步骤文件和回放工具。扩展主动登记、领任务、上交结果；服务重启后重新登记。扩展通道、普通执行器、回放任务类型和侧边栏「操作」页均已接入。回放任务协议见下面的扩展调用约定。
 
 #### 扩展调用约定
 
@@ -159,7 +159,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 原生入口前先登记发送状态并等待后台确认，仅已进入发送入口的请求参与网络归属。同址并发无法唯一对应时用 gate / unverified 报告“发送状态未核对”；旧页报错仍保留逐笔核对，错误作为补充。仍在 Mock 中且已撤销的请求用 gate / not_sent 报告“请求未发出”。只有唯一核对到 onSendHeaders 才用“已发出、结果未知”。文档离开会撤销尚未发送的许可。
 
-回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。单步 timeoutMs 到期即停止，同时受任务 expiresAt 限制。
+回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。核对 expect 时，pending 等审批不计入单步 timeoutMs；批准并完成请求收尾后重新计算该步的预期截止时间，默认再等 15 秒。单步超时、审批拒绝或任务 expiresAt 到期仍停下，动作不重放。
 
 | expect 条件 | 扩展核对什么 |
 | --- | --- |
@@ -171,6 +171,10 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 - **停止**：顶层 ok=false，error 写现场原因。result 给已通过的连续前缀、stoppedAt、reason 和当前页面文字 text；也可给本步的失败行（ok=false，actionDone 表示动作是否已执行）。此后不能继续执行。reason 为 missing、ambiguous、expectation、page_error、login、pending 或 timeout；ambiguous 必须带 `candidates:[{locator:{role?,name?,text?,css?},description?}]`。截图可选。
 - **宿主补齐**：结果里的 step、stepNumber、skill、hint 从原任务生成。step 保留动作、定位和预期，不回显 value。成功结果缺步、顺序不符或停止现场缺字段，result 接口回 400，任务仍有效，可修正后重交。
 - **等待审批**：写请求的 judge 必须带原 taskId 和 `progress:{steps,stoppedAt,text,candidates?,screenshot?}`。steps 的行同回放结果，最多 200 行。pending 通过这个进度交给助手，保留原请求和任务，继续轮询。不要用 result 把审批暂停当作最终失败；批准或拒绝后的最终结果才交 result。
+
+扩展停止现场只交文字摘要和候选。摘要最多 4,000 个 UTF-16 单位并遮盖敏感字段；页面已关闭或落到名单外时 text 为空串。登录框交 login 并解除任务范围，处理后用新任务的 from 续放。
+
+名单拒绝、取消、后台中断沿用 page_error，error 写具体原因。worker 恢复不重新执行，交回“在第 N 步之后中断”。已完成动作仍标 actionDone，结果未核对时当前步标失败；扩展本地消息的 scene.interruptedAfter 保存中断位置。
 
 回放任务和同页的 act/read/fetch 共用排队与取消。续放仍建一个新任务；from 包含该步，扩展不用恢复上次的执行器状态。写请求携带的 skill 可用于诊断，授权只取宿主保存的任务标记。缺 taskId、任务不是这个浏览器已领取的任务、运行已结束时，不能享有技能授权。
 
@@ -204,7 +208,7 @@ pending 时保存请求和 askId，继续 poll；工具向助手返回 askId、t
 | `browser_read` | 读一个标签页：正文文字、按选择器取的结构化数据、可选的可视区截图 |
 | `browser_act` | 在一个标签页里执行一串步骤（见下） |
 | `browser_wait` | 用首次挂起时的 taskId 领取扩展最终响应、步骤结果或失败原因。每次等 15 秒，仍在执行或等审批时可续等至原任务到期。 |
-| `browser_replay` | 读取技能步骤、替换输入并派 replay 任务；对不上交回现场，用 from 按步骤 id 续放。宿主已实现，扩展回放任务类型待接。 |
+| `browser_replay` | 读取技能步骤、替换输入并派 replay 任务；对不上交回现场，用 from 按步骤 id 续放。宿主、扩展和侧边栏「操作」页均已接入。 |
 | `browser_fetch` | 在某个站点的页面里发一个同源请求，带着页面的登录（第四期） |
 
 步骤是工具和扩展之间的约定：
@@ -235,7 +239,7 @@ interface ActuatorStep {
 
 扩展通道、内容脚本执行器和写请求判定已接入后台。`bridge-service.ts` 同步注册监听，30 秒 alarm 续接，侧边栏页面用 `shared/bridge-side.ts` 保持长连接。领取先存 session，worker 重启只交中断结果，不重复执行。名单为空不登记，连接和名单改变重新 hello。
 
-执行器支持上述全部步骤与三类 expect，结果先遮盖再限长。`actuator-service.ts` 的 runSteps 可由回放复用；扩展回放任务类型待接，实现后才声明 bridge-v1:replay。侧边栏提问已带 browser 上下文，「操作」页读 `shared/bridge-messages.ts` 的消息，消息清单见 [扩展设计](../../chrome/docs/changes/bridge/design.md)。
+执行器支持上述全部步骤与三类 expect，结果先遮盖再限长。`actuator-service.ts` 的 runSteps 由 act 与 replay 共用；扩展已声明 bridge-v1:replay，支持 from、逐步 actionDone 和停止现场。回放地址及请求预期按宿主技能文件的正则核对，普通 act 保留星号通配。侧边栏提问已带 browser 上下文，「操作」页已接入，读取 `shared/bridge-messages.ts`，消息清单见 [扩展设计](../../chrome/docs/changes/bridge/design.md)。
 
 ### 固定步骤直接回放，对不上时助手接手
 
@@ -334,11 +338,11 @@ writes 改动时撤销移除接口的授权，保留仍在清单里的授权，�
 | 规则里写“拒绝”的 | 拒绝 | 拒绝 |
 | 规则里标了“在场也要问”的 | 问 | 问 |
 
-HTTP 审批规则通过 `action: "approve"`、`whenPresent: "ask"` 配置在场审批，已批准技能的回放也遵守。`log` 只记录，在场按默认放行；离场仍默认审批。规则保存沿用 `PUT /api/security/operation-rules`。固定步骤回放交办只实现宿主能力，扩展执行器和网页设置由各自交办处理。
+HTTP 审批规则通过 `action: "approve"`、`whenPresent: "ask"` 配置在场审批，已批准技能的回放也遵守。`log` 只记录，在场按默认放行；离场仍默认审批。规则保存沿用 `PUT /api/security/operation-rules`。固定步骤回放的宿主和扩展执行器已接入，网页设置由独立交办处理。
 
 “见过的”指三种：
 
-- **技能里录下来的**：保存带步骤的技能时，列出尚未批准的写接口；本人确认后存成只对该技能回放生效的放行规则。扩展回放任务类型待接。
+- **技能里录下来的**：保存带步骤的技能时，列出尚未批准的写接口；本人确认后存成只对该技能回放生效的放行规则。扩展已接入回放及原请求审批。
 - **批准时选了“以后不再审批”的**。
 - **本人写了放行规则的**。
 
