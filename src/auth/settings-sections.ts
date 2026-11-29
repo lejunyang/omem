@@ -32,6 +32,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [
     "GET /api/lark/doubao-send",
     "POST /api/lark/doubao-send/test",
@@ -200,7 +201,7 @@ export const ownerControls: Record<string, string[]> = {
   "lark.knowledge": [],
 };
 export const ownerSettings = Object.keys(ownerControls);
-const publicOwnerFields = new Set(["shares.expiryDays", "lark.defaultSpace", "port", "agents.accountIsolation", "auth", "mentions.reply", "lark.guests", "lark.commands", "lark.invite"]);
+const publicOwnerFields = new Set(["workHours", "shares.expiryDays", "lark.defaultSpace", "port", "agents.accountIsolation", "auth", "mentions.reply", "lark.guests", "lark.commands", "lark.invite"]);
 const splitRoots = new Set([...Object.keys(sectionByPath), ...ownerSettings].filter(p => p.includes(".")).map(p => p.split(".")[0]));
 type Values = Record<string, unknown>;
 const object = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
