@@ -136,7 +136,11 @@ export function ruleApplies(rule: OperationRule, who: OperationWho) {
     (s?.spaces && !s.spaces.includes(who.space ?? "")) || (s?.backends && !s.backends.includes(who.backend ?? "")));
 }
 export function decide(app: App, op: Operation, who: OperationWho): { rule?: OperationRule; action: OperationRule["action"]|"unavailable" } {
-  for (const rule of currentRules(app)) {
+  const rules = currentRules(app);
+  const skillAllow = (r: OperationRule) => r.action === "allow" && r.id.startsWith("browser-skill/");
+  // Generated skill grants follow explicit rules, including restrictions saved after approval.
+  // Keep the stored order within both groups.
+  for (const rule of [...rules.filter(r => !skillAllow(r)), ...rules.filter(skillAllow)]) {
     if (!ruleApplies(rule, who)) continue;
     try {
       const match = target(rule, op);
