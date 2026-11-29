@@ -5,7 +5,7 @@ import { one, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
-import { listSituations, routeSituation, requireInstance } from "../src/situations/instances.ts";
+import { listSituations, routeSituation, requireInstance, endSituationSignal } from "../src/situations/instances.ts";
 import { escalateSituation, tickEscalations, noteEscalationPresence, inviteEscalationPeople, assistNote } from "../src/situations/escalations.ts";
 import { allowSituationInvite } from "../src/situations/chat.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -52,13 +52,32 @@ describe("升级步骤的持久等待", () => {
     const at = Date.now();
     await escalateSituation(app, i, scene.id, "要你判断", r.id, at);
     await tickEscalations(app, at + 120_000);
-    noteEscalationPresence(app, "oc_demo", [{ id: "ou_else", name: "路人" }], at + 130_000);
+    noteEscalationPresence(app, "oc_demo", [{ id: "ou_else", name: "小林" }], at + 130_000);
     expect(requireInstance(app, "owner", i.id).mode).toBe("lead");
     noteEscalationPresence(app, "oc_demo", [{ id: "ou_lin", name: "小林" }], at + 140_000);
     expect(requireInstance(app, "owner", i.id).mode).toBe("assist");
     expect(assistNote(app, requireInstance(app, "owner", i.id))).toContain("小林");
+    const { receive } = await import("../src/agents/inbox.ts");
+    vi.mocked(receive).mockClear();
+    await endSituationSignal(app, { key: "help", kind: "message", at: new Date(at + 150_000).toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, sender: { id: "ou_lin", name: "小林", kind: "user" }, message: { id: "help", text: "请查这条记录", type: "text", mentionsBot: false, mentionsOwner: false } });
+    expect(receive).toHaveBeenCalledWith(app, expect.objectContaining({ conversationId: i.conversationId, text: expect.stringContaining("请查这条记录") }));
     await tickEscalations(app, at + 500_000);
     expect(sent).toHaveLength(3);
+    app.db.close();
+  });
+
+  it("邀请请求尚未返回就收到入群事件，按已落库的跨应用身份认出接手人", async () => {
+    const { app, i, r } = await setup();
+    rememberPerson(app, { name: "小林", botOpenId: "ou_lin", userId: "demo-lin", cliOpenId: "ou_capture_lin" });
+    const at = Date.now();
+    setLarkClient({ im: { message: { create: async () => ({ code: 0, data: { message_id: "om_sent" } }) }, chatMembers: { create: async () => {
+      noteEscalationPresence(app, "oc_demo", [{ id: "ou_lin", name: "小林" }], at + 121_000, true);
+      return { code: 0, data: {} };
+    } } } } as never);
+    await escalateSituation(app, i, scene.id, "请核对", r.id, at);
+    await tickEscalations(app, at + 120_000);
+    expect(requireInstance(app, "owner", i.id).mode).toBe("assist");
+    expect(one(app.db, "select status from situation_escalations")).toEqual({ status: "succeeded" });
     app.db.close();
   });
 
