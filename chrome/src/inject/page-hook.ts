@@ -25,6 +25,8 @@ import {
   parseV8Stack
 } from "../shared/page-hook-protocol";
 
+type ScriptReply = { ok: boolean; result?: MockScriptOutput; error?: string };
+
 const HOOK_VERSION = 1;
 const RULES_WAIT_MS = 300;
 const MAX_REMEMBERED = 400;
@@ -47,7 +49,7 @@ function install(): void {
   const rulesArrived = new Promise<void>((resolve) => (resolveRules = resolve));
   const initiators = new Map<string, RequestInitiator>();
   const mocked = new Set<string>();
-  const pendingScripts = new Map<string, (result: { ok: boolean; result?: MockScriptOutput; error?: string }) => void>();
+  const pendingScripts = new Map<string, (reply: ScriptReply) => void>();
 
   function setRules(json: string): void {
     try {
@@ -79,9 +81,8 @@ function install(): void {
     const detail = (event as CustomEvent).detail;
     if (typeof detail !== "string") return;
     try {
-      const result = JSON.parse(detail) as { id: string; ok: boolean; result?: MockScriptOutput; error?: string };
+      const result = JSON.parse(detail) as ScriptReply & { id: string };
       pendingScripts.get(result.id)?.(result);
-      pendingScripts.delete(result.id);
     } catch {
       // 忽略格式不对的回包。
     }
@@ -122,17 +123,24 @@ function install(): void {
     return invokeScript(rule.id, input);
   }
 
-  async function invokeScript(ruleId: string, input: MockScriptInput): Promise<MockScriptOutput | null> {
+  async function invokeScript(ruleId: string, input: MockScriptInput, signal?: AbortSignal | null): Promise<MockScriptOutput | null> {
+    signal?.throwIfAborted();
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    const reply = await new Promise<{ ok: boolean; result?: MockScriptOutput; error?: string }>((resolve) => {
-      pendingScripts.set(id, resolve);
+    const reply = await new Promise<ScriptReply | null>(resolve => {
+      // 取消后移除这个 id，沙箱稍后完成也不会唤醒已结束的请求。
+      const finish = (reply: ScriptReply | null) => {
+        clearTimeout(timer);
+        pendingScripts.delete(id);
+        signal?.removeEventListener("abort", stop);
+        resolve(reply);
+      };
+      const stop = () => finish(null);
+      const timer = setTimeout(stop, 10_000);
+      pendingScripts.set(id, finish);
+      signal?.addEventListener("abort", stop, { once: true });
       document.dispatchEvent(new CustomEvent(HOOK_EVENT_SCRIPT, { detail: JSON.stringify({ id, ruleId, input }) }));
-      setTimeout(() => {
-        if (pendingScripts.delete(id)) resolve({ ok: false, error: "timeout" });
-      }, 10_000);
     });
-    if (!reply.ok) return null;
-    return normalizeMockScriptResult(reply.result, input.response);
+    return reply?.ok ? normalizeMockScriptResult(reply.result, input.response) : null;
   }
 
   function markMocked(method: string, url: string): void {
