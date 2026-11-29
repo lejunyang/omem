@@ -16,6 +16,7 @@ export interface CompiledInterface {
   setId: string;
   interfaceId: string;
   interfaceLabel: string;
+  reason: { kind: "default" | "dimension" | "switch" | "flow" | "override"; id?: string; value?: string };
   match: MockInterface["match"];
   variant: MockVariant;
 }
@@ -69,23 +70,29 @@ export function compileMockSets(sets: { id: string; content: MockContent }[], se
     const dimensions = { ...scene?.dimensions, ...selection.dimensions };
     const switches = new Set(scene?.switches);
     const bindings = new Map<string, string>();
-    function apply(values?: Bindings) {
-      for (const [api, variant] of Object.entries(values ?? {})) bindings.set(api, variant);
+    const reasons = new Map<string, CompiledInterface["reason"]>();
+    function apply(values: Bindings | undefined, reason: CompiledInterface["reason"]) {
+      for (const [api, variant] of Object.entries(values ?? {})) { bindings.set(api, variant); reasons.set(api, reason); }
     }
     for (const dimension of content.dimensions) {
-      apply(dimension.values.find(value => value.id === dimensions[dimension.id])?.variants);
+      apply(dimension.values.find(value => value.id === dimensions[dimension.id])?.variants, { kind: "dimension", id: dimension.id, value: dimensions[dimension.id] });
     }
     for (const item of content.switches) {
       const enabled = Object.hasOwn(selection.switches, item.id) ? selection.switches[item.id] : switches.has(item.id);
-      if (enabled) apply(item.variants);
+      if (enabled) apply(item.variants, { kind: "switch", id: item.id });
     }
-    for (const flow of content.flows) apply(currentState(flow, selection).variants);
+    for (const flow of content.flows) {
+      const state = currentState(flow, selection);
+      apply(state.variants, { kind: "flow", id: flow.id, value: state.id });
+    }
     for (const api of content.interfaces) {
       // 标签页的覆盖可能来自旧版集。变体已删时回到当前集的选择。
       const override = Object.hasOwn(selection.overrides, api.id) ? selection.overrides[api.id] : undefined;
-      const variant = (typeof override === "string" ? api.variants.find(item => item.id === override) : override) ??
-        api.variants.find(item => item.id === bindings.get(api.id)) ?? api.variants[0];
+      const temporary = (typeof override === "string" ? api.variants.find(item => item.id === override) : override);
+      const chosen = api.variants.find(item => item.id === bindings.get(api.id));
+      const variant = temporary ?? chosen ?? api.variants[0];
       if (variant) entries.push({ setId: id, interfaceId: api.id, interfaceLabel: api.label,
+        reason: temporary ? { kind: "override" } : chosen ? reasons.get(api.id)! : { kind: "default" },
         match: api.match, variant: renderVariant(variant, selection.remembered) });
     }
   }
