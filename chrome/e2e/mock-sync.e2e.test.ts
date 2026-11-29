@@ -93,7 +93,7 @@ test("本地集跨实例持久化，两个编辑者同时保存只产生一个�
     fetcher.mockImplementation(offline);
     expect((await remote.get("ms2")).content).toEqual(data.content);
   } finally {
-    await first.remove(id);
+    await first.remove(id, (await first.get(id)).revision);
   }
   await expect(second.get(id)).rejects.toMatchObject({ status: 404 });
 });
@@ -169,7 +169,11 @@ test("保存只缓存提交瞬间的草稿，恢复和删除后清掉旧版", as
       expect(JSON.parse(String(init.body))).toEqual({ revision: 1, baseRevision: 2 });
       return reply({ id: "ms1", space: "shop", revision: 3 });
     }
-    if (init.method === "DELETE") return reply({ ok: true });
+    if (init.method === "GET") return reply({ ...full, revision: 3 });
+    if (init.method === "DELETE") {
+      expect(JSON.parse(String(init.body))).toEqual({ baseRevision: 3 });
+      return reply({ ok: true });
+    }
     expect(init.method).toBe("PUT");
     expect(JSON.parse(String(init.body))).toEqual({ ...data, baseRevision: 1, note: "改名" });
     return reply({ id: "ms1", space: "shop", revision: 2 });
@@ -188,7 +192,11 @@ test("保存只缓存提交瞬间的草稿，恢复和删除后清掉旧版", as
   fetcher.mockImplementation(() => reply({ ...full, revision: 3 }));
   await sync.get("ms1");
   fetcher.mockImplementation(routes);
-  await sync.remove("ms1");
+  fetcher.mockClear();
+  await expect(sync.remove("ms1", 2)).rejects.toMatchObject({ status: 409, revision: 3 });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(["GET"]);
+  await sync.remove("ms1", 3);
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "GET", "DELETE"]);
   fetcher.mockImplementation(offline);
   expect((await sync.list(page)).sets).toEqual([]);
 });
