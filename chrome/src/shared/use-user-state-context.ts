@@ -9,8 +9,7 @@ import {
   USER_STATE_PROFILE_STORAGE_KEY,
   type UserStateApplyMode,
   type UserStateControls,
-  type UserStateProfile,
-  withSingleActiveProfile
+  type UserStateProfile
 } from "./user-state-profiles";
 
 export interface UserStateContext {
@@ -141,33 +140,23 @@ export function useUserStateContext(): UserStateContext {
     if (!profile) {
       return;
     }
-    const origins = originsFromMatchPatterns(profile.matchPatterns);
-    if (!origins.length) {
-      userStateMessage.value = "请先填写有效的域名通配符规则。";
-      return;
-    }
-    if ((profile.controls.cookie || profile.controls.webStorage) && !(await ensureHostPermissions(origins))) {
-      userStateMessage.value = "用户拒绝域名权限，配置未开启。";
-      return;
-    }
-
-    const enabledProfiles = withSingleActiveProfile(profiles.value, profileId);
-    const enabledProfile = enabledProfiles.find((item) => item.id === profileId) ?? profile;
-    profiles.value = enabledProfiles;
-    await persistProfiles(enabledProfiles, profileId);
+    if (!(await authorizeProfile(profile, "用户拒绝域名权限，配置未开启。"))) return;
+    // 先让编辑落盘。启用标记由后台在应用成功后更新，避免操作失败时界面显示已开启。
+    await profileWriteQueue;
     const result = await sendUserStateMessage({
       type: "omem-user-state:apply-profile",
-      profile: enabledProfile
+      profile
     });
+    await loadProfiles();
     userStateMessage.value = result.ok
       ? `已开启配置并应用到 ${result.matchedTabs ?? 0} 个匹配标签页。`
       : result.error ?? "开启配置失败。";
   }
 
   async function disableProfile(): Promise<void> {
-    profiles.value = withSingleActiveProfile(profiles.value, null);
-    await persistProfiles(profiles.value, null);
+    await profileWriteQueue;
     const result = await sendUserStateMessage({ type: "omem-user-state:disable-profile" });
+    await loadProfiles();
     userStateMessage.value = result.ok ? "已停用用户状态配置。" : result.error ?? "停用配置失败。";
   }
 
@@ -179,6 +168,9 @@ export function useUserStateContext(): UserStateContext {
     if (!profile) {
       return;
     }
+    // 第一次使用往往先捕获再开启。域名授权同样要从这次点击发起。
+    if (!(await authorizeProfile(profile, "捕获状态失败。"))) return;
+    await profileWriteQueue;
     const result = await sendUserStateMessage({
       type: "omem-user-state:capture",
       profile
@@ -189,11 +181,24 @@ export function useUserStateContext(): UserStateContext {
     await loadProfiles();
   }
 
-  async function persistProfiles(nextProfiles: UserStateProfile[], activeProfileId?: string | null): Promise<void> {
+  async function authorizeProfile(profile: UserStateProfile, deniedMessage: string): Promise<boolean> {
+    const origins = originsFromMatchPatterns(profile.matchPatterns, profile.controls.cookie);
+    if (!origins.length) {
+      userStateMessage.value = "请先填写有效的域名通配符规则。";
+      return false;
+    }
+    if ((profile.controls.cookie || profile.controls.webStorage) && !(await ensureHostPermissions(origins))) {
+      userStateMessage.value = deniedMessage;
+      return false;
+    }
+    return true;
+  }
+
+  async function persistProfiles(nextProfiles: UserStateProfile[]): Promise<void> {
     profileRevision += 1;
     const items = {
       [USER_STATE_PROFILE_STORAGE_KEY]: nextProfiles,
-      [ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]: activeProfileId ?? nextProfiles.find((profile) => profile.enabled)?.id ?? null
+      [ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]: nextProfiles.find((profile) => profile.enabled)?.id ?? null
     };
     pendingLocalProfileWrites += 1;
     const writeTask = profileWriteQueue

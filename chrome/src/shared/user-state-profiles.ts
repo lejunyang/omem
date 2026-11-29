@@ -51,6 +51,7 @@ export interface UserStateProfile {
 interface ParsedPattern {
   schemes: Array<"http" | "https">;
   hostPattern: string;
+  port?: string;
   pathPattern: string;
 }
 
@@ -140,19 +141,21 @@ export function patternMatchesUrl(pattern: string, url: string): boolean {
   return (
     parsed.schemes.includes(scheme) &&
     hostMatches(parsed.hostPattern, parsedUrl.hostname) &&
+    (!parsed.port || parsed.port === "*" || parsed.port === (parsedUrl.port || (scheme === "https" ? "443" : "80"))) &&
     pathMatches(parsed.pathPattern, `${parsedUrl.pathname}${parsedUrl.search}`)
   );
 }
 
-export function originsFromMatchPatterns(patterns: string[]): string[] {
-  // 动态申请 cookie 权限需要 Chrome match pattern；这里把宽松域名规则转换为权限可识别的 origin。
+export function originsFromMatchPatterns(patterns: string[], forCookies = false): string[] {
+  // Chromium 按 Cookie 的 Secure 属性查 HTTPS/HTTP 权限，与页面当前协议无关。仅在接管 Cookie 时补齐同域权限。
   const origins = patterns.flatMap((pattern) => {
     const parsed = parsePattern(pattern);
     if (!parsed) {
       return [];
     }
     const permissionHost = toPermissionHost(parsed.hostPattern);
-    return parsed.schemes.map((scheme) => `${scheme}://${permissionHost}/*`);
+    const schemes = forCookies ? ["http", "https"] : parsed.schemes;
+    return schemes.map((scheme) => `${scheme}://${permissionHost}/*`);
   });
   return [...new Set(origins)];
 }
@@ -166,6 +169,54 @@ export function cookieIdentityKey(cookie: Pick<StoredCookie, "storeId" | "partit
     cookie.domain,
     cookie.path
   ].join("\u0000");
+}
+
+/** 给 Cookie 找一个规则所覆盖的操作地址。Cookie 按域名和路径共享，浏览器不按端口隔离。 */
+export function userStateCookieUrl(cookie: StoredCookie, patterns: string[]): string | undefined {
+  const domain = cookie.domain.replace(/^\./, "");
+  for (const pattern of patterns) {
+    const parsed = parsePattern(pattern);
+    if (!parsed) continue;
+    const ruleHost = parsed.hostPattern.replace(/^\*\./, "");
+    const host = hostMatches(parsed.hostPattern, domain) ? domain
+      : cookie.domain.startsWith(".") && ruleHost.endsWith(`.${domain}`) ? ruleHost : undefined;
+    if (!host || !cookiePathOverlaps(parsed.pathPattern, cookie.path)) continue;
+
+    const loopback = host === "localhost" || host.endsWith(".localhost") || /^127(?:\.\d{1,3}){3}$/.test(host);
+    const scheme = cookie.secure && !loopback
+      ? parsed.schemes.find((item) => item === "https") : parsed.schemes[0];
+    if (scheme) return `${scheme}://${host}${cookie.path}`;
+  }
+}
+
+/** 比较 Cookie 的路径范围和页面规则，根路径 Cookie 也会送到匹配的子路径。 */
+function cookiePathOverlaps(pattern: string, path: string): boolean {
+  if (pathMatches(pattern, path)) return true;
+  return globMatchesPrefix(pattern, path.endsWith("/") ? path : `${path}/`)
+    || globMatchesPrefix(pattern, `${path}?`);
+}
+
+/** 前缀耗尽时，剩余规则可以由 URL 的后缀补全。星号可以跨路径段。 */
+function globMatchesPrefix(pattern: string, prefix: string): boolean {
+  let ruleIndex = 0;
+  let prefixIndex = 0;
+  let wildcard = -1;
+  let wildcardEnd = 0;
+  while (prefixIndex < prefix.length) {
+    if (pattern[ruleIndex] === "*") {
+      wildcard = ruleIndex++;
+      wildcardEnd = prefixIndex;
+    } else if (pattern[ruleIndex] === prefix[prefixIndex]) {
+      ruleIndex++;
+      prefixIndex++;
+    } else if (wildcard >= 0) {
+      ruleIndex = wildcard + 1;
+      prefixIndex = ++wildcardEnd;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function storageScopeKey(scope: StoredWebStorageScope): string {
@@ -249,19 +300,20 @@ function normalizeNestedStringRecord(value: unknown): Record<string, Record<stri
 }
 
 function parsePattern(pattern: string): ParsedPattern | null {
-  const value = pattern.trim().toLowerCase();
-  const match = /^(?:(https?|\*):\/\/)?([^/]+)(\/.*)?$/.exec(value);
+  const match = /^(?:(https?|\*):\/\/)?([^/:]+)(?::(\*|\d+))?(\/.*)?$/i.exec(pattern.trim());
   if (!match) {
     return null;
   }
-  const [, rawScheme, rawHost, rawPath] = match;
-  const hostPattern = stripPort(rawHost);
-  if (!hostPattern || !isValidHostPattern(hostPattern)) {
+  const [, rawScheme, rawHost, rawPort, rawPath] = match;
+  const scheme = rawScheme?.toLowerCase();
+  const hostPattern = rawHost.toLowerCase();
+  if (!isValidHostPattern(hostPattern) || (rawPort && rawPort !== "*" && Number(rawPort) > 65535)) {
     return null;
   }
   return {
-    schemes: rawScheme === "http" || rawScheme === "https" ? [rawScheme] : ["http", "https"],
+    schemes: scheme === "http" || scheme === "https" ? [scheme] : ["http", "https"],
     hostPattern,
+    port: rawPort && rawPort !== "*" ? String(Number(rawPort)) : rawPort,
     pathPattern: rawPath || "/*"
   };
 }
@@ -279,16 +331,16 @@ function hostMatches(hostPattern: string, hostname: string): boolean {
 }
 
 function pathMatches(pathPattern: string, path: string): boolean {
-  const escaped = pathPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  const escaped = escapeRegex(pathPattern).replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`).test(path);
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function toPermissionHost(hostPattern: string): string {
   return hostPattern === "*" ? "*" : hostPattern;
-}
-
-function stripPort(host: string): string {
-  return host.replace(/:\*$/, "").replace(/:\d+$/, "");
 }
 
 function isValidHostPattern(value: string): boolean {
