@@ -4,23 +4,14 @@ import type { ToolContext } from "../agents/tools.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
+import { actuatorStep } from "./browser-steps.ts";
+export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
 
 const tabId = z.number().int().nonnegative();
 export const browserOrigin = z.object({ id: browserId, tabId, url: webUrl.transform(redactUrl), title: z.string().max(500) });
 export type BrowserOrigin = z.output<typeof browserOrigin>;
 const target = { browserId: browserId.optional(), tabId: tabId.optional(), url: webUrl.optional() };
-const locator = z.object({ role: z.string().optional(), name: z.string().optional(), text: z.string().optional(), css: z.string().optional() }).strict();
 const selectors = z.record(z.string(), z.string().min(1).max(2048));
-export const actuatorStep = z.object({
-  id: z.string().min(1).max(128), description: z.string().max(500),
-  action: z.enum(["navigate", "open_tab", "close_tab", "click", "fill", "press_key", "select_option", "wait_for", "extract"]),
-  tab: z.union([z.enum(["current", "new_active", "new_background"]), z.object({ tabId })]).optional(),
-  locator: locator.optional(), value: z.string().max(60_000).optional(), extract: selectors.optional(),
-  expect: z.object({ urlPattern: z.string().optional(), appears: locator.optional(),
-    request: z.object({ method: z.string(), urlPattern: z.string(), status: z.number().int().optional() }).optional() }).optional(),
-  timeoutMs: z.number().int().positive().max(600_000).optional(),
-}).strict();
-export type ActuatorStep = z.output<typeof actuatorStep>;
 const readSchema = z.object({ ...target, start: z.number().int().nonnegative().default(0), limit: z.number().int().positive().max(200_000).default(20_000),
   selectors: selectors.optional(), screenshot: z.boolean().default(false) });
 const actSchema = z.object({ ...target, steps: z.array(actuatorStep).min(1).max(100) });

@@ -9,6 +9,7 @@ import type { ImageToolOutput } from "./mcp-server.ts";
 import { linkSiteTool } from "../mocks/sites.ts";
 import { siteQuerySchema } from "../mocks/hosts.ts";
 import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../remote/operation-rule.ts";
+import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../remote/browser-steps.ts";
 import { groupPick, policyScope } from "./ai-policy.ts";
 import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
@@ -1821,6 +1822,7 @@ def({
     body: z.string().describe("Markdown 正文：何时用、步骤、示例、注意事项"),
     files: z.record(z.string(), z.string()).optional().describe("附带文件（模板、脚本），文件名 → 内容"),
     from_recording: z.string().optional().describe("从远程操作的录制建技能时填录制 id：录制调用的接口、参数来源和页面用到的响应字段存成 recording/requests.md，正文仍由你写"),
+    browser_steps: browserStepsSchema.optional().describe("固定步骤的完整 browser/steps.json；每步 sourceStep 指向录制步骤，writes 只能使用录制关联的写接口。宿主核对后保存"),
     recording_requests: z.array(z.string()).optional().describe("和 from_recording 一起用：只保存完成这件事用到的接口，每项是 read_recording 里接口的一段（如 \"POST /api/permission/bind\"）或完整请求编号（req-12，保存该次调用的示例和对应关系）；不填时保存略去埋点、静态资源、预检、轮询后的全部接口"),
     draft: z.boolean().optional(),
     /** Which agent this skill belongs to: main assistant teaching a spec names it; a run inside a spec defaults to itself. */
@@ -1829,6 +1831,13 @@ def({
   }),
   handler: async (ctx, a) => {
     let files = a.files;
+    const steps = a.browser_steps ?? files?.[BROWSER_STEPS_FILE];
+    if (steps !== undefined) {
+      const data = validateBrowserSteps(steps);
+      const { verifySkillBrowserSteps } = await import("../remote/recordings.ts");
+      await verifySkillBrowserSteps(ctx.app, a.from_recording ?? data.recording, ctx.userId ?? OWNER, data);
+      files = { ...files, [BROWSER_STEPS_FILE]: JSON.stringify(data, null, 2) };
+    }
     if (a.from_recording) {
       const { skillFilesOf } = await import("../remote/recordings.ts");
       files = { ...await skillFilesOf(ctx.app, a.from_recording, ctx.userId ?? OWNER, a.recording_requests), ...files };
