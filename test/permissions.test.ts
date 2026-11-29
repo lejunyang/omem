@@ -331,6 +331,20 @@ describe("roles and permissions", async () => {
     } finally { controller.abort(); }
   });
 
+  it("keeps browser-watch result events private to the owner even in shared spaces", async () => {
+    const controller = new AbortController();
+    const response = await as("ann", "/api/events", { signal: controller.signal });
+    const reader = response.body!.getReader();
+    try {
+      app.emit({ type: "changed", entity: "browser-watch", id: "watch-private", spaceId: "team", eventId: "event-private" });
+      app.emit({ type: "changed", entity: "space", id: "team" });
+      let text = "";
+      while (!text.includes('"entity":"space"')) text += new TextDecoder().decode((await reader.read()).value);
+      expect(text).not.toContain("watch-private");
+      expect(text).not.toContain("event-private");
+    } finally { controller.abort(); }
+  });
+
   it("reports capability origins, prioritizes denial and trims observer tool tokens", async () => {
     const id = "cap-test";
     createUser(app, { id, name: "项目成员" });
