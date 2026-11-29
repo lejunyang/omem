@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
-import { createSpace } from "../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { all, run } from "../src/core/db.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility, sourceVisible } from "../src/auth/visibility.ts";
+import * as authProviders from "../src/auth/providers.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { remember } from "../src/memory/store.ts";
 import { searchLatency, searchRun } from "../src/search/trace.ts";
@@ -124,6 +125,93 @@ describe("POST /api/browser/context", async () => {
     expect(JSON.stringify(result)).not.toContain(hidden);
     expect(JSON.stringify(result)).not.toContain("project-b");
   });
+  it.each(["space", "source"])("filters cached Lark denials before source counts and Wiki citations (%s)", async mode => {
+    const spaceId = `lark-${mode}`;
+    const base = `https://${mode === "space" ? "tenant" : "other-tenant"}.larkoffice.com`;
+    createSpace(app, { id: spaceId, name: "文档空间" });
+    updateSpace(app, spaceId, { settings: { larkAccess: mode === "space" } });
+    addMember(app, spaceId, "member-a", "manager");
+    const doc = (name: string, uri = `${base}/docx/${name}`) => {
+      const id = upsertSource(app, { spaceId, uri, kind: "doc", title: name, text: "文档正文", meta: { documentId: name } }).id;
+      if (mode === "source") setVisibility(app, id, "lark-access");
+      return id;
+    };
+    const deniedExact = doc("denied-exact");
+    const deniedSite = doc("denied-site");
+    const allowedExact = doc("allowed-exact", `${base}/docx/denied-exact?utm_source=mail`);
+    const allowedSite = doc("allowed-site");
+    const unknown = doc("unknown");
+    const expired = doc("expired");
+    const recent = new Date().toISOString();
+    for (const [id, user, allowed, checkedAt] of [
+      [deniedExact, "member-a", 0, recent], [deniedSite, "member-a", 0, recent],
+      [allowedExact, "member-a", 1, recent], [allowedSite, "member-a", 1, recent],
+      [expired, "member-a", 0, new Date(Date.now() - 2 * 86400_000).toISOString()],
+      [deniedExact, "owner", 0, recent], [deniedSite, "owner", 0, recent],
+      [allowedExact, "owner", 0, recent], [allowedSite, "owner", 0, recent],
+      [unknown, "owner", 0, recent],
+    ] as const) run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", id, user, allowed, checkedAt);
+    for (const [slug, id] of [["exact-only", deniedExact], ["site-only", deniedSite], ["visible", allowedSite]]) {
+      writePage(app, spaceId, slug, { meta: { title: slug }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
+    }
+    expect(sourceVisible(app, "member-a", deniedExact)).toBe(false);
+    expect(sourceVisible(app, "member-a", allowedExact)).toBe(true);
+    expect(sourceVisible(app, "member-a", unknown)).toBe("check");
+    expect(sourceVisible(app, "member-a", expired)).toBe("check");
+    const ask = vi.spyOn(authProviders, "authFetch");
+    const accessBefore = all(app.db, "select * from source_access order by source_id,user_id");
+    const exact = await get(`${base}/docx/denied-exact`, true);
+    expect(itemIds(exact, "url-sources")).toEqual([allowedExact]);
+    expect(group(exact, "url-sources")?.total).toBe(1);
+    expect(itemIds(exact, "site-sources")).toEqual(expect.arrayContaining([allowedSite, unknown, expired]));
+    expect(group(exact, "site-sources")?.total).toBe(3);
+    expect(itemIds(exact, "wiki")).toEqual([`${spaceId}/visible`]);
+    expect(group(exact, "wiki")?.total).toBe(1);
+    const site = await get(`${base}/uncollected`, true);
+    expect(group(site, "url-sources")).toBeUndefined();
+    expect(group(site, "site-sources")?.total).toBe(4);
+    expect(itemIds(site, "site-sources")).toEqual(expect.arrayContaining([allowedExact, allowedSite, unknown, expired]));
+    expect(itemIds(site, "wiki")).toEqual([`${spaceId}/visible`]);
+    expect(group(site, "wiki")?.total).toBe(1);
+    for (const result of [exact, site]) {
+      for (const hidden of [deniedExact, deniedSite, "denied-exact", "denied-site", "exact-only", "site-only"]) expect(JSON.stringify(result)).not.toContain(hidden);
+    }
+    const owner = await get(`${base}/docx/denied-exact`);
+    expect(itemIds(owner, "url-sources")).toEqual(expect.arrayContaining([deniedExact, allowedExact]));
+    expect(group(owner, "url-sources")?.total).toBe(2);
+    expect(group(owner, "site-sources")?.total).toBe(4);
+    expect(itemIds(owner, "wiki")).toEqual(expect.arrayContaining([`${spaceId}/exact-only`, `${spaceId}/site-only`, `${spaceId}/visible`]));
+    expect(group(owner, "wiki")?.total).toBe(3);
+    expect(ask).not.toHaveBeenCalled();
+    expect(all(app.db, "select * from source_access order by source_id,user_id")).toEqual(accessBefore);
+  });
+  it("ignores denial caches outside Lark access checks and for other members", async () => {
+    const base = "https://cache.example.com";
+    createSpace(app, { id: "cache-docs", name: "文档空间" });
+    updateSpace(app, "cache-docs", { settings: { larkAccess: true } });
+    addMember(app, "cache-docs", "member-a", "contributor");
+    const ids = [
+      source(`${base}/web`, "cache-docs", { documentId: "web" }),
+      upsertSource(app, { spaceId: "cache-docs", uri: `${base}/without-token`, kind: "doc", title: "普通文档", text: "正文" }).id,
+      upsertSource(app, { spaceId: "project-a", uri: `${base}/space-visible`, kind: "doc", title: "空间可见文档", text: "正文", meta: { documentId: "space-visible" } }).id,
+      upsertSource(app, { spaceId: "cache-docs", uri: `${base}/other-member`, kind: "doc", title: "其他成员的缓存", text: "正文", meta: { documentId: "other-member" } }).id,
+    ];
+    ids.forEach((id, i) => run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,0,?)", id, i === 3 ? "other-member" : "member-a", new Date().toISOString()));
+    for (const id of ids) expect(sourceVisible(app, "member-a", id)).not.toBe(false);
+    const result = await get(`${base}/uncollected`, true);
+    expect(itemIds(result, "site-sources")).toEqual(expect.arrayContaining(ids));
+    expect(group(result, "site-sources")?.total).toBe(ids.length);
+  });
+  it("returns no source or Wiki group when the only pageUrl candidate is denied", async () => {
+    const url = "https://denied.example.com/page";
+    const id = upsertSource(app, { spaceId: "project-a", uri: "clip/denied-document", kind: "doc", title: "受限文档", text: "正文", meta: { documentId: "denied", pageUrl: url } }).id;
+    setVisibility(app, id, "lark-access");
+    run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,'member-a',0,?)", id, new Date().toISOString());
+    writePage(app, "project-a", "denied-document", { meta: { title: "受限文档说明" }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
+    expect(await get(url, true)).toEqual({ groups: [] });
+    expect(await get("http://denied.example.com/other", true)).toEqual({ groups: [] });
+    expect(itemIds(await get(url), "url-sources")).toEqual([id]);
+  });
   it("uses local search for useful titles and omits already cited pages", async () => {
     const id = source("https://related.example.com/page");
     writePage(app, "project-a", "refund/cited", { meta: { title: "退款处理流程" }, body: `退款处理流程\n[操作](src:${id}#L1-L1)` }, { commit: false });
@@ -204,6 +292,10 @@ describe("POST /api/browser/context", async () => {
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_uri_browser \(uri>\? AND uri<\?\)/);
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_page_url \(<expr>>\? AND <expr><\?\)/);
     expect(details).toMatch(/SEARCH c USING INDEX page_cites_source/);
+    expect(details).toMatch(/SEARCH a USING INDEX sqlite_autoindex_source_access_1 \(source_id=\? AND user_id=\?\)/);
+    expect(details).toMatch(/SEARCH d USING INDEX sqlite_autoindex_sources_1 \(id=\?\)/);
+    expect(details).toMatch(/SEARCH p USING INDEX sqlite_autoindex_spaces_1 \(id=\?\)/);
+    expect(details).not.toMatch(/SCAN (?:a|d|p)\b/);
     expect(details).not.toMatch(/SCAN sources/);
     const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
     const skillPlan = all<{ detail: string }>(app.db, `explain query plan ${skills.sql}`, ...skills.params).map(r => r.detail).join("\n");

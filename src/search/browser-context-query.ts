@@ -42,8 +42,18 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
       params.push(lower, upper);
     }
   }
+  // manages=null is the owner's scope. For members, probe the access cache by its composite key;
+  // only a fresh denial needs the document metadata and the space's external-access setting.
+  const larkVisible = scope.manages === null ? "1" : `not exists (
+    select 1 from source_access a join sources d on d.id=a.source_id join spaces p on p.id=d.space_id
+    where a.source_id=s.id and a.user_id=? and a.allowed=0 and julianday(a.checked_at)>julianday(?)
+      and s.kind='doc' and coalesce(json_extract(d.meta,'$.documentId'),'')!=''
+      and (s.visibility='lark-access' or coalesce(json_extract(p.settings,'$.larkAccess'),0)!=0)
+  )`;
   params.push(host, new URL(key).pathname, key, scope.sources === null ? null : "scoped", JSON.stringify(scope.sources),
-    scope.manages === null ? null : "scoped", JSON.stringify(scope.manages), scope.userId,
+    scope.manages === null ? null : "scoped", JSON.stringify(scope.manages), scope.userId);
+  if (scope.manages !== null) params.push(scope.userId, new Date(Date.now() - 86400_000).toISOString());
+  params.push(
     scope.pages === null ? null : "scoped", JSON.stringify(scope.pages));
   const sql = `with candidates as materialized (${candidates.join(" union all ")}),
     classified as materialized (
@@ -52,6 +62,7 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
       where (? is null or s.space_id in (select value from json_each(?)))
         and (s.visibility!='restricted' or ? is null or s.space_id in (select value from json_each(?))
           or exists(select 1 from source_viewers v where v.source_id=s.id and v.user_id=?))
+        and ${larkVisible}
       group by s.id
     ), matched as materialized (
       select * from classified where exact>=0
