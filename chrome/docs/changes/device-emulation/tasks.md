@@ -9,7 +9,7 @@
 ## 数据模型与存储
 
 - [x] 新增 `src/shared/device-emulation.ts`，定义设备预设、运行态、normalizer 和默认设备列表。
-- [x] 新增 `advancedNetwork.deviceProfiles` storage key，持久化设备列表。
+- [x] 新增 `omem.deviceProfiles` storage key，持久化设备列表。
 - [x] 补充 storage 数字键对象、缺失 key 不回写、旧结构迁移测试。
 
 ## Background / CDP

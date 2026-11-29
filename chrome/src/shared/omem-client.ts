@@ -123,7 +123,7 @@ export interface ClipRequest {
   text: string;
   pageUrl: string;
   conversationId?: string;
-  /** false：只记进 conversationId 那个对话、不起一轮（演示中的拾取，shared/demo.ts） */
+  /** false：只记进 conversationId 那个对话、不起一轮（演示中在页面上选中的内容，shared/demo.ts） */
   turn?: boolean;
   images: Array<{ key: string; title: string; data: string }>;
 }

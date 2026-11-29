@@ -6,7 +6,7 @@
 - [x] 编写 design。
 - [x] 初始化 TypeScript + Vite 扩展工程。
 - [x] 创建 Manifest V3 配置。
-- [x] 创建 DevTools 页面并注册「高级网络」面板。
+- [x] 创建 DevTools 页面并注册「omem」面板。
 - [x] 实现 panel UI。
 - [x] 实现 HAR 初始化和请求完成监听。
 - [x] 实现请求列表、基础筛选和清空。
@@ -40,7 +40,7 @@
 - [x] 修复请求右键菜单在 DevTools 高度不足时超出屏幕的问题。
 - [x] Mock JS 脚本运行器：基于 sandbox/offscreen document 安全执行用户脚本，支持读取并修改原始响应头和响应体。
 - [x] 对齐 Chrome Network 控制项：保留日志、禁用缓存、网络限速/离线模拟。
-- [x] 高级网络面板重新显示时重新同步 Network 控制状态，降低与原生 Network 面板互相覆盖后的状态偏差。
+- [x] omem 面板重新显示时重新同步 Network 控制状态，降低与原生 Network 面板互相覆盖后的状态偏差。
 - [x] 增加 debugger 可用性检测：使用 CDP/debugger 功能失败时提示不可用原因和重新开启方式。
 - [x] 优化 Mock 管理：按 Mock 方式切换 JSON/JS 编辑器，并支持规则折叠。
 - [x] 限制 Mock 管理面板宽度，长 URL/规则摘要省略显示并支持悬浮查看完整内容。

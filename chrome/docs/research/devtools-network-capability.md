@@ -4,7 +4,7 @@
 
 ## 目标
 
-在 Chrome DevTools 中新增「高级网络」面板，尽量覆盖原生 Network 的核心能力，并扩展高级筛选、搜索和 mock。
+在 Chrome DevTools 中新增「omem」面板，尽量覆盖原生 Network 的核心能力，并扩展高级筛选、搜索和 mock。
 
 ## 可用技术面
 

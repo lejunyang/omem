@@ -26,29 +26,29 @@ export interface IngestedResource {
 
 export type ResourceSearchMessage =
   | {
-      type: "advanced-network:resource-search-start";
+      type: "omem-resources:start";
       tabId: number;
       ignoredRules?: ResourceIgnoreRule[];
       ingest?: IngestedResource[];
     }
   | {
-      type: "advanced-network:resource-search-refresh";
+      type: "omem-resources:refresh";
       tabId: number;
       ignoredRules?: ResourceIgnoreRule[];
       ingest?: IngestedResource[];
     }
   | {
-      type: "advanced-network:resource-search-get-index";
+      type: "omem-resources:get-index";
       tabId: number;
       ignoredRules?: ResourceIgnoreRule[];
     }
   | {
-      type: "advanced-network:resource-search-search";
+      type: "omem-resources:search";
       tabId: number;
       options: ResourceSearchOptions;
     }
   | {
-      type: "advanced-network:resource-search-open";
+      type: "omem-resources:open";
       tabId: number;
       resourceId: string;
       scope: "generated" | "source-mapped";
@@ -72,10 +72,10 @@ export function isResourceSearchMessage(value: unknown): value is ResourceSearch
   }
   const type = (value as { type?: unknown }).type;
   return (
-    type === "advanced-network:resource-search-start" ||
-    type === "advanced-network:resource-search-refresh" ||
-    type === "advanced-network:resource-search-get-index" ||
-    type === "advanced-network:resource-search-search" ||
-    type === "advanced-network:resource-search-open"
+    type === "omem-resources:start" ||
+    type === "omem-resources:refresh" ||
+    type === "omem-resources:get-index" ||
+    type === "omem-resources:search" ||
+    type === "omem-resources:open"
   );
 }

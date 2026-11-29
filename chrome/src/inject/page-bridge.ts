@@ -34,7 +34,7 @@ document.addEventListener(HOOK_EVENT_MOCKED, (event) => {
   if (typeof detail !== "string") return;
   try {
     const { method, url } = JSON.parse(detail) as { method: string; url: string };
-    void chrome.runtime.sendMessage({ type: "advanced-network:hook-mocked", method, url }).catch(() => undefined);
+    void chrome.runtime.sendMessage({ type: "omem-mock:hook-mocked", method, url }).catch(() => undefined);
   } catch {
     // 忽略页面伪造的坏数据。
   }
@@ -52,7 +52,7 @@ document.addEventListener(HOOK_EVENT_SCRIPT, (event) => {
   const reply = (body: unknown) => document.dispatchEvent(new CustomEvent(HOOK_EVENT_SCRIPT_RESULT, { detail: JSON.stringify(body) }));
   // 只转发规则 id：脚本内容由后台从 storage 读取，页面不能借这条路在沙箱里跑任意代码。
   chrome.runtime
-    .sendMessage({ type: "advanced-network:hook-run-script", ruleId: request.ruleId, input: request.input })
+    .sendMessage({ type: "omem-mock:hook-run-script", ruleId: request.ruleId, input: request.input })
     .then((response: { ok?: boolean; result?: unknown; error?: string } | undefined) =>
       reply({ id: request.id, ok: Boolean(response?.ok), result: response?.result, error: response?.error })
     )
