@@ -67,6 +67,23 @@ describe("Mock 提议", () => {
     expect(getMockSet(app, p.setId).revision).toBe(3);
   });
 
+  it("追加子项时保留同批原始改动和出处，集删除后不能再接受", async () => {
+    const parent = "orders";
+    const p = await propose([{ ...evidence, kind: "create", name: "订单", sites: [] },
+      { ...evidence, kind: "interface", value: { id: parent, label: "订单", match: { method: "GET", path: "/orders" }, variants: [] } },
+      { ...evidence, kind: "variant", interface: parent, value: { id: "ok", label: "示例", body: [] } },
+      { ...evidence, kind: "dimension", value: { id: "rows", label: "数量", values: [] } },
+      { ...evidence, kind: "dimensionValue", dimension: "rows", value: { id: "none", label: "空", variants: { orders: "ok" } } }]);
+    const { result, changes } = (await server.inject({ url: `/api/mocks/${p.setId}/proposals?proposal=${p.id}` })).json();
+    expect(changes[1].value.variants).toEqual([]);
+    expect(result.content.interfaces[0].variants[0].from).toEqual(evidence.from);
+    expect(result.content.dimensions[0].values[0].from).toEqual(evidence.from);
+    await accept(p);
+    const pending = await propose([scene("late")], p.setId);
+    await server.inject({ method: "DELETE", url: "/api/mocks/" + p.setId });
+    expect((await accept(pending)).statusCode).toBe(409);
+  });
+
   it("提议先验证全部引用，缺来源或试套失败时整份不写", async () => {
     const p = await make();
     await accept(p);
