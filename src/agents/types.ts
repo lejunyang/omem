@@ -29,6 +29,12 @@ export type McpAccess = {
   stdio: { command: string; args: string[] };
   /** For the agent process: the token and an `omem` on PATH, so `omem tool` in its shell acts for this run. */
   env?: Record<string, string>;
+  /**
+   * The server's name in the session, when not "omem": an agent whose concurrent sessions share one
+   * background service may reuse a server by name, and the second run would then call with the first
+   * run's token.
+   */
+  name?: string;
 };
 
 /** Internal host callbacks: the backend reports ownership before exposing a new session. */
