@@ -54,6 +54,24 @@ it("共享文件与宿主使用的 Zod 模型同步", () => {
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(z.toJSONSchema(mockContentSchema, { reused: "ref" }));
 });
 
+it.each([false, true])("流程状态 label 和维度取值 loginProfile 可选，旧内容仍合法：带字段=%s", included => {
+  const content = example();
+  if (included) {
+    content.flows[0].states[0].label = "待提交";
+    content.dimensions[0].values[0].loginProfile = "seller-login";
+  }
+  expect(mockContentSchema.parse(content)).toEqual(content);
+});
+
+it.each(["", "文".repeat(201)])("新增可选字段沿用名字的 1–200 字符范围：%s", value => {
+  const state = example();
+  state.flows[0].states[0].label = value;
+  expectIssue(state, ["flows", 0, "states", 0, "label"]);
+  const dimension = example();
+  dimension.dimensions[0].values[0].loginProfile = value;
+  expectIssue(dimension, ["dimensions", 0, "values", 0, "loginProfile"]);
+});
+
 const badReferences: [string, (v: MockContent) => void, (string | number)[]][] = [
   ["取值用了不存在的接口", v => { v.dimensions[0].values[0].variants = { missing: "ok" }; }, ["dimensions", 0, "values", 0, "variants", "missing"]],
   ["开关用了别的接口的变体", v => { v.switches[0].variants = { save: "offline" }; }, ["switches", 0, "variants", "save"]],
