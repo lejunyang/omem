@@ -1,0 +1,67 @@
+# 扩展怎样执行一个 Mock 集
+
+一个接口可以有多种响应。集保存接口、变体和场景，标签页保存这一次选择。切换场景后，新请求立即采用新的组合。原件出处跟着接口、变体、维度取值和场景一起保存。
+
+## 怎么选响应
+
+先按用户选集的逆序查找，再按集内接口声明顺序查找。同一请求只执行第一项匹配。不同集可以使用相同的接口 id；维度、开关、流程和覆盖只在所属集内查找。没有变体的接口跳过，未登记的请求正常发送。
+
+| 优先级，从低到高 | 用哪个变体 |
+| --- | --- |
+| 默认 | 接口的第一个变体 |
+| 维度 | 选中值给该接口指定的变体 |
+| 开关 | 开启的开关给该接口指定的变体 |
+| 流程 | 当前状态绑定的变体。初始为各流程自己的 initial |
+| 临时覆盖 | 标签页选中的变体，或在标签页试用的响应草稿 |
+
+同层有多项指定同一接口时，集内声明靠后的生效。切场景会整组替换维度取值和开关，保留流程和临时覆盖。编译结果附接口 id、变体和选择原因，供命中列表和编辑器使用。
+
+方法和路径必须同时匹配。`:id` 匹配一个非空路径段。主机按 hostname 精确比对，查询按键值比对。JSON 请求体字段按 JSONPath 取出后做结构相等比较。GraphQL POST 读请求体的 operationName，GET 读同名查询参数。
+
+## 请求经过哪里
+
+- **页面钩子**在已授权站点接管 fetch 和异步 XHR。固定响应和模拟断网在发真实请求前完成。补丁和脚本需要真实响应。脚本在既有离屏沙箱里运行，桥只接受有界的 JSON，后台按当前接口和变体找到脚本。
+- **CDP** 开启后由 Fetch 域接管。请求阶段决定是否返回、断网或等待上游。响应阶段通过 getResponseBody 取正文，用 fulfillRequest 交付改写结果。页面钩子此时仍可采样，两条路径共用匹配器和响应计算。
+- **补丁**按 RFC 7396 合并。对象成员为 null 时删除该键，数组或标量整体替换。真实正文解析失败时，页面拿到原响应。真实网络请求失败时，页面看到原来的失败。两者都在命中记录上标出 patchMiss。
+- **流程**在匹配的接口返回指定变体后，按当前状态下首个匹配的 on 流转。remember 的路径从请求 JSON 的根开始。响应体和补丁内的 `{{order}}` 取已记住的值，整个字符串只有占位符时保留 JSON 类型。后台重新编译，再通知同标签页的桥。
+- **旧界面**仍可编辑原有的组与规则。旧规则按真实响应头、状态等条件匹配，优先级最低。新界面上线后删除旧消息、存储入口和旧执行分支。旧数据不迁移。
+
+## 运行状态与采样
+
+刷新保留标签页状态，关闭清除。同一连接、同一页面 origin 的新标签页默认继承上次手动选择；可用 inherit 关闭。新站点初始未选集。请求里记住的值、临时响应草稿和试用中的提议只在本标签页使用。
+
+复现链接的 `__omem_mock` 参数含服务器地址、集 id 和选择项。打开链接后，桥清理地址栏，后台核对当前服务器和可读集。失败原因在 state.notice。复现使用共享集的当前版本；草稿和提议要先保存。请求值和凭据不会写进链接。
+
+命中记录最多 200 条。打开采样后，每个标签页保留最近 60 个“方法＋路径模式”样本。数字、哈希和含数字的长标识符归为 `:id`。响应体与请求文本经录制规则遮盖，各自最多 32K。录制保留页面实际看到的响应及 Mock 标志；生成“真实”变体时排除模拟的响应。截断或不透明的正文作线索，对应变体用透传。
+
+项目运行时可在 document 上发送 `mock-control:ready`。detail 是 JSON 字符串，含 protocol、runtime、version 三个短字符串和布尔 enabled。桥安装时发 `mock-control:hello`。扩展只展示这份状态。
+
+## 同步、编辑和冲突
+
+后台按主机和路径分页取概要，按所选集的 revision 复用详情。IndexedDB 库 `omem-mock` 按连接、目标地址及凭据摘要隔离缓存。本地集使用单独的键范围。网络中断时使用缓存；鉴权失败会清除此连接的缓存。打开侧边栏或 DevTools 面板时由扩展页面订阅 SSE，断线后重新订阅。切回标签页也会核对版本。
+
+编辑和回退需要 baseRevision。冲突返回 409 和可读取的当前集，界面保留编辑稿供本人比较。删除前也核对版本并提交 baseRevision；现有宿主 DELETE 未在删除事务里检查该字段，其他编辑者恰在核对后保存时仍有竞态。新建从第 1 版开始；接受提议由宿主对提议的基础版本和目标执行冲突检查。
+
+## 界面消息
+
+从 `chrome/src/shared/mock-messages.ts` 导入 `mockCommand(tabId, op, args)`、`MockCommands`、`MockReply` 和 `MockMutation`。传输消息是 `omem-mock:command`。成功时取 value；失败时取 error、status，409 时另取 current。收到 `omem-mock:changed` 后按 tabId 重读，提议事件的 event 里有集、提议和运行 id。
+
+| op | 发送什么 | 界面读什么 |
+| --- | --- | --- |
+| state / get / site | 空参数 / 集 id / 空参数 | 集概要、运行状态、编译表、离线标志和样本数 / 完整集 / 空间与仓库候选 |
+| change | mutation.kind 选 enabled、inherit、sets、scene、dimension、switch、flow、override 或 draft | 更新后的 MockPageView。选择现有变体用 override，直接改响应内容用 draft |
+| link / hits | 空参数 | 复现地址 / 最近命中，含时间、接口、变体、原因和 patchMiss |
+| create / save / publish | 空间和快照（本地用 null） / id、快照和 baseRevision / 本地 id 和目标空间 | id、space、revision |
+| delete / revisions / revert | id、baseRevision / id / id、目标 revision、baseRevision | 完成 / 倒序版本列表 / 新版本 |
+| proposals / proposal / try / endTrial | 集 id / 集和提议 id / 同前 / 空参数 | 列表 / 含 changes、result 的详情 / 试用状态 / 结束试用的状态 |
+| accept / reject | 集和提议 id | 决定结果及相关运行 |
+| sampling / samples / sampleScene | enabled / 空参数 / 空参数 | 样本数 / 脱敏样本 / 含“真实”变体与场景的 MockContent 草稿 |
+| assist | text，可带 setId、space | conversationId、runId。后台补当前页面、场景、样本、脚本名和接口路径 |
+
+侧边栏进入 Mock 页时开启 sampling，离开或切换标签页时关闭旧页的采样。sampleScene 也会开启采样。此前未开启时需要在页面触发请求，拿到样本后再生成草稿。确认场景名称和目标空间后用 create 保存，编辑已有集用 save。读提议的新建集可以使用 SSE 给出的预留集 id。
+
+## 边界
+
+页面钩子沿用同步 XHR 的原生行为。跨源 iframe 不接收顶层页面所选集的内容。未授权站点通过 DevTools eval 注入的旧钩子缺少消息桥；新集的流程、脚本和采样需要站点授权。页面启动时钩子最多等 300 毫秒接收配置，超时的首个请求放行。网络流、二进制及五秒仍未结束的响应不作采样正文。
+
+站点范围、选择优先级和执行路径见 `mock-tab-service.ts`、`mock-compile.ts`、`hook-mock-engine.ts` 和 `mock-cdp.ts`。对接真实服务的验收用例在 `chrome/e2e/mock-sets.e2e.test.ts`。

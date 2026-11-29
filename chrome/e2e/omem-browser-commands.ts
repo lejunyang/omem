@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,8 +35,12 @@ function freePort(): Promise<number> {
   });
 }
 
-async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
+export async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
   const home = mkdtempSync(join(tmpdir(), "omem-chrome-e2e-"));
+  // 就算定时任务或对话被测试唤醒，也只允许启动仓库里的假 ACP。
+  writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [
+    { id: "fake", transport: "acp", command: process.execPath, args: [join(repoRoot, "test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } },
+  ] }, sessions: { background: { enabled: false } } }));
   const port = await freePort();
   const child = spawn(process.execPath, [join(repoRoot, "src/cli.ts"), "serve", "--port", String(port)], {
     cwd: repoRoot,
@@ -89,7 +93,7 @@ async function waitRecords(ext: Page, expected: number): Promise<void> {
 }
 
 /** 打开侧边栏、清空记下的内容，添加本机连接，确认页点「允许」，等到连上；返回侧边栏里显示的用户名。 */
-async function connectSidepanel(context: BrowserContext, side: Page, extensionId: string, url: string): Promise<string> {
+export async function connectSidepanel(context: BrowserContext, side: Page, extensionId: string, url: string): Promise<string> {
   await side.setViewportSize({ width: 420, height: 900 });
   await side.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await clearPickRecords(side);
