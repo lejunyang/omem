@@ -56,11 +56,12 @@ DevTools 里的「omem」面板，左边一列导航，底部是 CDP 增强开�
 
 ## 侧边栏
 
-omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发到哪个空间、「演示」）、演示中的横幅、「这一页」、六格导航，再下面是当前页，现在有「选择」和「录制」两页。
+omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发到哪个空间、「演示」、齿轮打开管理页）、演示中的横幅、「这一页」、六格导航，再下面是当前页，现在有「选择」「录制」「诊断」三页。
 
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
+- **连接行**：点连接名弹出快速切换（几条连接和「管理连接」）；连接的添加、登录、改名、删除在管理页。还没有连接时点它直接打开管理页。
 - **停在哪一页**：记住上次停的那一页（`chrome.storage.local` 的 `omem.sidepanel.view`）；正在录制时打开先显示「录制」；从页面工具条打开时显示「选择」。
-- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查；非 http(s) 页面和无痕窗口不查；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
+- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
 - **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、图标、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。导航是六格等分（图标在上、字在下），不到六页时按六格的宽度靠左排；不要放点不开的占位页。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
 
 ## 界面组件和截图检查
@@ -85,7 +86,22 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 已授权的网页会保留最近 20 条异常、Promise 拒绝或资源失败，以及标签页最近 30 条失败请求。console 采集默认关闭，打开后另留 50 条警告和错误。取快照时可带上报错位置的同源代码、可视区截图和存储键名。
 
-后台和 omem 接口已接通，侧边栏的「诊断」页待接。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
+侧边栏的「诊断」页跟着当前标签页：导航上的红色数字是这一页攒了几条（切标签页、出新的错时更新），列表按时间倒序，同一处异常合成一条带 ×N，点开看调用栈（自己的代码在前，依赖库折成一行）和出错处前后几行；不想带上的点 × 去掉，可以撤销；超过 20 条的更早的折起来；同一个标签页里同源换页后，上一页的失败请求折到“上一页的”一组（默认收起）；浏览器自己拿 `/favicon.ico` 失败不算。底部写一句话（可以不写）、「带上截图」，「问 omem」「存为原件」，演示中是「记进演示」；发送时重新取一次快照（含截图），剔掉去掉的条目。站点没授权时顶上一条说明和「授权这个站点」，console 没开时列表下面有开关。popup 的报错胶囊用 `omem-side:open` 带 `view: "diagnostic"` 落到这一页。
+
+代码：`src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`（跟着标签页、合并刷新、去掉和撤销）、`src/shared/diagnostic-view.ts`（列表、合并、剔除、栈和片段，单元测试 `diagnostic-view.test.ts`）；发送和「选择」页共用 `src/sidepanel/use-clip-send.ts`、`SendResult.vue`。e2e `e2e/diagnostic-panel.e2e.test.ts`（真实 omem）。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
+
+## 管理页
+
+扩展自己的一个标签页（manifest 的 `options_page`，`chrome.runtime.openOptionsPage()` 打开；侧边栏连接行的齿轮和「管理连接」都到这里）。左边分类、右边卡片，窄屏时分类变成一行横向滚动；分类记在地址的 `#` 里。
+
+| 分类 | 内容 |
+| --- | --- |
+| omem 连接 | 连接列表（用这条、重新登录、改名、删除）、默认发到的空间、添加连接（本机 / 远程地址 / 配对的设备） |
+| 允许助手使用的站点 | 主机模式名单（`*.example.test`、`localhost:5173`，不收协议和路径），`chrome.storage.local` 的 `omem.assistant.sites`。助手操作浏览器的功能上线后生效，现在没有功能读它 |
+| 这一页和诊断 | 「这一页」侧边栏关着也查、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个） |
+| 其他 | CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
+
+代码在 `src/options/`；主机模式的校验和匹配 `src/shared/host-patterns.ts`，名单和设置的模型 `assistant-sites.ts`、`here-settings.ts`（单元测试 `host-patterns.test.ts`）。e2e `e2e/admin.e2e.test.ts`。
 
 ## 盯住
 
@@ -111,7 +127,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 ## 连接 omem
 
-侧边栏顶部点「连接 omem」，可以存多条连接、随时切换：
+在管理页的「omem 连接」里添加，可以存多条连接，侧边栏点连接名随时切换：
 
 - **本机**：这台电脑上的 omem（默认 `http://127.0.0.1:4317`）。
 - **远程地址**：局域网或服务器上的 omem 网页地址。

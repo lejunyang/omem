@@ -74,12 +74,14 @@ export function createDiagnosticService() {
     const buffer = parseBuffer(page?.result);
     if (page?.result != null && !buffer) return { ok: false, error: "页面报错缓冲格式不正确，请刷新页面后再试。" };
     const errors = buffer?.errors ?? [];
-    const summary = { tabId, errorCount: errors.length, failedRequestCount: granted ? failedRequests.length : 0, late: buffer?.late ?? false, missingPermissions };
+    const summary = { tabId, errorCount: errors.length, failedRequestCount: granted ? failedRequests.length : 0, late: buffer?.late ?? false, siteGranted: granted, missingPermissions };
     if (message.type === "omem-diag:summary") return { ok: true, summary };
     if (!page || !buffer) return { ok: false, error: missingPermissions.join("。") };
     const [{ result: info }] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: pageInfo });
     if (!info) return { ok: false, error: "网页已经切换，请重新取快照。" };
     await addSnippets(tabId, page.documentId, tab.url, errors);
+    // 列条目时不截图（screenshot: false）：截图占每秒两次的配额，侧边栏只在发送时要
+    const wantShot = tab.active && message.screenshot !== false;
     for (const error of errors) {
       error.message = redactDiagnosticText(error.message).slice(0, 2048);
       if (error.stack) error.stack = redactDiagnosticText(error.stack).slice(0, 8192);
@@ -91,11 +93,11 @@ export function createDiagnosticService() {
       errors, failedRequests: granted ? failedRequests : [], storageKeys: info.storageKeys
     };
     fitDiagnostic(diagnostic);
-    const screenshot = tab.active ? await captureVisible(tabId, tab.windowId, { format: "png" }, tab.url).catch(() => undefined) : undefined;
+    const screenshot = wantShot ? await captureVisible(tabId, tab.windowId, { format: "png" }, tab.url).catch(() => undefined) : undefined;
     // 同地址刷新也会换文档，不能把新文档的截图配给旧的报错。
     const alive = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: () => true }).catch(() => []);
     if (!alive.length || (await chrome.tabs.get(tabId)).url !== tab.url) return { ok: false, error: "网页已经切换，请重新取快照。" };
-    if (!screenshot && tab.active) missingPermissions.push("截图需要点击扩展图标或授权所有网站");
+    if (!screenshot && wantShot) missingPermissions.push("截图需要点击扩展图标或授权所有网站");
     return { ok: true, summary, snapshot: { diagnostic, ...(screenshot ? { screenshot } : {}) } };
   }
   function install() {

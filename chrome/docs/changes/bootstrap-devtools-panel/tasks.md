@@ -112,7 +112,14 @@
 ## 2026-11-29 网页报错诊断
 
 - [x] 授权页面缓冲、按标签页记录失败请求、诊断消息、三种 clip 去向。
-- [ ] 侧边栏接入诊断页。
+- [x] 侧边栏接入诊断页（2026-11-29 第二批：角标、合并、展开、去掉和撤销、发送；e2e `diagnostic-panel.e2e.test.ts`）。
+
+## 2026-11-29 管理页
+
+- [x] `options_page`：omem 连接（从侧边栏搬来）、允许助手使用的站点（`omem.assistant.sites`）、这一页和诊断（`omem.here.settings`、console 采集）、其他（CDP、快捷键、版本）。
+- [x] 后台「这一页」读设置：侧边栏关着也查并在图标上标数、排除的站点、搜索结果页不查（单元测试 `context-service.test.ts`、`page-context.test.ts`）。
+- [x] 单元测试 `host-patterns.test.ts`（主机模式、两份设置的数字键对象和空 key 不覆盖），e2e `admin.e2e.test.ts`。
+- [ ] 有界面的真实 Chrome 上验：真正的侧边栏面板、「授权这个站点」的弹窗、`openOptionsPage`、工具栏图标上的数。
 
 ## 2026-11-29 录制响应体
 
