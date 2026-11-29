@@ -369,21 +369,28 @@ interface WatchTask {
 
 | 接口 | 请求与返回 |
 | --- | --- |
-| `GET /api/mocks?site=<hostname>&path=<pathname>` | 返回 `{sets}`。包含 id、space、name、sites、repo、revision 和场景 id/label。path 可省略。每页 100 项，下一页用末项 id 传 after。 |
+| `GET /api/mocks?site=<hostname>&path=<pathname>` | 返回 `{sets}`。包含 id、space、name、sites、repo、revision 和场景 id/label。path 可省略。每页最多 100 项，下一页用末项 id 传 after。 |
 | `GET /api/mocks/:id` | 当前集，含完整 content、revision、updatedBy、updatedAt。 |
 | `POST /api/mocks` | 传 space 和可编辑字段，可带 note。返回 `{id,space,revision}`，从第 1 版起算。 |
 | `PUT /api/mocks/:id` | 传完整可编辑字段及 baseRevision，可带 note。保存成功返回新版本；旧版本返回 409 和 `{error,revision}`。 |
 | `DELETE /api/mocks/:id` | 删除后返回 `{ok:true}`，站点列表随即移除该集。 |
 | `GET /api/mocks/:id/revisions` | 返回 `{revisions}`，按版本倒序，每项含 revision、note、updatedBy、updatedAt。 |
 | `POST /api/mocks/:id/revert` | 传 `{revision,baseRevision}`。从指定历史版恢复完整内容和站点，另存为新版本。 |
-| `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。空数组表示未知，多个并列候选交给人或助手辨认。 |
+| `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。每项含 space、repo、host、source，可带 pathPrefix 和 environment。repo 可为 null。先查 settings，无匹配时查 mock。主机越具体越优先，同级取最长匹配路径。并列候选一并返回，未知地址返回空数组。 |
 | `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 空间设置的 sites 数组含 host、可选 pathPrefix、environment（dev、staging、prod）和 repo（仓库空间 id）。PATCH 按现有设置合并。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
-| `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`。返回 `{conversationId,runId}`。 |
+| `POST /api/mocks/assist` | 传 `{setId?,space?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
 | `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，只列待处理的提议概要，支持 after。加 `?proposal=<pid>` 读单条，含逐项 changes 和套用后的完整 result。新建提议同样用预留集 id 查询。 |
-| `POST /api/mocks/:id/proposals/:pid/accept` 或 `…/reject` | 无请求体，返回处理状态。接受后附 revision；同一目标已有修改时返回 409，原提议仍待处理。拒绝只更新提议。 |
+| `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回处理状态。接受后附 revision；同一目标已有修改时返回 409，原提议仍待处理。拒绝只更新提议。 |
 
-订阅 `GET /api/events`（SSE）。`changed` 事件的 `entity="mock-set"` 表示重新读集或列表，`id` 是集 id。`entity="mock-proposal"` 带集 id、proposalId、spaceId 和 runId，收到后按提议 id 取预览。订阅可以在发起 assist 前建立，新建提议发来的集 id 此时也有效。站点绑定确认后有 `changed / space`。对话沿用现有的 `run`、`run-event` 和 `conversation` 事件。
+扩展可在调用 assist 前订阅 `GET /api/events`（SSE），用返回的 runId 识别本轮提议。事件只通知变化，预览按需读取。
+
+| 事件 | 客户端动作 |
+| --- | --- |
+| `changed`，entity 为 `mock-set` | id 是集 id，spaceId 是所属空间。刷新列表或当前集。 |
+| `changed`，entity 为 `mock-proposal` | id 是已有或预留的集 id，另有 proposalId、spaceId、runId（可为 null）。按 id 和 proposalId 取详情，依据 status 显示或收起提议。 |
+| `changed`，entity 为 `space` | id 是空间 id。站点设置变更后，重新查询当前页面的归属。 |
+| `run`、`run-event`、`conversation` | 按各自的 runId 或 conversationId 更新对话。 |
 
 ### 这一页是哪个仓库的
 
