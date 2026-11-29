@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY } from "../src/shared/connections";
+import { connectViaAdmin } from "./admin-browser-commands";
 import { clearPickRecords } from "./pick-browser-commands";
 
 // 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在侧边栏里连接它（真实确认页点「允许」），
@@ -35,7 +36,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
+export async function startOmem(): Promise<{ url: string; stop: () => void; child: ChildProcess }> {
   const home = mkdtempSync(join(tmpdir(), "omem-chrome-e2e-"));
   const port = await freePort();
   const child = spawn(process.execPath, [join(repoRoot, "src/cli.ts"), "serve", "--port", String(port)], {
@@ -88,27 +89,29 @@ async function waitRecords(ext: Page, expected: number): Promise<void> {
   throw new Error("记下的内容没有写进去");
 }
 
-/** 打开侧边栏、清空记下的内容，添加本机连接，确认页点「允许」，等到连上；返回侧边栏里显示的用户名。 */
-async function connectSidepanel(context: BrowserContext, side: Page, extensionId: string, url: string): Promise<string> {
+/**
+ * 打开侧边栏、清空记下的内容；在管理页添加本机连接，确认页点「允许」（连接的管理在管理页，侧边栏只切换），
+ * 回到侧边栏等它连上；返回侧边栏里显示的用户名。
+ */
+export async function connectSidepanel(context: BrowserContext, side: Page, extensionId: string, url: string): Promise<string> {
   await side.setViewportSize({ width: 420, height: 900 });
   await side.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await clearPickRecords(side);
   // 同一次运行里的几个用例共用一个扩展 profile：先删掉上一个用例连过的 omem（它已经停了）。
-  await side.evaluate((keys) => chrome.storage.local.remove(keys), [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY]);
+  // 上次停的页也清掉：前面的用例可能让侧边栏停在别的页，这里的步骤都在「选择」页
+  await side.evaluate((keys) => chrome.storage.local.remove(keys), [CONNECTIONS_STORAGE_KEY, ACTIVE_CONNECTION_STORAGE_KEY, "omem.sidepanel.view"]);
+  const admin = await context.newPage();
+  await admin.setViewportSize({ width: 1440, height: 900 });
+  try {
+    await connectViaAdmin(context, admin, extensionId, url);
+    await admin.screenshot({ path: "e2e/__screenshots__/omem-connections.png" });
+  } finally {
+    await admin.close();
+  }
+  await side.bringToFront();
   await side.reload();
-  await side.getByTestId("omem-connection").click();
-  await side.getByPlaceholder("http://127.0.0.1:4317").fill(url);
-  await side.screenshot({ path: "e2e/__screenshots__/omem-connections.png" });
-  const confirmPage = context.waitForEvent("page");
-  await side.getByRole("button", { name: "连接并登录" }).click();
-  const confirm = await confirmPage;
-  await confirm.getByRole("button", { name: "允许" }).click();
-  await confirm.getByText("已允许").waitFor();
-  await confirm.screenshot({ path: "e2e/__screenshots__/omem-confirm.png" });
   await side.locator(".omem-dot.is-ok").waitFor({ timeout: 15_000 });
-  const userName = (await side.locator(".omem-chip small").textContent()) ?? "";
-  await confirm.close();
-  return userName;
+  return (await side.locator(".omem-chip small").textContent()) ?? "";
 }
 
 /** 在测试页上用「元素」选中 #submit 记下一条（记下的内容有 expected 条为止）。 */

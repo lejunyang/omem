@@ -15,6 +15,7 @@ export function buildDiagnosticClip(
     title: page.title ? `页面报错：${page.title}`.slice(0, 200) : "页面报错",
     pageUrl: page.url.slice(0, 2000),
     images: screenshot ? [{ key: "viewport", title: "可视区截图", data: screenshot }] : [],
-    diagnostic
+    // 请求发生时的页面地址只给侧边栏分组用，omem 的接口不收（严格校验），发之前去掉
+    diagnostic: { ...diagnostic, failedRequests: diagnostic.failedRequests.map(({ page: _page, ...request }) => request) }
   }, options.demo ?? null);
 }
