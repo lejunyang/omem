@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli } from "../src/agents/doubao-cli.ts";
+import { DOUBAO_ACP_NOTE, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
 import { runBackend } from "../src/agents/dispatch.ts";
@@ -103,6 +103,13 @@ describe("doubao cli", () => {
       expect(backendCapabilities(profile).omemAccess).toBe("mcp");
       expect(backendCapabilities(fake).omemAccess).toBe("shell-bridge");
     } finally { vi.unstubAllEnvs(); }
+  });
+  it("豆包进程的环境里不带本轮的 omem 令牌：它的终端在共用的后台服务里跑", () => {
+    expect(withoutRunToken({ OMEM_URL: "http://127.0.0.1:1", OMEM_TOKEN: "t", PATH: "/bin" })).toEqual({ OMEM_URL: "http://127.0.0.1:1", PATH: "/bin" });
+    expect(withoutRunToken(undefined)).toBeUndefined();
+    const env = { PATH: "/bin" };
+    expect(withoutRunToken(env)).toBe(env);
+    expect(DOUBAO_ACP_NOTE).toContain("omem_");
   });
   it("model list --json 给出模型名和各自的思考强度", () => {
     const out = '[cli-chat] {"level":"info"}\n{"type":"result","result":{"type":"model_list","models":[{"id":"9","name":"Auto","efforts":["low","high"]},{"id":"5","name":"Doubao 2.1 Pro","efforts":[]}]}}';
@@ -282,7 +289,7 @@ describe("doubao cli", () => {
     }
   });
 
-  it("runs a turn: the prompt reaches it, the session comes from stderr, the run's env reaches it", async () => {
+  it("runs a turn: the prompt reaches it, the session comes from stderr, the run token stays out of its env", async () => {
     // A live service may also have prompt files in the system temp directory.
     const temp = mkdtempSync(join(tmpdir(), "omem-doubao-test-"));
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, temp);
@@ -291,7 +298,8 @@ describe("doubao cli", () => {
       const prompt = "多行\n提示 \"带引号\" %PATH% " + "长".repeat(7000);
       const r = await runDoubaoCli({ ...fake, model: "Auto" }, { cwd: process.cwd(), prompt, mcp: { url: "", baseUrl: "", token: "", stdio: { command: "", args: [] }, env: { OMEM_TOKEN: "tok" } } }, (e) => events.push(e));
       expect(r.text.startsWith(`echo:${prompt} model=Auto`)).toBe(true);
-      expect(r.text.endsWith("env=tok")).toBe(true);
+      // The run token stays out of the process: its shells run in the shared service (withoutRunToken).
+      expect(r.text.endsWith("env=")).toBe(true);
       expect(r.sessionId).toBe("s-1");
       expect(events.some((e) => e.type === "session" && e.sessionId === "s-1" && !e.resumed)).toBe(true);
       // The prompt file is gone after the turn.
@@ -308,7 +316,7 @@ describe("doubao cli", () => {
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, temp);
     try {
       const result = await runDoubaoCli(fake, { cwd: temp, prompt, env: { OMEM_TOKEN: "fixture" } }, () => {});
-      expect(result.text).toBe(`echo:${prompt} model= effort= env=fixture`);
+      expect(result.text).toBe(`echo:${prompt} model= effort= env=`);
       expect(result.sessionId).toBe("s-1");
       expect(readdirSync(join(temp, "omem-doubao"))).toEqual([]);
       expect(await probeDoubaoCli(fake)).toEqual({ models: ["Auto", "Pro 1"], effortsByModel: { Auto: ["low", "medium", "high"], "Pro 1": ["low", "medium", "high", "xhigh", "max"] } });

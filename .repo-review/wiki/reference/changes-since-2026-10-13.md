@@ -59,7 +59,8 @@ updated: 2026-11-30
 
 - **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
 - **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
-- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）。在常驻服务器上用两个同时的豆包提问核对。
+- **终端不带令牌**：常驻服务器上两个同时的豆包提问里，MCP 调用各落在自己的运行，但终端里的 `omem tool` 报“无效的工具令牌”：豆包的终端命令在共用的后台服务里执行，环境是先启动它的那个进程的（过期了就 401，还活着就会落到别人的运行；命令拦截的垫片也读这个令牌）。现在豆包进程的环境里不放 `OMEM_TOKEN`（`withoutRunToken`，ACP 和 `-p` 两条路都是），ACP 会话的说明里加一段（`DOUBAO_ACP_NOTE`）：omem 工具只用 MCP，受保护的命令行在豆包里不执行。
+- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）、`doubao-cli.test.ts` 一条（环境去掉令牌）。
 
 ## 保存后换文档按原请求核对网络结果（2026-11-30）
 
