@@ -493,7 +493,28 @@ export const configSchema = z.object({
       min: z.number().int().min(1).default(30),
       perNight: z.number().int().min(0).default(2),
     }).default(() => ({ min: 30, perNight: 2 })),
-  }).default(() => ({ consolidate: { min: 30, perNight: 2 } })),
+    /**
+     * The nightly firing waits for enough new material (agents/jobs.ts "dream"): fewer than `minMemories`
+     * changed memories and `minSaid` things the owner said, and no shortcomings, digest experiences to
+     * merge or folders to consolidate, is left for a later night, until `maxWaitDays` since the last one.
+     * Running it by hand does not wait.
+     */
+    gate: z.object({
+      minMemories: z.number().int().min(1).max(200).default(10),
+      minSaid: z.number().int().min(1).max(200).default(15),
+      maxWaitDays: z.number().int().min(1).max(30).default(7),
+    }).default(() => ({ minMemories: 10, minSaid: 15, maxWaitDays: 7 })),
+  }).default(() => ({ consolidate: { min: 30, perNight: 2 }, gate: { minMemories: 10, minSaid: 15, maxWaitDays: 7 } })),
+  /**
+   * New lines in a chat (agents/jobs.ts scheduleIngest): a few short ones wait `chatWaitMinutes` to be
+   * read with whatever follows; `chatLines` lines or `chatChars` characters not yet read, a note with the
+   * request, or a document in the same batch has the batch read within half a minute.
+   */
+  ingest: z.object({
+    chatLines: z.number().int().min(1).max(500).default(15),
+    chatChars: z.number().int().min(1).max(20000).default(500),
+    chatWaitMinutes: z.number().int().min(1).max(240).default(15),
+  }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
   sessions: z
     .object({
       turnContextChars: z.number().int().min(256).default(1800),
@@ -825,8 +846,14 @@ export const configSchema = z.object({
     }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3 } })),
   }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3 } } })),
   notes: z.object({
-    review: z.object({ enabled: z.boolean().default(true), batch: z.number().int().min(1).max(100).default(20) }).default(() => ({ enabled: true, batch: 20 })),
-  }).default(() => ({ review: { enabled: true, batch: 20 } })),
+    /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
+    review: z.object({
+      enabled: z.boolean().default(true),
+      batch: z.number().int().min(1).max(100).default(20),
+      minBatch: z.number().int().min(1).max(100).default(10),
+      maxWaitHours: z.number().min(1).max(168).default(24),
+    }).default(() => ({ enabled: true, batch: 20, minBatch: 10, maxWaitHours: 24 })),
+  }).default(() => ({ review: { enabled: true, batch: 20, minBatch: 10, maxWaitHours: 24 } })),
   memory: z
     .object({
       /**
@@ -854,8 +881,11 @@ export const configSchema = z.object({
           effort: z.string().optional(),
           /** Memories per review run. */
           batch: z.number().int().min(1).max(100).default(30),
+          /** The hourly firing waits for this many in a space, or `maxWaitHours` since its last review (or its oldest waiting one). */
+          minBatch: z.number().int().min(1).max(100).default(10),
+          maxWaitHours: z.number().min(1).max(168).default(24),
         })
-        .default({ enabled: true, batch: 30 }),
+        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }),
       /**
        * Shadow runs: each ingest also runs with these backends/models; their writes are
        * recorded, not applied, and graded by the same checks and reviewer for comparison.
@@ -873,7 +903,7 @@ export const configSchema = z.object({
         })
         .default({ enabled: true, threshold: 0.6, limit: 5 }),
     })
-    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
+    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
   embeddings: z
     .object({
       provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),

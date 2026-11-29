@@ -53,6 +53,9 @@ export function withTrigger<T>(trigger: RunTrigger, fn: () => T): T {
   }
 }
 
+/** Whether this synchronous step is a schedule's own firing (not “run now” on the settings page). */
+export const firedBySchedule = () => ambient?.via === "schedule";
+
 type NewRun = { kind: string; input?: Record<string, unknown>; parentId?: string | null; userId?: string | null; trigger?: RunTrigger | null };
 
 /** The trigger of a run about to be created (null: the system's own work, nobody in particular). */

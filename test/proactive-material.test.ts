@@ -43,6 +43,8 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
     const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "draft" } });
     saveContext(app, { kind: "place", name: "安静的群", chats: ["oc_quiet"] });
     run(app.db, "update conversations set summary = ?, summary_at = ? where id = ?", "这周主要在排查支付回调超时，小王负责重试。", new Date().toISOString(), ops.conversationId);
+    // Something new since the last dream: the material below is read with it, not on its own.
+    run(app.db, "insert into messages(id,conversation_id,role,text,created_at) values(?,?,?,?,?)", "msg_said1", ops.conversationId, "user", "回调超时的事明天要给结论", new Date().toISOString());
     addCase(app, { id: "rs_fix1", context: ops.id, ask: "退款按单还是按行算？", draft: "按单退", decision: "edited", final: "按未发货的行退" });
     addCase(app, { id: "rs_own1", context: ops.id, ask: "回调超时谁在看？", decision: "quiet", ownerReply: "我在看，下午给结论" });
     addCase(app, { id: "rs_old1", context: ops.id, ask: "上周的问题", decision: "sent", at: ago(5 * 86400_000) });
@@ -83,7 +85,7 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
     expect(task).toContain("支付回调超时：30次（基线 10次，+200%），变差");
   });
 
-  it("looks even when no memory or item changed, as long as a 关注 has new cases; stays quiet when nothing at all is new", async () => {
+  it("a 关注 with new cases alone does not wake the dreamer; with something new it is read along", async () => {
     const app = testApp();
     run(app.db, "insert into kv(key,value) values('dream_at', ?)", ago(3600_000));
     const role = vi.spyOn(runner, "runRole").mockResolvedValue(fakeResult("没什么要改的"));
@@ -91,6 +93,10 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
     expect(await dream()).toMatchObject({ quiet: true });
     expect(role).not.toHaveBeenCalled();
     addCase(app, { id: "rs_new", context: defaultContext(app).id, ask: "能帮忙看下这个报错吗", draft: "看了，是配置问题", decision: "dropped", reason: "owner-decides" });
+    expect(await dream()).toMatchObject({ quiet: true });
+    expect(role).not.toHaveBeenCalled();
+    run(app.db, "insert into conversations(id,space_id,created_at,updated_at) values('c_owner','personal',?,?)", ago(60_000), ago(60_000));
+    run(app.db, "insert into messages(id,conversation_id,role,text,created_at) values(?,?,?,?,?)", "msg_said2", "c_owner", "user", "这个报错我来跟", new Date().toISOString());
     await dream();
     expect(role).toHaveBeenCalledOnce();
     expect((role.mock.calls[0][1] as Role).task).toContain("「有人找你」listen_default");
