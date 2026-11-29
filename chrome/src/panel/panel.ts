@@ -1,3 +1,4 @@
+import { watchMockChanges } from "../shared/mock-connection.ts";
 import "./panel.css";
 import { createApp } from "vue";
 import App from "./App.vue";
@@ -8,3 +9,4 @@ if (!root) {
 }
 
 createApp(App).mount(root);
+watchMockChanges();

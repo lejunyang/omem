@@ -78,3 +78,8 @@ export async function setStorageItemsAndVerify(
 function isPromiseLike<T>(value: unknown): value is Promise<T> {
   return Boolean(value) && typeof (value as Promise<T>).then === "function";
 }
+
+/** session 的标签页键随标签页一起删除，避免留下可以被旧标签页 id 命中的选择。 */
+export function removeStorageItem(area: Pick<chrome.storage.StorageArea, "remove">, key: string): Promise<void> {
+  return area.remove(key);
+}

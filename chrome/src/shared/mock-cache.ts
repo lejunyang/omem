@@ -18,25 +18,27 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+export function openMockDatabase() {
+  if (!database) {
+    const request = indexedDB.open("omem-mock", 2);
+    request.onupgradeneeded = () => {
+      for (const name of [...stores, "samples"]) {
+        if (request.result.objectStoreNames.contains(name)) continue;
+        const store = request.result.createObjectStore(name);
+        if (name === "samples") store.createIndex("recent", ["tab", "at"]);
+        if (name === "summaries") store.createIndex("hosts", "hostKeys", { multiEntry: true });
+      }
+    };
+    database = result(request).catch(error => { database = undefined; throw error; });
+  }
+  return database;
+}
+
 export class MockCache {
   readonly scope: string;
   constructor(scope: string) { this.scope = scope; }
 
   private range() { return IDBKeyRange.bound([this.scope], [this.scope, []], false, true); }
-
-  private open() {
-    if (!database) {
-      const request = indexedDB.open("omem-mock", 1);
-      request.onupgradeneeded = () => {
-        for (const name of stores) {
-          const store = request.result.createObjectStore(name);
-          if (name === "summaries") store.createIndex("hosts", "hostKeys", { multiEntry: true });
-        }
-      };
-      database = result(request).catch(error => { database = undefined; throw error; });
-    }
-    return database;
-  }
 
   /** 同一连接的网络响应和随后的缓存更新按序落地，跨面板、后台也一样。 */
   exclusive<T>(work: () => Promise<T>) {
@@ -44,11 +46,11 @@ export class MockCache {
   }
 
   private async read<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
-    return result((await this.open()).transaction(store).objectStore(store).get([this.scope, ...(Array.isArray(key) ? key : [key])]));
+    return result((await openMockDatabase()).transaction(store).objectStore(store).get([this.scope, ...(Array.isArray(key) ? key : [key])]));
   }
 
   private async write(update: (tx: IDBTransaction) => void) {
-    const tx = (await this.open()).transaction(stores, "readwrite");
+    const tx = (await openMockDatabase()).transaction(stores, "readwrite");
     const done = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
@@ -71,7 +73,7 @@ export class MockCache {
   async list(url: URL) {
     const parts = url.hostname.split(".");
     const hosts = [url.hostname, ...parts.slice(1).map((_, i) => "*." + parts.slice(i + 1).join("."))];
-    const index = (await this.open()).transaction("summaries").objectStore("summaries").index("hosts");
+    const index = (await openMockDatabase()).transaction("summaries").objectStore("summaries").index("hosts");
     const groups = await Promise.all(hosts.map(h => result<(MockSetSummary & { hostKeys: string[][] })[]>(index.getAll([this.scope, h]))));
     const sets = new Map<string, MockSetSummary>();
     for (const { hostKeys, ...set } of groups.flat()) if (matchesPage(set, url)) sets.set(set.id, set);
@@ -122,7 +124,7 @@ export class MockCache {
 
   async revisions(id: string): Promise<MockRevision[]> {
     // 只在本地集上使用，与宿主相同保留最近 50 版。
-    const history = (await this.open()).transaction("history").objectStore("history");
+    const history = (await openMockDatabase()).transaction("history").objectStore("history");
     const rows: HistoryEntry[] = await result(history.getAll(IDBKeyRange.bound([this.scope, id, 0], [this.scope, id, Infinity])));
     return rows.reverse().map(({ set, ...revision }) => revision);
   }
