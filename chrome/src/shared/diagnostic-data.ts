@@ -14,6 +14,19 @@ export function redactDiagnosticText(value: string): string {
     }).join("\n");
 }
 
+/**
+ * 浏览器自己去拿站点图标（/favicon.ico）失败不是页面的错，不算失败请求。
+ * 只认“根路径下的 favicon.ico、类型是图片或其他”：页面自己写的 <link rel="icon"> 指到别处的仍照记。
+ */
+export function isBrowserIconRequest(url: string, type: string): boolean {
+  if (type !== "image" && type !== "other") return false;
+  try {
+    return new URL(url).pathname === "/favicon.ico";
+  } catch {
+    return false;
+  }
+}
+
 const kinds = new Set(["error", "resource", "unhandledrejection", "console.error", "console.warn"]);
 
 /** 只拷贝协议字段。代码片段由后台从当前文档读取，页面 dump 里自带的片段直接忽略。 */

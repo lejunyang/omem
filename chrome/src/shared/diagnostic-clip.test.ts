@@ -46,3 +46,11 @@ describe("组装诊断 clip", () => {
     });
   });
 });
+
+describe("发给 omem 的诊断", () => {
+  it("失败请求上的页面地址只在扩展里用，发之前去掉", () => {
+    const withPage = { ...diagnostic, failedRequests: diagnostic.failedRequests.map((request) => ({ ...request, page: "https://example.com/cart" })) };
+    const clip = buildDiagnosticClip({ diagnostic: withPage }, { mode: "ask", space: "project", text: "" });
+    expect(clip.diagnostic?.failedRequests).toEqual(diagnostic.failedRequests);
+  });
+});
