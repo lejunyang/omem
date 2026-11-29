@@ -118,16 +118,16 @@ describe("webRequest 和 DevTools 记录的合并", () => {
   });
 
   it("钩子、webRequest、DevTools 六种到达顺序都只留一条，DevTools 正文优先", () => {
-    const web = request({ id: "w", status: 200, requestHeaders: { a: "1" } });
+    const web = request({ id: "w", status: 200, requestHeaders: { a: "1" }, requestBody: '{"from":"web"}' });
     const hook = request({ id: "h", source: "hook", responseBody: '{"from":"hook"}', responseMocked: true, status: 201 });
-    const dev = request({ id: "d", source: "devtools", responseBody: '{"from":"dev"}', status: 201 });
+    const dev = request({ id: "d", source: "devtools", responseBody: '{"from":"dev"}', requestBody: '{"from":"dev"}', status: 201 });
     for (const order of [[web, hook, dev], [web, dev, hook], [hook, web, dev], [hook, dev, web], [dev, web, hook], [dev, hook, web]]) {
       let merged = order[0];
       for (const incoming of order.slice(1)) {
         expect(findPartner([merged], incoming)).toBe(merged);
         merged = mergeRequests(merged, incoming);
       }
-      expect(merged).toMatchObject({ id: order[0].id, requestHeaders: { a: "1" }, responseBody: '{"from":"dev"}', source: "devtools", responseMocked: true });
+      expect(merged).toMatchObject({ id: order[0].id, requestHeaders: { a: "1" }, requestBody: '{"from":"dev"}', responseBody: '{"from":"dev"}', source: "devtools", responseMocked: true });
       for (const incoming of order) expect(findPartner([merged], incoming)).toBeUndefined();
     }
     for (const merged of [mergeRequests(web, hook), mergeRequests(hook, web)]) {
