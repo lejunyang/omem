@@ -1,6 +1,6 @@
 import type { SimulatorEnvironment } from "./simulator-environment";
 
-export const SIMULATOR_FRAME_NAME = "advanced-network-device-frame";
+export const SIMULATOR_FRAME_NAME = "omem-device-frame";
 
 export interface SimulatorFrameParams {
   environment: SimulatorEnvironment;

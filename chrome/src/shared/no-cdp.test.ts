@@ -86,7 +86,7 @@ describe("模拟器的 DNR 规则", () => {
     };
     expect(parseSimulatorFrameName(simulatorFrameName(params))).toEqual(params);
     expect(parseSimulatorFrameName(simulatorFrameName(null))).toBeNull();
-    expect(parseSimulatorFrameName("advanced-network-device-frame:{bad")).toBeNull();
+    expect(parseSimulatorFrameName("omem-device-frame:{bad")).toBeNull();
     expect(parseSimulatorFrameName("other")).toBeNull();
   });
 });

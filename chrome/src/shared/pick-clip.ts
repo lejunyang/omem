@@ -1,7 +1,7 @@
 import type { ElementContext, PageContext } from "./element-context";
 import { type PickDraftSegment, type PickRecord, refLabel } from "./pick";
 
-// 把拾取篮的输入框内容和引用到的记录整理成发给 omem 的一段 Markdown：
+// 把侧边栏「选择」页的输入框内容和引用到的记录整理成发给 omem 的一段 Markdown：
 // 正文在前（引用写成 [#3 标题]），后面逐条列出页面、截图位置、元素的位置 / 属性 / 文本 / 精简 HTML / 样式 / 间距。
 // 截图用 {{image:<key>}} 占位，由 omem 换成图片原件（服务端 sources/clips.ts）。
 
@@ -87,6 +87,6 @@ export function buildClip(segments: PickDraftSegment[], records: ClipRecord[]): 
   const sections = referenced.map((record, index) => recordSection(record, images[index].key));
   const text = [body, ...(sections.length ? ["---", "## 引用的记录", ...sections] : [])].filter(Boolean).join("\n\n");
   const firstLine = body.split("\n")[0].replace(/\[#\d+ [^\]]*\]/g, "").trim();
-  const title = (firstLine || (referenced[0] ? `${referenced[0].pageTitle || "网页"}：${referenced[0].title}` : "网页拾取")).slice(0, 60);
+  const title = (firstLine || (referenced[0] ? `${referenced[0].pageTitle || "网页"}：${referenced[0].title}` : "网页上选中的内容")).slice(0, 60);
   return { title, text, pageUrl: referenced[0]?.pageUrl ?? "", images };
 }

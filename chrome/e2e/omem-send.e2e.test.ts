@@ -8,7 +8,7 @@ declare module "vitest/browser" {
   }
 }
 
-test("连接真实的 omem，把拾取的元素存为原件、再问 omem", { timeout: 120_000 }, async () => {
+test("连接真实的 omem，把选中的元素存为原件、再问 omem", { timeout: 120_000 }, async () => {
   const result = await commands.runOmemSendScenario(window.location.origin);
   expect(result.connected).toBe(true);
   expect(result.userName).not.toBe("");

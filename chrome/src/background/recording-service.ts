@@ -20,7 +20,7 @@ import * as store from "../shared/recording-store";
 // 还没读回时到的 webRequest 事件先排队，读回后再处理。
 
 const RECORDER_FILE = "inject/recorder.js";
-// 和拾取共用 captureVisibleTab 每秒 2 次的上限：录制最多每 1.1 秒一张。
+// 和「选择」的截图共用 captureVisibleTab 每秒 2 次的上限：录制最多每 1.1 秒一张。
 const SHOT_INTERVAL_MS = 1100;
 const SHOT_DELAY_MS = 450;
 const MAX_SHOTS = 200;

@@ -148,7 +148,7 @@ export function startDemo(app: App, userId: string, input: { goal: string; conte
   const about = [c ? `关注「${c.name}」` : "", item ? `事项「${item.title}」` : ""].filter(Boolean).join("、");
   addEntry(app, t, "start", [
     `开始演示：${goal}。${about ? `（这次是${about}里的事。）` : ""}`,
-    "接下来我在浏览器里做一遍、指给你看（录制、拾取），飞书里我发的消息也算。演示期间先不用回，结束后我再让你整理。",
+    "接下来我在浏览器里做一遍、指给你看（录制，或者在页面上选中元素、截图），飞书里我发的消息也算。演示期间先不用回，结束后我再让你整理。",
   ].join("\n"), {}, demo.startedAt);
   return view(app, getThread(app, t.id));
 }
@@ -182,9 +182,9 @@ export function noteTarget(app: App, userId: string, conversationId: string | un
  */
 export function notePick(app: App, userId: string, conversationId: string, clip: { title: string; text: string; pageUrl: string }) {
   const t = noteTarget(app, userId, conversationId);
-  const title = clip.title.trim() || clip.text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页拾取";
-  const text = `我指给你看（拾取${clip.pageUrl ? `，${clip.pageUrl}` : ""}）：\n\n${clip.text}`;
-  if (t.channel === DEMO_CHANNEL && t.settings.demo) return addEntry(app, t, "pick", text, { title, ...(clip.pageUrl ? { pageUrl: clip.pageUrl } : {}), line: `拾取：${truncate(title, 50)}` });
+  const title = clip.title.trim() || clip.text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页上选中的内容";
+  const text = `我指给你看（页面上选中的内容${clip.pageUrl ? `，${clip.pageUrl}` : ""}）：\n\n${clip.text}`;
+  if (t.channel === DEMO_CHANNEL && t.settings.demo) return addEntry(app, t, "pick", text, { title, ...(clip.pageUrl ? { pageUrl: clip.pageUrl } : {}), line: `选中的内容：${truncate(title, 50)}` });
   return addMessage(app, t.id, "user", text, null, { clip: { title, pageUrl: clip.pageUrl } });
 }
 
@@ -289,7 +289,7 @@ export function organizeDemoText(app: App, d: DemoView, organize: Exclude<DemoOr
     head,
     lines.length
       ? `时间线（${lines.length} 条，按时间；每条的全文在这个会话里，用 read_conversation 读 ${d.id}）：\n${lines.join("\n")}`
-      : "这次没有记下录制、拾取或飞书消息：先问我刚才演示的是什么，或者让我补一段。",
+      : "这次没有记下录制、页面上选中的内容或飞书消息：先问我刚才演示的是什么，或者让我补一段。",
     `按技能 skill-from-demo 看这段演示：先复述你看到的做法，只问我每次会变的和怎么算做成，我回答后再保存。${what}看下来更像另一种（固定步骤 / 判断经验）时先跟我说。`,
   ].join("\n\n");
 }

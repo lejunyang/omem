@@ -2,7 +2,7 @@
 
 ## 目标
 
-在 DevTools「高级网络」中新增资源搜索能力，用于查找当前 tab 已加载静态资源中的特定内容。资源范围覆盖 HTML、JS、CSS、JSON、XML、source map 和其它文本资源，并支持解析前 bundle 内容与 source map 解析后的原始源码内容搜索。
+在 DevTools 的「omem」面板中新增资源搜索能力，用于查找当前 tab 已加载静态资源中的特定内容。资源范围覆盖 HTML、JS、CSS、JSON、XML、source map 和其它文本资源，并支持解析前 bundle 内容与 source map 解析后的原始源码内容搜索。
 
 ## Chrome 能力来源
 

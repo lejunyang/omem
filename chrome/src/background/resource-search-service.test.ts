@@ -84,7 +84,7 @@ describe("resource-search-service", () => {
 
     const service = createResourceSearchService({ attachDebugger, sendDebuggerCommand });
     const response = await service.handleMessage({
-      type: "advanced-network:resource-search-refresh",
+      type: "omem-resources:refresh",
       tabId,
       ignoredRules: []
     });
@@ -160,7 +160,7 @@ describe("resource-search-service", () => {
 
     const service = createResourceSearchService({ attachDebugger, sendDebuggerCommand });
     await service.handleMessage({
-      type: "advanced-network:resource-search-refresh",
+      type: "omem-resources:refresh",
       tabId: tabId + 1,
       ignoredRules: []
     });
@@ -186,7 +186,7 @@ describe("resource-search-service", () => {
     });
 
     const response = await service.handleMessage({
-      type: "advanced-network:resource-search-search",
+      type: "omem-resources:search",
       tabId: tabId + 1,
       options: {
         query: "service-needle",
@@ -231,7 +231,7 @@ describe("resource-search-service", () => {
 
     const service = createResourceSearchService({ attachDebugger, sendDebuggerCommand });
     const response = await service.handleMessage({
-      type: "advanced-network:resource-search-search",
+      type: "omem-resources:search",
       tabId: tabId + 2,
       options: {
         query: "vendor-service-needle",
@@ -281,7 +281,7 @@ describe("resource-search-service", () => {
 
     const service = createResourceSearchService({ attachDebugger, sendDebuggerCommand });
     await service.handleMessage({
-      type: "advanced-network:resource-search-refresh",
+      type: "omem-resources:refresh",
       tabId: tabId + 3,
       ignoredRules: []
     });

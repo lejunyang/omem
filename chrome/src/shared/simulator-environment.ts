@@ -10,7 +10,7 @@ export interface SimulatorEnvironment {
 // 该函数由 CDP 放到业务 iframe 的 MAIN world，必须自包含，不能依赖扩展的模块闭包。
 // 属性和单指事件模拟不是浏览器引擎模拟：CSS resolution、isTrusted 和 Safari 行为仍以真实浏览器为准。
 export function installSimulatorEnvironment(config: SimulatorEnvironment): void {
-  const marker = "__advancedNetworkSimulatorEnvironment";
+  const marker = "__omemSimulatorEnvironment";
   if (Object.prototype.hasOwnProperty.call(window, marker)) return;
   Object.defineProperty(window, marker, { value: true });
   const override = (object: object, key: string, value: unknown) => {

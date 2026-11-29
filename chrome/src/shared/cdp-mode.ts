@@ -2,7 +2,7 @@ import { getStorageItems, setStorageItems } from "./extension-storage";
 
 // 「CDP 增强」开关。默认关闭：chrome.debugger 一旦连接，Chrome 会在所有窗口顶部显示「已开始调试此浏览器」，
 // 扩展没有办法隐藏（只有启动参数 --silent-debugger-extension-api），所以默认走不连调试器的实现。
-export const CDP_MODE_STORAGE_KEY = "advancedNetwork.cdpMode";
+export const CDP_MODE_STORAGE_KEY = "omem.cdpMode";
 
 export type CdpMode = "off" | "on";
 
