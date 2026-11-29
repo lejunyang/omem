@@ -35,7 +35,7 @@ describe("默认不用 CDP", () => {
       xhrText: '{"source":"mock"} 200',
       mockedStatus: true
     });
-    expect(result.registered).toEqual(["omem-page-bridge", "omem-page-hook", "omem-simulator-env"]);
+    expect(result.registered).toEqual(["omem-diagnostic-bridge", "omem-page-bridge", "omem-page-hook", "omem-runtime-buffer", "omem-simulator-env"]);
   });
 });
 

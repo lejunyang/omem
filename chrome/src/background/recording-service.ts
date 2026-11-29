@@ -1,3 +1,4 @@
+import { captureVisible } from "./capture-visible.ts";
 import { createRecordingNetwork } from "./recording-network.ts";
 import { PAGE_HOOK_FILE, PAGE_BRIDGE_FILE } from "./page-hook-registration.ts";
 import { HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
@@ -143,7 +144,7 @@ export function createRecordingService() {
     if (wait > 3000) return;
     lastShot = Math.max(Date.now(), lastShot + SHOT_INTERVAL_MS);
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 72 });
+    const dataUrl = await captureVisible(tabId, tab.windowId, { format: "jpeg", quality: 72 }, tab.url);
     const blob = await shrink(dataUrl);
     // 截图期间这一步可能被删了
     const step = await store.getStep(stepId);

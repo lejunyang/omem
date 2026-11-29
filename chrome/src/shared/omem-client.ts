@@ -1,4 +1,5 @@
 import { type OmemConnection, resolveEndpoint } from "./connections";
+import type { ClipDiagnostic } from "./diagnostic-messages";
 
 // 扩展调 omem 的接口。扩展页面对已授权的主机发请求不受跨域限制；凭据一律是 Bearer om_ 令牌，
 // 不靠 cookie：omem 对带 cookie 的写请求要求同源（防 CSRF），扩展的请求过不了这一关。
@@ -126,6 +127,7 @@ export interface ClipRequest {
   /** false：只记进 conversationId 那个对话、不起一轮（演示中在页面上选中的内容，shared/demo.ts） */
   turn?: boolean;
   images: Array<{ key: string; title: string; data: string }>;
+  diagnostic?: ClipDiagnostic;
 }
 
 export type ClipResponse =
