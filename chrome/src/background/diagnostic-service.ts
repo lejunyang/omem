@@ -8,11 +8,10 @@ import { addSnippets } from "./diagnostic-snippets.ts";
 
 /** MAIN 只允许交回限长字符串。页面返回的对象、字段和片段均不作为扩展指令。 */
 function dumpBuffer() {
-  const buffer = (window as unknown as { __omemRuntimeBuffer?: { late: boolean; dump(): unknown } }).__omemRuntimeBuffer;
+  const buffer = (window as unknown as { __omemRuntimeBuffer?: { dump(): unknown } }).__omemRuntimeBuffer;
   if (!buffer) return null;
   const json = buffer.dump();
-  if (typeof json !== "string" || json.length > 2_000_000) return "";
-  return JSON.stringify({ late: buffer.late === true, errors: JSON.parse(json).errors });
+  return typeof json === "string" && json.length <= 2_000_000 ? json : "";
 }
 
 /** 在隔离世界枚举键名。某些页面禁了存储，照样能看该页的其余材料。 */

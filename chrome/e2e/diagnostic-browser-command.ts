@@ -10,6 +10,7 @@ export const runDiagnosticBufferScenario: BrowserCommand<[string]> = async (comm
   await page.route(url, route => route.fulfill({ contentType: "text/html", body: `
     <script>console.warn("first-script"); throw new Error("startup");</script>
     <script>Promise.reject(new Error("rejected"));</script>
+    <link rel="stylesheet" href="missing-diagnostic.css">
     <img src="missing-diagnostic.png"><script src="missing-diagnostic.js"></script>` }));
   await page.route("**/missing-diagnostic.*", route => route.fulfill({ status: 404, body: "" }));
   const key = DIAGNOSTIC_CONSOLE_STORAGE_KEY;
@@ -18,7 +19,7 @@ export const runDiagnosticBufferScenario: BrowserCommand<[string]> = async (comm
     await waitForRegistration(false);
     await page.goto(url);
     const read = () => JSON.parse(window.__omemRuntimeBuffer!.dump()).errors;
-    await page.waitForFunction(() => JSON.parse(window.__omemRuntimeBuffer!.dump()).errors.length >= 4);
+    await page.waitForFunction(() => JSON.parse(window.__omemRuntimeBuffer!.dump()).errors.length >= 5);
     const startup = await page.evaluate(read);
     const native = await page.evaluateHandle(() => console.warn);
     await worker.evaluate(key => chrome.storage.local.set({ [key]: true }), key);
@@ -31,7 +32,9 @@ export const runDiagnosticBufferScenario: BrowserCommand<[string]> = async (comm
       const cycle: Record<string, unknown> = { id: 42 };
       cycle.self = cycle;
       Object.defineProperty(cycle, "unsafe", { enumerable: true, get() { throw new Error("读取了 getter"); } });
-      console.warn(cycle, 10n, "x".repeat(4000));
+      const button = document.createElement("button");
+      button.textContent = "节点正文";
+      console.warn(button, new Error("参数中的异常"), cycle, 10n, "x".repeat(4000));
       return { late: window.__omemRuntimeBuffer!.late, raw: window.__omemRuntimeBuffer!.dump() };
     });
     // 新文档要在页面首个 console 调用前就完成包装。
