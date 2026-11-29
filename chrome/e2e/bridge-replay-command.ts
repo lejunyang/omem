@@ -48,14 +48,19 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
       if (mode === "login") await page.locator("#show").evaluate(el => el.setAttribute("onclick", `document.querySelector('#login').innerHTML='<input type="password" aria-label="密码">'`));
       steps = [fill, middle, read];
     }
-    if (mode.startsWith("pending")) steps = [fill, step("save", "click", { locator: { css: "#pending" }, expect: { request: { method: "POST", urlPattern: "^http://127\\.0\\.0\\.1:[0-9]+/write/pending$", status: 200 } } }), read];
+    if (mode.startsWith("pending")) {
+      await page.locator("#pending").evaluate(el => el.setAttribute("onclick", `window.write('pending').then(()=>{if(window.writes.length){const p=document.createElement('p');p.id='saved';p.textContent='保存完成';document.body.append(p)}})`));
+      steps = [fill, step("save", "click", { locator: { css: "#pending" }, expect: { appears: { css: "#saved" }, request: { method: "POST", urlPattern: "^http://127\\.0\\.0\\.1:[0-9]+/write/pending$", status: 200 } } }), read];
+    }
     if (["pause", "stop", "recovery"].includes(mode)) steps = [step("saved", "click", { locator: { css: "#allow" }, expect: { request: { method: "POST", urlPattern: "/write/allow$", status: 200 } } }),
       step("wait", "wait_for", { locator: { css: "#resume-target" } }), read];
     const task = fixture.task("replay", tabId, { site: "127.0.0.1", from: steps[0]!.id, startStep: mode === "complete" ? 2 : 1,
-      totalSteps: steps.length + (mode === "complete" ? 1 : 0), steps }); task.skill = "order-save";
+      totalSteps: steps.length + (mode === "complete" ? 1 : 0), steps }, mode === "pending-allow" ? 60_000 : 20_000); task.skill = "order-save";
     if (mode.startsWith("pending")) {
       await until(() => fixture.asks.size > 0);
       const askId = [...fixture.asks.keys()][0]!;
+      // 默认单步期限为 15 秒；模拟本人 20 秒后才看到卡片，原请求仍须挂住。
+      if (mode === "pending-allow") await new Promise(resolve => setTimeout(resolve, 20_000));
       assert.equal(fixture.results.has(task.taskId), false, "等待审批不能当成最终失败");
       assert.equal(fixture.writes.length, 0);
       const input = fixture.asks.get(askId)!.input;
@@ -63,7 +68,7 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
       assert.equal("skill" in input, false, "扩展不自报技能授权");
       assert.ok(String((input.progress as { text: string }).text).includes("项目 A"));
       const shown = (await state()).tasks.find(t => t.taskId === task.taskId)!;
-      assert.equal(shown.skill, "order-save"); assert.equal(shown.scene?.reason, "pending");
+      assert.equal(shown.skill, "order-save"); assert.equal(shown.phase, "pending"); assert.equal(shown.scene?.reason, "pending");
       const answer = await ext.evaluate(m => chrome.runtime.sendMessage(m), { type: "omem-bridge:answer", askId, approved: mode === "pending-allow", choice: 0 });
       assert.equal(answer.ok, true, JSON.stringify(answer));
     }
