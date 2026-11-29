@@ -43,6 +43,25 @@ describe("provider queue policy", () => {
     } finally { app.db.close(); }
   }, 30_000);
 
+  it("moves queued coding directly to its fallback without retrying the original session", async () => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const queued = fake("queued"), spare = fake("spare", false);
+    const log = resolve(app.home, "coding-queue-prompts.jsonl");
+    queued.env.FAKE_PROMPT_LOG = log;
+    app.config.agents.profiles = [queued, spare];
+    app.config.agents.default = queued.id;
+    app.config.agents.fallback = [{ profile: spare.id }];
+    app.config.agents.tiers = { standard: { profile: queued.id }, strong: { profile: spare.id } };
+    app.config.agents.queue = [{ profile: queued.id, maxPosition: 2, dailyAfter: 3 }];
+    try {
+      const result = await runRole(app, { role: "coder", spaceId: "personal", runId: null, task: "继续本轮",
+        codingRecovery: { freshTask: () => "已有进展", onSession() {} } });
+      expect(result.profileId).toBe(spare.id);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(queueReport(app)[0].abandonedToday).toBe(1);
+    } finally { app.db.close(); }
+  }, 30_000);
+
   it("uses the global budget when absent, and a configured wait can exceed it", async () => {
     const app = testApp();
     try {

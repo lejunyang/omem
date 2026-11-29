@@ -1356,7 +1356,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         // stream cut off): another one takes over even midway, told what this attempt already wrote.
         const down = !busy && isBackendDown(e);
         const resumeLost = !!requestedSession && !attemptSession && e instanceof Error && /(?:session|thread|会话).*(?:not found|does not exist|no rollout|missing|不存在|找不到)|no (?:session|thread|rollout)/i.test(e.message);
-        if (coding && !retry && !input.signal?.aborted && (down || resumeLost || (busy && !!(attemptSession || requestedSession)))) {
+        if (coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
           emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
           i--;
