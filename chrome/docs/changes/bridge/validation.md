@@ -1,5 +1,15 @@
 # 验证记录
 
+## HTTP、任务重发和回归等待边界（2026-11-30）
+
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/command-gate.test.ts test/http-gate.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：20 文件、250 项通过，零失败、零跳过，140.49 秒。
+- **扩展检查**：同步 main 后 `pnpm --filter omem-chrome run check`：类型、83 文件 604 项单测及构建通过，零失败、零跳过。构建与浏览器测试串行，避免同时改动 dist。
+- **HTTP 与失败回传**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge-initialize.e2e.test.ts`：2 文件 7 项通过。非回环 HTTP 页实际缺少 randomUUID，判定拒绝和登记前内部错误均停下当前步骤；子文档错误也保留。读取与 fetch 的敏感值按录制规则遮盖。
+- **同步后定向浏览器**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge-observer.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/record.e2e.test.ts`：4 文件 7 项通过，零失败、零跳过，35.05 秒。覆盖 Mock 列表 404 的明确复现、隔离后的本地集、录制正文与恢复，以及观察钩子的先注册后升级。
+- **任务与字段**：假客户端覆盖 poll 回复发出后被对端中止，确认前按原 id 重发；扩展单测覆盖运行中去重、已完成结果重交和独立在场上报。任务候选、发起来源与 30 秒结束现场可读；被遮盖的字段、其子路径和包含它的父对象转单次审批，数组其他元素与普通字段仍按规则匹配。
+- **等待边界**：审批超时先等原任务 pending，再让假服务令审批过期；观察入口先等注册完成。Mock 本地集用例先复现残留假连接的列表 404，建集和使用期间隔离连接，结束恢复。回放动作完成后的预期截止归 expectation；动作执行超时仍归 timeout，两种超时由单测分别验证。
+- **待完成**：整套连续三次验证等待连接变更判定和通道测试隔离补项合入；此前中断的整套不计入结果。真实账号、日常 Chrome、Windows 真机未验，根目录全量测试按交办要求未跑。
+
 ## 回放等待审批与单步期限（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、78 文件 566 项单测及构建通过，零失败、零跳过。
