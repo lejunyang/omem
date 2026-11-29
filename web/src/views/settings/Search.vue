@@ -131,7 +131,7 @@ function removeCompare(i: number) {
     </SetCard>
 
     <SetCard v-if="config.memory" id="set-memory-quality" title="记忆质量" :keys="['memory', 'notes']">
-      <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述原件、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后每小时由复核模型逐条保留、改写或撤回；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
+      <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述原件、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后由复核模型逐条保留、改写或撤回（每小时看一次，一个空间攒够一批或等满一段时间才复核，在“定时任务 → 复核新记忆”里改）；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
       <SetRow label="复核新记忆" hint="只有复核保留或本人写的经验、偏好才会放进每次运行的提示里">
         <UiCheckbox :model-value="config.memory.review.enabled" switch aria-label="复核新记忆" @change="(v) => saveReview({ enabled: v })" />
       </SetRow>
@@ -143,7 +143,7 @@ function removeCompare(i: number) {
         </div>
       </SetRow>
       <SetRow label="复核原件标注">
-        <template #hint><HelpText>Agent 给原件加的标注先按一半的分量起作用；每小时由另一个模型对照原文和依据复核一批，保留的按八成分量起作用，撤回的不再起作用，拿不准的留给你；只有你自己确认的“有误”“不检索”才会把段落从检索结果里拿掉。复核用的模型在 Agent 页给 note-reviewer 选，最好和写标注的不是同一个。</HelpText></template>
+        <template #hint><HelpText>Agent 给原件加的标注先按一半的分量起作用；攒够一批（或等满一段时间，在“定时任务 → 复核原件标注”里改）由另一个模型对照原文和依据复核，保留的按八成分量起作用，撤回的不再起作用，拿不准的留给你；只有你自己确认的“有误”“不检索”才会把段落从检索结果里拿掉。复核用的模型在 Agent 页给 note-reviewer 选，最好和写标注的不是同一个。</HelpText></template>
         <UiCheckbox :model-value="config.notes.review.enabled" switch aria-label="复核原件标注" @change="(v) => saveNoteReview({ enabled: v })" />
       </SetRow>
       <SetRow label="每批标注数" hint="1–100" :off="!config.notes.review.enabled">

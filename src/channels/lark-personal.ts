@@ -317,7 +317,7 @@ export async function captureChatNow(app: App, chatId: string, name: string) {
   const chat: LarkChat = { chatId, name, mode: seen?.chat_mode || "group", kind: (seen?.kind as ChatKind) || "group", muted: !!seen?.muted };
   const touched = new Map<string, Set<string>>();
   const n = await captureChat(app, chat, { endMs: Date.now(), touched, owner: await ownerOpenId() });
-  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "规则：优先采集的群");
+  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "规则：优先采集的群", { soon: true });
   return n;
 }
 

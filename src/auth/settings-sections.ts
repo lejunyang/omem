@@ -19,7 +19,7 @@ export const settingSections = {
   lark: "channels", telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
-  workState: "assistant", media: "knowledge", onebot: "channels",
+  workState: "assistant", media: "knowledge", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {

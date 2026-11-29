@@ -7,6 +7,7 @@ import { labelReplies, replyLine } from "./reply-outcomes.ts";
 import { releaseLater } from "../core/notify.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../core/notify-outcome.ts";
 import { canWrite, OWNER, scopeFor, userName } from "../core/users.ts";
+import { firedBySchedule } from "../core/run-trigger.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../sources/attention.ts";
 import { can } from "../auth/permissions.ts";
 import { sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
@@ -118,7 +119,7 @@ async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: str
         if (e.type === "tool") acted = true;
         ctx.event(e.type, e);
       },
-      reuseSession: ["heartbeat", "ingest", "dreamer", "brief", "curator", "tutor", "wiki-writer", "wiki-linter"].includes(role),
+      reuseSession: ["heartbeat", "ingest", "dreamer", "brief", "curator", "tutor", "wiki-writer", "wiki-linter", "memory-reviewer", "note-reviewer", "memory-organizer"].includes(role),
     });
   const started = Date.now();
   let r;
@@ -551,9 +552,30 @@ function markIngestedTo(app: App, id: string) {
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
 }
 
-export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "") {
+/**
+ * How much of an appended chat is not read yet, from line `start` on: few short lines (a “好的”, a
+ * “收到”) wait to be read with what follows (config `ingest`), more is read soon.
+ */
+function chatBacklogSmall(app: App, id: string, start: number) {
+  const cfg = app.config.ingest;
+  const lines = sourceLineCount(app, id) - start + 1;
+  if (lines >= cfg.chatLines) return false;
+  const text = one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "";
+  // The last `lines` lines, counted back from the end: a long chat is not split whole on every message.
+  let pos = text.length;
+  for (let i = 0; i < lines && pos >= 0; i++) pos = text.lastIndexOf("\n", pos - 1);
+  return text.length - (pos + 1) < cfg.chatChars;
+}
+
+/**
+ * Queue the understanding of new material. `soon`: read within half a minute even when it is a few
+ * lines of a chat (someone asked for this chat now, as a rule's “capture”).
+ */
+export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean } = {}) {
   const groups = new Map<string, string[]>();
   const startOf = new Map<string, number>();
+  // Chats whose few short new lines may wait `chatWaitMinutes` for more instead of starting a run each.
+  const chats = new Set<string>();
   for (const id of new Set(sourceIds)) {
     const s = getSource(app, id);
     // Material marked “only searchable” or “ignore” is not digested.
@@ -577,7 +599,9 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       // Nothing after what a run already read: the other capture path saw the same messages.
       if (done && done >= sourceLineCount(app, id)) continue;
       // From where the last run stopped, not from the last append: lines appended in between are not lost.
-      startOf.set(id, done ? done + 1 : (s.meta.appendedFrom as number));
+      const start = done ? done + 1 : (s.meta.appendedFrom as number);
+      startOf.set(id, start);
+      if (s.kind === "chat" && !opts.soon) chats.add(id);
     } else startOf.set(id, 1);
     groups.set(s.spaceId, [...(groups.get(s.spaceId) ?? []), id]);
   }
@@ -587,12 +611,14 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       // A source already in a waiting run joins it whatever the note says (the two capture paths
       // word theirs differently); otherwise merge only into waiting work with the same instructions.
       // Running inputs are immutable; later material waits in the space's lane. Bound each Agent task to 40 sources.
-      const pending = all<{ id: string }>(app.db,
-        "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and user_id is null order by created_at,rowid", space)
-        .map(r => getRun(app, r.id));
+      const due = new Map<string, string | null>();
+      const pending = all<{ id: string; not_before: string | null }>(app.db,
+        "select id, not_before from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and user_id is null order by created_at,rowid", space)
+        .map(r => (due.set(r.id, r.not_before), getRun(app, r.id)));
       const sameNote = (r: { input: Record<string, unknown> }) => String(r.input.note ?? "") === note;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
+        const soon = new Date(Date.now() + 30_000).toISOString();
         let r = pending.find(r => (r.input.sourceIds as string[]).includes(id))
           ?? pending.find(r => sameNote(r) && (r.input.sourceIds as string[]).length < 40);
         if (r) {
@@ -601,12 +627,20 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
           // Legacy runs have no captured range: read from the beginning rather than lose material.
           const previous = (r.input.sourceIds as string[]).includes(id) ? starts[id] ?? 1 : start;
           starts[id] = Math.min(previous, start);
+          // Counted from the earliest line the batch reads: lines that came while it waited add up.
+          const small = chats.has(id) && chatBacklogSmall(app, id, starts[id]);
           const input = { ...r.input, sourceIds: merged, sourceStarts: starts };
-          updateQueuedRun(app, r.id, { input, title: `整理新材料（${merged.length}）` });
+          // A few more chat lines never hurry a waiting batch; enough of them, or a document, brings a long wait forward.
+          const was = due.get(r.id);
+          const sooner = !small && !!was && Date.parse(was) > Date.parse(soon);
+          updateQueuedRun(app, r.id, { input, title: `整理新材料（${merged.length}）`, ...(sooner ? { notBefore: soon } : {}) });
           r.input = input;
+          if (sooner) due.set(r.id, soon);
         } else {
-          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: new Date(Date.now() + 30_000).toISOString(),
+          const notBefore = chats.has(id) && chatBacklogSmall(app, id, start) ? new Date(Date.now() + app.config.ingest.chatWaitMinutes * 60_000).toISOString() : soon;
+          r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore,
             title: "整理新材料（1）", input: { sourceIds: [id], sourceStarts: { [id]: start }, note } });
+          due.set(r.id, notBefore);
           pending.push(r);
         }
         first ??= r;
@@ -794,12 +828,27 @@ registerHandler("ingest-shadow", async (ctx) => {
 
 // ------------------------------------------------------------- source note review
 
+/**
+ * Whether a space's hourly review is due: `minBatch` waiting, or some waiting and `maxWaitHours` since
+ * its last finished review (never reviewed: since the oldest waiting one). A review a few records at a
+ * time starts the reviewer each hour for little. “Run now” on the settings page does not wait.
+ */
+function reviewDue(app: App, kind: string, spaceId: string, n: number, oldest: string | null, cfg: { minBatch: number; maxWaitHours: number }) {
+  if (n <= 0) return false;
+  if (n >= cfg.minBatch || !firedBySchedule()) return true;
+  const last = one<{ at: string | null }>(app.db, "select max(coalesce(finished_at, created_at)) at from runs where kind = ? and space_id = ? and status = 'done'", kind, spaceId)?.at ?? oldest;
+  return !last || Date.now() - Date.parse(last) >= cfg.maxWaitHours * 3600_000;
+}
+
 export function scheduleNoteReview(app: App) {
-  if (!app.config.notes.review.enabled) return [];
+  const cfg = app.config.notes.review;
+  if (!cfg.enabled) return [];
   if (one(app.db, "select 1 from runs where kind = 'note-review' and status in ('queued','running') limit 1")) return [];
-  const spaces = all<{ space_id: string; n: number }>(app.db, `select s.space_id, count(*) n from source_notes n join sources s on s.id = n.source_id
+  const spaces = all<{ space_id: string; n: number; oldest: string }>(app.db, `select s.space_id, count(*) n, min(n.created_at) oldest from source_notes n join sources s on s.id = n.source_id
     where n.by != 'owner' and n.status = 'pending' and n.reviewed_at is null and n.stale_at is null and s.deleted_at is null group by s.space_id`);
-  return spaces.map((s) => createRun(app, { kind: "note-review", spaceId: s.space_id, title: `复核原件标注（${s.n}）` }));
+  return spaces
+    .filter((s) => reviewDue(app, "note-review", s.space_id, s.n, s.oldest, cfg))
+    .map((s) => createRun(app, { kind: "note-review", spaceId: s.space_id, title: `复核原件标注（${s.n}）` }));
 }
 
 registerHandler("note-review", async (ctx) => {
@@ -810,7 +859,7 @@ registerHandler("note-review", async (ctx) => {
   const task = [`空间 ${spaceId} 待复核的 ${notes.length} 条原件标注：`, ...notes.map((n) =>
     `## 标注 ${n.id} · ${NOTE_LABELS[n.kind]}\n原件：${n.title}（${n.sourceId}）\n行号：${n.lineStart === null ? "整份" : `L${n.lineStart}-L${n.lineEnd ?? n.lineStart}`}\n原文：${n.passage}\n标注：${n.note}\nref：${n.ref ?? "（无）"}`)].join("\n\n");
   const r = await runRole(app, { role: "note-reviewer", spaceId, spaces: [spaceId], ownAI: true, task, runId: ctx.run.id,
-    signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), reuseSession: true });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   // An omitted verdict stays eligible for a later batch.
   return { reviewed: notes.filter((n) => one(app.db, "select 1 from source_notes where id = ? and reviewed_at is not null", n.id)).length, summary: r.text.trim() };
@@ -823,11 +872,18 @@ export function scheduleMemoryReview(app: App) {
   const cfg = app.config.memory.review;
   if (!cfg.enabled) return [];
   if (listRuns(app, { kind: "memory-review", status: "queued" }).length || listRuns(app, { kind: "memory-review", status: "running" }).length) return [];
-  const spaces = new Map<string, number>();
-  for (const r of spacesWithUnreviewed(app)) spaces.set(r.space_id, r.n);
-  for (const r of all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id is not null group by space_id"))
-    spaces.set(r.space_id, (spaces.get(r.space_id) ?? 0) + r.n);
-  return [...spaces].map(([spaceId, n]) => createRun(app, { kind: "memory-review", spaceId, title: `复核新记忆（${n}）` }));
+  const spaces = new Map<string, { n: number; oldest: string | null }>();
+  const add = (space: string, n: number, oldest: string | null) => {
+    const had = spaces.get(space);
+    spaces.set(space, { n: (had?.n ?? 0) + n, oldest: [had?.oldest, oldest].filter((x): x is string => !!x).sort()[0] ?? null });
+  };
+  for (const r of spacesWithUnreviewed(app))
+    add(r.space_id, r.n, one<{ at: string | null }>(app.db, "select min(created_at) at from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and space_id = ?", r.space_id)?.at ?? null);
+  for (const r of all<{ space_id: string; n: number; oldest: string | null }>(app.db, "select space_id, count(*) n, min(at) oldest from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id is not null group by space_id"))
+    add(r.space_id, r.n, r.oldest);
+  return [...spaces]
+    .filter(([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg))
+    .map(([spaceId, s]) => createRun(app, { kind: "memory-review", spaceId, title: `复核新记忆（${s.n}）` }));
 }
 
 registerHandler("memory-review", async (ctx) => {
@@ -883,6 +939,7 @@ registerHandler("memory-review", async (ctx) => {
     profileId: cfg.profile,
     model: cfg.model,
     effort: cfg.effort,
+    reuseSession: true,
   });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   // Whatever the reviewer left without a verdict is not picked up again and again.
@@ -1412,6 +1469,8 @@ export function dreamStockBatch(app: App, since: string, limit = DREAM_STOCK_BAT
 registerHandler("dream", async (ctx) => {
   const app = ctx.app;
   const since = dreamSince(app);
+  // Recorded only when it really looks: what comes meanwhile is still after it, and a skipped night keeps collecting.
+  const startedAt = now();
   const mems = all<{ id: string; space_id: string; kind: string; subject: string; content: string; status: string }>(
     app.db,
     "select id, space_id, kind, subject, content, status from memories where updated_at > ? order by updated_at desc limit 80",
@@ -1430,12 +1489,22 @@ registerHandler("dream", async (ctx) => {
     "select id, conversation_id, text, created_at from messages where role = 'user' and created_at > ? order by created_at desc limit 60",
     since,
   ).reverse();
-  run(app.db, "insert into kv(key,value) values('dream_at', ?) on conflict(key) do update set value = excluded.value", now());
-  const candidates = relationCandidates(app);
   const gaps = shortcomings(app, { since });
   const merge = digestMergeText(app);
   const dreamUser = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
   const consolidate = dreamFolders(app, scopeFor(app, dreamUser, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null));
+  // Older memories, space candidates and the 关注's material are no reason on their own to wake the
+  // dreamer: on a day nothing new happened it is not started, and the walk through the store stays put.
+  const pressing = hasShortcomings(gaps) || !!merge || consolidate.length > 0;
+  if (!mems.length && !items.length && !said.length && !pressing) return { quiet: true, summary: "自上次整理以来没有新的记忆、事项或对话" };
+  // The nightly firing waits for enough new to be worth a look, up to `maxWaitDays`; by hand it looks now.
+  const gate = app.config.dream.gate;
+  const scheduled = ctx.run.trigger?.via === "schedule" && !ctx.run.input.manual;
+  const overdue = Date.now() - Date.parse(since) >= gate.maxWaitDays * 86400_000;
+  if (scheduled && !overdue && !pressing && mems.length < gate.minMemories && said.length < gate.minSaid)
+    return { quiet: true, summary: `自上次整理（${localStamp(since, app.config.timezone)}）以来变化不多：${mems.length} 条记忆、${items.length} 个事项、本人说了 ${said.length} 句，攒到 ${gate.minMemories} 条记忆或 ${gate.minSaid} 句话、或满 ${gate.maxWaitDays} 天再整理` };
+  run(app.db, "insert into kv(key,value) values('dream_at', ?) on conflict(key) do update set value = excluded.value", startedAt);
+  const candidates = relationCandidates(app);
   // Nightly replay's evidence: memories that helped (keep them when merging), digest-written experience that misleads.
   const replayed = replayDreamText(app, mems.map((m) => m.id));
   const pairs = sameTopicPairs(app, mems.filter((m) => m.status === "active").map((m) => m.id));
@@ -1447,7 +1516,6 @@ registerHandler("dream", async (ctx) => {
   // material for proposals to the owner, read against what the owner works on these weeks.
   const { workStateBrief } = await import("./work-state.ts");
   const proactive = (await import("./proactive.ts")).dreamMaterial(app, since, workStateBrief(app, 1500));
-  if (!mems.length && !items.length && !said.length && !candidates.length && !hasShortcomings(gaps) && !merge && !stockPairs.length && !consolidate.length && !proactive.has) return { quiet: true, summary: "自上次整理以来没有新的记忆、事项或对话" };
   const relations = listSpaces(app).flatMap((s) => relatedSpaces(app, s.id).filter((r) => s.id < r.space).map((r) => `- ${s.id} ↔ ${r.space}${r.note ? `：${r.note}` : ""}`));
   const task = [
     `上次整理：${since}`,
