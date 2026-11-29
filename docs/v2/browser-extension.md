@@ -139,7 +139,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch`（每项各写一个完整名字）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
-| GET watch | 无参数 | `{revision,watch:[{host,methods}],excludedHosts,siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。excludedHosts 固定排除三个飞书公共后缀及租户主机，匹配主机本身和子域。租户主机优先取 `lark.knowledge.origin`。留空时，按更新时间取最近 500 篇仍在库的 HTTPS 飞书 wiki 或 docx 文档，选其中最常见的来源地址。没有匹配文档时只排除公共后缀。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
+| GET watch | 无参数 | `{revision,watch:[{host,methods}],excludedHosts,siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。excludedHosts 固定排除三个飞书公共后缀及租户主机，匹配主机本身和子域。租户主机优先取 `lark.knowledge.origin`。留空时，从飞书已采集且仍在库的文档中列出所有非公共主机，每个主机只列一次。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`，供助手看到挂起位置和已完成步骤。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
@@ -268,7 +268,7 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 
 ### 其余的边界
 
-- **飞书网页不在范围里**：租户的飞书域名在 omem 这边固定拒绝写请求和操作，本人加进名单也一样。以本人身份发消息、发邮件、发日程邀请的路径不因为这一期变多（根目录 `AGENTS.md`「渠道」）。
+- **飞书网页不在范围里**：宿主按 watch 的 excludedHosts 拒绝租户页面上的操作、同源请求，以及来自或发往这些主机的写请求。本人把站点加入名单或设置放行规则后也一样。以本人身份发消息、发邮件、发日程邀请的路径不因为这一期变多（根目录 `AGENTS.md`「渠道」）。
 - **交回前遮盖**：响应和页面内容在扩展里按录制的规则遮一遍再交给 omem，cookie、令牌不出浏览器。
 - **留痕**：每次借用写 `audit_events`（哪次运行、哪个浏览器、方法、主机、路径、判定），「操作」页留最近的记录。
 
