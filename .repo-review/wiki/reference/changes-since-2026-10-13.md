@@ -1,3 +1,7 @@
+## DevTools 和录制同时开启时保留补丁响应（2026-11-29）
+
+`chrome/src/shared/recording.ts` 合并同一请求时优先保留页面收到的 Mock 正文、来源和截断标记。普通请求仍优先采用 HAR 正文。
+
 ## Chrome 扩展可在保存前试用提议新增的场景和变体（2026-11-29）
 
 从 `chrome/src/background/mock-tab-service.ts` 读本标签页的集。试用时，场景列表、详情、选择校验和请求编译都读取提议内容。预留集可以直接试，结束后恢复原组合。两条执行路径见 `chrome/e2e/mock-trial.e2e.test.ts`。

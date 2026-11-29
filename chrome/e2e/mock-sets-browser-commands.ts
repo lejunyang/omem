@@ -62,7 +62,13 @@ const runMockSets: BrowserCommand<[boolean], string[]> = async (ctx, cdp) => {
     await page.evaluate(async () => (await fetch("/api/real")).text());
     results.push(await items());
     await override("patch");
-    results.push(await items());
+    const patchAt = Date.now();
+    results.push(await page.evaluate(async () => (await fetch("/api/items?case=har")).text()));
+    // 面板从 HAR 读到补丁前的正文，用它实际发送的消息补交同一请求。
+    await ext.evaluate(async ({ tabId, url, at }) => chrome.runtime.sendMessage({ type: "omem-record:har", tabId, entries: [{
+      id: "har-patch", tabId, at, method: "GET", url, type: "Fetch", source: "devtools",
+      responseBody: '{"real":true,"n":2}', status: 200,
+    }] }), { tabId, url: new URL("/api/items?case=har", url).href, at: patchAt });
     const plain = await page.evaluate(async () => (await fetch("/api/items?plain")).text());
     const broken = await page.evaluate(() => fetch("/api/items?broken").then(() => false, () => true));
     if (plain !== "upstream text" || !broken) throw new Error("补丁失败改变了原始响应或错误");
@@ -107,7 +113,11 @@ const runMockSets: BrowserCommand<[boolean], string[]> = async (ctx, cdp) => {
     } finally { await replay.close(); }
     const samples = await command("samples");
     if (!samples.some((s: {path: string}) => s.path === "/api/real") || samples.some((s: {responseBody?: string}) => s.responseBody === "[]") || !(await command("hits")).length) throw new Error("未收到样本或命中记录");
-    const records = await readStore(ext, "requests") as { responseMocked?: boolean; responseBody?: string }[];
+    const records = await readStore(ext, "requests") as { url: string; source: string; partners?: { devtools?: string }; responseMocked?: boolean; responseBody?: string }[];
+    const patched = records.filter(r => r.url.endsWith("/api/items?case=har"));
+    if (patched.length !== 1 || patched[0].partners?.devtools !== "har-patch" || patched[0].source !== "hook" || !patched[0].responseMocked || patched[0].responseBody !== results[1]) {
+      throw new Error("录制和页面收到的补丁结果不一致 " + JSON.stringify(patched));
+    }
     if (!records.some(r => r.responseMocked && r.responseBody === "[]")) throw new Error("录制缺少页面看到的 Mock 正文");
     await change({ kind: "enabled", value: false });
     results.push(await items());
