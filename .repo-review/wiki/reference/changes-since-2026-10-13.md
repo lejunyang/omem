@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## Mock 内容增加状态名称和维度登录态档案（2026-11-30）
+
+从 `src/mocks/schema.ts` 和 `skills/omem/references/mock-content.schema.json` 读起。流程每个状态可带 `label`，维度每个取值可带 `loginProfile`，均为可选的 1–200 字符名称；后者与场景的同名字段同义。旧内容仍合法，宿主只保存登录态档案名。第八节与 Mock 工具说明同步；schema 一致性和现有扩展编译兼容见 `test/mocks-schema.test.ts`、`test/mocks-chrome-contract.test.ts`。
+
+
 ## Mock 助手切换新对话，提议按对话关联（2026-11-30）
 
 从 `src/mocks/assist.ts` 和 `proposals.ts` 读起。`POST /api/mocks/assist` 支持 `fresh:true` 新建个人当前对话，默认续接新的；旧对话保留，其他成员不受影响。提议的 `conversationId` 返回到列表、预览、接受/拒绝结果、工具返回和 `changed/mock-proposal` 事件；独立工作会话按最多 32 层父链归到原 Mock 对话。扩展用对话 id 对，不要用实际提议运行的 `runId`。
