@@ -4223,16 +4223,11 @@ def({
       run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='proposed', suggested=? where source_id=?", a.hash, a.reason, JSON.stringify([target]), s.id);
       return `已记下建议归到 ${target}；自动移动已关闭，等本人在归档规则页“从个人空间归位”里确认。`;
     }
-    if (!kept && member) {
-      // Not shown to a team beyond what Feishu itself would show them.
-      const view = await homing.teamMayView(ctx.app, s.id, target, member);
-      if (!view.ok) {
-        run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='unsure', suggested=? where source_id=?", a.hash, `${a.reason}（没有归到 ${target}：${view.why}）`.slice(0, 500), JSON.stringify([target]), s.id);
-        return `没有归过去：${view.why}。留在 ${s.spaceId}；空间 ${target} 打开“按来源权限过滤”后，或大家在飞书里都能看这篇时，再有新旁证会重新判断。`;
-      }
-    }
-    const detail = kept ? {} : { ...(archiveEvidence(ctx.app, s.id) as Record<string, unknown>), ...(member ? { member } : {}) };
+    // Filed, a member's document is the team's to read; one whose member asked for it keeps Feishu's own permission as its property.
+    const byAccess = !kept && !!member && homing.memberHomingByAccess(ctx.app, member);
+    const detail = kept ? {} : { ...(archiveEvidence(ctx.app, s.id) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}) };
     moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
+    if (byAccess) run(ctx.app.db, "update sources set visibility = 'lark-access' where id = ? and visibility = 'space'", s.id);
     // Who brought it in keeps being counted among those who have seen it.
     if (!kept && member) run(ctx.app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'captured',?) on conflict(source_id,user_id) do nothing", s.id, member, now());
     if (kept) {
@@ -4240,7 +4235,7 @@ def({
       run(ctx.app.db, "update source_routes set verdict=?, suggested=? where source_id=?", verdict, JSON.stringify(candidates), s.id);
       return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。` : `留在 ${s.spaceId}；有新旁证时会再判断。`;
     }
-    return `已归档到 ${target}；原件 ID ${s.id} 保持不变。`;
+    return `已归档到 ${target}；原件 ID ${s.id} 保持不变。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}`;
   },
 });
 

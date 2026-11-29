@@ -67,8 +67,8 @@ export async function citationReach(app: App, spaceId: string, viewer: string = 
       // Missing and deleted originals are the Wiki check's other finding (a dead citation).
       if (s.deleted_at) continue;
       const sp = spaceOf(s.space_id);
-      // Only a source with its own visibility (restricted, or under a Feishu permission filter) is asked per person.
-      const own = s.visibility === "restricted" || sp.perDoc;
+      // Only a source with its own visibility (restricted, or under a Feishu permission filter — its space's or its own) is asked per person.
+      const own = s.visibility === "restricted" || s.visibility === "lark-access" || sp.perDoc;
       const seen = (u: string) => (own ? sourceVisible(app, u, s.id) : !sp.denied.has(u));
       const blocked: string[] = [];
       const unknown: string[] = [];

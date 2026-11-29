@@ -132,7 +132,7 @@ async function rejudge() {
         <UiCheckbox :model-value="data.settings.autoMove" switch @change="(v: boolean) => saveSettings({ autoMove: v })">AI 判断属于业务空间时直接移过去</UiCheckbox>
         <span class="muted small">关掉后 AI 的判断放进下面“等你定”。</span>
         <UiCheckbox :model-value="data.settings.members !== false" switch :disabled="!data.settings.autoMove" @change="(v: boolean) => saveSettings({ members: v })">成员读到的团队文档也归入团队空间</UiCheckbox>
-        <span class="muted small">成员在团队空间是“编辑”时自动生效，成员可以在账号页关掉自己的。只移飞书文档，并且要空间开了“飞书文档按各人的飞书权限显示”，或能读空间的人在飞书里都能看这篇。</span>
+        <span class="muted small">成员在团队空间是“编辑”时自动生效，成员可以在账号页关掉自己的。只移飞书文档；移过去后能读空间的人都能看，成员也可以在账号页选只给飞书里有权限的人看。</span>
         <UiSelect :model-value="String(data.settings.nightly)" :options="BUDGETS" width="min(100%, 320px)" aria-label="每晚交给 AI 的份数" @update:model-value="(v: string) => saveSettings({ nightly: Number(v) })" />
         <p v-if="running && data.progress" class="small" role="status">正在检查：{{ data.progress.phase }}<template v-if="data.progress.total">（{{ data.progress.done }} / {{ data.progress.total }}）</template><template v-else-if="data.progress.done">（{{ data.progress.done }}）</template></p>
         <p class="muted small">排队 {{ queued }} 份<template v-if="data.last">；上次检查 {{ when(data.last.at) }}<template v-if="data.last.ms !== undefined">，用时 {{ Math.max(1, Math.round(data.last.ms / 1000)) }} 秒</template>：工作文件 {{ data.last.followed }}，按规则 {{ data.last.byRule }}，交给 AI {{ data.last.queued }}<template v-if="data.last.stopped">（到了时间上限，剩下的下次接着做）</template></template>。</p>

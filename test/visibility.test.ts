@@ -14,7 +14,7 @@ import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { importText } from "../src/sources/import.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { getSource, upsertSource } from "../src/sources/store.ts";
 
 /** Sources seen by fewer people than their space (docs/v2/multi-user.md “原件级可见性”). */
 describe("who may see a source", async () => {
@@ -150,5 +150,34 @@ describe("who may see a source", async () => {
     expect((await as("mgr", "/api/spaces/proj", { method: "PATCH", body: JSON.stringify({ settings: { larkAccess: false } }) })).status).toBe(200);
     expect((await as("mgr", "/api/spaces/proj", { method: "PATCH", body: JSON.stringify({ settings: { autoLint: false } }) })).status).toBe(403);
     expect((await fetch(`${base}/api/spaces/proj`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ settings: { mirror: { peer: "x", remoteSpace: "y" } } }) })).status).toBe(400);
+  });
+
+  it("a document's own “by Feishu permission”, in a space that does not filter", async () => {
+    // The space's setting is off now: its Feishu documents are everyone's to read.
+    const plain = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_no_plain", title: "排期", text: "飞书文档 关键词戊己", meta: { documentId: "doc_no" } });
+    const own = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_no_own", title: "薪资", text: "飞书文档 关键词戊己", meta: { documentId: "doc_no" } });
+    const mine = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_ok_own", title: "评审", text: "飞书文档 关键词戊己", meta: { documentId: "doc_ok" } });
+    expect(sourceVisible(app, "bob", plain.id)).toBe(true);
+    // A manager sets it on the document; not on what is not a Feishu document.
+    expect((await as("mgr", `/api/sources/${own.id}/visibility`, { method: "PUT", body: JSON.stringify({ visibility: "lark-access" }) })).status).toBe(200);
+    expect((await as("mgr", `/api/sources/${open.id}/visibility`, { method: "PUT", body: JSON.stringify({ visibility: "lark-access" }) })).status).toBe(400);
+    setVisibility(app, mine.id, "lark-access");
+    expect(getSource(app, own.id).visibility).toBe("lark-access");
+    // Whoever set it is asked like everyone else: only the owner is not.
+    expect((await as("mgr", `/api/sources/${own.id}`)).status).toBe(404);
+    // Read as its space's filter would have it: Feishu's answer for each person, nothing for one without a connection.
+    expect(await sourceReadable(app, "ann", mine.id)).toBe(true);
+    expect(await sourceReadable(app, "ann", own.id)).toBe(false);
+    expect(await sourceReadable(app, "bob", mine.id)).toBe(false);
+    expect(await sourceReadable(app, "owner", own.id)).toBe(true);
+    expect((await as("ann", `/api/sources/${own.id}`)).status).toBe(404);
+    expect((await as("ann", `/api/sources/${plain.id}`)).status).toBe(200);
+    expect(keptHere(app, own.id)).toBe(true);
+    expect(keptHere(app, plain.id)).toBe(false);
+    // Captured again, it keeps the property; set back, everyone in the space reads it.
+    upsertSource(app, { spaceId: "proj", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_no_own", title: "薪资", text: "飞书文档 关键词戊己 改过", meta: { documentId: "doc_no" } });
+    expect(sourceVisible(app, "ann", own.id)).toBe(false);
+    setVisibility(app, own.id, "space");
+    expect(sourceVisible(app, "ann", own.id)).toBe(true);
   });
 });
