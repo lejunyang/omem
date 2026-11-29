@@ -1,11 +1,17 @@
 import type { App } from "../core/app.ts";
 
-export const publicLarkHost = (host: string) => /(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com)$/i.test(host.replace(/\.$/, ""));
-
-export function browserLarkHost(app: App, hostname: string) {
+const publicSuffixes = ["feishu.cn", "larksuite.com", "larkoffice.com"];
+function under(hostname: string, suffix: string) {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  const origin = app.config.lark.knowledge.origin;
+  return host === suffix || host.endsWith("." + suffix);
+}
+export const publicLarkHost = (host: string) => publicSuffixes.some(s => under(host, s));
+export function excludedBrowserHosts(app: App) {
+  const origin = app.config.lark.knowledge?.origin;
   const tenant = origin && URL.parse(origin)?.hostname.replace(/\.$/, "");
-  return publicLarkHost(host) || !!(tenant && (host === tenant || host.endsWith("." + tenant)));
+  return tenant && !publicLarkHost(tenant) ? [...publicSuffixes, tenant] : publicSuffixes;
+}
+export function browserLarkHost(app: App, host: string) {
+  return excludedBrowserHosts(app).some(s => under(host, s));
 }
 export const larkBrowserMessage = "飞书的消息、文档走现有的工具";
