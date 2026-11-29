@@ -302,6 +302,15 @@ export function accountBlocked(app: App, userId: string, p: AgentProfile): strin
   return strict ? `这台机器不能隔离成员的运行：借用 ${entry.name} 的本人登录需要本人的 HOME，请先登录自己的账号` : null;
 }
 
+/** Once per member/backend and calendar day in the owner's timezone, including background authorization. */
+export function claimAiLoginReminder(app: App, userId: string, backend: string) {
+  const key = `ai-login-reminded:${userId}:${backend}`;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone }).format(new Date());
+  if (one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value === today) return false;
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", key, today);
+  return true;
+}
+
 /**
  * A member's turn ran on the owner's login of a backend he could log in to himself: once a day he is
  * told how. A plugin credential that feeds this backend starts its own login (the link goes to him);
@@ -310,16 +319,13 @@ export function accountBlocked(app: App, userId: string, p: AgentProfile): strin
 export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile) {
   if (!isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
   const entry = accountEntryFor(app, p);
-  if (!entry || loggedIn(app, userId, entry.id)) return;
+  if (!entry || loggedIn(app, userId, entry.id) || !claimAiLoginReminder(app, userId, entry.id)) return;
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
     const { inviteCredential } = await import("./credentials.ts");
     for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, covered: true });
     return;
   }
-  const key = `ai-login-reminded:${userId}:${entry.id}`, today = new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone }).format(new Date());
-  if (one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value === today) return;
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, today);
   const { notify } = await import("../core/notify.ts");
   notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
     body: `你在 omem 里的对话这次用的是${userName(app, OWNER)}的 ${entry.name} 登录。在 omem 的 账号 → 我的 AI 账号 里登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
@@ -370,12 +376,13 @@ export function withAccount<P extends AgentProfile>(app: App, userId: string, p:
 
 export const memberAccountChoice = Symbol("memberAccountChoice");
 export class MemberOwnerQuotaChanged extends Error {}
-type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string };
+export type MemberAccountUse = "own" | "owner" | "shared";
+type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string; use?: MemberAccountUse };
 type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string } |
   { kind: "login"; entry: AccountEntry; reason: string };
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
-export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false): AccountPlan<P> {
+export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): AccountPlan<P> {
   if (!isAiMember(app, userId)) return { kind: "ready", profile: p };
   const entry = accountEntryFor(app, p);
   const backend = sourceOf(p);
@@ -385,8 +392,31 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
   const pressure = quotaPressure(app, p);
   const tight = outOfQuotaUntil(app, p) ? "额度已用完" : pressure.reason;
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
-    kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure } },
+    kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
   });
+  if (use) {
+    if (ownOnly && use !== "own") return { kind: "blocked", reason: "这次运行只用成员自己的账号" };
+    if (use === "own") {
+      if (!entry || !supported) return { kind: "blocked", reason: "这个后端无法使用成员自己的登录" };
+      if (!own) return { kind: "login", entry, reason: "成员没登录 " + entry.name };
+      return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，使用自己的账号");
+    }
+    if (use === "shared") {
+      if (entry) return { kind: "blocked", reason: "这个后端按人登录，请配置 own 或 owner" };
+      const blocked = accountBlocked(app, userId, p);
+      return blocked ? { kind: "blocked", reason: blocked } : selected(accountFor(app, userId, p), OWNER, "使用共享后端");
+    }
+    if (!entry || policy !== "owner" || app.config.agents.accountIsolation === "require")
+      return { kind: "blocked", reason: "后端账号策略或严格隔离不允许借用本人登录" };
+    if (tight) return { kind: "blocked", reason: "本人额度紧张（" + tight + "）" };
+    if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
+    const loan = selectCredential(app, userId, entry.id, true, supported, true);
+    const reason = "本人 " + entry.name + " 额度充足，借用本人登录" + (p.model ? " · " + p.model : "");
+    if (loan) return selected({ ...p, [credentialUse]: loan }, OWNER, reason);
+    if (credentialKindsForBackend(entry.id).length || app.config.credentials.lending !== "auto")
+      return { kind: "blocked", reason: "凭据出借设置不允许借用本人登录" };
+    return selected(p, OWNER, reason);
+  }
   if (ownOnly || tight) {
     const why = ownOnly ? "这次运行只用成员自己的账号" : `本人额度紧张（${tight}）`;
     if (own) return selected(accountFor(app, userId, p), userId, `${why}，使用成员自己的登录`, tight ?? undefined);

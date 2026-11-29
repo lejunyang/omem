@@ -4,17 +4,18 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { accountEntry, ensureAccountHome, memberAccountPlan, selectedMemberAccount, stopAccountLogins } from "../src/agents/accounts.ts";
-import { markOutOfQuota } from "../src/agents/capacity.ts";
+import { clearDown, markDown, markOutOfQuota } from "../src/agents/capacity.ts";
 import { aiLoginWait, backendLoginReady } from "../src/agents/credential-wait.ts";
 import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";
 import { receive, registerThreadSender } from "../src/agents/inbox.ts";
 import * as dispatch from "../src/agents/dispatch.ts";
 import { startLongTask, changeLongTask } from "../src/agents/long-tasks.ts";
 import { parseAiSpec } from "../src/agents/ai-spec.ts";
+import { memberRunOrder, selectMemberRunAccount } from "../src/agents/member-run-ai.ts";
 import { memberAi } from "../src/agents/member-ai.ts";
 import { noteRateLimit } from "../src/agents/quota.ts";
 import { runRole } from "../src/agents/runner.ts";
-import { getRun, runEvents, queuedInLane, setRunOutput, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { getThread } from "../src/agents/threads.ts";
@@ -22,7 +23,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { setKey } from "../src/core/ai-keys.ts";
-import { allProfiles } from "../src/core/config.ts";
+import { allProfiles, configSchema } from "../src/core/config.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
@@ -95,12 +96,19 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     type: "rate-limit", window: "five_hour", usedPercent: percent, resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
   });
   beforeEach(() => {
+    app.config.agents.members = { order: [], login: "wait" };
     for (const fn of [card, ephemeral, image]) fn.mockClear();
     setLarkClient({ im: { message: { reply: card, create: card }, image: { create: image } }, request: ephemeral });
     setLarkCliForTests(() => { throw new Error("测试不调用真实飞书 CLI"); });
     app.config.agents.routing.choose.conversation = "off";
+    app.config.agents.accounts = {};
+    app.config.agents.disabled = {};
+    app.config.agents.accountIsolation = "prefer";
+    app.config.agents.policy = configSchema.parse({}).agents.policy;
+    app.config.credentials.lending = "auto";
+    clearDown(app, allProfiles(app.config).find(p => p.id === "alternate")!);
     writeFileSync(prompts, "");
-    run(app.db, "delete from kv where key in ('agent_quota', 'agent_quota_exhausted') or key like 'agent_account:%'");
+    run(app.db, "delete from kv where key in ('agent_quota', 'agent_quota_exhausted') or key like 'agent_account:%' or key like 'ai-login-reminded:%'");
   });
   afterAll(async () => {
     setLarkClient(null);
@@ -116,6 +124,156 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     app.db.close();
     rmSync(home, { recursive: true, force: true });
   });
+
+  const order = () => {
+    app.config.agents.members = { login: "meanwhile", order: [
+      { profile: "codex", use: "own" }, { profile: "alternate", use: "shared" },
+    ] };
+  };
+  const choose = (runId: string | null = null, userId = "ann") => selectMemberRunAccount(app,
+    allProfiles(app.config).find(p => p.id === "codex")!,
+    { userId, runId, order: memberRunOrder(app) });
+
+  it("成员未登录时发一次卡并先用共享后端，授权后的下一轮用自己的", async () => {
+    order();
+    let finish!: () => void;
+    const login = vi.fn((_ctx, show) => new Promise<{ user: string }>(resolve => {
+      show({ url: "https://auth.example.test/device", code: "DEMO-1234" });
+      finish = () => resolve({ user: "member@example.test" });
+    }));
+    const unregister = registerCredential("meanwhile-fixture", {
+      id: "login", name: "示例登录", provides: { backends: ["codex"] }, login,
+    }, () => ({}), app);
+    try {
+      const first = await ask("meanwhile", "第一次请求");
+      const done = await answer(first.runId!);
+      expect(done.ai).toMatchObject({ profile: "alternate" });
+      expect(aiLoginWait(app, done.id)).toBeUndefined();
+      await vi.waitFor(() => expect(JSON.stringify(card.mock.calls)).toContain("DEMO-1234"));
+      expect(login).toHaveBeenCalledTimes(1);
+      expect(runEvents(app, done.id).map(e => JSON.stringify(e.data)).join()).toContain("成员没登录");
+      const again = await ask("meanwhile", "同一天的第二次请求");
+      expect((await answer(again.runId!)).ai?.profile).toBe("alternate");
+      expect(login).toHaveBeenCalledTimes(1);
+      finish();
+      await vi.waitFor(() => expect(memberAccountPlan(app, "ann", allProfiles(app.config).find(p => p.id === "codex")!, false, false, "own").kind).toBe("ready"));
+      const next = await ask("meanwhile", "授权后的请求");
+      expect((await answer(next.runId!)).ai).toMatchObject({ profile: "codex", account: { holder: "ann" } });
+    } finally { unregister(); }
+  }, 30_000);
+
+  it("登录链接还没返回时运行已经可以改用共享后端", async () => {
+    order();
+    const unregister = registerCredential("slow-fixture", {
+      id: "login", name: "慢登录", provides: { backends: ["codex"] },
+      login: ctx => new Promise((_resolve, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true })),
+    }, () => ({}), app);
+    try {
+      const p = await Promise.race([choose(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("选型等待了登录链接")), 1000))]);
+      expect(p.id).toBe("alternate");
+    } finally { stopCredentialLogins(); unregister(); }
+  });
+
+  it("网页成员缺少飞书渠道时每天只收到一次账号页提醒", async () => {
+    order();
+    createUser(app, { id: "web-only", name: "网页成员" });
+    expect((await choose(null, "web-only")).id).toBe("alternate");
+    expect((await choose(null, "web-only")).id).toBe("alternate");
+    const notices = all(app.db, "select * from notifications where user_id=? and title=?", "web-only", "请登录 Codex");
+    expect(notices).toHaveLength(1);
+  });
+
+  it.each([20, 90, null])("只在本人额度已知且充足时借用指定模型：%s", async percent => {
+    app.config.agents.members.order = [
+      { profile: "codex", use: "owner", model: "m2", effort: "low" },
+      { profile: "alternate", use: "shared" },
+    ];
+    if (percent !== null) used(percent);
+    const p = await choose();
+    expect(p.id).toBe(percent === 20 ? "codex" : "alternate");
+    if (percent === 20) {
+      expect(p).toMatchObject({ model: "m2", effort: "low" });
+      expect(selectedMemberAccount(p)).toMatchObject({ holder: "owner", use: "owner" });
+    }
+  });
+
+  it("成员已有自己的账号时 order 的 own 优先于额度充足的本人账号", async () => {
+    order();
+    ensureAccountHome(app, "ann");
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex','{\"state\":\"logged-in\"}')");
+    used(10);
+    expect(selectedMemberAccount(await choose())?.holder).toBe("ann");
+  });
+
+  it("成员自己的额度参与避让，不受本人的耗尽记录影响", async () => {
+    order();
+    ensureAccountHome(app, "ann");
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex','{\"state\":\"logged-in\"}')");
+    used(100);
+    const own = await choose();
+    expect(own.id).toBe("codex");
+    noteRateLimit(app, own, { type: "rate-limit", window: "five_hour", usedPercent: 95, resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect((await choose()).id).toBe("alternate");
+  });
+
+  it.each(["own", "own-or-other", "isolation", "lending"] as const)("owner 项遵守原出借限制：%s", async restriction => {
+    used(10);
+    app.config.agents.members.order = [{ profile: "codex", use: "owner" }, { profile: "alternate", use: "shared" }];
+    if (restriction === "isolation") {
+      app.config.agents.accountIsolation = "require";
+      expect((await choose()).id).toBe("alternate");
+      return;
+    }
+    if (restriction === "lending") app.config.credentials.lending = "off";
+    else app.config.agents.accounts.codex = restriction;
+    expect((await choose()).id).toBe("alternate");
+  });
+
+  it("order 跳过被规则排除、停用、无空位或故障的后端", async () => {
+    app.config.agents.members.order = [{ profile: "alternate", use: "shared" }, { profile: "qr-demo", use: "owner" }];
+    used(10);
+    const p = allProfiles(app.config).find(p => p.id === "alternate")!;
+    app.config.agents.disabled.alternate = {};
+    await expect(choose()).rejects.toThrow();
+    app.config.agents.disabled = {};
+    markDown(app, p, "测试故障");
+    await expect(choose()).rejects.toThrow();
+    clearDown(app, p);
+    const cap = app.config.agents.capacity.perModel;
+    app.config.agents.capacity.perModel = 0;
+    await expect(choose()).rejects.toThrow();
+    app.config.agents.capacity.perModel = cap;
+    const scope: Parameters<typeof memberRunOrder>[1] = { classId: "chat", groups: [], use: [], deny: [{ selector: "ai:alternate", rule: "测试排除" }], strict: false, order: "fixed", said: [], members: [] };
+    expect(memberRunOrder(app, scope).map(x => x.profile.id)).not.toContain("alternate");
+  });
+
+  it("order 的 wait 模式保留登录等待和原后端选择", async () => {
+    order();
+    app.config.agents.members.login = "wait";
+    createUser(app, { id: "wait-only", name: "网页成员" });
+    const r = createRun(app, { kind: "ask", userId: "wait-only", title: "等待成员授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: {} });
+    run(app.db, "update runs set status='running' where id=?", r.id);
+    await expect(selectMemberRunAccount(app, allProfiles(app.config).find(p => p.id === "codex")!, {
+      userId: "wait-only", runId: r.id, order: memberRunOrder(app), waitForLogin: true,
+    })).rejects.toBeInstanceOf(ResumeAfterAiLogin);
+    expect(aiLoginWait(app, r.id)).toMatchObject({ backend: "codex", pick: { profile: "codex" } });
+    run(app.db, "update runs set status='cancelled' where id=?", r.id);
+  });
+
+  it("默认运行和对话使用 order，本人、明确 execution、档案指定与成员个人选择保持原规则", async () => {
+    app.config.agents.members = { login: "meanwhile", order: [{ profile: "alternate", use: "shared", model: "m2" }] };
+    const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: "fixture", text: "完成", stopReason: "end_turn" });
+    try {
+      const base = { role: "assistant" as const, task: "核对说明", spaceId: "personal-bob", runId: null };
+      expect((await runRole(app, { ...base, userId: "bob" })).ai).toMatchObject({ profile: "alternate", model: "m2" });
+      expect((await runRole(app, { ...base, userId: "owner" })).ai.profile).toBe("codex");
+      expect((await runRole(app, { ...base, userId: "bob", execution: { profile: "codex", source: "user", reason: "明确选择" } })).ai.profile).toBe("codex");
+      expect((await runRole(app, { ...base, userId: "bob", profileId: "codex" })).ai.profile).toBe("codex");
+    } finally { backend.mockRestore(); }
+    expect((await call("bob", "PUT", { profile: "codex" })).statusCode).toBe(200);
+    expect((await answer((await ask("personal-order", "按个人设置", "bob")).runId!)).ai?.profile).toBe("codex");
+    await call("bob", "PUT", { profile: "" });
+  }, 30_000);
 
   it("有自己的登录也先借额度充足的本人账号，额度紧张时下一轮换到自己的沙箱", async () => {
     ensureAccountHome(app, "ann", accountEntry(app, "codex")!);
