@@ -1,5 +1,12 @@
 # 验证记录
 
+## 延迟透传的批准范围（2026-11-29）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、72 文件 502 项单测、构建通过。追加原截止时间用例后，`pnpm --filter omem-chrome exec vitest run src/inject/hook-gate.test.ts --maxWorkers=2`：1 文件 6 项通过。
+- **浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts`：1 文件 6 项通过，0 失败、0 跳过。fetch 与 XHR 获批后分别取消、开启 CDP、等到期；4 秒延迟结束后站点均未收到写请求。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **修正的测试数据**：首次六项均在点击前失败，步骤缺少 description；补齐测试步骤后六项通过。未按偶发超时处理。
+
 ## 2026-11-29
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、70 个单测文件 462 项、构建通过。

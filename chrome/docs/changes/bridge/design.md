@@ -70,7 +70,7 @@
 `bridge-gate.ts` 是唯一判定入口。每个任务关联实际标签页，页面只提交有界的方法、URL、正文、类型；运行和任务编号由后台补齐。所有 POST、PUT、PATCH、DELETE 都问 judge；watch 的 revision 改变后更新页面范围，空 watch 也不会放行写方法。
 
 1. **先判定**：fetch / XHR 在 MAIN world 挂起；原生 submit 事件在隔离世界拦下，程序直接调用 form.submit 也进入判定。每次判定重查名单、CDP、任务期限和当前在场。
-2. **后 Mock**：allow 后才取 Mock 候选并执行；deny、断线、判定超时使 fetch reject / XHR error，原生表单不导航。被拒的请求不会进入 Mock。
+2. **后 Mock**：allow 后才取 Mock 候选并执行；批准绑定任务批次和原截止时间，进入 Mock 与原生发送前重查。延迟透传期间取消、到期、登录接管或开启 CDP 会撤销尚未发送的许可；deny、断线、判定超时使 fetch reject / XHR error，原生表单不导航。被拒的请求不会进入 Mock。
 3. **最后采集**：录制与采样看到页面实际收到的响应，包括 Mock 后的正文。后台 webRequest 仅观察，用于请求 expect；不连接 debugger。
 
 pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒）。每 400 毫秒读取待审批；该项消失后携原 askId 和原请求复判，只有 allow 才发。侧边栏回答走现有 asks/answer，不另建审批。
