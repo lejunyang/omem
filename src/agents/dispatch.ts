@@ -6,7 +6,7 @@ import { runCli } from "./cli.ts";
 import { doubaoAppFor, doubaoApps, runDoubao } from "./doubao.ts";
 import { retireRecordedSession, sessionCleanup } from "./session-cleanup.ts";
 import { backendCapabilities } from "./capabilities.ts";
-import { doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoRetry, runDoubaoCli } from "./doubao-cli.ts";
+import { doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli } from "./doubao-cli.ts";
 import { probeFor } from "./probe.ts";
 import { requireReviewModel, resolveModelOption, reviewProfileAllowed } from "./models.ts";
 import { afterTurn, quotaEvents } from "./quota.ts";
@@ -67,6 +67,9 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       await doubaoRetry(() => findAcpSession(acpProfile, resumeSessionId, req.cwd, req.signal), req.signal).catch(() => null);
     return doubaoRetry(() => runAcp(acpProfile, {
       ...req, app,
+      // The CLI's sessions share one background service that keeps tool servers by name: two runs at
+      // once must not share "omem", or one would call omem with the other's token.
+      ...(req.mcp ? { mcp: { ...req.mcp, name: doubaoMcpName(req.mcp.token) } } : {}),
       resumeSessionId,
       cleanup: { ...cleanup, discard: (id) => cleanup.discard(id) },
     }, emit), req.signal, () => emit({ type: "status", text: "豆包 CLI 的后台服务正在退出，稍后重新连接" }));
