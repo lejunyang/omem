@@ -3,7 +3,7 @@
 - **行为**：采集并入现有 fetch / XHR 包装。桥查询被录标签页的开关，开始给已打开页面补注入，停止取消在读正文。fetch 只克隆符合类型的响应，最多读 512 KiB，正文限 32K 字符；SSE、opaque、二进制和五秒未结束流跳过。XHR 在 loadend 采文本 / JSON，Mock 取改写结果。
 - **合并**：`source` 增加 `hook`，三来源先后均可合并，DevTools 正文优先；`responseMocked` 留在扩展本地。请求和正文计数同事务保存，worker 醒来按时间索引恢复最近 400 条。桥与后台各校验固定形状、限长 JSON，页面事件只当材料。
 - **从这里读**：`chrome/src/inject/page-hook.ts` → `hook-bodies.ts`、`page-bridge.ts` → `chrome/src/background/recording-service.ts`、`recording-network.ts` → `chrome/src/shared/recording.ts`、`recording-store.ts`。omem 只改 `src/remote/import.ts` 的来源枚举，测试 `test/remote-import.test.ts`。
-- **验证入口**：新增 hook-bodies、page-bridge、page-hook-protocol、recording-network、recording-service 单元测试；浏览器验证与边界见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
+- **验证入口**：新增 hook-bodies、page-bridge、page-hook-protocol、recording-network、recording-service 单元测试；无头 Chromium 的录制、popup-mock、panel-network、pick-and-hook 共 13 项通过；包括解析 HTML 时的首批请求、worker 停止再唤醒、未录零 clone、Mock 和 Initiator。浏览器样本和边界见 `chrome/docs/changes/bootstrap-devtools-panel/validation.md`。
 
 ---
 title: 2026-10-13 之后的变化

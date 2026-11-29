@@ -269,4 +269,8 @@
 - **扩展检查**：`npm --prefix chrome run check`：类型检查通过，34 文件、236 单测通过，构建通过。`pnpm --filter omem-chrome run check` 被 pnpm 11 的 `ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH` 拒绝（依赖目录是复用主仓库的软链接）；npm 跑的是同一条包脚本。
 - **已覆盖的边界**：512 KiB 读取上限、32K 字符截断、UTF-8 分块、五秒流超时、SSE / opaque / 二进制排除、XHR responseType、未录零 clone、停止取消、桥查询竞态、坏形状与超长事件、三来源六种先后、DevTools 优先、Mock 标记、worker 恢复和计数。
 - **性能**：没在录的 fetch 不增加采集 clone。录制中符合类型的 fetch 增加一个 clone、reader 和五秒定时器；读取最多 512 KiB，保留字符串最多 32K。XHR 使用已收到的响应，不增加请求。每份正文过一次 JSON 事件和扩展消息，后台校验、遮盖并与请求一起写 IndexedDB。
-- **浏览器验证**：录制 e2e 与 popup-mock、panel-network、pick-and-hook 的回归结果随对应测试补齐。真实站点和打开 DevTools 的客户端交付路径待人工复验。
+- **浏览器验证**：设置 `E2E_BROWSER_EXECUTABLE_PATH` 为已有的 Playwright 测试 Chromium 后，`npm --prefix chrome run test:e2e -- e2e/record.e2e.test.ts e2e/popup-mock.e2e.test.ts e2e/panel-network.e2e.test.ts e2e/pick-and-hook.e2e.test.ts`：4 文件、13 项通过，0 失败、0 跳过。默认 Playwright 对应的新 Chromium 未下载，使用缓存中的无头测试 Chromium 和独立资料目录。
+- **录制样本**：JSON fetch / XHR 有正文、敏感字段遮盖，SSE 无正文，1 MiB JSON 的原响应完整（1,048,612 字符），录制正文有截断标记；导航和子标签页在解析 HTML 时立即发出的请求有正文。未录和停止后的采集 clone 增量均为 0；Mock 两种请求拿到的和录下的都是改写后的正文，扩展无 debugger 连接，fetch / XHR 的 Initiator 仍有调用栈。带正文计数为 11。
+- **worker 恢复**：测试驱动用 ServiceWorker 域停止扩展 worker，等 `stopped` 事件后以消息重新唤醒，收到 `running` 后原页面继续录；IndexedDB 请求和计数保留。
+- **产物**：`T2/录制响应体样本.json`、`e2e-results.json`、`e2e.log`、`unit-results.json`、`unit.log` 和 `chrome-check.log`，随交办交付。新 e2e 驱动另外用 `node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler --allowImportingTsExtensions --types chrome,node e2e/record-body-browser-commands.ts`（在 `chrome/` 下）类型检查通过。
+- **待人工复验与取舍**：真实站点和打开 DevTools 的 HAR 客户端交付路径待验，三来源优先级已做单元验证。五秒上限也会跳过耗时更长的有限响应；文本或截断后无法解析的 JSON 沿用现有整体遮盖规则。未做性能压测。
