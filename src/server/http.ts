@@ -104,6 +104,7 @@ import { checkBearer } from "../auth/authenticators.ts";
 import { checkRoute, requestReviewAudience } from "../auth/routes.ts";
 import { restrictedSourceFilter, hiddenSourceIds, sourceReadable, hitFilter, setVisibility, sourceVisible, viewersOf, visibleHits } from "../auth/visibility.ts";
 import { registerFederationRoutes } from "../core/federation-http.ts";
+import { registerWorkHoursRoutes } from "../core/work-hours-http.ts";
 import { registerCodeIndexRoutes } from "../sources/code-index-http.ts";
 import { audit, can, canAccessRun, runAudience, canReadRun, globalPerms, isOwner, requirePerm, runReadableSpaces, spacesWith } from "../auth/permissions.ts";
 import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp.ts";
@@ -248,6 +249,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerAuthRoutes(server, app, who, authOf);
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
+  registerWorkHoursRoutes(server, app);
   // Plugin callbacks from outside (plugins/hooks.ts): the secret in the path, no login.
   await registerHookRoutes(server, app);
 
