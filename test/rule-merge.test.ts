@@ -5,7 +5,7 @@ import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from 
 import { agentProfileSchema } from "../src/core/config.ts";
 import { startServer } from "../src/server/http.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { takeSteering } from "../src/agents/steer.ts";
+import { takeSteering, triggerNote } from "../src/agents/steer.ts";
 import { all, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { dispatchRuleEvent } from "../src/rules/engine.ts";
@@ -39,6 +39,13 @@ function setup(merge?: boolean, mergeReply?: "combined" | "separate") {
   const agentRuns = () => all<{ id: string; status: string; lane: string | null; input: string }>(app.db, "select id, status, lane, input from runs where kind = 'agent' order by created_at, rowid");
   return { app, rule, agentRuns };
 }
+
+it.each([false, true])("keeps the summary of older queued triggers without material (separate=%s)", separate => {
+  const note = triggerNote([{ messageId: "om_old", topicId: "omt_old", at: "2026-11-29T12:00:00Z", summary: "旧排队记录的材料" }], 0, true, "排队期间", separate);
+  expect(note).toContain("旧排队记录的材料");
+  expect(note).toContain("om_old");
+  expect(note).toContain("omt_old");
+});
 
 it("joins triggers that come while the rule's run for that chat is in progress", async () => {
   const { app, rule, agentRuns } = setup();
