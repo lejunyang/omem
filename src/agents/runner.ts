@@ -907,7 +907,7 @@ export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, ow
 /** Whether a failure is worth retrying on a fallback backend/model. */
 export function isRetryableAgentError(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
-  if (isAgentRunError(e)) return e.kind === "queue" || e.kind === "rate-limit" || e.kind === "quota" || e.queued === true;
+  if (isAgentRunError(e)) return e.kind === "queue" || e.kind === "unavailable" || e.kind === "rate-limit" || e.kind === "quota" || e.queued === true;
   return isQuotaMessage(e.message) || /rate.?limit|too many requests|429|capacity|overloaded|busy|try again later|resource.*(exhaust|unavailable)|排队/i.test(e.message);
 }
 

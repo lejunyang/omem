@@ -154,6 +154,7 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal): 
       efforts,
       ...(by ? { effortsByModel: by } : {}),
       modes: r.probe?.modes ?? [],
+      ...(r.probe?.modelNames ? { modelNames: r.probe.modelNames } : {}),
       ...(r.probe?.modelNotes ? { modelNotes: r.probe.modelNotes } : {}),
     };
   } catch (e) {
