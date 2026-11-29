@@ -1,7 +1,7 @@
 import { normalizeStoredList } from "./stored-list";
 
-export const USER_STATE_PROFILE_STORAGE_KEY = "advancedNetwork.userStateProfiles";
-export const ACTIVE_USER_STATE_PROFILE_STORAGE_KEY = "advancedNetwork.activeUserStateProfileId";
+export const USER_STATE_PROFILE_STORAGE_KEY = "omem.userStateProfiles";
+export const ACTIVE_USER_STATE_PROFILE_STORAGE_KEY = "omem.activeUserStateProfileId";
 
 export type UserStateApplyMode = "clear-then-apply" | "patch-only";
 

@@ -126,7 +126,7 @@ export function createResourceSearchService(deps: ResourceSearchServiceDeps) {
   async function handleMessage(message: ResourceSearchMessage): Promise<ResourceSearchResponse> {
     const state = getTabState(message.tabId);
     const cdpEnabled = deps.isCdpEnabled?.() ?? true;
-    if (!cdpEnabled && (message.type === "advanced-network:resource-search-start" || message.type === "advanced-network:resource-search-refresh")) {
+    if (!cdpEnabled && (message.type === "omem-resources:start" || message.type === "omem-resources:refresh")) {
       if (!message.ingest) {
         return { ok: false, needsIngest: true, error: "需要由面板读取页面资源后再建立索引。" };
       }
@@ -135,11 +135,11 @@ export function createResourceSearchService(deps: ResourceSearchServiceDeps) {
       state.message = `已索引 ${state.resources.size} 个资源，${state.sourceMappedResources.size} 个 sourcemap 源文件（未开启 CDP，只含 DevTools 能读到的资源）。`;
       return { ok: true, index: snapshot(state, message.ignoredRules ?? []) };
     }
-    if (!cdpEnabled && !state.active && message.type !== "advanced-network:resource-search-open") {
+    if (!cdpEnabled && !state.active && message.type !== "omem-resources:open") {
       // 后台重启后内存里的索引没了；让面板重新读取资源。
       return { ok: false, needsIngest: true, error: "资源索引已失效，正在重新读取。" };
     }
-    if (message.type === "advanced-network:resource-search-start" || message.type === "advanced-network:resource-search-refresh") {
+    if (message.type === "omem-resources:start" || message.type === "omem-resources:refresh") {
       await refreshIndex(message.tabId, state);
       return {
         ok: true,
@@ -147,7 +147,7 @@ export function createResourceSearchService(deps: ResourceSearchServiceDeps) {
       };
     }
 
-    if (message.type === "advanced-network:resource-search-get-index") {
+    if (message.type === "omem-resources:get-index") {
       if (!state.active) {
         await refreshIndex(message.tabId, state);
       }
@@ -157,7 +157,7 @@ export function createResourceSearchService(deps: ResourceSearchServiceDeps) {
       };
     }
 
-    if (message.type === "advanced-network:resource-search-search") {
+    if (message.type === "omem-resources:search") {
       if (!state.active) {
         await refreshIndex(message.tabId, state);
       }

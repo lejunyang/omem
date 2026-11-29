@@ -1,4 +1,4 @@
-export const NETWORK_CONTROL_STORAGE_KEY = "advancedNetwork.networkControls";
+export const NETWORK_CONTROL_STORAGE_KEY = "omem.networkControls";
 
 export type ThrottlingProfileId = "none" | "offline" | "fast-3g" | "slow-3g";
 

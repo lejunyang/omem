@@ -9,7 +9,7 @@ import { boot } from "../src/main.ts";
 import { imageExt } from "../src/sources/clips.ts";
 
 /**
- * Clips from the browser extension (chrome/, 拾取篮 → omem): screenshots become image originals the
+ * Clips from the browser extension (chrome/, the side panel's 「选择」 page → omem): screenshots become image originals the
  * agent can open, the text embeds and names them, and the clip is either asked or kept as a note.
  */
 describe("clips", async () => {
