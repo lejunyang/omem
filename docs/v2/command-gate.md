@@ -104,7 +104,7 @@ aad 的执行点在 Agent 操作的浏览器里（`src/agents/http-gate.ts`）�
 
 本人的 Chrome 扩展使用 `/api/browser/bridge/watch` 和 `judge`。GET、HEAD 放行；写请求按同一套 HTTP 匹配顺序执行。没有规则或仅记录时，无人在场默认审批。在场需要同一浏览器最近 30 秒的在场心跳和请求自己的在场报告。审批规则加 `whenPresent: "ask"` 后，在场也照问。设置接口 `PUT /api/security/operation-rules` 按规则 id 保留旧客户端省略的“在场也要问”。显式传 `whenPresent: "default"` 恢复默认在场行为。拒绝和放行规则在两种状态下都生效。加入站点名单的飞书网页同样按这些规则处理。卡片记住的放行规则限定本人、browser 来源、方法、主机和路径；有原规则时保留其范围和正文条件。具体轮询与审批协议见[扩展调用约定](browser-extension.md#扩展调用约定)。
 
-技能的步骤文件列出 `writes`，保存后宿主为尚未批准的接口发一张确认，列出方法、主机和路径模式。本人确认才写入 `action: "allow"`、`match.source: "browser"`、`scope: { members: ["owner"], skill: "save-order" }` 的规则。普通规则仍按原顺序优先匹配；暂不批准也能保存技能，无人在场时未获放行的请求照常逐次审批。
+技能的步骤文件列出 `writes`，保存后宿主为尚未批准的接口发一张确认，列出方法、主机和路径模式。本人确认才写入 `action: "allow"`、`match.source: "browser"`、`scope: { members: ["owner"], skill: "save-order" }` 的规则。自动生成的 `browser-skill/` 放行最后参与判定；普通规则保持原顺序，批准技能后再新增的通用拒绝和“在场也要问”仍优先。暂不批准也能保存技能，无人在场时未获放行的请求照常逐次审批。
 
 技能范围来自宿主创建并已被扩展领取的 `replay` 任务。判定通过任务编号核对浏览器、运行和技能名；扩展自报的技能名不参与授权。`browser_act`、其他技能、aad 和命令行请求都不带这个范围。回放请求在逐次审批卡上选择“以后不再审批”时，记住的规则也限定该技能。
 
