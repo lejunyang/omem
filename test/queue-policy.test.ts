@@ -386,11 +386,12 @@ describe("provider queue policy", () => {
     const log = resolve(app.home, "model-alias-prompts.jsonl");
     const profile = { ...fake("queued"), model: undefined };
     profile.env.FAKE_PROMPT_LOG = log;
+    profile.env.FAKE_MODEL_NAMES = JSON.stringify({ m1: "Model One" });
     if (legacy) profile.env.FAKE_LEGACY = "1";
     app.config.agents.profiles = [profile]; app.config.agents.default = profile.id;
     app.config.agents.queueTimeoutMinutes = 0.01;
     app.config.agents.queue = [{ profile: profile.id, model: "m1", maxPosition: 2, dailyAfter: 3 }];
-    saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: legacy ? ["m1", "m2"] : ["m1", "m2", "m3"], efforts: [], modelNames: { m1: "Model One" } });
+    const server = await startServer(app, { port: 0, quiet: true });
     const turn = (model?: string) => {
       const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
       addMessage(app, thread.id, "user", "总结");
@@ -398,20 +399,74 @@ describe("provider queue policy", () => {
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
     };
     try {
+      const probe = await server.inject({ method: "POST", url: `/api/agents/${profile.id}/probe`, payload: { refresh: true } });
+      expect(probe.statusCode).toBe(200);
+      expect(probe.json()).toMatchObject({ models: expect.arrayContaining(["m1"]), modelNames: { m1: "Model One" } });
+      expect(existsSync(log)).toBe(false);
       expect(queuePolicyOf(app, { ...profile, model: "Model One" }).maxPosition).toBe(2);
       for (const model of ["m1", "M-1", undefined]) await expect(turn(model)).rejects.toMatchObject({ kind: "queue" });
       expect(queueReport(app)).toMatchObject([{ source: profile.id, model: "m1", abandonedToday: 3, until: expect.any(String) }]);
       expect(queueReport(app)).toHaveLength(1);
       expect(excluded(app, { ...profile, model: "M-1" })).toBe(true);
-      for (const model of ["M-1", undefined]) await expect(turn(model)).rejects.toThrow(/今天排队太多/);
+      for (const model of ["M-1", "Model One", undefined]) await expect(turn(model)).rejects.toThrow(/今天排队太多/);
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
-      clearOutOfQuota(app, "queued|m1");
+      expect((await server.inject({ method: "DELETE", url: "/api/agents/quota/" + encodeURIComponent("queued|m1") })).statusCode).toBe(200);
       expect(queueReport(app)).toEqual([]);
       profile.env.FAKE_QUEUE = "1";
       app.config.agents.queue[0].maxPosition = 3;
       expect((await turn("M-1")).profileId).toBe(profile.id);
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
-    } finally { releaseAll(); app.db.close(); }
+      app.config.agents.queue[0].maxPosition = 2;
+      app.config.agents.queue[0].dailyAfter = 1;
+      await expect(turn("Model One")).rejects.toMatchObject({ kind: "queue", model: "m1" });
+      expect(queueReport(app)).toMatchObject([{ model: "m1", abandonedToday: 1 }]);
+      expect(excluded(app, { ...profile, model: "m1" })).toBe(true);
+      expect(excluded(app, { ...profile, model: "Model One" })).toBe(true);
+    } finally { releaseAll(); await server.close(); app.db.close(); }
+  }, 30_000);
+
+  it.each(["role", "conversation"])("keeps the daily reset time after discovering a blocked default model before prompting (%s)", async scene => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    app.config.timezone = "Asia/Shanghai";
+    const profile = { ...fake("queued"), model: undefined };
+    const actual = { ...profile, model: "m1" }, spare = fake("spare", false);
+    const log = resolve(app.home, "blocked-default-prompts.jsonl");
+    profile.env.FAKE_PROMPT_LOG = log;
+    app.config.agents.profiles = [profile, spare]; app.config.agents.default = profile.id;
+    app.config.agents.queue = [{ profile: profile.id, model: "m1", dailyAfter: 1 }];
+    saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: ["m1", "m2", "m3"], efforts: [] });
+    const turn = () => {
+      if (scene === "role") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
+      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
+      addMessage(app, thread.id, "user", "总结");
+      const run = createRun(app, { kind: "ask", title: "总结", input: { conversationId: thread.id } });
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id));
+    };
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-29T15:40:00Z"));
+      noteQueueAbandoned(app, actual);
+      noteFailure(app, actual, "queue", "original queue");
+      const until = outOfQuotaUntil(app, actual)!;
+      vi.setSystemTime(new Date("2026-11-29T15:58:00Z"));
+      await expect(turn()).rejects.toMatchObject({ kind: "unavailable", model: "m1" });
+      expect(existsSync(log)).toBe(false);
+      expect(downReason(app, actual)).toBeNull();
+      expect(queueReport(app)).toMatchObject([{ model: "m1", abandonedToday: 1, until }]);
+      app.config.agents.fallback = [{ profile: spare.id }];
+      expect((await turn()).profileId).toBe(spare.id);
+      expect(existsSync(log)).toBe(false);
+      expect(downReason(app, actual)).toBeNull();
+      vi.setSystemTime(new Date(until));
+      expect(queueReport(app)).toEqual([]);
+      expect(excluded(app, actual)).toBe(false);
+      expect(downReason(app, actual)).toBeNull();
+      const slot = await acquire(app, [actual, spare], { runId: null });
+      expect(slot.index).toBe(0); slot.release();
+      profile.env.FAKE_QUEUE = "1";
+      expect((await turn()).profileId).toBe(profile.id);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+    } finally { releaseAll(); vi.useRealTimers(); app.db.close(); }
   }, 30_000);
 
   it("keeps an empty model key when the backend does not report a model ID", async () => {

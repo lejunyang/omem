@@ -71,6 +71,7 @@ const queueMs = Number(process.env.FAKE_QUEUE ?? 0);
 // FAKE_TRAE=1: traex-style queue status (session_info_update._meta.trae.queueStatus) and a
 // reasoning_effort option that only exists while a model that has it is selected.
 const trae = process.env.FAKE_TRAE === "1";
+const modelNames: Record<string, string> = JSON.parse(process.env.FAKE_MODEL_NAMES ?? "{}");
 /** A fixed answer for every prompt (a judge that always says the same thing). */
 const fixed = process.env.FAKE_SAY;
 const TRAE_EFFORTS: Record<string, string[]> = process.env.FAKE_MODEL_EFFORTS ? JSON.parse(process.env.FAKE_MODEL_EFFORTS)
@@ -84,7 +85,7 @@ const startedAt = Date.now();
 const cutUntil = Number(process.env.FAKE_CUT_UNTIL ?? 0);
 const cut = () => (Date.now() < cutUntil ? process.env.FAKE_CUT ?? "effort" : "");
 const traeOptions = (model: string) => [
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: Object.keys(TRAE_EFFORTS).filter((v) => cut() !== "model" || v !== "m2").map((v) => ({ value: v, name: v })) },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: Object.keys(TRAE_EFFORTS).filter((v) => cut() !== "model" || v !== "m2").map((v) => ({ value: v, name: modelNames[v] ?? v })) },
   ...(TRAE_EFFORTS[model].length && Date.now() - startedAt >= lateEffort && cut() !== "effort" ? [{ id: "reasoning_effort", name: "Effort", category: "thought_level", type: "select", currentValue: TRAE_EFFORTS[model][0], options: TRAE_EFFORTS[model].map((v) => ({ value: v, name: v })) }] : []),
 ];
 const reviewModels = process.env.FAKE_REVIEW_MODELS?.split(",");
@@ -112,7 +113,7 @@ new AgentSideConnection(
         return {
           sessionId: id,
           modes: { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo"].map((m) => ({ id: m, name: m })) },
-          models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "M1" }, { modelId: "m2", name: "M2" }] },
+          models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: modelNames.m1 ?? "M1" }, { modelId: "m2", name: modelNames.m2 ?? "M2" }] },
         } as never;
       if (reviewModels) return { sessionId: id, configOptions: reviewModelOptions(state.model) } as never;
       if (trae && lateEffort && process.env.FAKE_LATE_EFFORT_ANNOUNCE)

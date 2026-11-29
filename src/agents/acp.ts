@@ -566,6 +566,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const agentName = init.agentInfo?.name ?? profile.command;
     if (opts.probe) {
       const effortsByModel = await probeEfforts(connection, sessionId, options, failed);
+      const modelOption = options.find(isModelOption);
+      const names = modelOption ? optionNames(modelOption) : new Map((session.models?.availableModels ?? []).flatMap(m => m.name ? [[m.name, m.modelId] as const] : []));
+      const modelNames = Object.fromEntries([...names].map(([name, id]) => [id, name]));
       const probe = {
         agent: `${init.agentInfo?.name ?? profile.command} ${init.agentInfo?.version ?? ""}`.trim(),
         modes,
@@ -576,6 +579,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             : []),
         ],
         ...(effortsByModel ? { effortsByModel } : {}),
+        ...(Object.keys(modelNames).length ? { modelNames } : {}),
         ...(() => {
           const notes = modelNotes(options.find(isModelOption), session.models?.availableModels);
           return Object.keys(notes).length ? { modelNotes: notes } : {};
@@ -720,7 +724,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
         const unavailable = opts.app && queueUnavailableReason(opts.app, profile);
-        if (unavailable) throw agentRunError(unavailable, "queue", true, profile.model);
+        if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
         emit = turnEmit;

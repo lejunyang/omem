@@ -123,12 +123,14 @@ export type AgentProbe = {
   options: { id: string; category: string | null; current: string | null; values: string[] }[];
   /** Effort levels per model: agents (traex) offer reasoning effort only once a model that has it is selected. */
   effortsByModel?: Record<string, string[]>;
+  /** Display names reported by the backend, keyed by the offered model ID. */
+  modelNames?: Record<string, string>;
   /** What the agent says about each model in its list (description, `_meta`): limits a provider tells there reach the chooser this way. */
   modelNotes?: Record<string, string>;
 };
 /** Why a run failed; used to decide whether a fallback backend/model is worth trying. */
 /** `catalog`: the agent listed fewer models or thinking levels than it is known to have (acp.ts openAcp): openAcp tries fresh sessions itself; the runner does not move a named run elsewhere for it. */
-export type AgentFailureKind = "queue" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
+export type AgentFailureKind = "queue" | "unavailable" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
 export type AgentResult = {
   /** Actual model ID when confirmed by the backend. */
   model?: string;
