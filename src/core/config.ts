@@ -420,6 +420,7 @@ export const supervisorAiSchema = z.object({
 });
 
 export const configSchema = z.object({
+  browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
    * Listen address. All interfaces by default, so other devices can pair with this one;
    * requests from other machines need a token (see http.ts), requests from this machine
