@@ -5,6 +5,12 @@ import type { MockContent, MockJson } from "../src/shared/mock-set.ts";
 // 在这个标签页建一个只在这台浏览器的本地集、选上它。和本人在侧边栏里做的是同一条路（omem-mock:command），不需要 omem。
 // 返回集 id；用完调 dropLocalMockSet 删掉，免得留给后面的用例。
 
+const connectionKeys = ["omem.connections", "omem.connection.active"];
+const connections = new Map<string, Record<string, unknown>>();
+async function restoreConnection(ext: Page, saved: Record<string, unknown>) {
+  await ext.evaluate(async ({ keys, saved }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(saved); }, { keys: connectionKeys, saved });
+}
+
 async function command(ext: Page, tabId: number, op: string, args: object = {}) {
   const reply = await ext.evaluate((message) => chrome.runtime.sendMessage(message), { ...args, type: "omem-mock:command", tabId, op });
   if (!reply?.ok) throw new Error(`omem-mock:command ${op} 失败：${JSON.stringify(reply)}`);
@@ -30,10 +36,21 @@ export async function useLocalMockSet(ext: Page, tabId: number, host: string, in
     flows: [],
     scenes: []
   };
-  const saved = await command(ext, tabId, "create", { space: null, data: { name: "e2e 固定响应", sites: [{ host }], repo: null, content } });
-  await command(ext, tabId, "change", { mutation: { kind: "sets", ids: [saved.id] } });
-  await command(ext, tabId, "change", { mutation: { kind: "enabled", value: true } });
-  return saved.id;
+  // 整套共用扩展 storage；残留的假连接可能没有 /api/mocks。创建本地集的前提要独立于它。
+  const previous = await ext.evaluate(keys => chrome.storage.local.get(keys), connectionKeys);
+  await ext.evaluate(keys => chrome.storage.local.remove(keys), connectionKeys);
+  let id: string | undefined;
+  try {
+    const saved = await command(ext, tabId, "create", { space: null, data: { name: "e2e 固定响应", sites: [{ host }], repo: null, content } });
+    id = saved.id; connections.set(saved.id, previous);
+    await command(ext, tabId, "change", { mutation: { kind: "sets", ids: [saved.id] } });
+    await command(ext, tabId, "change", { mutation: { kind: "enabled", value: true } });
+    return saved.id;
+  } catch (error) {
+    if (id) await dropLocalMockSet(ext, tabId, id);
+    else await restoreConnection(ext, previous);
+    throw error;
+  }
 }
 
 /** 删掉 useLocalMockSet 建的本地集（按当时的版本号）。 */
@@ -41,4 +58,6 @@ export async function dropLocalMockSet(ext: Page, tabId: number, id: string): Pr
   await command(ext, tabId, "change", { mutation: { kind: "sets", ids: [] } }).catch(() => undefined);
   const set = await command(ext, tabId, "get", { id }).catch(() => null);
   if (set) await command(ext, tabId, "delete", { id, baseRevision: set.revision }).catch(() => undefined);
+  const previous = connections.get(id); connections.delete(id);
+  if (previous) await restoreConnection(ext, previous);
 }

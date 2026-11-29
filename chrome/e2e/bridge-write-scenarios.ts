@@ -34,7 +34,12 @@ export async function bridgeWriteScenarios(ext: Page, page: Page, fixture: Await
   for (const mode of ["timeout", "offline"]) {
     await page.locator("#form").evaluate((el, mode) => el.setAttribute("action", "/write/" + mode), mode);
     before = fixture.writes.length;
-    assert.equal((await result(click("#form button", mode === "timeout" ? 1500 : 20_000))).ok, false);
+    const timed = click("#form button");
+    if (mode === "timeout") {
+      await fixture.waitApproval(timed.taskId);
+      fixture.expireApproval(timed.taskId);
+    }
+    assert.equal((await result(timed)).ok, false);
     assert.equal(fixture.writes.length, before);
   }
   before = fixture.writes.length;
