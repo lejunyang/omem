@@ -2,17 +2,15 @@ import { z } from "zod";
 import type { ToolContext } from "../agents/tools.ts";
 import { cancelAsk } from "../agents/asks.ts";
 import { gateOperation, type Decision } from "../agents/command-gate.ts";
-import { httpWatch, parsedBody } from "../agents/http-gate.ts";
+import { browserRuleWatch, parsedBody } from "../agents/http-gate.ts";
 import { currentRules, digest, hostMatches, operationWho, ruleApplies } from "../agents/operation-policy.ts";
 import { audit } from "../auth/permissions.ts";
-import { browserLarkHost, larkBrowserMessage } from "../channels/lark-host.ts";
+import { browserLarkHost, excludedBrowserHosts, larkBrowserMessage } from "../channels/lark-host.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
-import { browserBridge, browserId } from "./browser-bridge.ts";
+import { browserBridge, browserId, webUrl, writeMethods } from "./browser-bridge.ts";
 
-export const writeMethods = ["POST", "PUT", "PATCH", "DELETE"] as const;
-export const webUrl = z.httpUrl().max(8192);
 export const judgeSchema = z.object({
   browserId, runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
   method: z.enum(["GET", "HEAD", ...writeMethods]), url: webUrl, presence: z.boolean(),
@@ -22,7 +20,11 @@ export const judgeSchema = z.object({
 const ownerContext = (app: App): ToolContext => ({ app, runId: null, role: "assistant", userId: OWNER, spaceId: "personal", spaces: null, actor: "agent", tools: null });
 
 export function bridgeWatch(app: App) {
-  return { ...httpWatch(app, ownerContext(app)), siteWriteMethods: writeMethods };
+  // Before polling there is no run space or backend. Include every such scope the owner could use.
+  const { revision, watch } = browserRuleWatch(app, r =>
+    (!r.scope?.members || r.scope.members.includes(OWNER)) && (!r.scope?.roles || r.scope.roles.includes("assistant")));
+  const excludedHosts = excludedBrowserHosts(app);
+  return { revision: digest([revision, excludedHosts, writeMethods]).slice(0, 16), watch, siteWriteMethods: writeMethods, excludedHosts };
 }
 
 export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): Promise<Decision> {
@@ -31,6 +33,7 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   const job = bridge.claimed(req.browserId, req.taskId, req.runId);
   const ctx = job?.ctx ?? ownerContext(app);
   const url = new URL(req.url);
+  url.hostname = url.hostname.replace(/\.$/, "");
   const finish = (d: Decision) => {
     audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
       runId: ctx.runId, browserId: req.browserId, method: req.method, host: url.host, path: url.pathname,
