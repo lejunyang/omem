@@ -1,15 +1,13 @@
+import { createRecordingNetwork } from "./recording-network.ts";
+import { PAGE_HOOK_FILE, PAGE_BRIDGE_FILE } from "./page-hook-registration.ts";
+import { HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
+import { loadCdpMode } from "../shared/cdp-mode.ts";
 import {
-  clipBody,
-  findPartner,
-  mergeRequests,
   mergesWith,
-  redactHeaders,
   redactUrl,
-  type RecordedRequest,
   type RecordedStep,
   type RecordingSession,
   type StepAction,
-  webRequestType
 } from "../shared/recording";
 import { isRecordMessage, RECORD_CHANGED_MESSAGE, type RecordMessage, type RecordResponse } from "../shared/recording-messages";
 import * as store from "../shared/recording-store";
@@ -25,10 +23,6 @@ const SHOT_INTERVAL_MS = 1100;
 const SHOT_DELAY_MS = 450;
 const MAX_SHOTS = 200;
 const SHOT_WIDTH = 1280;
-const RECENT_LIMIT = 400;
-const INFLIGHT_LIMIT = 3000;
-
-type BodyDetails = chrome.webRequest.WebRequestBodyDetails;
 
 export function createRecordingService() {
   let session: RecordingSession | null = null;
@@ -36,28 +30,41 @@ export function createRecordingService() {
   const waiting: Array<() => void> = [];
   const ready = store
     .getSession()
-    .then((stored) => {
+    .then(async (stored) => {
       session = stored;
+      if (stored) await network.restore();
       if (stored?.status === "recording") void setBadge(true);
     })
     .catch(() => undefined)
     .finally(() => {
       loaded = true;
       for (const run of waiting.splice(0)) run();
+      if (session) void Promise.all(session.tabIds.map(syncBodies));
     });
 
-  const inflight = new Map<string, RecordedRequest>();
-  const recent: RecordedRequest[] = [];
   const lastUrl = new Map<number, string>();
   const lastStepByTab = new Map<number, RecordedStep>();
   const visitTimers = new Map<number, ReturnType<typeof setTimeout>>();
   let lastShot = 0;
   let shots = 0;
   let changedTimer: ReturnType<typeof setTimeout> | undefined;
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   const whenReady = (run: () => void) => (loaded ? run() : void waiting.push(run));
   const recording = (tabId?: number) => session?.status === "recording" && (tabId === undefined || session.tabIds.includes(tabId));
+  const network = createRecordingNetwork(() => session, (tabId) => !!recording(tabId), whenReady, changed);
+
+  /** 通知所有 frame 的桥重新查询状态；等桥答复后开始 / 停止消息才完成。 */
+  async function syncBodies(tabId: number): Promise<void> {
+    await chrome.tabs.sendMessage(tabId, { type: HOOK_RECORDING_SYNC }).catch(() => undefined);
+  }
+
+  async function prepareHook(tabId: number): Promise<void> {
+    if (await loadCdpMode() === "on") return;
+    // 注册的内容脚本只影响后续导航；已打开的授权页面从这里补注入，两个脚本各自去重。
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", files: [PAGE_HOOK_FILE] }).catch(() => undefined);
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "ISOLATED", files: [PAGE_BRIDGE_FILE] }).catch(() => undefined);
+    await syncBodies(tabId);
+  }
 
   /** 通知侧栏刷新；连续的变化 300 毫秒内只发一次。 */
   function changed(): void {
@@ -68,15 +75,6 @@ export function createRecordingService() {
     }, 300);
   }
 
-  /** 计数随请求变化很频繁：攒一下再写。 */
-  function saveSoon(): void {
-    if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      saveTimer = undefined;
-      if (session) void store.putSession(session).catch(() => undefined);
-    }, 800);
-  }
-
   async function setBadge(on: boolean): Promise<void> {
     await chrome.action.setBadgeText({ text: on ? "REC" : "" }).catch(() => undefined);
     if (on) await chrome.action.setBadgeBackgroundColor({ color: "#d93025" }).catch(() => undefined);
@@ -85,6 +83,7 @@ export function createRecordingService() {
   /** 在标签页里注入记录脚本并开始记；页面每次加载完都要再来一次（注入的脚本不跨页面）。 */
   async function inject(tabId: number): Promise<boolean> {
     try {
+      await prepareHook(tabId);
       await chrome.scripting.executeScript({ target: { tabId }, files: [RECORDER_FILE] });
       await chrome.scripting.executeScript({ target: { tabId }, func: () => (window as unknown as { __omemRecorder?: { start(): void } }).__omemRecorder?.start() });
       return true;
@@ -94,6 +93,7 @@ export function createRecordingService() {
   }
 
   async function stopIn(tabId: number): Promise<void> {
+    await syncBodies(tabId);
     await chrome.scripting
       .executeScript({ target: { tabId }, func: () => (window as unknown as { __omemRecorder?: { stop(): void } }).__omemRecorder?.stop() })
       .catch(() => undefined);
@@ -175,100 +175,6 @@ export function createRecordingService() {
     );
   }
 
-  // ---------- 请求 ----------
-
-  function decodeBody(body: BodyDetails["requestBody"]): { requestBody?: string; requestBodyTruncated?: boolean } {
-    if (!body || body.error) return {};
-    let text = "";
-    if (body.formData) {
-      const params = new URLSearchParams();
-      for (const [key, values] of Object.entries(body.formData)) for (const value of values) params.append(key, String(value));
-      text = params.toString();
-    } else if (body.raw?.length) {
-      const bytes = body.raw.filter((part) => part.bytes).map((part) => new Uint8Array(part.bytes!));
-      if (!bytes.length) return {};
-      const merged = new Uint8Array(bytes.reduce((n, part) => n + part.length, 0));
-      let offset = 0;
-      for (const part of bytes) {
-        merged.set(part, offset);
-        offset += part.length;
-      }
-      text = new TextDecoder("utf-8", { fatal: false }).decode(merged.subarray(0, 512 * 1024));
-    }
-    const clipped = clipBody(text);
-    return clipped.body ? { requestBody: clipped.body, requestBodyTruncated: clipped.truncated } : {};
-  }
-
-  /** 一条记录落定：先找另一边记的同一个请求合并，再写库。 */
-  async function keep(incoming: RecordedRequest): Promise<void> {
-    if (!session) return;
-    const partner = findPartner(recent, incoming);
-    let record = incoming;
-    if (partner) {
-      record = mergeRequests(partner, incoming);
-      recent[recent.indexOf(partner)] = record;
-      if (record.responseBody !== undefined && partner.responseBody === undefined) session.bodies = (session.bodies ?? 0) + 1;
-    } else {
-      recent.push(record);
-      if (recent.length > RECENT_LIMIT) recent.shift();
-      session.requests = (session.requests ?? 0) + 1;
-      if (record.responseBody !== undefined) session.bodies = (session.bodies ?? 0) + 1;
-    }
-    await store.putRequest(record);
-    saveSoon();
-    changed();
-  }
-
-  function finish(requestId: string, patch: Partial<RecordedRequest>): void {
-    const entry = inflight.get(requestId);
-    if (!entry) return;
-    inflight.delete(requestId);
-    void keep({ ...entry, ...patch }).catch(() => undefined);
-  }
-
-  const onBeforeRequest = (details: BodyDetails) =>
-    whenReady(() => {
-      if (!recording(details.tabId) || !/^(https?|wss?):/.test(details.url)) return;
-      inflight.set(details.requestId, {
-        id: `wr-${details.requestId}-${Math.round(details.timeStamp)}`,
-        tabId: details.tabId,
-        at: details.timeStamp,
-        method: details.method,
-        url: redactUrl(details.url),
-        type: webRequestType(details.type),
-        ...decodeBody(details.requestBody),
-        source: "webRequest"
-      });
-      if (inflight.size > INFLIGHT_LIMIT) inflight.delete(inflight.keys().next().value!);
-    });
-
-  const onSendHeaders = (details: chrome.webRequest.WebRequestHeadersDetails) =>
-    whenReady(() => {
-      const entry = inflight.get(details.requestId);
-      if (entry) entry.requestHeaders = redactHeaders(details.requestHeaders);
-    });
-
-  const responsePatch = (details: chrome.webRequest.WebResponseCacheDetails) => {
-    const entry = inflight.get(details.requestId);
-    const contentType = details.responseHeaders?.find((h) => h.name.toLowerCase() === "content-type")?.value ?? "";
-    return { status: details.statusCode, durationMs: entry ? Math.round(details.timeStamp - entry.at) : null, mimeType: contentType.split(";")[0], responseHeaders: redactHeaders(details.responseHeaders) };
-  };
-
-  // 重定向的每一跳各算一个请求：同一个 requestId 接着会再走一次 onBeforeRequest。
-  const onBeforeRedirect = (details: chrome.webRequest.WebRedirectionResponseDetails) => whenReady(() => finish(details.requestId, responsePatch(details)));
-  const onCompleted = (details: chrome.webRequest.WebResponseCacheDetails) => whenReady(() => finish(details.requestId, responsePatch(details)));
-  const onErrorOccurred = (details: chrome.webRequest.WebResponseErrorDetails) =>
-    whenReady(() => {
-      const entry = inflight.get(details.requestId);
-      finish(details.requestId, { error: details.error, durationMs: entry ? Math.round(details.timeStamp - entry.at) : null });
-    });
-
-  /** DevTools 页面送来的记录（带响应体）：和 webRequest 记的同一个请求合并，没有对应的就单独记。 */
-  async function takeHar(tabId: number, entries: RecordedRequest[]): Promise<void> {
-    if (!recording(tabId)) return;
-    for (const entry of entries) await keep({ ...entry, tabId, source: "devtools" });
-  }
-
   // ---------- 消息 ----------
 
   async function start(goal: string, tabId: number): Promise<RecordResponse> {
@@ -276,11 +182,11 @@ export function createRecordingService() {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab?.url || !/^(https?|file):/.test(tab.url)) return { ok: false, error: "浏览器内置页面和扩展商店不能录制，先切到要录的网页。" };
     if (!(await chrome.permissions.contains({ origins: ["<all_urls>"] }))) return { ok: false, needsPermission: true, error: "录制要读页面和请求，需要授权所有网站。" };
+    await network.flush();
     await store.clearRecording();
     session = { id: crypto.randomUUID(), goal, tabIds: [tabId], startedAt: Date.now(), status: "recording", startUrl: redactUrl(tab.url), startTitle: tab.title ?? "", requests: 0, bodies: 0 };
     await store.putSession(session);
-    inflight.clear();
-    recent.length = 0;
+    network.clear();
     lastStepByTab.clear();
     lastUrl.clear();
     lastUrl.set(tabId, redactUrl(tab.url));
@@ -288,6 +194,7 @@ export function createRecordingService() {
     if (!(await inject(tabId))) {
       await store.clearRecording();
       session = null;
+      await syncBodies(tabId);
       return { ok: false, needsPermission: true, error: "没能在这个页面里开始记录：确认已授权所有网站，或刷新页面后再试。" };
     }
     await setBadge(true);
@@ -311,7 +218,8 @@ export function createRecordingService() {
     if (!session) return { ok: false, error: "没有在录制。" };
     session.status = "stopped";
     session.stoppedAt = Date.now();
-    inflight.clear();
+    network.stop();
+    await network.flush();
     await store.putSession(session);
     await Promise.all(session.tabIds.map(stopIn));
     await setBadge(false);
@@ -333,8 +241,8 @@ export function createRecordingService() {
   async function discard(): Promise<RecordResponse> {
     const tabs = session?.tabIds ?? [];
     session = null;
-    inflight.clear();
-    recent.length = 0;
+    await network.flush();
+    network.clear();
     lastStepByTab.clear();
     await store.clearRecording();
     await Promise.all(tabs.map(stopIn));
@@ -382,6 +290,16 @@ export function createRecordingService() {
   async function handleMessage(message: RecordMessage, sender: chrome.runtime.MessageSender): Promise<RecordResponse> {
     await ready;
     switch (message.type) {
+      case "omem-record:hook-state": {
+        const tabId = sender.tab?.id;
+        const cdpOff = await loadCdpMode() === "off";
+        const tapBodies = cdpOff && typeof tabId === "number" && !!recording(tabId);
+        return { ok: true, tapBodies, sessionId: tapBodies ? session!.id : null };
+      }
+      case "omem-record:hook-body": {
+        const tabId = sender.tab?.id;
+        return { ok: typeof tabId === "number" && await loadCdpMode() === "off" && await network.takeHook(tabId, message.json) };
+      }
       case "omem-record:state":
         return { ok: true, session };
       case "omem-record:start":
@@ -421,7 +339,7 @@ export function createRecordingService() {
         // 侧栏直接收这条消息（内容脚本的消息会发到扩展的每个页面），后台不用转
         return { ok: true };
       case "omem-record:har":
-        await takeHar(message.tabId, message.entries);
+        await network.takeHar(message.tabId, message.entries);
         return { ok: true };
       default:
         return { ok: false, error: "未知的录制消息。" };
@@ -430,12 +348,7 @@ export function createRecordingService() {
 
   /** 监听必须在 service worker 启动时同步注册，醒来时第一个事件才不会丢。 */
   function install(): void {
-    const filter = { urls: ["<all_urls>"] };
-    chrome.webRequest?.onBeforeRequest.addListener(onBeforeRequest, filter, ["requestBody"]);
-    chrome.webRequest?.onSendHeaders.addListener(onSendHeaders, filter, ["requestHeaders"]);
-    chrome.webRequest?.onBeforeRedirect.addListener(onBeforeRedirect, filter, ["responseHeaders"]);
-    chrome.webRequest?.onCompleted.addListener(onCompleted, filter, ["responseHeaders"]);
-    chrome.webRequest?.onErrorOccurred.addListener(onErrorOccurred, filter);
+    network.install();
     chrome.tabs.onUpdated.addListener((tabId, info) =>
       whenReady(() => {
         if (!recording(tabId)) return;
@@ -449,7 +362,7 @@ export function createRecordingService() {
       whenReady(() => {
         if (!session || !recording() || typeof tab.id !== "number" || typeof tab.openerTabId !== "number" || !session.tabIds.includes(tab.openerTabId)) return;
         session.tabIds = [...session.tabIds, tab.id];
-        void store.putSession(session).catch(() => undefined);
+        void store.putSession(session).then(() => syncBodies(tab.id!)).catch(() => undefined);
         changed();
       })
     );
