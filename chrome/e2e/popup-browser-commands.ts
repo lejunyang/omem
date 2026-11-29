@@ -3,7 +3,7 @@ import type { BrowserCommand } from "vitest/node";
 import type { MockReply } from "../src/shared/mock-messages";
 import { openExtensionPanel, showPanelPage } from "./panel-page";
 
-// popup 的几个开关（Mock 总开关、登录态切换）和“界面里没有原生控件”。popup 和 DevTools 面板都加载真实构建。
+// popup 的几个开关（Mock 总开关和场景下拉、登录态切换）和“界面里没有原生控件”。popup 和 DevTools 面板都加载真实构建。
 // popup 在普通标签页里打开时“当前标签页”是它自己：把 tabs.query 的 active+currentWindow 指到测试页上（只在测试里）。
 
 export interface PopupSwitchesScenarioResult {
@@ -11,7 +11,9 @@ export interface PopupSwitchesScenarioResult {
   mockSummaryOff: string;
   enabledAfterOff: boolean;
   enabledAfterOn: boolean;
-  legacyMockUnchanged: boolean;
+  sceneAfterSwitch: string | undefined;
+  bodyAfterScene: string;
+  noSetText: string;
   loginSub: string;
   activeAfterSwitch: unknown;
   reloadHintVisible: boolean;
@@ -24,6 +26,7 @@ export interface PanelNativeControlsScenarioResult {
   "user-state": number;
   "device-emulation": number;
   "resource-search": number;
+  mock: number;
 }
 
 const commandContext = (command: unknown) => (command as { context: BrowserContext }).context;
@@ -64,49 +67,65 @@ export const popupBrowserCommands = {
     try {
       const pattern = `${new URL(origin).protocol}//${new URL(origin).host}/*`;
       await page.evaluate(
-        async ({ pattern, apiPath }) => {
+        async ({ pattern }) => {
           const now = Date.now();
-          const rule = (id: string, groupId: string, enabled = true) => ({ id, groupId, name: id, enabled, scope: "global", domain: "", matcherQuery: `url:${apiPath}`, method: "", url: apiPath, action: "replace-body", responseHeaders: [], responseBody: '{"real":false}', script: "", createdAt: now, updatedAt: now });
           const profile = (id: string, name: string) => ({ id, name, enabled: false, matchPatterns: [pattern], controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: now, updatedAt: now });
           await chrome.storage.local.clear();
           await chrome.storage.local.set({
-            "omem.mockGroups": [
-              { id: "g-1", name: "组一", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now },
-              { id: "g-2", name: "组二", enabled: false, pageUrlContains: "", createdAt: now, updatedAt: now },
-              { id: "g-3", name: "组三", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now }
-            ],
-            "omem.mockRules": [rule("r-1", "g-1"), rule("r-2", "g-1", false), rule("r-3", "g-2"), rule("r-4", "g-3")],
             "omem.userStateProfiles": [profile("p-a", "测试账号 A"), profile("p-b", "测试账号 B")],
             "omem.activeUserStateProfileId": null
           });
         },
-        { pattern, apiPath }
+        { pattern }
       );
       await page.reload();
       const tabId = await page.evaluate(async targetUrl => (await chrome.tabs.query({ url: targetUrl }))[0].id!, url);
-      const legacyMock = () => page.evaluate(() => chrome.storage.local.get(["omem.mockGroups", "omem.mockRules"]));
-      const legacyBefore = await legacyMock();
-      const waitForResponse = (real: boolean) => target.waitForFunction(async ({ apiPath, real }) => {
-        const response = await fetch(apiPath);
-        return (await response.json()).real === real;
-      }, { apiPath, real }, { polling: 100, timeout: 10_000 });
-      const summary = page.getByTestId("popup-mock-summary");
-      await summary.getByText("已开启").waitFor();
-      const mockSummaryOn = await summary.innerText();
-      await waitForResponse(false);
+      const command = async (op: string, args: object = {}) => {
+        const reply = await page.evaluate(message => chrome.runtime.sendMessage(message), { ...args, type: "omem-mock:command", tabId, op });
+        if (!reply?.ok) throw new Error(op + " " + JSON.stringify(reply));
+        return reply.value;
+      };
+      // 还没有集时：一句“这一页没有 Mock 集”和“去侧边栏”
+      const noSetText = await page.getByTestId("popup-mock").innerText();
 
-      // 用同一条旧规则验证真实请求随标签页总开关变化，组与规则的保存内容保持原样。
+      // 这一页的本地集：一个接口两个变体，场景乙打开一个开关换成第二个变体
+      const variant = (id: string, scene: string) => ({ id, label: id, status: 200, headers: { "content-type": "application/json" }, body: { real: false, scene } });
+      const saved = await command("create", { space: null, data: { name: "弹窗测试集", sites: [{ host: new URL(origin).hostname }], repo: null, content: {
+        interfaces: [{ id: "api", label: "测试接口", match: { method: "GET", path: apiPath }, variants: [variant("a", "甲"), variant("b", "乙")] }],
+        dimensions: [], flows: [], switches: [{ id: "to-b", label: "换成乙", variants: { api: "b" } }],
+        scenes: [{ id: "scene-a", label: "场景甲" }, { id: "scene-b", label: "场景乙", switches: ["to-b"] }]
+      } } });
+      await command("change", { mutation: { kind: "sets", ids: [saved.id] } });
+      await command("change", { mutation: { kind: "scene", setId: saved.id, id: "scene-a" } });
+      const responseIs = (expect: string) => target.waitForFunction(async ({ apiPath, expect }) => {
+        const response = await fetch(apiPath);
+        const data = await response.json();
+        return (data.real ? "real" : data.scene) === expect;
+      }, { apiPath, expect }, { polling: 100, timeout: 10_000 });
+      const summary = page.getByTestId("popup-mock-summary");
+      await summary.getByText("弹窗测试集").waitFor();
+      const mockSummaryOn = await summary.innerText();
+      await responseIs("甲");
+
+      // 场景下拉：切到场景乙，页面上的请求跟着换
+      await page.getByTestId("popup-mock-scene").click();
+      await page.getByRole("option", { name: /场景乙/ }).click();
+      await responseIs("乙");
+      const sceneAfterSwitch = (await command("state")).state.selections[saved.id]?.scene;
+      const bodyAfterScene = await target.evaluate(async path => (await fetch(path)).text(), apiPath);
+
+      // 总开关：关掉以后请求发到真实接口，再开回到所选场景
       await page.getByTestId("popup-mock-toggle").click();
       await summary.getByText("已暂停").waitFor();
       const mockSummaryOff = await summary.innerText();
       const enabledAfterOff = await mockEnabled(page, tabId);
-      const legacyAfterOff = await legacyMock();
-      await waitForResponse(true);
+      await responseIs("real");
       await page.getByTestId("popup-mock-toggle").click();
-      await summary.getByText("已开启").waitFor();
+      await summary.getByText("个接口用 Mock").waitFor();
       const enabledAfterOn = await mockEnabled(page, tabId);
-      const legacyAfterOn = await legacyMock();
-      await waitForResponse(false);
+      await responseIs("乙");
+      await command("change", { mutation: { kind: "sets", ids: [] } });
+      await command("delete", { id: saved.id, baseRevision: saved.revision });
 
       // 登录态：下拉切到 B，后台应用成功后才算切过去，给出“已打开的页面要刷新”
       const loginSub = await page.getByTestId("popup-login").locator("small").innerText();
@@ -120,7 +139,9 @@ export const popupBrowserCommands = {
         mockSummaryOff,
         enabledAfterOff,
         enabledAfterOn,
-        legacyMockUnchanged: [legacyAfterOff, legacyAfterOn].every(value => JSON.stringify(value) === JSON.stringify(legacyBefore)),
+        sceneAfterSwitch,
+        bodyAfterScene,
+        noSetText,
         loginSub,
         activeAfterSwitch,
         reloadHintVisible: await page.getByText("已经打开的页面要刷新才会显示这个账号").isVisible(),
@@ -137,7 +158,7 @@ export const popupBrowserCommands = {
     }
   }) satisfies BrowserCommand<[string], PopupSwitchesScenarioResult>,
 
-  /** DevTools 面板里换过组件的几页（Mock 页除外：旧编辑器原样放着）没有原生的下拉、勾选框、单选框。 */
+  /** DevTools 面板里的各页（Mock 页是新编辑器）没有原生的下拉、勾选框、单选框。 */
   runPanelNativeControlsScenario: (async (command) => {
     const page = await openExtensionPanel(commandContext(command));
     try {
@@ -148,7 +169,7 @@ export const popupBrowserCommands = {
         });
       });
       const counts = {} as PanelNativeControlsScenarioResult;
-      for (const view of ["network", "user-state", "device-emulation", "resource-search"] as const) {
+      for (const view of ["network", "user-state", "device-emulation", "resource-search", "mock"] as const) {
         await showPanelPage(page, view);
         await page.waitForTimeout(150);
         if (view === "network") {

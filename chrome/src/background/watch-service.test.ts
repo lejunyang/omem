@@ -271,3 +271,53 @@ describe("盯住的双写与对账", () => {
     }
   });
 });
+
+describe("页面里的「盯住这里」和「重新选一块」", () => {
+  const tab = { id: 7, url: `${url}?utm_source=x`, windowId: 1 } as chrome.tabs.Tab & { id: number };
+  const element = { path: "#state", attributes: {}, name: "通过", heading: "项目 A" };
+
+  it("打开表单前按顺序报第一个挡路的原因", async () => {
+    const h = harness();
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ ok: true, prepare: { count: 0, max: 20 } });
+    h.useConnection({ owner });
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ prepare: { blocked: "offline" } });
+    h.useConnection({ owner, api: h.api });
+    h.deps.reader.capture.mockResolvedValueOnce({ kind: "no_permission" });
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ prepare: { blocked: "no_permission" } });
+    h.deps.reader.capture.mockResolvedValueOnce({ kind: "missing", reason: "找不到" });
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ prepare: { blocked: "unstable" } });
+    const full = harness(Array.from({ length: 20 }, (_, index) => task(`t${index}`)));
+    expect(await full.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ prepare: { blocked: "full" } });
+  });
+
+  it("文字太少、全是时间时提醒（用后台归一化以后的文字）", async () => {
+    const h = harness();
+    h.deps.reader.capture.mockResolvedValueOnce(read("", "b"));
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 18 }, tab)).toMatchObject({ prepare: { weak: "time", preview: "" } });
+    h.deps.reader.capture.mockResolvedValueOnce(read("OK", "b"));
+    expect(await h.service.handlePageMessage({ type: "omem-watch:prepare", element, rawLength: 2 }, tab)).toMatchObject({ prepare: { weak: "short" } });
+  });
+
+  it("从页面建任务时地址和标签页取自 sender.tab", async () => {
+    const h = harness();
+    const response = await h.service.handlePageMessage({ type: "omem-watch:create-here", input: { element, condition: "失败时提醒", whenClosed: "skip" } }, tab);
+    expect(response).toMatchObject({ ok: true, task: { id: "new-task", url, condition: "失败时提醒", ruleId: "rule-new-task" } });
+    expect(h.deps.reader.capture).toHaveBeenLastCalledWith({ url, locator: expect.objectContaining({ css: "#state" }) }, 7);
+    h.useConnection({ owner });
+    expect(await h.service.handlePageMessage({ type: "omem-watch:create-here", input: { element, condition: "x", whenClosed: "skip" } }, tab)).toMatchObject({ ok: false, blocked: "offline" });
+  });
+
+  it("重新选一块：换定位、重读基线、状态回到正常并补报 ok；别的页面不认", async () => {
+    const h = harness([task("a", { state: "invalid", missingCount: 3, stateReason: "找不到要盯的元素" })]);
+    h.deps.reader.capture.mockResolvedValueOnce(read("待处理", "c"));
+    const response = await h.service.handlePageMessage({ type: "omem-watch:relocate", id: "a", element: { ...element, path: "#new" } }, tab);
+    expect(response).toMatchObject({ ok: true, task: { id: "a", state: "ok", missingCount: 0, baselineText: "待处理", locator: { css: "#new" } } });
+    expect(h.api.register).toHaveBeenCalledWith(expect.objectContaining({ id: "a", locator: expect.objectContaining({ css: "#new" }) }));
+    expect(h.api.checked).toHaveBeenCalledWith("a", expect.objectContaining({ state: "ok" }));
+    const stored = (await h.store.read())[0];
+    expect(stored.pendingCheck).toBeUndefined();
+    expect(stored.stateReason).toBeUndefined();
+    const other = await h.service.handlePageMessage({ type: "omem-watch:relocate", id: "a", element }, { ...tab, url: "https://example.test/other" });
+    expect(other).toMatchObject({ ok: false, error: expect.stringContaining("另一个页面") });
+  });
+});

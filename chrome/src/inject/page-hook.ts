@@ -4,14 +4,12 @@
 // 构建为独立 IIFE（scripts/build-inject.mjs），不能依赖扩展页面的模块闭包。
 import { createHookGate, gateBody, patchDirectSubmit, type HookGate } from "./hook-gate.ts";
 import { patchXhr } from "./hook-xhr.ts";
-import { absoluteUrl, type Remember, type Candidates, type MockFor } from "./hook-request.ts";
+import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { createHookEngine, type HookEngine } from "./hook-mock-engine.ts";
 import { MOCK_SAMPLE, MOCK_SAMPLING } from "../shared/mock-hook-wire.ts";
 import { createBodyTap, type BodyTap } from "./hook-bodies.ts";
-import { filterMockRulesByDomain, groupMatchesPageUrl, type MockGroup, type MockRule, ruleMatchesRequest } from "../shared/mock-rules";
-import { applyStaticMock } from "../shared/mock-response";
-import { createMockScriptRequest, headersArrayToRecord, type MockScriptInput, type MockScriptOutput, normalizeMockScriptResult } from "../shared/mock-script";
-import type { HeaderPair, RequestInitiator } from "../shared/network";
+import { type MockScriptInput, type MockScriptOutput, normalizeMockScriptResult } from "../shared/mock-script";
+import type { RequestInitiator } from "../shared/network";
 import {
   HOOK_EVENT_MOCKED,
   HOOK_EVENT_READY,
@@ -42,9 +40,6 @@ function install(): void {
     return;
   }
 
-  let rules: MockRule[] = [];
-  let groups: MockGroup[] = [];
-  let scriptBridge = false;
   let rulesReady = false;
   let resolveRules: () => void = () => undefined;
   const rulesArrived = new Promise<void>((resolve) => (resolveRules = resolve));
@@ -56,9 +51,6 @@ function install(): void {
     try {
       const payload = JSON.parse(json) as HookRulesPayload;
       if (payload.engine) engine.update(payload.engine);
-      rules = Array.isArray(payload.rules) ? payload.rules : [];
-      groups = Array.isArray(payload.groups) ? payload.groups : [];
-      scriptBridge ||= Boolean(payload.scriptBridge);
       rulesReady = true;
       resolveRules();
     } catch {
@@ -99,29 +91,13 @@ function install(): void {
     if (initiators.size > MAX_REMEMBERED) initiators.delete(initiators.keys().next().value as string);
   }
 
-  /** 先按域名和页面 URL 粗筛；状态码、响应头条件要等响应回来再判断。 */
-  async function candidatesFor(url: string): Promise<MockRule[]> {
+  /** 等 Mock 集的配置送到（最多 300 ms）和上一次命中报告完。 */
+  async function candidatesFor(_url: string): Promise<void> {
     if (!rulesReady) {
       // 规则还没送到时最多等 300 ms，超时放行，不能卡住页面。
       await Promise.race([rulesArrived, new Promise((resolve) => setTimeout(resolve, RULES_WAIT_MS))]);
     }
     await engine.waitForReports();
-    if (!engine.legacyEnabled() || !rules.length) return [];
-    let host = "";
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      return [];
-    }
-    const groupsById = new Map(groups.map((group) => [group.id, group]));
-    return filterMockRulesByDomain(rules, host).filter(
-      (rule) => rule.enabled && groupMatchesPageUrl(groupsById.get(rule.groupId), location.href) && (rule.action !== "script" || scriptBridge)
-    );
-  }
-
-  async function computeMock(rule: MockRule, input: MockScriptInput): Promise<MockScriptOutput | null> {
-    if (rule.action !== "script") return applyStaticMock(rule, input);
-    return invokeScript(rule.id, input);
   }
 
   async function invokeScript(ruleId: string, input: MockScriptInput, signal?: AbortSignal | null): Promise<MockScriptOutput | null> {
@@ -152,24 +128,6 @@ function install(): void {
     document.dispatchEvent(new CustomEvent(HOOK_EVENT_MOCKED, { detail: JSON.stringify({ method, url }) }));
   }
 
-  async function mockFor(
-    candidates: MockRule[],
-    request: { method: string; url: string; headers: Record<string, string>; body: string },
-    response: { status: number; headers: HeaderPair[]; readBody: () => Promise<string> }
-  ): Promise<MockScriptOutput | null> {
-    const rule = candidates.find((item) =>
-      ruleMatchesRequest(item, { method: request.method, url: request.url, status: response.status, responseHeaders: response.headers })
-    );
-    if (!rule) return null;
-    const body = await response.readBody();
-    const result = await computeMock(rule, {
-      request: createMockScriptRequest({ method: request.method, url: request.url, headers: request.headers, body: request.body }),
-      response: { status: response.status, headers: headersArrayToRecord(response.headers), body }
-    });
-    if (result) markMocked(request.method, request.url);
-    return result;
-  }
-
   const gate = createHookGate();
   patchDirectSubmit(gate);
   const engine = createHookEngine(invokeScript);
@@ -180,12 +138,12 @@ function install(): void {
     xhr(...args) { if (gate.active()) args[0].addEventListener("loadend", () => gate.observed(args[1], args[2], args[0].status, args[3]), { once: true }); record.xhr(...args); sample.xhr(...args); },
   };
   const nativeFetch = window.fetch.bind(window);
-  patchFetch(remember, candidatesFor, mockFor, tap, engine, markMocked, gate);
-  patchXhr(remember, candidatesFor, mockFor, tap, engine, markMocked, nativeFetch, gate);
+  patchFetch(remember, candidatesFor, tap, engine, markMocked, gate);
+  patchXhr(remember, candidatesFor, tap, engine, markMocked, nativeFetch, gate);
   document.dispatchEvent(new CustomEvent(HOOK_EVENT_READY));
 }
 
-function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: MockFor, tap: BodyTap, engine: HookEngine, mark: Remember, gate: HookGate): void {
+function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap, engine: HookEngine, mark: Remember, gate: HookGate): void {
   const originalFetch = window.fetch;
   if (typeof originalFetch !== "function") return;
   const patched = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -213,7 +171,7 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
       await gate.before({ method, url, ...body, contentType: new Headers(init?.headers ?? (isRequest ? input.headers : undefined)).get("content-type") ?? undefined }, signal);
     }
     remember(method, url);
-    const candidates = await candidatesFor(url);
+    await candidatesFor(url);
     const real = () => originalFetch.call(this as typeof globalThis, input, init);
     if (engine.mayMatch(method, url)) {
       const request = { method, url, headers: Object.fromEntries(new Headers(init?.headers ?? (isRequest ? input.headers : undefined))),
@@ -234,36 +192,10 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, mockFor: Mock
       }
     }
     const response = await real();
-    const deliver = (visible: Response, mocked = false) => {
-      tap.fetch(visible, method, url, at, mocked, typeof init?.body === "string" ? init.body : undefined);
-      return visible;
-    };
-    if (!candidates.length) return deliver(response);
-    const headers: HeaderPair[] = [];
-    response.headers.forEach((value, name) => headers.push({ name, value }));
-    const requestHeaders: Record<string, string> = {};
-    new Headers(init?.headers ?? (isRequest ? (input as Request).headers : undefined)).forEach((value, name) => (requestHeaders[name] = value));
-    const result = await mockFor(
-      candidates,
-      { method, url, headers: requestHeaders, body: typeof init?.body === "string" ? init.body : "" },
-      { status: response.status, headers, readBody: () => response.clone().text() }
-    ).catch(() => null);
-    if (!result) return deliver(response);
-    const mockedResponse = new Response(nullBodyStatus(result.status) ? null : result.body, {
-      status: result.status,
-      statusText: response.statusText,
-      headers: result.headers
-    });
-    // Response.url 是只读的原型属性；在实例上覆盖，页面读到的仍是原地址。
-    Object.defineProperty(mockedResponse, "url", { value: response.url });
-    Object.defineProperty(mockedResponse, "redirected", { value: response.redirected });
-    return deliver(mockedResponse, true);
+    tap.fetch(response, method, url, at, false, typeof init?.body === "string" ? init.body : undefined);
+    return response;
   };
   // 保留 fetch.toString() 等探测的观感，避免个别站点检测到被改写后降级。
   Object.defineProperty(patched, "name", { value: "fetch" });
   window.fetch = patched as typeof window.fetch;
-}
-
-function nullBodyStatus(status: number): boolean {
-  return status === 101 || status === 204 || status === 205 || status === 304;
 }

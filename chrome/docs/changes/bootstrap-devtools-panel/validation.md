@@ -356,3 +356,11 @@
 ## 助手通道共用页面钩子（2026-11-29）
 
 新增 bridge 的 e2e 检查“判定 → Mock → 录制”顺序，以及没有任务时手动提交不判定。CDP 模式继续由 Fetch 域负责 Mock；助手任务在 CDP 开启时拒绝。验证命令、数量与未覆盖边界见 [bridge 验证记录](../bridge/validation.md)。
+
+## 2026-11-29 Mock 的新界面
+
+- **改动**：侧边栏「Mock」页、DevTools 的 Mock 编辑器（替掉 `MockManagerPanel`）、popup 的场景下拉、管理页「Mock 集」；三处经 `omem-mock:command` 读同一份标签页状态（`shared/use-mock-tab.ts`），管理页的清单走新消息 `omem-mock:library`。
+- **删掉的 Chrome API 和消息**：后台的 `omem-mock:sync-rules`、`omem-mock:disable`，CDP 的 `Fetch.requestPaused` 里按旧规则改写的分支，`runHookScript` 里按旧规则找脚本的退路，工具栏图标按旧规则变色；面板不再经 `inspectedWindow.eval` 给页面钩子下发旧规则。`omem-mock:get-status`（这一条是不是 Mock）留着，Mock 集也在用。随后（合 main 以后）也删了页面钩子和桥里读旧键、按旧规则改写响应的分支（fetch 拿到真实响应后的旧改写、XHR 的 `takeOver`、桥的 `loadRules` 和对两个键的监听），`shared/mock-rules.ts`、`mock-response.ts` 整个删掉；桥交给钩子的配置只剩 `engine`，钩子等配置最多 300 毫秒的做法不变，`pick-and-hook`、`record`、`mock-sets`、`mock-trial` 的 e2e 照过。
+- **storage**：`omem.mockRules`、`omem.mockGroups` 在 `runtime.onInstalled` 时删掉，不迁移（本人说过旧规则不用兼容）。新集的存储不变（IndexedDB `omem-mock`，加了一个只读的 `MockCache.all()` 给管理页列本地集）。
+- **e2e**：`mock-ui.e2e.test.ts`（侧边栏连真实 omem：选集、切场景、维度、开关、临时覆盖、命中、存成场景、和助手说到存下来、409；管理页导入导出删除）、`panel-mock.e2e.test.ts`（从请求里加接口、新变体、补丁预览、校验报错、保存、冲突后重新套、回退）、`popup.e2e.test.ts`（场景下拉、总开关）。旧的四个 DevTools Mock 用例和后台 CDP 旧规则改写用例删了：编辑由新的用例覆盖，CDP 改写由 `mock-sets.e2e`（CDP 开）覆盖；`pick-and-hook`、`record` 里原来靠旧规则造的固定响应改成本地 Mock 集（`e2e/mock-local-set.ts`）。
+- **没验的**：真实的侧边栏面板和停靠的 DevTools 窗口（e2e 和截图都是当成普通标签页打开的）；真实 Agent 交提议（e2e 直接调 `propose_mock_change` 工具接口）。

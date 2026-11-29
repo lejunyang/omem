@@ -48,7 +48,7 @@ const runMockSets: BrowserCommand<[boolean], string[]> = async (ctx, cdp) => {
     if (!reply.ok) throw new Error("创建测试集失败 " + await reply.text());
     const { id } = await reply.json();
     await connectSidepanel(context, side, new URL(ext.url()).host, host.url);
-    await ext.evaluate(mode => chrome.storage.local.set({ "omem.cdpMode": mode, "omem.mockRules": [] }), cdp ? "on" : "off");
+    await ext.evaluate(mode => chrome.storage.local.set({ "omem.cdpMode": mode }), cdp ? "on" : "off");
     await page.goto(url);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, url);
     async function command(op: string, args: object = {}) {

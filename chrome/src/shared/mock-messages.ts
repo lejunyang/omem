@@ -57,3 +57,22 @@ export const MOCK_CHANGED = "omem-mock:changed";
 export function mockCommand<K extends keyof MockCommands>(tabId: number, op: K, args: MockCommands[K]["args"]): Promise<MockReply<K>> {
   return chrome.runtime.sendMessage({ ...args, type: "omem-mock:command", tabId, op });
 }
+
+/**
+ * 管理页用的“集的清单”：不跟着哪个标签页（tabId 无关），列出本人在当前连接上能读的全部集和这台浏览器里的本地集，
+ * 能导入（建本地集）、导出（读详情）、把本地集存到 omem、删除。写完后后台让各标签页重读。
+ */
+export interface MockLibraryCommands {
+  list: Cmd<{}, { sets: MockSetSummary[]; offline: boolean; server: string | null }>;
+  get: Cmd<SetId, MockSet>;
+  create: Cmd<{ space: string | null; data: MockSnapshot }, Saved>;
+  publish: Cmd<SetId & { space: string }, Saved>;
+  delete: Cmd<SetId & { baseRevision: number }, void>;
+}
+export const MOCK_LIBRARY = "omem-mock:library";
+export type MockLibraryCommand = { [K in keyof MockLibraryCommands]: { type: typeof MOCK_LIBRARY; op: K } & MockLibraryCommands[K]["args"] }[keyof MockLibraryCommands];
+export type MockLibraryReply<K extends keyof MockLibraryCommands> = { ok: true; value: MockLibraryCommands[K]["value"] } | { ok: false; error: string; status?: number };
+
+export function mockLibrary<K extends keyof MockLibraryCommands>(op: K, args: MockLibraryCommands[K]["args"]): Promise<MockLibraryReply<K>> {
+  return chrome.runtime.sendMessage({ ...args, type: MOCK_LIBRARY, op });
+}

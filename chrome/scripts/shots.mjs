@@ -7,7 +7,8 @@
 //
 // 溢出检查用仓库的 scripts/overflow-check.ts（和网页的 scripts/screens.ts 同一套规则）：列出超出视口、伸出自己的框、
 // 被裁掉又不是省略号的元素。有问题就失败（退出码 1）；--report-only 或 OVERFLOW_REPORT_ONLY=1 只报告。
-// 例外：DevTools 的 Mock 页里还是旧的 MockManagerPanel（等 Mock 新模型的编辑界面），它那一张只报告、不算失败。
+// Mock 的几张（侧边栏 side-mock-*、DevTools panel-mock-*、popup-mock、admin-mocks-*）在 shots-mock.mjs：假的 omem 上一个演示集，
+// 一个用 route 接住的假网站 shop.example.test，在上面真的选集、切场景、和助手说、试用、冲突。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
 // 在 e2e 的测试页上真的选两个元素、真的录一段、真的出几次错（诊断页），所以截到的是真实的组件和状态。
@@ -20,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { createMockApi, shootMock } from "./shots-mock.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
@@ -76,14 +78,44 @@ const context = {
     ] }
   ]
 };
+const mockApi = createMockApi();
+/** 盯住的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
+const watches = { rows: new Map(), down: false };
+async function answerWatch(req, res, path) {
+  const send = (status, value) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(value));
+  };
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  if (path === "/api/browser/watches") {
+    if (req.method === "GET") return send(200, { watches: [...watches.rows.values()] });
+    const old = watches.rows.get(body.id);
+    watches.rows.set(body.id, { ...old, ...body, ruleId: `rule-${body.id}`, paused: old?.paused ?? false, state: "ok", lastCheckedAt: null, lastChangedAt: null });
+    return send(200, { id: body.id, ruleId: `rule-${body.id}` });
+  }
+  const [, id, sub] = /^\/api\/browser\/watches\/([^/]+)(?:\/(checked|changed))?$/.exec(path) ?? [];
+  const row = watches.rows.get(id);
+  if (!row) return send(404, { error: "任务不存在" });
+  if (req.method === "DELETE") watches.rows.delete(id);
+  else if (req.method === "PATCH") Object.assign(row, body);
+  else if (sub === "changed") return send(200, { ok: true, eventId: `event-${id}` });
+  return send(200, { ok: true });
+}
 const fake = createHttpServer(async (req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
+  if (watches.down) {
+    res.writeHead(502, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ error: "omem 没有响应" }));
+  }
+  if (mockApi.handle(req, res)) return;
+  if (path.startsWith("/api/browser/watches")) return answerWatch(req, res, path);
   const answers = {
     "/api/me": { id: "owner", name: "小王", writes: null },
-    "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "personal", name: "个人" }],
+    "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "refund-web", name: "退款前端" }, { id: "personal", name: "个人" }],
     "/api/demos": { current: demo.on ? { id: "d-1", goal: "给商户开通退款权限", spaceId: "refund", startedAt, entries: { pick: 2, recording: 1 } } : null, recent: [] },
     "/api/browser/context": context,
-    "/api/mocks": { sets: [] },
     "/api/listen": [],
     "/api/items": []
   };
@@ -145,6 +177,11 @@ try {
     const page = await browser.newPage();
     await page.setViewportSize({ width: 1280, height: 760 });
     const tabOf = (url) => ext.evaluate(async (target) => (await chrome.tabs.query({})).find((tab) => tab.url === target)?.id ?? -1, url);
+    // 「盯住这里」要连着 omem：先连上假的 omem（侧边栏那一段会重新设一遍）
+    await ext.evaluate(async (url) => {
+      await chrome.storage.local.remove("omem.watch.tasks");
+      await chrome.storage.local.set({ "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url, token: "om_demo", space: "refund", createdAt: 1 }], "omem.connection.active": "c-demo" });
+    }, omemUrl);
     for (const bg of ["", "dark"]) {
       const tag = bg ? "-darkpage" : "";
       const url = `${origin}/src/overlay-demo.html${bg ? "?bg=dark" : ""}`;
@@ -183,6 +220,39 @@ try {
       await shoot(page, `overlay-pick-region${tag}`);
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
+
+      // 盯住这里：选中“待处理”那张卡，点「盯住这里」，就地出表单；点一个例子；建好以后右下角的提示
+      await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
+      await page.bringToFront();
+      await page.locator("omem-pick-root .toolbar").waitFor({ state: "visible" });
+      await page.click("#stat-pending");
+      await page.locator('omem-pick-root [data-action="watch"]').click();
+      const watchForm = page.locator("omem-pick-root .watch-form");
+      await watchForm.locator(".wf-preview").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：盯住表单没有等到预览"));
+      await watchForm.locator('input[name="label"]').fill("待处理的单数");
+      await watchForm.locator('[data-action="example"]', { hasText: "数量变成 0" }).click();
+      await page.mouse.move(640, 700);
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-watch-form${tag}`);
+      await watchForm.locator('[data-action="submit"]').click();
+      await page.locator("omem-pick-root .toast").filter({ hasText: "已经盯上" }).waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到“已经盯上”"));
+      await page.hover("omem-pick-root .toast");
+      await page.waitForTimeout(200);
+      await shoot(page, `overlay-watch-saved${tag}`);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      // 页面上的标记：截图时没有侧边栏，临时打开“关着也显示”
+      await ext.evaluate(() => chrome.storage.local.set({ "omem.watch.overlay": { always: true } }));
+      await page.reload();
+      await page.locator("omem-watch-marks .tag").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到盯住的标记"));
+      await page.mouse.move(640, 700);
+      await page.waitForTimeout(300);
+      await shoot(page, `overlay-watch-marks${tag}`);
+      await ext.evaluate(async () => {
+        await chrome.storage.local.remove("omem.watch.overlay");
+        const listed = await chrome.runtime.sendMessage({ type: "omem-watch:list" });
+        for (const task of listed?.tasks ?? []) await chrome.runtime.sendMessage({ type: "omem-watch:delete", id: task.id });
+      });
 
       // 录制：右下角的控制条和细红框；点一下“查询”算一步；控制条上「加标记」，指“待处理”，写一句（稿子 overlay-record）
       await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
@@ -367,7 +437,116 @@ try {
   await side.evaluate(() => chrome.storage.local.remove("omem.diagnostic.console"));
   await quiet.close();
   await diagPage.close();
+
+  // 盯住页：空的 → 四条（这一页上两条，一条变过；别的页面一条暂停、一条失效）→ 展开对比 → 失效和没权限 → 没连上 omem
+  {
+    await side.evaluate(() => chrome.storage.local.remove("omem.watch.tasks"));
+    watches.rows.clear();
+    const refundUrl = `${origin}/e2e/pick-fixture.html`;
+    const otherUrl = `${origin}/e2e/record-fixture.html`;
+    const other = await browser.newPage();
+    await other.goto(otherUrl);
+    const here = await browser.newPage();
+    await here.goto(refundUrl);
+    await here.waitForTimeout(3800);
+    await side.bringToFront();
+    await side.reload();
+    await side.getByTestId("side-tab-watch").click();
+    await side.getByTestId("watch-empty").waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到空的样子"));
+    await sideShots("watch-{w}-empty");
+
+    const ids = await side.evaluate(async ({ refundUrl, otherUrl }) => {
+      const tabs = await chrome.tabs.query({});
+      const tabOf = (url) => tabs.find((tab) => tab.url === url)?.id;
+      const create = async (url, path, name, heading, label, condition, intervalMinutes, whenClosed) => {
+        const response = await chrome.runtime.sendMessage({
+          type: "omem-watch:create",
+          input: { url, tabId: tabOf(url), element: { path, attributes: {}, name, heading }, label, condition, intervalMinutes, whenClosed }
+        });
+        if (!response?.ok) throw new Error(response?.error ?? "建不了");
+        return response.task.id;
+      };
+      return [
+        await create(refundUrl, "#refund-card", "", "", "退款列表 · 待处理", "出现状态是“失败”的行就叫我，顺便说说原因", 20, "open_background"),
+        await create(refundUrl, "#submit", "", "", "顶部统计卡 · 今日退款", "今日退款总额超过五万时提醒我", 30, "open_background"),
+        await create(otherUrl, "#merchant", "", "", "商户结算账户", "商户 m-20931 的结算账户审核结果出来了就告诉我", 60, "skip"),
+        await create(otherUrl, "#grant", "", "", "工单回复", "工单里有新回复就叫我", 20, "open_background")
+      ];
+    }, { refundUrl, otherUrl }).catch((error) => {
+      console.log(`盯住页：建任务失败 ${error.message}`);
+      return [];
+    });
+    // 演示数据：第一条十点半变过一次（审核中 → 失败），第三条暂停，第四条连续三次找不到（失效）
+    await side.evaluate(async ([first, , third, fourth]) => {
+      const at = new Date();
+      at.setHours(10, 32, 0, 0);
+      await chrome.runtime.sendMessage({ type: "omem-watch:pause", id: third, paused: true });
+      const { "omem.watch.tasks": tasks = [] } = await chrome.storage.local.get("omem.watch.tasks");
+      const now = Date.now();
+      for (const task of tasks) {
+        task.lastCheckedAt = task.lastAttemptAt = now - 3 * 60_000;
+        if (task.id === first) {
+          task.lastChangedAt = at.getTime();
+          task.lastChange = { at: at.getTime(), url: task.url, oldText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 审核中 退款渠道返回“处理中”", newText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 失败 退款渠道返回“余额不足”" };
+        }
+        if (task.id === fourth) Object.assign(task, { state: "invalid", missingCount: 3, stateReason: "找不到要盯的元素" });
+      }
+      await chrome.storage.local.set({ "omem.watch.tasks": tasks });
+    }, ids);
+    await here.bringToFront();
+    await here.waitForTimeout(400);
+    await side.bringToFront();
+    await side.reload();
+    await side.getByTestId("side-tab-watch").click();
+    await side.getByTestId("watch-item").first().waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到任务"));
+    await sideShots("watch-{w}", () => side.evaluate(() => (document.querySelector("[data-page=watch] .side-scroll").scrollTop = 0)));
+    await sideShots("watch-{w}-diff", async () => {
+      const toggle = side.getByTestId("watch-diff-toggle").first();
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    });
+    await sideShots("here-watch-{w}", async () => {
+      if (!(await side.getByTestId("here-sheet").count())) await side.getByTestId("here-row").click();
+      await side.getByTestId("here-sheet").waitFor();
+      // 盯着这一页的在单子最后：滚到底
+      await side.evaluate(() => {
+        const sheet = document.querySelector("[data-testid=here-sheet]");
+        sheet.scrollTop = sheet.scrollHeight;
+      });
+    });
+    await side.keyboard.press("Escape");
+
+    // 失效和没权限：第二条换成没权限（站点没授权时后台写的状态）
+    await side.evaluate(async ([, second]) => {
+      const { "omem.watch.tasks": tasks = [] } = await chrome.storage.local.get("omem.watch.tasks");
+      for (const task of tasks) if (task.id === second) Object.assign(task, { state: "no_permission", stateReason: "请先授权这个站点" });
+      await chrome.storage.local.set({ "omem.watch.tasks": tasks });
+    }, ids);
+    await side.reload();
+    await side.getByTestId("side-tab-watch").click();
+    await side.locator('[data-state="no_permission"]').waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到没权限"));
+    await sideShots("watch-{w}-attention");
+
+    // 没连上 omem：假 omem 不答了，立刻看一次让后台发现
+    watches.down = true;
+    await side.evaluate(async (list) => {
+      for (const id of list) await chrome.runtime.sendMessage({ type: "omem-watch:check", id });
+    }, ids.slice(0, 1));
+    await side.reload();
+    await side.getByTestId("side-tab-watch").click();
+    await side.getByTestId("watch-offline").waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到没连上"));
+    await sideShots("watch-{w}-offline");
+    watches.down = false;
+    await side.evaluate(async (list) => {
+      for (const id of list) await chrome.runtime.sendMessage({ type: "omem-watch:delete", id }).catch(() => undefined);
+      await chrome.storage.local.remove("omem.watch.tasks");
+    }, ids);
+    await here.close();
+    await other.close();
+  }
   await side.close();
+
+  // ---------- Mock：侧边栏、DevTools 面板、popup、管理页（shots-mock.mjs） ----------
+  await shootMock({ browser, extUrl, shoot, wanted, omemUrl, api: mockApi });
 
   // ---------- 管理页：1440 和 390，各分类（整页） ----------
   {
@@ -413,18 +592,12 @@ try {
     }, diagUrl);
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(extUrl("popup.html"));
-    // 演示数据：两组 Mock 规则、这个站点的三份登录态档案（第二份在用）、「这一页」查过的结果
+    // 演示数据：这个站点的三份登录态档案（第二份在用）、「这一页」查过的结果（Mock 那一行带集和场景的样子见 popup-mock）
     await page.evaluate(
       async ({ url, context }) => {
         const now = Date.now();
-        const rule = (id, groupId, name, enabled = true) => ({ id, groupId, name, enabled, scope: "global", domain: "", matcherQuery: "url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [], responseBody: "{}", script: "", createdAt: now, updatedAt: now });
         const profile = (id, name, enabled) => ({ id, name, enabled, matchPatterns: ["http://127.0.0.1:*/*"], controls: { cookie: true, webStorage: true }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: now, updatedAt: now });
         await chrome.storage.local.set({
-          "omem.mockGroups": [
-            { id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now },
-            { id: "g-2", name: "列表超时", enabled: true, pageUrlContains: "", createdAt: now, updatedAt: now }
-          ],
-          "omem.mockRules": [rule("r-1", "default", "多条退款，其中一条失败"), rule("r-2", "default", "批量通过 500"), rule("r-3", "g-2", "列表慢 3 秒"), rule("r-4", "g-2", "汇总超时", false)],
           "omem.userStateProfiles": [profile("p-a", "测试账号 A", false), profile("p-b", "测试账号 B · 代理商", true), profile("p-c", "平台运营（只读）", false)],
           "omem.activeUserStateProfileId": "p-b"
         });
@@ -433,11 +606,22 @@ try {
       { url: diagUrl, context }
     );
     await page.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-diag:summary", tabId: (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id }))?.summary?.errorCount > 0, null, { timeout: 10_000 }).catch(() => console.log("popup：诊断没有等到报错"));
+    // 这一页上盯着一块：popup 里的“盯住 1”
+    await page.evaluate(async (url) => {
+      const tab = (await chrome.tabs.query({})).find((item) => item.url === url);
+      const response = await chrome.runtime.sendMessage({ type: "omem-watch:create", input: { url, tabId: tab?.id, element: { path: "#trigger", attributes: {}, name: "", heading: "" }, label: "批量通过", condition: "按钮变成不能点时提醒我", intervalMinutes: 20, whenClosed: "skip" } });
+      if (!response?.ok) console.warn(response?.error);
+    }, diagUrl);
     await page.reload();
     await page.locator(".pop-conn .ui-dot.is-ok").waitFor({ timeout: 10_000 }).catch(() => console.log("popup：没有连上假的 omem"));
     await page.getByTestId("popup-diag").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有报错角标"));
+    await page.getByTestId("popup-watch").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有“盯住”角标"));
     await page.waitForTimeout(300);
     await shoot(page, "popup", { element: ".popup" });
+    await page.evaluate(async () => {
+      const listed = await chrome.runtime.sendMessage({ type: "omem-watch:list" });
+      for (const task of listed?.tasks ?? []) await chrome.runtime.sendMessage({ type: "omem-watch:delete", id: task.id });
+    });
 
     // 切换登录态以后：提示“已经打开的页面要刷新”
     await page.getByTestId("popup-login-select").click();
@@ -460,7 +644,7 @@ try {
     await shoot(page, "popup-offline", { element: ".popup" });
     await page.evaluate(async () => {
       await chrome.runtime.sendMessage({ type: "omem-record:discard" });
-      await chrome.storage.local.remove(["omem.mockGroups", "omem.mockRules", "omem.userStateProfiles", "omem.activeUserStateProfileId"]);
+      await chrome.storage.local.remove(["omem.userStateProfiles", "omem.activeUserStateProfileId"]);
     });
     await target.close();
     await page.close();
@@ -472,11 +656,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.goto(`${origin}/e2e/panel-network-harness.html`);
     await page.getByTestId("panel-tab-network").waitFor();
-    // 网络页：几条请求（一条 500、一条走了 Mock），点开第一条看响应
-    await page.evaluate(() => chrome.storage.local.set({
-      "omem.mockGroups": [{ id: "default", name: "退款改造", enabled: true, pageUrlContains: "", createdAt: 1, updatedAt: 1 }],
-      "omem.mockRules": [{ id: "r-1", groupId: "default", name: "多条退款，其中一条失败", enabled: true, scope: "global", domain: "", matcherQuery: "method:GET url:/api/refunds", method: "GET", url: "/api/refunds", action: "replace-body", responseHeaders: [{ name: "content-type", value: "application/json" }], responseBody: JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 2 }, null, 2), script: "", createdAt: 1, updatedAt: 1 }]
-    }));
+    // 网络页：几条请求（一条 500），点开第一条看响应
     for (const [method, url, body] of [
       ["GET", "https://shop.example.test/api/refunds?status=pending&page=2", JSON.stringify({ list: [{ id: "r-88102", amount: 58, status: "pending" }, { id: "r-88117", amount: 300, status: "pending" }, { id: "r-88131", amount: 128.5, status: "failed", failReason: "余额不足" }], total: 3 })],
       ["POST", "https://shop.example.test/api/refunds/batch-approve", JSON.stringify({ ok: false, message: "余额不足" })],
@@ -514,11 +694,6 @@ try {
     await shoot(page, "panel-network-builder");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "添加筛选条件" }).getByRole("button", { name: "取消" }).click();
-
-    // Mock 页：旧的编辑器原样放进来（只报告：里面还是原生控件和旧样式）
-    await page.getByTestId("panel-tab-mock").click();
-    await page.waitForTimeout(300);
-    await shoot(page, "panel-mock", { strict: false });
 
     // 登录态：空的，再放三份档案（第二份在用、存了几样）
     await page.getByTestId("panel-tab-user-state").click();
