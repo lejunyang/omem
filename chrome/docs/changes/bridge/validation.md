@@ -1,5 +1,15 @@
 # 验证记录
 
+## 保存后换文档的原请求结果（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 521 项单测、构建通过，0 失败、0 跳过。含原文档与网络编号匹配、未知结果、同址并发歧义、HTTP 错误、旧页先报 fetch 错误及 pagehide 撤销许可。
+- **换文档浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/保存后换文档回归.json"`：1 文件 2 项通过。站点先记录 POST 收件，页面在响应头返回前跳回列表；可核对 200 时继续读取列表，6 秒后才返回响应头时约 3 秒交回“已发出、结果未知”，后续提取没有执行。
+- **首次失败及修正**：首跑两项均在旧页面先报 `Failed to fetch` 后提前结束。保留该请求并按浏览器结果核对后，原样重跑两项通过；没有延长等待时限。
+- **原保护回归**：`pnpm --filter omem-chrome run test:e2e -- bridge-delayed-write.e2e.test.ts bridge-redirect.e2e.test.ts bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/保存与撤销重定向回归.json"`：3 文件 13 项通过，0 失败、0 跳过。六种撤销仍零收件，fetch / XHR 单步 4 秒保存成功；立即与慢返回 307/308 仍交回原任务错误。
+- **完整浏览器回归**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/换文档后完整浏览器回归.json"`：29 文件 69 项通过，0 失败、0 跳过。包含共用钩子的 Mock、录制和登录态，真实 omem 的审批及 worker 恢复；对话使用假 ACP，浏览器为隔离的无头 Chromium。
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **结果边界**：换文档后只核对响应头，旧页面收到正文和 Mock 后处理的结果不可取得。无法唯一关联、网络失败或离开后 2.5 秒内无响应头时交回未知。Windows、真实站点和 BFCache 的浏览器恢复未跑；BFCache 许可撤销有单测。T12 仅补注入 MAIN 的评审问题按要求留到下一轮回退重做。
+
 ## 慢返回重定向与请求完成回归（2026-11-29）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：74 文件 513 项单测、类型和构建通过，0 失败、0 跳过。

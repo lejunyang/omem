@@ -12,6 +12,12 @@ export function createHookGate() {
   const permits = new Set<{ epoch: string; revoke(): void }>();
   const readyWaiters = new Set<() => void>();
   const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
+  // 离开的文档可能进 BFCache；恢复旧页面也不能继续使用离开前尚未发送的许可。
+  window.addEventListener("pagehide", () => {
+    state = { ...state, active: false };
+    for (const permit of permits) permit.revoke();
+    for (const wait of pending.values()) wait.done(false, "原文档已离开，请求未发送");
+  });
   document.addEventListener(GATE_STATE, event => {
     const raw = (event as CustomEvent).detail;
     if (typeof raw !== "string" || raw.length > 100_000) return;

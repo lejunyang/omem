@@ -10,6 +10,7 @@ import { normalizeStoredList } from "../shared/stored-list.ts";
 import { actuatorFetch, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
+import type { NetworkReceipt } from "./bridge-requests.ts";
 
 export const OWNED_TABS_KEY = "omem.bridge.ownedTabs";
 export interface ActuatorGate {
@@ -18,6 +19,7 @@ export interface ActuatorGate {
   finish(taskId: string): Promise<void>;
   settle(taskId: string): Promise<void>;
   assert(taskId: string): void;
+  receipts(taskId: string): NetworkReceipt[];
   observed(tabId: number, since: number, request: NonNullable<ActuatorStep["expect"]>["request"]): boolean;
 }
 export const actuatorDelay = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -168,7 +170,7 @@ export function createActuatorService(gate: ActuatorGate) {
     }
     return { ok: true, result: { steps: control.state.results } };
   }
-  async function runOnTab(task: BrowserTask, id: number, control: TaskControl): Promise<BrowserResult> {
+  async function runOnTab(task: BrowserTask, id: number, control: TaskControl, collect: (requests: NetworkReceipt[]) => void): Promise<BrowserResult> {
     const targets = task.kind === "act" ? (task.args.steps as ActuatorStep[]).flatMap(s => typeof s.tab === "object" ? [s.tab.tabId] : []) : [];
     // 显式跨标签页步骤同时持有这些页的锁，按编号取锁避免两项交叉切页时互相等待。
     const ids = [...new Set([id, ...targets])].sort((a, b) => a - b);
@@ -178,7 +180,7 @@ export function createActuatorService(gate: ActuatorGate) {
         const value = await runTaskOnTab(task, id, control);
         await gate.finish(task.taskId);
         return value;
-      } finally { await gate.suspend(task.taskId); }
+      } finally { collect(gate.receipts(task.taskId)); await gate.suspend(task.taskId); }
     }
     return locked(0);
   }
@@ -206,6 +208,8 @@ export function createActuatorService(gate: ActuatorGate) {
   async function execute(task: BrowserTask, control: TaskControl): Promise<BrowserResult> {
     await ready;
     let result: BrowserResult;
+    const requests: NetworkReceipt[] = [];
+    const collect = (entries: NetworkReceipt[]) => { requests.push(...entries); };
     let temporary: number | undefined;
     try {
       if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
@@ -214,13 +218,13 @@ export function createActuatorService(gate: ActuatorGate) {
         return limitBrowserResult({ ok: true, result: { tabs: (await chrome.tabs.query({})).filter(t => t.id !== undefined && !t.incognito && matchesAnyHost(allowed, t.url ?? "")).map(t => ({ tabId: t.id, url: t.url, title: (t.title ?? "").slice(0, 500), active: t.active })) } });
       }
       await allow(String(task.args.origin));
-      if (task.tabId !== undefined) result = await runOnTab(task, task.tabId, control);
+      if (task.tabId !== undefined) result = await runOnTab(task, task.tabId, control, collect);
       else result = await background(-1, async () => {
         const existing = (await chrome.tabs.query({})).find(t => t.id !== undefined && !t.incognito && t.url && new URL(t.url).origin === task.args.origin);
         const id = existing?.id ?? await open(String(task.args.origin), false, task, control);
         if (!existing) temporary = id;
         await waitLoaded(id, task, control, Math.min(task.expiresAt, Date.now() + 15_000));
-        return runOnTab(task, id, control);
+        return runOnTab(task, id, control, collect);
       });
     } catch (error) {
       const e = error as Error;
@@ -242,7 +246,7 @@ export function createActuatorService(gate: ActuatorGate) {
         if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites()).catch(() => undefined);
       }
     }
-    return limitBrowserResult(result);
+    return limitBrowserResult(requests.length ? { ...result, result: { ...result.result, requests } } : result);
   }
   return { execute, runSteps };
 }
