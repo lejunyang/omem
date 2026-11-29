@@ -10,6 +10,7 @@ updated: 2026-11-29
 - **行为**：`POST /api/browser/context` 接收页面地址、可选标题和一级标题，返回同地址原件、同站点原件、引用它们的 Wiki、相关页面和记忆、本站录制的启用技能。每组最多五条并带总数；空组省略。接口已做，扩展侧边栏未接，盯住任务暂不返回。
 - **权限与隐私**：沿用 `search.use`，再按各类内容的查看权限裁剪；原件受限可见性和成员录制的归属也参与过滤。查询不保存原件、运行或查询诊断。标题检索只走全文，不调模型或插件，超过 800 ms 省略相关组。
 - **查询**：地址先遮盖密钥、去追踪参数和普通片段，保留前端路由。URI 和剪藏 `pageUrl` 在读进程里按索引范围找候选；迁移追加 URI 大小写兼容索引、`pageUrl` 表达式索引和录制 target 索引。剪藏笔记现在也保存 `pageUrl`。
+- **性能与验证**：真实库只读快照包含 115,382 份原件、1,679,701 个分块。9,213 份原件的最大站点，后续 20 次完整 HTTP 热查询中位数 77.34 ms、P95 78.50 ms；首次启动读进程 265.34 ms，首批热查询中位数 121.87 ms，仍超过 100 ms 目标。类型检查通过，11 个测试文件的 124 个用例通过。测量口径见 `docs/v2/acceptance.md` 的浏览器上下文小节。
 - **从哪里读**：`src/search/browser-context.ts` 是调用者权限与超时入口，`browser-context-query.ts` 是原件、Wiki 和技能查询，`browser-context-worker.ts` 核对技能清单，`browser-url.ts` 是纯规范化函数；HTTP 和权限登记在 `src/server/http.ts`、`src/auth/routes.ts`。返回 JSON、字段和网页链接见 `docs/v2/browser-extension.md` 第六期，测试在 `test/browser-context.test.ts`。
 
 ## 后台任务攒批：复核、聊天整理和做梦不再为零星变化起运行（2026-11-29）
