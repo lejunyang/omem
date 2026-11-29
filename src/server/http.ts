@@ -52,6 +52,10 @@ import { attachPreviewUpgrade, registerPreviewRoutes } from "./preview-http.ts";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../items/providers.ts";
 import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
+import { registerSiteRoutes } from "../mocks/sites.ts";
+import { registerMockAssistRoute } from "../mocks/assist.ts";
+import { registerMockRoutes } from "../mocks/http.ts";
+import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
 import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
@@ -193,7 +197,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.setErrorHandler((error: Error & { statusCode?: number; status?: number }, _req, reply) => {
     const status = error instanceof HttpError ? error.status : (error.statusCode ?? 500);
     if (status >= 500) console.error(error);
-    reply.status(status).send({ error: error.message });
+    reply.status(status).send({ error: error.message, ...(error instanceof MockConflict ? { revision: error.revision } : {}) });
   });
 
   // API auth (src/auth/http.ts): a token, a login session, or this machine (the owner, unless a
@@ -641,7 +645,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
 
   // ------------------------------------------------------------------- spaces
   const spaceView = (space: ReturnType<typeof getSpace>, req: FastifyRequest) => who(req) === OWNER ? space
-    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess } };
+    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites } };
   server.get("/api/spaces", async (req) => {
     const counts = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id").map((r) => [r.space_id, r.n]));
     const pages = new Map(all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id").map((r) => [r.space_id, r.n]));
@@ -2138,6 +2142,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
+  registerMockRoutes(server, app, who);
+  registerSiteRoutes(server, app, who);
+  registerMockAssistRoute(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);
   registerFlowRoutes(server, app, who);
