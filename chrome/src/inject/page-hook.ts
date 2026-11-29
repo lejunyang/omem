@@ -213,7 +213,8 @@ function patchFetch(remember: Remember, candidatesFor: Candidates, tap: BodyTap,
       const response = await real();
       tap.fetch(response, method, url, at, false, typeof init?.body === "string" ? init.body : undefined);
       return response;
-    } finally { permit?.release(); }
+    } catch (error) { permit?.release(error); throw error; }
+    finally { permit?.release(); }
   };
   // 保留 fetch.toString() 等探测的观感，避免个别站点检测到被改写后降级。
   Object.defineProperty(patched, "name", { value: "fetch" });
