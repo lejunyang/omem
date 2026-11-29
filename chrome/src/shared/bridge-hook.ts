@@ -3,12 +3,21 @@ export const GATE_STATE = "omem:gate-state";
 export const GATE_REQUEST = "omem:gate-request";
 export const GATE_REPLY = "omem:gate-reply";
 export const GATE_COMPLETE = "omem:gate-complete";
+export const GATE_SENDING = "omem:gate-sending";
+export const GATE_SEND_REPLY = "omem:gate-send-reply";
 export const GATE_OBSERVED = "omem:gate-observed";
 export const GATE_SYNC = "omem-bridge:gate-sync";
 export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string }
 export const inactiveGate = (): HookGateState => ({ active: false, expiresAt: 0, sites: [], watch: { revision: "", watch: [], siteWriteMethods: [] }, epoch: "" });
 export interface HookGateRequest extends BridgeRequest { id: string; epoch: string }
 export interface GateCompletion { id: string; epoch: string; ok: boolean; error?: string }
+/** 发送入口只引用已获准的原请求，不接受页面另报地址或任务身份。 */
+export function parseGateSending(raw: unknown): { id: string; epoch: string } | null {
+  if (typeof raw !== "string" || raw.length > 1000) return null;
+  let v: { id: string; epoch: string };
+  try { v = JSON.parse(raw); } catch { return null; }
+  return v && typeof v.id === "string" && v.id.length <= 128 && typeof v.epoch === "string" && v.epoch.length <= 128 ? { id: v.id, epoch: v.epoch } : null;
+}
 /** 完成事件只核对已登记请求，不接受页面传来的任务身份或动作。 */
 export function parseGateCompletion(raw: unknown): GateCompletion | null {
   if (typeof raw !== "string" || raw.length > 5000) return null;

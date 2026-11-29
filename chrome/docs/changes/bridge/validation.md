@@ -1,5 +1,13 @@
 # 验证记录
 
+## T10 逐笔发送与响应归属（2026-11-30）
+
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 525 项单测、构建通过，0 失败、0 跳过。
+- **浏览器命令**：`pnpm --filter omem-chrome run test:e2e -- bridge-document.e2e.test.ts bridge-delayed-write.e2e.test.ts bridge-redirect.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T10/逐笔发送与撤销回归通过.json"`：3 文件 15 项通过，0 失败、0 跳过。两笔同址按 GraphQL 操作名选不同透传后改延迟，双方都获批后订单实际送达、页面换到列表。6.5 秒后收件仍只有订单；回包订单为 webRequest / response / 200，备注为 gate / not_sent。单笔换页成功与未知、六种撤销零收件、单步延迟保存和四种重定向均通过。
+- **首跑失败**：同一命令首次 11 通过、4 失败。新增假服务收件记录只解析 JSON，使重定向后的普通表单正文返回 500；改为网站写入口同时接受 JSON 和文本后，原样重跑全部通过。任务的判定和发送逻辑没有为该失败另加分支。
+- **宿主检查**：`npm run typecheck` 通过；`npx vitest run test/browser-bridge.test.ts test/browser-bridge-gate.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：8 文件 88 项通过，0 失败、0 跳过。
+- **范围**：假服务、真实扩展构建和隔离的无头 Chromium。根目录全量测试、真实账号、日常浏览器与锁屏未运行。
+
 ## 保存后换文档的原请求结果（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、74 文件 521 项单测、构建通过，0 失败、0 跳过。含原文档与网络编号匹配、未知结果、同址并发歧义、HTTP 错误、旧页先报 fetch 错误及 pagehide 撤销许可。

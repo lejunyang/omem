@@ -104,7 +104,8 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
           controller.abort();
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
-          const { response, mocked, patchMiss } = await engine.execute(entry, request, () => {
+          const { response, mocked, patchMiss } = await engine.execute(entry, request, async () => {
+            await permit?.sending();
             scope?.assert();
             permit?.assert();
             return nativeFetch(meta.url, {
@@ -127,6 +128,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         } finally { clearTimeout(timer); release(); }
         return;
       }
+      await permit?.sending();
       permit?.assert();
       scope?.assert();
       // 原生 XHR 的完成由 loadend 确认；发起 send 不能提前结束后台的请求跟踪。

@@ -1,5 +1,5 @@
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_STATE, GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
@@ -43,6 +43,12 @@ export function installGateBridge() {
   document.addEventListener(GATE_COMPLETE, event => {
     const raw = (event as CustomEvent).detail;
     if (parseGateCompletion(raw)) void chrome.runtime.sendMessage({ type: "omem-bridge:request-complete", raw }).catch(() => undefined);
+  });
+  document.addEventListener(GATE_SENDING, event => {
+    const raw = (event as CustomEvent).detail; const value = parseGateSending(raw);
+    if (!value) return;
+    const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_SEND_REPLY, { detail: JSON.stringify({ id: value.id, ok, error }) }));
+    void chrome.runtime.sendMessage({ type: "omem-bridge:request-sending", raw }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
   });
   document.addEventListener(GATE_OBSERVED, event => {
     const raw = (event as CustomEvent).detail;

@@ -77,15 +77,19 @@
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
 
-原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成；旧页先抛出 fetch 错误也保留请求记录。后台用原 documentId、frameId、方法、URL 唯一关联 `onSendHeaders` 的 requestId，再按该编号核对响应头。
+原文档离开时，页面的 `pagehide` 撤销尚未发送的许可。已发送的 keepalive 请求可继续由浏览器完成；旧页先抛出 fetch 错误也保留请求记录。
+
+原生入口前通过 `omem:gate-sending` → `omem-bridge:request-sending` 登记原请求，收到后台确认后重查许可再调用网络。仅登记发送入口的请求参与归属，仍在 Mock 中的批准不参与。后台用原 documentId、frameId、方法、URL 唯一关联 `onSendHeaders` 的 requestId，再按该编号核对响应头。
 
 | 原文档离开后的结果 | 任务处理 |
 | --- | --- |
 | 唯一关联，收到成功响应头 | 交回网络状态，继续下一步 |
 | 响应头为重定向或 HTTP 错误 | 交回原请求的失败，停下 |
-| 网络错误、同址并发无法唯一对应、2.5 秒内未收到响应头 | 报告“已发出、结果未知”，停下 |
+| 唯一关联但网络错误或 2.5 秒内未收到响应头 | 报告“已发出、结果未知”，停下 |
+| 已登记发送入口，但同址并发无法唯一对应或没有发送回执 | 报告“发送状态未核对”，停下 |
+| 尚在 Mock 中，未登记发送入口 | 文档离开撤销许可，报告“请求未发出”，停下 |
 
-这 2.5 秒仍受原任务期限限制。成功与失败回包都可附 `result.requests`，每条为 `{id,method,url,source:"webRequest",outcome:"response"|"unknown",status?}`，URL 遮盖后返回。`response` 只核对响应头，不代表旧文档收到正文或完成了 Mock 后处理。
+这 2.5 秒仍受原任务期限限制。成功与失败回包都可附 `result.requests`，每条为 `{id,method,url,source:"webRequest"|"gate",outcome:"response"|"unknown"|"not_sent"|"unverified",status?}`，URL 遮盖后返回。`response` 只核对响应头，不代表旧文档收到正文或完成了 Mock 后处理。
 
 pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒）。每 400 毫秒读取待审批；该项消失后携原 askId 和原请求复判，只有 allow 才发。侧边栏回答走现有 asks/answer，不另建审批。
 

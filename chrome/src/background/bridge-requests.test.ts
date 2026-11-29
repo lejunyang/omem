@@ -35,7 +35,7 @@ const network = { ...document, requestId: "network-1", method: "POST", url: "htt
 function setupNetwork() {
   const abort = new AbortController(); const errors: string[] = [];
   const requests = createBridgeRequests(abort.signal, e => errors.push(e));
-  requests.start("request", document, network); requests.approve("request");
+  requests.start("request", document, network); requests.approve("request"); requests.sending("request", document);
   return { abort, requests, errors };
 }
 
@@ -61,11 +61,11 @@ test("文档离开后已发出但无响应，2.5 秒内交回未知而不等任�
 
 test("同文档同址的并发请求不能仅靠网络响应猜成功", async () => {
   vi.useFakeTimers(); const { requests, errors } = setupNetwork();
-  requests.start("other", document, network); requests.approve("other");
+  requests.start("other", document, network); requests.approve("other"); requests.sending("other", document);
   requests.sent(network); requests.documentLeft(); const waiting = Promise.all(requests.pending());
-  requests.response(network.requestId, { status: 200 }); await waiting;
-  expect(errors).toHaveLength(2); expect(errors.every(e => e.includes("结果未知"))).toBe(true);
-  expect(requests.receipts().every(r => r.status === undefined)).toBe(true); requests.close();
+  requests.response(network.requestId, { status: 200 }); await vi.advanceTimersByTimeAsync(DOCUMENT_RESULT_WAIT_MS); await waiting;
+  expect(errors).toHaveLength(2); expect(errors.every(e => e.includes("发送状态未核对"))).toBe(true);
+  expect(requests.receipts().map(r => [r.source, r.outcome])).toEqual([["gate", "unverified"], ["gate", "unverified"]]); requests.close();
 });
 
 for (const status of [307, 500]) test(`文档已离开时网络返回 ${status} 仍报告失败`, async () => {
@@ -80,7 +80,7 @@ test("未获准或来自别的文档的网络事件不关联当前请求", async
   requests.sent(network); requests.approve("request"); requests.sent({ ...network, documentId: "other" });
   requests.documentLeft(); const waiting = Promise.all(requests.pending());
   await vi.advanceTimersByTimeAsync(DOCUMENT_RESULT_WAIT_MS); await waiting;
-  expect(requests.receipts()).toEqual([]); expect(errors[0]).toContain("发送结果未核对"); requests.close();
+  expect(requests.receipts()[0].outcome).toBe("not_sent"); expect(errors[0]).toContain("未发出"); requests.close();
 });
 
 test("旧页面先抛 fetch 错误时仍等待原网络结果，文档离开后可核对成功", async () => {
@@ -90,4 +90,23 @@ test("旧页面先抛 fetch 错误时仍等待原网络结果，文档离开后�
   requests.documentLeft(); const waiting = Promise.all(requests.pending());
   requests.response(network.requestId, { status: 200 }); await waiting;
   expect(errors).toEqual([]); expect(requests.receipts()[0].status).toBe(200); requests.close();
+});
+
+test("同址两笔获准，只把进入原生入口的第一笔关联网络；Mock 中第二笔换页后未发出", async () => {
+  const { requests, errors } = setupNetwork();
+  requests.start("mock-wait", document, network); requests.approve("mock-wait");
+  requests.sent(network); requests.documentLeft();
+  const waiting = Promise.all(requests.pending()); requests.response(network.requestId, { status: 200 }); await waiting;
+  expect(errors).toHaveLength(1); expect(errors[0]).toContain("未发出");
+  expect(requests.receipts().find(r => r.id === "request")).toMatchObject({ source: "webRequest", outcome: "response", status: 200 });
+  expect(requests.receipts().find(r => r.id === "mock-wait")).toMatchObject({ source: "gate", outcome: "not_sent" });
+  expect(() => requests.sending("mock-wait", document)).toThrow("已失效"); requests.close();
+});
+
+test("发送入口必须属于获准请求和原文档", () => {
+  const { requests } = setupNetwork();
+  requests.start("unapproved", document, network);
+  expect(() => requests.sending("unapproved", document)).toThrow("已失效");
+  expect(() => requests.sending("request", { ...document, documentId: "other" })).toThrow("已失效");
+  requests.close();
 });

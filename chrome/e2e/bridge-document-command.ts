@@ -3,9 +3,9 @@ import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
-const runBridgeDocumentChange: BrowserCommand<["response" | "unknown"], void> = async (ctx, outcome) => {
+const runBridgeDocumentChange: BrowserCommand<["response" | "unknown" | "concurrent"], void> = async (ctx, outcome) => {
   const { context } = ctx as unknown as { context: BrowserContext };
-  const fixture = await startBridgeFixture({ writeDelayMs: outcome === "response" ? 1500 : 6000 });
+  const fixture = await startBridgeFixture({ writeDelayMs: outcome === "unknown" ? 6000 : 1500, concurrentWrites: outcome === "concurrent" });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
   await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
@@ -34,11 +34,22 @@ const runBridgeDocumentChange: BrowserCommand<["response" | "unknown"], void> = 
     }), fixture.origin);
     await page.goto(fixture.origin);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
-    await page.evaluate(() => {
+    if (outcome === "concurrent") {
+      for (const [op, extra] of [["state", {}], ["change", { mutation: { kind: "sets", ids: ["bridge-mock"] } }],
+        ...["SaveOrder", "SaveNote"].map(id => ["change", { mutation: { kind: "override", setId: "bridge-mock", id, value: "patched" } }])] as const) {
+        const reply = await ext.evaluate(m => chrome.runtime.sendMessage(m), { type: "omem-mock:command", tabId, op, ...extra });
+        assert.equal(reply.ok, true, JSON.stringify(reply));
+      }
+    }
+    await page.evaluate(concurrent => {
+      (window as any).allowed = 0;
+      document.addEventListener("omem:gate-reply", e => { if (JSON.parse((e as CustomEvent).detail).ok) (window as any).allowed++; });
       const button = document.createElement("button"); button.id = "save-return"; button.textContent = "保存并返回";
       button.onclick = () => {
         // 正常网页只用 fetch：POST 保活，收到站点的保存状态后返回列表，原 POST 的响应头仍在路上。
-        void fetch("/write/pending", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: '{"value":1}' }).catch(() => undefined);
+        for (const operationName of concurrent ? ["SaveOrder", "SaveNote"] : ["SaveOrder"]) {
+          void fetch("/write/pending", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ operationName, value: 1 }) }).catch(() => undefined);
+        }
         const check = async () => {
           const status = await (await fetch("/save-status")).json();
           if (status.saved) location.assign("/list"); else setTimeout(() => { void check(); }, 50);
@@ -46,15 +57,20 @@ const runBridgeDocumentChange: BrowserCommand<["response" | "unknown"], void> = 
         void check();
       };
       document.body.append(button);
-    });
+    }, outcome === "concurrent");
     const started = Date.now();
     const task = fixture.task("act", tabId, { steps: [
       { id: "save", description: "保存并返回列表", action: "click", locator: { css: "#save-return" } },
       { id: "list", description: "读取返回的列表", action: "extract", extract: { text: "#text" } },
     ] }, 20_000);
-    await until(() => [...fixture.asks.values()].some(a => a.input.taskId === task.taskId));
-    const askId = [...fixture.asks].find(([, a]) => a.input.taskId === task.taskId)![0];
-    assert.equal((await ext.evaluate(askId => chrome.runtime.sendMessage({ type: "omem-bridge:answer", askId, approved: true, choice: 0 }), askId)).ok, true);
+    await until(() => [...fixture.asks.values()].filter(a => a.input.taskId === task.taskId).length === (outcome === "concurrent" ? 2 : 1));
+    for (const [askId, ask] of fixture.asks) if (ask.input.taskId === task.taskId) {
+      assert.equal((await ext.evaluate(askId => chrome.runtime.sendMessage({ type: "omem-bridge:answer", askId, approved: true, choice: 0 }), askId)).ok, true);
+    }
+    if (outcome === "concurrent") {
+      await page.waitForFunction(() => (window as any).allowed === 2);
+      assert.deepEqual(fixture.writes, [], "两笔批准时都仍在 Mock 延迟中");
+    }
     await page.waitForURL(fixture.origin + "/list");
     assert.deepEqual(fixture.writes, ["/write/pending"]);
     await until(() => fixture.results.has(task.taskId));
@@ -66,6 +82,17 @@ const runBridgeDocumentChange: BrowserCommand<["response" | "unknown"], void> = 
       assert.deepEqual(result.result?.steps, [{ id: "save", ok: true }, { id: "list", ok: true, data: { text: ["订单列表"] } }]);
       assert.equal((result.result?.requests as any[])[0].status, 200);
       assert.equal((result.result?.requests as any[])[0].source, "webRequest");
+    } else if (outcome === "concurrent") {
+      assert.equal(result.ok, false, JSON.stringify({ result, network }));
+      assert.match(result.error!, /未发出/);
+      const receipts = result.result?.requests as any[];
+      assert.equal(receipts.length, 2, JSON.stringify(result));
+      assert.equal(receipts.filter(r => r.source === "webRequest" && r.status === 200).length, 1);
+      assert.equal(receipts.filter(r => r.source === "gate" && r.outcome === "not_sent").length, 1);
+      assert.ok(!JSON.stringify(result).includes("已发出、结果未知"), JSON.stringify(result));
+      assert.deepEqual(result.result?.steps, [{ id: "save", ok: true }]);
+      await new Promise(r => setTimeout(r, 6500));
+      assert.deepEqual(fixture.writeBodies, [{ operationName: "SaveOrder", value: 1 }]);
     } else {
       assert.equal(result.ok, false, JSON.stringify({ result, network })); assert.match(result.error!, /已发出、结果未知/, JSON.stringify(network));
       assert.deepEqual(result.result?.steps, [{ id: "save", ok: true }]);
