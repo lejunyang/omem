@@ -1,3 +1,5 @@
+import { browserOrigin } from "../remote/browser-tools.ts";
+import { OWNER } from "../core/users.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -35,6 +37,7 @@ export const clipSchema = z.object({
    * remote/demos.ts; it is organized when the demonstration stops).
    */
   turn: z.boolean().default(true),
+  browser: browserOrigin.optional(),
   diagnostic: diagnosticSchema.optional(),
   images: z
     .array(z.object({ key: z.string().regex(/^[\w-]{1,40}$/), title: z.string().max(200).default(""), data: z.string().min(1) }))
@@ -132,6 +135,8 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
     const messageId = notePick(app, userId, input.conversationId!, { title: clipTitle, text, pageUrl, kind: meta?.clip.kind });
     return { mode: "note" as const, conversationId: input.conversationId!, messageId, imageSources };
   }
-  const r = await ask(app, { text, spaceId: input.space, conversationId: input.conversationId, userId, meta });
+  const browser = userId === OWNER ? input.browser : undefined;
+  const r = await ask(app, { text, spaceId: input.space, conversationId: input.conversationId, userId,
+    meta: browser ? { ...meta, browser } : meta });
   return { mode: "ask" as const, conversationId: r.conversationId, messageId: r.messageId, runId: r.runId, imageSources };
 }

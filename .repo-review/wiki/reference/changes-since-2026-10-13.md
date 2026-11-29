@@ -1,3 +1,8 @@
+## 本人浏览器的服务端通道与审批（2026-11-29）
+
+- **运行与工具**：从 `src/remote/browser-bridge.ts` 看轮询、按页排队与运行取消。`browser-tools.ts` 将本轮提问的标签页作为默认目标。
+- **写请求**：从 `browser-bridge-gate.ts` 看飞书排除、在场心跳和审计。审批使用原有操作规则与卡片，按 askId 核销。扩展所需字段在 `docs/v2/browser-extension.md` 第三节。
+
 ## Chrome 录制补采状态回包前的首屏 fetch（2026-11-29）
 
 - **修复**：fetch 在新文档状态待确认时也保留正文。fetch / XHR 共用握手队列和录制区间筛选，确认开启才上报，关闭、超时和停止统一清理。
