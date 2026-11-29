@@ -728,6 +728,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   const url = new URL(op.url);
   const rules = currentRules(app);
   const rulesVersion = digest(rules.map(r => [r.id, r.revision]));
+  if (action === "unavailable") return { decision: "deny", reason: "rule", message: "正文已截断，无法核对这条请求体规则" };
   if (check.askId) {
     const row = one<{ context: string; status: string; approved: number }>(app.db, "select context,status,approved from asks where id=?", check.askId);
     const grant = row && (safeJson(row.context) as GateContext);
@@ -741,7 +742,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
       return { decision: "deny", reason: "approval", message: "规则已变化或一次授权已使用" };
     return { decision: "allow", reason: "approval" };
   }
-  if (action === "deny" || action === "unavailable") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
+  if (action === "deny") return { decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" };
   if (rule && action === "allow") return { decision: "allow", reason: "rule" };
   if (check.present && rule?.whenPresent !== "ask") return { decision: "allow", reason: "presence" };
   const command = requestLine(op);
