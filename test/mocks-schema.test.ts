@@ -145,3 +145,12 @@ it("整份内容以紧凑 JSON 限 2M，单个响应体合规也会触发总量�
   variants[0].body += "b";
   expectIssue(content, []);
 });
+
+
+it("接口主机只收主机名，流程触发器须有动作", () => {
+  const content = example();
+  content.interfaces[0].match.host = "https://example.test/path";
+  expectIssue(content, ["interfaces", 0, "match", "host"]);
+  content.flows[0].states[0].on = [{ interface: "save", variant: "ok" }];
+  expectIssue(content, ["flows", 0, "states", 0, "on", 0]);
+});
