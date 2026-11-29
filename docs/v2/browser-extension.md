@@ -239,6 +239,10 @@ interface BrowserSteps {
 
 扩展录制的 `read_recording(part="replay")` 从录制直接转成草稿，保留角色、名字、CSS 和普通填写原值。`variableHints.inputs` 标出填写值，`variableHints.responses` 指向来自之前响应的请求参数；`omitted` 列未转换的步骤。from/limit 按草稿位置翻页，nextFrom 给下一页。最多转 200 步，剩余步骤列入 omitted；草稿要由助手整理后才能保存。
 
+表单的 submit 只作提交证据，不转成点击表单。同页同框架内，submit 与前一个提交按钮点击或回车相隔不超过一秒，且 CSS 祖先路径能确认控件属于该表单时，宿主在 `submissions` 返回 `{submitStep,sourceStep,redundantSteps}`。草稿只保留实际动作；回车引起的默认按钮点击也会去重。提交请求仍认可这个动作的 sourceStep，删掉冗余记录不会丢失写接口出处。
+
+无法确认关联的 submit 列入 `omitted` 和 `unconverted:[{sourceStep,reason}]`。定位被截断、控件在表单外或提交异步延迟超过一秒时，由助手核对原录制并接手；这些请求不会借用别的动作进入 writes。
+
 助手删试错、声明输入、加预期并筛 writes，再用 `save_skill(browser_steps=整份内容, from_recording=录制编号)` 保存。定位或写接口没有录制出处时，错误会指出步骤和字段。正文及接口摘要仍保存在原来的技能文件体系中；aad 的 workflow 不搬进技能。
 
 `browser_replay({skill,inputs,tab?,from?,browser?})` 读取已启用技能，校验必填输入并替换，再发 replay 任务。开始回放时标签页的主机必须与 site 相同；从中间继续时使用当前已允许的页面。任务形状和逐步结果见上面的扩展调用约定。

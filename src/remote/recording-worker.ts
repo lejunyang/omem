@@ -8,8 +8,9 @@ import { correlate, RECORDING_LIMITS, type RecordedRequest, type RecordedStep } 
 import type { RecordingEndpoint, RecordingEvidence } from "./recording-evidence.ts";
 import { endpoints, example, type Endpoint } from "./requests.ts";
 import { recordedLocator, type BrowserRecordedStep } from "./browser-steps.ts";
+import { recordingSubmissions } from "./recording-submissions.ts";
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 const MAX_FILE_BYTES = 384 * 1024 * 1024;
 const { dir, cacheable }: { dir: string; cacheable: boolean } = workerData;
 const stepsFile = join(dir, "steps.jsonl");
@@ -78,13 +79,14 @@ async function readEvidence(): Promise<RecordingEvidence> {
   const evidence: RecordingEvidence = {
     browserSteps: steps.rows.slice(0, RECORDING_LIMITS.steps).map(step => {
       const a = step.action as BrowserRecordedStep["action"];
-      return { id: step.id, kind: step.kind, page_id: step.page_id, action: {
-        kind: a?.kind, role: a?.role, type: a?.type, url: a?.url?.slice(0, 8192),
+      return { id: step.id, kind: step.kind, at_ms: step.at_ms, page_id: step.page_id, frame_id: step.frame_id, action: {
+        kind: a?.kind, role: a?.role, tag: a?.tag, type: a?.type, url: a?.url?.slice(0, 8192),
         label: a?.label?.slice(0, 500), name: a?.name?.slice(0, 500), title: a?.title?.slice(0, 500),
         value: a?.protected ? null : typeof a?.value === "string" ? a.value.slice(0, 60_000) : a?.value,
         protected: a?.protected, locator: recordedLocator(step as BrowserRecordedStep),
       } };
     }),
+    submissions: recordingSubmissions(steps.rows.slice(0, RECORDING_LIMITS.steps) as BrowserRecordedStep[]),
     endpoints: grouped.map(displayEndpoint),
     correlations: correlate(steps.rows, requests.rows, grouped),
     titles: steps.rows.slice(0, RECORDING_LIMITS.steps).map(step => [step.id, stepTitle(step)]),

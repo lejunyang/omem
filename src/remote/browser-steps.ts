@@ -34,7 +34,7 @@ export const browserStepsSchema = z.object({
 }).strict().describe("固定浏览器步骤，JSON 文件最多 256K 字符；步骤和输入名唯一，模板只引用声明的输入；密钥不保存，受保护填写只能引用一个输入。");
 export type BrowserSteps = z.infer<typeof browserStepsSchema>;
 export type BrowserRecordedStep = RecordedStep & { action?: RecordedStep["action"] & {
-  role?: string; type?: string; selector?: string; locator?: z.infer<typeof browserLocator>; control?: { role?: string; name?: string };
+  role?: string; tag?: string; type?: string; selector?: string; locator?: z.infer<typeof browserLocator>; control?: { role?: string; name?: string };
 } };
 export const secretLabel = (s: string) => sensitiveKey(s) || /密码|口令|令牌|验证码|密钥|passcode|cvv|cvc/i.test(s);
 const reference = /^\{\{([\p{L}\p{N}_-]+)\}\}$/u;
@@ -93,7 +93,6 @@ const recordedAction = (s: BrowserRecordedStep): ActuatorStep["action"] | undefi
   const kind = s.action?.kind;
   if (kind === "input") return s.action?.type === "select-one" ? "select_option" : "fill";
   if (kind === "enter") return "press_key";
-  if (kind === "submit") return "click";
   if (kind && actuatorStep.shape.action.options.includes(kind as ActuatorStep["action"])) return kind as ActuatorStep["action"];
   if (s.kind === "baseline" && s.action?.url) return "navigate";
 };
@@ -101,9 +100,16 @@ export function draftBrowserSteps(recording: string, site: string, evidence: Rec
   const inputs: BrowserSteps["inputs"] = [];
   const steps: BrowserSteps["steps"] = [];
   const omitted: number[] = [];
+  const linked = new Set(evidence.submissions.flatMap(s => [s.submitStep, ...s.redundantSteps]));
+  const unconverted: { sourceStep: number; reason: string }[] = [];
   for (const source of evidence.browserSteps) {
+    if (linked.has(source.id)) continue;
     const action = recordedAction(source);
-    if (!action || steps.length >= 200) { omitted.push(source.id); continue; }
+    if (!action || steps.length >= 200) {
+      omitted.push(source.id);
+      if (source.action?.kind === "submit") unconverted.push({ sourceStep: source.id, reason: "submit 未找到同一表单内相邻的提交按钮点击或回车，请核对原录制并由助手接手" });
+      continue;
+    }
     const locator = recordedLocator(source);
     const a = source.action;
     let value = action === "navigate" || action === "open_tab" ? a?.url : action === "press_key" ? "Enter" : a?.value == null ? undefined : String(a.value);
@@ -121,14 +127,17 @@ export function draftBrowserSteps(recording: string, site: string, evidence: Rec
     inputs: evidence.browserSteps.filter(s => s.action?.kind === "input").map(s => ({ sourceStep: s.id, field: "value", protected: !!s.action?.protected })),
     responses: evidence.correlations.requests.flatMap(q => q.parameters.filter(p => p.sources.some(s => s.kind === "response")).map(p => ({ requestId: q.requestId, part: p.part, path: p.path, sources: p.sources, ambiguous: p.ambiguous }))),
   };
-  return { browser_steps: { site, recording, inputs, steps, writes }, variableHints, omitted,
+  return { browser_steps: { site, recording, inputs, steps, writes }, variableHints, omitted, submissions: evidence.submissions, unconverted,
     note: "草稿保留录制原值和定位。删试错、把会变的值换成 inputs 和 {{输入名}}、补 expect 后再保存；来源于响应的参数需要助手读取当前响应，不能固定使用录制值。" };
 }
 function recordedWrites(evidence: RecordingEvidence, steps: Set<number | undefined>): BrowserWrite[] {
   const causes = new Map(evidence.correlations.requests.map(q => [q.requestId, q.causedBy]));
+  const submissions = new Map(evidence.submissions.map(s => [s.submitStep, s.sourceStep]));
   const out = new Map<string, BrowserWrite>();
   for (const e of evidence.endpoints) for (const q of e.requests) {
-    if (!["POST", "PUT", "PATCH", "DELETE"].includes(q.method) || !steps.has(causes.get(q.id) ?? q.step ?? -1)) continue;
+    const cause = causes.get(q.id) ?? q.step ?? -1;
+    const sourceStep = submissions.get(cause) ?? cause;
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(q.method) || !steps.has(sourceStep)) continue;
     const u = URL.parse(q.url);
     if (!u || u.port || !["http:", "https:"].includes(u.protocol)) continue;
     const w = { method: q.method as BrowserWrite["method"], host: u.hostname, pathRegex: requestPathRegex(q.path) };
