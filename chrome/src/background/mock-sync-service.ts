@@ -1,13 +1,13 @@
-import { resolveEndpoint, type OmemConnection, type ResolvedEndpoint } from "./connections";
-import { MockCache, mockCacheScope } from "./mock-cache";
-import { subscribeMockEvents, type MockEvent } from "./mock-events";
-import { OmemError, omemRequest } from "./omem-client";
-import { clipBody, redactUrl } from "./recording";
+import { resolveEndpoint, type OmemConnection, type ResolvedEndpoint } from "../shared/connections.ts";
+import { MockCache, mockCacheScope } from "../shared/mock-cache.ts";
+import { subscribeMockEvents, type MockEvent } from "../shared/mock-events.ts";
+import { OmemError, omemRequest } from "../shared/omem-client.ts";
+import { clipBody, redactUrl } from "../shared/recording.ts";
 import { snapshotOf, type MockAssistInput, type MockDecision, type MockLocation, type MockProposal,
-  type MockProposalPreview, type MockRevision, type MockSet, type MockSetSummary, type MockSnapshot } from "./mock-sync-types";
+  type MockProposalPreview, type MockRevision, type MockSet, type MockSetSummary, type MockSnapshot } from "../shared/mock-sync-types.ts";
 
-export type * from "./mock-sync-types";
-export type { MockEvent } from "./mock-events";
+export type * from "../shared/mock-sync-types.ts";
+export type { MockEvent } from "../shared/mock-events.ts";
 
 const local = new MockCache("local");
 const setPath = (id: string) => "/api/mocks/" + encodeURIComponent(id);
@@ -149,10 +149,17 @@ export class MockSync {
     return this.saveRemote(setPath(id), "PUT", snapshot, { baseRevision, note });
   }
 
-  async remove(id: string) {
-    if (isLocal(id)) return local.exclusive(() => local.remove(id));
+  async remove(id: string, baseRevision?: number) {
+    if (isLocal(id)) return local.exclusive(async () => {
+      if (baseRevision !== undefined && (await localSet(id)).revision !== baseRevision) throw new OmemError("集已更新", 409);
+      await local.remove(id);
+    });
     return this.connected(async cache => {
-      await this.request(setPath(id), { method: "DELETE" });
+      if (baseRevision !== undefined) {
+        const latest = await this.request<MockSet>(setPath(id));
+        if (latest.revision !== baseRevision) throw new OmemError("集已更新", 409, latest.revision);
+      }
+      await this.request(setPath(id), { method: "DELETE", body: baseRevision === undefined ? undefined : { baseRevision } });
       await cache.remove(id);
     });
   }

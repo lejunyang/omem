@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { OmemConnection } from "../src/shared/connections";
-import { MockSync, type MockSnapshot } from "../src/shared/mock-sync";
+import { MockSync, type MockSnapshot } from "../src/background/mock-sync-service.ts";
 
 const page = "https://shop.example.test/orders/2?private=do-not-send#tab";
 const data: MockSnapshot = { name: "订单", sites: [{ host: "*.example.test", pathPrefix: "/orders" }], repo: null,

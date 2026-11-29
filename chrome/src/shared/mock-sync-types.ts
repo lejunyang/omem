@@ -1,6 +1,4 @@
-/// <reference types="node" />
-// 宿主 schema 的主机名类型随 Node 声明检查，扩展包只引用它的类型。
-import type { MockContent } from "../../../src/mocks/schema";
+import { mockContentSchema, type MockContent } from "./mock-set.ts";
 
 export interface MockSnapshot {
   name: string;
@@ -74,7 +72,7 @@ export interface MockAssistInput {
 /** 只发送宿主接受的可编辑字段。调用方可以直接传上次读取的整份集。 */
 export function snapshotOf({ name, sites, repo, content }: MockSnapshot): MockSnapshot {
   // Vue 编辑器可以传响应式草稿。请求和 IndexedDB 共用提交瞬间的 JSON 快照。
-  return JSON.parse(JSON.stringify({ name, sites, repo, content }));
+  return { name, sites: sites.map(site => ({ ...site })), repo, content: mockContentSchema.parse(content) };
 }
 
 /** 复用宿主的站点语义：通配符跳过裸域，路径只在分段边界匹配。 */
