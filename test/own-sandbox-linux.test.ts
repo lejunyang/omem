@@ -108,7 +108,7 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
     });
     try {
       const response = await handle.prompt("check", () => {});
-      expect(status.join(" ")).toContain("完全访问：yolo（后端自己的沙箱和审批关了");
+      expect(status.join(" ")).toContain("完全访问：yolo（后端自己的审批已关闭");
       expect(JSON.parse(response.text).status).toBe(126);
     } finally { handle.close(); }
     const reviewer = prepareRun(app, { actor: { role: "reviewer" }, reviewCheck: true, profile, cwd: work, spaceId: "personal", runId: null });

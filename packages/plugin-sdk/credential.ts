@@ -81,6 +81,13 @@ export type CredentialCommand = {
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   readOnly?: CommandMatch[];
+  /**
+   * Optional: decides when a call comes in that this exact invocation only reads, for calls `readOnly` cannot
+   * list (a generic RPC judged by its method name, a SQL statement, a command tree too large to enumerate).
+   * true counts as a `readOnly` match for lending and the owner fallback, never for resource prechecks.
+   * Its context is the owner's (the login being lent), not the caller's; return false when unsure.
+   */
+  readOnlyCall?(call: CommandJudgeCall, ctx: CredentialContext): Promise<boolean> | boolean;
   resource?: { match: CommandMatch; key: string }[];
   outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string };
 };

@@ -46,6 +46,20 @@ describe("review tiers and checks", () => {
     app.db.close();
   });
 
+  it("leaves a tier with only words and no condition to the model instead of matching every change", async () => {
+    const app = testApp();
+    app.config.review.tiers[0].when = null;
+    app.config.review.tiers[0].guide = "大型需求、改动范围广时用";
+    const small = planReview(app, metrics({ "change.lines": 10, "change.files": 4, "change.repos": 2 }));
+    expect(small.tier).toBe("standard");
+    expect(planReview(app, metrics()).tier).toBe("light");
+    const refined = await refineReviewPlan(app, small, { task: "改一个参数", diff: "- 2\n+ 3" }, async () => '{"tier":"full","reason":"范围广"}');
+    expect(refined.tier).toBe("full");
+    app.config.review.tiers[0].guide = "";
+    expect(planReview(app, metrics()).tier).toBe("full");
+    app.db.close();
+  });
+
   it("lets a model weigh the owner's words: only heavier tiers and extra checks, nothing when it cannot answer", async () => {
     const app = testApp();
     saveAgentSpec(app, { name: "perf-review", description: "只看性能", prompt: "评审", tools: ["search"] }, "user");

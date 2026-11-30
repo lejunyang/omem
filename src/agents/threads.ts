@@ -5,6 +5,7 @@ import { all, one, run } from "../core/db.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
 import { recordCites } from "../sources/cites.ts";
 import { appendToSource } from "../sources/store.ts";
+import { clearPersonSessions } from "./person-sessions.ts";
 
 /**
  * A thread is one line of conversation the assistant keeps context for: a
@@ -30,6 +31,8 @@ export type ThreadSettings = {
   memberAi?: Record<string, import("./member-ai.ts").MemberAiPick>;
   /** The AI chosen when the thread's current agent session started (agents/choose-ai.ts), or the one a failed-over turn moved to; used while nothing above pins one. */
   auto?: { profile: string; model?: string; effort?: string } | null;
+  /** A 关注's or a follow-up's conversation: the class of turn its session's AI was chosen for (`watch` while nobody is in it, sessions.ts). */
+  autoClass?: string;
   memberAuto?: Record<string, NonNullable<ThreadSettings["auto"]> | null>;
   /** Other threads whose summaries are included as background. */
   links?: string[];
@@ -277,6 +280,8 @@ export function updateThread(
   patch: Partial<{ title: string; spaceId: string; settings: ThreadSettings; summary: string; summaryAt: string; agentProfile: string | null; agentSession: string | null; agentCwd: string | null; agentTurns: number }>,
 ) {
   const t = getThread(app, id);
+  // Dropping the session forgets every person's (agents/person-sessions.ts); the columns copy the latest.
+  if (patch.agentSession === null) clearPersonSessions(app, id);
   const settings = { ...t.settings, ...patch.settings };
   // A tool or routing change must not inherit the previous selection's owner exception.
   if (patch.settings && !Object.hasOwn(patch.settings, "ownerNamedAi") &&
@@ -309,8 +314,12 @@ export function updateThread(
   return getThread(app, id);
 }
 
-/** Forget the agent session so the next turn starts a fresh one from the summary. */
+/**
+ * Forget every person's agent session so their next turns start fresh from the summary. The sessions
+ * are no longer referenced, so the sweep retires them on the backend (session-cleanup.ts).
+ */
 export function resetAgentSession(app: App, id: string) {
+  clearPersonSessions(app, id);
   run(app.db, "update conversations set agent_session = null, agent_cwd = null, agent_turns = 0 where id = ?", id);
 }
 

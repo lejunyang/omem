@@ -10,7 +10,7 @@ import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
 import { syncWiki } from "../wiki/store.ts";
 import type { App } from "./app.ts";
-import { all, openDb, run, tx } from "./db.ts";
+import { all, one, openDb, run, tx } from "./db.ts";
 import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
 import { columns, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
@@ -41,6 +41,8 @@ function localize(db: DatabaseSync, from: "r" | "main", protectedRuns: string[] 
   run(db, `update main.runs set status = 'cancelled', error = '在另一台机器上排队或运行中，拉取时取消', finished_at = coalesce(finished_at, started_at, created_at), profile_id = null, lane = null, not_before = null where status in ('queued','running') and ${ids}`, ...protectedRuns);
   if (from === "main") {
     run(db, "update conversations set agent_session = null, agent_cwd = null where agent_session is not null");
+    // Each person's sessions (agents/person-sessions.ts) belong to the other device's backends too.
+    if (one(db, "select 1 from sqlite_schema where type = 'table' and name = 'conversation_sessions'")) run(db, "delete from conversation_sessions");
     // An overwrite may restore a live window; keep its last known state but never resume it here.
     run(db, `update items set status='cancelled', closed_at=updated_at where status not in ('done','cancelled','expired')
       and id in (select item_id from situation_instances where status='active')`);

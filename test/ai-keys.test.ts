@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
-import { categoryStatus, defaultFor, findAnthropicUrl, keyEnv, listModelEntries, modelChoices, modelDisplayName, noteModelAccess, tryBackendModel, newestOf, readKeys, refreshModels, setKey, setModelListFetchForTests, testProvider, useKeyHome } from "../src/core/ai-keys.ts";
+import { categoryStatus, defaultFor, findAnthropicUrl, keyEnv, keyedHome, listModelEntries, modelChoices, modelDisplayName, noteModelAccess, tryBackendModel, newestOf, readKeys, refreshModels, setKey, setModelListFetchForTests, testProvider, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
 import { AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormats } from "../src/core/config.ts";
 import { backendAvailable } from "../src/agents/availability.ts";
 import { backendHosts } from "../src/agents/egress-policy.ts";
-import { probeProfile } from "../src/agents/probe.ts";
+import { cachedProbe, probeProfile, saveProbe } from "../src/agents/probe.ts";
 import { testApp } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
@@ -115,11 +115,25 @@ describe("API-key providers", () => {
     cache.ark.info["glm-5"].inputs = ["text", "image"];
     writeFileSync(join(home, "cache", "ai-models.json"), JSON.stringify(cache));
     expect(await probeProfile(ep)).toMatchObject({ modelNames: { "ep-9": "glm-5" }, inputsByModel: { "ep-9": ["text", "image"] } });
+    // A probe cached before an endpoint was checked: reading it names that endpoint, and gives its levels, from the listing as it is now.
+    const kv = new Map<string, string>();
+    const db = { prepare: () => ({ get: (k: unknown) => (kv.has(String(k)) ? { value: kv.get(String(k)) } : undefined), run: (k: unknown, v: unknown) => kv.set(String(k), String(v)) }) };
+    saveProbe({ db }, "codex@ark", { at: "", agent: "codex", models: ["ep-9", "ep-later"], efforts: [], effortsByModel: { "ep-9": [], "ep-later": [] } });
+    noteModelAccess(home, "ark", { served: [["ep-later", "glm-5-260101"]] });
+    expect(cachedProbe({ db }, "codex@ark")).toMatchObject({ modelNames: { "ep-9": "glm-5", "ep-later": "glm-5" }, effortsByModel: { "ep-later": ["minimal", "low", "high"] }, efforts: ["minimal", "low", "high"] });
     // Codex on a third party's key: a home of its own that turns off what it fetches from OpenAI and GitHub, and no vendor hosts let through.
     const env = keyEnv(ep);
     expect(env.CODEX_HOME).toBe(join(home, "agents", "keyed", "codex@ark"));
     expect(readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8")).toMatch(/\[features\]\nplugins = false\nremote_models = false/);
     expect([...backendHosts(ep)].some((h) => /openai|chatgpt/.test(h))).toBe(false);
+    // A member's run has a home of its own, not the one the owner's runs share; the owner's stays as it was.
+    const memberEnv = keyEnv(withKeyedUser(ep, "u/1", "owner"));
+    expect(memberEnv.CODEX_HOME).toBe(join(home, "agents", "keyed-users", "u_1", "codex@ark"));
+    expect(readFileSync(join(memberEnv.CODEX_HOME, "config.toml"), "utf8")).toMatch(/plugins = false/);
+    expect(keyedHome(withKeyedUser(ep, "u/1", "owner"))!.dir).toBe(memberEnv.CODEX_HOME);
+    expect(keyEnv(withKeyedUser(ep, "owner", "owner")).CODEX_HOME).toBe(env.CODEX_HOME);
+    // A CODEX_HOME of the profile's own elsewhere is not taken over (omem would write its config.toml there).
+    expect(keyedHome({ ...ep, env: { ...ep.env, CODEX_HOME: join(home, "mine") } })!.dir).toBe(env.CODEX_HOME);
     // Claude Code likewise: its own config directory, WebFetch without the domain check on api.anthropic.com.
     const claudeEnv = keyEnv(keyedProfiles(withProviders([{ ...pr, models: ["ep-9"] }])).find((p) => p.id === "claude@ark")!);
     expect(JSON.parse(readFileSync(join(claudeEnv.CLAUDE_CONFIG_DIR, "settings.json"), "utf8"))).toEqual({ skipWebFetchPreflight: true });

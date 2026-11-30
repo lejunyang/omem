@@ -62,3 +62,21 @@ it("gives the decision model the context: the owner's words here, rules on the g
   expect(body).toContain("这个接口返回 403");
   expect(body).toContain("帮群里的人解答接口问题");
 });
+
+it("gives Feishu's own lines a speaker, so a batch with them is still screened and may stay quiet", async () => {
+  const app = testApp(); apps.push(app);
+  const { routeWatchedMessages, SYSTEM_SPEAKER } = await import("../src/channels/lark-watch.ts");
+  const { threadMessages } = await import("../src/agents/threads.ts");
+  const { mayStayQuiet } = await import("../src/agents/quiet.ts");
+  const { getRun } = await import("../src/agents/runs.ts");
+  const { one } = await import("../src/core/db.ts");
+  const ctx = saveContext(app, { kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
+  await routeWatchedMessages(app, "oc_ops", "项目 A 值班群", [
+    { id: "om_s1", time: String(Date.now()), sender: "小王", text: "/solve" },
+    { id: "om_s2", time: String(Date.now()), sender: "", text: "工单机器人 updated the group name." },
+  ]);
+  const msgs = threadMessages(app, ctx.conversationId!, { limit: 10 }).filter((m) => m.role === "user" && m.meta.externalId);
+  expect(msgs.map((m) => m.meta.speaker)).toEqual(["小王", SYSTEM_SPEAKER]);
+  const queued = one<{ id: string }>(app.db, "select id from runs where kind = 'ask' and lane = ?", ctx.conversationId!)!;
+  expect(mayStayQuiet(app, getRun(app, queued.id))).toBe(true);
+});

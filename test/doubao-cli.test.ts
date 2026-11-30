@@ -3,10 +3,10 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DOUBAO_ACP_NOTE, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
+import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
-import { runBackend } from "../src/agents/dispatch.ts";
+import { doubaoToolNames, runBackend } from "../src/agents/dispatch.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { testApp } from "./helpers.ts";
@@ -109,7 +109,24 @@ describe("doubao cli", () => {
     expect(withoutRunToken(undefined)).toBeUndefined();
     const env = { PATH: "/bin" };
     expect(withoutRunToken(env)).toBe(env);
-    expect(DOUBAO_ACP_NOTE).toContain("omem_");
+    expect(doubaoAcpNote()).toContain("omem tool");
+  });
+  it("给豆包的说明列出这一轮的工具名，不让它按 omem 去搜", () => {
+    const few = doubaoAcpNote(["read_source", "plan_review", "read_source"]);
+    expect(few).toContain("read_source、plan_review。");
+    expect(few).toContain("没有 omem_help 和 omem_call");
+    expect(few).not.toContain("名字以 omem_ 开头");
+    const many = doubaoAcpNote(["search", "omem_help", "omem_call"]);
+    expect(many).not.toContain("没有 omem_help");
+  });
+  it("说明里的工具名就是这一轮 MCP 列出的那些", () => {
+    const app = testApp();
+    const token = issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: new Set(["read_source", "search"]), actor: "agent" });
+    const names = doubaoToolNames(app, { mcp: { url: "", baseUrl: "", token, stdio: { command: "", args: [] } } });
+    expect(names).toEqual(expect.arrayContaining(["read_source", "search"]));
+    expect(names).not.toContain("omem_help");
+    expect(doubaoToolNames(app, {})).toEqual([]);
+    app.db.close();
   });
   it("model list --json 给出模型名和各自的思考强度", () => {
     const out = '[cli-chat] {"level":"info"}\n{"type":"result","result":{"type":"model_list","models":[{"id":"9","name":"Auto","efforts":["low","high"]},{"id":"5","name":"Doubao 2.1 Pro","efforts":[]}]}}';
@@ -382,5 +399,33 @@ describe("doubao cli", () => {
 
   it("probes models and each model's effort levels from argument errors", async () => {
     expect(await probeDoubaoCli(fake)).toEqual({ models: ["Auto", "Pro 1"], effortsByModel: { Auto: ["low", "medium", "high"], "Pro 1": ["low", "medium", "high", "xhigh", "max"] } });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the shell between omem and the Doubao CLI", () => {
+  const shell = async (script: string, feed?: string) => {
+    const { spawn } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "doubao-shell-"));
+    const exe = join(dir, "cli.sh");
+    writeFileSync(exe, script, { mode: 0o755 });
+    const child = spawn("/bin/sh", ["-c", DOUBAO_STDIN_SHELL, exe], { stdio: ["pipe", "pipe", "pipe"], detached: true });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    if (feed) child.stdin.write(feed);
+    const code = await new Promise<number | null>((done) => {
+      const t = setTimeout(() => { process.kill(-child.pid!, "SIGKILL"); done(-1); }, 5000);
+      child.once("exit", (c) => { clearTimeout(t); done(c); });
+    });
+    rmSync(dir, { recursive: true, force: true });
+    return { code, out };
+  };
+
+  it("exits with the CLI's code when the CLI quits at start, while omem still holds stdin open", async () => {
+    expect(await shell("#!/bin/sh\n[ -p /dev/stdin ] && echo pipe >&2\necho busy >&2\nexit 7\n")).toEqual({ code: 7, out: "pipe\nbusy\n" });
+  });
+
+  it("hands the CLI omem's messages through a pipe", async () => {
+    expect(await shell("#!/bin/sh\nread -r l; echo \"got $l\"\n", "hello\n")).toEqual({ code: 0, out: "got hello\n" });
   });
 });

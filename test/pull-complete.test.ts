@@ -58,6 +58,8 @@ describe("complete portable pulls", () => {
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
+      // Each person's backend session in a conversation (agents/person-sessions.ts): this device's backends.
+      "conversation_sessions",
       // Public holiday cache is refreshed with this device's work-hour settings and network exit.
       "holiday_days", "holiday_fetches",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.

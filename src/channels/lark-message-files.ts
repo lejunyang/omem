@@ -1,6 +1,6 @@
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { captureSpace } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
@@ -69,7 +69,8 @@ export async function messageFile(app: App, messageId: string, key: string | und
   let imported: Awaited<ReturnType<typeof importFile>> = null;
   let unreadable: string | undefined;
   try {
-    const named = join(dir, name.replace(/[\\/:*?"<>|]/g, "_"));
+    // An image known only by its key (`img_v3_…`) has no extension: the stored copy's tells the importer it is an image.
+    const named = join(dir, name.replace(/[\\/:*?"<>|]/g, "_") + (extname(name) ? "" : extname(file)));
     copyFileSync(path, named);
     imported = await importFile(app, spaceId, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
   } catch (e) {
