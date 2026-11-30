@@ -51,9 +51,18 @@ function matches(pattern: string, input: string) {
   catch { throw new MatchBudget(); }
 }
 function jsonPathParts(path: string): string[] {
-  if (path === "$") return [];
-  // 只统一下标写法，再按完整路径分段；遮盖路径的键名可含空格，不能提取片段后丢掉后缀。
-  return path.slice(1).replace(/\[(\d+)\]/g, ".$1").replace(/^\./, "").split(".");
+  const parts: string[] = [];
+  // 引号内的点号和括号都是对象键；只有引号外的 .0 与 [0] 表示同一个成员。
+  const segment = /\.([^.[\]]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]/y;
+  let offset = 1;
+  while (offset < path.length) {
+    segment.lastIndex = offset;
+    const match = segment.exec(path);
+    if (!match) return [path];
+    parts.push(match[3] ? JSON.parse(match[3]) : match[1] ?? match[2]!);
+    offset = segment.lastIndex;
+  }
+  return parts;
 }
 export function field(obj: unknown, path: string): unknown {
   for (const k of jsonPathParts(path)) {

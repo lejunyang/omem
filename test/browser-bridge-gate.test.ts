@@ -182,6 +182,23 @@ it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与带空格
   expect(browserPending(app, "desk").pending).toHaveLength(0);
 });
 
+it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与字面点号敏感键并存时仍按规则放行", async jsonPath => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", false);
+  saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1,
+    match: { kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^5$" } }, action: "allow" }]);
+  const body = JSON.stringify({ items: [{ amount: 5, "amount.secret": "synthetic-value" }] });
+  const maskedBody = JSON.stringify({ items: [{ amount: 5, "amount.secret": "[REDACTED]" }] });
+  for (const input of [
+    { body },
+    { body: maskedBody, redactedBodyPaths: ["$.items[0].amount.secret"] },
+    { body: maskedBody, redactedBodyPaths: ['$.items[0]["amount.secret"]'] },
+  ]) {
+    expect(await judge({ requestId: "literal-key", ...input })).toMatchObject({ decision: "allow", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toHaveLength(0);
+  }
+});
+
 it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹配，待批摘要有界", async () => {
   const { app, bridge, judge } = fixture();
   bridge.presence("desk", true);

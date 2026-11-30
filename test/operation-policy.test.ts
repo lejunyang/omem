@@ -65,4 +65,18 @@ describe("operation rules", () => {
     const r = {...rule({kind:"command",executable:"acme",argsRegex:"^(a+)+$"}),action:"allow" as const};
     for (const n of [100,100000]) expect(run({kind:"command",executable:"acme",argv:["a".repeat(n)+"!"]},r).action).toBe("deny");
   });
+  it.each(["amount.secret", "amount[0].secret", 'amount."secret"', "amount\\secret", "amount secret"])("keeps literal object key boundaries for %s", key => {
+    const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write",
+      body: { items: [{ amount: 5, [key]: "[REDACTED]" }] }, redactedBodyPaths: [`$.items[0][${JSON.stringify(key)}]`] };
+    for (const jsonPath of ["$.items.0.amount", "$.items[0].amount"])
+      expect(run(op, rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^5$" } })).action).toBe("deny");
+    for (const jsonPath of ["$.items.0", "$.items[0]"])
+      expect(run(op, rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "." } })).action).toBe("unavailable");
+  });
+  it("keeps a genuinely nested masked field unknown for its parent", () => {
+    const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write",
+      body: { items: [{ amount: { secret: "[REDACTED]" } }] }, redactedBodyPaths: ["$.items[0].amount.secret"] };
+    for (const jsonPath of ["$.items.0.amount", "$.items[0].amount"])
+      expect(run(op, rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "." } })).action).toBe("unavailable");
+  });
 });
