@@ -20,6 +20,7 @@ import { search } from "../search/search.ts";
 import type { Inbound } from "./inbox.ts";
 import { cancelRun, createRun, listRuns, runsInLane } from "./runs.ts";
 import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "./sessions.ts";
+import { personSessions } from "./person-sessions.ts";
 import { findAgentSpec, listAgentSpecs, listSkills, setSkillStatus, findSkill, saveAgentSpec } from "./specs.ts";
 import {
   archiveThread,
@@ -109,10 +110,11 @@ const commands: Record<string, Command> = {
       const lane = runsInLane(app, t.id);
       const cs = t.key ? chatSettings(app, t.channel, chatKey(t)) : {};
       const [profileId, actor] = (t.agentProfile ?? "").split("|");
+      const people = personSessions(app, t);
       return [
         `会话 ${t.id}「${t.title || "(无标题)"}」 · ${t.channel}${t.key ? ` ${t.key}` : ""}`,
         `空间：${t.spaceId} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${t.settings.model ?? "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
-        `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮`,
+        `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
         lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
         t.key ? `群设置：${cs.mode === "topic" ? "每个话题独立会话" : cs.mode === "chat" ? "整个群一个会话" : "默认（有话题时按话题）"}${cs.spaceId ? ` · 空间 ${cs.spaceId}` : ""}` : "",
         t.parentId ? `上一段会话：${t.parentId}` : "",

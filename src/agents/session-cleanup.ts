@@ -14,6 +14,7 @@ import { MENTION_FOLLOW_MS } from "../mentions/channel.ts";
 import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPolicy } from "./network-policy.ts";
 import { recordedAccount } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
+import { pruneUnusableSessions } from "./person-sessions.ts";
 
 type Pending = {
   backend_key: string; session_id: string; transport: string; profile_id: string | null;
@@ -304,11 +305,14 @@ function releaseRetainedSessions(app: App) {
     if (over.get(rootId)) update(app, p, "ready = 1, retry_at = ?", now());
   }
   // A restart can lose the immediate retirement after a conversation switched sessions. Keep
-  // every session still attached to a conversation (including one available through /resume).
+  // every session still attached to a conversation, any person's in it (person-sessions.ts), including
+  // one available through /resume; an entry of a deleted conversation or a removed member is not.
+  pruneUnusableSessions(app);
   const replaced = all<Pending>(app.db,
     `select s.* from session_cleanup s join runs r on r.id=s.run_id
      where s.ready=-1 and r.kind='ask' and r.status not in ('queued','running')
-       and not exists(select 1 from conversations c where c.agent_session=s.session_id)`);
+       and not exists(select 1 from conversations c where c.agent_session=s.session_id)
+       and not exists(select 1 from conversation_sessions cs where cs.agent_session=s.session_id)`);
   for (const p of replaced) {
     if (activeElsewhere(app, p) || resumeIds.has(p.session_id) || (p.run_id && resumeRuns.has(p.run_id))) continue;
     update(app, p, "ready = 1, retry_at = ?", now());
