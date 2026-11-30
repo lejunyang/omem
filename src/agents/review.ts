@@ -208,7 +208,9 @@ export type ReviewEstimate = { tier: string; tierName: string; reason: string };
 export function planReview(app: App, metrics: ReviewMetrics, opts: { tier?: string; extraChecks?: string[]; previous?: ReviewPlan; only?: string[] } = {}): ReviewPlan {
   const tiers = reviewTiers(app);
   const reasons: string[] = [];
-  let index = tiers.findIndex((t) => matchesReview(t.when, metrics));
+  // A tier with only words ("guide") and no condition is reached through refineReviewPlan, never by
+  // the conditions; only a tier with neither is a catch-all here.
+  let index = tiers.findIndex((t) => (t.when ? matchesReview(t.when, metrics) : !t.guide?.trim()));
   if (index < 0) index = tiers.length - 1;
   reasons.push(`按改动指标落在「${tiers[index].name}」档（${metrics["change.lines"]} 行（有效代码 ${metrics["change.codeLines"]} 行）、${metrics["change.files"]} 个文件、${metrics["change.repos"]} 个仓库）`);
   if (opts.tier) {
@@ -308,7 +310,7 @@ export async function estimateReview(app: App, task: string, ask: (prompt: strin
   const prompt = [
     `你是评审负责人。下面的编码任务还没开始写，先按任务本身估计它大概需要哪一档评审（改动会有多大、碰不碰关键逻辑）。只输出一个 JSON：{"tier": 档位 id, "reason": "一句话理由"}`,
     `## 任务\n\n${task.slice(0, 6000)}`,
-    `## 档位（从重到轻）\n\n${tiers.map((t) => `- ${t.id}（${t.name}）：${t.checks.length} 项评审${t.guide ? `；本人说明：${t.guide}` : ""}${t.when ? "；有按改动大小的条件" : "；兜底档"}`).join("\n")}`,
+    `## 档位（从重到轻）\n\n${tiers.map((t) => `- ${t.id}（${t.name}）：${t.checks.length} 项评审${t.guide ? `；本人说明：${t.guide}` : ""}${t.when ? "；有按改动大小的条件" : t.guide?.trim() ? "；只按说明判断" : "；兜底档"}`).join("\n")}`,
   ].join("\n\n");
   try {
     const { jsonIn } = await import("./oneshot.ts");
