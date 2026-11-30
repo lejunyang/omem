@@ -2,6 +2,7 @@
 // 管理页都从这里引，不再用浏览器原生的 select / checkbox / radio / confirm。
 // 用的页面先引入一次 base.css（token 和底子），再在最外层放一个 UiDialogHost。
 export { default as UiBadge } from "./UiBadge.vue";
+export { default as UiBrand } from "./UiBrand.vue";
 export { default as UiButton } from "./UiButton.vue";
 export { default as UiButtonGroup } from "./UiButtonGroup.vue";
 export { default as UiCheckbox } from "./UiCheckbox.vue";

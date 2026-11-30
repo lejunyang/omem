@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { IconName } from "../shared/ui/icons";
+import UiBrand from "../shared/ui/UiBrand.vue";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
 import UiNotice from "../shared/ui/UiNotice.vue";
@@ -59,7 +60,7 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", fromHash));
 <template>
   <div class="adm-page">
     <header class="adm-head">
-      <span class="adm-brand" aria-hidden="true">o</span>
+      <UiBrand class="adm-brand" :size="28" />
       <div>
         <h1>omem 助手 · 管理</h1>
         <p>这台浏览器里扩展的设置。Mock 和登录态的细项在 DevTools 的 omem 面板里改。</p>

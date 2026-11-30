@@ -47,6 +47,7 @@
   - 截图时隐藏：工具条、卡片、提示、控制条这类标 `data-capture="hide"`，高亮和距离线这类标 `data-capture="mark"`；截图前调 `hideForCapture`（它藏的是同一页上所有浮层），截完恢复。后台主动截的（录制每步的截图）先发消息让页面藏好再截。
   - 不被记成操作：录制脚本和「选择」按事件路径上有没有 `omem-` 宿主（`isOverlayNode`）认出浮层，点在上面的不记、不拦。
   - 摆放的纯函数在 `overlay-place.ts`（单元测试）；跟着元素走用 `follow`；高亮一个元素配一句话用 `highlightElement`，虚线框加小胶囊用 `markRegion`。看样子用 `src/overlay-demo.html`（`scripts/shots.mjs` 的 `overlay-*`）。
+- 品牌标记（深色圆角方块 + 白色圆环）在 Vue 界面里用 `shared/ui/UiBrand.vue`，页面浮层里用 `shared/brand.ts` 的 `brandSvg()`，不要再在小方块里写文字 “o”。扩展图标由 `scripts/make-icons.mjs` 从 `public/icons/icon.svg` 生成，工具栏图标固定一个，不随状态换色（状态用角标）。
 - 组件要有键盘和读屏的基本支持：焦点可见、`aria-*`、Esc 关闭并把焦点还回去。有逻辑的部分（键盘移动、弹层位置、选择规则）放纯函数（`shared/ui/keys.ts`、`code.ts`、`dialog.ts`）配单元测试。
 - 除非明确允许或按钮文本过多，否则按钮宽度不得被压缩；普通文本按钮应保持完整可读，图标按钮需显式使用对应的紧凑样式。
 
