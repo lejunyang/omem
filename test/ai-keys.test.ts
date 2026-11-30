@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
-import { categoryStatus, defaultFor, findAnthropicUrl, keyEnv, listModelEntries, modelChoices, modelDisplayName, noteModelAccess, tryBackendModel, newestOf, readKeys, refreshModels, setKey, setModelListFetchForTests, testProvider, useKeyHome } from "../src/core/ai-keys.ts";
+import { categoryStatus, defaultFor, findAnthropicUrl, keyEnv, keyedHome, listModelEntries, modelChoices, modelDisplayName, noteModelAccess, tryBackendModel, newestOf, readKeys, refreshModels, setKey, setModelListFetchForTests, testProvider, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
 import { AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormats } from "../src/core/config.ts";
 import { backendAvailable } from "../src/agents/availability.ts";
@@ -126,6 +126,14 @@ describe("API-key providers", () => {
     expect(env.CODEX_HOME).toBe(join(home, "agents", "keyed", "codex@ark"));
     expect(readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8")).toMatch(/\[features\]\nplugins = false\nremote_models = false/);
     expect([...backendHosts(ep)].some((h) => /openai|chatgpt/.test(h))).toBe(false);
+    // A member's run has a home of its own, not the one the owner's runs share; the owner's stays as it was.
+    const memberEnv = keyEnv(withKeyedUser(ep, "u/1", "owner"));
+    expect(memberEnv.CODEX_HOME).toBe(join(home, "agents", "keyed-users", "u_1", "codex@ark"));
+    expect(readFileSync(join(memberEnv.CODEX_HOME, "config.toml"), "utf8")).toMatch(/plugins = false/);
+    expect(keyedHome(withKeyedUser(ep, "u/1", "owner"))!.dir).toBe(memberEnv.CODEX_HOME);
+    expect(keyEnv(withKeyedUser(ep, "owner", "owner")).CODEX_HOME).toBe(env.CODEX_HOME);
+    // A CODEX_HOME of the profile's own elsewhere is not taken over (omem would write its config.toml there).
+    expect(keyedHome({ ...ep, env: { ...ep.env, CODEX_HOME: join(home, "mine") } })!.dir).toBe(env.CODEX_HOME);
     // Claude Code likewise: its own config directory, WebFetch without the domain check on api.anthropic.com.
     const claudeEnv = keyEnv(keyedProfiles(withProviders([{ ...pr, models: ["ep-9"] }])).find((p) => p.id === "claude@ark")!);
     expect(JSON.parse(readFileSync(join(claudeEnv.CLAUDE_CONFIG_DIR, "settings.json"), "utf8"))).toEqual({ skipWebFetchPreflight: true });

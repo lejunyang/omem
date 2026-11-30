@@ -52,7 +52,7 @@ import { mcpServersFor } from "./mcp-servers.ts";
 import { commandGateDir } from "./command-gate.ts";
 import { embedQuery } from "../search/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
-import { categoryStatus } from "../core/ai-keys.ts";
+import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
@@ -565,7 +565,8 @@ export function prepareRun(
   const roleName = role ? (input.actor as { role: RoleName }).role : "assistant";
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
-  const profile = input.profile ?? accountProfile(app, { ...input, userId });
+  // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
+  const profile = withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER);
   if (!input.shadow) recordRunAI(app, input.runId, profile, false);
   if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
   const spaceId = spec?.space && !input.spaceId ? spec.space : input.spaceId;

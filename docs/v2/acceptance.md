@@ -2831,6 +2831,7 @@ TraeX 与其他 ACP 的清理补验：
 | API key 页添加“火山方舟”的 key（地址留空或填 `…/api/v3`），勾 Codex 和 Claude Code，填接入点 ID，点“检查” | Claude Code 后端直接出现（Anthropic 格式地址按 `…/api/compatible`），检查写“模型 … 可以调用”；以前按 OpenAI 兼容添加的方舟 key 那一行有“改成火山方舟” | 测试覆盖，真机待验 |
 | 方舟 key 填两个接入点 ID 点“检查”，再到通用页看 `codex@<编号>` 的模型下拉，让它跑一次后看运行记录 | API key 页每个接入点显示背后的模型名（接入点 ID 小字跟在后面）并标“能看图片、视频”；下拉和运行记录显示模型名，不显示 `ep-…` |
 | 用代理记录 `codex@<编号>` 在只读 / 可写 / 完全访问下各跑一次的出网连接 | 只有 omem 转发地址；没有 github.com、chatgpt.com；数据目录有 `agents/keyed/codex@<编号>/config.toml` |
+| 进 omem 沙箱的一轮（本人的对话、成员的对话）用 `codex@<编号>` 问一句 | 能正常回答，不报 `CODEX_HOME … does not exist`；本人的运行用 `agents/keyed/codex@<编号>`，成员的运行用 `agents/keyed-users/<成员>/codex@<编号>`，成员那一轮的沙箱里看不到本人那份目录 | 测试 |
 | 让 `claude@<编号>`（方舟）用 WebSearch 搜一个问题、用 WebFetch 读一个网页，同时用代理记录出网连接 | 两个工具都返回结果；连接只有转发地址和目标网页，没有 api.anthropic.com；不出现“Classifier unavailable” |
 | 后端模型的列表写着只读文字时给它发一张图片 | Agent 直接说这个模型看不了图，不调用图片工具 |
 | 未给 key 配分钟限额时，方舟的接入点限流（`RateLimitExceeded.Endpoint*`）时让 `codex@<编号>` 做一件事 | omem 转发处等几秒重试；还限流则运行以“限流”结束、换下一个后端，key 那一行写“最近 1 小时：限流 1 次……” | 真实 codex-acp / claude-agent-acp 对假接口实测 |
@@ -3992,6 +3993,11 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 真机（CLI 2.38.2，`Doubao 2.1 Turbo / low`）：临时库里一个虚构空间，单次任务让它调用 `list_spaces`。运行事件有 `omem / list_spaces` 工具步骤、`prompt` 事件 `omemAccess=mcp`，结束后状态为“已清理后端会话”，`doubao --list` 里没有这次的会话。再开保留会话记一个暗号，续问能答出，`retireSession` 后同样从列表消失。
 - 升级前的会话：用 `doubao -p` 开一轮记暗号，拿到数字会话编号，再以它为 `resumeSessionId` 走新版：事件为“已恢复”、会话 ID 为 `conversation-<编号>`，能答出暗号；`retireSession` 后从 `doubao --list` 消失。
 - 旧版 CLI（帮助里没有 `acp serve`）照旧走 `-p`：本节之前的豆包 CLI 用例不变。
+
+### 豆包 CLI 启动即退出（2026-11-30）
+
+- 替身 CLI 启动后立刻以退出码 7 退出，omem 仍开着它的标准输入：外壳立刻以 7 退出，标准错误原样带回（`test/doubao-cli.test.ts`）；正常一轮经命名管道收发不变。
+- 真机：`doubao acp serve` 经新外壳收到 `initialize` 并回复。
 
 ### 豆包 CLI 标准输入（2026-11-22）
 
