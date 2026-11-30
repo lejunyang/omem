@@ -147,6 +147,10 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
 | POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
 
+HTTP 请求体和工具参数规则的保存校验都接受点号字段、数字下标和 JSON 双引号下标。引号内的转义必须符合 JSON 字符串语法。
+
+旧规则 `$.items[0].amount.secret` 始终表示嵌套字段，不归并到字面键 `amount.secret`。要匹配该字面键，须把规则路径改为 `$.items[0]["amount.secret"]`；旧路径对只有字面键的正文不命中，后续规则及在场默认行为仍会生效。
+
 **领到的任务**带 `{kind,taskId,runId,tabId?,args,expiresAt,skill?}`。只有 replay 任务带宿主登记的 skill。expiresAt 是 Unix 毫秒，单次工具调用总时限由 `browserBridge.timeoutSeconds` 指定（默认 120 秒，范围 1–600）。宿主按页排队。取消包为 `{kind:"cancel",taskId,runId}`。先处理取消，再开始新任务；扩展同样须按实际页面串行，自己的计时器到期也要停。
 
 | kind | args | result 对象 |

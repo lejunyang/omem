@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { decide, fingerprint } from "../src/agents/operation-policy.ts";
+import { decide, fingerprint, saveOperationRules } from "../src/agents/operation-policy.ts";
 import type { Operation } from "../src/agents/operation-policy.ts";
-import { operationRuleSchema, type OperationRule } from "../src/core/config.ts";
+import { jsonPattern, loadConfig, operationRuleSchema, type OperationRule } from "../src/core/config.ts";
 import type { App } from "../src/core/app.ts";
+import { testApp } from "./helpers.ts";
 const who = {member:"a",role:"worker",space:"project",backend:"local"};
 const rule = (match:OperationRule["match"]): OperationRule => ({id:"guard",revision:1,enabled:true,action:"deny",match});
 const run = (op: Operation, ...rules: OperationRule[]) => decide({config:{security:{operationRules:rules,commandRules:[]}}} as unknown as App,op,who);
@@ -47,6 +48,39 @@ describe("operation rules", () => {
     expect(run({kind:"http",method:"post",url:"https://a.example.com/old/../new",body:{x:1}},rule({kind:"http",methods:["POST"],host:"*.example.com",pathRegex:"^/new$",body:{jsonPath:"$.x",regex:"1"}})).action).toBe("deny");
     expect(run({kind:"file",operation:"write",path:"/sample"},rule({kind:"file",operations:["write"],pathRegex:"sample$"})).action).toBe("deny");
     expect(run({kind:"tool",name:"sample",args:{x:["yes"]}},rule({kind:"tool",name:"sample",args:[{jsonPath:"$.x[0]",regex:"^yes$"}]})).action).toBe("deny");
+  });
+  it.each(["amount.secret", "amount[0].secret", 'amount."secret"', "amount\\secret", "amount secret", "amount\nsecret", "金额", ""])(
+    "saves and reloads quoted HTTP and tool field rules for %j", key => {
+      const app = testApp();
+      try {
+        const jsonPath = `$.items[0][${JSON.stringify(key)}]`;
+        const http = rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^value$" } });
+        const tool = { ...rule({ kind: "tool", name: "sample", args: [{ jsonPath, regex: "^value$" }] }), id: "tool" };
+        saveOperationRules(app, [http, tool]);
+        const persisted = loadConfig(app.home).security.operationRules;
+        expect(persisted.map(r => r.match)).toEqual([http.match, tool.match]);
+        app.config.security.operationRules = persisted;
+        expect(decide(app, { kind: "http", method: "POST", url: "https://shop.example.test/write", body: { items: [{ [key]: "value" }] } }, who)).toMatchObject({ action: "deny", rule: { id: "guard" } });
+        expect(decide(app, { kind: "tool", name: "sample", args: { items: [{ [key]: "value" }] } }, who)).toMatchObject({ action: "deny", rule: { id: "tool" } });
+      } finally { app.db.close(); }
+    });
+  it.each(['$["\\u91d1\\u989d"]', '$.items.0["amount.secret"]'])("accepts valid JSON escapes and mixed segments: %s", jsonPath => {
+    const r = operationRuleSchema.parse(rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^value$" } }));
+    const body = { "金额": "value", items: [{ "amount.secret": "value" }] };
+    expect(run({ kind: "http", method: "POST", url: "https://shop.example.test/write", body }, r).action).toBe("deny");
+  });
+  it.each(['$.items[0]["amount.secret]', '$.items[0]["amount.secret"]tail', "$['amount']", '$["bad\\q"]', '$["bad\\u123"]', '$["line\nkey"]', "$.*", "$[x]"])(
+    "rejects malformed JSON field paths before saving: %j", jsonPath => {
+      expect(jsonPattern.safeParse({ jsonPath, regex: "." }).success).toBe(false);
+    });
+  it("keeps saved dot paths nested rather than aliasing them to literal keys", () => {
+    const app = testApp();
+    try {
+      saveOperationRules(app, [rule({ kind: "http", host: "shop.example.test", body: { jsonPath: "$.items[0].amount.secret", regex: "^value$" } })]);
+      const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write", body: { items: [{ amount: 5, "amount.secret": "value" }] } };
+      expect(decide(app, op, who)).toEqual({ action: "allow" });
+      expect(decide(app, { ...op, body: { items: [{ amount: { secret: "value" } }] } }, who)).toMatchObject({ action: "deny", rule: { id: "guard" } });
+    } finally { app.db.close(); }
   });
   it.each([
     ["$", "unavailable"], ["$.payload", "unavailable"], ["$.payload[0]", "unavailable"],
