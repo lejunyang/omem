@@ -2844,7 +2844,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const a = getAsk(app, id);
     if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
     if (a.status !== "pending") throw new HttpError(409, "这个提问已经结束了");
-    if (one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", id)?.h) throw new HttpError(409, "这是流程或交办等着的决定，在它的卡片或页面上回答");
+    // A sync conflict card may simply lapse: the worktree stays as it is (the owner or the assistant already dealt with it).
+    const handler = one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", id)?.h;
+    if (handler && handler !== "code-sync") throw new HttpError(409, "这是流程或交办等着的决定，在它的卡片或页面上回答");
     lapseAsk(app, id, "本人说不用了");
     return getAsk(app, id);
   });
