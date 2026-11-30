@@ -94,3 +94,17 @@ test("JSON 普通字段内的文本仍遮盖 Bearer、敏感键和地址查询",
   const safe = JSON.parse(redactPageText(JSON.stringify({ note: "Bearer bearer-secret pwd=text-secret", link: "https://example.test/?token=url-secret", amount: 5 })));
   expect(safe).toEqual({ note: "Bearer [REDACTED] pwd=[REDACTED]", link: "https://example.test/?token=%5BREDACTED%5D", amount: 5 });
 });
+
+test("普通缩进 JSON 保持原文，遮盖只替换敏感值的范围", () => {
+  const ordinary = ' {\n  "amount": 5, "items": [true, null, {"note":"[normal]"}], "url":"https://example.test"\n} ';
+  expect(redactPageText(ordinary)).toBe(ordinary);
+  const config = ' {\n  "credential": {"value":"hidden", "items":["one", {"value":"two"}]},\n  "amount": 5\n} ';
+  expect(redactPageText(config)).toBe(' {\n  "credential": "[REDACTED]",\n  "amount": 5\n} ');
+});
+
+test("JSON 引号与转义键不改变敏感值范围，重复字段仍逐个遮盖", () => {
+  const config = '{"cred\\u0065ntial":{"value":"}\\\"["},"credential":[1,2],"note":"normal","amount":5}';
+  const safe = redactPageText(config);
+  expect(safe).toBe('{"cred\\u0065ntial":"[REDACTED]","credential":"[REDACTED]","note":"normal","amount":5}');
+  expect(redactPageText(safe)).toBe(safe);
+});

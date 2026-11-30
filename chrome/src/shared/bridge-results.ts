@@ -1,24 +1,10 @@
-import { redactBody, redactJson, redactUrl, sensitiveKey, REDACTED } from "./recording.ts";
+import { redactBody, redactJson } from "./recording.ts";
+import { redactPageText } from "./page-redaction.ts";
+export { redactPageText } from "./page-redaction.ts";
 import type { BrowserResult } from "./bridge-protocol.ts";
 
 const RESULT_TEXT_BYTES = 200_000;
 
-/** 完整 JSON 配置按录制的结构规则遮盖，凭据为对象或数组时整个值一起隐藏。 */
-export function redactJsonText(text: string): string | undefined {
-  if (!/^\s*[[{]/.test(text)) return undefined;
-  try { return JSON.stringify(clean(JSON.parse(text))); }
-  catch { return undefined; }
-}
-
-/** 页面正文保留可读文字；沿用录制的键规则，遮盖嵌在文字中的结构和值。 */
-export function redactPageText(text: string): string {
-  const json = redactJsonText(text);
-  if (json !== undefined) return json;
-  return text.replace(/https?:\/\/[^\s<>"']+/g, url => redactUrl(url))
-    .replace(/\b(Bearer\s+)[\w.+/=-]+/gi, `$1${REDACTED}`)
-    .replace(/((["']?)(\b[a-z][\w-]*)\2\s*[:=：]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&}\n]+)/gi,
-      (raw, prefix: string, _quote: string, key: string) => sensitiveKey(key) || /^(location|referer)$/i.test(key) ? prefix + REDACTED : raw);
-}
 /** encodeInto 返回用掉的 UTF-16 单位数，从原字符串切片可保留原样。 */
 export function utf8Prefix(text: string, limit: number): string {
   if (text.length * 3 <= limit) return text;

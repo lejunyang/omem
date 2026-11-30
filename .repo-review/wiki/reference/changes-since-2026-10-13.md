@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 配置读取与截图共用保留节点的遮盖视图（2026-11-30）
+
+网页 JSON 只替换敏感值的原文范围，保留缩进与普通字段。正文、选择器和截图共用保留节点对应关系的遮盖视图；命中凭据对象或数组内的子节点时，仍按敏感父值隐藏。普通文本跨节点的键值也遮盖，之后才分页和截断。
+
+截图按实际遮盖范围隐藏原节点，普通缩进配置保持可见；截图后恢复原节点。读取过程不修改原页面。
+
+从 `chrome/src/shared/page-redaction.ts`、`chrome/src/inject/actuator-view.ts` 和 `dom-actuator.ts` 读起。`chrome/e2e/bridge-config-command.ts` 核对隔离执行器输出、实际 browser_read 截图、普通配置像素和 extract 结果。
+
 ## 遮盖路径在生成时保留字面对象键边界（2026-11-30）
 
 扩展与宿主对含点号、括号、空格或引号的对象键使用 JSON 引号下标。`$.items[0]["amount.secret"]` 与嵌套路径 `$.items[0].amount.secret` 分开匹配；`.0` 和 `[0]` 仍读取同一成员。宿主按正文实际结构转换旧扩展的未转义标记，无法还原时按字段未知审批。
