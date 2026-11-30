@@ -61,6 +61,8 @@ afterEach(async () => {
 describe("流程上下文跟进", () => {
   it("每天达到上限保留游标和新内容，只记一次，次日恢复；零不限", async () => {
     const t = await setup();
+    // Far from the due date: within two days of it the day's allowance doubles (followLimit).
+    run(t.app.db, "update items set due_at=? where id=?", new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), t.item.id);
     t.app.config.flows.follow.maxRunsPerDay = 1;
     const { r } = await t.processing();
     await finishFollow(t.app, r); run(t.app.db, "update runs set status='done' where id=?", r.id);
