@@ -722,6 +722,9 @@ ${WAKE_NOTE}`
       if (canSwitchAccount(prep.profile) && (noteQuota(app, prep.profile, e, emit) || e instanceof MemberOwnerQuotaChanged)) {
         firstReplacement = await memberRetry(prep.profile);
       } else if (isAgentRunError(e) && e.kind === "queue") noteBreakdown(app, prep.profile, e, emit);
+      // It could not start, broke down (crash, dropped connection) or is busy: the next backend takes
+      // the turn as it would after an ACP backend, told what this attempt already wrote.
+      else if (isRetryableAgentError(e) || isBackendDown(e)) noteBreakdown(app, prep.profile, e, emit);
       else if (!(e instanceof SandboxStartError)) throw e;
       firstFailure = e instanceof Error ? e : new Error(String(e));
     } finally {
@@ -755,8 +758,8 @@ ${WAKE_NOTE}`
     if (scope?.strict && !ctx.signal.aborted && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
     throw firstFailure;
   }
-  let left = firstFailure?.message ?? (avoidPrimary ? quotaWhy : "") ?? "";
-  let carry = "";
+  let left = firstFailure ? `${prep.profile.name ?? prep.profile.id} 出错（${firstFailure.message.slice(0, 120)}）` : (avoidPrimary ? quotaWhy : "") ?? "";
+  let carry = firstFailure && writeCount() ? (await import("./retry.ts")).partialAttemptNote(app, ctx.run.id, 0, firstFailure, aiLabel({ profile: prep.profile.id, model: prep.profile.model })) : "";
   let writesBefore = 0;
   let quietBefore = false;
   for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {

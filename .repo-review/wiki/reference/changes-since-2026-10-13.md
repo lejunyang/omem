@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 对话里 CLI 后端起不来时换下一个；豆包 CLI 在本人沙箱里能拿到运行锁（2026-11-30）
+
+- **对话不换后端**：对话的第一个后端不是 ACP（豆包 CLI、claude-cli、codex-cli）时，`threadTurn` 只在额度、排队和沙箱起不来时换下一个，进程启动即退出、连接断开这类故障直接让这一轮失败，后备清单形同虚设（例：豆包 CLI 报“无法开始运行”，一轮 5 秒就失败）。现在和 ACP 一样：`isRetryableAgentError` 或 `isBackendDown` 时记下故障（`noteBreakdown`）换下一个，状态写“<后端> 出错（原因），改用 …”；这一次已经写过东西时，把写过的告诉接手的后端（`partialAttemptNote`）。豆包自己报的“Local wait timed out … Remote task completion is not confirmed”不算故障，仍让这一轮失败（远端可能还在做，换后端可能做两遍）。
+- **豆包 CLI 在沙箱里起不来**：豆包 CLI 每次启动都要写 `doubao_cli/app/runtime.lock`。本人沙箱把成员账号用的安装挂载（`account.mounts`，即整个 `doubao_cli/app`）当运行时只读挂上，盖住了可写的状态目录，锁打不开（`file_error=-5`），沙箱里的豆包运行从没成功过。现在落在后端可写状态目录里的这类挂载不再只读，可执行文件所在的 `app/current` 仍只读（`ownMounts` 按 `installRoot` 处理）。
+- **测试**：`test/choose-ai.test.ts`（对话的 CLI 后端启动即退出时改用后备）、`test/own-run.test.ts`（沙箱里 `doubao_cli/app` 可写、`app/current` 只读）。
+
 ## 成员 AI 顺序用完后改用本人的其他 AI；失败原因不再贴到群里（2026-11-30）
 
 - **顺序用完就失败**：`selectMemberRunAccount` 按 `agents.members.order` 逐项试，都不行就抛错，本人另有额度充足的 AI（不在顺序里）也不用。现在顺序用完后，按这一轮的 failover 列表（`failoverProfiles`，含这一轮原本的 AI）再试，借本人登录仍要额度已知且充足；都不行才失败。运行状态写明改用了哪个。
