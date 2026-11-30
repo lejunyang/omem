@@ -3,13 +3,15 @@ import { REDACTED } from "../shared/recording.ts";
 import { protectedElement } from "./actuator-dom.ts";
 
 /** 共用结构化遮盖和节点映射；正文按可访问内容过滤，截图按实际渲染过滤，原页面不改。 */
-export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read") {
+export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"): { text: (el?: Element) => string; hidden: Set<HTMLElement> } {
   const copy = root.cloneNode(true) as HTMLElement;
   const originals = [root, ...root.querySelectorAll("*")];
   const clones = [copy, ...copy.querySelectorAll("*")];
   const copies = new Map(originals.map((el, i) => [el, clones[i]!]));
   const sources = new Map(clones.map((el, i) => [el, originals[i]!]));
-  const hidden = new Set<HTMLElement>();
+  // 可见行号等 aria-hidden 文本可能破坏截图视图的 JSON 结构。两路都映射回原节点后取并集，
+  // 保留正文识别出的跨行父值，同时覆盖属性隐藏但仍实际渲染的独立配置。
+  const hidden = purpose === "capture" ? pageView(root).hidden : new Set<HTMLElement>();
   for (let i = 0; i < originals.length; i++) {
     const el = originals[i]!; const clone = clones[i]!;
     const style = getComputedStyle(el);
@@ -40,8 +42,9 @@ export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"
           text: edit.start >= offset ? edit.text : "" });
       }
       if (local.length) {
-        // 敏感父值可横跨多个高亮节点；每个被覆盖的原节点都要在截图中隐藏。
-        hidden.add(sources.get(node.parentElement!)! as HTMLElement);
+        // 敏感父值可横跨多个高亮节点；只隐藏覆盖了文字的原节点。
+        // 行间换行常直属 pre，隐藏它的父容器会连普通字段一起藏掉。
+        if (local.some(edit => /\S/.test(node.data.slice(edit.start, edit.end)))) hidden.add(sources.get(node.parentElement!)! as HTMLElement);
         node.data = applyTextRedactions(node.data, local);
       }
       offset = end;

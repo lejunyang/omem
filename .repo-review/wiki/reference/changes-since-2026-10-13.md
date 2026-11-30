@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 带行号的配置截图保留完整凭据遮盖（2026-11-30）
+
+截图按原 DOM 节点合并正文与实际渲染两路识别出的遮盖范围。高亮 JSON 的可见 aria-hidden 行号混入截图文本时，正文视图仍提供跨行凭据父值的结构；凭据对象和数组的子值继续隐藏。属性隐藏但实际渲染的独立配置仍由截图视图遮盖，普通配置与金额保持可见，截图后恢复原节点。
+
+从 `chrome/src/inject/actuator-view.ts` 读起。`chrome/e2e/bridge-config-command.ts` 与 `bridge-http.e2e.test.ts` 补带行号场景，核对实际 browser_read PNG 的敏感值区域、普通字段像素及整页恢复。验证记录见 `chrome/docs/changes/bridge/validation.md`。
+
 ## 截图按实际渲染遮盖属性隐藏的配置（2026-11-30）
 
 正文继续过滤 hidden、aria-hidden 属性下的内容。截图单独按实际渲染建立遮盖视图，再复用完整 JSON 遮盖和节点映射。CSS 覆盖 hidden 或 aria-hidden 内容仍显示时，其中的凭据对象和数组也会在截图中隐藏。普通配置保持可见，截图后恢复原节点。
