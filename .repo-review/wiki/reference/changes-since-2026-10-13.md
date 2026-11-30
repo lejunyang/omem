@@ -17,6 +17,8 @@ updated: 2026-11-30
 
 网页 JSON 只替换敏感值的原文范围，保留缩进与普通字段。正文、选择器和截图共用保留节点对应关系的遮盖视图；命中凭据对象或数组内的子节点时，仍按敏感父值隐藏。普通文本跨节点的键值也遮盖，之后才分页和截断。
 
+共享视图保留没有布局盒的 `display: contents` 容器，可见后代仍参与完整 JSON 遮盖，块内选择器沿用节点映射。`display: none`、隐藏可见性和隐藏属性的内容仍过滤。
+
 截图按实际遮盖范围隐藏原节点，普通缩进配置保持可见；截图后恢复原节点。读取过程不修改原页面。
 
 从 `chrome/src/shared/page-redaction.ts`、`chrome/src/inject/actuator-view.ts` 和 `dom-actuator.ts` 读起。`chrome/e2e/bridge-config-command.ts` 核对隔离执行器输出、实际 browser_read 截图、普通配置像素和 extract 结果。

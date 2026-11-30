@@ -1,6 +1,6 @@
 import { applyTextRedactions, jsonTextRedactions, plainTextRedactions, type TextRedaction } from "../shared/page-redaction.ts";
 import { REDACTED } from "../shared/recording.ts";
-import { protectedElement, visible } from "./actuator-dom.ts";
+import { protectedElement } from "./actuator-dom.ts";
 
 /** 正文、选择器和截图共用一次遮盖视图；克隆保留节点对应关系，原页面不改。 */
 export function pageView(root: HTMLElement) {
@@ -12,7 +12,10 @@ export function pageView(root: HTMLElement) {
   const hidden = new Set<HTMLElement>();
   for (let i = 0; i < originals.length; i++) {
     const el = originals[i]!; const clone = clones[i]!;
-    if (!visible(el) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || el.tagName.toLowerCase().startsWith("omem-")) clone.remove();
+    const style = getComputedStyle(el);
+    // display: contents 没有自己的布局盒，可见后代仍须留在视图里，逐节点过滤和遮盖。
+    const rendered = el.getClientRects().length > 0 || style.display === "contents";
+    if (!rendered || style.visibility === "hidden" || el.closest('[hidden],[aria-hidden="true"]') || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || el.tagName.toLowerCase().startsWith("omem-")) clone.remove();
     else if (protectedElement(el)) { clone.textContent = REDACTED; hidden.add(el as HTMLElement); }
     else if (el.tagName === "IFRAME") { clone.textContent = ""; hidden.add(el as HTMLElement); }
     else if (["INPUT", "TEXTAREA"].includes(el.tagName)) clone.textContent = "";
