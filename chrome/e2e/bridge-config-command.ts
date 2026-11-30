@@ -14,6 +14,7 @@ export const runBridgeConfig: BrowserCommand<[layout?: "contents"], void> = asyn
   const ext = await context.newPage(); const page = await context.newPage();
   const origin = "http://project-a.test";
   try {
+    await page.setViewportSize({ width: 1280, height: 900 });
     await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
     await page.route(origin + "/**", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
       <h1>项目 A 配置</h1><div id="layout" style="display: ${layout ?? "block"}"><div style="display: ${layout ?? "block"}">
@@ -23,8 +24,8 @@ export const runBridgeConfig: BrowserCommand<[layout?: "contents"], void> = asyn
       }</pre><p>普通说明仍可读</p><p>pwd=<span id="plain-value">text-private</span></p>
       <div style="display: none"><pre>hidden-config-private</pre></div>
       <div style="display: contents; visibility: hidden"><pre>invisible-config-private</pre></div>
-      <div style="display: contents" hidden><pre>hidden-attribute-private</pre></div>
-      <div style="display: contents" aria-hidden="true"><pre>aria-hidden-private</pre></div></div></div>` }));
+      <div style="display: contents" hidden><pre>{"credential":<span id="hidden-value">{"value":"hidden-attribute-private"}</span>,"amount":11}</pre></div>
+      <div style="display: contents" aria-hidden="true"><pre>{"credential":<span id="aria-value">[{"value":"aria-hidden-private"}]</span>,"amount":12}</pre></div></div></div>` }));
     await ext.evaluate(url => chrome.storage.local.set({
       "omem.connections": [{ id: "bridge-config", name: "测试连接", url, token: "om_fixture", kind: "local", createdAt: 1 }],
       "omem.connection.active": "bridge-config", "omem.assistant.sites": ["project-a.test"], "omem.cdpMode": "off"
@@ -47,6 +48,31 @@ export const runBridgeConfig: BrowserCommand<[layout?: "contents"], void> = asyn
     assert.ok(!/object-private|array-private|text-private|sample/.test(JSON.stringify(raw)));
     assert.deepEqual(raw.data.amount, ["7"]);
     assert.deepEqual(JSON.parse(raw.data.config[0]), { credential: "[REDACTED]", items: [{ credential: "[REDACTED]", amount: 7 }] });
+    const capturedIds = ["ordinary", "value", "array-value", "hidden-value", "aria-value"];
+    const regions = await Promise.all(capturedIds.map(async id => {
+      assert.equal(await page.locator("#" + id).isVisible(), true, `${id} 在原页实际渲染`);
+      return { id, ...((await page.locator("#" + id).boundingBox())!) };
+    }));
+    const before = await page.screenshot();
+    // 解码实际交回的 PNG，核对敏感原值所在区域无文字像素，普通配置区域完全不变。
+    const pixels = (png: string) => ext.evaluate(async ({ png, regions }) => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height); const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const scale = image.width / 1280;
+      const result = regions.map(({ id, x, y, width, height }) => {
+        const data = context.getImageData(Math.floor(x * scale), Math.floor(y * scale), Math.ceil(width * scale), Math.ceil(height * scale)).data;
+        let ink = 0; let hash = 2166136261;
+        for (let i = 0; i < data.length; i++) {
+          hash = Math.imul(hash ^ data[i]!, 16777619) >>> 0;
+          if (i % 4 === 0 && Math.min(data[i]!, data[i + 1]!, data[i + 2]!) < 240) ink++;
+        }
+        return { id, ink, hash };
+      });
+      image.close(); return result;
+    }, { png, regions });
+    const beforePixels = await pixels(before.toString("base64"));
+    for (const region of beforePixels) assert.ok(region.ink > 0, `${region.id} 的原截图含文字`);
     const ordinaryBefore = await page.locator("#ordinary").screenshot();
     assert.equal((await invoke({ kind: "capture-hide" })).ok, true);
     try {
@@ -64,25 +90,32 @@ export const runBridgeConfig: BrowserCommand<[layout?: "contents"], void> = asyn
           ordinary: getComputedStyle(document.querySelector("#ordinary")!).visibility,
           amount: getComputedStyle(document.querySelector("#amount")!).visibility,
           array: getComputedStyle(document.querySelector("#array-value")!).visibility,
+          hidden: getComputedStyle(document.querySelector("#hidden-value")!).visibility,
+          aria: getComputedStyle(document.querySelector("#aria-value")!).visibility,
         });
       }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
     });
     const task = fixture.task("read", tabId, { origin, limit: 200_000, selectors, screenshot: true });
     await waitCondition(() => fixture.results.has(task.taskId));
     const output = fixture.results.get(task.taskId)!;
+    if (process.env.OMEM_ARTIFACTS && output.result?.screenshot) {
+      const directory = join(process.env.OMEM_ARTIFACTS, "T7"); await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, `属性过滤配置-${layout ?? "block"}-截图前.png`), before);
+      await writeFile(join(directory, `网页读取截图-${layout ?? "block"}-普通配置可见-凭据子值隐藏.png`), Buffer.from(output.result.screenshot as string, "base64"));
+      await writeFile(join(directory, `普通配置-${layout ?? "block"}-截图前.png`), ordinaryBefore);
+    }
     assert.equal(output.ok, true, JSON.stringify(output));
     assert.ok(!/object-private|array-private|text-private|sample/.test(JSON.stringify({ text: output.result?.text, data: output.result?.data })));
     assert.deepEqual(output.result?.data, raw.data);
     assert.ok(output.result?.screenshot);
+    const afterPixels = await pixels(output.result.screenshot as string);
+    assert.deepEqual(afterPixels[0], beforePixels[0], "实际 browser_read 截图保留普通配置像素");
+    for (const region of afterPixels.slice(1)) assert.equal(region.ink, 0, `实际 browser_read 截图遮盖 ${region.id} 原值`);
     const states = await page.evaluate(() => (window as any).captureStates);
     assert.ok(states.length > 0);
-    for (const state of states) assert.deepEqual(state, { ordinary: "visible", amount: "visible", array: "hidden" });
-    for (const id of ["credential", "value", "array", "array-value", "plain-value"]) assert.equal(await page.locator("#" + id).isVisible(), true, "browser_read 截图后恢复原节点");
-    if (process.env.OMEM_ARTIFACTS) {
-      const directory = join(process.env.OMEM_ARTIFACTS, "T7"); await mkdir(directory, { recursive: true });
-      await writeFile(join(directory, `网页读取截图-${layout ?? "block"}-普通配置可见-凭据子值隐藏.png`), Buffer.from(output.result!.screenshot as string, "base64"));
-      await writeFile(join(directory, `普通配置-${layout ?? "block"}-截图前.png`), ordinaryBefore);
-    }
+    for (const state of states) assert.deepEqual(state, { ordinary: "visible", amount: "visible", array: "hidden", hidden: "hidden", aria: "hidden" });
+    for (const id of ["credential", "value", "array", "array-value", "plain-value", "hidden-value", "aria-value"]) assert.equal(await page.locator("#" + id).isVisible(), true, "browser_read 截图后恢复原节点");
+    assert.deepEqual(await page.screenshot(), before, "截图后页面像素与原页一致");
     const extracted = fixture.task("act", tabId, { origin, steps: [{ id: "extract", action: "extract", extract: selectors }] });
     await waitCondition(() => fixture.results.has(extracted.taskId));
     assert.deepEqual(fixture.results.get(extracted.taskId)!.result?.steps, [{ id: "extract", ok: true, data: raw.data }]);
