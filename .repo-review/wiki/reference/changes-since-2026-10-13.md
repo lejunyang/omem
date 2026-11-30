@@ -226,3 +226,9 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 - **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
 - **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
 - **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
+## 每轮开始前的同步合 origin 上的来源分支（2026-11-30）
+
+omem 切的工作分支每轮开始前会合进它切出来的那个分支的新提交。原来按 `freshest` 取：本地分支和 origin 分叉时取本地的，于是本地 `release` 上一次旧交办直接提交、从没推送的几十个提交被合进了无关的交办，冲突全在那批文件上，两轮都卡在同步。现在 origin 有这个分支时合 `origin/<分支>`，只有 origin 没有时才用本地的（没有 origin 的仓库照旧）。本人明确要求“合并 main”这类同步不受影响。
+
+从 `src/agents/code-sync.ts` 的 `implicitBase` 和 `code.ts` 的 `syncPhase` 读起；`test/code-sync.test.ts` 的 “takes in origin's copy …” 覆盖。
+

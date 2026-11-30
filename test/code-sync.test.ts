@@ -5,7 +5,7 @@ import "../src/agents/jobs.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { applyCodeRun, codeDiffView, codePatches, worktreesOf } from "../src/agents/code.ts";
 import { headsAt, recordCheckpoint, workPatches } from "../src/agents/code-tasks.ts";
-import { finishSync, hasSyncStash, moveToTarget, popWip, pushSyncStash, syncInProgress, syncWorktree, type Resolver } from "../src/agents/code-sync.ts";
+import { finishSync, hasSyncStash, implicitBase, moveToTarget, popWip, pushSyncStash, syncInProgress, syncWorktree, type Resolver } from "../src/agents/code-sync.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
 import type { WorktreeRef } from "../src/agents/worktree-index.ts";
 import { git, refreshDefaultBaseRef } from "../src/core/git.ts";
@@ -234,6 +234,22 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     // Rebased: linear history on top of main.
     expect(sh(wtPath, "merge-base", "--is-ancestor", sh(root, "rev-parse", "main"), "HEAD")).toBe("");
     expect(sh(wtPath, "log", "-1", "--format=%P").split(" ")).toHaveLength(1);
+  });
+
+  it("takes in origin's copy of the branch it was cut from, not a local one carrying unpushed commits", async () => {
+    const pushed = commit(root, "shared.txt", "shared\n", "main moves on origin");
+    sh(root, "push", "-q", "origin", "main");
+    // An old delegation committed straight onto the local main and never pushed.
+    commit(root, "stale.txt", "half-done\n", "unpushed experiment");
+    sh(root, "fetch", "-q", "origin");
+    expect(implicitBase(root, "main")).toBe("origin/main");
+    const r = await syncWorktree(root, wt, { onto: implicitBase(root, "main") }, giveUp, noop);
+    expect(r.stopped).toBeNull();
+    expect(git(wtPath, ["merge-base", "--is-ancestor", pushed, "HEAD"]).ok).toBe(true);
+    expect(existsSync(join(wtPath, "stale.txt"))).toBe(false);
+    // No origin copy (a repository without origin, or a branch only kept locally): the local one.
+    sh(root, "branch", "local-only");
+    expect(implicitBase(root, "local-only")).toBe("local-only");
   });
 
   it("pulls the target branch's remote commits by fast-forward, and keeps work already in the worktree", async () => {
