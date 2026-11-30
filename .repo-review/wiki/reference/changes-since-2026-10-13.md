@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 凭据插件可以在调用时判定只读，兜底不再只认事先列出的子命令（2026-11-30）
+
+- **原来**：成员没有可用登录、靠“本人的登录兜底”或出借跑命令时，只认插件 `readOnly` 里事先列出的子命令（每条命令最多 256 条）。按方法名判断的通用 RPC、一条 SQL、上千个查询子命令都列不进去，成员在这些查询上一律被拒。
+- **现在**：`CredentialCommand` 多了可选的 `readOnlyCall(call, ctx)`（`packages/plugin-sdk/credential.ts`，登记校验在 `src/agents/credential-registry.ts`）。`credentialExecution` 没命中 `readOnly` 时问它一次（`readOnlyCredentialCall`，`src/agents/credentials.ts`）：上下文用本人的（借出去的是本人的登录，成员自己的插件设置不参与），3 秒超时，出错或不是 true 都算否；true 等同命中 `readOnly`，走兜底和出借，不参与资源预检。本人自己的运行不问。
+- **测试**：`test/credential-execution.test.ts`（判定为只读时走兜底、上下文是本人的、判否和出错都不借）。
+
 ## 对话里 CLI 后端起不来时换下一个；豆包 CLI 在本人沙箱里能拿到运行锁（2026-11-30）
 
 - **对话不换后端**：对话的第一个后端不是 ACP（豆包 CLI、claude-cli、codex-cli）时，`threadTurn` 只在额度、排队和沙箱起不来时换下一个，进程启动即退出、连接断开这类故障直接让这一轮失败，后备清单形同虚设（例：豆包 CLI 报“无法开始运行”，一轮 5 秒就失败）。现在和 ACP 一样：`isRetryableAgentError` 或 `isBackendDown` 时记下故障（`noteBreakdown`）换下一个，状态写“<后端> 出错（原因），改用 …”；这一次已经写过东西时，把写过的告诉接手的后端（`partialAttemptNote`）。豆包自己报的“Local wait timed out … Remote task completion is not confirmed”不算故障，仍让这一轮失败（远端可能还在做，换后端可能做两遍）。

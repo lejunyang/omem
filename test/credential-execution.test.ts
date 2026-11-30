@@ -26,6 +26,7 @@ const linuxSandbox = process.platform === "linux" && sandboxSupport().ok;
 const check = vi.fn<NonNullable<CredentialDef["check"]>>();
 const judge = vi.fn<NonNullable<import("../packages/plugin-sdk/credential.ts").CredentialCommand["judge"]>>();
 const verify = vi.fn<NonNullable<CredentialDef["precheck"]>>();
+const readOnlyCall = vi.fn<NonNullable<import("../packages/plugin-sdk/credential.ts").CredentialCommand["readOnlyCall"]>>();
 /** The fixture's login; a test about a member who has not logged in yet keeps it waiting on the link. */
 let login: CredentialDef["login"] = async () => ({ user: "demo" });
 const waitingLogin: CredentialDef["login"] = (ctx, show) => {
@@ -52,9 +53,10 @@ beforeEach(async () => {
     return { allowed, verifiedRead: allowed && exact ? true : undefined };
   });
   judge.mockReset().mockReturnValue(null);
+  readOnlyCall.mockReset().mockReturnValue(false);
   login = async () => ({ user: "demo" });
   drop = registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show),
-    check, precheck: verify, provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"],
+    check, precheck: verify, provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], readOnlyCall: (call, ctx) => readOnlyCall(call, ctx), state: [".sample"],
       resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
   }, () => ({}), app);
   commandGateDir(app);
@@ -485,6 +487,24 @@ it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：要�
     const result = await pending;
     expect(result.execution?.code, JSON.stringify(result)).toBe(0);
     expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString()).login).toBe("sample-reader");
+  } finally { revokeToolToken(borrowed); }
+});
+
+it("插件在调用时判定只读的命令（readOnlyCall）和声明的只读命令一样走兜底；判定按本人的上下文，判否或出错都不借", async () => {
+  login = waitingLogin;
+  app.config.credentials.ownerFallback = true;
+  const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
+  const call = ["inspect", "--project", "sample"];
+  try {
+    expect((await gate(call, {}, borrowed)).notice).toBeUndefined();
+    readOnlyCall.mockImplementation(c => c.argv[0] === "inspect");
+    const result = await gate(call, {}, borrowed);
+    expect(result).toMatchObject({ decision: "allow", report: false });
+    expect(result.notice).toContain("这次用");
+    expect(readOnlyCall).toHaveBeenLastCalledWith(expect.objectContaining({ command: name, argv: call, member: "reader", runId }), expect.objectContaining({ userId: "owner" }));
+    expect((await gate(["edit", "--project", "sample"], {}, borrowed)).notice).toBeUndefined();
+    readOnlyCall.mockImplementation(() => { throw new Error("broken"); });
+    expect((await gate(call, {}, borrowed)).notice).toBeUndefined();
   } finally { revokeToolToken(borrowed); }
 });
 
