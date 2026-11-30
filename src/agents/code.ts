@@ -651,7 +651,7 @@ ${input.task}
       } else if (req && (!req.space || req.space === wt.space)) {
         // A branch omem cut also takes in what landed on the branch it was cut from; a branch the
         // person picked (a release branch, say) only follows its own remote.
-        const autoBase = implicit ? wt.cutFrom ?? null : null;
+        const autoBase = implicit && wt.cutFrom ? cs.implicitBase(root, wt.cutFrom) : null;
         const r = await cs.syncWorktree(root, wt, { ...req, ...(autoBase ? { onto: autoBase } : {}) }, resolver, status);
         steps = r.steps;
         if (r.stopped) { stopped = r.stopped; pending.push({ space: wt.space, kind: "sync", label: r.stopped.label, conflicts: r.stopped.conflicts }); }
