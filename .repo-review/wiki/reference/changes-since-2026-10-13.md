@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 遮盖数组路径与规则字段读取统一分段（2026-11-30）
+
+操作规则的 `.0` 与 `[0]` 都按成员键 `0` 读取和比较。被遮盖数组字段、其子路径和数组元素父路径在本人在场或离场时都转单次审批，不提供记住选项；批准只供原请求使用一次，同级普通字段继续按规则匹配。
+
+从 `src/agents/operation-policy.ts` 读起。`test/browser-bridge-gate.test.ts` 覆盖两种写法、数组元素父路径、在场与离场，以及原请求批准的消费与隔离。
+
 ## 浏览器回归等待异步条件的实际真值（2026-11-30）
 
 连接切换用例的异步运行态和结果等待提前结束，任务没有被取消而等到步骤超时。Playwright 的 waitForFunction 将 Promise 视为真值；等待 Chrome 消息、storage 或 fetch 的结果时，改用共享的 waitCondition，实际为 true 才继续。

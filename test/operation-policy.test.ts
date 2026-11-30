@@ -51,7 +51,9 @@ describe("operation rules", () => {
   it.each([
     ["$", "unavailable"], ["$.payload", "unavailable"], ["$.payload[0]", "unavailable"],
     ["$.payload[0].token", "unavailable"], ["$.payload[0].token.value", "unavailable"],
+    ["$.payload.0", "unavailable"], ["$.payload.0.token", "unavailable"], ["$.payload.0.token.value", "unavailable"],
     ["$.payload[0].amount", "deny"], ["$.payload[1].token", "deny"], ["$.payloadExtra", "deny"],
+    ["$.payload.0.amount", "deny"], ["$.payload.1.token", "deny"],
   ])("keeps masked parent and child paths unknown while matching siblings: %s", (jsonPath, action) => {
     const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write",
       body: { payload: [{ token: "[REDACTED]", amount: 5 }, { token: "value" }], payloadExtra: "value" },
