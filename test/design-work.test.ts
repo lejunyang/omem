@@ -66,6 +66,7 @@ describe("a delegation that writes a design first", () => {
     const { dir } = repo();
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     const server = await startServer(app, { port: 0, quiet: true });
+    let again: App | undefined;
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
       const ask = createRun(app, { kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
@@ -110,10 +111,9 @@ describe("a delegation that writes a design first", () => {
       expect(card2.id).not.toBe(card.id);
 
       // After a restart (another process on the same library) the card still works: approved with the answer, the round queued again.
-      const again = App.open(app.home);
-      try {
-        await answerAsk(again, card2.id, { value: { action: "通过", D1: "按金额比例", text: "" }, by: OWNER });
-      } finally { again.db.close(); }
+      // Keep the restarted service alive for its asynchronous progress-card refresh.
+      again = App.open(app.home);
+      await answerAsk(again, card2.id, { value: { action: "通过", D1: "按金额比例", text: "" }, by: OWNER });
       expect(getDesign(app, d.id)).toMatchObject({ status: "approved" });
       expect(getDesign(app, d.id).body.decisions[0].question?.answer).toBe("按金额比例");
       expect(getRun(app, r1.id).status).toBe("queued");
@@ -152,6 +152,7 @@ describe("a delegation that writes a design first", () => {
       expect(designDigest(app, r1.id)).toContain("（有偏差）");
     } finally {
       await server.close();
+      again?.db.close();
     }
   }, 240000);
 
