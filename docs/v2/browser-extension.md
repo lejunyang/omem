@@ -152,7 +152,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | kind | args | result 对象 |
 | --- | --- | --- |
 | tabs | `{}` | `{tabs:[{tabId,title,url,active}]}`，只返回名单上的标签页。 |
-| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。完整 JSON 正文与独立可见配置块先按录制规则结构化遮盖，凭据对象或数组整体隐藏，之后才合并正文、处理普通文本、分页和选择器截断。正文与选择器共用保留节点对应关系的遮盖视图，块内子节点继承敏感父值的遮盖；JSON 保留缩进与普通字段。正文过滤 hidden、aria-hidden 属性下的内容；截图按实际渲染建立遮盖视图，包含属性隐藏但仍显示的配置。截图只隐藏实际遮盖的节点及受保护字段、iframe、操作浮层，普通配置保持可见，截完恢复原节点。start、limit 和 nextStart 是遮盖后正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的遮盖后文本结果。 |
+| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。完整 JSON 正文与独立可见配置块先按录制规则结构化遮盖，凭据对象或数组整体隐藏，之后才合并正文、处理普通文本、分页和选择器截断。正文与选择器共用保留节点对应关系的遮盖视图，块内子节点继承敏感父值的遮盖；JSON 保留缩进与普通字段。正文过滤 hidden、aria-hidden 属性下的内容；截图按实际渲染建立遮盖视图，包含属性隐藏但仍显示的配置；同时按原 DOM 节点合并正文视图识别出的遮盖范围，保留带可见行号的高亮 JSON 中跨行凭据父值的遮盖。截图只隐藏实际遮盖的节点及受保护字段、iframe、操作浮层，普通配置保持可见，截完恢复原节点。start、limit 和 nextStart 是遮盖后正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的遮盖后文本结果。 |
 | act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
 | replay | `{origin,site,from,startStep,totalSteps,steps:[ActuatorStep]}`；任务顶层带 skill | `{steps:[{id,ok,actionDone,data?}],stoppedAt?,reason?,text?,candidates?,screenshot?}`。from 是本次第一步的 id，startStep 是它在完整技能里的步号（从 1 起）。steps 已替换输入，只包含本次要执行的后半段。 |
