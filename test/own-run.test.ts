@@ -16,6 +16,7 @@ import { agentSpecSchema, saveAgentSpec } from "../src/agents/specs.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { keyedHome, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 
@@ -64,6 +65,26 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
     expect((await server.inject({ method: "DELETE", url, headers })).statusCode).toBe(403);
     expect((await server.inject({ method: "DELETE", url })).statusCode).toBe(200);
   } finally {await server.close();app.db.close();rmSync(app.home,{recursive:true,force:true});rmSync(home,{recursive:true,force:true});}
+});
+
+it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory in the data directory, a member's own", () => {
+  const app = testApp();
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "keyed-state-")));
+  vi.stubEnv("HOME", home);
+  app.config.agents.ownSandbox.mode = "require";
+  setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  useKeyHome(app.home);
+  const profile = agentProfileSchema.parse({ id: "codex@ark", transport: "acp", command: "/bin/true", keyRef: "ark", keyVars: ["OPENAI_API_KEY"], keyModels: ["ep-1"] });
+  try {
+    const owner = keyedHome(profile)!.dir;
+    expect(ownRun(app, profile, join(app.home, "workspaces", "fixture"), true).box!.plan.rw).toContain(realpathSync(owner));
+    const member = withKeyedUser(profile, "member", "owner");
+    const rw = ownRun(app, member, join(app.home, "workspaces", "fixture"), true, null, { userId: "member" }).box!.plan.rw;
+    expect(rw).toContain(realpathSync(keyedHome(member)!.dir));
+    expect(rw).not.toContain(realpathSync(owner));
+  } finally {
+    app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
+  }
 });
 
 // A successful sandbox settings example requires POSIX mount paths.
