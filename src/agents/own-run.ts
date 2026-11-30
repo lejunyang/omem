@@ -115,8 +115,10 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   }
   const machineSkills = (context.userId ?? runUser(app, runId ?? null)) === "owner" && !context.restricted
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
+  // A member account's install mount (the Doubao CLI's app folder) lies in the backend's own state
+  // here, which it writes (its runtime lock): only the executable's folder stays read-only (ownMounts).
   const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)),
-    ...mounts.map(p => expandPath(p))].map(canonical);
+    ...mounts.map(p => canonical(expandPath(p))).filter(p => !checked.writable.some(dir => under(p, dir)))].map(canonical);
   const isolatedNetwork = !!profile && egressRequested(app.config, profile, true);
   const dependencies = join(omemInstallDir(), "node_modules");
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));

@@ -327,3 +327,28 @@ it.skipIf(process.platform === "win32")("validates default backend state in the 
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
   }
 });
+
+it("豆包 CLI 在本人沙箱里能写 app 目录里的运行锁，可执行文件所在目录仍只读", () => {
+  const app = testApp();
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "own-doubao-")));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "own-doubao-cwd-")));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_DATA_HOME", join(home, ".local/share"));
+  const state = join(home, ".local/share/doubao_cli");
+  const current = join(state, "app", "current");
+  mkdirSync(current, { recursive: true });
+  writeFileSync(join(current, "doubao"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(state, "app", "runtime.lock"), "");
+  setSandboxSupportForTests({ ok: true, bwrap: "/usr/bin/bwrap" });
+  try {
+    const profile = agentProfileSchema.parse({ id: "doubao-cli", transport: "doubao-cli", command: "doubao" });
+    app.config.agents.ownSandbox.mode = "prefer";
+    const r = ownRun(app, profile, cwd, false);
+    expect(r.box, r.note).toBeDefined();
+    const plan = r.box!.plan;
+    expect(plan.rw).toContain(state);
+    expect(plan.ro).toContain(current);
+    // The lock (doubao_cli/app/runtime.lock) is opened for writing at every start.
+    expect(plan.ro).not.toContain(join(state, "app"));
+  } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); }
+});
