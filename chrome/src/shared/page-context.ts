@@ -49,7 +49,8 @@ export function pageContextUrl(raw: string | undefined): string | null {
   return url.href;
 }
 
-export type PageContextSkip = "not-web" | "incognito" | "offline" | "too-long" | "closed" | "excluded" | "search";
+/** consent：这个站点本人还没同意查（侧边栏在原位问一句，见 sidepanel/HereConsent.vue） */
+export type PageContextSkip = "not-web" | "incognito" | "offline" | "too-long" | "closed" | "excluded" | "search" | "consent";
 
 /** 搜索结果页：几家常见搜索引擎的结果页路径加查询参数。搜索词就在地址里，默认不发给 omem（管理页可以关掉这条）。 */
 const SEARCH_PAGES: Array<{ host: RegExp; path: RegExp; param: string }> = [
@@ -77,16 +78,18 @@ export function isSearchResultPage(raw: string | undefined): boolean {
 
 /**
  * 该不该查：侧边栏关着（又没开“侧边栏关着也查”）、不是网页、无痕窗口、本人排除的站点、搜索结果页、没连上 omem、
- * 地址太长都不查（返回原因）；能查返回 null。
+ * 地址太长、本人没同意过这个站点都不查（返回原因）；能查返回 null。
  * 侧边栏开着才查是默认（docs/v2/browser-extension.md 第六节）：查询会把看过的地址发给 omem。
- * settings 不带时等于默认设置（不排除站点，但搜索结果页不查）。
+ * 顺序有讲究：原有的原因在前，“没同意”放最后，这样只有真的会查的时候才问本人（没连上、排除的站点、搜索页不问）；
+ * 排除名单在同意之前判断，所以排除永远赢过 allowed / allowAll。“侧边栏关着也查”同样要先同意过。
+ * settings 不带时等于默认设置（不排除站点、搜索结果页不查、没同意过任何站点）。
  */
 export function pageContextSkip(input: {
   url: string | undefined;
   incognito?: boolean;
   sidepanelOpen: boolean;
   connected: boolean;
-  settings?: { background?: boolean; excluded?: readonly string[]; skipSearch?: boolean };
+  settings?: { background?: boolean; excluded?: readonly string[]; skipSearch?: boolean; allowAll?: boolean; allowed?: readonly string[] };
 }): PageContextSkip | null {
   if (!input.sidepanelOpen && !input.settings?.background) return "closed";
   const key = pageContextUrl(input.url);
@@ -96,6 +99,7 @@ export function pageContextSkip(input: {
   if ((input.settings?.skipSearch ?? true) && isSearchResultPage(input.url)) return "search";
   if (!input.connected) return "offline";
   if (key.length > PAGE_CONTEXT_URL_MAX) return "too-long";
+  if (!input.settings?.allowAll && !matchesAnyHost(input.settings?.allowed ?? [], key)) return "consent";
   return null;
 }
 
@@ -303,6 +307,8 @@ export interface PageContextState {
   favIconUrl?: string;
   status: PageContextStatus;
   skip?: PageContextSkip;
+  /** skip 为 consent 时带上：要问的站点（主机模式，shared/here-settings.ts 的 sitePatternOf），侧边栏照它写进同意或排除名单 */
+  site?: string;
   result?: PageContextResult;
 }
 

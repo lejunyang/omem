@@ -163,7 +163,7 @@ try {
     await page.locator(".gallery-box").first().waitFor();
     await page.waitForTimeout(400);
     await shoot(page, "ui-gallery", { fullPage: true });
-    for (const name of ["nav-six-320", "nav-six-400", "nav-two-320", "here-320", "here-400"]) {
+    for (const name of ["nav-six-320", "nav-six-400", "nav-two-320", "here-consent-320", "here-320", "here-400"]) {
       await shoot(page, `ui-gallery-${name}`, { element: `[data-shot="${name}"]` });
     }
     // 下拉在 320 宽里打开：弹层不超出视口
@@ -347,7 +347,17 @@ try {
   );
   await side.reload();
   await side.locator(".omem-dot.is-ok").waitFor({ timeout: 10_000 });
-  await dwell(`${origin}/e2e/pick-fixture.html`);
+  // 「这一页」第一次到一个站点：先在原位问（没同意过不查），截问的样子，再点「这个站点可以」立刻查
+  await side.evaluate(() => chrome.storage.local.remove("omem.here.settings"));
+  await fixture.goto(`${origin}/e2e/pick-fixture.html`);
+  await fixture.bringToFront();
+  await fixture.waitForTimeout(800);
+  await side.bringToFront();
+  await side.getByTestId("here-consent").waitFor({ timeout: 8000 });
+  await sideShots("here-consent-{w}");
+  await side.getByTestId("here-consent-site").click();
+  await side.locator("[data-testid=here-counts]").waitFor({ timeout: 8000 }).catch(() => console.log("「这一页」同意后没有等到计数"));
+  await sideShots("here-consent-{w}-allowed");
 
   // 选择页：空的
   await sideShots("pick-{w}-empty");
@@ -387,6 +397,21 @@ try {
     await side.getByTestId("here-sheet").waitFor();
   });
   await side.keyboard.press("Escape");
+
+  // 「这一页」另一个站点（假 omem 的地址）：问 → 点「这个站点不查」→ 收起成只有地址的一条；截完回到测试页
+  await fixture.goto(`${omemUrl}/`);
+  await fixture.bringToFront();
+  await fixture.waitForTimeout(800);
+  await side.bringToFront();
+  await side.getByTestId("here-consent").waitFor({ timeout: 8000 });
+  await side.getByTestId("here-consent-never").click();
+  await side.getByTestId("here-consent").waitFor({ state: "detached" });
+  await sideShots("here-consent-{w}-never");
+  await side.evaluate(async (url) => {
+    const settings = (await chrome.storage.local.get("omem.here.settings"))["omem.here.settings"];
+    await chrome.storage.local.set({ "omem.here.settings": { ...settings, excluded: settings.excluded.filter((item) => item !== new URL(url).host) } });
+  }, omemUrl);
+  await dwell(`${origin}/e2e/pick-fixture.html`);
 
   // 录制页：没在录
   demo.on = false;
@@ -623,7 +648,7 @@ try {
     await page.evaluate(() =>
       chrome.storage.local.set({
         "omem.assistant.sites": ["*.example.test", "admin.example.test:8080"],
-        "omem.here.settings": { background: false, excluded: ["*.internal.example.test"], skipSearch: true }
+        "omem.here.settings": { background: false, excluded: ["*.internal.example.test"], skipSearch: true, allowAll: false, allowed: ["shop.example.com", "*.example.test"] }
       })
     );
     for (const width of [1440, 390]) {
@@ -639,6 +664,18 @@ try {
         }
         await page.waitForTimeout(300);
         await shoot(page, `admin-${category}-${width}`, { fullPage: true });
+        // 连接表单上的披露：点开明细再截一张；「这一页」打开“所有网站都查”再截一张（同意过的站点置灰）
+        if (category === "connections") {
+          await page.getByTestId("connection-disclosure").getByRole("button", { name: "具体会发什么" }).click();
+          await page.getByTestId("connection-disclosure-detail").waitFor();
+          await shoot(page, `admin-connections-${width}-disclosure`, { fullPage: true });
+        }
+        if (category === "page") {
+          await page.getByTestId("admin-here-allow-all").click();
+          await page.locator("[data-testid=admin-here-allowed].is-disabled").waitFor();
+          await shoot(page, `admin-page-${width}-allow-all`, { fullPage: true });
+          await page.getByTestId("admin-here-allow-all").click();
+        }
       }
     }
     await page.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.here.settings"]));

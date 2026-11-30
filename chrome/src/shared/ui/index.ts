@@ -10,6 +10,7 @@ export { default as UiCode } from "./UiCode.vue";
 export { default as UiCountDot } from "./UiCountDot.vue";
 export { default as UiDialogHost } from "./UiDialogHost.vue";
 export { default as UiDiff } from "./UiDiff.vue";
+export { default as UiDisclosure } from "./UiDisclosure.vue";
 export { default as UiDot } from "./UiDot.vue";
 export { default as UiEmpty } from "./UiEmpty.vue";
 export { default as UiIcon } from "./UiIcon.vue";

@@ -105,7 +105,7 @@
   - `omem.networkControls`
   - `omem.sidepanel.view`（侧边栏上次停的页面；打开时要求的页面在 `chrome.storage.session` 的 `omem.sidepanel.pendingView`）
   - `omem.here.cache`（`chrome.storage.session`：「这一页」查过的结果，15 分钟、最多 200 个地址，只后台写；popup 只读它来显示“omem 里有 N 项”）
-  - `omem.here.settings`（「这一页」的设置：`{ background, excluded, skipSearch }`，`shared/here-settings.ts`；没存过按默认：侧边栏关着不查、不排除、搜索结果页不查）
+  - `omem.here.settings`（「这一页」的设置：`{ background, excluded, skipSearch, allowAll, allowed }`，`shared/here-settings.ts`；没存过按默认：侧边栏关着不查、不排除、搜索结果页不查、没同意过任何站点。没同意过的站点不查，侧边栏在「这一页」的位置问（`sidepanel/HereConsent.vue`），排除赢过同意）
   - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；管理页编辑，通道、执行器和写请求判定共用硬闸）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
   - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
