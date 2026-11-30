@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiBrand from "../../shared/ui/UiBrand.vue";
 import UiCheckbox from "../../shared/ui/UiCheckbox.vue";
 import UiExtraIcon from "../../shared/ui/UiExtraIcon.vue";
 import type { ExtraIconName } from "../../shared/ui/extra-icons";
@@ -32,7 +33,7 @@ function openManagePage(): void {
 
 <template>
   <nav class="pn-rail" aria-label="omem 面板">
-    <div class="pn-brand"><span aria-hidden="true">o</span><strong>omem</strong></div>
+    <div class="pn-brand"><UiBrand :size="20" /><strong>omem</strong></div>
     <button
       v-for="page in pages"
       :key="page.id"
@@ -86,18 +87,6 @@ function openManagePage(): void {
   align-items: center;
   margin: 0 6px 12px;
   white-space: nowrap;
-}
-.pn-brand span {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  color: var(--panel);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  border-radius: 6px;
-  background: var(--ink);
 }
 .pn-brand strong {
   font-size: 13.5px;
