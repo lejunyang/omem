@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAreaLike } from "../shared/extension-storage";
+import { DEFAULT_HERE_SETTINGS, type HereSettings } from "../shared/here-settings";
 import { PAGE_CONTEXT_DWELL_MS, PAGE_CONTEXT_TTL_MS, type PageContextStateMessage } from "../shared/page-context";
 import { type ContextServiceDeps, createContextService, type TabInfo } from "./context-service";
 
@@ -14,7 +15,10 @@ function memoryArea(): StorageAreaLike {
 
 const answer = { groups: [{ id: "url-sources", total: 2, items: [{ type: "source", id: "s-1", title: "退款操作说明", kind: "web", spaceId: "p", updatedAt: "" }] }] };
 
-function setup(tabs: TabInfo[]) {
+/** 已对所有网站同意过的设置：同意之外的那些用例照旧（同意本身另有一组用例） */
+const consented = (patch: Partial<HereSettings> = {}): HereSettings => ({ ...DEFAULT_HERE_SETTINGS, allowAll: true, ...patch });
+
+function setup(tabs: TabInfo[], settings: HereSettings = consented()) {
   let active = tabs[0];
   let now = 1_000_000;
   let loggedIn = true;
@@ -34,6 +38,8 @@ function setup(tabs: TabInfo[]) {
     globalBadgeBusy: async () => recording
   };
   const service = createContextService(deps);
+  // 设置同步生效（windowIds 为空，不触发 refresh）
+  void service.setSettings(settings, []);
   const messages: PageContextStateMessage[] = [];
   let onMessage: (message: unknown) => void = () => undefined;
   let onDisconnect: () => void = () => undefined;
@@ -151,14 +157,14 @@ describe("「这一页」的查询", () => {
 
   it("本人排除的站点、搜索结果页不查；搜索页那一项关掉以后照查", async () => {
     const t = setup([tab(7, "https://admin.example.test/a")]);
-    await t.service.setSettings({ background: false, excluded: ["*.example.test"], skipSearch: true }, []);
+    await t.service.setSettings(consented({ background: false, excluded: ["*.example.test"], skipSearch: true }), []);
     t.watch();
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     await t.switchTo(tab(8, "https://www.bing.com/search?q=%E9%80%80%E6%AC%BE"));
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.fetchContext).not.toHaveBeenCalled();
     expect(t.messages.map((m) => m.state?.skip)).toEqual(["excluded", "search"]);
-    await t.service.setSettings({ background: false, excluded: [], skipSearch: false }, [1]);
+    await t.service.setSettings(consented({ background: false, excluded: [], skipSearch: false }), [1]);
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.fetchContext).toHaveBeenCalledTimes(1);
   });
@@ -175,7 +181,7 @@ describe("侧边栏关着也查", () => {
 
   it("开了以后用当前选中的连接查，有内容在图标上标数；关掉时清掉角标", async () => {
     const t = setup([tab(7, "https://shop.example.test/a")]);
-    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await t.service.setSettings(consented({ background: true, excluded: [], skipSearch: true }), [1]);
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.fetchContext).toHaveBeenCalledWith("c-bg", expect.objectContaining({ url: "https://shop.example.test/a" }));
     expect(t.badges.get(7)).toBe("2");
@@ -184,13 +190,13 @@ describe("侧边栏关着也查", () => {
     await t.switchTo(tab(8, "https://shop.example.test/b"));
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.badges.has(8)).toBe(false);
-    await t.service.setSettings({ background: false, excluded: [], skipSearch: true }, [1]);
+    await t.service.setSettings(consented({ background: false, excluded: [], skipSearch: true }), [1]);
     expect(t.badges.get(7)).toBe("");
   });
 
   it("录制中不标数（REC 优先），已标的清掉；录完标回来", async () => {
     const t = setup([tab(7, "https://shop.example.test/a")]);
-    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await t.service.setSettings(consented({ background: true, excluded: [], skipSearch: true }), [1]);
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.badges.get(7)).toBe("2");
     t.setRecording(true);
@@ -207,8 +213,47 @@ describe("侧边栏关着也查", () => {
   it("没登录（没有可用的连接）不查", async () => {
     const t = setup([tab(7, "https://shop.example.test/a")]);
     t.logout();
-    await t.service.setSettings({ background: true, excluded: [], skipSearch: true }, [1]);
+    await t.service.setSettings(consented({ background: true, excluded: [], skipSearch: true }), [1]);
     await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
     expect(t.fetchContext).not.toHaveBeenCalled();
+  });
+});
+
+describe("按站点同意", () => {
+  it("没同意过的站点：不查，状态带 consent 和要问的站点；同意这个站点后不等 3 秒立刻查", async () => {
+    const t = setup([tab(7, "https://shop.example.com/orders?id=1")], DEFAULT_HERE_SETTINGS);
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+    expect(t.messages.at(-1)?.state).toMatchObject({ status: "skipped", skip: "consent", site: "shop.example.com" });
+    await t.service.setSettings({ ...DEFAULT_HERE_SETTINGS, allowed: ["shop.example.com"] }, [1]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.fetchContext).toHaveBeenCalledTimes(1);
+    expect(t.statuses().at(-1)).toBe("ready");
+  });
+
+  it("同意过的站点换页照常等 3 秒；别的站点再问；非默认端口算进站点", async () => {
+    const t = setup([tab(7, "https://shop.example.com/a")], { ...DEFAULT_HERE_SETTINGS, allowed: ["shop.example.com"] });
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    await t.switchTo(tab(7, "https://shop.example.com/b"));
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS - 1);
+    expect(t.fetchContext).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.fetchContext).toHaveBeenCalledTimes(2);
+    await t.switchTo(tab(8, "http://127.0.0.1:5173/x"));
+    expect(t.messages.at(-1)?.state).toMatchObject({ skip: "consent", site: "127.0.0.1:5173" });
+  });
+
+  it("排除赢过同意；侧边栏关着也查同样只查同意过的", async () => {
+    const t = setup([tab(7, "https://shop.example.com/a")], { ...DEFAULT_HERE_SETTINGS, allowAll: true, excluded: ["shop.example.com"] });
+    t.watch();
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.messages.at(-1)?.state?.skip).toBe("excluded");
+    t.close();
+    await t.service.setSettings({ ...DEFAULT_HERE_SETTINGS, background: true }, [1]);
+    await vi.advanceTimersByTimeAsync(PAGE_CONTEXT_DWELL_MS);
+    expect(t.fetchContext).not.toHaveBeenCalled();
+    expect(t.badges.size).toBe(0);
   });
 });

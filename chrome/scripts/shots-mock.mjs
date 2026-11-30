@@ -207,6 +207,8 @@ export async function shootMock({ browser, extUrl, shoot, wanted, omemUrl, api, 
       "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url, token: "om_demo", space: "refund", createdAt: 1 }],
       "omem.connection.active": "c-demo",
       "omem.sidepanel.view": "mock",
+      // 「这一页」先同意过（截的是 Mock，询问本身在 shots.mjs 的 side-here-consent-*）
+      "omem.here.settings": { allowAll: true },
       "omem.cdpMode": "off",
       // 本机的登录态档案：场景要用的「测试账号 B · 代理商」正在用，维度取值要用的「测试账号 A」本机也有
       "omem.userStateProfiles": [
