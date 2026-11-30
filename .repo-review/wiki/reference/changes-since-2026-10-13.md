@@ -15,7 +15,7 @@ updated: 2026-11-30
 ## 豆包启动即退出不再空等，带密钥的 Codex 能在沙箱里跑（2026-11-30）
 
 - **豆包外壳**：豆包 CLI 原来经 `sh -c 'cat | doubao acp serve'` 启动。CLI 一启动就退出时（例如打不开运行锁文件），`cat` 还在等 omem 的标准输入，也占着标准输出，omem 看不到进程退出，要等空闲超时（可以设到 30 分钟）才结束。现在 `cat` 把消息转进命名管道，外壳等 CLI 退出后停掉 `cat`、带着 CLI 的退出码退出（`DOUBAO_STDIN_SHELL`，`src/agents/doubao-cli.ts`）。
-- **带密钥的 Codex / Claude Code**：它们的配置目录在数据目录的 `agents/keyed/<后端>` 里，是启动时才设的环境变量，沙箱不知道，进沙箱的一轮报 `CODEX_HOME … does not exist`。现在沙箱把这个目录当作后端状态开成可写（`keyedHome`，`src/agents/own-run.ts`）。成员的运行改用各自的 `agents/keyed-users/<成员>/<后端>`（`withKeyedUser`，`src/core/ai-keys.ts`），看不到本人和别的成员在这个后端上的会话记录。
+- **带密钥的 Codex / Claude Code**：它们的配置目录在数据目录的 `agents/keyed/<后端>` 里，是启动时才设的环境变量，沙箱不知道，进沙箱的一轮报 `CODEX_HOME … does not exist`。现在沙箱把这个目录当作后端状态开成可写（`keyedHome`，`src/agents/own-run.ts`）。成员的运行改用各自的 `agents/keyed-users/<成员>/<后端>`（`withKeyedUser`，`src/core/ai-keys.ts`），看不到本人和别的成员在这个后端上的会话记录。沙箱也不再删掉启动时给的 `OMEM_AI_KEY` / `OMEM_AI_BASE_URL`（`ownSandboxEnv`），原来进沙箱的一轮能启动却报 `Missing environment variable: OMEM_AI_KEY`。
 - **测试**：`test/doubao-cli.test.ts`（CLI 启动即退出时外壳立刻带回退出码）、`test/own-run.test.ts`、`test/ai-keys.test.ts`（本人与成员各自的配置目录）。
 
 ## 给成员的登录提醒写主人的名字，远程页的对话跟得上（2026-11-30）
