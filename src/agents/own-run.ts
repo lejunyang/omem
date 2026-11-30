@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { withAgentPath } from "../core/tools.ts";
 import { keyedHome } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
@@ -30,7 +30,10 @@ function backendState(profile: AgentProfile | undefined, profiles: AgentProfile[
   const account = profile?.account ?? (layout ? accountCatalog(profiles).find(e => e.id === layout)?.account : undefined);
   const owned = entry?.statePaths || history ? [] : account?.owns ?? [];
   const paths = [...(entry?.statePaths ?? owned.filter(p => account?.dirs?.includes(p)).map(p => join("~", p))), ...(entry?.skills ? [entry.skills.write] : [])];
-  if (history) paths.push((history.env && env[history.env]) || history.root);
+  // A keyed Codex's history is its config directory in the data directory: planRun opens that one itself.
+  const keyed = profile && keyedHome(profile);
+  const historyDir = history?.env && env[history.env];
+  if (history) paths.push(historyDir && !(keyed && resolve(historyDir) === resolve(keyed.dir)) ? historyDir : history.root);
   const optional = [...(entry?.stateFiles ?? []), ...owned.filter(p => !account?.dirs?.includes(p)).map(p => join("~", p))];
   const dirs = [...new Set(paths.map(path => expandPath(path, env)))];
   const files = optional.map(path => expandPath(path, env));

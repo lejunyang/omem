@@ -74,7 +74,7 @@ it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory 
   app.config.agents.ownSandbox.mode = "require";
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
   useKeyHome(app.home);
-  const profile = agentProfileSchema.parse({ id: "codex@ark", transport: "acp", command: "/bin/true", keyRef: "ark", keyVars: ["OPENAI_API_KEY"], keyModels: ["ep-1"] });
+  const profile = agentProfileSchema.parse({ id: "codex@ark", source: "codex", transport: "acp", command: "/bin/true", keyRef: "ark", keyVars: ["OPENAI_API_KEY"], keyModels: ["ep-1"] });
   try {
     const owner = keyedHome(profile)!.dir;
     expect(ownRun(app, profile, join(app.home, "workspaces", "fixture"), true).box!.plan.rw).toContain(realpathSync(owner));
