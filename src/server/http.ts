@@ -949,10 +949,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // The catalog of a space, one level at a time (sources/catalog.ts): counts and levels follow the filters.
   server.get("/api/sources/tree", async (req) => {
-    const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional() }), req.query);
+    // `fold=1` (the web tree): ignored sources are counted apart, lone knowledge-base pages share one folder.
+    const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional(), fold: z.string().optional() }), req.query);
     if (!(scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
     const { treeChildren } = await import("../sources/catalog.ts");
-    return treeChildren(app, o.space, o.node, { hiddenSources: hiddenSourceIds(app, who(req), o.space), kind: o.kind, level: o.level, q: o.q });
+    return treeChildren(app, o.space, o.node, { hiddenSources: hiddenSourceIds(app, who(req), o.space), kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
   });
   // A level for a whole folder of the catalog (and what arrives there later).
   server.put("/api/sources/node-level", async (req) => {

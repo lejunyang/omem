@@ -190,6 +190,12 @@ const kbDoc = (token: string, title: string, text: string) => upsertSource(app, 
 const kbPrd = kbDoc("wn_prd", "退款改造需求", "# 退款改造需求\n\n部分发货只退已发货的行。\n订单级优惠按实付比例分摊，尾差归最后一行。\n");
 kbDoc("wn_tech", "退款技术方案", "# 退款技术方案\n\n金额按分计算，超出两位小数报错。\n");
 const kbOld = kbDoc("wn_old", "2025 年退款方案（归档）", "# 2025 年退款方案\n\n退款按订单总额计算。\n");
+// Pages that are alone in their knowledge base (someone shared one page): the tree gathers them in one folder.
+for (const [i, title] of ["发票开具说明", "物流时效规则", "支付渠道对账口径"].entries()) {
+  recordWikiNodes(app, [{ spaceId: `kb_loose${i}`, nodeToken: `wn_loose${i}`, objToken: `obj_wn_loose${i}`, objType: "docx", nodeType: "origin", parentNodeToken: undefined, title, hasChild: false }]);
+  upsertSource(app, { spaceId: "refund", kind: "doc", uri: `${LARK}/wiki/wn_loose${i}`, title, text: `# ${title}\n\n退款时按原路退回。\n`,
+    meta: { via: "lark-cli", url: `${LARK}/wiki/wn_loose${i}`, wikiSpaceId: `kb_loose${i}`, wikiNodeToken: `wn_loose${i}`, documentId: `obj_wn_loose${i}` } });
+}
 upsertSource(app, { spaceId: "refund", kind: "doc", uri: `${LARK}/docx/dx_api`, title: "退款接口说明", text: "# 退款接口\n\nPOST /refunds\n", meta: { via: "lark-cli", url: `${LARK}/docx/dx_api`, parentUrl: `${LARK}/wiki/wn_prd` } });
 upsertSource(app, { spaceId: "refund", kind: "doc", uri: `${LARK}/docx/dx_week`, title: "退款改造周报", text: "# 周报\n\n本周完成分摊规则。\n", meta: { via: "lark-cli", url: `${LARK}/docx/dx_week` } });
 for (const m of ["2026-09", "2026-08"]) upsertSource(app, { spaceId: "refund", kind: "chat", uri: `lark:oc_demo_team@${m}`, title: `退款改造讨论群（${m} 历史）`, text: `[${m}-03 10:00] 小王: 发货状态接口改好了`, meta: { chatId: "oc_demo_team", chatKind: "group", month: m, history: true } });
@@ -2042,7 +2048,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(400);
   } },
   { name: "sources", path: `/sources/${prd}` },
-  { name: "sources-catalog", path: `/sources/${kbPrd}`, space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund", "chat:group", "chat:oc_demo_team", "lark-drive", "@refund-web@", "@refund-web@dir:src"]) } },
+  { name: "sources-catalog", path: `/sources/${kbPrd}`, space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund", "~loose", "chat:group", "chat:oc_demo_team", "lark-drive", "@refund-web@", "@refund-web@dir:src", "~ig~", "~ig~chat:group"]) } },
   { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
   { name: "memory", path: "/memory" },

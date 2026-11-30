@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import { effectiveLevel, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, type Level } from "./attention.ts";
+import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, type Level } from "./attention.ts";
 
 /**
  * Where each original sits: a chain of nodes per kind, so every space can be browsed as a tree and
@@ -361,11 +361,23 @@ export function nodePath(cat: Catalog, key: string): string {
 
 // ---- one level of the tree, with counts --------------------------------------------------------
 
-export type TreeFilter = { hiddenSources?: Set<string>; kind?: string; level?: string; q?: string };
+/**
+ * `fold` is how the web tree is read (agents get the plain tree):
+ * - ignored sources are left out and counted in `ignored`, unless a level or a keyword is asked for,
+ *   so what the owner put aside does not sit between what is still read;
+ * - knowledge bases showing one captured page and nothing beside it are gathered under `LOOSE`,
+ *   each as that page, instead of a top-level folder per page.
+ */
+export type TreeFilter = { hiddenSources?: Set<string>; kind?: string; level?: string; q?: string; fold?: boolean };
+/** The folder of pages that are alone in their knowledge base (only in a folded tree; not a catalog node). */
+export const LOOSE = "~loose";
+const LOOSE_TITLE = "零散的知识库文档";
+/** Fewer knowledge bases with a single page than this stay where they are. */
+const LOOSE_MIN = 3;
 export type TreeEntry = {
   key: string;
   title: string;
-  kind: NodeKind;
+  kind: NodeKind | "loose";
   sourceId?: string;
   sourceKind?: string;
   /** Sources at or below this node (after the filter). */
@@ -383,6 +395,8 @@ export type TreeEntry = {
   unnamed?: boolean;
   /** A knowledge-base directory filed under a space of its own (sources/kb-home.ts). */
   home?: string;
+  /** Under `LOOSE`: the knowledge base the page is in, when Feishu gives its name. */
+  from?: string;
 };
 
 const emptyLevels = (): Record<Level, number> => ({ focus: 0, normal: 0, reference: 0, ignore: 0 });
@@ -390,19 +404,30 @@ const emptyLevels = (): Record<Level, number> => ({ focus: 0, normal: 0, referen
 /** The children of a node (ROOT for the top), with counts under the filter; nodes with nothing left are dropped while filtering. */
 export function treeChildren(app: App, spaceId: string, key: string, f: TreeFilter = {}) {
   const cat = catalog(app, spaceId);
-  if (key !== ROOT && !cat.nodes.has(key)) return { path: [], nodes: [] as TreeEntry[], total: 0 };
-  const filtering = !!(f.kind || f.level || f.q || f.hiddenSources?.size);
+  if (key !== ROOT && !cat.nodes.has(key) && !(key === LOOSE && f.fold)) return { path: [], nodes: [] as TreeEntry[], total: 0 };
   const q = f.q?.toLowerCase();
+  // Ignored sources kept apart: they do not count, and a folder with nothing else is not shown.
+  const aside = !!f.fold && !f.level && !q;
+  const filtering = !!(f.kind || f.level || q || f.hiddenSources?.size);
   const notes = new Map(all<{ source_id: string; n: number }>(app.db, `select n.source_id, count(*) n from source_notes n join sources s on s.id = n.source_id
     where s.space_id = ? and s.deleted_at is null and ${NOTE_ACTIVE_SQL("n")} group by 1`, spaceId).map((r) => [r.source_id, r.n]));
   const stats = new Map<string, { count: number; levels: Record<Level, number>; notes: number }>();
+  const emptied = new Set<string>();
+  const counted = new Set<string>();
+  let ignored = 0;
   for (const r of cat.rows.values()) {
     if (f.hiddenSources?.has(r.id)) continue;
     const eff = effectiveLevel(r).level;
     if (f.kind && r.kind !== f.kind) continue;
+    if (aside && eff === "ignore") {
+      ignored++;
+      for (let k = cat.nodeOf.get(r.id); k; k = cat.nodes.get(k)?.parent) emptied.add(k);
+      continue;
+    }
     if (f.level && eff !== f.level) continue;
     if (q && !r.title.toLowerCase().includes(q) && !r.uri.toLowerCase().includes(q)) continue;
     const n = notes.get(r.id) ?? 0;
+    counted.add(r.id);
     for (let k: string | undefined = cat.nodeOf.get(r.id); k !== undefined; k = k === ROOT ? undefined : (cat.nodes.get(k)?.parent ?? ROOT)) {
       let s = stats.get(k);
       if (!s) stats.set(k, (s = { count: 0, levels: emptyLevels(), notes: 0 }));
@@ -411,19 +436,18 @@ export function treeChildren(app: App, spaceId: string, key: string, f: TreeFilt
       s.notes += n;
     }
   }
+  const total = (stats.get(ROOT)?.count ?? 0) + ignored;
   const levels = new Map(nodeLevels(app, spaceId, { all: true }).map((l) => [l.key, l]));
-  const visible = (k: string) => (filtering ? (stats.get(k)?.count ?? 0) > 0 : true);
+  const visible = (k: string) => (filtering ? (stats.get(k)?.count ?? 0) > 0 : !emptied.has(k) || (stats.get(k)?.count ?? 0) > 0);
   const homes = new Map(all<{ token: string; space_id: string }>(app.db, "select token, space_id from wiki_node_homes").map((h) => [`wn:${h.token}`, h.space_id]));
-  if (f.hiddenSources?.size && !visible(key)) return { path: [], nodes: [], total: 0 };
-  const nodes: TreeEntry[] = [];
-  for (const k of cat.children.get(key) ?? []) {
-    if (!visible(k)) continue;
+  if (f.hiddenSources?.size && key !== LOOSE && !visible(key)) return { path: [], nodes: [], total: 0 };
+  const entry = (k: string): TreeEntry => {
     const n = cat.nodes.get(k)!;
     const s = stats.get(k) ?? { count: 0, levels: emptyLevels(), notes: 0 };
     const row = n.sourceId ? cat.rows.get(n.sourceId) : undefined;
     const set = levels.get(k);
     const own = row ? effectiveLevel(row) : undefined;
-    nodes.push({
+    return {
       key: k,
       title: n.title,
       kind: n.kind,
@@ -437,9 +461,58 @@ export function treeChildren(app: App, spaceId: string, key: string, f: TreeFilt
       ...(n.url ? { url: n.url } : {}),
       ...(n.unnamed ? { unnamed: true } : {}),
       ...(homes.has(k) ? { home: homes.get(k) } : {}),
-    });
+    };
+  };
+  // A knowledge base that shows one page and nothing beside it: the key of that page's node. A level or
+  // a space set on the way down keeps the folder, so it can still be changed there.
+  const lonePage = (wikiKey: string) => {
+    if (stats.get(wikiKey)?.count !== 1) return null;
+    for (let k = wikiKey, depth = 0; depth < 64; depth++) {
+      if (levels.has(k) || homes.has(k)) return null;
+      if (counted.has(cat.nodes.get(k)?.sourceId ?? "")) return k;
+      const kids = (cat.children.get(k) ?? []).filter(visible);
+      if (kids.length !== 1) return null;
+      k = kids[0];
+    }
+    return null;
+  };
+  const loose = new Map<string, string>();
+  if (f.fold && !q && (key === ROOT || key === LOOSE)) {
+    for (const k of cat.children.get(ROOT) ?? []) {
+      const page = cat.nodes.get(k)!.kind === "wiki-space" && visible(k) ? lonePage(k) : null;
+      if (page) loose.set(k, page);
+    }
+    if (loose.size < LOOSE_MIN) loose.clear();
+  }
+  if (key === LOOSE) {
+    const nodes = [...loose].map(([wikiKey, page]) => {
+      const kb = cat.nodes.get(wikiKey)!;
+      return { ...entry(page), ...(kb.unnamed ? {} : { from: kb.title }) };
+    }).sort((a, b) => a.title.localeCompare(b.title, "zh"));
+    return { path: [{ key: LOOSE, title: LOOSE_TITLE }], nodes, total, ...(aside ? { ignored } : {}) };
+  }
+  const nodes: TreeEntry[] = [];
+  let looseAt = -1;
+  for (const k of cat.children.get(key) ?? []) {
+    if (!visible(k)) continue;
+    if (loose.has(k)) {
+      if (looseAt < 0) looseAt = nodes.length;
+      continue;
+    }
+    nodes.push(entry(k));
+    if (loose.size && cat.nodes.get(k)!.kind === "wiki-space") looseAt = nodes.length;
+  }
+  if (loose.size) {
+    const sum = { count: 0, levels: emptyLevels(), notes: 0 };
+    for (const k of loose.keys()) {
+      const s = stats.get(k)!;
+      sum.count += s.count;
+      sum.notes += s.notes;
+      for (const l of LEVELS) sum.levels[l] += s.levels[l];
+    }
+    nodes.splice(looseAt, 0, { key: LOOSE, title: LOOSE_TITLE, kind: "loose", ...sum, hasChildren: true });
   }
   const path: { key: string; title: string }[] = [];
   for (let k: string | undefined = key; k; k = cat.nodes.get(k)?.parent) path.unshift({ key: k, title: cat.nodes.get(k)!.title });
-  return { path, nodes, total: stats.get(ROOT)?.count ?? 0 };
+  return { path, nodes, total, ...(aside ? { ignored } : {}) };
 }
