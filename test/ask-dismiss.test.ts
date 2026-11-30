@@ -17,6 +17,10 @@ describe("the owner drops a question they do not need answered", () => {
       expect((await dismiss(plain.id)).status).toBe(409);
       expect((await dismiss(gate.id)).status).toBe(409);
       expect(getAsk(app, gate.id).status).toBe("pending");
+      // A sync conflict card may lapse: nothing is done to the worktree.
+      const sync = createAsk(app, { runId: null, userId: "owner", question: "Git 同步有冲突", options: [{ label: "已解决，继续" }, { label: "放弃这次同步" }], allowText: true, context: { handler: "code-sync", codeRunId: "r-none" } });
+      expect((await dismiss(sync.id)).status).toBe(200);
+      expect(getAsk(app, sync.id).status).toBe("cancelled");
     } finally {
       await server.close();
     }

@@ -130,6 +130,15 @@ export async function resolveConflicts(path: string, files: string[], label: str
   return stageResolvedConflicts(path, files, marked);
 }
 
+/**
+ * What a work branch takes in before each round without being asked: the branch it was cut from, as
+ * origin has it when origin has that branch. The local branch of that name can carry commits never
+ * pushed (an old delegation's, say); merging those would bring unrelated work into this one.
+ */
+export function implicitBase(root: string, cutFrom: string): string {
+  return resolveRef(root, `refs/remotes/origin/${cutFrom}`) ? `origin/${cutFrom}` : cutFrom;
+}
+
 /** The newest of a branch's local and origin copies: the remote one when the local is behind it. */
 function freshest(root: string, name: string): { ref: string; commit: string } | null {
   const short = name.replace(/^refs\/heads\//, "").replace(/^origin\//, "");

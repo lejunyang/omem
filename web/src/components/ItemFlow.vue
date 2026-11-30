@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { modelLabel } from "../lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../api";
 import { confirmDialog, promptDialog } from "../lib/dialog";
@@ -271,7 +272,7 @@ async function stop() {
           </template>
           <template v-if="stage.descriptions?.ai">
             <dt>模型</dt>
-            <dd>{{ stage.descriptions.ai }}<span v-if="stage.actualAI" class="muted">（这次用的是 {{ aiName(stage.actualAI) }}）</span></dd>
+            <dd>{{ stage.descriptions.ai }}<span v-if="stage.actualAI" class="muted">（这次用的是 {{ aiName({ ...stage.actualAI, model: modelLabel(stage.actualAI.model) }) }}）</span></dd>
           </template>
           <template v-if="stage.descriptions?.time || (stage.waitUntil && stage.state === 'pending')">
             <dt>时间</dt>

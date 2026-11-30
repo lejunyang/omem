@@ -2,6 +2,8 @@ import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
 import { receive, type Inbound } from "../agents/inbox.ts";
 import { getRun, waitForRun } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
+import { notify } from "../core/notify.ts";
+import { nameForOthers, OWNER } from "../core/users.ts";
 import { refExcerpt } from "../items/evidence.ts";
 import { citationUrl, resolveCitations } from "./citations.ts";
 
@@ -42,9 +44,23 @@ export async function answerFromChannel(
     await hooks.onMerged?.();
     return null;
   }
-  const answer = done.status === "done" ? String((getRun(app, r.runId).output as { answer?: string }).answer ?? "") : done.status === "cancelled" ? "（已停止）" : `处理失败：${done.error ?? done.status}`;
+  const answer = done.status === "done" ? String((getRun(app, r.runId).output as { answer?: string }).answer ?? "") : done.status === "cancelled" ? "（已停止）"
+    : failureReply(app, r.runId, done.error ?? done.status, input);
   const note = r.started === "renewed" ? "（距上次对话较久，已开始新会话并带上之前的摘要；/resume 可回到原会话）\n\n" : "";
   return note + (await resolveCitations(app, answer, { runId: r.runId, chatId: input.chatId }));
+}
+
+/**
+ * What a failed turn says in the chat. The error is the host's own log (which AI accounts were tried,
+ * whose quota ran out): only the owner, in a chat only they read, gets it as it is. Anyone else, or any
+ * group, gets one plain line, and the owner gets the reason privately.
+ */
+export function failureReply(app: App, runId: string, error: string, input: Inbound) {
+  const owner = (input.userId ?? OWNER) === OWNER;
+  if (owner && input.isGroup !== true) return `处理失败：${error}`;
+  notify(app, { title: "有一轮没处理成", body: `${error}\n运行 ${runId}`, runId, plain: true });
+  return owner ? `这次没处理成，原因已经私下发给你（运行 ${runId}）。`
+    : `这次没处理成，已经告诉${nameForOthers(app, OWNER)}了，稍后可以再 @ 我试一次。`;
 }
 
 export { citationUrl, externalUrl, localPathLinks, resolveCardCitations, resolveCitations, resolveCitationsSync } from "./citations.ts";

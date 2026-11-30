@@ -286,6 +286,28 @@ describe("moving on when a backend breaks down", () => {
       server.close();
     }
   }, 60_000);
+
+  it("a conversation on a CLI backend that dies at start moves on to the fallback", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-cli-down-"));
+    const script = join(home, "dying-cli.sh");
+    writeFileSync(script, "#!/bin/sh\necho 'failed to open lock file' >&2\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "dying", fallback: [{ profile: "spare" }], profiles: [
+      { id: "dying", transport: "claude-cli", command: script },
+      { id: "spare", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } },
+    ] } }));
+    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    try {
+      const { runId } = await receive(app, { channel: "web", chatId: "cli-down", text: "你好", mergeMs: 0 });
+      const r = await waitForRun(app, runId!);
+      expect(r.error).toBeNull();
+      expect(r.profileId).toBe("spare");
+      const texts = runEvents(app, runId!).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? ""));
+      expect(texts.some((t) => /dying 出错（Agent 退出码 1/.test(t) && /改用 spare/.test(t))).toBe(true);
+    } finally {
+      releaseAll();
+      server.close();
+    }
+  }, 60_000);
 });
 
 it("本人用 /agent 给当前会话点名时照用，并记录越过的规则", async () => {

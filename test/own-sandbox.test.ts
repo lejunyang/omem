@@ -35,6 +35,9 @@ it("reserves the temporary root and keeps its explicit child mounts", () => {
 it("retains login variables and replaces service credentials with turn-scoped access", () => {
   const env = ownSandboxEnv({ OPENAI_API_KEY: "login", OMEM_SERVICE_TOKEN: "service", CHAT_SECRET: "service", OMEM_TOKEN: "stale" }, { OMEM_TOKEN: "turn" }, ["CHAT_SECRET"]);
   expect(env).toEqual({ OPENAI_API_KEY: "login", TMPDIR: "/tmp", OMEM_TOKEN: "turn" });
+  // A keyed backend's key as the launch set it is kept; the service's own copy is not.
+  expect(ownSandboxEnv({ OMEM_AI_KEY: "service" }, {}, [])).toEqual({ TMPDIR: "/tmp" });
+  expect(ownSandboxEnv({ OMEM_AI_KEY: "service" }, { OMEM_AI_KEY: "relay-token", OMEM_AI_BASE_URL: "https://ark.example.com" }, [])).toEqual({ TMPDIR: "/tmp", OMEM_AI_KEY: "relay-token", OMEM_AI_BASE_URL: "https://ark.example.com" });
 });
 
 it("lists where the command wrappers are mounted, so a read-only data view can give them mount points", () => {

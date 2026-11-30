@@ -102,3 +102,26 @@ it("refuses a chat outside the run's spaces; a file it cannot parse or a video c
     app.db.close();
   }
 });
+
+it("an image known only by its key becomes an image source, copied where the run can open it", async () => {
+  const { app, ctx } = setup();
+  try {
+    // Not captured: no name, the key is all the context line has (`![Image](img_…)`).
+    setLarkCliForTests(async (args, cwd) => {
+      if (args.includes("--download-resources")) {
+        writeFileSync(join(cwd!, "shot.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]));
+        return { ok: true, data: { messages: [{ message_id: "om_img", chat_id: "oc_proj", resources: [{ key: "img_v3_abc", local_path: "shot.jpg" }] }] } };
+      }
+      if (args.includes("+messages-mget")) return { ok: true, data: { messages: [{ message_id: "om_img", chat_id: "oc_proj", msg_type: "image", content: "![Image](img_v3_abc)" }] } };
+      return { ok: true, data: {} };
+    });
+    const r = await callTool({ ...ctx(["proj"]), runId: "r_img" }, "lark_message_file", { message_id: "om_img", file_key: "img_v3_abc" });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("是图片");
+    const id = /src:(s\w+)/.exec(r.text)![1];
+    expect(one<{ kind: string }>(app.db, "select kind from sources where id = ?", id)!.kind).toBe("image");
+    expect(r.text).toContain(join(app.runsDir, "r_img", "scratch", "files"));
+  } finally {
+    app.db.close();
+  }
+});

@@ -784,10 +784,12 @@ ${JSON.stringify({ tools, error: res.isError ? res.content : null })}`);
         if (prompt.includes("# 解决 Git 冲突")) {
           const cwd = cwds.get(p.sessionId)!;
           const files = [...prompt.matchAll(/^- (\S+)$/gm)].map((m) => m[1]).filter((f) => existsSync(join(cwd, f)));
-          if (process.env.FAKE_CONFLICT !== "giveup") for (const f of files) {
+          const required = process.env.FAKE_CONFLICT_NOTE;
+          const canResolve = required ? prompt.includes(required) : process.env.FAKE_CONFLICT !== "giveup";
+          if (canResolve) for (const f of files) {
             writeFileSync(join(cwd, f), readFileSync(join(cwd, f), "utf8").replace(/^(<{7}|={7}|>{7}).*\r?\n/gm, ""));
           }
-          await say(process.env.FAKE_CONFLICT === "giveup" ? "解决不了" : `合并了两边：${files.join("、")}`);
+          await say(canResolve ? `合并了两边：${files.join("、")}` : "解决不了");
           return { stopReason: "end_turn" as const };
         }
         if (!check) {
@@ -1077,6 +1079,11 @@ ${JSON.stringify({ check, tools })}`);
       if (stall === "after") {
         await say("我先看一下材料。");
         await new Promise(() => {});
+      }
+      // FAKE_STALL=cancelled: the agent ends the turn as cancelled by itself (as on a stop signal).
+      if (stall === "cancelled") {
+        await say("我先看一下材料。");
+        return { stopReason: "cancelled" };
       }
       if (queueMs && trae) {
         const status = (state: string, position?: number) => conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "session_info_update", _meta: { trae: { queueStatus: { state, position, message: state === "ready" ? undefined : `排在第 ${position} 位` } } } } as never });

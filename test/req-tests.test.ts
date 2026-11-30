@@ -108,7 +108,7 @@ describe("skills and guides of a space", () => {
     const coding = prepareRun(app, { actor: { role: "coder" }, spaceId: "shop", runId: code.id });
     expect(coding.system).toMatch(/## 仓库 商城前端（shop-web）的说明（SPACE\.md）\n\n用例写在 \*\.case\.ts/);
     expect(coding.system).toMatch(/## 这个空间和仓库的技能[^\n]*\n\n- shop-web-tests：商城前端怎么跑用例.*用于：商城前端/);
-    expect(coding.system.match(/shop-web-tests/g)).toHaveLength(2); // the line and its path, not again in the general index
+    expect(coding.system.match(/shop-web-tests/g)).toHaveLength(1); // its line, not again in the general index
 
     const elsewhere = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null });
     expect(elsewhere.system).not.toMatch(/shop-web-tests/);

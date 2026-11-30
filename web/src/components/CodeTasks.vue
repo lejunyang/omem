@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { modelLabel } from "../lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get, onServerEvent, post } from "../api";
 import { confirmDialog, promptDialog } from "../lib/dialog";
@@ -53,7 +54,7 @@ const STATE: Record<TaskState, { text: string; cls: string }> = {
 const WHO: Record<string, string> = { coder: "编码 Agent", host: "omem", owner: "你", reviewer: "功能评审", "review-business": "业务评审", "review-arch": "架构评审", "review-style": "规范评审", "review-history": "历史评审", "review-simplify": "精简评审", "review-lead": "评审负责人", "business-analyst": "编码前检查", assistant: "助手" };
 const LOOK = "@复看";
 const who = (by: string): string => (by.endsWith(LOOK) ? `${who(by.slice(0, -LOOK.length))}（复看）` : WHO[by] ?? (by.startsWith("u") || by === "owner" ? "你" : by));
-const lookText = computed(() => w.value?.look ? w.value.look.checks.map((c) => { const ai = w.value!.look!.ai[c]; return `${who(c)}${ai ? `（${[ai.profile, ai.model].filter(Boolean).join(" · ")}）` : ""}`; }).join("、") : "");
+const lookText = computed(() => w.value?.look ? w.value.look.checks.map((c) => { const ai = w.value!.look!.ai[c]; return `${who(c)}${ai ? `（${[ai.profile, modelLabel(ai.model)].filter(Boolean).join(" · ")}）` : ""}`; }).join("、") : "");
 const PAUSE: Record<string, string> = { budget: "暂停：自动推进的轮数用完了", owner: "你暂停了", "not-converging": "暂停：修改没有收敛", paused: "已暂停", polishing: "暂停：需求早已做完，评审还在一轮轮提问题" };
 const LATER = { text: "以后再做", cls: "" };
 const stateOf = (t: Task) => (t.state === "wontdo" && t.origin.later ? LATER : STATE[t.state]);

@@ -163,9 +163,18 @@ const asMoment = (day: unknown) => (typeof day === "string" && day ? fromWallDat
   flex-wrap: wrap;
   gap: 6px;
 }
+/* An option may be a whole sentence: it wraps inside the form instead of running past it. */
 .opt {
-  border-radius: 999px;
+  border-radius: 16px;
   font-weight: 400;
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.4;
 }
 .opt[aria-pressed="true"],
 .opt[aria-checked="true"],

@@ -16,6 +16,8 @@ import { runActions } from "../src/rules/actions.ts";
 import { evidenceLines, splitFirstLookText } from "../src/rules/first-look-material.ts";
 import { deliverFirst, type FirstLookInput, type Outcome } from "../src/rules/first-look.ts";
 import { saveRule } from "../src/rules/store.ts";
+import { saveSituation } from "../src/situations/settings.ts";
+import { startSituation } from "../src/situations/instances.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
@@ -133,7 +135,10 @@ it("在群里公开答复或情境照常跟进时没有接着查", async () => {
   expect(delivered.interactionId).toBeNull();
   expect(sent[0].content).not.toContain("接着查");
   const look = createRun(app, { kind: "first-look", title: "情境帮你回复" });
-  const input: FirstLookInput = { source: "situation", userId: OWNER, messages: [], brief: "", probes: [], to: "dm", direct: false, situation: { instanceId: "example", contextId: "example", name: "项目 A 演练", text: "演练开始", event: {} } };
+  // A real round of a follow-up rule (deliverFirst reads its settings: a shadow one sends nothing).
+  const c = (await saveSituation(app, OWNER, { name: "项目 A 演练", note: "演练", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "演练" } }, knobs: { batchMinutes: 0 } })).context;
+  const { instance } = await startSituation(app, OWNER, c.id, "演练开始");
+  const input: FirstLookInput = { source: "situation", userId: OWNER, messages: [], brief: "", probes: [], to: "dm", direct: false, situation: { instanceId: instance.id, contextId: c.id, name: "项目 A 演练", text: "演练开始", event: {} } };
   await deliverFirst(app, look, input, [], outcome);
   expect(sent.at(-1)!.content).toContain("照常跟进");
   expect(sent.at(-1)!.content).not.toContain("接着查");

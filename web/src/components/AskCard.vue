@@ -92,7 +92,7 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
         <button class="btn primary sm" :disabled="busy" @click="answer({ approved: true })">批准</button>
         <button class="btn danger sm" :disabled="busy" @click="answer({ approved: false })">拒绝</button>
       </template>
-      <button v-for="(o, i) in ask.options" v-else :key="i" class="btn sm" :class="i === 0 ? 'primary' : ''" :disabled="busy" :title="o.message || o.label" @click="answer({ choice: i })">{{ o.label }}</button>
+      <button v-for="(o, i) in ask.options" v-else :key="i" class="btn sm choice" :class="i === 0 ? 'primary' : ''" :disabled="busy" :title="o.message || o.label" @click="answer({ choice: i })">{{ o.label }}</button>
     </div>
     <form v-if="ask.allowText && !fields.length" class="row gap ask-text" @submit.prevent="answer(ask.kind === 'approval' ? { approved: false } : {})">
       <input v-model="text" class="input" :placeholder="ask.kind === 'approval' ? '理由或附言（点批准或拒绝时一起发送）' : ask.options.length ? '也可以写别的回答' : '你的回答'" :aria-label="ask.kind === 'approval' ? '理由' : '回答'" />
@@ -166,6 +166,17 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
 }
 .gap {
   gap: 6px;
+}
+/* A long answer wraps inside the card. */
+.choice {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.4;
 }
 .ask-text .input {
   flex: 1;

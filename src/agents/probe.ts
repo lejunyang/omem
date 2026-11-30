@@ -53,10 +53,35 @@ export function cachedProbe(app: { db: { prepare: (sql: string) => { get(...p: u
   const row = app.db.prepare("select value from kv where key = ?").get(probeKey(profileId, userId)) as { value: string } | undefined;
   if (!row) return null;
   try {
-    return JSON.parse(row.value) as ProbeInfo;
+    return withKeyListing(profileId, JSON.parse(row.value) as ProbeInfo);
   } catch {
     return null;
   }
+}
+
+/**
+ * A third party's key (`<backend>@<key>`): what each endpoint ID is, its levels and inputs come from
+ * the key's listing as it is now. An endpoint checked after the probe was cached is named too.
+ */
+function withKeyListing(profileId: string, p: ProbeInfo): ProbeInfo {
+  const at = profileId.indexOf("@");
+  if (at < 0 || !p.models?.length) return p;
+  const listed = listedModelsOf(profileId.slice(at + 1));
+  if (!listed?.endpoints) return p;
+  const info = listed.info ?? {};
+  const names = { ...p.modelNames }, levels = { ...p.effortsByModel }, inputs = { ...p.inputsByModel };
+  let changed = false;
+  for (const m of p.models) {
+    const served = listed.endpoints[m];
+    if (!served) continue;
+    const of = info[m] ?? info[served];
+    if (names[m] !== served) { names[m] = served; changed = true; }
+    if (of?.efforts?.length && !levels[m]?.length) { levels[m] = of.efforts; changed = true; }
+    if (of?.inputs?.length && !inputs[m]?.length) { inputs[m] = of.inputs; changed = true; }
+  }
+  if (!changed) return p;
+  const efforts = p.effortsByModel ? [...new Set([...p.efforts, ...Object.values(levels).flat()])] : p.efforts;
+  return { ...p, efforts, modelNames: names, ...(p.effortsByModel ? { effortsByModel: levels } : {}), ...(Object.keys(inputs).length ? { inputsByModel: inputs } : {}) };
 }
 
 /** Read cached model choices in one key-index lookup, without starting accounts or backends. */
@@ -67,8 +92,8 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
   return new Map(ids.map(id => {
     const raw = rows.get(probeKey(id, userId)) ?? rows.get(probeKey(id));
     let p: ProbeInfo | null = null;
-    try { p = raw ? JSON.parse(raw) as ProbeInfo : null; } catch {}
-    return [id, p ? { at: p.at, models: p.models, efforts: p.efforts, effortsByModel: p.effortsByModel } : null];
+    try { p = raw ? withKeyListing(id, JSON.parse(raw) as ProbeInfo) : null; } catch {}
+    return [id, p ? { at: p.at, models: p.models, efforts: p.efforts, effortsByModel: p.effortsByModel, ...(p.modelNames ? { modelNames: p.modelNames } : {}) } : null];
   }));
 }
 

@@ -700,6 +700,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
+    // Updates between setup and the first prompt (a command list, a config change) are no turn's activity.
+    touch = () => {};
     opts.signal?.removeEventListener("abort", onSetupAbort);
     let busy = false;
     /** Whether the agent takes words mid-turn (`_session/steering`); null until tried. */
@@ -828,6 +830,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           const result = await Promise.race([asked, failed]).catch((e) => { throw promptError(e); });
           if (signal?.aborted) throw new Error("CANCELLED");
+          // The agent ended the turn as cancelled without omem asking (it got a stop signal: a restart of omem
+          // stops its children too): no answer. Failing keeps the run for the next omem while it stops (runs.ts).
+          if (result.stopReason === "cancelled") throw new Error("Agent 没做完就结束了这一轮（cancelled）");
           const last = segments.at(-1)!.trim();
           if (STREAM_QUOTA_NOTICE.test(last)) throw agentRunError(last, "quota");
           const codexError = codexErrorReply(last);
@@ -879,7 +884,7 @@ function explain(error: unknown, profile: AgentProfile) {
   const text = `${e.message}${detail ? "：" + detail : ""}`;
   const cli = profile.command === "npx" || profile.command === "uvx" ? `${profile.command} ${profile.args.filter((a) => !a.startsWith("-") || a === "-y").slice(0, 2).join(" ")}` : profile.command;
   const needsLogin = /auth|login|log in|api.?key|credential|provider|configur/i.test(text);
-  const hint = !needsLogin ? "" : accountOf(profile) ? "（这次用的是你自己的账号：在 账号 → 我的 AI 账号 里重新登录后再试）" : `（先在终端直接运行 ${cli} 完成登录或配置，再回来使用）`;
+  const hint = !needsLogin ? "" : accountOf(profile) ? "（这次用的是你自己的账号：在 omem 网页左下角的人员图标（账号页）里的「我的 AI 账号」重新登录后再试）" : `（先在终端直接运行 ${cli} 完成登录或配置，再回来使用）`;
   return new Error(text + hint);
 }
 

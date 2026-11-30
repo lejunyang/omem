@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { modelLabel } from "../lib/model-names";
 import { computed, onMounted, ref } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { get, put } from "../api";
@@ -55,7 +56,7 @@ const tier = computed(() => tiers.value.find((t) => t.id === tierId.value) ?? nu
 const tierIndex = computed(() => tiers.value.findIndex((t) => t.id === tierId.value));
 const check = computed(() => checks.value.find((c) => c.name === checkName.value) ?? null);
 const labelOf = (name: string) => checks.value.find((c) => c.name === name)?.label ?? name;
-const aiText = (c: Check) => (c.ai ? [c.ai.profile, c.ai.model, c.ai.effort].filter(Boolean).join(" · ") : "没有可用的后端");
+const aiText = (c: Check) => (c.ai ? [c.ai.profile, modelLabel(c.ai.model), c.ai.effort].filter(Boolean).join(" · ") : "没有可用的后端");
 
 function reset(s: Settings) {
   saved.value = s;

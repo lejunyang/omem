@@ -2,10 +2,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { trySettleCodeChain } from "../src/agents/code-chain.ts";
+import { createThread } from "../src/agents/threads.ts";
+import { callTool } from "../src/agents/tools.ts";
 import { applyCodeRun, codeDiffView, codePatches, worktreesOf } from "../src/agents/code.ts";
 import { headsAt, recordCheckpoint, workPatches } from "../src/agents/code-tasks.ts";
-import { finishSync, hasSyncStash, moveToTarget, popWip, pushSyncStash, syncInProgress, syncWorktree, type Resolver } from "../src/agents/code-sync.ts";
+import { finishSync, hasSyncStash, implicitBase, moveToTarget, popWip, pushSyncStash, syncInProgress, syncWorktree, type Resolver } from "../src/agents/code-sync.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
 import type { WorktreeRef } from "../src/agents/worktree-index.ts";
 import { git, refreshDefaultBaseRef } from "../src/core/git.ts";
@@ -236,6 +239,22 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     expect(sh(wtPath, "log", "-1", "--format=%P").split(" ")).toHaveLength(1);
   });
 
+  it("takes in origin's copy of the branch it was cut from, not a local one carrying unpushed commits", async () => {
+    const pushed = commit(root, "shared.txt", "shared\n", "main moves on origin");
+    sh(root, "push", "-q", "origin", "main");
+    // An old delegation committed straight onto the local main and never pushed.
+    commit(root, "stale.txt", "half-done\n", "unpushed experiment");
+    sh(root, "fetch", "-q", "origin");
+    expect(implicitBase(root, "main")).toBe("origin/main");
+    const r = await syncWorktree(root, wt, { onto: implicitBase(root, "main") }, giveUp, noop);
+    expect(r.stopped).toBeNull();
+    expect(git(wtPath, ["merge-base", "--is-ancestor", pushed, "HEAD"]).ok).toBe(true);
+    expect(existsSync(join(wtPath, "stale.txt"))).toBe(false);
+    // No origin copy (a repository without origin, or a branch only kept locally): the local one.
+    sh(root, "branch", "local-only");
+    expect(implicitBase(root, "local-only")).toBe("local-only");
+  });
+
   it("pulls the target branch's remote commits by fast-forward, and keeps work already in the worktree", async () => {
     // Someone pushed to the target branch from elsewhere.
     const other = join(app.home, "other");
@@ -367,15 +386,30 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       output: (data) => setRunOutput(app, id, data),
     }) as Promise<{ verdict: string }>;
   };
-  const delegate = (conflict: "resolve" | "giveup") => {
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_CONFLICT: conflict }, idleTimeoutMs: 60000 });
+  const delegate = (conflict: "resolve" | "giveup", opts: { parentId?: string; input?: Record<string, unknown>; env?: Record<string, string> } = {}) => {
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_CONFLICT: conflict, ...opts.env }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
     commit(root, "rules.txt", "refund: shipped lines\n", "main changes the rule");
     sh(root, "checkout", "-q", "feature/refund");
     commit(root, "rules.txt", "refund: unshipped lines\n", "feature changes the rule");
     sh(root, "checkout", "-q", "main");
-    return createRun(app, { kind: "code", spaceId: "shop", title: "把 main 合并到 feature/refund", input: { task: "合并 main，解决冲突", repos: ["shop"], fromBranches: { shop: "feature/refund" }, sync: { onto: "main", fetch: false }, syncOnly: true } });
+    return createRun(app, { kind: "code", spaceId: "shop", title: "把 main 合并到 feature/refund", input: { task: "合并 main，解决冲突", repos: ["shop"], fromBranches: { shop: "feature/refund" }, sync: { onto: "main", fetch: false }, syncOnly: true, ...opts.input }, parentId: opts.parentId });
+  };
+
+  const assistant = () => {
+    const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+    const ask = createRun(app, { kind: "ask", title: "交办", input: { conversationId: thread.id }, lane: thread.id });
+    const finish = (id: string) => {
+      sql(app.db, "update runs set status='done' where id=?", id);
+      expect(trySettleCodeChain(app, id)).toBe(true);
+      return listRuns(app, { kind: "ask" }).find(r => r.parentId === ask.id && r.input.handoff)!;
+    };
+    const tool = (id: string, name: string, args: Record<string, unknown>) => {
+      const turn = listRuns(app, { kind: "ask" }).find(r => r.parentId === ask.id && r.input.handoff)!;
+      return callTool({ app, runId: turn.id, role: "assistant", actor: "agent", spaceId: "personal", spaces: null, tools: null }, name, { run_id: id, ...args });
+    };
+    return { thread, ask, finish, tool };
   };
 
   it("a retry without a sync request recovers a pick before starting the normal coder", async () => {
@@ -467,7 +501,88 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
     }
   });
 
-  it("what the Agent leaves goes to the owner; their “continue” finishes it in a next round", async () => {
+  it("hands a stopped sync to the assistant, who can relay, withdraw, or abort it", async () => {
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const { ask, thread, finish, tool } = assistant();
+      const r = delegate("giveup", { parentId: ask.id });
+      const shown: string[] = [];
+      app.events.on("outlet-ask", a => shown.push(a.id));
+      expect((await exec(r.id)).verdict).toBe("sync-conflict");
+      const [w] = worktreesOf(app, r.id);
+      expect(syncInProgress(w.path)).toBe("merge");
+      expect(listAsks(app, { userId: "owner", status: "pending" })).toEqual([]);
+      expect(shown).toEqual([]);
+      const handoff = finish(r.id);
+      expect(handoff.input.handoff).toMatchObject({ kind: "code", runId: r.id });
+      const body = app.db.prepare("select text from messages where id=?").get((handoff.input.messageIds as string[])[0])?.text;
+      expect(body).toEqual(expect.stringMatching(/仓库 shop，合并 main：rules\.txt/));
+      expect(body).toContain("sync_abort");
+      const relay = { action: "sync_owner", note: "需要你决定是否保留旧订单的退款规则。" };
+      expect((await tool(r.id, "settle_code_task", relay)).isError).toBe(false);
+      const [first] = listAsks(app, { runId: r.id, status: "pending" });
+      expect(first).toMatchObject({ handler: "code-sync", conversationId: thread.id });
+      expect(first.question).toContain("1 个冲突文件");
+      expect(first.question).toContain(relay.note);
+      expect(first.question).not.toContain(w.path);
+      expect(shown).toEqual([first.id]);
+      expect((await tool(r.id, "withdraw_ask", { ask_id: first.id })).isError).toBe(false);
+      expect(getAsk(app, first.id).status).toBe("cancelled");
+      expect(syncInProgress(w.path)).toBe("merge");
+      expect((await tool(r.id, "settle_code_task", relay)).isError).toBe(false);
+      const [second] = listAsks(app, { runId: r.id, status: "pending" });
+      expect(second.id).not.toBe(first.id);
+      expect((await tool(r.id, "settle_code_task", { action: "sync_abort", note: "这次不必合入主分支。" })).isError).toBe(false);
+      expect(syncInProgress(w.path)).toBeNull();
+      expect(getRun(app, r.id).output).toMatchObject({ syncPending: null, verdict: "sync-aborted" });
+      expect(getAsk(app, second.id).status).toBe("cancelled");
+      await expect(answerAsk(app, second.id, { choice: 0, by: "owner" })).rejects.toThrow(/失效/);
+      expect((await tool(r.id, "settle_code_task", relay)).isError).toBe(true);
+    } finally { await server.close(); }
+  });
+
+  it("passes the assistant's conflict instructions to the next resolver without resetting the budget", async () => {
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const { ask, finish, tool } = assistant();
+      const note = "保留两边的规则，分别适用于已发货和未发货行。";
+      const r = delegate("giveup", { parentId: ask.id, env: { FAKE_CONFLICT_NOTE: note } });
+      expect((await exec(r.id)).verdict).toBe("sync-conflict");
+      finish(r.id);
+      const decide = () => tool(r.id, "settle_code_task", { action: "sync_retry", note });
+      app.config.agents.autoAdvance.codeRounds = 1;
+      expect((await decide()).text).toContain("未另开一轮");
+      expect(listRuns(app, { kind: "code" })).toHaveLength(1);
+      app.config.agents.autoAdvance.codeRounds = 2;
+      expect((await decide()).text).toContain("第 2 轮已排上");
+      const next = listRuns(app, { kind: "code" }).find(x => x.input.continueFrom === r.id)!;
+      expect(next.input).toMatchObject({ syncResume: true, syncAssistantNote: note, round: 2 });
+      expect((await exec(next.id)).verdict).toBe("synced");
+      expect(getRun(app, r.id).output.syncPending).toBeNull();
+    } finally { await server.close(); }
+  });
+
+  it("resumes the original task after aborting the implicit sync without trying the same merge again", async () => {
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const { ask, finish, tool } = assistant();
+      const log = join(app.home, "coder-log");
+      const task = "退款金额按订单行计算";
+      const r = delegate("giveup", { parentId: ask.id, input: { sync: undefined, syncOnly: false, task, taskMode: true, maxRounds: 2 }, env: { FAKE_CODER_LOG: log } });
+      sh(root, "push", "-q", "origin", "main:feature/refund");
+      expect((await exec(r.id)).verdict).toBe("sync-conflict");
+      expect(existsSync(log)).toBe(false);
+      finish(r.id);
+      expect((await tool(r.id, "settle_code_task", { action: "sync_abort", resume: true, note: "基于现有工作分支改原问题。" })).text).toContain("第 2 轮已排上");
+      const next = listRuns(app, { kind: "code" }).find(x => x.input.continueFrom === r.id)!;
+      expect(next.input).toMatchObject({ skipImplicitSync: true, round: 2 });
+      expect((await exec(next.id)).verdict).not.toBe("sync-conflict");
+      expect(readFileSync(log, "utf8")).toContain(task);
+      expect(readFileSync(log, "utf8")).toContain("plan_tasks");
+    } finally { await server.close(); }
+  });
+
+  it("what a manual delegation's Agent leaves goes to the owner; their “continue” finishes it in a next round", async () => {
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const r = delegate("giveup");
