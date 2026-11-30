@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { CommandJudgeCall, CommandVerdict, CredentialCommand, CredentialContext } from "../../packages/plugin-sdk/credential.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { activeUser, findUser, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { HttpError, now, untilAbort, zonedParts } from "../core/util.ts";
 import { notify } from "../core/notify.ts";
 import { audit } from "../auth/permissions.ts";
@@ -280,10 +280,10 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   if (hold.notified[key] === today) return;
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
-  const covered = detail.covered ? `这次先用${userName(app, OWNER)}的登录查了；` : "";
+  const covered = detail.covered ? `这次先用${nameForOthers(app, OWNER)}的登录查了；` : "";
   if (reason === "denied" && detail.ownerDenied) {
     notify(app, { userId: id, title: `${m.name}：这个资源要申请权限`,
-      body: `运行 ${detail.command} 时，用${userName(app, OWNER)}的账号也没有这个资源的权限。可前往 ${detail.applyUrl} 用你自己的账号申请` +
+      body: `运行 ${detail.command} 时，用${nameForOthers(app, OWNER)}的账号也没有这个资源的权限。可前往 ${detail.applyUrl} 用你自己的账号申请` +
         `${detail.loggedIn ? "" : `（申请前先在 omem 授权${m.name}，登录链接另外发给你了）`}；申请下来后 omem 就用你自己的账号查。`, link: "#/account" });
     return;
   }

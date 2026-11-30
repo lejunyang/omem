@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { findThread, type ThreadMessage } from "./threads.ts";
 import { backendAvailable } from "./availability.ts";
-import { accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type MemberAccountUse } from "./accounts.ts";
+import { MY_AI_ACCOUNTS, accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "./credential-wait.ts";
 import { ResumeAfterAiLogin, addRunEvent, setRunOutput } from "./runs.ts";
 import { canStartLogin, startCredentialLogin } from "./credentials.ts";
@@ -58,7 +58,7 @@ function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
   where: Parameters<typeof sendAiLoginCard>[1], runId: string | null) {
   if (!claimAiLoginReminder(app, userId, entry.id)) return;
   const remind = () => notify(app, { userId, title: "请登录 " + entry.name,
-    body: "请到 账号 → 我的 AI 账号 登录 " + entry.name + "。这次先尝试其他可用 AI，授权完成后下次就能用你自己的账号。",
+    body: "请在 " + MY_AI_ACCOUNTS + " 登录 " + entry.name + "。这次先尝试其他可用 AI，授权完成后下次就能用你自己的账号。",
     link: "#/account", ...(runId ? { runId } : {}) });
   const { canSendCard, start } = beginBackendLogin(app, userId, entry, where);
   if (!canSendCard) { remind(); return; }
@@ -156,7 +156,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       waitForBackendLogin(app, runId, { userId, backend: entry.id, name: entry.name, pick: { profile: raw.id, model: raw.model, effort: raw.effort }, deadline: new Date(deadline).toISOString(), threadId, replyTo, inThread });
       event(plan.reason, { account: { holder: userId, profile: raw.id, reason: plan.reason, waiting: true, pinned: !!o.pinned } });
       const askOnAccountPage = async () => {
-        const text = "请在账号页的「我的 AI 账号」登录 " + entry.name + "，完成后会继续这次运行。";
+        const text = "请在 " + MY_AI_ACCOUNTS + " 登录 " + entry.name + "，完成后会继续这次运行。";
         notify(app, { userId, title: "等待登录 " + entry.name, body: text, link: "#/account", runId });
         if (threadId) await (await import("./inbox.ts")).deliverToThread(app, threadId, text, { runId });
       };

@@ -343,7 +343,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     (await import("./core/peer-back.ts")).startPeerBack(app);
     // The owner's lark-cli login gone (expired, dropped): a link to log in again, not only failures in the log.
     (await import("./channels/lark-auth.ts")).watchOwnerLogin(app);
+    // Members read the owner by name (users.ts nameForOthers): the Feishu login's name when none was set in omem.
     if (app.config.lark.enabled) {
+      const { noteOwnerLarkName } = await import("./core/users.ts");
+      void (await import("./channels/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
       const { startLarkBot } = await import("./channels/lark-bot.ts");
       startLarkBot(app).catch((e) => console.warn("[omem] 飞书机器人启动失败：", e.message));
       if (app.config.lark.bots.some((b) => b.enabled)) {
