@@ -51,7 +51,9 @@ function matches(pattern: string, input: string) {
   catch { throw new MatchBudget(); }
 }
 function jsonPathParts(path: string): string[] {
-  return [...path.matchAll(/\.([\w-]+)|\[(\d+)\]/g)].map(m => m[1] ?? m[2]!);
+  if (path === "$") return [];
+  // 只统一下标写法，再按完整路径分段；遮盖路径的键名可含空格，不能提取片段后丢掉后缀。
+  return path.slice(1).replace(/\[(\d+)\]/g, ".$1").replace(/^\./, "").split(".");
 }
 export function field(obj: unknown, path: string): unknown {
   for (const k of jsonPathParts(path)) {
