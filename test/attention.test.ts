@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
-import { countDigest, createDigestJob, getDigestJob, listDigestJobs, queueNextBatch, setDigestStatus, updateDigestJob } from "../src/agents/digest.ts";
+import { broughtBy, countDigest, createDigestJob, getDigestJob, listDigestJobs, ownerChoices, queueNextBatch, setDigestStatus, updateDigestJob } from "../src/agents/digest.ts";
 import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
@@ -83,6 +83,18 @@ describe("how much a source matters", () => {
 });
 
 describe("digesting stored material in batches", () => {
+  it("tells a grading batch what the owner decided by hand, and which docs a link dragged in", () => {
+    const told = ownerChoices(app, "proj");
+    expect(told).toContain("- 忽略：《周报模板》");
+    expect(told).toContain("- 仅检索：《退款方案 v1》");
+    // An Agent's guess is not an example of what the owner wants.
+    expect(told).not.toContain("退款方案 v2");
+    expect(ownerChoices(app, "personal")).toBe("");
+    expect(broughtBy(app, { parentUrl: "lark:doc-v2" })).toBe("跟着《退款方案 v2》里的链接带进来的");
+    expect(broughtBy(app, { parentUrl: "lark:gone" })).toBe("跟着别的文档里的链接带进来的");
+    expect(broughtBy(app, {})).toBe("");
+  });
+
   it("works through the matching sources one batch at a time, focus first, skipping reference and ignore", async () => {
     for (let i = 0; i < 5; i++) doc(`lark:chat-${i}`, `值班群 ${i}`, `值班记录 ${i}\n`.repeat(40));
     const job = createDigestJob(app, { mode: "digest", space: "proj", filter: {}, goal: "整理成值班手册", batch: 1 });

@@ -418,17 +418,20 @@ const controllers = new Map<string, AbortController>();
 /** Conversations get their own slots so a long background job never delays a reply. */
 const INTERACTIVE = new Set<string>(["ask", "agent", "first-look"]);
 /**
- * The bulk digest of stored material (digest.ts: grading and distilling batch after batch) gets a
- * slot of its own, one at a time: new material (ingest), the heartbeat and other background work
- * keep their slots and are never queued behind a long digest batch.
- * A correction sweep also uses this slot: it waits for checked writing runs in the background
+ * The bulk digest of stored material (digest.ts: grading and distilling batch after batch) gets
+ * slots of its own: new material (ingest), the heartbeat and other background work keep theirs and
+ * are never queued behind a long digest batch. A third as many as the background slots, at least
+ * one — several jobs (a grading pass over every space) move together instead of one batch at a
+ * time, and which account each batch lands on is the model slots' business (capacity.ts: a role's
+ * default model first, its other backends when that one is full).
+ * A correction sweep also uses these slots: it waits for checked writing runs in the background
  * class, so it must not occupy their last slot when background concurrency is one.
  */
 const BULK = new Set<string>(["digest", "triage", "wiki-sweep"]);
-export const BULK_SLOTS = 1;
+export const bulkSlots = (app: App) => Math.max(1, Math.floor(app.config.concurrency / 3));
 type Cls = "interactive" | "background" | "bulk";
 const classOf = (kind: string): Cls => (INTERACTIVE.has(kind) ? "interactive" : BULK.has(kind) ? "bulk" : "background");
-const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency : cls === "bulk" ? BULK_SLOTS : app.config.concurrency);
+const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
 const inList = (s: Set<string>) => [...s].map((k) => `'${k}'`).join(",");
 const classSql = (cls: Cls, col = "kind") => (cls === "interactive" ? `${col} in (${inList(INTERACTIVE)})` : cls === "bulk" ? `${col} in (${inList(BULK)})` : `${col} not in (${inList(INTERACTIVE)},${inList(BULK)})`);
 const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0 };
