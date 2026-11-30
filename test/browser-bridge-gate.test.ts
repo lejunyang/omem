@@ -199,6 +199,43 @@ it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与字面点
   }
 });
 
+it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ presence, flatFirst }))))(
+  "嵌套 URL 的完整遮盖路径不被同级字面键消费，presence=$presence flatFirst=$flatFirst", async ({ presence, flatFirst }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    saveOperationRules(app, [{ id: "url-rule", enabled: true, revision: 1, action: "deny",
+      match: { kind: "http", host: "shop.example.test", body: { jsonPath: "$.payment.url", regex: "private" } } }]);
+    // 扩展已经移除 URL 的片段，正文没有占位符，宿主只能依赖上报的遮盖路径。
+    const payment = { url: "https://example.test/" };
+    const body = JSON.stringify(flatFirst ? { "payment.url": "metadata", payment } : { payment, "payment.url": "metadata" });
+    const input = { requestId: "url-one", body, redactedBodyPaths: ["$.payment.url"], presence };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "url-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+  });
+
+it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ presence, flatFirst }))))(
+  "歧义旧别名的嵌套候选保留单次审批，presence=$presence flatFirst=$flatFirst", async ({ presence, flatFirst }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    saveOperationRules(app, [{ id: "legacy-rule", enabled: true, revision: 1, action: "deny",
+      match: { kind: "http", host: "shop.example.test", body: { jsonPath: "$.payment", regex: "private" } } }]);
+    const flat = { url: "https://example.test/" }, payment = { "route.url": "https://example.test/" };
+    const body = JSON.stringify(flatFirst ? { "payment.route": flat, payment } : { payment, "payment.route": flat });
+    const input = { requestId: "legacy-one", body, redactedBodyPaths: ["$.payment.route.url"], presence };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "legacy-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+  });
+
 it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹配，待批摘要有界", async () => {
   const { app, bridge, judge } = fixture();
   bridge.presence("desk", true);
