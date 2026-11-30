@@ -4,7 +4,8 @@ import HostListEditor from "./HostListEditor.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
-// 管理页「这一页、诊断和盯住」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts），
+// 管理页「这一页、诊断和盯住」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts；
+// 同意过的站点、“所有网站都查”和侧边栏的询问写的是同一个设置 omem.here.settings），
 // 诊断要不要记 console（方案第一节，和侧边栏「诊断」页里的开关是同一个设置 omem.diagnostic.console），
 // 盯住的标记侧边栏关着时要不要也显示（omem.watch.overlay，后台 background/watch-marks.ts）。
 // 稿子里的“盯住的上限”是固定的 20 个（后台定的），这里只写出来，不给改。
@@ -14,7 +15,7 @@ defineProps<{ settings: AdminSettings }>();
 <template>
   <section class="adm-card" aria-labelledby="adm-here-title" data-testid="admin-here">
     <h2 id="adm-here-title">这一页</h2>
-    <p class="adm-lead">侧边栏顶部那一行：当前网页在 omem 里有哪些原件、Wiki 和技能。停留 3 秒后查，同一个地址 15 分钟内只查一次，不调模型。</p>
+    <p class="adm-lead">侧边栏顶部那一行：当前网页在 omem 里有哪些原件、Wiki 和技能。停留 3 秒后查，同一个地址 15 分钟内只查一次，不调模型。查的时候会把页面地址发给 omem，所以每个站点第一次查之前先问你。</p>
     <div>
       <UiSetRow bare wrap title="侧边栏关着也查" sub="有内容时在工具栏图标上标个数。开了以后，你看过的页面地址会发给 omem。">
         <UiCheckbox :model-value="settings.here.value.background" switch aria-label="侧边栏关着也查" data-testid="admin-here-background" @change="(on) => settings.setHere({ background: on })" />
@@ -22,7 +23,22 @@ defineProps<{ settings: AdminSettings }>();
       <UiSetRow bare wrap divided title="搜索结果页不查" sub="搜索词就在地址里，默认不发给 omem。">
         <UiCheckbox :model-value="settings.here.value.skipSearch" switch aria-label="搜索结果页不查" data-testid="admin-here-search" @change="(on) => settings.setHere({ skipSearch: on })" />
       </UiSetRow>
-      <UiSetRow bare wrap divided title="排除的站点" sub="这些站点上不查，地址不会发给 omem。无痕窗口本来就不查。">
+      <UiSetRow bare wrap divided title="所有网站都查" sub="开了以后任何站点都不再问，打开的网页地址都会发给 omem。关着时只查你同意过的站点，没同意过的站点在侧边栏问一次。">
+        <UiCheckbox :model-value="settings.here.value.allowAll" switch aria-label="所有网站都查" data-testid="admin-here-allow-all" @change="(on) => settings.setHere({ allowAll: on })" />
+      </UiSetRow>
+      <UiSetRow bare wrap divided title="同意过的站点" :sub="settings.here.value.allowAll ? '已对所有网站同意，这份名单暂时不起作用。' : '在侧边栏点过「这个站点可以」的站点，也可以在这里加。'">
+        <template #under>
+          <HostListEditor
+            :items="settings.here.value.allowed"
+            label="同意过的站点"
+            empty="还没有同意过的站点。"
+            testid="admin-here-allowed"
+            :disabled="settings.here.value.allowAll"
+            @change="(items) => settings.setHere({ allowed: items })"
+          />
+        </template>
+      </UiSetRow>
+      <UiSetRow bare wrap divided title="排除的站点" sub="这些站点上不查，地址不会发给 omem；排除的站点即使同意过也不查。无痕窗口本来就不查。">
         <template #under>
           <HostListEditor
           :items="settings.here.value.excluded"

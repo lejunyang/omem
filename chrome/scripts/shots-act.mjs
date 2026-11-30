@@ -124,7 +124,9 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
   const shop = await browser.newPage();
   const connect = (url) => side.evaluate((target) => chrome.storage.local.set({
     "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url: target, token: "om_demo", space: "refund", createdAt: 1 }],
-    "omem.connection.active": "c-demo"
+    "omem.connection.active": "c-demo",
+    // 「这一页」先同意过（截的是「操作」页，询问本身在 shots.mjs 的 side-here-consent-*）
+    "omem.here.settings": { allowAll: true }
   }), url);
   const widths = [320, 400];
   const shots = async (name, ready) => {

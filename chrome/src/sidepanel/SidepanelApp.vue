@@ -7,6 +7,7 @@ import UiDot from "../shared/ui/UiDot.vue";
 import UiSelect from "../shared/ui/UiSelect.vue";
 import ActBanner from "./ActBanner.vue";
 import DemoBar from "./DemoBar.vue";
+import HereConsent from "./HereConsent.vue";
 import HereRow from "./HereRow.vue";
 import HereSheet from "./HereSheet.vue";
 import ConnectionMenu from "./ConnectionMenu.vue";
@@ -185,7 +186,9 @@ function relogin(): void {
     <DemoBar v-model:opening="demoOpening" :omem="omem" :demo="demo" />
     <ActBanner :hidden="view === 'act'" @open="choose('act')" />
 
-    <HereRow :state="here" :open="hereOpen" :watch-count="hereWatches.count.value" @toggle="hereOpen = !hereOpen" />
+    <!-- 没同意过的站点：在「这一页」的位置问一句（HereConsent.vue），同意或排除后后台推来新状态，换回那一行 -->
+    <HereConsent v-if="here?.skip === 'consent' && here.site" :site="here.site" />
+    <HereRow v-else :state="here" :open="hereOpen" :watch-count="hereWatches.count.value" @toggle="hereOpen = !hereOpen" />
     <SideNav :pages="SIDEPANEL_PAGES" :current="view" :statuses="statuses" @choose="choose" />
 
     <div class="side-pages">

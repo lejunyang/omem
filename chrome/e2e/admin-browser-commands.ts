@@ -23,6 +23,10 @@ export interface AdminScenarioResult {
   consoleOn: unknown;
   cdpMode: unknown;
   recordOverlay: unknown;
+  /** 连接表单上的披露：概括一直在、明细默认收着、点开后三类都在、链到隐私政策页 */
+  disclosure: { lead: boolean; detailHiddenAtFirst: boolean; groups: string[]; agree: string; privacyHref: string };
+  /** 打开“所有网站都查”以后，同意过的站点名单置灰（输入框不能用） */
+  allowedDisabled: boolean;
   hashAfterNav: string;
   shortcuts: number;
   version: string;
@@ -69,6 +73,22 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await admin.setViewportSize({ width: 1440, height: 900 });
     await admin.goto(`chrome-extension://${extensionId}/options.html`);
     await admin.evaluate(() => chrome.storage.local.remove(["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.here.settings", "omem.diagnostic.console", "omem.cdpMode", "omem.record.overlay"]));
+
+    // 0. 连接表单上的披露（Chrome 应用商店要求的“收集什么、点了即同意”）
+    await admin.goto(`chrome-extension://${extensionId}/options.html#connections`);
+    const disclose = admin.getByTestId("connection-disclosure");
+    await disclose.waitFor();
+    const lead = await disclose.locator(".adm-disclose-lead").isVisible();
+    const detailHiddenAtFirst = !(await admin.getByTestId("connection-disclosure-detail").isVisible());
+    await disclose.getByRole("button", { name: "具体会发什么" }).click();
+    await admin.getByTestId("connection-disclosure-detail").waitFor();
+    const disclosure = {
+      lead,
+      detailHiddenAtFirst,
+      groups: await admin.locator("[data-testid=connection-disclosure-detail] h3").allTextContents(),
+      agree: ((await disclose.locator(".adm-disclose-agree").textContent()) ?? "").replace(/\s+/g, " ").trim(),
+      privacyHref: (await admin.getByTestId("connection-privacy-link").getAttribute("href")) ?? ""
+    };
 
     // 1. 连接：加两条，第二条加完自动用它；在列表里切回第一条，侧边栏跟着变；删掉第二条
     await connectViaAdmin(context, admin, extensionId, first.url, "第一台");
@@ -167,6 +187,13 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
     await admin.getByTestId("admin-here-search").click();
     await admin.getByTestId("admin-here-excluded-input").fill("*.internal.example.test");
     await admin.getByTestId("admin-here-excluded-add").click();
+    // 同意过的站点：手动加一条，再打开“所有网站都查”，名单置灰
+    await admin.getByTestId("admin-here-allowed-input").fill("Shop.Example.com");
+    await admin.getByTestId("admin-here-allowed-add").click();
+    await admin.getByTestId("admin-here-allowed-item").first().waitFor();
+    await admin.getByTestId("admin-here-allow-all").click();
+    await admin.locator("[data-testid=admin-here-allowed].is-disabled").waitFor();
+    const allowedDisabled = await admin.getByTestId("admin-here-allowed-input").isDisabled();
     await admin.getByTestId("admin-console").click();
 
     // 4. 其他：录制时页面上的红框关掉、CDP 增强、快捷键、版本
@@ -196,6 +223,8 @@ const runAdminScenario: BrowserCommand<[string], AdminScenarioResult> = async (c
       consoleOn: stored["omem.diagnostic.console"],
       cdpMode: stored["omem.cdpMode"],
       recordOverlay: stored["omem.record.overlay"],
+      disclosure,
+      allowedDisabled,
       hashAfterNav,
       shortcuts,
       version
