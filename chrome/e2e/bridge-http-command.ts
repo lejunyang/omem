@@ -1,3 +1,4 @@
+import { waitCondition } from "./wait-condition.ts";
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
@@ -21,7 +22,7 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       "omem.connections": [{ id: "bridge-http", name: "测试连接", url, token: "om_fixture", kind: "local", createdAt: 1 }],
       "omem.connection.active": "bridge-http", "omem.assistant.sites": ["project-a.test"], "omem.cdpMode": "off"
     }), fixture.origin);
-    await ext.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.connected);
+    await waitCondition(() => ext.evaluate(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.connected));
     await page.goto(origin + "/page");
     assert.equal(await page.evaluate(() => isSecureContext), false);
     assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
