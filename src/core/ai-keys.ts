@@ -348,7 +348,7 @@ export type ModelInfo = { formats?: ("chat" | "responses" | "anthropic")[]; type
 type ModelCache = Record<string, { at: number; models: string[]; info?: Record<string, ModelInfo>; error?: string; endpointOnly?: boolean; endpoints?: Record<string, string> }>;
 const cacheFile = (home: string) => join(home, "cache", "ai-models.json");
 /** The listing kept for each key, for config.ts to pick a key's backend models from; read again when the file changes. */
-let listedMemo: { file: string; mtime: number; cache: ModelCache } | null = null;
+let listedMemo: { file: string; stamp: string; cache: ModelCache } | null = null;
 /** The name to show for a model: an endpoint ID (`ep-…`) means nothing, the listed model it answered as does. */
 export function modelDisplayName(model: string | undefined | null): string {
   if (!model) return model ?? "";
@@ -358,9 +358,10 @@ export function modelDisplayName(model: string | undefined | null): string {
 }
 function listedCache(): ModelCache | null {
   const file = cacheFile(keyHome ?? omemHome());
-  let mtime = 0;
-  try { mtime = statSync(file).mtimeMs; } catch { return null; }
-  if (!listedMemo || listedMemo.file !== file || listedMemo.mtime !== mtime) listedMemo = { file, mtime, cache: readModelCache(keyHome ?? omemHome()) };
+  // Size as well as time: two writes within one tick of the file clock keep the same mtime.
+  let stamp = "";
+  try { const st = statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { return null; }
+  if (!listedMemo || listedMemo.file !== file || listedMemo.stamp !== stamp) listedMemo = { file, stamp, cache: readModelCache(keyHome ?? omemHome()) };
   return listedMemo.cache;
 }
 useListedModels((provider) => {
@@ -378,6 +379,7 @@ export function readModelCache(home: string): ModelCache {
 function writeModelCache(home: string, c: ModelCache) {
   mkdirSync(join(home, "cache"), { recursive: true });
   writeFileSync(cacheFile(home), JSON.stringify(c, null, 2) + "\n");
+  listedMemo = null;
 }
 export const MODEL_CACHE_MS = 24 * 3600_000;
 
