@@ -1,4 +1,5 @@
 import { get } from "../api";
+import { modelLabel } from "./model-names";
 
 /**
  * 快速通道 on the web (docs/v2/first-look.md): the probe library (预查库, src/rules/probes.ts), the
@@ -109,5 +110,5 @@ export function msText(ms: number | undefined) {
 export function aiText(ai: NonNullable<FirstLookStages["look"]>["ai"]) {
   if (!ai) return "";
   if (typeof ai === "string") return ai;
-  return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
+  return [ai.profile, modelLabel(ai.model), ai.effort].filter(Boolean).join(" · ");
 }
