@@ -1,5 +1,14 @@
 # 验证记录
 
+## 截图遮盖属性隐藏但实际显示的配置（2026-11-30）
+
+- **修复**：正文和选择器继续过滤 hidden、aria-hidden 属性下的内容。截图按实际渲染建立视图，再复用整块 JSON 遮盖和原节点映射；属性隐藏但仍显示的凭据对象和数组也遮盖，普通配置保持可见。
+- **修复前回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t 'display: contents' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/属性过滤截图-修复前.json"`：1 项失败、2 项按筛选跳过。实际 browser_read 返回的 PNG 中，hidden 容器的凭据区域仍有 992 个文字像素。
+- **HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/属性过滤截图-HTTP回归.json"`：1 文件、3 项通过，零失败、零跳过，46.12 秒。常规和嵌套 display: contents 布局均核对 PNG 中凭据对象与数组原值区域无文字像素，普通配置像素不变，截图后整页恢复；正文和块内选择的既有断言保留。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，130.30 秒。
+
 ## 完整遮盖路径优先与旧别名歧义（2026-11-30）
 
 - **回归先复现**：`npx vitest run test/browser-bridge-gate.test.ts test/browser-bridge-redact.test.ts --maxWorkers=2`：修复前 2 文件、38 项中 7 项失败、31 项通过。完整嵌套 URL 标记被扁平键消费，歧义旧别名只保留一个候选；在场直接放行，离场进入普通审批。更早的一版测试使用了配置不接受的引号规则路径，修正为现有合法的父对象规则后得到上述结果。

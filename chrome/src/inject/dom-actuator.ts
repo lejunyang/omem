@@ -91,7 +91,7 @@ if (!target.__omemActuator) {
       if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
       if (command.kind === "capture-hide") {
         const originals: { el: HTMLElement; value: string; priority: string }[] = [];
-        for (const el of pageView(document.body).hidden) {
+        for (const el of pageView(document.body, "capture").hidden) {
           originals.push({ el, value: el.style.getPropertyValue("visibility"), priority: el.style.getPropertyPriority("visibility") });
           el.style.setProperty("visibility", "hidden", "important");
         }
