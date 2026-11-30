@@ -11,6 +11,11 @@
 
 ## 配置读取、块内选择与截图遮盖（2026-11-30）
 
+- **display: contents 回归**：共享视图保留无布局盒容器及可见后代，块内选择继续继承凭据父值的遮盖。常规布局和嵌套 contents 布局均检查普通配置选择器、实际 browser_read 截图、截图后恢复，以及 display:none、visibility:hidden、hidden、aria-hidden 内容的正文过滤。
+- **修复前**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t 'display: contents' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/display-contents-修复前失败回归.json"`：1 失败、2 筛选跳过。普通配置选择器返回空文本，JSON 解析失败。
+- **修复后扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测和构建通过，零失败、零跳过。日志为 `$OMEM_ARTIFACTS/T7/扩展检查.log`。
+- **修复后 HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/display-contents-HTTP回归通过.json"`：1 文件、3 项通过，零失败、零跳过，46.65 秒。常规与 contents 布局的读取截图、普通配置截图前像素和报告交到 T7。根目录全量检查及整套 e2e 三遍由最终合齐后统一验证，本项未运行。
+
 - **读取结果**：JSON 只替换敏感值范围，保留未遮盖字段的字面写法。正文、选择器和截图共用保留节点的遮盖视图；凭据对象或数组内的子节点继承父字段遮盖，普通字段与跨节点的普通文本仍按各自规则处理。隔离执行器与最终结果都不包含凭据子值。
 - **截图**：实际 browser_read 截图期间，敏感节点隐藏，普通缩进配置与截图前的像素一致，普通 amount 仍可见；截图后敏感节点恢复。产物已交 T7。
 - **宿主类型**：`npm run typecheck` 通过。
