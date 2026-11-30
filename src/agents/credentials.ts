@@ -230,6 +230,15 @@ export async function judgeCredential(app: App, method: CredentialMethod, judge:
   }
 }
 
+/** A plugin's call-time read-only decision (`readOnlyCall`), in the owner's context; anything but true is no. */
+export async function readOnlyCredentialCall(app: App, method: CredentialMethod, decide: NonNullable<CredentialCommand["readOnlyCall"]>, call: CommandJudgeCall) {
+  try {
+    return await timed(method, 3000, async signal => (await decide(call, context(app, OWNER, method, signal, "check"))) === true);
+  } catch {
+    return false;
+  }
+}
+
 export function precheckCredential(app: App, holder: string, m: CredentialMethod, resource: string, user: string, command?: { name: string; args: readonly string[] }) {
   const check = m.precheck!;
   const subject = precheckSubject(app, user, m.kind);
