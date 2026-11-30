@@ -11,13 +11,14 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
 import { toolCommand } from "../core/tools.ts";
 import { audit } from "../auth/permissions.ts";
-import { activeUser, findUser, OWNER } from "../core/users.ts";
+import { activeUser, findUser, OWNER, userName } from "../core/users.ts";
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../core/util.ts";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "./accounts.ts";
-import { credentialCommand } from "./credential-outcome.ts";
-import { credentialMethods, declaredPaths, type CredentialCommand } from "./credential-registry.ts";
+import { borrowedAiLogin, credentialCommand } from "./credential-outcome.ts";
+import { credentialMemberEnv, usableCredential } from "./credentials.ts";
+import { credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "./credential-registry.ts";
 import { launchRun } from "./egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "./own-sandbox.ts";
 import { currentRules, executableName } from "./operation-policy.ts";
@@ -81,7 +82,8 @@ function kubeconfigPaths(app: App, user: string, scope: CommandSandbox, value: s
   });
 }
 
-function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean) {
+function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
+  method?: CredentialMethod) {
   if (!isAbsolute(call.cwd)) throw new Error("工作目录必须是绝对路径");
   // cwd is interpreted INSIDE the new namespace. It never authorizes a host bind mount.
   const home = canonical(user === OWNER ? homedir() : accountHome(app, user));
@@ -119,7 +121,9 @@ function executorMounts(app: App, user: string, scope: CommandSandbox, call: Cal
   }
   const env: NodeJS.ProcessEnv = { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", TMPDIR: "/tmp/.omem-executor-tmp" };
   const account = accountOf(scope.profile);
-  const memberEnv = account?.userId === user ? account.env : undefined;
+  // A run whose AI account is someone else's (a member's run on the owner's AI login): a declared command
+  // takes the requester's own login environment, never the AI account's.
+  const memberEnv = account?.userId === user ? account.env : user !== OWNER && method ? credentialMemberEnv(app, user, method) : undefined;
   for (const key of [...(standardLoginEnv.get(call.command) ?? []), ...(command?.loginEnv ?? [])]) {
     const value = user === OWNER ? scope.profile.env[key] ?? process.env[key] : memberEnv?.[key];
     if (value !== undefined) env[key] = value;
@@ -201,13 +205,16 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call) {
   if (!desktop && !command && !declared && !standard && !git && !currentRules(app).some(r => r.enabled && r.match.kind === "command" && r.match.executable === call.command)) return;
   const npm = call.command === "npm" || call.command === "pnpm";
   const user = ctx.userId ?? OWNER;
-  if ((command || standard || git || npm) && !sameCommandIdentity(ctx))
+  // A member's run on the owner's AI login: a declared command runs here as the requester, on his own login.
+  const asRequester = !!entry && borrowedAiLogin(ctx) && usableCredential(app, user, entry.method.kind);
+  if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester)
     throw new Error(commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
-      // A member's run on a backend that cannot keep his own login borrows the owner's AI login only.
-      ? (app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
-        // The fallback is on: what stops this one is that no credential plugin marks it read-only.
-        ? `这一轮借用的是本人的 AI 登录，命令的登录不跟着借。“本人的登录兜底”已打开，但只用于凭据插件登记为只读的子命令，${call.command} 的这条不在其中；要用就请发起人自己登录`
-        : "这一轮借用的是本人的 AI 登录，命令的登录不跟着借：只读命令在打开“本人的登录兜底”后用本人的登录，其余要发起人自己登录")
+      // A member's run on a backend that cannot keep his own login borrows the owner's AI login only. Commands
+      // a credential plugin declares never get here (the command gate runs them on his own login); these do.
+      ? (entry
+        ? "这一轮的 AI 借用的是本人的登录；凭据插件登记的命令只用发起人自己的登录，他现在没有可用的登录"
+        : `这一轮的 AI 借用的是本人的登录。凭据插件登记的命令会改用发起人自己的登录运行，${call.command} 不是这类命令，` +
+          "在这一轮里没有可用的登录；要用就请发起人接入自己的 AI 账号（账号 → 我的 AI 账号），让运行在他自己的账号环境里进行")
       : "本轮没有使用这份命令凭据的权限");
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
   const turn = ctx.commandTurn;
@@ -221,8 +228,9 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call) {
     const live = toolContextForToken(app, token);
     if (!live || (user !== OWNER && !activeUser(findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
-        registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId))) throw new Error("运行、身份或规则已变化，请重新执行");
-    const { home, ro, rw, file, env, masked, links } = executorMounts(app, user, scope, call, command, git, npm);
+        registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
+        (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
+    const { home, ro, rw, file, env, masked, links } = executorMounts(app, user, scope, call, command, git, npm, asRequester ? entry!.method : undefined);
     // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -232,7 +240,9 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call) {
     try {
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
-      audit(app, user, "command.execute", call.command, { runId, argv: call.args, cwd: call.cwd });
+      audit(app, user, "command.execute", call.command, { runId, argv: call.args, cwd: call.cwd, ...(asRequester && { holder: user }) });
+      if (asRequester && runId) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
+        text: `这一轮的 AI 借用${userName(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {
           const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw,

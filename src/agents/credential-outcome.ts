@@ -16,6 +16,18 @@ export function reportable(ctx: ToolContext) {
     (ctx.commandHomeUser ?? OWNER) === (ctx.userId ?? OWNER);
 }
 
+/**
+ * A member's run whose AI backend borrows the owner's login (the run is in the owner's HOME or sandbox):
+ * the AI quota is the owner's, but a command a credential plugin declares still uses the requester's
+ * own login, read or write, in his account sandbox. Without his login he is asked to log in; only a
+ * read-only command with the owner fallback on may use the owner's.
+ */
+export function borrowedAiLogin(ctx: ToolContext) {
+  const requester = ctx.userId ?? OWNER;
+  return requester !== OWNER && ctx.commandHomeUser === OWNER && ctx.actor === "agent" && !!ctx.runId &&
+    !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest";
+}
+
 export const outcomeSchema = z.object({
   command: z.string().min(1).max(100), args: z.array(z.string().max(100_000)).max(10_000),
   code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT),
