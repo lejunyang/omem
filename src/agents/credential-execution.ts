@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
-import { activeUser, findUser, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC } from "../core/util.ts";
 import { catalogProfile } from "./catalog.ts";
 import { localAccount } from "./accounts.ts";
@@ -156,7 +156,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
   if (!usable || !eligible()) {
     return { execution: last, notice: `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}。` };
   }
-  const text = `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}；这次用${userName(app, OWNER)}的${method.name}运行 ${display}。`;
+  const text = `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
   if (!isolated) {
     // The command runs right after this answer, in the owner's environment this run already has.
     const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: "发起人的登录查不到，用本人的登录兜底" };
@@ -165,7 +165,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
     return { notice: text };
   }
   const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason: "发起人的登录查不到，用本人的登录兜底", text, audited: "credentials.command" });
-  if (!ran || ran === "unavailable") return { execution: last, notice: `无法在${userName(app, OWNER)}的环境中执行此命令` };
+  if (!ran || ran === "unavailable") return { execution: last, notice: `无法在${nameForOthers(app, OWNER)}的环境中执行此命令` };
   if (ran.aborted) return { execution: ran.execution, notice: text };
   const outcome: { reason?: string; applyUrl?: string | null } =
     await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
@@ -173,7 +173,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
   // The owner's login has no access either: the requester is told where to apply with his own account.
   const url = outcome.applyUrl ?? null;
   if (url) inviteCredential(app, requester, method, "denied", { command: display, applyUrl: url, covered: false, ownerDenied: true, loggedIn: reason === "denied" });
-  return { execution: ran.execution, notice: `${text}${userName(app, OWNER)}的${method.name}也没有这个资源的权限` +
+  return { execution: ran.execution, notice: `${text}${nameForOthers(app, OWNER)}的${method.name}也没有这个资源的权限` +
     (url ? `；已把申请链接发给${name}，他用自己的${method.name}登录后去申请` : "，资源服务没有给申请链接") + "。把没查到的和要申请什么告诉对方。" };
 }
 

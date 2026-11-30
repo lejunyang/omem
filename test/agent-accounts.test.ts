@@ -186,8 +186,11 @@ describe("accounts of members", async () => {
 
   it("tells a member once a day to log in to a backend whose owner login his turn borrowed", async () => {
     const { remindOwnAiLogin } = await import("../src/agents/accounts.ts");
-    const sent = () => all<{ title: string }>(app.db, "select title from notifications where title like '用你自己的%'");
+    const sent = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '用你自己的%'");
     const before = sent().length;
+    // The member reads the owner by name (here the Feishu login's) and where the page is: the person icon at the bottom left.
+    const { noteOwnerLarkName } = await import("../src/core/users.ts");
+    noteOwnerLarkName(app, "小林");
     setSandboxSupportForTests({ ok: false, reason: "test" });
     await remindOwnAiLogin(app, "bob", codex);
     expect(sent()).toHaveLength(before);
@@ -196,11 +199,14 @@ describe("accounts of members", async () => {
     await remindOwnAiLogin(app, "bob", codex);
     await remindOwnAiLogin(app, "bob", codex);
     expect(sent()).toHaveLength(before + 1);
+    expect(sent().at(-1)!.body).toContain("借用的是小林的");
+    expect(sent().at(-1)!.body).toContain("左下角的人员图标");
+    expect(sent().at(-1)!.body).not.toContain("本人");
     loggedIn("ann", "codex");
     await remindOwnAiLogin(app, "ann", codex);
     expect(sent()).toHaveLength(before + 1);
     setSandboxSupportForTests(undefined);
-    sqlRun(app.db, "delete from kv where key like 'agent_account:%' or key like 'ai-login-reminded:%'");
+    sqlRun(app.db, "delete from kv where key like 'agent_account:%' or key like 'ai-login-reminded:%' or key = 'owner_lark_name'");
   });
 
   it("enforces isolation across backend selection and records prefer-mode exceptions", async () => {
