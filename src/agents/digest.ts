@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { getSpace } from "../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
-import { effectiveLevel, filterSql, LEVEL_LABELS, levelSql, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/attention.ts";
+import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/attention.ts";
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
 import { executionSchema, type Execution } from "./execution.ts";
 import { quietReason } from "./quiet.ts";
@@ -234,6 +234,26 @@ export function broughtBy(app: App, meta: Record<string, unknown>) {
   return from?.title ? `跟着《${truncate(from.title, 40)}》里的链接带进来的` : "跟着别的文档里的链接带进来的";
 }
 
+/**
+ * What the owner decided by hand in this space, as examples for a grading batch: the latest sources
+ * of each level, the folders the owner set, and the folder levels of an Agent the owner turned down.
+ * What a space is for is rarely written down in full; the owner's own choices say it.
+ */
+export function ownerChoices(app: App, spaceId: string) {
+  const PER_LEVEL = 8;
+  const lines: string[] = [];
+  for (const level of LEVELS) {
+    const rows = all<{ title: string; kind: string }>(app.db,
+      `select title, kind from sources where space_id = ? and deleted_at is null and attention_by = 'owner' and ${level === "normal" ? "attention is null" : "attention = ?"} order by attention_at desc limit ?`,
+      ...(level === "normal" ? [spaceId] : [spaceId, level]), PER_LEVEL);
+    if (rows.length) lines.push(`- ${LEVEL_LABELS[level]}：${rows.map((r) => `《${truncate(r.title, 36)}》`).join("、")}`);
+  }
+  const cat = catalog(app, spaceId);
+  for (const l of nodeLevels(app, spaceId, { all: true }).filter((l) => (l.by === "owner" || l.status === "rejected") && cat.nodes.has(l.key)).sort((x, y) => (x.at < y.at ? 1 : -1)).slice(0, 12))
+    lines.push(l.status === "rejected" ? `- 目录「${nodePath(cat, l.key)}」：有 Agent 定成${LEVEL_LABELS[l.level]}，本人否定了` : `- 目录「${nodePath(cat, l.key)}」：${LEVEL_LABELS[l.level]}`);
+  return lines.join("\n");
+}
+
 function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
@@ -281,8 +301,9 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
   const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";
+  const choices = mode === "triage" ? ownerChoices(ctx.app, job.spaceId) : "";
   const task = mode === "triage"
-    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}\n\n## 所在目录\n\n${folderLines(ctx.app, job.spaceId, sourceIds) || "（没有共同的目录）"}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, job.spaceId)}`
+    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}\n\n## 所在目录\n\n${folderLines(ctx.app, job.spaceId, sourceIds) || "（没有共同的目录）"}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, job.spaceId)}`
     : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
   let ok = false;
   try {
