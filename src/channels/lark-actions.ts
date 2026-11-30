@@ -128,14 +128,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       return { toast: { type: "info", content: "在话题里的卡片上修改任务书" } };
     }
     if (action === "change-ai") {
-      const { createAsk } = await import("../agents/asks.ts");
-      createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, question: "这件长任务接下来由哪个 AI 跟进？",
-        context: { handler: "supervisor-ai", longTaskId: task.id, larkApprover: task.userId }, allowText: false,
-        ui: { submitLabel: "更换跟进的 AI", fields: [
-          { type: "text", id: "profile", label: "后端", required: true, default: task.ai.profile },
-          { type: "text", id: "model", label: "模型", required: false, default: task.ai.model },
-          { type: "text", id: "effort", label: "思考强度", required: false, default: task.ai.effort },
-        ] } });
+      (await import("../agents/supervisor-report.ts")).askFollowAi(app, task);
       return { toast: { type: "info", content: "在话题里的卡片上选择跟进的 AI" } };
     }
     if (!["暂停", "继续", "结束", "加 3 小时"].includes(action)) return { toast: { type: "error", content: "未知的长任务操作" } };
@@ -150,6 +143,12 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const { handleAskAction } = await import("./lark-asks.ts");
     const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
     const by = operatorUser() ?? operator;
+    // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
+    const side = /^long-task:(pause|resume):([^:]+)$/.exec(String(value?.action ?? ""));
+    if (side) {
+      const { longTaskCardAction } = await import("./long-task-card.ts");
+      return { toast: (await longTaskCardAction(app, { taskId: side[2], op: side[1] as "pause" | "resume", askId: String((inter.payload as { askId?: string }).askId ?? ""), userId: operatorUser() })).toast };
+    }
     try {
       const r = await handleAskAction(app, inter.id, String((inter.payload as { askId?: string }).askId ?? ""), { name: named?.[1] ?? action.name, value, formValue }, by);
       return { toast: { type: "success", content: r.toast }, ...(r.card ? { card: rawCard(r.card) } : {}) };
@@ -244,7 +243,8 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const send = !dropped && (edited !== null || act === "send");
     closeInteraction(app, inter.id, operator);
     try {
-      const card = await decideMentionReply(app, inter.payload as { runId: string; text: string }, send, edited, opName, dropped ? act.slice(5) || null : null);
+      // A send that takes longer than this callback may (through Doubao) writes its result back onto this card.
+      const card = await decideMentionReply(app, inter.payload as { runId: string; text: string }, send, edited, opName, dropped ? act.slice(5) || null : null, messageId ? { messageId, bot: inter.bot } : undefined);
       return { toast: { type: "success", content: send ? "已回复" : "不回复" }, card: rawCard(card) };
     } catch (e) {
       // Not sent: the card stays usable for another try.
@@ -362,6 +362,13 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       if (op === "reopen" && !closed) return { toast: { type: "info", content: `「${item.title}」已经是打开的` } };
       keepItem(app, id, "user");
       return { toast: { type: "success", content: op === "reopen" ? `已恢复「${item.title}」` : `已保留「${item.title}」，期限重新计算` } };
+    }
+    // A long task's own card (long-task-card.ts): pause, resume, end or stop following. The card stays open and is redrawn.
+    const longTask = /^long-task:(pause|resume|end|detach|ai):([^:]+)$/.exec(act);
+    if (itemId && longTask) {
+      const { longTaskCardAction } = await import("./long-task-card.ts");
+      const r = await longTaskCardAction(app, { taskId: longTask[2], op: longTask[1] as "pause" | "resume" | "end" | "detach" | "ai", itemId, userId: operatorUser() ?? null });
+      return { toast: r.toast, ...(r.card ? { card: rawCard(r.card) } : {}) };
     }
     // A nudge to finish an item (a reminder, a deadline): 已处理 closes it, 忽略 drops it and is a lesson.
     const m = /^item:(done|cancel):([^:]+)$/.exec(act);

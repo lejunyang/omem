@@ -297,6 +297,20 @@ describe("meetings the owner joins", () => {
     expect(n?.body).toContain("允许智能体加入");
   });
 
+  it("tells each meeting a bot could not get into on its own: the owner can act in every one of them", async () => {
+    const { app } = setup();
+    setLarkClient({ request: async () => ({ code: 121003, msg: "no permission" }) }, "ou_bot", "小助理");
+    saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+    await ownerJoinedMeeting(app, { id: "m31", no: "333333331", topic: "早会" });
+    await ownerJoinedMeeting(app, { id: "m32", no: "333333332", topic: "复盘" });
+    const list = listNotifications(app) as { id: string; title: string; replaces?: string; readAt: string | null }[];
+    expect(list.map((n) => n.title).sort()).toEqual(["会议「复盘」：机器人没能入会", "会议「早会」：机器人没能入会"]);
+    for (const n of list) {
+      expect(n.replaces).toBeUndefined();
+      expect(n.readAt).toBeNull();
+    }
+  });
+
   it("writes no record and no summary for a meeting nothing was heard of", async () => {
     const { app } = setup();
     setLarkClient({ request: async () => ({ code: 121005, msg: "meeting not exist" }) }, "ou_bot", "小助理");
@@ -333,7 +347,11 @@ describe("meetings the owner joins", () => {
       summaryOn = true;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(joins).toHaveLength(3);
-      expect(listNotifications(app)[0]?.title).toContain("已入会");
+      // The card that said it could not get in now says it is in (green), instead of a second message.
+      const settled = listNotifications(app).find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
+      expect(settled).toMatchObject({ replaces: first.id, tone: "done" });
+      // The list shows a card once, in its latest state.
+      expect(listNotifications(app)).toHaveLength(1);
       // In now: no more tries.
       await vi.advanceTimersByTimeAsync(120_000);
       expect(joins).toHaveLength(3);

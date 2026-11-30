@@ -661,7 +661,8 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
     if (chatSettings(app, "lark-capture", m.chat_id!).policy === "skip") continue;
     const r = persistChatMessages(app, { chatId: m.chat_id!, spaceId: chatSpace(app, m.chat_id!), name: m.chat_name ?? m.chat_id!, messages: [m], owner });
     if (r.id) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
-    queueMention(app, { id: m.chat_id!, name: m.chat_name ?? m.chat_id!, kind: "group" }, [m], owner);
+    // Found ahead of the read of the chat itself, which is what hands messages to the rules.
+    queueMention(app, { id: m.chat_id!, name: m.chat_name ?? m.chat_id!, kind: "group" }, [m], owner, { ahead: true });
   }
   await learnPeople(app, found);
   run(app.db, "insert into kv(key,value) values('lark_mentions_since_ms', ?) on conflict(key) do update set value = excluded.value", String(endMs));

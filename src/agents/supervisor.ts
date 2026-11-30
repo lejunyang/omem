@@ -7,7 +7,7 @@ import { memberAccountPlan } from "./accounts.ts";
 import { aiLoginWait, type AiLoginWait } from "./credential-wait.ts";
 import { selectMemberRunAccount } from "./member-run-ai.ts";
 import { backendAvailable } from "./availability.ts";
-import { downReason, excludedReason, hasRoom, isQuotaMessage } from "./capacity.ts";
+import { downReason, excludedReason, hasRoom, isQuotaMessage, outOfQuotaUntil } from "./capacity.ts";
 import { isAgentRunError } from "./types.ts";
 import { policyScope } from "./ai-policy.ts";
 import { validateExecution, type Execution } from "./execution.ts";
@@ -21,8 +21,25 @@ type SupervisorState = {
   day?: string; wakes?: number; lastWake?: string; session?: Session; stage?: string;
   branchHeads?: [string, string][];
   pausedEvents?: WakeEvent[];
-  briefAsk?: string; cardId?: string; lastPush?: string; pendingPush?: string; pendingHighlights?: string[]; lastReport?: string;
+  briefAsk?: string; cardId?: string; lastReport?: string;
   reportedAt?: string;
+  /**
+   * The owner's own card for this task (supervisor-report.ts tellOwner). `ownerCard`: the notification it stands
+   * as now, edited in place; `told`: what it says and which reasons for a new message it has already given;
+   * `lastPush`: when the last new message went out, `newsFrom`: the one before it (the card lists what was
+   * finished since then); `news`: what the rounds finished or corrected.
+   */
+  ownerCard?: string; told?: { gist: string; keys: string[] };
+  lastPush?: string; newsFrom?: string; news?: { at: string; text: string }[];
+  /** The first card went out with the day's list, not as a message of its own (a follow-up that attached itself, auto-follow.ts). */
+  quietStart?: boolean;
+  /**
+   * The follow-up's AI cannot run (it could not start, or kept breaking off): said once, and no round is started
+   * while it lasts (waitForAi). `watch`: the host's own records say why (a spent quota, a backend turned off or
+   * gone), so the timed check sees it clear; otherwise only the owner starts it again. Cleared when the owner
+   * does something to the task, when the host sees the AI usable again, or by the next report.
+   */
+  stalled?: { why: string; watch: boolean };
 };
 
 export function supervisorState(app: App, id: string): SupervisorState {
@@ -38,26 +55,30 @@ const minute = 60_000;
 const laneOf = (id: string) => `supervisor:${id}`;
 const stopped = (task: LongTask) => ["paused", "ended", "done"].includes(task.status);
 
-export function wakeSupervisor(app: App, id: string, note: string, options: { immediate?: boolean; drift?: boolean } = {}) {
+/** `owner`: the owner did this to the task themselves, which also starts a follow-up again whose AI could not run. */
+export function wakeSupervisor(app: App, id: string, note: string, options: { immediate?: boolean; drift?: boolean; owner?: boolean } = {}) {
   return withinTx(app.db, () => {
     const task = getLongTask(app, id);
     if (task.status === "ended" || task.status === "done") return;
     const lane = laneOf(id);
     const event: WakeEvent = { note, drift: !!options.drift };
     const queued = queuedInLane(app, lane, "supervise");
-    const { pausedEvents } = supervisorState(app, id);
+    const { pausedEvents, stalled } = supervisorState(app, id);
     const queuedEvents = (queued?.input.events ?? []) as WakeEvent[];
     const eventsByNote = new Map<string, WakeEvent>();
     for (const e of [...queuedEvents, ...(pausedEvents ?? []), event]) {
       if (!eventsByNote.has(e.note) || e.drift) eventsByNote.set(e.note, e);
     }
     const events = [...eventsByNote.values()];
-    if (task.status === "paused") {
-      // An already queued round may finish quietly during the pause. Keep its events too.
+    // Paused, or its AI cannot run: what happens meanwhile is kept for the round that starts it again, and no
+    // round is queued only to fail. (An already queued round may finish quietly during the pause: its events too.)
+    if (task.status === "paused" || (stalled && !options.owner)) {
       patchSupervisorState(app, id, { pausedEvents: events });
       return;
     }
-    if (pausedEvents) patchSupervisorState(app, id, { pausedEvents: null });
+    if (pausedEvents || stalled) patchSupervisorState(app, id, { pausedEvents: null, stalled: null });
+    // The timed check ended with a stall the host could not watch: it starts again with the task.
+    if (stalled && task.status === "active") scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * minute).toISOString());
     if (queued) {
       const input = { ...queued.input };
       const wait = input.aiLoginWait as AiLoginWait | undefined;
@@ -77,10 +98,11 @@ export function wakeSupervisor(app: App, id: string, note: string, options: { im
   });
 }
 
-export function scheduleSupervisorTimer(app: App, task: LongTask, purpose: "check" | "push" | "summary", at: string) {
+/** `check`: look for new facts while the task runs. `push`: what waited for quiet hours to end. */
+export function scheduleSupervisorTimer(app: App, task: LongTask, purpose: "check" | "push", at: string) {
   const lane = `${laneOf(task.id)}:${purpose}`;
   if (queuedInLane(app, lane, "wake")) return;
-  createRun(app, { kind: "wake", title: purpose === "check" ? "检查长任务的新进展" : "汇总长任务提醒",
+  createRun(app, { kind: "wake", title: purpose === "check" ? "检查长任务的新进展" : "免打扰结束后的长任务提醒",
     spaceId: task.spaceId, userId: task.userId, lane, notBefore: at,
     input: { supervisorTimer: task.id, purpose, spaces: [task.spaceId] } });
 }
@@ -173,14 +195,27 @@ export async function checkSupervisorTimer(app: App, id: string, purpose: string
     (await import("./supervisor-report.ts")).flushSupervisorPush(app, task);
     return { quiet: true };
   }
-  if (stopped(task)) return { quiet: true };
-  if (purpose === "summary") {
-    const { sendSupervisorSummary } = await import("./supervisor-report.ts");
-    sendSupervisorSummary(app, task);
-    return { quiet: true };
-  }
+  // A paused or closed task has no timer of its own: resuming arms the check again (long-tasks.ts). Timers of
+  // a purpose no longer used (the fixed-interval summary) end here too.
+  if (stopped(task) || purpose !== "check") return { quiet: true };
   const state = supervisorState(app, id);
   const interval = app.config.longTasks.checkMinutes * minute;
+  if (state.stalled) {
+    // Its AI cannot run: no round is started to fail again. What the host's own records explain (a spent quota,
+    // a backend turned off) is looked at here, without a model, at the time it is due back when that is known;
+    // anything else waits for the owner (another AI, “再试一次”), and the check starts again with the task.
+    if (!state.stalled.watch) return { quiet: true };
+    const block = followAiBlock(app, task);
+    if (block) {
+      scheduleSupervisorTimer(app, task, "check", new Date(Math.max(Date.parse(block.until ?? "") || 0, Date.now() + interval)).toISOString());
+      return { quiet: true };
+    }
+    patchSupervisorState(app, id, { stalled: null });
+    wakeSupervisor(app, id, "跟进的 AI 恢复可用，接着跟进", { immediate: true });
+    (await import("./supervisor-report.ts")).tellOwner(app, id);
+    scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + interval).toISOString());
+    return { quiet: true };
+  }
   const due = Date.parse(state.lastWake ?? task.createdAt) + interval;
   if (Date.now() >= due) {
     const facts = supervisorFacts(app, task);
@@ -211,6 +246,26 @@ function nextDay(app: App) {
 type AiWait = "slot" | "retry" | "owner";
 const SILENT_RETRIES = 3;
 
+const followExecution = (task: LongTask): Execution => ({ ...task.ai, source: "flow", reason: "长任务指定的跟进 AI" });
+
+/**
+ * Why the follow-up's AI cannot run now, as far as the host's own records say (the owner's settings, what is
+ * installed, a spent quota and when it resets), or null. No model is started. A login that is missing is not
+ * looked at here: a round waits for it itself.
+ */
+function followAiBlock(app: App, task: LongTask): { why: string; until?: string } | null {
+  try { validateExecution(app, followExecution(task), task.userId, true, policyScope(app, "supervise"), false, false); }
+  catch (error) {
+    if (error instanceof HttpError) return { why: error.message };
+    throw error;
+  }
+  const profile = allProfiles(app.config).find(p => p.id === task.ai.profile);
+  const selected: AgentProfile | undefined = profile && { ...profile, ...task.ai };
+  if (!selected || !backendAvailable(selected, app.home)) return { why: "后端不可用" };
+  const why = excludedReason(app, selected);
+  return why ? { why, until: outOfQuotaUntil(app, selected) ?? undefined } : null;
+}
+
 async function waitForAi(ctx: RunContext, task: LongTask, why: string, kind: AiWait = "owner"): Promise<never> {
   const out = getRun(ctx.app, ctx.run.id).output;
   const since = Number(out.queueSince ?? Date.now());
@@ -224,9 +279,21 @@ async function waitForAi(ctx: RunContext, task: LongTask, why: string, kind: AiW
     throw new ResumeRunAt(Date.now() + 5 * (tries + 1) * minute);
   }
   if (kind === "owner" && Date.now() < end) throw new ResumeRunAt(Math.min(end, Date.now() + minute));
-  const text = `跟进中 · ${followAiLabel(task.ai)} 等待超过 ${ctx.app.config.agents.queueTimeoutMinutes} 分钟，本轮停止。原因：${why}。`;
-  const { deliverToThread } = await import("./inbox.ts");
-  await deliverToThread(ctx.app, task.threadId, text, { runId: ctx.run.id });
+  const block = followAiBlock(ctx.app, task);
+  const text = `跟进中 · ${followAiLabel(task.ai)} 等待超过 ${ctx.app.config.agents.queueTimeoutMinutes} 分钟，本轮停止。原因：${why}。${block ? "它恢复以后会自己接着跟进，也可以换一个跟进的 AI。" : "跟进先停在这里：换一个跟进的 AI，或说“继续”再试一次。"}`;
+  // From here no round is started until the AI can run again (wakeSupervisor, checkSupervisorTimer): what this
+  // one was woken for waits with the task. Said once, in the thread and on the owner's card.
+  const state = supervisorState(ctx.app, task.id);
+  const events = new Map([...(state.pausedEvents ?? []), ...(ctx.run.input.events as WakeEvent[] ?? [])].map(e => [e.note, e]));
+  patchSupervisorState(ctx.app, task.id, { stalled: { why, watch: !!block }, pausedEvents: [...events.values()] });
+  // A task that has not reported yet has no timed check of its own to see the AI come back.
+  if (block && task.status === "active") scheduleSupervisorTimer(ctx.app, task, "check",
+    new Date(Math.max(Date.parse(block.until ?? "") || 0, Date.now() + ctx.app.config.longTasks.checkMinutes * minute)).toISOString());
+  if (state.stalled?.why !== why) {
+    const { deliverToThread } = await import("./inbox.ts");
+    await deliverToThread(ctx.app, task.threadId, text, { runId: ctx.run.id });
+  }
+  (await import("./supervisor-report.ts")).tellOwner(ctx.app, task.id);
   throw new Error(text);
 }
 
@@ -269,7 +336,7 @@ export async function runSupervisor(ctx: RunContext) {
   if (ctx.run.output.supervisorReport) return { summary: "本轮报告已保存" };
   const profile = allProfiles(app.config).find(p => p.id === task.ai.profile);
   let selected: AgentProfile | undefined = profile && { ...profile, ...task.ai };
-  const execution: Execution = { ...task.ai, source: "flow", reason: "长任务指定的跟进 AI" };
+  const execution = followExecution(task);
   await ensureTopic(app, task);
   const waiting = aiLoginWait(app, ctx.run.id);
   try { validateExecution(app, execution, task.userId, true, policyScope(app, "supervise"), false, !!waiting); }
@@ -318,6 +385,11 @@ export async function runSupervisor(ctx: RunContext) {
       const waiting = (await import("./supervisor-report.ts")).deliveriesForOwner(app, task);
       return waiting.length ? ["# 等本人确认推送的交付（评审已通过；推送由本人定。核对后在 askOwner 合成一问，deliveries 填这些 ask id）",
         ...waiting.map(d => `${d.id} ${d.title}（交办 ${d.runId}）`)] : [];
+    })(),
+    ...await (async () => {
+      const asked = (await import("./supervisor-report.ts")).questionsForOwner(app, task);
+      return asked.length ? ["# 已经在等本人回答的问题（卡片已发给本人；还在等就不要在 askOwner 里再问同一件事，报告里照实写在等）",
+        ...asked.map(q => `- ${q.question.split("\n")[0]}（选项：${q.options.join(" / ")}）`)] : [];
     })(),
     ...studyFindingsBrief(app, task),
     `当前状态：${task.status}；上轮阶段：${state.stage ?? "起草任务书"}。`,

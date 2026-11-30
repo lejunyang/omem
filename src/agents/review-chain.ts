@@ -7,9 +7,9 @@ import { allProfiles, type RoleName } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { one } from "../core/db.ts";
 import { HttpError, truncate } from "../core/util.ts";
-import { createAsk, registerAskHandler, type Ask } from "./asks.ts";
+import { createAsk, registerAskHandler, setAskResult, type Ask } from "./asks.ts";
 import { type CodeChain, queueNextCodeRound, maxCodeRounds, reportConversation, saveCodeChain, setChainAwaitingUser } from "./code-chain.ts";
-import { codeDiffView, ignoredText, isBranchReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "./code.ts";
+import { codeDiffView, ignoredText, isBranchReview, isOthersReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "./code.ts";
 import { checkCommandOf } from "./code.ts";
 import type { RoundReview } from "./code-steer.ts";
 import {
@@ -24,7 +24,7 @@ import { backendAvailable } from "./availability.ts";
 import { excluded, downReason } from "./capacity.ts";
 import { quotaAvoid } from "./quota.ts";
 import type { Execution } from "./execution.ts";
-import { thirdFixText, workOwner, workRootOf } from "./code-tasks.ts";
+import { roundText, thirdFixText, workOwner, workRootOf, workTitle } from "./code-tasks.ts";
 import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "./runs.ts";
 import { readAgentSpec } from "./specs.ts";
 import { replyOf } from "./types.ts";
@@ -497,22 +497,31 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     stop = "auto-limit";
     setRunOutput(app, run.id, { reviewStop: stop, reviewLead: { ...lead, stop } });
   }
-  const results2 = results.filter((r) => r.check);
-  const statLine = results.map((r) => (multi ? `${r.space}：` : "") + (r.diffStat.split("\n").pop()?.trim() ?? "")).join("；");
-  const checksLine = results2.length ? `，检查${results2.some((r) => r.check!.code !== 0) ? "没通过" : "通过"}` : "";
-  const rereLine = rere ? (await import("./rereview.ts")).rereviewLine(rere) : "";
-  const digest = `${rereLine ? `${rereLine}\n\n` : ""}${reviewDigest(app, getRun(app, run.id), round, lead, `${statLine}${checksLine}`)}`;
-  const title = branchReview ? `分支${rere ? "复审" : "评审"}${approved ? "通过" : "要求修改"}：${run.title.replace(/^复审：/, "")}` : `${approved ? "交办完成，评审通过" : stop ? `交办第 ${round} 轮评审停下来等你决定：${STOP_LABEL[stop]}` : "交办评审要求修改"}：${run.title}`;
-  // The owner's next step goes out as a card with buttons, in the conversation that asked for the work.
-  const ask = stop && plan.lead && chain && !branchReview ? escalate(app, run, chain, { ...lead, stop }, digest) : askDone(app, run, chain, { title, digest, approved, branchReview });
+  const others = isOthersReview(getRun(app, run.id));
+  const rereLine = rere ? (await import("./rereview.ts")).rereviewLine(rere, others) : "";
+  const digest = `${rereLine ? `${rereLine}\n\n` : ""}${reviewDigest(app, getRun(app, run.id), round, lead)}`;
+  // Named after the work the owner knows (the review's own title, the delegation's), not the round.
+  const name = branchReview ? run.title.replace(/^复审：/, "") : workTitle(app, run.id) || run.title;
+  const title = branchReview ? `分支${rere ? "复审" : "评审"}${approved ? "通过" : "要求修改"}：${name}` : `${approved ? "交办完成，评审通过" : stop ? `交办第 ${round} 轮评审停下来等你决定：${STOP_LABEL[stop]}` : "交办评审要求修改"}：${name}`;
+  // The conclusion as the card reads it, for whoever tells it on (a flow's stage, the assistant that asked).
+  setRunOutput(app, run.id, { reviewConclusion: reviewConclusion(app, getRun(app, run.id), round, lead, { title, approved, others, rereview: rereLine }) });
+  // Someone else's branch: the review only says what it found. Nobody here is asked “fix it?” — the
+  // code is the author's — so there is no card; whoever asked for the review takes the conclusion on.
+  // The owner's next step otherwise goes out as a card with buttons, in the conversation that asked for the work.
+  const ask = others ? null : stop && plan.lead && chain && !branchReview ? escalate(app, run, chain, { ...lead, stop }, digest) : askDone(app, run, chain, { title, digest, approved, branchReview });
   if (ask) setRunOutput(app, run.id, { reviewAskId: ask.id });
   else {
     const { workForChild } = await import("./agent-work.ts");
     const work = workForChild(app, run);
+    // Told by someone else already — the item's flow shows it on its stage card, the assistant that
+    // asked reports it in its conversation — it only goes into the web's list.
+    const relayed = others && (!!chain || await flowTakesResult(app, input.itemId));
     notify(app, {
       title,
       body: digest,
       link: `#/runs/${run.id}`,
+      runId: run.id,
+      ...(relayed ? { urgency: "silent" as const } : {}),
       // Inside a multi-agent work the nudge belongs to the work's current topic, not a private DM.
       ...(work ? { larkConversationId: work.workConversationId } : {}),
     });
@@ -617,9 +626,11 @@ export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: Revie
   const options = [{ label: "按计划开始评审" }, ...tiers.slice(0, 4).map((t) => ({ label: `改用「${t.name}」档` }))];
   // What the coder did, so the card says more than “done”.
   const out = run.output as Out;
-  const change = (out.repos ?? []).map((r) => r.diffStat.split("\n").pop()?.trim()).filter(Boolean).join("；");
-  const failedCheck = (out.repos ?? []).some((r) => r.check && r.check.code !== 0);
-  const coded = isBranchReview(run) ? "" : [change && `**改动**：${change}${(out.repos ?? []).some((r) => r.check) ? `，检查${failedCheck ? "没通过" : "通过"}` : ""}`, out.coderSummary && `**编码 Agent 的说明**：${truncate(out.coderSummary.trim(), 600)}`].filter(Boolean).join("\n");
+  // How big the change is weighs on the tier to pick; a check is only named when it failed.
+  const repos = (out.repos ?? []).filter((r) => r.diffStat);
+  const change = repos.map((r) => `${repos.length > 1 ? `${r.space} ` : ""}${changeSize(r.diffStat)}`).join("；");
+  const failed = failedChecks(run);
+  const coded = isBranchReview(run) ? "" : [change && `**改动**：${change}`, failed && `**检查没通过**：${failed}`, out.coderSummary && `**编码 Agent 的说明**：${truncate(out.coderSummary.trim(), 600)}`].filter(Boolean).join("\n");
   // The plan as component blocks (docs/v2/interactive-ui.md): a table on the web and in the Feishu card, text elsewhere.
   const blocks = new Map(reviewChecks(app).map((c) => [c.name, c.blocks]));
   const view: ViewComponent[] = [
@@ -684,30 +695,118 @@ async function onRetryAnswer(app: App, ask: Ask, ctx: { codeRunId: string; faile
   createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id });
 }
 
+/** How many problems a card names; the rest are on the web page. */
+const CARD_FINDINGS = 5;
+const SEVERITY_RANK: Record<string, number> = { blocker: 0, major: 1, minor: 2, nit: 3 };
+const bySeverity = <T extends { severity: string; id: number }>(list: T[]) => [...list].sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || a.id - b.id);
+
 /**
- * A finished review in a few lines for the owner's card: the ruling, the change, the problems the
- * fix would take up (the serious ones and those review-lead accepted, as the run page preselects them)
- * and the requirement split.
+ * review-lead's conclusion as a card shows it: its first sentence, then at most four points of a
+ * line each. The role writes it that way (roles/review-lead.md); here it is only laid out, and cut
+ * when it comes longer — an older or customized role's single paragraph is cut as it is.
  */
-function reviewDigest(app: App, run: Run, round: number, lead: LeadResult, change: string) {
+export function conclusionText(summary: string): string {
+  const lines = summary.split("\n").map((l) => l.trim()).filter(Boolean);
+  const point = (l: string) => /^([-*•·]|\d+[.、)])\s+/.test(l);
+  const first = lines.findIndex(point);
+  if (first < 0) return cutLine(lines.join(" "), 240);
+  const points = lines.filter(point).map((l) => l.replace(/^([-*•·]|\d+[.、)])\s+/, ""));
+  // What it wrote after the points (where to read more, a link) stays, as one line.
+  const after = lines.slice(first).filter((l) => !point(l)).join(" ");
+  return [cutLine(lines.slice(0, first).join(" "), 160), ...points.slice(0, 4).map((l) => `- ${cutLine(l, 120)}`), cutLine(after, 160)].filter(Boolean).join("\n");
+}
+
+/** truncate, but never through the middle of a Markdown link (a cut link shows as raw text). */
+function cutLine(text: string, max: number): string {
+  const link = /\[[^\]]*\]\([^)]*\)/g;
+  if (text.replace(link, (m) => m.slice(1, m.indexOf("]"))).length <= max) return text;
+  let end = max - 1;
+  for (const m of text.matchAll(link)) if (m.index < end && m.index + m[0].length > end) end = m.index + m[0].length;
+  return `${text.slice(0, end)}…`;
+}
+
+/** Git's “3 files changed, 40 insertions(+), 2 deletions(-)” as “3 个文件（+40 −2）”. */
+function changeSize(diffStat: string): string {
+  const last = diffStat.trim().split("\n").pop() ?? "";
+  const n = (re: RegExp) => Number(last.match(re)?.[1] ?? 0);
+  const files = n(/(\d+) files? changed/);
+  return files ? `${files} 个文件（+${n(/(\d+) insertions?/)} −${n(/(\d+) deletions?/)}）` : last.trim();
+}
+
+/** The repository checks that failed, by name: a pass is not news. */
+function failedChecks(run: Run): string {
+  const repos = ((run.output as Out).repos ?? []).filter((r) => r.check && r.check.code !== 0);
+  return repos.map((r) => `${repos.length > 1 || ((run.output as Out).repos ?? []).length > 1 ? `${r.space}：` : ""}\`${truncate(r.check!.command, 80)}\`（退出码 ${r.check!.code}）`).join("；");
+}
+
+/** The change points the code leaves undone or half done, by name; nothing when the requirement is covered. */
+function requirementGaps(app: App, run: Run): string {
+  const pts = currentPoints(app, run);
+  const named = (status: string) => pts.filter((p) => p.status === status).map((p) => `「${truncate(p.title, 30)}」`);
+  const list = (label: string, names: string[]) => (names.length ? `${label} ${names.slice(0, 4).join("")}${names.length > 4 ? ` 等 ${names.length} 点` : ""}` : "");
+  return [list("没实现", named("missing")), list("部分实现", named("partial"))].filter(Boolean).join("；");
+}
+
+/**
+ * A finished review in a few lines for the owner's card: the ruling, what is wrong (a failed check,
+ * the most serious problems the fix would take up, the parts of the requirement not done) — not what
+ * went fine, and not the size of the diff.
+ */
+export function reviewDigest(app: App, run: Run, round: number, lead: LeadResult) {
   const warnings = independenceWarnings(app, run.id, round);
   const findings = roundFindings(app, run.id, round).filter((f) => !["rejected", "merged"].includes(f.state));
   const counts = (["blocker", "major", "minor", "nit"] as const).map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
-  const toFix = fixCandidates(app, run.id, round);
-  const where = (f: { file_path: string | null; line: number | null }) => (f.file_path ? ` — \`${f.file_path}${f.line ? `:${f.line}` : ""}\`` : "");
-  const pts = currentPoints(app, run);
-  const POINT: Record<string, string> = { done: "已实现", partial: "部分实现", missing: "没实现", extra: "需求外" };
+  const toFix = bySeverity(fixCandidates(app, run.id, round));
+  const failed = failedChecks(run);
+  const gaps = requirementGaps(app, run);
   const design = designDigestOf(app, run);
   return [
-    lead.summary ? `**结论**：${truncate(warnings ? lead.summary.replace(warnings, "").trim() : lead.summary, 400)}` : "",
+    lead.summary ? `**结论**：${conclusionText(warnings ? lead.summary.replace(warnings, "").trim() : lead.summary)}` : "",
     warnings,
-    change ? `**改动**：${change}` : "",
+    failed ? `**检查没通过**：${failed}` : "",
     counts.length ? `**问题**：${counts.map(([s, n]) => `${SEVERITY_LABEL[s]} ${n}`).join(" · ")}${toFix.length ? `，默认要改 ${toFix.length} 个` : ""}` : "**问题**：没有",
-    toFix.slice(0, 5).map((f, i) => `${i + 1}. [${SEVERITY_LABEL[f.severity as Severity]}] ${f.title}${where(f)}`).join("\n"),
-    toFix.length > 5 ? `……另有 ${toFix.length - 5} 个` : "",
-    pts.length ? `**需求拆分**：${pts.length} 个变更点（${Object.keys(POINT).map((s) => [s, pts.filter((p) => p.status === s).length] as const).filter(([, n]) => n).map(([s, n]) => `${POINT[s]} ${n}`).join("、")}）` : "",
+    toFix.slice(0, CARD_FINDINGS).map((f, i) => `${i + 1}. [${SEVERITY_LABEL[f.severity as Severity]}] ${truncate(f.title, 70)}`).join("\n"),
+    toFix.length > CARD_FINDINGS ? `……另有 ${toFix.length - CARD_FINDINGS} 个，在网页上看` : "",
+    gaps ? `**需求没做全**：${gaps}` : "",
     design,
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * What a review concluded, kept on the run (`output.reviewConclusion`) for whoever passes it on: a
+ * flow's stage card, the assistant that asked for the review. `others`: someone else's branch — the
+ * problems are for its author, nothing here fixes them.
+ */
+export type ReviewConclusion = {
+  title: string; approved: boolean; others: boolean; round: number;
+  /** review-lead's conclusion as written, and laid out for a card. */
+  summary: string; text: string;
+  counts: Partial<Record<Severity, number>>;
+  /** The problems to fix, most serious first. */
+  findings: { id: number; severity: Severity; title: string; file: string | null; line: number | null }[];
+  failedChecks: string; gaps: string; rereview: string;
+};
+function reviewConclusion(app: App, run: Run, round: number, lead: LeadResult, d: { title: string; approved: boolean; others: boolean; rereview: string }): ReviewConclusion {
+  const open = roundFindings(app, run.id, round).filter((f) => !["rejected", "merged"].includes(f.state));
+  return {
+    title: d.title, approved: d.approved, others: d.others, round,
+    summary: lead.summary, text: conclusionText(lead.summary),
+    counts: Object.fromEntries((["blocker", "major", "minor", "nit"] as const).map((s) => [s, open.filter((f) => f.severity === s).length] as const).filter(([, n]) => n)),
+    findings: bySeverity(fixCandidates(app, run.id, round)).slice(0, 50).map((f) => ({ id: f.id, severity: f.severity as Severity, title: f.title, file: f.file_path, line: f.line })),
+    failedChecks: failedChecks(run), gaps: requirementGaps(app, run), rereview: d.rereview,
+  };
+}
+
+/**
+ * Whether the review's item is in a flow that follows its code work (a stage carried by, or done
+ * on, the `code-work` object): that flow puts the conclusion before the owner on its stage card.
+ */
+async function flowTakesResult(app: App, itemId: string | undefined): Promise<boolean> {
+  if (!itemId || !one(app.db, "select 1 from items where id = ?", itemId)) return false;
+  const { itemFlow } = await import("../flows/store.ts");
+  const flow = itemFlow(app, itemId);
+  const follows = (spec: unknown) => typeof spec === "object" && !!spec && "object" in spec && (spec as { object: string }).object === "code-work";
+  return !!flow && !flow.endedAt && (flow.definition.stages ?? []).some((s) => follows(s.by) || follows(s.done));
 }
 
 /** The design's decisions for a closing card (designs/work.ts), or nothing. */
@@ -730,20 +829,19 @@ const DISCARD = "丢弃改动";
 
 /** The end of a review that needs nothing more from the reviewers: what the owner can do next, as buttons. */
 export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title: string; digest: string; approved: boolean; branchReview: boolean }) {
-  const toFix = fixCandidates(app, run.id, roundOf(run));
+  const toFix = bySeverity(fixCandidates(app, run.id, roundOf(run)));
   // A passed branch review with nothing to fix leaves nothing to decide.
   const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = !d.branchReview && chain && d.approved ? [branch ? CONFIRM : APPLY, DISCARD] : toFix.length || !d.approved ? [FIX, LATER] : null;
   if (!labels) return null;
   const hint = labels[0] === FIX
-    ? `点“${FIX}”就改上面默认要改的问题；可以在输入框补充要求（也会一起改）。要逐个挑选，在网页上的“概览”里选。`
+    ? `点“${FIX}”就改默认要改的这 ${toFix.length || "几"} 个问题；可以在输入框补充要求（也会一起改）。要逐个挑选，在网页上的“概览”里选。`
     : branch
     ? "改动已经按提交在工作分支上；确认后推到 origin，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。"
     : "改动在独立的工作区里，应用后成为仓库里未提交的修改。";
-  // The problems to fix as a table (all of them, not the first five of the digest's list).
-  const where = (f: { file_path: string | null; line: number | null }) => (f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""}` : "");
+  // The most serious problems as a table: a line each, no file paths (where each is, and the rest, is on the web page).
   const view: ViewComponent[] | null = toFix.length
-    ? [{ type: "table", title: labels[0] === FIX ? "默认要改的问题" : "要改的问题", columns: ["#", "级别", "问题", "位置"], rows: toFix.slice(0, 50).map((f, i) => [i + 1, SEVERITY_LABEL[f.severity as Severity], f.title, where(f)]), ...(toFix.length > 50 ? { note: `另有 ${toFix.length - 50} 个，在网页上看` } : {}) }]
+    ? [{ type: "table", title: labels[0] === FIX ? "默认要改的问题" : "要改的问题", columns: ["#", "级别", "问题"], rows: toFix.slice(0, CARD_FINDINGS).map((f, i) => [i + 1, SEVERITY_LABEL[f.severity as Severity], truncate(f.title, 70)]), ...(toFix.length > CARD_FINDINGS ? { note: `另有 ${toFix.length - CARD_FINDINGS} 个，在网页上看` } : {}) }]
     : null;
   const digest = view ? d.digest.split("\n").filter((l) => !/^\d+\. \[/.test(l) && !l.startsWith("……另有")).join("\n") : d.digest;
   return createAsk(app, {
@@ -756,8 +854,11 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
   });
 }
 
-/** The end of a task-driven delegation (code-loop.ts): confirm (push) or apply, or discard. */
-export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: string, digest: string) {
+/**
+ * The end of a task-driven delegation (code-loop.ts): confirm (push) or apply, or discard. `held`:
+ * someone may settle the work first (code-confirm-hold.ts); the card goes out when they did not.
+ */
+export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: string, digest: string, held?: string | null) {
   const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = [branch ? CONFIRM : APPLY, DISCARD];
   return createAsk(app, {
@@ -765,7 +866,7 @@ export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: s
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? "改动已经按修改项提交在工作分支上；确认后推到 origin，归还工作区。还要改就直接说，或在网页上加修改项。" : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
-    context: { handler: "review-done", codeRunId: run.id, labels },
+    context: { handler: "review-done", codeRunId: run.id, labels, ...(held ? { held } : {}) },
   });
 }
 
@@ -773,23 +874,35 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
   const run = getRun(app, ctx.codeRunId);
   const picked = ask.choice !== null ? ctx.labels[ask.choice] : null;
   const extra = (picked ? (ask.answer ?? "").slice(picked.length + 1) : ask.answer ?? "").trim();
+  // What the owner knows the work by; which round this was is said in the text.
+  const name = workTitle(app, run.id) || run.title;
+  const round = roundText(run);
+  const link = `#/runs/${run.id}`;
+  // What came of the click is written on the card that was clicked. A separate message is for what
+  // did not go as asked; what went through only leaves a line in the web's list.
+  const done = (result: string, title: string) => {
+    setAskResult(app, ask.id, result);
+    notify(app, { userId: ask.userId, runId: run.id, title, body: result, link, urgency: "silent" });
+  };
   try {
     if (picked === FIX || (!picked && extra)) {
       const { startFix } = await import("./review-fix.ts");
-      await startFix(app, run.id, { findingIds: fixCandidates(app, run.id, roundOf(run)).map((f) => f.id), text: extra || undefined }, ask.userId);
+      const next = await startFix(app, run.id, { findingIds: fixCandidates(app, run.id, roundOf(run)).map((f) => f.id), text: extra || undefined }, ask.userId);
+      setAskResult(app, ask.id, `已开始修改（${roundText(next) || "新的一轮"}），改完会检查、评审，再告诉你。`);
     } else if (picked === APPLY || picked === CONFIRM) {
       const { applyCodeRun, requestCodeSync } = await import("./code.ts");
       const behind = picked === CONFIRM ? (await import("./code-branch.ts")).behindLanding(app, run.id) : [];
       if (behind.length) {
         for (const b of behind) await requestCodeSync(app, run.id, { space: b.space, onto: b.onto, mode: "merge" }, ask.userId);
-        const again = getRun(app, String(run.input.continueFrom ?? run.id)).input.taskMode ? "没冲突、检查通过就再发确认卡。" : "同步完了在交办页上再确认。";
-        notify(app, { userId: ask.userId, title: `先同步再确认：${run.title}`, body: behind.map((b) => `${b.space}：${b.onto} 上有这次交办之外的新提交，已开始把它合进工作分支。${again}`).join("\n"), link: `#/runs/${run.id}` });
+        const again = getRun(app, String(run.input.continueFrom ?? run.id)).input.taskMode ? "没冲突、检查通过会再发一张确认卡，到时再点确认。" : "同步完了在交办页上再确认。";
+        const body = `还没推送：${behind.map((b) => `${behind.length > 1 ? `${b.space} 的 ` : ""}${b.onto}`).join("、")} 上有这次交办之外的新提交，已经开始把它合进工作分支。${again}有冲突会另外问你。`;
+        setAskResult(app, ask.id, body);
+        notify(app, { userId: ask.userId, runId: run.id, title: `先同步再确认：${name}`, body, link });
         return;
       }
       const res = applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
-      notify(app, picked === CONFIRM
-        ? { userId: ask.userId, title: `已确认：${run.title}`, body: [res.pushed?.length ? `已推送 ${res.pushed.map((p) => p.branch).join("、")}。` : "", ...(res.notes ?? [])].filter(Boolean).join("\n") || "工作区已归还，分支保留。", link: `#/runs/${run.id}` }
-        : { userId: ask.userId, title: `已应用到仓库：${run.title}`, body: "改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", link: `#/runs/${run.id}` });
+      if (picked === CONFIRM) done([res.pushed?.length ? `已推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
+      else done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
       if (picked === CONFIRM && res.pushed?.length) {
         const { checkGitSignalsAfterPush } = await import("../flows/signals.ts");
         await checkGitSignalsAfterPush(app).catch((err) => console.warn("[omem] 推送成功后检查流程信号失败", err));
@@ -797,9 +910,13 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
     } else if (picked === DISCARD) {
       const { discardCodeRun } = await import("./code.ts");
       discardCodeRun(app, run.id);
+      setAskResult(app, ask.id, "已丢弃，工作区已归还。");
     }
   } catch (e) {
-    notify(app, { userId: ask.userId, title: `没能${picked ?? FIX}：${run.title}`, body: (e as Error).message, link: `#/runs/${run.id}` });
+    const what = picked ?? FIX;
+    const why = (e as Error).message;
+    setAskResult(app, ask.id, `失败：没能${what}。${why}`);
+    notify(app, { userId: ask.userId, runId: run.id, title: `没能${what}：${name}`, body: `${round ? `${round}：` : ""}${why}\n\n${what === FIX ? "" : "改动还在工作区里，没有丢。"}处理后在交办页上再点一次。`, link, tone: "warning" });
   }
 }
 

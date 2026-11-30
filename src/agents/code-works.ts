@@ -82,6 +82,8 @@ type RootRow = {
   task: string | null; item_id: string | null; context_item_id: string | null; repos: string | null; branches: string | null; from_branches: string | null; task_mode: number | null; peer: string | null;
   worktrees: string | null; applied_at: string | null; discarded_at: string | null; pushed: string | null; paused: string | null; until: number | null;
   settled: string | null; superseded: string | null;
+  /** A branch review of someone else's change (code.ts isOthersReview): its findings are the author's to fix. */
+  others: number | null;
 };
 type RoundRow = { id: string; root: string; status: string; title: string; round: number | null; verdict: string | null; applied_at: string | null; discarded_at: string | null; stopped: string | null; stage: string | null; design_by: string | null; plan_checks: number | null; created_at: string; finished_at: string | null };
 
@@ -90,7 +92,8 @@ const ROOT_COLS = `id, space_id, user_id, status, title, created_at,
   json_extract(input, '$.branches') branches, json_extract(input, '$.fromBranches') from_branches, json_extract(input, '$.taskMode') task_mode,
   json_extract(input, '$.peerCoder.caller') peer, json_extract(output, '$.worktrees') worktrees, json_extract(output, '$.appliedAt') applied_at,
   json_extract(output, '$.discardedAt') discarded_at, json_extract(output, '$.pushed') pushed, json_extract(output, '$.work.paused') paused, json_extract(output, '$.work.until') until,
-  json_extract(output, '$.settled') settled, json_extract(output, '$.supersededBy') superseded`;
+  json_extract(output, '$.settled') settled, json_extract(output, '$.supersededBy') superseded,
+  coalesce(json_extract(input, '$.othersWork'), json_extract(output, '$.othersWork')) others`;
 
 export type WorkFilter = {
   /** Spaces the work belongs to: its own space or one of the repositories it changes. */
@@ -265,6 +268,8 @@ export function roundPhase(status: string, stage: string | null, checking = fals
 }
 const PHASE_TEXT: Record<WorkPhase, string> = { queued: "排队中", design: "写方案中", coding: "编码中", checking: "宿主检查中", verify: "逐项验证中", look: "等复看做完", arbitrate: "裁决异议中", plan: "阶段评审中", review: "阶段评审中", lead: "阶段评审中", peer: "等外部评审" };
 
+const OTHERS_NEXT = "把结论转给作者，由作者改；作者改完可以在这里复审。看完就清理评审工作区。";
+
 function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boolean, idleMs: number, checking = false) {
   const last = list.at(-1)!;
   const set = (key: string, text: string, cls: WorkStage["cls"], group: WorkGroup, now: string, next: string, actions: WorkAction[] = []) => {
@@ -328,6 +333,9 @@ function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boole
   if (p?.assistant || last.verdict === "awaiting-assistant") return waiting("assistant", "助手在处理", "accent", "assistant", `${p?.assistant ?? 0} 项交给了发起交办的助手`, "助手处理完会接着做；你也可以直接在“概览”里回答。");
   if (root.paused) return waiting("paused", PAUSED[root.paused] ?? "已暂停", "warn", "owner", round, "在“概览”里点“继续”再推进一份预算；剩下的项不做了也可以在那里放下。");
   if (last.verdict === "approved") {
+    if (w.branchReview && root.others) return w.open
+      ? waiting("review-open", `${w.open} 个问题给作者`, "warn", "owner", "评审完成（别人的分支，只出结论）", OTHERS_NEXT, ["clean"])
+      : waiting("review-ok", "评审通过", "ok", "owner", "评审完成，没有要改的", "把结论告诉作者；看完就清理评审工作区。", ["clean"]);
     if (w.branchReview) return w.open
       ? waiting("review-open", `${w.open} 个问题待定`, "warn", "owner", "评审完成", "在“概览”里挑要改的问题，“开始修改”会在这条分支上交办。", ["clean"])
       : waiting("review-ok", "评审通过", "ok", "owner", "评审完成，没有要改的", "不用改就清理评审工作区。", ["clean"]);
@@ -335,6 +343,7 @@ function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boole
       ? waiting("done", "完成，等你确认", "ok", "owner", "最近一次评审没有要改的问题", `确认后把 ${branchText} 推送到 origin，归还工作区；合进主干在代码平台上发合并请求。`, ["confirm", "discard"])
       : waiting("done", "完成，等你应用", "ok", "owner", "评审通过", "应用到原分支（写成未提交的修改），目标分支有新提交时先移到它的最新提交。", ["apply", "move", "discard"]);
   }
+  if (last.verdict === "changes-requested" && w.branchReview && root.others) return waiting("findings", w.open ? `${w.open} 个问题给作者` : "要作者修改", "warn", "owner", "评审要求修改（别人的分支，只出结论）", OTHERS_NEXT, ["clean"]);
   if (last.verdict === "changes-requested") return waiting("findings", w.open ? `${w.open} 个问题待定` : "等你决定要改的问题", "warn", "owner", "评审要求修改", "在“概览”里决定要改的问题，开始修改后接着做。", w.branchReview ? ["clean"] : ["discard"]);
   if (last.verdict === "awaiting-design") return last.design_by === "assistant"
     ? waiting("design", "助手在确认方案", "accent", "assistant", "方案写好了，设置为由发起交办的助手确认", "助手确认后开始编码；你也可以在“方案”里自己确认。")

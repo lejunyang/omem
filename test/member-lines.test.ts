@@ -241,7 +241,8 @@ describe("members' work lines", async () => {
     expect(o).not.toContain(`stage:${mine.id}:ship`);
     expect((await get("obs", "/api/pending"))).toEqual([]);
     const today = (await get("xw", "/api/work/today")).text as string;
-    expect(today).toContain("等你处理");
+    expect(today).toContain("要你定的");
+    expect(today).not.toContain("在下面选");
     expect(today).not.toContain("本人要回答的问题");
     expect(today).not.toContain("下面能选的选了再提交");
   });

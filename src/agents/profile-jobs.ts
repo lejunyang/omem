@@ -213,7 +213,7 @@ registerHandler("profile-review", async (ctx) => {
   const summary = r.text.trim() || reason || "";
   const after = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
   // With 今天 on, the proposals wait for the morning card (items/today.ts profilePart).
-  if (after > before && !todayOn(ctx.app)) notify(ctx.app, { title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}` });
+  if (after > before && !todayOn(ctx.app)) notify(ctx.app, { title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
   return { quiet: !!reason, summary };
 });
 
@@ -277,6 +277,6 @@ registerHandler("role-merge", async (ctx) => {
   if (!out) throw new Error("模型没有给出合并结果；可以在 Agent 页手动编辑，或恢复源码版本");
   const text = out.replace(/^```[a-z]*\n?/i, "").replace(/\n?```\s*$/, "").trim();
   resolveRoleMerge(ctx.app, role, `${text}\n`, "agent");
-  notify(ctx.app, { title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}` });
+  notify(ctx.app, { title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
   return { summary: `${first.conflicts} 处冲突已由模型合并`, merged: true };
 });

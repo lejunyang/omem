@@ -402,7 +402,8 @@ export function notifyProposals(app: App, made: KnowledgeBase[], runId: string |
     body: `${lines.join("\n")}\n\n${applied ? "已归入的每天夜里读一些；要改在原件 → 知识库。" : appliedCount ? "已归入的每天夜里读一些；待确认的在原件 → 知识库确认、改目标或忽略，已应用的也能改回。" : "在原件 → 知识库确认、改目标或忽略；确认后每天夜里读一些。"}`,
     link: "#/sources/kb",
     runId,
-    urgency: applied ? "silent" : "normal",
+    // Waiting for a word on where a knowledge base belongs is never pressing: it goes with the day's other progress.
+    urgency: applied ? "silent" : "later",
   });
 }
 

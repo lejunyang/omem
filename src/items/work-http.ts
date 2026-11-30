@@ -8,7 +8,7 @@ import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../core/u
 import { requireItem, writableParents } from "./access.ts";
 import { changeFilter, memberDetail, memberEnded, memberOverview, viewerOf } from "./member-work.ts";
 import { lineRoutine, ownAccountProblem, setLineRoutine } from "./member-routine.ts";
-import { buildToday } from "./today.ts";
+import { buildToday, todayText } from "./today.ts";
 // Its answer handler (member-progress) must be in place before any answer comes in.
 import "./member-progress.ts";
 import { pendingActions, pendingView } from "./pending.ts";
@@ -23,6 +23,7 @@ import { setParent } from "./parent.ts";
 import { externalView, providerState } from "./providers.ts";
 import { addItemEvent, getItem, isClosed, listItems, type Item, type LineNow } from "./store.ts";
 import { ancestorIds, descendantIds, openUnder, rootOf } from "./tree.ts";
+import { isTentative } from "./tentative.ts";
 
 /**
  * The work page (docs/v2/status.md “工作线”): every line with where it stands, its last key changes ending in its
@@ -42,6 +43,8 @@ export type Line = {
   phase: "watching" | null; phaseSince: string | null; watchUntil: string | null;
   /** While watching, what still holds it: metrics past their mark this week, problems not closed, items not closed. */
   watch?: { flaggedMetrics: number; openProblems: number; openItems: number };
+  /** A line the assistant put together and the owner has not kept yet (items/tentative.ts): 留下 / 解散 on the work page. */
+  tentative?: boolean;
 };
 export type GateLite = { itemId: string; title: string; flowName: string; stage: { id: string; name: string; state: string }; since: string; askId: string | null };
 export type ChatActivity = { chatId: string; name: string; total: number; perDay: number[]; lastAt: string | null };
@@ -103,6 +106,7 @@ function lineView(app: App, item: Item): Line {
     listen: c && c.status === "active" ? { id: c.id, assist: c.knobs.assist ?? "off" } : null,
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
+    ...(item.kind === "line" && isTentative(app, item.id) ? { tentative: true } : {}),
   };
 }
 
@@ -270,7 +274,7 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
   // “今天” as it reads for this person now (items/today.ts), without the choices: those are on the work page.
   server.get("/api/work/today", async (req) => {
     const built = await buildToday(app, new Date(), who(req));
-    return { text: built ? built.question.replace(/\n\n下面能选的选了再提交[^\n]*$/, "") : null };
+    return { text: built ? todayText(built) : null };
   });
   // The routine work on one's own lines (items/member-routine.ts): theirs to turn on, or the owner's for them.
   server.get("/api/work/routine", async (req) => {
@@ -302,6 +306,15 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     if (allowed && !allowed.includes(before.spaceId)) throw new HttpError(403, `不能访问空间 ${before.spaceId}`);
     const it = setLinePhase(app, id, who(req), b);
     return { id: it.id, status: it.status, phase: it.phase, phaseSince: it.phaseSince, watchUntil: it.watchUntil, closedAt: it.closedAt };
+  });
+  // A line the assistant put together (items/tentative.ts): its person keeps it, or dissolves it (the items under it stay).
+  server.post("/api/work/:id/tentative", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = body(z.object({ keep: z.boolean() }), req.body);
+    requireItem(app, id, who(req), "operate");
+    const { keepLine, dissolveLine } = await import("./lines.ts");
+    const it = b.keep ? keepLine(app, id, who(req)) : dissolveLine(app, id, who(req));
+    return { id: it.id, status: it.status };
   });
   server.post("/api/work/:id/refresh", async (req) => {
     const id = (req.params as { id: string }).id;

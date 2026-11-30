@@ -11,7 +11,7 @@ import { groupPick, policyScope } from "./ai-policy.ts";
 import { validateExecution } from "./execution.ts";
 import { setRunOutput } from "./runs.ts";
 import type { SupervisorReport } from "./supervisor-schema.ts";
-import { wakeSupervisor } from "./supervisor.ts";
+import { scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
 import { createThread, getThread } from "./threads.ts";
 
 const verbatim = z.string().max(32000).refine(s => !!s.trim(), "内容不能为空");
@@ -22,8 +22,14 @@ const briefSchema = z.strictObject({
 const budgetSchema = z.strictObject({
   dailyWakes: z.number().int().positive(), codeRounds: z.number().int().positive(), hours: z.number().positive(),
 });
+/**
+ * When the owner gets a new message about the task (supervisor-report.ts tellOwner); everything else edits the
+ * task's card in place. `corrections` and `summaryHours` are accepted from older callers and no longer used:
+ * a correction or a new stage updates the card, and there is no fixed-interval summary.
+ */
 const notificationsSchema = z.strictObject({
-  milestones: z.boolean(), owner: z.boolean(), corrections: z.boolean(), summaryHours: z.number().nonnegative(),
+  milestones: z.boolean().describe("开始跟进和做完时发一条"), owner: z.boolean().describe("卡住或有事要本人定时发一条"),
+  corrections: z.boolean().optional().describe("已不使用：纠偏只更新进度卡"), summaryHours: z.number().nonnegative().optional().describe("已不使用：没有定时摘要"),
 });
 const budgetPatch = budgetSchema.partial().refine(b => Object.keys(b).length > 0, "请填写预算");
 const initialBrief = {
@@ -85,6 +91,23 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 
+/**
+ * What the owner calls the task, for titles: the followed study's or delegation's own title, else the goal's
+ * first line. A bracketed aside at the end and whatever follows the first clause go when it is long; the goal
+ * itself can be a brief of a thousand characters and is never cut to make a name.
+ */
+export function longTaskName(app: App, task: Pick<LongTask, "sourceKind" | "sourceId" | "goal">) {
+  const title = !task.sourceId ? null : task.sourceKind === "study"
+    ? one<{ title: string }>(app.db, "select title from items where id=?", task.sourceId)?.title
+    : one<{ title: string }>(app.db, "select title from runs where id=?", task.sourceId)?.title;
+  const MAX = 24;
+  const line = (title?.trim() || task.goal).split("\n").map(l => l.replace(/^[\s#>*-]+/, "").replace(/[*`]/g, "").trim()).find(Boolean) ?? "";
+  let name = line.replace(/…$/, "");
+  if (name.length > MAX) name = name.replace(/\s*[（(][^（）()]*[）)]?$/, "").trim() || name;
+  if (name.length > MAX) name = name.split(/[，。；,;]/)[0].trim() || name;
+  return truncate(name, MAX);
+}
+
 export function followAiLabel(ai: SupervisorAi) {
   return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
 }
@@ -108,7 +131,7 @@ export function startLongTask(app: App, input: z.input<typeof startLongTaskSchem
   if (parent && ((!source && parent.spaceId !== spaceId) || parent.userId !== userId)) throw new HttpError(403, "发起会话不属于当前用户和空间");
   const ai = supervisorAi(app, userId, settings.ai);
   const budget = { dailyWakes: 40, codeRounds: app.config.agents.autoAdvance.codeRoundsMax, hours: 8, ...settings.budget };
-  const notifications = { milestones: true, owner: true, corrections: true, summaryHours: 3, ...settings.notifications };
+  const notifications = { milestones: true, owner: true, ...settings.notifications };
   const title = truncate(goal.trim(), 100);
   return withinTx(app.db, () => {
     const item = upsertItem(app, undefined, { kind: "watch", title, detail: goal, spaceId, userId }, "user");
@@ -183,11 +206,18 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
       case "resume":
       case "end": {
         const status = c.action === "end" ? "ended" : c.action === "pause" ? "paused" : task.confirmedAt || task.sourceKind ? "active" : "draft";
+        // “再试一次” on a follow-up whose AI could not run: nothing about the task changes, a round starts again.
+        if (c.action === "resume" && status === task.status && supervisorState(app, id).stalled) {
+          wakeSupervisor(app, id, "本人让跟进再试一次", { immediate: true, owner: true });
+          return getLongTask(app, id);
+        }
         if (status === task.status) return task;
         if (c.action === "resume" && task.status !== "paused") throw new HttpError(409, "只有暂停的长任务可以继续");
         note = { end: "本人结束了长任务", pause: "本人暂停了长任务", resume: "本人继续了长任务" }[c.action];
         run(app.db, "update long_tasks set status=?,updated_at=? where id=?", status, at, id);
         upsertItem(app, task.itemId, { status: c.action === "end" ? "cancelled" : c.action === "pause" ? "snoozed" : "open", note }, "user");
+        // The timed check ended with the pause (checkSupervisorTimer): the task looks for new facts again from here.
+        if (status === "active") scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * 60_000).toISOString());
         break;
       }
       case "supplement":
@@ -210,7 +240,7 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
     if (c.action === "supplement" || c.action === "budget" || c.action === "ai")
       addItemEvent(app, task.itemId, c.action, note, "user");
     if (c.action === "detach" || c.action === "end") closeFollowNotice(app, task);
-    wakeSupervisor(app, id, note, { immediate: true });
+    wakeSupervisor(app, id, note, { immediate: true, owner: true });
     return getLongTask(app, id);
   });
 }
@@ -231,7 +261,7 @@ export function confirmLongTaskBrief(app: App, id: string, changes: Partial<Brie
       JSON.stringify(brief), at, at, id);
     const note = "本人确认了任务书";
     addItemEvent(app, task.itemId, "brief", note, "user");
-    wakeSupervisor(app, id, note, { immediate: true });
+    wakeSupervisor(app, id, note, { immediate: true, owner: true });
     return getLongTask(app, id);
   });
 }

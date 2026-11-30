@@ -123,6 +123,14 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   for (const s of listSpaces(app)) syncWiki(app, s.id);
   // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).
   (await import("./wiki/migrate.ts")).queueMigration(app);
+  // Forms that put a space's Wiki questions to the owner are no longer sent: the ones still open are closed, their
+  // questions stay on their pages (wiki/questions.ts). With a Feishu bot this waits until it is up, so the cards
+  // already in the chat turn into closed records saying why.
+  const retireWikiForms = async () => {
+    const r = (await import("./wiki/questions.ts")).retireQuestionAsks(app);
+    if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
+  };
+  if (opts.background === false || !app.config.lark.enabled) await retireWikiForms();
   sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
   (await import("./core/pull-held.ts")).clearHeldSnapshots(app);
@@ -152,6 +160,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
   (await import("./rules/omem-events.ts")).attachOmemEvents(app);
+  // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
+  (await import("./mentions/rule-return.ts")).attachRuleReturns(app);
   const { loadPlugins } = await import("./plugins/registry.ts");
   await loadPlugins(app);
   (await import("./plugins/notifier.ts")).startNotifierOutlets(app);
@@ -171,6 +181,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   {
     const { backfillAutoFollow } = await import("./agents/auto-follow.ts");
     await backfillAutoFollow(app);
+    const { sweepRepeatedQuestions } = await import("./agents/supervisor-report.ts");
+    const repeated = sweepRepeatedQuestions(app);
+    if (repeated) console.log(`[omem] 长任务：关掉 ${repeated} 张重复提问的旧卡片，同一个问题只留最新的一张`);
     const { reconcileWaiting } = await import("./agents/code-loop.ts");
     const r = reconcileWaiting(app);
     if (r.closed || r.woken || r.moved) console.log(`[omem] 修改项：关掉 ${r.closed} 张已经不等本人的卡片，为 ${r.woken} 个交办叫醒发起的助手，${r.moved} 个没有助手的交办交给本人`);
@@ -181,6 +194,14 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const { sweepStaleAsks } = await import("./agents/ask-expiry.ts");
     const s = sweepStaleAsks(app);
     if (s.message + s.work + s.item + s.stale) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}`);
+    // The assistant's own changes to its ways stand unless taken back in a week (agents/behavior-changes.ts).
+    const kept = (await import("./agents/behavior-changes.ts")).settleOldChanges(app);
+    if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
+    // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
+    try {
+      const adopted = (await import("./agents/proposals.ts")).adoptPendingReviewSkills(app);
+      if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
+    } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
     const { backfillPushed } = await import("./channels/notify-read.ts");
     const n = backfillPushed(app);
     if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);
@@ -348,7 +369,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       const { noteOwnerLarkName } = await import("./core/users.ts");
       void (await import("./channels/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
       const { startLarkBot } = await import("./channels/lark-bot.ts");
-      startLarkBot(app).catch((e) => console.warn("[omem] 飞书机器人启动失败：", e.message));
+      startLarkBot(app)
+        .catch((e) => console.warn("[omem] 飞书机器人启动失败：", e.message))
+        .finally(() => retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
       if (app.config.lark.bots.some((b) => b.enabled)) {
         const { startLarkBots } = await import("./channels/lark-bots.ts");
         void startLarkBots(app);

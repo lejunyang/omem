@@ -19,9 +19,10 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { addNotificationSink, setPushChannel, deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../core/notify.ts";
 import { larkOpenIdOf, OWNER } from "../core/users.ts";
+import { webLink } from "../core/util.ts";
 import { botOfChannel, withBot } from "../core/bot-context.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../sources/import.ts";
-import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, QUIET_HANDLED } from "../core/notify.ts";
+import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../core/notify.ts";
 import { quietHandledNotification } from "./notify-gate.ts";
 import { findSourceByUri, sourceText } from "../sources/store.ts";
 import { answerFromChannel, resolveCitations } from "./common.ts";
@@ -273,10 +274,12 @@ export function larkNotificationOutlet(app: App) {
         console.warn(`[omem] 更新原通知卡片失败，改为发新卡片：${(e as Error).message}`);
       }
     }
+    // In-app only stays in-app at any hour: nothing new is sent for it (editing a card above is not a ping).
+    if (n.urgency === "silent") return;
     // Push policy: non-urgent nudges wait for the morning (sent then if still unread); and when the
     // triggering message is already read by the owner, the change has been seen — no ping (urgent always pushes).
     if (!deferred && deliveryPlan(app, { ...n, outlet: "lark" }).when === "later") {
-      if (n.urgency !== "silent") deferNotification(app, n.id);
+      deferNotification(app, n.id);
       return;
     }
     // Lessons from "忽略": a class of nudges the owner dismissed stays in-app.
@@ -295,9 +298,11 @@ export function larkNotificationOutlet(app: App) {
           markReadIds(app, [n.id]);
           return;
         }
-        n = { ...n, ...laterSummary(kept), bundle: kept.map(item => item.id) };
+        n = { ...n, ...laterSummary(app, kept), bundle: kept.map(item => item.id) };
       }
     }
+    // 有人找你: its card opens the message itself; where that message sits in its chat is read now if it was not kept.
+    if (n.runId && !n.entityId && !n.digest) await (await import("./mention-card.ts")).prepareMentionOrigin(app, n.runId);
     // A handling's reminder with the reply it drafted: one card, the reminder on top and the draft to send under it.
     if (n.replyDraft && n.runId) {
       const m = mentionOf(app, n.runId);
@@ -372,8 +377,10 @@ async function sendDeferredLark(app: App, push: (n: Notification, deferred: bool
       if (!remaining.length) return;
       const target = targetOf(remaining[0]);
       if (!target) return;
-      const lines = remaining.map(n => `- ${n.title}`).join("\n");
-      const sent = await sendLark({ ...target, purpose: "notification" }, { card: buildCard({ title: `夜里的 ${remaining.length} 条通知`, blocks: [{ markdown: lines }, { note: "详情在网页的通知里" }] }) });
+      // Each line says what it is about; the card opens the list when the web has an address to open.
+      const lines = remaining.map(n => summaryLine(app, n)).join("\n");
+      const list = webLink(app, "#/notifications");
+      const sent = await sendLark({ ...target, purpose: "notification" }, { card: buildCard({ title: `夜里的 ${remaining.length} 条通知`, blocks: [{ markdown: lines }, ...(/^https?:\/\//.test(list) ? [{ buttons: [{ text: "打开通知列表", url: list }] }] : [])] }) });
       for (const n of remaining) markPushed(app, n.id, "lark", sent.messageId);
     }).catch(e => console.warn("[omem] 夜间通知补发失败", e));
   };

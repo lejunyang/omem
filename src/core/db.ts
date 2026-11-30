@@ -1758,7 +1758,7 @@ export const migrations: readonly string[] = [
    create index archive_recheck_order on archive_recheck(priority, queued_at);
    create table archive_evidence (source_id text primary key, fingerprint text not null, at text not null);`,
   // Open questions of a Wiki page (src/wiki/questions.ts, docs/v2/wiki-verify.md): what the writer was not
-  // sure of, kept out of the page. Investigated by an agent first; only what it cannot settle reaches the owner.
+  // sure of, kept out of the page. Investigated by an agent; what it cannot settle waits on the page for whoever uses it next.
   `create table wiki_questions (
     id text primary key,
     space_id text not null,

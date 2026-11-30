@@ -19,7 +19,6 @@ import { changeSchema, saveChangeSteps, settleUnqueuedSteps, stepBrief, stepsOf,
 import { checkDueChangeSteps, queueChangeSteps } from "./takeover.ts";
 import { otherItemForEvidence, reopenForEvidence, withFollowEvidence } from "./follow-evidence.ts";
 import { applyDeadline, decidedDeadline } from "../items/change-deadline.ts";
-import { notifyChange } from "../items/change-notice.ts";
 import { chatFollowChoices, chatFollowStates, larkChatOfUri, mainMaterialCopy } from "../items/chat-follow-state.ts";
 import { syncFollowGroups, syncItemContexts } from "../channels/listen-items.ts";
 import { discoverFollowChats, observeFollowChats, selectedChatEvidence, type FollowLine } from "./follow-places.ts";
@@ -499,7 +498,6 @@ async function mergeFollowChanges(app: App, r: Run, item: Item, f: ItemFlow, row
     if (stage) byStage.set(stage.id, [...byStage.get(stage.id) ?? [], c]);
   }
   const { reopenStage } = await import("./engine.ts");
-  const notices: string[] = [], cited = new Set<string>();
   for (const stage of f.definition.stages) {
     const group = byStage.get(stage.id);
     if (!group) continue;
@@ -515,15 +513,10 @@ async function mergeFollowChanges(app: App, r: Run, item: Item, f: ItemFlow, row
       }
     }
     for (const c of group) done(c, stage.id);
-    refs.forEach(ref => cited.add(ref));
-    notices.push(`重开「${stage.name}」\n${group.map(c => `- ${c.summary}`).join("\n")}`);
   }
-  if (notices.length) {
-    const refs = [...cited];
-    notifyChange(app, { userId: item.userId, title: `「${item.title}」已并进新变化`,
-      body: `${notices.join("\n\n")}\n\n原话：${refs.map((ref, i) => `[${i + 1}](${ref})`).join(" ")}`,
-      sourceRefs: refs, runId: r.id });
-  }
+  // Taking new messages in and redoing a stage is the assistant's own work: it is on the item's
+  // timeline and in the ledger, and nobody is told. What the news changes for the owner is said by
+  // the redone stage's own result (engine.ts stageTask tells it how).
   return merged;
 }
 

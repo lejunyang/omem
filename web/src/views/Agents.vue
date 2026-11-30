@@ -17,6 +17,7 @@ import FeedbackStats from "../components/FeedbackStats.vue";
 import ReplayList from "../components/ReplayList.vue";
 import Markdown from "../components/Markdown.vue";
 import ProfileLearning, { type ProfileDetail, type SkillReplay } from "../components/ProfileLearning.vue";
+import EvolutionFeed from "../components/EvolutionFeed.vue";
 import Skeleton from "../components/Skeleton.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import UiSelect from "../components/UiSelect.vue";
@@ -52,7 +53,10 @@ type RoleSummary = Pick<RoleDetail, "name" | "description" | "defaults">;
 const route = useRoute();
 const router = useRouter();
 const owner = computed(() => state.me?.role === "owner");
-const tab = computed(() => (route.query.tab === "mcp" && owner.value ? "mcp" : route.query.tab === "skills" ? "skills" : route.query.tab === "review" ? "review" : "agents"));
+const tab = computed(() => (route.query.tab === "mcp" && owner.value ? "mcp" : route.query.tab === "evolution" && owner.value ? "evolution" : route.query.tab === "skills" ? "skills" : route.query.tab === "review" ? "review" : "agents"));
+/** 进化 narrowed to one profile or one skill (from that one's own page). */
+const evoProfile = computed(() => (tab.value === "evolution" && typeof route.query.profile === "string" ? route.query.profile : undefined));
+const evoSkill = computed(() => (tab.value === "evolution" && typeof route.query.skill === "string" ? route.query.skill : undefined));
 const specName = computed(() => (tab.value === "agents" && typeof route.query.name === "string" ? route.query.name : null));
 const roleName = computed(() => (tab.value === "agents" && typeof route.query.role === "string" ? route.query.role : null));
 const skillName = computed(() => (tab.value === "skills" && typeof route.query.name === "string" ? route.query.name : null));
@@ -554,15 +558,35 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <button class="tab" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button class="tab on">评审</button>
+        <button v-if="owner" class="tab" @click="go({ tab: 'evolution' })">进化</button>
       </div>
     </template>
   </ReviewSettings>
+  <div v-else-if="tab === 'evolution'" class="evo-page">
+    <div class="head row wrap">
+      <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
+      <button class="tab" @click="go({ tab: 'skills' })">技能</button>
+      <button class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
+      <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
+      <button class="tab on">进化</button>
+    </div>
+    <div class="evo-body">
+      <h2>进化</h2>
+      <p class="muted">助手自己改了什么做法、各处的复盘提了什么改进，都在这一页：谁提的、改了什么、以后会有什么不同。已经生效的在撤回期内可以撤回，等你定的可以直接采纳或不要。</p>
+      <p v-if="evoProfile || evoSkill" class="row wrap small scope">
+        <span>只看{{ evoProfile ? ` ${evoProfile} ` : `技能 ${evoSkill} ` }}的</span>
+        <button class="btn ghost sm" @click="go({ tab: 'evolution' })">看全部</button>
+      </p>
+      <EvolutionFeed :profile="evoProfile" :skill="evoSkill" @changed="loadLists" />
+    </div>
+  </div>
   <div v-else-if="tab === 'mcp'">
     <div class="head row wrap">
       <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
       <button class="tab" @click="go({ tab: 'skills' })">技能</button>
       <button class="tab on">MCP 服务</button>
       <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
+      <button class="tab" @click="go({ tab: 'evolution' })">进化</button>
     </div>
     <McpServices :servers="mcpServers" :loading="loading" :error="mcpError" @changed="loadLists" @dirty="(on) => dirty = on" />
   </div>
@@ -573,6 +597,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <button class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
+        <button v-if="owner" class="tab" @click="go({ tab: 'evolution' })">进化</button>
       </div>
       <div class="find">
         <input v-model="query" class="input sm" type="search" :placeholder="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" :aria-label="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" />
@@ -880,6 +905,11 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
             <textarea v-else v-model="skillRaw" class="editor mono raw" spellcheck="false" :aria-label="`技能文件 ${skillPath}`" @input="dirty = true" />
           </div>
         </div>
+        <section v-if="owner" class="skill-evo">
+          <h3>最近的改动</h3>
+          <p class="muted small">谁改过这个技能、每次变了什么；点开看依据和完整对照，撤回期内可以撤回。</p>
+          <EvolutionFeed :key="skillName" :skill="skillName" short @changed="loadSkill" />
+        </section>
       </div>
     </main>
   </div>
@@ -887,6 +917,13 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
 
 <style scoped>
 .role-ai { margin-bottom: 20px; }
+.evo-body { max-width: 860px; margin: 0 auto; padding: 18px 16px 40px; display: grid; gap: 10px; min-width: 0; }
+.evo-body h2 { margin: 0; }
+.evo-body > p { margin: 0; }
+.evo-body .scope { gap: 8px; align-items: center; }
+.skill-evo { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 6px; min-width: 0; }
+.skill-evo h3 { margin: 0; font-size: 14px; }
+.skill-evo p { margin: 0; }
 .role-notice { color: var(--warn); margin: 6px 0; }
 .skill-workspace { display: grid; grid-template-columns: minmax(140px, 210px) minmax(0, 1fr); gap: 16px; }
 .file-tree { max-height: 560px; overflow: auto; border-right: 1px solid var(--line); padding-right: 8px; }

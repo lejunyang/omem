@@ -37,13 +37,16 @@ function looksForOwner(app: App, chat: MentionChat, m: LarkMessage, owner: strin
 /**
  * Queue the triage for the messages in a captured batch that look for the owner. Call after the
  * messages are stored (their lines are what the run cites). `owner`: the owner's id as the reading app sees it.
+ * `ahead`: the batch comes from the search for @s of the owner, which runs before the chats are read
+ * and does not go to the rules; the read of the chat itself brings the same messages again, to the
+ * rules too, and the run waits for that (mentions.ts) instead of starting on what a rule is about to take.
  */
-export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined) {
+export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined, opts: { ahead?: boolean } = {}) {
   if (!app.config.mentions.enabled || !owner) return null;
   // A group in a 关注 that may reply has its own handler, which sees these messages already.
   if (repliedByContext(app, chat.id)) return null;
   const picked = messages.filter((m) => looksForOwner(app, chat, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
-  return picked.length ? queueMentions(app, lark, chat, picked) : null;
+  return picked.length ? queueMentions(app, lark, chat, picked, opts) : null;
 }
 
 /** The stored messages with the chat line each one is (its citation). */

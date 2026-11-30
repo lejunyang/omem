@@ -445,7 +445,7 @@ describe("长任务跟进", () => {
       const ctx = turn(app, task);
       await submitSupervisorReport(app, ctx.run.id, { ...draftReport, brief: undefined, status: "drifting", actions: [action] });
     }
-    const notices = () => all<{ body: string }>(app.db, "select body from notifications where title='长任务跟进'");
+    const notices = () => all<{ body: string }>(app.db, "select body from notifications where title like '长任务「%'");
     expect(notices()).toHaveLength(0);
     app.config.notify.quietEnd = hour;
     flushSupervisorPush(app, task);

@@ -1,6 +1,6 @@
 # Wiki 生成时的检查与核对
 
-模型自动规划和写 Wiki，常见的错误本人没有时间逐页核对。这里把错误分成两类：能从数据确定的由宿主在写入时拦下，要读懂内容才能判断的交给一个不写页面的核对角色。最后一次生成只发一条消息，只列确实没解决的。
+模型自动规划和写 Wiki，常见的错误本人没有时间逐页核对。这里把错误分成两类：能从数据确定的由宿主在写入时拦下，要读懂内容才能判断的交给一个不写页面的核对角色。一次生成结束只在网页通知里留一条记录，不推送；查不清的点留在页面的未决问题里，不拿去问本人（第 5 节）。
 
 代码：`src/wiki/checks.ts`（宿主检查）、`src/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/agents/jobs.ts`）、`generateWiki` 的 `pages`（`src/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/agents/runs.ts`）。
 
@@ -18,14 +18,14 @@ flowchart TD
   C -- 没有问题或到第 3 轮 --> S[发布页面，写核对记录]
   S --> E{这次生成的写作都结束了？}
   E -- 有页没写成且只试过一次 --> W
-  E -- 是 --> N[一条通知：写了什么、自动修了几处、还剩什么]
+  E -- 是 --> N[网页通知里一条记录：写了什么、自动修了几处；不推送]
 ```
 
 - **草稿**：写作运行（`wiki-write`）里，提交的正是计划里那一页时，`write_page` 不落盘，把页面存进运行的 `draft`；同一运行里 `read_page` 读到的也是草稿。核对结束后 `writePage` 一次发布并提交 Git。其他页面、其他角色的写入照常直接保存（同样经过宿主检查）。
 - **核对**：在同一个运行里调 `wiki-checker`（`runRole` 的 `ownAI`：用这个角色在 Agent 页选的 AI，不跟写作这次运行的 `ai`，也不走任务选型）。任务里有草稿全文、宿主按引用摘出的原件行（约 14000 字以内）、可查的代码空间、相关空间的页面列表和标题相近的页面、写入时的提示、前几轮的问题和写作者的回复。它用 `submit_page_check` 交结构化结论：每条是原句、类型（cite / code / negative / duplicate / conflict / wording / length / other）、问题、依据、建议。
-- **来回**：有问题就把问题和上一版全文交回写作者（复用写作的后台会话），成立的改、不成立的写依据反驳；最多核对 3 轮（`CHECK_ROUNDS`），第 3 轮仍有的问题记为未解决，页面照常发布。核对角色出错或没交结论时记“没有核对完”，页面也发布。
+- **来回**：有问题就把问题和上一版全文交回写作者（复用写作的后台会话），成立的改、不成立的写依据反驳；最多核对 3 轮（`CHECK_ROUNDS`），第 3 轮仍有的问题记为未解决，页面照常发布。核对角色出错或结束时没交结论（多半是这一轮提前停了）属于系统自己的故障：同一轮再核一次（`CHECK_ATTEMPTS` = 2，第二次的任务开头说明上次没交结论）；仍没有结论就记“没有核对完”，页面照常发布，由夜间抽检优先再核（`auditCandidates` 把最近一次核对是 `unchecked` 的写作页排在最前，其余写作页仍不抽），不算本人的待办。
 - **核对记录**：kv `wiki-checks:<空间>/<路径>`，每页保留最近 10 次（状态、轮数、改正数、写入时被拦次数、补回入口数、未解决的问题、每轮结论）。`GET /api/wiki/:space/page/*` 的 `checks`，网页页面右栏“核对”。页面移动后按旧路径记的也能读到。
-- **一次生成**：规划的页面（规划运行 id 作生成 id）或 `generate_wiki` 的 `pages` 各记一条 kv `wiki-gen:<id>`。每个写作运行结束（完成、失败、取消）时 `settleWikiRun` 看这次生成是否都结束了：没写成的页（失败，或完成了但没有页面）且不是被取消的，再排一次写作（`WRITE_ATTEMPTS` = 2）；都结束后生成报告，写进规划运行的输出 `report`，发一条通知。单独排的写作运行（网页“新建页面”）当作只有一页的生成。
+- **一次生成**：规划的页面（规划运行 id 作生成 id）或 `generate_wiki` 的 `pages` 各记一条 kv `wiki-gen:<id>`。每个写作运行结束（完成、失败、取消）时 `settleWikiRun` 看这次生成是否都结束了：没写成的页（失败，或完成了但没有页面）且不是被取消的，再排一次写作（`WRITE_ATTEMPTS` = 2）；都结束后生成报告，写进规划运行的输出 `report`，在网页通知里留一条记录（见第 3 节“通知”）。单独排的写作运行（网页“新建页面”）当作只有一页的生成。
 
 ## 2. 八类问题由哪一层处理
 
@@ -47,7 +47,7 @@ flowchart TD
 | 问题 | 宿主（确定性） | 核对角色 | 角色说明与技能 |
 | --- | --- | --- | --- |
 | 9. 过程性和防御性语言（“本次整理”“经核对”“根据现有材料”；结论上堆“可能”“以实际为准”“建议进一步确认”） | 不做（不堆正则） | wording / hedge：逐条指出，`fix` 给改后的句子；只提整理过程、写给审稿人的话、退路、先立误解再推翻、冒号前的提示语、起手式这几类，不提小标题编号、“这意味着”、句子长短 | 技能 wiki-writing 第 5 条、“整理过程、防御性的话：改写对照”表和写完自查；写作角色同样要求。这些要点从开发用的表达检查技能里挑了对知识页面适用、配对复测站得住的几条，改写成针对 Wiki 的说法 |
-| 10. 没查清的写进页面、页尾“待确认”清单 | 存成页面的未决问题（`wiki_questions` 表，见第 5 节），不在正文里：`write_page` 的 `questions`、核对的 `unsure` 都进这张表；先由 Agent 查（`wiki-resolve`），查不清的才问本人，一次最多 5 个；旧页面的“还没查清”一节升级时迁出（第 6 节） | unsure：拿不准的段落和“待确认”小节建议从页面拿掉，`question` 写一句本人能直接回答的问题 | 写作、规划、技能第 4 条：拿不准的整句不写；Wiki 页面不留“待确认/还没查清”小节；案例页模板去掉“还没查清”。distiller、`_common.md` 的案例页、wiki-linter 同样用 `write_page` 的 `questions` |
+| 10. 没查清的写进页面、页尾“待确认”清单 | 存成页面的未决问题（`wiki_questions` 表，见第 5 节），不在正文里：`write_page` 的 `questions`、核对的 `unsure` 都进这张表；先由 Agent 查（`wiki-resolve`），查不到的留在页面的未决清单里，不问本人，用到时再确认；旧页面的“还没查清”一节升级时迁出（第 6 节） | unsure：拿不准的段落和“待确认”小节建议从页面拿掉，`question` 写一句有人答了就能补进页面的问题 | 写作、规划、技能第 4 条：拿不准的整句不写；Wiki 页面不留“待确认/还没查清”小节；案例页模板去掉“还没查清”。distiller、`_common.md` 的案例页、wiki-linter 同样用 `write_page` 的 `questions` |
 | 11. Wiki 被当成材料堆放处（四万字的流程页） | 超过 12000 字拒写；超过 6000 字的页面每轮核对由宿主自己加一条 length（不看核对角色怎么判），所以 6000 字以上的页面发布前一定被退回去拆，到最后一轮还超就进报告 | log：某天谁说了什么、沟通流水、临时安排、个人待办，能提炼就改成结论、不能就移出；length：一页回答几个问题时写清拆成哪几页 | 规划：只规划知识、一页一个问题；写作、技能第 8 条：知识和记录的区别 |
 | 12. mermaid 图画不出来 | `mermaidIssues`：在 Node 里用 mermaid 自己的解析器（`mermaid.parse`）检查每个 ```mermaid 块，语法不过拒写，返回第几张图、正文第几行、解析器的报错和常见改法。解析时 mermaid 要用 DOMPurify，Node 里没有 window，宿主给 DOMPurify 补上不做事的 `addHook` / `sanitize`（宿主别处不用 DOMPurify，只检查语法不渲染）；mermaid 加载失败时不检查，并告诉核对角色 | other：宿主没检查成时看图 | 技能写完自查最后一条 |
 
@@ -64,13 +64,13 @@ flowchart TD
 | 没写成的页面 | 再试 1 次 | `WRITE_ATTEMPTS` |
 | 首页丢入口 | 先退回，同一运行第二次自动补在页尾 | `write_page` |
 | 篇幅 | 超过 12000 字拒写；超过 6000 字每轮核对由宿主记一条 length，必须拆 | `HARD_LENGTH`、`SOFT_LENGTH` |
-| 拿不准的问题 | 存成页面的未决问题；先由 Agent 查（一次最多 20 个）；一次生成结束最多问本人 5 个（一张表单），其余留在清单；填了的补进页面 | `RESOLVE_LIMIT`、`ASK_LIMIT`、`wiki-questions` |
+| 拿不准的问题 | 存成页面的未决问题；先由 Agent 查（一次最多 20 个）；查不到的留在清单，不问本人；读到该页的 Agent 用到时确认并交回答案，上次没查到的隔 30 天再查 | `RESOLVE_LIMIT`、`RETRY_DAYS`、`READER_LIMIT`、`answer_wiki_question` |
 | 旧页面的“还没查清” | 升级后自动迁出一次，每批 200 页，可重入 | `MIGRATE_BATCH`、`queueMigration` |
 | 重新核对已有页面 | 本人点一次过 10 页，最多 50 页，不定时 | `RECHECK_BATCH`、`RECHECK_MAX` |
 | mermaid 语法 | 写入时用 mermaid 解析器检查，不过就拒写 | `mermaidIssues` |
 | 代码索引同步 | 写作前自动同步，最多等 10 分钟 | `refreshCodeIndexes` |
 | 核对角色的 AI | 角色 `wiki-checker` 的设置（Agent 页），最好选和写作不同的模型 | `config.agents.roles` |
-| 通知 | 有没解决的或没写成的：普通通知，标题写“N 条要你看”，每条一行加页面链接；都解决了：只在网页通知里（`silent`） | `deliverReport` |
+| 通知 | 默认只在网页通知里（`silent`），标题“Wiki「空间」写完了 N 页”；核对没完成、没写成、最后一轮才提的意见都只写在正文里。只有“同一句话连着两轮被核对判为事实问题（cite / code / negative / conflict）”才用 `later`（随当天不急的事一起发），标题“有 N 页的说法和原件对不上，写作没改掉”。正文里页面写成 `[[空间:路径|标题]]`，不出现工具名和 `#/wiki/…` | `deliverReport`、`standoffs`、`reportText` |
 
 ## 重点文档覆盖（2026-11-15）
 
@@ -94,7 +94,9 @@ flowchart TD
 - 代码索引只和本地检出的 HEAD 比，本地仓库本身没拉取最新提交的情况看不出来。
 - 没有用真实模型跑过核对角色（只用假 Agent 测了流程），过程性和防御性语言能挑出多少、会不会误伤原件给的条件没验证。
 - mermaid 只检查语法，能解析但渲染时出错的（极少）仍在网页上显示“这张图没画出来”。
-- 本人回答问题后补写的页面又是一次完整生成，会再发一条通知。
+- 未决问题有了答案后补写的页面又是一次完整生成，网页通知里会再多一条记录（不推送）。
+- 最后一轮核对才提出的问题没有机会交回写作者：在一个真实使用的库里，两周 231 次核对有 140 次以这种状态发布（多是每轮新提的引用和代码细节），只有 4 次是同一句话连着两轮没改掉。前者只留在核对记录里，没有后续动作。
+- 答案写回失败（写作两次都没写成）时问题停在 `answered`，下次重写这页时任务里仍会带上答案，但不会自动关掉。
 - `wiki-resolve` 直接改页面（`write_page` 不是草稿），只经过宿主检查，没有核对角色。
 - 迁移按页面 id 顺序走，迁移开始后新写的页面不会再被扫（新页面已经不写这一节）。
 - 重新核对只挑“没有核对记录”的页面；核对过的页面以后的再核对要用 `generate_wiki` 的 `pages`。
@@ -114,29 +116,35 @@ flowchart TD
 | `why` | 为什么拿不准（查过哪里、哪两份材料说法不同） |
 | `refs` | 相关引用，JSON 数组（`src:<id>#L起-L止`） |
 | `source` | `writer`（`write_page` 的 `questions`）、`checker`（核对的 `unsure`）、`migration`（旧页面迁出） |
-| `status` | `open` 还没人查 → `resolved`（Agent 查清并写进页面）或 `needs-owner`（只有本人能定）→ `asked`（放进给本人的表单）→ `answered`（正在写回页面）→ `resolved`；`dropped` 本人说不用管；`lapsed` 无阅读的旧问题不再追，可重开 |
-| `importance` | 1–3，Agent 判断，3 是不定就会误导读者；问本人时先问高的 |
-| `answer`、`note` | 本人的回答；Agent 查过哪里、写进了哪一段或为什么定不了 |
-| `ask_id`、`run_id` | 问本人的那张表单；记下它的运行 |
+| `status` | `open` 还没人查 → `resolved`（Agent 查清并写进页面）或 `needs-owner`（查过，材料里没有答案，要有人确认；名字沿用旧的）→ `answered`（有了答案，正在写回页面）→ `resolved`；`dropped` 本人说不用管；`lapsed` 无阅读的旧问题不再追，可重开；`asked` 是以前放进给本人表单时的状态，现在不再产生 |
+| `importance` | 1–3，Agent 判断，3 是不定就会误导读者；读页面时先列高的 |
+| `answer`、`note` | 答案；Agent 查过哪里、写进了哪一段、缺什么、该问谁，或答案从哪来 |
+| `ask_id`、`run_id` | 以前问本人的那张表单（不再写）；记下它的运行 |
 | `created_at`、`updated_at` | |
 
 同一页同样文字、还没解决的问题只记一条（重写、重试、迁移重跑都不会重复）。
 
-**处理顺序**：
-1. 写作运行发布页面时，草稿上的 `questions` 和核对提的 `unsure` 进表（`open`）。写作运行开始时，这页已挂着的问题列进任务，写作者先查，查清了写进页面并用 `settle_wiki_question` 关掉。
-2. 一次生成的写作都结束后，这次新记下、还没人查的问题（最多 `RESOLVE_LIMIT` = 20 个）交给一次 `wiki-resolve` 运行（角色 wiki-writer）：读代码和原件，查清了写进页面、标 `resolved`，查不清的标 `needs-owner` 并给出 `importance`；没处理的一律算 `needs-owner`。
-3. 然后发那一条通知：写着“自己查清了几个”，`needs-owner` 里最重要的 `ASK_LIMIT` = 5 个合成一张表单（状态 `asked`），其余写一句“另有 N 个留在清单里”，不推给本人。
-4. 本人在表单或清单里回答后（`writeAnswers`）：问题改 `answered`，按页面排写作运行（`generate_wiki` 的 `pages`，运行带 `questionIds`），页面发布时这些问题改 `resolved`。表单里留空的回到 `needs-owner`。
+**处理顺序**（2026-12 起不再问本人）：
+1. 写作运行发布页面时，草稿上的 `questions` 和核对提的 `unsure` 进表（`open`）。写作运行开始时，这页已挂着的问题（`open`、`needs-owner`、`answered`）列进任务，写作者当成这次要查的点，查清了写进页面并用 `settle_wiki_question` 关掉。
+2. 一次生成的写作都结束后，这次新记下、还没人查的问题（最多 `RESOLVE_LIMIT` = 20 个）交给一次 `wiki-resolve` 运行（角色 wiki-writer）：读代码和原件，查清了写进页面、标 `resolved`，材料里查不到的标 `needs-owner`，`note` 写查过哪里、缺什么、该问谁；没处理的一律算 `needs-owner`。
+3. 然后是那条网页通知里的记录：写着“自己查清了几个”“有几个点没查清，留在未决问题清单里”。不建 ask，不发卡片，不进每日卡片和“等你处理”。
+4. 之后靠三条路收尾：
+   - **用到时确认**：`read_page` 在页面最后列出这页的未决问题（`readerNote`，最多 `READER_LIMIT` = 8 条，重要的在前；回放不列）。能交答案的运行（有 `answer_wiki_question` 且能写这个空间，主助手经 `group:wiki` 得到）带 id 和做法；自己改页面的角色（有 `write_page` 和 `settle_wiki_question`：wiki-writer、wiki-linter、distiller）提示写进页面后 settle；只读的运行（访客）只看到问题和“明说还没确认”，没有 id，也没有任何写入工具。主助手的说明（`roles/assistant.md`“Wiki 页面上没查清的点”）要求：用到的结论落在其中一点上就明说没确认；要紧就在当前对话里问正在说话的人，或指出该找谁；拿到答案用 `answer_wiki_question(id, answer, from)` 交回。
+   - **新材料**：重写该页时任务里带着旧问题；引用的原件变化后的检查（wiki-linter）和整批提炼（distiller）读到页面时也看得到，能答就写进页面并 settle；夜间调查除了 `open` 的，还会把 `needs-owner` 里 `updated_at` 早于 `RETRY_DAYS` = 30 天、页面近 30 天仍被读到的再查一遍（查完仍没有答案就把 `updated_at` 推到现在，下次再隔 30 天）。
+   - **本人主动**：网页清单里对 `open` / `needs-owner` 的问题点“我知道答案”写答案，或“不用管”。
+5. 有了答案（`writeAnswers`，网页接口和 `answer_wiki_question` 共用）：问题改 `answered`，`note` 记答案从哪来，按页面排写作运行（`generate_wiki` 的 `pages`，运行带 `questionIds`），页面发布时这些问题改 `resolved`。
 
-**网页**：有写 Wiki 权限的人在页面右栏看到“未决问题 N”和前几条，左侧目录上方有“N 个未决问题”，点开是按页面分组的清单：每条的状态、为什么拿不准、引用；要本人定的可以直接写答案“补进页面”或“不用管”；“让助手先查一遍”（排一次 `wiki-resolve`，最多 20 个）；“重新核对已有页面（10 页）”。只读的人页面接口里没有 `questions`，清单接口 403。接口：`GET /api/wiki/:space/questions`、`POST …/questions/:id/answer`、`…/questions/:id/drop`、`…/questions/resolve`、`POST /api/wiki/:space/recheck`（都要 `wiki.write`）。
+**存量**：以前每个空间每晚一张的 `wiki-questions` 表单不再产生。启动时 `retireQuestionAsks` 把还开着的这类 ask 关掉（`lapseAsk`，卡片不再接受提交），卡片里的问题若表里已经没有先补回，状态 `asked` 的问题全部改回 `needs-owner`；可重入，清完后不再做事。`wiki-questions` 的回答处理器保留，只为还没升级的设备同步过来的旧卡片。
+
+**网页**：有写 Wiki 权限的人在页面右栏看到“未决问题 N”和前几条，左侧目录上方有“N 个未决问题”，点开是按页面分组的清单：每条的状态（还没查 / 查过，材料里没有 / 正在写回页面）、为什么拿不准、引用；还没解决的都可以点“我知道答案”写答案“补进页面”或“不用管”；“让助手先查一遍”（排一次 `wiki-resolve`，最多 20 个）；“重新核对已有页面（10 页）”。只读的人页面接口里没有 `questions`，清单接口 403。接口：`GET /api/wiki/:space/questions`、`POST …/questions/:id/answer`、`…/questions/:id/drop`、`…/questions/resolve`、`POST /api/wiki/:space/recheck`（都要 `wiki.write`）。
 
 ### 夜间处理积压与过期
 
-`wiki.questions.nightly` 默认 20，`expireDays` 默认 45。`nightlyQuestionCandidates` 按页面近 30 天 `page_reads` 的累计阅读次数降序，再按 importance 和创建时间选全局预算；回答或办事的运行才记阅读，网页打开和整理不记。没有阅读的页面只在预算剩余时入选；已有 queued/running 调查或当夜已标记处理的空间跳过。
+`wiki.questions.nightly` 默认 20，`expireDays` 默认 45。`nightlyQuestionCandidates` 按页面近 30 天 `page_reads` 的累计阅读次数降序，再按“还没查过的在前”、importance 和创建时间选全局预算；候选是 `open` 的，加上 `needs-owner` 里超过 30 天没再看、页面近 30 天有阅读的；回答或办事的运行才记阅读，网页打开和整理不记。没有阅读的页面只在预算剩余时入选；已有 queued/running 调查或当夜已标记处理的空间跳过。
 
 `lapseQuestions` 把超过 expireDays、页面在这段时间没有阅读的 open 问题标成 lapsed，note 写“这页 N 天没有被读到，问题不再追”。默认清单和未决数排除 lapsed；网页可筛选已过期、重新打开，逐条显示页面近 30 天阅读次数，接口 `POST …/questions/:id/reopen` 要 wiki.write。
 
-定时任务 `wiki-resolve`（每天 05:40，默认开）调 `resolveNightly`：先过期，再把当晚选出的问题按空间分组，每个空间排一个 `wiki-resolve` 运行（`queueResolve` 的 `ids` 和 `nightly`，运行的 input 记当晚的日期）。调查查不清的问题变成“要本人定”，留在未决清单里，不另发通知。积压很大时就是每晚 `nightly` 个地消化，读得多的页面先轮到。
+定时任务 `wiki-resolve`（每天 05:40，默认开）调 `resolveNightly`：先过期，再把当晚选出的问题按空间分组，每个空间排一个 `wiki-resolve` 运行（`queueResolve` 的 `ids` 和 `nightly`，运行的 input 记当晚的日期）。调查查不到的问题标成 `needs-owner`（网页上显示“查过，材料里没有”），留在未决清单里，不发通知也不问本人。积压很大时就是每晚 `nightly` 个地消化，读得多的页面先轮到。
 
 ## 6. 存量迁移与重新核对
 
@@ -148,7 +156,7 @@ flowchart TD
 - 可重入：先写问题再改页面（中途停下，重跑时同样的问题不会重复），按页面 id 顺序每次 `MIGRATE_BATCH` = 200 页，进度（看了多少页、移出多少页、多少问题、停在哪一页）记在 kv，下一批自己排成新的运行；重启后从停下的地方接着走。网页清单上显示“升级时从 N 页移出了旧的‘还没查清’一节，变成 M 个问题”。
 - 不做：正文中间的过程性、防御性语言不自动改，等页面下次被写作或重新核对时由核对角色处理。
 
-**重新核对已有页面**（`recheckPages`）：每次挑本空间里没有核对记录的页面（不含目录页），最久没改的先，默认 10 页（`RECHECK_BATCH`），一次最多 50 页（`RECHECK_MAX`），同一页已经在写的不重复排；交给写作运行，要求“去掉整理过程和退路、流水记录提炼或移出、拿不准的交成 questions、超长的拆开，事实、引用和结构不动”，再经核对角色。这一批算一次生成，照常只发一条通知。入口：清单里的按钮、`POST /api/wiki/:space/recheck`。不自动定时跑，预算由本人点几次决定。
+**重新核对已有页面**（`recheckPages`）：每次挑本空间里没有核对记录的页面（不含目录页），最久没改的先，默认 10 页（`RECHECK_BATCH`），一次最多 50 页（`RECHECK_MAX`），同一页已经在写的不重复排；交给写作运行，要求“去掉整理过程和退路、流水记录提炼或移出、拿不准的交成 questions、超长的拆开，事实、引用和结构不动”，再经核对角色。这一批算一次生成，照常在网页通知里留一条记录。入口：清单里的按钮、`POST /api/wiki/:space/recheck`。不自动定时跑，预算由本人点几次决定。
 
 ## 7. 本人指正与同类排查（11-15）
 

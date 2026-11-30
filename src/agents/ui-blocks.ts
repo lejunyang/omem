@@ -162,6 +162,12 @@ export type AskUi = {
   body?: string;
   /** Pages to open, as buttons under the content (the full design, the item's flow). */
   links?: { text: string; url: string }[];
+  /**
+   * The host's own cards: buttons beside the answer that do something else (pause the long task the question
+   * belongs to). The channel carries out `action` and the question stays open (channels/lark-actions.ts); they
+   * are kept out of the form that answers.
+   */
+  actions?: { text: string; action: string }[];
 };
 export type Tone = "info" | "success" | "warning" | "danger" | "neutral";
 export type CardHead = { title?: string; subtitle?: string; tag?: { text: string; tone: Tone } };

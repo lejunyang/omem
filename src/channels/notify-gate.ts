@@ -60,6 +60,15 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
   if (n.askId || n.urgency === "urgent") return false;
   let handled = false;
   if (n.agentInitiated) {
+    // What a patrol read in the owner's own working session with the assistant, or in a bot's receipts
+    // for that work, the owner has in front of them: read status in Feishu says nothing about that.
+    const { ownerAlreadyThere } = await import("../agents/owner-now.ts");
+    const there = ownerAlreadyThere(app, n);
+    if (there) {
+      markQuiet(app, n.id, there);
+      markReadIds(app, [n.id]);
+      return true;
+    }
     const { ownerKnowsBackgroundNotification } = await import("./owner-notification-knowledge.ts");
     handled = await ownerKnowsBackgroundNotification(app, n).catch(() => false);
   } else if (app.config.notify.onlyUnread && n.sourceRefs?.length) {

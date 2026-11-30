@@ -170,7 +170,7 @@ export function claimByEmail(app: App, p: { channel: string; label: string }, wh
       p.channel,
     );
     if (rows.length === 1) {
-      notify(app, { title: "预建的账号已认领", body: `${who.name}（${email}）用${p.label}来了，已对应到账号 ${userName(app, rows[0].id)}（${rows[0].id}）。`, link: "#/settings?tab=members", urgency: "normal" });
+      notify(app, { title: "预建的账号已认领", body: `${who.name}（${email}）用${p.label}来了，已对应到账号 ${userName(app, rows[0].id)}（${rows[0].id}）。`, link: "#/settings?tab=members", urgency: "later" });
       return rows[0].id;
     }
     if (rows.length > 1) {

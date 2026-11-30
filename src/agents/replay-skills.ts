@@ -8,7 +8,7 @@ import { similarity } from "../memory/quality.ts";
 import { embedQuery } from "../search/embeddings.ts";
 import { applyProposal, rejectProposal, proposalContent } from "./proposals.ts";
 import { loadRole } from "./runner.ts";
-import { listAgentSpecs, listSkills, setSkillStatus, skillHeld } from "./specs.ts";
+import { findSkill, listAgentSpecs, listSkills, setSkillStatus, skillEditedByOwner, skillHeld } from "./specs.ts";
 
 export type SkillCandidate = { id: string; name: string; description: string; text: string; owners: string[] };
 
@@ -93,6 +93,8 @@ export function decideSkill(app: App, id: string, replayId: string, markAdopted:
   const { wins, losses } = skillTally(app, id);
   const threshold = app.config.replay.skills.adoptAfter;
   if (threshold > 0 && wins >= threshold && wins > losses) {
+    // A proposal's whole new text for a skill the owner wrote or edited: its wins are shown, the owner decides.
+    if (id.startsWith("proposal:") && findSkill(app, candidate.name) && skillEditedByOwner(app, candidate.name)) return;
     try {
       if (id.startsWith("skill:")) setSkillStatus(app, candidate.name, "active", "agent");
       else applyProposal(app, id.slice(9), `replay:${replayId}`);

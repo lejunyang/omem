@@ -32,8 +32,13 @@ const PER_DAY = 8;
 const lane = (id: string) => `listen-assist:${id}`;
 const key = (id: string) => `listen_assist:${id}`;
 
-/** What the run may not use: no coding, posting, rules or watches of its own, and no notifications (the host keeps what it hands in). */
-export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "lark_write", "lark_invite", "run_agent", "notify", ...(mode === "suggest" ? ["metric_define", "metric_record"] : [])];
+/**
+ * What the run may not use: no coding, posting, rules or watches of its own, no notifications (the host
+ * keeps what it hands in), and no new metrics: what a look counted along the way (how many of a task's
+ * steps are left, one trial's figure) is not a metric (data/metrics.ts METRIC_BAR). A metric comes from an
+ * observation plan or from the owner asking for the data.
+ */
+export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "lark_write", "lark_invite", "run_agent", "notify", "metric_define", ...(mode === "suggest" ? ["metric_record"] : [])];
 
 /** The latest change on the line or under it, as the item's own `updated_at` does not move when a work item does. */
 function lastMoved(app: App, item: Item) {
@@ -182,7 +187,7 @@ export async function lineStateTask(app: App, c: ListenContext, item: Item, mode
     "1. now：一句“截至今天……”，120 字以内，说到哪了、卡在哪、离截止还有多远。只写有依据的事实。",
     "2. people：这条线上的人和各自做什么（负责后端、提需求、测试、评审……），最多 8 个，不写本人。",
     "3. weeks：本周·至今N天、上周、2周前、3周前，每周一句；那周没动静写“暂无进展”。",
-    `4. next：最多三条具体的下一步，每条写清做什么、为什么现在做（why）、依据（refs：原件引用、事项 id、阶段、指标），kind 选 read / test / code / ask / data。本人会在每天早上的“今天”卡片上点“就这么做”或“不用”，点了就有助手去做，所以要能直接动手，不写“关注一下”“推进一下”。`,
+    `4. next：最多三条具体的下一步，每条写清做什么、为什么现在做（why）、依据（refs：原件引用、事项 id、阶段、指标），kind 选 read / test / code / ask / data。要能直接动手，不写“关注一下”“推进一下”。${mode === "act" ? "只读、可撤回、不花额外预算的步骤（读材料、跑只读的测试、看数据、起草要问的话）宿主会直接安排助手去做，不问本人；要本人点头的（追加预算、推送、对外发消息、改线上、任何不可逆的动作）另外填 ask：用一句大白话问本人，不带提交号、分支名、工具名。code 一律先问本人，也填 ask。本人只在早上的卡片上看到 ask 这一句，所以一句话要说清做什么、要他同意什么。" : "这条线设的是只建议不动手：每条都等本人定，尽量给每条填 ask（一句大白话问本人）。"}没有值得做的就不写，不凑数。`,
     [
       "5. phase（可选，没把握就不填）：这条线到了哪一段。只按材料里的事实判断：群里或需求系统里写了“已发布”“已全量”“上线完成”，流程走完了，下面的工作项都结了，本人说过做完了。",
       `   - ${watching ? "还在观察：不用填；观察期里又出了要返工的大问题、回滚了，才填 active" : "还在做：不用填"}；`,
@@ -191,7 +196,7 @@ export async function lineStateTask(app: App, c: ListenContext, item: Item, mode
       "   - reason 一句话写依据，confidence 写 0 到 1 的把握。宿主只在把握够的时候动：进入观察要 0.6 以上，结束要 0.8 以上、有依据、线下也没有没结的事；拿不准时宿主会问本人一次。",
     ].join("\n"),
     mode === "act"
-      ? "交之前，能只读完成的先做：用 upsert_item 的 materials_add 把找到的材料挂上，按 observation-plan 写观测计划并用 metric_define 定义指标、metric_record 记下基线。改代码、发消息、改事项状态都只作为下一步提出来。"
+      ? "交之前，能只读完成的先做：用 upsert_item 的 materials_add 把找到的材料挂上，已有的指标用 metric_record 记下新取到的数。这里不新建指标：一件事做到第几步、一次试验量出来的值写进现状或下一步里；这条线确实缺上线后要长期看的业务数字时，提一条 data 的下一步（按 observation-plan 写观测计划）。改代码、发消息、改事项状态都只作为下一步提出来。"
       : "只看不动手：要做的都写成下一步。",
     "不要用 notify，也不要在群里说话：宿主会把你交的放到工作页和每天的卡片上。和上次写的现状比没有新东西、下一步也一样时，调用 stay_quiet。",
   ].filter((x) => x !== "").join("\n");

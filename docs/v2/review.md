@@ -417,3 +417,22 @@ create table item_materials (
 - **编码前先找能复用的**：简报可带最多 20 条 `reuse`，每条有做什么、位置，可补用法和差距。宿主完整保存，计入摘要，把“可以直接用的已有实现”交给编码、方案与评审，网页概览可展开查看；精简评审核对是否用上或是否说明另写的理由。
 
 历史统计的查询计划原先全扫 review_findings；新增 runs_code_history（code 运行的空间和时间）后，经 runs_code_history → reviews_run → review_findings_review 查询，不扫描评审及问题全表。
+
+## 评审别人的分支、结论卡片的内容（2026-12-01）
+
+本人替同事评审合并请求时，评审结束后发来一张“按评审修改 / 先不改”的卡片，卡片上还列着改了多少行、检查通过、一大段结论和带完整路径的问题表。分两件事改：
+
+**别人的分支只出结论。**
+
+- **怎么判定**：`CodeInput.othersWork`。发起的人说明（`review_branch` 的 `author: "me" | "others"`，`POST /api/review-branch` 的 `othersWork`）；没说明时检出后看分支自己的提交（`base..tip`，不算合并提交）：仓库配了 `user.email` 而没有一个提交是这个邮箱的，记 `output.othersWork = true`。没配邮箱、分支上没有提交时判断不了，按自己的分支处理。复审沿用上一次的。判定只看这两样，不看流程名、群名或标题。
+- **结束时**：不建 `review-done` 提问。结论写在 `output.reviewConclusion`（`title`、`approved`、`others`、`summary` 原文和排好的 `text`、各级别问题数 `counts`、要改的问题 `findings`（按严重程度排，带 `file` / `line`）、`failedChecks`、`gaps`、`rereview`），自己分支的评审和交办的评审也写这一份。发给本人的是一条普通通知；评审是对话里的助手发起的（有 `codeChain`，助手会在对话里转述），或事项的流程有跟着编码工作走的阶段（`by` / `done` 的 `object` 是 `code-work`，由阶段卡片呈现）时，这条通知只留在网页上（`urgency: silent`）。
+- **不会改别人的分支**：`startFix` 对这种评审一律拒绝（卡片、`continue_code_run` 带 `fix` 或 `task`），只有本人在评审页上选问题点“开始修改”（`POST /api/runs/:id/fix`，`ownHand`）才在这条分支上交办。交办列表上这类评审的状态写“N 个问题给作者”，阶段的 key（`findings` / `review-open` / `review-ok`）不变。
+
+**结论卡片只放做决定要用的。**（`reviewDigest`、`askDone`，自己分支和交办的评审同样）
+
+- 不写改动规模和“检查通过”；检查没通过才写，写是哪条命令、退出码多少。
+- 结论由评审负责人按“第一行一句话结果 + 最多四条一句话要点”写（`roles/review-lead.md`、`rule_review.summary` 的说明），提到合并请求、工单时材料里有链接就写成 Markdown 链接。宿主只排版和兜底截断（`conclusionText`：第一句最多 160 字、每条要点 120 字、最多 4 条；没按格式写的一整段截到 240 字），不拆句子、不认编号格式。
+- 问题表只列最严重的 5 个，三列（序号、级别、一句话），不带文件路径；其余和位置在网页上。
+- 需求拆分只在有没实现或部分实现的点时出现，写出是哪几点。
+- 复审的第一行在别人的分支上写“作者已修 N”，免得读成这里改了代码。
+

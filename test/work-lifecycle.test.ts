@@ -138,7 +138,7 @@ describe("工作线：观察期满", () => {
     upsertItem(app, req.id, { status: "done" }, "user");
     // An old next step nobody answered does not hold it.
     const r = running(app, { lineState: line.id });
-    submitLineState(app, r.id, { now: "截至今天，已上线", next: [{ text: "看上线后的退款失败数", why: "", refs: [], kind: "data" }] });
+    submitLineState(app, r.id, { now: "截至今天，已上线", next: [{ text: "改上线后的退款失败提示", why: "", refs: [], kind: "code" }] });
     age(app, [line.id, req.id], 20);
     watched(app, line.id, 15);
     const out = lineLifecycleDue(app);

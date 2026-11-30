@@ -27,7 +27,8 @@ export const forOwner = (text: string) => text.split("\n").filter((l) => !l.star
  * whose checked answers are kept as `value`, and display components to look at while answering.
  */
 export type AskKind = "question" | "suggestion" | "approval";
-export type AskOption = { label: string; message?: string };
+/** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
+export type AskOption = { label: string; message?: string; style?: "default" };
 export type Ask = {
   stageCard?: import("../flows/stage-card.ts").StageCard;
   id: string;
@@ -64,6 +65,8 @@ export type Ask = {
   toName: string | null;
   /** Why it lapsed without an answer (ask-expiry.ts: the owner went on, its work or item ended, left too long, withdrawn). */
   lapsed?: string | null;
+  /** What its closed card says in place of “已失效”, when lapsing is not a loss (a change that stays: “已保留”). */
+  lapsedAs?: string | null;
 };
 
 type Row = {
@@ -93,7 +96,7 @@ type Row = {
 };
 
 export function toAsk(r: Row, requester?: string): Ask {
-  const context = JSON.parse(r.context ?? "{}") as { operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; handler?: string; stageCard?: Ask["stageCard"] };
+  const context = JSON.parse(r.context ?? "{}") as { operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
   // A delegated approver sees the decision, not data returned using the requester's privileges.
   const hidePayload = context.operationApproval && context.askedBy !== r.user_id && requester !== context.askedBy;
   return {
@@ -125,6 +128,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     askedBy: context.askedBy ?? null,
     toName: context.supervisorTaskId || (context.codeQuestionWorkId && r.answered_by !== "code-owner") ? "助手" : context.toName ?? null,
     lapsed: context.lapsed ?? null,
+    ...(context.lapsedAs ? { lapsedAs: context.lapsedAs } : {}),
   };
 }
 
@@ -173,7 +177,7 @@ export function createAsk(
 ): Ask {
   const id = newId("ask");
   const kind = input.kind ?? "question";
-  const options = (input.options ?? []).filter((o) => o.label.trim()).slice(0, 6).map((o) => ({ label: o.label.trim().slice(0, 40), ...(o.message?.trim() ? { message: o.message.trim().slice(0, 2000) } : {}) }));
+  const options = (input.options ?? []).filter((o) => o.label.trim()).slice(0, 6).map((o) => ({ label: o.label.trim().slice(0, 40), ...(o.message?.trim() ? { message: o.message.trim().slice(0, 2000) } : {}), ...(o.style === "default" ? { style: o.style } : {}) }));
   // An agent's newer suggestions replace its older ones in the same conversation.
   const conversationId = input.conversationId !== undefined ? input.conversationId : conversationOfRun(app, input.runId);
   if (kind === "suggestion" && conversationId) cancelOpen(app, conversationId, "suggestion");
@@ -199,8 +203,35 @@ export function createAsk(
   app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
   nudgePlugin(app, ask.conversationId);
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
-  if (kind !== "suggestion" && !input.context?.afterReply) void show(app, ask);
+  // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
+  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held) void show(app, ask);
   return ask;
+}
+
+/**
+ * A card held back when it was asked (`context.held`: whoever is acting on the same thing may settle
+ * it first, and a card sent only to be withdrawn a minute later is noise) goes out now, if it still
+ * waits. False when it was settled meanwhile or was never held.
+ */
+export async function releaseAsk(app: App, id: string): Promise<boolean> {
+  const changed = run(app.db, "update asks set context = json_remove(context, '$.held') where id = ? and status = 'pending' and json_extract(context, '$.held') is not null", id).changes;
+  if (!changed) return false;
+  await show(app, getAsk(app, id));
+  return true;
+}
+
+/** The pending asks still held back (releaseAsk), oldest first: whoever held them decides when they go out. */
+export function heldAsks(app: App): (Ask & { held: string })[] {
+  return all<Row>(app.db, "select * from asks where status = 'pending' and json_extract(context, '$.held') is not null order by created_at").map((r) => ({ ...toAsk(r), held: String(JSON.parse(r.context ?? "{}").held) }));
+}
+
+/**
+ * What became of an ask after it was answered or closed — its handler finished (“已推送到 feature/x”):
+ * kept on it and shown on its card, in place of a separate message saying the same.
+ */
+export function setAskResult(app: App, id: string, result: string) {
+  const changed = run(app.db, "update asks set result = ? where id = ? and status != 'pending'", truncate(result, 4000), id).changes;
+  if (changed) closed(app, getAsk(app, id));
 }
 
 /** Return still-unanswered worker questions to their original conversations on opt-out. */
@@ -362,12 +393,12 @@ export function cancelAsk(app: App, id: string, result?: string) {
 /**
  * An open ask nobody is going to answer any more (ask-expiry.ts): closed with the reason, so the web
  * stops listing it and its Feishu card turns into a lapsed record without buttons. False when it was
- * no longer open.
+ * no longer open. `as`: the word its card carries in place of “已失效” (Ask.lapsedAs).
  */
-export function lapseAsk(app: App, id: string, reason: string) {
+export function lapseAsk(app: App, id: string, reason: string, as?: string) {
   const r = one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
   if (!r) return false;
-  const changed = run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?) where id = ? and status = 'pending'", now(), reason, id).changes;
+  const changed = run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?, '$.lapsedAs', ?) where id = ? and status = 'pending'", now(), reason, as ?? null, id).changes;
   if (!changed) return false;
   const ask = getAsk(app, id);
   if (JSON.parse(r.context ?? "{}").codeQuestionWorkId) {
@@ -613,6 +644,20 @@ export function describeAnswer(a: Ask): string {
   return `${who}回答了「${truncate(a.question, 80)}」：${a.answer ?? "（空）"}`;
 }
 
+/** An answer as a person reads it in a notification: what was said and what came of it, without the tool's name or the structured value an agent gets (`describeAnswer`). */
+function answerInWords(a: Ask): string {
+  const q = `问的是「${truncate(a.question.trim(), 200)}」`;
+  if (a.kind === "approval") {
+    const note = a.answer ? `${a.approved ? "附言" : "理由"}：${a.answer}` : "";
+    const result = a.approved && a.result ? `结果：${truncate(forOwner(a.result), 600)}` : "";
+    return [`${q}，${a.approved ? "已批准" : "没有批准"}。`, note, result].filter(Boolean).join("\n");
+  }
+  return `${q}\n回答：${a.answer?.trim() || "（空）"}`;
+}
+
+/** What an answered question's card says when the task that asked has ended and cannot pick the answer up. */
+const DEAD_END = "回答记下了。提问的任务已经结束，需要接着做时在对话里说一声。";
+
 /** An answer nobody waited for: a message in the conversation, so the next turn has it. */
 async function deliverAnswer(app: App, ask: Ask) {
   if (ask.answeredBy === "supervisor" && ask.runId) {
@@ -652,7 +697,24 @@ async function deliverAnswer(app: App, ask: Ask) {
       return;
     }
     const { notify } = await import("../core/notify.ts");
-    notify(app, { userId: ask.askedBy ?? ask.userId, title: "已记下你的回答", body: `${describeAnswer(ask)}\n提问的任务已经结束；需要接着做时在对话里说一声。`, link: ask.runId ? `#/runs/${ask.runId}` : null });
+    const to = ask.askedBy ?? ask.userId;
+    // Whoever answered just did so on the question's own card (or page): what came of it is written
+    // there, and the notification is only a record on the web. Someone else's answer is news to the asker.
+    const own = to === ask.userId && (!ask.answeredBy || ask.answeredBy === ask.userId);
+    if (own && !ask.result) {
+      run(app.db, "update asks set result = ? where id = ? and result is null", DEAD_END, ask.id);
+      closed(app, getAsk(app, ask.id));
+    }
+    const { findUser, nameForOthers } = await import("../core/users.ts");
+    const who = ask.answeredBy && findUser(app, ask.answeredBy) ? nameForOthers(app, ask.answeredBy) : ask.toName ?? nameForOthers(app, ask.userId);
+    const did = ask.kind === "approval" ? (ask.approved ? "批准了" : "没有批准") : "回答了";
+    notify(app, {
+      userId: to,
+      title: own ? "已记下你的回答" : `${who} ${did}「${truncate(ask.question.trim().split("\n")[0], 40)}」`,
+      body: `${answerInWords(ask)}\n\n提问的任务已经结束；需要接着做时在对话里说一声。`,
+      link: ask.runId ? `#/runs/${ask.runId}` : null,
+      ...(own ? { urgency: "silent" as const } : {}),
+    });
     return;
   }
   const { receive } = await import("./inbox.ts");

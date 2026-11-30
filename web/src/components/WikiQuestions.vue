@@ -8,7 +8,10 @@ import VirtualList from "./VirtualList.vue";
 import Icon from "./Icon.vue";
 import Skeleton from "./Skeleton.vue";
 
-/** Open questions of a space's pages (src/wiki/questions.ts): what writers were not sure of, kept out of the pages. */
+/**
+ * Open questions of a space's pages (src/wiki/questions.ts): what writers were not sure of, kept out of
+ * the pages. Nothing here is pushed to the owner; this list is where they come to look, answer or drop one.
+ */
 export type WikiQuestion = {
   id: string;
   page: string;
@@ -36,7 +39,10 @@ const loading = ref(true);
 const filter = ref<"unsettled" | "lapsed">("unsettled");
 let loadSeq = 0;
 const drafts = ref<Record<string, string>>({});
-const STATUS: Record<WikiQuestion["status"], string> = { open: "还没人查", "needs-owner": "要你定", asked: "已经问你", answered: "正在写回页面", resolved: "已解决", dropped: "不用管", lapsed: "已过期" };
+/** The question whose answer box is open: the list is long, so each shows one only when asked for. */
+const answering = ref<string | null>(null);
+const STATUS: Record<WikiQuestion["status"], string> = { open: "还没查", "needs-owner": "查过，材料里没有", asked: "查过，材料里没有", answered: "正在写回页面", resolved: "已解决", dropped: "不用管", lapsed: "已过期" };
+const answerable = (q: WikiQuestion) => q.status === "open" || q.status === "needs-owner" || q.status === "asked";
 
 async function load() {
   const seq = ++loadSeq;
@@ -83,6 +89,7 @@ async function answer(q: WikiQuestion) {
   await post(`/api/wiki/${props.space}/questions/${q.id}/answer`, { answer: text });
   toast("已交给写作者写回页面");
   delete drafts.value[q.id];
+  answering.value = null;
   await load();
 }
 async function drop(q: WikiQuestion) {
@@ -109,13 +116,13 @@ async function recheck() {
     <div class="modal wide">
       <header class="row">
         <strong class="nowrap">未决问题</strong>
-        <span class="muted small">写作时拿不准、没写进页面的点，读者看不到</span>
         <span class="spacer" />
         <button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button>
       </header>
+      <p class="muted small lead">写作时拿不准、没写进页面的点。不会来问你：助手用到时再确认，你知道答案也可以直接写。</p>
       <UiSegmented v-model="filter" aria-label="问题状态" :options="[{ value: 'unsettled', label: '未决问题' }, { value: 'lapsed', label: '已过期' }]" />
       <div v-if="filter === 'unsettled'" class="row wrap actions">
-        <span class="small">要你定 {{ counts.owner }} 个 · 还没人查 {{ counts.open }} 个</span>
+        <span class="small">查过、材料里没有 {{ counts.owner }} 个 · 还没查 {{ counts.open }} 个</span>
         <span class="spacer" />
         <button class="btn ghost sm" :disabled="!counts.open || !!resolving" @click="resolve"><Icon name="search" :size="14" />{{ resolving ? "助手正在查" : "让助手先查一遍（最多 20 个）" }}</button>
         <button class="btn ghost sm" title="把没核对过的页面按现在的写法要求过一遍，一次 10 页" @click="recheck"><Icon name="refresh" :size="14" />重新核对已有页面（10 页）</button>
@@ -144,12 +151,14 @@ async function recheck() {
             <div v-if="q.why" class="muted small">为什么拿不准：{{ q.why }}</div>
             <div v-if="q.note" class="muted small">{{ q.note }}</div>
             <div v-if="q.refs.length" class="muted small refs">{{ q.refs.join(" ") }}</div>
-            <div v-if="q.status === 'needs-owner' || q.status === 'asked'" class="answer">
-              <textarea v-model="drafts[q.id]" class="textarea" rows="2" placeholder="写下答案，会补进这一页" />
+            <div v-if="answerable(q)" class="answer">
+              <textarea v-if="answering === q.id" v-model="drafts[q.id]" class="textarea" rows="2" placeholder="写下答案，会补进这一页" />
               <div class="row">
+                <button v-if="answering !== q.id" class="btn ghost sm" @click="answering = q.id">我知道答案</button>
+                <button class="btn ghost sm" title="这个问题不重要，不用再查" @click="drop(q)">不用管</button>
                 <span class="spacer" />
-                <button class="btn ghost sm" @click="drop(q)">不用管</button>
-                <button class="btn primary sm" :disabled="!drafts[q.id]?.trim()" @click="answer(q)">补进页面</button>
+                <button v-if="answering === q.id" class="btn ghost sm" @click="answering = null">取消</button>
+                <button v-if="answering === q.id" class="btn primary sm" :disabled="!drafts[q.id]?.trim()" @click="answer(q)">补进页面</button>
               </div>
             </div>
           </div></template></VirtualList>
@@ -189,6 +198,9 @@ async function recheck() {
   .modal-overlay {
     padding-top: 12px;
   }
+}
+.lead {
+  margin: 0;
 }
 .actions {
   gap: 8px;
@@ -232,10 +244,6 @@ async function recheck() {
 }
 .badge {
   flex: none;
-}
-.badge.needs-owner,
-.badge.asked {
-  color: var(--warn);
 }
 .answer {
   display: grid;

@@ -154,6 +154,8 @@ export async function updateLarkBotByScan(app: App, ref: string): Promise<{ url:
         notify(app, {
           title: `飞书机器人 ${ref} 的权限和事件已更新`,
           body: gaps.length ? `仍缺：${gaps.join("、")}（可能在等管理员审批，或要在开发者后台发布新版本）` : "权限和事件订阅已补齐；新订阅在应用发布新版本后生效。",
+          // Something is still missing: the owner has a step to take. All there: a result to know of.
+          urgency: gaps.length ? "normal" : "later",
         });
       })
       .catch((e) => resolve({ error: (e as Error).message }));

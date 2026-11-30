@@ -151,7 +151,7 @@ function record(app: App, ruleId: string, userId: string, status: "granted" | "d
   audit(app, userId, `rule.run-as.${status === "granted" ? "grant" : status === "declined" ? "decline" : "revoke"}`, ruleId);
   const rule = one<{ name: string }>(app.db, "select name from rules where id = ?", ruleId);
   const verb = status === "granted" ? "同意" : status === "declined" ? "不同意" : "撤回了同意，不再允许";
-  notify(app, { userId: OWNER, title: `${userName(app, userId)}${verb}规则「${rule?.name ?? ruleId}」以他的身份运行`, link: `#/rules/${ruleId}` });
+  notify(app, { userId: OWNER, title: `${userName(app, userId)}${verb}规则「${rule?.name ?? ruleId}」以他的身份运行`, link: `#/rules/${ruleId}`, urgency: "later" });
 }
 
 registerAskHandler("rule-run-as", async (app, q, context) => {

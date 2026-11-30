@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify, notifyRecurring, recurringOf } from "../core/notify.ts";
 import { json, now, truncate } from "../core/util.ts";
 import { accessibleSpaces, activeUser, findUser, OWNER } from "../core/users.ts";
 import { usableFeatures } from "../auth/connections.ts";
@@ -849,6 +849,14 @@ export function unreadableReason(error: string) {
   return truncate(error.replace(/^飞书 CLI：/, ""), 60);
 }
 
+const DENIED = "没有权限";
+
+/**
+ * Linked docs that could not be read. What happened to each document is a record on the web only:
+ * there is nothing for the owner to do about a network failure, a lost login has its own reminder,
+ * and both are retried. Docs he has no permission for are the one kind he can act on (ask for access
+ * in Feishu): those are told, all of a day's in one notification (tellDenied).
+ */
 function tellUnreadable(app: App, title: string, url: string | null, docs: Missing[]) {
   const shown = docs.slice(0, 30);
   // Grouped by reason, each doc one short line: a link and where it was linked from.
@@ -857,14 +865,46 @@ function tellUnreadable(app: App, title: string, url: string | null, docs: Missi
     const why = unreadableReason(f.error);
     groups.set(why, [...(groups.get(why) ?? []), f]);
   }
-  const line = (f: Missing) => `- [${(f.title || "无标题").replace(/[[\]]/g, "")}](${f.url})${f.parentTitle && !title.includes(f.parentTitle) ? `（在《${f.parentTitle}》里）` : ""}`;
+  const line = (f: Missing) => `- ${docLine(f, title)}`;
   const body = [...groups].map(([why, list]) => `${groups.size > 1 ? `**${why}**（${list.length} 篇）：` : `${why}：`}\n${list.map(line).join("\n")}`).join("\n\n");
-  const apply = groups.has("没有权限") ? "如需阅读，可打开对应的飞书链接申请权限。" : "";
+  const apply = groups.has(DENIED) ? "如需阅读，可打开对应的飞书链接申请权限。" : "";
   notify(app, {
     title: `${title}：链接的飞书文档中有 ${docs.length} 篇读不到`,
     body: `${body}${docs.length > shown.length ? `\n- ……另有 ${docs.length - shown.length} 篇` : ""}\n\n${apply}${retryNote(app)}`,
     link: url,
+    urgency: "silent",
   });
+  const denied = docs.filter((f) => unreadableReason(f.error) === DENIED);
+  if (denied.length) tellDenied(app, denied);
+}
+
+const docLine = (f: Missing, under = "") => `[${(f.title || "无标题").replace(/[[\]]/g, "")}](${f.url})${f.parentTitle && !under.includes(f.parentTitle) ? `（在《${f.parentTitle}》里）` : ""}`;
+
+const DENIED_CAUSE = "lark-docs:no-permission";
+/** The day's list names this many; the rest are a count. */
+const DENIED_LISTED = 20;
+
+/**
+ * Docs the owner has no permission to read, once a day: the first of the day waits for the next set
+ * time of day (`later`), and more found within 24 hours become the newer state of that same
+ * notification (notifyRecurring) with the whole list so far, instead of one message per parent document.
+ */
+function tellDenied(app: App, fresh: Missing[]) {
+  const since = recurringOf(app, DENIED_CAUSE, OWNER, 24)?.since ?? fresh.map((f) => f.since).sort()[0];
+  // Everything still unread since the day's first: read from the queue, so one that was read meanwhile drops out.
+  const waiting = missingList(app, MISSING_PREFIX + OWNER).filter((m) => !m.gaveUp && m.since >= since && unreadableReason(m.error) === DENIED);
+  const list = [...waiting, ...fresh.filter((f) => !waiting.some((w) => w.url === f.url && w.spaceId === f.spaceId))];
+  const { docRetryHours, docRetryMax } = app.config.lark.capture;
+  const text = {
+    title: `有 ${list.length} 篇链接的飞书文档没有权限读`,
+    body: [
+      `想读的打开链接申请权限${docRetryMax > 0 ? `，申请下来后 omem 会自己读进来（每 ${docRetryHours} 小时重试，最多 ${docRetryMax} 次）` : "，申请下来后让助手再读一次那篇文档（自动重试已关闭）"}；不需要的不用管。`,
+      "",
+      ...list.slice(0, DENIED_LISTED).map((f) => `- ${docLine(f)}`),
+      ...(list.length > DENIED_LISTED ? [`- ……另有 ${list.length - DENIED_LISTED} 篇`] : []),
+    ].join("\n"),
+  };
+  notifyRecurring(app, DENIED_CAUSE, { ...text, urgency: "later", since }, { hours: 24, again: () => text });
 }
 
 function canReadAs(app: App, reader: string, spaceId: string) {
@@ -1108,7 +1148,7 @@ export function refreshInBackground(app: App, opts: { space?: string; limit?: nu
       for (const [spaceId, ids] of changed) scheduleIngest(app, spaceId, ids, "飞书文档有新内容或新链接的文档");
       lastResult = { ...s, todo: [], finishedAt: new Date().toISOString() };
       const n = changed.reduce((k, [, ids]) => k + ids.length, 0);
-      notify(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。` });
+      notify(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。`, urgency: "later" });
       if (s.unreadable.length) tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
     })
     .catch((e) => console.warn("[omem] 刷新飞书文档失败：", (e as Error).message))

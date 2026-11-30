@@ -5,7 +5,7 @@ import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
-import { isBranchReview, worktreesOf } from "./code.ts";
+import { isBranchReview, othersReviewOf, worktreesOf } from "./code.ts";
 import { canReborrowWorkspace, isBranchWork } from "./code-branch.ts";
 import { SEVERITY_LABEL, type FindingRow } from "./review.ts";
 import { getRun, runUser, type Run } from "./runs.ts";
@@ -268,9 +268,15 @@ export function itemOnBranch(app: App, repos: string[], branch: string | null | 
   return roots.find(({ id }) => worktreesOf(app, id).some((w) => repos.includes(w.space) && w.targetBranch === want))?.item ?? null;
 }
 
+export const OTHERS_BRANCH = "这是别人的分支，这次评审只出结论，问题交给作者改，不会在这条分支上动代码。要自己接手改，在评审页上选好问题再点“开始修改”。";
+
 // `withSameBranch`: the owner looked at the other reviews of the same branch too (sameBranchWork); their findings may be chosen, and what is left there waits as well.
-export async function startFix(app: App, runId: string, req: { findingIds: number[]; text?: string; review?: RoundReview; execution?: Execution; reviewExecution?: Execution; applyFirst?: boolean; withSameBranch?: boolean; actor?: "agent" | "user" }, userId: string): Promise<Run> {
+export async function startFix(app: App, runId: string, req: { findingIds: number[]; text?: string; review?: RoundReview; execution?: Execution; reviewExecution?: Execution; applyFirst?: boolean; withSameBranch?: boolean; actor?: "agent" | "user"; ownHand?: boolean }, userId: string): Promise<Run> {
   const runs = workRuns(app, runId);
+  // Someone else's branch: the review gives its conclusion and the author fixes. Coding on that branch
+  // starts only from the owner's own hand on the review's page (`ownHand`), never from a card or an agent.
+  if (!req.ownHand && othersReviewOf(app, getRun(app, runs[0])))
+    throw new HttpError(409, OTHERS_BRANCH);
   const initiator = workOwner(app, runs[0], userId);
   const last = getRun(app, runs.at(-1)!);
   if (!req.findingIds.length && !req.text?.trim()) throw new HttpError(400, "选几个要改的问题，或者写下要改什么");

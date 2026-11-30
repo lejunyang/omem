@@ -110,10 +110,10 @@ describe("Git 完成信号", () => {
     expect(t0.s()).toMatchObject({ state: "doing", waitingOn: "owner" });
     expect(listAsks(t0.app).map((a) => a.question.includes("到你了"))).toEqual([true]);
   });
-  it("本人推送重验不受自动推进上限限制：未应用但远端已有本轮评审的提交", async () => {
+  it("本人推送重验不出开始确认：未应用但远端已有本轮评审的提交", async () => {
     const t = await setup({ confirmation: true, applied: false, pushedBefore: true, reviewedHead: true });
     expect(t.s()).toMatchObject({ state: "done", askId: null });
-    expect(t.s("deploy")).toMatchObject({ state: "gated", control: { gateLimit: true } });
+    expect(t.s("deploy")).toMatchObject({ state: "doing", askId: null });
     run(t.app.db, "update item_stages set state='stale' where item_id=? and stage_id='push'", t.item.id);
     await advance(t.app, t.item.id);
     expect(t.s()).toMatchObject({ state: "done", askId: null });
@@ -136,7 +136,7 @@ describe("Git 完成信号", () => {
     await answerAsk(t.app, card.id, { by: "owner", choice });
     expect(t.s()).toMatchObject({ state: "done", evidence: [t.work.id], askId: null });
     expect(git(t.repos[0].remote, ["rev-parse", "refs/heads/feat/refund"])).toBe(t.repos[0].head);
-    expect(t.s("deploy")).toMatchObject({ state: "gated", control: { gateLimit: true } });
+    expect(t.s("deploy")).toMatchObject({ state: "doing", askId: null });
   });
   it("两个仓库只推一个继续等，全部推送才完成", async () => {
     const t = await setup({ count: 2 }); t.push();

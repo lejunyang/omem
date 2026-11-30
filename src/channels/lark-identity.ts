@@ -62,7 +62,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   if (!u.email && email && !emailHolder(app, email, u.id)) updateUser(app, u.id, { email });
   audit(app, "system", "lark.identity.claim", u.id, { openId: sender.openId, by, email, name });
   const how = by === "email" ? `飞书通讯录的邮箱 ${email}` : by === "user_id" ? `账号邮箱 ${u.email} 在飞书上就是他` : `名字「${name}」（账号没有邮箱，按名字对应的）`;
-  notify(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "normal" });
+  notify(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "later" });
   return u.id;
 }
 

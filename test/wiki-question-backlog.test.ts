@@ -27,6 +27,19 @@ describe("Wiki question backlog selection and lapse", () => {
     expect(nightlyQuestionCandidates(app).map((q) => q.id)).toEqual([readOld, readRecent, readLow]);
   });
 
+  it("comes back to a question an earlier look could not settle a month later, while its page is still read", () => {
+    const app = fresh();
+    const fresh1 = question(app, "fresh"), stale = question(app, "stale"), unread = question(app, "unread"), open = question(app, "open");
+    for (const id of [fresh1, stale, unread]) updateQuestion(app, id, { status: "needs-owner", note: "原件里没有" });
+    const old = new Date(Date.now() - 40 * 86400_000).toISOString();
+    run(app.db, "update wiki_questions set updated_at = ? where id in (?, ?)", old, stale, unread);
+    reads(app, "fresh", 9);
+    reads(app, "stale", 5);
+    reads(app, "open", 5);
+    // Looked at lately: not yet. Nobody reads the page: not again. Among equally read pages the one nobody has looked into goes first.
+    expect(nightlyQuestionCandidates(app).map((q) => q.id)).toEqual([open, stale]);
+  });
+
   it("shares a single nightly cap across spaces, skipping busy and already visited spaces", () => {
     const app = fresh();
     for (const id of ["a", "b", "c"]) createSpace(app, { id, name: `项目 ${id}` });

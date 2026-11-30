@@ -3,13 +3,18 @@ import { one } from "../core/db.ts";
 import type { Notification } from "../core/notify.ts";
 import { notificationOrigins, resolveCitationsSync } from "./common.ts";
 import { buildCard, uploadLark, type CardButton } from "./lark-send.ts";
+import { mentionNotificationCard } from "./mention-card.ts";
 import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { webLink } from "../core/util.ts";
 import { PROGRESS_TAIL } from "../flows/store.ts";
+import { longTaskCard } from "./long-task-card.ts";
+
+/** What a page link's button says: where it goes, in the owner's words. */
+const linkLabel = (link: string) => /^#\/items\/[^/?]+\/flow\b/.test(link) ? "打开流程页" : /^#\/(?:items|work)\//.test(link) ? "打开事项" : /^#\/runs\//.test(link) ? "看运行记录" : "打开链接";
 
 /** Page links (#/...) open from Feishu once the web address is configured (config.webUrl). */
-function linkButton(app: App, link: string | null, text = "打开链接"): CardButton[] {
+function linkButton(app: App, link: string | null, text = link ? linkLabel(link) : "打开链接"): CardButton[] {
   if (!link) return [];
   try {
     const url = new URL(webLink(app, link));
@@ -95,6 +100,9 @@ const cite = (n: Pick<Notification, "runId">) => (n.runId ? { runId: n.runId } :
 export function notificationCard(app: App, n: Notification, images: CardImage[] = []) {
   if (n.digest) return itemDigestCard(app, n);
   if (n.entity === "item" && n.entityId) return itemNotificationCard(app, n, images);
+  // 有人找你: its button opens the message itself in Feishu, then what the assistant looked up (mention-card.ts).
+  const mention = mentionNotificationCard(app, n, imageBlocks(images));
+  if (mention) return mention;
   const buttons = linkButton(app, n.link);
   return buildCard({
     title: n.title,
@@ -150,6 +158,7 @@ export function flowProgressCard(app: App, n: Notification, images: CardImage[] 
 
 export function itemNotificationCard(app: App, n: Notification, images: CardImage[] = []) {
   if (n.view === "flow") return flowProgressCard(app, n, images);
+  if (n.view === "long-task") return longTaskCard(app, n);
   // Details can contain older citations too; only this notification's evidence becomes links.
   const scopedBody = n.body.replace(/\[([^\]]*)\]\(((?:src|mem|msg):[^)]+)\)/g, (all, label: string, ref: string) => (n.sourceRefs ?? []).includes(ref) ? all : label);
   // Share the final URL set across the body and origin block; keep repeated labels as text.

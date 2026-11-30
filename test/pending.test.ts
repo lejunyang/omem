@@ -19,6 +19,7 @@ describe("pending actions", () => {
     ]) run(app.db, "insert into items(id,space_id,user_id,title,status,parent_id,kind,created_at,updated_at) values(?,?,?,?,?,?,'todo',?,?)", id, space, user, id, status, parent, at, at);
     for (const [id, user, item] of [["q", "owner", "leaf"], ["mine", "member", "theirs"], ["hidden", "member", "revoked"]])
       run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context) values(?,?,'question',?,'[]','pending',?,?)`, id, user, "**要确认**<b>吗</b>？ 下一句。\n\n理由", at, JSON.stringify({ handler: "item-follow", itemId: item }));
+    run(app.db, "insert into asks(id,user_id,kind,question,options,status,created_at,context) values('chip','owner','suggestion','接着查上周的？','[]','pending',?,'{}')", at);
     run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context)
       values('hidden-line','member','question','建成工作线？','[]','pending',?,?)`, at,
       JSON.stringify({ handler: "line-propose", proposals: [{ items: ["revoked"] }] }));
@@ -60,17 +61,22 @@ describe("pending actions", () => {
     expect(waiting.asks.map(a => a.id)).toEqual(["q"]);
     expect(waiting.total).toBe(pending.length);
   });
-  it("includes owned candidates", () => expect(via("candidate")).toMatchObject([{ id: "candidate:leaf" }]));
+  // What the assistant handles by default waits for nobody: items it follows by itself, proposed metrics,
+  // progress another space found for an item, and the reply chips under an answer.
+  it("leaves out what the assistant handles by default", async () => {
+    expect(actions.filter(a => /^(candidate|metric):/.test(a.id))).toEqual([]);
+    expect(actions.some(a => a.id === "ask:chip")).toBe(false);
+    expect((await workOverview(app, "owner")).waiting.candidates).toEqual([]);
+  });
   it("groups only the last two days of drafts by purpose", async () => {
     expect(via("draft")).toHaveLength(4);
     expect(via("draft")).toContainEqual(expect.objectContaining({ id: "draft:draft", count: 2 }));
     expect((await workOverview(app, "owner")).waiting.drafts).toBe(5);
   });
-  it("groups metric proposals under their common root", () => expect(via("metric")).toMatchObject([{ id: "metric:line", lineTitle: "line", count: 2 }]));
+  it("includes cross-space update proposals still waiting for a look", () => expect(via("item-update")).toMatchObject([{ id: "item-update:u", lineId: "line" }]));
   it("groups profile proposals", () => expect(via("profile")).toMatchObject([{ count: 2 }]));
   it("groups file-backed draft skills", () => expect(via("skill")).toMatchObject([{ count: 1, href: "#/agents?tab=skills" }]));
-  it("includes cross-space update proposals", () => expect(via("item-update")).toMatchObject([{ id: "item-update:u", lineId: "line" }]));
   it("restricts ownership, item and originating space before projecting", async () => {
-    expect((await pendingActions(app, "member")).map(a => a.id).sort()).toEqual(["ask:mine", "candidate:theirs", "metric:unassigned"]);
+    expect((await pendingActions(app, "member")).map(a => a.id).sort()).toEqual(["ask:mine"]);
   });
 });

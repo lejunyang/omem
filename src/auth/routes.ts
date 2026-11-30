@@ -329,6 +329,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/work/:id": cap("work.view", "list"),
   // A member's own lines (items/member-work.ts): only their own items; the handlers check the item again.
   "POST /api/work/:id/refresh": cap("items.operate", "item:p.id"),
+  "POST /api/work/:id/tentative": cap("items.operate", "item:p.id"),
   // A line's lifecycle (items/lifecycle.ts): its phase, and the lines that ended.
   "GET /api/work/ended": cap("work.view", "list"),
   "PUT /api/work/:id/phase": cap("items.operate", "item:p.id"),
@@ -452,6 +453,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/probes/try": "owner", "POST /api/probes/:name/try": "owner", "GET /api/first-look/options": cap("rules.view"),
   // Skill groups and the agents' own skill folders (agents/agent-skills.ts): the owner's machine.
   "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
+  // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
+  "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner", "POST /api/evolution/:id/:action": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
 
   // agents, skills, rules and schedules: shared by everyone, managed by a few

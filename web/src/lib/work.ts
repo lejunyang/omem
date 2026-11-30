@@ -37,6 +37,8 @@ export type Line = {
    * For someone other than the owner (src/items/member-work.ts): whether some of what is under it is not theirs to see
    * (then no state, people or next steps of the line come), whether it is their own line, and whose it is.
    */
+  /** 助手自己归的、本人还没留下的线（src/items/tentative.ts）。 */
+  tentative?: boolean;
   partial?: boolean; mine?: boolean; person?: { id: string; name: string }; can?: { edit: boolean; operate: boolean };
 };
 /** A line that ended (GET /api/work `ended`, /api/work/ended). */
@@ -77,7 +79,7 @@ export function sourceLabel(key: string | undefined) {
 }
 export const nextKindLabel: Record<NextKind, string> = { read: "读", test: "测", code: "改", ask: "问", data: "数据" };
 export const nextStatusLabel: Record<NextLite["status"], string> = { open: "没定", doing: "在做", done: "做完", declined: "不用", expired: "已过期" };
-export const itemStatusLabel: Record<string, string> = { open: "进行中", waiting: "等待中", snoozed: "稍后", done: "完成", cancelled: "取消", expired: "过期", candidate: "候选" };
+export const itemStatusLabel: Record<string, string> = { open: "进行中", waiting: "等待中", snoozed: "先放着", done: "完成", cancelled: "取消", expired: "过期", candidate: "助手先跟着" };
 
 /**
  * The colour a change's dot and tag take: a risk or a moved date warm, what was settled (scope,

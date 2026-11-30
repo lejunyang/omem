@@ -73,6 +73,18 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect((await server.inject({method: "PUT", url, payload: { outlets: [setting] }})).statusCode).toBe(200);
   });
 
+  it("只留网页的通知不进插件出口，作为旧通知的新状态时也不另发", async () => {
+    const record = notify(app, { title: "读了 0 篇", urgency: "silent" });
+    const shown = notify(app, { title: "等小王批准" });
+    await drainOutlets(app);
+    expect(existsSync(file(record.id))).toBe(false);
+    expect(existsSync(file(shown.id))).toBe(true);
+    const settled = notify(app, { title: "小王批准了", urgency: "silent", replaces: shown.id });
+    await drainOutlets(app);
+    expect(existsSync(file(settled.id))).toBe(false);
+    expect(one(app.db, "select count(*) n from outlet_deliveries where object_id in (?,?)", record.id, settled.id)).toEqual({ n: 0 });
+  });
+
   it("夜间保留、早上补送；更新沿用回执，汇总复用宿主的释放时间", async () => {
     vi.setSystemTime(new Date("2026-11-21T23:00:00Z"));
     app.config.notify.quietStart = 22;

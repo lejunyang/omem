@@ -55,7 +55,9 @@ describe("where a line stands (item 关注 assist)", () => {
     expect(ids).toHaveLength(1);
     const r = getRun(app, ids[0]);
     expect(String(r.input.task)).toContain("能只读完成的先做");
-    expect((r.input.assistantScope as { denyTools: string[] }).denyTools).not.toContain("metric_define");
+    // A look at a line records numbers for the metrics it has; it does not make new ones.
+    expect((r.input.assistantScope as { denyTools: string[] }).denyTools).toContain("metric_define");
+    expect((r.input.assistantScope as { denyTools: string[] }).denyTools).not.toContain("metric_record");
     expect(listRuns(app, { kind: "agent" }).every((x) => x.input.listenAssist)).toBe(true);
   });
 });

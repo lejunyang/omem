@@ -2,17 +2,17 @@
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { del, post, put, type Memory } from "../api";
-import { compactDiff, diffLines } from "../lib/diff";
+import EvolutionFeed from "./EvolutionFeed.vue";
 import { confirmDialog } from "../lib/dialog";
 import { fmtTime, relTime, toast } from "../store";
 import ChipPicker from "./ChipPicker.vue";
 import Icon from "./Icon.vue";
-import Markdown from "./Markdown.vue";
 import MemoryCard from "./MemoryCard.vue";
 
 /**
  * What a profile (agent spec or built-in role) has learned and how it is evolving: its mounted
- * skills, its own memories, the changes its reviews proposed, its use and its history.
+ * skills, its own memories, its use, and 进化 narrowed to it (EvolutionFeed: what its reviews changed
+ * and proposed, with 撤回 / 采纳 / 不要), then the history of its own file.
  */
 export type SkillReplay = { wins: number; losses: number; adopted: boolean };
 type Counts = { positive: number; negative: number; ack: number; neutral: number };
@@ -35,7 +35,7 @@ export type ProfileDetail = {
   history: { hash: string; at: string; message: string }[];
 };
 
-const props = defineProps<{ name: string; detail: ProfileDetail; currentPrompt: string }>();
+const props = defineProps<{ name: string; detail: ProfileDetail; currentPrompt?: string }>();
 const emit = defineEmits<{ changed: [] }>();
 const router = useRouter();
 
@@ -61,42 +61,12 @@ async function forget(m: Memory) {
   emit("changed");
 }
 
-const pending = computed(() => props.detail.proposals.filter((p) => p.status === "pending"));
-const resolved = computed(() => props.detail.proposals.filter((p) => p.status !== "pending").slice(0, 8));
-const kindLabel: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
-function content(p: Proposal) {
-  try {
-    return JSON.parse(p.body) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-const promptDiff = (p: Proposal) => compactDiff(diffLines(props.currentPrompt, String(content(p).prompt ?? "")));
-function settingsLines(p: Proposal) {
-  const c = content(p) as Record<string, string[] | undefined>;
-  return [
-    c.add_tools?.length ? `加工具：${c.add_tools.join("、")}` : "",
-    c.remove_tools?.length ? `去掉工具：${c.remove_tools.join("、")}` : "",
-    c.add_skills?.length ? `挂技能：${c.add_skills.join("、")}` : "",
-    c.remove_skills?.length ? `卸技能：${c.remove_skills.join("、")}` : "",
-  ].filter(Boolean);
-}
-async function resolve(p: Proposal, action: "apply" | "reject") {
-  try {
-    await post(`/api/profile-proposals/${p.id}/${action}`);
-    toast(action === "apply" ? "已采纳" : "已忽略", "ok");
-    emit("changed");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-
 const reviewing = ref(false);
 async function review() {
   reviewing.value = true;
   try {
     const r = await post<{ id: string }>(`/api/profiles/${encodeURIComponent(props.name)}/review`);
-    toast("已开始复盘，完成后建议出现在这里", "ok", `#/runs/${r.id}`);
+    toast("已开始复盘，完成后改动出现在这里", "ok", `#/runs/${r.id}`);
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -105,9 +75,6 @@ async function review() {
 }
 const runs = computed(() => Object.values(props.detail.usage.runs30d).reduce((a, b) => a + b, 0));
 const fb = computed(() => props.detail.usage.feedback30d ?? null);
-// Pending proposals expire 14 days after they were made (src/agents/proposals.ts).
-const expiresAt = (p: Proposal) => new Date(Date.parse(p.createdAt) + 14 * 86400_000).toISOString();
-const daysLeft = (p: Proposal) => Math.ceil((Date.parse(expiresAt(p)) - Date.now()) / 86400_000);
 </script>
 
 <template>
@@ -146,36 +113,10 @@ const daysLeft = (p: Proposal) => Math.ceil((Date.parse(expiresAt(p)) - Date.now
         <span v-if="fb" :title="'确认类表情（OK、DONE、+1…）只表示收到，不算好坏'">你的表情 正面 <b>{{ fb.owner.positive }}</b> · 负面 <b>{{ fb.owner.negative }}</b> · 确认 {{ fb.owner.ack }}</span>
         <span v-if="fb && (fb.others.positive + fb.others.negative + fb.guests.positive + fb.guests.negative)" class="muted">其他人 正面 {{ fb.others.positive + fb.guests.positive }} · 负面 {{ fb.others.negative + fb.guests.negative }}</span>
       </div>
-      <p class="muted small">每晚复盘最近有纠正、失败或收到表情的档案：经验和偏好直接记成它的专属记忆（经过检查和复核），提示词、技能、设置的改动列在下面，提示词和设置由你采纳；技能草稿由夜间复盘试用，达到胜场门槛且胜多于负时自动启用。14 天没处理的建议会过期；有胜场、还没达到门槛的技能继续等复盘。</p>
-
-      <div v-for="p in pending" :key="p.id" class="proposal">
-        <div class="row">
-          <span class="badge accent">{{ kindLabel[p.kind] }}</span>
-          <strong class="grow">{{ p.title }}</strong>
-          <span v-if="!p.replay?.wins" class="muted small" :title="`${fmtTime(expiresAt(p))} 过期，到期前两天提醒`">{{ relTime(p.createdAt) }} · {{ daysLeft(p) > 0 ? `${daysLeft(p)} 天后过期` : "今天过期" }}</span>
-        </div>
-        <p v-if="p.replay" class="small muted">复盘 {{ p.replay.wins }} 胜 {{ p.replay.losses }} 负<span v-if="p.replay.wins"> · 继续等待复盘</span></p>
-        <div v-if="p.reason" class="muted small reason"><Markdown :source="p.reason" /></div>
-        <div v-if="p.kind === 'prompt'" class="diff">
-          <div v-for="(l, i) in promptDiff(p)" :key="i" :class="l.op === '+' ? 'a' : l.op === '-' ? 'r' : l.op === '…' ? 'gap' : ''">{{ l.op === "…" ? "…" : `${l.op === "=" ? " " : l.op} ${l.text}` }}</div>
-        </div>
-        <details v-else-if="p.kind === 'skill'" class="skill-body">
-          <summary class="small">技能 {{ String(content(p).name) }}：{{ String(content(p).description) }}</summary>
-          <Markdown :source="String(content(p).body ?? '')" />
-        </details>
-        <ul v-else class="small">
-          <li v-for="l in settingsLines(p)" :key="l">{{ l }}</li>
-        </ul>
-        <div class="row actions">
-          <button class="btn sm primary" @click="resolve(p, 'apply')"><Icon name="check" :size="13" />采纳</button>
-          <button class="btn ghost sm" @click="resolve(p, 'reject')">忽略</button>
-          <router-link v-if="p.runId" :to="`/runs/${p.runId}`" class="muted small">来自复盘</router-link>
-        </div>
-      </div>
-      <p v-if="!pending.length" class="muted small">没有待确认的建议。</p>
-      <details v-if="resolved.length || detail.history.length" class="history">
-        <summary class="small">历史</summary>
-        <div v-for="p in resolved" :key="p.id" class="small hist-line"><span class="badge">{{ p.status === "applied" ? "已采纳" : p.status === "expired" ? "已过期" : "已忽略" }}</span> {{ kindLabel[p.kind] }} · {{ p.title }}<template v-if="p.replay"> · 复盘 {{ p.replay.wins }} 胜 {{ p.replay.losses }} 负<span v-if="p.replay.adopted"> · 复盘后自动启用</span></template></div>
+      <p class="muted small">每晚复盘最近有纠正、失败或收到表情的档案：经验和偏好直接记成它的专属记忆（经过检查和复核）；复盘提的技能改动直接生效，改了什么列在下面，7 天内可以撤回；提示词和设置的改动等你采纳，14 天没处理会过期。</p>
+      <EvolutionFeed :key="name" :profile="name" short @changed="emit('changed')" />
+      <details v-if="detail.history.length" class="history">
+        <summary class="small">档案文件的修改历史</summary>
         <div v-for="c in detail.history" :key="c.hash" class="small hist-line mono"><span class="muted">{{ fmtTime(c.at) }}</span> {{ c.message }}</div>
       </details>
     </section>
@@ -222,43 +163,6 @@ const daysLeft = (p: Proposal) => Math.ceil((Date.parse(expiresAt(p)) - Date.now
   flex-wrap: wrap;
   gap: 4px 16px;
   color: var(--ink-2);
-}
-.proposal {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 12px;
-  display: grid;
-  gap: 6px;
-  background: var(--panel, var(--bg));
-}
-.reason {
-  margin: 0;
-}
-.diff {
-  font-family: var(--mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 320px;
-  overflow: auto;
-  border-radius: 6px;
-  background: var(--sunken);
-  padding: 6px 0;
-}
-.diff > div {
-  padding: 0 10px;
-}
-.diff .a {
-  background: var(--ok-soft);
-}
-.diff .r {
-  background: var(--danger-soft);
-}
-.diff .gap {
-  color: var(--muted);
-}
-.actions {
-  gap: 8px;
 }
 .hist-line {
   padding: 2px 0;

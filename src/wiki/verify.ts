@@ -6,8 +6,11 @@
  *    hold (submit_page_check). The writer gets that back and revises; a few rounds at most. Then the
  *    page is saved, with what was found and what is left recorded on it (pageChecks).
  *  - A generation (a plan's pages, or pages named to revise) is settled when its last writing run ends:
- *    a page that was not written is tried once more, and then the owner gets one message — what was
- *    written, how much was fixed on the way, and only what is still open.
+ *    a page that was not written is tried once more, and then one record of it is kept in the web's
+ *    notifications — what was written and how much was fixed on the way. It is routine and pushes
+ *    nothing; only a sentence the checker and the writer could not agree on over two rounds is told
+ *    to the owner, with the day's other non-urgent things. What nobody could find out waits on its
+ *    page as an open question (questions.ts): nobody is asked.
  *
  * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
  */
@@ -19,10 +22,10 @@ import { findSpace, relatedIds } from "../core/spaces.ts";
 import { OWNER, scopeFor } from "../core/users.ts";
 import { json, newId, now, truncate } from "../core/util.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run, type RunContext } from "../agents/runs.ts";
-import { createAsk, registerAskHandler } from "../agents/asks.ts";
+import { registerAskHandler } from "../agents/asks.ts";
 import type { RoleName } from "../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
-import { addQuestions, ASK_LIMIT, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
+import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
 import { codeSpaces, mermaidCheckable, refreshCodeIndexes, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
 
@@ -30,6 +33,10 @@ import { correctionLessons } from "./corrections.ts";
 export const CHECK_ROUNDS = 3;
 /** A page the plan named that was not written is tried this many times in all. */
 export const WRITE_ATTEMPTS = 2;
+/** A check whose checker ended without a conclusion (or failed) is run this many times in all. */
+export const CHECK_ATTEMPTS = 2;
+/** Findings about what the page says (it disagrees with its sources or the code); the others are about how it is written. */
+export const FACT_KINDS = new Set(["cite", "code", "negative", "conflict"]);
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; problem: string; basis: string; fix?: string; question?: string };
@@ -48,7 +55,7 @@ export type CheckRecord = {
   open: Finding[];
   notes: string[];
   history: { round: number; findings: Finding[]; summary?: string }[];
-  /** What was left out of the page because nobody was sure: questions for the owner (the writer's and the checker's). */
+  /** What was left out of the page because nobody was sure: its open questions (the writer's and the checker's). */
   questions?: string[];
 };
 
@@ -159,12 +166,38 @@ export function citedExcerpts(app: App, body: string, budget = 14000) {
  */
 export async function checkPublished(ctx: RunContext, spaceId: string, page: { slug: string; title: string; summary: string; kind: string; body: string }, readSpaces: string[], focus = ""): Promise<{ findings: Finding[]; summary?: string; ai: string } | null> {
   const app = ctx.app;
-  setRunOutput(app, ctx.run.id, { pageCheck: null });
   const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
   const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
-  const r = await role(ctx, "wiki-checker", spaceId, [checkerTask(app, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), { spaces: [spaceId], readSpaces, ownAI: true });
-  const got = getRun(app, ctx.run.id).output.pageCheck as { findings: Finding[]; summary?: string } | null | undefined;
-  return got ? { ...got, ai: [r.ai.profile, r.ai.model].filter(Boolean).join(" · ") } : null;
+  const r = await check(ctx, spaceId, [checkerTask(app, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces);
+  if (!r.got && r.error) throw new Error(r.error);
+  return r.got ? { ...r.got, ai: r.ai } : null;
+}
+
+const CHECK_AGAIN = "上一次核对结束时没有交结论。这次核对完一定要调用 submit_page_check 交结论（没有问题就交空的 findings），只写在回复里不算。";
+
+/**
+ * One check by the checker role. A checker that ends its turn without handing a conclusion in, or
+ * fails, is the system's own trouble (a turn that stopped early, a backend hiccup): it is run once
+ * more before the page counts as unchecked. `got` null: still nothing (`error` when the last try threw).
+ */
+async function check(ctx: RunContext, spaceId: string, task: string, readSpaces: string[]) {
+  let error = "";
+  let ai = "";
+  for (let attempt = 1; attempt <= CHECK_ATTEMPTS; attempt++) {
+    setRunOutput(ctx.app, ctx.run.id, { pageCheck: null });
+    error = "";
+    try {
+      const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true });
+      ai = [r.ai.profile, r.ai.model].filter(Boolean).join(" · ");
+    } catch (e) {
+      if (ctx.signal.aborted) throw e;
+      error = truncate((e as Error).message, 120);
+    }
+    const got = getRun(ctx.app, ctx.run.id).output.pageCheck as { findings: Finding[]; summary?: string } | null | undefined;
+    if (got) return { got, ai, error: "" };
+    if (attempt < CHECK_ATTEMPTS) ctx.event("status", { text: error ? `核对出错，再试一次：${error}` : "核对角色没有交结论，再让它核一次" });
+  }
+  return { got: null, ai, error };
 }
 
 function checkerTask(app: App, spaceId: string, brief: PageBrief, draft: Draft, readSpaces: string[], round: number, history: CheckRecord["history"], writerReply: string, notes: string[], published = false) {
@@ -242,7 +275,7 @@ export async function writeAndVerify(ctx: RunContext) {
     brief.overlap ? `相关空间已有同主题的页面 ${brief.overlap.pages.join("、")}，规划决定本空间仍写这一页：${brief.overlap.reason}。先读那几页，它们讲过的部分链接过去，这页只写本空间特有的。` : "",
     same.length && !brief.overlap ? `相关空间已有标题相近的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}：先读，同一件事就链接过去，只写本空间特有的。` : "",
     instructions ? `本人的补充要求：${instructions}` : "",
-    pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、原件），查清了就写进页面并用 settle_wiki_question 标成 resolved；查不清、只有本人能定的标成 needs-owner 并给出 importance；已有本人回答的照回答写：\n${questionsText(pageQuestions)}` : "",
+    pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、原件；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照原件和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
       (pagesNow.length > 80 ? `${folderOverview(pagesNow)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看相关目录。` : pagesNow.map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")),
@@ -267,19 +300,12 @@ export async function writeAndVerify(ctx: RunContext) {
   const fromChecker = new Map<string, QuestionInput>();
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
-    setRunOutput(app, ctx.run.id, { pageCheck: null });
     const checkScope = scopeFor(app, userId, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]) ?? [...new Set([...readSpaces, ...relatedIds(app, spaceId)])];
-    try {
-      await role(ctx, "wiki-checker", spaceId, checkerTask(app, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), { spaces: [spaceId], readSpaces: checkScope, ownAI: true });
-    } catch (e) {
-      if (ctx.signal.aborted) throw e;
-      notes.push(`核对没有完成（${truncate((e as Error).message, 120)}）`);
-      status = "unchecked";
-      break;
-    }
-    const got = getRun(app, ctx.run.id).output.pageCheck as { findings: Finding[]; summary?: string } | null | undefined;
+    const checked = await check(ctx, spaceId, checkerTask(app, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope);
+    const got = checked.got;
     if (!got) {
-      notes.push("核对角色没有提交结论（submit_page_check）");
+      // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
+      notes.push(checked.error ? `核对没有完成（试了 ${CHECK_ATTEMPTS} 次：${checked.error}）` : `核对没有完成（核对角色 ${CHECK_ATTEMPTS} 次都没有交结论）`);
       status = "unchecked";
       break;
     }
@@ -312,7 +338,10 @@ export async function writeAndVerify(ctx: RunContext) {
   // What was left out of the page goes to its open questions; answers this run was given to write in are done.
   addQuestions(app, spaceId, p.slug, draft.questions ?? [], { source: "writer", runId: ctx.run.id });
   addQuestions(app, spaceId, p.slug, [...fromChecker.values()], { source: "checker", runId: ctx.run.id });
-  for (const id of input.questionIds ?? []) if (getQuestion(app, id)?.status === "answered") updateQuestion(app, id, { status: "resolved", note: `本人回答后写进页面（运行 ${ctx.run.id}）` });
+  for (const id of input.questionIds ?? []) {
+    const q = getQuestion(app, id);
+    if (q?.status === "answered") updateQuestion(app, id, { status: "resolved", note: `${q.note || "有了答案"}；已写进页面` });
+  }
   const questions = [...(draft.questions ?? []).map((q) => q.question), ...fromChecker.keys()];
   const rec: CheckRecord = { runId: ctx.run.id, at: now(), status, rounds: history.length, fixed, ...writeCounts(app, ctx.run.id), open, notes, history, questions: [...new Set(questions)].filter(Boolean) };
   recordCheck(app, spaceId, p.slug, rec);
@@ -333,14 +362,20 @@ export type GenerationReport = {
   fixed: number;
   rejected: number;
   restored: number;
-  open: { slug: string; title: string; text: string }[];
+  /**
+   * Sentences the checker faulted on the facts in the last round and in the one before it: the writer
+   * did not change them, or could not make them hold. The one thing a generation tells the owner.
+   */
+  conflicts: { slug: string; title: string; text: string }[];
+  /** Other findings left on the published pages (raised in the last round only, or about the writing): in each page's check record. */
+  otherOpen: number;
+  /** Pages published without a finished check: left to the nightly audit. */
+  unchecked: { slug: string; title: string }[];
   missing: { slug: string; title: string; reason: string }[];
   notes: string[];
-  /** Open questions the pages left: settled by an agent, put to the owner (at most ASK_LIMIT, in one form `askId`), or left in the list. */
-  questions: { id: string; slug: string; title: string; question: string }[];
+  /** Open questions the pages left: settled by an agent, or still on their pages. */
   resolvedByAgent: number;
-  moreInList: number;
-  askId?: string;
+  questionsLeft: number;
 };
 
 const genKey = (id: string) => `wiki-gen:${id}`;
@@ -429,8 +464,7 @@ function finish(app: App, g: Generation) {
 }
 
 export function generationReport(app: App, g: Generation): GenerationReport {
-  const report: GenerationReport = { written: [], fixed: 0, rejected: 0, restored: 0, open: [], missing: [], notes: [...g.notes], questions: [], resolvedByAgent: 0, moreInList: 0 };
-  const titles = new Map(g.pages.map((p) => [p.slug, p.title]));
+  const report: GenerationReport = { written: [], fixed: 0, rejected: 0, restored: 0, conflicts: [], otherOpen: 0, unchecked: [], missing: [], notes: [...g.notes], resolvedByAgent: 0, questionsLeft: 0 };
   for (const p of g.pages) {
     const last = getRun(app, p.runs.at(-1)!);
     // Refusals and fixes over every attempt.
@@ -447,64 +481,75 @@ export function generationReport(app: App, g: Generation): GenerationReport {
     const rec = pageChecks(app, g.spaceId, p.slug).find((c) => c.runId === last.id);
     if (!rec) continue;
     report.fixed += rec.fixed;
-    for (const f of rec.open) if (f.kind !== "unsure") report.open.push({ slug: p.slug, title: p.title, text: `${f.problem}（“${truncate(f.quote, 40)}”）` });
-    if (rec.status === "unchecked") report.open.push({ slug: p.slug, title: p.title, text: rec.notes.find((n) => n.startsWith("核对")) ?? "核对没有完成" });
+    const stuck = standoffs(rec);
+    for (const f of stuck) report.conflicts.push({ slug: p.slug, title: p.title, text: `${truncate(f.problem, 160)}（原句“${truncate(f.quote, 40)}”）` });
+    report.otherOpen += rec.open.filter((f) => f.kind !== "unsure").length - stuck.length;
+    if (rec.status === "unchecked") report.unchecked.push({ slug: p.slug, title: p.title });
     for (const n of rec.notes) if (!n.startsWith("核对") && !report.notes.includes(n)) report.notes.push(n);
   }
-  const ids = generationQuestions(app, g);
-  const qs = listQuestions(app, { spaceId: g.spaceId, ids, status: ["open", "needs-owner", "asked", "answered", "resolved", "dropped"] });
+  const qs = listQuestions(app, { spaceId: g.spaceId, ids: generationQuestions(app, g), status: ["open", "needs-owner", "asked", "answered", "resolved", "dropped"] });
   report.resolvedByAgent = qs.filter((q) => q.status === "resolved").length;
-  const owner = qs.filter((q) => q.status === "needs-owner");
-  report.questions = owner.slice(0, ASK_LIMIT).map((q) => ({ id: q.id, slug: q.page, title: titles.get(q.page) ?? q.page, question: q.question }));
-  report.moreInList = owner.length - report.questions.length + qs.filter((q) => q.status === "open").length;
+  report.questionsLeft = qs.filter((q) => q.status === "open" || q.status === "needs-owner").length;
   return report;
+}
+
+/**
+ * Findings of the last round the round before already had: the same sentence, faulted on the facts
+ * both times. Most pages end their last round with a few findings the writer never saw (the checker
+ * finds new ones every round); those are routine and stay in the record. These are the ones a second
+ * revision did not move.
+ */
+export function standoffs(rec: CheckRecord): Finding[] {
+  if (rec.status !== "open" || rec.history.length < 2) return [];
+  const before = new Set(rec.history.at(-2)!.findings.filter((f) => FACT_KINDS.has(f.kind)).map((f) => f.quote.trim()));
+  return rec.open.filter((f) => FACT_KINDS.has(f.kind) && before.has(f.quote.trim()));
 }
 
 const pageLink = (spaceId: string, slug: string) => `#/wiki/${encodeURIComponent(spaceId)}/${slug.split("/").map(encodeURIComponent).join("/")}`;
 export const questionsLink = (spaceId: string) => `#/wiki/${encodeURIComponent(spaceId)}?questions=1`;
+/** A page named by its title, as a link: the web opens the page, a chat app gets a share link or the title alone (channels/citations.ts). */
+const pageRef = (spaceId: string, p: { slug: string; title: string }) => `[[${spaceId}:${p.slug}|${p.title.replace(/[[\]|\n]/g, " ").trim() || p.slug}]]`;
 
-/** The one message a generation sends: quiet (in-app only) when nothing is left for the owner. */
+/** What a generation's record says, in the owner's words: no tool names, no routes, pages by their titles. */
 export function reportText(g: Generation, r: GenerationReport) {
+  const ref = (p: { slug: string; title: string }) => pageRef(g.spaceId, p);
   const lines: string[] = [];
-  if (r.written.length) lines.push(`写了 ${r.written.length} 页：${r.written.slice(0, 12).map((p) => p.title).join("、")}${r.written.length > 12 ? ` 等` : ""}。`);
+  if (r.conflicts.length) {
+    const shown = r.conflicts.slice(0, 8);
+    lines.push(
+      `这几处核对连着两轮都认为和原件或代码对不上，写作没有改掉，页面已经照常发布：\n${shown.map((c) => `- ${ref(c)}：${c.text}`).join("\n")}${r.conflicts.length > shown.length ? `\n- 另有 ${r.conflicts.length - shown.length} 处，在各页右栏的“核对”里` : ""}`,
+      "你知道哪边对的话，在那一页点“这页有错”或直接告诉我；不处理也可以，下次重写这页时会再核。",
+    );
+  }
+  if (r.written.length) lines.push(`写了 ${r.written.length} 页：${r.written.slice(0, 12).map(ref).join("、")}${r.written.length > 12 ? " 等" : ""}。`);
   const auto = r.fixed + r.rejected + r.restored;
   if (auto) lines.push(`自动修了 ${auto} 处：写入时拦下 ${r.rejected} 处、核对后改正 ${r.fixed} 处${r.restored ? `、补回入口 ${r.restored} 处` : ""}。`);
   if (r.resolvedByAgent) lines.push(`写作时拿不准的 ${r.resolvedByAgent} 个问题已经查清，写进了页面。`);
-  const left = [...r.missing.map((m) => `- 没写成「${m.title}」：${m.reason}`), ...r.open.map((o) => `- 「${o.title}」${o.text} ${pageLink(g.spaceId, o.slug)}`), ...r.notes.map((n) => `- ${n}`)];
-  if (left.length) lines.push(`还有 ${left.length} 条没解决：\n${left.slice(0, 20).join("\n")}${left.length > 20 ? `\n…另有 ${left.length - 20} 条，见运行详情` : ""}`);
-  if (r.questions.length)
-    lines.push(`要你定的问题（最重要的 ${r.questions.length} 个，回答后补进页面）：\n${r.questions.map((q) => `- 「${q.title}」${q.question}`).join("\n")}`);
-  if (r.moreInList) lines.push(`另有 ${r.moreInList} 个未决问题留在 Wiki 的未决问题清单里，不着急：${questionsLink(g.spaceId)}`);
-  if (!left.length && !r.questions.length) lines.push("没有需要你看的。");
-  return lines.join("\n");
+  if (r.otherOpen) lines.push(`最后一轮核对还提了 ${r.otherOpen} 条意见没来得及改，记在各页右栏的“核对”里。`);
+  if (r.unchecked.length) lines.push(`${r.unchecked.length} 页这次没有核对完（${r.unchecked.slice(0, 6).map(ref).join("、")}${r.unchecked.length > 6 ? " 等" : ""}），已经标成“没有核对完”，留给夜间抽检再核。`);
+  if (r.missing.length) lines.push(`${r.missing.length} 页试了 ${WRITE_ATTEMPTS} 次没写成：${r.missing.slice(0, 6).map((m) => `「${m.title}」（${m.reason}）`).join("；")}${r.missing.length > 6 ? " 等" : ""}。`);
+  if (r.notes.length) lines.push(r.notes.slice(0, 10).map((n) => `- ${n}`).join("\n"));
+  if (r.questionsLeft) lines.push(`有 ${r.questionsLeft} 个点没查清，没有写进页面，留在[未决问题清单](${questionsLink(g.spaceId)})里：以后有人用到这几页时再确认，新材料里有答案时会补上。`);
+  // A paragraph each: a line right after a list would be read as part of its last entry.
+  return lines.join("\n\n");
 }
 
+/**
+ * Writing pages is routine: the record goes to the web's notifications and pushes nothing. The
+ * system's own trouble (a check that did not finish, a page not written after its retry) is in the
+ * record, not the owner's to do. Only a standoff over the facts is told, with the day's non-urgent things.
+ */
 function deliverReport(app: App, g: Generation, r: GenerationReport) {
-  const left = r.missing.length + r.open.length + r.notes.length;
   const name = findSpace(app, g.spaceId)?.name ?? g.spaceId;
-  // The few questions for the owner go in as one form, sent as a form card of its own: a generation has
-  // no reply in a chat for it to wait for (afterReply left it unshown, the questions never reached Feishu).
-  if (r.questions.length) {
-    const items = r.questions.map((q, i) => ({ field: `q${i + 1}`, ...q }));
-    const ask = createAsk(app, {
-      runId: g.planRunId ?? null, conversationId: null, userId: g.userId, kind: "question",
-      question: `Wiki「${name}」写作时查不清、只有你能定的 ${items.length} 个问题。能答的写一下，答了的会补进对应页面；不知道的留空，问题留在清单里。`,
-      allowText: false,
-      ui: { fields: items.map((q) => ({ id: q.field, type: "textarea" as const, label: truncate(`「${q.title}」${q.question}`, 200), required: false })), submitLabel: "补进页面" },
-      context: { handler: "wiki-questions", spaceId: g.spaceId, items },
-    });
-    r.askId = ask.id;
-    for (const q of r.questions) updateQuestion(app, q.id, { status: "asked", askId: ask.id });
-  }
+  const pages = new Set(r.conflicts.map((c) => c.slug)).size;
   try {
     notify(app, {
-      title: left || r.questions.length ? `Wiki「${name}」写完了，${[left ? `${left} 条要你看` : "", r.questions.length ? `${r.questions.length} 个问题要你定` : ""].filter(Boolean).join("，")}` : `Wiki「${name}」写完了 ${r.written.length} 页`,
+      title: pages ? `Wiki「${name}」有 ${pages} 页的说法和原件对不上，写作没改掉` : r.written.length ? `Wiki「${name}」写完了 ${r.written.length} 页` : `Wiki「${name}」这次没有写成页面`,
       body: reportText(g, r),
-      link: r.askId ? `#/ui/${r.askId}` : r.open[0] ? pageLink(g.spaceId, r.open[0].slug) : `#/wiki/${encodeURIComponent(g.spaceId)}`,
+      link: r.conflicts[0] ? pageLink(g.spaceId, r.conflicts[0].slug) : `#/wiki/${encodeURIComponent(g.spaceId)}`,
       userId: g.userId,
       runId: g.planRunId ?? null,
-      // The form card already asks the questions: the summary only pushes when something else is left.
-      urgency: left ? "normal" : "silent",
+      urgency: pages ? "later" : "silent",
     });
   } catch (e) {
     console.warn(`[omem] Wiki 生成报告发送失败：${(e as Error).message}`);
@@ -520,19 +565,22 @@ export const generationOf = (app: App, runId: string) => {
 // ---------------------------------------------------------------- answers and investigations
 
 /**
- * The owner's answers go into the pages: one writing run per page, told the questions and answers
- * (a generation of its own, checked like any other); each question is resolved once its page is saved.
+ * Answers go into the pages: one writing run per page, told the questions and answers (a generation
+ * of its own, checked like any other); each question is resolved once its page is saved. `from`: where
+ * the answer came from (the owner in the web list; whoever told an agent, or what it found — the
+ * answer_wiki_question tool).
  */
-export async function writeAnswers(app: App, spaceId: string, answered: { id: string; answer: string }[], userId: string) {
-  const qs = answered.map((a) => updateQuestion(app, a.id, { status: "answered", answer: a.answer.trim() })).filter((q): q is NonNullable<typeof q> => !!q);
+export async function writeAnswers(app: App, spaceId: string, answered: { id: string; answer: string }[], userId: string, opts: { from?: string; parentId?: string | null; readable?: string[] | null; writable?: string[] | null } = {}) {
+  const from = opts.from?.trim() || "在网页的未决问题清单里填的";
+  const qs = answered.map((a) => updateQuestion(app, a.id, { status: "answered", answer: a.answer.trim(), note: `答案来自：${from}` })).filter((q): q is NonNullable<typeof q> => !!q);
   const pages = [...new Set(qs.map((q) => q.page))].filter((slug) => pageExists(app, spaceId, slug));
   if (!pages.length) return [];
   const focus = [
-    "本人回答了这页挂着的未决问题。把回答确认了的内容写进页面，写成肯定的结论，别的内容保留；回答里没说清的仍然不写。",
+    `这页挂着的未决问题有了答案（${from}）。把答案确认了的内容写进页面，写成肯定的结论，别的内容保留；答案里没说清的仍然不写。答案里带了原件引用的，读过那几行再引用。`,
     ...qs.filter((q) => pages.includes(q.page)).map((q) => `- [[${q.page}]] 问：${q.question}\n  答：${q.answer}`),
   ].join("\n");
   const { generateWiki } = await import("./generate.ts");
-  const r = generateWiki(app, { spaceId, pages, focus, userId });
+  const r = generateWiki(app, { spaceId, pages, focus, userId, parentId: opts.parentId, readable: opts.readable, writable: opts.writable });
   const runs = (r as { writeRuns?: string[] }).writeRuns ?? [];
   for (const id of runs) {
     const slug = (getRun(app, id).input as { brief: { slug: string } }).brief.slug;
@@ -541,24 +589,25 @@ export async function writeAnswers(app: App, spaceId: string, answered: { id: st
   return runs;
 }
 
+// Forms that put questions to the owner are no longer sent (questions.ts retireQuestionAsks closes the
+// ones left at start). One answered before that, or arriving from a device not yet upgraded, still counts.
 registerAskHandler("wiki-questions", async (app, ask, context) => {
   const { spaceId, items } = context as { spaceId: string; items: { field: string; id: string }[] };
   const value = (ask.value ?? {}) as Record<string, unknown>;
   const answered = items.map((q) => ({ id: q.id, answer: String(value[q.field] ?? "").trim() })).filter((q) => q.answer);
-  // Left blank: back on the list, to be asked another time.
   for (const q of items) if (!answered.some((a) => a.id === q.id) && getQuestion(app, q.id)?.status === "asked") updateQuestion(app, q.id, { status: "needs-owner", askId: null });
-  if (answered.length) await writeAnswers(app, spaceId, answered, ask.userId);
+  if (answered.length) await writeAnswers(app, spaceId, answered, ask.userId, { from: "本人在问题卡片上回答" });
 });
 
 /**
- * Queue an investigation of a space's questions nobody has looked into yet (at most RESOLVE_LIMIT):
- * the ones given (`ids`, the nightly pick), else the most important. `nightly`: the day this run is the
- * space's nightly visit of (one a night).
+ * Queue an investigation of a space's questions (at most RESOLVE_LIMIT): the ones given (`ids`, the
+ * nightly pick — it also brings back ones an earlier look could not settle), else the most important
+ * nobody has looked into yet. `nightly`: the day this run is the space's nightly visit of (one a night).
  */
 export function queueResolve(app: App, spaceId: string, opts: { userId?: string; limit?: number; ids?: string[]; nightly?: string } = {}) {
   const busy = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", spaceId);
   if (busy) return { runId: busy.id, questions: 0, already: true };
-  const open = listQuestions(app, { spaceId, status: ["open"], ...(opts.ids ? { ids: opts.ids } : {}), limit: Math.min(opts.limit ?? RESOLVE_LIMIT, RESOLVE_LIMIT) });
+  const open = listQuestions(app, { spaceId, status: opts.ids ? ["open", "needs-owner"] : ["open"], ...(opts.ids ? { ids: opts.ids } : {}), limit: Math.min(opts.limit ?? RESOLVE_LIMIT, RESOLVE_LIMIT) });
   if (!open.length) return { runId: null, questions: 0 };
   const r = createRun(app, { kind: "wiki-resolve", spaceId, title: `查清未决问题（${open.length} 个）`, input: { questionIds: open.map((q) => q.id), ...(opts.nightly ? { nightly: opts.nightly } : {}) }, userId: opts.userId ?? OWNER });
   return { runId: r.id, questions: open.length };
@@ -566,7 +615,8 @@ export function queueResolve(app: App, spaceId: string, opts: { userId?: string;
 
 /**
  * Every night: questions on pages nobody has used for a long time lapse, then the backlog is worked
- * off where it matters — the questions on the most used pages first, a set number in all, one run a space.
+ * off where it matters — the questions on the most used pages first, a set number in all, one run a
+ * space. What it cannot settle stays on its page; nobody is asked.
  */
 export function resolveNightly(app: App) {
   const lapsed = lapseQuestions(app);
@@ -581,30 +631,34 @@ export function resolveNightly(app: App) {
 }
 
 /**
- * An agent looks into the questions before anyone asks the owner: it reads the code and originals,
- * writes what it settles into the page and closes the question, and marks the rest as the owner's.
+ * An agent looks into the questions: it reads the code and originals, writes what it settles into the
+ * page and closes the question, and marks the rest as not answered by the material (`needs-owner`).
+ * Those wait on their pages for whoever next needs the point (questions.ts); nobody is asked.
  */
 registerHandler("wiki-resolve", async (ctx) => {
   const app = ctx.app;
   const spaceId = ctx.run.spaceId!;
   const ids = (ctx.run.input as { questionIds?: string[] }).questionIds ?? [];
-  const qs = listQuestions(app, { spaceId, ids, status: ["open"] });
+  const startedAt = now();
+  const qs = listQuestions(app, { spaceId, ids, status: ["open", "needs-owner"] });
   if (!qs.length) return { quiet: true, summary: "没有要查的问题" };
   const byPage = new Map<string, typeof qs>();
   for (const q of qs) byPage.set(q.page, [...(byPage.get(q.page) ?? []), q]);
   const task = [
-    `空间 ${spaceId} 的 Wiki 页面挂着 ${qs.length} 个未决问题（写作时拿不准、没有写进页面的）。在问本人之前，你先查：`,
-    "- 每条去读代码（find_symbol、read_source）和原件（search、读引用的原件全文），很多看了就能定。",
+    `空间 ${spaceId} 的 Wiki 页面挂着 ${qs.length} 个未决问题（写作时拿不准、没有写进页面的）。逐条查一遍：`,
+    "- 每条去读代码（find_symbol、read_source）和原件（search、读引用的原件全文），很多看了就能定。标着“上次查过”的以前没查到：重点看那之后新进来或改过的材料。",
     "- 查清了：read_page 读那一页，把结论写进合适的段落（带引用，其余内容不动），write_page 整页提交；然后 settle_wiki_question(id, outcome=resolved, note=写进了哪一段、依据)。",
-    "- 查不清、只有本人能定的（口径、取舍、没有记录的约定）：settle_wiki_question(id, outcome=needs-owner, importance=1~3, note=查过哪里、为什么定不了)。importance 3 是不定就会误导读者的。",
+    "- 材料里查不到的（口径、取舍、没有记录的约定）：settle_wiki_question(id, outcome=needs-owner, importance=1~3, note=查过哪里、缺什么；页面或原件里看得出谁负责这块就写上该问谁)。importance 3 是不定就会误导读者的。不会有人为它去问本人：它留在这一页上，以后有人用到这页时再确认。",
     "- 每一条都要 settle。页面里不写“待确认”。",
     ...[...byPage].map(([page, list]) => `## [[${page}]]\n${questionsText(list)}`),
   ].join("\n");
   const readSpaces = [...new Set([spaceId, ...relatedIds(app, spaceId)])];
   const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? OWNER;
   const r = await role(ctx, "wiki-writer", spaceId, task, { spaces: [spaceId], readSpaces: scopeFor(app, userId, readSpaces) ?? readSpaces });
-  // Anything it did not settle is the owner's to decide.
-  for (const q of listQuestions(app, { spaceId, ids, status: ["open"] })) updateQuestion(app, q.id, { status: "needs-owner", note: "调查运行没有给出结论" });
+  // Anything it did not settle counts as looked at without an answer (also what marks a second look as done: its turn comes round again later).
+  for (const q of listQuestions(app, { spaceId, ids, status: ["open", "needs-owner"] }))
+    if (q.status === "open") updateQuestion(app, q.id, { status: "needs-owner", note: "调查运行没有给出结论" });
+    else if (q.updatedAt < startedAt) updateQuestion(app, q.id, {});
   const after = listQuestions(app, { spaceId, ids, status: ["resolved", "needs-owner"] });
   return { summary: r.text.trim(), resolved: after.filter((q) => q.status === "resolved").length, needsOwner: after.filter((q) => q.status === "needs-owner").length };
 });

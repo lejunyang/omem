@@ -125,12 +125,15 @@ describe("open asks lapse when nobody waits for them any more", () => {
 
       const quiet = createAsk(app, { runId: null, conversationId: null, question: "很久以前的批准", kind: "approval", tool: "lark_doc_update", args: {} });
       const host = createAsk(app, { runId: null, conversationId: null, question: "规则要启用吗？", options: [{ label: "启用" }], context: { handler: "rule-enable" } });
+      // The host's own proposals nothing waits on (a 持续跟进 learned from one item, a card of steps) age out like a question.
+      const teach = createAsk(app, { runId: null, conversationId: null, question: "以后这类事我先照做到这一步，行吗？", options: [{ label: "可以" }], context: { handler: "situation-teach" } });
       const old = new Date(Date.now() - 8 * 86400_000).toISOString();
-      run(app.db, "update asks set created_at = ? where id in (?, ?)", old, quiet.id, host.id);
+      run(app.db, "update asks set created_at = ? where id in (?, ?, ?)", old, quiet.id, host.id, teach.id);
       app.config.asks.staleDays = 0;
       expect(sweepStaleAsks(app).stale).toBe(0);
       app.config.asks.staleDays = 7;
-      expect(sweepStaleAsks(app).stale).toBe(1);
+      expect(sweepStaleAsks(app).stale).toBe(2);
+      expect(getAsk(app, teach.id).status).toBe("cancelled");
       expect(getAsk(app, quiet.id)).toMatchObject({ status: "cancelled", lapsed: "7 天没有人回答" });
       // A host card of work still going on stays; it would only be asked again.
       expect(getAsk(app, host.id).status).toBe("pending");

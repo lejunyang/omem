@@ -1,14 +1,14 @@
 import type { App } from "../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../agents/runs.ts";
-import { noteHandling as noteLedger } from "../core/handling.ts";
+import { noteHandling as noteLedger, noteYield } from "../core/handling.ts";
 import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import type { FirstLookInput, LookMessage, Outcome } from "../rules/first-look.ts";
-import { evidenceLines } from "../rules/first-look-material.ts";
 import { probesText, type ProbeResult } from "../rules/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
-import { mentionInfo, replyMode, startHandling, type MentionRunInput } from "./mentions.ts";
+import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
+import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { noteHandling as noteSample } from "./reply-learn.ts";
 import { localTime, type Triage } from "./triage.ts";
 
@@ -19,7 +19,8 @@ import { localTime, type Triage } from "./triage.ts";
  *
  * - answered: the reminder, the reply drafted under it (the 有人找你 draft card, mention-reply.ts) when the
  *   owner lets omem answer the asker, else written into the reminder. Never sent by itself, `auto` or not;
- * - owner: a reminder with what is the owner's to decide;
+ * - owner: a reminder with what is the owner's to decide, its choices as buttons when the look gave
+ *   some (decide.ts): the owner's choice starts the handling the triage chose, with it;
  * - quiet: nothing, the handling ledger says why;
  * - escalate, a time-out or nothing handed in: the handling the triage chose, as before, with what this
  *   look found in its task.
@@ -41,7 +42,7 @@ export function queueMentionLook(app: App, channel: MentionChannel, from: { id: 
   const reply = replyMode(app, channel, input.chatKind) === "off" ? "off" : "draft";
   const brief = [
     `${channel.label}上${whereOf(input, last.sender)}里有人找本人，本人还没看。${t.what ? `分诊看来：${t.what}。` : ""}`,
-    `先看能不能直接答：答得了交 answered，text 就是拟给对方的回复（${reply === "off" ? "本人没开回复对方，它写进给本人的提醒" : "附在给本人的提醒下面，本人看过再发"}），照下面本人以往的样子写；要读代码、查日志、问人或多步排查的交 escalate，由${handlerName(t)}接着查；要本人拍板的交 owner；对方不用回、本人也不用知道的交 quiet。`,
+    `先看能不能直接答：答得了交 answered，text 就是拟给对方的回复（${reply === "off" ? "本人没开回复对方，它写进给本人的提醒" : "附在给本人的提醒下面，本人看过再发"}），照下面本人以往的样子写；要读代码、查日志、问人或多步排查的交 escalate，由${handlerName(t)}接着查；要本人拍板的交 owner，带上 options；对方不用回、本人也不用知道的交 quiet。结果是给本人看的提醒，按角色说明里“有人找本人”那一段写 point 和 evidence。`,
     ...BRIEF_PARTS.filter((k) => material[k]).map((k) => `### ${k}\n\n${truncate(material[k], 1500)}`),
   ].join("\n\n");
   const look: FirstLookInput = {
@@ -87,8 +88,12 @@ function lookedText(o: Outcome, results: ProbeResult[]) {
 export async function settleMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[]): Promise<{ to: "dm" | "none"; why: string[]; deep?: { runId: string; detail: string } }> {
   const m = input.mention!;
   const ml = input.mentionLook!;
-  // As the short reminder says it (mentions.ts shortReminder).
-  const where = ml.input.chatKind === "p2p" ? "私聊" : `在「${ml.input.chatName}」`;
+  // A rule took the messages while this looked (the rules were handed them later): it handles them, nothing from here.
+  const rule = ml.input.returned ? null : ruleTook(app, m);
+  if (rule) {
+    for (const x of messages) noteYield(app, { event: x.id, actor: "mention", to: `规则「${rule.rule}」`, reason: `帮你回复看的时候规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: r.id });
+    return { to: "none", why: [`规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒`] };
+  }
   if (o.outcome === "quiet") {
     for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: "ignored", runId: r.id, reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为对方不用回、本人也不用知道，没有提醒"] };
@@ -102,27 +107,36 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     setRunOutput(app, ml.from.id, { handleRun: h.id });
     return { to: "none", why: ["答不完：交给处理者接着查，查完再提醒"], deep: { runId: h.id, detail: `交给${handlerName(ml.triage)}接着查（${h.id}）` } };
   }
-  // answered / owner: the reminder; an answer with the reply drafted under it.
-  const what = ml.triage.what ? `：${truncate(ml.triage.what, 40)}` : "";
+  // answered / owner: the reminder; an answer with the reply drafted under it, a decision with its choices as buttons.
   const draft = o.outcome === "answered" && m.reply !== "off" ? o.text.trim() : "";
+  const lines = o.text.trim().split("\n");
+  const question = pointText(lines[0], 120);
+  const options = o.outcome === "owner" ? (o.options ?? []).filter((x) => x.label?.trim()) : [];
+  const decide = options.length >= 2;
+  const title = mentionTitle(m, o.point || ml.triage.what || (o.outcome === "owner" ? question : ""), o.outcome === "owner");
   const body = [
-    messages.map((x) => `**${x.sender}**（${localTime(app, Date.parse(x.at))}）：${truncate(x.text.replace(/\s+/g, " "), 300)}`).join("\n"),
-    o.outcome === "owner" ? `**要你定**：${o.text}` : draft ? "" : `**可以这样回**：\n${o.text}`,
-    o.evidence ? `**背景和依据**\n${truncate(evidenceLines(o.evidence), 1500)}` : "",
-    m.refs.length ? `[原消息](${m.refs.at(-1)})` : "",
+    messages.map((x) => `**${x.sender}**（${localTime(app, Date.parse(x.at))}）：${truncate(x.text.replace(/\s+/g, " "), 200)}`).join("\n"),
+    // With buttons the choices are on the card: only the question is said here (decide.ts adds what each choice sets off).
+    o.outcome === "owner" ? `**要你定**：${decide ? question : ownerText(app, o.text)}` : draft ? "" : `**可以这样回**：\n${o.text}`,
+    // The grounds as the look wrote them (a short account, citations where they belong): not cut into a list.
+    o.evidence ? truncate(ownerText(app, o.evidence), 1500) : "",
   ].filter(Boolean).join("\n\n");
+  let ask: { id: string } | null = null;
   try {
+    if (decide) ask = (await import("./decide.ts")).askDecision(app, r.id, m, { title, body, question, options, links: await cardLinks(app, r.id) });
     notify(app, {
-      title: o.outcome === "owner" ? `${m.senderName} ${where}找你，要你定${what}` : `${m.senderName} ${where}找你${what}`,
+      title,
       body,
       sourceRefs: m.refs,
       runId: r.id,
-      link: `#/runs/${r.id}`,
+      link: ask ? `#/ui/${ask.id}` : `#/runs/${r.id}`,
       urgency: m.urgency,
       agentInitiated: true,
       ...(draft ? { replyDraft: draft } : {}),
+      ...(ask ? { askId: ask.id } : {}),
     });
   } catch (e) {
+    if (ask) (await import("../agents/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
     return { to: "none", why: [`提醒没有发出：${truncate((e as Error).message, 120)}`] };
   }
   for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });

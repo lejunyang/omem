@@ -6,13 +6,13 @@ import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import * as gitTools from "../src/core/git.ts";
 import * as users from "../src/core/users.ts";
-import { createSpace, findSpace } from "../src/core/spaces.ts";
+import { createSpace, findSpace, updateSpace } from "../src/core/spaces.ts";
 import { createRun, getRun, listRuns, setRunOutput, __testHandlers, type Run } from "../src/agents/runs.ts";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import * as runner from "../src/agents/runner.ts";
-import { getItem, upsertItem } from "../src/items/store.ts";
-import { addLocalMaterials, itemMaterials } from "../src/items/materials.ts";
+import { upsertItem } from "../src/items/store.ts";
+import { addLocalMaterials, itemMaterials, removeMaterials } from "../src/items/materials.ts";
 import { materialCandidates } from "../src/items/places.ts";
 import { saveFlow } from "../src/flows/definitions.ts";
 import { startFlow } from "../src/flows/engine.ts";
@@ -50,12 +50,16 @@ async function setup(quiet = 0) {
     commit(); await scan(minutes); const r = runs()[0]; expect(r).toBeDefined();
     run(app.db, "update runs set status='running' where id=?", r.id); return getRun(app, r.id);
   };
-  const suggest = (r: Run, claims: Parameters<typeof claimCommits>[2]["claims"]) => {
-    claimCommits(app, r.id, { claims }); finishCommitClaim(app, r);
+  const claim = async (r: Run, input: Parameters<typeof claimCommits>[2]) => {
+    claimCommits(app, r.id, input); await finishCommitClaim(app, r);
     run(app.db, "update runs set status='done' where id=?", r.id);
-    return listAsks(app, { runId: r.id })[0];
   };
-  return { app, path, base, commit, scan, runs, cursor, item, processing, suggest };
+  const silent = async (r: Run, reason: string) => {
+    setRunOutput(app, r.id, { stayQuiet: reason }); await finishCommitClaim(app, r);
+    run(app.db, "update runs set status='done' where id=?", r.id);
+  };
+  const outcomes = () => all<{ outcome: string }>(app.db, "select outcome from flow_signals where type='git.commits' order by id").map((v) => v.outcome);
+  return { app, path, base, commit, scan, runs, cursor, item, processing, claim, quiet: silent, outcomes };
 }
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -142,13 +146,13 @@ describe("没人认领的提交", () => {
     await checkUnclaimedCommits(app2, new Date(at.getTime() + 60000));
     expect(all(app2.db, "select distinct space_id from git_commit_cursors")).toHaveLength(11);
   }, 90000);
-  it("工具只给本角色本次运行，事项必须本人可写且未结束，最多三项", async () => {
+  it("工具只给本角色本次运行，只收一件本人可写且未结束的事项，不收新建", async () => {
     const t = await setup(), r = await t.processing(), item = t.item();
     const ctx: ToolContext = { app: t.app, role: "commit-claim", runId: r.id, actor: "agent", userId: "owner", tools: new Set(["claim_commits"]), spaces: null, spaceId: "demo" };
-    const args = { claims: [{ item: item.id, reason: "实现了退款校验" }] };
+    const args = { item: item.id, reason: "实现了退款校验" };
     expect((await callTool({ ...ctx, role: "assistant" }, "claim_commits", args)).isError).toBe(true);
-    expect((await callTool(ctx, "claim_commits", { claims: Array(4).fill(args.claims[0]) })).isError).toBe(true);
-    expect((await callTool(ctx, "claim_commits", { claims: [{ ...args.claims[0], title: "混合类型" }] })).isError).toBe(true);
+    expect((await callTool(ctx, "claim_commits", { claims: [args] })).isError).toBe(true);
+    expect((await callTool(ctx, "claim_commits", { title: "退款校验", detail: "新建一件", reason: "只搭了入口" })).isError).toBe(true);
     run(t.app.db, "update items set status='done' where id=?", item.id);
     expect(() => claimCommits(t.app, r.id, args)).toThrow("没结束");
     run(t.app.db, "update items set status='open',user_id='someone' where id=?", item.id);
@@ -159,9 +163,10 @@ describe("没人认领的提交", () => {
     expect((await callTool(ctx, "claim_commits", args)).isError).toBe(false);
     const fake = createRun(t.app, { kind: "commit-claim", title: "另一个批次", input: r.input });
     expect(() => claimCommits(t.app, fake.id, args)).toThrow("本次运行");
+    // Handing in changes nothing: the item is touched when the run ends.
     expect(itemMaterials(t.app, item.id)).toHaveLength(0);
   });
-  it.each(["pending", "gated", "doing", "done"])("确认挂到事项并记时间线；编码阶段 %s 的补录边界", async (state) => {
+  it.each(["pending", "gated", "doing", "done"])("确定对得上就直接挂到事项、记时间线，不出卡也不通知；编码阶段 %s 的补录边界", async (state) => {
     const t = await setup(), item = t.item();
     saveFlow(t.app, YAML.stringify({ id: "demo", name: "示例交付", stages: [
       { id: "clarify", name: "澄清", by: "wait" },
@@ -170,64 +175,56 @@ describe("没人认领的提交", () => {
     ] }), "owner");
     await startFlow(t.app, item.id, "demo", { actor: "owner", userId: "owner" });
     run(t.app.db, "update item_stages set state=? where item_id=? and stage_id='code'", state, item.id);
-    const r = await t.processing(), ask = t.suggest(r, [{ item: item.id, reason: "提交实现了退款校验" }]);
-    expect(itemMaterials(t.app, item.id)).toHaveLength(0);
-    await expect(answerAsk(t.app, ask.id, { choice: 0, by: "someone" })).rejects.toThrow("只有本人");
-    expect(getAsk(t.app, ask.id).status).toBe("pending");
-    await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
+    const before = one<{ n: number }>(t.app.db, "select count(*) n from notifications")!.n;
+    const r = await t.processing(); await t.claim(r, { item: item.id, reason: "提交实现了退款校验" });
+    expect(listAsks(t.app, {}).filter((a) => a.handler === "commit-claim")).toHaveLength(0);
+    expect(one<{ n: number }>(t.app.db, "select count(*) n from notifications where title like '%提交%'")!.n).toBe(0);
+    if (!["pending", "gated"].includes(state)) expect(one<{ n: number }>(t.app.db, "select count(*) n from notifications")!.n).toBe(before);
     expect(itemMaterials(t.app, item.id)[0]).toMatchObject({ kind: "repo", ref: "demo#main", meta: { space: "demo", branch: "main" } });
     const stage = getStage(t.app, item.id, "code");
     if (["pending", "gated"].includes(state)) { expect(stage.control.recorded).toBe(true); expect(getStage(t.app, item.id, "verify").state).toBe("doing"); }
     else expect(stage.state).toBe(state);
-    expect(all<{ text: string }>(t.app.db, "select text from item_events where item_id=?", item.id).some((v) => v.text.includes("本人确认：demo 的 main 分支上 1 条提交"))).toBe(true);
-    expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where type='git.commits'")!.outcome).toBe("问了本人，挂到了 实现退款校验");
+    const event = all<{ text: string; actor: string }>(t.app.db, "select text,actor from item_events where item_id=?", item.id).find((v) => v.text.includes("1 条提交挂到这件事"))!;
+    expect(event).toMatchObject({ actor: "agent", text: expect.stringContaining("提交实现了退款校验") });
+    expect(event.text).toContain("在材料里移掉这条分支");
+    expect(t.outcomes()).toEqual(["挂到了 实现退款校验"]);
     expect(t.cursor().pending).toBeNull();
+    // Taking the branch off the item undoes it; the commits are not looked at again.
+    removeMaterials(t.app, item.id, [itemMaterials(t.app, item.id)[0].id], "owner", "user");
+    await t.scan(120); expect(t.runs()).toHaveLength(1);
   });
-  it("确认新建还没做完的待办、挂分支，不自动开流程", async () => {
-    const t = await setup(), r = await t.processing();
-    const ask = t.suggest(r, [{ title: "退款校验", detail: "增加退款金额校验。\n修改 refund.txt。", reason: "只搭了校验入口", ongoing: true }]);
-    expect(ask.options[0].label).toBe("新建一件事（还没做完）：退款校验");
-    await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
-    const created = one<{ id: string }>(t.app.db, "select id from items where title='退款校验'")!;
-    expect(getItem(t.app, created.id)).toMatchObject({ kind: "todo", status: "open", spaceId: "demo", detail: "增加退款金额校验。\n修改 refund.txt。" });
-    expect(itemMaterials(t.app, created.id)[0].ref).toBe("demo#main");
-    expect(one(t.app.db, "select * from item_flows where item_id=?", created.id)).toBeUndefined();
+  it("对上的事项在运行期间结束了：什么都不挂，只前移游标", async () => {
+    const t = await setup(), item = t.item(), r = await t.processing();
+    claimCommits(t.app, r.id, { item: item.id, reason: "退款校验" });
+    run(t.app.db, "update items set status='done' where id=?", item.id);
+    await finishCommitClaim(t.app, r);
+    expect(itemMaterials(t.app, item.id)).toHaveLength(0);
+    expect(t.outcomes()).toEqual(["对上的事项已经结束，没动"]); expect(t.cursor().pending).toBeNull();
   });
-  it("没标还要接着做的新建建议，确认后记为已完成", async () => {
-    const t = await setup(), r = await t.processing();
-    const ask = t.suggest(r, [{ title: "退款校验", detail: "增加退款金额校验。", reason: "完整修复" }]);
-    expect(ask.options[0].label).toBe("记一件已完成的事：退款校验");
-    await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
-    const created = getItem(t.app, one<{ id: string }>(t.app.db, "select id from items where title='退款校验'")!.id);
-    expect(created.status).toBe("done");
-    expect(itemMaterials(t.app, created.id)[0].ref).toBe("demo#main");
-    expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where type='git.commits'")!.outcome).toBe("问了本人，记了已完成的 退款校验");
-  });
-  it("不用管前移游标并留下结局，同一提交出现在另一分支也不再问", async () => {
-    const t = await setup(), item = t.item();
+  it("对不上就不动：前移游标并留下结局，同一提交出现在另一分支也不再看；不从提交新建事项", async () => {
+    const t = await setup(); t.item();
     git(t.path, ["branch", "other"]); await t.scan(30);
-    const r = await t.processing(60), ask = t.suggest(r, [{ item: item.id, reason: "退款校验" }]);
-    await answerAsk(t.app, ask.id, { choice: 1, by: "owner" });
+    const items = one<{ n: number }>(t.app.db, "select count(*) n from items")!.n;
+    const r = await t.processing(60); await t.quiet(r, "已完成的独立修复");
     const head = git(t.path, ["rev-parse", "HEAD"]); expect(t.cursor().commit_id).toBe(head);
     git(t.path, ["branch", "-f", "other", head]);
     await t.scan(90); expect(t.runs()).toHaveLength(1);
-    expect(all(t.app.db, "select outcome from flow_signals where type='git.commits'")).toEqual([{ outcome: "本人说不用管" }]);
+    expect(t.outcomes()).toEqual(["没对上在办的事项，没动"]);
+    expect(one<{ n: number }>(t.app.db, "select count(*) n from items")!.n).toBe(items);
+    expect(listAsks(t.app, {})).toHaveLength(0); expect(one<{ n: number }>(t.app.db, "select count(*) n from notifications")!.n).toBe(0);
   });
-  it("这个仓库以后不用问：前移游标、关掉仓库的提交认领，之后的提交不再起运行", async () => {
-    const t = await setup(), item = t.item();
-    const r = await t.processing(), ask = t.suggest(r, [{ item: item.id, reason: "退款校验" }]);
-    expect(getAsk(t.app, ask.id).options.at(-1)?.label).toBe("这个仓库以后不用问");
-    await answerAsk(t.app, ask.id, { choice: 2, by: "owner" });
-    expect(findSpace(t.app, "demo")!.settings.commitClaim).toBe(false);
-    expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where type='git.commits'")!.outcome).toBe("本人说这个仓库以后不用问");
-    t.commit(); await t.scan(120); await t.scan(200);
-    expect(t.runs()).toHaveLength(1);
+  it("仓库关掉提交关联后，之后的提交不再起运行", async () => {
+    const t = await setup();
+    updateSpace(t.app, "demo", { settings: { ...findSpace(t.app, "demo")!.settings, commitClaim: false } });
+    t.commit(); await t.scan(30); await t.scan(120);
+    expect(t.runs()).toHaveLength(0);
   });
-  it("stay_quiet 前移、不出卡；运行失败保留游标，同一批最多两次", async () => {
+  it("stay_quiet 前移、不出卡；没交结果算失败；运行失败保留游标，同一批最多两次", async () => {
     const t = await setup(), r = await t.processing();
+    await expect(finishCommitClaim(t.app, r)).rejects.toThrow("没有交结果"); expect(t.cursor().commit_id).toBe(t.base);
     const ctx: ToolContext = { app: t.app, role: "commit-claim", runId: r.id, actor: "agent", userId: "owner", tools: null, spaces: null, spaceId: "demo" };
     expect((await callTool(ctx, "stay_quiet", { reason: "只有格式整理" })).isError).toBe(false);
-    finishCommitClaim(t.app, r); run(t.app.db, "update runs set status='done' where id=?", r.id);
+    await finishCommitClaim(t.app, r); run(t.app.db, "update runs set status='done' where id=?", r.id);
     expect(listAsks(t.app, { runId: r.id })).toHaveLength(0); expect(t.cursor().commit_id).not.toBe(t.base);
     const next = await t.processing(60), previous = t.cursor().commit_id;
     const spy = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("模型暂不可用"));
@@ -239,16 +236,30 @@ describe("没人认领的提交", () => {
     run(t.app.db, "update runs set status='failed' where kind='commit-claim' and status='queued'");
     await t.scan(120); expect(t.runs()).toHaveLength(3); expect(t.cursor().commit_id).toBe(previous);
   });
-  it("待答期间增加提交合到下一版，只留一张卡；旧运行不能交结果", async () => {
+  it("以前发出、还没答的认领卡片在下一次检查时收回：批次结案、不动事项，重复检查不再有动作", async () => {
     const t = await setup(), item = t.item(), r = await t.processing();
-    const old = t.suggest(r, [{ item: item.id, reason: "退款校验" }]);
-    await t.scan(60); expect(t.runs()).toHaveLength(1);
-    const next = await t.processing(90); expect(getAsk(t.app, old.id).status).toBe("cancelled");
-    const ask = t.suggest(next, [{ item: item.id, reason: "退款校验及边界情况" }]);
-    expect(ask.question).toContain("2 条提交");
-    expect(listAsks(t.app, { status: "pending" }).filter((a) => a.handler === "commit-claim")).toHaveLength(1);
-    expect(() => claimCommits(t.app, r.id, { claims: [{ item: item.id, reason: "过时" }] })).toThrow("本次运行");
-    await expect(answerAsk(t.app, old.id, { choice: 0, by: "owner" })).rejects.toThrow("失效");
+    run(t.app.db, "update runs set status='done' where id=?", r.id);
+    // What the card-asking version left behind: a pending card and a batch waiting on it.
+    const ask = createAsk(t.app, { runId: r.id, userId: "owner", question: "仓库「示例商城」的 main 分支有 1 条提交：", options: [{ label: `挂到「${item.title}」` }, { label: "不用管" }], allowText: false, context: { handler: "commit-claim", repo: "demo", branch: "main", runId: r.id } });
+    const pending = JSON.parse(t.cursor().pending!);
+    run(t.app.db, "update git_commit_cursors set pending=? where space_id='demo' and branch='main'", JSON.stringify({ ...pending, askId: ask.id, claims: [{ item: item.id, reason: "退款校验" }] }));
+    const orphan = createAsk(t.app, { runId: null, userId: "owner", question: "仓库「示例商城」的 old 分支有 2 条提交：", options: [{ label: "不用管" }], allowText: false, context: { handler: "commit-claim", repo: "demo", branch: "old" } });
+    await t.scan(31);
+    expect(getAsk(t.app, ask.id)).toMatchObject({ status: "cancelled", result: "不再为提交询问" });
+    expect(getAsk(t.app, orphan.id).status).toBe("cancelled");
+    expect(t.cursor().pending).toBeNull(); expect(t.cursor().commit_id).toBe(git(t.path, ["rev-parse", "HEAD"]));
+    expect(itemMaterials(t.app, item.id)).toHaveLength(0);
+    expect(t.outcomes()).toEqual(["以前问过本人、没答，不再问"]);
+    await t.scan(62); expect(t.outcomes()).toHaveLength(1); expect(t.runs()).toHaveLength(1);
+  });
+  it("安静期内又有新提交：合进同一批，旧运行不能再交结果", async () => {
+    const t = await setup(), item = t.item(), r = await t.processing();
+    run(t.app.db, "update runs set status='failed' where id=?", r.id);
+    const next = await t.processing(60);
+    expect(next.id).not.toBe(r.id); expect(JSON.parse(t.cursor().pending!).commits).toHaveLength(2);
+    expect(() => claimCommits(t.app, r.id, { item: item.id, reason: "过时" })).toThrow("本次运行");
+    await t.claim(next, { item: item.id, reason: "退款校验及边界情况" });
+    expect(all<{ text: string }>(t.app.db, "select text from item_events where item_id=?", item.id).some((v) => v.text.includes("2 条提交挂到这件事"))).toBe(true);
   });
   it("重写历史只重置基线，不追溯新历史；现有 Git 核对入口也初始化提交游标", async () => {
     const t = await setup(); git(t.path, ["checkout", "--orphan", "rewritten"]); t.commit("新的历史");
@@ -276,7 +287,7 @@ describe("没人认领的提交", () => {
 });
 
 describe("之后才新建的分支", () => {
-  it("从它离开已经看过的位置算起：新分支上马上做的提交也会成批来问；第一次看一个仓库仍然不翻历史", async () => {
+  it("从它离开已经看过的位置算起：新分支上马上做的提交也会成批来看；第一次看一个仓库仍然不翻历史", async () => {
     const t = await setup(30);
     expect(t.runs()).toHaveLength(0);
     git(t.path, ["checkout", "-qb", "feat/export"]);

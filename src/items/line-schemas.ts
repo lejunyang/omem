@@ -20,6 +20,7 @@ export const lineStateSchema = z.object({
     why: z.string().trim().max(400).default("").describe("为什么现在做它"),
     refs: z.array(z.string().trim().max(200)).max(10).default([]).describe("依据：src:…#L…、mem:…、事项 id、阶段、指标名"),
     kind: z.enum(NEXT_KINDS).describe("read 读材料理清 / test 写或跑测试 / code 改代码 / ask 去问人 / data 看数据"),
+    ask: z.string().trim().min(4).max(80).optional().describe("这一步要本人点头才能做时才填（追加预算、推送、对外发消息、改线上、有不可逆的动作）：用一句大白话问本人，例如“要再给 2 小时预算把滚轮验收做完吗？”。不写提交号、分支名、工具名。只读、可撤回的步骤不填，宿主直接开始做；code 一律会先问本人，最好也填"),
   })).max(3).default([]),
   phase: z.object({
     state: z.enum(["active", "watching", "done", "cancelled"]).describe("active 还在做 / watching 做完了、上线后还要看一阵 / done 确实结束了 / cancelled 不做了"),
@@ -31,12 +32,13 @@ export const lineStateSchema = z.object({
   summary: z.string().trim().min(1).max(4000).optional().describe("只在给结束的线写收尾时填：做成了什么、关键决定、上线后数字怎么样、还剩什么"),
 });
 
-/** `propose_lines`: the lines the nightly work-state sees the owner pushing on. */
+/** `propose_lines`: the lines the nightly work-state sees the owner pushing on; a new one becomes a line the assistant keeps by itself. */
 export const proposeSchema = z.object({
   lines: z.array(z.object({
     name: z.string().trim().min(1).max(60).describe("线的名字：本人要达成的一件事（“退款改造上线”），不是群名或文档名"),
     goal: z.string().trim().max(400).default("").describe("目标：做成什么样算完，带截止时间（有就写）"),
-    items: z.array(z.string().trim()).max(30).default([]).describe("属于这条线的事项 id"),
+    why: z.string().trim().min(4).max(300).describe("为什么这是本人在推动、还没结束的事：本人最近在这件事上做了什么、还剩什么没做（一句话，带依据）。已经结束的、别人负责而本人只是旁观的，不交"),
+    items: z.array(z.string().trim()).max(30).default([]).describe("属于这条线的事项 id：只列本人自己的、还开着的"),
     chats: z.array(z.string().trim()).max(20).default([]).describe("在聊这件事的群：chat_id（oc_…）或群聊原件 src:…"),
     sources: z.array(z.string().trim()).max(30).default([]).describe("相关的文档、会话原件：src:…"),
   })).min(1).max(8),

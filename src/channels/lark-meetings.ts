@@ -554,6 +554,9 @@ export async function startListenPlan(app: App, id: string, plan: MeetingPlan): 
   return startPlan(app, row.meeting_id, plan);
 }
 
+/** The notification that said a meeting's bots could not get in (while its retries run in this process). */
+const joinFailures = new Map<string, string>();
+
 /** Bring the bots in and start listening, as the plan says. Returns what happened. */
 async function startPlan(app: App, id: string, plan: MeetingPlan, opts: { retry?: number } = {}): Promise<string> {
   const row = getRow(app, id)!;
@@ -589,8 +592,18 @@ async function startPlan(app: App, id: string, plan: MeetingPlan, opts: { retry?
     const t = setTimeout(() => void retryJoin(app, id, plan, (opts.retry ?? 0) + 1), SUMMARY_RETRY_MS);
     t.unref?.();
   }
-  if (failed.length && !opts.retry) notify(app, { title: `会议「${row.topic || "无标题"}」：机器人没能入会`, body: `${failed.map((j) => `- ${j.name}：${j.error}`).join("\n")}\n\n${waiting ? `打开 AI 纪要后，${Math.round((SUMMARY_RETRIES * SUMMARY_RETRY_MS) / 60_000)} 分钟内 omem 会自动再拉一次，不用再操作。` : ""}${plan.ruleId === INVITED || plan.contextId ? plan.ruleName : `规则「${plan.ruleName}」`}。`, ...(plan.contextId ? {} : { link: plan.ruleId === INVITED ? "#/rules" : `#/rules?id=${plan.ruleId}` }) });
-  if (opts.retry && anyIn) notify(app, { title: `会议「${row.topic || "无标题"}」：机器人已入会`, body: `打开 AI 纪要后已经把 ${joined.filter((j) => j.ok).map((j) => j.name).join("、")} 拉进会议。`, link: "#/rules" });
+  // Each meeting is told on its own: the owner can open AI Summary in this one and the bots come in.
+  // The retries of one meeting say nothing more until a bot gets in.
+  if (failed.length && !opts.retry) {
+    const n = notify(app, { title: `会议「${row.topic || "无标题"}」：机器人没能入会`, body: `${failed.map((j) => `- ${j.name}：${j.error}`).join("\n")}\n\n${waiting ? `打开 AI 纪要后，${Math.round((SUMMARY_RETRIES * SUMMARY_RETRY_MS) / 60_000)} 分钟内 omem 会自动再拉一次，不用再操作。` : ""}${plan.ruleId === INVITED || plan.contextId ? plan.ruleName : `规则「${plan.ruleName}」`}。`, ...(plan.contextId ? {} : { link: plan.ruleId === INVITED ? "#/rules" : `#/rules?id=${plan.ruleId}` }) });
+    joinFailures.set(id, n.id);
+  }
+  if (opts.retry && anyIn) {
+    // It got in after all: this meeting's card that said it could not now says so, instead of a second message.
+    const told = joinFailures.get(id);
+    joinFailures.delete(id);
+    notify(app, { title: `会议「${row.topic || "无标题"}」：机器人已入会`, body: `打开 AI 纪要后已经把 ${joined.filter((j) => j.ok).map((j) => j.name).join("、")} 拉进会议。`, link: "#/rules", ...(told ? { replaces: told, tone: "done" as const } : {}) });
+  }
   return parts.join("；") || "没有要做的";
 }
 

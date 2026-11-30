@@ -139,3 +139,76 @@ it("an update about an item (a suggestion, a metric, a moved deadline) offers no
   expect(card).not.toContain("item:cancel");
   expect(card).toContain("前端还有 11 个讨论没清");
 });
+
+it("never sends an in-app-only notification to Feishu, by day or by night; as the newer state of a card it only edits that card", async () => {
+  const app = fresh();
+  app.config.lark.ownerOpenId = "ou_example";
+  // No quiet hours at all: it is the urgency that keeps it in the app, not the hour.
+  app.config.notify.quietStart = app.config.notify.quietEnd = 0;
+  const create = vi.fn().mockResolvedValue({ code: 0, data: { message_id: "om_card" } });
+  const patch = vi.fn().mockResolvedValue({ code: 0 });
+  setLarkClient({ im: { message: { create, patch } } });
+  const outlet = larkNotificationOutlet(app);
+  const { one } = await import("../src/core/db.ts");
+  const pushedOf = (id: string) => one<{ p: string | null }>(app.db, "select json_extract(context, '$.pushed') p from notifications where id = ?", id)?.p ?? null;
+
+  const record = notify(app, { title: "飞书知识库读取完成：《示例知识库》", body: "读了 0 篇，36 篇空间里已有、没再读。", urgency: "silent" }, { push: false });
+  await outlet.push(record);
+  expect(create).not.toHaveBeenCalled();
+  expect(pushedOf(record.id)).toBeNull();
+
+  const waiting = notify(app, { title: "等小王批准脚本", body: "规则「示例」" }, { push: false });
+  await outlet.push(waiting);
+  expect(create).toHaveBeenCalledOnce();
+  const settled = notify(app, { title: "小王批准了脚本", body: "已经执行。", urgency: "silent", replaces: waiting.id }, { push: false });
+  await outlet.push(settled);
+  expect(create).toHaveBeenCalledOnce();
+  expect(patch).toHaveBeenCalledOnce();
+  expect(patch.mock.calls[0][0]).toMatchObject({ path: { message_id: "om_card" }, data: { content: expect.stringContaining("小王批准了脚本") } });
+
+  // The card it would edit is gone (the edit fails): still nothing new is sent.
+  patch.mockRejectedValueOnce(new Error("message recalled"));
+  const again = notify(app, { title: "脚本的结果已记下", urgency: "silent", replaces: settled.id }, { push: false });
+  await outlet.push(again);
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("folds what happens again for the same cause into the card first sent: a count and the latest, no new message", async () => {
+  const { notifyRecurring } = await import("../src/core/notify.ts");
+  const { one, run } = await import("../src/core/db.ts");
+  const app = fresh();
+  app.config.lark.ownerOpenId = "ou_example";
+  app.config.notify.quietStart = app.config.notify.quietEnd = 0;
+  const create = vi.fn().mockResolvedValue({ code: 0, data: { message_id: "om_failed" } });
+  const patch = vi.fn().mockResolvedValue({ code: 0 });
+  setLarkClient({ im: { message: { create, patch } } });
+  const outlet = larkNotificationOutlet(app);
+  const fail = (summary: string, runId: string) => notifyRecurring(app, "rule-failed:rule_demo", { title: "规则「报警处理」执行失败", body: summary, link: `#/runs/${runId}` });
+
+  const first = fail("监控入口打不开，没取到数据。", "r1");
+  await outlet.push(first);
+  expect(first).toMatchObject({ title: "规则「报警处理」执行失败", cause: "rule-failed:rule_demo", times: 1 });
+  expect(first.replaces).toBeUndefined();
+
+  const second = fail("浏览器没连上，这一轮没查成。", "r2");
+  await outlet.push(second);
+  expect(second).toMatchObject({ title: "规则「报警处理」执行失败（第 2 次）", replaces: first.id, times: 2, since: first.since, link: "#/runs/r2" });
+  expect(second.body).toMatch(/^浏览器没连上，这一轮没查成。\n\n\d\d:\d\d 以来第 2 次，上面是最近一次的情况。$/);
+  const third = fail("还是没查成。", "r3");
+  await outlet.push(third);
+  expect(third).toMatchObject({ title: "规则「报警处理」执行失败（第 3 次）", replaces: second.id, times: 3 });
+  // One message in Feishu, edited twice.
+  expect(create).toHaveBeenCalledOnce();
+  expect(patch).toHaveBeenCalledTimes(2);
+  expect(patch.mock.calls[1][0]).toMatchObject({ path: { message_id: "om_failed" }, data: { content: expect.stringContaining("第 3 次") } });
+  // The earlier ones are history on the web, not unread.
+  expect(one(app.db, "select count(*) n from notifications where read_at is null")).toEqual({ n: 1 });
+
+  // Another cause is its own notification; and past the window from the first time, this one is told anew.
+  expect(notifyRecurring(app, "rule-failed:rule_other", { title: "规则「周报」执行失败", body: "没有权限。" }).replaces).toBeUndefined();
+  const past = new Date(Date.now() - 7 * 3600_000).toISOString();
+  run(app.db, "update notifications set context = json_set(context, '$.since', ?) where id = ?", past, third.id);
+  const anew = fail("第二天又失败了。", "r4");
+  expect(anew).toMatchObject({ title: "规则「报警处理」执行失败", times: 1 });
+  expect(anew.replaces).toBeUndefined();
+});
