@@ -135,7 +135,7 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
     (await context.waitForEvent("serviceworker", { predicate: (item) => item.url().endsWith("/assets/background.js") }));
   const extensionId = new URL(worker.url()).host;
   const extUrl = (path: string) => `chrome-extension://${extensionId}/${path}`;
-  const keys = ["omem.connections", "omem.connection.active", "omem.watch.tasks", "omem.watch.overlay", "omem.sidepanel.view"];
+  const keys = ["omem.connections", "omem.connection.active", "omem.watch.tasks", "omem.watch.overlay", "omem.sidepanel.view", "omem.here.settings"];
   let side: Page = await context.newPage();
   const page = await context.newPage();
   const url = `${fake.origin}/watch-ui.html`;
@@ -149,6 +149,8 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
       await chrome.storage.local.set({
         "omem.connections": [{ id: "c-watch-ui", name: "本机", kind: "local", url: origin, token: "om_watch_ui", createdAt: 1 }],
         "omem.connection.active": "c-watch-ui",
+        // 「这一页」要先同意过站点才查（这里测的是盯住，同意本身在 here.e2e）
+        "omem.here.settings": { allowAll: true },
         "omem.sidepanel.view": "watch"
       });
     }, fake.origin);
