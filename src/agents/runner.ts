@@ -30,6 +30,7 @@ import { backgroundTurn } from "./background-sessions.ts";
 import { backendAvailable } from "./availability.ts";
 import { NetworkUnavailableError, networkReason, refreshForRun } from "./network-policy.ts";
 import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, ModelUnavailableError, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
+import type { RunClass } from "./run-classes.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
 import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
@@ -894,8 +895,10 @@ export function quietAfterAll(app: App, runId: string | null, quietBefore: boole
  * chosen for it, the role's other configured backends, the fallbacks, then the owner's routing
  * candidates. Duplicates and options left out (limit 0, quota spent) are dropped.
  */
-export function actorScope(app: App, actor: Actor, kind?: string) {
-  return "spec" in actor ? policyScope(app, kind ?? "agent", undefined, actor.spec) : policyScope(app, kind, actor.role);
+/** `declared`: the class of this turn when the kind does not say it (an unattended turn of a 关注, sessions.ts); a profile's own class stays. */
+export function actorScope(app: App, actor: Actor, kind?: string, declared?: RunClass) {
+  if ("spec" in actor) return policyScope(app, kind ?? "agent", undefined, declared && !actor.spec.class ? { ...actor.spec, class: declared } : actor.spec);
+  return policyScope(app, kind, actor.role, declared ? { class: declared } : undefined);
 }
 
 export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own?: AgentProfile, userId?: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {

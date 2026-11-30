@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 关注的批次：系统消息有发言人，无人值守的轮次按“巡检与分诊”选 AI（2026-11-30）
+
+- **系统消息不再被当成本人说的话**：飞书自己发的行（群改名、置顶、进退群）没有发送人，进关注会话时 `speaker` 是空的，这条消息就被当成本人在会话里说的。一批里只要混进一条，预筛整批跳过（`jobs.ts` 只筛“每条都有发言人”的批次）、处理者调 `stay_quiet` 被拒（“这一轮在回答别人的消息”）、渲染成“本人：…”。现在没有发送人的行记成“系统消息”（`src/channels/lark-watch.ts` 的 `SYSTEM_SPEAKER`），快速通道同样。
+- **无人值守的轮次归“巡检与分诊”**：关注和持续跟进的会话是 `ask` 运行，原来一律按“对话”选 AI，“巡检与分诊”里写的不用哪些后端管不到它。现在一轮里只有群里别人的话、宿主的信号或唤醒时按“巡检与分诊”（`actorScope` 的 `declared`），会话记下 AI 是按哪一类选的（`settings.autoClass`）。
+- **有人介入后重新选**：本人在会话里说话、本人或成员在绑定群里 @ 机器人提问（`situations/chat.ts`）、本人在这一次的群里发言（`situations/instances.ts`）带 `attended`，这一轮按“对话”；会话是无人值守时开始的就重新选一次，之后的批次沿用到这个会话结束。会话指定了 AI（`/model`）时不改类别。
+- **测试**：`test/watch-prefilter.test.ts`（系统消息有发言人、整批可以不出声）、`test/listen-ai-class.test.ts`（无人值守、本人介入、介入后沿用）。
+
 ## 接入点在各处显示成它背后的模型（2026-11-30）
 
 后端的模型检测结果缓存在 kv 里，接入点 ID 背后是什么模型是检测那一刻从 key 的列表算出来的；之后才在 API key 页“检查”出来的接入点，别处还显示 `ep-…`，思考强度也是空的。现在读缓存时按 key 当前的列表补上名字、强度和能看的内容（`src/agents/probe.ts` 的 `withKeyListing`，`cachedProbe` 和 `cachedProbeViews` 都经过它）。网页上几处自己拼“后端 · 模型 · 强度”的地方（角色的默认 AI、评审设置、修改项、流程阶段、首轮查看、运行列表）改用 `web/src/lib/model-names.ts` 的 `modelLabel`，名字来自新接口 `GET /api/ai/model-names`，在 API key 页检查后刷新。
