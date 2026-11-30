@@ -5,6 +5,47 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 进化页搬到导航、完整对照可返回可左右排、可以接着改（2026-12-01）
+
+- **为什么**：进化原来是 Agent 页的第五个标签，标签在窄列表栏里换行，点进去又是另一种布局；完整对照是单独一页，进去回不来，只有上下排列；一条改动只能撤回，想再调一下得撤回后重新交代。
+- **入口**：`web/src/views/Evolution.vue`，路由 `#/evolution`，导航在“规则”后面（`App.vue`，只有本人可见）。两个页签“改动”（`components/EvolutionFeed`）和“评测集”（`components/EvalSets`，`?tab=evals`）。`main.ts` 的 `beforeEach` 把 `#/agents?tab=evolution` 转过来。列表的筛选写进 query。
+- **完整对照**：`components/EvolutionCompare`，宽的 `SideSheet`，由 `?change=<条目 id>` 打开，关闭时有来路 `router.back()`、没有就去掉参数。助手的改动用 `BehaviorChange`，提议用 `GET /api/evolution/:id` 新增的 `compare`（`textComparison`，`src/agents/behavior-changes.ts`）。主站的 `views/UiItem.vue` 遇到改动转到这里；飞书网页应用仍是单独一页。
+- **左右排列**：段落对照抽成 `components/ChangeBlocks`，按 `lib/diffLayout` 的全局设置排上下或左右，`splitFits`（视口 ≥761px）为假时固定上下。
+- **接着改**：`EvolutionFeed` 把条目 id 和一句草稿带到 `/ask`，`POST /api/ask` 的 `evolution` 存进消息 `meta.evolution`（`reviseTopic`，`src/agents/evolution.ts`），`renderMessages` 把说明附给助手。`noteBehavior` 用 `followedFor`（`src/agents/evolution-follow.ts`）判断这次改动是不是接着那条，是就写 `context.follows`、不并进原条；条目带 `revise`、`follows`、`followedBy`。新工具 `read_change`、`revise_proposal`（`skills` 组，不给对等 Agent）。
+- **提议被接着改**：本人说的版本直接生效，原提议 `status = expired`、`resolved_by = revised`，条目状态 `superseded`（“已有新版本”）。`applyProposal` 里“把内容用上”的部分拆成 `applyProposalContent`。
+- **文档与截图**：`site/features/learning.md` 的进化页小节，`docs/v2/awareness.md`，`skills/omem/references/agents.md`，`omem-design`；截图 `agents-evolution` 改名 `evolution`，新增 `evolution-compare`。
+
+## 助手自己提炼的技能直接生效，技能上标出是谁改的（2026-12-01）
+
+- **直接生效**：`save_skill` 去掉 `draft`，Agent 存的技能一律启用；`propose_profile_change(kind="skill")` 不分来源都走 `applyReviewSkill`。`status: draft` 只表示停用。
+- **通知、来源和撤回**（`behavior-changes.ts`）：`ownerPresent` / `ownerSaid`，本人在场的改动通知用 `silent`；`ORIGINS` / `originOf` 给出改动来源；`skillMarks` 给技能页的标记；撤回非本人要求的技能改动时记 `owner_choices`（kind `skill`）。
+- **谁写的**（`specs.ts`）：`skillWriter`（owner / agent / seed / unknown），采纳提议的提交写成 `user: adopt proposal …`，不算本人亲手改；删掉 `draftSkillSummary`。
+- **留给本人定的和存量草稿**（`proposals.ts`）：`holdSkillForOwner`、`adoptDraftSkills`（`kv` 的 `draft_skills_direct_at`）。
+- **回放**（`replay-skills.ts`）：K1 候选只有等本人定的技能提议。
+- **接口和页面**：`GET /api/skills` 多 `mark`；进化页“谁提的”拆细；网页技能的“草稿”改叫“停用”。
+
+## 评测集：把问过的问题固定成题，几个配置并排重答（2026-12-01）
+
+- **为什么**：想比较新模型、技能、助手说明在自己的问题上是变好还是变差，但重放时内部查询和过期数据查不回来，也没有任何快照。核对发现运行事件里工具返回只剩末尾 3000 字，受管命令的输出宿主从没见过。
+- **题**：`src/evals/cases.ts`。一次问答收成一道题（`eval_cases`，id 以 `ec` 开头不变）。冻结材料在数据目录 `evals/<题 id>/`：回答引用和读过的原件、记忆、Wiki 页面（`frozen.ts` 的证据包，带 hash），和这次问答的调用录像。来源有三个：运行页“收进评测集”、`omem eval add`、每晚的 `eval-collect`（纠正和负面表情两种信号，最多 3 题，标“助手挑的”，不发确认卡）。
+- **录像**：`src/evals/tape.ts`。问答运行的每次 omem 工具调用在 `callTool` 出口录下，受管命令由包装脚本（`command-gate.ts` 的 `GATE_SCRIPT`）执行完把输出报给 `POST /api/command-gate/tape`。文件是 `runs/<运行 id>/tape.jsonl`，留 14 天；查知识库的读工具只留开头，其余留全文。
+- **重答**：`src/evals/run.ts`，沿用复盘的 `armTask`、`checkArm`、`judgeCall` 和只读视图。查知识库的读工具照常查现在的库（截到提问时间）；其余只读工具和受管命令只从录像回答，没录到的回答“当时没有这份数据”并计数，不执行；证据被删或改过时读冻结副本。`RunView` 多了 `frozen`、`tape`、`hideSkills`，`runRole` 的 `replay` 多了 `roleText`（跑助手说明的另一版）。
+- **一次评测**：一批题 × 1～4 个配置，同一题的配置同时开跑。开跑前逐题体检，分“材料稳定 / 用了冻结副本 / 已经漂了”，漂了的不计分，连续 3 次退出默认题集。评判是新角色 `eval-judge`（没选模型时用 `replay-judge` 的）：逐条判评分要点，再两两盲比。运行类型 `eval`、`eval-arm`、`eval-judge`。
+- **只在一次评测里对照**：不同日期的评测之间知识库变了，分数不比；要和旧配置比就把它放进同一次评测。没有做“只见冻结材料”的严格模式，它会偏向原配置的查法。
+- **检索评测**：`src/evals/retrieval.ts`，不起 Agent，用证据包当标准证据算 nDCG@10、Recall@10/50、MRR@10；`omem eval retrieval` 可临时换重排模型、关掉某一路。
+- **入口**：`omem eval list | add | case | edit | rm | run | show --compare | retrieval | collect`；接口 `/api/evals/*`（只给本人）；页面 `web/src/components/EvalSets.vue`（「进化」页的“评测集”页签）和运行页的按钮。设计在 `docs/v2/evals.md`，用户文档在 `site/features/learning.md` 第 4 节。
+- **读其他页面时注意**：复盘那页说的“胜出的题收进私有回归集”还没接，但评测集已经在了；评测集的表和 `evals/` 目录不随设备拉取同步；不受管的 shell 命令重答时仍会真实执行。
+
+## 编码的 AI 额度用完：换模型或等恢复后自己接着做（2026-12-01）
+
+- **为什么**：编码中途额度用完、又没有不低于原档位的后端可换时，这一轮直接失败，要本人等额度恢复后回来点重试。本人要一项设置，让它自己等恢复或换模型接着做。
+- **设置**：`agents.autoAdvance.codeOnQuota`（设置 → 助手 → 推进工作 → 自动推进 →“编码时 AI 额度用完”），`stop` 停下等本人、`wait` 等额度恢复、`switch`（默认）换模型接着做，没有可换的再等。三档都先走原来的换后端（不低于原档位）。
+- **换模型**：`runner.ts` 把档位以下的候选留在一边（`codingRecovery.quotaSwitch`），只在因额度用完走到链尾时按先强后弱放进链里（`codingTierRank`），仍受 AI 规则范围和“指定的 AI 从不替换”约束；事件带 `failover.belowFloor`。接手用新会话，带修改项状态和已有进展；原额度恢复前沿用接手模型的会话，恢复后回到原指定的 AI。链尾的错误是 `CodingStopped`，带最早的恢复时间。
+- **等恢复**：`code.ts` 的 catch 里由 `quotaPlan`（`code-stops.ts`）定时间，记 `output.quotaWait`，抛 `ResumeRunAt` 把这一轮放回队列；到时间按重启恢复的路径接着做，还是用完就按新的时间再等，连着 4 次没接上才失败。本人补充、说继续、点“接着做”、换编码 AI 都经 `endQuotaWait`（`code-steer.ts`）让它马上试。交办阶段多一个“等额度恢复”（`quota-wait`）。
+- **通知**：等恢复的进当天汇总，接上后把那条改成“交办接着做了”，不另发；同一轮换了更弱的模型只在网页留一条；停下等本人的照常推送。
+- **没管的**：评审等其他角色额度用完、后端排不上，仍按原来的规则。设计在 `docs/v2/coding-loop.md` 4.8，测试 `test/code-quota-resume.test.ts`。
+- **顺带的测试调整**：`test/lark-code-progress.test.ts` 里“API 报 230020 时保留卡片 id”的用例，因为 `updateLarkCard` 现在遇到限频会等一会儿再试，改成推进假时钟后再断言。
+
 ## Chrome 扩展：图标统一成 omem 的标志，商店截图重做（2026-12-01）
 
 - **为什么**：第一版商店素材里还是改名前旧插件的图标（蓝 / 灰的圆形图案，DevTools 面板是蓝底三条线）；界面里的品牌标记是小方块里写一个文字 “o”，字形受基线影响看着偏左下；商店截图按 1:1 排了太多内容，字小，演示网页的深蓝顶栏和彩色标签也不好看。

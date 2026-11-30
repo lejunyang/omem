@@ -29,6 +29,8 @@ import { cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask
 import type { ToolContext } from "./tools.ts";
 import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../channels/lark-send.ts";
 
+/** Characters of stdout and of stderr a wrapper sends for a recorded run (evals/tape.ts ENTRY_MAX): the beginning of a longer output. */
+const TAPE_KEEP = 200_000;
 /** Exit code of a refused, held or unchecked command (“found but cannot be run”). */
 export const GATE_EXIT = 126;
 /** Wrappers nested deeper than this (a wrapper's command starting a wrapper again) are taken as a loop. */
@@ -255,6 +257,25 @@ async function reportOutcome(code, output) {
   } catch {}
 }
 
+// A recorded run (evals/tape.ts): what the command printed goes to omem when it ends, so a later
+// evaluation can answer the same call from it. The beginning is kept when the output is very long.
+const TAPE_KEEP = ${TAPE_KEEP};
+const startedAt = Date.now();
+function taper() {
+  const kept = { 1: "", 2: "" }, decoders = { 1: new StringDecoder("utf8"), 2: new StringDecoder("utf8") };
+  let cut = false;
+  return {
+    add(fd, bytes) {
+      if (kept[fd].length >= TAPE_KEEP) { cut = true; return; }
+      kept[fd] += decoders[fd].write(bytes);
+      if (kept[fd].length > TAPE_KEEP) { kept[fd] = kept[fd].slice(0, TAPE_KEEP); cut = true; }
+    },
+    async send(code) {
+      try { await request("/api/command-gate/tape", { command: name, args, code, stdout: kept[1], stderr: kept[2], cut, ms: Date.now() - startedAt }, 5000); } catch {}
+    },
+  };
+}
+
 async function ask() {
   if (!process.env.OMEM_URL || !process.env.OMEM_TOKEN) return offline("命令 " + name + " 受命令规则保护，这个环境里没有 omem 运行的令牌（OMEM_URL / OMEM_TOKEN），不执行。");
   let res;
@@ -277,12 +298,18 @@ if (localGit && name === "git" && !remoteGit(args)) {
 const v = local ? { decision: "allow" } : await ask();
 if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执行 " + name + "。");
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
+const tape = v.tape ? taper() : null;
 if (v.execution) {
   const write = (stream, data) => new Promise(done => stream.write(Buffer.from(data, "base64"), done));
   await Promise.all([write(process.stdout, v.execution.stdout), write(process.stderr, v.execution.stderr)]);
+  if (tape) {
+    tape.add(1, Buffer.from(v.execution.stdout, "base64"));
+    tape.add(2, Buffer.from(v.execution.stderr, "base64"));
+    await tape.send(v.execution.code);
+  }
   process.exit(v.execution.code);
 }
-const stdio = v.report ? ["inherit", "pipe", "pipe"] : "inherit";
+const stdio = v.report || tape ? ["inherit", "pipe", "pipe"] : "inherit";
 if (v.permit) {
   const url = new URL("/api/command-gate/stream/" + encodeURIComponent(v.permit), process.env.OMEM_URL);
   const http = await import(url.protocol === "https:" ? "node:https" : "node:http");
@@ -306,11 +333,13 @@ if (v.permit) {
       const stream = fd === 1 ? process.stdout : process.stderr;
       const bytes = Buffer.from(data, "base64");
       if (v.report) tail = (tail + bytes.toString()).slice(-${COMMAND_OUTPUT_LIMIT});
+      if (tape) tape.add(fd, bytes);
       if (!stream.write(bytes)) await once(stream, "drain");
     }
     if (!Number.isInteger(code)) throw new Error("执行器连接中断");
   } catch (e) { fail("执行器：" + e.message); }
   finally { process.stdin.unpipe(req); process.stdin.pause(); req.destroy(); }
+  if (tape) await tape.send(code);
   if (v.report) await reportOutcome(code, tail);
   process.exitCode = code;
 } else {
@@ -323,11 +352,14 @@ if (win && /\.(cmd|bat)$/i.test(file)) {
   child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", '"' + [file, ...args].map(q).join(" ") + '"'], { stdio, env, windowsVerbatimArguments: true });
 } else child = spawn(file, args, { stdio, env });
 let output = "";
-if (v.report) {
-  for (const [stream, destination] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+if (v.report || tape) {
+  for (const [fd, stream, destination] of [[1, child.stdout, process.stdout], [2, child.stderr, process.stderr]]) {
     const decoder = new StringDecoder("utf8");
-    stream.on("data", chunk => { output = (output + decoder.write(chunk)).slice(-${COMMAND_OUTPUT_LIMIT}); });
-    stream.on("end", () => { output = (output + decoder.end()).slice(-${COMMAND_OUTPUT_LIMIT}); });
+    stream.on("data", chunk => {
+      if (v.report) output = (output + decoder.write(chunk)).slice(-${COMMAND_OUTPUT_LIMIT});
+      if (tape) tape.add(fd, chunk);
+    });
+    stream.on("end", () => { if (v.report) output = (output + decoder.end()).slice(-${COMMAND_OUTPUT_LIMIT}); });
     stream.pipe(destination, { end: false });
   }
 }
@@ -346,6 +378,7 @@ child.on("close", async (code, signal) => {
     process.removeAllListeners(signal);
     process.kill(process.pid, signal);
   } else {
+    if (tape) await tape.send(code ?? 1);
     if (v.report) {
       await reportOutcome(code ?? 1, output);
     }

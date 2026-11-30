@@ -2,14 +2,16 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../core/notify-lessons.ts";
 import { OWNER } from "../core/users.ts";
-import { HttpError, json, truncate } from "../core/util.ts";
+import { HttpError, json, localStamp, truncate } from "../core/util.ts";
 import { answerAsk } from "./asks.ts";
-import { recentChanges, targetLink } from "./behavior-changes.ts";
+import { beforeBehavior, behaviorChangeView, noteBehavior, ORIGINS, originOf, recentChanges, targetLink, textComparison } from "./behavior-changes.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
 import { saveLesson } from "./code-lessons.ts";
-import { applyProposal, PROPOSAL_DAYS, rejectProposal } from "./proposals.ts";
+import { followLinks, followOfRun } from "./evolution-follow.ts";
+import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, type ProposalKind } from "./proposals.ts";
 import { loadRole } from "./runner.ts";
-import { findAgentSpec } from "./specs.ts";
+import { findAgentSpec, findSkill } from "./specs.ts";
+import type { ToolContext } from "./tools.ts";
 
 /**
  * 进化: every way omem changes how it works from what it saw — in one list, whatever table the
@@ -18,17 +20,24 @@ import { findAgentSpec } from "./specs.ts";
  * `replays` of its detail are stable references, so a later evaluation set can pick samples by them.
  *
  * Sources: what the assistant changed about skills, profiles, rules, 关注 and their experience
- * (behavior-changes.ts, whoever started it: a conversation, a profile's review, a rule's handling);
- * what a review proposed and waits for the owner (profile_proposals); a repository's conventions
- * (repo_lessons); draft skills the nightly replay switched on (replay_effects); the rungs of answering
- * for the owner (audit_events of mentions/reply-ladder.ts); what not to be reminded of (notify-lessons.ts).
+ * (behavior-changes.ts, whoever started it: a conversation, a profile's review, a nightly tidy-up,
+ * a rule's handling); what was proposed and waits for the owner (profile_proposals); a repository's
+ * conventions (repo_lessons); skills the nightly replay switched on (replay_effects, from when drafts
+ * were tried out); the rungs of answering for the owner (audit_events of mentions/reply-ladder.ts);
+ * what not to be reminded of (notify-lessons.ts).
+ *
+ * `by` says who made or proposed an entry in the kinds the owner tells apart (BY): the list's
+ * 来源 filter goes by its key.
+ *
+ * 接着改 (evolution-follow.ts): the owner keeps changing an entry in a conversation; what is changed
+ * there is a new entry that names the one it continues (`follows`, and `followedBy` on that one).
  */
-export type EvolutionState = "applied" | "pending" | "undone" | "auto-undone" | "expired" | "rejected";
+export type EvolutionState = "applied" | "pending" | "undone" | "auto-undone" | "expired" | "rejected" | /** A proposal that gave way to a newer version of itself. */ "superseded";
 export type EvolutionEntry = {
   id: string;
   at: string;
   /** Who made or proposed it, by a name the owner knows. */
-  by: { key: "review" | "chat" | "rule" | "background" | "replay" | "feedback" | "owner"; name: string };
+  by: { key: keyof typeof BY; name: string };
   /** What was changed: its kind, its name, and where it is shown now. */
   object: { type: "skill" | "profile" | "rule" | "watch" | "playbook" | "skill-groups" | "repo-lesson" | "reply-level" | "notify-rule"; label: string; name: string; link: string | null };
   /** What will differ from now on, in a sentence or two. */
@@ -45,12 +54,14 @@ export type EvolutionEntry = {
   /** Replays that tried it: how many said better, how many worse. */
   tally: { wins: number; losses: number } | null;
 };
+/** Another entry, as the one that points to it names it. */
+export type EvolutionRef = { id: string; at: string; by: string; what: string; state: EvolutionState };
+/** An entry as it is listed: with whether a conversation can keep changing it (接着改), and the entries it continues or that continue it. */
+export type EvolutionRow = EvolutionEntry & { revise: boolean; follows: EvolutionRef | null; followedBy: EvolutionRef[] };
 export type ReplaySample = { id: string; at: string; axis: string; verdict: string | null; question: string; baseRunId: string; baselineRunId: string | null; armRunId: string | null; reason: string | null };
 export type EvolutionFilter = { days?: number; profile?: string; skill?: string };
 
-const BY = {
-  review: "复盘", chat: "对话里的助手", rule: "规则触发的处理", background: "后台整理", replay: "夜间回放", feedback: "你的反馈", owner: "你自己",
-} as const;
+const BY = { ...ORIGINS, coding: "编码与评审", replay: "夜间回放", feedback: "你的反馈", owner: "你自己" } as const;
 const by = (key: keyof typeof BY, name?: string) => ({ key, name: name ?? BY[key] });
 const dayMs = 86400_000;
 const left = (from: string, days: number) => Math.max(Math.ceil((Date.parse(from) + days * dayMs - Date.now()) / dayMs), 0);
@@ -67,7 +78,7 @@ function changes(app: App, f: EvolutionFilter, since: string | undefined, askId?
   const scope = askId ? { askId } : f.profile ? { profile: f.profile } : f.skill ? { kind: "skill" as const, id: f.skill } : {};
   return recentChanges(app, { ...scope, since }, 300).map((c) => ({
     id: `change:${c.askId}`, at: c.at,
-    by: c.runKind === "profile-review" ? by("review") : c.via === "rule" ? by("rule") : c.via === "chat" || c.runKind === "ask" ? by("chat") : by("background"),
+    by: c.by,
     object: { type: c.target.kind === "agent" || c.target.kind === "role" ? "profile" : c.target.kind, label: c.target.label, name: c.target.name, link: targetLink(c.target.kind, c.target.id) },
     effect: c.effect || c.title, reason: c.reason ? `${c.reason}${c.source ? `（${c.source}）` : ""}` : c.source,
     // `auto-undone` waits for a check that takes a change back by itself; one the assistant later wrote back counts as taken back.
@@ -77,7 +88,7 @@ function changes(app: App, f: EvolutionFilter, since: string | undefined, askId?
   }));
 }
 
-type ProposalRow = { id: string; target: string; kind: "prompt" | "skill" | "settings"; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null };
+type ProposalRow = { id: string; target: string; kind: "prompt" | "skill" | "settings"; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
 function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
   const where = ["1=1"], args: string[] = [];
   // A review's skill change that took effect by itself is listed as the change it made (changes()).
@@ -89,15 +100,16 @@ function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?:
     if (f.skill) { where.push("p.kind = 'skill' and json_extract(p.body, '$.name') = ?"); args.push(f.skill); }
   }
   return all<ProposalRow>(app.db, `select p.id, p.target, p.kind, p.title, p.body, coalesce(p.reason, '') reason, p.status, p.run_id, p.created_at, p.resolved_by,
-    (select r.kind from runs r where r.id = p.run_id) run_kind from profile_proposals p where ${where.join(" and ")} order by p.created_at desc limit 300`, ...args).map((p) => {
+    (select r.kind from runs r where r.id = p.run_id) run_kind, (select json_extract(r.trigger,'$.via') from runs r where r.id = p.run_id) via from profile_proposals p where ${where.join(" and ")} order by p.created_at desc limit 300`, ...args).map((p) => {
     const skill = p.kind === "skill" ? String(json<{ name?: string }>(p.body, {}).name ?? "") : "";
     return {
-      // Reviews are who proposes; one made in a conversation says so.
-      id: `proposal:${p.id}`, at: p.created_at, by: p.run_kind === "ask" ? by("chat") : by("review"),
+      // Reviews are who mostly proposes (also the ones whose run is gone); another run's proposal says whose it is.
+      id: `proposal:${p.id}`, at: p.created_at, by: p.run_kind ? originOf(p.run_kind, p.via) : by("review"),
       object: p.kind === "skill" ? { type: "skill", label: "技能", name: skill, link: targetLink("skill", skill) }
         : { type: "profile", label: p.kind === "prompt" ? "提示词" : "工具和技能的设置", name: p.target, link: targetLink(isBuiltinRole(p.target) ? "role" : "agent", p.target) },
       effect: p.kind === "skill" ? `${oneline(p.title, 200)}（给 ${p.target} 用）` : oneline(p.title, 200), reason: p.reason || null,
-      state: p.status === "pending" ? "pending" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
+      // Closed because a newer version of it took its place: another proposal's text, or the one the owner asked for in conversation.
+      state: p.status === "pending" ? "pending" : p.resolved_by === "revised" || p.resolved_by === "superseded" ? "superseded" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
       actions: p.status === "pending" ? ["adopt", "reject"] : [], daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
       compare: null, runs: p.run_id ? [p.run_id] : [], tally: p.kind === "skill" ? tallyOf(app, [`proposal:${p.id}`]) : null,
     } satisfies EvolutionEntry;
@@ -109,7 +121,7 @@ function lessons(app: App, f: EvolutionFilter, since: string | undefined, id?: s
   if (!id && (f.profile || f.skill)) return [];
   return all<LessonRow>(app.db, `select l.id, l.space_id, s.name space, l.text, l.state, l.evidence, l.created_by, l.created_at from repo_lessons l join spaces s on s.id = l.space_id
     where ${id ? "l.id = ?" : since ? "(l.created_at >= ? or l.state = 'proposed')" : "? is null"} order by l.created_at desc limit 300`, id ?? since ?? null).map((l) => ({
-    id: `lesson:${l.id}`, at: l.created_at, by: l.created_by === "owner" ? by("owner") : l.created_by === "coach" ? by("review") : by("background", "编码与评审"),
+    id: `lesson:${l.id}`, at: l.created_at, by: l.created_by === "owner" ? by("owner") : l.created_by === "coach" ? by("review") : by("coding"),
     object: { type: "repo-lesson", label: "仓库约定", name: l.space, link: `#/spaces/${encodeURIComponent(l.space_id)}` },
     effect: l.text, reason: null, state: l.state === "proposed" ? "pending" : l.state === "on" ? "applied" : "rejected",
     actions: l.state === "proposed" ? ["adopt", "reject"] : [], daysLeft: null, compare: null,
@@ -158,20 +170,43 @@ function notifyRules(app: App, f: EvolutionFilter, since: string | undefined, id
 
 const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay: adoptions, "reply-level": replyLevels, "notify-rule": notifyRules };
 
+/** What the assistant has tools to change (save_skill, save_agent, save_rule, the 关注's own, revise_proposal): the rest is the owner's own setting or kept elsewhere. */
+const REVISABLE = new Set<EvolutionEntry["object"]["type"]>(["skill", "profile", "rule", "watch", "playbook", "skill-groups"]);
+const refOf = (e: EvolutionEntry): EvolutionRef => ({ id: e.id, at: e.at, by: e.by.name, what: `${e.object.label}「${e.object.name}」`, state: e.state });
+/** Each entry with 接着改 and its links. Entries outside the list (older than its days) are read one by one. */
+function rows(app: App, entries: EvolutionEntry[]): EvolutionRow[] {
+  const links = followLinks(app);
+  const known = new Map(entries.map((e) => [e.id, e]));
+  const ref = (id: string) => {
+    const e = known.get(id) ?? read(app, id);
+    if (e) known.set(id, e);
+    return e ? refOf(e) : null;
+  };
+  return entries.map((e) => ({
+    ...e, revise: (e.state === "applied" || e.state === "pending") && REVISABLE.has(e.object.type),
+    follows: links.filter((l) => l.id === e.id).map((l) => ref(l.follows))[0] ?? null,
+    followedBy: links.filter((l) => l.follows === e.id).flatMap((l) => ref(l.id) ?? []),
+  }));
+}
+
 /** The list, newest first, and how many of it took effect, were taken back and wait for the owner. `days`: 0 for everything kept. */
 export function listEvolution(app: App, filter: EvolutionFilter = {}) {
   const days = filter.days ?? 30;
   const since = days > 0 ? new Date(Date.now() - days * dayMs).toISOString() : undefined;
-  const entries = Object.values(SOURCES).flatMap((read) => read(app, filter, since)).sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  const entries = rows(app, Object.values(SOURCES).flatMap((read) => read(app, filter, since)).sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)));
   const count = (...s: EvolutionState[]) => entries.filter((e) => s.includes(e.state)).length;
   return { days, entries, summary: { applied: count("applied"), undone: count("undone", "auto-undone"), pending: count("pending") } };
 }
 
+function read(app: App, id: string): EvolutionEntry | undefined {
+  const at = id.indexOf(":"), source = id.slice(0, at) as keyof typeof SOURCES, raw = id.slice(at + 1);
+  return at > 0 && source in SOURCES && raw ? SOURCES[source](app, {}, undefined, raw)[0] : undefined;
+}
 function entryOf(app: App, id: string) {
   const at = id.indexOf(":"), source = id.slice(0, at) as keyof typeof SOURCES, raw = id.slice(at + 1);
-  const e = at > 0 && source in SOURCES && raw ? SOURCES[source](app, {}, undefined, raw)[0] : undefined;
+  const e = read(app, id);
   if (!e) throw new HttpError(404, "没有这条记录");
-  return { entry: e, source, raw };
+  return { entry: rows(app, [e])[0], source, raw };
 }
 
 /** One entry opened: what it proposed in full (for what has no comparison page), and the replays that tried it — the past run, the two answers, the verdict. */
@@ -187,7 +222,11 @@ export function evolutionDetail(app: App, id: string) {
   const runs = entry.runs.length ? all<{ id: string; title: string; kind: string }>(app.db, `select id, title, kind from runs where id in (${entry.runs.map(() => "?").join(",")})`, ...entry.runs) : [];
   // A proposed prompt is read against the one in use now.
   const current = p?.kind === "prompt" ? (isBuiltinRole(p.target) ? loadRole(p.target, app).body : findAgentSpec(app, p.target)?.prompt ?? null) : null;
-  return { entry, proposal: p ? { kind: p.kind, target: p.target, content: json<Record<string, unknown>>(p.body, {}), current } : null, runs, replays };
+  const content = p ? json<Record<string, unknown>>(p.body, {}) : {};
+  // What a proposed text would replace, paragraph by paragraph, as the comparison of a change shows it (settings are a short list: no comparison).
+  const compare = p?.kind === "prompt" ? [textComparison("提示词", current, String(content.prompt ?? ""))]
+    : p?.kind === "skill" ? [textComparison("技能正文", findSkill(app, String(content.name ?? ""))?.body ?? null, String(content.body ?? ""))] : null;
+  return { entry, proposal: p ? { kind: p.kind, target: p.target, content, current } : null, runs, replays, compare };
 }
 
 /** The owner's word on one entry: take it back, adopt it, or decline it — each through what its source already does with that word. */
@@ -203,4 +242,101 @@ export async function actOnEvolution(app: App, id: string, action: "undo" | "ado
     saveLesson(app, l.space_id, { id: raw, text: l.text, pattern: l.pattern, paths: l.paths, state: action === "adopt" ? "on" : "off" });
   } else if (source === "notify-rule") deleteIgnoreRule(app, raw);
   return { ok: true };
+}
+
+// ---- 接着改: the owner keeps changing one entry in a conversation (evolution-follow.ts) ----------------
+
+const STATE_WORDS: Record<EvolutionState, string> = { applied: "已经生效", pending: "还在等本人定，没有生效", undone: "已撤回", "auto-undone": "已自动撤回", expired: "已过期", rejected: "本人没采用", superseded: "已有新版本" };
+const day = (app: App, at: string) => localStamp(at, app.config.timezone).slice(0, 10);
+
+/**
+ * What rides with the owner's message when they open a conversation from an entry (POST /api/ask
+ * `evolution`): which thing it is about, what the entry did and why, and where the rest is read.
+ * Material for the assistant, a few lines; the texts themselves are read with tools.
+ */
+export function reviseNote(app: App, id: string) {
+  const { entry, source, raw } = entryOf(app, id);
+  if (!entry.revise) throw new HttpError(409, "这条现在不能接着改");
+  const pending = entry.state === "pending";
+  const now = entry.object.type === "skill" ? `现在在用的全文用 read_skill("${entry.object.name}") 读。` : "";
+  // A profile's prompt or settings still waiting: only the host can put the revised version into use, also for a built-in role.
+  const kind = source === "proposal" ? one<{ kind: ProposalKind }>(app.db, "select kind from profile_proposals where id = ?", raw)?.kind : undefined;
+  const how = !pending ? "按本人说的改完照常保存：新的改动会记成接着这一条改的，本人可以单独撤回它。"
+    : kind && kind !== "skill" ? `本人说了怎么改之后，用 revise_proposal("${raw}", …) 把改好的版本直接用上；原提议会标成“已有新版本”，不用本人再点采纳。`
+    : "本人说了怎么改之后，用 save_skill 保存改好的全文并挂到它该给的档案上；原提议会标成“已有新版本”，不用本人再点采纳。";
+  return [
+    `本人在进化页对一条记录点了“接着改”，这句话说的是它：${entry.object.label}「${entry.object.name}」，${day(app, entry.at)} ${entry.by.name}${pending ? "提的" : "改的"}，${STATE_WORDS[entry.state]}。`,
+    `当时写的变化：${oneline(entry.effect, 300)}`,
+    ...(entry.reason ? [`为什么：${oneline(entry.reason, 200)}`] : []),
+    `这条记录的全部内容（${pending ? "提议的全文、和现在在用的差在哪" : "改动前后各段"}）用 read_change("${id}") 读。${now}`,
+    how,
+  ].join("\n");
+}
+/** What the message that opens such a conversation keeps (`meta.evolution`, beside the entry's id): the note for the assistant, and a few words for the person reading the conversation later. */
+export function reviseTopic(app: App, id: string) {
+  const { entry } = entryOf(app, id);
+  return { note: reviseNote(app, id), label: `${entry.object.label}「${entry.object.name}」` };
+}
+
+/** Paragraphs of one compared file for an agent to read: `-` went, `+` came, unchanged runs are counted, not repeated. */
+function blockText(blocks: { kind: "same" | "del" | "add"; text: string }[]) {
+  const out: string[] = [];
+  let same = 0;
+  const flush = () => { if (same) out.push(`（${same} 段没变）`); same = 0; };
+  for (const b of blocks) {
+    if (b.kind === "same") { same++; continue; }
+    flush();
+    out.push(b.text.split("\n").map((l) => `${b.kind === "del" ? "-" : "+"} ${l}`).join("\n"));
+  }
+  flush();
+  return out.join("\n\n");
+}
+/** One entry in full, as text for the assistant (the `read_change` tool): what it is and its state, then what changed paragraph by paragraph, or the proposed text against what is in use. */
+export function readChange(app: App, id: string) {
+  const d = evolutionDetail(app, id), e = d.entry;
+  const note = e.state === "applied" && e.daysLeft !== null ? `（还能撤回 ${e.daysLeft} 天）` : e.state === "pending" && e.daysLeft !== null ? `（${e.daysLeft} 天后过期）` : "";
+  const head = [
+    `${e.object.label}「${e.object.name}」 · ${STATE_WORDS[e.state]}${note} · ${day(app, e.at)} ${e.by.name}`,
+    `以后会有什么不同：${e.effect}`,
+    ...(e.reason ? [`为什么：${e.reason}`] : []),
+    ...(e.follows ? [`它是接着 ${day(app, e.follows.at)} ${e.follows.by}对${e.follows.what}的那条（${e.follows.id}）改的。`] : []),
+    ...(e.followedBy.length ? [`之后接着它改过 ${e.followedBy.length} 次：${e.followedBy.map((f) => `${day(app, f.at)}（${f.id}，${STATE_WORDS[f.state]}）`).join("、")}。`] : []),
+  ];
+  const view = id.startsWith("change:") ? behaviorChangeView(app, id.slice(7)) : null;
+  const files = view?.files ?? d.compare ?? [];
+  const body: string[] = [];
+  if (d.proposal?.kind === "prompt") body.push(`## 提议的提示词全文\n\n${String(d.proposal.content.prompt ?? "")}`);
+  if (d.proposal?.kind === "skill") body.push(`## 提议的技能 ${String(d.proposal.content.name ?? "")}：${String(d.proposal.content.description ?? "")}\n\n${String(d.proposal.content.body ?? "")}`);
+  if (d.proposal?.kind === "settings") body.push(`## 提议的设置改动\n\n${JSON.stringify(d.proposal.content)}`);
+  for (const f of files) {
+    const what = f.status === "added" ? (d.proposal ? "现在还没有，全部是新加的" : "新建") : f.status === "removed" ? "删除" : d.proposal ? "和现在在用的相比" : "改动前后";
+    body.push(`## ${f.name}（${what}；- 是去掉的，+ 是加上的）\n\n${blockText(f.blocks) || "（没有文字上的变化）"}`);
+  }
+  return truncate([head.join("\n"), ...body].join("\n\n"), 24_000);
+}
+
+export type ReviseInput = { change_effect?: string; change_reason?: string; owner_request?: string; prompt?: string; add_tools?: string[]; remove_tools?: string[]; add_skills?: string[]; remove_skills?: string[] };
+/**
+ * The owner said how a waiting proposal for a profile (its prompt or settings) should read, in the
+ * conversation they opened from it: that version goes into use, as a change of its own that is told
+ * and can be taken back (noteBehavior), and the proposal gives way to it. Only in that conversation:
+ * nothing else may put a waiting proposal into use but the owner's 采纳.
+ */
+export function reviseProposal(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow" | "userId">, id: string, input: ReviseInput) {
+  const { app } = ctx;
+  if ((ctx.userId ?? OWNER) !== OWNER || followOfRun(app, ctx.runId) !== `proposal:${id}`) throw new HttpError(403, "只能在本人从进化页对这条提议点“接着改”打开的对话里用");
+  const p = one<{ target: string; kind: ProposalKind; status: string }>(app.db, "select target, kind, status from profile_proposals where id = ?", id);
+  if (!p) throw new HttpError(404, "没有这条提议");
+  if (p.status !== "pending") throw new HttpError(409, "这条提议已经处理过");
+  if (p.kind === "skill") throw new HttpError(400, "技能的提议不用这个工具：用 save_skill 保存改好的全文，原提议会自动标成已有新版本");
+  const { change_effect, change_reason, owner_request, prompt, ...settings } = input;
+  if (p.kind === "prompt" && !prompt) throw new HttpError(400, "这是一条提示词的提议：prompt 填改好的提示词全文");
+  const target = { kind: isBuiltinRole(p.target) ? "role" : "agent", id: p.target } as const;
+  const before = beforeBehavior(ctx, target);
+  if (!before) throw new HttpError(409, "这次运行不能改档案");
+  applyProposalContent(app, p.target, p.kind, p.kind === "prompt" ? { prompt } : settings);
+  // Recorded as a change that continues the proposal, which closes it (behavior-changes.ts noteBehavior).
+  const askId = noteBehavior(ctx, target, p.target, before, { change_effect, change_reason, owner_request });
+  if (!askId) throw new HttpError(409, "改完和现在在用的一样，没有变化；提议还在等本人定");
+  return { askId, target: p.target };
 }

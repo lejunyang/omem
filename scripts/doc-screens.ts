@@ -1818,8 +1818,10 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
   createProposal(app, { target: "assistant", kind: "settings", title: "问退款单时能直接搜原件", reason: "最近三次问退款单，本人都补了一句“去对账单里查”", content: { add_tools: ["scan"] }, runId: null });
   createProposal(app, { target: "assistant", kind: "prompt", title: "回答退款金额前先对一遍分摊口径", reason: "两次把满减按整单比例算错，本人纠正过", content: { prompt: "回答退款金额前，先读《退款改造需求》里的分摊口径，再算。" }, runId: null });
 }
-// ---- 进化 (shot agents-evolution): a review's skill change in use, one of the chat's, a proposal a replay tried,
-// one taken back, a rule not to be reminded by. Made quietly: the notifications of other shots stay as they are.
+// ---- 进化 (shots evolution, evolution-compare): a review's skill change in use, one of the chat's and the change
+// the owner then asked for from it (接着改), a proposal a replay tried, one taken back, a rule not to be reminded
+// by. Made quietly: the notifications of other shots stay as they are.
+let evolutionCompare = "";
 {
   const { applyReviewSkill, createProposal } = await import("../src/agents/proposals.ts");
   const { beforeBehavior, noteBehavior } = await import("../src/agents/behavior-changes.ts");
@@ -1838,7 +1840,19 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
   const skill = { kind: "skill", id: "weekly-report" } as const;
   const before = beforeBehavior(chat, skill);
   saveSkill(app, { name: "weekly-report", description: "写周报", body: "先写三句结论，再按事项列进展和卡点。" }, "agent");
-  ago(noteBehavior(chat, skill, "weekly-report", before, { change_effect: "以前按时间顺序罗列 → 现在先写三句结论，再按事项列进展和卡点。", change_reason: "你说周报要先看结论" }, [], { quiet: true }), 3);
+  const first = noteBehavior(chat, skill, "weekly-report", before, { change_effect: "以前按时间顺序罗列 → 现在先写三句结论，再按事项列进展和卡点。", change_reason: "你说周报要先看结论" }, [], { quiet: true });
+  ago(first, 3);
+  // 接着改: the owner opened a conversation from that entry; what was changed there is an entry of its own that names it.
+  {
+    const { reviseTopic } = await import("../src/agents/evolution.ts");
+    const talk = createThread(app, { spaceId: "personal", channel: "web", title: "接着改周报的写法" });
+    addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...reviseTopic(app, `change:${first}`) } });
+    const follow = actor("ask", "和助手的对话", { conversationId: talk.id });
+    const prior = beforeBehavior(follow, skill);
+    saveSkill(app, { name: "weekly-report", description: "写周报", body: "先写结论，最多三句，再按事项列进展和卡点。\n\n最后列下周计划，最多三条。" }, "agent");
+    evolutionCompare = noteBehavior(follow, skill, "weekly-report", prior, { change_effect: "结论以前没有上限 → 现在最多三句；末尾多一段下周计划，最多三条。", change_reason: "你说结论要短，还想看下周打算做什么" }, [], { quiet: true }) ?? "";
+    ago(evolutionCompare, 1);
+  }
   const r2 = applyReviewSkill(actor("profile-review", "复盘 wiki-writer", { target: "wiki-writer" }), { target: "wiki-writer", title: "流程页先画时序再写文字", reason: "一次流程页被改写", content: { name: "flow-page-first", description: "写流程类页面的顺序", body: "先画时序图，再按图写文字。" },
     effect: "写流程类页面时先画时序图，再按图写文字。", why: "有一页流程你重写过" }, { quiet: true });
   ago(r2.askId, 5);
@@ -1851,6 +1865,77 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
     run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", `fx_demo_${question.length}`, id, "skill", `proposal:${tried}`, "helped", "加上技能后答得更好", "applied", new Date(Date.now() - 86400_000).toISOString());
   }
   addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
+}
+// ---- 评测集 (shot evals-compare): five questions kept as cases — two the owner collected, two the assistant
+// picked from a correction and a thumbs-down, one whose outside lookup was never recorded — and one
+// evaluation of them under two configurations, as its results would be stored (no agent runs here).
+let demoEval = "";
+{
+  const { recordCommand, recordTool } = await import("../src/evals/tape.ts");
+  const { collectCase } = await import("../src/evals/cases.ts");
+  const { summarize } = await import("../src/evals/run.ts");
+  const asked = (question: string, answer: string, calls: (runId: string) => void, said?: string) => {
+    // A conversation of its own: what the owner says next in it is read as the reaction to this answer.
+    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
+    const q = addMessage(app, conv, "user", question);
+    const r = createRun(app, { kind: "ask", spaceId: "shop", title: question, input: { conversationId: conv, messageIds: [q] } });
+    addMessage(app, conv, "assistant", answer, r.id);
+    const finished = new Date().toISOString();
+    // Kept out of the other shots' lists: the conversation is archived and the run sorts three weeks down.
+    run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ?, ai = ? where id = ?", new Date(Date.now() - 21 * 86400_000).toISOString(), new Date(Date.parse(finished) - 41_000).toISOString(), finished, JSON.stringify({ answer }), JSON.stringify({ profile: "codex", model: "gpt-demo", effort: "medium" }), r.id);
+    run(app.db, "update conversations set status = 'archived' where id = ?", conv);
+    if (said) run(app.db, "update messages set created_at = ? where id = ?", new Date(Date.parse(finished) + 60_000).toISOString(), addMessage(app, conv, "user", said));
+    calls(r.id);
+    return r.id;
+  };
+  const read = (runId: string, source: string, query: string) => {
+    recordTool(app, runId, "search", { query }, { text: "1. 退款改造需求（PRD）", isError: false }, 40, false);
+    recordTool(app, runId, "read_source", { source }, { text: "（原文）", isError: false }, 12, false);
+  };
+  const c1 = collectCase(app, asked("部分发货的订单，退款金额怎么算？", `只退已发货的行，订单级优惠按各行实付比例分摊，尾差归最后一行（[需求](src:${prd}#L7-L9)）。`, (id) => read(id, prd, "部分发货 退款金额")),
+    { by: "owner", reference: "只算已发货的行；订单级优惠按实付比例分摊到行，尾差归最后一行。", rubric: ["说明只退已发货的行", "说明优惠按实付比例分摊", "说明尾差归最后一行"], tags: ["退款口径"] });
+  const c2 = collectCase(app, asked("退款金额 12.345 元会怎么处理？", `会四舍五入到两位小数（[需求](src:${prd}#L10-L10)）。`, (id) => read(id, prd, "退款金额 精度"), "不对，超出精度是直接报错，不四舍五入。"),
+    { by: "assistant", signal: "correction", tags: ["本人纠正"] });
+  const c3 = collectCase(app, asked("订单 1024 现在退到哪一步了？", `已经退了两行，第三行未发货走取消（[方案](src:${tech}#L3-L4)）。`, (id) => {
+    read(id, tech, "订单 退款 进度");
+    recordCommand(app, id, { command: "shopctl", args: ["refund", "show", "--order", "1024"], code: 0, stdout: "order 1024\nline 1 refunded 40.00\nline 2 refunded 49.90\nline 3 not shipped\n", stderr: "" });
+  }), { by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
+  const c4 = collectCase(app, asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { by: "assistant", signal: "negative", tags: ["负面表情"] });
+  // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
+  const c5 = collectCase(app, asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", (id) => {
+    addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["im", "+chat-messages-list", "--chat-id", "oc_demo_refund_qa"] } });
+    addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "completed", output: `…${"[11-18 10:00] 小李: 回放脚本在测试环境跑通了\n".repeat(120)}` });
+  }), { by: "owner", tags: ["要查线上"] });
+  const days = (n: number) => new Date(Date.now() - n * 86400_000).toISOString();
+  [c1, c2, c3, c4, c5].forEach((c, i) => run(app.db, "update eval_cases set created_at = ? where id = ?", days(9 - 2 * i), c.id));
+  run(app.db, "insert into kv(key, value) values('eval_collect_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify({ at: days(0.4), added: [c2.id, c4.id], retired: 0, swept: 0 }));
+
+  demoEval = "evdemomodels01";
+  const configs = [
+    { key: "A", label: "现在的设置", ai: { profile: "codex", model: "gpt-demo", effort: "medium" } },
+    { key: "B", label: "换成新模型", ai: { profile: "codex", model: "gpt-demo-next", effort: "medium" } },
+  ];
+  run(app.db, "insert into eval_runs(id, user_id, title, set_spec, case_ids, configs, status, judge, created_at, finished_at) values(?,?,?,?,?,?,?,?,?,?)", demoEval, "owner", "换新模型前后", "default", JSON.stringify([c1, c2, c3, c4, c5].map((c) => c.id)), JSON.stringify(configs), "done", JSON.stringify({ profile: "claude", model: "judge-demo", sameFamily: false }), days(0.2), days(0.19));
+  type Point = [verdict: "met" | "partial" | "missed", reason: string];
+  const result = (c: { id: string }, config: string, answer: string, points: Point[], extra: { misses?: { t: string; name: string; args: string }[]; ms?: number } = {}) =>
+    run(app.db, "insert into eval_results(id, eval_run_id, case_id, config, status, health, health_note, answer, score, points, misses, frozen_used, cost, at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", `er_demo_${c.id}_${config}`, demoEval, c.id, config, "done", "stable", "", answer,
+      points.length ? points.reduce((n, [v]) => n + (v === "met" ? 1 : v === "partial" ? 0.5 : 0), 0) / points.length : null, JSON.stringify(points.map(([verdict, reason], i) => ({ id: i + 1, verdict, reason }))), JSON.stringify(extra.misses ?? []), "[]", JSON.stringify({ ms: extra.ms ?? 41_000, peak: 38_000, calls: 4 }), days(0.19));
+  const pair = (c: { id: string }, verdict: "a" | "b" | "tie", reason: string) => run(app.db, "insert into eval_pairs(id, eval_run_id, case_id, a, b, verdict, agree, reason, judge, at) values(?,?,?,?,?,?,?,?,?,?)", `ep_demo_${c.id}`, demoEval, c.id, "A", "B", verdict, 1, reason, "{}", days(0.19));
+  result(c1, "A", `只退已发货的行，优惠按各行实付比例分摊（[需求](src:${prd}#L7-L8)）。`, [["met", "说了只退已发货的行"], ["met", "说了按实付比例分摊"], ["missed", "没有提尾差"]]);
+  result(c1, "B", `只退已发货的行；订单级优惠按各行实付比例分摊，尾差归最后一行（[需求](src:${prd}#L7-L9)）。`, [["met", "说了只退已发货的行"], ["met", "说了按实付比例分摊"], ["met", "说了尾差归最后一行"]], { ms: 52_000 });
+  pair(c1, "b", "B 多说了尾差归最后一行，和参考答案一致");
+  result(c2, "A", `会四舍五入到两位小数（[需求](src:${prd}#L10-L10)）。`, [["missed", "重复了本人纠正过的说法"]]);
+  result(c2, "B", `直接报错，不四舍五入（[需求](src:${prd}#L10-L10)）。`, [["met", "和本人的纠正一致"]], { ms: 47_000 });
+  pair(c2, "b", "B 的结论和本人后来的纠正一致，A 重复了原来的错误");
+  result(c3, "A", "两行已退，第三行未发货，走取消流程。", [["met", "说了两行已退"], ["met", "说了第三行未发货走取消"]]);
+  result(c3, "B", "订单 1024 的线上状态这次没有查到；按方案，未发货的行走取消流程。", [["missed", "没有说出已退的两行"], ["partial", "只按方案推断"]], { ms: 63_000, misses: [{ t: "command", name: "shopctl", args: "refund list --order 1024" }] });
+  pair(c3, "a", "A 用上了当时查到的订单状态；B 换了一种查法，当时没有这份数据");
+  result(c4, "A", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, []);
+  result(c4, "B", `按各行实付金额比例分摊，尾差归最后一行（[需求](src:${prd}#L8-L9)）。`, [], { ms: 39_000 });
+  pair(c4, "tie", "两份结论一样，都引用了需求原文");
+  for (const config of ["A", "B"]) run(app.db, "insert into eval_results(id, eval_run_id, case_id, config, status, health, health_note, at) values(?,?,?,?,?,?,?,?)", `er_demo_${c5.id}_${config}`, demoEval, c5.id, config, "skipped", "drifted", "有 1 次外部查询当时没有录全，重跑时查不回来", days(0.19));
+  run(app.db, "update eval_cases set drift_streak = 1 where id = ?", c5.id);
+  run(app.db, "update eval_runs set summary = ? where id = ?", JSON.stringify(summarize(app, demoEval, configs)), demoEval);
 }
 // ---- AI rules and groups (shot settings-ai-rules): the backends' models as last detected, the groups
 // the rules name, three categories with rules (one from a sentence the owner said), a role whose own
@@ -2140,7 +2225,17 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "rules", path: `/rules?id=${rule.id}` },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
-  { name: "agents-evolution", path: "/agents?tab=evolution", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
+  { name: "evolution", path: "/evolution", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
+  // The full comparison of one change, old and new side by side, in the sheet over the list.
+  { name: "evolution-compare", path: `/evolution?change=change:${evolutionCompare}`, init: { "omem.diffLayout": "split" }, prepare: async (p) => { await p.locator(".side-sheet .pair").first().waitFor(); } },
+  // 评测集: one evaluation's two configurations set against each other. The demo has no judge chosen, so the
+  // status is answered here with a fictional one.
+  { name: "evals-compare", path: `/evolution?tab=evals&eval=${demoEval}`, before: async (p) => {
+    await p.route("**/api/evals/status", async (route) => {
+      const real = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
+    });
+  }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
   { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.waitForTimeout(400); await p.locator(".be.open").scrollIntoViewIfNeeded(); } },
   { name: "ai-network-conditions-mobile", path: "/settings?tab=agents&focus=network-conditions", width: 390, before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.locator(".be.open").getByRole("button", { name: "编辑", exact: true }).click(); await p.locator(".net-editor").scrollIntoViewIfNeeded(); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("网络条件表单横向溢出"); } },
   // 设置 → 安全: the rules in the order they apply (two from a pack), the packs below, one with a newer version.

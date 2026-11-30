@@ -21,3 +21,8 @@ export const diffLayoutOptions = [
   { value: "unified" as const, label: "上下" },
   { value: "split" as const, label: "左右" },
 ];
+
+/** Old and new side by side need the width: on a narrow screen a text comparison reads in one column, whatever was chosen. */
+const wide = typeof matchMedia === "function" ? matchMedia("(min-width: 761px)") : null;
+export const splitFits = ref(wide?.matches ?? true);
+wide?.addEventListener("change", (e) => (splitFits.value = e.matches));

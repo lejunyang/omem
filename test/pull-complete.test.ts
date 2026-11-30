@@ -62,6 +62,8 @@ describe("complete portable pulls", () => {
       "conversation_sessions",
       // Public holiday cache is refreshed with this device's work-hour settings and network exit.
       "holiday_days", "holiday_fetches",
+      // The evaluation set (src/evals): a case stands on the frozen files under evals/ on this device, which a pull does not carry.
+      "eval_cases", "eval_runs", "eval_results", "eval_pairs",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
       "ci_watches",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",

@@ -2,6 +2,8 @@ import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import type { Hit } from "../search/search.ts";
 import { levelSql, type Level } from "../sources/attention.ts";
+import type { FrozenPack } from "../evals/frozen.ts";
+import type { TapeReplay } from "../evals/tape.ts";
 
 /**
  * What a replay arm sees (agents/replay.ts, docs/v2/replay.md “回到当时”). The tools, the lessons in
@@ -16,6 +18,13 @@ import { levelSql, type Level } from "../sources/attention.ts";
  * - `noPages`: no Wiki pages (W1).
  * - `cache`: retrieval shared by the two arms of one replay: the same (tool, arguments, as-of) is
  *   computed once, wide (every level, the memory history), and each arm filters it its own way.
+ *
+ * An evaluation arm (src/evals/run.ts) sees the same way and carries three more things:
+ * - `frozen`: its case's frozen evidence, given in place of a source, page or memory that is gone or
+ *   was rewritten since (evals/frozen.ts); search results are never filled from it.
+ * - `tape`: its case's recording (evals/tape.ts). Every tool that is not a library read, and every
+ *   command behind the command gate, is answered from it and never carried out.
+ * - `hideSkills`: skills this configuration runs without.
  */
 export type MemoryFilter = { exclude?: string[]; all?: boolean; digest?: boolean };
 export type RunView = {
@@ -24,6 +33,9 @@ export type RunView = {
   memoryFilter?: MemoryFilter;
   noPages?: boolean;
   cache?: Map<string, unknown>;
+  frozen?: FrozenPack;
+  tape?: TapeReplay;
+  hideSkills?: string[];
 };
 
 /** Levels seen when the view does not say: everything but ignore (what search does by default). */

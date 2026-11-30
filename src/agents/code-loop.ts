@@ -9,7 +9,7 @@ import { HttpError, truncate } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "./asks.ts";
 import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "./code-chain.ts";
-import { addCodeNote, latestRound, pendingNotes, roundStage } from "./code-steer.ts";
+import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "./code-steer.ts";
 import { assertStageCoverage, checkEvidenceText, returnFailedTasks, reviewCheckFacts, runStageChecks, type RepositoryCheckChoice } from "./code-check-plan.ts";
 import { hasBranchSyncRequests } from "./code-round-sync.ts";
 import { ignoredText, othersReviewOf, reviewMetrics, worktreesOf, type IgnoredFiles } from "./code.ts";
@@ -637,6 +637,8 @@ export function advanceWork(app: App, rootId: string, opts: { owner?: boolean } 
   if (last.output.verdict === "sync-conflict" && last.output.syncConflict) return null;
   if (opts.owner) renewBudget(app, rootId, roundOf(last));
   const busy = ["queued", "running"].includes(last.status) || !!one(app.db, "select 1 from runs where kind = 'review' and status in ('queued', 'running') and json_extract(input, '$.codeRunId') = ?", last.id);
+  // Its round waits for a spent quota: the owner's word ends the wait, the round itself is the one to go on.
+  if (busy && opts.owner) endQuotaWait(app, last.id);
   if (busy) return null;
   const w = workState(app, rootId);
   const tasks = listTasks(app, rootId);
@@ -1044,6 +1046,9 @@ export function setWorkAI(app: App, runId: string, ai: { execution?: Execution; 
   setWorkState(app, rootId, { ...(ai.execution ? { execution: ai.execution } : {}), ...(ai.reviewExecution ? { reviewExecution: ai.reviewExecution } : {}) });
   const name = (e: Execution) => [e.profile, e.model, e.effort].filter(Boolean).join(" · ");
   const last = lastRound(app, rootId);
+  // A round waiting for a spent quota has not got anywhere on the old AI: it takes the new one and goes on now.
+  if (ai.execution && endQuotaWait(app, last.id, ai.execution))
+    return `编码改用 ${name(ai.execution)}：${last.id} 这一轮原来在等额度恢复，现在就用它接着做。${ai.reviewExecution ? `评审改用 ${name(ai.reviewExecution)}，从下一轮起。` : ""}`;
   const busy = last.status === "queued" || last.status === "running";
   return `${ai.execution ? `编码改用 ${name(ai.execution)}` : ""}${ai.execution && ai.reviewExecution ? "，" : ""}${ai.reviewExecution ? `评审改用 ${name(ai.reviewExecution)}` : ""}，从${busy ? `下一轮起（${last.id} 正在进行，要现在换就先 stop_code_run 再继续）` : "这一轮起"}。`;
 }

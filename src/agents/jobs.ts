@@ -1592,7 +1592,7 @@ ${shortcomingsText(gaps)}
   if (ctx.signal.aborted) throw new Error("CANCELLED");
   const drafts = markDreamFolders(app, consolidate, ctx.run.id);
   // The report is its last message; the narration before it was progress.
-  return { summary: [replyOf(r).trim(), drafts.length ? `经验目录提炼的技能草稿：\n${drafts.map((s) => `- ${s.skill}（${s.profile} · ${s.folder}）`).join("\n")}` : ""].filter(Boolean).join("\n\n") };
+  return { summary: [replyOf(r).trim(), drafts.length ? `经验目录提炼的技能（已经生效）：\n${drafts.map((s) => `- ${s.skill}（${s.profile} · ${s.folder}）`).join("\n")}` : ""].filter(Boolean).join("\n\n") };
 });
 
 // -------------------------------------------------------------------- brief

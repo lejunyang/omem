@@ -1,7 +1,9 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, newId, now, truncate, localStamp } from "../core/util.ts";
-import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, setRunOutput, updateQueuedRun, type Run } from "./runs.ts";
+import type { QuotaWait } from "./code-recovery.ts";
+import type { Execution } from "./execution.ts";
 import { isTaskWork, renewBudget, workRootOf } from "./code-tasks.ts";
 import { OWNER } from "../core/users.ts";
 
@@ -70,7 +72,27 @@ export function addCodeNote(app: App, runId: string, text: string, by: string, i
   setRunOutput(app, r.id, { notes: [...notesOf(r), note] });
   if (by === OWNER && isTaskWork(app, r.id)) renewBudget(app, workRootOf(app, r.id), Number(r.input.round ?? 1));
   addRunEvent(app, r.id, "status", { text: `${by === "supervisor" ? "助手" : "本人"}补充：${truncate(note.text, 200)}${stage === "coding" ? "" : stage === "queued" ? "（这一轮开始编码时带上）" : "（编码已结束，下一轮带上）"}` });
+  if (stage === "queued" && by !== "supervisor") endQuotaWait(app, r.id);
   return { runId: r.id, stage, note };
+}
+
+/**
+ * The owner did something to a work whose round waits in the queue for a spent quota (code-stops.ts
+ * quotaPlan): said go on, added words, picked another AI, pressed “接着做”. The wait is over: the round
+ * tries now, its count of waits starting again, and waits once more only if the quota is still out.
+ * `execution`: the AI it goes on with, in a new session.
+ */
+export function endQuotaWait(app: App, runId: string, execution?: Execution): boolean {
+  const r = latestRound(app, runId);
+  const waiting = r.output.quotaWait as QuotaWait | undefined;
+  if (r.status !== "queued" || !waiting) return false;
+  // Already on its way (the time came, or an earlier word of the owner's ended the wait).
+  if (!execution && Date.parse(waiting.until) <= Date.now()) return true;
+  const at = now();
+  if (!updateQueuedRun(app, r.id, { notBefore: at, ...(execution ? { input: { ...r.input, execution, resumeSessionId: undefined } } : {}) })) return false;
+  setRunOutput(app, r.id, { quotaWait: { ...waiting, tries: 0, until: at }, ...(execution ? { coderAttempt: null } : {}) });
+  addRunEvent(app, r.id, "status", { text: execution ? "本人换了编码的 AI，不等额度恢复，现在就用它接着做" : "本人要它接着做，不等额度恢复的时间，现在就试" });
+  return true;
 }
 
 /**

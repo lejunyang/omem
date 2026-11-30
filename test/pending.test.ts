@@ -75,7 +75,8 @@ describe("pending actions", () => {
   });
   it("includes cross-space update proposals still waiting for a look", () => expect(via("item-update")).toMatchObject([{ id: "item-update:u", lineId: "line" }]));
   it("groups profile proposals", () => expect(via("profile")).toMatchObject([{ count: 2 }]));
-  it("groups file-backed draft skills", () => expect(via("skill")).toMatchObject([{ count: 1, href: "#/agents?tab=skills" }]));
+  // A draft skill is one somebody switched off (what an agent saves is in use at once): nothing waits on the owner for it.
+  it("does not list a switched-off skill as waiting", () => expect(actions.filter((a) => a.id.startsWith("skill:"))).toEqual([]));
   it("restricts ownership, item and originating space before projecting", async () => {
     expect((await pendingActions(app, "member")).map(a => a.id).sort()).toEqual(["ask:mine"]);
   });

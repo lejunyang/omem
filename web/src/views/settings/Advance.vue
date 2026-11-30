@@ -37,6 +37,17 @@ async function savePreCheck(v: boolean) {
   await saveConfig({ agents: { ...config.value.agents, autoAdvance: { ...cur, preCheck: v } } }, v ? "新交办开始编码前先做检查" : "新交办直接开始编码");
   void load();
 }
+/** agents.autoAdvance.codeOnQuota (agents/code-stops.ts): what a coding round does when its AI's quota is spent and no backend of its tier is left. */
+const ON_QUOTA: Record<string, { label: string; hint: string; saved: string }> = {
+  switch: { label: "换模型接着做", hint: "没有不低于原档位的后端可换时，改用其余可用的模型（可能比原来的弱，评审照常把关）；都用不了就等额度恢复后自己接着做", saved: "编码时额度用完：换别的模型接着做，没有可换的就等额度恢复" },
+  wait: { label: "等额度恢复", hint: "没有不低于原档位的后端可换时先停着，额度恢复后自己接着上次的进度做，不换更弱的模型", saved: "编码时额度用完：等额度恢复后自己接着做" },
+  stop: { label: "停下等我", hint: "没有不低于原档位的后端可换时停下，等你点“重试”或跟助手说继续", saved: "编码时额度用完：停下等你" },
+};
+async function saveOnQuota(v: string) {
+  const cur = config.value.agents?.autoAdvance ?? { turns: 6, codeRounds: 3 };
+  await saveConfig({ agents: { ...config.value.agents, autoAdvance: { ...cur, codeOnQuota: v } } }, ON_QUOTA[v].saved);
+  void load();
+}
 /** agents.design (docs/v2/coding-plan.md §3): whether delegations write a design first, and who confirms it. */
 async function saveDesign(patch: { mode?: string; confirm?: string }) {
   const cur = config.value.agents?.design ?? { mode: "auto", confirm: "owner" };
@@ -76,6 +87,10 @@ async function saveItemDays(kind: string, raw: string) {
       </SetRow>
       <SetRow :keys="['agents.autoAdvance']" label="编码交办自动改到第几轮" hint="评审要求修改时，1–20">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="编码交办自动改到第几轮" :value="config.agents?.autoAdvance?.codeRounds ?? 3" @change="saveAutoAdvance('codeRounds', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow :keys="['agents.autoAdvance']" label="编码时 AI 额度用完">
+        <template #hint>{{ ON_QUOTA[config.agents?.autoAdvance?.codeOnQuota ?? 'switch'].hint }}</template>
+        <UiSegmented :model-value="config.agents?.autoAdvance?.codeOnQuota ?? 'switch'" size="sm" aria-label="编码时 AI 额度用完" :options="Object.entries(ON_QUOTA).map(([value, o]) => ({ value, label: o.label }))" @change="saveOnQuota" />
       </SetRow>
       <SetRow :keys="['flows']" label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" hint="只管循环的流程；一轮里的阶段按定义走，不因为段数问你。1–20">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" :value="config.flows?.autoAdvance ?? 3" @change="saveFlows('autoAdvance', ($event.target as HTMLInputElement).value)" />

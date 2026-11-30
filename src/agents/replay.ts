@@ -93,13 +93,13 @@ const SIGNAL_RANK: Record<ReplaySignal, number> = { negative: 0, correction: 1, 
 export const JUDGE_NOT_CHOSEN = "先给 replay-judge 选模型：在 Agent 页打开内置角色 replay-judge 设置默认 AI；没选之前夜间复盘不运行。";
 
 /** The AI the owner chose for replay-judge; nothing is assumed when there is no choice. */
-export function judgeChoice(app: App): { chosen: boolean; profile?: AgentProfile; error?: string } {
-  const agent = app.config.agents.roles["replay-judge"];
-  const byBackend = app.config.agents.roleModels["replay-judge"] ?? {};
+export function judgeChoice(app: App, role: "replay-judge" | "eval-judge" = "replay-judge"): { chosen: boolean; profile?: AgentProfile; error?: string } {
+  const agent = app.config.agents.roles[role];
+  const byBackend = app.config.agents.roleModels[role] ?? {};
   if (!agent && !Object.values(byBackend).some((m) => m.model)) return { chosen: false };
   try {
-    const profile = resolveRunProfile(app, { actor: { role: "replay-judge" } });
-    if (!backendAvailable(profile, app.home)) return { chosen: true, profile, error: `replay-judge 选的后端 ${profile.id} 现在不可用` };
+    const profile = resolveRunProfile(app, { actor: { role } });
+    if (!backendAvailable(profile, app.home)) return { chosen: true, profile, error: `${role} 选的后端 ${profile.id} 现在不可用` };
     return { chosen: true, profile };
   } catch (e) {
     return { chosen: true, error: (e as Error).message };
@@ -485,13 +485,13 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-function childRun(app: App, parentId: string, kind: "replay-arm" | "replay-judge", title: string, spaceId: string, input: Record<string, unknown>) {
+export function childRun(app: App, parentId: string, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge", title: string, spaceId: string, input: Record<string, unknown>) {
   const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
   return r.id;
 }
-function finishChild(app: App, id: string, error: string | null, output: Record<string, unknown>) {
+export function finishChild(app: App, id: string, error: string | null, output: Record<string, unknown>) {
   flushRunText(app, id);
   setRunOutput(app, id, output);
   run(app.db, "update runs set status = ?, error = ?, finished_at = ?, quiet = 0 where id = ?", error ? "failed" : "done", error, now(), id);
@@ -500,7 +500,7 @@ function finishChild(app: App, id: string, error: string | null, output: Record<
 }
 
 /** An arm's or judge's temporary working directory; on Windows the agent process may still hold it for a moment. */
-function removeLater(dir: string) {
+export function removeLater(dir: string) {
   const rm = () => {
     try {
       rmSync(dir, { recursive: true, force: true });
@@ -521,10 +521,10 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
   R3: "这次可以查本库之外的材料（你能用的外部工具），查到的写明出处。",
 };
 
-/** The task an arm gets: the question as it was asked, with the conversation before it. */
-async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate) {
+/** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
+export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string) {
   const when = localTime(app, q.asOf);
-  const note = axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined;
+  const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What the original run was given unasked: memories close to the question (memory/passive.ts), as
   // they stood then, without the ones the arm's own instructions will carry.
@@ -615,31 +615,43 @@ function judgePrompt(app: App, q: Question, first: { answer: string; check: ArmC
   ].filter(Boolean).join("\n\n");
 }
 
-async function judgeOnce(app: App, parent: RunContext, q: Question, profile: AgentProfile, order: string, prompt: string): Promise<{ verdict: Verdict | null; runId: string; ms: number }> {
-  const id = childRun(app, parent.run.id, "replay-judge", `复盘评判（${order}）：${q.question.replace(/\s+/g, " ")}`, q.spaceId, { baseRunId: q.run.id, order });
+/**
+ * One call of a judging role (replay-judge, eval-judge): no tools, read-only, in a directory of its
+ * own, as a child run of `parent`. Returns what it said.
+ */
+export async function judgeCall(app: App, parent: RunContext, o: { kind: "replay-judge" | "eval-judge"; role: "replay-judge" | "eval-judge"; title: string; spaceId: string; input: Record<string, unknown>; profile: AgentProfile; prompt: string; output?: (text: string) => Record<string, unknown> }): Promise<{ text: string | null; runId: string; ms: number }> {
+  const id = childRun(app, parent.run.id, o.kind, o.title, o.spaceId, o.input);
+  const profile = o.profile;
   run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile: profile.id, model: profile.model, effort: profile.effort }), profile.id, id);
   const cwd = mkdtempSync(join(tmpdir(), "omem-judge-"));
   const started = Date.now();
   try {
-    const isolation = ownRun(app, profile, cwd, true, id, { kind: "replay-judge" });
+    const isolation = ownRun(app, profile, cwd, true, id, { kind: o.kind });
     if (isolation.note) addRunEvent(app, id, "status", { text: isolation.note });
-    const scene = ["background", "replay-judge"];
-    const system = toolSections(loadRole("replay-judge", app).body, new Set(), backendCapabilities(profile).localTools, scene);
+    const scene = ["background", o.kind];
+    const system = toolSections(loadRole(o.role, app).body, new Set(), backendCapabilities(profile).localTools, scene);
     const access = runAccess(app.config.agents.fullAccess, { owner: true, box: isolation.box, allowWrites: false });
-    const res = await runBackend(app, profile, { cwd, ownSandbox: isolation.box, ...access, scene, system, prompt, allowWrites: false, modes: ["read-only"], signal: parent.signal }, (e) => addRunEvent(app, id, e.type, e));
+    const res = await runBackend(app, profile, { cwd, ownSandbox: isolation.box, ...access, scene, system, prompt: o.prompt, allowWrites: false, modes: ["read-only"], signal: parent.signal }, (e) => addRunEvent(app, id, e.type, e));
     const text = replyOf(res).trim();
-    const v = jsonIn<{ better?: string; reason?: string; taskType?: string; original?: string }>(text);
-    const better = v?.better === "甲" || v?.better === "乙" || v?.better === "平" ? (v.better as Verdict["better"]) : null;
-    const verdict: Verdict | null = better ? { better, reason: truncate(String(v?.reason ?? ""), 300), taskType: app.config.replay.taskTypes.includes(String(v?.taskType)) ? String(v!.taskType) : null, ...((JUDGED_LABELS as readonly string[]).includes(String(v?.original)) ? { original: v!.original as JudgedLabel } : {}) } : null;
-    finishChild(app, id, null, { answer: text, verdict });
-    return { verdict, runId: id, ms: Date.now() - started };
+    finishChild(app, id, null, { answer: text, ...o.output?.(text) });
+    return { text, runId: id, ms: Date.now() - started };
   } catch (e) {
     finishChild(app, id, (e as Error).message, {});
     if (parent.signal.aborted) throw e;
-    return { verdict: null, runId: id, ms: Date.now() - started };
+    return { text: null, runId: id, ms: Date.now() - started };
   } finally {
     removeLater(cwd);
   }
+}
+
+async function judgeOnce(app: App, parent: RunContext, q: Question, profile: AgentProfile, order: string, prompt: string): Promise<{ verdict: Verdict | null; runId: string; ms: number }> {
+  const read = (text: string): Verdict | null => {
+    const v = jsonIn<{ better?: string; reason?: string; taskType?: string; original?: string }>(text);
+    const better = v?.better === "甲" || v?.better === "乙" || v?.better === "平" ? (v.better as Verdict["better"]) : null;
+    return better ? { better, reason: truncate(String(v?.reason ?? ""), 300), taskType: app.config.replay.taskTypes.includes(String(v?.taskType)) ? String(v!.taskType) : null, ...((JUDGED_LABELS as readonly string[]).includes(String(v?.original)) ? { original: v!.original as JudgedLabel } : {}) } : null;
+  };
+  const r = await judgeCall(app, parent, { kind: "replay-judge", role: "replay-judge", title: `复盘评判（${order}）：${q.question.replace(/\s+/g, " ")}`, spaceId: q.spaceId, input: { baseRunId: q.run.id, order }, profile, prompt, output: (text) => ({ verdict: read(text) }) });
+  return { verdict: r.text === null ? null : read(r.text), runId: r.runId, ms: r.ms };
 }
 
 /** Both orders agree → that arm wins; otherwise a tie. From the variant's side: win / loss / tie. */

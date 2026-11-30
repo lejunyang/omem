@@ -181,7 +181,7 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
     fresh += r?.effects.length ?? 0;
   }
   const said = [fresh ? `复盘新提了 ${fresh} 条改动` : "", lapsing ? `${fresh ? "另有" : "复盘提的改动有"} ${lapsing} 条快过期` : ""].filter(Boolean).join("，");
-  if (said) parts.push(`${said}，${link(app, "有空再看", "#/agents?tab=agents")}`);
+  if (said) parts.push(`${said}，${link(app, "有空再看", "#/evolution")}`);
   if (userId === OWNER && zonedParts(at, app.config.timezone).weekday === 5) {
     const { weeklyReportFile } = await import("../agents/weekly-report.ts");
     const f = weeklyReportFile(app, at);

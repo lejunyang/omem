@@ -13,6 +13,7 @@ import { __testHandlers, addRunEvent, createRun, runEvents, stopWorker, waitForR
 import * as runner from "../src/agents/runner.ts";
 import { findSkill, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus } from "../src/agents/specs.ts";
 import { skillCandidates } from "../src/agents/replay-skills.ts";
+import { recentChanges } from "../src/agents/behavior-changes.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { boot } from "../src/main.ts";
 import { testApp } from "./helpers.ts";
@@ -141,14 +142,14 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     expect(dreamFolders(app)[0].count).toBe(39);
   });
 
-  it("用引用关联到正确目录；删除草稿可重试，复盘启用后不重写", () => {
+  it("用引用关联到正确目录；删除技能可重试，停用后不重写", () => {
     const app = setup(); const ids = seed(app, 30); seed(app, 32, "investigator", "工作/发布");
     const ctx = dreamContext(app);
-    saveSkill(app, { name: "pool-check", description: "连接池排查", body: `先看连接池 mem:${ids[0]}`, status: "draft" });
+    saveSkill(app, { name: "pool-check", description: "连接池排查", body: `先看连接池 mem:${ids[0]}` });
     addRunEvent(app, ctx.run.id, "dream-skill", { name: "pool-check", agent: "investigator" });
     expect(markDreamFolders(app, dreamFolders(app), ctx.run.id)).toEqual([{ profile: "investigator", folder: "工作/排查", skill: "pool-check" }]);
     nextNight(app); expect(dreamFolders(app)).toEqual([]);
-    setSkillStatus(app, "pool-check", "active", "agent");
+    setSkillStatus(app, "pool-check", "draft", "user");
     expect(dreamFolders(app)).toEqual([]);
     rmSync(join(app.libraryDir, "_skills", "pool-check", "SKILL.md"));
     expect(dreamFolders(app).map((f) => f.folder)).toEqual(["工作/排查"]);
@@ -191,14 +192,14 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     expect(marked(app)).toBeUndefined(); expect(dreamFolders(app)).toHaveLength(1);
   });
 
-  it("dreamer 也能将草稿挂到内置角色，不改仓库角色文件", async () => {
+  it("dreamer 提炼的技能直接生效并挂到内置角色，不改仓库角色文件；旧写法的 draft 参数不再存成草稿", async () => {
     const app = setup();
     const result = await callTool({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "dreamer" },
       "save_skill", { name: "code-check", description: "项目 A 检查步骤", body: "先核对输入再执行检查。", draft: true, agent: "coder" });
-    expect(result.isError).toBe(false); expect(result.text).toContain("等待夜间复盘试用");
+    expect(result.isError).toBe(false); expect(result.text).toContain("已经生效");
     expect(runner.loadRole("coder", app).skills).toContain("code-check");
-    expect(findSkill(app, "code-check")?.status).toBe("draft");
-    expect(skillCandidates(app)).toContainEqual(expect.objectContaining({ name: "code-check", owners: ["coder"] }));
+    expect(findSkill(app, "code-check")?.status).toBe("active");
+    expect(skillCandidates(app)).toEqual([]);
   });
 
   it("dreamer 能跨档案分页读完整目录，仍按空间限制且看不到别的档案", async () => {
@@ -212,7 +213,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     expect((await callTool({ ...ctx, spaces: [] }, "recall", { agent: "investigator", folder: "工作/排查" })).text).toBe("没有相关记忆。");
   });
 
-  it("真实 ACP + MCP：梦中读档案经验、保存并挂载草稿，摘要可见且进入 K1 候选", async () => {
+  it("真实 ACP + MCP：梦中读档案经验、保存并挂载技能，直接生效、摘要可见、留下可撤回的记录", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-dream-")); homes.push(home);
     writeFileSync(join(home, "config.json"), JSON.stringify({
       agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "dream" } }] },
@@ -225,9 +226,9 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     const queued = createRun(app, { kind: "dream", spaceId: "personal", title: "做梦" });
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull(); expect(done.status).toBe("done");
-    expect(findSkill(app, "folder-troubleshooting")?.status).toBe("draft");
+    expect(findSkill(app, "folder-troubleshooting")?.status).toBe("active");
     expect(readAgentSpec(app, "investigator").skills).toContain("folder-troubleshooting");
-    expect(skillCandidates(app)).toContainEqual(expect.objectContaining({ name: "folder-troubleshooting", owners: ["investigator"] }));
+    expect(recentChanges(app, { kind: "skill", id: "folder-troubleshooting" })).toMatchObject([{ by: { key: "dream", name: "做梦" }, verb: "created", state: "open", asked: false }]);
     expect(done.output.summary).toContain("folder-troubleshooting（investigator · 工作/排查）");
     expect(JSON.parse(marked(app)!.value).skills).toEqual(["folder-troubleshooting"]);
     expect(runEvents(app, queued.id).some((e) => e.type === "dream-skill")).toBe(true);

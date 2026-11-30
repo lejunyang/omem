@@ -384,15 +384,15 @@ const commands: Record<string, Command> = {
   },
   skills: {
     usage: "/skills",
-    help: "技能列表（含草稿）",
+    help: "技能列表（含停用的）",
     run: ({ app }) => {
       const list = listSkills(app, { includeDrafts: true });
-      return list.length ? list.map((s) => `- ${s.name}${s.status === "draft" ? "（草稿）" : ""}：${s.description}`).join("\n") : "还没有技能。可以对助理说“把刚才的做法记成技能”。";
+      return list.length ? list.map((s) => `- ${s.name}${s.status === "draft" ? "（停用）" : ""}：${s.description}`).join("\n") : "还没有技能。可以对助理说“把刚才的做法记成技能”。";
     },
   },
   approve: {
     usage: "/approve <agent|skill> <名称>",
-    help: "启用助理或整理任务起草的档案/技能",
+    help: "启用助理起草的档案，或停用了的技能",
     run: ({ app, args }) => {
       const [kind, name] = args.trim().split(/\s+/);
       if (kind === "skill" && name && findSkill(app, name)) return (setSkillStatus(app, name, "active", "user"), `技能 ${name} 已启用。`);

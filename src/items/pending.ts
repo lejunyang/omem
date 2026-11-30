@@ -3,7 +3,6 @@ import { capabilityAccess } from "../auth/capabilities.ts";
 import { all } from "../core/db.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
 import { toAsk } from "../agents/asks.ts";
-import { draftSkillSummary } from "../agents/specs.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes.ts";
 import type { Item } from "./store.ts";
@@ -11,7 +10,7 @@ import { contentVersion, fingerprint, mayPropose } from "./choices.ts";
 
 export type PendingAction = {
   id: string;
-  via: "ask" | "stage" | "change" | "draft" | "profile" | "skill" | "item-update";
+  via: "ask" | "stage" | "change" | "draft" | "profile" | "item-update";
   group: "ask" | "approve" | "work" | "propose" | "reply";
   label: string;
   title: string;
@@ -177,8 +176,6 @@ export async function pendingView(app: App, userId: string) {
     }
     const profiles = pendingProfileProposals(app, userId);
     if (profiles.length) add("profile", "pending", "propose", "档案", `${profiles.length} 个档案或角色修改等确认`, profiles.reduce((a, p) => (p.at > a ? p.at : a), ""), { count: profiles.length, href: "#/agents?tab=agents" });
-    const skills = await draftSkillSummary(app);
-    if (skills) add("skill", "drafts", "propose", "技能", `${skills.count} 个技能草稿等确认`, skills.at, { count: skills.count, href: "#/agents?tab=skills" });
   }
   const pending = actions.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   // `candidates`: kept for the pages that read it; what the assistant follows by itself waits for nobody.
