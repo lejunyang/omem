@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## HOME 下有别的挂载点时身份层退回只读（2026-11-30）
+
+远程桌面（xrdp）连着时会在 `~/thinclient_drives` 挂一个 FUSE。沙箱的用户命名空间里它是锁定的子挂载，内核拒绝拿带这种子挂载的目录做 overlay 底层（`Invalid argument`），于是用到身份层的运行全在 bwrap 启动时退出（“Agent 进程退出（1）”），故障转移把 traex、codex、豆包 CLI 依次试一遍后都失败。现在每轮都读 `/proc/self/mountinfo`：HOME 下有挂载点时这一轮的 HOME 只读，状态写明是哪个挂载点；没有了就回到身份层。
+
+从 `src/agents/sandbox-home.ts` 的 `homeSubmounts`（`overlaySupport` 每轮检查，`openHomeLayer` 启动前再查一次）读起；`test/sandbox-home.test.ts` 用假的 mountinfo 覆盖。
+
 ## 扩展接上盯住的处理结果、别的浏览器建的任务和 Mock 的新对话（2026-11-30）
 
 盯住：从 `chrome/src/background/watch-omem.ts`（对账读 `lastResult`、`changed` 返回的事件 id）和 `shared/watch-view.ts` 的 `watchVerdict` 读起。每条变化在侧边栏写 omem 的处理结果（命中，已通知你 / 已交给助手 / 没命中：理由 / 还在判断 / 没有规则处理），按 `lastChange.eventId` 对上这次变化。`browser-watch` 事件走扩展页面已有的那条 `GET /api/events` 订阅（`shared/mock-connection.ts`），转成 `omem-watch:sync` 让后台重新对账，不另开连接。omem 上有、本地没有的任务存 `chrome.storage.session` 的 `omem.watch.elsewhere`，「盯住」页标“另一台浏览器上建的”，`omem-watch:adopt` 按登记的定位接手，找不到就转成重新选一块；「这一页」的单子写条件。

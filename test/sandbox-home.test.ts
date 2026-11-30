@@ -5,13 +5,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { ownRun } from "../src/agents/own-run.ts";
-import { clearHomeLayer, homeLayers, homeStore, overlaySupport } from "../src/agents/sandbox-home.ts";
+import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, overlaySupport } from "../src/agents/sandbox-home.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { testApp } from "./helpers.ts";
 
 const support = sandboxSupport();
+
+it("HOME 下的挂载点按相对路径列出（内核拒绝把带锁定子挂载的目录当 overlay 底层）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mountinfo-"));
+  const home = join(dir, "home");
+  mkdirSync(home);
+  const info = join(dir, "mountinfo");
+  writeFileSync(info, [
+    "22 1 252:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw",
+    `90 22 0:51 / ${home}/thinclient_drives rw,nosuid,nodev - fuse.xrdp-chansrv xrdp-chansrv rw`,
+    `91 22 0:52 / ${home}/My\\040Drive rw - fuse.x x rw`,
+    `92 22 0:53 / ${home}x/other rw - tmpfs t rw`,
+    `93 22 0:54 / ${home} rw - tmpfs t rw`,
+  ].join("\n"));
+  try {
+    expect(homeSubmounts(home, info)).toEqual(["thinclient_drives", "My Drive"]);
+    expect(homeSubmounts(home, join(dir, "missing"))).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持生效，宿主程序保持原样 " + (support.reason ?? ""), async ctx => {
   const app = testApp();
   const home = mkdtempSync(join(tmpdir(), "overlay-home-"));
