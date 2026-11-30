@@ -425,7 +425,6 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const member = !guestTurn && isAiMember(app, userId);
   const login = aiLoginWait(app, ctx.run.id);
   if (login && (!member || login.userId !== userId)) throw new Error("等待登录的成员已不可用");
-  const scope = actorScope(app, actor, ctx.run.kind);
   const needsHost = "spec" in actor && !!(actor.spec.cwd || actor.spec.writes);
   const accepts = (profile: AgentProfile) => !needsHost || hasHostTools(profile);
   const personal = member ? memberThreadAi(app, t, userId) : {};
@@ -434,6 +433,16 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const specified = !!((member && turnAi) || personal.profile || personal.model || personal.effort);
   const choice = login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
   const pinned = !!(choice.profile || choice.model || choice.effort);
+  // A 关注's or a follow-up's turn no person is part of — what others said in its groups, the host's notes,
+  // a wake — is routine watching (class `watch`), whatever the run's kind; the owner's words or a member's
+  // question make it a conversation. A session keeps the AI chosen for it: a person joining one that began
+  // unattended has it chosen again, and once a person is in, the later unattended turns stay with theirs.
+  const unattendedTurn = t.channel === "listen" && !guestTurn && !pinned && messages.length > 0 && messages.every((m) => (typeof m.meta.speaker === "string" || !!m.meta.wake) && !m.meta.attended);
+  const sessionOn = !!t.agentSession && t.agentTurns < app.config.sessions.maxTurns;
+  const turnClass = unattendedTurn && !(sessionOn && t.settings.autoClass && t.settings.autoClass !== "watch") ? "watch" as const : undefined;
+  const scope = actorScope(app, actor, ctx.run.kind, turnClass);
+  const classNow = scope?.classId ?? "chat";
+  const classChanged = t.channel === "listen" && !pinned && !!t.agentSession && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
   const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
     !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
   const memberOrder = useMemberOrder ? memberRunOrder(app, scope, accepts) : undefined;
@@ -446,12 +455,13 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   let own: AgentProfile | undefined;
   let chosen: ChooseResult | null = null;
   const otherSender = member && t.agentProfile?.split("|")[5] !== userId;
-  if (!pinned && !memberOrder && ((!t.agentSession || t.agentTurns >= app.config.sessions.maxTurns) && !live.has(threadId) || otherSender)) {
+  if (!pinned && !memberOrder && ((!t.agentSession || t.agentTurns >= app.config.sessions.maxTurns) && !live.has(threadId) || otherSender || classChanged)) {
     const current = resolveRunProfile(app, { actor });
     chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)) });
     const pick = chosen?.pick;
     auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
     if (JSON.stringify(auto) !== JSON.stringify(previousAuto ?? null)) saveAuto(auto);
+    if (t.channel === "listen" && t.settings.autoClass !== classNow) updateThread(app, threadId, { settings: { autoClass: classNow } });
     if (pick) own = current;
   } else if (pinned && !promptOverride && (!t.agentSession || specified || turnAi)) {
     const p = resolveRunProfile(app, { actor, profileId: choice.profile, model: choice.model, effort: choice.effort });

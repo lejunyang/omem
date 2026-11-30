@@ -168,6 +168,8 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     const lookRun = starts ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId) : null;
     const probes = starts ? "" : await fast.probeSituationSignal(app, i, latest, text, e);
     const runId = await deliverSituation(app, i, latest, probes ? `${material}\n\n${probes}` : material, { rule: ruleId, situationStart: starts, situationEvent: key,
+      // The owner speaking in the group of this one: a person is in, the turn is not routine watching (sessions.ts).
+      ...(e.sender?.kind === "owner" ? { attended: true } : {}),
       ...(lookRun ? { situationLookRun: lookRun } : {}),
       ...(e.chat ? { chatId: e.chat.id, ...(e.message?.topicId ? { topicId: e.message.topicId } : {}) } : {}) });
     mark(i);

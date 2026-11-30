@@ -23,6 +23,8 @@ export { DEFAULT_BATCH_MINUTES } from "./listen.ts";
 
 /** A message that @s the owner or the bot is looked at within this, whatever the batch window. */
 const MENTION_MS = 30_000;
+/** Who “said” a message nobody sent: Feishu's own lines (a group renamed, a message pinned, people joining or leaving). */
+export const SYSTEM_SPEAKER = "系统消息";
 
 export type ChatMessage = { id: string; time: string; sender: string; senderId?: string; text: string; topicId?: string; mentions?: string[] };
 
@@ -109,7 +111,8 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
       const r = await receive(app, {
         conversationId: c.conversationId,
         channel: LISTEN_CHANNEL,
-        speaker: m.sender,
+        // Never empty: a message without a speaker reads as the owner's own words (the batch would skip the screening and could not stay quiet).
+        speaker: m.sender || SYSTEM_SPEAKER,
         text: `${m.text}
 （飞书消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}，群「${chatName}」 ${chatId}${to}${before ? "，关注开始前发的" : ""}）`,
         externalMessageId: m.id,
@@ -131,7 +134,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
     }
     // 快速通道: the one 关注 that answers here (or the first reading one) looks first, without waiting for its batch.
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
-    if (fast && !before) (await import("./listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed });
+    if (fast && !before) (await import("./listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed });
     n++;
   }
   return n;

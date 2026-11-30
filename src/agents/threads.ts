@@ -30,6 +30,8 @@ export type ThreadSettings = {
   memberAi?: Record<string, import("./member-ai.ts").MemberAiPick>;
   /** The AI chosen when the thread's current agent session started (agents/choose-ai.ts), or the one a failed-over turn moved to; used while nothing above pins one. */
   auto?: { profile: string; model?: string; effort?: string } | null;
+  /** A 关注's or a follow-up's conversation: the class of turn its session's AI was chosen for (`watch` while nobody is in it, sessions.ts). */
+  autoClass?: string;
   memberAuto?: Record<string, NonNullable<ThreadSettings["auto"]> | null>;
   /** Other threads whose summaries are included as background. */
   links?: string[];
