@@ -15,7 +15,10 @@ export type Metric = {
   latest: { label: string; values: { name: string; value: number }[] } | null; points: number; view: MetricView | null;
   planRef: string | null; plan: { id: string; title: string } | null; definedBy: "owner" | "agent" | "omem"; definedRun: string | null; confirmedAt: string | null; createdAt: string;
   itemId: string | null; itemTitle: string | null; lineId: string | null; lineTitle: string | null; spaceId: string;
+  /** 不要时留的一句话；助手自己按门槛收掉的以 HOST_DROPPED 开头（src/data/metrics.ts）。 */
+  ownerNote?: string | null; droppedAt?: string | null;
 };
+export const HOST_DROPPED = "助手自己收掉的：";
 export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
 export type MetricDetail = { kind: ViewKind; charts: import("@omem-ai/plugin-sdk/charts").ChartSpec[]; table: MetricTable; points: { at: string; value: number; dims: Record<string, string> }[] };
 export type DataFile = { id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report"; itemId: string | null; spaceId: string; updatedAt: string };

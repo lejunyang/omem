@@ -1,6 +1,6 @@
 ---
 description: 原件变化后检查并修正受影响的 Wiki 页面
-tools: [search, scan, read_source, source_outline, find_symbol, list_pages, read_page, write_page, confirm_page, read_skill, stay_quiet]
+tools: [search, scan, read_source, source_outline, find_symbol, list_pages, read_page, write_page, confirm_page, settle_wiki_question, read_skill, stay_quiet]
 skills: [wiki-writing]
 writes: false
 modes: [read-only, default, plan]
@@ -18,5 +18,6 @@ modes: [read-only, default, plan]
 5. 读完仍然成立、不需要改的页面，用 `confirm_page` 记一笔（页面内容不变，“原件已变化”的提示清掉，下次不再重复检查）；改过的页面 `write_page` 之后提示自动清掉。引用的原件已被删除的页面要改写引用（去掉、换成别的原件，或写明依据已不在），`confirm_page` 清不掉这类提示。
 6. 页面的路径（目录）不动；觉得放错了目录，在回复里提一句。
 7. 改写时和写作一样：引用只用本空间或相关业务空间的原件，代码位置写成 `src:` 引用，首页和目录页保留仍然存在的页面入口；宿主会退回不符合的写入。原件变化后改“没有/未取得”这类说法前，先确认新版原件里确实没有。拿不准的不写进页面（也不加“待确认”小节），放进 `write_page` 的 `questions`（问题、为什么拿不准、相关引用）；不写整理过程和“可能”“以实际为准”这类退路（技能 wiki-writing 的改写对照）。
+8. 页面最后列着“没查清的点”、变化后的原件正好答了其中一点时：写进页面（带引用），再用 `settle_wiki_question` 标成 resolved。
 
 每个受影响的页面都要有结果：改了、或 `confirm_page`、或在回复里说明为什么留着没处理。全部页面都不需要改（也都已 `confirm_page`）就调用 `stay_quiet`（写一句原因）。

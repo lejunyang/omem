@@ -9,7 +9,7 @@ import { threadMessages } from "../src/agents/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, METRIC_ORIGIN_MIGRATION, one, openDb, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
-import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints } from "../src/data/metrics.ts";
+import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../src/data/metrics.ts";
 import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { testApp } from "./helpers.ts";
@@ -205,9 +205,9 @@ describe("metrics", () => {
   it("decides several proposals at once, all or nothing", async () => {
     const app = testApp();
     const by = { by: "agent" as const };
-    const a = defineMetric(app, { name: "接口报错率", unit: "%", query: "监控：报错率", why: "上线后有没有更容易出错" }, by);
-    const b = defineMetric(app, { name: "页面曝光", unit: "次", query: "埋点：曝光", why: "有没有人看" }, by);
-    const c = defineMetric(app, { name: "提交数", unit: "单", query: "订单库：提交数", why: "量追上了没有" }, by);
+    const a = defineMetric(app, { name: "接口报错率", unit: "%", query: "监控：报错率", why: "上线后有没有更容易出错", schedule: "daily" }, by);
+    const b = defineMetric(app, { name: "页面曝光", unit: "次", query: "埋点：曝光", why: "有没有人看", schedule: "daily" }, by);
+    const c = defineMetric(app, { name: "提交数", unit: "单", query: "订单库：提交数", why: "量追上了没有", schedule: "daily" }, by);
     const { startServer } = await import("../src/server/http.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
@@ -251,7 +251,12 @@ describe("where metrics come from and what the owner decides", () => {
     const bg = background(app);
     expect((await callTool(bg, "metric_define", { name: "退款接口报错率", query: "前端监控：/refund/apply 的接口失败率", item: item.id })).text).toMatch(/why/);
     const made = await callTool(bg, "metric_define", { name: "退款接口报错率", why: "上线后退款接口有没有更容易出错", plan_ref: "src:s0abc#L3-L8", query: "前端监控：/refund/apply 的接口失败率", item: item.id, schedule: "daily", direction: "down-good" });
-    expect(made.text).toContain("等本人在数据页");
+    expect(made.text).toContain("放在数据页");
+    expect(made.text).toContain("不会去问他");
+    // A figure measured once, or how far one task has got, is not a metric.
+    const once = await callTool(bg, "metric_define", { name: "迁移缺口项数", why: "还剩几项没迁", query: "数一遍清单", item: item.id });
+    expect(once.isError).toBe(true);
+    expect(once.text).toContain("只量一次的数");
     const id = /（(m[0-9a-z]+)）/.exec(made.text)![1];
     expect(getMetric(app, id)).toMatchObject({ status: "proposed", definedBy: "agent", confirmedAt: null, why: "上线后退款接口有没有更容易出错", planRef: "src:s0abc#L3-L8" });
     expect(getMetric(app, id)!.definedRun).toBeTruthy();
@@ -309,7 +314,7 @@ describe("where metrics come from and what the owner decides", () => {
     const ids = await collectDue(app);
     expect(listRuns(app, { kind: "agent" }).find((r) => r.id === ids[0])?.input.metricCollect).toEqual([kept.id]);
     await expect(recordPoints(app, dropped.id, [{ value: 3 }])).rejects.toThrow(/不要/);
-    const again = await callTool(bg, "metric_define", { name: "入口曝光 PV", why: "再看看", query: "埋点平台" });
+    const again = await callTool(bg, "metric_define", { name: "入口曝光 PV", why: "再看看", query: "埋点平台", schedule: "daily" });
     expect(again.isError).toBe(true);
     expect(again.text).toContain("曝光不说明问题");
     // The decisions go to the next proposals.
@@ -317,8 +322,8 @@ describe("where metrics come from and what the owner decides", () => {
     expect(lessons).toContain("留下「退款接口报错率」");
     expect(lessons).toContain("不要「入口曝光 PV」");
     expect(lessons).toContain("本人说：曝光不说明问题");
-    expect((await callTool(bg, "metric_read", {})).text).toContain("本人对 AI 提议的指标最近是这么定的");
-    const next = await callTool(bg, "metric_define", { name: "申请完成率", why: "改版后用户能不能顺利提交", query: "埋点平台：apply_submit / apply_open" });
+    expect((await callTool(bg, "metric_read", {})).text).toContain("AI 提议的指标最近的去留");
+    const next = await callTool(bg, "metric_define", { name: "申请完成率", why: "改版后用户能不能顺利提交", query: "埋点平台：apply_submit / apply_open", schedule: "daily" });
     expect(next.text).toContain("不要「入口曝光 PV」");
   });
 
@@ -445,5 +450,34 @@ describe("metrics on the data page", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("clears the proposals that are not recurring business numbers, with a trace, and the decision model judges the rest once", async () => {
+    const app = testApp();
+    const by = { by: "agent" as const };
+    const at = new Date().toISOString();
+    // Made before the bar: no schedule (a count of one task's progress), and one that never got a number.
+    for (const [id, name, schedule, created] of [["m_once", "流程缺口项数", "none", at], ["m_empty", "页面白屏率", "daily", day(9)]] as const)
+      run(app.db, "insert into metrics(id,name,why,query,schedule,status,defined_by,space_id,created_at,updated_at) values(?,?,'当时的理由','当时的取法',?,'proposed','agent','personal',?,?)", id, name, schedule, created, created);
+    const good = defineMetric(app, { name: "退款成功率", why: "退款是不是都成了", query: "退款记录表", schedule: "daily" }, by);
+    await recordPoints(app, good.id, [{ value: 0.98, at: day(1) }]);
+    const kept = defineMetric(app, { name: "本人留下的数", why: "x", query: "y", schedule: "daily" }, by);
+    defineMetric(app, { id: kept.id, name: kept.name, status: "active" }, { by: "owner" });
+    const r = await sweepMetricProposals(app);
+    expect(r.dropped.sort()).toEqual(["m_empty", "m_once"]);
+    expect(getMetric(app, "m_once")).toMatchObject({ status: "dropped", ownerNote: expect.stringContaining(`${HOST_DROPPED}没有定期取数的来源`) });
+    // One an observation plan put down before launch waits for its numbers; an agent cannot propose a cleared one again.
+    const pre = defineMetric(app, { name: "新入口使用率", why: "上线后有没有人用新入口", query: "埋点平台：new_entry_click / page_view", planRef: "src:s0plan#L3-L8" }, by);
+    expect(pre.status).toBe("proposed");
+    expect((await sweepMetricProposals(app)).dropped).toEqual([]);
+    expect((await sweepMetricProposals(app, { at: Date.now() + 31 * 86_400_000 })).dropped).toEqual([pre.id, good.id].filter((id) => id === pre.id));
+    expect(() => defineMetric(app, { name: "流程缺口项数", why: "再提一次", query: "数一遍清单", schedule: "daily" }, by)).toThrow(/没过提议的门槛/);
+    expect(getMetric(app, "m_empty")!.ownerNote).toContain("7 天还没取到过数");
+    expect(getMetric(app, good.id)!.status).toBe("proposed");
+    expect(getMetric(app, kept.id)!.status).toBe("active");
+    // Again: nothing more to clear. The owner can keep a cleared one again on the data page.
+    expect((await sweepMetricProposals(app)).dropped).toEqual([]);
+    expect(metricLessons(app)).toContain("没过门槛「流程缺口项数」");
+    expect(defineMetric(app, { id: "m_once", name: "流程缺口项数", status: "active" }, { by: "owner" }).status).toBe("active");
   });
 });

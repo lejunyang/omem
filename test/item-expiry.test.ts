@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { run } from "../src/core/db.ts";
+import { all, run } from "../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../src/agents/jobs.ts";
 import { listRuns } from "../src/agents/runs.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { applyBacklog, digestBody, digestFor, dueItems, expireDue, handledCandidates, itemExpiry, keepItem, markChecked } from "../src/items/expiry.ts";
+import { applyBacklog, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/items/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/items/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
@@ -121,14 +121,55 @@ describe("items close themselves", () => {
     expect(r.text).toMatch(new RegExp(`${a.id} → done`));
     expect(getItem(app, b.id).status).toBe("open");
 
+    // What closed is a record; what expires tomorrow is not announced.
     const d = digestFor(app, "owner")!;
     expect(d.closed.map((c) => c.id)).toEqual([a.id]);
-    expect(d.soon.map((s) => s.item.id)).toEqual([soon.id]);
-    expect(digestBody(app, d)).toMatch(/看起来已经处理了（1）[\s\S]*本人在群里答复了排期[\s\S]*明天会自动过期（1）/);
+    expect(digestBody(app, d)).toMatch(/看起来已经处理了（1）[\s\S]*本人在群里答复了排期[\s\S]*不用你做什么/);
+    expect(digestBody(app, d)).not.toContain("明天");
     const sent = await sendItemDigests(app);
-    expect(sent[0].title).toBe("事项清点：1 件看起来已办，1 件明天过期");
-    expect(sent[0].digest).toEqual({ closed: [a.id], soon: [soon.id] });
+    expect(sent[0].title).toBe("事项清点：1 件看起来已办");
+    expect(sent[0].digest).toEqual({ closed: [a.id], soon: [] });
     // Nothing new since: no second card.
     expect(await sendItemDigests(app)).toEqual([]);
+  });
+
+  it("looks at what expires tomorrow once, without asking: let go, put aside for later, or kept with evidence", async () => {
+    const app = testApp();
+    const drop = upsertItem(app, undefined, { title: "看一下旧的预览图问题" });
+    const later = upsertItem(app, undefined, { title: "把导出脚本整理成工具" });
+    const alive = upsertItem(app, undefined, { title: "等小王给测试账号" });
+    const fresh = upsertItem(app, undefined, { title: "刚建的事" });
+    for (const i of [drop, later, alive]) age(app, i.id, 13.5);
+    const due = expiringForReview(app, { userId: "owner" });
+    expect(due.map((d) => d.item.id).sort()).toEqual([drop.id, later.id, alive.id].sort());
+    expect(expiringTask(app, due)).toContain("把导出脚本整理成工具");
+    // The sweep hands them to the item-keeper in one run; nothing is sent to the owner.
+    const r = await sweepItems(app);
+    const settle = listRuns(app, { kind: "item-settle" }).find((x) => x.id === r.settle)!;
+    expect(settle.input.expiring).toEqual(expect.arrayContaining([drop.id, later.id, alive.id]));
+    expect(all(app.db, "select 1 from notifications")).toHaveLength(0);
+    expect(all(app.db, "select 1 from asks")).toHaveLength(0);
+
+    const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_y", title: "项目 A 群", text: "[2026-11-20 10:00] 小王 (id:om_9): 测试账号周四给" });
+    const ctx = toolContextForToken(app, issueToolToken({ runId: settle.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "item-keeper" }))!;
+    const said = await callTool(ctx, "settle_items", { verdicts: [
+      { item_id: drop.id, verdict: "keep", reason: "没有下文" },
+      { item_id: later.id, verdict: "later", reason: "该做但现在没人推" },
+      { item_id: alive.id, verdict: "keep", reason: "小王说周四给测试账号", evidence: [`src:${chat.id}#L1`] },
+    ] });
+    expect(said.text).toContain(`${later.id} → 先放着`);
+    for (const id of [drop.id, later.id, alive.id]) markExpiryReviewed(app, id, settle.id);
+    // Put aside: snoozed with a much longer period, said so on its timeline. Kept with evidence: its period starts again.
+    expect(getItem(app, later.id).status).toBe("snoozed");
+    expect(itemEvents(app, later.id).some((e) => e.text.startsWith("先放着以后再说"))).toBe(true);
+    expect(Date.parse(itemExpiry(app, getItem(app, later.id))!.at) - Date.now()).toBeGreaterThan((LATER_DAYS - 15) * 86_400_000);
+    expect(Date.parse(itemExpiry(app, getItem(app, alive.id))!.at) - Date.now()).toBeGreaterThan(13 * 86_400_000);
+    // Looked at once: not handed over again while nothing moves.
+    expect(expiringForReview(app, { userId: "owner" })).toEqual([]);
+    // The one let go expires on schedule, quietly.
+    expect(expireDue(app, new Date(Date.now() + DAY))).toEqual([drop.id]);
+    expect(getItem(app, drop.id).status).toBe("expired");
+    expect(getItem(app, fresh.id).status).toBe("open");
+    expect(all(app.db, "select 1 from asks")).toHaveLength(0);
   });
 });

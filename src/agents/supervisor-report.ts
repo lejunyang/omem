@@ -1,10 +1,10 @@
 import type { SupervisorReport as Report } from "./supervisor-schema.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { deliveryPlan, notify } from "../core/notify.ts";
-import { HttpError, now, truncate, webLink } from "../core/util.ts";
+import { deliveryPlan, notify, type NotifyTone } from "../core/notify.ts";
+import { HttpError, now, webLink } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
-import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
+import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
@@ -32,6 +32,10 @@ export function deliveriesForOwner(app: App, task: LongTask) {
     .map(a => ({ id: a.id, runId: a.run_id, title: (/交办完成：([^*\n]+)/.exec(a.question)?.[1] ?? a.question.split("\n")[0]).trim() }));
 }
 
+/**
+ * The round's full record, for the item's timeline, the web and `/跟进`: the brief, the numbers and everything
+ * the report said. What the owner is sent is `ownerNotice`, which leaves out what does not change.
+ */
 export function supervisorProgressText(app: App, task: LongTask, report: Report, facts = supervisorFacts(app, task), usage = supervisorUsage(app, task)) {
   const hours = supervisorHours(app, task);
   const section = (name: string, entries: string[]) => entries.length ? `**${name}**\n${entries.map(text => "- " + text).join("\n")}` : "";
@@ -42,7 +46,7 @@ export function supervisorProgressText(app: App, task: LongTask, report: Report,
   ] : [];
   return [task.goal, ...brief, `${report.stage} · ${status}`,
     `修改项 ${facts.done}/${facts.total} · 工作轮次 ${facts.rounds}/${task.budget.codeRounds} · 工作用时 ${hours.toFixed(1)}/${task.budget.hours} 小时`,
-    usage.length ? "已上报用量：" + usage.map(row => row.kind + " " + row.tokens + " tokens").join(" · ") : "用量待后端上报",
+    usage.length ? "已上报用量：" + usage.map(row => row.kind + " " + row.tokens + " tokens").join(" · ") : "",
     section("已完成", report.progress.done), section("在做", report.progress.doing), section("下一步", report.progress.next),
     section("目标核对", report.goalCheck), section("跟进的判断与依据", report.decisions.map(d => d.what + "：" + d.why)),
     section("纠偏", report.actions), section("要你定", report.askOwner.map(q => q.question + "（倾向：" + q.prefer + "）")),
@@ -51,7 +55,175 @@ export function supervisorProgressText(app: App, task: LongTask, report: Report,
   ].filter(Boolean).join("\n\n");
 }
 
-async function updateCard(app: App, task: LongTask, body: string) {
+/** One entry of a card: its first sentences up to about `max` characters shown; a link is never cut in half. */
+function clip(markdown: string, max = 90) {
+  const text = markdown.replace(/\s*\n+\s*/g, " ").trim();
+  const shown = (part: string) => part.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").length;
+  if (shown(text) <= max) return text;
+  let out = "", length = 0, stop = 0;
+  for (const part of text.match(/\[[^\]]*\]\([^)]*\)|[\s\S]/g) ?? []) {
+    const size = shown(part);
+    if (length + size > max) break;
+    out += part;
+    length += size;
+    if (/^[。；！？!?;]$/.test(part)) stop = out.length;
+  }
+  out = stop >= max / 3 ? out.slice(0, stop) : out.trimEnd() + "…";
+  // A bold that the cut left open would run to the end of the card.
+  return (out.match(/\*\*/g) ?? []).length % 2 ? out.replace(/\*\*(?![\s\S]*\*\*)/, "") : out;
+}
+
+/** The questions of this task still waiting on the owner's card (answered ones are gone). */
+export function questionsForOwner(app: App, task: LongTask) {
+  return all<{ questions: string }>(app.db, `select json_extract(context,'$.questions') questions from asks
+    where conversation_id=? and status='pending' and json_extract(context,'$.handler')='supervisor-questions' order by created_at`, task.threadId)
+    .flatMap(row => JSON.parse(row.questions) as Report["askOwner"]);
+}
+
+/** What the owner's card shows of the last new things: this many, the rest as a count. */
+const NEWS_SHOWN = 3, NEWS_KEPT = 30, WAITS_SHOWN = 4;
+
+type OwnerNotice = { title: string; headline: string; body: string; tone?: NotifyTone;
+  /** What the card says apart from the running numbers: a card that differs only in those is not sent again. */
+  gist: string;
+  /** Reasons for a new message, each given once: a newer card without a new reason edits the one already sent. */
+  keys: string[] };
+
+/**
+ * What the owner is told about the task now, to fit a phone screen: where it stands, what waits on them, what was
+ * finished since the last message and what is being done. The brief, the completion criteria and the rest of the
+ * round's record stay on the web (supervisorProgressText).
+ */
+export function ownerNotice(app: App, task: LongTask, report: Report | null = lastReport(app, task.id)): OwnerNotice {
+  const state = supervisorState(app, task.id);
+  const facts = supervisorFacts(app, task), hours = supervisorHours(app, task);
+  const closed = task.status === "ended" || task.status === "done";
+  const section = (name: string, entries: string[]) => entries.length ? `**${name}**\n${entries.map(text => "- " + text).join("\n")}` : "";
+  // A question asked twice (cards from before repeats were held back) is one thing to decide.
+  const questions = closed ? [] : questionsForOwner(app, task).filter((q, i, list) => list.findIndex(other => other.question === q.question) === i);
+  const plans = closed ? [] : plansForOwner(app, task), deliveries = closed ? [] : deliveriesForOwner(app, task);
+  const waits = [
+    // The question itself is its first paragraph; what follows it (the situation, the grounds) is on its own card.
+    ...questions.map(q => `${clip(q.question.split("\n")[0], 60)}（倾向：${clip(q.prefer, 30)}）`),
+    ...(!closed && state.briefAsk ? [task.confirmedAt ? "任务书的改动等你确认" : "任务书等你确认"] : []),
+    ...plans.map(p => `[${p.title}](${webLink(app, `#/design/${p.id}`)})：方案等你确认，确认后才开始编码`),
+    ...deliveries.map(d => `[${d.title}](${webLink(app, `#/code/${d.runId}?tab=change`)})：评审已通过，等你确认推送`),
+  ];
+  const stall = !closed && task.status !== "paused" ? state.stalled : undefined;
+  const blocked = stall ? clip(stall.why, 80).replace(/[。.；;，,\s]+$/, "") : "";
+  const stuck = task.status === "active" && report?.status === "stuck";
+  // Waiting on the owner without a question of its own (a plan or a delivery has its card; or it only says so).
+  // A report whose questions are all answered is about to be followed by the next round.
+  const asking = task.status === "active" && report?.status === "needs-owner" && !report.askOwner.length;
+  const headline = task.status === "done" ? "已完成" : task.status === "ended" ? "已结束" : task.status === "paused" ? "已暂停"
+    : blocked ? "跟进停住了" : waits.length ? `等你定 ${waits.length} 件事` : stuck ? "卡住了" : asking ? "等你决定"
+    : report?.status === "drifting" ? "正在纠偏" : "按计划推进";
+  const over = (used: number, budget: number) => used >= budget ? "（已用完）" : "";
+  const numbers = [
+    facts.total ? `修改项 ${facts.done}/${facts.total}` : "",
+    `工作轮次 ${facts.rounds}/${task.budget.codeRounds}${over(facts.rounds, task.budget.codeRounds)}`,
+    `工作用时 ${hours.toFixed(1)}/${task.budget.hours} 小时${over(hours, task.budget.hours)}`,
+  ].filter(Boolean).join(" · ");
+  const news = (state.news ?? []).filter(entry => !state.newsFrom || entry.at > state.newsFrom);
+  const recent = news.slice(-NEWS_SHOWN).map(entry => clip(entry.text));
+  const text = (numbers: string) => [
+    task.status === "paused" ? "跟进停在这里，不再推进，也不再提醒。有空了点「继续」。"
+      : task.status === "ended" ? (task.sourceKind ? "已经不跟进了，这件事按原来的方式继续，之前的报告都保留。" : "跟进已结束，之前的报告和工作都保留。")
+      // What the host's own records explain (a spent quota, a backend turned off) it sees clear by itself.
+      : stall ? `跟进的 AI（${followAiLabel(task.ai)}）现在用不了：${blocked}。${stall.watch ? "它恢复以后会自己接着跟进；不想等" : "跟进先停在这里，不会自己再试；要继续"}就换一个跟进的 AI，或点「再试一次」。` : "",
+    [report ? `**${report.stage}**` : "", numbers].filter(Boolean).join("　"),
+    section("等你", [...waits.slice(0, WAITS_SHOWN), ...(waits.length > WAITS_SHOWN ? [`另有 ${waits.length - WAITS_SHOWN} 件`] : [])]),
+    questions.length ? "问题在另一张卡片上选。" : "",
+    section(state.newsFrom ? "上次提醒后的进展" : "进展", [...recent, ...(news.length > recent.length ? [`另有 ${news.length - recent.length} 条，在网页里`] : [])]),
+    task.status === "done" && report ? section("目标核对", report.goalCheck.slice(0, 4).map(text => clip(text))) : "",
+    task.status === "active" && report ? section(stuck ? "卡在哪" : "在做", report.progress.doing.slice(0, 2).map(text => clip(text))) : "",
+  ].filter(Boolean).join("\n\n");
+  const title = `长任务「${longTaskName(app, task)}」：${headline}`;
+  const keys = [
+    ...(task.status === "done" ? ["done"] : []),
+    ...(blocked ? [`blocked:${blocked}`] : []),
+    ...(stuck ? [`stuck:${report!.stage}`] : []),
+    // What waits on the owner has a card of its own that asks (a question, a plan, a delivery, the brief): that
+    // card is the message, this one only says so. Waiting on them with nothing asked anywhere is said here.
+    ...(asking && !waits.length ? [`asking:${report!.stage}`] : []),
+  ];
+  return { title, headline, body: text(numbers), gist: title + "\n" + text(numbers.replace(/[\d.]+/g, "")), keys,
+    ...(task.status === "done" ? { tone: "done" as const } : waits.length || blocked || stuck || asking ? { tone: "warning" as const } : {}) };
+}
+
+function lastReport(app: App, id: string) {
+  const { lastReport } = supervisorState(app, id);
+  return lastReport ? (getRun(app, lastReport).output.supervisorReport as Report | undefined) ?? null : null;
+}
+
+/**
+ * Keep the owner's own card of the task (their private chat; a notification with `view: "long-task"`, whose
+ * buttons pause, resume and end it). A new message goes out only for a reason not given before: a follow-up the
+ * owner asked for started, the task is done, it is stuck, its AI cannot run, it waits on the owner with nothing
+ * asked on a card of its own. Whatever else changed — a question included: its own card is the message — edits
+ * the card already sent, without a ping; nothing changed sends nothing. A paused or ended task never sends a new
+ * one. A follow-up that attached itself (`quietStart`) is first heard of in the day's list (`later`), and until
+ * that has gone out as a card its newer states wait in its place.
+ */
+export function tellOwner(app: App, id: string) {
+  try {
+    const task = getLongTask(app, id);
+    const state = supervisorState(app, id);
+    const report = lastReport(app, id);
+    if (task.status === "draft" || (!report && !state.stalled)) return;
+    let notice = ownerNotice(app, task, report);
+    const told = state.told?.keys ?? [];
+    const prefs = task.notifications;
+    const first = !state.ownerCard;
+    const reasons = notice.keys.filter(key => !told.includes(key)).filter(key => key === "done" ? prefs.milestones : prefs.owner);
+    const send = (opts: { replaces?: string; urgency?: "later"; push?: boolean } = {}) => notify(app, { graceDone: true, userId: task.userId, entity: "item", entityId: task.itemId, sourceRefs: [],
+      title: notice.title, body: notice.body, link: `#/items/${task.itemId}`, view: "long-task", runId: state.lastReport ?? null,
+      ...(notice.tone ? { tone: notice.tone } : {}), ...(opts.replaces ? { replaces: opts.replaces } : {}), ...(opts.urgency ? { urgency: opts.urgency } : {}) },
+      { push: opts.push !== false });
+    // The notification the card stands as now: sent as a card of its own, still waiting for the day's list
+    // (`held`), gone out as a line of that list (`listed`), or none of these (never pushed).
+    const earlier = first ? undefined : one<{ card: string | null; held: number | null; listed: number }>(app.db,
+      `select json_extract(context,'$.larkMessageId') card, json_extract(context,'$.held') held, coalesce(json_extract(context,'$.pushed.channel'),'')='bundle' listed
+       from notifications where id=?`, state.ownerCard!);
+    // Pausing and ending are the owner's own doing, and a pause means not hearing of the task until they resume it.
+    const open = task.status !== "paused" && task.status !== "ended";
+    if (open && (reasons.length || (first && prefs.milestones && !state.quietStart))) {
+      const plan = deliveryPlan(app, { outlet: "lark" });
+      if (plan.when === "later" && plan.at) scheduleSupervisorTimer(app, task, "push", plan.at);
+      else {
+        // The new card lists what was finished since the message before it.
+        patchSupervisorState(app, id, { newsFrom: state.lastPush ?? null, lastPush: now() });
+        notice = ownerNotice(app, task, report);
+        // One that never became a card is taken over by this message, so the list does not bring its old state later.
+        patchSupervisorState(app, id, { ownerCard: send(earlier && !earlier.card && (earlier.held || earlier.listed) ? { replaces: state.ownerCard } : {}).id, told: { gist: notice.gist, keys: notice.keys } });
+        return;
+      }
+    }
+    // A reason still waiting for quiet hours to end stays ungiven, so the morning's message is sent.
+    const keys = notice.keys.filter(key => !reasons.includes(key));
+    if (first) {
+      if (open && prefs.milestones && state.quietStart && !reasons.length)
+        patchSupervisorState(app, id, { ownerCard: send({ urgency: "later" }).id, told: { gist: notice.gist, keys }, lastPush: now() });
+      return;
+    }
+    if (state.told?.gist === notice.gist) return;
+    try {
+      // The card is edited where it is. Before there is one: what still waits for the day's list waits on with
+      // the newer state; what went out as a line of that list, or was never sent, is only kept up in the web list
+      // — the next reason sends a card.
+      const sent = send({ replaces: state.ownerCard, ...(earlier?.card ? {} : earlier?.held ? { urgency: "later" as const } : { push: false }) });
+      patchSupervisorState(app, id, { ownerCard: sent.id, told: { gist: notice.gist, keys } });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 404) throw error;
+      // The notification behind the card is gone: the next reason sends a new one.
+      patchSupervisorState(app, id, { ownerCard: null, told: null });
+    }
+  } catch (error) {
+    console.warn(`[omem] 长任务 ${id} 的进度卡没有更新：${(error as Error).message}`);
+  }
+}
+
+async function updateCard(app: App, task: LongTask, record: string) {
   const thread = getThread(app, task.threadId);
   if (!thread.channel.startsWith("lark") || !thread.key?.includes("#") || !thread.settings.lastMessageId) return;
   const { botOfChannel, withBot } = await import("../core/bot-context.ts");
@@ -62,7 +234,10 @@ async function updateCard(app: App, task: LongTask, body: string) {
   ] }, ...(task.sourceKind ? [{ buttons: [
     { text: "修改任务书", value: "edit-brief" }, { text: "不用跟进", value: "detach" },
   ] }] : [])];
-  const card = buildCard({ title: "长任务进度", subtitle: `由 ${followAiLabel(task.ai)} 跟进`, color: "wathet", blocks: [{ markdown: body }, ...controls] });
+  // On top what the owner's own card says; the brief and the round's full record fold away under it.
+  const notice = ownerNotice(app, task);
+  const card = buildCard({ title: "长任务进度", subtitle: `由 ${followAiLabel(task.ai)} 跟进`, color: "wathet", blocks: [
+    { markdown: `**${notice.headline}**\n\n${notice.body}` }, { fold: { title: "任务书和这一轮的完整记录", markdown: record } }, ...controls] });
   await withBot(botOfChannel(thread.channel), async () => {
     const saved = supervisorState(app, task.id).cardId;
     if (saved) return updateLarkCard(saved, card);
@@ -84,7 +259,9 @@ async function queueCardUpdate(app: App, task: LongTask, text: string, runId: st
   finally { if (cardUpdates.get(task.id) === next) cardUpdates.delete(task.id); }
 }
 
+/** The task changed outside a report (the owner's controls, a plan card sent or answered): both cards follow. */
 export async function refreshSupervisorCard(app: App, id: string) {
+  tellOwner(app, id);
   const { lastReport } = supervisorState(app, id);
   if (!lastReport) return;
   const task = getLongTask(app, id);
@@ -92,36 +269,57 @@ export async function refreshSupervisorCard(app: App, id: string) {
   if (report) await queueCardUpdate(app, task, supervisorProgressText(app, task, report), lastReport);
 }
 
+/** Quiet hours ended (the `push` timer): what waited for them goes out, if it still holds. */
 export function flushSupervisorPush(app: App, task: LongTask) {
-  const state = supervisorState(app, task.id);
-  if (!state.pendingPush) return;
-  const plan = deliveryPlan(app, { outlet: "lark" });
-  if (plan.when === "later" && plan.at) return scheduleSupervisorTimer(app, task, "push", plan.at);
-  const highlights = state.pendingHighlights?.length ? "\n\n**免打扰期间的进展**\n" + state.pendingHighlights.map(entry => "- " + entry).join("\n") : "";
-  notify(app, { graceDone: true, userId: task.userId, entity: "item", entityId: task.itemId, title: "长任务跟进", body: state.pendingPush + highlights, link: `#/items/${task.itemId}` });
-  patchSupervisorState(app, task.id, { lastPush: now(), pendingPush: null, pendingHighlights: null });
+  tellOwner(app, task.id);
 }
 
-export function sendSupervisorSummary(app: App, task: LongTask) {
-  const state = supervisorState(app, task.id);
-  const hours = task.notifications.summaryHours;
-  if (!hours || !state.lastReport || task.status !== "active") return;
-  const report = getRun(app, state.lastReport).output.supervisorReport as Report;
-  patchSupervisorState(app, task.id, { pendingPush: supervisorProgressText(app, task, report) });
-  flushSupervisorPush(app, task);
-  scheduleSupervisorTimer(app, task, "summary", new Date(Date.now() + hours * 3600_000).toISOString());
-}
+/** The same thing asked again: the task question it answers, or the same words, choices and deliveries. */
+const sameQuestion = (a: Report["askOwner"][number], b: Report["askOwner"][number]) =>
+  a.questionId && b.questionId ? a.questionId === b.questionId
+    : a.question === b.question && JSON.stringify([a.options, a.deliveries ?? []]) === JSON.stringify([b.options, b.deliveries ?? []]);
 
-function offerOwnerQuestions(app: App, task: LongTask, runId: string, qs: Report["askOwner"]) {
+function offerOwnerQuestions(app: App, task: LongTask, runId: string, asked: Report["askOwner"]) {
+  // A round that still waits on the owner repeats its question: the card already sent stands, no second one.
+  const pending = questionsForOwner(app, task);
+  const qs = asked.filter(q => !pending.some(p => sameQuestion(p, q)));
+  if (!qs.length) return;
   const waiting = new Map(deliveriesForOwner(app, task).map(d => [d.id, d]));
   const label = (q: Report["askOwner"][number]) => q.deliveries?.length
     ? `${q.question}\n\n${q.deliveries.map(id => `- ${waiting.get(id)?.title ?? id}`).join("\n")}\n\n选「${q.options[0]}」就逐个确认推送到 origin。` : q.question;
   createAsk(app, { runId, userId: task.userId, conversationId: task.threadId,
-    question: `「${truncate(task.goal, 80)}」有 ${qs.length} 个问题要你定。`,
+    question: `长任务「${longTaskName(app, task)}」有 ${qs.length} 个问题要你定。`,
     allowText: false, ui: { submitLabel: "确认选择", fields: qs.map((q, i) => ({ id: `q${i}`, type: "choice", label: label(q),
-      options: q.options, default: q.prefer, required: true, help: `跟进的判断：建议选「${q.prefer}」。${q.why}` })) },
+      options: q.options, default: q.prefer, required: true, help: `跟进的判断：建议选「${q.prefer}」。${q.why}` })),
+      // No time for it now: pausing is one press away, and the question stays to be answered later.
+      actions: [{ text: "暂停这件长任务", action: `long-task:pause:${task.id}` }] },
     context: { handler: "supervisor-questions", longTaskId: task.id, questions: qs, larkApprover: task.userId },
   });
+}
+
+/**
+ * Question cards of a task that ask what a newer card of the same task asks again (sent before repeats were held
+ * back): the newest of each question stays, a card with nothing else on it is closed. Run at start; doing it
+ * again finds nothing. Returns how many were closed.
+ */
+export function sweepRepeatedQuestions(app: App): number {
+  const open = all<{ id: string; task: string; questions: string }>(app.db, `select id, json_extract(context,'$.longTaskId') task, json_extract(context,'$.questions') questions
+    from asks where status='pending' and json_extract(context,'$.handler')='supervisor-questions' order by created_at desc, id desc`);
+  const kept = new Map<string, Report["askOwner"]>();
+  const touched = new Set<string>();
+  let closed = 0;
+  for (const ask of open) {
+    const questions = JSON.parse(ask.questions ?? "[]") as Report["askOwner"];
+    const newer = kept.get(ask.task) ?? [];
+    if (questions.length && questions.every(q => newer.some(k => sameQuestion(k, q)))) {
+      cancelAsk(app, ask.id, "同一个问题有更新的卡片，在那张上回答");
+      touched.add(ask.task);
+      closed++;
+    } else kept.set(ask.task, [...newer, ...questions]);
+  }
+  // Each task's own card counts what waits on the owner: it follows.
+  for (const id of touched) tellOwner(app, id);
+  return closed;
 }
 
 /** The owner chose to push: answer each delivery's own card as they would (“确认并推送”). */
@@ -166,6 +364,8 @@ registerAskHandler("supervisor-questions", async (app, ask, context) => {
     if (q.deliveries?.length && picked === q.options[0]) choices.push(await confirmDeliveries(app, task, q.deliveries, ask.answeredBy!));
   }
   await changeLongTask(app, task.id, { action: "supplement", text: choices.join("\n") });
+  // The answered questions leave the owner's card at once, not with the next round's report.
+  tellOwner(app, task.id);
 });
 
 export async function submitSupervisorReport(app: App, runId: string, report: Report) {
@@ -211,23 +411,18 @@ export async function submitSupervisorReport(app: App, runId: string, report: Re
         throw new HttpError(409, "仍有运行、修改项、任务书提案或问题待处理");
     }
     saveLongTaskReport(app, task.id, runId, report, text);
-    patchSupervisorState(app, task.id, { lastReport: runId, stage: report.stage, reportedAt: now() });
+    // What this round finished or corrected, for the owner's card (ownerNotice); the same entry is kept once.
+    const news = [...(prior.news ?? [])];
+    for (const entry of [...report.progress.done, ...report.actions.map(action => "纠偏：" + action)])
+      if (!news.some(known => known.text === entry)) news.push({ at: now(), text: entry });
+    patchSupervisorState(app, task.id, { lastReport: runId, stage: report.stage, reportedAt: now(), news: news.slice(-NEWS_KEPT), stalled: null });
     if (report.brief && !autoDraft) proposeBrief(app, task, runId, report.brief);
     if (report.askOwner.length) offerOwnerQuestions(app, task, runId, report.askOwner);
     return text;
   });
   const next = getLongTask(app, task.id);
+  tellOwner(app, task.id);
   await queueCardUpdate(app, next, text, runId);
-  const prefs = task.notifications;
-  if (prefs.summaryHours && next.status === "active") scheduleSupervisorTimer(app, next, "summary", new Date(Date.now() + prefs.summaryHours * 3600_000).toISOString());
-  if ((prefs.milestones && (prior.stage !== report.stage || report.status === "done")) ||
-    (prefs.owner && report.askOwner.length) || (prefs.corrections && report.actions.length)) {
-    const highlights = deliveryPlan(app, { outlet: "lark" }).when === "later" ?
-      [...new Set([...(supervisorState(app, task.id).pendingHighlights ?? []), `${report.stage} · ${labels[report.status]}`,
-        ...report.actions, ...report.askOwner.map(q => q.question)])] : undefined;
-    patchSupervisorState(app, task.id, { pendingPush: text, pendingHighlights: highlights });
-    flushSupervisorPush(app, task);
-  }
   if (next.status === "active") scheduleSupervisorTimer(app, next, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * 60_000).toISOString());
   return text;
 }
@@ -256,7 +451,7 @@ function proposeBrief(app: App, task: LongTask, runId: string | null, proposed: 
       { type: "number", id: "dailyWakes", label: "每日跟进唤醒上限", required: true, min: 1, default: task.budget.dailyWakes });
   }
   const ask = createAsk(app, { runId, conversationId: task.threadId, userId: task.userId, allowText: false,
-    question: `请确认「${task.goal}」的跟进任务书。可以直接修改下面各项。`,
+    question: `请确认长任务「${longTaskName(app, task)}」的跟进任务书。可以直接修改下面各项。`,
     ui: { submitLabel: "确认任务书", fields },
     context: { handler: "supervisor-brief", longTaskId: task.id, larkApprover: task.userId, proposed },
   });
@@ -281,6 +476,17 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
   await refreshSupervisorCard(app, task.id);
 });
 
+
+/** Ask the owner, in the task's own conversation, which AI follows it from here (answered by supervisor-ai). */
+export function askFollowAi(app: App, task: LongTask) {
+  createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, question: "这件长任务接下来由哪个 AI 跟进？",
+    context: { handler: "supervisor-ai", longTaskId: task.id, larkApprover: task.userId }, allowText: false,
+    ui: { submitLabel: "更换跟进的 AI", fields: [
+      { type: "text", id: "profile", label: "后端", required: true, default: task.ai.profile },
+      { type: "text", id: "model", label: "模型", required: false, default: task.ai.model },
+      { type: "text", id: "effort", label: "思考强度", required: false, default: task.ai.effort },
+    ] } });
+}
 
 registerAskHandler("supervisor-ai", async (app, ask, context) => {
   const task = getLongTask(app, String(context.longTaskId));

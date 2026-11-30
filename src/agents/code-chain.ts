@@ -234,12 +234,14 @@ export function settleCodeChain(app: App, runId: string) {
       // Internal handoff is a conversation record backed by this run; it is not a
       // new user source and does not invoke source indexing inside this transaction.
       const branchReview = !!(r.input as { branches?: unknown }).branches;
+      // Someone else's branch (code.ts isOthersReview): said by the review's starter, else told from the commits.
+      const othersReview = branchReview && !!((r.input as { othersWork?: boolean }).othersWork ?? r.output.othersWork);
       const taskWork = isTaskWork(app, r.id);
       const rootId = chain.rounds[0];
       const conflict = r.output.syncConflict as CodeSyncConflict[] | undefined;
       const sync = r.output.verdict === "sync-conflict" && conflict?.length ? syncConflictText(r.id, conflict) : "";
       const questions = codeQuestionsText(app, pendingCodeQuestions(app, rootId));
-      const next = approved || sync ? "" : branchReview ? "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。" : taskWork ? stopText(app, workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
+      const next = approved || sync ? "" : branchReview ? (othersReview ? "这是别人的分支，评审只出结论，没有卡片问本人：用几句话把结论和最要紧的几个问题告诉本人（这些是给作者改的），不要提议在这条分支上修改。" : "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。") : taskWork ? stopText(app, workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
       const waiting = taskWork ? [goalText(app, rootId), waitingText(app, rootId)].filter(Boolean).join("\n\n") : "";
       const text = [`${branchReview ? `分支评审 ${r.id}` : `编码交办第 ${chain.round} 轮 ${r.id}`} 已结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}。${next}`, sync, questions, String(r.output.review ?? r.output.coderSummary ?? "").slice(0, 12000), waiting].filter(Boolean).join("\n\n");
       const to = reportConversation(app, chain, r);
@@ -282,7 +284,7 @@ function stopText(app: App, rootId: string, r: Run): string {
   const left = tasks.filter((t) => t.state === "todo").length;
   const stop = String(r.output.reviewStop ?? w.paused ?? "");
   const why = r.status !== "done" ? `这一轮${r.status === "failed" ? `失败了（${String(r.error ?? "").slice(0, 300)}）` : "被停下了"}，宿主不会自己重开。`
-    : stop === "budget" ? `自动推进的 ${w.until} 轮用完了（还有 ${left} 项待做；预算是交办时的 max_rounds、或编码 Agent 拆分时的估计，上限是设置 → 推进工作 → 自动推进的“编码交办自动改到第几轮”）。只有本人说继续才再推进一份（${w.budget} 轮）。`
+    : stop === "budget" ? `${w.stopWhy ?? `自动推进的 ${w.until} 轮用完了`}，宿主停下来等本人（还有 ${left} 项待做）。估的轮数用完后，一轮有进展宿主会自己接着做；停下是因为本人定了轮数（交办时的 max_rounds）、这一轮没做完任何一项，或连着做的轮数到了上限（设置 → 推进工作 → 自动推进的“编码交办自动改到第几轮”）。只有本人说继续才再推进一份（${w.budget} 轮）。`
     : stop === "not-converging" ? "最近三次阶段评审要改的问题没有减少，宿主暂停了交办：要本人看一下方案。"
     : stop === "polishing" ? `需求早就做完了，之后 ${POLISH_STAGES} 次阶段评审每次都在提新问题（还剩 ${left} 项），宿主暂停了交办。逐项看剩下的：和原来要的无关、只在现在的用法碰不到的情况下出现的，用 settle_code_task 的 later 记成以后再做；真影响需求的留着。然后告诉本人现在能用什么、你建议先交付还是再改几项。`
     : stop === "paused" || w.paused === "owner" ? "本人暂停了交办。"
@@ -561,7 +563,8 @@ export function hostToldOwner(app: App, handoff: Handoff): string[] {
     and run_id in (select value from json_each(?))`, target.userId, JSON.stringify(target.chain.rounds)) : [];
   const cards = [...new Map([...asks, ...older].map(card => [card.id, card])).values()];
   const notes = all<{ title: string; body: string }>(app.db,
-    "select title, body from notifications where at >= ? and (link like ? or link like ? or json_extract(context, '$.runId') = ?)",
+    // A silent one is only a line in the web's list: the owner was not told by it.
+    "select title, body from notifications where at >= ? and coalesce(json_extract(context, '$.urgency'), 'normal') != 'silent' and (link like ? or link like ? or json_extract(context, '$.runId') = ?)",
     r.createdAt, `%${handoff.runId}%`, `%${handoff.workId ?? handoff.runId}%`, handoff.runId);
   const cut = (s: string) => (s.length > 1500 ? `${s.slice(0, 1500)}…` : s);
   return [

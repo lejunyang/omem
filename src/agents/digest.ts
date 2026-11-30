@@ -174,7 +174,7 @@ export function queueNextBatch(app: App, id: string, finishing?: string) {
   }
   if (!running.length && !queued.length) {
     run(app.db, "update digest_jobs set status = 'done', run_id = null, total = ?, done = ?, updated_at = ? where id = ?", c.total, c.total, now(), id);
-    notify(app, { title: `整理任务完成：${job.body.title ?? describeJob(job)}`, body: `共 ${c.total} 份材料`, link: "#/sources" });
+    notify(app, { title: `整理任务完成：${job.body.title ?? describeJob(job)}`, body: `共 ${c.total} 份材料`, link: "#/sources", urgency: "later" });
     // Jobs waiting for this one start now rather than at the next schedule tick.
     for (const j of listDigestJobs(app)) if (j.body.after === id) queueNextBatch(app, j.id);
     return [];

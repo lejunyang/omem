@@ -184,20 +184,34 @@ describe("阶段推进", () => {
     await expect(answerAsk(app, s("a").askId!, { choice: 0, by: "owner" })).rejects.toThrow("本人"); expect(s("a").state).toBe("gated");
     await ownerAction(app, item.id, "a", "confirm"); expect(s("a")).toMatchObject({ state: "doing", attempt: 1 });
   });
-  it("连续自动开始到上限后等本人，确认重置计数；并发推进不重复起运行", async () => {
+  it("一轮里的阶段连着自己开始，不因为段数停下来问；并发推进不重复起运行", async () => {
     const { app, item, s } = await setup([stage("a"), stage("b"), stage("c")], { autoAdvance: 2 });
     await Promise.all([advance(app, item.id), advance(app, item.id)]);
     expect(s("a").attempt).toBe(1);
     await done(app, item.id, "a"); await done(app, item.id, "b");
-    expect(s("c").state).toBe("gated"); expect(itemFlow(app, item.id)!.autoStreak).toBe(2);
-    await answerAsk(app, s("c").askId!, { choice: 0, by: "owner" });
-    expect(s("c").state).toBe("doing"); expect(itemFlow(app, item.id)!.autoStreak).toBe(0);
+    expect(s("c")).toMatchObject({ state: "doing", askId: null }); expect(itemFlow(app, item.id)!.autoStreak).toBe(3);
+    expect(all(app.db, "select id from asks")).toEqual([]);
   });
-  it.each(["auto", "confirm"])("带依据重开已批准的阶段（关卡=%s），只有新阶段受自动上限约束", async gate => {
+  it("以前因为连着自己开始了几段而发的开始确认，下次推进时收回并开始；按定义要确认的不动", async () => {
+    const { app, item, s } = await setup([stage("a"), stage("b"), stage("c", { gate: "confirm" })], { autoAdvance: 20 });
+    await done(app, item.id, "a");
+    // What the counting version left behind: "b" asked to start because of the count.
+    const { stopRun } = await import("../src/agents/runs.ts");
+    stopRun(app, s("b").control.runId!);
+    const ask = createAsk(app, { runId: null, userId: "owner", question: "「b」等你确认开始", options: [{ label: "开始" }, { label: "先别做" }, { label: "跳过这一段" }], allowText: true, context: { handler: "flow-stage", itemId: item.id, stageId: "b", startedAt: itemFlow(app, item.id)!.startedAt, round: 1, kind: "gate" } });
+    run(app.db, "update item_stages set state='gated',ask_id=?,waiting_on='owner',control=? where item_id=? and stage_id='b'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);
+    await advance(app, item.id);
+    expect(getAsk(app, ask.id).status).toBe("cancelled");
+    expect(s("b")).toMatchObject({ state: "doing", askId: null });
+    await done(app, item.id, "b");
+    expect(s("c")).toMatchObject({ state: "gated", control: { gateLimit: false } });
+    await advance(app, item.id); expect(s("c").state).toBe("gated");
+  });
+  it.each(["auto", "confirm"])("带依据重开已批准的阶段（关卡=%s）：自己开始的接着做，要确认的重做前再问", async gate => {
     const { app, item, s } = await setup([stage("prep"), stage("fix", { gate }), stage("verify"), stage("last")], { autoAdvance: 1 });
     await done(app, item.id, "prep");
-    expect(s("fix").state).toBe("gated");
-    await answerAsk(app, s("fix").askId!, { choice: 0, by: "owner" });
+    expect(s("fix").state).toBe(gate === "confirm" ? "gated" : "doing");
+    if (gate === "confirm") await answerAsk(app, s("fix").askId!, { choice: 0, by: "owner" });
     const evidence = [s("fix").control.runId!];
     await done(app, item.id, "fix");
     const verify = s("verify").control.runId!;
@@ -208,11 +222,10 @@ describe("阶段推进", () => {
     expect(getRun(app, verify).status).toBe("cancelled");
     if (gate === "confirm") { expect(s("fix").state).toBe("gated"); return; }
     expect(s("fix")).toMatchObject({ state: "doing", askId: null, attempt: 2 });
-    expect(itemFlow(app, item.id)?.autoStreak).toBe(1);
     await done(app, item.id, "fix");
     expect(s("verify")).toMatchObject({ state: "doing", askId: null, attempt: 2 });
     await done(app, item.id, "verify");
-    expect(s("last")).toMatchObject({ state: "gated", control: { gateLimit: true } });
+    expect(s("last")).toMatchObject({ state: "doing", askId: null });
   });
   it("完成要依据；done: confirm 被拒时带意见重跑，第三次拒绝后卡住", async () => {
     const plain = await setup([stage("a")]);

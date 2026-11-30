@@ -7,20 +7,22 @@ import { notify } from "../core/notify.ts";
 import { git } from "../core/git.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
-import { cancelAsk, createAsk, registerAskHandler, type Ask } from "./asks.ts";
-import { codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "./code-chain.ts";
+import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "./asks.ts";
+import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "./code-chain.ts";
 import { addCodeNote, latestRound, pendingNotes, roundStage } from "./code-steer.ts";
 import { assertStageCoverage, checkEvidenceText, returnFailedTasks, reviewCheckFacts, runStageChecks, type RepositoryCheckChoice } from "./code-check-plan.ts";
 import { hasBranchSyncRequests } from "./code-round-sync.ts";
-import { ignoredText, reviewMetrics, worktreesOf, type IgnoredFiles } from "./code.ts";
+import { ignoredText, othersReviewOf, reviewMetrics, worktreesOf, type IgnoredFiles } from "./code.ts";
 import { changeBase } from "./code-branch.ts";
 import {
   addTask, followDepth, getTask, headsAt, listCheckpoints, listTasks, SIMPLIFY_LINES, renewBudget, retryTask, revertsCleanly, scheduleRevert, setWorkState, tasksFromRuling, isLater, deferTask, deliverableStage, POLISH_STAGES,
-  ownerQuestionText, stranded, taskLabel, toAssistant, toDecide, hasAssistant, retriesBy, ASSISTANT_RETRIES, taskList, taskText, updateTask, workOwner, workRootOf, workState, lastRound, TASK_STATE_LABEL, type CodeTask,
+  ownerQuestionText, stranded, taskLabel, toAssistant, toDecide, hasAssistant, retriesBy, ASSISTANT_RETRIES, taskList, taskText, updateTask, workOwner, workRootOf, workState, workTitle, lastRound, TASK_STATE_LABEL, type CodeTask, type WorkState,
 } from "./code-tasks.ts";
 import { checkArgs, checkScope, joinRound, keepSession, lookRunning, planLook, sessionOf, startLook, verifyGroup, withCheck } from "./code-overlap.ts";
 import { askConfirm, reviewContext, reviewRound, type RoundContext } from "./review-chain.ts";
 import { reviewCardLinks } from "./review-card.ts";
+import { confirmHold, releaseHeldConfirms } from "./code-confirm-hold.ts";
+import { autoConfirms } from "./code-ci.ts";
 import { queueStandaloneFix } from "./review-fix.ts";
 import { checkLabel, namedReviewAI, planReview, reviewChecks, roundFindings, independenceWarnings, type ReviewPlan } from "./review.ts";
 import { runRole } from "./runner.ts";
@@ -359,12 +361,12 @@ async function nextStep(app: App, run: Run, rc: RoundContext): Promise<{ verdict
     const polished = w.deliverableAt != null ? stage - Math.max(w.deliverableAt, w.polishAt ?? -1) : 0;
     if (polished >= POLISH_STAGES && todo.every((t) => t.kind === "fix") && !(w.reverts ?? []).length) {
       setWorkState(app, rootId, { paused: "polishing", polishAt: stage });
-      notifyOwner(app, rootId, run, "交办暂停：需求已做完，评审还在一轮轮提问题", `需求的修改项早已完成，之后 ${polished} 次阶段评审一直在提新问题（还有 ${todo.length} 项）。助手会看哪些值得改。`);
+      notifyOwner(app, rootId, run, "交办暂停", `需求本身的修改项早就做完了，之后 ${polished} 次阶段评审一直在提新问题，先停下。${leftText(todo, owner)}看一下剩下的值不值得改：还要改就回“继续”；不改了，在交办页把它们放下，就可以确认推送。`, { assistantReports: true });
       return finish("paused", { reviewStop: "polishing" });
     }
     if (notConverging(w.stages ?? [])) {
       setWorkState(app, rootId, { paused: "not-converging" });
-      notifyOwner(app, rootId, run, "交办暂停：修改没有收敛", `最近三次阶段评审要改的问题没有减少（${(w.stages ?? []).slice(-3).join(" → ")}）。看一下修改项，决定继续、调整方案还是先停下。`);
+      notifyOwner(app, rootId, run, "交办暂停", `越改问题越多：最近三次阶段评审要改的问题数是 ${(w.stages ?? []).slice(-3).join(" → ")}，没有减少，先停下。${leftText(todo, owner)}看一下修改项：照现在的做法接着改就回“继续”，要换做法就说怎么改，不做了就丢弃。`);
       return finish("paused", { reviewStop: "not-converging" });
     }
     const supervisor = longTaskForRun(app, rootId);
@@ -375,9 +377,13 @@ async function nextStep(app: App, run: Run, rc: RoundContext): Promise<{ verdict
       return finish("paused", { reviewStop: "budget" });
     }
     if (roundOf(run) >= w.until) {
-      setWorkState(app, rootId, { paused: "budget" });
-      notifyOwner(app, rootId, run, `交办暂停：自动推进到了第 ${roundOf(run)} 轮`, `还有 ${todo.length} 项待做${owner.length ? `、${owner.length} 项等你决定` : ""}。说“继续”再推进 ${w.budget} 轮。`);
-      return finish("paused", { reviewStop: "budget" });
+      const more = extendBudget(app, rootId, w, run);
+      if (!more.go) {
+        setWorkState(app, rootId, { paused: "budget", stopWhy: more.why });
+        notifyOwner(app, rootId, run, "交办暂停", `${more.why}，先停下来问你。${leftText(todo, owner)}回“继续”就接着做（再推进 ${w.budget} 轮）；要换做法或者不做了，直接说。`);
+        return finish("paused", { reviewStop: "budget" });
+      }
+      rc.event("status", { text: `原先估的 ${w.until} 轮用完了；这一轮有进展，接着做` });
     }
     const next = queueRound(app, rootId, run);
     if (next) {
@@ -408,8 +414,11 @@ function canConfirmWork(app: App, rootId: string, run: Run) {
   }
 }
 
-/** The work is done: what was done and what the owner decided not to, and the confirm card. */
-function completed(app: App, rootId: string, run: Run) {
+/**
+ * The work is done: what was done and what the owner decided not to, and the confirm card. `asked`:
+ * the owner is waiting for this very card (they confirmed, and a sync had to come first).
+ */
+function completed(app: App, rootId: string, run: Run, opts: { asked?: boolean } = {}) {
   const tasks = listTasks(app, rootId);
   const count = (s: CodeTask["state"]) => tasks.filter((t) => t.state === s).length;
   const fixes = tasks.filter((t) => t.kind === "fix" && t.state === "done").length;
@@ -427,10 +436,17 @@ function completed(app: App, rootId: string, run: Run) {
   const offered = workState(app, rootId).deliverAsk;
   if (offered) cancelAsk(app, offered);
   // Named after the delegation, not its last round (“交办第 4 轮：修改项 T2”).
-  const ask = askConfirm(app, run, chain, `交办完成：${getRun(app, rootId).title}`, digest);
+  // A card sent only to be withdrawn a minute later is noise: while the CI's own push or the
+  // assistant that started the work may still settle it, the card waits (code-confirm-hold.ts).
+  const ci = autoConfirms(app, rootId);
+  const held = opts.asked ? null : confirmHold(app, rootId, run, ci);
+  const ask = askConfirm(app, run, chain, `交办完成：${getRun(app, rootId).title}`, digest, held);
   setRunOutput(app, run.id, { reviewAskId: ask.id });
-  // A fix of the CI may go out again by itself (agents.codeCi.redeliver); otherwise the card waits.
-  void import("./code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message));
+  const release = () => void releaseHeldConfirms(app).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
+  // A fix of the CI may go out again by itself (agents.codeCi.redeliver); otherwise the card waits for the owner.
+  void import("./code-ci.ts").then((m) => m.afterWorkCompleted(app, rootId)).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message))
+    .then(() => (held === "ci" ? releaseAsk(app, ask.id) : false)).catch(() => {});
+  if (held === "assistant") release();
 }
 
 /**
@@ -463,7 +479,7 @@ export async function confirmAfterSync(app: App, codeRunId: string, conflicts: n
   if (!passed) return finish("synced", "同步后检查没通过", `${checkEvidenceText(app, run)}\n\n在网页上看检查输出；要改就给这次交办加修改项或直接说。`.trim());
   if (!canConfirmWork(app, rootId, run)) return finish("paused", "同步完成，还不能确认", "仓库检查的依据不全，见交办页面。", { reviewStop: "check" });
   setRunOutput(app, run.id, { verdict: "approved", reviewStage: "done", reviewStop: null, reviewSkipped: "只合入了目标分支的新提交，没有冲突，沿用上一轮的评审" });
-  completed(app, rootId, getRun(app, run.id));
+  completed(app, rootId, getRun(app, run.id), { asked: true });
   return { verdict: "approved", title: "同步完成，检查通过，可以确认", text: "已重新发出确认卡。" };
 }
 
@@ -525,14 +541,19 @@ registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
   try {
     if (checkpoint !== undefined ? ask.answeredBy === OWNER && ask.choice === 0 : picked === DELIVER[0]) {
       const res = await deliverWork(app, rootId, { checkpoint });
-      notify(app, { userId: ask.userId, title: `已推送：${getRun(app, rootId).title}`, body: [res.pushed.map((p) => `${p.branch}（${p.head.slice(0, 8)}）`).join("、"), ...res.notes].filter(Boolean).join("\n") || "没有要推送的分支", link: `#/runs/${run.id}` });
+      // What came of the click is said on the card that was clicked; the web's list keeps a line.
+      const went = [res.pushed.length ? `已推送到 ${res.pushed.map((p) => `${p.branch}（${p.head.slice(0, 8)}）`).join("、")}，剩下的修改项接着做。` : "没有要推送的分支。", ...res.notes].join("\n");
+      setAskResult(app, ask.id, went);
+      notify(app, { userId: ask.userId, runId: run.id, title: `已推送：${getRun(app, rootId).title}`, body: went, link: `#/runs/${run.id}`, urgency: "silent" });
     } else if (checkpoint === undefined && picked === DELIVER[1]) {
       for (const t of listTasks(app, rootId).filter((x) => x.kind === "fix" && x.state === "todo")) deferTask(app, rootId, t.seq, "本人：先交付，以后再改", { by: ask.userId, kind: "owner", text: "本人选了先交付，这一项以后再做" });
       // Nothing left to code once the round in progress ends: the work comes to its usual confirm.
       advanceWork(app, rootId, { owner: true });
+      setAskResult(app, ask.id, "剩下的评审问题记成以后再做了。");
     }
   } catch (e) {
-    notify(app, { userId: ask.userId, title: `没能${picked ?? "处理"}：${getRun(app, rootId).title}`, body: (e as Error).message, link: `#/runs/${run.id}` });
+    setAskResult(app, ask.id, `失败：没能${picked ?? "处理"}。${(e as Error).message}`);
+    notify(app, { userId: ask.userId, runId: run.id, title: `没能${picked ?? "处理"}：${getRun(app, rootId).title}`, body: `${(e as Error).message}\n\n改动还在工作分支上；处理后在交办页上再推送。`, link: `#/runs/${run.id}`, tone: "warning" });
   }
 }, (_app, _ask, ctx, by, answer) => {
   if (ctx.checkpoint === undefined) return;
@@ -540,9 +561,42 @@ registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
   if (answer.choice === null) throw new HttpError(400, "请选择确认并推送或暂不推送");
 });
 
-function notifyOwner(app: App, rootId: string, run: Run, title: string, body: string) {
-  if (signalCodeWork(app, rootId, title + "：" + body, ["polishing", "not-converging"].includes(String(workState(app, rootId).paused)))) return;
-  notify(app, { userId: workOwner(app, rootId), title, body, link: `#/runs/${run.id}` });
+/** `what` (“交办暂停”) with the work's own name is the title: the owner has to tell which of several delegations it is. */
+/**
+ * `assistantReports`: the assistant that started the work looks at what is left first and comes back
+ * with a suggestion (code-chain.ts stopText) — until then there is nothing for the owner to do, so
+ * with such an assistant this only goes into the web's list.
+ */
+function notifyOwner(app: App, rootId: string, run: Run, what: string, body: string, opts: { assistantReports?: boolean } = {}) {
+  if (signalCodeWork(app, rootId, what + "：" + body, ["polishing", "not-converging"].includes(String(workState(app, rootId).paused)))) return;
+  const quiet = !!opts.assistantReports && !!codeAssistantFor(app, getRun(app, run.id));
+  notify(app, { userId: workOwner(app, rootId), runId: run.id, title: `${what}：${workTitle(app, rootId)}`, body: `${roundOf(run) > 1 ? `第 ${roundOf(run)} 轮后：` : ""}${body}`, link: `#/runs/${run.id}`, ...(quiet ? { urgency: "silent" as const } : {}) });
+}
+
+/** What is left, by name: “还有 3 项待做：T2「…」、T5「…」等；另有 1 项等你决定。” */
+function leftText(todo: CodeTask[], owner: CodeTask[]): string {
+  const names = todo.slice(0, 3).map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 30)}」`).join("、");
+  return `${todo.length ? `还有 ${todo.length} 项待做：${names}${todo.length > 3 ? " 等" : ""}` : "没有待做的修改项"}${owner.length ? `；另有 ${owner.length} 项等你决定` : ""}。`;
+}
+
+/**
+ * The rounds given without the owner (`until`) are used up: whether the loop goes one more by itself.
+ * The number is mostly the coder's guess when it split the work, not a limit anyone set — stopping at
+ * it to ask “go on?” while the work is moving only makes the owner say “继续”. So while the round just
+ * done finished a task that still stands, it goes on, a round at a time; the review's own stops (not
+ * converging, only polishing) are checked before this and still hold. It stops to ask once when the
+ * owner named the number of rounds, when the round finished nothing, or after `codeRoundsMax` rounds
+ * since the owner last had a say.
+ */
+function extendBudget(app: App, rootId: string, w: WorkState, last: Run): { go: true } | { go: false; why: string } {
+  const round = roundOf(last);
+  if (w.budgetBy === "owner") return { go: false, why: `你定的 ${w.budget} 轮用完了` };
+  const ran = round - (w.since ?? 0);
+  if (ran >= app.config.agents.autoAdvance.codeRoundsMax) return { go: false, why: `已经连着自动做了 ${ran} 轮还没做完` };
+  const finished = listCheckpoints(app, rootId).filter((c) => c.by === last.id).flatMap((c) => c.tasks);
+  if (!finished.some((seq) => ["done", "verify"].includes(getTask(app, rootId, seq).state))) return { go: false, why: `第 ${round} 轮没有做完任何一项` };
+  setWorkState(app, rootId, { until: round + 1 });
+  return { go: true };
 }
 
 /**
@@ -588,8 +642,8 @@ export function advanceWork(app: App, rootId: string, opts: { owner?: boolean } 
   const tasks = listTasks(app, rootId);
   if (tasks.some((t) => t.state === "todo" || stranded(app, t)) || (w.reverts ?? []).length) {
     if (w.paused) return null;
-    // Only the owner gives more rounds: what the assistant settles waits once the budget is used up.
-    if (!opts.owner && roundOf(last) >= w.until) return null;
+    // Past the rounds given, what the assistant settles goes on only while the work is moving (extendBudget); else it waits for the owner.
+    if (!opts.owner && roundOf(last) >= w.until && !extendBudget(app, rootId, w, last).go) return null;
     const next = queueRound(app, rootId, last);
     if (next) setRunOutput(app, last.id, { verdict: "continuing", reviewStop: null });
     return next;
@@ -865,7 +919,18 @@ function watchTaskDurations(app: App) {
 
 export function reconcileWaiting(app: App) {
   watchTaskDurations(app);
+  // Confirm cards held back when the process stopped go out, or wait out what is left of their hold.
+  void releaseHeldConfirms(app).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
   let closed = 0;
+  // “按评审修改？” cards still open on reviews of someone else's branch (sent before such reviews
+  // stopped asking): the code is the author's, there is nothing to decide here.
+  for (const a of all<{ id: string; run_id: string }>(app.db, "select a.id, a.run_id from asks a join runs r on r.id = a.run_id where a.status = 'pending' and json_extract(a.context, '$.handler') = 'review-done' and json_extract(r.input, '$.branches') is not null")) {
+    try {
+      if (!othersReviewOf(app, getRun(app, a.run_id))) continue;
+      cancelAsk(app, a.id, "这是别人的分支，评审只出结论，问题交给作者改，不用在这里决定。");
+      closed++;
+    } catch (e) { console.warn(`[omem] 评审 ${a.run_id} 的卡片没能收起：${(e as Error).message}`); }
+  }
   let woken = 0;
   let moved = 0;
   const ended = (rootId: string) => all<{ output: string }>(app.db, "select output from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?)", rootId, rootId)

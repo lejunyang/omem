@@ -8,7 +8,7 @@ import HelpText from "../components/HelpText.vue";
 import { fmtTime, state, toast } from "../store";
 
 /** `unread`: reached the person nowhere else (pushed to Feishu, kept quiet or in-app only are not); `pushed`: went out to Feishu. */
-type N = { behaviorChange?: string; id: string; at: string; title: string; body: string; link: string | null; readAt: string | null; unread?: boolean; held?: boolean; bundleItems?: { id: string; title: string; link: string | null }[]; pushed?: { channel: string; at: string } | null; larkMessageId?: string; quiet?: string; ignoreRule?: { id: string; rule: string } | null };
+type N = { behaviorChange?: { askId: string; undo: number }; id: string; at: string; title: string; body: string; link: string | null; readAt: string | null; unread?: boolean; held?: boolean; bundleItems?: { id: string; title: string; link: string | null }[]; pushed?: { channel: string; at: string } | null; larkMessageId?: string; quiet?: string; ignoreRule?: { id: string; rule: string } | null };
 const inFeishu = (n: N) => !!(n.pushed || n.larkMessageId);
 const list = ref<N[]>([]);
 const loading = ref(true);
@@ -39,6 +39,13 @@ async function load() {
     loading.value = false;
   }
 }
+/**
+ * The states a notification replaced (the same card edited in place, e.g. a long task's): folded under the one
+ * that stands, opened on demand. `earlierCount` is how many there were; the latest of them are listed.
+ */
+type Earlier = { id: string; at: string; title: string; body: string };
+const earlierOf = (n: N) => n as N & { earlier?: Earlier[]; earlierCount?: number };
+const history = ref<Record<string, boolean>>({});
 const acting = ref<string[]>([]);
 async function settleChange(id: string, choice: number) {
   acting.value.push(id);
@@ -56,7 +63,7 @@ async function readAll() {
 }
 /** A long body shows its first few lines; the rest on demand. */
 const opened = ref<Record<string, boolean>>({});
-const long = (n: N) => n.behaviorChange ? n.body.length > 650 || n.body.split("\n").length > 16 : n.body.length > 220 || n.body.split("\n").length > 4;
+const long = (n: N) => n.body.length > (n.behaviorChange ? 650 : 220) || n.body.split("\n").length > (n.behaviorChange ? 16 : 4);
 /** A page of this site written out as text (`#/wiki/…`) becomes a link named by its last part. */
 function bodyOf(n: N) {
   return n.body.replace(/(^|[\s：])(#\/[^\s)）]+)/g, (_, pre: string, href: string) => {
@@ -107,15 +114,29 @@ onMounted(async () => {
       </div>
       <ul v-if="n.bundleItems?.length"><li v-for="item in n.bundleItems" :key="item.id"><a v-if="item.link" :href="item.link">{{ item.title }}</a><span v-else>{{ item.title }}</span></li></ul>
       <template v-else-if="n.body">
-        <!-- A change the assistant made (src/agents/behavior-changes.ts): its summary, with the full comparison a link away. -->
+        <!-- A change the assistant made (src/agents/behavior-changes.ts): what will differ and why, with the full comparison a link away. -->
         <div class="body" :class="{ clip: long(n) && !opened[n.id] }"><Markdown :source="bodyOf(n)" compact /></div>
         <button v-if="long(n)" type="button" class="lnk small" :aria-expanded="!!opened[n.id]" @click="opened[n.id] = !opened[n.id]">{{ opened[n.id] ? "收起" : "展开全文" }}</button>
       </template>
+      <!-- It already stands: the one thing to do about it is to take it back. -->
       <div v-if="n.behaviorChange" class="row">
-        <button class="btn sm" :disabled="acting.includes(n.behaviorChange)" @click="settleChange(n.behaviorChange, 0)">保留</button>
-        <button class="btn sm" :disabled="acting.includes(n.behaviorChange)" @click="settleChange(n.behaviorChange, 1)">撤回</button>
+        <button class="btn sm" :disabled="acting.includes(n.behaviorChange.askId)" @click="settleChange(n.behaviorChange.askId, n.behaviorChange.undo)">撤回</button>
       </div>
       <p v-if="n.ignoreRule" class="hint lesson">从这条提醒记下的忽略规则：{{ n.ignoreRule.rule }}</p>
+      <template v-if="earlierOf(n).earlier?.length">
+        <button type="button" class="lnk small" :aria-expanded="!!history[n.id]" @click="history[n.id] = !history[n.id]">{{ history[n.id] ? "收起之前的状态" : `这条之前更新过 ${earlierOf(n).earlierCount} 次` }}</button>
+        <ol v-if="history[n.id]" class="earlier">
+          <li v-for="e in earlierOf(n).earlier" :key="e.id">
+            <div class="row was">
+              <span class="muted small">{{ fmtTime(e.at) }}</span>
+              <button v-if="e.body" type="button" class="lnk was-ttl" :aria-expanded="!!opened[e.id]" @click="opened[e.id] = !opened[e.id]">{{ e.title }}</button>
+              <span v-else class="was-ttl">{{ e.title }}</span>
+            </div>
+            <div v-if="opened[e.id]" class="body"><Markdown :source="e.body" compact /></div>
+          </li>
+          <li v-if="(earlierOf(n).earlierCount ?? 0) > earlierOf(n).earlier!.length" class="muted small">更早的 {{ earlierOf(n).earlierCount! - earlierOf(n).earlier!.length }} 次没有列出。</li>
+        </ol>
+      </template>
     </div>
   </div>
 </template>
@@ -153,6 +174,10 @@ onMounted(async () => {
   -webkit-mask-image: linear-gradient(#000 60%, transparent);
   mask-image: linear-gradient(#000 60%, transparent);
 }
+.earlier { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); display: grid; gap: 6px; min-width: 0; }
+.earlier li { min-width: 0; display: grid; gap: 4px; }
+.was { gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.was-ttl { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; color: var(--ink-2); }
 .lnk { justify-self: start; border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 .lnk:hover { text-decoration: underline; }
 .ttl { font-weight: 600; color: var(--ink); }

@@ -6,12 +6,12 @@ import { toAsk } from "../agents/asks.ts";
 import { draftSkillSummary } from "../agents/specs.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes.ts";
-import { listItems } from "./store.ts";
+import type { Item } from "./store.ts";
 import { contentVersion, fingerprint, mayPropose } from "./choices.ts";
 
 export type PendingAction = {
   id: string;
-  via: "ask" | "stage" | "change" | "candidate" | "draft" | "metric" | "profile" | "skill" | "item-update";
+  via: "ask" | "stage" | "change" | "draft" | "profile" | "skill" | "item-update";
   group: "ask" | "approve" | "work" | "propose" | "reply";
   label: string;
   title: string;
@@ -79,16 +79,27 @@ export function pendingProfileProposals(app: App, userId: string, limit = 100): 
     .filter((p) => mayPropose(app, userId, "profile", `${p.target}:${p.kind}:${fingerprint(p.title)}`, contentVersion(p.body)).ok).map(({ body: _b, ...p }) => p);
 }
 
-/** Both endpoints use these same visible source rows, including the per-change card association. */
+/**
+ * What waits for the person: questions and approvals somebody or some work is waiting on. What the
+ * assistant handles by default is not here, so the list does not pile up with things nobody has to answer:
+ * items it follows by itself (items/auto.ts; on the items page), metrics agents proposed (data/metrics.ts;
+ * on the data page), progress another space's 整理 found for one of the owner's items
+ * (items/update-proposals.ts; merged by the host), and the reply chips under an answer (a `suggestion`
+ * nobody's work waits on).
+ * Both endpoints use these same visible source rows, including the per-change card association.
+ */
 export async function pendingView(app: App, userId: string) {
   const { spaces, visible, rows } = scoped(app, userId);
   const itemOwner = "coalesce(i.user_id,'owner') = ?";
+  // Not a change the assistant made to its own ways (agents/behavior-changes.ts): it stands unless taken back, so nothing waits on the person.
   const askRows = rows<Parameters<typeof toAsk>[0] & { itemId: string | null; deadline: string | null }>(
     `select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),json_extract(a.context,'$.expiresAt')) deadline
      from asks a left join runs r on r.id=coalesce(a.run_id,json_extract(a.context,'$.runId')) left join conversations t on t.id=a.conversation_id
      left join items i on i.id=coalesce(json_extract(a.context,'$.itemId'),json_extract(a.context,'$.lineId'),json_extract(r.input,'$.itemId'),json_extract(r.input,'$.lineState'))
      where a.status='pending' and a.user_id=? and (i.id is null or ${itemOwner})
        and json_extract(a.context,'$.codeQuestionWorkId') is null
+       and coalesce(json_extract(a.context,'$.handler'),'')!='behavior-change'
+       and not (a.kind='suggestion' and json_extract(a.context,'$.handler') is null)
        and (coalesce(json_extract(a.context,'$.handler'),'')!='item-step' or i.status not in ('done','cancelled','expired')) and ${visible("i.space_id")}
        and ${visible("r.space_id")} and ${visible("t.space_id")} and ${visible("json_extract(a.context,'$.spaceId')")}
        and ${visible("json_extract(a.context,'$.repo')")}
@@ -134,36 +145,19 @@ export async function pendingView(app: App, userId: string) {
     and (c.ask_id is null or c.ask_id not in (select value from json_each(?))) order by c.at desc limit 100`, userId, JSON.stringify([...askIds]));
   for (const c of changes) add("change", c.id, "propose", "变化", c.summary, c.at, { itemId: c.item_id });
 
-  const candidates = listItems(app, { userId, status: "candidate", spaceIds: spaces ?? undefined, limit: 100 });
-  for (const c of candidates) add("candidate", c.id, "propose", "候选", c.title, c.createdAt, { itemId: c.id, href: `#/items/${c.id}`, ...(c.dueAt && { deadline: c.dueAt }) });
-
+  // The owner's are merged by the host as they come (items/update-proposals.ts); a member's still wait for a look.
   const updates = rows<{ id: string; itemId: string; note: string; at: string }>(
     `select p.id,p.item_id itemId,p.note,p.created_at at from item_update_proposals p join items i on i.id=p.item_id
      where p.status='pending' and p.user_id=? and ${itemOwner} and ${visible("p.from_space")} and ${visible("i.space_id")}
      order by p.created_at desc limit 100`, userId, userId);
   for (const p of updates) add("item-update", p.id, "propose", "更新", p.note, p.at, { itemId: p.itemId });
 
-  const metrics = pendingMetrics(app, userId);
-
-  const itemIds = [...new Set([...actions, ...metrics].map(a => a.itemId).filter(Boolean))];
+  const itemIds = [...new Set(actions.map(a => a.itemId).filter(Boolean))];
   const roots = new Map(rows<{ seed: string; id: string; title: string }>(`, ancestors(seed,id,title,parent,depth) as (
     select i.id,i.id,i.title,i.parent_id,0 from json_each(?) seed join items i on i.id=seed.value
     union all select a.seed,i.id,i.title,i.parent_id,a.depth+1 from ancestors a join items i on i.id=a.parent
       where a.depth<10 and ${itemOwner} and ${visible("i.space_id")}
     ) select seed,id,title from ancestors order by depth`, JSON.stringify(itemIds), userId).map(r => [r.seed, { id: r.id, title: r.title }]));
-  const metricGroups = new Map<string, { count: number; at: string; root?: { id: string; title: string } }>();
-  for (const m of metrics) {
-    const root = roots.get(m.itemId ?? "");
-    const key = root?.id ?? "unassigned";
-    const g = metricGroups.get(key);
-    if (g) g.count++;
-    else metricGroups.set(key, { count: 1, at: m.at, root });
-  }
-  for (const [key, { count, at, root }] of metricGroups) {
-    add("metric", key, "propose", "指标", `${count} 个指标等确认`, at, {
-      count, ...(root && { itemId: root.id, lineId: root.id, lineTitle: root.title }), href: "#/insights?tab=work",
-    });
-  }
   for (const a of actions) {
     const root = roots.get(a.itemId ?? "");
     if (root) Object.assign(a, { lineId: root.id, lineTitle: root.title });
@@ -187,7 +181,8 @@ export async function pendingView(app: App, userId: string) {
     if (skills) add("skill", "drafts", "propose", "技能", `${skills.count} 个技能草稿等确认`, skills.at, { count: skills.count, href: "#/agents?tab=skills" });
   }
   const pending = actions.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  return { pending, asks: asks.filter(a => a.kind !== "suggestion"), candidates, changes, gates, drafts, roots };
+  // `candidates`: kept for the pages that read it; what the assistant follows by itself waits for nobody.
+  return { pending, asks: asks.filter(a => a.kind !== "suggestion"), candidates: [] as Item[], changes, gates, drafts, roots };
 }
 
 export async function pendingActions(app: App, userId: string) {

@@ -2,12 +2,13 @@ import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { getItem, itemEvents } from "../items/store.ts";
 import { validateItemRefs } from "../items/evidence.ts";
-import { canWrite } from "./users.ts";
-import { HttpError, json, newId, now, zonedParts } from "./util.ts";
+import { canWrite, OWNER } from "./users.ts";
+import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "./util.ts";
 
 
 /**
- * normal: respect quiet hours and read state; urgent: pushes even at night; silent: in-app only;
+ * normal: respect quiet hours and read state; urgent: pushes even at night; silent: in-app only, at
+ * any hour (bookkeeping the owner has nothing to do about; `deliver` keeps it from every channel);
  * later: nothing the person has to do now (a finished background job, a report, a change to know
  * of) — in-app at once, and pushed together with the others of its kind at the next of the set
  * times of day (`notify.laterTimes`, releaseLater), so a day of them is a few messages, not dozens.
@@ -75,8 +76,11 @@ export type Notification = {
   /** Negative feedback was applied once; a null rule means a one-off, not a reusable lesson. */
   negativeHandledAt?: string;
   ignoreRule?: { id: string; rule: string } | null;
-  /** `flow`: an item's flow progress card (flows/store.ts progress): sections, and no buttons that close the item. */
-  view?: "flow";
+  /**
+   * `flow`: an item's flow progress card (flows/store.ts progress): sections, and no buttons that close the item.
+   * `long-task`: a long task's card (agents/supervisor-report.ts tellOwner): its buttons pause, resume and end the task.
+   */
+  view?: "flow" | "long-task";
   urgency?: NotifyUrgency;
   /** An explicitly scheduled reminder (item remind_at): fires at its time even in quiet hours. */
   scheduled?: boolean;
@@ -101,6 +105,10 @@ export type Notification = {
   held?: boolean;
   /** The `later` notifications this one lists (they went out as its lines). */
   bundle?: string[];
+  /** What it happened for, when the same can happen again (notifyRecurring); `times` and `since` count the repeats folded into it. */
+  cause?: string;
+  times?: number;
+  since?: string;
   /** A reply to the person who looked for the owner, drafted by the handling (mentions/mentions.ts): the channel puts it on this notification's own card for the owner to send or drop. */
   replyDraft?: string;
   /** Screenshots a run handed in (agents/artifacts.ts ids): shown on the card under the text. */
@@ -128,6 +136,8 @@ export function addNotificationSink(sink: Sink) {
   return () => { sinks.delete(sink); };
 }
 
+export type NotifyInput = Parameters<typeof notify>[1];
+
 /** Notify a person (the owner by default): stored in-app and pushed to the channels that know them. */
 export function notify(
   app: App,
@@ -139,13 +149,15 @@ export function notify(
     reportTool?: string;
     replyDraft?: string;
     images?: string[];
-    view?: "flow";
+    view?: "flow" | "long-task";
     /** The `later` notifications this one stands for (releaseLater). */
-    bundle?: string[] },
+    bundle?: string[];
+    /** Set by notifyRecurring. */
+    cause?: string; times?: number; since?: string },
   { push = true } = {},
 ) {
   const userId = input.userId ?? "owner";
-  const replaced = input.replaces ? one<{ id: string; user_id: string; dedup: string | null }>(app.db, "select id, user_id, json_extract(context,'$.dedupKey') dedup from notifications where id = ?", input.replaces) : undefined;
+  const replaced = input.replaces ? one<{ id: string; user_id: string; dedup: string | null; held: number | null; channel: string | null }>(app.db, "select id, user_id, json_extract(context,'$.dedupKey') dedup, json_extract(context,'$.held') held, json_extract(context,'$.pushed.channel') channel from notifications where id = ?", input.replaces) : undefined;
   if (input.replaces && (!replaced || replaced.user_id !== userId)) throw new HttpError(404, `没有可以更新的通知 ${input.replaces}`);
   let sourceRefs = input.sourceRefs ?? [];
   if (input.entityId) {
@@ -212,12 +224,15 @@ export function notify(
     ...(input.images?.length ? { images: input.images } : {}),
     ...(input.view ? { view: input.view } : {}),
     ...(input.bundle?.length ? { bundle: input.bundle } : {}),
+    ...(input.cause ? { cause: input.cause, times: input.times ?? 1, since: input.since ?? now() } : {}),
   };
   // Not for now: it waits for the next set time of day. (The newer state of a card already sent goes
-  // straight to the channels, which edit that card without a ping.)
-  const held = deliveryPlan(app, { ...n, outlet: "notify" }).when === "later";
+  // straight to the channels, which edit that card without a ping; the newer state of one that never
+  // went out as its own message — still waiting, or a line in a list — waits in its place.)
+  const noCard = !!replaced && (replaced.held === 1 || replaced.channel === "bundle");
+  const held = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle }));
+  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
@@ -226,6 +241,9 @@ export function notify(
 }
 
 const deliver = (app: App, n: Notification, originalUrgency = n.urgency ?? "normal") => {
+  // In-app only, whatever the hour. The one thing a channel may still do with it is edit the card it
+  // already sent for the notification this replaces (no ping); channels that cannot edit skip it.
+  if (originalUrgency === "silent" && !n.replaces) return;
   for (const sink of sinks) {
     try { Promise.resolve(sink(n, app, originalUrgency)).catch(e => console.warn("[omem] 通知发送失败", e)); }
     catch (error) { console.warn("[omem] 通知发送失败", error); }
@@ -239,10 +257,96 @@ const LATER_LISTED = 12;
 /** A held notification older than this is no longer worth a push (it stays in the list). */
 const LATER_KEEP_MS = 48 * 3600_000;
 
-export function laterSummary(list: Pick<Notification, "title">[]) {
+/** Ids as `newId` makes them, for the things an agent tends to name by id: prefix, 9 of time, 10 of hex. */
+const INTERNAL_ID = /([（(]\s*(?:(?:id|ID)\s*[:：]?\s+)?)?(?<![\w/:=#?&.%-])((?:rule|ctx|i|r)[a-z0-9]{9}[0-9a-f]{10})(?![\w-])(\s*[)）])?/g;
+/** Markdown links and code: an id in there is an address or a quotation, left as written. */
+const LINK_OR_CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/\S+)/;
+
+/**
+ * Text an agent wrote for a person, with the bare ids of items, rules, runs and watches in it turned
+ * into what they are called: `[标题](#/items/<id>)` (a card shows the title, the web opens the page,
+ * and an agent reading the notification later still finds the id in the link). `links: false` leaves
+ * the title alone (a notification's title is not Markdown). Ids of nothing this person can open stay.
+ */
+export function nameIds(app: App, text: string, userId: string, opts: { links?: boolean } = {}): string {
+  if (!/[a-z0-9]{9}[0-9a-f]{10}/.test(text)) return text;
+  const mine = userId === OWNER ? "" : " and user_id = ?";
+  const args = (id: string) => (mine ? [id, userId] : [id]);
+  const lookup = (id: string): { name: string; link: string } | null => {
+    const found = (row: { name: string | null } | undefined, fallback: string, link: string) =>
+      row ? { name: truncate((row.name ?? "").replace(/[\[\]\n]/g, " ").trim(), 40) || fallback, link } : null;
+    if (id.startsWith("rule")) return mine ? null : found(one<{ name: string }>(app.db, "select name from rules where id = ?", id), "这条规则", `#/rules?id=${id}`);
+    if (id.startsWith("ctx")) return found(one<{ name: string }>(app.db, `select name from listen_contexts where id = ?${mine}`, ...args(id)), "这个关注", `#/listen/${id}`);
+    if (id.startsWith("i")) return found(one<{ name: string }>(app.db, `select title name from items where id = ?${mine}`, ...args(id)), "这件事项", `#/items/${id}`);
+    return found(one<{ name: string }>(app.db, `select title name from runs where id = ?${mine}`, ...args(id)), "这次运行", `#/runs/${id}`);
+  };
+  return text
+    .split(LINK_OR_CODE)
+    .map((part, i) => {
+      if (i % 2) return part;
+      let out = "";
+      let last = 0;
+      for (const m of part.matchAll(INTERNAL_ID)) {
+        const hit = lookup(m[2]);
+        if (!hit) continue;
+        const shown = opts.links === false ? hit.name : `[${hit.name}](${hit.link})`;
+        const wrapped = !!m[1] && !!m[3];
+        const before = out + part.slice(last, m.index);
+        // “「退款改造」（i…）”: the name is already there, so it becomes the link and the bracket goes.
+        const said = wrapped ? new RegExp(`[「“"『《]?${hit.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[」”"』》]?\\s*$`).exec(before) : null;
+        if (said) out = opts.links === false ? before : before.slice(0, said.index) + shown;
+        else out = before + (wrapped ? `${m[1]!.trim()[0]}${shown}${m[3]!.trim()}` : `${m[1] ?? ""}${shown}${m[3] ?? ""}`);
+        last = m.index + m[0].length;
+      }
+      return out + part.slice(last);
+    })
+    .join("");
+}
+
+/**
+ * What a notification's body says, in one short sentence, for a line in a list: the first line that
+ * has words of its own. Lines that are only links or markup, and one that repeats the title, are passed over.
+ */
+export function gistOf(n: Pick<Notification, "title" | "body">, max = 48): string {
+  const plain = (s: string) => s
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, slug: string, label?: string) => label ?? slug)
+    .replace(/\b(?:src|mem|msg):[A-Za-z0-9_#:.-]+/g, "")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\*+|`+|~~+/g, "")
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.、)]\s*)+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const title = plain(n.title);
+  for (const raw of n.body.split("\n")) {
+    // A line of nothing but links ("看完整对照　现在的全文") points somewhere; it says nothing.
+    if (!raw.replace(/!?\[[^\]]*\]\([^)]*\)/g, "").replace(/https?:\/\/\S+/g, "").replace(/[\s　|·•,，、;；:：/\-—]+/g, "")) continue;
+    let line = plain(raw);
+    if (title && line.startsWith(title)) line = line.slice(title.length).replace(/^[\s:：,，。；;、—-]+/, "");
+    // A bare label ("没有权限：", "改动：") introduces what follows.
+    if (line.replace(/[\s\p{P}\p{S}]/gu, "").length < 4 || /^[^，。；]{1,8}[:：]$/.test(line) || title.includes(line)) continue;
+    const sentence = /^.{6,}?[。！？](?![”’」』）)])/.exec(line)?.[0] ?? line;
+    return truncate(sentence.replace(/[。；;，,：:\s]+$/, ""), max);
+  }
+  return "";
+}
+
+/**
+ * One line of a list of notifications: the title, then what it says. The title opens what the
+ * notification links to — or the list on the web, where its whole text is — when that has an address
+ * a chat can open (an outside link, or the web address being set).
+ */
+export function summaryLine(app: App, n: Pick<Notification, "title" | "body" | "link">): string {
+  const title = truncate(n.title.replace(/[[\]\n]/g, " ").trim(), 60);
+  const url = webLink(app, n.link || "#/notifications");
+  const gist = gistOf(n);
+  return `- ${/^https?:\/\//.test(url) ? `[${title}](${url})` : `**${title}**`}${gist ? `：${gist}` : ""}`;
+}
+
+export function laterSummary(app: App, list: Pick<Notification, "title" | "body" | "link">[]) {
   const listed = list.slice(-LATER_LISTED);
   const more = list.length - listed.length;
-  return { title: `这段时间的 ${list.length} 条进展`, body: `${listed.map((n) => `- ${n.title}`).join("\n")}\n\n${more ? `更早的 ${more} 条和详情` : "详情"}在网页的通知里。` };
+  return { title: `这段时间的 ${list.length} 条进展`, body: `${listed.map((n) => summaryLine(app, n)).join("\n")}${more ? `\n\n更早的 ${more} 条在网页的通知里。` : ""}` };
 }
 
 /** The latest of the set times of day that has passed today (the owner's `config.timezone`, as quiet hours), as a key; null before the first. */
@@ -289,11 +393,52 @@ export function releaseLater(app: App, at = new Date(), opts: { now?: boolean } 
       continue;
     }
     // A long day does not become a wall of lines: the newest ones are named, the rest counted.
-    const bundle = notify(app, { ...laterSummary(list), link: "#/notifications", userId, bundle: list.map((n) => n.id) }, { push: false });
+    const bundle = notify(app, { ...laterSummary(app, list), link: "#/notifications", userId, bundle: list.map((n) => n.id) }, { push: false });
     deliver(app, bundle, "later");
     for (const n of list) markPushed(app, n.id, "bundle");
   }
   return released;
+}
+
+/** Repeats of one cause within this long of the first are folded into it (notifyRecurring). */
+export const RECUR_HOURS = 6;
+
+/**
+ * Something that can happen again for the same reason (`cause`: a rule failing, a meeting the bot
+ * could not join). The first time it is an ordinary notification. Again within `hours` of that first
+ * time, it becomes the newer state of the same notification (`replaces`: the channel edits the card it
+ * sent, nobody is pinged again), saying how often it has happened and what the latest was. After that
+ * it is told anew. `again` words the repeat when the default (a count on the title, a line under the
+ * latest body) does not fit, e.g. when the body should list every occurrence.
+ */
+export function notifyRecurring(app: App, cause: string, input: NotifyInput, opts: { hours?: number; again?: (r: { times: number; since: string }) => { title?: string; body?: string } } = {}) {
+  const userId = input.userId ?? "owner";
+  const windowMs = (opts.hours ?? RECUR_HOURS) * 3600_000;
+  const prior = recurringOf(app, cause, userId, opts.hours);
+  if (!prior) return notify(app, { ...input, cause });
+  const times = prior.times + 1;
+  const worded = opts.again?.({ times, since: prior.since }) ?? {};
+  const span = windowMs >= 24 * 3600_000 ? localStamp(prior.since, app.config.timezone, { short: true }) : localStamp(prior.since, app.config.timezone).slice(11);
+  return notify(app, {
+    ...input,
+    title: worded.title ?? `${input.title}（第 ${times} 次）`,
+    body: worded.body ?? `${input.body ?? ""}\n\n${span} 以来第 ${times} 次，上面是最近一次的情况。`.trim(),
+    // A card that waits on the owner still waits (notify would otherwise read an update as settled).
+    ...(input.tone || prior.tone !== "warning" ? {} : { tone: "warning" as const }),
+    replaces: prior.id, cause, times, since: prior.since,
+  });
+}
+
+/** The notification a repeat of `cause` would be folded into now: the latest of that cause, when its first time is within `hours`. */
+export function recurringOf(app: App, cause: string, userId = "owner", hours = RECUR_HOURS) {
+  const windowMs = hours * 3600_000;
+  const r = one<{ id: string; at: string; times: number | null; since: string | null; tone: string | null }>(app.db,
+    `select id, at, json_extract(context,'$.times') times, json_extract(context,'$.since') since, json_extract(context,'$.tone') tone from notifications
+     where user_id = ? and at > ? and json_extract(context,'$.cause') = ? and json_extract(context,'$.replacedBy') is null order by at desc limit 1`,
+    userId, new Date(Date.now() - windowMs).toISOString(), cause);
+  if (!r) return null;
+  const since = r.since ?? r.at;
+  return Date.now() - Date.parse(since) < windowMs ? { id: r.id, since, times: r.times ?? 1, tone: r.tone } : null;
 }
 
 /** How long the same chat messages are not notified about again. */
@@ -325,16 +470,29 @@ function repeatOf(app: App, userId: string, refs: string[]) {
 }
 
 /** One person's notifications, newest first (the owner's by default). */
+/**
+ * The person's notifications, newest first. One that a newer state of the same thing replaced (`replaces`: a
+ * card edited in place) is not listed by itself: it is history of the one that stands (notificationHistory).
+ */
 export function listNotifications(app: App, limit = 50, userId = "owner") {
   return all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(
     app.db,
-    "select * from notifications where user_id = ? order by at desc limit ?",
+    "select * from notifications where user_id = ? and json_extract(context, '$.replacedBy') is null order by at desc limit ?",
     userId,
     limit,
   ).map((r) => {
     const n = { ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: r.read_at };
     return { ...n, unread: countsAsUnread(n) };
   });
+}
+
+/** The states a notification replaced, newest first: the latest `limit` of them, and how many there were. */
+export function notificationHistory(app: App, id: string, userId: string, limit = 20) {
+  const earlier = all<{ id: string; at: string; title: string; body: string }>(app.db, `with recursive chain(id, depth) as (
+      select json_extract(context, '$.replaces'), 1 from notifications where id = ? and user_id = ?
+      union all select json_extract(n.context, '$.replaces'), chain.depth + 1 from chain join notifications n on n.id = chain.id where chain.depth < 500)
+    select n.id, n.at, n.title, n.body from chain join notifications n on n.id = chain.id where n.user_id = ? order by chain.depth`, id, userId, userId);
+  return { earlier: earlier.slice(0, limit), earlierCount: earlier.length };
 }
 
 export function bundledNotifications(app: App, bundle: string[], userId: string): Notification[] {

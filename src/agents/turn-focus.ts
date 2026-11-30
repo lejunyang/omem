@@ -12,7 +12,7 @@ type Change = { at: string; type: string; summary: string; status: string; due: 
 const changeStates: Record<string, string> = { dismissed: "已否决", split: "已另开事项", merged: "已采纳", noted: "已记录" };
 const kinds: Record<string, string> = { scope: "范围", decision: "决定", deadline: "截止", blocker: "阻塞", info: "信息", stage: "阶段", result: "结果", owner: "负责人", resolved: "解决" };
 const stageStates: Record<string, string> = { doing: "进行中", blocked: "卡住", gated: "待确认" };
-const status: Record<string, string> = { open: "待办", waiting: "等待", snoozed: "稍后", done: "完成", expired: "已过期", cancelled: "取消", candidate: "候选" };
+const status: Record<string, string> = { open: "待办", waiting: "等待", snoozed: "先放着", done: "完成", expired: "已过期", cancelled: "取消", candidate: "助手先跟着" };
 const compact = (text: string, n: number) => truncate(text.replace(/\s+/g, " ").trim(), n);
 
 function flaggedOnLine(app: App, ids: string[], spaces: string[] | null) {

@@ -55,6 +55,8 @@ export async function startOneBot(app: App) {
   });
 
   addNotificationSink((n) => {
+    // In-app only (it reaches a sink only as the newer state of a card, and there is no card to edit here).
+    if (n.urgency === "silent") return;
     const to = n.userId === "owner" ? cfg.ownerUserId : identitiesOf(app, n.userId).find((i) => i.channel === "onebot")?.external_id;
     if (to) sendPrivate(to, `${n.title}\n${n.body}`);
   });

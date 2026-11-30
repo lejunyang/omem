@@ -177,7 +177,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     expect(findSpace(app, "new-topic")).toBeNull();
     expect(getKb(app, ids[3])?.status).toBe("later");
     notifyProposals(app, ids.map((id) => getKb(app, id)!), null);
-    expect(listNotifications(app, 1)[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "normal" });
+    expect(listNotifications(app, 1)[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "later" });
     expect(listNotifications(app, 1)[0].body).toMatch(/已应用.*kb-map[\s\S]*待确认.*kb-create/);
     for (const id of ids.slice(0, 2)) {
       expect(getKb(app, id)?.decidedBy).toBe("agent");

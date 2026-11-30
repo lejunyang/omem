@@ -2,7 +2,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
-import { notify } from "../core/notify.ts";
+import { notify, notifyRecurring } from "../core/notify.ts";
+import { ruleFailureCause } from "./failure.ts";
 import { OWNER } from "../core/users.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, truncate } from "../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRun, type Run } from "../agents/runs.ts";
@@ -247,7 +248,7 @@ export async function runScript(app: App, run: Run, signal?: AbortSignal) {
   const ok = result.code === 0 && !result.timedOut;
   const out = { exitCode: result.code, timedOut: result.timedOut, ms: result.ms, stdout: result.stdout, stderr: result.stderr, approvedBy: input.approval.decidedBy ?? null };
   if (!ok) {
-    notify(app, { title: `规则「${input.ruleName}」的脚本${result.timedOut ? "超时" : "失败"}`, body: truncate(result.stderr || result.stdout || `退出码 ${result.code}`, 600), link: `#/runs/${run.id}` });
+    notifyRecurring(app, ruleFailureCause(input.ruleId), { title: `规则「${input.ruleName}」的脚本${result.timedOut ? "超时" : "失败"}`, body: truncate(result.stderr || result.stdout || `退出码 ${result.code}`, 600), link: `#/runs/${run.id}` });
     throw new Error(result.timedOut ? `脚本超过 ${input.timeoutSec} 秒没结束，已停止` : `脚本退出码 ${result.code}：${truncate(result.stderr.trim() || result.stdout.trim(), 300)}`);
   }
   return out;

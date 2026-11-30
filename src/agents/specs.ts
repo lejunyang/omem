@@ -344,8 +344,13 @@ export function saveSkill(app: App, input: { name: string; description: string; 
   skillPath(app, input.name, "SKILL.md");
   for (const rel of Object.keys(input.files ?? {})) { skillPath(app, input.name, rel); if (rel === "SKILL.md") throw new HttpError(400, "附属文件不能覆盖 SKILL.md"); }
   mkdirSync(dir, { recursive: true });
-  const meta: Record<string, unknown> = { name: input.name, description: input.description.trim() };
-  if (input.status === "draft") meta.status = "draft";
+  // What this call does not set stays as it was (`requires`, fields an agent's own skill came with): a rewrite of the text is not a reset of the rest.
+  let kept: Record<string, unknown> = {};
+  if (prev) try { kept = { ...splitFrontmatter(readFileSync(join(dir, "SKILL.md"), "utf8")).meta }; } catch { /* unreadable front matter: written anew */ }
+  delete kept.name; delete kept.description; delete kept.status;
+  // In use again: the owner's “不要试用” went with the draft it was said about (as in setSkillStatus).
+  if (input.status !== "draft") delete kept.tryout;
+  const meta: Record<string, unknown> = { name: input.name, description: input.description.trim(), ...(input.status === "draft" ? { status: "draft" } : {}), ...kept };
   writeFileSync(join(dir, "SKILL.md"), `---\n${YAML.stringify(meta).trim()}\n---\n\n${input.body.trim()}\n`);
   for (const [rel, content] of Object.entries(input.files ?? {})) {
     if (rel.includes("..") || rel.startsWith("/") || rel === "SKILL.md") throw new HttpError(400, `文件名不合法：${rel}`);
@@ -377,6 +382,36 @@ export function setSkillStatus(app: App, name: string, status: "active" | "draft
 }
 /** A draft the owner turned off themselves (setSkillStatus): not a candidate for trying out. */
 export const skillHeld = (app: App, name: string) => splitFrontmatter(readRaw(app, "skill", name)).meta.tryout === false;
+
+/**
+ * Whether the text of a skill as it is now is the owner's own hand: SKILL.md differs from the last
+ * commit (edited in the folder), or the commit that wrote this text was the owner's (the library's
+ * commits say who: `user: …`, `agent: …`, `omem: …`). Switching it on or off is not writing it, and
+ * taking an agent's change back restores an earlier text: both are looked through to the commit that
+ * wrote what is there. No history, or a commit that does not say: not the owner's (false).
+ */
+export function skillEditedByOwner(app: App, name: string) {
+  const rel = `_skills/${checkName(name)}/SKILL.md`;
+  const file = join(skillsDir(app), name, "SKILL.md");
+  if (!existsSync(file) || !existsSync(join(app.libraryDir, ".git"))) return false;
+  const history = fileHistory(app.libraryDir, rel, 20);
+  if (!history.length) return false;
+  const body = (raw: string | null) => { try { return raw === null ? null : splitFrontmatter(raw).body.trim(); } catch { return raw; } };
+  const now = readFileSync(file, "utf8");
+  if (fileAt(app.libraryDir, history[0].hash, rel) !== now) return true;
+  const same = (c: { hash: string }) => body(fileAt(app.libraryDir, c.hash, rel)) === body(now);
+  let i = 0;
+  for (;;) {
+    // The oldest commit, going back, that still has this text: the one that wrote it.
+    while (i + 1 < history.length && same(history[i + 1])) i++;
+    if (!history[i].message.startsWith("user: undo agent change ")) break;
+    // It put an earlier text back: whose that was is at the commit that last had it.
+    const earlier = history.findIndex((c, k) => k > i && same(c));
+    if (earlier < 0) return false;
+    i = earlier;
+  }
+  return /^user: (?!turn skill )/.test(history[i].message);
+}
 
 export function deleteSkill(app: App, name: string, actor: "user" | "agent" = "user") {
   const dir = join(skillsDir(app), checkName(name));

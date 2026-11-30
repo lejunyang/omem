@@ -26,6 +26,7 @@ import { spacesWithCapability, type Capability } from "../auth/capabilities.ts";
 import { itemAccess, itemScope, requireItem, writableParents } from "../items/access.ts";
 import { lessonInput, proposeLesson } from "./code-lessons.ts";
 import { claimCommits, claimSchema } from "../flows/commits.ts";
+import { keepFlowCard, stageNotice, withoutBareIds } from "../flows/stage-notice.ts";
 import { queueCodeWork } from "./code-delegate.ts";
 import { recordReqStatus, findReq } from "../items/requirements.ts";
 import { improveDelegation, improveGoal, improveRounds, improveText, improvementOf, roundImprove, startImprove } from "./improve.ts";
@@ -52,7 +53,7 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { upkeepRoles } from "../core/config.ts";
-import { notify } from "../core/notify.ts";
+import { nameIds, notify } from "../core/notify.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
@@ -78,7 +79,7 @@ import { CHANGE_TYPES, addChange } from "../items/changes.ts";
 import { outcomesSchema, submitOutcomes } from "./meeting-outcomes.ts";
 import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
 import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents } from "../items/store.ts";
-import { lineStateSchema, proposeSchema } from "../items/line-schemas.ts";
+import { lineStateSchema, NEXT_KINDS, proposeSchema } from "../items/line-schemas.ts";
 import { metricViewSchema } from "../data/metrics.ts";
 import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../memory/store.ts";
 import { ensureFolder, folderProblems, folderTreeText, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../memory/folders.ts";
@@ -1167,11 +1168,11 @@ def({
     draft: z.boolean().optional(),
   }),
   handler: (ctx, a) => {
-    const { draft, change_reason, owner_request, ...rest } = a;
+    const { draft, change_effect, change_reason, owner_request, ...rest } = a;
     const target = { kind: "agent", id: a.name } as const;
     const before = beforeBehavior(ctx, target);
     const spec = saveAgentSpec(ctx.app, { ...rest, status: draft ? "draft" : (findAgentSpec(ctx.app, a.name)?.status ?? "active") } as never, ctx.actor);
-    noteBehavior(ctx, target, spec.name, before, { change_reason, owner_request });
+    noteBehavior(ctx, target, spec.name, before, { change_effect, change_reason, owner_request });
     return `已保存 Agent 档案 ${spec.name}${spec.status === "draft" ? "（草稿，本人 /approve agent " + spec.name + " 后启用）" : ""}。`;
   },
 });
@@ -1797,21 +1798,29 @@ def({
 def({
   name: "propose_profile_change",
   description:
-    "给某个 Agent 档案或内置角色提一条改进建议，本人在 Agent 页确认后才生效：prompt（完整的新正文，只改需要改的地方）、skill（新技能或改后的技能全文，确认后保存并挂上）、settings（加减工具、挂卸技能）。偏好和经验不要用它，直接 remember(agent=…)。",
+    "给某个 Agent 档案或内置角色提一条改进：prompt（完整的新正文，只改需要改的地方）、skill（新技能或改后的技能全文）、settings（加减工具、挂卸技能）。prompt 和 settings 等本人在 Agent 页确认后才生效；复盘档案时提的 skill 直接保存启用并挂上，宿主用 change_effect / change_reason 告诉本人，本人 7 天内可以撤回。偏好和经验不要用它，直接 remember(agent=…)。",
   write: true,
   schema: z.object({
     target: z.string().describe("档案名或内置角色名"),
     kind: z.enum(["prompt", "skill", "settings"]),
     title: z.string().describe("一句话：改什么"),
     reason: z.string().describe("依据：本人原话（msg:…）、运行 id、评审意见"),
+    change_effect: changeWords.change_effect.describe("kind=skill 时写给本人看：有了这次改动，它以后做事会有什么不同。新技能两三句（干什么、什么时候用、做到哪一步）；改已有技能每处一句“以前怎样 → 现在怎样”。不带内部编号"),
+    change_reason: changeWords.change_reason.describe("kind=skill 时写给本人看的一句话：为什么改（本人纠正过什么、哪类事反复出错），不带内部编号"),
     prompt: z.string().optional().describe("kind=prompt：完整的新正文（不含 frontmatter）"),
     skill: z.object({ name: z.string(), description: z.string(), body: z.string() }).optional().describe("kind=skill"),
     settings: z.object({ add_tools: z.array(z.string()).optional(), remove_tools: z.array(z.string()).optional(), add_skills: z.array(z.string()).optional(), remove_skills: z.array(z.string()).optional() }).optional().describe("kind=settings"),
   }),
   handler: async (ctx, a) => {
-    const { createProposal } = await import("./proposals.ts");
+    const { createProposal, applyReviewSkill } = await import("./proposals.ts");
     const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
     if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
+    // A skill change from a profile's review is in use at once (the owner's standing word for reviews): told, and taken back from its notice.
+    if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'profile-review'", ctx.runId)) {
+      const r = applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
+      if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在 Agent 页确认。`;
+      return `技能 ${r.name} 已${r.created ? "新建" : "更新"}并启用${r.mounted.length ? `，挂到 ${r.mounted.join("、")}` : ""}（记录 ${r.id}）。已经告诉本人改了什么，本人 7 天内可以撤回。`;
+    }
     const id = createProposal(ctx.app, { target: a.target, kind: a.kind, title: a.title, reason: a.reason, content, runId: ctx.runId });
     return `已提交建议 ${id}，等本人在 Agent 页确认。`;
   },
@@ -1868,7 +1877,7 @@ def({
         if (spec) {
           if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
         } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
-        noteBehavior(ctx, mount, target, priorMount, { ...a, change_reason: `挂上技能「${sk.name}」${a.change_reason ? `：${a.change_reason}` : ""}` });
+        noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
         attachedTo = target;
       }
     }
@@ -1914,7 +1923,7 @@ def({
 
 def({
   name: "read_page",
-  description: "读取 Wiki 页面全文，以及反向链接、引用原件和是否过期。",
+  description: "读取 Wiki 页面全文，以及反向链接、引用原件和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
   schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional() }),
   handler: async (ctx, a) => {
     const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到原件 id，再用 read_source。";
@@ -1942,12 +1951,19 @@ def({
     const c = pageContext(ctx.app, id, p.slug);
     const stale = c.sources.filter((s) => s.stale || s.deleted);
     const asOf = ctx.view?.asOf;
+    // What the page leaves open (wiki/questions.ts): whoever uses the page learns the point is not settled,
+    // and a run that can hand an answer in is told how. Not in a replay (it sees the page as it was).
+    const may = (t: string) => !ctx.tools || ctx.tools.has(t);
+    const canWrite = (() => { try { return !!wikiSpace(ctx, id); } catch { return false; } })();
+    const canAnswer = canWrite && may("answer_wiki_question");
+    const unsettled = ctx.view ? "" : (await import("../wiki/questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
     return [
       `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
       asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
       stale.length ? `注意：${stale.length} 个引用原件在写作后已变化：${stale.map((s) => s.uri).join(", ")}` : "",
       `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${p.body}`,
       c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
+      unsettled,
     ]
       .filter(Boolean)
       .join("\n");
@@ -2255,7 +2271,7 @@ def({
       )
       .max(20)
       .optional()
-      .describe("拿不准、因此没写进页面的点（页面里不写“待确认”）：记成这页的未决问题，读者看不到；之后先由 Agent 去查，查不清的才问本人，答了再写回页面"),
+      .describe("拿不准、因此没写进页面的点（页面里不写“待确认”）：记成这页的未决问题，不在正文里；之后由 Agent 再查，查不到的留在这页上，以后有人用到这页时再确认，有了答案再写回页面"),
   }),
   handler: async (ctx, a) => {
     const id = wikiSpace(ctx, a.space);
@@ -2311,7 +2327,7 @@ def({
 def({
   name: "settle_wiki_question",
   description:
-    "处理 Wiki 页面的一个未决问题（写作时拿不准、没写进页面的点）：查清了并已把结论写进页面就标 resolved；查不清、只有本人能定的标 needs-owner，给出 importance（3 = 不定就会误导读者）。note 写查过哪里、写进了哪一段或为什么定不了。",
+    "处理 Wiki 页面的一个未决问题（写作时拿不准、没写进页面的点）：查清了并已把结论写进页面就标 resolved；材料里查不到、要有人来确认的标 needs-owner，给出 importance（3 = 不定就会误导读者）。note 写查过哪里、写进了哪一段，或缺什么、该问谁。标成 needs-owner 的留在这页上，以后有人用到这页时再确认，不会为它去问本人。",
   write: true,
   schema: z.object({
     id: z.string().describe("未决问题 id（wq 开头）"),
@@ -2326,7 +2342,29 @@ def({
     wikiSpace(ctx, q.spaceId);
     if (q.status === "resolved" || q.status === "dropped") return `问题 ${a.id} 已经是 ${q.status}，不用再处理。`;
     qs.updateQuestion(ctx.app, a.id, { status: a.outcome, note: a.note, ...(a.importance ? { importance: a.importance } : {}) });
-    return a.outcome === "resolved" ? `已关掉 ${a.id}。` : `已记为要本人定（重要度 ${a.importance ?? q.importance}）：${a.id}。`;
+    return a.outcome === "resolved" ? `已关掉 ${a.id}。` : `已记为材料里查不到（重要度 ${a.importance ?? q.importance}）：${a.id}，留在这页的未决问题里。`;
+  },
+});
+
+def({
+  name: "answer_wiki_question",
+  description:
+    "Wiki 页面的一个未决问题有了答案时用（read_page 在页面最后列出这页没查清的点和它们的 id）：正在和你说话的人给了答案，或你自己在原件、代码里查到了。记下答案，安排写作把它补进页面并核对，发布后这条问题关掉。只交有依据的答案：猜的、对方自己也不确定的不交。",
+  write: true,
+  schema: z.object({
+    id: z.string().describe("未决问题 id（wq 开头）"),
+    answer: z.string().trim().min(1).max(4000).describe("答案，写成能直接放进页面的结论；自己查到的带上引用 src:<原件id>#L起-L止"),
+    from: z.string().trim().min(1).max(200).describe("答案从哪来：谁、在哪说的（“本人在对话里说”“小王在项目 A 群里回复”），或“查原件得到”"),
+  }),
+  handler: async (ctx, a) => {
+    const qs = await import("../wiki/questions.ts");
+    const q = qs.getQuestion(ctx.app, a.id);
+    if (!q) throw new HttpError(404, `没有未决问题 ${a.id}`);
+    const spaceId = wikiSpace(ctx, q.spaceId);
+    if (q.status === "resolved" || q.status === "dropped" || q.status === "answered") return `问题 ${a.id} 已经是 ${q.status}，不用再交。`;
+    const { writeAnswers } = await import("../wiki/verify.ts");
+    const runs = await writeAnswers(ctx.app, spaceId, [{ id: a.id, answer: a.answer }], ctx.userId ?? OWNER, { from: a.from, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces });
+    return runs.length ? `已记下答案，安排了写作把它补进页面 ${spaceId}/${q.page}（核对后发布，这条问题随之关掉）。` : `已记下答案；页面 ${q.page} 已经不在了，没有安排写作。`;
   },
 });
 
@@ -2859,11 +2897,11 @@ def({
   },
 });
 def({
-  name: "claim_commits", description: "建议把本次运行的提交挂到已有事项或新建事项；交给本人确认，不直接修改事项。只给 commit-claim 角色交结果。",
+  name: "claim_commits", description: "本次运行的提交确定属于哪件没结束的事项：运行结束时直接挂上去（仓库分支加进材料、时间线记一笔），不问本人也不通知。拿不准、对不上、或者只是做完的独立修复，不用这个工具，用 stay_quiet。只给 commit-claim 角色交结果。",
   write: true, schema: claimSchema,
   handler: async (ctx, a) => {
-    if (ctx.role !== "commit-claim" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交认领建议");
-    for (const claim of a.claims) if ("item" in claim) flowItem(ctx, claim.item, "write");
+    if (ctx.role !== "commit-claim" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交结果");
+    flowItem(ctx, a.item, "write");
     return JSON.stringify(claimCommits(ctx.app, ctx.runId, a));
   },
 });
@@ -2895,7 +2933,7 @@ def({
   },
 });
 def({
-  name: "submit_line_state", description: "交这次看一条工作线（或一件顶层事项）的结果：一句“截至今天……”（now）、相关的人和各自的角色、最近几周各一句、最多三条下一步，可选的 phase（判断它还在做、做完了进入观察、还是确实结束了，带依据和把握）。宿主存到这条线上，下一步放进本人每天早上的“今天”卡片，按把握决定观察或结束；不用再通知本人。线结束后的收尾那一轮交 summary（收尾小结）。只给看工作线现状的运行交结果。",
+  name: "submit_line_state", description: "交这次看一条工作线（或一件顶层事项）的结果：一句“截至今天……”（now）、相关的人和各自的角色、最近几周各一句、最多三条下一步，可选的 phase（判断它还在做、做完了进入观察、还是确实结束了，带依据和把握）。宿主存到这条线上，按把握决定观察或结束。下一步里不用本人拍板的（只读、可撤回、不花额外预算）宿主直接开始做；要本人点头的（code，或你用 ask 写了一句问本人的话：追加预算、推送、对外发消息、改线上）才放进本人早上的卡片，一条一句。不用再通知本人。线结束后的收尾那一轮交 summary（收尾小结）。只给看工作线现状的运行交结果。",
   write: true, schema: lineStateSchema,
   handler: async (ctx, a) => {
     if (!ctx.runId) throw new HttpError(403, "只有看工作线现状的运行能交");
@@ -2903,10 +2941,10 @@ def({
   },
 });
 def({
-  name: "propose_lines", description: "每晚整理近况时，把本人这几周在推进的几条线交给宿主：名字、目标、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的由宿主发一张卡片问本人要不要建。只给 work-state 角色交结果。",
+  name: "propose_lines", description: "每晚整理近况时，把本人这几周在推动、还没结束的几条线交给宿主：名字、目标、为什么算本人在推动（why）、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的、里面有本人还开着的事项的，宿主直接归成一条助手自己跟着的线，不问本人（工作页上能改名、解散）。已经结束的事、别人负责的事不交。只给 work-state 角色交结果。",
   write: true, schema: proposeSchema,
   handler: async (ctx, a) => {
-    if (ctx.role !== "work-state" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有每晚的近况整理能提议工作线");
+    if (ctx.role !== "work-state" || !ctx.runId || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有每晚的近况整理能归工作线");
     return (await import("../items/lines.ts")).proposeLines(ctx.app, ctx.runId, a);
   },
 });
@@ -3025,14 +3063,20 @@ def({
 def({
   name: "upsert_item",
   description:
-    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（原件）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊原件 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写 why；宿主再判断一次，把握不够的先作为候选（candidate：不提醒、不进列表），由本人在每天的事项清点或事项页上决定留不留。",
+    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（原件）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊原件 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写清两件事：why（为什么这是本人的事、而且还没结束）和 follow（要跟的到底是什么：盯什么结果、什么信号算完）；你自己能动手推进的，再用 my_step 写一步。说不清的不要建。宿主再判断一次：站得住的直接建；把握不够的由助手先自己跟着（不提醒、不进列表，也不问本人要不要，有了结果或需要本人时再说）；不是本人的事、已经结束或说不清要跟什么的不建。",
   write: true,
   schema: z.object({
     id: z.string().optional(),
     kind: z.enum(ITEM_KINDS).optional(),
     parent: z.string().nullable().optional().describe("上层事项的 id（它属于的工作线，或缺陷所属的需求）；null 从上层移出。最多三层，只能挂到本人自己的事项下"),
     title: z.string().optional(),
-    why: z.string().trim().max(400).optional().describe("新建、且不是本人这一轮亲口要的事项时必填：一句话说本人为什么会要它——本人自己的话并带引用（src:…#L… 或 msg:…），或它属于本人的哪个「关注」（写关注的名字），或它服务本人近况里正在推进的哪条线。说不出来就不要建：有价值的结论写进记忆或页面"),
+    why: z.string().trim().max(400).optional().describe("新建、且不是本人这一轮亲口要的事项时必填：一句话说清谁要本人做什么、为什么是他的事——本人自己的话并带引用（src:…#L… 或 msg:…），或它属于本人的哪个「关注」或哪条规则（写名字），或它服务本人近况里正在推进的哪条线。别人负责的事、已经有结果的事不建；说不出来就不要建：有价值的结论写进记忆或页面"),
+    follow: z.string().trim().max(300).optional().describe("新建、且不是本人这一轮亲口要的事项时必填：要跟的到底是什么——盯什么结果、出现什么信号算完（“对方给出口径并在群里确认”“缺陷修复上线、提的人回归通过”）。只写得出“留意一下”“跟进一下”的不要建"),
+    my_step: z.object({
+      text: z.string().trim().min(4).max(200).describe("你自己能动手的一步，写到能直接照做：在哪个仓库或系统、做什么、做到哪"),
+      kind: z.enum(NEXT_KINDS).describe("read 读材料理清 / test 写或跑测试 / code 改代码 / ask 去问人 / data 看数据"),
+      ask: z.string().trim().min(8).max(120).describe("问本人的一句大白话：这件事是什么、你打算怎么做、能做到哪一步，例如“小王提的这个缺陷指给你了，我可以在项目 A 的仓库里定位并改，评审后给你确认再推送，开始吗？”。部署、验证这类你没有技能或权限做的如实说做不到，不写提交号、分支名、工具名"),
+    }).optional().describe("可选：这件事你自己能动手推进时才填（例如指给本人的缺陷，代码在你能读的仓库空间里）。宿主会拿这一句问本人一次，本人点了就按这一步开工。只是盯结果的不填"),
     detail: z.string().optional(),
     status: z.enum(["open", "waiting", "snoozed", "done", "cancelled", "expired"]).optional(),
     priority: z.number().int().min(1).max(3).optional().describe("1 高 2 中 3 低"),
@@ -3089,23 +3133,25 @@ def({
     }
     if (existing && a.parent) (await import("../items/tree.ts")).checkParent(ctx.app, existing.id, a.parent);
     if (existing?.status === "candidate" && onItsOwn && a.status)
-      throw new HttpError(403, `「${existing.title}」是候选事项，留不留由本人定（每天的事项清点或事项页）。可以记进展，不能改它的状态`);
+      throw new HttpError(403, `「${existing.title}」是助手先自己跟着的事，转成正式事项或放下由宿主和本人定。可以记进展，不能改它的状态`);
     // The owner's own turn keeping or dropping an item the assistant made on its own is the owner's choice (items/auto-cases.ts).
     const actor = existing && a.status && a.status !== existing.status && !onItsOwn && (await import("../items/auto-cases.ts")).autoInfo(ctx.app, existing.id) ? "user" : ctx.actor;
     let gate: import("../items/auto.ts").GateVerdict | null = null;
     if (!existing && onItsOwn) {
       const auto = await import("../items/auto.ts");
-      if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
+      if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」或规则、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
+      if (!a.follow) throw new HttpError(400, "还要用 follow 写清要跟的是什么：盯什么结果、出现什么信号算这件事完了。只写得出“留意一下”的不要建，有价值的结论写进记忆或页面。");
       validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId ?? OWNER, ctx.spaces);
       const same = auto.sameAutoItem(ctx.app, ctx.userId ?? OWNER, a.title ?? "");
-      if (same?.candidate) return `同样的事项已经是候选：${same.id}「${same.title}」，等本人决定，不用再建。有新进展用 upsert_item(id) 记上。`;
+      if (same?.candidate) return `同样的事助手已经自己跟着了：${same.id}「${same.title}」，不用再建。有新进展用 upsert_item(id) 记上。`;
       if (same) throw new HttpError(409, `本人最近不要过同样的事项（${same.id}「${same.title}」），不再建。真有新情况，写进记忆或在给本人的话里说`);
       const { creatorOf } = await import("../items/auto-cases.ts");
-      gate = await auto.gateItem(ctx.app, { kind: a.kind ?? "todo", title: a.title ?? "", detail: a.detail, dueAt: a.due_at, remindAt: a.remind_at, why: a.why, runId: ctx.runId, creator: creatorOf(ctx.app, ctx.runId), userId: ctx.userId ?? OWNER });
+      gate = await auto.gateItem(ctx.app, { kind: a.kind ?? "todo", title: a.title ?? "", detail: a.detail, dueAt: a.due_at, remindAt: a.remind_at, why: a.why, follow: a.follow, step: a.my_step?.text, runId: ctx.runId, creator: creatorOf(ctx.app, ctx.runId), userId: ctx.userId ?? OWNER });
+      if (gate.skip) return `没有建「${a.title ?? ""}」（${gate.how}）：看起来不是本人要亲自做、等或定的事，或者已经结束，或者说不清要跟什么。不要换个说法再建；有价值的结论写进记忆或页面，确实要本人知道的在给本人的话里说。`;
     }
 
     // Only adding or removing materials leaves the item's fields (and its timeline) as they are.
-    const { materials_add: materialsAdd, materials_remove: materialsRemove, why: _why, parent: _parent, ...fields } = a;
+    const { materials_add: materialsAdd, materials_remove: materialsRemove, why: _why, follow: _follow, my_step: myStep, parent: _parent, ...fields } = a;
     const onlyMaterials = existing && Object.entries(fields).every(([k, v]) => k === "id" || k === "space" || v === undefined);
     let item = onlyMaterials ? existing : upsertItem(
       ctx.app,
@@ -3131,7 +3177,12 @@ def({
       ctx.runId ?? undefined,
     );
     if (a.change_type) addChange(ctx.app, { itemId: item.id, type: a.change_type, summary: a.note!, origin: "owner", refs: a.source_refs, runId: ctx.runId });
-    if (gate && a.why) (await import("../items/auto.ts")).markAuto(ctx.app, item.id, a.why, gate, ctx.runId);
+    if (gate && a.why) {
+      const auto = await import("../items/auto.ts");
+      auto.markAuto(ctx.app, item.id, a.why, gate, ctx.runId, a.follow);
+      // The one step the assistant offers to take: put to the owner once (items/lines.ts newNextSteps).
+      if (myStep) auto.offerStep(ctx.app, item.id, myStep, ctx.runId);
+    }
     // Hung under a line (or a requirement), or taken out: items/parent.ts checks the levels and folds its 关注.
     let parentLine = "";
     if (parent !== undefined && (parent ?? null) !== item.parentId) {
@@ -3146,7 +3197,7 @@ def({
     const closedWithHistory = existing && item.status === "done" && existing.status !== "done" && itemEvents(ctx.app, item.id).length >= 4;
     const { itemExpiry } = await import("../items/expiry.ts");
     const expiry = existing ? null : itemExpiry(ctx.app, item);
-    const candidate = !existing && item.status === "candidate" ? `\n先作为候选（${gate?.how ?? ""}）：不提醒、不进事项列表，本人在每天的事项清点或事项页上决定留不留，${(await import("../items/auto.ts")).CANDIDATE_DAYS} 天没答就放下。给本人的话里不要说“已建事项、到时提醒”。` : "";
+    const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../items/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
     return `${existing ? "已更新" : "已创建"}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用原件），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
   },
 });
@@ -3154,13 +3205,13 @@ def({
 def({
   name: "settle_items",
   description:
-    "事项收尾：对任务里列出的每个事项给出结论。done：本人或别人已经把这件事办了（回复了、给了结论、发了结果）；cancelled：本人说了不做、不用管了，或这件事已经不成立；keep：还没办完、看不出来、或只是表示收到。每条写一句理由，并在 evidence 里给出依据的那几行（src:…#L…）。",
+    "事项收尾：对任务里列出的每个事项给出结论。done：本人或别人已经把这件事办了（回复了、给了结论、发了结果）；cancelled：本人说了不做、不用管了，或这件事已经不成立；keep：还没办完、看不出来、或只是表示收到（带 evidence 时会把依据记成一条新进展，期限从它重新算）；later：该留着、但现在没人推、优先级低，先放着以后再说（不提醒，放很久没有进展才过期）。每条写一句理由，并在 evidence 里给出依据的那几行（src:…#L…）。",
   write: true,
   schema: z.object({
     verdicts: z.array(
       z.object({
         item_id: z.string(),
-        verdict: z.enum(["done", "cancelled", "keep"]),
+        verdict: z.enum(["done", "cancelled", "keep", "later"]),
         reason: z.string().describe("一句话：本人做了什么、说了什么，所以判断为…"),
         evidence: refs,
       }),
@@ -3173,17 +3224,26 @@ def({
         const item = requireItem(ctx.app, v.item_id, ctx.userId ?? OWNER, "write");
         inScope(ctx, item.spaceId, "事项");
         if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能修改他人的事项");
-        if (v.verdict === "keep") {
-          out.push(`${item.id} 保持打开`);
-          continue;
-        }
         if (["done", "cancelled", "expired"].includes(item.status)) {
           out.push(`${item.id} 已经是 ${item.status}，跳过`);
           continue;
         }
         const evidence = (v.evidence ?? []).filter((r) => r.startsWith("src:") || r.startsWith("msg:"));
         validateItemRefs(ctx.app, evidence, ctx.userId ?? OWNER, ctx.spaces);
-        upsertItem(ctx.app, item.id, { status: v.verdict, note: `${v.verdict === "done" ? "推断已处理" : "推断不再需要"}：${v.reason.trim().replace(/[。.!！\s]+$/, "")}。不对的话在事项页恢复。`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
+        const reason = v.reason.trim().replace(/[。.!！\s]+$/, "");
+        if (v.verdict === "keep") {
+          // New evidence is progress: its period starts again. Without any, nothing changes (it expires as scheduled).
+          if (evidence.length) upsertItem(ctx.app, item.id, { note: `还有后续：${reason}`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
+          out.push(`${item.id} 保持打开${evidence.length ? "（记了一条新进展）" : ""}`);
+          continue;
+        }
+        if (v.verdict === "later") {
+          if (item.status === "candidate") { out.push(`${item.id} 是助手自己跟着的事，不用放着：没有动静会自己放下`); continue; }
+          if (item.status !== "snoozed") upsertItem(ctx.app, item.id, { status: "snoozed", note: `先放着以后再说：${reason}。不提醒；很久没有新进展才会过期，事项页上随时能拿回来。` }, ctx.actor, ctx.runId ?? undefined);
+          out.push(`${item.id} → 先放着`);
+          continue;
+        }
+        upsertItem(ctx.app, item.id, { status: v.verdict, note: `${v.verdict === "done" ? "推断已处理" : "推断不再需要"}：${reason}。不对的话在事项页恢复。`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
         out.push(`${item.id} → ${v.verdict}`);
       } catch (e) {
         out.push(`${v.item_id} 失败：${(e as Error).message}`);
@@ -3195,7 +3255,7 @@ def({
 
 def({
   name: "read_item",
-  description: "读取一件事项的全貌：完整字段、当前来源、全部时间线、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）。纠正前先读。跨空间发现仍只读。",
+  description: "读取一件事项的全貌：完整字段、当前来源、全部时间线、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
   schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id") }),
   handler: async (ctx, a) => {
     const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
@@ -3213,7 +3273,9 @@ def({
     const parent = item.parentId ? one<{ id: string; title: string; kind: string; status: string }>(ctx.app.db, "select id, title, kind, status from items where id = ? and (? is null or space_id in (select value from json_each(?)))", item.parentId, readable && JSON.stringify(readable), readable && JSON.stringify(readable)) ?? null : null;
     const children = all<{ id: string; title: string; kind: string; status: string; due_at: string | null }>(ctx.app.db, "select id, title, kind, status, due_at from items where parent_id = ? and (? is null or space_id in (select value from json_each(?))) order by created_at", item.id, readable && JSON.stringify(readable), readable && JSON.stringify(readable)).map((c) => ({ id: c.id, title: c.title, kind: c.kind, status: c.status, dueAt: c.due_at }));
     const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
-    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? (await import("../flows/engine.ts")).flowView(ctx.app, item.id) : null, events: itemEvents(ctx.app, item.id), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+    // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
+    const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("./owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
+    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? (await import("../flows/engine.ts")).flowView(ctx.app, item.id) : null, events: itemEvents(ctx.app, item.id), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
   },
 });
 def({
@@ -3277,29 +3339,34 @@ def({
   },
 });
 
-// Cross-space discoveries are proposals, never authority to mutate the destination.
+// A cross-space discovery never gets to change the destination item itself: the host puts the note
+// and its checked references on the item's timeline, nothing else (items/update-proposals.ts).
 def({
   name: "propose_item_update",
-  description: "发现只读空间已有同一事项时，路由本次进展给主助手复核；不创建重复事项，不修改目标。相同事项/来源/说明重试复用提案。",
+  description: "发现只读空间已有同一事项时，把这次的进展交给宿主：本人的事项还开着就记到它的时间线上（带来源，注明是哪个空间的整理记的），事项本身的状态和字段不变；已经结束的不并入；成员的事项仍作为提案等复核。不创建重复事项。相同事项/来源/说明重试不重复记。",
   write: true,
   schema: z.object({ item_id: z.string(), note: z.string().trim().min(1), source_refs: z.array(z.string()).min(1) }),
-  handler: (ctx, a) => {
+  handler: async (ctx, a) => {
     const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
     const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
     if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
     writeSpace(ctx);
     validateItemRefs(ctx.app, a.source_refs, ctx.userId ?? OWNER, ctx.spaces);
     const sourceRefs = JSON.stringify([...new Set(a.source_refs)].sort());
-    const old = one<{ id: string }>(ctx.app.db, "select id from item_update_proposals where item_id=? and user_id=? and note=? and source_refs=? and status='pending'", item.id, ctx.userId ?? OWNER, a.note, sourceRefs);
-    if (old) return `已有待复核提案 ${old.id}，目标 ${item.id}（${item.spaceId}）；未修改事项`;
+    const old = one<{ id: string; status: string }>(ctx.app.db, "select id, status from item_update_proposals where item_id=? and user_id=? and note=? and source_refs=? and status in ('pending','apply')", item.id, ctx.userId ?? OWNER, a.note, sourceRefs);
+    if (old) return `这条进展已经交过（${old.id}），目标 ${item.id}（${item.spaceId}），不重复记`;
     const id = newId("ip");
     run(ctx.app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,run_id,note,source_refs,created_at) values(?,?,?,?,?,?,?,?)", id, item.id, ctx.userId ?? OWNER, ctx.spaceId, ctx.runId, a.note, sourceRefs, now());
-    return `已路由提案 ${id} 到 ${item.id}（${item.spaceId}），主助手用 list_item_proposals / resolve_item_proposal 复核；未修改事项`;
+    const { settleItemUpdate } = await import("../items/update-proposals.ts");
+    const settled = settleItemUpdate(ctx.app, id);
+    if (settled === "apply") return `已把这条进展记到 ${item.id}（${item.spaceId}）的时间线上（${id}）；事项的状态和字段没有动`;
+    if (settled === "reject") return `${item.id} 已经结束，这条进展没有并入（${id}）。确实又有本人要亲自做的事，按新建事项的要求另建，不要挂到别的旧事项上`;
+    return `已路由提案 ${id} 到 ${item.id}（${item.spaceId}），用 list_item_proposals / resolve_item_proposal 复核；未修改事项`;
   },
 });
 def({
   name: "list_item_proposals",
-  description: "主助手查看跨空间事项进展提案，读来源后决定应用或驳回。",
+  description: "查看还没处理的跨空间事项进展提案，读来源后决定应用或驳回（本人事项的进展宿主会直接并入，这里通常只有成员的）。",
   schema: z.object({}),
   handler: (ctx) => {
     const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
@@ -3750,6 +3817,25 @@ def({
 });
 
 def({
+  name: "mention_result",
+  description:
+    "只在处理“有人找你”的运行里可用：把结果交给本人（宿主做成飞书卡片：标题是“谁在哪儿找你：point”，正文是 body，带“打开原消息”）。要本人拍板时带 decide，选项会做成按钮，本人点了你接着做。交出来的就是给本人看的成稿，写法见角色说明“有人找你：交给本人的提醒”。没有要告诉本人的用 stay_quiet，不交这个。",
+  schema: z.object({
+    point: z.string().trim().min(1).max(40).describe("标题里的一句话要点：结论，或要本人做的事。二十字左右，不带对方名字和群名（宿主会加），不带引用和链接"),
+    body: z.string().trim().min(1).max(4000).describe("给本人看的成稿：先结论，再用一小段连贯的话讲来龙去脉，引用贴在对应的话后面；不写内部流程，不出现事项 id、运行 id，不放原消息链接"),
+    decide: z.object({
+      question: z.string().trim().min(1).max(120).describe("要本人定的问题，一句话"),
+      options: z.array(z.object({
+        label: z.string().trim().min(1).max(20).describe("按钮上的字，如“现在加”“先不加”"),
+        then: z.string().trim().max(300).optional().describe("本人选了以后你接着做什么；不用你再做就不写"),
+      })).min(2).max(4).describe("两到四个本人会选的做法，推荐的放第一个"),
+    }).optional().describe("要本人拍板才能往下走时带上"),
+    later: z.boolean().optional().describe("本人不用现在知道、也没有要他做的（一个进展、一句知会）：true，进当天的汇总，不单独推"),
+  }),
+  handler: async (ctx, a) => (await import("../mentions/mentions.ts")).submitMentionResult(ctx.app, ctx.runId, a),
+});
+
+def({
   name: "lark_react",
   description: "给一条飞书消息加表情回应（表示收到/处理中/完成）。常用：OnIt（处理中）、DONE、OK、THUMBSUP、Get、CheckMark、CrossMark。",
   write: true,
@@ -4000,7 +4086,7 @@ def({
   name: "metric_define",
   description:
     "定义或修改一个指标：本人工作上要看的数据（某个功能的埋点事件量、上线后的报错数和使用量、旧平台和新平台的对比……）。写清它回答本人的什么问题（why）、来自观测计划的哪一节（plan_ref）、在哪个系统、用哪个技能或命令怎么查（query，后台按它取数），关联到事项（item）或关注（context），采集频率（schedule），什么变化要告诉本人（threshold 相对变化、direction 哪个方向是好），网页上怎么画（view）。同名的指标会被更新。只读系统的查法，不写会改动线上的操作。" +
-    "不是本人这一轮亲口要的（后台、观测计划、看线的运行）新建的指标是提议：照样按时取数，变化不通知，等本人在数据页留下、改或不要；本人不要过的不能再提。少而准：只提本人真会问的问题对应的数。本人在对话里说留下某个提议传 status=active，说不要传 dropped。",
+    "不是本人这一轮亲口要的（后台、观测计划的运行）新建的指标是提议：照样按时取数，变化不通知，放在数据页，不会去问本人；本人不要过的不能再提。提议的门槛：必须是会反复出现在业务汇报里的业务或产品数字，有持续更新的数据来源（所以要写 schedule；观测计划里等上线后才有数的可以先不写，但要带 plan_ref），和所属事项或工作线的目标直接相关。单件事的完成进度计数（还剩几条没做）、一次性试验或验收里量出来的值不是指标，记到事项的进展或工作文件里。不合门槛的宿主会拒掉或事后收掉。本人在对话里说留下某个提议传 status=active，说不要传 dropped。",
   write: true,
   schema: z.object({
     id: z.string().optional().describe("要改的指标 id（m…）；新建不传"),
@@ -4037,6 +4123,12 @@ def({
     const by = ownTurn(ctx) ? ("owner" as const) : ("agent" as const);
     const prev = getMetric(ctx.app, a.id ?? a.name);
     if (prev) inScope(ctx, prev.spaceId, "指标");
+    // A new proposal is held against the bar before it is made (data/metrics.ts METRIC_BAR).
+    if (!prev && by === "agent" && ((a.schedule && a.schedule !== "none") || a.plan_ref)) {
+      const { judgeMetricProposal, METRIC_BAR } = await import("../data/metrics.ts");
+      const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? "", schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
+      if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
+    }
     const m = defineMetric(ctx.app, {
       id: a.id, name: a.name, why: a.why, planRef: a.plan_ref, description: a.description, unit: a.unit, source: a.source, query: a.query,
       providerId: a.providerId, providerQuery: a.providerQuery,
@@ -4046,7 +4138,7 @@ def({
     const taking = `采集：${m.schedule}${m.schedule === "none" ? "" : "，后台到时间按查法取数"}。现在就有数的用 metric_record 记下。`;
     if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
     const lessons = metricLessons(ctx.app, { spaces: ctx.spaces });
-    return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：等本人在数据页留下、改或不要；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;
+    return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：放在数据页，本人想看时留下、改或不要，不会去问他；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;
   },
 });
 
@@ -4101,6 +4193,7 @@ def({
     "交一个「关注」整理好的经验（只给 listen-coach 用）：按场景写，每个场景写什么时候算、要不要回、查什么、怎么回、回完怎么跟、别怎样，列出依据的案例 id；整份替换旧的经验。说明本身该改时在 brief 里交完整的新说明，宿主发给本人确认。",
   write: true,
   schema: z.object({
+    change_effect: changeWords.change_effect,
     change_reason: changeWords.change_reason,
     scenes: z
       .array(
@@ -4445,7 +4538,7 @@ def({
     const { rule: saved, confirmation } = saveRuleWithConfirmation(ctx.app, {
       ...input, id: a.id, name: a.name ?? (input.name as string), enabled: a.enabled ?? current?.enabled ?? false,
     } as never, ctx.userId ?? OWNER, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation });
-    noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, { ...a, change_reason: a.change_reason ?? a.description });
+    noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
     const summary = `已${current ? "更新" : "建好"}规则 ${saved.id}「${saved.name}」${saved.enabled ? "（已启用）" : "（未启用）"}：条件 ${describe(saved.conditions)}；判断 ${saved.judge}；动作 ${saved.actions.map((x) => x.type + ("spec" in x && x.spec ? `:${x.spec}` : "")).join("、")}。链接：#/rules?id=${saved.id}`;
     const confirmationNote = ownerConversation
       ? "回复送达后，本会话会展示启用确认卡片，主人可直接点击启用。"
@@ -4743,11 +4836,16 @@ def({
     text: z.string().trim().min(1).max(1500).describe("第一行给提问的人一句结论（四十字以内），必要时另起最多三条以 - 开头的短要点，只写怎么办、找谁、去哪看。owner 第一行写要本人定的问题，要点写可选做法和倾向。原因链路、历史背景、排查过程和引用放 evidence"),
     evidence: z.string().trim().max(1000).optional().describe("依据：预查或原文引用、原因链路、历史背景、排查过程"),
     next: z.string().trim().max(600).optional().describe("escalate：接下来要查什么"),
+    point: z.string().trim().max(40).optional().describe("任务是“有人找本人”时：提醒标题里的一句话要点（对方要本人做什么，或结论），不带对方名字、引用和链接"),
+    options: z.array(z.object({
+      label: z.string().trim().min(1).max(20).describe("按钮上的字，如“现在加”“先不加”"),
+      then: z.string().trim().max(300).optional().describe("本人选了以后助手接着做什么；不用再做就不写"),
+    })).max(4).optional().describe("owner 且任务是“有人找本人”时：给本人选的两到四个做法，推荐的放第一个，会做成卡片按钮"),
   }),
   handler: async (ctx, a) => {
     const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
     if (!r || r.kind !== "first-look") throw new HttpError(409, "只有“帮你回复”的运行用这个工具交结果");
-    setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}) } });
+    setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}), ...(a.point ? { point: a.point } : {}), ...(a.outcome === "owner" && a.options?.length ? { options: a.options } : {}) } });
     return "已交。用一句很短的话结束这一轮。";
   },
 });
@@ -4893,7 +4991,7 @@ def({
 
 def({
   name: "notify",
-  description: "通知本人（站内 + 已绑定的机器人；为成员做的规则里 act_as 换成成员后，发给这位成员）。只用于需要本人知道或决定的变化，不要发送“无变化”。",
+  description: "通知本人（站内 + 已绑定的机器人；为成员做的规则里 act_as 换成成员后，发给这位成员）。只用于需要本人知道或决定的变化，不要发送“无变化”。标题和正文是写给人看的：提到事项、规则、关注、运行时写它的名字，不写 id；要能点开就写成 `[名字](#/items/<id>)` 这样带名字的链接。",
   write: true,
   schema: z.object({
     title: z.string(),
@@ -4907,7 +5005,11 @@ def({
     replaces: z.string().optional().describe("之前一条通知的 id（发通知时返回的 n…）：这条是它的新状态（授权已完成、等待已结束），飞书里直接改那张卡片，不另发；原通知标为已读"),
     tone: z.enum(["warning", "done"]).optional().describe("warning：要本人去做的事（授权、登录、审批），飞书卡片是橙色；done：那件事已经办好（配合 replaces 更新原卡片），卡片变绿色（更新一张 warning 卡片时不传也按 done；还在等就再传 warning）。普通通知不传"),
   }),
-  handler: (ctx, a) => {
+  handler: async (ctx, a) => {
+    // A 有人找你 handling tells the owner through its hand-in (mention_result): a notify it calls all the same
+    // is taken as that, so the reminder goes out once, on the handling's card (mentions.ts notifyAsResult).
+    const handedIn = (await import("../mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
+    if (handedIn) return handedIn;
     // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
     const to = actingFor(ctx) ?? ctx.userId ?? OWNER;
     if (a.entity_id) {
@@ -4917,25 +5019,38 @@ def({
       const event = a.event_id === undefined ? itemEvents(ctx.app, item.id).at(-1) : itemEvents(ctx.app, item.id).find((e) => e.id === a.event_id);
       validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
     } else validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
+    const from = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (flows/stage-notice.ts).
+    const stage = ctx.actor === "agent" && from ? stageNotice(ctx.app, from, { entityId: a.entity_id, urgency: a.urgency, tone: a.tone, replaces: a.replaces, link: a.link, userId: to }) : null;
+    const urgency = stage ? stage.urgency : a.urgency;
+    const replaces = stage ? stage.replaces : a.replaces;
+    const agent = ctx.actor === "agent";
+    // Written for a person: an item, rule, run or watch goes by its name, not by the id the agent knows it by;
+    // what an agent left of ids nobody can open is dropped.
+    const title = nameIds(ctx.app, a.title, to, { links: false });
+    const body = nameIds(ctx.app, a.body, to);
     const n = notify(ctx.app, {
-      title: a.title,
-      body: a.body,
-      link: a.link ?? (ctx.runId ? `#/runs/${ctx.runId}` : null),
+      title: agent ? withoutBareIds(ctx.app, title) || title : title,
+      body: agent ? withoutBareIds(ctx.app, body) : body,
+      link: stage?.link ?? a.link ?? (ctx.runId ? `#/runs/${ctx.runId}` : null),
       entity: a.entity,
       entityId: a.entity_id,
       userId: to,
       sourceRefs: a.source_refs,
       eventId: a.event_id,
       runId: ctx.runId,
-      ...(ctx.actor === "agent" && ctx.runId && isBackgroundNotification(ctx.app, getRun(ctx.app, ctx.runId)) ? { agentInitiated: true } : {}),
-      replaces: a.replaces,
+      ...(ctx.actor === "agent" && from && isBackgroundNotification(ctx.app, from) ? { agentInitiated: true } : {}),
+      replaces,
       ...(a.tone ? { tone: a.tone } : {}),
-      ...(a.urgency ? { urgency: a.urgency } : {}),
+      // What the nightly tidy-up found is for the owner to know of in the morning, with the day's other news: never a push of its own.
+      ...(from?.kind === "dream" && urgency !== "urgent" ? { urgency: "later" as const } : urgency ? { urgency } : {}),
       // Pushing a matter on suggests; its card must not offer to close or cancel the matter.
-      ...(a.entity_id && ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.listenAssist') is not null", ctx.runId) ? { plain: true } : {}),
+      ...(stage || a.entity_id && ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.listenAssist') is not null", ctx.runId) ? { plain: true } : {}),
       // A handling of someone looking for the owner starts only after the owner had their time with the message (mentions/mentions.ts).
-      ...(ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
+      ...(stage || ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
     });
+    if (stage?.itemId) keepFlowCard(ctx.app, stage.itemId, n.id);
+    if (stage) return `${replaces ? `已更新这件事的卡片（新 id ${n.id}）` : `已记下（id ${n.id}）`}${urgency === "later" && !replaces ? "：阶段做完的结果不单独推，和别的进展一起在固定时点发给本人" : ""}`;
     return a.replaces ? `已更新通知 ${a.replaces}（新 id ${n.id}）` : `已通知（id ${n.id}；之后状态变了可传 replaces=${n.id} 更新这张卡片）`;
   },
 });
@@ -5858,8 +5973,9 @@ def({
     branch: z.string().optional().describe("要评审的分支名（本地或 origin 上的，如 feature/refund）。复审时不用写"),
     branches: z.record(z.string(), z.string()).optional().describe("几个仓库的分支名不同时，按仓库空间 id 分别写"),
     base: z.string().optional().describe("对照的基线分支，默认 origin 的默认分支（main / master）"),
-    task: z.string().optional().describe("需求说明和评审要求：需求要解决什么、验收标准、相关文档或讨论（带 src: 引用），本人特别关心的点；写得越具体，业务评审越有依据"),
-    title: z.string().max(80).optional(),
+    task: z.string().optional().describe("需求说明和评审要求：需求要解决什么、验收标准、相关文档或讨论（带 src: 引用），本人特别关心的点；合并请求、工单有链接的把链接也写上；写得越具体，业务评审越有依据"),
+    title: z.string().max(80).optional().describe("这次评审叫什么：写改动是做什么的（如“评审：退款支持部分退款”），本人在通知里靠它认出是哪件事；不要只写合并请求编号或分支名"),
+    author: z.enum(["me", "others"]).optional().describe("分支是谁写的。others：别人请本人评审的改动——评审只出结论，不问本人要不要按评审修改，也不会在这条分支上改代码；me：本人自己的分支，评审完会问要不要改。不传时按分支上提交的作者判断。复审沿用上一次的"),
     space: z.string().optional().describe("评审所属的空间（如项目空间），默认第一个仓库"),
     fetch: z.boolean().optional().describe("先从 origin 拉取分支和基线（默认是）"),
     review_tier: z.string().optional().describe("本人点名的评审档位（id 或名字，如“完整”）；不传按改动大小自动选"),
@@ -5903,6 +6019,7 @@ def({
     const r = createBranchReview(ctx.app, {
       space: a.space ? space(ctx, a.space) : undefined, repos: ids, branch, branches: a.branches, base: a.base, task: a.task, title: a.title, fetch: a.fetch,
       reviewTier: a.review_tier, reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id,
+      ...(a.author ? { othersWork: a.author === "others" } : {}),
     }, ctx.runId, ctx.userId ?? OWNER);
     // Someone else's design may be reviewed against several branches in turn: the latest review is its work.
     if (against) ds.setDesignWork(ctx.app, against.id, r.id);
@@ -6179,6 +6296,8 @@ async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Executi
     for (const id of a.later ?? []) setFindingDecision(ctx.app, r.id, id, "later", "", ctx.actor);
     for (const w of a.wontfix ?? []) setFindingDecision(ctx.app, r.id, w.id, "wontfix", w.reason, ctx.actor);
     if (!a.fix?.length && !a.task?.trim()) return `已记下：${(a.later ?? []).length} 个暂不改，${(a.wontfix ?? []).length} 个不改。没有要改的，没有开始修改。`;
+    const { othersReviewOf } = await import("./code.ts");
+    if (othersReviewOf(ctx.app, getRun(ctx.app, String(r.input.continueFrom ?? r.id)))) throw new HttpError(409, "这是对别人分支的评审，只出结论：问题告诉作者，由作者改，不在这条分支上动代码。本人明确说要自己接手改这条分支时，用 delegate_code 传 from_branch 另起一次交办。");
     const next = await startFix(ctx.app, r.id, { findingIds: a.fix ?? [], text: a.task, actor: ctx.actor, review, execution, reviewExecution, applyFirst: a.apply_first }, ctx.userId ?? OWNER);
     return `已开始修改，运行 ${next.id}（${next.title}）：改 ${(a.fix ?? []).length} 个问题${a.task?.trim() ? "和补充的要求" : ""}，暂不改 ${(a.later ?? []).length} 个，不改 ${(a.wontfix ?? []).length} 个。完成后会检查、评审并通知。`;
 }
@@ -7209,7 +7328,7 @@ def({
       follows: z.union([z.string(), z.number()]).optional().describe("按修改项推进的交办里，accept / defer 的问题是某个已完成修改项没改好或改出来的新问题时，填那一项（如 T5）"),
     })).max(300),
     verdict: z.enum(["approve", "revise", "escalate"]),
-    summary: z.string().min(1).max(2000).describe("一两句话：这一轮的结论（给本人看，不写问题编号）"),
+    summary: z.string().min(1).max(2000).describe("这一轮的结论，原样显示在给本人的卡片上：第一行一句话说结果（能不能合、还要不要再改，卡住的问题有几个）；最要紧的要点另起行，每行以“- ”开头、只写一句，最多 4 条；不写问题编号、代码和完整文件路径；提到合并请求、工单时，材料里有链接就写成 Markdown 链接"),
     change_request: z.string().max(12000).optional().describe("revise 时交给编码 Agent 的修改单：只列接受的问题，写清位置、问题、怎么改"),
     rerun: z.array(z.string()).optional().describe("revise 时下一轮需要重新评审的评审项名"),
     escalation: z.object({ summary: z.string().min(1).max(4000), options: z.array(z.string().min(1).max(40)).min(1).max(4) }).optional().describe("escalate 时：分歧点、各方依据、建议，以及给本人选的做法"),

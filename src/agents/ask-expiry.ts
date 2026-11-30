@@ -15,7 +15,10 @@ import { isAwaited, lapseAsk } from "./asks.ts";
  *
  * The host's own decision cards (a `handler`: review plans, a delegation's tasks…) are kept open while
  * their work goes on — it would ask again — and only lapse with their work; command approvals and a
- * delegation's task cards settle themselves (OWN_EXPIRY). sweepStaleAsks applies all of it to what is already in the
+ * delegation's task cards settle themselves (OWN_EXPIRY). The host's proposals that nothing waits on
+ * (PROPOSAL_ASKS: a 持续跟进 learned from one item, the day's next steps, a card of proposed lines) age out
+ * like anybody's question: unanswered means not now, and what they offered stays where it was (the step on
+ * its line, the proposal free to be made again). sweepStaleAsks applies all of it to what is already in the
  * database: at start (the first start after an upgrade clears what piled up) and with each heartbeat.
  */
 export const LAPSE_REASON = {
@@ -106,6 +109,8 @@ const CLOSED = new Set(["done", "cancelled", "expired"]);
  * delegation's task cards are set aside for the next delegation when it ends (code-loop.ts reconcileWaiting).
  */
 const OWN_EXPIRY = ["command-gate", "code-task"];
+/** Host cards that only propose: no work waits on them, so they lapse with age like a question nobody answered. */
+const PROPOSAL_ASKS = ["situation-teach", "situation-teach-edit", "line-next", "line-propose"];
 const ownExpiry = (handler: string | null) => !!handler && OWN_EXPIRY.includes(handler);
 
 /** Lapse the open asks of these runs (but not those that settle themselves, OWN_EXPIRY). */
@@ -169,7 +174,7 @@ export function sweepStaleAsks(app: App, at = Date.now()) {
       continue;
     }
     // The host's cards for work still going on stay: cancelled, they would only be asked again.
-    if (a.handler) continue;
+    if (a.handler && !PROPOSAL_ASKS.includes(a.handler)) continue;
     // 3. The owner said something else in its conversation after it was shown.
     if (a.conversation_id && a.shown_at && (a.kind === "question" || a.kind === "suggestion") && ownerSpokeAfter(app, a.conversation_id, a.user_id, a.shown_at)) {
       if (lapseAsk(app, a.id, LAPSE_REASON.message)) out.message++;

@@ -1795,12 +1795,21 @@ const ownerToken = createApiToken(app, "owner", "演示");
 }
 
 // ---- 今天 (items/today.ts): this morning's card, put together from all of the above ----------------
-// Last night's work-state proposed one line; the assistant made a second candidate; one item expired.
-const nightRun = createRun(app, { kind: "work-state", title: "整理近况" });
-setRunOutput(app, nightRun.id, { lineProposals: [{ key: "p0", name: "示例商城 · 售后时效看板", goal: "把退款从申请到到账的每一段时长做成看板，找出最慢的一段", items: [], sources: [] }] });
-run(app.db, "update runs set status = 'done' where id = ?", nightRun.id);
+// Last night's work-state put one line together by itself (on the work page under “助手自己归的”, not on the card);
+// the assistant follows a second thing on its own and brings one step it can do; one item expired.
+{
+  const { createLine } = await import("../src/items/lines.ts");
+  const { markTentative } = await import("../src/items/tentative.ts");
+  const own = await createLine(app, { name: "示例商城 · 售后时效看板", goal: "把退款从申请到到账的每一段时长做成看板，找出最慢的一段", spaceId: "shop" }, "owner", "agent");
+  markTentative(app, own.id);
+}
 const cand2 = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "回复小李：回放用哪个月的数据", priority: 3 }, "agent");
 run(app.db, "update items set status = 'candidate' where id = ?", cand2.id);
+{
+  const at = new Date().toISOString();
+  run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values('nx_cand2',?,?,?,?,'ask','open',null,?,?)", cand2.id,
+    "起草给小李的回复：回放用 10 月的数据", "小李周三问过，还没有人回", JSON.stringify(["ask:小李问回放用哪个月的数据，我起草一条“用 10 月的”给你看过再发，行吗？"]), at, at);
+}
 const stale = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "整理退款页的埋点清单", priority: 3 }, "user");
 upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没有新进展（待办的默认期限），最后一次进展在 11 月 3 日。有新进展会重新打开，也可以在事项页恢复。" }, "agent");
 // Last night's profile review proposed two changes for the assistant; the metrics proposed above wait too.
@@ -1808,6 +1817,40 @@ upsertItem(app, stale.id, { status: "expired", note: "自动过期：14 天没�
   const { createProposal } = await import("../src/agents/proposals.ts");
   createProposal(app, { target: "assistant", kind: "settings", title: "问退款单时能直接搜原件", reason: "最近三次问退款单，本人都补了一句“去对账单里查”", content: { add_tools: ["scan"] }, runId: null });
   createProposal(app, { target: "assistant", kind: "prompt", title: "回答退款金额前先对一遍分摊口径", reason: "两次把满减按整单比例算错，本人纠正过", content: { prompt: "回答退款金额前，先读《退款改造需求》里的分摊口径，再算。" }, runId: null });
+}
+// ---- 进化 (shot agents-evolution): a review's skill change in use, one of the chat's, a proposal a replay tried,
+// one taken back, a rule not to be reminded by. Made quietly: the notifications of other shots stay as they are.
+{
+  const { applyReviewSkill, createProposal } = await import("../src/agents/proposals.ts");
+  const { beforeBehavior, noteBehavior } = await import("../src/agents/behavior-changes.ts");
+  const { actOnEvolution } = await import("../src/agents/evolution.ts");
+  const { saveSkill } = await import("../src/agents/specs.ts");
+  const { addIgnoreRule } = await import("../src/core/notify-lessons.ts");
+  const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
+  const ago = (id: string | null | undefined, days: number, table = "asks") => { if (id) run(app.db, `update ${table} set created_at = ? where id = ?`, new Date(Date.now() - days * 86400_000).toISOString(), id); };
+  const review = actor("profile-review", "复盘 reviewer", { target: "reviewer" });
+  run(app.db, "update runs set status = 'done' where id = ?", review.runId);
+  const r1 = applyReviewSkill(review, { target: "reviewer", title: "退款改动的评审清单", reason: "两次评审漏了分摊口径", content: { name: "refund-review", description: "评审退款相关改动时的检查清单", body: "## 什么时候用\n\n改动碰到退款金额、分摊或对账时。\n\n## 检查\n\n1. 分摊口径和《退款改造需求》一致\n2. 部分发货只退已发货的行\n3. 对账单的金额能和订单对上" },
+    effect: "评审退款相关的改动时，先按清单查三处：分摊口径、部分发货、对账金额。", why: "最近两次评审漏了分摊口径，是你后来指出来的" }, { quiet: true });
+  ago(r1.askId, 1);
+  saveSkill(app, { name: "weekly-report", description: "写周报", body: "按时间顺序列本周做了什么。" }, "user");
+  const chat = actor("ask", "和助手的对话");
+  const skill = { kind: "skill", id: "weekly-report" } as const;
+  const before = beforeBehavior(chat, skill);
+  saveSkill(app, { name: "weekly-report", description: "写周报", body: "先写三句结论，再按事项列进展和卡点。" }, "agent");
+  ago(noteBehavior(chat, skill, "weekly-report", before, { change_effect: "以前按时间顺序罗列 → 现在先写三句结论，再按事项列进展和卡点。", change_reason: "你说周报要先看结论" }, [], { quiet: true }), 3);
+  const r2 = applyReviewSkill(actor("profile-review", "复盘 wiki-writer", { target: "wiki-writer" }), { target: "wiki-writer", title: "流程页先画时序再写文字", reason: "一次流程页被改写", content: { name: "flow-page-first", description: "写流程类页面的顺序", body: "先画时序图，再按图写文字。" },
+    effect: "写流程类页面时先画时序图，再按图写文字。", why: "有一页流程你重写过" }, { quiet: true });
+  ago(r2.askId, 5);
+  if (r2.askId) await actOnEvolution(app, `change:${r2.askId}`, "undo");
+  const tried = createProposal(app, { target: "assistant", kind: "skill", title: "回答到账时间前先查渠道", reason: "三次被纠正：微信和银行卡的到账时间不一样", content: { name: "refund-eta", description: "回答退款多久到账", body: "先看退款渠道，再给对应的到账时间。" }, runId: actor("ask", "和助手的对话").runId });
+  ago(tried, 2, "profile_proposals");
+  for (const [verdict, question, reason] of [["win", "退款到银行卡要几天到账", "加上以后先分了渠道，给的时间对"], ["win", "微信退款多久到", "加上以后引了《退款改造需求》的到账说明"]] as const) {
+    const id = `rp_demo_${question.length}`;
+    run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", id, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question }), new Date().toISOString(), chat.runId, "done", verdict, JSON.stringify({ reason }), new Date(Date.now() - 86400_000).toISOString());
+    run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", `fx_demo_${question.length}`, id, "skill", `proposal:${tried}`, "helped", "加上技能后答得更好", "applied", new Date(Date.now() - 86400_000).toISOString());
+  }
+  addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
 }
 // ---- AI rules and groups (shot settings-ai-rules): the backends' models as last detected, the groups
 // the rules name, three categories with rules (one from a sentence the owner said), a role whose own
@@ -2097,6 +2140,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "rules", path: `/rules?id=${rule.id}` },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
+  { name: "agents-evolution", path: "/agents?tab=evolution", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
   { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.waitForTimeout(400); await p.locator(".be.open").scrollIntoViewIfNeeded(); } },
   { name: "ai-network-conditions-mobile", path: "/settings?tab=agents&focus=network-conditions", width: 390, before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.locator(".be.open").getByRole("button", { name: "编辑", exact: true }).click(); await p.locator(".net-editor").scrollIntoViewIfNeeded(); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("网络条件表单横向溢出"); } },
   // 设置 → 安全: the rules in the order they apply (two from a pack), the packs below, one with a newer version.

@@ -28,6 +28,8 @@ export function registerPluginChannel(app: App, p: LoadedPlugin, def: PluginChan
     if (chatId) await send({ chatId, topicId: thread.settings.lastTopicId ?? topicId }, text);
   });
   const undoSink = addNotificationSink(async (n) => {
+    // In-app only (it reaches a sink only as the newer state of a card, and there is no card to edit here).
+    if (n.urgency === "silent") return;
     const to = (n.userId === OWNER ? owner() : "") || identitiesOf(app, n.userId).find((i) => i.channel === id)?.external_id;
     if (to) await send({ chatId: to }, `${n.title}\n${n.body}`);
   });

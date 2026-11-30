@@ -150,8 +150,9 @@ describe("runs that know about each other and about the owner", async () => {
     writeFileSync(w, "");
     expect((await waitForRun(app, r.id)).status).toBe("done");
     expect(lines(prompts).some((p) => String(p).includes("# 发出前复核") && String(p).includes("回复了触发你的消息"))).toBe(true);
-    const n = one<{ title: string }>(app.db, "select title from notifications where json_extract(context, '$.runId') = ?", r.id);
-    expect(n?.title).toContain("复核后的结论");
+    // The title is the host's (who, where, the triage's point); the answer after the check is the text.
+    const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications where json_extract(context, '$.runId') = ?", r.id);
+    expect(n?.body).toContain("复核后的结论");
 
     app.config.agents.default = "aware-quiet";
     const w2 = gate();

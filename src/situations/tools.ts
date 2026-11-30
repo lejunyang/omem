@@ -22,7 +22,8 @@ export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(
 export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
 export const updateSituationArgs = z.object({ mode: z.enum(["lead", "assist"]).optional(), current: z.string().trim().min(1).max(300).optional(), extend_minutes: z.number().int().min(1).max(MAX_EXTENSION_MINUTES).optional(), summary: z.string().trim().min(1).max(3000).optional().describe("结束这一次并写小结"),
   chat: z.string().trim().min(1).max(100).optional().describe("确认是这一次对应的群后，填 chat_id 绑定或换群；不发消息") });
-export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z.string(), steps: z.array(z.string().trim().min(1).max(100)).min(3).max(6), until: z.string().trim().min(1).max(100) });
+export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z.string(), steps: z.array(z.string().trim().min(1).max(100)).min(3).max(6), until: z.string().trim().min(1).max(100),
+  gist: z.string().trim().min(2).max(40).describe("十来个字概括这几步是在干什么（“按日志查清入口为什么没下发”），给本人看的大白话，不带 id 和内部代号") });
 
 function ownerConversation(ctx: ToolContext, ownerTurn: boolean) {
   if (!ctx.runId || !ownerTurn || ctx.spec || (ctx.role && ctx.role !== "assistant") || ctx.peer || runUser(ctx.app, ctx.runId) !== OWNER || (ctx.userId ?? OWNER) !== OWNER)

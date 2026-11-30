@@ -53,7 +53,7 @@ it("通知撤回添加的写接口后，新开同名回放仍会提交，但重�
   const notice = await f.update();
   await f.approve();
   expect(await f.replay()).toMatchObject({ decision: 'allow', reason: 'rule' });
-  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 0 });
   expect(getAsk(f.app, notice.id).result).toBe('本人撤回了这次改动。');
   expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(prior);
   expect(currentRules(f.app)).toEqual([]);
@@ -78,7 +78,7 @@ it.each([
     inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
   const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
   const notice = f.notice();
-  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 0 });
   expect(readFileSync(file)).toEqual(prior);
   expect(getAsk(f.app, notice.id)).toMatchObject({ status: 'answered', result: '本人撤回了这次改动。' });
   expect(currentRules(f.app)).toEqual([]);
@@ -97,9 +97,10 @@ it.each(['skill', 'steps'])("撤回创建的 %s 时，清理技能授权和未�
   await f.update({ ...f.data, steps: [...f.data.steps, { id: 'logout', sourceStep: 3, action: 'fill', locator: { css: '#login' }, value: '{{secret}}' }],
     inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
   const freshNotice = f.notice();
-  expect(freshNotice.id).not.toBe(notice.id);
+  // The notice still waits for its time of day: it takes the second write too.
+  expect(freshNotice.id).toBe(notice.id);
   const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
-  await answerAsk(f.app, freshNotice.id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, freshNotice.id, { by: 'owner', choice: 0 });
   expect(currentRules(f.app)).toEqual([]);
   expect(getAsk(f.app, pending.id).status).toBe('cancelled');
   if (mode === 'skill') expect(findSkill(f.app, f.name)).toBeNull();
@@ -114,12 +115,12 @@ it("撤回后保留旧清单有效授权，取消新清单确认，并为恢复�
   const notice = await f.update({ ...f.data, steps: [...f.data.steps, { id: 'logout', sourceStep: 3, action: 'fill', locator: { css: '#login' }, value: '{{secret}}' }],
     inputs: [...f.data.inputs, { name: 'secret', label: '受保护输入' }], writes: [...f.data.writes, { method: 'DELETE', host: f.site, pathRegex: '^/sessions/[^/]+$' }] });
   const pending = listAsks(f.app, { status: 'pending' }).find(a => a.handler === 'browser-skill-writes')!;
-  await answerAsk(f.app, notice.id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, notice.id, { by: 'owner', choice: 0 });
   expect(currentRules(f.app)).toEqual([approved]);
   expect(getAsk(f.app, pending.id).status).toBe('cancelled');
   const removed = await f.update({ ...f.data, writes: [] });
   expect(currentRules(f.app)).toEqual([]);
-  await answerAsk(f.app, removed.id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, removed.id, { by: 'owner', choice: 0 });
   expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(f.data);
   expect(currentRules(f.app)).toEqual([]);
   expect(listAsks(f.app, { status: 'pending' }).filter(a => a.handler === 'browser-skill-writes')).toHaveLength(1);
@@ -132,7 +133,7 @@ it("只撤回正文不重发已经暂不批准的同一接口清单", async () =
   await answerAsk(f.app, checklist.id, { by: 'owner', choice: 1 });
   const edited = await callTool(f.ctx, 'save_skill', { name: f.name, description: '保存订单', body: '先核对再填写并保存', attach: false });
   expect(edited.isError, edited.text).toBe(false);
-  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 0 });
   expect(listAsks(f.app).filter(a => a.handler === 'browser-skill-writes').map(a => a.id)).toEqual([checklist.id]);
   expect(JSON.parse(readSkillFile(f.app, f.name, BROWSER_STEPS_FILE))).toEqual(f.data);
   expect(currentRules(f.app)).toEqual([]);
@@ -149,7 +150,7 @@ it("只撤回正文保留逐次记住的未列清单请求授权", async () => {
   expect(before).toMatchObject([{ id: expect.stringMatching(/^browser\//), scope: { skill: f.name } }]);
   const edited = await callTool(f.ctx, 'save_skill', { name: f.name, description: '保存订单', body: '先核对再填写并保存', attach: false });
   expect(edited.isError, edited.text).toBe(false);
-  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 1 });
+  await answerAsk(f.app, f.notice().id, { by: 'owner', choice: 0 });
   expect(currentRules(f.app)).toEqual(before);
   expect(await gateOperation(f.app, f.ctx, { kind: 'http', source: 'browser', method: 'POST', url: `https://${f.site}/orders/8812/save` },
     { browser: { browserId: 'desk', present: false, skill: f.name, requestKey: 'after-body-undo', expiresAt: Date.now() + 60_000 } })).toMatchObject({ decision: 'allow', reason: 'rule' });

@@ -4,6 +4,7 @@ import { createRun, getRun } from "../src/agents/runs.ts";
 import { configSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkClient } from "../src/channels/lark-send.ts";
 import "../src/channels/lark-mentions.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
@@ -217,17 +218,55 @@ describe("有人找你 answering a private chat through Doubao", () => {
     expect(doubao.made).toBe(1);
   });
 
-  it("draft: the owner's click returns at once; the result comes as a reminder", async () => {
+  it("draft: the owner's click returns at once; the result comes back onto the card they clicked, not as another message", async () => {
     const app = setup();
     viaDoubao(app);
-    const id = handling(app, "draft");
-    const card = await decideMentionReply(app, { runId: id, text: "周四可以上线。" }, true, "周四下午可以上线。", "本人");
-    expect(JSON.stringify(card)).toContain("正在经豆包发送");
-    for (let i = 0; i < 50 && !one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", id); i++) await new Promise((r) => setTimeout(r, 20));
-    const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications where json_extract(context, '$.runId') = ?", id)!;
-    expect(n.title).toBe("已回复 小王");
-    expect(n.body).toContain("周四下午可以上线。");
-    expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "doubao", by: "owner", ok: true });
-    expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and actor = 'owner'")).toBeTruthy();
+    const patched: { id: string; content: string }[] = [];
+    setLarkClient({ im: { message: { patch: async (a: { path: { message_id: string }; data: { content: string } }) => { patched.push({ id: a.path.message_id, content: a.data.content }); return { code: 0, data: {} }; } } } } as never);
+    try {
+      const id = handling(app, "draft");
+      const card = await decideMentionReply(app, { runId: id, text: "周四可以上线。" }, true, "周四下午可以上线。", "本人", null, { messageId: "om_card1" });
+      expect(JSON.stringify(card)).toContain("正在经豆包发送");
+      for (let i = 0; i < 100 && !patched.length; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(patched[0].id).toBe("om_card1");
+      expect(patched[0].content).toContain("已回复");
+      expect(patched[0].content).toContain("已在私聊里核对");
+      expect(patched[0].content).toContain("周四下午可以上线。");
+      expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "doubao", by: "owner", ok: true });
+      expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and actor = 'owner'")).toBeTruthy();
+      // Sent and checked: the card says so, nothing else is sent.
+      expect(one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", id)).toBeFalsy();
+
+      // Doubao says sent but the chat cannot be read: the card says 未核对, and the owner is told what to look at.
+      chat = null;
+      const id2 = handling(app, "draft");
+      await decideMentionReply(app, { runId: id2, text: "周五可以。" }, true, null, "本人", null, { messageId: "om_card2" });
+      for (let i = 0; i < 100 && patched.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(patched[1].content).toContain("未核对");
+      const n2 = one<{ title: string; body: string }>(app.db, "select title, body from notifications where json_extract(context, '$.runId') = ?", id2)!;
+      expect(n2.title).toBe("回复 小王 已发出，但没能核对");
+      expect(n2.body).toContain("请打开和 小王 的私聊看一眼");
+
+      // Not sent: the card says so, and the owner is told it is theirs to answer.
+      chat = [];
+      doubao.answer = "OMEM_SEND_RESULT: FAILED 没有发消息的权限";
+      const id3 = handling(app, "draft");
+      await decideMentionReply(app, { runId: id3, text: "周六可以。" }, true, null, "本人", null, { messageId: "om_card3" });
+      for (let i = 0; i < 100 && patched.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(patched[2].content).toContain("没有发出");
+      const n3 = all<{ title: string; body: string }>(app.db, "select title, body from notifications where json_extract(context, '$.runId') = ?", id3);
+      expect(n3).toHaveLength(1);
+      expect(n3[0].title).toBe("回复 小王 没有成功");
+      expect(n3[0].body).toContain("请你自己在和 小王 的私聊里回");
+
+      // The card cannot be changed (clicked somewhere without one): a clean success is said once, apart.
+      doubao.answer = "OMEM_SEND_RESULT: OK";
+      const id4 = handling(app, "draft");
+      await decideMentionReply(app, { runId: id4, text: "周日可以。" }, true, null, "本人");
+      for (let i = 0; i < 100 && !one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", id4); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(one<{ title: string }>(app.db, "select title from notifications where json_extract(context, '$.runId') = ?", id4)!.title).toBe("已回复 小王");
+    } finally {
+      setLarkClient(null);
+    }
   });
 });

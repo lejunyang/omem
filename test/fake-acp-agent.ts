@@ -366,7 +366,8 @@ new AgentSideConnection(
           const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
           // The page's checker (src/wiki/verify.ts). FAKE_WIKI_CHECK_FILE holds how it judges: pass (default),
           // once (one finding in the first round, none after), always (a finding every round), unsure (the first round finds
-          // something nobody is sure of: it should leave the page and become a question for the owner).
+          // something nobody is sure of: it should leave the page and become one of its open questions), nothing (it ends
+          // without a conclusion), nothing-once (the same, until it is told so and asked again), fresh (a new finding each round).
           const control = (env: string, fallback: string) => (process.env[env] && existsSync(process.env[env]!) ? readFileSync(process.env[env]!, "utf8").trim() : fallback);
           if (names.includes("submit_level_check") && prompt.includes("定级抽检：")) {
             const mode = control("FAKE_WIKI_CHECK_FILE", "pass");
@@ -379,12 +380,12 @@ new AgentSideConnection(
           }
           if (names.includes("submit_page_check")) {
             const mode = control("FAKE_WIKI_CHECK_FILE", "pass");
-            if (mode === "nothing") { await say("没有提交核对结论"); return { stopReason: "end_turn" as const }; }
+            if (mode === "nothing" || (mode === "nothing-once" && !prompt.includes("上一次核对结束时没有交结论"))) { await say("没有提交核对结论"); return { stopReason: "end_turn" as const }; }
             const round = Number(/第 (\d+) 轮核对/.exec(prompt)?.[1] ?? 1);
             const finding = { quote: "示例正文", kind: "negative", problem: "说没有转写，原件里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
             const unsure = { quote: "上限待确认", kind: "unsure", problem: "退款上限没查清，写成了待确认", basis: "原件里没有上限", fix: "从页面拿掉", question: "A 业务的退款上限是多少？" };
             const sameMistake = mode === "corrections" && /## 草稿全文\s+[^#]*错误样本/.test(prompt);
-            const findings = sameMistake ? [finding] : mode === "cite" ? [{ ...finding, kind: "cite" }] : mode === "always" || (mode === "once" && round === 1) ? [finding] : mode === "unsure" && round === 1 ? [unsure] : [];
+            const findings = sameMistake ? [finding] : mode === "cite" ? [{ ...finding, kind: "cite" }] : mode === "fresh" ? [{ ...finding, quote: `第 ${round} 轮新看到的一句` }] : mode === "always" || (mode === "once" && round === 1) ? [finding] : mode === "unsure" && round === 1 ? [unsure] : [];
             const checked = await call("submit_page_check", { findings, summary: findings.length ? "有一处不属实" : "可以发布" });
             await say(JSON.stringify({ prompt, checked, round }));
             return { stopReason: "end_turn" as const };
@@ -394,12 +395,12 @@ new AgentSideConnection(
             await say(JSON.stringify({ prompt, skipped: true }));
             return { stopReason: "end_turn" as const };
           }
-          // An investigation of open questions (wiki-resolve): it settles the first one itself, the rest are the owner's.
-          if (prompt.includes("在问本人之前，你先查")) {
+          // An investigation of open questions (wiki-resolve): it settles the first one itself, the material has no answer for the rest.
+          if (prompt.includes("个未决问题（写作时拿不准、没有写进页面的）。逐条查一遍")) {
             const ids = [...prompt.matchAll(/^- (wq[\w-]+)：/gm)].map((m) => m[1]);
             const settled = [];
             for (const [i, id] of ids.entries())
-              settled.push(await call("settle_wiki_question", i === 0 ? { id, outcome: "resolved", note: "代码里查到了，写进了页面" } : { id, outcome: "needs-owner", importance: 3, note: "原件里没有，只有本人知道" }));
+              settled.push(await call("settle_wiki_question", i === 0 ? { id, outcome: "resolved", note: "代码里查到了，写进了页面" } : { id, outcome: "needs-owner", importance: 3, note: "原件和代码里都没有" }));
             await say(JSON.stringify({ prompt, settled }));
             return { stopReason: "end_turn" as const };
           }
@@ -847,7 +848,9 @@ ${JSON.stringify({ check, tools })}`);
           const call = (name: string, args: Record<string, unknown>) => client.callTool(direct.has(name) ? { name, arguments: args } : { name: "omem_call", arguments: { tool: name, args } });
           const outcome = prompt.includes("[answered]") ? "answered" : prompt.includes("[owner]") ? "owner" : prompt.includes("[quiet]") ? "quiet" : "escalate";
           const seen = /PROBE-OUT:(\w+)/.exec(prompt)?.[1];
-          const r = await call("first_look_outcome", { outcome, text: `快速结论 ${outcome}${seen ? ` 看到 ${seen}` : ""}`, ...(outcome === "answered" ? { evidence: "预查输出第一行" } : {}), ...(outcome === "escalate" ? { next: "查日志" } : {}) });
+          // FAKE_LOOK_OPTIONS (JSON): an owner outcome's choices (有人找你: they become the card's buttons); FAKE_LOOK_POINT: the title's sentence.
+          const r = await call("first_look_outcome", { outcome, text: `快速结论 ${outcome}${seen ? ` 看到 ${seen}` : ""}`, ...(outcome === "answered" ? { evidence: "预查输出第一行" } : {}), ...(outcome === "escalate" ? { next: "查日志" } : {}),
+            ...(process.env.FAKE_LOOK_POINT ? { point: process.env.FAKE_LOOK_POINT } : {}), ...(outcome === "owner" && process.env.FAKE_LOOK_OPTIONS ? { options: JSON.parse(process.env.FAKE_LOOK_OPTIONS) } : {}) });
           if (r.isError) throw new Error(JSON.stringify(r.content));
           await say("已交");
         } finally { await client.close(); }
@@ -879,13 +882,20 @@ ${JSON.stringify({ check, tools })}`);
         return { stopReason: "end_turn" as const };
       }
       // FAKE_MODE=mention: someone looking for the owner (mentions/mentions.ts). The triage on the general model
-      // answers FAKE_TRIAGE (JSON); a handling reads the cited line, replies to the asker when it may
-      // (FAKE_REPLY), then writes the reminder — or stays quiet (FAKE_MENTION=quiet), or says nothing (=silent).
+      // answers FAKE_TRIAGE (JSON); a short reminder's point is FAKE_POINT; a handling reads the cited line,
+      // replies to the asker when it may (FAKE_REPLY), then hands in the reminder (mention_result; with
+      // FAKE_DECIDE, JSON, something for the owner to decide; FAKE_LATER: for the day's summary;
+      // FAKE_MENTION=plain: it only writes its answer, as handlers did before the hand-in; =notify: it calls notify, as an older Agent 档案 does) — or stays quiet
+      // (FAKE_MENTION=quiet), or says nothing (=silent). After the owner decided (“本人定了”) it hands in what it did.
       // FAKE_TRACK (JSON): where the matter stands afterwards (track_problem); a follow-up of it
       // (“你在跟的问题有了动静”) tracks FAKE_TRACK_NEXT instead and writes a short reminder.
       if (process.env.FAKE_MODE === "mention") {
         if (prompt.includes('只输出 JSON：{"action"')) {
           await say(process.env.FAKE_TRIAGE ?? '{"action":"handle","what":"问退款口径","handler":"assistant","urgency":"normal","canProgress":true,"reason":"在问一个能查的问题"}');
+          return { stopReason: "end_turn" as const };
+        }
+        if (prompt.includes("只输出这一句")) {
+          await say(process.env.FAKE_POINT ?? "约周五下午评审，要你到场");
           return { stopReason: "end_turn" as const };
         }
         if (process.env.FAKE_PROMPT_FILE) appendFileSync(process.env.FAKE_PROMPT_FILE, JSON.stringify(prompt) + "\n");
@@ -915,7 +925,24 @@ ${JSON.stringify({ check, tools })}`);
             const tracked = await call("track_problem", JSON.parse(process.env.FAKE_TRACK));
             if (tracked.isError) throw new Error(JSON.stringify(tracked.content));
           }
-          await say(`小王问退款口径：按未发货行算，可以直接回\n\n小王要退款金额的算法，案例页写明只退未发货的行。${read && !read.isError ? "（读了原件）" : ""}${said ? `\n\n回复：${said}` : ""}\n\n[原消息](${ref})`);
+          const found = `小王要退款金额的算法，案例页写明只退未发货的行。${read && !read.isError ? "（读了原件）" : ""}${said ? `\n\n回复：${said}` : ""}`;
+          // An Agent 档案 written before the hand-in existed: it tells the owner with notify, as it used to.
+          if (process.env.FAKE_MENTION === "notify") {
+            const told = await call("notify", { title: "小王问退款口径：按未发货行算，可以直接回", body: `${found}\n\n[原消息](${ref})`, source_refs: [ref] });
+            if (told.isError) throw new Error(JSON.stringify(told.content));
+            await say(JSON.stringify(told.content).includes("mention_result") ? "已通知" : "notify 没有提示改用 mention_result");
+            return { stopReason: "end_turn" as const };
+          }
+          if (process.env.FAKE_MENTION === "plain") {
+            await say(`---\n\n小王问退款口径：按未发货行算，可以直接回\n\n${found}\n\n[原消息](${ref})`);
+            return { stopReason: "end_turn" as const };
+          }
+          const decidedNow = prompt.includes("本人定了") || prompt.includes("要本人定的已经定了");
+          const handed = await call("mention_result", decidedNow
+            ? { point: "照你定的做完了", body: `做完了：${/本人选了「([^」]+)」/.exec(prompt)?.[1] ?? /回答的是：(.+)/.exec(prompt)?.[1] ?? ""}` }
+            : { point: "退款按未发货行算，可以直接回", body: found, ...(process.env.FAKE_DECIDE ? { decide: JSON.parse(process.env.FAKE_DECIDE) } : {}), ...(process.env.FAKE_LATER ? { later: true } : {}) });
+          if (handed.isError) throw new Error(JSON.stringify(handed.content));
+          await say("已交");
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }

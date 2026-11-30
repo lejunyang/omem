@@ -155,7 +155,7 @@ describe("流程上下文跟进", () => {
     expect(all(t.app.db, "select 1 from item_stage_log where item_id=? and stage_id='code' and event='reopen'", t.item.id)).toHaveLength(1);
     expect(one(t.app.db, "select outcome from flow_signals where json_extract(keys,'$.runId')=?", r.id)).toEqual({ outcome: "记了 3 条变化，问了本人 1 条，并进 2 条" });
   });
-  it("范围内的两条反馈只重开一次，通知一条，下一步随阶段走", async () => {
+  it("范围内的两条反馈只重开一次、不通知本人，下一步随阶段走", async () => {
     const t = await setup([{ id: "code", name: "编码", by: { run: {} } }, { id: "end", name: "收尾", by: "wait" }]);
     await ownerAction(t.app, t.item.id, "code", "done", "完成第一版", "owner");
     t.app.config.flows.follow.maxMessages = 1;
@@ -176,11 +176,10 @@ describe("流程上下文跟进", () => {
     expect(reopened).toHaveLength(1);
     const task = getRun(t.app, getStage(t.app, t.item.id, "code").control.runId!).input.task;
     for (const phrase of ["核对附件保存", "重新打开还能看到附件", "等小王", "恢复说明链接", issue, feedback]) expect(task).toContain(phrase);
-    const notices = all<{ body: string; context: string; link: string | null }>(t.app.db, "select body,context,link from notifications where title like '%已并进新变化'");
-    expect(notices).toHaveLength(1);
-    for (const phrase of ["附件保存有缺陷", "恢复说明链接", "重开「编码」", issue, feedback]) expect(notices[0].body).toContain(phrase);
-    expect(JSON.parse(notices[0].context)).toMatchObject({ urgency: "later", plain: true });
-    expect(notices[0].link).toBeNull();
+    // Taking the feedback in is the assistant's own work: on the timeline, and nobody is told.
+    expect(all(t.app.db, "select title from notifications")).toEqual([]);
+    expect(all<{ note: string }>(t.app.db, "select note from item_stage_log where item_id=? and event='reopen'", t.item.id)[0].note).toContain("附件保存有缺陷");
+    expect(String(task)).toContain("给本人的结果先说因为什么新情况");
   });
   it("范围内的反馈无法重开时用原来的选择卡", async () => {
     const t = await setup();
@@ -190,7 +189,6 @@ describe("流程上下文跟进", () => {
     await finishFollow(t.app, r);
     expect(listAsks(t.app, { runId: r.id })[0].options.map(o => o.label)).toEqual(["并进这件事", "另开一件事", "不用管"]);
     expect(recentChanges(t.app, t.item.id)[0].status).toBe("asked");
-    expect(all(t.app.db, "select 1 from notifications where title like '%已并进新变化'")).toHaveLength(0);
   });
   it.each(["ask", "in-scope"] as const)("另一件事项先按 %s 处理时，重叠行只记账", async (fold) => {
     const t = await setup();

@@ -9,7 +9,7 @@ import { deliveryPlan, inQuietHours } from "../core/notify.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { larkOpenIdOf, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { resolveCitationsSync } from "./common.ts";
-import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardField, type CardSpec, type Target } from "./lark-send.ts";
+import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "./lark-send.ts";
 import { botOfChannel } from "../core/bot-context.ts";
 import { getTask } from "../agents/code-tasks.ts";
 
@@ -37,14 +37,14 @@ const row = (buttons: Record<string, unknown>[]) => ({ tag: "column_set", flex_m
 const SHORT = 16;
 
 /** A long option: its full text, numbered, wrapping beside the button that picks it. */
-function optionRow(label: string, i: number, inForm: boolean, suggestion: boolean) {
+function optionRow(label: string, i: number, inForm: boolean, suggestion: boolean, kind: "primary" | "default") {
   return {
     tag: "column_set",
     flex_mode: "none",
     horizontal_spacing: "8px",
     columns: [
       { tag: "column", width: "weighted", weight: 1, vertical_align: "center", elements: [{ tag: "markdown", content: `**${i + 1}.** ${cardText(label)}` }] },
-      { tag: "column", width: "auto", vertical_align: "center", elements: [button(suggestion ? "继续" : "选择", `opt_${i}`, i === 0 ? "primary" : "default", inForm, `ask:${i}`)] },
+      { tag: "column", width: "auto", vertical_align: "center", elements: [button(suggestion ? "继续" : "选择", `opt_${i}`, kind, inForm, `ask:${i}`)] },
     ],
   };
 }
@@ -56,8 +56,10 @@ function optionRow(label: string, i: number, inForm: boolean, suggestion: boolea
 function optionRows(ask: Ask) {
   const inForm = withText(ask);
   const short = ask.options.every((o) => textWidth(o.label) <= SHORT && !/[\r\n]/.test(o.label));
-  if (!short) return ask.options.map((o, i) => optionRow(o.label, i, inForm, ask.kind === "suggestion"));
-  return buttonRows(ask.options.map((o, i) => ({ text: o.label, button: button(o.label, `opt_${i}`, i === 0 ? "primary" : "default", inForm, `ask:${i}`) })));
+  // The first option is the highlighted one, unless it asks to be quiet (AskOption.style).
+  const kind = (o: Ask["options"][number], i: number) => o.style ?? (i === 0 ? "primary" : "default");
+  if (!short) return ask.options.map((o, i) => optionRow(o.label, i, inForm, ask.kind === "suggestion", kind(o, i)));
+  return buttonRows(ask.options.map((o, i) => ({ text: o.label, button: button(o.label, `opt_${i}`, kind(o, i), inForm, `ask:${i}`) })));
 }
 
 /** Next-step suggestions always take the owner's own words too: a box under the buttons (or instead of them). */
@@ -143,6 +145,8 @@ export function askCard(app: App, ask: Ask, opts: { mention?: string | null; not
     if (first && "markdown" in first) blocks[0] = { markdown: `${at} ${first.markdown}` };
     else blocks.unshift({ markdown: at });
   }
+  // Buttons that do something else than answer (ui.actions): under what answers, never inside its form.
+  const side: CardButton[] = (ask.ui?.actions ?? []).map((a) => ({ text: a.text, value: a.action }));
   // A form is filled in on the web page of the question; a reply in the chat still answers it.
   if (ask.ui?.fields?.length) {
     const link = uiLink(app, ask.id);
@@ -155,14 +159,14 @@ export function askCard(app: App, ask: Ask, opts: { mention?: string | null; not
       for (const p of picks) blocks.push({ markdown: `**${cardText(p.label)}**\n${cardText(truncate(fieldsText([p]).split("\n").slice(1).join("\n"), 2000))}` });
       if (ask.allowText) fields.push({ type: "input", name: "text", label: "补充说明（可不填）", multiline: true });
       blocks.push({ form: { name: "ask", fields, submit: ask.ui.submitLabel || "提交" } });
-      if (web) blocks.push({ buttons: [{ text: "在网页上填写", url: link }] });
+      if (web || side.length) blocks.push({ buttons: [...(web ? [{ text: "在网页上填写", url: link }] : []), ...side] });
       const card = buildCard({ ...header(ask, opts.title), blocks });
       if (JSON.stringify(card).length <= CARD_FORM_MAX) return card;
       blocks.length = base;
     }
     // Too much for a card: just the link. Without a web address the fields are listed to answer in text.
-    if (web) blocks.push({ buttons: [{ text: "打开填写", url: link, style: "primary" }] }, { note: "也可以直接回复文字。" });
-    else blocks.push({ markdown: `要填的：\n${cardText(truncate(fieldsText(ask.ui.fields), 3000))}` }, { note: "在 omem 网页上填写，或直接回复文字（设置 → 设备 填网页地址后这里会有链接）。" });
+    if (web) blocks.push({ buttons: [{ text: "打开填写", url: link, style: "primary" }, ...side] }, { note: "也可以直接回复文字。" });
+    else blocks.push({ markdown: `要填的：\n${cardText(truncate(fieldsText(ask.ui.fields), 3000))}` }, { note: "在 omem 网页上填写，或直接回复文字（设置 → 设备 填网页地址后这里会有链接）。" }, ...(side.length ? [{ buttons: side }] : []));
     return buildCard({ ...header(ask, opts.title), blocks });
   }
   const stage = ask.stageCard;
@@ -183,6 +187,7 @@ export function askCard(app: App, ask: Ask, opts: { mention?: string | null; not
       ],
     });
   } else elements.push(...choices);
+  if (side.length) elements.push(...(buildCard({ blocks: [{ buttons: side }] }).body as { elements: unknown[] }).elements);
   return card;
 }
 
@@ -207,7 +212,8 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
   const name = ask.answeredBy ? userName(app, ask.answeredBy) : null;
   const when = { by: name && !/^o[un]_/.test(name) ? name : null, at: ask.answeredAt, timeZone: app.config.timezone };
   // Lapsed without an answer (agents/ask-expiry.ts): why, and no buttons.
-  if (ask.status === "cancelled" && ask.lapsed) return buildCard({ ...grey, ...titled(`${TITLE[ask.kind]} · 已失效`, { text: "已失效", tone: "neutral" }), blocks: [...question, ...decidedBlocks({ verdict: `已失效：${ask.lapsed}`, at: ask.answeredAt, timeZone: app.config.timezone })] });
+  const lapsedAs = ask.lapsedAs || "已失效";
+  if (ask.status === "cancelled" && ask.lapsed) return buildCard({ ...grey, ...titled(`${TITLE[ask.kind]} · ${lapsedAs}`, { text: lapsedAs, tone: "neutral" }), blocks: [...question, ...decidedBlocks({ verdict: `${lapsedAs}：${ask.lapsed}`, at: ask.answeredAt, timeZone: app.config.timezone })] });
   if (ask.status === "cancelled") {
     // Closed with a note on how (the assistant passed on the owner's answer): say so, not just "lapsed".
     const d = ask.result ? { verdict: "已在别处处理", result: resolveCitationsSync(app, ask.result), plain: true } : { verdict: "已失效（在对话或网页上接着处理了）" };

@@ -1,64 +1,60 @@
-import { situationToday, answerSituationToday } from "../situations/teaching.ts";
+import { situationToday, answerSituationToday, markSituationToday } from "../situations/teaching.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../agents/asks.ts";
-import { isBuiltinRole } from "../agents/builtin-roles.ts";
-import { applyProposal, PROPOSAL_NOTICE_DAYS, proposalExpiresAt, rejectProposal } from "../agents/proposals.ts";
+import { applyProposal, rejectProposal } from "../agents/proposals.ts";
 import { defineMetric, getMetric } from "../data/metrics.ts";
 import type { UiField } from "../agents/ui-blocks.ts";
-import { decideCandidate, pendingCandidates } from "./auto.ts";
-import { autoInfo } from "./auto-cases.ts";
+import { decideCandidate } from "./auto.ts";
 import { digestFor, isLineEnded, keepItem, markDigestSent } from "./expiry.ts";
 import { LINE_END_CHOICES } from "./lifecycle.ts";
-import { decideNext, decideProposal, heldProposals, lineNextDue, linesCard, markNextShown, markProposalsOffered, mergeTargets, newNextSteps, NEXT_CHOICES, openLines, type Proposal } from "./lines.ts";
-import { pendingActions, pendingMetrics, pendingProfileProposals, type PendingAction } from "./pending.ts";
-import { getItem, isClosed } from "./store.ts";
+import { decideNext, decideProposal, lineNextDue, markNextShown, needsOwner, newNextSteps, nextAsk, NEXT_CHOICES, openLines, type Proposal } from "./lines.ts";
+import { pendingProfileProposals } from "./pending.ts";
+import { getItem, isClosed, UTC } from "./store.ts";
+import { tentativeAmong } from "./tentative.ts";
 import { todayMinute, todayOn } from "./today-time.ts";
 import { assignedForToday } from "./assigned-sweep.ts";
-import { descendantIds } from "./tree.ts";
+import { descendantIds, rootOf } from "./tree.ts";
 
 /**
- * 今天 (docs/v2/next.md “节奏”): one card in the morning instead of the several each part of the work
- * sent on its own. The host puts it together from what those cards read, no model:
+ * 今天 (docs/v2/next.md “节奏”): one card in the morning, and only what the owner has to know or decide
+ * today — a sentence and an action each, read on a phone without scrolling. No model; the host puts it
+ * together:
  *
- * 1. 等你处理: what `pendingActions` lists, counted by kind, the three most pressing named; a pointer to
- *    the work page, no buttons (each has its own card or place).
- * 2. 各条线: each open line's “截至今天”, what under it is due within three days, and the next steps made
- *    since the last card (lines.ts newNextSteps), each 就这么做 / 不用. Watched lines only with new steps.
- * 3. 夜里整理出来的: the lines work-state proposed (left on its run, lines.ts heldProposals), the candidates
- *    the assistant made (auto.ts), what closed by itself or closes tomorrow and the lines that ended
- *    (expiry.ts digestFor), the line-end questions asked at night (lifecycle.ts, held by today-time.ts),
- *    last night's replay suggestions.
- * 4. 复盘提的改动: what the profile reviews proposed (pending.ts pendingProfileProposals); a settings change
- *    is 采纳 / 不要 on the card, a new prompt or skill is a link to the profile (it wants reading first).
- * 5. AI 提议的指标: the metrics agents proposed (pending.ts pendingMetrics), each 留下 / 不要.
- * 6. 不急的通知: how many wait for their time of day (notify.ts releaseLater still sends them then).
+ * 1. 要你定的: the steps that wait for the owner's word (lines.ts newNextSteps: a step that needs approval
+ *    carries its question, `nextAsk`; the rest the assistant starts by itself and they are not here), the
+ *    line-end questions asked at night (lifecycle.ts, held by today-time.ts), and what a finished item
+ *    taught (situations/teaching.ts, on one card only). Each is one field.
+ * 2. 等你做的: steps that are the owner's own to do, found in what changed on an item (flows/takeover.ts),
+ *    each on one card; 快到期: the owner's own items due within three days, a line.
+ * 3. 我在跟的: the lines whose “截至今天” changed since the last card, a sentence each, with what the
+ *    assistant did on them by itself. A line with nothing new is not listed; a line the assistant put
+ *    together (items/tentative.ts) only comes up through a step under 1.
+ * 4. One closing line: what closed by itself (a record, with the page that undoes it), how many changes
+ *    the reviews proposed since the last card or are about to lapse (a link, nothing to pick; on other
+ *    days they are not mentioned), the week's report on a Friday, and the work page for everything else.
+ *
+ * What it no longer carries, because the assistant handles each by default and leaves a trace instead of
+ * asking: the count of everything pending, lines to make (they are made, lines.ts proposeLines), items
+ * it follows by itself (items/auto.ts), items about to expire (items/expiry.ts), proposed metrics
+ * (data/metrics.ts), the replay's suggestions one by one, held notifications.
  *
  * The brief (jobs.ts `brief`, roles/brief.md), when it runs, is the card's first paragraph: written before
- * the card it waits on the kv; written after, it goes into the same card (attachBrief). On Fridays the
- * week's report, once written, is linked at the end.
+ * the card it waits on the kv; written after, it goes into the same card (attachBrief).
  *
- * Each answered field goes to what the card it replaces did with it (decideNext, decideProposal,
- * decideCandidate, keepItem, the line-end question's own answer, resolveEffect, applyProposal /
- * rejectProposal, defineMetric); one decided elsewhere meanwhile is skipped. With it on, the heartbeat
- * sends no next-step card, item-digest no card for the owner, work-state no proposal card, the profile
- * review no notification, the brief no notification of its own (agents/jobs.ts, main.ts,
- * agents/work-state-job.ts, agents/profile-jobs.ts, agents/proposals.ts).
- *
- * Each section reads from one function (pendingActions, newNextSteps, heldProposals, pendingCandidates,
- * digestFor, replayDigest, pendingProfileProposals, pendingMetrics): a filter on what the owner said no to
- * goes there.
+ * No card when there is nothing under 1–3 and no brief. Each answered field goes to what its own card
+ * did with it (decideNext, the line-end question's answer, the 持续跟进 proposal's); one decided elsewhere
+ * meanwhile is skipped. `settle` still understands the fields of a card sent before this layout.
  */
 
 const DAY = 86_400_000;
 const WEEKDAYS = "日一二三四五六";
-/** At most this many of each on the card (a Feishu form holds a few dozen elements); the rest are on the work page. */
-export const TODAY_MAX = { pending: 3, lines: 6, next: 8, proposals: 4, candidates: 5, closed: 5, soon: 5, ended: 3, ends: 2, effects: 3, profiles: 3, metrics: 4 } as const;
-/** The brief's paragraph on the card, at most (the role writes a few sentences). */
-const BRIEF_MAX = 1200;
-const FIELDS_MAX = 30;
+/** At most this many of each on the card; the rest are on the work page. */
+export const TODAY_MAX = { decide: 6, ends: 2, teach: 2, due: 4, lines: 5 } as const;
+/** The brief's paragraph on the card, at most (the role writes two or three sentences). */
+const BRIEF_MAX = 500;
 
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? null;
 const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
@@ -69,180 +65,130 @@ export function todayTitle(app: App, at = new Date()) {
   return `今天 · ${p.month} 月 ${p.day} 日（周${WEEKDAYS[p.weekday] ?? ""}）`;
 }
 const md = (app: App, iso: string) => { const p = zonedParts(iso, app.config.timezone); return `${p.month} 月 ${p.day} 日`; };
-const link = (app: App, text: string, path: string) => `[${text}](${webLink(app, path)})`;
-const oneLine = (s: string, n: number) => truncate(s.replace(/\s+/g, " ").trim(), n);
-const more = (n: number, where = "在工作页") => (n > 0 ? `还有 ${n} 条${where}。` : "");
+const link = (app: App, text: string, path: string) => `[${text.replace(/[\[\]]/g, "")}](${webLink(app, path)})`;
+/**
+ * Text that goes on the card cut to a length: references come off first (`[文字](src:…)` keeps its words,
+ * a bare `src:` / `msg:` / `mem:` id goes), so a cut never leaves half a reference or a raw id to read.
+ */
+export const cardLine = (s: string, n: number) => truncate(
+  s.replace(/\[([^\]]*)\]\((?:src|msg|mem|run|item|ask):[^)]*\)/g, "$1").replace(/(?:src|msg|mem):[A-Za-z0-9_.:\-]+(?:#L\d+(?:-L?\d+)?)?/g, "")
+    .replace(/[（(][\s，,、；;]*[)）]/g, "").replace(/\s+/g, " ").replace(/\s+([，。；、：）])/g, "$1").trim(), n);
 
 type Built = { question: string; fields: UiField[]; context: Record<string, unknown> };
 
-/** What waits on the owner, but not what this card asks itself. */
-function waitingPart(app: App, pending: PendingAction[], skipAsks: Set<string>) {
-  // Candidates, profile proposals and metrics have their own sections below.
-  const list = pending.filter((p) => p.label !== "今天" && p.via !== "candidate" && p.via !== "profile" && p.via !== "metric" && !(p.askId && skipAsks.has(p.askId)));
-  if (!list.length) return "";
-  const counts = new Map<string, number>();
-  for (const p of list) counts.set(p.label, (counts.get(p.label) ?? 0) + (p.count ?? 1));
-  const total = [...counts.values()].reduce((a, b) => a + b, 0);
-  const top = [...list].sort((a, b) => (a.deadline ?? "￿").localeCompare(b.deadline ?? "￿") || b.createdAt.localeCompare(a.createdAt)).slice(0, TODAY_MAX.pending);
-  return [
-    `**等你处理（${total}）**：${[...counts].map(([k, n]) => `${k} ${n}`).join("、")}`,
-    ...top.map((p) => `- ${p.lineTitle ? `「${oneLine(p.lineTitle, 20)}」` : ""}${oneLine(p.title, 60)}${p.deadline ? `（${md(app, p.deadline)}前）` : ""}`),
-    // Its own paragraph: right under the list it would read as part of the last line.
-    `\n${list.length > top.length ? "其余的" : "都"}${link(app, "在工作页处理", "#/work")}，各有各的卡片。`,
-  ].join("\n");
-}
-
-/** The open lines: “截至今天”, what is due soon, the new next steps (fields). */
-function linesPart(app: App, at: Date, userId: string, fields: UiField[]) {
-  const steps = newNextSteps(app, userId);
-  const byLine = new Map<string, typeof steps>();
-  for (const s of steps) byLine.set(s.item_id, [...byLine.get(s.item_id) ?? [], s]);
-  const ids = [...new Set([...openLines(app, userId).map((l) => l.id), ...byLine.keys()])];
-  const soonEnd = at.getTime() + 3 * DAY;
-  const shown: string[] = [], offered: string[] = [];
-  let hidden = 0;
-  for (const id of ids) {
-    const line = getItem(app, id);
-    if (isClosed(line.status) || line.status === "candidate") continue;
-    const mine = byLine.get(id) ?? [];
-    // A watched line comes up only when something new needs the owner.
-    if (line.phase === "watching" && !mine.length) continue;
-    const due = [line, ...descendantIds(app, id).map((c) => getItem(app, c))]
-      .filter((i) => i.dueAt && !isClosed(i.status) && i.status !== "candidate" && Date.parse(i.dueAt) <= soonEnd)
-      .sort((a, b) => a.dueAt!.localeCompare(b.dueAt!));
-    if (!line.now?.text && !mine.length && !due.length) continue;
-    if (shown.length >= TODAY_MAX.lines) { hidden++; continue; }
-    const room = Math.max(0, Math.min(TODAY_MAX.next - offered.length, FIELDS_MAX - fields.length));
-    const take = mine.slice(0, room);
-    for (const n of take) {
-      offered.push(n.id);
-      fields.push({ id: `n_${n.id}`, type: "choice", label: truncate(n.text, 200), required: false, options: [...NEXT_CHOICES], group: `「${truncate(line.title, 40)}」的下一步`, ...(n.why ? { help: truncate(n.why, 160) } : {}) });
-    }
-    shown.push([
-      `**${line.title}**${line.phase === "watching" ? "（观察中）" : ""}${line.now?.text ? `：${oneLine(line.now.text, 90)}` : ""}`,
-      due.length ? `- 快到期：${due.slice(0, 3).map((i) => `「${oneLine(i.title, 24)}」${Date.parse(i.dueAt!) < at.getTime() ? "已过期" : md(app, i.dueAt!)}`).join("、")}` : "",
-      mine.length ? `- 新的下一步 ${mine.length} 条${mine.length > take.length ? `（${take.length} 条在下面，其余在线页上）` : "，在下面选"}` : "",
-    ].filter(Boolean).join("\n"));
-  }
-  if (!shown.length) return { text: "", offered };
-  return { text: [`**各条线**`, ...shown, hidden ? more(hidden, "线在工作页") : ""].filter(Boolean).join("\n\n"), offered };
-}
-
-/** What the night's work proposed, and what closed or closes by itself. */
-function nightPart(app: App, at: Date, userId: string, fields: UiField[]) {
+/** What waits for the owner's word: steps, lines that look finished, what a finished item taught. */
+function decidePart(app: App, userId: string, fields: UiField[]) {
   const ctx: Record<string, unknown> = {};
-  const lines: string[] = [];
-  const room = (n: number) => Math.max(0, Math.min(n, FIELDS_MAX - fields.length));
-  const label = (s: string) => truncate(s, 200);
-
-  // Lines work-state proposed last night.
-  const held = heldProposals(app, userId);
-  if (held.runId && held.proposals.length) {
-    const targets = mergeTargets(app, userId);
-    const list = held.proposals.slice(0, room(TODAY_MAX.proposals));
-    const title = (id: string) => one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? "";
-    for (const p of list) fields.push({ id: `p_${p.key}`, type: "choice", label: label(p.name), required: false, options: ["建", "不用", ...targets.map((t) => t.label)], group: "要建成工作线吗", help: truncate([p.goal, p.items.length ? `事项：${p.items.slice(0, 4).map((id) => `「${oneLine(title(id), 20)}」`).join("、")}${p.items.length > 4 ? ` 等 ${p.items.length} 件` : ""}` : "", p.sources.length ? `材料 ${p.sources.length} 份` : ""].filter(Boolean).join("；"), 300) });
-    if (list.length) {
-      ctx.proposals = { runId: held.runId, list, lines: targets };
-      lines.push(`- 这几周你在推进的 ${held.proposals.length} 件事，要建成工作线吗：${list.map((p) => `「${oneLine(p.name, 24)}」`).join("、")}${more(held.proposals.length - list.length, "下次再问")}`);
-    }
+  const where = new Map<string, string>();
+  // Steps: the ones that carry a question first.
+  const steps = newNextSteps(app, userId).sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a)));
+  const offered = steps.slice(0, TODAY_MAX.decide);
+  for (const n of offered) {
+    const root = rootOf(app, n.item_id);
+    const title = root === n.item_id ? n.title : getItem(app, root).title;
+    where.set(root, title);
+    fields.push({ id: `n_${n.id}`, type: "choice", label: `「${cardLine(title, 20)}」${cardLine(nextAsk(n), 90)}`, required: false, options: [...NEXT_CHOICES] });
   }
-
-  // Candidates the assistant made on its own.
-  const cands = pendingCandidates(app, userId, 20);
-  const candList = cands.slice(0, room(TODAY_MAX.candidates));
-  for (const c of candList) {
-    const why = autoInfo(app, c.id)?.why;
-    fields.push({ id: `c_${c.id}`, type: "choice", label: label(c.title), required: false, options: ["留下", "不要"], group: "要不要跟", ...(why ? { help: oneLine(why, 160) } : {}) });
-  }
-  if (candList.length) { ctx.candidates = candList.map((c) => c.id); lines.push(`- 我建的 ${cands.length} 件候选，要不要跟${cands.length > candList.length ? `（${more(cands.length - candList.length)}）` : ""}`); }
-
-  // What closed by itself, closes tomorrow, and the lines that ended.
-  const d = digestFor(app, userId, at);
-  if (d) {
-    ctx.digest = true;
-    const reason = (t: string) => oneLine(t.split("\n")[0].replace(/^(自动过期|推断已处理|推断不再需要|工作线自动结束)：/, "").replace(/。(有新进展会|不对的话).*$/, ""), 120);
-    const closed = d.closed.filter((c) => !isLineEnded(c)), ended = d.closed.filter(isLineEnded);
-    const c1 = closed.slice(0, room(TODAY_MAX.closed));
-    for (const c of c1) fields.push({ id: `r_${c.id}`, type: "choice", label: label(c.title), required: false, options: ["恢复", "就这样"], group: "自动收尾的", help: reason(c.text) });
-    const s1 = d.soon.slice(0, room(TODAY_MAX.soon));
-    for (const s of s1) fields.push({ id: `k_${s.item.id}`, type: "choice", label: label(s.item.title), required: false, options: ["保留", "让它过期"], group: "明天会自动过期", help: s.expiry.text });
-    const e1 = ended.slice(0, room(TODAY_MAX.ended));
-    for (const c of e1) fields.push({ id: `r_${c.id}`, type: "choice", label: label(c.title), required: false, options: ["恢复", "就这样"], group: "自己结束了的工作线", help: reason(c.text) });
-    ctx.reopen = [...c1, ...e1].map((c) => c.id);
-    ctx.keep = s1.map((s) => s.item.id);
-    const parts = [closed.length ? `自动收尾 ${closed.length} 件` : "", d.soon.length ? `明天过期 ${d.soon.length} 件` : "", ended.length ? `${ended.length} 条线自己结束了` : ""].filter(Boolean);
-    const cut = closed.length - c1.length + d.soon.length - s1.length + ended.length - e1.length;
-    if (parts.length) lines.push(`- ${parts.join("，")}：不用管就是这样，要留的选“恢复”或“保留”${cut > 0 ? `（${more(cut, "在事项页")}）` : ""}`);
-  }
+  ctx.next = offered.map((n) => n.id);
 
   // Line-end questions asked at night (today-time.ts holdForToday).
-  const ends = all<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
-    and json_extract(context, '$.forToday') = 1 and json_extract(context, '$.sentAt') is null order by created_at limit ?`, userId, room(TODAY_MAX.ends));
-  for (const { id } of ends) {
-    const c = one<{ lineId: string | null; why: string | null }>(app.db, "select json_extract(context, '$.lineId') lineId, json_extract(context, '$.why') why from asks where id = ?", id);
-    const t = one<{ title: string }>(app.db, "select title from items where id = ?", c?.lineId ?? "")?.title ?? "这条线";
-    fields.push({ id: `e_${id}`, type: "choice", label: label(`「${t}」要结束吗`), required: false, options: [...LINE_END_CHOICES], group: "线要不要结束", ...(c?.why ? { help: oneLine(c.why, 200) } : {}) });
+  const ends = all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
+    and json_extract(context, '$.forToday') = 1 and json_extract(context, '$.sentAt') is null order by created_at limit ?`, userId, TODAY_MAX.ends);
+  for (const e of ends) {
+    const t = one<{ title: string }>(app.db, "select title from items where id = ?", e.lineId ?? "")?.title ?? "这条线";
+    if (e.lineId) where.set(e.lineId, t);
+    fields.push({ id: `e_${e.id}`, type: "choice", label: `「${cardLine(t, 20)}」看起来做完了，结束这条线吗`, required: false, options: [...LINE_END_CHOICES] });
   }
-  if (ends.length) { ctx.ends = ends.map((e) => e.id); lines.push(`- ${ends.length} 条线看起来差不多结束了，要结束吗`); }
+  if (ends.length) ctx.ends = ends.map((e) => e.id);
 
-  return { text: lines.length ? [`**夜里整理出来的**`, ...lines].join("\n") : "", ctx };
+  // What a finished item taught: asked on one card only.
+  const teach = situationToday(app, userId, TODAY_MAX.teach);
+  fields.push(...teach.fields.map((f) => ({ ...f, label: cardLine(f.label ?? "", 160) })));
+  ctx.situations = teach.ids;
+
+  const n = fields.length;
+  if (!n) return { text: "", ctx, more: 0 };
+  const links = [...where].slice(0, 4).map(([id, t]) => link(app, cardLine(t, 16), `#/work/${id}`));
+  return {
+    text: `**要你定的（${n}）**：${PICK}${links.length ? `来龙去脉在 ${links.join("、")}。` : ""}`,
+    ctx, more: steps.length - offered.length,
+  };
 }
-
-/** Last night's replay suggestions (agents/replay.ts), each 采纳 / 忽略. */
-async function replayPart(app: App, fields: UiField[]) {
-  const { replayDigest } = await import("../agents/replay.ts");
-  const since = kv(app, "replay_digest_at") ?? new Date(Date.now() - DAY).toISOString();
-  const r = replayDigest(app, since);
-  const list = (r?.effects ?? []).slice(0, Math.max(0, Math.min(TODAY_MAX.effects, FIELDS_MAX - fields.length)));
-  for (const e of list) fields.push({ id: `x_${e.id}`, type: "choice", label: truncate(e.label, 200), required: false, options: ["采纳", "忽略"], group: "昨晚复盘" });
-  const n = r?.effects.length ?? 0;
-  return { text: n ? `- 昨晚复盘有 ${n} 条建议要你定${n > list.length ? `（${more(n - list.length, "在 Agent 页")}）` : ""}` : "", effects: list.map((e) => e.id), ran: !!r };
-}
-
-/** The notifications waiting for their time of day (notify.ts releaseLater). */
-function laterPart(app: App, userId: string) {
-  const n = one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = ? and read_at is null and json_extract(context, '$.held') = 1", userId)?.n ?? 0;
-  return n ? `**不急的通知**：攒着 ${n} 条，到设好的时间一起发；现在想看就${link(app, "打开通知", "#/notifications")}。` : "";
-}
-
-const PROPOSAL_KIND: Record<string, string> = { prompt: "改写提示词", skill: "写一个技能", settings: "改设置" };
-const profileHref = (target: string) => `#/agents?tab=agents&${isBuiltinRole(target) ? "role" : "name"}=${encodeURIComponent(target)}`;
 
 /**
- * What the profile reviews proposed. A change of tools or skills reads in a line and is 采纳 / 不要 here;
- * a rewritten prompt or a new skill is a link: it wants reading before it changes every later run.
+ * Steps that are the owner's own to do, found in what changed on an item the assistant follows
+ * (flows/takeover.ts ownerStep: no card of their own, they come here). Each once, on the first card after
+ * it was made; after that it waits on the work page.
  */
-function profilePart(app: App, userId: string, fields: UiField[]) {
-  const list = pendingProfileProposals(app, userId);
-  if (!list.length) return { text: "", ids: [] as string[] };
-  const shown = list.slice(0, TODAY_MAX.profiles);
-  const ids: string[] = [], links: string[] = [];
-  const expires = (p: (typeof list)[number]) => p.noticedAt ? `（${md(app, new Date(Math.max(Date.parse(proposalExpiresAt(p.at)), Date.parse(p.noticedAt) + PROPOSAL_NOTICE_DAYS * DAY)).toISOString())}过期）` : "";
-  for (const p of shown) {
-    const what = `「${p.target}」${PROPOSAL_KIND[p.kind] ?? p.kind}：${oneLine(p.title, 60)}`;
-    if (p.kind === "settings" && fields.length < FIELDS_MAX) {
-      ids.push(p.id);
-      fields.push({ id: `a_${p.id}`, type: "choice", label: truncate(`${what}${expires(p)}`, 200), required: false, options: ["采纳", "不要"], group: "复盘提的改动", ...(p.reason ? { help: oneLine(p.reason, 200) } : {}) });
-    } else links.push(`- ${what}${expires(p)}，${link(app, "看一下再定", profileHref(p.target))}`);
-  }
-  const head = `**复盘提的改动（${list.length}）**：Agent 和角色从最近的运行里学到的${ids.length ? "，改设置的在下面选" : ""}`;
-  return { text: [head, ...links, list.length > shown.length ? more(list.length - shown.length, `在 ${link(app, "Agent 页", "#/agents?tab=agents")}`) : ""].filter(Boolean).join("\n"), ids };
+function ownStepsPart(app: App, userId: string, since: string) {
+  const rows = all<{ id: string; question: string; title: string | null }>(app.db, `select a.id, a.question, i.title from asks a left join items i on i.id = json_extract(a.context, '$.itemId')
+    where a.status = 'pending' and a.user_id = ? and json_extract(a.context, '$.handler') = 'item-step' and json_extract(a.context, '$.afterReply') = 1 and a.created_at > ?
+    order by a.created_at limit 4`, userId, since);
+  if (!rows.length) return "";
+  return [`**等你做的**`, ...rows.slice(0, 3).map((r) => `- ${link(app, cardLine(r.question.split("\n")[0], 60), `#/ui/${r.id}`)}${r.title ? `（${cardLine(r.title, 20)}）` : ""}`), rows.length > 3 ? "还有几步在工作页。" : ""].filter(Boolean).join("\n");
 }
 
-/** The metrics agents proposed, each 留下 / 不要 (the data page's “等你确认” does the same). */
-function metricPart(app: App, userId: string, fields: UiField[]) {
-  const list = pendingMetrics(app, userId);
-  if (!list.length) return { text: "", ids: [] as string[] };
-  const shown = list.slice(0, Math.max(0, Math.min(TODAY_MAX.metrics, FIELDS_MAX - fields.length)));
-  const title = (id: string | null) => (id ? one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? "" : "");
-  for (const m of shown) {
-    const of = title(m.itemId);
-    fields.push({ id: `m_${m.id}`, type: "choice", label: truncate(`${m.name}${m.unit ? `（${m.unit}）` : ""}`, 200), required: false, options: ["留下", "不要"], group: "AI 提议的指标",
-      ...(m.why || of ? { help: oneLine([m.why, of ? `事项「${of}」` : ""].filter(Boolean).join("；"), 200) } : {}) });
+/** The owner's own items due within three days (assigned from outside first), a line. */
+function duePart(app: App, at: Date, userId: string) {
+  const until = new Date(at.getTime() + 3 * DAY).toISOString();
+  const rows = [...assignedForToday(app, userId).filter((i) => i.due_at <= until), ...all<{ id: string; title: string; due_at: string }>(app.db,
+    `select id, title, due_at from items where coalesce(user_id,'owner') = ? and status in ('open','waiting') and kind != 'line' and due_at is not null and ${UTC("due_at")} <= ?
+      order by ${UTC("due_at")} limit 12`, userId, until)];
+  const seen = new Set<string>();
+  const list = rows.filter((r) => !seen.has(r.id) && seen.add(r.id));
+  if (!list.length) return "";
+  const shown = list.slice(0, TODAY_MAX.due);
+  return `**快到期**：${shown.map((i) => `${link(app, cardLine(i.title, 24), `#/items/${i.id}`)}（${Date.parse(i.due_at) < at.getTime() ? "已过期" : md(app, i.due_at)}）`).join("、")}${list.length > shown.length ? ` 等 ${list.length} 件` : ""}`;
+}
+
+/** The lines whose state changed since the last card, a sentence each. */
+function linesPart(app: App, userId: string, since: string) {
+  const lines = openLines(app, userId);
+  const own = tentativeAmong(app, lines.map((l) => l.id));
+  const shown: string[] = [];
+  let hidden = 0;
+  for (const l of lines) {
+    if (own.has(l.id)) continue;
+    const line = getItem(app, l.id);
+    if (isClosed(line.status) || !line.now?.text || !(line.now.at > since)) continue;
+    if (shown.length >= TODAY_MAX.lines) { hidden++; continue; }
+    const did = one<{ n: number }>(app.db, `select count(*) n from item_events where item_id in (select value from json_each(?)) and at > ? and actor = 'agent' and text like '我自己开始做下一步%'`,
+      JSON.stringify([l.id, ...descendantIds(app, l.id)]), since)?.n ?? 0;
+    shown.push(`- ${link(app, cardLine(line.title, 20), `#/work/${l.id}`)}${line.phase === "watching" ? "（观察中）" : ""}：${cardLine(line.now.text, 70)}${did ? `（我自己接着做了 ${did} 步）` : ""}`);
   }
-  const rest = list.length - shown.length;
-  return { text: `**AI 提议的指标（${list.length}）**：留下的变化大时告诉你，不要的不再提${shown.length ? "，在下面选" : ""}。${rest > 0 ? more(rest, `在 ${link(app, "数据页", "#/insights?tab=work")}`) : ""}`, ids: shown.map((m) => m.id) };
+  if (!shown.length) return "";
+  return [`**我在跟的**`, ...shown, hidden ? `还有 ${hidden} 条线有新进展，在工作页。` : ""].filter(Boolean).join("\n");
+}
+
+/** One line for what needs no answer: what closed by itself, what the reviews proposed, where the rest is. */
+async function tailPart(app: App, at: Date, userId: string, moreSteps: number, since: string) {
+  const parts: string[] = [];
+  const d = digestFor(app, userId, at);
+  if (d) {
+    const ended = d.closed.filter(isLineEnded).length, expired = d.closed.filter((c) => c.status === "expired" && !isLineEnded(c)).length, handled = d.closed.length - ended - expired;
+    const what = [handled ? `${handled} 件看起来已办的` : "", expired ? `${expired} 件没下文的` : "", ended ? `${ended} 条结束的线` : ""].filter(Boolean).join("、");
+    parts.push(`我收掉了 ${what}，收错的在${link(app, "事项页", "#/items")}恢复`);
+  }
+  // What the reviews proposed: mentioned the day it is new, and again when it is about to lapse; not every morning.
+  let replayRan = false;
+  const profiles = pendingProfileProposals(app, userId);
+  let fresh = profiles.filter((p) => p.at > since).length;
+  const lapsing = profiles.filter((p) => p.noticedAt && !(p.at > since)).length;
+  if (userId === OWNER) {
+    const { replayDigest } = await import("../agents/replay.ts");
+    const r = replayDigest(app, kv(app, "replay_digest_at") ?? new Date(at.getTime() - DAY).toISOString());
+    replayRan = !!r;
+    fresh += r?.effects.length ?? 0;
+  }
+  const said = [fresh ? `复盘新提了 ${fresh} 条改动` : "", lapsing ? `${fresh ? "另有" : "复盘提的改动有"} ${lapsing} 条快过期` : ""].filter(Boolean).join("，");
+  if (said) parts.push(`${said}，${link(app, "有空再看", "#/agents?tab=agents")}`);
+  if (userId === OWNER && zonedParts(at, app.config.timezone).weekday === 5) {
+    const { weeklyReportFile } = await import("../agents/weekly-report.ts");
+    const f = weeklyReportFile(app, at);
+    if (f) parts.push(`本周的${link(app, "周报", `#/sources/${encodeURIComponent(f.id)}`)}写好了`);
+  }
+  parts.push(`${moreSteps > 0 ? `还有 ${moreSteps} 步等你定，和` : ""}其余的都在${link(app, "工作页", "#/work")}`);
+  return { text: `${parts.join("；")}。`, digest: !!d, replayRan };
 }
 
 /** The brief written for this day (attachBrief), or "". */
@@ -255,49 +201,45 @@ function briefPart(app: App, at: Date) {
   } catch { return ""; }
 }
 
-/** On a Friday, the week's report once it is written (agents/weekly-report.ts). */
-async function weeklyPart(app: App, at: Date) {
-  if (zonedParts(at, app.config.timezone).weekday !== 5) return "";
-  const { weeklyReportFile } = await import("../agents/weekly-report.ts");
-  const f = weeklyReportFile(app, at);
-  return f ? `本周的周报写好了：${link(app, `周报 · ${f.label}`, `#/sources/${encodeURIComponent(f.id)}`)}` : "";
+/** The brief kept to the card's length, cut between sentences so no link is left half. */
+function briefCut(text: string) {
+  const t = text.trim();
+  if (t.length <= BRIEF_MAX) return t;
+  let out = "";
+  for (const part of t.split(/(?<=[。！？!?\n])/)) {
+    if (out.length + part.length > BRIEF_MAX) break;
+    out += part;
+  }
+  return out.trim() || cardLine(t, BRIEF_MAX);
 }
 
 /**
- * The card's text and fields for a person (the owner), or null when there is nothing to say. Reads only:
+ * The card's text and fields for a person (the owner), or null when there is nothing to say: no card for a
+ * morning without anything to decide, anything due, any line that moved or a brief. Reads only:
  * `markToday` records what it offered.
  */
 export async function buildToday(app: App, at = new Date(), userId = OWNER): Promise<Built | null> {
   const fields: UiField[] = [];
-  const lines = linesPart(app, at, userId, fields);
-  const situations = situationToday(app, userId, FIELDS_MAX - fields.length);
-  fields.push(...situations.fields);
-  const night = nightPart(app, at, userId, fields);
-  const replay = userId === OWNER ? await replayPart(app, fields) : { text: "", effects: [], ran: false };
-  const profiles = profilePart(app, userId, fields);
-  const metrics = metricPart(app, userId, fields);
-  const skip = new Set((night.ctx.ends as string[] | undefined) ?? []);
-  for (const id of situations.ids) skip.add(id);
-  const waiting = waitingPart(app, await pendingActions(app, userId), skip);
-  const nightText = [night.text, replay.text && (night.text ? replay.text : `**夜里整理出来的**\n${replay.text}`)].filter(Boolean).join("\n");
+  const since = kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
+  const decide = decidePart(app, userId, fields);
+  const own = ownStepsPart(app, userId, since);
+  const due = duePart(app, at, userId);
+  const lines = linesPart(app, userId, since);
   const brief = userId === OWNER ? briefPart(app, at) : "";
-  const later = laterPart(app, userId);
-  const weekly = userId === OWNER ? await weeklyPart(app, at) : "";
-  const situationText = situations.ids.length ? `**下次同类的事**：${situations.ids.length} 条持续跟进的提议，选下方的按钮。` : "";
-  const assigned = assignedForToday(app, userId);
-  const assignedText = assigned.length ? ["**外部指派**", ...assigned.slice(0, 5).map(i => `- ${link(app, oneLine(i.title, 60), `#/items/${i.id}`)}（${md(app, i.due_at)} 截止）`),
-    ...(assigned.length > 5 ? [`其余见${link(app, "事项页", "#/items")}。`] : [])].join("\n") : "";
-  const sections = [brief, waiting, situationText, lines.text, assignedText, nightText, profiles.text, metrics.text, later, weekly].filter(Boolean);
-  // Held notifications (and the week's report, notified on its own) alone are no reason for a card.
-  if (!brief && !waiting && !situationText && !lines.text && !assignedText && !nightText && !profiles.text && !metrics.text) return null;
+  if (!brief && !decide.text && !own && !due && !lines) return null;
+  const tail = await tailPart(app, at, userId, decide.more, since);
   return {
-    question: [`**${todayTitle(app, at)}**`, ...sections, fields.length ? "下面能选的选了再提交，可以只选一部分；没选的照旧在工作页“需要你处理”和各条线上。" : ""].filter(Boolean).join("\n\n"),
+    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, due, lines, tail.text].filter(Boolean).join("\n\n"),
     fields,
-    context: {
-      handler: "today", situations: situations.ids, day: zonedParts(at, app.config.timezone).date, next: lines.offered, ...night.ctx, ...(replay.effects.length ? { effects: replay.effects } : {}), replayRan: replay.ran,
-      ...(profiles.ids.length ? { profiles: profiles.ids } : {}), ...(metrics.ids.length ? { metrics: metrics.ids } : {}), ...(brief ? { brief: true } : {}),
-    },
+    context: { handler: "today", day: zonedParts(at, app.config.timezone).date, ...decide.ctx, ...(tail.digest ? { digest: true } : {}), replayRan: tail.replayRan, ...(brief ? { brief: true } : {}) },
   };
+}
+
+const PICK = "在下面选，可以只选一部分，没选的我先不动。";
+
+/** The card as text for the work page (no form there): what is to be decided is listed instead of “在下面选”. */
+export function todayText(built: Built) {
+  return built.question.replace(PICK, built.fields.length ? `在工作页的“需要你处理”和各条线上定：\n${built.fields.map((f) => `- ${f.label}`).join("\n")}\n\n` : "").replace(/\n\n\n+/g, "\n\n");
 }
 
 /** The brief as the card's first paragraph: after the title line. */
@@ -313,7 +255,7 @@ function withBrief(question: string, brief: string) {
  * the brief as it did before 今天.
  */
 export async function attachBrief(app: App, text: string, at = new Date()): Promise<"held" | "revised" | "sent" | "late"> {
-  const body = truncate(text.trim(), BRIEF_MAX);
+  const body = briefCut(text);
   if (!body) return "held";
   const day = zonedParts(at, app.config.timezone).date;
   setKv(app, "today_brief", JSON.stringify({ day, text: body }));
@@ -335,10 +277,10 @@ export async function attachBrief(app: App, text: string, at = new Date()): Prom
 /** What a sent card offered counts as offered: the next card starts after it. */
 function markToday(app: App, built: Built, askId: string, at: Date, userId: string) {
   markNextShown(app, at);
-  const p = built.context.proposals as { runId: string } | undefined;
-  if (p?.runId) markProposalsOffered(app, p.runId);
+  setKv(app, `today_card_at:${userId}`, at.toISOString());
   if (built.context.digest) markDigestSent(app, userId, at);
   if (built.context.replayRan) setKv(app, "replay_digest_at", at.toISOString());
+  markSituationToday(app, (built.context.situations as string[] | undefined) ?? []);
   // The night's line-end questions are answered here; unanswered, they stay on the web, not sent later.
   for (const id of (built.context.ends as string[] | undefined) ?? [])
     run(app.db, "update asks set context = json_set(json_remove(context, '$.deferredUntil'), '$.inToday', ?) where id = ?", askId, id);
@@ -362,11 +304,6 @@ export async function morningDue(app: App, at = new Date()) {
   return todayOn(app) ? todayDue(app, at) : lineNextDue(app, at);
 }
 
-/** After the night's work-state run: its card of proposed lines when 今天 is off; on, they wait on the run for the morning. */
-export function proposalsDue(app: App, runId: string) {
-  return todayOn(app) ? null : linesCard(app, runId);
-}
-
 /** Put the card together and send it now (todayDue at its time; the demo data). */
 export async function sendToday(app: App, at = new Date(), userId = OWNER): Promise<Ask | null> {
   const built = await buildToday(app, at, userId);
@@ -384,7 +321,7 @@ export async function sendToday(app: App, at = new Date(), userId = OWNER): Prom
   return ask;
 }
 
-/** What one card's answers did, in a line (shown on the answered card). */
+/** What one card's answers did, in a line (shown on the answered card). The fields of a card sent before this layout (p_, c_, r_, k_, x_, a_, m_) are still understood. */
 async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
   const v = ask.value ?? {};
   const by = ask.answeredBy ?? ask.userId;

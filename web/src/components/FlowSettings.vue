@@ -94,12 +94,12 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
   </SetCard>
 
   <SetCard id="set-commit-claim" title="你直接做的提交挂回事项">
-    <template #help>你没经过助手、直接在仓库里写代码并提交时，助手会看这些提交属于哪件事，在一张卡片上请你选：挂到某件已有的事上、新建一件、或不用管。你选了才会动；挂到已有的事上时，它流程里还没开始的编码那一段会记成已经做了。只看你自己写的、本地分支上的新提交；零碎的提交（改格式、升依赖）不会来问。判断的是角色 commit-claim，在 Agent 页给它选模型。</template>
-    <SetRow label="看我直接在仓库里做的提交属于哪件事">
-      <UiCheckbox :model-value="commits.enabled" switch aria-label="看我直接在仓库里做的提交属于哪件事" @change="(v: boolean) => saveCommits({ enabled: v }, v ? '会看你直接做的提交' : '不再看你直接做的提交')" />
+    <template #help>你没经过助手、直接在仓库里写代码并提交时，助手会看这些提交是不是确定属于某件在办的事。确定的就直接挂上去：这条分支加进事项的材料，时间线记一笔，流程里还没开始的编码那一段记成已经做了；不发卡片、不通知。挂错了，在事项的材料里移掉这条分支。对不上或拿不准的什么都不做，也不会为提交新建事项。只看你自己写的、本地分支上的新提交。判断的是角色 commit-claim，在 Agent 页给它选模型；单个仓库可以在 设置 → 空间 里关掉。</template>
+    <SetRow label="把我直接在仓库里做的提交挂到对得上的在办事项">
+      <UiCheckbox :model-value="commits.enabled" switch aria-label="把我直接在仓库里做的提交挂到对得上的在办事项" @change="(v: boolean) => saveCommits({ enabled: v }, v ? '会看你直接做的提交' : '不再看你直接做的提交')" />
     </SetRow>
-    <SetRow label="分支安静多少分钟以后再来问" hint="1–1440" :off="!commits.enabled">
-      <input class="input set-num" type="number" inputmode="numeric" min="1" max="1440" aria-label="分支安静多少分钟以后再来问" :value="commits.quietMinutes" :disabled="!commits.enabled" @change="saveCommits({ quietMinutes: number(($event.target as HTMLInputElement).value, 1, 1440, 30) }, '已保存')" />
+    <SetRow label="分支安静多少分钟以后再看" hint="1–1440" :off="!commits.enabled">
+      <input class="input set-num" type="number" inputmode="numeric" min="1" max="1440" aria-label="分支安静多少分钟以后再看" :value="commits.quietMinutes" :disabled="!commits.enabled" @change="saveCommits({ quietMinutes: number(($event.target as HTMLInputElement).value, 1, 1440, 30) }, '已保存')" />
     </SetRow>
   </SetCard>
 

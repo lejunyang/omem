@@ -14,6 +14,8 @@ import { json, newId, now, truncate } from "../core/util.ts";
 
 export const AUTO_EVENT = "auto";
 export const WHY_PREFIX = "为什么建：";
+/** The line of an `auto` event that says what is followed: the result waited for, the sign that it is done. */
+export const FOLLOW_PREFIX = "要跟的：";
 
 /** Who made an auto item: the run kind, `mention` for 有人找你, `rule` for a rule's agent. */
 export function creatorOf(app: App, runId: string | null): string {
@@ -31,22 +33,23 @@ export function creatorOf(app: App, runId: string | null): string {
 const CREATORS: Record<string, string> = { ingest: "整理新材料", heartbeat: "巡检", dream: "夜间整理", brief: "简报", mention: "有人找你", rule: "规则", assistant: "主助手的后续轮次", agent: "后台 Agent" };
 export const creatorLabel = (c: string) => CREATORS[c] ?? (c.startsWith("agent:") ? `Agent ${c.slice(6)}` : c);
 
-export type AutoInfo = { why: string; runId: string | null; creator: string; at: string };
+export type AutoInfo = { why: string; follow?: string; runId: string | null; creator: string; at: string };
 
 /** Why an auto item was made and by whom; null for items the owner asked for (or made before this existed). */
 export function autoInfo(app: App, itemId: string): AutoInfo | null {
   const e = one<{ text: string; run_id: string | null; at: string }>(app.db, "select text, run_id, at from item_events where item_id = ? and kind = ? order by id limit 1", itemId, AUTO_EVENT);
   if (!e) return null;
   const why = (e.text.startsWith(WHY_PREFIX) ? e.text.slice(WHY_PREFIX.length) : e.text).split("\n")[0].trim();
-  return { why, runId: e.run_id, creator: creatorOf(app, e.run_id), at: e.at };
+  const follow = e.text.split("\n").find((l) => l.startsWith(FOLLOW_PREFIX))?.slice(FOLLOW_PREFIX.length).trim();
+  return { why, ...(follow ? { follow } : {}), runId: e.run_id, creator: creatorOf(app, e.run_id), at: e.at };
 }
 
 /** How the owner kept or dropped an auto item. */
 export const CASE_REASONS = {
-  "candidate-kept": "从候选里留下",
+  "candidate-kept": "助手先自己跟着，本人留下了",
   done: "本人标了完成",
-  "candidate-dropped": "候选里本人点了不要",
-  "candidate-expired": "候选三天没人要，自动放下",
+  "candidate-dropped": "助手先自己跟着，本人说不要",
+  "candidate-expired": "助手自己跟了一阵没有动静，放下了",
   ignored: "本人忽略或取消了",
   expired: "本人一直没动，自动过期",
 } as const;

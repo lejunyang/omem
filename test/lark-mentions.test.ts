@@ -16,10 +16,15 @@ import { queueMention } from "../src/channels/lark-mentions.ts";
 import { handedToMentions, MENTION_DENY, mentionTools, mentionUsage, replyToAsker, type MentionInfo } from "../src/mentions/mentions.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { decideMentionReply, draftMentionReply } from "../src/channels/mention-reply.ts";
+import { mentionLinks } from "../src/channels/mention-card.ts";
+import { attachRuleReturns, returnFromRule } from "../src/mentions/rule-return.ts";
+import { notificationCard } from "../src/channels/item-notification.ts";
+import { askCard } from "../src/channels/lark-asks.ts";
+import { answerAsk, getAsk } from "../src/agents/asks.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { moveOldSettings } from "../src/core/config.ts";
 import { dispatchRuleEvent, forgetChatBots } from "../src/rules/engine.ts";
-import { deleteRule, endJudging, ruleClaim, saveRule, startJudging } from "../src/rules/store.ts";
+import { deleteRule, endJudging, recordFiring, ruleClaim, saveRule, startJudging } from "../src/rules/store.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
 import { boot } from "../src/main.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
@@ -47,6 +52,11 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
             FAKE_TRACK: JSON.stringify({ title: "小王的员工号解绑不了", state: "waiting", known: "关系残留在员工列表里", awaiting: "值班同学清理残留关系", done_when: "清理完，再查员工列表里没有这条关系", recheck_after: "2h" }),
             FAKE_TRACK_NEXT: JSON.stringify({ title: "小王的员工号解绑不了", state: "closed", conclusion: "值班同学清理完，小王确认能解绑了" }),
           }),
+          fake("handle-plain", { FAKE_MODE: "mention", FAKE_MENTION: "plain" }),
+          fake("handle-notify", { FAKE_MODE: "mention", FAKE_MENTION: "notify" }),
+          fake("handle-later", { FAKE_MODE: "mention", FAKE_LATER: "1" }),
+          fake("handle-decide", { FAKE_MODE: "mention", FAKE_REPLY: "收到，我来加。", FAKE_DECIDE: JSON.stringify({ question: "要把这批账号加回白名单，现在加吗？", options: [{ label: "现在加", then: "给这批账号加回白名单，加完在群里回一句" }, { label: "先不加" }] }) }),
+          fake("look-decide", { FAKE_MODE: "mention", FAKE_LOOK_POINT: "周三上线要你点头", FAKE_LOOK_OPTIONS: JSON.stringify([{ label: "可以上", then: "回复对方周三可以上线" }, { label: "先不上" }]) }),
           fake("handle-dies", { FAKE_DIE: "1" }),
           fake("handle-hangs", { FAKE_STALL: "before" }),
           fake("triage-notify", { FAKE_MODE: "mention", FAKE_TRIAGE: '{"action":"notify","what":"约周五评审","handler":"assistant","urgency":"normal","canProgress":false,"reason":"只是约时间"}' }),
@@ -65,7 +75,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   });
 
   // The decision model: answers per question, counted.
-  const decision = { action: "handle", progress: 0.9, calls: 0 };
+  const decision = { action: "handle", progress: 0.9, calls: 0, sure: 0.8 };
   const useDecision = (on: boolean) => {
     if (!on) {
       app.config.ai.decision = { provider: "", model: "", fallback: "general", gatekeeper: true };
@@ -81,7 +91,8 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
       if (q.type === "predicate") return new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: decision.progress }] }));
       const values = (q.choices as { value: string }[]).map((c) => c.value);
       const choice = values.includes("ignore") ? decision.action : "assistant";
-      return new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice, probabilities: values.map((v) => ({ value: v, probability: v === choice ? 0.8 : 0.1 })) }] }));
+      const sure = values.includes("ignore") ? decision.sure : 0.8;
+      return new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice, probabilities: values.map((v) => ({ value: v, probability: v === choice ? sure : (1 - sure) / 2 })) }] }));
     }) as unknown as typeof fetch);
   };
 
@@ -248,8 +259,25 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     const b = msg("@勒 周五下午评审，记得来", { thread_id: "omt_b" });
     store([b]);
     const told = await waitForRun(app, queueMention(app, group, [b], "ou_owner")!.id);
-    expect(notifiedBy(told.id)!.title).toBe("小王 在「项目 A 讨论群」找你");
+    // The title says what is wanted of the owner (the general model's sentence: a decision model does not write);
+    // the body is what they wrote, without a link of its own (the card's button opens the message).
+    expect(notifiedBy(told.id)!.title).toBe("小王 在「项目 A 讨论群」找你：约周五下午评审，要你到场");
+    expect(notifiedBy(told.id)!.body).toContain("周五下午评审，记得来");
+    expect(notifiedBy(told.id)!.body).not.toContain("原消息");
+    expect(JSON.parse(notifiedBy(told.id)!.context).urgency).toBe("normal");
+    expect(told.output.triage).toMatchObject({ action: "notify", what: "约周五下午评审，要你到场" });
     expect(told.output.handleRun).toBeUndefined();
+
+    // “不用管” the judge was not sure of becomes a reminder, but not a ping: it waits for the day's summary.
+    decision.action = "ignore";
+    decision.sure = 0.5;
+    const b2 = msg("@本人 这个先不用改了", { thread_id: "omt_b2" });
+    store([b2]);
+    const unsure = await waitForRun(app, queueMention(app, group, [b2], "ou_owner")!.id);
+    expect(unsure.output.triage).toMatchObject({ action: "notify", unsure: true });
+    expect(JSON.parse(notifiedBy(unsure.id)!.context)).toMatchObject({ urgency: "later", held: 1 });
+    expect(String(unsure.output.summary)).toContain("不单独推送");
+    decision.sure = 0.8;
 
     decision.action = "handle";
     const c = msg("@勒 退款按什么口径算？", { thread_id: "omt_c" });
@@ -263,15 +291,19 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect((h.input.assistantScope as { denyTools: string[] }).denyTools).toEqual(expect.arrayContaining(["delegate_code", "save_rule", "run_agent"]));
     const done = await waitForRun(app, h.id);
     expect(done.status).toBe("done");
+    // The title is the host's: who and where, then the point the handler handed in; the text is what it handed in.
     const n = notifiedBy(h.id)!;
-    expect(n.title).toBe("小王问退款口径：按未发货行算，可以直接回");
+    expect(n.title).toBe("小王 在「项目 A 讨论群」找你：退款按未发货行算，可以直接回");
     expect(n.body).toContain("（读了原件）");
+    expect(n.body).not.toContain("原消息");
+    expect(done.output.mentionResult).toMatchObject({ point: "退款按未发货行算，可以直接回" });
   }, 90000);
 
   it("a handling's tools: what the assistant reads with, without coding, rules or posting", () => {
     const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: MENTION_DENY, addTools: mentionTools({ reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
     const tools = [...(toolContextForToken(app, prep.token)!.tools ?? [])];
-    expect(tools).toEqual(expect.arrayContaining(["search", "read_source", "list_items", "upsert_item", "notify", "stay_quiet", "reply_to_asker", "stage_reopen"]));
+    // notify stays (an Agent 档案 may still call it): in a handling it is taken as the hand-in.
+    expect(tools).toEqual(expect.arrayContaining(["search", "read_source", "list_items", "upsert_item", "mention_result", "notify", "stay_quiet", "reply_to_asker", "stage_reopen"]));
     for (const t of ["delegate_code", "save_rule", "set_chat_watch", "run_agent", "lark_write"]) expect(tools).not.toContain(t);
     expect(mentionTools({ reply: "off" } as MentionInfo)).not.toContain("reply_to_asker");
   });
@@ -536,7 +568,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     store([m2]);
     const h2 = handlingOf((await waitForRun(app, queueMention(app, group, [m2], "ou_owner")!.id)).id);
     await waitForRun(app, h2.id);
-    expect(getRun(app, h2.id).output.mentionReply).toEqual({ dropped: "按未发货的行算。" });
+    expect(getRun(app, h2.id).output.mentionReply).toMatchObject({ dropped: "按未发货的行算。" });
     expect(notifiedBy(h2.id)).toBeUndefined();
     expect(one(app.db, "select 1 from card_interactions where purpose = 'mention-reply' and run_id = ?", h2.id)).toBeUndefined();
     app.config.mentions.reply.lark.group = "off";
@@ -727,6 +759,251 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     deleteRule(app, told.id);
     useDecision(true);
   }, 60000);
+
+  it("a handler that only writes its answer: the host's title, the text without separators or a lone link to the message", async () => {
+    useDecision(true);
+    decision.action = "handle";
+    app.config.agents.default = "handle-plain";
+    const m = msg("@本人 退款按什么算？", { thread_id: "omt_plain" });
+    store([m]);
+    const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+    await waitForRun(app, h.id);
+    const n = notifiedBy(h.id)!;
+    expect(n.title).toBe("小王 在「项目 A 讨论群」找你");
+    expect(n.body.startsWith("小王问退款口径：按未发货行算，可以直接回")).toBe(true);
+    expect(n.body).not.toContain("---");
+    expect(n.body).not.toContain("[原消息]");
+    app.config.agents.default = "handle";
+  }, 90000);
+
+  it("a handler that still calls notify (an older Agent 档案): taken as its hand-in — one reminder, the host's title and card", async () => {
+    useDecision(true);
+    decision.action = "handle";
+    app.config.agents.default = "handle-notify";
+    const m = msg("@本人 退款按什么算？", { thread_id: "omt_notify" });
+    store([m]);
+    const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+    const done = await waitForRun(app, h.id);
+    expect(done.status, done.error ?? "").toBe("done");
+    // The tool told it how such runs hand in from now on (the fake agent says so when it did not).
+    expect(String(done.output.answer)).toBe("已通知");
+    const told = all<{ title: string; body: string }>(app.db, "select title, body from notifications where json_extract(context, '$.runId') = ?", h.id);
+    expect(told).toHaveLength(1);
+    expect(told[0].title).toBe("小王 在「项目 A 讨论群」找你：小王问退款口径：按未发货行算，可以直接回");
+    expect(told[0].body).toContain("案例页写明只退未发货的行");
+    expect(told[0].body).not.toContain("[原消息]");
+    expect(mentionLinks(app, h.id)).toBeTruthy();
+    app.config.agents.default = "handle";
+  }, 90000);
+
+  it("a rule that took the message and did not finish gives it back: its run failed or was cancelled, or none of its actions worked", async () => {
+    useDecision(true);
+    decision.action = "notify";
+    attachRuleReturns(app);
+    const waits = saveRule(app, { name: "十分钟没人回就查", description: "有人 @ 我，10 分钟没人回就交给助手", enabled: true, trigger: { event: "message", once: "event", waitMinutes: 10, unless: ["answered"] }, conditions: { field: "message.mentionsOwner", op: "is", value: true }, judge: "code", actions: [{ type: "agent", spec: "assistant", task: "先查", ownTopic: false, reply: "none" }] });
+    const m = msg("@本人 周五下午评审，记得来", { thread_id: "omt_back" });
+    store([m]);
+    await dispatchRuleEvent(app, ruleEvent(m));
+    const aside = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    expect(aside.output.summary).toContain("规则「十分钟没人回就查」在等着处理");
+    expect(notifiedBy(aside.id)).toBeUndefined();
+    // The rule's run is cancelled before it did anything: the message comes back, and is handled as if no rule had it.
+    const waiting = one<{ id: string }>(app.db, "select id from runs where kind = 'rule-fire' and status = 'queued' and json_extract(input, '$.ruleId') = ?", waits.id)!;
+    cancelRun(app, waiting.id);
+    const back = one<{ id: string }>(app.db, "select id from runs where kind = 'mention' and json_extract(input, '$.returned.rule') = '十分钟没人回就查'")!;
+    expect(back).toBeTruthy();
+    const ran = await waitForRun(app, back.id);
+    expect(ran.output.triage).toMatchObject({ action: "notify" });
+    expect(notifiedBy(back.id)!.title).toContain("小王 在「项目 A 讨论群」找你");
+    // Once: the same run ending again, or another of the rule's, does not bring it back twice.
+    expect(returnFromRule(app, waiting.id)).toHaveLength(0);
+    expect(all(app.db, "select 1 from runs where kind = 'mention' and json_extract(input, '$.returned') is not null")).toHaveLength(1);
+    deleteRule(app, waits.id);
+
+    // The rule fired and its agent's run failed: found through the firing that started the run.
+    const fires = saveRule(app, { name: "被 @ 就查", description: "有人 @ 我就交给助手查", enabled: true, conditions: { field: "message.type", op: "equals", value: "never" }, judge: "code", actions: [{ type: "notify" }] });
+    const k = msg("@本人 周二下午评审，记得来", { thread_id: "omt_back3" });
+    store([k]);
+    const agentRun = createRun(app, { kind: "agent", title: "规则「被 @ 就查」", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", rule: { id: fires.id, name: fires.name } } });
+    recordFiring(app, { ruleId: fires.id, eventKey: `lark:${k.message_id}`, summary: "小王 @ 本人", judgedBy: "code", reason: "", results: [{ action: "agent", ok: true, detail: "交给主助手", runId: agentRun.id }] });
+    const aside3 = await waitForRun(app, queueMention(app, group, [k], "ou_owner")!.id);
+    expect(aside3.output.summary).toContain("规则「被 @ 就查」处理了");
+    // Still queued: nothing comes back.
+    expect(returnFromRule(app, agentRun.id)).toHaveLength(0);
+    run(app.db, "update runs set status = 'failed', error = '后端不可用' where id = ?", agentRun.id);
+    const [back3] = returnFromRule(app, agentRun.id);
+    expect(back3!.input).toMatchObject({ messageIds: [k.message_id], returned: { rule: "被 @ 就查", why: "失败了" } });
+    await waitForRun(app, back3!.id);
+    expect(notifiedBy(back3!.id)).toBeTruthy();
+    deleteRule(app, fires.id);
+
+    // Fired, but none of its actions worked: nothing was done with the message, it is not the rule's.
+    const broken = saveRule(app, { name: "被 @ 就交给助手", description: "有人 @ 我就交给助手", enabled: true, conditions: { field: "message.type", op: "equals", value: "never" }, judge: "code", actions: [{ type: "notify" }] });
+    const n = msg("@本人 周一上午评审，记得来", { thread_id: "omt_back2" });
+    store([n]);
+    recordFiring(app, { ruleId: broken.id, eventKey: `lark:${n.message_id}`, summary: "小王 @ 本人", judgedBy: "code", reason: "", results: [{ action: "agent", ok: false, detail: "没有可用的后端" }] });
+    expect(ruleClaim(app, `lark:${n.message_id}`, "chat:oc_team", new Date(Date.now() - 60_000).toISOString())).toMatchObject({ failed: true });
+    const own = await waitForRun(app, queueMention(app, group, [n], "ou_owner")!.id);
+    expect(own.output.triage).toMatchObject({ action: "notify" });
+    expect(notifiedBy(own.id)).toBeTruthy();
+    deleteRule(app, broken.id);
+  }, 120000);
+
+  it("nothing for the owner to do now: the handling's result waits for the day's summary", async () => {
+    useDecision(true);
+    decision.action = "handle";
+    app.config.agents.default = "handle-later";
+    const m = msg("@本人 评审已经开始了，知会一下", { thread_id: "omt_later" });
+    store([m]);
+    const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+    await waitForRun(app, h.id);
+    expect(JSON.parse(notifiedBy(h.id)!.context)).toMatchObject({ urgency: "later", held: 1 });
+    app.config.agents.default = "handle";
+  }, 90000);
+
+  it("what is the owner's to decide: a card with the choices as buttons; a choice with something after it starts the handling again, one without settles it", async () => {
+    app.config.lark.enabled = true;
+    botIn = true;
+    forgetChatBots("oc_team");
+    useDecision(true);
+    decision.action = "handle";
+    decision.progress = 0.1;
+    app.config.mentions.reply.lark.group = "draft";
+    app.config.agents.default = "handle-decide";
+    try {
+      const m = msg("@本人 辛苦把这批账号重新加白", { thread_id: "omt_decide" });
+      store([m]);
+      const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+      await waitForRun(app, h.id);
+      const n = notifiedBy(h.id)!;
+      expect(n.title).toBe("小王 在「项目 A 讨论群」找你，要你定：退款按未发货行算，可以直接回");
+      const context = JSON.parse(n.context) as { askId: string; replyDraft?: string };
+      // The reply it drafted before the owner chose is not put up for sending.
+      expect(context.replyDraft).toBeUndefined();
+      expect(getRun(app, h.id).output.mentionReply).toMatchObject({ dropped: "收到，我来加。" });
+      const ask = getAsk(app, context.askId);
+      expect(ask).toMatchObject({ status: "pending", handler: "mention-decide", question: "要把这批账号加回白名单，现在加吗？", conversationId: null });
+      expect(ask.options.map((o) => o.label)).toEqual(["现在加", "先不加"]);
+      // The card: the text, the question, what the first choice sets off; then the buttons.
+      const card = JSON.stringify(askCard(app, ask, { title: n.title }));
+      expect(card).toContain("要把这批账号加回白名单，现在加吗？");
+      expect(card).toContain("给这批账号加回白名单，加完在群里回一句");
+      expect(card).toContain("现在加");
+      // 现在加: the handling goes on in its session with the choice; what it did is a new reminder.
+      await answerAsk(app, ask.id, { choice: 0, by: OWNER });
+      const next = getRun(app, String(getRun(app, h.id).output.decidedRun));
+      expect(next.input).toMatchObject({ resumeFromRun: h.id, decided: true, mention: { lastMessageId: m.message_id } });
+      expect(String(next.input.task)).toContain("本人选了「现在加」");
+      expect(String(next.input.task)).toContain("和平时一样走权限和审批");
+      // As limited as before: no coding, no rules, nothing written to Feishu as the owner.
+      expect((next.input.assistantScope as { denyTools: string[] }).denyTools).toEqual(expect.arrayContaining(["delegate_code", "save_rule", "lark_write"]));
+      await waitForRun(app, next.id);
+      expect(notifiedBy(next.id)!.title).toBe("小王 在「项目 A 讨论群」找你：照你定的做完了");
+      expect(notifiedBy(next.id)!.body).toContain("做完了：现在加");
+
+      // 先不加: nothing for the assistant to do, no run.
+      const m2 = msg("@本人 另一批账号也加白", { thread_id: "omt_decide2" });
+      store([m2]);
+      const h2 = handlingOf((await waitForRun(app, queueMention(app, group, [m2], "ou_owner")!.id)).id);
+      await waitForRun(app, h2.id);
+      const ask2 = getAsk(app, JSON.parse(notifiedBy(h2.id)!.context).askId);
+      await answerAsk(app, ask2.id, { choice: 1, by: OWNER });
+      expect(getRun(app, h2.id).output.decidedRun).toBeUndefined();
+      expect(getAsk(app, ask2.id).status).toBe("answered");
+      // The owner's own words instead of a choice: the handling goes on with them.
+      const m3 = msg("@本人 还有一批", { thread_id: "omt_decide3" });
+      store([m3]);
+      const h3 = handlingOf((await waitForRun(app, queueMention(app, group, [m3], "ou_owner")!.id)).id);
+      await waitForRun(app, h3.id);
+      await answerAsk(app, JSON.parse(notifiedBy(h3.id)!.context).askId, { text: "只加前十个", by: OWNER });
+      const next3 = getRun(app, String(getRun(app, h3.id).output.decidedRun));
+      expect(String(next3.input.task)).toContain("回答的是：只加前十个");
+      await waitForRun(app, next3.id);
+    } finally {
+      app.config.mentions.reply.lark.group = "off";
+      app.config.agents.default = "handle";
+    }
+  }, 180000);
+
+  it("帮你回复 leaves it to the owner: its choices are buttons, and the choice starts the handling the triage chose", async () => {
+    useDecision(false);
+    app.config.mentions.firstLook = true;
+    app.config.agents.default = "look-decide";
+    try {
+      const m = msg("@本人 周三能上线吗 [owner]", { thread_id: "omt_fl_owner" });
+      store([m]);
+      const ran = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+      const look = await waitForRun(app, String(ran.output.lookRun));
+      expect(look.output).toMatchObject({ outcome: "owner", delivered: { to: "dm" } });
+      const n = notifiedBy(look.id)!;
+      expect(n.title).toBe("小王 在「项目 A 讨论群」找你，要你定：周三上线要你点头");
+      expect(n.body).toContain("**要你定**：快速结论 owner");
+      expect(n.body).not.toContain("原消息");
+      const ask = getAsk(app, JSON.parse(n.context).askId);
+      expect(ask.options.map((o) => o.label)).toEqual(["可以上", "先不上"]);
+      await answerAsk(app, ask.id, { choice: 0, by: OWNER });
+      const next = getRun(app, String(getRun(app, look.id).output.decidedRun));
+      expect(next.kind).toBe("agent");
+      expect(next.input.resumeFromRun).toBeUndefined();
+      expect(String(next.input.task)).toContain("本人选了「可以上」");
+      expect(String(next.input.task)).toContain("# 帮你回复已经看过的");
+      await waitForRun(app, next.id);
+    } finally {
+      app.config.mentions.firstLook = false;
+      app.config.agents.default = "handle";
+    }
+  }, 120000);
+
+  it("found ahead of the rules (the search for @s): it waits for the chat's own read; a rule that takes the message while a handling looks into it silences the handling", async () => {
+    useDecision(true);
+    decision.action = "handle";
+    const m = msg("@本人 这三个合并请求帮忙评审", { thread_id: "omt_ahead" });
+    store([m]);
+    // The search found it first: the rules have not been handed it, the run waits and comes back.
+    const first = await waitForRun(app, queueMention(app, group, [m], "ou_owner", { ahead: true })!.id);
+    expect(first.quiet).toBe(true);
+    expect(String(first.output.summary)).toContain("规则还没看过");
+    const again = one<{ id: string }>(app.db, "select id from runs where kind = 'mention' and status = 'queued' and lane = ? order by created_at desc limit 1", first.lane)!;
+    expect(getRun(app, again.id).input).toMatchObject({ ahead: true, waited: 1 });
+    // The chat's read brings the same message (to the rules too): nothing new is queued, and the waiting run goes on.
+    expect(queueMention(app, group, [m], "ou_owner")).toBeNull();
+    run(app.db, "update runs set not_before = ? where id = ?", new Date().toISOString(), again.id);
+    const triaged = await waitForRun(app, again.id);
+    const h = handlingOf(triaged.id);
+    // A rule fires on the message before the handling ends: the handling tells the owner nothing.
+    const rule = saveRule(app, { name: "请我评审就开始评审", description: "有人 @ 我评审就开始", enabled: true, conditions: { field: "message.mentionsOwner", op: "is", value: true }, judge: "code", actions: [{ type: "notify" }] });
+    await dispatchRuleEvent(app, ruleEvent(m));
+    const done = await waitForRun(app, h.id);
+    expect(done.quiet).toBe(true);
+    expect(notifiedBy(h.id)).toBeUndefined();
+    expect(one(app.db, "select reason from handled_messages where channel = 'yield:mention' and message_id = ?", m.message_id)).toBeTruthy();
+    deleteRule(app, rule.id);
+  }, 120000);
+
+  it("the reminder's card opens the message itself in Feishu; one with a reply to send carries it as a link", async () => {
+    const m = msg("@本人 这周能上线吗？", { thread_id: "omt_card" });
+    store([m]);
+    run(app.db, "update lark_messages set position = 42 where message_id = ?", m.message_id);
+    const line = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_message_lines where message_id = ?", m.message_id)!;
+    const ref = `src:${line.source_id}#L${line.line}`;
+    const mention: MentionInfo = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: [m.message_id], lastMessageId: m.message_id, senderId: "ou_wang", senderName: "小王", refs: [ref], reply: "draft", urgency: "normal", what: "问上线时间" };
+    const id = createRun(app, { kind: "agent", title: "试卡片", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+    const links = mentionLinks(app, id)!;
+    expect(links.origin).toBe("https://applink.feishu.cn/client/chat/open?openChatId=oc_team&position=42");
+    const n = notify(app, { title: "小王 在「项目 A 讨论群」找你：问上线时间", body: "周四下午能上。", runId: id, link: `#/runs/${id}` }, { push: false });
+    const card = JSON.stringify(notificationCard(app, n));
+    expect(card).toContain("打开原消息");
+    expect(card).toContain("openChatId=oc_team&position=42");
+    expect(card).not.toContain("打开链接");
+    // A notification of any other run keeps the usual card.
+    const other = createRun(app, { kind: "agent", title: "别的", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "" } }).id;
+    expect(JSON.stringify(notificationCard(app, notify(app, { title: "别的事", body: "…", runId: other }, { push: false })))).not.toContain("打开原消息");
+    // The draft card: the same link, apart from its buttons.
+    app.config.lark.enabled = true;
+    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    await draftMentionReply(app, id, mention, "周四下午可以上线。", { title: "小王 在「项目 A 讨论群」找你：问上线时间", markdown: "周四下午能上。" }, { chatId: "oc_owner" });
+    expect(sent.at(-1)!.content).toContain("打开原消息 →");
+  });
 
   it("the same chat messages are not notified about twice; a new state replaces the old one", () => {
     const m = msg("@勒 这周能上线吗？");

@@ -62,6 +62,16 @@ function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean) 
   ];
 }
 
+/** The draft card: the reminder on top when it carries one, the reply to send, then the message itself and what the assistant looked up as a line of links (apart from the buttons that send or drop). */
+export async function draftCard(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead) {
+  const { buildCard } = await import("./lark-send.ts");
+  const { mentionLinkBlock, mentionLinks } = await import("./mention-card.ts");
+  const links = mentionLinkBlock(mentionLinks(app, runId));
+  return head
+    ? buildCard({ title: head.title, color: "orange", blocks: [{ markdown: head.markdown || " " }, ...draftBlocks(app, m, text, true), ...links] })
+    : buildCard({ title: `回复 ${m.senderName} 吗？`, color: "orange", blocks: [...draftBlocks(app, m, text, false), ...links] });
+}
+
 /**
  * The card the owner sends the reply from. With `head` (the handling's reminder) it is one card: the
  * reminder on top, the draft under it — not a draft card and a reminder card about the same message.
@@ -69,13 +79,11 @@ function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean) 
  * Returns the interaction's id and the card's message id.
  */
 export async function draftMentionReply(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead, to?: Record<string, unknown>) {
-  const { buildCard, recordInteraction, sendLark, larkOwnerOpenId } = await import("./lark-send.ts");
+  const { recordInteraction, sendLark, larkOwnerOpenId } = await import("./lark-send.ts");
   const owner = larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!to && !owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
-  const card = head
-    ? buildCard({ title: head.title, color: "orange", blocks: [{ markdown: head.markdown || " " }, ...draftBlocks(app, m, text, true)] })
-    : buildCard({ title: `回复 ${m.senderName} 吗？`, color: "orange", blocks: draftBlocks(app, m, text, false) });
+  const card = await draftCard(app, runId, m, text, head);
   const target = (to ?? (dm ? { chatId: dm, bot: "main" } : { userId: owner!, bot: "main" })) as Parameters<typeof sendLark>[0];
   const sent = await sendLark({ ...target, runId, purpose: "card" } as Parameters<typeof sendLark>[0], { card });
   const chatId = (target as { chatId?: string }).chatId ?? dm ?? null;
@@ -84,7 +92,7 @@ export async function draftMentionReply(app: App, runId: string, m: MentionInfo,
 }
 
 /** The owner answered the draft card (lark-actions.ts). Returns the card to show instead. */
-export async function decideMentionReply(app: App, payload: { runId: string; text: string; head?: DraftHead }, send: boolean, edited: string | null, by: string, reason: string | null = null) {
+export async function decideMentionReply(app: App, payload: { runId: string; text: string; head?: DraftHead }, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }) {
   const { buildCard: build, decidedBlocks } = await import("./lark-send.ts");
   // A reminder carrying the draft keeps what it said; only the draft part becomes the decision.
   const head = payload.head;
@@ -112,12 +120,30 @@ export async function decideMentionReply(app: App, payload: { runId: string; tex
     }
   }
   if (viaDoubao(app, m)) {
-    // Doubao and the check after it take far longer than a card callback may: the result comes as a reminder.
-    void sendMentionReply(app, payload.runId, text, "owner", true).catch((e) => {
+    // Doubao and the check after it take far longer than a card callback may. The result comes back onto
+    // this card (the owner just clicked it): sent and checked needs no message of its own. Not sent, or
+    // sent but not checked, the owner hears about apart (doubaoReply), with what there is for them to do.
+    const settle = async (card: Record<string, unknown>) => {
+      if (!shown?.messageId) return false;
+      try {
+        await (await import("./lark-send.ts")).updateLarkCard(shown.messageId, card, shown.bot);
+        return true;
+      } catch (e) {
+        console.warn(`[omem] 回复结果没有写回卡片：${(e as Error).message}`);
+        return false;
+      }
+    };
+    void sendMentionReply(app, payload.runId, text, "owner", true).then(async (r) => {
+      const unchecked = (r as { outcome?: string }).outcome === "unverified";
+      const onCard = await settle(buildCard({ title: unchecked ? "已发出（未核对）" : "已回复", color: unchecked ? "orange" : "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] }));
+      // The card could not be changed (it still says 正在发送): the result is said once, apart. An unchecked one was already said.
+      if (!onCard && !unchecked) notify(app, { title: `已回复 ${m.senderName}`, body: `${r.where}${r.note}\n\n发出的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
+    }).catch(async (e) => {
+      await settle(buildCard({ title: "没有发出", color: "red", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送，但没有发出去：${truncate((e as Error).message.split("\n")[0], 200)}` })] }));
       if ((e as { told?: boolean }).told) return;
-      notify(app, { title: `没有回复 ${m.senderName}`, body: `${(e as Error).message}\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
+      notify(app, { title: `回复 ${m.senderName} 没有成功`, body: `${(e as Error).message}\n\n这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
     });
-    return buildCard({ title: "正在经豆包发送", color: "blue", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: "确认发送：经豆包以你的身份在私聊里发，发完核对后另行告诉你结果" })] });
+    return buildCard({ title: "正在经豆包发送", color: "blue", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: "确认发送：经豆包以你的身份在私聊里发，发完核对后结果会更新在这张卡片上" })] });
   }
   const r = await sendMentionReply(app, payload.runId, text, "owner", true);
   return buildCard({ title: "已回复", color: "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] });
@@ -193,16 +219,24 @@ async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string
     messageId: d.messageId, triggeredBy: m.messageIds, text: truncate(text, 1000),
   });
   setRunOutput(app, runId, { mentionReply: r });
-  // The owner clicked send and waits for the result; a failed or unchecked one they hear about however it was sent.
-  if (by === "owner" || d.outcome !== "verified")
+  // Sent and checked needs no message of its own: the owner's click shows it on the card they clicked
+  // (decideMentionReply), an automatic reply is told in the handling's reminder. Not sent, or sent but
+  // not checked, the owner hears about however it was sent: what happened and what is theirs to do.
+  if (d.outcome !== "verified") {
+    const todo = d.outcome === "unverified"
+      ? `豆包说已经发出，但没能读这个私聊来核对。请打开和 ${m.senderName} 的私聊看一眼：发出去了就不用管，没有的话请你自己回一句。`
+      : d.outcome === "mismatch"
+        ? `私聊里读到的和要发的不一样。请打开和 ${m.senderName} 的私聊看一眼实际发了什么，不对的话请你自己更正。不会自动再发。`
+        : `这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。`;
     notify(app, {
-      title: d.ok ? `已回复 ${m.senderName}${d.outcome === "unverified" ? "（未核对）" : ""}` : `回复 ${m.senderName} 没有成功`,
-      body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`,
+      title: d.ok ? `回复 ${m.senderName} 已发出，但没能核对` : `回复 ${m.senderName} 没有成功`,
+      body: `${todo}\n\n${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`,
       runId,
       link: `#/runs/${runId}`,
     });
+  }
   if (!d.ok) throw Object.assign(new HttpError(502, `${line}。已告诉本人，不要再发一次；在提醒里写清没有回复成功。`), { told: true });
-  return { ...r, note: d.outcome === "unverified" ? "（豆包说已发出，没能读私聊核对）" : "（已在私聊里核对）" };
+  return { ...r, note: d.outcome === "unverified" ? "（豆包说已发出，没能读私聊核对，请你打开私聊看一眼）" : "（已在私聊里核对）" };
 }
 
 /** The work is now followed where the reply went. */

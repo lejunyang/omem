@@ -16,7 +16,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { compact, full, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, post } from "../api";
 import { confirmDialog, promptDialog } from "../lib/dialog";
-import { notYet, pct, SCHEDULE, shortDay, takenText, type Metric } from "../lib/metrics";
+import { HOST_DROPPED, notYet, pct, SCHEDULE, shortDay, takenText, type Metric } from "../lib/metrics";
 import { toast } from "../store";
 import MetricRow from "./charts/MetricRow.vue";
 import MetricDetail from "./MetricDetail.vue";
@@ -35,14 +35,29 @@ const detailRef = ref<InstanceType<typeof MetricDetail> | null>(null);
 /** The open details sit inside a v-for: a function ref keeps the one instance, not an array. */
 const setDetail = (el: unknown) => (detailRef.value = (el as InstanceType<typeof MetricDetail> | null) ?? null);
 let seq = 0;
+const cleared = ref<Metric[]>([]);
+const clearedOpen = ref(false);
+async function takeBack(m: Metric) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await post("/api/metrics/decide", { ids: [m.id], status: "active" });
+    toast(`「${m.name}」拿回来了，照常取数`);
+    await load();
+  } catch (e) { toast((e as Error).message, "error"); }
+  finally { busy.value = false; }
+}
 
 async function load() {
   const n = ++seq;
   loadError.value = "";
   try {
-    const all = await get<Metric[]>(`/api/metrics${props.item ? `?item=${encodeURIComponent(props.item)}` : ""}`);
+    const all = await get<Metric[]>(`/api/metrics?dropped=1${props.item ? `&item=${encodeURIComponent(props.item)}` : ""}`);
     if (n !== seq) return;
-    metrics.value = all.filter((m) => (props.scope === "omem") === (m.source === "omem"));
+    const mine = all.filter((m) => (props.scope === "omem") === (m.source === "omem"));
+    metrics.value = mine.filter((m) => m.status !== "dropped");
+    // Proposals the assistant cleared by itself (src/data/metrics.ts sweepMetricProposals): listed so they can be taken back.
+    cleared.value = mine.filter((m) => m.status === "dropped" && m.ownerNote?.startsWith(HOST_DROPPED)).slice(0, 50);
   } catch (e) {
     if (n === seq) loadError.value = (e as Error).message;
   } finally {
@@ -186,8 +201,8 @@ async function keepAll() {
       <!-- Proposals: one list to get through -->
       <section v-if="proposed.length" class="confirm" aria-labelledby="metrics-confirm">
         <div class="confirm-head">
-          <h2 id="metrics-confirm">等你确认 <span class="count">{{ proposed.length }}</span></h2>
-          <p class="hint">AI 提议的指标。照样在取数，你定之前变化不会告诉你。</p>
+          <h2 id="metrics-confirm">AI 提议的 <span class="count">{{ proposed.length }}</span></h2>
+          <p class="hint">照样在取数，变化不会告诉你，也不会来问你。想长期看的点保留；不是业务数字、一直取不到数的，助手会自己收掉。</p>
           <button type="button" class="btn sm" :disabled="busy" @click="keepAll">全部保留</button>
         </div>
         <div v-for="g in proposedGroups" :key="g.key" class="c-group">
@@ -216,6 +231,17 @@ async function keepAll() {
             </li>
           </ul>
         </div>
+      </section>
+
+      <!-- Proposals the assistant cleared by itself: a record, each can be taken back. -->
+      <section v-if="work && cleared.length" class="cleared">
+        <button type="button" class="cleared-toggle" :aria-expanded="clearedOpen" @click="clearedOpen = !clearedOpen">助手收掉的提议 {{ cleared.length }} 个{{ clearedOpen ? "" : "，点开看" }}</button>
+        <ul v-if="clearedOpen" class="c-rows">
+          <li v-for="m in cleared" :key="m.id" class="cleared-row">
+            <span class="cleared-main"><strong>{{ m.name }}</strong><span class="muted small">{{ (m.ownerNote ?? "").slice(HOST_DROPPED.length) }}</span></span>
+            <button type="button" class="btn ghost sm" :disabled="busy" @click="takeBack(m)">拿回来</button>
+          </li>
+        </ul>
       </section>
 
       <!-- Kept metrics, by work line -->
@@ -248,6 +274,13 @@ async function keepAll() {
 .confirm-head h2 { margin: 0; font-size: 15px; font-weight: 650; display: inline-flex; align-items: baseline; gap: 8px; }
 .confirm-head .count { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 650; line-height: 20px; font-variant-numeric: tabular-nums; }
 .confirm-head .hint { flex: 1 1 260px; margin: 0; color: var(--muted); font-size: 13px; }
+.cleared { display: grid; gap: 4px; min-width: 0; }
+.cleared-toggle { all: unset; cursor: pointer; color: var(--muted); font-size: 13px; border-radius: 6px; justify-self: start; }
+.cleared-toggle:hover { color: var(--ink-2); }
+.cleared-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cleared-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.cleared-row:last-child { border-bottom: 0; }
+.cleared-main { display: grid; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .c-group { display: grid; min-width: 0; }
 .c-group + .c-group { margin-top: 8px; }
 .c-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0 8px; border-bottom: 1px solid var(--line-strong); min-width: 0; }

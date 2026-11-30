@@ -934,7 +934,10 @@ export async function expireCommandAsks(app: App) {
 async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
   const runId = ask.runId;
   const { notify } = await import("../core/notify.ts");
-  const fallback = () => notify(app, { title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/" });
+  // Nothing is left to pick the decision up. The approver's own card already shows how it ended: when
+  // that was the owner, this is only a record on the web; someone else's decision the owner hears of
+  // with the day's other progress.
+  const fallback = () => notify(app, { title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/", urgency: c.approverName === "本人" ? "silent" : "later" });
   if (!runId) return fallback();
   const r = one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId);
   const input = safeJson(r?.input) as { conversationId?: string; threadId?: string; spec?: string; itemStepApproval?: string };

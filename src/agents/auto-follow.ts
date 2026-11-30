@@ -41,7 +41,9 @@ export function ensureAutoFollow(app: App, source: Source): LongTask | null {
     const text = source.explicit ? `已按你的要求交给 ${followAiLabel(task.ai)} 跟进；说“不用跟进”就回到原来的方式。`
       : `这件事较长，由 ${followAiLabel(task.ai)} 跟进；说“不用跟进”就回到原来的方式。`;
     const notice = queueThreadNotice(app, threadId ?? task.threadId, text, { autoFollowId: task.id });
-    run(app.db, "update long_tasks set state=json_set(state,'$.notice',?) where id=?", notice, task.id);
+    // Asked for by the owner, it starts with a message of its own; attached by itself (a long piece of work, or
+    // work found running at start-up), it is first heard of in the day's list (supervisor-report.ts tellOwner).
+    run(app.db, "update long_tasks set state=json_patch(state,?) where id=?", JSON.stringify({ notice, ...(source.explicit ? {} : { quietStart: true }) }), task.id);
     return task;
   });
 }

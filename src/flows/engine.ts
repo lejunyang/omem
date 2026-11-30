@@ -313,12 +313,19 @@ function askBlocker(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow
     context: { handler: "flow-stage", itemId: item.id, stageId: d.id, startedAt: f.startedAt, kind: "blocked", stageCard: card, action: d.note || "先核对卡点，只在原有权限内补做没完成的部分。" } });
   changeStage(app, item.id, d.id, s.state, { askId: ask.id }, host, s.note);
 }
-function gate(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: "when" | "gate") {
-  const limit = kind === "gate" && d.by !== "owner" && !s.control.rework && f.autoStreak >= app.config.flows.autoAdvance;
+/**
+ * `round`: a flow that starts its next round by itself has done so many stages unattended that the
+ * new round asks first. That is the one place a count asks: rounds are the only thing here that can
+ * go on without end. Between the stages of a round nothing counts: a stage whose definition says it
+ * starts by itself starts, and one that must not (it sends, pushes, cannot be taken back) says
+ * `gate: confirm`.
+ */
+function gate(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: "when" | "gate", round = false) {
+  const limit = kind === "gate" && round;
   // The title already says it waits for the owner to start; the card says why only when that is not
   // simply how the stage was set up.
-  const why = kind === "when" ? `这一段要做吗？条件是：${d.when}` : d.gate === "confirm" ? s.control.rework ? "这一段要重做，按设定开始前先问你。" : ""
-    : limit ? `前面已经连着自动推进了 ${f.autoStreak} 段，再往下先问你一次。` : "";
+  const why = kind === "when" ? `这一段要做吗？条件是：${d.when}` : limit ? `这份流程会自己开始下一轮，已经连着自己做了 ${f.autoStreak} 段；开始新的一轮前先问你一次。`
+    : d.gate === "confirm" && s.control.rework ? "这一段要重做，按设定开始前先问你。" : "";
   const askId = question(app, f, d, s, kind, { ask: why, plan: true, before: true }, kind === "when" ? ["要做", "跳过"] : ["开始", "先别做", "跳过这一段"]);
   changeStage(app, f.itemId, d.id, "gated", { askId, waitingOn: "owner", control: { ...s.control, question: kind, gateLimit: limit } }, host, kind === "when" ? "等本人判断这一段是否需要" : "等本人确认开始", [], kind === "when" ? "when-ask" : limit ? "limit-ask" : "gate-ask");
 }
@@ -381,6 +388,9 @@ async function stageTask(app: App, item: Item, f: ItemFlow, d: FlowStage, feedba
   const latest = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" ? latestCodeWork(app, item) : null;
   const review = latest?.branchReview ? latest : null;
   const redoWork = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && rows.find(s => s.id === d.id)?.control.objectAfter;
+  const codeWork = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work";
+  // A stage that hands in its own result (not a planner's proposal, not one that follows a delegation or a review).
+  const reports = !planner && !codeWork;
   const redoInstructions = redoWork ? "返工不能拿重开前已结束的交办交差。已有编码轮次在做时，用 continue_code_run 带 when: now、new_item: true 把这次修改交给它；沿用另一事项的交办时也带本事项的 item_id。工具说已交给第 N 轮，就说一句‘已交给第 N 轮，跟着它’，不报 blocked，也不要再起一轮。" : "事项上已有一个在做的交办、要改的已经在里面：不用再发，交代一句是哪个交办就结束。";
   return [planner ? `## 所属事项：${item.title}（${item.id}）\n${item.detail}\n\n${await planningMaterials(app, item)}` : await materialsBrief(app, item.id, item.userId, { compact: true }), `截止时间：${item.dueAt ?? "未定"}`,
     changesBrief(app, item.id),
@@ -393,8 +403,21 @@ async function stageTask(app: App, item: Item, f: ItemFlow, d: FlowStage, feedba
     feedback ? rows.find((s) => s.id === d.id)?.control.escalated ? `上一次的结论或错误：${feedback}。这一轮重新核对并交结果。` : `${rows.find(s => s.id === d.id)?.control.rework ? "返工原因" : "本人说还不行，原因"}：${feedback}。这一轮按这个意见重做。` : "",
     typeof d.by === "object" && "run" in d.by && d.by.run.skill === "study-map" ? `功能清单用 write_file(path="${capabilitiesPath(item.id)}", space="${item.spaceId}", item="${item.id}", content=...) 写成工作文件；stage_report 的 evidence 填返回的 src: 引用。不要写 Wiki 页。` : "",
     planner ? `结束前用 propose_directions(item="${item.id}", directions=[...], note?) 交提案，允许空数组。这一段不能读取研究记录，不用 stage_report 完成，等本人选定以后宿主会推进。` : typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && review ? "" : typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" ? `发起或并进交办后就结束，不用 stage_report；发不出交办时用 stage_report(item="${item.id}", stage="${d.id}") 报 blocked 写清等谁或等什么，不要替本人确认。` : `结束前必须用 stage_report(item="${item.id}", stage="${d.id}") 交代：done 附依据；blocked 写等谁或等什么；skip 写原因。不要以运行结束代替交结果；不要替本人确认。`,
+    reports ? ownerResultNote(!!feedback && !rows.find((s) => s.id === d.id)?.control.escalated) : "",
     planner ? envMaterials(app, item.id) : "",
   ].filter(Boolean).join("\n\n");
+}
+
+/**
+ * How a stage's result reads to the owner: the note of stage_report goes onto the flow card and the
+ * item's timeline as it is. A stage that is done and asks nothing of the owner does not ping them.
+ */
+function ownerResultNote(redo: boolean) {
+  return [
+    "给本人的结果怎么写（stage_report 的 note 会原样出现在这件事的流程卡片和时间线上）：开头一两句说结论——结果对本人意味着什么、要不要他做什么（如“评审意见已发到合并请求，其中 4 条挡上线，等对方改”）。细节、清单、过程放在后面，或者留在运行记录里。不写运行、事项、提问的内部 id 和工具名，不罗列一串编号；要指向一次运行、一个合并请求或一篇文档，用带文字的 Markdown 链接。",
+    redo ? "这一段是因为上面的新情况重做的：给本人的结果先说因为什么新情况、原来的结论哪里变了，或者要他定什么；结论没变就说一句“结论不变”。" : "",
+    "这一段做完、不需要本人做什么时，不用另外调 notify：结果已经记在事项上，这件事的流程卡片会更新。这一段的说明里要求告诉本人一声的，用 notify 带 urgency=\"later\"，同样只写一两句结论。要本人拍板、或者卡住了，用 stage_report 报 blocked，宿主会单独发卡片问他。",
+  ].filter(Boolean).join("\n");
 }
 
 const localStage = (d: FlowStage) => typeof d.by === "object" &&
@@ -642,7 +665,7 @@ function roundNow(app: App, f: ItemFlow, by: FlowActor, at: Date, note = "") {
     followStudyRound(app, next, "start", by.runId, note);
     if (by.actor === "host" && next.autoStreak >= app.config.flows.autoAdvance) {
       const d = f.definition.stages[from];
-      gate(app, next, d, getStage(app, f.itemId, d.id), "gate");
+      gate(app, next, d, getStage(app, f.itemId, d.id), "gate", true);
     }
   });
 }
@@ -759,7 +782,9 @@ async function advanceNow(app: App, itemId: string, _cause: string, at = new Dat
           withdrawStartGate(app, s, stageName(f, upstream));
           changed = true; continue;
         }
-        if (ownerSignal(d) || d.by === "owner" && (d.gate !== "confirm" || s.control.gateLimit)) {
+        // A start card from when a count of unattended stages asked between the stages of a round: taken back, the stage starts.
+        const counted = !!s.control.gateLimit && d.gate !== "confirm" && !(f.definition.repeat?.from === d.id && f.round > 1 && s.attempt === 0);
+        if (ownerSignal(d) || d.by === "owner" && (d.gate !== "confirm" || s.control.gateLimit) || counted) {
           withdraw(app, s);
           s = changeStage(app, itemId, d.id, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, admitted: true } }, host, "收回旧的开始确认");
           changed = true;
@@ -798,7 +823,7 @@ async function advanceNow(app: App, itemId: string, _cause: string, at = new Dat
           changed = true;
           if (!yes) continue;
         }
-        if (!ownerSignal(d) && (d.gate === "confirm" && (s.control.rework || !gateGranted(app, f.id, d, item.userId)) || d.by !== "owner" && !s.control.rework && !isFixes(d) && f.autoStreak >= app.config.flows.autoAdvance) && !s.control.confirmed && !s.control.admitted) { gate(app, f, d, s, "gate"); changed = true; continue; }
+        if (!ownerSignal(d) && d.gate === "confirm" && (s.control.rework || !gateGranted(app, f.id, d, item.userId)) && !s.control.confirmed && !s.control.admitted) { gate(app, f, d, s, "gate"); changed = true; continue; }
         try { changed = await start(app, item, f, d, s, !!s.control.confirmed, at) || changed; }
         catch (e) { changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `无法开始：${(e as Error).message}`); }
       }

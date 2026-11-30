@@ -1,8 +1,11 @@
 import type { App } from "../core/app.ts";
-import { notify } from "../core/notify.ts";
+import { notifyRecurring } from "../core/notify.ts";
 import { getRun, runUser, setRunOutput } from "../agents/runs.ts";
 import { sendLark } from "../channels/lark-send.ts";
 import { HttpError } from "../core/util.ts";
+
+/** One rule's failures, however it failed (the agent's own report, its script): repeats fold into one notification. */
+export const ruleFailureCause = (ruleId: string) => `rule-failed:${ruleId}`;
 
 /** The agent reports failure; delivery follows the owner's rule, including backend failures. */
 const pending = new WeakMap<App, Map<string, Promise<string>>>();
@@ -27,7 +30,8 @@ async function deliverFailure(app: App, runId: string, summary: string) {
     try { await sendLark({ chatId: rule.failureChatId, bot: rule.failureBot, runId, purpose: "answer" }, { markdown: body }); }
     catch { to = "owner"; }
   } else to = "owner";
-  if (to === "owner") notify(app, { userId: runUser(app, runId), title: `规则「${rule.name}」执行失败`, body: summary, link: `#/runs/${runId}` });
+  // A rule that keeps failing (every alarm it handles, say) is one card that counts, not one message per run.
+  if (to === "owner") notifyRecurring(app, ruleFailureCause(rule.id), { userId: runUser(app, runId), title: `规则「${rule.name}」执行失败`, body: summary, link: `#/runs/${runId}` });
   setRunOutput(app, runId, { ruleFailure: { to, summary, at: new Date().toISOString() } });
   return `失败已${to === "owner" ? "通知本人" : "发到规则指定群聊"}，最终回答不会再发送到群里。`;
 }

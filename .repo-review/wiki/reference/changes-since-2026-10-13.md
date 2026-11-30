@@ -26,6 +26,117 @@ updated: 2026-12-01
 - **连接表单上的披露**：管理页「添加连接」的按钮上方一句概括，「具体会发什么」展开三类（连上后自动发的、点了才发的、只留在这台浏览器里的），末尾写明点按钮即同意，链到文档站的 `chrome-privacy` 页（还没写）。明细逐条对着代码写在 `chrome/src/shared/data-disclosure.ts`，改了发送内容或时机要一起改。新组件 `shared/ui/UiDisclosure.vue`。
 - **测试环境里的一处**：侧边栏被当成普通标签页打开（e2e、截图）时，后台在设置变了时改用前一个网页重新判断，停留计时到点时也按前一个网页算，否则在侧边栏上点了同意不会生效。
 
+## 通知出口：只是记账的不推飞书，同一件事反复发生只改原来那张卡片（2026-12-01）
+
+- **原来**：`urgency: "silent"` 的通知只在免打扰时段里被拦，白天照样发成飞书卡片（“飞书知识库读取完成…读了 0 篇”）；Telegram、OneBot、插件渠道不看 urgency。每篇父文档有读不到的链接就单独推一条；同一条规则几分钟内失败几次就推几条；“这段时间的 N 条进展”每行只有标题。
+- **silent 不出网页**：`src/core/notify.ts` 的 `deliver` 不把 silent 交给任何出口，和时段无关；带 `replaces` 的 silent 只改飞书里原来那张卡片（`lark-bot.ts` 的 `push`），改不了就不发，简单出口直接跳过。
+- **同一原因反复发生**：`notifyRecurring(app, cause, input, { hours })`。第一次照常通知并在 context 记 `cause / times / since`；距第一次不到 `hours`（默认 6）再发生，新的一条 `replaces` 上一条，标题加“（第 N 次）”，正文是最新一次的情况加一行“HH:MM 以来第 N 次”。用在规则失败（`rule-failed:<规则 id>`，Agent 报告的和脚本失败共用）。会议机器人没能入会不合并，每场会议各一条（同一场的重试不再说）；后来进了会，用 `replaces` 把那一场的卡片改成绿色的“已入会”，不另发。
+- **读不到的链接文档**：每篇父文档那条改成 silent。没有权限的另发一条 `later`（`lark-docs:no-permission`，24 小时内并成一条，正文是这一天全部还没读到的，开头写要做什么）；网络或登录造成的失败不通知。
+- **汇总清单的行**：`summaryLine` 是标题加 `gistOf` 取的正文第一句有内容的话（跳过只有链接、只有标记的行和重复标题的行，最长 48 字）；标题在有地址可开时是链接。夜里攒下的清单同样。later 的新状态在原条目还在等时点或只是清单里一行时接着等，不立刻单发。
+- **回执写在原卡片上**：提问的任务已结束、接不上回答时，那句说明写进提问的 `result`（卡片上“已选”下面），通知降为 silent；别人回答、发给提问人的那条标题改成“谁 回答了「哪个问题」”，正文不再带工具名和结构化的值（`answerInWords`）；命令审批的兜底通知在审批人是本人时为 silent，是别人时为 later。
+- **Agent 写的通知**：`notify` 工具对标题和正文调 `nameIds`，裸写的事项、规则、关注、运行 id 查得到就换成 `[名字](#/…)`（标题里换成名字），链接、代码、网址里的不动。`nameIds` 自己不动查不到或收件人看不到的 id；Agent 写的通知随后再过 `withoutBareIds`（见下面“流程、巡检、提交关联”一节），剩下的裸运行 id 换成“运行记录”链接，其余的去掉。`dream` 运行发的通知不是 urgent 的按 later。`roles/dreamer.md` 第 8 条不再要求写 id，改成写名字或带名字的链接。
+- **调整的档位**：知识库归属建议、整理任务完成、飞书文档重新读取完成、关注到期、预建账号认领与对应、成员对“以他的身份运行”的答复、档案改进建议（待确认、将过期）、内置角色合并源码更新改为 later；整理技能分组改为 silent。
+
+## Wiki 的未决问题不再问本人，写完的通知只留在网页里（2026-12-01）
+
+- **原来**：每个空间每晚生成结束都会把写作时查不清的问题挑 5 个做成表单卡片（`wiki-questions` ask）发给本人，多是代码和业务细节，本人答不了也没时间答；同一条“写完了”通知的标题写“N 条要你看，M 个问题要你定”，正文里有“核对角色没有提交结论（submit_page_check）”和裸的 `#/wiki/…` 路由，核对自己没跑完也算成本人的待办。
+- **问题留在页面上**：`deliverReport`（`src/wiki/verify.ts`）不再建 ask；`wiki-resolve` 查不到的标 `needs-owner`（含义改成“查过，材料里没有”），留在 `wiki_questions`。`ASK_LIMIT` 删除。
+- **用到时确认**：`read_page` 在页面最后列出这页没查清的点（`readerNote`，最多 `READER_LIMIT` = 8 条，回放不列）。能交答案的运行带 id 和做法，自己改页面的角色提示写进页面后 settle，只读的运行（访客）只有问题和“明说还没确认”。新工具 `answer_wiki_question(id, answer, from)`（`wiki` 分组，`wiki.write`）：记下答案和来源，走 `writeAnswers` 排写作、核对，发布后问题关掉；网页清单的回答接口共用它。主助手的做法在 `roles/assistant.md`“Wiki 页面上没查清的点”。
+- **新材料**：wiki-linter、distiller 加了 `settle_wiki_question`；`nightlyQuestionCandidates` 除了 `open`，还取 `needs-owner` 里 `updated_at` 早于 `RETRY_DAYS` = 30 天、页面近 30 天有阅读的，排在同样热度的 `open` 之后；`wiki-resolve` 查完仍没答案的把 `updated_at` 推到现在。
+- **通知**：默认 `silent`，标题“Wiki「空间」写完了 N 页”。`GenerationReport` 改成 `conflicts` / `otherOpen` / `unchecked` / `missing` / `questionsLeft`。只有 `standoffs`（最后两轮同一句原话都被判 cite / code / negative / conflict）才用 `later`。正文里页面写成 `[[空间:路径|标题]]`，各句之间空一行。
+- **核对没完成**：`check()` 在核对角色没交结论或出错时同一轮再跑一次（`CHECK_ATTEMPTS` = 2），抽检的 `checkPublished` 共用。仍没有结论的页照常发布、记 `unchecked`；`auditCandidates`（`src/quality/audit.ts`）把这种 `wiki-write` 页排在最前，`updateFlags` 不给 `wiki-write` 算加严。
+- **存量**：`retireQuestionAsks` 在启动时（有飞书机器人时等它起来之后）把还开着的 `wiki-questions` ask 用 `lapseAsk` 关掉，卡片里表里已没有的问题先补回，`asked` 的问题改回 `needs-owner`；可重入。
+- **网页**：未决问题清单的状态改成“还没查 / 查过，材料里没有”，`open` 的也能答，输入框点“我知道答案”才展开；说明移到标题下面单独一行（390 宽度下原来会和标题重叠）。
+- **测试**：`test/wiki-verify.test.ts`、`test/wiki-questions.test.ts`、`test/wiki-question-backlog.test.ts`；假 Agent 的核对多了 `nothing-once`、`fresh` 两种模式。角色说明和新工具没有用真实 Agent 验证。
+
+## 流程、巡检、提交关联不再为助手自己的事打扰本人（2026-12-01）
+
+- 上下文跟进把新消息并进流程、重开阶段后不再发“已并进新变化”；阶段任务新增“给本人的结果怎么写”，因新情况重做的阶段先说变化（`flows/follow.ts`、`flows/engine.ts` 的 `ownerResultNote`）。
+- 阶段运行的 `notify` 经 `flows/stage-notice.ts`：`plain`、默认 `later`、并入流程卡片（`item_flows.card`）；`withoutBareIds` 处理 Agent 文字里的内部 id，在 `notify` 工具里接在 `nameIds` 之后：查不到的、以及提问和通知这类没有页面的 id 去掉，裸的运行 id 换成“运行记录”链接。`progress()` 不再用 `replaces` 指向还没发出去的卡片。
+- 去掉一轮内按 `flows.autoAdvance` 出的开始确认，只在自己开始下一轮前保留；存量的这类卡片在下次推进时收回并开始。
+- `owner-now.ts` 新增 `ownerSessions` / `ownerAlreadyThere`，`quietHandledNotification` 在决策模型之前先用它；`roles/heartbeat.md` 第 4 条重写。
+- `owner-now.ts` 新增 `toldOwner` / `toldOwnerText`，`ownerContextParts` 多一个 `told` 选项（巡检用），`read_item` 返回 `told`；`roles/heartbeat.md` 第 5 条加“说过的事不再说、再提要写和上次相比变了什么”。
+- `commit-claim`：`claim_commits({ item, reason })`，运行结束时 `finishCommitClaim` 直接挂上，不再问本人；去掉选择卡片和它的 ask 处理器；`withdrawLegacyAsks` 收回旧卡片。
+
+## 评审别人的分支只出结论；编码交办的卡片和通知只在要本人出手时来（2026-12-01）
+
+- **原来**：本人替同事评审合并请求，评审结束后收到“按评审修改 / 先不改”的提问，点了会在同事的分支上开交办；卡片上列着 `25 files changed…，检查通过`、一大段结论、带完整路径的问题表。点“确认并推送”后又来一条“已确认：交办第 2 轮：修改项 T3”。助手替本人发起“同步到 main 再推”的交办，完成时确认卡发出、一两分钟后被助手的推送撤掉。编码 Agent 估的轮数一用完就“交办暂停：自动推进到了第 N 轮”。账号额度用完时每个交办各来一条“编码停下”加原始报错。
+- **别人的分支**：`CodeInput.othersWork`（`review_branch` 的 `author`；没说明时看分支提交的作者是不是仓库的 `user.email`，记 `output.othersWork`；复审沿用）。这种评审不建 `review-done` 提问，结论写 `output.reviewConclusion`（`ReviewConclusion`，自己分支和交办的评审也写），通知在助手或流程会转述时只留网页。`startFix` 拒绝卡片和 Agent（`continue_code_run`），评审页的“开始修改”带 `ownHand` 才行；`reconcileWaiting` 启动时收起存量的这类卡片。交办列表的状态改成“N 个问题给作者”，阶段 key 不变。
+- **结论卡片**：`reviewDigest` 不再写改动规模和通过的检查，只写没通过的检查（命令和退出码）、最严重的 5 个问题（一句话，不带路径）、没做全的需求点；结论由 `conclusionText` 排成一句话加最多四条要点，评审负责人按这个格式写（`roles/review-lead.md`、`rule_review.summary`），有链接的合并请求和工单写成 Markdown 链接。
+- **点过的卡片写结果**：`asks.ts` 的 `setAskResult` 把处理结果写到已回答的提问上并重画卡片；`review-done`、`work-deliver`、`code-sync` 三个处理器成功时只留一条 silent 通知，失败和“要先同步”才推送。交办相关通知的标题一律用交办自己的名字（`code-tasks.ts` 的 `workTitle`），轮次写进正文。
+- **确认卡先扣着**：`asks.context.held` + `releaseAsk` / `heldAsks`；`code-confirm-hold.ts` 在助手发起的交办（`codeAssistantFor`）和 CI 自动再推送的接续交办（`code-ci.ts` 的 `autoConfirms`）完成时扣住确认卡，助手的回合和它为这次交办设的唤醒都结束、交办仍等确认时发出，最多扣 10 分钟；`runs.ts` 在 ask / wake / code / review 运行结束时检查。
+- **预算**：`code-loop.ts` 的 `extendBudget`。`budgetBy` 不是 owner 时，刚做完的一轮在检查点里有完成的修改项就把 `until` 挪后一轮；一轮没有完成任何一项、或从 `work.since`（本人上次表态的轮次）起做满 `codeRoundsMax` 轮才暂停，原因记 `work.stopWhy`。“只剩打磨”的暂停在助手发起的交办里只留网页。
+- **编码停下**：`code-stops.ts` 的 `notifyCodeStop` 沿错误的 `cause` 链用已有分类（`isAgentRunError`、`isQuotaMessage`、`isRetryableAgentError`、`isBackendDown`）归成额度 / 排不上 / 断了 / 其他；前三类按人和原因存 `kv`（`code-stop:<用户>:<原因>`），30 分钟内的用 `replaces` 合成一条并列出各交办。
+- **没有验证的**：评审负责人按新格式写结论、助手传 `author`，没有用真实 Agent 跑过。
+
+## 有人找你的提醒：宿主拼标题、成稿正文、能点的按钮，和规则不再各提醒一次（2026-12-01）
+
+- **原来**：处理者最后写的文字第一行截 60 字当标题，草稿里的分隔线、半截引用会进标题；正文常是一条条带事项 id、运行 id 的事实，末尾跟一个“[原消息]”；“要你定”只有文字，没有动作；卡片按钮“打开链接”开的是运行页。决策模型把握不够的“不用管”被改成简短提醒，只有原话、没有要点。飞书“@我 搜索”先搜到的消息只交给有人找你，规则要等读群那一轮才拿到，两边各处理、各提醒一次。
+- **标题**：`src/mentions/wording.ts mentionTitle` 拼“谁 在「哪儿」找你：要点”（要拍板的加“，要你定”）。要点来自分诊的 `what`、`mention_result.point`、`first_look_outcome.point`；`pointText` 去 Markdown、引用和结尾标点，截 40 字，空的就不带冒号。
+- **交结果**：处理运行用 `mention_result(point, body, decide?, later?)`（`ROLE_TOOLS`，`ask` 分组）；处理里调 `notify(title, body)` 的由 `notifyAsResult` 当作交结果收下，不另发通知。`point` 带换行、链接或引用，`body` 有裸的事项 / 运行 id，退回。没调工具的，最后的文字经 `ownerText`（去首尾分隔线、结尾单独的原消息链接，`plainIds` 把裸 id 换成标题或删掉）作正文。写法在 `roles/_common.md` 的“有人找你：交给本人的提醒”（只在有这个工具的运行里出现）。
+- **卡片**：`src/channels/mention-card.ts`。普通提醒的按钮是“打开原消息”（`citationUrl` 的 applink，推送前 `prefetchLarkPositions` 补位置）和“看助手查到的”（运行页）；草稿卡和要你定的卡把这两个排成一行小字链接。`scripts/card-preview.ts` 有三张样例。
+- **要你定**：`src/mentions/decide.ts`。`decide`（或帮你回复交 `owner` 时的 `options`）建问题（`handler: mention-decide`，`notificationOnly`），由提醒的通知带出去。带 `then` 的选项或本人自己的话 → `continueDecided` 接着原会话再起一次处理（`input.decided`），工具和限制不变，回复对方仍只有 `reply_to_asker`；不带 `then` 的只结束卡片。带 `decide` 时这一轮拟的草稿不发。
+- **少推**：`triage.unsure`（门槛把“不用管”改成提醒的）和要点写成“没有要本人做的事”的简短提醒、`mention_result.later` 的结果，用 `urgency: later`（没设 `notify.laterTimes` 时 `silent`）。决策模型选简短提醒且没有要点时，`triage.ts reminderPoint` 用通用模型补一句。`roles/mention-triage.md` 收紧了 notify：说不出本人看了要做什么的选 ignore。
+- **和规则**：`captureMentions` 调 `queueMention(..., { ahead: true })`，运行等读群那一轮把消息交给规则（进程内 `withRules`，最多 4 次、每次一分钟）；`runMentionHandling` 开始前、结束时和 `settleMentionLook` 交结果前查 `ruleTook`，规则接手了就不提醒、不发草稿，记 `noteYield`。规则没做完时交回：`src/mentions/rule-return.ts` 听运行结束的 `run` 事件，规则的运行失败或取消时给让出去的消息排一次 `mention` 运行（`input.returned`，不再让规则，每条只交回一次）；规则触发了但动作全失败的，`ruleClaim` 标 `failed`，不算认领。
+- **草稿卡经豆包发送**：`decideMentionReply` 多收卡片的消息 id，发完用 `updateLarkCard` 把同一张卡片改成“已回复 / 已发出（未核对）/ 没有发出”。核对上的不再发“已回复 某人”的通知；未核对、不一致、失败仍另发，第一句写要本人做什么。
+- **测试**：`test/lark-mentions.test.ts`、`test/mention-wording.test.ts`、`test/doubao-send.test.ts`；`test/prompt-budget.test.ts` 的 mention-triage / first-look 基准按实测更新。角色说明没有用真实 Agent 验证。
+
+## 长任务发给本人的卡：只说变化，一张卡原地更新，卡上直接暂停（2026-12-01）
+
+- **原来**：自动接上的跟进每隔几小时推一条“长任务跟进”的长摘要，先贴整份任务目标和完成条件，进度在最后；没有新进展、一直在等本人确认时照推；卡上是事项通知的“已处理 / 忽略”，点不到暂停。
+
+现在每件长任务在本人私聊里有一张卡（`src/agents/supervisor-report.ts` 的 `tellOwner`，通知带 `view: "long-task"`，卡片在 `src/channels/long-task-card.ts`）：
+
+- 标题“长任务「名字」：现状”。名字取被跟进的研究或交办的标题，没有就取目标第一行（`longTaskName`）。正文（`ownerNotice`）只有阶段和用量、等本人的事、上次提醒后的进展、在做的事；任务书和每轮的完整记录留在事项时间线（`supervisorProgressText`，去掉了没有内容的“用量待后端上报”）。
+- 新发一条只在：本人要的跟进开始、做完（`notifications.milestones`），卡住、跟进的 AI 用不了、等本人但没有别的卡在问（`notifications.owner`）。每个原因发一次，记在 `state.told.keys`。其余变化用 `replaces` 原地改卡；除用量数字外没有变化就不发。定时摘要（`summaryHours`、`summary` 定时器、`sendSupervisorSummary`）去掉了，`summaryHours` 和 `corrections` 只为兼容保留、不再使用。
+- 有问题要本人定时只发问题卡，这张卡原地改成“等你定 N 件事”。问题卡表单下面有“暂停这件长任务”（`AskUi.actions`：宿主自己的卡上不算回答的按钮，`lark-actions.ts` 的 ask 分支按动作执行，问题留着）。
+- 自己挂上的跟进（`ensureAutoFollow` 不带 `explicit`，含启动补挂）记 `state.quietStart`，第一张卡 `urgency: "later"` 进汇总；这张还没单独成卡时，新状态带 `later` 接着等（已并入汇总或没推过的只写记录、不推），出现上面的原因才新发并接替它。
+- 按钮是暂停 / 继续、结束（自动接上的跟进是“不用跟进”，走 `detach`）、看完整进度，按画卡时任务的状态决定，任务的每张卡都能点；回调在 `lark-actions.ts` 的 `long-task:…`，点完卡片换成最新状态。
+- 还在等回答的问题再出现在 `askOwner` 里时不再发第二张问题卡（原来每轮一张），每轮材料多一节“已经在等本人回答的问题”，`roles/supervisor.md` 要求不重复问。启动时 `sweepRepeatedQuestions` 把同一件任务里完全相同的旧问题卡取消，只留最新一张。问题卡和任务书确认卡的标题用任务名字，不再带整段目标。
+- 暂停：卡片改成“已暂停”，`push` 定时器不再给暂停的任务补发，继续时重新排 `check` 定时器（原来要等下一份报告）。
+- 跟进的 AI 起不来时，工作会话里的“本轮停止”和卡上的“跟进停住了”各说一次，然后停住（`state.stalled`）：原来定时检查每 40 分钟排一轮必然失败的跟进、每次都在会话里说一遍。停住期间 `wakeSupervisor` 只把事件存进 `pausedEvents`；宿主记录能解释的原因（`followAiBlock`：策略、是否安装、`excludedReason`，额度按 `outOfQuotaUntil`）由定时检查看着，恢复后清掉标记叫醒一轮；其余等本人（卡上的“再试一次”即对没暂停的任务 `resume`、换 AI、补充要求）。卡上停住时多“再试一次”“换跟进的 AI”。
+- 话题里的“长任务进度”卡上面换成同一份短内容，任务书和完整记录折叠在下面。
+
+同一批里的另外几处：
+
+- **运行引用**（`src/channels/citations.ts`）：发出 omem 的消息里 `[文字](run:<id>)` 和裸写的 `run:<运行 id>` 原来原样发出，飞书里是打不开的链接；现在换成 `<webUrl>/#/runs/<id>`，没有网页地址时只留文字。
+- **网页通知页**（`web/src/views/Notifications.vue`）：被 `replaces` 替换的旧状态不再各占一行。`listNotifications` 只列每条链最新的一条，`/api/notifications` 给它带上 `earlier`（`notificationHistory`，最近 20 次）和 `earlierCount`，页面上点“这条之前更新过 N 次”展开。
+- **测试**：`test/supervisor-notice.test.ts`；卡片样例在 `scripts/card-preview.ts`（`long-task*`）。
+
+## 助手改了技能、规则、角色后的通知：先说以后有什么不同，只留“撤回”（2026-12-01）
+
+从 `src/agents/behavior-changes.ts` 的 `noteBehavior` 读起。
+
+- 写技能、档案、规则、关注、技能分组和经验的工具多了可选参数 `change_effect`（`changeWords`）：做改动的 Agent 写给本人看的“以后会有什么不同”。通知正文依次是这句话、`为什么改：<change_reason>（<来源>）`、之后并进来的各次改动、一句“已经生效，不用处理；觉得不对 7 天内可以撤回”和末尾唯一的“看完整对照”。来源由 `sourceOf` 从 `runs.trigger` 写成人话，不再贴运行标题。
+- Agent 没写时由 `standIn` 顶上，不调模型：新建的用它自己的 description（技能、档案、规则）或关注说明；修改的只说改到哪些小节或哪些设置（`touched`），规则另写“现在是：<说明>”。不再有“N 个文件 · 加了 N 段”和逐行的代码。
+- 这条通知是“知道一下、可以撤回”，不是提问：选项只有“撤回”；`items/pending.ts` 的 `pendingView` 不列 `behavior-change`；`settleOldChanges` 在启动时和每次有新改动时把 7 天（`UNDO_DAYS`）没撤回的收起。发出时带“保留”的旧卡片按选项文字处理，仍然能点。
+- 合并改成原地更新：同一份东西的上一条通知还在等汇总，或它第一次写入不到一小时（`MERGE_MS`），新的写入更新同一个 ask 和同一条通知（`asks.context.notes` 记每次的那几句），已经发到飞书的卡片经 `reviseAsk` 原地重画。卡片用 `ui.head` / `ui.body` 排版。
+- 接口：`GET /api/ui/:id` 的 `change` 多了 `notes`、`undo`、`undoDays`；`GET /api/notifications` 的 `behaviorChange` 从 ask id 改成 `{ askId, undo }`。
+- 测试：`test/behavior-changes.test.ts`。
+
+## 复盘提的技能改动直接生效；Agent 页有了“进化”（2026-12-01）
+
+- `propose_profile_change(kind="skill")` 在档案复盘的运行里不再写一条待批的提议，而是 `applyReviewSkill`（`src/agents/proposals.ts`）：技能存成启用的版本、挂到档案，`profile_proposals` 留 `applied`（`resolved_by = review`），并走 behavior-change 通知。工具新加可选的 `change_effect`、`change_reason`，写给本人看。提示词、设置和别处提的技能提议不变。
+- 通知上的撤回会连带卸掉这次挂上的技能、把提议记成 `rejected`（`resolved_by = undo`）并记本人“不要”，同样内容不再提。本人停用的技能复盘不改。
+- `saveSkill` 重写时保留原有 frontmatter 里它不管的字段；`skillEditedByOwner`（按库提交的 `user:` 来源和未提交的改动判断）命中的技能，复盘的改动留作 `pending` 提议并在 `reason` 开头写明，`decideSkill` 不自动采纳，一次性存量处理同样跳过。
+- `adoptPendingReviewSkills`：升级后第一次启动把还在 `pending` 的复盘技能提议生效一次（同名只用最新，其余 `expired` / `superseded`；提议后又改过的技能不覆盖），发一条汇总通知，`kv` 的 `review_skills_direct_at` 防重复。
+- `src/agents/evolution.ts` + `GET /api/evolution`、`GET /api/evolution/:id`、`POST /api/evolution/:id/:action`（仅本人）：把 behavior-change 的 ask、`profile_proposals`、`repo_lessons`、`replay_effects` 的技能启用、`audit_events` 里代你回复的升降档、免提醒规则规整成同一种条目，不建新表。网页 `EvolutionFeed.vue`：Agent 页的“进化”tab（`#/agents?tab=evolution`），档案页“进化”小节和技能页“最近的改动”用同一个组件。
+- `AskOption.style`（`"default"`：第一个按钮也不高亮）和 `lapseAsk` 的第四个参数（收起后卡片上的标签，默认“已失效”）：behavior-change 的“撤回”是灰色按钮，7 天后收起写“已保留”。
+- 测试：`test/behavior-changes.test.ts` 新增三个用例，`test/evolution.test.ts` 新文件。
+
+## 早上的“今天”只留要本人定的几件事；提议类的不再逐条问（2026-12-01）
+
+- **原来**：“今天”把每晚的各种提议全铺在一张卡上：等你处理按类别计数、要建成工作线吗、要不要跟、明天会过期、AI 提议的指标、下次同类的事、各线新的下一步、复盘提的改动。本人不看，积压越来越多。
+- **卡片**（`src/items/today.ts`）：简报两三句 → 要你定的 → 等你做的 → 快到期（三天内）→ 我在跟的（现状有变化的线各一句）→ 最后一行指向工作页。每块有上限（`TODAY_MAX`），都空就不发。选项标题经 `cardLine` 清掉引用编号。复盘提议只在当天有新的或有快过期的时带一句数量。
+- **工作线**：`propose_lines` 直接归线并标成助手自己归的（`src/items/tentative.ts`，`kv` `line_tentative:<id>`），要有 `why` 和至少一件本人未结束的事项，最多 5 条；工作页可留下、解散；不进卡片，久无动静自己解散。
+- **下一步**：没有 `ask`、不改代码的步骤在“能做就做”的线上直接开始（一天最多 6 步）；其余上卡片，显示 `ask` 那句话（存在 `item_next.refs` 的 `ask:` 条目）。
+- **自动建的事项**（`src/items/auto.ts`）：后台新建要 `why` + `follow`，可带 `my_step`；判定为直接建、助手先跟着、不建。先跟着的 7 天没动静放下；`my_step` 在卡片上问一次。候选事项不再列进待处理清单。
+- **到期**（`src/items/expiry.ts`）：过期前交 item-keeper 看一眼，`settle_items` 多了 `later`（先放着，90 天）。不再问“明天会过期”。
+- **指标**（`src/data/metrics.ts`）：`METRIC_BAR` 门槛，提的时候拒掉不合格的，`sweepMetricProposals` 每小时收存量，收掉的在数据页可拿回来。提议的指标不再列进待处理清单。
+- **跨空间的事项进展**（`src/items/update-proposals.ts`）：本人的事项当场并入时间线，成员的仍等复核。
+- **学到的做法**（`src/situations/teaching.ts`）：一句话、带 `gist`，只在卡片上问一次。
+- **没有迁移**：新状态都在 `kv`、`item_next.refs`、事项事件和 ask 的 context 里。
+
 ## 操作规则可保存特殊字面键的字段路径（2026-12-01）
 
 HTTP 请求体与工具参数共用的字段路径校验接受 JSON 双引号下标。含点号、括号、空格或引号的键可按完整键名保存规则，合法 JSON 转义保留原义；无效转义和裸控制字符在保存时拒绝。

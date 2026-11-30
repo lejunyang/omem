@@ -161,9 +161,10 @@ export function settleRereview(app: App, runId: string): RereviewSummary | null 
   return { of: input.rereviewOf, fixed: of("fixed"), still: of("still"), moot: of("moot"), unchecked: of("unchecked"), added, stillBlocking, resolvable };
 }
 
-export function rereviewLine(s: RereviewSummary) {
+/** `others`: someone else's branch — “已修” is said as the author's doing, not something done here. */
+export function rereviewLine(s: RereviewSummary, others = false) {
   const total = s.fixed.length + s.still.length + s.moot.length + s.unchecked.length;
-  const parts = [`已修 ${s.fixed.length}`, `仍在 ${s.still.length}${s.stillBlocking ? `（${s.stillBlocking} 条要改）` : ""}`, s.moot.length ? `不再适用 ${s.moot.length}` : "", s.unchecked.length ? `没复核 ${s.unchecked.length}` : ""].filter(Boolean);
+  const parts = [`${others ? "作者已修" : "已修"} ${s.fixed.length}`, `仍在 ${s.still.length}${s.stillBlocking ? `（${s.stillBlocking} 条要改）` : ""}`, s.moot.length ? `不再适用 ${s.moot.length}` : "", s.unchecked.length ? `没复核 ${s.unchecked.length}` : ""].filter(Boolean);
   return `上次留下 ${total} 条：${parts.join("、")}；新问题 ${s.added} 条${s.resolvable.length ? `；评审平台上可以 resolve 的评论 ${s.resolvable.length} 条` : ""}`;
 }
 
@@ -206,6 +207,8 @@ export async function startRereview(app: App, prevId: string, opts: { note?: str
     designId: input.designId,
     peerReviewer: opts.peerReviewer,
     rereviewOf: prev.id,
+    // Whose branch it is does not change between a review and its re-review.
+    othersWork: (input as { othersWork?: boolean }).othersWork ?? (prev.output as { othersWork?: boolean }).othersWork,
     rereviewNote: opts.note?.trim() || undefined,
     rereviewInputs: opts.inputs?.trim() || undefined,
     previousTips: tips,

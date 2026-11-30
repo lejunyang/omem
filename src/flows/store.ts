@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { markReadIds, notify } from "../core/notify.ts";
 import { runImages } from "../agents/artifacts.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import { addItemEvent, getItem } from "../items/store.ts";
@@ -212,6 +212,10 @@ export function progress(app: App, id: string, lines: ProgressLine[], ownerWaiti
     }),
   ];
   const body = [`**${lead}**`, ...said, `${PROGRESS_TAIL[0]}\n${chain}`, next.length ? `${PROGRESS_TAIL[1]}\n${next.map((x) => `- ${x}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
-  const n = notify(app, { userId: item.userId, title: item.title, body, entity: "item", entityId: id, sourceRefs: [], graceDone: true, urgency: ownerWaiting ? "normal" : "later", replaces: f.card ?? undefined, link: `#/work/${id}`, images: images.slice(-4), view: "flow", ...(ownerWaiting ? { tone: "warning" as const } : {}) });
+  // A card still waiting for the digest was never sent: there is nothing to edit, and replacing it would
+  // send the new one at once. The newer state takes its place in the digest instead.
+  const waiting = !ownerWaiting && !!f.card && !!one(app.db, "select 1 from notifications where id=? and json_extract(context,'$.held')=1 and read_at is null", f.card);
+  const n = notify(app, { userId: item.userId, title: item.title, body, entity: "item", entityId: id, sourceRefs: [], graceDone: true, urgency: ownerWaiting ? "normal" : "later", replaces: waiting ? undefined : f.card ?? undefined, link: `#/work/${id}`, images: images.slice(-4), view: "flow", ...(ownerWaiting ? { tone: "warning" as const } : {}) });
+  if (waiting) markReadIds(app, [f.card!]);
   run(app.db, "update item_flows set card=? where item_id=?", n.id, id);
 }

@@ -3,13 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/agents/asks.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun } from "../src/agents/runs.ts";
 import { itemFocus } from "../src/agents/turn-context.ts";
 import { focusBlock } from "../src/agents/turn-focus.ts";
 import { defineMetric } from "../src/data/metrics.ts";
 import { choiceOn, fingerprint, mayPropose, recordChoice } from "../src/items/choices.ts";
 import { askLineEnd, mayAsk } from "../src/items/lifecycle.ts";
-import { heldProposals, linesCard } from "../src/items/lines.ts";
+import { dissolveLine, proposeLines } from "../src/items/lines.ts";
 import { decideCandidate, sameAutoItem } from "../src/items/auto.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
 import { testApp } from "./helpers.ts";
@@ -19,24 +19,23 @@ afterEach(() => {
   for (const app of apps.splice(0)) { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });
 const fresh = () => { const app = testApp(); apps.push(app); return app; };
-const night = (app: App, names: string[]) => {
-  const ws = createRun(app, { kind: "work-state", title: "近况" });
-  setRunOutput(app, ws.id, { lineProposals: names.map((name, i) => ({ key: `p${i}`, name, goal: "", items: [], sources: [] })) });
-  run(app.db, "update runs set status = 'done' where id = ?", ws.id);
-  return ws;
-};
-
 describe("本人取舍的统一记录", () => {
-  it("在每晚的卡片上说“不用”，“今天”里不再提；记录里只有一条，在哪答的都算", async () => {
+  it("解散了助手自己归的线，同名的不再归；记录里只有一条", async () => {
     const app = fresh();
-    const ws = night(app, ["退款对账"]);
-    const card = linesCard(app, ws.id)!;
-    await answerAsk(app, card.id, { value: { p0: "不用" }, by: "owner" });
-    expect(choiceOn(app, "owner", "line", fingerprint("退款对账"))).toMatchObject({ choice: "drop", via: `ask:${card.id}` });
-    // The old per-domain marker gone, the one record still holds: the next night's proposal of the same name is not offered.
+    const item = upsertItem(app, undefined, { title: "对一遍退款流水" }, "user");
+    const night = (name: string) => {
+      const ws = createRun(app, { kind: "work-state", title: "近况" });
+      run(app.db, "update runs set status = 'running' where id = ?", ws.id);
+      return proposeLines(app, ws.id, { lines: [{ name, why: "本人这周一直在对退款流水", items: [item.id] }] });
+    };
+    await night("退款对账");
+    const line = one<{ id: string }>(app.db, "select id from items where kind = 'line' and title = '退款对账'")!;
+    dissolveLine(app, line.id, "owner");
+    expect(choiceOn(app, "owner", "line", fingerprint("退款对账"))).toMatchObject({ choice: "drop", via: "web" });
+    // The old per-domain marker gone, the one record still holds: the same name is not made into a line the next night.
     run(app.db, "delete from kv where key like 'line_declined:%'");
-    night(app, ["退款 对账"]);
-    expect(heldProposals(app).proposals).toEqual([]);
+    expect(await night("退款 对账")).toContain("两周内不再归");
+    expect(one<{ n: number }>(app.db, "select count(*) n from items where kind = 'line' and status != 'cancelled'")!.n).toBe(0);
   });
 
   it("线要不要结束：在任何入口说“还没完”，两周内不再问；过了期限再问", async () => {
@@ -61,12 +60,12 @@ describe("本人取舍的统一记录", () => {
     expect(mayPropose(app, "owner", "metric", fingerprint("退款时长"), fingerprint("退款记录表")).ok).toBe(true);
 
     // Dropped on the data page; proposed again under a slightly different name: not, unless its query changed.
-    const m = defineMetric(app, { name: "退款成功率", why: "退款是不是都成了", query: "退款记录表" }, { by: "agent" });
+    const m = defineMetric(app, { name: "退款成功率", why: "退款是不是都成了", query: "退款记录表", schedule: "daily" }, { by: "agent" });
     defineMetric(app, { id: m.id, name: m.name, status: "dropped", ownerNote: "看日报就行" }, { by: "owner" });
     expect(choiceOn(app, "owner", "metric", fingerprint("退款成功率"))).toMatchObject({ choice: "drop", reason: "看日报就行" });
     run(app.db, "delete from metrics where id = ?", m.id);
-    expect(() => defineMetric(app, { name: "退款 成功率", why: "再提", query: "退款记录表" }, { by: "agent" })).toThrow(/看日报就行/);
-    expect(defineMetric(app, { name: "退款 成功率", why: "换了口径", query: "支付平台的退款回执" }, { by: "agent" }).status).toBe("proposed");
+    expect(() => defineMetric(app, { name: "退款 成功率", why: "再提", query: "退款记录表", schedule: "daily" }, { by: "agent" })).toThrow(/看日报就行/);
+    expect(defineMetric(app, { name: "退款 成功率", why: "换了口径", query: "支付平台的退款回执", schedule: "daily" }, { by: "agent" }).status).toBe("proposed");
   });
 
   it("候选事项：在事项页说不要，助手不再建同名的；成员的取舍只影响他自己", () => {
@@ -94,7 +93,7 @@ describe("本人取舍的统一记录", () => {
     expect(pendingProfileProposals(app, "owner").map((p) => p.id)).toEqual([next]);
     recordChoice(app, { userId: "owner", kind: "profile", target: `assistant:prompt:${fingerprint("回答先给结论")}`, choice: "later" });
     expect(pendingProfileProposals(app, "owner")).toEqual([]);
-    const m = defineMetric(app, { name: "退款失败数", why: "看失败多不多", query: "退款记录表" }, { by: "agent" });
+    const m = defineMetric(app, { name: "退款失败数", why: "看失败多不多", query: "退款记录表", schedule: "daily" }, { by: "agent" });
     expect(pendingMetrics(app, "owner").map((x) => x.id)).toEqual([m.id]);
     recordChoice(app, { userId: "owner", kind: "metric", target: fingerprint("退款失败数"), choice: "later" });
     expect(pendingMetrics(app, "owner")).toEqual([]);

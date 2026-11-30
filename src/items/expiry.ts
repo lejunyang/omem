@@ -2,20 +2,25 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { now, truncate, localStamp } from "../core/util.ts";
 import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "./store.ts";
-import { deadlineAlreadyOffered } from "./deadline-check.ts";
 import { lineLike } from "./tree.ts";
 
 /**
- * Items close themselves, so the owner never has to tick off what they already handled.
+ * Items close themselves, so the owner never has to tick off what they already handled, and is never
+ * asked which of them may go.
  *
  * - Expiry: an open item with no progress for its kind's period (todo 14 days, decision 7, …)
  *   becomes "expired" — not done: nobody said it was. Progress is the owner touching it or
  *   new evidence on its timeline; agent notes without evidence do not hold it open. A due or
  *   reminder time still ahead holds it; a reminder expires a day after its time. New evidence
- *   reopens it (items/store.ts), and the owner can keep or reopen it from the item or the digest.
+ *   reopens it (items/store.ts), and the owner can reopen it from the items page.
+ * - Before it goes: a day ahead the item-keeper looks at each once (expiringForReview). One that still
+ *   has something coming is kept with the evidence for it; one worth keeping but not now is put aside
+ *   (`snoozed`, 以后再说: no reminders, a much longer period, LATER_DAYS); the rest expire as scheduled.
+ *   Nothing of this goes on a card: what expired is on the items page.
  * - Handled elsewhere: when the owner said something in the item's source chat afterwards,
  *   or reacted to the message, the item-keeper role reads that and closes it as done with the
  *   reason (a DONE reaction closes it without a model). Each piece of evidence is judged once.
+ *   What the assistant follows by itself (candidates, items/auto.ts) is looked at the same way.
  * - Items already past their deadline when this arrived (the backlog) wait for the owner to
  *   look at the preview and apply it once, rather than vanishing on the first sweep.
  * - Work lines, and top-level items shown as lines (tree.ts lineLike), take part in neither: they
@@ -23,6 +28,10 @@ import { lineLike } from "./tree.ts";
  */
 
 const DAY = 86_400_000;
+/** An item put aside (以后再说) stays this long without progress before it expires. */
+export const LATER_DAYS = 90;
+/** The event that says the item-keeper looked at an item before it expired (once per stretch without progress). */
+const REVIEWED = "expiry-review";
 export const kindLabel: Record<ItemKind, string> = { todo: "待办", decision: "待决定", watch: "关注", waiting: "等待回复", reminder: "提醒", line: "工作线" };
 
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? null;
@@ -62,12 +71,14 @@ export function itemExpiry(app: App, item: Item, managedItems?: ReadonlySet<stri
   }
   // A work line (or a top-level item shown as one) never expires: its lifecycle ends it (items/lifecycle.ts).
   if (lineLike(app, item)) return null;
-  const period = days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind];
+  // Put aside for later: kept much longer, still not forever.
+  const later = item.status === "snoozed";
+  const period = later ? Math.max(LATER_DAYS, days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind]) : days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind];
   const base = Date.parse(lastActivity(app, item)) + period * DAY;
   const anchor = item.dueAt ?? item.remindAt;
   const held = anchor ? Date.parse(anchor) + DAY : 0;
   if (held > base) return { at: new Date(held).toISOString(), text: `${item.dueAt ? "截止" : "提醒"}时间过后 1 天` };
-  return { at: new Date(base).toISOString(), text: `${period} 天没有新进展（${kindLabel[item.kind]}的默认期限）` };
+  return { at: new Date(base).toISOString(), text: later ? `放着 ${period} 天没有新进展` : `${period} 天没有新进展（${kindLabel[item.kind]}的默认期限）` };
 }
 
 /** When expiry began on this library; deadlines before it are the backlog. */
@@ -121,6 +132,40 @@ export function applyBacklog(app: App, keep: string[] = []) {
   return due.map((d) => d.item.id);
 }
 
+// ------------------------------------------------------------ looked at before it goes
+
+/**
+ * Items of a person that expire within a day and were not looked at since their last progress: the
+ * item-keeper judges each once (jobs.ts sweepItems) — still alive, put aside for later, or let go.
+ */
+export function expiringForReview(app: App, opts: { at?: Date; userId?: string; limit?: number } = {}): DueItem[] {
+  if (!app.config.items.expiry) return [];
+  return dueItems(app, { at: opts.at, withinDays: 1, userId: opts.userId })
+    .filter((d) => !d.backlog && !one(app.db, "select 1 from item_events where item_id = ? and kind = ? and at >= ?", d.item.id, REVIEWED, d.lastActivity))
+    .slice(0, opts.limit ?? 20);
+}
+
+/** The look happened (whatever it decided, or failed to): not looked at again until the item moves. */
+export function markExpiryReviewed(app: App, itemId: string, runId?: string) {
+  run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,'[]','agent',?)", itemId, now(), REVIEWED, "到期前看过一次", runId ?? null);
+}
+
+export function expiringTask(app: App, ds: DueItem[]) {
+  const tz = app.config.timezone;
+  return ds.map((d) => {
+    const i = d.item;
+    const auto = one<{ text: string }>(app.db, "select text from item_events where item_id = ? and kind = 'auto' order by id limit 1", i.id)?.text;
+    const last = all<{ at: string; text: string; actor: string }>(app.db, "select at, text, actor from item_events where item_id = ? and kind not in ('reminded','reminder-failed',?) order by id desc limit 3", i.id, REVIEWED).reverse();
+    return [
+      `### ${i.id} [${i.kind}/${i.status}] ${i.title}`,
+      `建于 ${localStamp(i.createdAt, tz)}；最后一次进展 ${localStamp(d.lastActivity, tz)}；${d.expiry.text}，${localStamp(d.expiry.at, tz)} 过期${i.waitingOn ? `；等待 ${i.waitingOn}` : ""}${i.sourceRefs.length ? `；来源 ${i.sourceRefs.slice(0, 4).join(" ")}` : ""}`,
+      i.detail ? `详情：${truncate(i.detail, 300)}` : "",
+      auto ? `助手自己建的：${truncate(auto.split("\n").slice(0, 2).join("；"), 300)}` : "",
+      last.length ? `时间线最后几条：\n${last.map((e) => `- ${localStamp(e.at, tz).slice(5)}（${e.actor === "user" ? "本人" : "助手"}）${truncate(e.text.split("\n")[0], 160)}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n");
+  }).join("\n\n");
+}
+
 /** "Keep it": counts as progress, so its period starts again; an expired item opens again. */
 export function keepItem(app: App, id: string, actor: "user" | "agent" = "user") {
   const item = getItem(app, id);
@@ -147,7 +192,7 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
   let reactionChecks = opts.maxReactionChecks ?? 15;
   const out: Candidate[] = [];
   const managedItems = managedItemIds(app);
-  for (const item of listItems(app, { status: "active", userId: opts.userId, limit: 100_000 })) {
+  for (const item of [...listItems(app, { status: "active", userId: opts.userId, limit: 100_000 }), ...listItems(app, { status: "candidate", userId: opts.userId, limit: 1000 })]) {
     if (managedItems.has(item.id)) continue;
     if (!backlog && item.createdAt < since) continue;
     // A line is not closed by one reply in its chat: its lifecycle ends it (items/lifecycle.ts).
@@ -208,8 +253,9 @@ export function candidatesTask(app: App, cs: Candidate[]) {
 // ------------------------------------------------------------------ digest
 
 /**
- * What closed by itself since the last digest, and what will close in the next day, for one
- * person. Nothing to say → null (no notification).
+ * What closed by itself since the last digest, for one person: a record they can undo, not a question.
+ * What is about to expire is not announced (the item-keeper looked at it, expiringForReview). Nothing to
+ * say → null (no notification).
  */
 export function digestFor(app: App, userId: string, at = new Date()) {
   const last = kv(app, `item_digest:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
@@ -223,10 +269,7 @@ export function digestFor(app: App, userId: string, at = new Date()) {
     userId,
     last,
   );
-  // Tomorrow's, minus what the previous digest already announced (its window ended a day after it).
-  const shown = Date.parse(last) + DAY;
-  const soon = dueItems(app, { at, withinDays: 1, userId }).filter((d) => !d.backlog && Date.parse(d.expiry.at) > Math.max(at.getTime(), shown) && !deadlineAlreadyOffered(app, d.item));
-  return closed.length || soon.length ? { since: last, closed, soon } : null;
+  return closed.length ? { since: last, closed } : null;
 }
 
 export function markDigestSent(app: App, userId: string, at = new Date()) {
@@ -246,8 +289,7 @@ export function digestBody(app: App, d: NonNullable<ReturnType<typeof digestFor>
     lines.length ? `**工作线已结束（${lines.length}）**\n${lines.map((c) => `- ${c.title}：${truncate(c.text.split("\n")[0].replace(new RegExp(`^${LINE_ENDED}：`), "").replace(/。?不对的话.*$/, ""), 80)}`).join("\n")}` : "",
     handled.length ? `**看起来已经处理了（${handled.length}）**\n${handled.map((c) => `- ${c.title}：${truncate(c.text.split("\n")[0].replace(/^推断(已处理|不再需要)：/, "").replace(/。?不对的话在事项页恢复。$/, ""), 80)}`).join("\n")}` : "",
     expired.length ? `**没有新进展，已自动过期（${expired.length}）**\n${expired.map((c) => `- ${c.title}`).join("\n")}` : "",
-    d.soon.length ? `**明天会自动过期（${d.soon.length}）**\n${d.soon.map((s) => `- ${s.item.title}：${s.expiry.text}`).join("\n")}` : "",
-    "不用管就是按上面处理；要留下的点“保留”或“恢复”。",
+    "这些我已经收掉了，不用你做什么；有收错的在事项页点“恢复”。",
   ]
     .filter(Boolean)
     .join("\n\n");
