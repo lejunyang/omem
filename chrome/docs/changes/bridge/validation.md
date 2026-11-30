@@ -1,5 +1,14 @@
 # 验证记录
 
+## 完整遮盖路径优先与旧别名歧义（2026-11-30）
+
+- **回归先复现**：`npx vitest run test/browser-bridge-gate.test.ts test/browser-bridge-redact.test.ts --maxWorkers=2`：修复前 2 文件、38 项中 7 项失败、31 项通过。完整嵌套 URL 标记被扁平键消费，歧义旧别名只保留一个候选；在场直接放行，离场进入普通审批。更早的一版测试使用了配置不接受的引号规则路径，修正为现有合法的父对象规则后得到上述结果。
+- **定向回归**：`npx vitest run test/browser-bridge-gate.test.ts test/browser-bridge-redact.test.ts test/operation-policy.test.ts --maxWorkers=2`：3 文件、74 项通过，零失败、零跳过。两种键顺序及在场、离场均 pending、remember=false；批准只供原 requestId 一次使用。保留八组数组单次审批、普通字段放行及零待批断言，节点数、路径数和总长度超限仍将整个正文标为未知。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T6/宿主路径归并与审批回归.json"`：19 文件、268 项通过，零失败、零跳过。报告已交 T6。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **待验范围**：T7 的布局修复由独立助手交付，宿主在本轮结束后合入。合齐后的三次整套扩展 e2e 尚未运行，不能沿用旧提交的三次结果。根目录全量测试按交办要求未跑；真实账号、日常 Chrome 与 Windows 真机未验。
+
 ## 配置读取、块内选择与截图遮盖（2026-11-30）
 
 - **读取结果**：JSON 只替换敏感值范围，保留未遮盖字段的字面写法。正文、选择器和截图共用保留节点的遮盖视图；凭据对象或数组内的子节点继承父字段遮盖，普通字段与跨节点的普通文本仍按各自规则处理。隔离执行器与最终结果都不包含凭据子值。
