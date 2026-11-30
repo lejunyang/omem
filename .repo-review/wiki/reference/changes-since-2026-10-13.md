@@ -17,6 +17,12 @@ omem 切的工作分支每轮开始前会合进它切出来的那个分支的新
 
 从 `src/agents/code-sync.ts` 的 `implicitBase` 和 `code.ts` 的 `syncPhase` 读起；`test/code-sync.test.ts` 的 “takes in origin's copy …” 覆盖。
 
+## 监工和没有专门规则的保留会话会被放掉（2026-11-30）
+
+保留的后端会话按它的用途释放（对话、交办、交给 Agent 的工作、规则批次），不看是哪个后端，所以新接一个 Agent 不用动这里。长任务的监工（`supervise`）以前没有规则，会话一直留在 codex / 豆包的历史里：现在只留任务在草稿或进行中、且是 `long_tasks.state.session` 记着的那个，暂停、结束、完成的任务和中途断掉没记下的那一轮都放掉。别的用途没有专门规则的保留会话（以后新加的运行类型、私聊指令、会议……）在最后一轮结束一周后放掉；之后想接着用的那一轮续不上时 ACP 会新开会话。对话挂着的会话、未收尾交办的会话照旧保留。
+
+从 `src/agents/session-cleanup.ts` 的 `releaseRetainedSessions` 末尾两段读起；`test/session-cleanup.test.ts` 的 “keeps a supervisor's session …” 覆盖。
+
 ## HOME 下有别的挂载点时身份层退回只读（2026-11-30）
 
 远程桌面（xrdp）连着时会在 `~/thinclient_drives` 挂一个 FUSE。沙箱的用户命名空间里它是锁定的子挂载，内核拒绝拿带这种子挂载的目录做 overlay 底层（`Invalid argument`），于是用到身份层的运行全在 bwrap 启动时退出（“Agent 进程退出（1）”），故障转移把 traex、codex、豆包 CLI 依次试一遍后都失败。现在每轮都读 `/proc/self/mountinfo`：HOME 下有挂载点时这一轮的 HOME 只读，状态写明是哪个挂载点；没有了就回到身份层。
