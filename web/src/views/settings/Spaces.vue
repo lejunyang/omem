@@ -513,7 +513,7 @@ onMounted(() => {
             <UiCheckbox :model-value="editing.settings.autoLint !== false" @change="(v) => (editing!.settings.autoLint = v)">原件变化后自动检查受影响的 Wiki 页面（稳定半小时后，一次最多 10 页）</UiCheckbox>
             <UiCheckbox :model-value="editing.settings.autoOrganize !== false" @change="(v) => (editing!.settings.autoOrganize = v)">自动把顶层散落、挤在一起的 Wiki 页面整理进目录</UiCheckbox>
             <UiCheckbox v-if="editing.rootPath" :model-value="editing.settings.design === 'always'" @change="(v) => (editing!.settings.design = v ? 'always' : null)">这个仓库的交办总是先写方案（不管推进工作里的“方案先行”怎么设）</UiCheckbox>
-            <UiCheckbox v-if="editing.kind === 'repo'" :model-value="editing.settings.commitClaim !== false" @change="(v) => (editing!.settings.commitClaim = v)">本人直接在这个仓库提交后，问这些提交属于哪件事</UiCheckbox>
+            <UiCheckbox v-if="editing.kind === 'repo'" :model-value="editing.settings.commitClaim !== false" @change="(v) => (editing!.settings.commitClaim = v)">本人直接在这个仓库提交后，把提交挂到对得上的在办事项</UiCheckbox>
             <UiCheckbox v-if="editing.kind !== 'personal'" :model-value="!!editing.settings.larkAccess" @change="(v) => (editing!.settings.larkAccess = v)">飞书文档按各人的飞书权限显示（成员要连接飞书，飞书说他能看的才显示全文；你不受限）</UiCheckbox>
           </div>
 

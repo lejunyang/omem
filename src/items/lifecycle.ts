@@ -10,6 +10,7 @@ import { mayPropose } from "./choices.ts";
 import { LINE_ENDED } from "./expiry.ts";
 import { addItemEvent, getItem, isClosed, onItemStatus, upsertItem, type Item } from "./store.ts";
 import { holdForToday } from "./today-time.ts";
+import { isTentative, releaseLine } from "./tentative.ts";
 import { mayRunRoutine } from "./member-routine.ts";
 import { OWNER } from "../core/users.ts";
 import { descendantIds, lineLike, openUnder, rootOf } from "./tree.ts";
@@ -481,7 +482,8 @@ export function mayAsk(app: App, id: string) {
 
 /** One card: 结束 / 再看一周 / 还没完 (host-handled, `line-end`). Null when the limits say not now. */
 export function askLineEnd(app: App, item: Item, why: string): Ask | null {
-  if (isClosed(item.status) || !mayAsk(app, item.id)) return null;
+  // A line the assistant put together never asks whether it may end (items/tentative.ts).
+  if (isClosed(item.status) || isTentative(app, item.id) || !mayAsk(app, item.id)) return null;
   const g = guardsOf(app, item);
   const hold = holdText(g);
   setKv(app, ASKED(item.id), now());
@@ -565,6 +567,11 @@ export function lineLifecycleDue(app: App, at = Date.now()) {
       continue;
     }
     const still = !g.lastMoved || at - Date.parse(g.lastMoved) >= STILL_DAYS * DAY;
+    if (!busy(g) && watched > 2 * watchDays(app) && still && isTentative(app, item.id)) {
+      // Its own line gone still: let go of it instead of asking (the items under it stay).
+      if (releaseLine(app, item.id)) out.ended.push(item.id);
+      continue;
+    }
     if (!busy(g) && watched > 2 * watchDays(app) && still && askLineEnd(app, item, `观察了 ${watched} 天，最近 ${STILL_DAYS} 天没有动静`)) {
       out.asked.push(item.id);
       continue;

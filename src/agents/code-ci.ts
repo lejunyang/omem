@@ -381,11 +381,20 @@ export function startCiWatch(app: App) {
 }
 
 /**
- * The work is done and its confirm card is out (code-loop.ts `completed`). With `redeliver: auto`, a fix
+ * The work is done and its confirm card is made (code-loop.ts `completed`; for a follow-on fix it is
+ * held back until this is through, and never sent when the push here settles it). With `redeliver: auto`, a fix
  * of the CI on a branch the owner already had pushed goes out again by itself: a follow-on delegation is
  * confirmed (pushed and ended), an open one pushed again with its card left for the owner. Anything the
  * push refuses (the remote moved, it would need a force) stays with the card.
  */
+/** Whether finishing this work confirms (pushes and ends) it by itself: a follow-on fix of the CI with `redeliver: auto`, its first delegation pushed already. */
+export function autoConfirms(app: App, rootId: string): boolean {
+  const cfg = app.config.agents.codeCi;
+  if (!cfg.enabled || cfg.redeliver !== "auto") return false;
+  const followOn = getRun(app, rootId).input.ciOf;
+  return typeof followOn === "string" && isApplied(app, followOn);
+}
+
 export async function afterWorkCompleted(app: App, rootId: string, waitMs = 600_000) {
   const cfg = app.config.agents.codeCi;
   if (!cfg.enabled || cfg.redeliver !== "auto") return null;

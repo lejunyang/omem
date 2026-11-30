@@ -14,7 +14,7 @@ import { audit } from "../auth/permissions.ts";
 import { all, one, withinTx } from "../core/db.ts";
 import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, resolveRef } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
-import { cancelHostAsks, createAsk, getAsk, lapseAsk, registerAskHandler, ROUND_ASKS } from "./asks.ts";
+import { cancelHostAsks, createAsk, getAsk, lapseAsk, registerAskHandler, ROUND_ASKS, setAskResult } from "./asks.ts";
 import { abortSync, syncInProgress, unmerged } from "./code-sync.ts";
 import type { CodeSyncConflict } from "./code-chain.ts";
 import { codeQuestionAnswers } from "./code-questions.ts";
@@ -94,6 +94,12 @@ export type CodeInput = {
    */
   branches?: Record<string, { branch: string; base?: string }>;
   fetch?: boolean;
+  /**
+   * A branch review of someone else's change (a colleague asked the owner to review): it only gives
+   * its conclusion — nobody here is asked whether to fix, and nothing here codes on that branch.
+   * Said by whoever started the review; unsaid, the branch's commits tell (output.othersWork).
+   */
+  othersWork?: boolean;
   /** Code on top of an existing branch (by repository space): its work branch (code-branch.ts). */
   fromBranches?: Record<string, string>;
   /** Explicit committed baseline for an owner's study finding; always creates a new branch. */
@@ -160,6 +166,44 @@ export type PeerReviewer = { caller: string; session: string; agent?: string; mo
 
 /** Whether a coding run reviews existing branches (no coding round, nothing to apply). */
 export const isBranchReview = (r: { input: unknown }) => !!(r.input as CodeInput).branches;
+/** Whether a branch review looks at someone else's change: what its starter said, else what the commits' authors say (authoredByOthers). */
+export const isOthersReview = (r: { input: unknown; output?: unknown }) =>
+  isBranchReview(r) && ((r.input as CodeInput).othersWork ?? (r.output as { othersWork?: boolean } | null | undefined)?.othersWork ?? false);
+
+/**
+ * isOthersReview, also for a review from before the branch's authors were looked at when it ran: they
+ * are looked at now (the commits are still in the repository) and kept on the run.
+ */
+export function othersReviewOf(app: App, run: Run): boolean {
+  if (!isBranchReview(run)) return false;
+  const known = (run.input as CodeInput).othersWork ?? (run.output as { othersWork?: boolean }).othersWork;
+  if (known !== undefined) return known;
+  const wts = worktreesOf(app, run.id).filter((w) => w.tip);
+  if (!wts.length) return false;
+  const others = authoredByOthers(wts.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath })));
+  setRunOutput(app, run.id, { othersWork: others });
+  return others;
+}
+
+/**
+ * Whether none of the reviewed branches' own commits are the owner's: the repository knows the
+ * owner's Git email and no commit since the base carries it. Without an email set, or with nothing
+ * committed, it cannot be told and the branch counts as the owner's (the review then asks what to fix).
+ */
+export function authoredByOthers(worktrees: (Pick<WorktreeRef, "path" | "base" | "tip"> & { repo?: string | null })[]): boolean {
+  let others = 0;
+  for (const wt of worktrees) {
+    // The owner's identity is the repository's own setting; a pooled workspace may not carry it.
+    const at = wt.repo || wt.path;
+    const mine = git(at, ["config", "user.email"]).stdout.trim().toLowerCase();
+    if (!mine || !wt.tip) return false;
+    const authors = git(at, ["log", "--no-merges", "--format=%ae", "-n", "500", `${wt.base}..${wt.tip}`]).stdout.split("\n").map((a) => a.trim().toLowerCase()).filter(Boolean);
+    // omem's own commits where no identity was set (code-branch.ts) are the owner's work too.
+    if (authors.includes(mine) || authors.includes("omem@localhost")) return false;
+    others += authors.length;
+  }
+  return others > 0;
+}
 
 export type BranchReviewRequest = {
   space?: string;
@@ -173,7 +217,7 @@ export type BranchReviewRequest = {
   fetch?: boolean;
   /** Spaces the reviewers may read besides the repositories (already checked against the caller's access). */
   readSpaces?: string[];
-} & Pick<CodeInput, "reviewTier" | "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips">;
+} & Pick<CodeInput, "reviewTier" | "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
 export function createBranchReview(app: App, req: BranchReviewRequest, parentId?: string | null, userId = OWNER) {
@@ -204,6 +248,7 @@ export function createBranchReview(app: App, req: BranchReviewRequest, parentId?
       rereviewNote: req.rereviewNote,
       rereviewInputs: req.rereviewInputs,
       previousTips: req.previousTips,
+      ...(req.othersWork !== undefined ? { othersWork: req.othersWork } : {}),
     } satisfies CodeInput,
     parentId: parentId ?? undefined,
     userId,
@@ -332,6 +377,11 @@ export async function runCodeTask(ctx: RunContext) {
   const dir = join(app.runsDir, rootRunId);
   const workDir = join(dir, "work");
   const owner = runUser(app, run.id);
+  // Notifications are titled with what the owner knows the work by (the delegation's own title), not
+  // this round's (“交办第 3 轮：修改项 T2”); which round it was is said in the text.
+  const workName = one<{ title: string }>(app.db, "select title from runs where id = ?", rootRunId)?.title ?? run.title;
+  const roundNo = Number((input as { round?: number }).round ?? 1);
+  const inRound = roundNo > 1 ? `第 ${roundNo} 轮：` : "";
   const canNameBranch = toolAllowed(app, owner, "name_work_branch");
   const explicitNames = (continueFrom ? getRun(app, rootRunId).input : input).branchNames as Record<string, string> | undefined;
   const nameable = new Set<string>();
@@ -600,7 +650,8 @@ ${input.task}
   } catch (error) {
     if (activeBranchSync(app, rootRunId)?.stopped) return pauseBranchSync();
     if (!ctx.signal.aborted && !(error instanceof ResumeRunAt) && error instanceof Error && error.message !== "CANCELLED") {
-      notify(app, { userId: owner, title: `编码停下：${run.title}`, body: truncate(error.message, 650), link: `#/runs/${run.id}` });
+      // Why, in a sentence, with the other delegations the same cause stopped (code-stops.ts); the backend's own words stay on the run page.
+      (await import("./code-stops.ts")).notifyCodeStop(app, run, error, owner);
     }
     throw error;
   }
@@ -611,6 +662,8 @@ ${input.task}
   const midRound = [...[...priorSyncRuns.keys()].reverse().flatMap(id => roundSyncReport(app, id)), ...roundSyncReport(app, run.id)];
   if (midRound.length && !coded) coderReply += `\n\n## Git 带进来的改动\n\n${midRound.flatMap(x => [x.summary, x.report]).filter(Boolean).join("\n\n")}`;
   if (input.branches || skipCoder || synced || midRound.length) ctx.output({ coderSummary: coderReply });
+  // Whose branch this is decides what the review's end asks of the owner (review-chain.ts).
+  if (input.branches && input.othersWork === undefined) ctx.output({ othersWork: authoredByOthers(worktrees.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath }))) });
   async function pauseBranchSync() {
     const active = activeBranchSync(app, rootRunId)!;
     const { label, conflicts } = active.stopped!;
@@ -882,7 +935,7 @@ ${input.task}
       if (settled.followed) tell(`${settled.followed} 已快进到 ${settled.branch} 的最新提交`);
       if (settled.followError) {
         tell(settled.followError);
-        notify(app, { title: `提交没能放回分支：${run.title}`, body: settled.followError, link: `#/runs/${run.id}` });
+        notify(app, { title: `提交没能放回分支：${workName}`, body: `${inRound}${settled.followError}`, link: `#/runs/${run.id}` });
       }
       ctx.output({ worktrees });
       if (rootRunId !== run.id) setRunOutput(app, rootRunId, { worktrees });
@@ -920,29 +973,32 @@ ${input.task}
       const conflicts = midRound.reduce((n, x) => n + x.conflicts, synced && typeof synced === "object" ? synced.conflicts : 0);
       const after = await (await import("./code-loop.ts")).confirmAfterSync(app, run.id, conflicts, { runId: run.id, signal: ctx.signal, event: ctx.event });
       if (after) {
-        notify(app, { title: `${after.title}：${run.title}`, body: [said, after.text].filter(Boolean).join("\n\n"), link: `#/runs/${run.id}` });
+        // Approved again: the confirm card that just went out says it; this stays a line in the web's list.
+        notify(app, { title: `${after.title}：${workName}`, body: [said, after.text].filter(Boolean).join("\n\n"), link: `#/runs/${run.id}`, runId: run.id, ...(after.verdict === "approved" ? { urgency: "silent" as const } : {}) });
         return { verdict: after.verdict };
       }
     }
     ctx.output({ verdict: "synced" });
-    notify(app, { title: `同步完成：${run.title}`, body: said, link: `#/runs/${run.id}` });
+    // Nothing here for the owner to do; the assistant that asked for the work reports it in its conversation (code-chain.ts).
+    const reported = !!(await import("./code-chain.ts")).codeAssistantFor(app, getRun(app, run.id));
+    notify(app, { title: `同步完成：${workName}`, body: said, link: `#/runs/${run.id}`, runId: run.id, ...(reported ? { urgency: "silent" as const } : {}) });
     return { verdict: "synced" };
   }
   if (!diffs.length && !taskMode) {
     // Only Git work (a merge, a pull): its commits are what gets applied, by fast-forward.
     if (worktrees.some((w) => w.syncHead)) {
       ctx.output({ verdict: "synced" });
-      notify(app, { title: `同步完成，可以应用：${run.title}`, body: truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600), link: `#/runs/${run.id}` });
+      notify(app, { title: `同步完成，可以应用：${workName}`, body: truncate(synced && typeof synced === "object" ? synced.summary : coderReply, 600), link: `#/runs/${run.id}` });
       return { verdict: "synced" };
     }
-    notify(app, { title: `${input.branches ? "分支相对基线没有改动" : "交办未产生改动"}：${run.title}`, body: truncate(coderReply, 400), link: `#/runs/${run.id}` });
+    notify(app, { title: `${input.branches ? "分支相对基线没有改动" : "交办未产生改动"}：${workName}`, body: `${inRound}${truncate(coderReply, 400)}`, link: `#/runs/${run.id}` });
     return { verdict: "no-changes" };
   }
   // The same change moved onto a newer target without conflicts: the last review still holds.
   if (input.moveToTarget && synced && typeof synced === "object" && !synced.conflicts) {
     const previous = chain?.rounds.filter((id) => id !== run.id).map((id) => getRun(app, id)).at(-1);
     ctx.output({ verdict: previous?.output.verdict ?? null, reviewSkipped: "改动没变，只是移到了目标分支的最新提交上，沿用上一轮的评审" });
-    notify(app, { title: `已移到目标分支最新提交，可以应用：${run.title}`, body: truncate(synced.summary, 600), link: `#/runs/${run.id}` });
+    notify(app, { title: `已移到目标分支最新提交，可以应用：${workName}`, body: truncate(synced.summary, 600), link: `#/runs/${run.id}` });
     return { verdict: String(previous?.output.verdict ?? "moved") };
   }
 
@@ -1554,7 +1610,9 @@ registerAskHandler("code-sync", async (app, ask, ctx) => {
       const pending = ctx.assistantRouted ? stoppedSync(app, getRun(app, r.id)).pending : undefined;
       abortStoppedSync(app, r, pending);
     });
-    notify(app, { userId: ask.userId, title: `已放弃这次同步：${r.title}`, body: "工作区回到了同步前的样子。", link: `#/runs/${r.id}` });
+    // Said on the card that was clicked; the web's list keeps a line.
+    setAskResult(app, ask.id, "已放弃这次同步，工作区回到了同步前的样子。");
+    notify(app, { userId: ask.userId, runId: r.id, title: `已放弃这次同步：${root.title}`, body: "工作区回到了同步前的样子。", link: `#/runs/${r.id}`, urgency: "silent" });
     return;
   }
   const note = ask.choice === null ? ask.answer ?? "" : (ask.answer ?? "").slice(SYNC_GO.length + 1);
@@ -1567,7 +1625,8 @@ registerAskHandler("code-sync", async (app, ask, ctx) => {
     }, ask.userId, live && typeof r.output.coderSessionId === "string" ? r.output.coderSessionId : undefined);
     closeSyncCards(app, rootId, "本人已继续这次 Git 同步");
   } catch (e) {
-    notify(app, { userId: ask.userId, title: `没能继续同步：${r.title}`, body: (e as Error).message, link: `#/runs/${r.id}` });
+    setAskResult(app, ask.id, `失败：没能继续同步。${(e as Error).message}`);
+    notify(app, { userId: ask.userId, runId: r.id, title: `没能继续同步：${root.title}`, body: `${(e as Error).message}\n\n冲突还停在工作区里；处理后在交办页的“分支”里再点继续，或放弃这次同步。`, link: `#/runs/${r.id}`, tone: "warning" });
   }
 }, (app, ask, ctx, by) => {
   if (ctx.assistantRouted) {

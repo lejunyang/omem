@@ -84,22 +84,25 @@ it("暂停授权自动开始的运行会取消旧运行，重新开始建立新�
   expect(getStage(app, id, "check").control.runId).not.toBe(runId);
 });
 
-it("授权后自动开始仍受连续上限限制；上限引起的确认不计入连续同意", async () => {
+it("授权后轮到就直接开始，不因为连着自己开始了几段再问；下一个要确认的关卡照常问、照常计入连续同意", async () => {
   const { app, next } = setup(JSON.stringify({ id: "demo", name: "示例交付", stages: [
-    { id: "check", name: "核验", by: "wait", gate: "confirm" }, { id: "after", name: "后续", by: "wait", gate: "confirm" },
+    { id: "check", name: "核验", by: "wait", gate: "confirm" }, { id: "plain", name: "整理", by: "wait" }, { id: "after", name: "后续", by: "wait", gate: "confirm" },
   ] }), 1);
   const first = await next();
   await answerAsk(app, getStage(app, first, "check").askId!, { choice: 0, by: "owner" });
   await answerAsk(app, offers(app)[0].id, { choice: 0, by: "owner" });
   app.config.flows.autoAdvance = 1;
   const second = await next(); expect(getStage(app, second, "check").state).toBe("doing");
-  // Agent completion preserves the automatic streak; an owner action deliberately resets it.
   const { reportStage } = await import("../src/flows/engine.ts");
   const { createRun } = await import("../src/agents/runs.ts");
   const evidence = createRun(app, { kind: "agent", title: "依据", spaceId: "personal" }).id;
   await reportStage(app, second, "check", { state: "done", note: "核验完成", evidence: [evidence] }, { actor: "assistant" });
-  expect(getStage(app, second, "after")).toMatchObject({ state: "gated", control: { gateLimit: true } });
-  await ownerAction(app, second, "after", "confirm"); expect(offers(app)).toHaveLength(0);
+  // A stage that starts by itself starts, however many did before it.
+  expect(getStage(app, second, "plain")).toMatchObject({ state: "doing", askId: null });
+  await reportStage(app, second, "plain", { state: "done", note: "整理完成", evidence: [evidence] }, { actor: "assistant" });
+  expect(getStage(app, second, "after")).toMatchObject({ state: "gated", control: { gateLimit: false } });
+  expect(getAsk(app, getStage(app, second, "after").askId!).question).not.toContain("为什么问你");
+  await ownerAction(app, second, "after", "confirm"); expect(offers(app)).toHaveLength(1);
 });
 
 it.each(["reopen", "hold"] as const)("授权自动开始后本人 %s 撤销授权、记时间线，下次重新问", async (action) => {

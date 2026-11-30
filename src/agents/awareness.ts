@@ -28,7 +28,7 @@ import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../ite
  */
 
 /** Tools that post where someone reads it. (A meeting's live answers are left alone: holding them back would make them late.) */
-const SENDS = new Set(["notify", "lark_send", "lark_card", "lark_send_file", "reply_to_asker"]);
+const SENDS = new Set(["notify", "lark_send", "lark_card", "lark_send_file", "reply_to_asker", "mention_result"]);
 /**
  * The background work this applies to: conversation turns and Agent runs nobody waits on (wake-ups,
  * watched groups, rules, handlings of someone looking for the owner), and the roles that tell the
@@ -206,7 +206,9 @@ export async function preSendCheck(app: App, runId: string | null | undefined, n
   try { r = getRun(app, runId); } catch { return null; }
   if (r.status !== "running" || awareOf(r).recheckedAt || !isBackground(app, r)) return null;
   const moves = ownerMoves(app, runId);
-  const refs = name === "notify" && Array.isArray(args.source_refs) ? (args.source_refs as string[]) : [];
+  // A notification cites what it is about; a 有人找你 hand-in is about the messages that started it.
+  const refs = name === "notify" && Array.isArray(args.source_refs) ? (args.source_refs as string[])
+    : name === "mention_result" ? ((r.input.mention as { refs?: string[] } | undefined)?.refs ?? []) : [];
   const seenRefs = await alreadySeen(app, refs);
   if (!moves.length && !seenRefs) return null;
   setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: name, lines: moves.length } });

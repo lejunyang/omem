@@ -185,6 +185,12 @@ describe("a delegation driven by tasks", () => {
       expect(one.verdict).toBe("paused");
       expect(getRun(app, r1.id).output.reviewStop).toBe("budget");
       expect(workState(app, r1.id)).toMatchObject({ budget: 1, budgetBy: "owner", paused: "budget" });
+      // The owner is told which delegation, why it stopped, what is left and what to say.
+      const paused = all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '交办暂停%'");
+      expect(paused).toHaveLength(1);
+      expect(paused[0].title).toBe("交办暂停：退款金额");
+      expect(paused[0].body).toMatch(/你定的 1 轮用完了，先停下来问你。还有 \d+ 项待做：T\d+「/);
+      expect(paused[0].body).toContain("回“继续”就接着做");
       // The owner answers the naming question: a fresh budget, and the next round starts after the last.
       const card = listAsks(app, { status: "pending" }).find((a) => a.handler === "code-task")!;
       await answerAsk(app, card.id, { choice: null, text: "保持现状，不改名", by: OWNER });
@@ -762,6 +768,51 @@ describe("a delegation driven by tasks", () => {
       expect(settleTask(app, r.id, x.seq, { action: "retry", text: "先只改运费的计算", ownerWords: false }, "assistant")).toBeNull();
       expect(listTasks(app, r.id)[0].state).toBe("todo");
       expect(lastRound(app, r.id).id).toBe(r.id);
+    } finally {
+      app.db.close();
+    }
+  });
+
+  it("goes past the rounds the coder guessed while a round still finishes tasks, and holds to a number the owner gave", () => {
+    const app = testApp();
+    try {
+      const started = (title: string) => {
+        const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
+        const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+        const r = createRun(app, { kind: "code", spaceId: "personal", title, input: { task: title, repos: ["personal"], taskMode: true, round: 1 }, parentId: ask.id, userId: OWNER });
+        codeChainFor(app, r);
+        run(app.db, "update runs set status = 'done' where id = ?", r.id);
+        const done = addTask(app, r.id, { title: "退款金额按行算", kind: "build" }, "coder");
+        updateTask(app, r.id, done.seq, { state: "done" });
+        const x = addTask(app, r.id, { title: "运费按比例退", kind: "build" }, "coder");
+        for (let i = 0; i < 3; i++) retryTask(app, r.id, x.seq, { by: "verify", kind: "verify", text: `第 ${i + 1} 次没过` });
+        return { id: r.id, done: done.seq, waiting: x.seq };
+      };
+      const retry = (w: { id: string; waiting: number }) => settleTask(app, w.id, w.waiting, { action: "retry", text: "先只改运费的计算", ownerWords: false }, "assistant");
+      // The round finished a task that stands: the coder's guess of one round is not a reason to stop and ask.
+      const moving = started("退款改造");
+      recordCheckpoint(app, moving.id, [], moving.id, [moving.done], "第 1 轮：T1", { personal: "a".repeat(40) });
+      setWorkState(app, moving.id, { budget: 1, budgetBy: "coder", until: 1 });
+      retry(moving);
+      expect(workState(app, moving.id)).toMatchObject({ until: 2, budget: 1 });
+      // A round that finished nothing does not earn another by itself.
+      const stuck = started("发票导出");
+      setWorkState(app, stuck.id, { budget: 1, budgetBy: "coder", until: 1 });
+      expect(retry(stuck)).toBeNull();
+      expect(workState(app, stuck.id).until).toBe(1);
+      // The owner said how many rounds: that number holds, whatever the round did.
+      const fixed = started("对账报表");
+      recordCheckpoint(app, fixed.id, [], fixed.id, [fixed.done], "第 1 轮：T1", { personal: "b".repeat(40) });
+      setWorkState(app, fixed.id, { budget: 1, budgetBy: "owner", until: 1 });
+      expect(retry(fixed)).toBeNull();
+      expect(workState(app, fixed.id).until).toBe(1);
+      // And not for ever: after `codeRoundsMax` rounds since the owner last had a say it stops to ask.
+      app.config.agents.autoAdvance.codeRoundsMax = 1;
+      const capped = started("库存同步");
+      recordCheckpoint(app, capped.id, [], capped.id, [capped.done], "第 1 轮：T1", { personal: "c".repeat(40) });
+      setWorkState(app, capped.id, { budget: 1, budgetBy: "coder", until: 1 });
+      expect(retry(capped)).toBeNull();
+      expect(workState(app, capped.id).until).toBe(1);
     } finally {
       app.db.close();
     }

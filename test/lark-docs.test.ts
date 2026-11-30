@@ -118,11 +118,20 @@ describe("feishu docs as originals", () => {
     expect(linked2.text).toContain(`(src:${deep.id})`);
     expect(r.missing.map((m) => m.url)).toEqual([`${ORIGIN}/docx/Secret`, `${ORIGIN}/docx/Secret2`]);
     expect(missingDocs(app)).toMatchObject([{ url: `${ORIGIN}/docx/Secret2`, parents: [linked2.id] }, { url: `${ORIGIN}/docx/Secret`, parents: [r.id] }]);
-    expect(all(app.db, "select title from notifications").map((n: any) => n.title)).toEqual(["《项目 A 方案》：链接的飞书文档中有 2 篇读不到"]);
+    // What happened to this document is a record on the web only; the docs the owner could ask access for
+    // are told once, with the day's other progress.
+    expect(all(app.db, "select title, json_extract(context,'$.urgency') urgency from notifications order by rowid")).toEqual([
+      { title: "《项目 A 方案》：链接的飞书文档中有 2 篇读不到", urgency: "silent" },
+      { title: "有 2 篇链接的飞书文档没有权限读", urgency: "later" },
+    ]);
     // One reason for the lot, not the same long error after every doc.
-    const [notice] = listNotifications(app);
+    const notice = listNotifications(app).find((n) => n.title.startsWith("《项目 A 方案》"))!;
     expect(notice.body).toMatch(/^没有权限：\n- \[/);
     expect(notice.body).not.toMatch(/permission denied|docs-missing/);
+    const denied = listNotifications(app).find((n) => n.title.startsWith("有 2 篇"))!;
+    expect(denied.body).toMatch(/^想读的打开链接申请权限/);
+    expect(denied.body).toContain(`[内部文档](${ORIGIN}/docx/Secret)（在《项目 A 方案》里）`);
+    expect(denied.body).not.toMatch(/permission denied|docs-missing/);
     expect(notice.link).toBe(`${ORIGIN}/docx/Main`);
     expect(JSON.stringify(notificationCard(app, { ...notice, userId: "owner" }))).toContain(`"default_url":"${ORIGIN}/docx/Main"`);
 
@@ -169,7 +178,7 @@ describe("feishu docs as originals", () => {
     expect(memberReads).toEqual([reader.id, reader.id]);
     expect(all(app.db, "select id from notifications")).toEqual([]);
     const owner = await importLarkDocument(app, space.id, `${ORIGIN}/docx/Owner`);
-    expect(all(app.db, "select title, user_id from notifications")).toEqual([{ title: "《本人周报》：链接的飞书文档中有 1 篇读不到", user_id: "owner" }]);
+    expect(all(app.db, "select title, user_id from notifications order by rowid")).toEqual([{ title: "《本人周报》：链接的飞书文档中有 1 篇读不到", user_id: "owner" }, { title: "有 1 篇链接的飞书文档没有权限读", user_id: "owner" }]);
     expect(missingDocs(app).map((m) => m.parents)).toEqual(expect.arrayContaining([[member.id], [owner.id]]));
 
     const retries: (string | undefined)[] = [];
@@ -306,7 +315,7 @@ describe("feishu docs as originals", () => {
     fakeCli({ Main: { title: "周报", content: `${ORIGIN}/docx/A ${ORIGIN}/docx/B` }, A: "denied", B: "denied" });
     await importLarkDocument(app, "personal", `${ORIGIN}/docx/Main`);
     expect(missingDocs(app)).toHaveLength(2);
-    expect(all(app.db, "select body from notifications")[0]).toMatchObject({ body: expect.stringContaining("每 1 小时重试，最多 2 次") });
+    for (const n of all(app.db, "select body from notifications")) expect(n).toMatchObject({ body: expect.stringContaining("每 1 小时重试，最多 2 次") });
     // Not yet due; then due (an hour later) twice → given up, quietly.
     expect((await retryMissingDocs(app)).tried).toBe(0);
     const later = () => run(app.db, "update kv set value = replace(value, '\"lastTry\":', '\"lastTry\":-') where key = ?", OWNER_QUEUE);
@@ -321,7 +330,7 @@ describe("feishu docs as originals", () => {
     // Seen again in another doc: no new notification.
     fakeCli({ Other: { title: "月报", content: `${ORIGIN}/docx/A` }, A: "denied" });
     await importLarkDocument(app, "personal", `${ORIGIN}/docx/Other`);
-    expect(all(app.db, "select id from notifications")).toHaveLength(1);
+    expect(all(app.db, "select id from notifications")).toHaveLength(2);
     // Asked explicitly: retried even after giving up, unless dismissed by the owner.
     const list = missingDocs(app, { all: true });
     list.find((m) => m.url.endsWith("/B"))!.gaveUp = "owner";
@@ -344,7 +353,44 @@ describe("feishu docs as originals", () => {
     await importLarkDocument(app, "personal", `${ORIGIN}/docx/Main`);
     expect(missingDocs(app).map((m) => m.url)).toEqual([`${ORIGIN}/docx/Locked`]);
     expect(missingDocs(app, { all: true }).filter((m) => m.gaveUp === "gone")).toHaveLength(2);
-    expect(all(app.db, "select title from notifications").map((n: any) => n.title)).toEqual(["《周报》：链接的飞书文档中有 1 篇读不到"]);
+    expect(all(app.db, "select title from notifications order by rowid").map((n: any) => n.title)).toEqual(["《周报》：链接的飞书文档中有 1 篇读不到", "有 1 篇链接的飞书文档没有权限读"]);
+  });
+
+  it("tells docs without permission once a day, and nothing about ones the owner can do nothing for", async () => {
+    const app = testApp();
+    const denied = "飞书 CLI：api unknown 3380004 No permission to operate on this document";
+    setLarkCliForTests(async (args) => {
+      const token = args[args.indexOf("--doc") + 1].split("/").pop()!;
+      if (token === "Mon") return { ok: true, data: { document: { revision_id: 1, content: `<title>周一例会</title>\n${ORIGIN}/docx/Locked1 ${ORIGIN}/docx/Flaky` } } };
+      if (token === "Tue") return { ok: true, data: { document: { revision_id: 1, content: `<title>周二例会</title>\n${ORIGIN}/docx/Locked2 ${ORIGIN}/docx/Locked3` } } };
+      if (token === "Wed") return { ok: true, data: { document: { revision_id: 1, content: `<title>周三例会</title>\n${ORIGIN}/docx/Flaky2` } } };
+      throw new Error(token.startsWith("Flaky") ? "飞书 CLI：network timeout" : denied);
+    });
+    const told = () => all<{ id: string; title: string; body: string; urgency: string; replaces: string | null; held: number | null }>(app.db,
+      "select id, title, body, json_extract(context,'$.urgency') urgency, json_extract(context,'$.replaces') replaces, json_extract(context,'$.held') held from notifications where json_extract(context,'$.cause') = 'lark-docs:no-permission' order by rowid");
+    await importLarkDocument(app, "personal", `${ORIGIN}/docx/Mon`);
+    expect(told()).toMatchObject([{ title: "有 1 篇链接的飞书文档没有权限读", urgency: "later", held: 1 }]);
+    // More the same day: the same notification, now with all three; still waiting for its time of day, not sent on its own.
+    await importLarkDocument(app, "personal", `${ORIGIN}/docx/Tue`);
+    const [first, second] = told();
+    expect(second).toMatchObject({ title: "有 3 篇链接的飞书文档没有权限读", replaces: first.id, held: 1 });
+    expect(second.body).toContain("Locked1");
+    expect(second.body).toContain("Locked3");
+    expect(second.body).not.toContain("Flaky");
+    expect(one(app.db, "select 1 from notifications where id = ? and read_at is not null", first.id)).toBeTruthy();
+    // Only a network failure: retried by itself, nothing for the owner to do, so only the record on the web.
+    await importLarkDocument(app, "personal", `${ORIGIN}/docx/Wed`);
+    expect(told()).toHaveLength(2);
+    expect(all(app.db, "select json_extract(context,'$.urgency') urgency from notifications where title like '《周三例会》%'")).toEqual([{ urgency: "silent" }]);
+    // The next day it is told anew.
+    run(app.db, "update notifications set at = ?, context = json_set(context, '$.since', ?) where id = ?", new Date(Date.now() - 25 * 3600_000).toISOString(), new Date(Date.now() - 25 * 3600_000).toISOString(), second.id);
+    setLarkCliForTests(async (args) => {
+      const token = args[args.indexOf("--doc") + 1].split("/").pop()!;
+      if (token === "Thu") return { ok: true, data: { document: { revision_id: 1, content: `<title>周四例会</title>\n${ORIGIN}/docx/Locked4` } } };
+      throw new Error(denied);
+    });
+    await importLarkDocument(app, "personal", `${ORIGIN}/docx/Thu`);
+    expect(told().at(-1)).toMatchObject({ title: "有 1 篇链接的飞书文档没有权限读", replaces: null });
   });
 
   it("dismisses unreadable docs on request", async () => {

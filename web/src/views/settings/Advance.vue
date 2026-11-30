@@ -29,7 +29,7 @@ async function saveFlows(key: "autoAdvance" | "staleDays", raw: string) {
   const [max, fallback] = key === "autoAdvance" ? [20, 3] : [365, 2];
   const n = Number(raw);
   const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(1, Math.min(max, Math.round(n))) : fallback;
-  await saveConfig({ flows: { ...(config.value.flows ?? {}), [key]: v } }, key === "autoAdvance" ? `流程连着自己开始 ${v} 段后先问你` : `停在等你的阶段 ${v} 天后提醒`);
+  await saveConfig({ flows: { ...(config.value.flows ?? {}), [key]: v } }, key === "autoAdvance" ? `会自己开始下一轮的流程，连着自己做 ${v} 段后，新一轮先问你` : `停在等你的阶段 ${v} 天后提醒`);
   void load();
 }
 async function savePreCheck(v: boolean) {
@@ -77,8 +77,8 @@ async function saveItemDays(kind: string, raw: string) {
       <SetRow :keys="['agents.autoAdvance']" label="编码交办自动改到第几轮" hint="评审要求修改时，1–20">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="编码交办自动改到第几轮" :value="config.agents?.autoAdvance?.codeRounds ?? 3" @change="saveAutoAdvance('codeRounds', ($event.target as HTMLInputElement).value)" />
       </SetRow>
-      <SetRow :keys="['flows']" label="流程连着自己开始几段后先问你" hint="没有人参与时，1–20">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="流程连着自己开始几段后先问你" :value="config.flows?.autoAdvance ?? 3" @change="saveFlows('autoAdvance', ($event.target as HTMLInputElement).value)" />
+      <SetRow :keys="['flows']" label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" hint="只管循环的流程；一轮里的阶段按定义走，不因为段数问你。1–20">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" :value="config.flows?.autoAdvance ?? 3" @change="saveFlows('autoAdvance', ($event.target as HTMLInputElement).value)" />
       </SetRow>
       <SetRow :keys="['flows']" label="流程停在等你的阶段，几天后提醒" hint="1–365，之后每次间隔加倍">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="停在等你的阶段过几天提醒" :value="config.flows?.staleDays ?? 2" @change="saveFlows('staleDays', ($event.target as HTMLInputElement).value)" />

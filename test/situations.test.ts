@@ -235,7 +235,7 @@ describe("持续跟进的规则", () => {
     expect(teachingSteps(app, done)).toHaveLength(3);
     const teaching = queueSituationTeaching(app, done) ?? one<{ id: string }>(app.db, "select id from runs where lane=?", `situation-teaching:${i.id}`)!;
     const args = { name: "项目 A 演练", recognize: "有人发出开始信号", note: "先读范围，再查记录", steps: ["核对范围", "查测试记录", "收集结论"], until: "收集结论" };
-    expect(await proposeSituation(app, i.id, teaching.id, args)).toContain("待处理");
+    expect(await proposeSituation(app, i.id, teaching.id, { ...args, gist: "核对范围后查记录收结论" })).toContain("明早的卡片上问本人一次");
     const p = (await pendingActions(app, "owner")).find(x => x.label === "持续跟进" && x.itemId === i.id)!;
     expect(p.askId).toBeTruthy();
     expect((await buildToday(app))?.fields.find(f => f.id === `sit_${p.askId}`)).toMatchObject({ options: ["可以", "改一改", "不用"] });

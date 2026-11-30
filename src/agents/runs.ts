@@ -698,6 +698,9 @@ function kick(app: App) {
         seqs.delete(r.id);
         try { finishCodeAssistantTurn(app, r); }
         catch (e) { console.warn(`[omem] 编码交办接手轮收尾失败：${(e as Error).message}`); }
+        // A confirm card held back while the assistant was still at the work (code-confirm-hold.ts) goes out now, if it still waits.
+        if (r.kind === "ask" || r.kind === "wake" || r.kind === "code" || r.kind === "review")
+          void import("./code-confirm-hold.ts").then((m) => m.releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
         kick(app);
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("./asks.ts")

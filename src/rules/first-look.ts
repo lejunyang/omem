@@ -45,7 +45,9 @@ export const RULE_FIRST_LOOKS_PER_DAY = 30;
 export type Dest = "chat" | "dm" | "ephemeral";
 export type OutcomeKind = "answered" | "escalate" | "owner" | "quiet";
 /** What the first look found: `by` model (its hand-in), probe (a `direct` probe's output as is), host (no hand-in, a time-out, an error). */
-export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; next?: string; by: "model" | "probe" | "host"; reason?: string };
+export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; next?: string; by: "model" | "probe" | "host"; reason?: string;
+  /** 有人找你: the sentence for the reminder's title, and (owner) the choices that become its buttons (mentions/first-look.ts). */
+  point?: string; options?: { label: string; then?: string }[] };
 export type LookMessage = { id: string; text: string; sender: string; topicId?: string | null; at: string };
 type AgentAction = Extract<RuleAction, { type: "agent" }>;
 
@@ -250,7 +252,7 @@ export async function firstLookRun(ctx: RunContext) {
     if (ctx.signal.aborted) throw new Error("CANCELLED");
     // 有人找你: the reminder to the owner (with the reply drafted under it), or the handling the triage chose.
     if (input.mention) {
-      ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by }, lookedMessageIds: messages.map((message) => message.id) });
+      ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by, ...(o.point ? { point: o.point } : {}), ...(o.options?.length ? { options: o.options } : {}) }, lookedMessageIds: messages.map((message) => message.id) });
       const { settleMentionLook } = await import("../mentions/first-look.ts");
       const res = await settleMentionLook(app, r, input, messages, o, results);
       const at = now();

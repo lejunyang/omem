@@ -37,7 +37,7 @@ const items = ref<Item[]>([]);
 const showDone = ref(false);
 const scope = ref<"all" | "space">("all");
 type WorkFile = { id: string; uri: string; title: string; updatedAt: string; expiresAt: string | null; lines: number };
-const detail = ref<{ can?: { edit: boolean; operate: boolean }; item: Item; external?: External | null; auto?: { why: string; by: string }; events: ItemEvent[]; excerpts?: Record<string, { title: string; text: string }>; files?: WorkFile[]; expiry?: { at: string; text: string } | null; materials?: Material[]; places?: Place[]; runs?: ItemRun[]; situation?: { id: string; contextId: string; name: string | null; status: "active" | "ended" } } | null>(null);
+const detail = ref<{ can?: { edit: boolean; operate: boolean }; item: Item; external?: External | null; auto?: { why: string; by: string; follow?: string }; events: ItemEvent[]; excerpts?: Record<string, { title: string; text: string }>; files?: WorkFile[]; expiry?: { at: string; text: string } | null; materials?: Material[]; places?: Place[]; runs?: ItemRun[]; situation?: { id: string; contextId: string; name: string | null; status: "active" | "ended" } } | null>(null);
 const quick = ref("");
 const viaAssistant = ref(true);
 const adding = ref(false);
@@ -90,7 +90,7 @@ const canOperate = computed(() => detail.value?.can ? detail.value.can.operate :
 /** In the list: ticking an item done is moving one's own item along in a space that allows it. */
 const mayTick = (i: Item) => (!state.me || i.userId === state.me.id) && capIn("items.operate", i.spaceId);
 const mayAdd = computed(() => capIn("items.edit", state.space));
-const statusText: Record<string, string> = { open: "进行中", waiting: "等待中", snoozed: "稍后", done: "完成", cancelled: "取消", expired: "过期", candidate: "候选" };
+const statusText: Record<string, string> = { open: "进行中", waiting: "等待中", snoozed: "先放着", done: "完成", cancelled: "取消", expired: "过期", candidate: "助手先跟着" };
 const priorityText: Record<number, string> = { 1: "高", 2: "中", 3: "低" };
 onMounted(() => {
   void load();
@@ -276,13 +276,13 @@ async function addNote() {
       <button class="btn sm primary" @click="backlogOpen = true">查看并收尾</button>
     </div>
     <section v-if="shownCandidates.length" class="candidates" aria-labelledby="candidates-title">
-      <h2 id="candidates-title" class="section-title row"><Icon name="inbox" :size="14" />可能要跟的 <span class="count">{{ shownCandidates.length }}</span></h2>
-      <HelpText>助手自己从材料里看出来、你没要求过的事。留下就变成正式事项，提醒时间照旧；不要就放下。3 天没答的会自动放下，你的选择会教它以后少建这类。</HelpText>
+      <h2 id="candidates-title" class="section-title row"><Icon name="inbox" :size="14" />助手先跟着的 <span class="count">{{ shownCandidates.length }}</span></h2>
+      <HelpText>助手自己从材料里看出来、你没要求过的事。它先自己跟着，不用你确认、不提醒；7 天没有新动静会自己放下，它能动手的会带着一个具体提议来问你一次。想自己管点“留下”，不相干的点“不要”，你的选择会教它以后少建这类。</HelpText>
       <div class="cand-list">
         <div v-for="c in shownCandidates" :key="c.id" class="cand row">
           <div class="cand-main">
             <div class="cand-head"><router-link :to="`/items/${c.id}`" class="ttl">{{ c.title }}</router-link><span class="small muted when">{{ candidateWhen(c) }}</span></div>
-            <RichText v-if="c.auto?.why" tag="div" class="small why" :text="c.auto.why" :lines="1" />
+            <RichText v-if="c.auto?.follow || c.auto?.why" tag="div" class="small why" :text="c.auto.follow ? `要跟的：${c.auto.follow}` : c.auto.why" :lines="1" />
           </div>
           <div class="cand-actions row">
             <button class="btn sm primary" :disabled="deciding === c.id" @click="decide(c, true)">留下</button>
@@ -336,7 +336,8 @@ async function addNote() {
           <span>这是持续跟进<router-link :to="`/rules?id=${encodeURIComponent(`situation:${detail.situation.contextId}`)}&tab=rounds`">「{{ detail.situation.name ?? "已删除的规则" }}」</router-link>开的一次跟进{{ detail.situation.status === "active" ? "，正在进行" : "，已结束" }}。</span>
         </p>
         <div v-if="detail.item.status === 'candidate'" class="cand-banner">
-          <p><strong>候选：</strong>{{ detail.auto?.by ? `${detail.auto.by}自己建的` : "助手自己建的" }}，你还没说要不要。在你决定之前它不提醒、不进上面的列表。</p>
+          <p><strong>助手先跟着的：</strong>{{ detail.auto?.by ? `${detail.auto.by}自己建的` : "助手自己建的" }}，不用你确认，也不提醒、不进上面的列表。7 天没有新动静它会自己放下；想自己管就点“留下”。</p>
+          <RichText v-if="detail.auto?.follow" tag="p" class="small why" :text="`要跟的：${detail.auto.follow}`" />
           <RichText v-if="detail.auto?.why" tag="p" class="small why" :text="detail.auto.why" />
           <div v-if="canEdit" class="row">
             <button class="btn sm primary" :disabled="deciding === detail.item.id" @click="decide(detail.item, true)">留下</button>
@@ -380,11 +381,11 @@ async function addNote() {
               :options="[
                 { value: 'open', label: '进行中' },
                 { value: 'waiting', label: '等待中' },
-                { value: 'snoozed', label: '稍后' },
+                { value: 'snoozed', label: '先放着' },
                 { value: 'done', label: '完成' },
                 { value: 'cancelled', label: '取消' },
                 { value: 'expired', label: '过期' },
-                ...(detail.item.status === 'candidate' ? [{ value: 'candidate', label: '候选' }] : []),
+                ...(detail.item.status === 'candidate' ? [{ value: 'candidate', label: '助手先跟着' }] : []),
               ]"
               @change="(v) => save({ status: v })"
             />

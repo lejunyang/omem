@@ -1,7 +1,7 @@
 /**
  * Look at omem's Feishu cards without Feishu (docs/v2/lark-cards.md, “怎么看卡片画出来的样子”):
  *   node scripts/card-preview.ts [outDir] [--only=name,name] [--json=card.json ...]
- *   node scripts/card-preview.ts --site        (redraws site/public/screens/lark-card-*.png)
+ *   node scripts/card-preview.ts --site [--only=name]   (redraws site/public/screens/lark-card-*.png)
  *
  * Builds sample cards with the real card code (src/channels/lark-asks.ts, the flow stage and design
  * layouts) in a throwaway data directory, draws each with open-feishu-card (a dev dependency: a copy of
@@ -25,9 +25,19 @@ import { basename, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { answerAsk, createAsk, getAsk } from "../src/agents/asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { askCard, viewCard } from "../src/channels/lark-asks.ts";
 import { designConfirmation } from "../src/designs/work.ts";
+import { recordReview, type LeadResult } from "../src/agents/review.ts";
+import { askConfirm, askDone, reviewDigest } from "../src/agents/review-chain.ts";
+import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { changeLongTask, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
+import { patchSupervisorState, wakeSupervisor } from "../src/agents/supervisor.ts";
+import { ownerNotice, submitSupervisorReport } from "../src/agents/supervisor-report.ts";
+import { reportSchema } from "../src/agents/supervisor-schema.ts";
+import { longTaskCard } from "../src/channels/long-task-card.ts";
+import { run } from "../src/core/db.ts";
+import { upsertItem } from "../src/items/store.ts";
 import type { Design } from "../src/designs/store.ts";
 
 type Card = Record<string, unknown>;
@@ -39,7 +49,7 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view" };
+const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention" };
 
 let render: (dsl: Card) => string;
 let css: string;
@@ -100,6 +110,27 @@ async function samples(): Promise<Record<string, Card>> {
     cards["approval"] = askCard(app, createAsk(app, { runId: null, kind: "approval", question: "要在预发执行 `refund-bff` 的回滚脚本，把今天 14:20 的部署退回上一版。", tool: "run_command", args: {}, allowText: true }));
     cards["question"] = askCard(app, createAsk(app, { runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
 
+    // The end of a review (review-chain.ts): the ruling in a sentence and a few points, the most serious problems a line each.
+    const reviewed = createRun(app, { kind: "code", spaceId: "personal", title: "评审：部分退款支持按商品行退", input: { task: "评审退款分支", repos: ["personal"], branches: { personal: { branch: "feat/line-refund" } }, othersWork: false } });
+    recordReview(app, { codeRunId: reviewed.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
+      { severity: "blocker", title: "整单退款走新接口后，已发货的商品行也被算进退款金额", file: "src/services/refund/line-refund-calculator.ts", line: 88, detail: "", suggestion: "", evidence: [], confidence: "high" },
+      { severity: "major", title: "部分退款没有写操作日志，客服查不到是谁退的", file: "src/services/refund/audit.ts", line: 31, detail: "", suggestion: "", evidence: [], confidence: "high" },
+      { severity: "major", title: "运费按比例退时四舍五入两次，多退一分钱", file: "src/services/refund/shipping.ts", line: 54, detail: "", suggestion: "", evidence: [], confidence: "medium" },
+      { severity: "major", title: "退款单号重复提交时返回 500，应当返回上一次的结果", file: "src/api/refund-controller.ts", line: 120, detail: "", suggestion: "", evidence: [], confidence: "medium" },
+      { severity: "major", title: "对账任务没有覆盖按行退款，当天会报金额不一致", file: "src/jobs/reconcile.ts", line: 12, detail: "", suggestion: "", evidence: [], confidence: "medium" },
+      { severity: "major", title: "灰度开关关闭时仍然会建商品行明细表的记录", file: "src/services/refund/line-store.ts", line: 40, detail: "", suggestion: "", evidence: [], confidence: "medium" },
+      { severity: "minor", title: "退款原因的枚举和客服后台的不一致", file: "src/types/refund.ts", line: 9, detail: "", suggestion: "", evidence: [], confidence: "low" },
+    ] });
+    const lead = { verdict: "revise", summary: "还不能合，要再改一轮：有 1 个阻塞问题和 5 个严重问题。\n- 已发货的商品行被算进了退款金额，金额会多退\n- 部分退款没有操作日志，客服查不到是谁退的\n- 对账任务没覆盖按行退款，上线当天会报不一致\n详见[退款改造的合并请求](https://code.example.test/shop/api/merge_requests/253)。", changeRequest: "", rerun: [] } as unknown as LeadResult;
+    const ruled = getRun(app, reviewed.id);
+    cards["review-done"] = askCard(app, askDone(app, ruled, null, { title: "分支评审要求修改：评审：部分退款支持按商品行退", digest: reviewDigest(app, ruled, 1, lead), approved: false, branchReview: true })!);
+    // A confirm that went through: what came of the click is written on the card that was clicked.
+    const worked = createRun(app, { kind: "code", spaceId: "personal", title: "部分退款支持按商品行退", input: { task: "部分退款", repos: ["personal"], taskMode: true } });
+    setRunOutput(app, worked.id, { worktrees: [{ space: "personal", path: "", branch: "feat/line-refund", base: "", commits: true }] });
+    const confirm = askConfirm(app, getRun(app, worked.id), null, "交办完成：部分退款支持按商品行退", "**修改项**：完成 4 项（其中评审问题 1 个）\n- T1 退款单增加商品行明细\n- T2 退款金额按行校验\n- T3 旧入口改走新接口\n- T4 补三种退款组合的回归");
+    app.db.prepare("update asks set status = 'answered', choice = 0, answer = ?, answered_by = 'owner', answered_at = ?, result = ? where id = ?").run(confirm.options[0].label, new Date().toISOString(), "已推送到 feat/line-refund，工作区已归还。", confirm.id);
+    cards["confirm-pushed"] = askCard(app, getAsk(app, confirm.id));
+
     cards["view"] = viewCard(app, { id: "uv_demo", title: "上线前检查", components: [
       { type: "callout", tone: "warning", title: "可以发，但对账要先处理", text: "按行退款上线后，当天的对账会把部分退款记成金额不一致。" },
       { type: "fields", items: [{ label: "分支", value: "feat/line-refund" }, { label: "轮次", value: "第 3 轮" }, { label: "评审", value: "通过（2 个小问题）" }, { label: "预发", value: "已部署 14:20" }] },
@@ -113,11 +144,110 @@ async function samples(): Promise<Record<string, Card>> {
       { type: "fold", title: "完整检查记录", text: "1. 接口兼容：通过\n2. 开关：通过\n3. 对账：未覆盖\n4. 监控：已加按行退款的告警" },
     ] });
 
+    // 有人找你 (docs/v2/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
+    {
+      const { persistChatMessages } = await import("../src/channels/lark-messages.ts");
+      const { createRun } = await import("../src/agents/runs.ts");
+      const { notify } = await import("../src/core/notify.ts");
+      const { notificationCard } = await import("../src/channels/item-notification.ts");
+      const { draftCard } = await import("../src/channels/mention-reply.ts");
+      const { askDecision } = await import("../src/mentions/decide.ts");
+      const { cardLinks } = await import("../src/mentions/mentions.ts");
+      const { mentionTitle } = await import("../src/mentions/wording.ts");
+      const { resolveCitationsSync } = await import("../src/channels/common.ts");
+      const { one, run } = await import("../src/core/db.ts");
+      const earlier = { message_id: "om_demo1", chat_id: "oc_demo", msg_type: "text", content: "修复上线前先把这批测试账号退出白名单，免得漏消息。", create_time: String(Date.now() - 6 * 86400_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" } };
+      const asked = { message_id: "om_demo2", chat_id: "oc_demo", msg_type: "text", content: "@本人 修复周一上线了，两端都复测过，辛苦把这批账号加回白名单", create_time: String(Date.now() - 600_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" }, mentions: [{ id: "ou_owner" }] };
+      persistChatMessages(app, { chatId: "oc_demo", spaceId: "personal", name: "项目 A 讨论群", messages: [earlier, asked] as never, owner: "ou_owner" });
+      run(app.db, "update lark_messages set position = 41 where message_id = 'om_demo1'");
+      run(app.db, "update lark_messages set position = 57 where message_id = 'om_demo2'");
+      const ref = (id: string) => { const l = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_message_lines where message_id = ?", id)!; return `src:${l.source_id}#L${l.line}`; };
+      const mention = { from: "r_demo", channel: "lark", chatId: "oc_demo", chatName: "项目 A 讨论群", chatKind: "group" as const, topicId: null, messageIds: ["om_demo2"], lastMessageId: "om_demo2", senderId: "ou_wang", senderName: "小王", refs: [ref("om_demo2")], reply: "draft" as const, urgency: "normal" as const, what: "请你把测试账号加回白名单" };
+      const handling = () => createRun(app, { kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+      const story = `上周小王发现修复前会漏消息，先把这批账号退出了白名单（[当时的决定](${ref("om_demo1")})）。修复周一已经上线，他说两端都复测过，所以来请你加回去。名单和上次一样。`;
+
+      const told = handling();
+      const title = mentionTitle(mention, "修复已上线，测试账号可以加回白名单");
+      cards["mention"] = notificationCard(app, notify(app, { title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
+
+      const drafted = handling();
+      cards["mention-draft"] = await draftCard(app, drafted, mention, "好的，今天下午加回去，加完在群里说一声。", { title: mentionTitle(mention, "请你把测试账号加回白名单，回复拟好了"), markdown: resolveCitationsSync(app, `${story}\n\n加回去要你在管理后台操作；先替你回一句，发不发你定。`) });
+
+      const decide = handling();
+      const decideTitle = mentionTitle(mention, "测试账号要不要现在加回白名单", true);
+      cards["mention-decide"] = askCard(app, askDecision(app, decide, mention, {
+        title: decideTitle,
+        body: `小王请你把上周退掉的那批测试账号加回白名单，现在加吗？\n\n${story}`,
+        question: "现在加回白名单吗？",
+        options: [{ label: "现在加", then: "按上次的名单提交加白申请，提交后在群里回小王一句" }, { label: "等复测报告再加", then: "回小王：等复测报告出来再加，请他发一下报告" }, { label: "先不加" }],
+        links: await cardLinks(app, decide),
+      }), { title: decideTitle });
+    }
+
     cards["form"] = askCard(app, createAsk(app, { runId: null, question: "上线安排还差几件事要你定。", allowText: true, ui: { fields: [
       { id: "when", type: "date", label: "哪天上线", required: true },
       { id: "scope", type: "choice", label: "先放多少流量", options: ["5%", "20%", "全量"], default: "5%", required: true },
       { id: "notify", type: "toggle", label: "要不要提前通知客服", required: false },
     ] } }));
+
+    // 今天 (src/items/today.ts): the morning card as the real code puts it together from a few lines and items.
+    {
+      const { upsertItem } = await import("../src/items/store.ts");
+      const { createRun } = await import("../src/agents/runs.ts");
+      const { submitLineState } = await import("../src/items/lines.ts");
+      const { offerStep } = await import("../src/items/auto.ts");
+      const { attachBrief, sendToday } = await import("../src/items/today.ts");
+      const { teachQuestion } = await import("../src/situations/teaching.ts");
+      const { setParent } = await import("../src/items/parent.ts");
+      const look = (lineState: string) => { const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
+      const a = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
+      const b = upsertItem(app, undefined, { kind: "line", title: "项目 A 上线" }, "user");
+      const due = upsertItem(app, undefined, { title: "和财务对导出字段", dueAt: new Date(Date.now() + 2 * 86400_000).toISOString() }, "user");
+      setParent(app, due.id, a.id);
+      submitLineState(app, look(a.id), { now: "截至今天，按行退款已在预发验收通过，对账脚本还差部分退款一种情况", next: [
+        { text: "读对账脚本，列出部分退款没覆盖的分支", why: "预发验收只差这一项", refs: [], kind: "read" },
+        { text: "给回放任务追加预算再跑一遍 10 月的数据", why: "上一轮预算用完了", refs: [], kind: "test", ask: "回放 10 月的数据还差一半，要再加 50 元预算跑完吗？" },
+      ] });
+      submitLineState(app, look(b.id), { now: "截至今天，接口联调完成，等小王给测试账号", next: [] });
+      const bug = upsertItem(app, undefined, { title: "勾选查看地址后取消按钮不生效" }, "agent");
+      app.db.prepare("update items set status = 'candidate' where id = ?").run(bug.id);
+      offerStep(app, bug.id, { text: "按复现步骤定位取消按钮的处理并改掉", kind: "code", ask: "QA 提的“取消按钮不生效”，我来定位并改，改完给你看再提交，行吗？" }, null);
+      createAsk(app, { runId: null, conversationId: null, context: { handler: "situation-teach" }, options: [{ label: "可以" }, { label: "改一改" }, { label: "不用" }],
+        question: teachQuestion("对账差异排查", { note: "对账有差异时先查清再找本人", recognize: "财务说对账对不上", steps: ["导出两边的流水", "按订单号对齐", "列出只在一边的"], until: "列出差异清单", gist: "把两边流水对齐找出差异" }) });
+      await attachBrief(app, "今天先定回放要不要加预算：财务周四要看 10 月的对账结果。小王问的测试账号我查到上周已经开好，回复草稿放在项目 A 的线上了。");
+      const today = await sendToday(app);
+      if (today) cards["today"] = askCard(app, today);
+    }
+    // A long task's own card to the owner (long-task-card.ts): where it stands, what waits on them, and pause / end.
+    app.config.notify.quietStart = app.config.notify.quietEnd = 0;
+    app.config.agents.profiles.push({ id: "codex", model: "gpt-demo", effort: "high", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
+    const study = upsertItem(app, undefined, { kind: "watch", title: "研究：退款回调改造（异步化、幂等、回归测试和上线前的对账核对）", spaceId: "personal", userId: "owner" }, "user");
+    const task = startLongTask(app, { spaceId: "personal", userId: "owner", goal: "把退款回调改成异步，重复回调不能重复入账。", ai: { profile: "codex" } }, { kind: "study", id: study.id });
+    const round = async (report: Record<string, unknown>) => {
+      const id = wakeSupervisor(app, task.id, "新进展", { immediate: true })!;
+      run(app.db, "update runs set status='running' where id=?", id);
+      await submitSupervisorReport(app, id, reportSchema.parse({ goalCheck: ["回调改成异步"], decisions: [], actions: [], askOwner: [], ...report }));
+      run(app.db, "update runs set status='done' where id=?", id);
+    };
+    const card = () => {
+      const now = getLongTask(app, task.id), n = ownerNotice(app, now);
+      return longTaskCard(app, { title: n.title, body: n.body, link: `#/items/${now.itemId}`, entityId: now.itemId, tone: n.tone });
+    };
+    await round({ stage: "改回调", status: "on-track", brief: { doneWhen: ["回调异步化并有回归测试"], outOfScope: ["发布"], scope: ["refund"] },
+      progress: { done: ["读完了现有回调的三个入口，同步等下游的只有入账这一处。"], doing: ["在改入账的幂等键：按退款单号加回调序号。"], next: ["补回归测试"] } });
+    cards["long-task"] = card();
+    await round({ stage: "补测试", status: "needs-owner",
+      progress: { done: ["入账的幂等键改完，重复回调 200 次只入账一次。", "回归补了 6 条，覆盖超时重试和乱序回调。"], doing: ["等你定失败后的重试策略，其余测试接着补。"], next: ["按你的选择补重试"] },
+      askOwner: [{ question: "回调失败后要不要自动重试三次？\n\n**现在** 失败只记日志，靠下游补发。", options: ["重试三次", "不重试"], prefer: "重试三次", why: "下游偶发超时，补发要等十分钟" }] });
+    cards["long-task-waiting"] = card();
+    // The question's own card: its choices in the form, and beside it the button that pauses the task.
+    cards["long-task-question"] = askCard(app, listAsks(app, { conversationId: task.threadId, status: "pending" })[0]);
+    // Its AI cannot run: why, what happens next, and the buttons that start it again.
+    patchSupervisorState(app, task.id, { stalled: { why: "额度用完，12-02 08:00 恢复", watch: true } });
+    cards["long-task-stalled"] = card();
+    patchSupervisorState(app, task.id, { stalled: null });
+    await changeLongTask(app, task.id, { action: "pause" });
+    cards["long-task-paused"] = card();
     return cards;
   } finally {
     // A new question notifies in the background; let that finish before the database goes away.
@@ -200,7 +330,8 @@ const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: p
 const tab = await browser.newPage({ viewport: { width: 640, height: 900 }, deviceScaleFactor: 2, colorScheme: (process.env.SCHEME as "light" | "dark") ?? "light" });
 if (site) {
   // The docs site's pictures: a card on the chat's grey, at the PC width (site/public/screens, <Shot src=…>).
-  for (const [name, file] of Object.entries(SITE)) {
+  // With --only, just those (a card that changed; the others' pictures stay as they are).
+  for (const [name, file] of Object.entries(SITE).filter(([n]) => !only || only.includes(n))) {
     await tab.setContent(page(name, WIDTHS.pc).replace("padding: 16px", "padding: 24px"));
     const box = (await tab.locator(".frame").boundingBox())!;
     await tab.screenshot({ path: join(SCREENS, `${file}.png`), clip: { x: box.x - 20, y: box.y - 20, width: box.width + 40, height: box.height + 40 } });

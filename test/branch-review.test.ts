@@ -33,6 +33,8 @@ const commit = (files: Record<string, string | null>, message: string) => {
 // main: refund.ts + legacy.ts. feature/refund changes refund.ts, adds lines.ts, deletes legacy.ts;
 // main moves on afterwards (notes.md), which the branch's diff must not include.
 git("init", "-q", "-b", "main");
+// The owner's Git identity in this repository: the branches below are their own unless a test says otherwise.
+git("config", "user.email", "t@example.com");
 commit({ "refund.ts": "export function refundAmount() {\n  return 0;\n}\n", "legacy.ts": "export function oldRefundRule() {\n  return 'legacyRefundRule';\n}\n" }, "init");
 git("checkout", "-q", "-b", "feature/refund");
 commit({ "refund.ts": "export function refundAmount(lines: Line[]) {\n  return shippedOnly(lines).length;\n}\n", "lines.ts": "export function shippedOnly(lines: Line[]) {\n  return lines.filter((l) => !l.shipped);\n}\n", "legacy.ts": null }, "只退未发货的行");
@@ -271,7 +273,10 @@ describe("reviewing an existing branch", () => {
       // The problems to fix are a table under the question, not a list in it.
       const fixes = card.ui!.view!.find((c) => c.type === "table") as { title?: string; rows: unknown[][] };
       expect(fixes.title).toBe("默认要改的问题");
-      expect(String(fixes.rows[0][3])).toContain("refund.ts");
+      // A line each: no file paths on the card, and neither the size of the diff nor a check that passed.
+      expect((fixes as unknown as { columns: string[] }).columns).toEqual(["#", "级别", "问题"]);
+      expect(JSON.stringify(fixes.rows)).not.toContain("refund.ts");
+      expect(card.question).not.toMatch(/files? changed|insertions|检查通过|\*\*改动\*\*/);
       expect(card.question).not.toMatch(/^1\. \[/m);
       // A button with a note: the serious finding and the note become the fix, on the branch.
       await answerAsk(app, card.id, { choice: 0, text: "顺便把退款原因写进日志", by: "owner" });
@@ -283,6 +288,69 @@ describe("reviewing an existing branch", () => {
       cancelRun(app, fixRun.id);
       discardCodeRun(app, r.id);
     } finally {
+      await server.close();
+    }
+  }, 120000);
+
+  it("someone else's branch only gets a conclusion: no card asking to fix, nothing codes on it", async () => {
+    fake();
+    const server = await startServer(app, { port: 0, quiet: true });
+    // A colleague's branch: none of its commits carry the owner's Git email.
+    const theirs = { ...env, GIT_AUTHOR_NAME: "xiaowang", GIT_AUTHOR_EMAIL: "xiaowang@example.com" };
+    git("checkout", "-q", "-b", "feature/xiaowang", "feature/refund~1");
+    writeFileSync(join(dir, "refund.ts"), "export function refundAmount(lines: Line[]) {\n  return lines.length;\n}\n");
+    execFileSync("git", ["commit", "-q", "-am", "按行数退款"], { cwd: dir, encoding: "utf8", env: theirs });
+    git("checkout", "-q", "main");
+    try {
+      const { listAsks } = await import("../src/agents/asks.ts");
+      const { listNotifications } = await import("../src/core/notify.ts");
+      const { isOthersReview } = await import("../src/agents/code.ts");
+      const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", task: "评审小王的退款改动", title: "评审：小王的退款改动", fetch: false });
+      await exec(r);
+      run(app.db, "update runs set status = 'done' where id = ?", r.id);
+      const done = getRun(app, r.id);
+      expect(isOthersReview(done)).toBe(true);
+      // Nobody is asked “按评审修改？”: the code is the author's.
+      expect(listAsks(app, { runId: r.id })).toEqual([]);
+      // The conclusion is on the run for whoever passes it on, and reaches the owner as a plain notification.
+      const conclusion = done.output.reviewConclusion as { others: boolean; approved: boolean; title: string; findings: { title: string }[]; counts: Record<string, number> };
+      expect(conclusion).toMatchObject({ others: true, approved: false });
+      expect(conclusion.title).toBe("分支评审要求修改：评审：小王的退款改动");
+      expect(conclusion.findings.length).toBeGreaterThan(0);
+      const note = listNotifications(app).find((n) => n.title === conclusion.title)!;
+      expect(note.askId).toBeUndefined();
+      expect(note.body).toMatch(/\*\*问题\*\*：/);
+      expect(note.body).not.toMatch(/files? changed|检查通过/);
+      // An agent cannot start a fix on it, and neither can an old card; the owner's own hand on the page can.
+      const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: ["shop-api"], tools: null, actor: "agent" };
+      const res = await callTool(ctx, "continue_code_run", { run_id: r.id, task: "顺手改掉" });
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain("别人分支");
+      const { startFix } = await import("../src/agents/review-fix.ts");
+      await expect(startFix(app, r.id, { findingIds: [], text: "顺手改掉" }, "owner")).rejects.toThrow(/别人的分支/);
+      expect(listRuns(app, { kind: "code" }).some((x) => (x.input as { fromReview?: string }).fromReview === r.id)).toBe(false);
+      // A review from before this was looked at (nothing on the run): the commits are looked at when it matters,
+      // and a “按评审修改？” card it left open is closed at the next start instead of waiting for a click.
+      run(app.db, "update runs set output = json_remove(output, '$.othersWork') where id = ?", r.id);
+      const { createAsk, getAsk } = await import("../src/agents/asks.ts");
+      const stale = createAsk(app, { runId: r.id, question: "**分支评审要求修改**", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "review-done", codeRunId: r.id, labels: ["按评审修改", "先不改"] } });
+      const { reconcileWaiting } = await import("../src/agents/code-loop.ts");
+      reconcileWaiting(app);
+      expect(getAsk(app, stale.id)).toMatchObject({ status: "cancelled", result: expect.stringContaining("别人的分支") });
+      expect(getRun(app, r.id).output.othersWork).toBe(true);
+      const fix = await startFix(app, r.id, { findingIds: [], text: "我自己接手改", ownHand: true }, "owner");
+      expect((fix.input as { fromReview?: string }).fromReview).toBe(r.id);
+      cancelRun(app, fix.id);
+      discardCodeRun(app, r.id);
+      // Whoever starts the review can say so outright, whatever the commits look like; a re-review keeps it.
+      const said = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false, othersWork: true });
+      expect(isOthersReview(said)).toBe(true);
+      const mine = createBranchReview(app, { repos: ["shop-api"], branch: "feature/xiaowang", fetch: false, othersWork: false });
+      expect(isOthersReview(mine)).toBe(false);
+      cancelRun(app, said.id);
+      cancelRun(app, mine.id);
+    } finally {
+      git("branch", "-q", "-D", "feature/xiaowang");
       await server.close();
     }
   }, 120000);

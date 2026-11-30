@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerAsk } from "../src/agents/asks.ts";
+import { answerAsk, getAsk } from "../src/agents/asks.ts";
 import { behindLanding, confirmBranchRun, landingBranch } from "../src/agents/code-branch.ts";
 import { askConfirm } from "../src/agents/review-chain.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
@@ -79,12 +79,18 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     const queued = app.db.prepare("select input from runs where kind='code' and json_extract(input,'$.continueFrom') = ?").all(carry.id) as { input: string }[];
     expect(queued.map((r) => JSON.parse(r.input))).toEqual([expect.objectContaining({ syncOnly: true })]);
     expect(app.db.prepare("select title from notifications").all()).toContainEqual({ title: "先同步再确认：退款改造：合入 main" });
+    // The card that was clicked says it did not push, and why.
+    expect(getAsk(app, ask.id).result).toMatch(/还没推送：main 上有这次交办之外的新提交/);
   });
 
-  it("自己选的已有分支（不是交办切出的）照旧只在本地", () => {
+  it("自己选的已有分支（不是交办切出的）照旧只在本地", async () => {
     sql(app.db, "delete from runs where kind='code' and id != ?", carry.id);
     const wt = (getRun(app, carry.id).output.worktrees as WorktreeRef[])[0];
     expect(landingBranch(app, carry.id, wt)).toBeUndefined();
-    expect(confirmBranchRun(app, carry.id).notes.join("\n")).toContain("没有 origin，只在本地");
+    // Confirmed on the card: what came of it is written on that card; no second message says “已确认”.
+    const ask = askConfirm(app, getRun(app, carry.id), null, "交办完成", "");
+    await answerAsk(app, ask.id, { by: "owner", choice: 0 });
+    expect(getAsk(app, ask.id).result).toContain("没有 origin，只在本地");
+    expect(app.db.prepare("select json_extract(context, '$.urgency') urgency from notifications where title like '已确认并推送：%'").all()).toEqual([{ urgency: "silent" }]);
   });
 });

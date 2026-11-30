@@ -89,7 +89,7 @@ import { sameCommandIdentity, executionPermit, pendingExecution } from "../agent
 import { credentialExecution, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
-import { listNotifications, markRead } from "../core/notify.ts";
+import { listNotifications, markRead, notificationHistory } from "../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
 import { listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
 import { businessOf, createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
@@ -1180,7 +1180,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.post("/api/review-branch", async (req) => {
     const ai = z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() });
-    const b = q(z.object({ space: z.string().optional(), repos: z.array(z.string()).min(1), branch: z.string().min(1), branches: z.record(z.string(), z.string()).optional(), base: z.string().optional(), task: z.string().optional(), title: z.string().optional(), fetch: z.boolean().optional(), reviewTier: z.string().optional(), readSpaces: z.array(z.string()).optional(), itemId: z.string().optional(), reviewAis: z.record(z.string(), ai).optional() }), req.body);
+    const b = q(z.object({ space: z.string().optional(), repos: z.array(z.string()).min(1), branch: z.string().min(1), branches: z.record(z.string(), z.string()).optional(), base: z.string().optional(), task: z.string().optional(), title: z.string().optional(), fetch: z.boolean().optional(), othersWork: z.boolean().optional(), reviewTier: z.string().optional(), readSpaces: z.array(z.string()).optional(), itemId: z.string().optional(), reviewAis: z.record(z.string(), ai).optional() }), req.body);
     const userId = who(req);
     const wanted = [...b.repos, ...(b.space ? [b.space] : []), ...(b.readSpaces ?? [])];
     const allowed = scopeFor(app, userId, wanted) ?? wanted;
@@ -1328,6 +1328,16 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
     const { scheduleProfileReview } = await import("../agents/profile-jobs.ts");
     return scheduleProfileReview(app, name);
+  });
+  // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
+  server.get("/api/evolution", async (req) => {
+    const f = q(z.object({ days: z.coerce.number().int().min(0).max(3650).optional(), profile: z.string().max(100).optional(), skill: z.string().max(100).optional() }), req.query);
+    return (await import("../agents/evolution.ts")).listEvolution(app, f);
+  });
+  server.get("/api/evolution/:id", async (req) => (await import("../agents/evolution.ts")).evolutionDetail(app, (req.params as { id: string }).id));
+  server.post("/api/evolution/:id/:action", async (req) => {
+    const p = req.params as { id: string; action: string };
+    return (await import("../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
   });
   server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id));
   server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id));
@@ -1786,7 +1796,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       const i = { ...item, flow: flows.get(item.id) ?? null };
       const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
       const e = itemExpiry(app, i);
-      return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator) } } : {}) };
+      return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };
     });
   });
   // Items close themselves (src/items/expiry.ts): the rules, the backlog waiting for review, and "keep".
@@ -1855,7 +1865,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const a = autoInfo(app, id);
     // One round of a 情境 (situations/instances.ts): the page says which and links to it.
     const situation = mine ? (await import("../situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
-    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator) } } : {}), ...(situation ? { situation } : {}), events: itemEvents(app, id), excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
+    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events: itemEvents(app, id), excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
   });
   // Requirement trees (items/requirements.ts, docs/v2/requirements.md): read by space, written as a
   // batch of operations by the owner (confirmed at once), split from an item by the req-splitter role.
@@ -2689,7 +2699,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { validateExecution } = await import("../agents/execution.ts");
     const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }) : undefined;
     const { startFix } = await import("../agents/review-fix.ts");
-    return startFix(app, id, { findingIds: b.findingIds, text: b.text, review: b.review, reviewExecution, applyFirst: b.applyFirst, withSameBranch: b.withSameBranch }, who(req));
+    // The owner picked the findings on the review's page: their own hand, also on a branch someone else wrote.
+    return startFix(app, id, { findingIds: b.findingIds, text: b.text, review: b.review, reviewExecution, applyFirst: b.applyFirst, withSameBranch: b.withSameBranch, ownHand: true }, who(req));
   });
   // The owner's words for a delegation while it runs, and the review its rounds get from now on (code-steer.ts).
   server.post("/api/runs/:id/notes", async (req) => {
@@ -2932,8 +2943,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/notifications", async (req) => {
     const list = listNotifications(app, 50, who(req));
     // Unread on the web: only what reached the person nowhere else (core/notify.ts countsAsUnread).
-    const notifications = list.map((n) => ({ ...n, ...(n.askId && one(app.db,
-      "select 1 from asks where id=? and user_id=? and status='pending' and json_extract(context,'$.handler')='behavior-change'", n.askId, who(req)) ? { behaviorChange: n.askId } : {}), ...(n.bundle?.length ? { bundleItems: n.bundle.flatMap((id) => {
+    // A change the assistant made to its own ways that can still be taken back: which option of its ask does that.
+    const undoOf = (askId: string) => {
+      const a = one<{ options: string }>(app.db, "select options from asks where id=? and user_id=? and status='pending' and json_extract(context,'$.handler')='behavior-change'", askId, who(req));
+      const undo = a ? (JSON.parse(a.options) as { label: string }[]).findIndex((o) => o.label === "撤回") : -1;
+      return undo < 0 ? {} : { behaviorChange: { askId, undo } };
+    };
+    // The states a notification replaced are folded under it (notificationHistory).
+    const notifications = list.map((n) => ({ ...n, ...(n.replaces ? notificationHistory(app, n.id, who(req)) : {}), ...(n.askId ? undoOf(n.askId) : {}), ...(n.bundle?.length ? { bundleItems: n.bundle.flatMap((id) => {
       const item = one<{ id: string; title: string; link: string | null }>(app.db, "select id, title, link from notifications where id = ? and user_id = ?", id, who(req));
       return item ? [item] : [];
     }) } : {}) }));

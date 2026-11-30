@@ -14,8 +14,9 @@ import { testApp } from "./helpers.ts";
 // Re-measured affected roles after integrating quiet outcomes, change receipts and the new role sections.
 const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number]> = {
   // 实测 2026-11-28：加了“确认跑偏后先停下这一轮再发话”之后。
-  supervisor: ["supervise", 5420, 5420, 2377, 2377],
-  "commit-claim": ["commit-claim", 4630, 4735, 2206, 2206],
+  supervisor: ["supervise", 5543, 5543, 2500, 2500],
+  // 实测 2026-12-01：只挂确定属于在办事项的提交、不问本人之后。
+  "commit-claim": ["commit-claim", 4474, 4579, 2072, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
   "item-follow": ["item-follow", 6004, 6109, 3602, 3602],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
@@ -26,59 +27,61 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // main 的预算已计入长期 AI 规则和查数结果的存放约定。MCP 对话另含长任务跟进工具说明。
   // 实测 2026-11-29：技能目录每行不再带文件路径之后（11 个内置技能，少约 1,800 字）。
   // 主助手的 MCP 对话含本人浏览器的站点边界及等待审批后结果的说明。
-  "assistant": ["agent", 19865, 18854, 1679, 1581],
+  // 实测 2026-12-01：自动建事项要写 follow / my_step（共同说明），简报对着变短的“今天”卡写，item-keeper 加“到期前看一眼”，work-state 自己归线之后。
+  "assistant": ["agent", 20448, 19428, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
-  "ingest": ["ingest", 10584, 10493, 5003, 5003],
+  "ingest": ["ingest", 10954, 10863, 5136, 5136],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
-  "archivist": ["archive", 4914, 4914, 2726, 2726],
+  "archivist": ["archive", 4873, 4873, 2685, 2685],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
   "ai-policy-writer": ["ai-policy-draft", 2973, 2973, 1958, 1958],
-  "archive-rule-writer": ["archive-rule-draft", 3091, 3091, 2091, 2091],
+  "archive-rule-writer": ["archive-rule-draft", 3106, 3106, 2091, 2091],
   // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
   "wiki-planner": ["wiki-plan", 5990, 5990, 3802, 3802],
-  "wiki-writer": ["wiki-write", 6090, 6090, 3722, 3722],
-  "wiki-linter": ["wiki-lint", 5111, 5216, 2492, 2492],
+  "wiki-writer": ["wiki-write", 6109, 6109, 3805, 3805],
+  "wiki-linter": ["wiki-lint", 5092, 5197, 2574, 2574],
   "wiki-organizer": ["wiki-organize", 4593, 4698, 2712, 2712],
-  "wiki-checker": ["wiki-write", 6403, 6403, 4035, 4035],
-  "heartbeat": ["heartbeat", 7546, 7455, 3407, 3407],
-  "dreamer": ["dream", 10446, 10250, 4908, 4908],
+  "wiki-checker": ["wiki-write", 6377, 6377, 4073, 4073],
+  "heartbeat": ["heartbeat", 8300, 8209, 3922, 3922],
+  "dreamer": ["dream", 10937, 10741, 5110, 5110],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
-  "coder": ["code", 7344, 7344, 2915, 2915],
-  "reviewer": ["review", 4762, 4762, 2589, 2589],
-  "tutor": ["tutor", 4513, 4513, 1954, 1954],
-  "brief": ["brief", 8079, 7883, 3732, 3732],
-  "curator": ["curate", 5597, 5506, 1821, 1821],
+  "coder": ["code", 7399, 7399, 2915, 2915],
+  "reviewer": ["review", 4720, 4720, 2532, 2532],
+  "tutor": ["tutor", 4528, 4528, 1954, 1954],
+  "brief": ["brief", 8412, 8216, 3828, 3828],
+  "curator": ["curate", 5836, 5745, 1821, 1821],
   "triager": ["triage", 5476, 5581, 3074, 3074],
-  "distiller": ["digest", 8292, 8397, 3484, 3484],
-  "summarizer": ["thread-summary", 2851, 2851, 1851, 1851],
-  "memory-reviewer": ["memory-review", 5097, 5097, 2538, 2538],
-  "note-reviewer": ["note-review", 4923, 4923, 2750, 2750],
-  "memory-organizer": ["memory-organize", 4601, 4706, 2312, 2312],
-  "skill-organizer": ["skill-organize", 3830, 3935, 2579, 2579],
-  "item-keeper": ["item-settle", 5557, 5466, 2167, 2167],
-  "coach": ["profile-review", 6521, 6686, 1704, 1704],
-  "gatekeeper": ["guest", 3313, 3313, 2313, 2313],
+  "distiller": ["digest", 8308, 8413, 3601, 3601],
+  "summarizer": ["thread-summary", 2866, 2866, 1851, 1851],
+  "memory-reviewer": ["memory-review", 5112, 5112, 2538, 2538],
+  "note-reviewer": ["note-review", 4938, 4938, 2750, 2750],
+  "memory-organizer": ["memory-organize", 4579, 4684, 2312, 2312],
+  "skill-organizer": ["skill-organize", 3808, 3913, 2579, 2579],
+  "item-keeper": ["item-settle", 6387, 6296, 2758, 2758],
+  "coach": ["profile-review", 6499, 6664, 1704, 1704],
+  "gatekeeper": ["guest", 3328, 3328, 2313, 2313],
   "guest": ["guest", 3907, 3907, 2003, 2003],
-  "review-business": ["review", 4815, 4815, 2256, 2256],
-  "review-arch": ["review", 4797, 4797, 2238, 2238],
-  "review-style": ["review", 4958, 4958, 2785, 2785],
-  "review-history": ["review", 4629, 4629, 2070, 2070],
-  "review-simplify": ["review", 5562, 5562, 3389, 3389],
+  "review-business": ["review", 4830, 4830, 2256, 2256],
+  "review-arch": ["review", 4812, 4812, 2238, 2238],
+  "review-style": ["review", 4973, 4973, 2785, 2785],
+  "review-history": ["review", 4644, 4644, 2070, 2070],
+  "review-simplify": ["review", 5577, 5577, 3389, 3389],
   // 实测：共同说明加了“什么算评审问题”、负责人接受前先核对触发前提之后。
-  "review-lead": ["review", 6712, 6712, 4138, 4138],
-  "replay-judge": ["replay-judge", 3442, 3442, 2442, 2442],
-  "kb-scout": ["kb-scout", 4766, 4766, 2728, 2728],
-  "req-splitter": ["req-split", 5988, 5988, 3429, 3429],
-  "business-analyst": ["code", 5326, 5326, 2767, 2767],
-  "designer": ["design", 5875, 5875, 3200, 3200],
-  "mention-triage": ["mention", 3242, 3242, 2242, 2242],
-  "work-state": ["work-state", 6510, 6510, 3951, 3951],
-  "listen-coach": ["listen-coach", 6049, 6154, 3044, 3044],
+  "review-lead": ["review", 6977, 6977, 4403, 4403],
+  "replay-judge": ["replay-judge", 3480, 3480, 2465, 2465],
+  "kb-scout": ["kb-scout", 4781, 4781, 2728, 2728],
+  "req-splitter": ["req-split", 6003, 6003, 3429, 3429],
+  "business-analyst": ["code", 5341, 5341, 2767, 2767],
+  "designer": ["design", 5890, 5890, 3200, 3200],
+  "mention-triage": ["mention", 3669, 3669, 2654, 2654],
+  "work-state": ["work-state", 6809, 6809, 4235, 4235],
+  "listen-coach": ["listen-coach", 6055, 6160, 3044, 3044],
   // 实测 2026-11-28：夜里复查改成回扫（分件、两种新标注、类型、查数记录），再加分几次做完的事怎么判之后。
-  "outcome-reviewer": ["outcome-review", 5946, 5946, 3758, 3758],
+  "outcome-reviewer": ["outcome-review", 6010, 6010, 3822, 3822],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
-  "first-look": ["first-look", 4871, 4871, 2297, 2297],
+  // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
+  "first-look": ["first-look", 5308, 5308, 2734, 2734],
 };
 
 function checkBudget(prep: PreparedRun, measuredSize: number, role: RoleName) {

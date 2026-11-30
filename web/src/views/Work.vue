@@ -14,7 +14,7 @@ import WorkChange from "../components/WorkChange.vue";
 import WorkLine from "../components/WorkLine.vue";
 import WorkSheet from "../components/WorkSheet.vue";
 import WorkWaiting, { type PendingAction, type Waiting } from "../components/WorkWaiting.vue";
-import { promptDialog } from "../lib/dialog";
+import { confirmDialog, promptDialog } from "../lib/dialog";
 import { dayKey, fmt } from "../lib/time";
 import { byMonth, dayKeyLabel, dayLabel, endedLine, ORIGIN_FILTERS, TYPE_FILTERS, type ChangeLite, type EndedLine, type ItemLite, type Line, type NextLite, type Place } from "../lib/work";
 import { capAnywhere, capIn, hasCap } from "../lib/caps";
@@ -162,7 +162,21 @@ const offResync = onServerResync(() => { void load(); void loadHome(); void load
 onBeforeUnmount(() => { ++seq; ++actSeq; ++endedSeq; off(); offResync(); clearTimeout(timer); clearTimeout(endedTimer); });
 
 // ---- 观察中 and 已结束 (src/items/lifecycle.ts) ---------------------------------------------------
-const active = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching"));
+const active = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching" && !l.tentative));
+// 助手自己归的线（src/items/tentative.ts）：不问本人，在这里留下或解散。
+const tentative = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching" && l.tentative));
+const tentativeBusy = ref("");
+async function settleTentative(l: Line, keep: boolean) {
+  if (tentativeBusy.value) return;
+  if (!keep && !(await confirmDialog(`解散「${l.title}」？`, { message: "线会取消，下面的事项各自留着，一件都不会关。两周内不会再归出同名的线。", okText: "解散", danger: true }))) return;
+  tentativeBusy.value = l.id;
+  try {
+    await post(`/api/work/${encodeURIComponent(l.id)}/tentative`, { keep });
+    toast(keep ? "留下了，以后和别的线一样" : "解散了，下面的事项各自留着");
+    await load();
+  } catch (e) { toast((e as Error).message, "error"); }
+  finally { tentativeBusy.value = ""; }
+}
 const watching = computed(() => (data.value?.lines ?? []).filter((l) => l.phase === "watching"));
 const watchHolds = (l: Line) => [
   l.watch?.flaggedMetrics ? { text: `${l.watch.flaggedMetrics} 处指标越过门槛`, warn: true } : null,
@@ -291,10 +305,26 @@ async function ask(text = question.value) {
             </div>
             <div v-else-if="!data.lines.length" class="card pad empty-lines">
               <strong>还没有工作线</strong>
-              <p class="muted small">工作线是这几周你在推进的一件事，相关的需求、缺陷、待办挂在它下面。每晚整理近况时，助手会从你做过的事里提议几条，你在卡片上点“建”；也可以自己建。走流程的事项、挂了别的事项的事项也会显示在这里。</p>
+              <p class="muted small">工作线是这几周你在推进的一件事，相关的需求、缺陷、待办挂在它下面。每晚整理近况时，助手会把你正在推的几件事自己归成线（列在“助手自己归的”，不用你确认，可以留下或解散）；也可以自己建。走流程的事项、挂了别的事项的事项也会显示在这里。</p>
               <div><button class="btn sm primary" @click="newLine"><Icon name="plus" :size="14" />新建工作线</button></div>
             </div>
             <WorkLine v-for="l in active" :key="l.id" :line="l" :readonly="l.mine === false" @change="openChange" @next="openNext" />
+
+            <!-- 助手自己归的线：不推卡片、不要批准；留下就和别的线一样，解散后事项各自留着。 -->
+            <section v-if="tentative.length" class="watching tentative" aria-labelledby="tentative-title">
+              <h2 id="tentative-title" class="section-title row">助手自己归的 <span class="count">{{ tentative.length }}</span><span class="spacer" /><span class="small muted hint">暂定的线：它自己跟着，有要你定的事才会找你</span></h2>
+              <div class="wgrid">
+                <div v-for="l in tentative" :key="l.id" class="wcard tcard">
+                  <span class="whead"><router-link :to="`/work/${l.id}`" class="wtitle">{{ l.title }}</router-link></span>
+                  <span v-if="l.now" class="wnow">{{ l.now.text }}</span>
+                  <span v-else class="wnow muted">{{ l.children.length }} 件事项，还没整理出现状</span>
+                  <span v-if="l.mine !== false" class="tacts">
+                    <button type="button" class="btn sm" :disabled="tentativeBusy === l.id" @click="settleTentative(l, true)">留下</button>
+                    <button type="button" class="btn ghost sm" :disabled="tentativeBusy === l.id" @click="settleTentative(l, false)">解散</button>
+                  </span>
+                </div>
+              </div>
+            </section>
 
             <!-- 观察中: done, watched a while; nothing new and it ends by itself. -->
             <section v-if="watching.length" class="watching" aria-labelledby="watching-title">
@@ -482,6 +512,10 @@ async function ask(text = question.value) {
 .hold { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--sunken); color: var(--ink-2); }
 .hold.warn { background: var(--warn-soft); color: var(--warn); }
 .hold.ok { background: none; padding: 1px 0; color: var(--muted); }
+
+.tcard { border-left-style: dashed; }
+.tcard .wtitle:hover { text-decoration: underline; }
+.tacts { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* 已结束: a disclosure, then months of one-line rows. */
 .ended { margin-top: 10px; min-width: 0; border-top: 1px solid var(--line); padding-top: 12px; }

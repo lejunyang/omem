@@ -58,7 +58,7 @@ export async function answerFromChannel(
 export function failureReply(app: App, runId: string, error: string, input: Inbound) {
   const owner = (input.userId ?? OWNER) === OWNER;
   if (owner && input.isGroup !== true) return `处理失败：${error}`;
-  notify(app, { title: "有一轮没处理成", body: `${error}\n运行 ${runId}`, runId, plain: true });
+  notify(app, { title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
   return owner ? `这次没处理成，原因已经私下发给你（运行 ${runId}）。`
     : `这次没处理成，已经告诉${nameForOthers(app, OWNER)}了，稍后可以再 @ 我试一次。`;
 }

@@ -6,25 +6,34 @@ import { all, one, run } from "../core/db.ts";
 import { commitLibrary, git } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
-import { HttpError, json, now, truncate, webLink } from "../core/util.ts";
+import { HttpError, json, now, truncate } from "../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
 import { contextRevision, getContext, restoreContextRevision } from "../channels/listen.ts";
 import { playbookPath } from "../channels/listen-cases.ts";
 import { workUri, writeWorkFile } from "../sources/work.ts";
 import { deleteSource } from "../sources/store.ts";
+import type { RunTrigger } from "../core/run-trigger.ts";
 import { addMessage, findThread } from "./threads.ts";
-import { listSkillFiles, readSkillFile } from "./specs.ts";
+import { listSkillFiles, readSkillFile, splitFrontmatter } from "./specs.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
-import { cancelAsk, conversationOfRun, createAsk, registerAskHandler, uiLink } from "./asks.ts";
+import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "./asks.ts";
 import type { ToolContext } from "./tools.ts";
 
 export const BEHAVIOR_CHANGE = "behavior-change";
+/** How long a change can be taken back from its notice; left alone, it stays. */
+export const UNDO_DAYS = 7;
+/** A change to the same thing this soon after its notice went out is folded into that notice. */
+const MERGE_MS = 3600_000;
+const UNDO = "撤回";
 export const changeWords = {
-  change_reason: z.string().trim().max(200).optional().describe("为什么要改这份长期做法，一句话写清依据"),
+  change_effect: z.string().trim().max(600).optional().describe("写给本人看的话：改完以后助手做事会有什么不同。新建时两三句：它是干什么的、什么时候会用到、照它会做到哪一步；修改时每处一句“以前怎样 → 现在怎样”。只讲做法的变化，不写改了哪个文件、几段，不带内部编号"),
+  change_reason: z.string().trim().max(200).optional().describe("为什么改，一句话：由本人的哪句话、哪次处理的什么结果引起"),
   owner_request: z.string().trim().min(4).max(240).optional().describe("仅当本人在本轮直接要求改这份东西时，摘录点名它和要改什么的一句本人原话"),
 };
-type Words = { change_reason?: string; owner_request?: string };
+type Words = { change_effect?: string; change_reason?: string; owner_request?: string };
+/** One write that went into a notice: what will differ (the agent's words, or `auto`: the host's stand-in), why, and what it came from. */
+type Note = { runId: string; at: string; effect: string; auto?: boolean; reason?: string; source: string };
 type Target = { kind: "skill" | "agent" | "role" | "skill-groups" | "rule" | "watch" | "playbook"; id: string };
 type Text = { text: string | null; revision?: string };
 type Snapshot = Record<string, Text>;
@@ -215,7 +224,8 @@ const fileLabel = (t: Target, path: string) =>
   path === "settings" ? "设置" : path === "playbook" ? "经验" : path.startsWith(`_skills/${t.id}/`) ? path.slice(`_skills/${t.id}/`.length)
     : path === `_agents/${t.id}.md` ? "档案文件" : path === `_roles/${t.id}.md` ? "角色说明文件" : path === `_roles/${t.id}.overlay.yaml` ? "挂载设置" : path;
 /** What a setting is called on a card (the full comparison keeps the key): the usual ones of rules and 关注. */
-const KEY_NAMES: Record<string, string> = { name: "名字", description: "说明", enabled: "开关", judge: "判断方式", conditions: "条件", note: "说明", "trigger.event": "触发", "trigger.cron": "定时", "trigger.once": "触发一次", "trigger.waitMinutes": "等几分钟", "trigger.unless": "例外" };
+const KEY_NAMES: Record<string, string> = { name: "名字", description: "说明", enabled: "开关", judge: "判断方式", conditions: "条件", note: "说明", "trigger.event": "触发", "trigger.cron": "定时", "trigger.once": "触发一次", "trigger.waitMinutes": "等几分钟", "trigger.unless": "例外",
+  status: "状态", chats: "看哪些群", spec: "交给", "settings.note": "关注说明", "settings.recognize": "什么时候开始", "settings.knobs.reply": "回复方式", "settings.knobs.batchMinutes": "攒几分钟处理一次" };
 const STEP_FIELDS: Record<string, string> = { type: "动作", task: "任务", spec: "交给", reply: "回复方式", to: "发到", name: "名字", ai: "用的 AI", "ai.profile": "用的 AI", "ai.model": "模型", probes: "预查", firstLook: "帮你回复", firstTo: "第一条发到", urgent: "加急", minutes: "等几分钟", question: "判断的问题", runAs: "以谁的身份", space: "空间", fullAccess: "完全权限" };
 function keyName(key: string) {
   const step = /^actions\.(\d+)\.([\w.-]+)$/.exec(key);
@@ -239,70 +249,147 @@ function counts(blocks: Block[]) {
   const rewrite = blocks.filter((b) => b.kind === "add" && b.rewrite).length;
   return { removed: blocks.filter((b) => b.kind === "del" && !b.rewrite).length, added: blocks.filter((b) => b.kind === "add" && !b.rewrite).length, rewrite };
 }
-function countText(c: ReturnType<typeof counts>) {
-  return [c.removed && `删了 ${c.removed} 段`, c.added && `加了 ${c.added} 段`, c.rewrite && `改写 ${c.rewrite} 段`].filter(Boolean).join("、");
-}
 
 type FileView = { path: string; name: string; status: "added" | "removed" | "changed"; counts: ReturnType<typeof counts>; blocks: Block[] };
-function fileViews(change: Change): FileView[] {
+function fileViews(change: Pick<Change, "target" | "files">): FileView[] {
   return Object.entries(change.files).filter(([path]) => !path.startsWith("_roles/.base/")).map(([path, { before, after }]) => {
     const blocks = diffParagraphs(paragraphs(display(before, path)), paragraphs(display(after, path)));
     return { path, name: fileLabel(change.target, path), status: before.text === null ? "added" : after.text === null ? "removed" : "changed", counts: counts(blocks), blocks };
   });
 }
 
-const SHOWN = 6;
 /** A setting value this long or shorter is shown whole, old → new. */
 const SHORT = 60;
-/** What changed in one file, a few lines; whatever is left out points at the full comparison. */
-function fileSummary(f: FileView, more: string) {
+/** Places named in the host's stand-in summary; the rest is a count. */
+const NAMED = 4;
+/**
+ * Where one file changed, a few words each: the sections of a text; the settings of a rule or 关注 (a
+ * short value as old → new, a long text by its name only). Nothing for a file without either.
+ */
+function touchedIn(f: FileView): string[] {
   const changed = f.blocks.filter((b) => b.kind !== "same" && !(b.kind === "del" && b.rewrite));
-  if (!changed.length) return f.status === "changed" ? ["- 只有格式、段落顺序或不显示的内容（密钥、脚本）有变化"] : [];
-  if (structured(f.path, f.blocks)) {
-    // A rewrite counts once, under the section its new text is in.
-    const by = new Map<string, ReturnType<typeof counts>>();
-    for (const b of changed) {
-      const key = b.section ? `「${plain(b.section, 30)}」` : "开头（第一个标题之前）";
-      const c = by.get(key) ?? { removed: 0, added: 0, rewrite: 0 };
-      c[b.rewrite ? "rewrite" : b.kind === "del" ? "removed" : "added"]++;
-      by.set(key, c);
-    }
-    const lines = [...by].slice(0, SHOWN).map(([key, c]) => `- ${key}：${countText(c)}`);
-    return by.size > SHOWN ? [...lines, `- 另有 ${by.size - SHOWN} 个小节${more}`] : lines;
+  if (structured(f.path, f.blocks)) return [...new Set(changed.map((b) => (b.section ? `「${plain(b.section, 24)}」` : "开头")))];
+  if (f.path !== "settings") return [];
+  const by = new Map<string, Block[]>();
+  for (const b of changed) {
+    const key = keyOf(f.blocks, f.blocks.indexOf(b))?.key ?? "";
+    by.set(key, [...(by.get(key) ?? []), b]);
   }
-  // Settings values (a cron, a pattern) are not Markdown: keep their characters.
-  const flat = (s: string, n: number) => (code(f.path) ? oneline(s, n) : plain(s, n));
-  if (f.path === "settings") {
-    // By setting: a short value as old → new; a long text (a description, a step's task) only says which
-    // setting and how much changed — excerpts of it read as the same first words twice.
-    const by = new Map<string, Block[]>();
-    for (const b of changed) {
-      const key = keyOf(f.blocks, f.blocks.indexOf(b))?.key ?? "";
-      by.set(key, [...(by.get(key) ?? []), b]);
-    }
-    const lines = [...by].map(([key, bs]) => {
-      const name = key ? keyName(key) : "其他";
-      const value = (t: string) => (key && t.startsWith(`${key}: `) ? t.slice(key.length + 2) : t);
-      const b = bs[0], old = b.rewrite ? f.blocks[f.blocks.indexOf(b) - 1].text : "";
-      if (bs.length === 1 && KEY.exec(b.text)?.[1] === key && value(b.text).length <= SHORT && value(old).length <= SHORT)
-        return b.rewrite ? `- ${name}：${flat(value(old), SHORT)} → ${flat(value(b.text), SHORT)}` : `- ${b.kind === "del" ? "删去" : "加上"} ${name}：${flat(value(b.text), SHORT)}`;
-      return `- ${name}：${countText(counts(bs))}`;
-    });
-    return lines.length > SHOWN ? [...lines.slice(0, SHOWN), `- 另有 ${lines.length - SHOWN} 项${more}`] : lines;
+  const out: string[] = [];
+  for (const [key, bs] of by) {
+    // A setting without a name here is the host's own bookkeeping (ids, where it delivers): named only when nothing else changed.
+    if (!key || !(key in KEY_NAMES || /^actions\.\d+\./.test(key))) continue;
+    const name = keyName(key);
+    const value = (t: string) => (t.startsWith(`${key}: `) ? t.slice(key.length + 2) : t);
+    const b = bs[0], old = b.rewrite ? f.blocks[f.blocks.indexOf(b) - 1].text : "";
+    if (bs.length === 1 && KEY.exec(b.text)?.[1] === key && value(b.text).length <= SHORT && value(old).length <= SHORT)
+      out.push(b.rewrite ? `${name} ${oneline(value(old), SHORT)} → ${oneline(value(b.text), SHORT)}` : b.kind === "del" ? `去掉了${name}` : `${name}设为 ${oneline(value(b.text), SHORT)}`);
+    else out.push(name);
   }
-  const lines = changed.map((b) => {
-    if (!b.rewrite) return `- ${b.kind === "del" ? "删去" : "加上"}：${flat(b.text, 80)}`;
-    const old = f.blocks[f.blocks.indexOf(b) - 1].text;
-    const key = KEY.exec(b.text)?.[1];
-    return key && old.startsWith(`${key}: `) ? `- ${key}：${flat(old.slice(key.length + 2), 50)} → ${flat(b.text.slice(key.length + 2), 50)}` : `- 改写：${flat(old, 50)} → ${flat(b.text, 50)}`;
-  });
-  return lines.length > SHOWN ? [...lines.slice(0, SHOWN), `- 另有 ${lines.length - SHOWN} 处${more}`] : lines;
+  return out.length || !by.size ? out : ["其他设置"];
 }
-function scale(f: FileView) {
-  const n = f.blocks.filter((b) => b.kind !== "same").length;
-  return f.status === "added" ? `新建，共 ${n} 段` : f.status === "removed" ? `删除了这个文件（原有 ${n} 段）` : countText(f.counts) || "格式有变化";
+const some = (list: string[], join: string, unit: string) => (list.length > NAMED ? `${list.slice(0, NAMED).join(join)}等 ${list.length} ${unit}` : list.join(join));
+/** The host's stand-in when the agent did not say what will differ: where the change is, in one sentence. Never counts of paragraphs or lines of code. */
+function touched(change: Pick<Change, "target" | "files">) {
+  const files = fileViews(change);
+  const settings = files.find((f) => f.path === "settings");
+  if (settings) {
+    const at = touchedIn(settings);
+    return at.length ? `改了：${some(at, "；", "项")}。` : "只有不显示的内容（密钥、脚本）有变化。";
+  }
+  const parts = files.map((f) => {
+    if (f.status === "added") return `新加了 ${plain(f.name, 40)}`;
+    if (f.status === "removed") return `删掉了 ${plain(f.name, 40)}`;
+    const at = touchedIn(f);
+    if (!at.length) return f.blocks.some((b) => b.kind !== "same") ? plain(f.name, 40) : "";
+    return files.length > 1 ? `${plain(f.name, 40)} 的${some(at, "", "处")}` : some(at, "", "处");
+  }).filter(Boolean);
+  return parts.length ? `改到的地方：${some(parts, "；", "个文件")}。` : "只有格式、段落顺序或不显示的内容（密钥、脚本）有变化。";
 }
 
+const whole = (t: Target) => ["skill", "agent", "rule", "watch", "playbook"].includes(t.kind);
+const created = (c: Pick<Change, "target" | "files">) => whole(c.target) && Object.values(c.files).every((d) => d.before.text === null);
+const removed = (c: Pick<Change, "target" | "files">) => whole(c.target) && Object.values(c.files).every((d) => d.after.text === null);
+const sentence = (s: string) => (/[。！？.!?）)]$/.test(s) ? s : `${s}。`);
+/** The front matter of a skill's or profile's own file as it is after the change. */
+function manifest(c: Pick<Change, "target" | "files">) {
+  const path = c.target.kind === "skill" ? `_skills/${c.target.id}/SKILL.md` : c.target.kind === "agent" ? `_agents/${c.target.id}.md` : "";
+  const text = c.files[path]?.after.text;
+  if (!text) return null;
+  try { return splitFrontmatter(Buffer.from(text, "base64").toString("utf8")).meta; } catch { return null; }
+}
+/** What a new thing says it is for: a skill's or profile's description, a rule's, a 关注's note. */
+function described(c: Pick<Change, "target" | "files">) {
+  const m = manifest(c);
+  if (m) return typeof m.description === "string" ? m.description : "";
+  const obj = json<{ description?: string; settings?: { note?: string } }>(c.files.settings?.after.text ?? null, {});
+  return c.target.kind === "rule" ? obj.description ?? "" : c.target.kind === "watch" ? obj.settings?.note ?? "" : "";
+}
+/** “以后会有什么不同” when the agent left it out: what a new thing is for (its own description), or where an existing one changed. */
+function standIn(c: Pick<Change, "target" | "files">) {
+  if (removed(c)) return "已经删掉，以后不会再用到它。";
+  if (created(c)) {
+    const d = oneline(redact(described(c)), 300);
+    if (d) return sentence(d);
+    if (c.target.kind === "playbook") return "第一次整理出这个关注的处理经验：以后按它判断要不要回、怎么回。";
+    return "还没有一句话说明它是做什么的，内容在完整对照里。";
+  }
+  // A rule is saved with its whole description each time: that says what it does now; short settings add old → new.
+  const rule = c.target.kind === "rule" ? oneline(redact(described(c)), 300) : "";
+  const where = touched(c);
+  return rule ? `现在是：${sentence(rule)}${where.includes(" → ") ? where : ""}` : where;
+}
+/** Not in use yet after this change: a draft skill or profile, a rule that is switched off. */
+function waiting(c: Change) {
+  if (c.target.kind === "rule") return json<{ enabled?: boolean }>(c.files.settings?.after.text ?? null, {}).enabled === false ? "这条规则还没打开" : "";
+  return manifest(c)?.status === "draft" ? "现在是草稿" : "";
+}
+
+/** What the run was, in the owner's words: a conversation of theirs, a rule's handling, a job of the host's (which names itself). Never the run's raw input. */
+function sourceOf(app: App, runId: string) {
+  const r = one<{ kind: string; title: string; trigger: string | null; input: string }>(app.db, "select kind, title, trigger, input from runs where id=?", runId);
+  if (!r) return "助手的一次处理";
+  const t = json<RunTrigger | null>(r.trigger, null);
+  if (t?.via === "rule" && t.source) return `规则「${oneline(t.source.name, 30)}」的一次处理`;
+  if (t?.via === "schedule" && t.source) return `定时的「${oneline(t.source.name, 30)}」`;
+  if (t?.via === "mention") return `${t.by?.name ? oneline(t.by.name, 20) : "有人"}找你那次的处理`;
+  if (r.kind === "profile-review") return `对「${oneline(String(json<{ target?: string }>(r.input, {}).target ?? ""), 30)}」最近工作的复盘`;
+  if (t?.via === "chat" || r.kind === "ask") {
+    const who = t?.by && t.by.key !== `user:${OWNER}` ? oneline(t.by.name, 20) : "你";
+    return json<{ fromAsk?: unknown }>(r.input, {}).fromAsk ? `${who}回答助手的提问之后` : `${who}和助手的对话`;
+  }
+  return oneline(r.title, 40) || "助手的一次后台处理";
+}
+
+/** Later writes folded into a notice that are spelled out; earlier ones are in the full comparison. */
+const LATER_SHOWN = 3;
+/**
+ * The notice, for a person who will not open the comparison: what will differ from now on (first, so
+ * a digest can take the first sentence), why, what else was folded in, then that it stands unless
+ * taken back, with the one link. `link`: the full comparison's address where this text is read, or null.
+ */
+function changeText(change: Change, notes: Note[], link: string | null) {
+  const [first, ...later] = notes;
+  const ask = created(change) ? "为什么建" : removed(change) ? "为什么删" : "为什么改";
+  const why = (n: Note) => (n.reason ? `${ask}：${n.reason}（${n.source}）` : `起因：${n.source}。`);
+  const parts = [first.effect, why(first)];
+  if (later.length) {
+    const shown = later.slice(-LATER_SHOWN);
+    parts.push([`之后又改了 ${later.length} 次：`, ...(later.length > shown.length ? [`- 前 ${later.length - shown.length} 次在完整对照里`] : []),
+      ...shown.map((n) => (n.reason ? `- ${oneline(n.effect, 300).replace(/。$/, "")}（${n.reason}）` : `- ${oneline(n.effect, 300)}`))].join("\n"));
+  }
+  const idle = waiting(change);
+  const state = removed(change) ? "已经删掉，不用处理；想留着" : idle ? `${idle}、还没用上，不用处理；不想要` : "已经生效，不用处理；觉得不对";
+  parts.push(`${state} ${UNDO_DAYS} 天内可以撤回。${link ? `[看完整对照](${link})` : ""}`);
+  return parts.join("\n\n");
+}
+
+/** Where a thing the assistant may change is shown on the web. */
+export function targetLink(kind: Target["kind"], id: string) {
+  const q = encodeURIComponent(id);
+  return { skill: `#/agents?tab=skills&name=${q}`, agent: `#/agents?tab=agents&name=${q}`, role: `#/agents?tab=agents&role=${q}`, "skill-groups": "#/agents?tab=skills",
+    rule: `#/rules?id=${q}`, watch: `#/listen/${q}?tab=settings`, playbook: `#/listen/${q}?tab=lessons` }[kind];
+}
 /** “现在的全文”: the page that shows this thing now; none for something deleted. */
 function currentLink(change: Change) {
   const { kind, id } = change.target, q = encodeURIComponent(id);
@@ -311,92 +398,166 @@ function currentLink(change: Change) {
     rule: `#/rules?id=${q}`, watch: `#/listen/${q}?tab=settings`, playbook: `#/listen/${q}?tab=lessons` }[kind];
 }
 
-/**
- * The notice: links first, who changed it and why, how big, then where (by section, or line by line for
- * settings). `link` turns an in-app address into what this text is read in; null drops the link.
- */
-function changeBody(askId: string, change: Change, intro: string, link: (path: string) => string | null) {
-  const files = fileViews(change);
-  const full = link(`#/ui/${encodeURIComponent(askId)}`), now = currentLink(change), current = now && link(now);
-  const more = full ? `，[看完整对照](${full})` : "";
-  const head = [full && `[看完整对照](${full})`, current && `[现在的全文](${current})`].filter(Boolean).join("　");
-  const total = files.reduce((c, f) => ({ removed: c.removed + f.counts.removed, added: c.added + f.counts.added, rewrite: c.rewrite + f.counts.rewrite }), { removed: 0, added: 0, rewrite: 0 });
-  const parts = [head, intro];
-  if (files.length === 1) parts.push(`改动：${files[0].name} · ${scale(files[0])}`, fileSummary(files[0], more).join("\n"));
-  else {
-    parts.push(`改动：${files.length} 个文件 · ${countText(total) || "格式有变化"}`);
-    for (const f of files.slice(0, 4)) parts.push([`**${plain(f.name, 60)}**：${scale(f)}`, ...fileSummary(f, more)].join("\n"));
-    if (files.length > 4) parts.push(`另有 ${files.length - 4} 个文件${more}`);
-  }
-  return parts.filter(Boolean).join("\n\n");
-}
+/** A profile review's change that took effect through this notice (agents/proposals.ts): taking the notice back takes it back too. */
+export type ReviewRef = { id: string; target: string; mounted: boolean };
+type Stored = { handler?: string; change?: Change; changeKey?: string; title?: string; name?: string; notes?: Note[]; notificationId?: string; proposals?: ReviewRef[]; /** Who took it back. */ undone?: string; /** Notices made before `notes`. */ runTitle?: string; reason?: string };
 
 /**
- * The full comparison for the question's page (`#/ui/<askId>`): every paragraph of every file, already
- * through `display()` (decoded, settings spread out, keys and MCP sections left out). Null for other asks.
+ * The full comparison for the question's page (`#/ui/<askId>`): what the notice said, then every
+ * paragraph of every file, already through `display()` (decoded, settings spread out, keys and MCP
+ * sections left out). `undo`: which option takes it back (-1: none). Null for other asks.
  */
 export function behaviorChangeView(app: App, askId: string) {
-  const row = one<{ question: string; context: string | null }>(app.db, "select question, context from asks where id=?", askId);
-  const ctx = json<{ handler?: string; change?: Change; title?: string; runTitle?: string; reason?: string; name?: string }>(row?.context ?? null, {});
+  const row = one<{ question: string; options: string; context: string | null }>(app.db, "select question, options, context from asks where id=?", askId);
+  const ctx = json<Stored>(row?.context ?? null, {});
   if (!row || ctx.handler !== BEHAVIOR_CHANGE || !ctx.change) return null;
   const { change } = ctx;
   // Cards sent before these fields were stored: the title and reason are in the question text.
   const title = ctx.title ?? row.question.split(/\n[ \t]*\n/)[0].trim();
-  const reason = ctx.reason ?? /^原因：(.*)$/m.exec(row.question)?.[1]?.replace(/（合并 \d+ 次运行的改动）$/, "") ?? null;
+  const reason = ctx.notes?.at(-1)?.reason ?? ctx.reason ?? /^原因：(.*)$/m.exec(row.question)?.[1]?.replace(/（合并 \d+ 次运行的改动）$/, "") ?? null;
   return {
     title, runTitle: ctx.runTitle ?? null, reason, runs: change.runIds.length, explicit: change.explicit,
+    notes: (ctx.notes ?? []).map(({ effect, reason, source, at }) => ({ effect, reason: reason ?? null, source, at })),
+    undo: json<{ label: string }[]>(row.options, []).findIndex((o) => o.label === UNDO), undoDays: UNDO_DAYS,
     target: { kind: change.target.kind, label: label[change.target.kind], name: ctx.name ?? change.target.id },
     current: currentLink(change),
     files: fileViews(change).map(({ path, name, status, counts, blocks }) => ({ path, name, status, format: code(path) ? "text" : "md", counts, blocks: blocks.map(({ kind, text, rewrite }) => ({ kind, text, ...(rewrite ? { rewrite } : {}) })) })),
   };
 }
 
-export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, name: string, before: Snapshot | undefined, words: Words = {}, files: string[] = []) {
+export type ChangeRow = {
+  askId: string; at: string; title: string; target: { kind: Target["kind"]; id: string; label: string; name: string };
+  /** What differs (the first write's words; "" for a notice made before they were kept), how many writes it stands for, and what the latest came from. */
+  effect: string; reason: string | null; writes: number; source: string | null; review: boolean;
+  /** The runs that made it (evidence), and what the first of them was: its kind and how it was started. */
+  runs: string[]; runKind: string | null; via: string | null;
+  /** open: can still be taken back (`daysLeft`); undone: taken back; kept: it stayed; reverted: the assistant itself put it back. */
+  state: "open" | "undone" | "kept" | "reverted"; daysLeft: number;
+};
+/**
+ * The assistant's recent changes to one thing, to one kind of thing, or around one profile (the
+ * profile's own file and what its reviews changed), newest first: where the owner looks back at them
+ * after the notice is gone. Each opens its full comparison at `#/ui/<askId>`.
+ */
+export function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: string; profile?: string; since?: string; askId?: string }, limit = 30): ChangeRow[] {
+  const where: string[] = [], args: string[] = [];
+  if (filter.since) { where.push("created_at >= ?"); args.push(filter.since); }
+  if (filter.askId) { where.push("id = ?"); args.push(filter.askId); }
+  if (filter.profile) {
+    where.push("(json_extract(context,'$.changeKey') in (?, ?) or exists (select 1 from json_each(context,'$.proposals') p where json_extract(p.value,'$.target')=?))");
+    args.push(`agent:${filter.profile}`, `role:${filter.profile}`, filter.profile);
+  } else if (filter.kind && filter.id) { where.push("json_extract(context,'$.changeKey')=?"); args.push(`${filter.kind}:${filter.id}`); }
+  else if (filter.kind) { where.push("json_extract(context,'$.changeKey') like ?"); args.push(`${filter.kind}:%`); }
+  const rows = all<{ id: string; status: string; result: string | null; created_at: string; key: string | null; title: string | null; name: string | null; notes: string | null; refs: number; undone: string | null; lapsed: string | null; runs: string | null; run_kind: string | null; via: string | null }>(app.db,
+    `select id, status, result, created_at, json_extract(context,'$.changeKey') key, json_extract(context,'$.title') title, json_extract(context,'$.name') name, json_extract(context,'$.notes') notes,
+      coalesce(json_array_length(context,'$.proposals'), 0) refs, json_extract(context,'$.undone') undone, json_extract(context,'$.lapsed') lapsed, json_extract(context,'$.change.runIds') runs,
+      (select r.kind from runs r where r.id = json_extract(asks.context,'$.change.runIds[0]')) run_kind, (select json_extract(r.trigger,'$.via') from runs r where r.id = json_extract(asks.context,'$.change.runIds[0]')) via
+     from asks where user_id='owner' and json_extract(context,'$.handler')=?${where.map((w) => ` and ${w}`).join("")} order by created_at desc, id desc limit ?`, BEHAVIOR_CHANGE, ...args, limit);
+  return rows.flatMap((r) => {
+    const at = (r.key ?? "").indexOf(":"), kind = (r.key ?? "").slice(0, at) as Target["kind"];
+    if (at < 0 || !(kind in label)) return [];
+    const notes = json<Note[]>(r.notes, []);
+    const state = r.status === "pending" ? "open" : r.undone || r.result?.startsWith("本人撤回") ? "undone" : r.status === "cancelled" && !r.lapsed ? "reverted" : "kept";
+    return [{
+      askId: r.id, at: r.created_at, title: r.title ?? `${label[kind]}「${(r.key ?? "").slice(at + 1)}」更新了`, target: { kind, id: (r.key ?? "").slice(at + 1), label: label[kind], name: r.name ?? (r.key ?? "").slice(at + 1) },
+      effect: notes[0]?.effect ?? "", reason: notes[0]?.reason ?? null, writes: Math.max(notes.length, 1), source: notes.at(-1)?.source ?? null, review: r.refs > 0,
+      runs: json<string[]>(r.runs, []), runKind: r.run_kind, via: r.via,
+      state, daysLeft: state === "open" ? Math.max(Math.ceil((Date.parse(r.created_at) + UNDO_DAYS * 86400_000 - Date.now()) / 86400_000), 0) : 0,
+    }];
+  });
+}
+
+/**
+ * A change nobody took back in `UNDO_DAYS` days stays: its notice closes (the Feishu card loses its
+ * button and says “已保留”, not “已失效”), and it never counted as something waiting on the owner. Called at start and with each new change.
+ */
+export function settleOldChanges(app: App, at = Date.now()) {
+  const cutoff = new Date(at - UNDO_DAYS * 86400_000).toISOString();
+  const ids = all<{ id: string }>(app.db, "select id from asks where status='pending' and created_at < ? and json_extract(context,'$.handler')=?", cutoff, BEHAVIOR_CHANGE)
+    .map((a) => a.id).filter((id) => lapseAsk(app, id, `过了 ${UNDO_DAYS} 天没有撤回`, "已保留"));
+  if (ids.length) run(app.db, `update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId') in (${ids.map(() => "?").join(",")})`, now(), ...ids);
+  return ids.length;
+}
+
+/** The agent's own words for the notice: kept as written, without blank runs, keys, or a lone list mark. */
+function said(text: string | undefined, max: number) {
+  const t = redact(text ?? "").replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  return truncate(t.includes("\n") ? t : t.replace(/^[-*+][ \t]+/, ""), max);
+}
+
+/**
+ * After the existing persistence API: tell the owner what the assistant changed about how it works —
+ * a `later` notice with one action (撤回), nothing to answer. A write to the same thing while its
+ * notice still waits for its time of day, or within an hour of it, goes into that notice (the card
+ * already in Feishu is redrawn in place), so a skill made and then touched up is one notice.
+ */
+export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, name: string, before: Snapshot | undefined, words: Words = {}, files: string[] = [],
+  /** `reviews`: the profile review's changes behind this write. `quiet`: no notice of its own (the caller tells the owner about several at once); it is still listed and can be taken back. */
+  opts: { reviews?: ReviewRef[]; quiet?: boolean } = {}): string | undefined {
   if (!before || !ctx.runId) return;
   const { app, runId } = ctx;
   const after = snapshot(app, target, files);
   const delta = Object.fromEntries(Object.entries(after).filter(([p, v]) => v.text !== (before[p] ?? absent).text).map(([p, v]) => [p, { before: before[p] ?? absent, after: v }]));
   if (!Object.keys(delta).length) return;
+  settleOldChanges(app);
   const key = `${target.kind}:${target.id}`;
-  const prior = one<{ id: string; ask_id: string; context: string }>(app.db, `select n.id, a.id ask_id, a.context from notifications n join asks a on a.id=json_extract(n.context,'$.askId')
-    where n.user_id='owner' and json_extract(n.context,'$.held')=1 and a.status='pending'
-      and json_extract(a.context,'$.changeKey')=? order by n.at desc limit 1`, key);
-  const old = prior && json<{ change?: Change }>(prior.context, {}).change;
+  const prior = one<{ id: string; context: string; created_at: string }>(app.db, `select id, context, created_at from asks where status='pending' and user_id='owner'
+    and json_extract(context,'$.handler')=? and json_extract(context,'$.changeKey')=? order by created_at desc limit 1`, BEHAVIOR_CHANGE, key);
+  const old = prior ? json<Stored>(prior.context, {}) : null;
+  const notice = !prior ? undefined : old?.notificationId
+    ? one<{ id: string; held: number | null }>(app.db, "select id, json_extract(context,'$.held') held from notifications where id=?", old.notificationId)
+    : one<{ id: string; held: number | null }>(app.db, "select id, json_extract(context,'$.held') held from notifications where user_id='owner' and json_extract(context,'$.askId')=? order by at desc limit 1", prior.id);
+  const open = !!prior && !!notice && (notice.held === 1 || Date.now() - Date.parse(old?.notes?.[0]?.at ?? prior.created_at) <= MERGE_MS);
   const explicit = wasRequested(app, runId, words.owner_request, target, name);
   const change: Change = { target, files: delta, runIds: [runId], explicit };
   // Don't merge across an intervening edit on the same file/setting (for example a manual edit).
-  const merge = !!old && Object.entries(old.files).every(([p, d]) => (before[p] ?? fileText(app, p)).text === d.after.text);
-  if (merge && old) {
-    change.runIds = [...new Set([...old.runIds, runId])];
-    change.explicit &&= old.explicit;
-    change.files = { ...old.files, ...Object.fromEntries(Object.entries(delta).map(([p, d]) => [p, { ...d, before: old.files[p]?.before ?? d.before }])) };
+  const merge = open && !!old?.change && Object.entries(old.change.files).every(([p, d]) => (before[p] ?? fileText(app, p)).text === d.after.text);
+  if (merge && old?.change) {
+    change.runIds = [...new Set([...old.change.runIds, runId])];
+    change.explicit &&= old.change.explicit;
+    change.files = { ...old.change.files, ...Object.fromEntries(Object.entries(delta).map(([p, d]) => [p, { ...d, before: old.change!.files[p]?.before ?? d.before }])) };
     change.files = Object.fromEntries(Object.entries(change.files).filter(([, d]) => d.before.text !== d.after.text));
   }
-  if (merge && prior) {
-    cancelAsk(app, prior.ask_id, "已合并到更新的对照");
-    // This notice has not left the outbox. Keep the cancelled action for history, not a second notice.
-    run(app.db, "delete from notifications where id=? and json_extract(context,'$.held')=1", prior.id);
+  if (!Object.keys(change.files).length) {
+    // Back to where it started: nothing left to tell. A notice still waiting is dropped; one already sent closes.
+    if (prior) cancelAsk(app, prior.id, "后来又改回了原样");
+    if (notice) run(app.db, "delete from notifications where id=? and json_extract(context,'$.held')=1", notice.id);
+    return;
   }
-  if (!Object.keys(change.files).length) return;
-  const titleOfRun = one<{ title: string }>(app.db, "select title from runs where id=?", runId)?.title || "助手运行";
-  const why = words.change_reason || (explicit ? words.owner_request : undefined) || "更新本次用到的做法";
-  // A short, whole title: what and that it changed. Who and why go in the body.
+  const effect = said(words.change_effect, 600), reason = oneline(redact(words.change_reason ?? ""), 300);
+  const note: Note = {
+    runId, at: now(), effect: effect || standIn({ target, files: delta }), ...(effect ? {} : { auto: true }), ...(reason ? { reason } : {}),
+    source: explicit && words.owner_request ? `你说的“${oneline(redact(words.owner_request), 120)}”` : sourceOf(app, runId),
+  };
+  const earlier: Note[] = !merge || !old?.change ? [] : old.notes ?? [{ runId: old.change.runIds[0] ?? runId, at: prior!.created_at, effect: standIn(old.change), auto: true, ...(old.reason ? { reason: old.reason } : {}), source: sourceOf(app, old.change.runIds[0] ?? runId) }];
+  const last = earlier.at(-1);
+  // The same run saving again with the same words is not “改了两次”.
+  const notes = last && last.runId === note.runId && last.effect === note.effect && last.reason === note.reason ? earlier : [...earlier, note];
+  // A short, whole title: what and that it changed. What differs and why go in the body.
   const what = `${label[target.kind]}「${oneline(name, 30)}」`;
-  const whole = ["skill", "agent", "rule", "watch", "playbook"].includes(target.kind);
-  const verb = whole && Object.values(change.files).every((d) => d.before.text === null) ? "新建了" : whole && Object.values(change.files).every((d) => d.after.text === null) ? "删除了" : null;
+  const verb = created(change) ? "新建了" : removed(change) ? "删除了" : null;
   const title = change.explicit ? `按你说的${verb ?? "改了"}${what}` : verb ? `${verb}${what}` : `${what}更新了`;
-  const reason = oneline(redact(why), 400), runTitle = oneline(titleOfRun, 60);
-  const intro = `${runTitle}：${reason}${change.runIds.length > 1 ? `（合并 ${change.runIds.length} 次运行的改动）` : ""}`;
-  const ask = createAsk(app, { runId: null, conversationId: null, userId: OWNER, question: title, options: [{ label: "保留" }, { label: "撤回" }], allowText: false,
-    context: { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, runTitle, reason, name } });
+  const proposals = [...(merge ? old?.proposals ?? [] : []), ...(opts.reviews ?? [])];
+  const context = { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, name, notes, ...(proposals.length ? { proposals } : {}) };
+  const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId: OWNER, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
   // The web list opens in-app addresses; the Feishu card needs the full web address, or no link.
-  const body = changeBody(ask.id, change, intro, (path) => path);
-  const card = changeBody(ask.id, change, intro, (path) => {
-    const link = path.startsWith("#/ui/") ? uiLink(app, ask.id) : webLink(app, path);
-    return /^https?:/.test(link) ? link : null;
-  });
-  run(app.db, "update asks set question=? where id=?", `${title}\n\n${card}`, ask.id);
-  notify(app, { title, body, askId: ask.id, runId, urgency: "later", link: `#/ui/${ask.id}` });
+  const body = changeText(change, notes, `#/ui/${askId}`);
+  const web = uiLink(app, askId);
+  const card = changeText(change, notes, /^https?:/.test(web) ? web : null);
+  const question = `${title}\n\n${card}`, ui = JSON.stringify({ head: { title }, body: card });
+  if (merge && prior && notice) {
+    run(app.db, "update asks set context=?, ui=? where id=?", JSON.stringify({ ...context, notificationId: notice.id }), ui, askId);
+    // Read while it waited for its time of day: it says more now, so it still goes out then.
+    run(app.db, "update notifications set title=?, body=?, read_at=case when json_extract(context,'$.held')=1 then null else read_at end where id=?", title, body, notice.id);
+    // The card already in Feishu, if it went out, is redrawn in place: no second message.
+    void reviseAsk(app, askId, question).catch(() => {});
+    return askId;
+  }
+  run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);
+  if (opts.quiet) return askId;
+  const n = notify(app, { title, body, askId, runId, urgency: "later", link: `#/ui/${askId}` });
+  run(app.db, "update asks set context=json_set(context,'$.notificationId',?) where id=?", n.id, askId);
+  return askId;
 }
 
 function verifyCurrent(app: App, change: Change) {
@@ -462,11 +623,15 @@ async function restore(app: App, { target, files }: Change) {
 
 registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
   const change = ctx.change as Change;
+  // Notices sent before 撤回 was the only action also had 保留.
   let result = "已保留这次改动。";
-  if (ask.choice === 1) {
+  if (ask.choice !== null && ask.options[ask.choice]?.label === UNDO) {
     verifyCurrent(app, change);
     await restore(app, change);
     result = "本人撤回了这次改动。";
+    run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
+    const refs = (ctx.proposals as ReviewRef[] | undefined) ?? [];
+    if (refs.length) (await import("./proposals.ts")).reviewChangeUndone(app, refs, change.target.id);
     const seen = new Set<string>();
     for (const id of change.runIds) {
       const conv = conversationOfRun(app, id);
@@ -478,7 +643,8 @@ registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
   run(app.db, "update asks set result=? where id=?", result, ask.id);
   run(app.db, "update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId')=?", now(), ask.id);
 }, (app, ask, ctx, by, answer) => {
-  if (by !== OWNER || ask.userId !== OWNER) throw new HttpError(403, "只有本人可以保留或撤回");
-  if (answer.choice !== 0 && answer.choice !== 1) throw new HttpError(400, "请选择保留或撤回");
-  if (answer.choice === 1) verifyCurrent(app, ctx.change as Change);
+  if (by !== OWNER || ask.userId !== OWNER) throw new HttpError(403, "只有本人可以撤回");
+  const picked = answer.choice === null || answer.choice === undefined ? undefined : ask.options[answer.choice];
+  if (!picked) throw new HttpError(400, "这条通知只有“撤回”可以点");
+  if (picked.label === UNDO) verifyCurrent(app, ctx.change as Change);
 });

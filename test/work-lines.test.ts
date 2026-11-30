@@ -18,7 +18,9 @@ import { ownerAction, reportStage, startFlow } from "../src/flows/engine.ts";
 import { addChange, lineTimeline } from "../src/items/changes.ts";
 import { otherRefs } from "../web/src/lib/work.ts";
 import { itemExpiry } from "../src/items/expiry.ts";
-import { decideNext, lineNextDue, linesCard, nextOf, nextRunDone, proposeLines, submitLineState } from "../src/items/lines.ts";
+import { AUTO_NEXT_PER_DAY, decideNext, dissolveLine, keepLine, lineNextDue, nextOf, nextRunDone, proposeLines, submitLineState, TENTATIVE_MAX } from "../src/items/lines.ts";
+import { askLineEnd } from "../src/items/lifecycle.ts";
+import { isTentative, releaseLine } from "../src/items/tentative.ts";
 import { addMaterials } from "../src/items/materials.ts";
 import { setParent } from "../src/items/parent.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
@@ -174,7 +176,8 @@ describe("工作线：现状和下一步", () => {
     const line = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造", detail: "12 月上线" }, "user");
     const req = upsertItem(app, undefined, { title: "退款单显示运费" }, "user");
     setParent(app, req.id, line.id);
-    saveContext(app, { kind: "item", itemId: line.id });
+    // 只看不动手: its steps wait for the owner (with 能做就做 the host starts the read-only ones, next test).
+    saveContext(app, { kind: "item", itemId: line.id, knobs: { assist: "suggest" } });
     const ids = await assistDue(app);
     expect(ids).toHaveLength(1);
     const r = getRun(app, ids[0]);
@@ -200,83 +203,131 @@ describe("工作线：现状和下一步", () => {
     await expect(refreshLine(app, req.id, "owner")).rejects.toThrow(/工作线上更新/);
   });
 
-  it("每天一张卡列各条线的下一步；就这么做起一轮，不用记下来", async () => {
+  it("不用本人点头的下一步助手自己开始，做完不通知；要点头的才上卡，一句人话；只建议的线每步都等本人", async () => {
     const app = fresh();
     app.config.notify.laterTimes = ["09:30"];
     const a = upsertItem(app, undefined, { kind: "line", title: "项目 A" }, "user");
     const b = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
-    for (const [line, steps] of [[a, ["读接口文档", "改重试逻辑"]], [b, ["看退款失败数"]]] as const) {
-      const r = running(app, "agent", { lineState: line.id });
-      submitLineState(app, r.id, { now: "截至今天", next: steps.map((text, i) => ({ text, why: "依据", refs: [], kind: i === 1 ? "code" : steps.length === 1 ? "data" : "read" })) });
-    }
+    const doc = appendToSource(app, { spaceId: "personal", kind: "doc", uri: "doc:budget", title: "对账任务记录", lines: ["预算用完"] });
+    submitLineState(app, running(app, "agent", { lineState: a.id }).id, { now: "截至今天", next: [{ text: "读接口文档", why: "依据", refs: [], kind: "read" }, { text: "改重试逻辑", why: "依据", refs: [], kind: "code" }] });
+    submitLineState(app, running(app, "agent", { lineState: b.id }).id, { now: "截至今天", next: [
+      { text: "看退款失败数", why: "依据", refs: [], kind: "data" },
+      { text: "给对账任务追加 50 元的预算再跑一遍", why: "上一轮预算用完了", refs: [`src:${doc.id}#L1`], kind: "test", ask: "对账重跑要再加 50 元预算，加吗？" },
+    ] });
+    const read = nextOf(app, a.id).find((n) => n.kind === "read")!, code = nextOf(app, a.id).find((n) => n.kind === "code")!;
+    const data = nextOf(app, b.id).find((n) => n.kind === "data")!, budget = nextOf(app, b.id).find((n) => n.kind === "test")!;
+    expect([read.status, code.status, data.status, budget.status]).toEqual(["doing", "open", "doing", "open"]);
+    expect(budget).toMatchObject({ ask: "对账重跑要再加 50 元预算，加吗？", refs: [`src:${doc.id}#L1`] });
+    const auto = all<{ id: string; input: string }>(app.db, "select id, input from runs where json_extract(input, '$.lineNextAuto') = 1 order by created_at");
+    expect(auto.map((r) => JSON.parse(r.input).lineNext).sort()).toEqual([read.id, data.id].sort());
     const morning = new Date("2026-11-20T00:00:00Z"); // 08:00 where the owner is: not yet
     expect(lineNextDue(app, morning)).toBeNull();
     const ask = lineNextDue(app, new Date("2026-11-20T02:00:00Z"))!;
-    expect(ask.ui!.fields).toHaveLength(3);
-    expect(ask.question).toContain("项目 A");
-    expect(ask.question).toContain("示例商城 · 退款改造");
+    // Only what waits for the owner, each as its question.
+    expect(ask.ui!.fields!.map((f) => f.id).sort()).toEqual([code.id, budget.id].sort());
+    expect(ask.ui!.fields!.find((f) => f.id === budget.id)!.label).toBe("「示例商城 · 退款改造」对账重跑要再加 50 元预算，加吗？");
     expect(lineNextDue(app, new Date("2026-11-20T05:00:00Z"))).toBeNull();
-    const read = nextOf(app, a.id).find((n) => n.kind === "read")!, code = nextOf(app, a.id).find((n) => n.kind === "code")!, [data] = nextOf(app, b.id);
-    await answerAsk(app, ask.id, { value: { [read.id]: "就这么做", [code.id]: "就这么做", [data.id]: "不用" }, by: "owner" });
+    await answerAsk(app, ask.id, { value: { [code.id]: "就这么做", [budget.id]: "不用" }, by: "owner" });
     const runs = all<{ id: string; lane: string; input: string }>(app.db, "select id, lane, input from runs where json_extract(input, '$.lineNext') is not null order by created_at");
-    expect(runs).toHaveLength(2);
-    expect(runs.every((r) => r.lane === `line-next:${a.id}`)).toBe(true);
+    expect(runs).toHaveLength(3);
     const readDeny = JSON.parse(runs.find((r) => JSON.parse(r.input).lineNext === read.id)!.input).assistantScope.denyTools as string[];
     const codeDeny = JSON.parse(runs.find((r) => JSON.parse(r.input).lineNext === code.id)!.input).assistantScope.denyTools as string[];
     for (const t of ["lark_send", "lark_card", "lark_write", "lark_invite", "save_rule", "set_chat_watch", ...CODE_STARTERS]) expect(readDeny).toContain(t);
     expect(codeDeny).not.toContain("delegate_code");
     expect(nextOf(app, a.id).map((n) => n.status)).toEqual(["doing", "doing"]);
-    // Its run ends: the step is done, the line's 关注 and the owner hear the conclusion.
+    // A step it started itself ends quietly; one the owner started tells them the conclusion.
     saveContext(app, { kind: "item", itemId: a.id });
-    const readRun = runs.find((r) => JSON.parse(r.input).lineNext === read.id)!.id;
-    await nextRunDone(app, read.id, readRun, "接口文档写了重试三次，间隔一分钟。");
+    await nextRunDone(app, read.id, runs.find((r) => JSON.parse(r.input).lineNext === read.id)!.id, "接口文档写了重试三次，间隔一分钟。");
     expect(nextOf(app, a.id, ["done"]).map((n) => n.id)).toEqual([read.id]);
+    expect(all(app.db, "select 1 from notifications where title like '%下一步做完了'")).toHaveLength(0);
+    await nextRunDone(app, code.id, runs.find((r) => JSON.parse(r.input).lineNext === code.id)!.id, "重试逻辑改好了，等评审。");
     expect(one<{ title: string; link: string }>(app.db, "select title, link from notifications where title like '%下一步做完了'")).toMatchObject({ link: `#/work/${a.id}` });
-    expect(nextOf(app, b.id, ["declined"]).map((n) => n.text)).toEqual(["看退款失败数"]);
+    expect(nextOf(app, b.id, ["declined"]).map((n) => n.id)).toEqual([budget.id]);
     // The next look reads what the owner said 不用 to.
     saveContext(app, { kind: "item", itemId: b.id });
     const look = getRun(app, (await assistDue(app)).find((id) => getRun(app, id).input.lineState === b.id)!);
-    expect(String(look.input.task)).toContain("看退款失败数");
-    expect(() => decideNext(app, data.id, "declined", "owner")).toThrow();
+    expect(String(look.input.task)).toContain("给对账任务追加 50 元的预算再跑一遍");
+    expect(() => decideNext(app, budget.id, "declined", "owner")).toThrow();
     expect(getAsk(app, ask.id).status).toBe("answered");
+
+    // 只看不动手: every step waits.
+    const c = upsertItem(app, undefined, { kind: "line", title: "只建议的线" }, "user");
+    const ctx = saveContext(app, { kind: "item", itemId: c.id, knobs: { assist: "suggest" } });
+    submitLineState(app, running(app, "agent", { lineState: c.id, listenAssist: ctx.id }).id, { now: "截至今天", next: [{ text: "读变更记录", why: "", refs: [], kind: "read" }] });
+    expect(nextOf(app, c.id).map((n) => n.status)).toEqual(["open"]);
+  });
+
+  it("助手一天自己开始的步数有上限，超出的留着等本人", async () => {
+    const app = fresh();
+    const lines = Array.from({ length: 3 }, (_, i) => upsertItem(app, undefined, { kind: "line", title: `线 ${i}` }, "user"));
+    for (const l of lines) submitLineState(app, running(app, "agent", { lineState: l.id }).id, { now: "截至今天", next: [0, 1, 2].map((i) => ({ text: `读第 ${i} 份材料`, why: "", refs: [], kind: "read" as const })) });
+    const statuses = lines.flatMap((l) => nextOf(app, l.id).map((n) => n.status));
+    expect(statuses.filter((x) => x === "doing")).toHaveLength(AUTO_NEXT_PER_DAY);
+    expect(statuses.filter((x) => x === "open")).toHaveLength(9 - AUTO_NEXT_PER_DAY);
   });
 });
 
-describe("工作线：每晚提议", () => {
-  it("和已有的线对上的补材料、挂事项；新的发一张卡，建 / 不用 / 并进", async () => {
+describe("工作线：每晚自己归线", () => {
+  it("和已有的线对上的补材料、挂事项；新的不问本人，直接归成暂定的线；没有本人在推的事就不归", async () => {
     const app = fresh();
     const line = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
     const req = upsertItem(app, undefined, { title: "退款单显示运费" }, "user");
     const loose = upsertItem(app, undefined, { title: "运费口径" }, "user");
     const other = upsertItem(app, undefined, { title: "项目 A 的接口" }, "user");
+    const closed = upsertItem(app, undefined, { title: "已经做完的事" }, "user");
+    upsertItem(app, closed.id, { status: "done" }, "user");
     setParent(app, req.id, line.id);
     const doc = appendToSource(app, { spaceId: "personal", kind: "doc", uri: "doc:refund", title: "退款设计", lines: ["设计"] });
     await chat(app, other.id, "oc_a");
     const r = running(app, "work-state");
     const said = await proposeLines(app, r.id, { lines: [
-      { name: "退款改造", goal: "", items: [req.id, loose.id], chats: [], sources: [`src:${doc.id}`] },
-      { name: "项目 A 上线", goal: "12 月上线", items: [other.id], chats: ["oc_a"], sources: [] },
-      { name: "没人要的线", goal: "", items: [], chats: [], sources: [] },
+      { name: "退款改造", why: "本人这周在改退款单", goal: "", items: [req.id, loose.id], chats: [], sources: [`src:${doc.id}`] },
+      { name: "项目 A 上线", why: "本人周三还在群里催接口联调，接口这件事没做完", goal: "12 月上线", items: [other.id], chats: ["oc_a"], sources: [] },
+      { name: "没人推的线", why: "群里有人提过", goal: "", items: [], chats: [], sources: [] },
+      { name: "做完的事", why: "上周讨论很多", goal: "", items: [closed.id], chats: [], sources: [] },
     ] });
     expect(said).toContain("就是已有的工作线");
     expect(getItem(app, loose.id).parentId).toBe(line.id);
     expect(one(app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", line.id, doc.id)).toBeTruthy();
-    const ask = linesCard(app, r.id)!;
-    expect(ask.question).toContain("要建成工作线吗");
-    expect(ask.ui!.fields!.map((f) => f.label)).toEqual(["项目 A 上线", "没人要的线"]);
-    expect((ask.ui!.fields![0] as { options: string[] }).options).toEqual(["建", "不用", "并进「示例商城 · 退款改造」"]);
-    expect(linesCard(app, r.id)).toBeNull();
-    const [p1, p2] = ask.ui!.fields!.map((f) => f.id);
-    await answerAsk(app, ask.id, { value: { [p1]: "建", [p2]: "不用" }, by: "owner" });
+    // No card, nothing waiting: the line is there, marked as the assistant's own.
+    expect(listAsks(app, { status: "pending" })).toEqual([]);
     const made = one<{ id: string }>(app.db, "select id from items where kind = 'line' and title = '项目 A 上线'")!;
+    expect(isTentative(app, made.id)).toBe(true);
     expect(getItem(app, other.id).parentId).toBe(made.id);
     expect(getItem(app, made.id).detail).toBe("12 月上线");
     expect(itemContext(app, made.id)).toMatchObject({ status: "active", knobs: { reply: "none", assist: "act" } });
     expect(itemContext(app, made.id)!.chats).toEqual(["oc_a"]);
-    // 不用: not asked again for two weeks.
-    const r2 = running(app, "work-state");
-    expect(await proposeLines(app, r2.id, { lines: [{ name: "没人要的线", goal: "", items: [], chats: [], sources: [] }] })).toContain("两周内不再问");
-    await expect(proposeLines(app, running(app, "agent").id, { lines: [{ name: "x" }] })).rejects.toThrow(/近况整理/);
+    expect(one<{ text: string }>(app.db, "select text from item_events where item_id = ? and text like '我自己归的线%'", made.id)!.text).toContain("本人周三还在群里催接口联调");
+    // Nothing of the owner's still open under it: not made.
+    expect(one(app.db, "select 1 from items where kind = 'line' and title in ('没人推的线','做完的事')")).toBeUndefined();
+    expect(said.match(/没有归成线/g)).toHaveLength(2);
+    // It never asks whether it may end.
+    expect(askLineEnd(app, getItem(app, made.id), "看起来做完了")).toBeNull();
+    await expect(proposeLines(app, running(app, "agent").id, { lines: [{ name: "x", why: "随便归一条" }] })).rejects.toThrow(/近况整理/);
+  });
+
+  it("本人留下就是普通的线；解散后事项各自留着，两周内不再归同名的；最多同时留几条暂定的", async () => {
+    const app = fresh();
+    const mk = async (name: string) => {
+      const i = upsertItem(app, undefined, { title: `${name}的事` }, "user");
+      await proposeLines(app, running(app, "work-state").id, { lines: [{ name, why: "本人这周一直在推这件事", items: [i.id] }] });
+      return { item: i, line: one<{ id: string }>(app.db, "select id from items where kind = 'line' and title = ?", name) };
+    };
+    const a = await mk("项目 A 上线"), b = await mk("项目 B 迁移");
+    keepLine(app, a.line!.id, "owner");
+    expect(isTentative(app, a.line!.id)).toBe(false);
+    expect(() => dissolveLine(app, a.line!.id, "owner")).toThrow(/只有我自己归的/);
+    dissolveLine(app, b.line!.id, "owner");
+    expect(getItem(app, b.line!.id).status).toBe("cancelled");
+    expect(getItem(app, b.item.id)).toMatchObject({ parentId: null, status: "open" });
+    expect((await mk("项目 B 迁移")).line!.id).toBe(b.line!.id);
+    for (let i = 0; i < TENTATIVE_MAX; i++) await mk(`第 ${i} 条线`);
+    expect((await mk("多出来的线")).line).toBeUndefined();
+    // One that went still is let go without asking; its items stay.
+    const c = one<{ id: string }>(app.db, "select id from items where kind = 'line' and title = '第 0 条线'")!;
+    expect(releaseLine(app, c.id)).toBe(true);
+    expect(getItem(app, c.id).status).toBe("cancelled");
+    expect(one<{ n: number }>(app.db, "select count(*) n from items where parent_id = ?", c.id)!.n).toBe(0);
   });
 });
 
@@ -295,7 +346,7 @@ describe("工作线：接口", () => {
     await ownerAction(app, req.id, "code", "done", "本人做完了");
     await startFlow(app, started.id, "demo", owner);
     const r = running(app, "agent", { lineState: line.id });
-    submitLineState(app, r.id, { now: "截至今天，编码做完", next: [{ text: "补测试", why: "", refs: [], kind: "test" }] });
+    submitLineState(app, r.id, { now: "截至今天，编码做完", next: [{ text: "补测试", why: "", refs: [], kind: "code" }] });
     const w = (await server.inject("/api/work")).json();
     expect(Object.keys(w).sort()).toEqual(["ended", "endedMore", "lines", "loose", "pending", "places", "waiting"]);
     expect((await server.inject("/api/pending")).json()).toEqual(w.pending);

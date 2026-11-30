@@ -5,7 +5,7 @@ import { prepareRun } from "../src/agents/runner.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
-import { one } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { listNotifications, notify } from "../src/core/notify.ts";
 import { deliverDueReminders } from "../src/items/reminders.ts";
 import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../src/items/store.ts";
@@ -125,13 +125,14 @@ describe("item evidence and notification scope", () => {
       const args = { item_id: target.id, note: "接口有更新", source_refs: [fresh] };
       const proposed = await callTool(bg, "propose_item_update", args);
       expect(proposed.isError).toBe(false);
-      const id = /提案 (ip\w+)/.exec(proposed.text)![1];
+      // The owner's own item: the host puts the progress on its timeline at once, the item itself untouched, and nothing waits for a look.
+      const id = /（(ip\w+)）/.exec(proposed.text)![1];
+      expect(proposed.text).toContain("时间线上");
       expect((await callTool(bg, "propose_item_update", args)).text).toContain(id);
-      expect(getItem(app, target.id).sourceRefs).toEqual([]);
-      expect((await callTool(bg, "resolve_item_proposal", { proposal_id: id, action: "apply", reason: "复核" })).isError).toBe(true);
-      expect((await callTool(ctx, "list_item_proposals", {})).text).toContain(id);
-      expect((await callTool(ctx, "resolve_item_proposal", { proposal_id: id, action: "apply", reason: "已核对为同一交付" })).isError).toBe(false);
-      expect(getItem(app, target.id).sourceRefs).toEqual([fresh]);
+      expect(getItem(app, target.id)).toMatchObject({ sourceRefs: [fresh], status: "open" });
+      expect(itemEvents(app, target.id).filter((e) => e.text.startsWith("接口有更新\n（「"))).toHaveLength(1);
+      expect(one(app.db, "select status,resolved_by from item_update_proposals where id=?", id)).toEqual({ status: "apply", resolved_by: "host" });
+      expect((await callTool(ctx, "list_item_proposals", {})).text).not.toContain(id);
       expect((await callTool(ctx, "resolve_item_proposal", { proposal_id: id, action: "apply", reason: "重复" })).isError).toBe(true);
     } finally { revokeToolToken(prepared.token); }
   });
@@ -224,12 +225,21 @@ describe("item evidence and notification scope", () => {
   it("can reject a proposal after its source is deleted, with a durable resolution", async () => {
     const { app, ctx, fresh } = fixture();
     const item = upsertItem(app, undefined, { title: "接口交付", spaceId: "project-a" });
+    // Progress for an item that has closed is not merged and does not reopen it; the row says so.
+    upsertItem(app, item.id, { status: "done" }, "user");
     const result = await callTool(ctx, "propose_item_update", { item_id: item.id, note: "过期进展", source_refs: [fresh] });
-    const id = /提案 (ip\w+)/.exec(result.text)![1];
-    deleteSource(app, fresh.replace(/^src:/, "").split("#")[0]);
-    expect((await callTool(ctx, "resolve_item_proposal", { proposal_id: id, action: "apply", reason: "不可应用" })).isError).toBe(true);
-    expect((await callTool(ctx, "resolve_item_proposal", { proposal_id: id, action: "reject", reason: "原件已删除" })).isError).toBe(false);
-    expect(one(app.db, "select status,resolution from item_update_proposals where id=?", id)).toMatchObject({ status: "reject", resolution: "原件已删除" });
+    const id = /（(ip\w+)）/.exec(result.text)![1];
+    expect(result.text).toContain("没有并入");
+    expect(getItem(app, item.id)).toMatchObject({ status: "done", sourceRefs: [] });
+    expect(one(app.db, "select status,resolution from item_update_proposals where id=?", id)).toMatchObject({ status: "reject", resolution: "事项已经结束或不在了，没有并入" });
+    // What piled up before (pending rows) is settled by the sweep the same way, once.
+    const open = upsertItem(app, undefined, { title: "接口联调", spaceId: "project-a" });
+    for (const [pid, target] of [["ip_old1", open.id], ["ip_old2", item.id]])
+      run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,note,source_refs,created_at) values(?,?,'owner','personal','以前攒下的进展',?,?)", pid, target, JSON.stringify([fresh]), "2026-11-01T00:00:00.000Z");
+    const { settleItemUpdates } = await import("../src/items/update-proposals.ts");
+    expect(settleItemUpdates(app)).toEqual({ applied: 1, rejected: 1 });
+    expect(settleItemUpdates(app)).toEqual({ applied: 0, rejected: 0 });
+    expect(itemEvents(app, open.id).find((e) => e.text.startsWith("以前攒下的进展"))).toMatchObject({ at: "2026-11-01T00:00:00.000Z" });
   });
 
   it("retains shared evidence for unmoved events when repairing an association", async () => {

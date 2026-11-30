@@ -80,7 +80,7 @@ registerAskHandler("flow-gate-promote", async (app, ask, ctx) => {
   const at = now();
   run(app.db, `insert into flow_gate_grants(flow_id,stage_id,user_id,granted_at,updated_at) values(?,?,?,?,?)
     on conflict(flow_id,stage_id,user_id) do update set granted_at=excluded.granted_at,revoked_at=null,updated_at=excluded.updated_at`, flowId, stageId, userId, at, at);
-  run(app.db, "update asks set result=? where id=?", "以后轮到这一段就直接开始；仍受连续自动推进上限约束", ask.id);
+  run(app.db, "update asks set result=? where id=?", "以后轮到这一段就直接开始", ask.id);
 }, (_app, ask, ctx, by) => {
   if (ask.userId !== by || by !== ctx.userId) throw new HttpError(403, "关卡授权只能由本人回答");
 });

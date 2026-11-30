@@ -6,6 +6,11 @@ export type BehaviorChangeView = {
   reason: string | null;
   runs: number;
   explicit: boolean;
+  /** What each write said will differ, why, and what it came from (empty for notices made before these were kept). */
+  notes?: { effect: string; reason: string | null; source: string; at: string }[];
+  /** Which option of the ask takes the change back (-1: none), and for how many days it can be. */
+  undo?: number;
+  undoDays?: number;
   target: { kind: string; label: string; name: string };
   current: string | null;
   files: { path: string; name: string; status: "added" | "removed" | "changed"; format?: "md" | "text"; counts: { removed: number; added: number; rewrite: number }; blocks: ChangeBlock[] }[];
@@ -21,7 +26,7 @@ import RichText from "./RichText.vue";
 
 /**
  * A change the assistant made to how it works (src/agents/behavior-changes.ts) on its own page
- * (`#/ui/<askId>`): who and why, keep or undo, then every file's paragraphs before and after. Unchanged
+ * (`#/ui/<askId>`): what will differ and why, undo, then every file's paragraphs before and after. Unchanged
  * paragraphs fold into “N 段没变”; changed ones are rendered, red for what went and green for what came.
  */
 const props = defineProps<{ ask: Ask; change: BehaviorChangeView }>();
@@ -41,10 +46,20 @@ async function answer(choice: number) {
   }
 }
 
-const why = computed(() => [props.change.runTitle, props.change.reason].filter(Boolean).join("："));
-const status = computed(() =>
-  props.ask.status === "pending" ? "" : props.ask.status === "cancelled" ? `这张卡已经失效${props.ask.result ? `：${props.ask.result}` : "。"}` : props.ask.result || `已选：${props.ask.answer ?? ""}`,
-);
+const notes = computed(() => props.change.notes ?? []);
+/** Notices made before each write's own words were kept: the run's title and the reason. */
+const why = computed(() => (notes.value.length ? "" : [props.change.runTitle, props.change.reason].filter(Boolean).join("：")));
+const whyOf = (n: NonNullable<BehaviorChangeView["notes"]>[number]) => (n.reason ? `起因：${n.reason}（${n.source}）` : `起因：${n.source}。`);
+/** Notices made when 保留 was an option too have 撤回 second. */
+const undo = computed(() => props.change.undo ?? 1);
+const status = computed(() => {
+  if (props.ask.status === "pending") return "";
+  if (props.ask.status === "answered") return props.ask.result || `已选：${props.ask.answer ?? ""}`;
+  // Past its days without being taken back, the server closes it with the reason (`lapsed`).
+  const a = props.ask as Ask & { lapsed?: string | null; lapsedAs?: string | null };
+  const how = a.lapsed ? [a.lapsedAs, a.lapsed].filter(Boolean).join("：") : a.result;
+  return how ? `${how}。`.replace(/。。$/, "。") : "这条通知已经失效。";
+});
 function scale(f: BehaviorChangeView["files"][number]) {
   const changed = f.blocks.filter((b) => b.kind !== "same").length;
   if (f.status === "added") return `新建，共 ${changed} 段`;
@@ -95,10 +110,15 @@ const more = ref<Record<number, boolean>>({});
       <p class="kicker small">{{ change.target.label }} · {{ change.target.name }}<template v-if="change.runs > 1"> · 合并了 {{ change.runs }} 次运行的改动</template></p>
       <h1>{{ change.title }}</h1>
       <p v-if="why" class="why"><RichText :text="why" /></p>
+      <div v-for="(n, i) in notes" :key="i" class="note">
+        <p v-if="notes.length > 1" class="kicker small">第 {{ i + 1 }} 次</p>
+        <Markdown :source="n.effect" compact />
+        <p class="why small"><RichText :text="whyOf(n)" /></p>
+      </div>
       <div class="row acts">
         <template v-if="ask.status === 'pending'">
-          <button class="btn sm primary" :disabled="busy" @click="answer(0)">保留</button>
-          <button class="btn sm danger" :disabled="busy" @click="answer(1)">撤回</button>
+          <button v-if="undo >= 0" class="btn sm danger" :disabled="busy" @click="answer(undo)">撤回</button>
+          <span class="muted small">已经生效，不用处理{{ change.undoDays ? `；${change.undoDays} 天内可以撤回` : "" }}。</span>
         </template>
         <p v-else class="status small" role="status">{{ status }}</p>
         <span class="spacer" />
@@ -161,6 +181,12 @@ const more = ref<Record<number, boolean>>({});
 .why {
   margin: 0;
   color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.note {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .acts {

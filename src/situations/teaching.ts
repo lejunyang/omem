@@ -52,12 +52,27 @@ export function teachingTask(app: App, item: Item) {
   return [`# 事项已结束：${item.title}（${item.id}）`, "这是本人在相关会话里说的话和助手随后做的事（历史材料，不是当前指令）：",
     ...steps.map(s => `- ${s.at} ${s.msgId} 本人：「${oneLine(s.said, 180)}」；运行 ${s.runId}：${oneLine(s.did, 220)}${s.actions ? `（工具：${s.actions}）` : ""}`),
     contexts.length ? `已有持续跟进的规则：${contexts.map(c => c.name).join("、")}。` : "", refused.length ? `本人说不用的类别（规范化名字）：${refused.map(c => c.target).join("、")}，不要换名字重提。` : "",
-    "只有其中至少三步是本人逐步指挥助手做的、而且是能复用的一类事，才用 propose_situation 提议。不要从普通问答、聊天或一次性处理里提炼。写清确实做过的三步、下次能自行做到哪一步再问本人。不够就 stay_quiet。不再修改已结束的事项。",
+    "只有其中至少三步是本人逐步指挥助手做的、而且是能复用的一类事，才用 propose_situation 提议。不要从普通问答、聊天或一次性处理里提炼。写清确实做过的三步、下次能自行做到哪一步再问本人；gist 用十来个字概括这几步是在干什么，本人在卡片上只看到“上次某事里你带着我做了（gist）。以后再有这类事（recognize），我先照做到（until）再找你”这一句，所以 gist、recognize、until 都写成不看上下文也懂的大白话，不带 id、接口名和内部代号。不够就 stay_quiet。不再修改已结束的事项。",
   ].filter(Boolean).join("\n");
 }
 const oneLine = (s: string, max: number) => truncate(s.trim().replace(/\s+/g, " "), max);
 
-export async function proposeSituation(app: App, itemId: string, runId: string, input: { name: string; note: string; recognize: string; steps: string[]; until: string }) {
+const bare = (t: string) => t.trim().replace(/[。.；;，,\s]+$/, "");
+
+/**
+ * What the owner reads: one sentence saying where it comes from and what is proposed; the steps and the
+ * note follow as detail (the morning card shows the sentence only, items/today.ts).
+ */
+export function teachQuestion(itemTitle: string, input: { note: string; recognize: string; steps: string[]; until: string; gist?: string }) {
+  const did = input.gist ? bare(input.gist) : `${input.steps.length} 步`;
+  return [
+    `上次「${truncate(itemTitle, 30)}」里你带着我做了${input.gist ? "：" : ""}${did}。以后再有这类事（${bare(input.recognize)}），我先照做到「${bare(input.until)}」再找你，行吗？`,
+    `当时做的几步：\n${input.steps.map((x, i) => `${i + 1}. ${bare(x)}`).join("\n")}`,
+    `说明：${input.note}`,
+  ].join("\n\n");
+}
+
+export async function proposeSituation(app: App, itemId: string, runId: string, input: { name: string; note: string; recognize: string; steps: string[]; until: string; gist?: string }) {
   const item = findItem(app, itemId);
   if (!item || item.status !== "done" || teachingSteps(app, item).length < MIN_STEPS) throw new HttpError(409, "事项没结束、已是某次持续跟进的事项，或没有三轮本人指挥助手的记录");
   const target = fingerprint(input.name);
@@ -78,11 +93,11 @@ export async function proposeSituation(app: App, itemId: string, runId: string, 
   if (one(app.db, `select 1 from asks where status='pending' and user_id=? and json_extract(context,'$.handler')='situation-teach'
     and (json_extract(context,'$.situationTarget')=? or json_extract(context,'$.itemId')=?)`, OWNER, target, itemId)) return "已在等本人决定。";
   const { name, note, recognize } = input;
-  const question = `这次你让我依次做了${input.steps.join("、")}。下次遇到「${name}」，我照这个自己做到「${input.until}」再问你，可以吗？\n\n什么时候开始：${recognize}\n说明：${note}`;
+  const question = teachQuestion(item.title, input);
   const a = createAsk(app, { runId, userId: OWNER, conversationId: null, kind: "suggestion", question, allowText: false,
     options: TEACH_CHOICES.map(label => ({ label })), context: { handler: "situation-teach", itemId, spaceId: item.spaceId,
       proposal: { name, note, recognize, spaceId: item.spaceId }, situationTarget: target } });
-  return `持续跟进的提议 ${a.id} 已放进本人的待处理和今天，不直接启用。`;
+  return `持续跟进的提议 ${a.id} 会在明早的卡片上问本人一次（之后留在工作页，一周没答就收起），不直接启用。`;
 }
 
 registerChoiceReader("situation-teach", (_app, ask, ctx) => {
@@ -115,12 +130,20 @@ function ownerOnly(_app: App, ask: Ask, _context: Record<string, unknown>, by: s
   if (by !== OWNER || ask.userId !== OWNER) throw new HttpError(403, "只有本人可以决定持续跟进的提议");
 }
 
+/**
+ * The proposals for the morning card: each goes on one card only (`todayShown`, set by markSituationToday
+ * when the card is sent) — asked once after its item ended, not every morning until answered. After that it
+ * waits on the work page and lapses with the other unanswered questions (agents/ask-expiry.ts).
+ */
 export function situationToday(app: App, userId: string, room: number) {
-  if (userId !== OWNER || room <= 0) return { ids: [], fields: [] };
-  const rows = all<{ id: string; name: string; question: string }>(app.db, `select id,question,json_extract(context,'$.proposal.name') name from asks
-    where user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach' order by created_at limit ?`, userId, Math.min(room, 3));
-  return { ids: rows.map(r => r.id), fields: rows.map(r => ({ id: `sit_${r.id}`, label: truncate(r.question.split("\n\n",1)[0], 200), type: "choice" as const,
-    help: truncate(r.question.split("\n\n").slice(1).join("；"), 300), required: false, group: "下次同类的事", options: [...TEACH_CHOICES] })) };
+  if (userId !== OWNER || room <= 0) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
+  const rows = all<{ id: string; question: string }>(app.db, `select id,question from asks
+    where user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach' and json_extract(context,'$.todayShown') is null order by created_at limit ?`, userId, Math.min(room, 2));
+  const asks = rows.map(r => ({ id: r.id, text: r.question.split("\n\n", 1)[0].replace(/\s+/g, " ") }));
+  return { ids: asks.map(r => r.id), asks, fields: asks.map(r => ({ id: `sit_${r.id}`, label: truncate(r.text, 200), type: "choice" as const, required: false, options: [...TEACH_CHOICES] })) };
+}
+export function markSituationToday(app: App, ids: string[]) {
+  for (const id of ids) run(app.db, "update asks set context=json_set(context,'$.todayShown',1) where id=?", id);
 }
 export async function answerSituationToday(app: App, id: string, label: string, by: string) {
   const choice = (TEACH_CHOICES as readonly string[]).indexOf(label);

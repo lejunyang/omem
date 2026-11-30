@@ -131,7 +131,7 @@ function render(c: ListenContext, scenes: Scene[], cases: Map<string, CaseLite>,
 }
 
 /** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases, and maybe propose a new brief. */
-export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
+export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_effect?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
   const contextId = runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId)?.c ?? null) : null;
   if (!contextId) throw new HttpError(403, "只有整理关注经验的运行可以交经验");
   const c = requireContext(app, contextId);
@@ -149,14 +149,14 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
   for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
   for (const x of input.case_scenes ?? []) if (known.has(x.case)) run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
   saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });
-  noteBehavior(tracking, lessons, c.name, beforeLessons, { change_reason: input.change_reason ?? "整理近期案例，归纳各场景怎么处理" });
+  noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
   let briefNote = "";
   if (input.brief && c.kind !== "default" && c.kind !== "situation") {
     const same = c.brief && JSON.stringify([c.brief.handle, c.brief.skip, c.brief.valid]) === JSON.stringify([input.brief.handle, input.brief.skip, input.brief.valid]);
     if (!same) {
       const beforeWatch = beforeBehavior(tracking, watch);
       saveContext(app, { id: c.id, kind: c.kind, brief: { ...input.brief, at: now() } });
-      noteBehavior(tracking, watch, c.name, beforeWatch, { change_reason: input.change_reason ?? "按近期案例修订关注说明" });
+      noteBehavior(tracking, watch, c.name, beforeWatch, { change_effect: "关注说明里“处理什么、不处理什么”按近期案例重写了，新的说明另外发给你确认。", change_reason: input.change_reason ?? "整理了近期的案例" });
       try {
         const { askBrief } = await import("./watch-trial.ts");
         await askBrief(app, c.id, true);

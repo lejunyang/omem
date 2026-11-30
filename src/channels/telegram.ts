@@ -26,6 +26,8 @@ export async function startTelegram(app: App) {
     if (chatId) await send(chatId, text, topic);
   });
   addNotificationSink(async (n) => {
+    // In-app only (it reaches a sink only as the newer state of a card, and there is no card to edit here).
+    if (n.urgency === "silent") return;
     // A Telegram user's id is also their private chat id.
     const to = n.userId === "owner" ? cfg.ownerChatId : identitiesOf(app, n.userId).find((i) => i.channel === "telegram")?.external_id;
     if (to) await send(to, `${n.title}\n${n.body}`);

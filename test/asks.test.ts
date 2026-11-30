@@ -144,7 +144,7 @@ describe("asking the owner", () => {
     try {
       app.config.approvals.report = ["upsert_item"];
       // A background run: it says why the owner would want the item (items/auto.ts).
-      const result = await callTool(ctx, "upsert_item", { title: "核对退款金额", kind: "todo", why: "本人近况里的退款改造" });
+      const result = await callTool(ctx, "upsert_item", { title: "核对退款金额", kind: "todo", why: "本人近况里的退款改造", follow: "金额核对完、差异有结论算完" });
       expect(result.isError).toBe(false);
       expect(listAsks(app)).toHaveLength(0);
       const notices = all<{ title: string; body: string; context: string }>(app.db, "select title,body,context from notifications");
@@ -181,6 +181,35 @@ describe("asking the owner", () => {
     const { app, ctx } = working();
     try {
       expect((await callTool(ctx, "notify", { title: "查询已完成", body: "已查清退款口径", urgency: "later" })).isError).toBe(false);
+      expect(JSON.parse(one<{ context: string }>(app.db, "select context from notifications")!.context)).toMatchObject({ urgency: "later", held: 1 });
+    } finally { app.db.close(); }
+  });
+
+  it("notify names the items, rules and runs an agent wrote by id, and leaves ids of nothing alone", async () => {
+    const { app, ctx } = working();
+    try {
+      const earlier = "r0abcdefgh0123456789";
+      run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", earlier, "agent", "personal", "done", "小王问退款口径那次", "{}", new Date().toISOString());
+      const { upsertItem } = await import("../src/items/store.ts");
+      const { saveRule } = await import("../src/rules/store.ts");
+      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造验收" }, "user");
+      const rule = saveRule(app, { name: "合同到期提醒", description: "合同到期提醒", enabled: true, trigger: { event: "message" }, conditions: null, judge: "ai", actions: [{ type: "notify" }] });
+      const ghost = "i0abcdefgh0123456789";
+      const body = `建议把「合同到期提醒」（${rule.id}）加一个分支，再给事项 ${item.id} 开一个关注。依据是 ${earlier} 和 ${ghost}。[原话](msg:msg0abcdefgh0123456789) [规则页](#/rules?id=${rule.id})`;
+      expect((await callTool(ctx, "notify", { title: `关于 ${item.id}`, body })).isError).toBe(false);
+      const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications")!;
+      expect(n.title).toBe("关于 退款改造验收");
+      expect(n.body).toBe(`建议把[合同到期提醒](#/rules?id=${rule.id})加一个分支，再给事项 [退款改造验收](#/items/${item.id}) 开一个关注。依据是 [小王问退款口径那次](#/runs/${earlier}) 和 ${ghost}。[原话](msg:msg0abcdefgh0123456789) [规则页](#/rules?id=${rule.id})`);
+    } finally { app.db.close(); }
+  });
+
+  it("holds what the nightly tidy-up tells the owner for the next set time, whatever urgency it chose", async () => {
+    const app = testApp();
+    try {
+      const runId = "r_dream_1";
+      run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "dream", "personal", "running", "整理记忆与页面", "{}", new Date().toISOString());
+      const ctx = toolContextForToken(app, issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+      expect((await callTool(ctx, "notify", { title: "夜间整理的建议", body: "建议把问本人的改成替本人拟草稿。", urgency: "normal" })).isError).toBe(false);
       expect(JSON.parse(one<{ context: string }>(app.db, "select context from notifications")!.context)).toMatchObject({ urgency: "later", held: 1 });
     } finally { app.db.close(); }
   });
@@ -361,6 +390,34 @@ describe("an answer to a background run that already ended", () => {
     expect(next[0]).toMatchObject({ spec: "assistant", resumeFromRun: runId, listenAssist: "ctx_x" });
     expect(next[0].task).toContain("改");
     expect(one(app.db, "select 1 from notifications where title = '已记下你的回答'")).toBeUndefined();
+  });
+
+  it("writes on the question's own card that nothing picks the answer up, instead of sending a receipt", async () => {
+    const app = testApp();
+    const runId = "r_bg_ended";
+    // Not an agent that can be started again (no profile to run as).
+    run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "digest", "personal", "done", "整理", "{}", new Date().toISOString());
+    const ask = createAsk(app, { runId, question: "这批周报要不要并成一页？", options: [{ label: "并" }, { label: "不并" }] });
+    const done = await answerAsk(app, ask.id, { choice: 1, by: "owner" });
+    expect(done.result).toContain("提问的任务已经结束");
+    // The answered card carries it under the choice.
+    expect(JSON.stringify(askCard(app, getAsk(app, ask.id)))).toContain("提问的任务已经结束，需要接着做时在对话里说一声");
+    // The notification is a record on the web only: nothing new reaches the owner's chat.
+    expect(one(app.db, "select json_extract(context, '$.urgency') urgency from notifications where title = '已记下你的回答'")).toEqual({ urgency: "silent" });
+  });
+
+  it("tells the one who asked that someone else answered, by who answered which question", async () => {
+    const app = testApp();
+    const { createUser } = await import("../src/core/users.ts");
+    createUser(app, { id: "lin", name: "小林" });
+    const runId = "r_bg_ended_2";
+    run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "digest", "personal", "done", "整理", "{}", new Date().toISOString());
+    const ask = createAsk(app, { runId, conversationId: null, userId: "lin", question: "退款改造的排期定在哪一周？", context: { askedBy: "owner", toName: "小林" } });
+    await answerAsk(app, ask.id, { text: "下周三开始", by: "lin" });
+    const n = one<{ user_id: string; title: string; body: string; urgency: string | null }>(app.db, "select user_id, title, body, json_extract(context, '$.urgency') urgency from notifications where title like '%回答了%'");
+    expect(n).toMatchObject({ user_id: "owner", title: "小林 回答了「退款改造的排期定在哪一周？」", urgency: "normal" });
+    expect(n?.body).toContain("回答：下周三开始");
+    expect(n?.body).not.toContain(ask.id);
   });
 });
 

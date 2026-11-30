@@ -100,6 +100,10 @@ export type WorkState = {
   /** owner: given when delegating (the coder's estimate does not replace it). */
   budgetBy?: "owner" | "coder";
   until: number;
+  /** The round the owner last had a say at (renewBudget): how far the loop has gone on its own is counted from it. */
+  since?: number;
+  /** Why the loop last stopped at its rounds (code-loop.ts extendBudget), as told to the owner. */
+  stopWhy?: string | null;
   paused?: string | null;
   sessions?: Record<string, { id: string; used?: number }>;
   stageAt?: number | null;
@@ -159,6 +163,21 @@ export function workRootOf(app: App, runId: string): string {
   return String(r.input.continueFrom ?? r.id);
 }
 
+/**
+ * What the owner knows the work by: the delegation's own title, which its first run carries. A later
+ * round is titled by what it does (“交办第 3 轮：修改项 T2”), which five delegations a day share.
+ */
+export function workTitle(app: App, runId: string): string {
+  const id = one<{ id: string }>(app.db, "select id from runs where id = ?", runId)?.id;
+  if (!id) return "";
+  return one<{ title: string }>(app.db, "select title from runs where id = ?", workRootOf(app, id))?.title ?? getRun(app, id).title;
+}
+/** “第 3 轮” for a later round of the work, nothing for its first: said in the text, not the title. */
+export function roundText(r: Run): string {
+  const n = Number((r.input as { round?: number }).round ?? 1);
+  return n > 1 ? `第 ${n} 轮` : "";
+}
+
 /** Whether a delegation is driven by tasks (set when it was started; older ones keep rounds). */
 export function isTaskWork(app: App, runId: string): boolean {
   const id = one<{ id: string }>(app.db, "select id from runs where id = ?", runId)?.id;
@@ -206,7 +225,7 @@ export function estimateBudget(app: App, rootId: string, rounds: number) {
 /** The owner acted (answered, added a task, said go on): from the current round there is a whole budget again. */
 export function renewBudget(app: App, rootId: string, round: number) {
   const w = workState(app, rootId);
-  return setWorkState(app, rootId, { until: Math.max(w.until, round + w.budget), paused: null });
+  return setWorkState(app, rootId, { until: Math.max(w.until, round + w.budget), paused: null, since: round, stopWhy: null });
 }
 
 // ---- tasks ----------------------------------------------------------------------------------------

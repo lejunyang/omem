@@ -463,7 +463,10 @@ async function runAgentTask(ctx: RunContext) {
   }
   // A run nobody waits on whose answer is posted: when the owner spoke in its scope meanwhile, one more
   // turn with their words (awareness.ts). Silent and meeting runs post through tools, checked there.
-  if (!silent && !meeting) {
+  // A 有人找你 handling that handed its result in (mention_result, checked when it was called): what it
+  // wrote after that only closes the turn and is not posted, so there is nothing to look over again.
+  const handedIn = !!getRun(ctx.app, ctx.run.id).output.mentionResult;
+  if (!silent && !meeting && !handedIn) {
     const session = r.sessionId;
     answer = await recheckAnswer(ctx, answer, async (prompt) => {
       const again = await go(session, prompt).catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt) : Promise.reject(e)));
@@ -1039,7 +1042,8 @@ registerHandler("skill-organize", async (ctx) => {
       body: [...groups, ...moved.slice(0, 20), moved.length > 20 ? `等 ${moved.length} 个` : ""].filter(Boolean).join("\n"),
       link: "#/agents?tab=skills",
       runId: ctx.run.id,
-      urgency: "later",
+      // Housekeeping the owner has nothing to do about (the grouping can be changed on the Agent page): on the web only.
+      urgency: "silent",
     });
   if (job.more && (input.round ?? 1) < 10) createRun(app, { kind: "skill-organize", spaceId: "personal", title: "整理技能分组（续）", input: { round: (input.round ?? 1) + 1 } });
   return { ...quietOf(ctx, r.text), moved: moved.length, groups: groups.length };
@@ -1051,21 +1055,37 @@ const SETTLE_BATCH = 20;
 
 /**
  * Hourly: expire items whose period passed, then hand the item-keeper the ones whose source
- * chat shows the owner acting on them since they were last looked at (src/items/expiry.ts).
+ * chat shows the owner acting on them since they were last looked at, or else the ones that expire
+ * within a day and were not looked at yet (src/items/expiry.ts). Along the way: what the assistant
+ * followed by itself and nothing came of is put down (items/auto.ts), progress another space's 整理
+ * found for an item goes on its timeline (items/update-proposals.ts), and metric proposals that are
+ * not recurring business numbers are cleared (data/metrics.ts).
  */
 export async function sweepItems(app: App) {
-  const { expireDue, handledCandidates, candidatesTask } = await import("../items/expiry.ts");
+  const { expireDue, handledCandidates, candidatesTask, expiringForReview, expiringTask } = await import("../items/expiry.ts");
   const expired = expireDue(app);
-  // Candidates the owner left unanswered for three days are put down (items/auto.ts).
   (await import("../items/auto.ts")).sweepCandidates(app);
+  try { (await import("../items/update-proposals.ts")).settleItemUpdates(app); } catch (e) { console.warn(`[omem] 跨空间的事项进展没并入：${(e as Error).message}`); }
+  try { await (await import("../data/metrics.ts")).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
   if (listRuns(app, { kind: "item-settle", status: "queued" }).length || listRuns(app, { kind: "item-settle", status: "running" }).length) return { expired, settle: null };
   const cs = (await handledCandidates(app, { userId: OWNER })).slice(0, SETTLE_BATCH);
-  if (!cs.length) return { expired, settle: null };
+  if (cs.length) {
+    const settle = createRun(app, {
+      kind: "item-settle",
+      spaceId: "personal",
+      title: `看看哪些事项已经办了（${cs.length}）`,
+      input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs })) },
+    });
+    return { expired, settle: settle.id };
+  }
+  // Nothing handled elsewhere to judge: look at what expires tomorrow, once each.
+  const due = expiringForReview(app, { userId: OWNER, limit: SETTLE_BATCH });
+  if (!due.length) return { expired, settle: null };
   const settle = createRun(app, {
     kind: "item-settle",
     spaceId: "personal",
-    title: `看看哪些事项已经办了（${cs.length}）`,
-    input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs })) },
+    title: `到期前看一眼（${due.length}）`,
+    input: { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) },
   });
   return { expired, settle: settle.id };
 }
@@ -1079,6 +1099,14 @@ registerHandler("item-settle", async (ctx) => {
     if (!item || !task) return { quiet: true };
     const r = await agent(ctx, "item-keeper", item.spaceId, task, null);
     return { ...quietOf(ctx, r.text), quiet: true };
+  }
+  // Items about to expire: looked at once each, whatever comes of the look (items/expiry.ts).
+  const expiring = (ctx.run.input as { expiring?: string[] }).expiring;
+  if (expiring?.length) {
+    const { markExpiryReviewed } = await import("../items/expiry.ts");
+    for (const id of expiring) markExpiryReviewed(ctx.app, id, ctx.run.id);
+    const r = await agent(ctx, "item-keeper", "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。\n\n${String(ctx.run.input.task ?? "")}`, null);
+    return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
   const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number }[] };
   const r = await agent(ctx, "item-keeper", "personal", `这些事项还开着，本人之后在来源会话里有动静：\n\n${task}`, null);
@@ -1096,10 +1124,10 @@ registerHandler("item-settle", async (ctx) => {
 });
 
 /**
- * Daily: what closed by itself and what closes tomorrow, one card per person with keep/reopen buttons;
- * and the candidates the assistant made on its own, each with 留下 / 不要 (items/auto.ts).
+ * Daily: what closed by itself, one notification per person with reopen buttons: a record, not a question.
+ * What expires tomorrow and what the assistant follows by itself are not announced (items/expiry.ts, items/auto.ts).
  */
-/** The 09:30 schedule: with 今天 on, the owner's digest is a part of that card (items/today.ts); members still get theirs. */
+/** The 09:30 schedule: with 今天 on, the owner gets no digest of their own (what matters of it is on that card, items/today.ts); members still get theirs. */
 export async function itemDigestDue(app: App) {
   const { todayOn } = await import("../items/today-time.ts");
   return sendItemDigests(app, todayOn(app) ? { except: [OWNER] } : {});
@@ -1107,7 +1135,6 @@ export async function itemDigestDue(app: App) {
 
 export async function sendItemDigests(app: App, opts: { except?: string[] } = {}) {
   const { digestFor, digestBody, isLineEnded, markDigestSent } = await import("../items/expiry.ts");
-  const { candidatesBody, pendingCandidates } = await import("../items/auto.ts");
   const sent = [];
   // `except`: people whose digest goes on another card (the owner's on 今天, items/today.ts), replays included.
   const skip = new Set(opts.except ?? []);
@@ -1124,19 +1151,18 @@ export async function sendItemDigests(app: App, opts: { except?: string[] } = {}
     const d = digestFor(app, user_id);
     markDigestSent(app, user_id);
     const section = user_id === OWNER ? replays : null;
-    const candidates = pendingCandidates(app, user_id, 6);
-    if (!d && !section && !candidates.length) continue;
+    if (!d && !section) continue;
     const lines = d ? d.closed.filter(isLineEnded).length : 0;
     const handled = d ? d.closed.filter((c) => c.status !== "expired" && !isLineEnded(c)).length : 0;
     const expired = d ? d.closed.length - handled - lines : 0;
-    const parts = [lines ? `${lines} 条工作线结束` : "", handled ? `${handled} 件看起来已办` : "", expired ? `${expired} 件已过期` : "", d?.soon.length ? `${d.soon.length} 件明天过期` : "", candidates.length ? `${candidates.length} 件要不要跟` : "", section ? "昨晚复盘" : ""].filter(Boolean);
+    const parts = [lines ? `${lines} 条工作线结束` : "", handled ? `${handled} 件看起来已办` : "", expired ? `${expired} 件已过期` : "", section ? "昨晚复盘" : ""].filter(Boolean);
     sent.push(
       notify(app, {
         title: `事项清点：${parts.join("，")}`,
-        body: [d ? digestBody(app, d) : "", candidates.length ? candidatesBody(app, candidates) : "", section?.text ?? ""].filter(Boolean).join("\n\n"),
-        link: lines && !handled && !expired && !d?.soon.length && !candidates.length ? "#/" : d || candidates.length ? "#/items" : "#/agents",
+        body: [d ? digestBody(app, d) : "", section?.text ?? ""].filter(Boolean).join("\n\n"),
+        link: lines && !handled && !expired ? "#/" : d ? "#/items" : "#/agents",
         userId: user_id,
-        digest: { closed: d?.closed.map((c) => c.id) ?? [], soon: d?.soon.map((s) => s.item.id) ?? [], ...(candidates.length ? { candidates: candidates.map((c) => c.id) } : {}), ...(section?.effects.length ? { effects: section.effects.map((e) => e.id) } : {}) },
+        digest: { closed: d?.closed.map((c) => c.id) ?? [], soon: [], ...(section?.effects.length ? { effects: section.effects.map((e) => e.id) } : {}) },
       }),
     );
   }
@@ -1418,12 +1444,15 @@ registerHandler("heartbeat", async (ctx) => {
   const owner = (await import("./owner-now.ts")).ownerContextText(app, {
     now: true,
     state: true,
-    hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
+    told: watching.map((i) => i.id),
+    hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", "最近 24 小时已经告诉过本人的": "关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
   });
+  const toldTitles = new Set((await import("./owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
+  const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
   const task = [
     owner,
     reactions ? `## 本人对以往提醒的反应\n${reactions}` : "",
-    sent.length ? `上次巡检以来已经发给本人的通知（不要重复这些内容）：\n${sent.map((n) => `- ${localStamp(n.at, app.config.timezone)} ${n.title}`).join("\n")}` : "",
+    others.length ? `上次巡检以来已经发给本人的通知（不要重复这些内容）：\n${others.map((n) => `- ${localStamp(n.at, app.config.timezone)} ${n.title}`).join("\n")}` : "",
     `关注/等待中的事项：\n${watching.map((i) => `- ${i.id} [${i.kind}] ${i.title}${i.waitingOn ? `（等待 ${i.waitingOn}）` : ""}${i.watch?.query ? `：关注 ${i.watch.query}` : ""}`).join("\n")}`,
     `上次巡检（${last}）以来新增或变化的材料：\n${fresh.map((s) => `- ${s.id} ${s.space_id}:${s.uri}「${s.title}」(${s.kind})`).join("\n")}`,
     itemLessons(app, "heartbeat"),

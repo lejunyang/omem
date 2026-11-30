@@ -7,7 +7,8 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { HEADING, migratePage, migrateState, migrateUnresolved, queueMigration, splitUnresolved } from "../src/wiki/migrate.ts";
-import { addQuestions, ASK_LIMIT, listQuestions, questionCounts } from "../src/wiki/questions.ts";
+import { addQuestions, getQuestion, listQuestions, questionCounts, READER_LIMIT, retireQuestionAsks } from "../src/wiki/questions.ts";
+import { createAsk, getAsk } from "../src/agents/asks.ts";
 import { pageContext, readPage, writePage } from "../src/wiki/store.ts";
 import { getGeneration, recheckPages, recordCheck, settleWikiRun, startGeneration } from "../src/wiki/verify.ts";
 import { testApp } from "./helpers.ts";
@@ -103,11 +104,37 @@ describe("open questions", () => {
     const [a] = listQuestions(app, { spaceId: "biz", page: "guides/limit" });
     expect(a).toMatchObject({ question: "A 业务的上限是多少？", why: "两份材料不同", source: "writer", status: "open", refs: [`src:${src}#L2-L2`] });
     expect(questionCounts(app, "biz")["guides/limit"]).toBe(2);
-    expect((await callTool(agent(null), "settle_wiki_question", { id: a.id, outcome: "needs-owner", importance: 3, note: "只有本人知道" })).isError).toBe(false);
-    expect(listQuestions(app, { spaceId: "biz", page: "guides/limit", status: ["needs-owner"] })[0]).toMatchObject({ importance: 3, note: "只有本人知道" });
+    expect((await callTool(agent(null), "settle_wiki_question", { id: a.id, outcome: "needs-owner", importance: 3, note: "两份制度都没写，要问结算的负责人" })).isError).toBe(false);
+    expect(listQuestions(app, { spaceId: "biz", page: "guides/limit", status: ["needs-owner"] })[0]).toMatchObject({ importance: 3, note: "两份制度都没写，要问结算的负责人" });
   });
 
-  it("put only the most important few to the owner when a generation ends; the rest wait in the list", () => {
+  it("are listed under the page for an agent that reads it: with ids and how to hand an answer in when it can, the questions alone when it cannot write", async () => {
+    const [a, b] = listQuestions(app, { spaceId: "biz", page: "guides/limit" });
+    const full = (await callTool(agent(null), "read_page", { page: "guides/limit" })).text;
+    expect(full).toContain("这页还有 2 个没查清的点，没有写进正文");
+    expect(full).toContain(`- ${a.id}：A 业务的上限是多少？（查过，材料里没有答案）`);
+    expect(full).toContain(`- ${b.id}：B 业务呢？`);
+    expect(full).toContain("回答里明说这一点还没确认");
+    expect(full).toContain("answer_wiki_question(id, answer, from)");
+    // A run that only reads (a guest's): told the point is open, given nothing to write with.
+    const reader = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["search", "read_page"]), actor: "agent" }))!;
+    const plain = (await callTool(reader, "read_page", { page: "guides/limit" })).text;
+    expect(plain).toContain("- A 业务的上限是多少？（查过，材料里没有答案）");
+    expect(plain).toContain("回答里明说这一点还没确认，不要猜");
+    expect(plain).not.toMatch(/wq[a-z0-9]+|answer_wiki_question|settle_wiki_question/);
+    expect((await callTool(reader, "answer_wiki_question", { id: a.id, answer: "3000 元", from: "对方说的" })).isError).toBe(true);
+    expect(getQuestion(app, a.id)!.status).toBe("needs-owner");
+    // A role that rewrites pages itself (it has write_page and settle_wiki_question) is told to write the answer in and close it.
+    const writer = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "biz", spaces: ["biz"], tools: new Set(["read_page", "write_page", "settle_wiki_question"]), actor: "agent" }))!;
+    expect((await callTool(writer, "read_page", { page: "guides/limit" })).text).toContain("settle_wiki_question(id, outcome=resolved, note)");
+    // Only the first few of a long list; a page without questions gets no note.
+    write("guides/long", "一页。");
+    addQuestions(app, "biz", "guides/long", Array.from({ length: READER_LIMIT + 3 }, (_, i) => ({ question: `第 ${i + 1} 个问题` })), { source: "writer" });
+    expect((await callTool(agent(null), "read_page", { page: "guides/long" })).text).toContain("…另有 3 个");
+    expect((await callTool(agent(null), "read_page", { page: "cases/c" })).text).not.toContain("没查清的点");
+  });
+
+  it("stay on their page when a generation ends: no form, no card, a quiet record that says where they are", () => {
     write("guides/many", "很多问题的一页。");
     const w = createRun(app, { kind: "wiki-write", spaceId: "biz", title: "写作：多", input: { brief: { slug: "guides/many", title: "多", kind: "guide", question: "?", outline: "", entry_points: [] } } });
     run(app.db, "update runs set status = 'done' where id = ?", w.id);
@@ -115,15 +142,31 @@ describe("open questions", () => {
     for (const [i, id] of ids.entries()) run(app.db, "update wiki_questions set status = 'needs-owner', importance = ? where id = ?", i === 7 ? 3 : 2, id);
     startGeneration(app, { id: "gq", spaceId: "biz", writes: [{ slug: "guides/many", title: "多", runId: w.id }] });
     const report = settleWikiRun(app, getRun(app, w.id))!;
-    expect(report.questions).toHaveLength(ASK_LIMIT);
-    expect(report.questions[0].question).toBe("问题 8");
-    expect(report.moreInList).toBe(8 - ASK_LIMIT);
-    expect(getGeneration(app, "gq")!.report!.askId).toBeTruthy();
-    expect(listQuestions(app, { spaceId: "biz", page: "guides/many", status: ["asked"] })).toHaveLength(ASK_LIMIT);
-    expect(listQuestions(app, { spaceId: "biz", page: "guides/many", status: ["needs-owner"] })).toHaveLength(8 - ASK_LIMIT);
-    const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications order by at desc limit 1")!;
-    expect(n.title).toContain(`${ASK_LIMIT} 个问题要你定`);
-    expect(n.body).toContain(`另有 ${8 - ASK_LIMIT} 个未决问题留在`);
+    expect(report.questionsLeft).toBe(8);
+    expect(getGeneration(app, "gq")!.report).toMatchObject({ questionsLeft: 8, conflicts: [] });
+    expect(listQuestions(app, { spaceId: "biz", page: "guides/many", status: ["needs-owner"] })).toHaveLength(8);
+    expect(all(app.db, "select id from asks where json_extract(context, '$.handler') = 'wiki-questions'")).toEqual([]);
+    const n = one<{ title: string; body: string; context: string }>(app.db, "select title, body, context from notifications order by at desc limit 1")!;
+    expect(n.title).toBe("Wiki「业务 A」写完了 1 页");
+    expect(JSON.parse(n.context).urgency).toBe("silent");
+    expect(n.body).toContain("有 8 个点没查清，没有写进页面，留在[未决问题清单](#/wiki/biz?questions=1)里");
+    expect(`${n.title}${n.body}`).not.toMatch(/要你看|要你定/);
+  });
+
+  it("no longer wait in forms sent to the owner: the ones still open are closed at start and their questions go back to their pages", () => {
+    const [kept, asked] = addQuestions(app, "biz", "guides/many", [{ question: "卡片上问过、表里还在的问题" }, { question: "另一张卡片问过的问题" }], { source: "writer" });
+    const items = [{ field: "q1", id: kept, slug: "guides/many", title: "多", question: "卡片上问过、表里还在的问题" }, { field: "q2", id: "wq_gone_from_table", slug: "guides/many", title: "多", question: "表里已经没有的问题" }];
+    const ask = createAsk(app, { runId: null, conversationId: null, userId: "owner", kind: "question", question: "Wiki「业务 A」写作时查不清的 2 个问题", allowText: false, context: { handler: "wiki-questions", spaceId: "biz", items } });
+    run(app.db, "update wiki_questions set status = 'asked', ask_id = ? where id = ?", ask.id, kept);
+    // Its form was closed some other way earlier; the question was left as asked.
+    run(app.db, "update wiki_questions set status = 'asked', ask_id = 'ask_gone' where id = ?", asked);
+    expect(retireQuestionAsks(app)).toEqual({ asks: 1, questions: 2, restored: 1 });
+    expect(getAsk(app, ask.id).status).toBe("cancelled");
+    expect(getQuestion(app, kept)).toMatchObject({ status: "needs-owner", askId: null });
+    expect(getQuestion(app, asked)).toMatchObject({ status: "needs-owner", askId: null });
+    expect(getQuestion(app, "wq_gone_from_table")).toMatchObject({ spaceId: "biz", page: "guides/many", question: "表里已经没有的问题", status: "needs-owner" });
+    // Again at the next start: nothing left to do.
+    expect(retireQuestionAsks(app)).toEqual({ asks: 0, questions: 0, restored: 0 });
   });
 
   it("are shown to those who may write the Wiki, not in what readers get", async () => {

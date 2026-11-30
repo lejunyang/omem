@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { larkActing } from "./lark-cli.ts";
 import { all, one, run } from "../core/db.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
-import { json } from "../core/util.ts";
+import { json, webBase } from "../core/util.ts";
 import { prepareShare, type ShareRef } from "../core/shares.ts";
 
 /**
@@ -14,6 +14,8 @@ import { prepareShare, type ShareRef } from "../core/shares.ts";
  * - a Feishu chat line or a message that came from Feishu → the chat opened at that message
  *   (lark-cli's message_position; the chat alone when the position is unknown, unless it is the
  *   chat the message goes to: that is where the reader already is, so a share instead);
+ * - a run (`run:` + its id: a delegation, a review, a trial) → its page on the web, when `webUrl`
+ *   is set (the owner's own page: a run is not copied into a share);
  * - anything else (code, working files, memories, pages, messages in omem) → a read-only share
  *   link holding a copy of just the cited parts (core/shares.ts), when `webUrl` is set;
  * - nothing to link to → no reference text at all.
@@ -31,7 +33,7 @@ export type CiteOptions = {
 };
 
 const CITE =
-  /\[([^\]\n]*)\]\(((?:src|mem|msg|wiki):[^)\s]+)\)|\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]|(?<![\w/:.#-])((?:src|mem|msg):[A-Za-z0-9_-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
+  /\[([^\]\n]*)\]\(((?:src|mem|msg|wiki|run):[^)\s]+)\)|\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]|(?<![\w/:.#-])((?:src|mem|msg):[A-Za-z0-9_-]{6,}(?:#L\d+(?:-L?\d+)?)?|run:r[0-9a-z]{19}(?![\w-]))/g;
 /** After these a citation trails the sentence instead of being part of it (not `)`: a link ends with it). */
 const ENDS = new Set([..."。．！!？?；;）」』”】.…~～"]);
 const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
@@ -113,6 +115,11 @@ function sourceRow(app: App, id: string) {
 }
 
 function target(app: App, ref: string, chatId?: string): { url: string | null; shareable: boolean } {
+  const ran = /^run:([A-Za-z0-9_-]+)$/.exec(ref);
+  if (ran) {
+    const base = webBase(app);
+    return { url: base ? `${base}/#/runs/${encodeURIComponent(ran[1])}` : null, shareable: false };
+  }
   const lark = larkTarget(app, ref);
   if (lark) {
     const pos = larkPosition(app, lark);
