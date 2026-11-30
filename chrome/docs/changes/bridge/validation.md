@@ -9,6 +9,16 @@
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
 - **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，164.69 秒。
 
+- **连续完整回归**：源码 `aff98f1c` 连续执行三遍完整扩展 e2e，每遍 35 文件、104 项通过，零失败、零跳过。命令为 `pnpm --filter omem-chrome run test:e2e --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-完整扩展回归-1.json"`，第二、三遍只将输出序号改为 2、3。三份报告、日志、汇总和前后截图均交 T7。
+
+| 次数 | Vitest 测试耗时 | 含构建的命令耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 683.62 秒 | 691.10 秒 | 35 文件、104 项通过 |
+| 2 | 684.61 秒 | 696.20 秒 | 35 文件、104 项通过 |
+| 3 | 682.21 秒 | 690.86 秒 | 35 文件、104 项通过 |
+
+- **范围**：根目录全量测试按要求未跑；真实账号、日常 Chrome 与 Windows 真机未验。本轮沿用现有字段和扩展权限，界面无需配合。
+
 ## 截图遮盖属性隐藏但实际显示的配置（2026-11-30）
 
 - **修复**：正文和选择器继续过滤 hidden、aria-hidden 属性下的内容。截图按实际渲染建立视图，再复用整块 JSON 遮盖和原节点映射；属性隐藏但仍显示的凭据对象和数组也遮盖，普通配置保持可见。
