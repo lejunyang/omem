@@ -204,7 +204,10 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call) {
   if ((command || standard || git || npm) && !sameCommandIdentity(ctx))
     throw new Error(commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
       // A member's run on a backend that cannot keep his own login borrows the owner's AI login only.
-      ? "这一轮借用的是本人的 AI 登录，命令的登录不跟着借：只读命令在打开“本人的登录兜底”后用本人的登录，其余要发起人自己登录"
+      ? (app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
+        // The fallback is on: what stops this one is that no credential plugin marks it read-only.
+        ? `这一轮借用的是本人的 AI 登录，命令的登录不跟着借。“本人的登录兜底”已打开，但只用于凭据插件登记为只读的子命令，${call.command} 的这条不在其中；要用就请发起人自己登录`
+        : "这一轮借用的是本人的 AI 登录，命令的登录不跟着借：只读命令在打开“本人的登录兜底”后用本人的登录，其余要发起人自己登录")
       : "本轮没有使用这份命令凭据的权限");
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
   const turn = ctx.commandTurn;

@@ -403,6 +403,16 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
     expect(result.notice).toContain("这次用");
     expect(result.permit).toBeUndefined();
     expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
+    // A subcommand no plugin marks read-only, in the sandbox's executor: the refusal says the fallback is
+    // on but does not cover it (not "open the fallback").
+    const { executionPermit } = await import("../src/agents/command-executor.ts");
+    const boxed = { app, actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>(),
+      commandSandbox: { profile: {}, workspace: { ro: [], rw: [] } } } as unknown as Parameters<typeof executionPermit>[0];
+    expect(() => executionPermit(boxed, borrowed, { command: name, args: ["edit", "--project", "sample"], cwd: "" } as Parameters<typeof executionPermit>[2]))
+      .toThrow("“本人的登录兜底”已打开，但只用于凭据插件登记为只读的子命令");
+    app.config.credentials.ownerFallback = false;
+    expect(() => executionPermit(boxed, borrowed, { command: name, args: ["edit", "--project", "sample"], cwd: "" } as Parameters<typeof executionPermit>[2]))
+      .toThrow("只读命令在打开“本人的登录兜底”后用本人的登录");
   } finally { revokeToolToken(borrowed); }
 });
 
