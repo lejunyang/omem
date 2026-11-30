@@ -130,6 +130,18 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
     }
+    // The order is used up: the owner's other AIs (the same failover list an owner's turn would try),
+    // on the member's own login where he has one, else borrowing the owner's under the usual quota checks.
+    const tried = new Set(o.order.map(item => item.profile.id + "|" + (item.profile.model ?? "")));
+    for (const p of [raw, ...(o.alternatives ?? [])]) {
+      if (tried.has(p.id + "|" + (p.model ?? "")) || !backendAvailable(p, app.home)) continue;
+      tried.add(p.id + "|" + (p.model ?? ""));
+      const plan = memberAccountPlan(app, userId, p, o.ownOnly, false);
+      if (plan.kind !== "ready" || !available(app, plan.profile)) continue;
+      event([...skipped, "成员 AI 顺序里的都用不了，改用 " + (p.name ?? p.id), plan.reason].filter(Boolean).join("；"),
+        { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
+      return plan.profile;
+    }
     const reason = skipped.join("；") || "成员 AI 顺序中没有符合本次 AI 规则的后端";
     event(reason, {});
     throw new Error(reason);
