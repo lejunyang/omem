@@ -1,3 +1,4 @@
+import { waitCondition as until } from "./wait-condition.ts";
 import { coexistBridgeScenario } from "./bridge-coexist-scenario.ts";
 import { extraBridgeScenarios } from "./bridge-extra-scenarios.ts";
 import { bridgeWriteScenarios } from "./bridge-write-scenarios.ts";
@@ -7,10 +8,6 @@ import type { BrowserContext, Page } from "playwright";
 import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
-async function until(check: () => boolean, timeout = 25_000) {
-  const deadline = Date.now() + timeout;
-  while (!check()) { if (Date.now() > deadline) throw new Error("等待浏览器条件超时"); await new Promise(r => setTimeout(r, 50)); }
-}
 const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async commandContext => {
   const { context } = commandContext as unknown as { context: BrowserContext };
   const fixture = await startBridgeFixture();
@@ -166,10 +163,10 @@ const runBridgeConnections: BrowserCommand<[], void> = async commandContext => {
     assert.equal(answer.ok, true); assert.equal((await result(pending)).ok, true);
     assert.equal(fixture.writes.filter(path => path === "/write/pending").length, 1);
     const switched = fixture.task("act", tabId, { steps: [{ id: "wait", action: "wait_for", locator: { css: "#never" } }] });
-    await ext.waitForFunction(async taskId => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.tasks.some((t: { taskId: string; phase: string }) => t.taskId === taskId && t.phase === "running"), switched.taskId);
+    await until(() => ext.evaluate(async taskId => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.tasks.some((t: { taskId: string; phase: string }) => t.taskId === taskId && t.phase === "running"), switched.taskId));
     // 两个连接可指向同一 endpoint；选择的身份换了仍需停下，旧结果保留原归属。
     await ext.evaluate(connection => chrome.storage.local.set({ "omem.connections": [connection, { ...connection, id: "replacement" }], "omem.connection.active": "replacement" }), connection);
-    await ext.waitForFunction(async taskId => (await chrome.storage.session.get("omem.bridge.session"))["omem.bridge.session"].entries.some((e: { taskId: string; result?: { error?: string } }) => e.taskId === taskId && /连接或站点名单已改变/.test(e.result?.error ?? "")), switched.taskId);
+    await until(() => ext.evaluate(async taskId => (await chrome.storage.session.get("omem.bridge.session"))["omem.bridge.session"].entries.some((e: { taskId: string; result?: { error?: string } }) => e.taskId === taskId && /连接或站点名单已改变/.test(e.result?.error ?? "")), switched.taskId));
     await ext.evaluate(connection => chrome.storage.local.set({ "omem.connection.active": connection.id }), connection);
     assert.match((await result(switched)).error!, /连接或站点名单已改变/);
     // 同时更换令牌与开启 CDP，经配置监听领取任务，优先得到 CDP 错误。

@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 浏览器回归等待异步条件的实际真值（2026-11-30）
+
+连接切换用例的异步运行态和结果等待提前结束，任务没有被取消而等到步骤超时。Playwright 的 waitForFunction 将 Promise 视为真值；等待 Chrome 消息、storage 或 fetch 的结果时，改用共享的 waitCondition，实际为 true 才继续。
+
+从 `chrome/e2e/wait-condition.ts`、`bridge-browser-commands.ts` 读起。HTTP、真实宿主与 popup 响应检查沿用同一等待；`test/browser-e2e-wait.test.ts` 覆盖异步 false 不提前继续、持续 false 按期限失败。
+
 ## 生效连接变化才停止浏览器任务（2026-11-30）
 
 通道比较当前连接的归属、实际地址、令牌、浏览器身份、站点集合和 CDP 能力。无关连接增改删、连接显示名与默认空间变化保留原任务和审批，名单换序及重复项也不触发重连。开启 CDP 时先返回 CDP 拒绝，再检查任务代次。
