@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
 import { bridgeHtml, startBridgeFixture } from "./bridge-fixture.ts";
+import { runBridgeConfig } from "./bridge-config-command.ts";
 
 /** 用 route 提供非回环 HTTP 页面，不依赖系统 hosts，也不用本人的浏览器。 */
 const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
@@ -55,7 +56,7 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       document.body.append(section);
     }, configs);
     const selectors = { object: "#object-config", array: "#array-config" };
-    const expected = { object: ['{"credential":"[REDACTED]","amount":5}'], array: ['[{"credential":"[REDACTED]","amount":7}]'] };
+    const expected = { object: ['{\n "credential": "[REDACTED]",\n "amount": 5\n}'], array: ['[{"credential":"[REDACTED]","amount":7}]'] };
     // 直接检查隔离执行器的输出，避免后台二次遮盖掩盖页面入口的漏值。
     const raw = await ext.evaluate(async ({ tabId, origin, selectors }) => {
       const [reply] = await chrome.scripting.executeScript({ target: { tabId }, func: (origin, selectors) =>
@@ -75,7 +76,7 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       parts.push(output.result?.text as string); start = output.result?.nextStart as number;
     } while (start !== undefined);
     const whole = parts.join("");
-    assert.ok(whole.includes('"amount":5')); assert.ok(whole.includes('"amount":7')); assert.ok(whole.includes("普通说明仍可读"));
+    assert.ok(whole.includes('"amount": 5')); assert.ok(whole.includes('"amount":7')); assert.ok(whole.includes("普通说明仍可读"));
     assert.equal(await page.locator("#object-config").textContent(), JSON.stringify(configs.object, null, 2), "读取不能改原页面");
     await page.locator("#deny").evaluate(el => el.setAttribute("onclick", "window.write('deny?token=private')"));
     for (const mode of ["deny", "internal"] as const) {
@@ -134,4 +135,4 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
     await ext.close(); await fixture.close();
   }
 };
-export const bridgeHttpCommands = { runBridgeHttp };
+export const bridgeHttpCommands = { runBridgeHttp, runBridgeConfig };

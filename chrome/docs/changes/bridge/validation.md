@@ -1,5 +1,16 @@
 # 验证记录
 
+## 配置读取、块内选择与截图遮盖（2026-11-30）
+
+- **读取结果**：JSON 只替换敏感值范围，保留未遮盖字段的字面写法。正文、选择器和截图共用保留节点的遮盖视图；凭据对象或数组内的子节点继承父字段遮盖，普通字段与跨节点的普通文本仍按各自规则处理。隔离执行器与最终结果都不包含凭据子值。
+- **截图**：实际 browser_read 截图期间，敏感节点隐藏，普通缩进配置与截图前的像素一致，普通 amount 仍可见；截图后敏感节点恢复。产物已交 T7。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主定向回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：18 文件、220 项通过，零失败、零跳过。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测和构建通过，零失败、零跳过。
+- **端到端回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge.e2e.test.ts e2e/bridge-replay.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/配置读取截图与通道回放回归.json"`：3 文件、17 项通过，零失败、零跳过，173.22 秒。包含整块配置、短分页、块内子节点、extract、实际读取截图、通道与回放。
+- **首轮结果**：只跑 HTTP 文件时为 1 项通过、1 项失败。新用例使用 credential 作为结果键，被通用结果边界按既有规则整体遮盖；改用普通结果键后，实际子节点内容断言通过。构建与 e2e 始终串行。
+- **待验范围**：本项未重跑根目录全量和已完成的整套 e2e 三遍；真实账号、日常 Chrome 与 Windows 真机未验。
+
 ## 连接变更与通道用例隔离（2026-11-30）
 
 - **配置边界**：storage 通知先比较当前连接归属、实际地址和令牌、浏览器身份、站点集合及 CDP 能力。无关连接增改删、连接显示名和默认空间变化不重新登记、不中止任务；名单换序和重复项也不影响任务。直连与 peer 的地址、令牌、登录用户变化，以及有效连接切换仍停止任务。
