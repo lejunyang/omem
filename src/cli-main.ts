@@ -1717,9 +1717,15 @@ evals
     if (viaService) {
       console.log(`评测 ${viaService.id}：${viaService.cases} 题 × ${viaService.configs.map((c) => `${c.key} ${c.label}`).join(" / ")}`);
       if (o.wait === false) return void console.log(`已排队。结果：omem eval show ${viaService.id}`);
-      for (let last = -1; ; ) {
+      // The evaluation runs in the service; one poll that does not get through (the service busy or restarting) is not its end.
+      for (let last = -1, missed = 0; ; ) {
         await new Promise((r) => setTimeout(r, 3000));
-        const e = (await evalApi<Shown>(local, "GET", `/api/evals/runs/${viaService.id}`))!;
+        const e = await evalApi<Shown>(local, "GET", `/api/evals/runs/${viaService.id}`).catch(() => null);
+        if (!e) {
+          if (++missed >= 40) throw new Error(`连不上 omem 服务了。评测在服务里接着跑，结果：omem eval show ${viaService.id}`);
+          continue;
+        }
+        missed = 0;
         if (e.progress !== last) process.stderr.write(`\x1b[2m${(last = e.progress)}/${e.cases} 题\x1b[0m\n`);
         if (e.status === "done" || e.status === "failed") return void console.log(`${e.status === "done" ? "✓" : "✗"} ${e.summary ? summaryLine(e.summary) : ""}\n对照：omem eval show ${viaService.id} --compare A,B`);
       }
