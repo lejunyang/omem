@@ -14,6 +14,10 @@ import VirtualList from "./VirtualList.vue";
  * nodes, Feishu docs by the doc that linked them, chats by type and month, sites, meetings by month.
  * Counts and level dots follow the filters. A level set on a folder holds for everything below it,
  * including what arrives later. Knowledge-base nodes nobody captured are greyed out; capture on click.
+ *
+ * Two things keep the top short (the server's `fold`): pages that are alone in their knowledge base
+ * come as one “零散的知识库文档” folder, and ignored originals are left out of the tree and listed
+ * under one “已忽略” row at the bottom (the same tree with the level filter, keys prefixed `~ig~`).
  */
 type Level = "focus" | "normal" | "reference" | "ignore";
 export type TreeEntry = {
@@ -33,6 +37,8 @@ export type TreeEntry = {
   unnamed?: boolean;
   /** A knowledge-base directory filed under a space of its own. */
   home?: string;
+  /** Under “零散的知识库文档”: the knowledge base the page is in. */
+  from?: string;
   /** A repository folder (kind "repo") and the “仓库” folder holding them (kind "repos"). */
   repo?: { id: string; name: string; rootPath?: string | null };
   repoCount?: number;
@@ -48,12 +54,17 @@ const props = defineProps<{ space: string; repos?: Repo[]; kind?: string; level?
 const emit = defineEmits<{ total: [n: number]; "open-space": [space: string] }>();
 const REPO_GROUP_AT = 6;
 const REPOS = "@repos";
-/** Which space a tree key belongs to and its key there. */
-function locate(key: string) {
+/** The “已忽略” row; what is below it has this prefix and is loaded with the level filter. */
+const IGNORED = "~ig~";
+/** Which space a tree key belongs to and its key there (`repo`: a repository's tree; `level`: the filter its subtree is read with). */
+function locate(key: string): { space: string; node: string; prefix: string; repo?: boolean; level?: Level } {
+  if (key.startsWith(IGNORED)) return { space: props.space, node: key.slice(IGNORED.length), prefix: IGNORED, level: "ignore" };
   const m = /^@([^@]+)@(.*)$/s.exec(key);
-  return m ? { space: m[1], node: m[2], prefix: `@${m[1]}@` } : { space: props.space, node: key, prefix: "" };
+  return m ? { space: m[1], node: m[2], prefix: `@${m[1]}@`, repo: true } : { space: props.space, node: key, prefix: "" };
 }
 const filtering = computed(() => !!(props.kind || props.level || props.q));
+/** Ignored originals of this space under the kind filter (0 while a level or a keyword is asked for: they are in the tree then). */
+const ignoredCount = ref(0);
 /** Each repository's top level, as loaded (total and levels under the filter). */
 const repoTotals = ref(new Map<string, { total: number; levels: Record<Level, number> }>());
 const repoEntries = computed<TreeEntry[]>(() =>
@@ -68,10 +79,13 @@ function childrenOf(key: string): TreeEntry[] {
   const own = children.value.get(key) ?? [];
   if (key !== "") return own;
   const repos = repoEntries.value;
-  if (repos.length < REPO_GROUP_AT) return [...own, ...repos];
+  const aside: TreeEntry[] = ignoredCount.value
+    ? [{ key: IGNORED, title: "已忽略", kind: "ignored", count: ignoredCount.value, levels: { focus: 0, normal: 0, reference: 0, ignore: 0 }, notes: 0, hasChildren: true }]
+    : [];
+  if (repos.length < REPO_GROUP_AT) return [...own, ...repos, ...aside];
   const levels = { focus: 0, normal: 0, reference: 0, ignore: 0 };
   for (const r of repos) for (const l of Object.keys(levels) as Level[]) levels[l] += r.levels[l];
-  return [...own, { key: REPOS, title: "仓库", kind: "repos", count: repos.reduce((a, r) => a + r.count, 0), levels, notes: 0, hasChildren: true, repoCount: repos.length }];
+  return [...own, { key: REPOS, title: "仓库", kind: "repos", count: repos.reduce((a, r) => a + r.count, 0), levels, notes: 0, hasChildren: true, repoCount: repos.length }, ...aside];
 }
 
 const children = ref(new Map<string, TreeEntry[]>());
@@ -97,23 +111,24 @@ let seq = 0;
 async function load(key: string, s = seq): Promise<number | null> {
   if (key === REPOS) return null;
   const at = locate(key);
-  const p = new URLSearchParams({ space: at.space, node: at.node });
+  const p = new URLSearchParams({ space: at.space, node: at.node, fold: "1" });
   if (props.kind) p.set("kind", props.kind);
-  if (props.level) p.set("level", props.level);
+  if (at.level ?? props.level) p.set("level", (at.level ?? props.level)!);
   if (props.q) p.set("q", props.q);
   loading.value = new Set(loading.value).add(key);
   try {
-    const r = await get<{ nodes: TreeEntry[]; total: number }>(`/api/sources/tree?${p}`);
+    const r = await get<{ nodes: TreeEntry[]; total: number; ignored?: number }>(`/api/sources/tree?${p}`);
     if (s !== seq) return null;
     const next = new Map(children.value);
     next.set(key, at.prefix ? r.nodes.map((n) => ({ ...n, key: at.prefix + n.key })) : r.nodes);
     children.value = next;
-    if (at.prefix && !at.node) {
+    if (key === "") ignoredCount.value = r.ignored ?? 0;
+    if (at.repo && !at.node) {
       const levels = { focus: 0, normal: 0, reference: 0, ignore: 0 };
       for (const n of r.nodes) for (const l of Object.keys(levels) as Level[]) levels[l] += n.levels[l];
       repoTotals.value = new Map(repoTotals.value).set(at.space, { total: r.total, levels });
     }
-    return key === "" || (at.prefix && !at.node) ? r.total : null;
+    return key === "" || (at.repo && !at.node) ? r.total : null;
   } catch (e) {
     toast((e as Error).message, "error");
     return null;
@@ -132,7 +147,7 @@ async function reload() {
   const keep = [...expanded.value].filter((k) => {
     if (k === REPOS) return false;
     const at = locate(k);
-    return !at.prefix || (!!at.node && repoIds.has(at.space));
+    return !at.repo || (!!at.node && repoIds.has(at.space));
   });
   const totals = await Promise.all(["", ...(props.repos ?? []).map((r) => `@${r.id}@`)].map((k) => load(k, s)));
   if (s !== seq) return;
@@ -145,6 +160,7 @@ watch(() => [props.space, props.kind, props.level, props.q, (props.repos ?? []).
     expanded.value = readExpanded();
     children.value = new Map();
     repoTotals.value = new Map();
+    ignoredCount.value = 0;
   }
   void reload();
 }, { immediate: true });
@@ -208,7 +224,7 @@ async function nameSpace(e: TreeEntry) {
   const name = (await promptDialog("给这个知识库起个名字", { message: "你不是这个知识库的成员，飞书不给它的名字；这里先按里面的页面起了一个。加入知识库后飞书给的名字会替换它。", placeholder: "知识库名称", okText: "保存" }))?.trim();
   if (!name) return;
   try {
-    await put("/api/sources/wiki-space-name", { id: e.key.slice("wiki:".length), name });
+    await put("/api/sources/wiki-space-name", { id: locate(e.key).node.slice("wiki:".length), name });
     menuFor.value = null;
     toast("已命名", "ok");
     await reload();
@@ -221,7 +237,7 @@ const FOLLOW = "";
 const homeOptions = computed(() => [{ value: FOLLOW, label: "跟随知识库" }, ...state.spaces.filter((s) => !["personal", "repo", "worktree"].includes(s.kind)).map((s) => ({ value: s.id, label: s.name }))]);
 async function setHome(e: TreeEntry, space: string) {
   try {
-    const r = await put<{ moved: { moved: number; merged: number } | null }>("/api/lark/kb-home/dir", { token: e.key.slice("wn:".length), space: space || null });
+    const r = await put<{ moved: { moved: number; merged: number } | null }>("/api/lark/kb-home/dir", { token: locate(e.key).node.slice("wn:".length), space: space || null });
     menuFor.value = null;
     const n = (r.moved?.moved ?? 0) + (r.moved?.merged ?? 0);
     toast(space ? `「${e.title}」下的文档以后放到那个空间${n ? `，已移过去 ${n} 篇` : ""}` : `「${e.title}」跟随知识库${n ? `，已移回 ${n} 篇` : ""}`, "ok");
@@ -247,11 +263,16 @@ async function capture(e: TreeEntry) {
   }
 }
 const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "chat", note: "edit", web: "link", image: "eye", conversation: "chat", work: "layers", meeting: "clock", event: "clock" };
-const nodeIcon = (e: TreeEntry) => (e.sourceId && !e.hasChildren ? (kindIcon[e.sourceKind ?? ""] ?? "file") : e.kind === "chat" || e.kind === "chat-type" ? "chat" : e.kind === "site" ? "link" : e.kind === "wiki-space" ? "book" : e.kind === "repo" || e.kind === "repos" ? "code" : "folder");
-/** What a row's title says on hover: a repository's directory on disk. */
-const rowTitle = (e: TreeEntry) => (e.repo ? `${e.title}${e.repo.rootPath ? ` · ${e.repo.rootPath}` : ""}` : e.kind === "repos" ? `这个空间的 ${e.repoCount} 个仓库` : e.title);
-/** Rows with a menu: levels for folders and sources; a repository's own (open it alone). The “仓库” folder has none. */
-const hasMenu = (e: TreeEntry) => !e.uncaptured && e.kind !== "repos";
+const nodeIcon = (e: TreeEntry) => (e.sourceId && !e.hasChildren ? (kindIcon[e.sourceKind ?? ""] ?? "file") : e.kind === "chat" || e.kind === "chat-type" ? "chat" : e.kind === "site" ? "link" : e.kind === "wiki-space" ? "book" : e.kind === "repo" || e.kind === "repos" ? "code" : e.kind === "ignored" ? "box" : "folder");
+/** What a row's title says on hover: a repository's directory on disk, what the two gathering folders hold. */
+const rowTitle = (e: TreeEntry) =>
+  e.repo ? `${e.title}${e.repo.rootPath ? ` · ${e.repo.rootPath}` : ""}`
+  : e.kind === "repos" ? `这个空间的 ${e.repoCount} 个仓库`
+  : e.kind === "loose" ? "各自的知识库里只采集了这一篇的文档，放在一起"
+  : e.kind === "ignored" ? "定为“忽略”的原件：不进检索、不整理。在这里改回别的关注程度就回到原来的位置"
+  : e.from ? `${e.title} · ${e.from}` : e.title;
+/** Rows with a menu: levels for folders and sources; a repository's own (open it alone). The gathering folders (仓库、零散的知识库文档、已忽略) have none. */
+const hasMenu = (e: TreeEntry) => !e.uncaptured && !["repos", "loose", "ignored"].includes(e.kind);
 defineExpose({ reload });
 </script>
 
@@ -279,13 +300,13 @@ defineExpose({ reload });
         </template>
         <button class="btn ghost sm icon" type="button" title="收起" @click="menuFor = null"><Icon name="x" :size="13" /></button>
       </div>
-      <div v-else class="tree-row" :class="{ on: r.entry.sourceId && r.entry.sourceId === current, grey: r.entry.uncaptured }" :style="{ paddingLeft: 6 + r.depth * 14 + 'px' }">
+      <div v-else class="tree-row" :class="{ on: r.entry.sourceId && r.entry.sourceId === current, grey: r.entry.uncaptured, aside: r.entry.kind === 'ignored' }" :style="{ paddingLeft: 6 + r.depth * 14 + 'px' }">
         <button v-if="r.entry.hasChildren" class="twisty" type="button" :aria-expanded="expanded.has(r.entry.key)" :aria-label="expanded.has(r.entry.key) ? '收起' : '展开'" @click="toggle(r.entry)">
           <Icon :name="expanded.has(r.entry.key) ? 'down' : 'right'" :size="12" />
         </button>
         <span v-else class="twisty-pad" />
         <Icon :name="nodeIcon(r.entry)" :size="14" class="ico" />
-        <router-link v-if="r.entry.sourceId" :to="`/sources/${r.entry.sourceId}`" class="name ellipsis" :title="r.entry.title">{{ r.entry.title }}</router-link>
+        <router-link v-if="r.entry.sourceId" :to="`/sources/${r.entry.sourceId}`" class="name ellipsis" :title="rowTitle(r.entry)">{{ r.entry.title }}</router-link>
         <button v-else-if="!r.entry.uncaptured" class="name ellipsis plain" type="button" :title="rowTitle(r.entry)" @click="r.entry.hasChildren && toggle(r.entry)">{{ r.entry.title }}</button>
         <span v-else class="name ellipsis" :title="`${r.entry.title}（未采集）`">{{ r.entry.title }}</span>
         <span v-if="r.entry.level" class="lv" :class="[r.entry.level.level, { inherited: r.entry.level.inherited }]" :title="levelNote(r.entry)">{{ LEVEL_LABEL[r.entry.level.level] }}</span>
@@ -297,6 +318,7 @@ defineExpose({ reload });
         <button v-if="hasMenu(r.entry)" class="btn ghost sm icon more" type="button" :aria-expanded="menuFor === r.entry.key" :title="r.entry.repo ? '仓库' : r.entry.kind === 'source' ? '关注程度' : '设关注程度（含子树）'" :aria-label="r.entry.repo ? '仓库' : '关注程度'" @click="menuFor = menuFor === r.entry.key ? null : r.entry.key">
           <Icon name="menu" :size="13" />
         </button>
+        <span v-else-if="!r.entry.uncaptured" class="more-pad" />
       </div>
     </template>
   </VirtualList>
@@ -326,6 +348,12 @@ defineExpose({ reload });
 .tree-row.grey .ico {
   color: var(--muted);
   opacity: 0.7;
+}
+.tree-row.aside {
+  margin-top: 6px;
+}
+.tree-row.aside .name {
+  color: var(--muted);
 }
 .twisty,
 .twisty-pad {
@@ -410,6 +438,10 @@ defineExpose({ reload });
 .more {
   flex: none;
   opacity: 0.55;
+}
+.more-pad {
+  flex: none;
+  width: 28px;
 }
 .more:hover,
 .more[aria-expanded="true"] {
