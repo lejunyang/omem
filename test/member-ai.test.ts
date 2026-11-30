@@ -307,18 +307,22 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     expect((await choose()).id).toBe("alternate");
   });
 
-  it("order 跳过被规则排除、停用、无空位或故障的后端", async () => {
+  it("order 跳过被规则排除、停用、无空位或故障的后端；都用不了时改用本人的其他 AI", async () => {
     app.config.agents.members.order = [{ profile: "alternate", use: "shared" }, { profile: "qr-demo", use: "owner" }];
     used(10);
     const p = allProfiles(app.config).find(p => p.id === "alternate")!;
     app.config.agents.disabled.alternate = {};
-    await expect(choose()).rejects.toThrow();
+    // The order is used up: the run's own AI on the owner's login (quota known and ample).
+    const fallback = await choose();
+    expect(fallback.id).toBe("codex");
+    expect(selectedMemberAccount(fallback)).toMatchObject({ holder: "owner" });
     app.config.agents.disabled = {};
     markDown(app, p, "测试故障");
-    await expect(choose()).rejects.toThrow();
+    expect((await choose()).id).toBe("codex");
     clearDown(app, p);
     const cap = app.config.agents.capacity.perModel;
     app.config.agents.capacity.perModel = 0;
+    // No room anywhere: nothing to fall back to.
     await expect(choose()).rejects.toThrow();
     app.config.agents.capacity.perModel = cap;
     const scope: Parameters<typeof memberRunOrder>[1] = { classId: "chat", groups: [], use: [], deny: [{ selector: "ai:alternate", rule: "测试排除" }], strict: false, order: "fixed", said: [], members: [] };
