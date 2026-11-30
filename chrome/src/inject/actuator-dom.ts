@@ -2,7 +2,7 @@ import { accessibleName, cssPath } from "../shared/element-context.ts";
 import { locateCandidates, type ActuatorCandidate } from "../shared/actuator.ts";
 import type { ActuatorLocator } from "../shared/bridge-protocol.ts";
 import { isSensitiveField, REDACTED } from "../shared/recording.ts";
-import { redactJsonText, redactPageText } from "../shared/bridge-results.ts";
+import { redactPageText } from "../shared/bridge-results.ts";
 
 const roles: Record<string, string> = { BUTTON: "button", A: "link", TEXTAREA: "textbox", SELECT: "combobox", IMG: "img", SUMMARY: "button", DIALOG: "dialog", TABLE: "table", TR: "row", LI: "listitem" };
 export function roleOf(element: Element): string {
@@ -35,24 +35,4 @@ export function locate(root: Document, locator: ActuatorLocator) {
   if (locator.css) try { selected = [...root.querySelectorAll(locator.css.replace(/^…\s*>\s*/, ""))]; } catch { /* 无效 CSS 按找不到返回。 */ }
   const result = locateCandidates(rows, locator, elements.flatMap((el, i) => selected.includes(el) ? [i] : []));
   return result.reason ? result : { ...result, element: elements[result.index]! };
-}
-/** 不读输入值；可见正文中的受保护节点通过克隆遮盖，原页面保持原样。 */
-export function pageText(root: HTMLElement): string {
-  const copy = root.cloneNode(true) as HTMLElement;
-  const originals = [root, ...root.querySelectorAll("*")];
-  const clones = [copy, ...copy.querySelectorAll("*")];
-  for (let i = 0; i < originals.length; i++) {
-    const el = originals[i]!; const clone = clones[i]!;
-    if (!visible(el) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || el.tagName.toLowerCase().startsWith("omem-")) clone.remove();
-    else if (protectedElement(el)) clone.textContent = REDACTED;
-    else if (["INPUT", "TEXTAREA"].includes(el.tagName)) clone.textContent = "";
-    else if (/^(DIV|P|SECTION|ARTICLE|LI|TR|H[1-6])$/.test(el.tagName)) clone.prepend("\n");
-  }
-  // 先处理独立配置块，再合并整页文字；标题或旁边的说明不能让完整 JSON 退回单值文本替换。
-  // 从内向外处理，支持带语法高亮子节点的配置，原页面和输入值都不修改。
-  for (const clone of [copy, ...copy.querySelectorAll("*")].reverse()) {
-    const safe = redactJsonText(clone.textContent ?? "");
-    if (safe !== undefined) clone.textContent = safe;
-  }
-  return redactPageText(copy.textContent ?? "").replace(/[ \t]+/g, " ").replace(/\n\s*\n/g, "\n").trim();
 }
