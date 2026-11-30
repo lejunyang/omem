@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { actuatorPattern, locateCandidates, LOGIN_RULES, loginReason } from "./actuator.ts";
 import { parseDomReply } from "./actuator-messages.ts";
-import { limitBrowserResult, paginateBrowserText, utf8Prefix } from "./bridge-results.ts";
+import { limitBrowserResult, paginateBrowserText, redactPageText, utf8Prefix } from "./bridge-results.ts";
 const rows = [
   { role: "button", name: "提交", text: "提交", css: "#save" },
   { role: "link", name: "详情", text: "查看详情", css: "#detail" },
@@ -74,4 +74,18 @@ test("页面正文与录制共用敏感键规则，字段别名和回跳地址�
   const { redactPageText } = await import("./bridge-results.ts");
   const text = 'pwd=one ticket=two session_credential=three code=four return_url=five normal=six "api-key":"seven"';
   expect(redactPageText(text)).toBe('pwd=[REDACTED] ticket=[REDACTED] session_credential=[REDACTED] code=[REDACTED] return_url=[REDACTED] normal=six "api-key":[REDACTED]');
+});
+
+test.each([
+  { credential: { user: "sample", value: "object-secret" }, amount: 5 },
+  { credential: [{ value: "array-secret" }], amount: 5 },
+  [{ credential: { value: "nested-secret" }, amount: 5 }],
+])("完整 JSON 正文遮盖凭据对象和数组，普通字段仍可读取：%j", config => {
+  const text = JSON.stringify(config, null, 2);
+  const safe = redactPageText(text);
+  expect(safe).not.toMatch(/object-secret|array-secret|nested-secret|sample/);
+  const expected = Array.isArray(config) ? [{ credential: "[REDACTED]", amount: 5 }] : { credential: "[REDACTED]", amount: 5 };
+  expect(JSON.parse(safe)).toEqual(expected);
+  expect(redactPageText(safe)).toBe(safe);
+  expect(limitBrowserResult({ ok: true, result: { text } }).result?.text).toBe(safe);
 });

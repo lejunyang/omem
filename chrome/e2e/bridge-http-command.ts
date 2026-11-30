@@ -39,6 +39,44 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       assert.ok(String(output.result?.text).includes("[REDACTED]"));
       assert.ok(!/page-secret|page-ticket|read-secret|fetch-secret/.test(JSON.stringify(output)));
     }
+    // 配置与标题、普通文本并列，结构化遮盖必须在正文分页和选择器截断前完成。
+    const configs = [
+      { credential: { user: "sample", value: "object-secret".repeat(300) }, amount: 5 },
+      [{ credential: [{ value: "array-secret" }], amount: 7 }],
+    ];
+    await page.evaluate(configs => {
+      const section = document.createElement("section"); section.id = "configs";
+      section.innerHTML = '<h2>项目 A 配置</h2><pre id="object-config"></pre><div><code id="array-config"></code></div><p>普通说明仍可读</p>';
+      section.querySelector("pre")!.textContent = JSON.stringify(configs[0], null, 2);
+      // 高亮拆出的子节点不能让外层完整配置退回文本遮盖。
+      for (const part of ["[", JSON.stringify(configs[1][0]), "]"]) {
+        const span = document.createElement("span"); span.textContent = part; section.querySelector("code")!.append(span);
+      }
+      document.body.append(section);
+    }, configs);
+    const selectors = { object: "#object-config", array: "#array-config" };
+    const expected = { object: ['{"credential":"[REDACTED]","amount":5}'], array: ['[{"credential":"[REDACTED]","amount":7}]'] };
+    // 直接检查隔离执行器的输出，避免后台二次遮盖掩盖页面入口的漏值。
+    const raw = await ext.evaluate(async ({ tabId, origin, selectors }) => {
+      const [reply] = await chrome.scripting.executeScript({ target: { tabId }, func: (origin, selectors) =>
+        (globalThis as any).__omemActuator({ kind: "read", start: 0, limit: 200_000, selectors }, ["project-a.test"], origin + "/page", Date.now() + 15_000), args: [origin, selectors] });
+      return reply!.result;
+    }, { tabId, origin, selectors });
+    assert.equal(raw.ok, true); assert.deepEqual(raw.data, expected);
+    assert.ok(!/object-secret|array-secret|sample/.test(JSON.stringify(raw)));
+    let start = 0; const parts: string[] = [];
+    do {
+      const task = fixture.task("read", tabId, { origin, start, limit: 31, selectors });
+      await waitCondition(() => fixture.results.has(task.taskId));
+      const output = fixture.results.get(task.taskId)!;
+      assert.equal(output.ok, true, JSON.stringify(output));
+      assert.ok(!/object-secret|array-secret|sample/.test(JSON.stringify(output)));
+      assert.deepEqual(output.result?.data, expected);
+      parts.push(output.result?.text as string); start = output.result?.nextStart as number;
+    } while (start !== undefined);
+    const whole = parts.join("");
+    assert.ok(whole.includes('"amount":5')); assert.ok(whole.includes('"amount":7')); assert.ok(whole.includes("普通说明仍可读"));
+    assert.equal(await page.locator("#object-config").textContent(), JSON.stringify(configs[0], null, 2), "读取不能改原页面");
     await page.locator("#deny").evaluate(el => el.setAttribute("onclick", "window.write('deny?token=private')"));
     for (const mode of ["deny", "internal"] as const) {
       if (mode === "internal") await page.evaluate(() => {
