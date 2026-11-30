@@ -126,9 +126,17 @@ export function createActuatorService(gate: ActuatorGate) {
       if (Date.now() >= deadline) break;
       const page = await tab(id, control);
       const urlOk = !step.expect.urlPattern || (task.kind === "replay" ? new RegExp(step.expect.urlPattern).test(page.url) : actuatorPattern(step.expect.urlPattern, page.url));
-      const appears = step.expect.appears ? await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control, deadline) : undefined;
-      // 只有尚未出现的元素值得继续等；歧义等明确错误连同候选立即交回。
-      if (appears && !appears.ok && appears.reason !== "missing") requireSuccess(appears);
+      let appears: DomReply | undefined;
+      try {
+        appears = step.expect.appears ? await invoke(id, { kind: "step", step: { ...step, action: "wait_for", locator: step.expect.appears } }, task, control, deadline) : undefined;
+        // 页面自己报告截止时间也属于同一预期阶段，和后台计时器的分类一致。
+        if (appears && !appears.ok && appears.reason !== "missing") requireSuccess(appears);
+      } catch (error) {
+        // 动作已经完成，预期探测刚好跨过截止时间也属于“预期未满足”。动作执行超时仍在上游报告。
+        if (task.kind === "replay" && error instanceof ActuatorError && error.reason === "timeout")
+          throw new ActuatorError("expectation", "步骤预期未满足，已停下并保留现场");
+        throw error;
+      }
       const requestOk = !step.expect.request || gate.observed(id, since, step.expect.request, task.kind === "replay" ? "regex" : undefined);
       gate.assert(task.taskId);
       if (urlOk && (!appears || appears.ok) && requestOk) return;
@@ -178,14 +186,13 @@ export function createActuatorService(gate: ActuatorGate) {
       await control.update({ tabId: current, ...(task.kind === "replay" && { actionDone: true }) });
       await expectStep(current, step, task, control, since, deadline);
       const results = [...control.state.results, { id: step.id, ok: true, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
-      if (task.kind !== "replay") await control.update({ results });
       // click 后可能同步导航；下一步前检查新主机和登录框。
       if (step.action !== "close_tab") requireSuccess(await invoke(current, { kind: "inspect" }, task, control));
       // 这一步引起的请求判定、发送和响应也核对完才记成功；否则最后一步被拒会误报成功。
-      if (task.kind === "replay") {
-        await gate.settle(task.taskId); gate.assert(task.taskId);
-        await control.update({ results });
-      }
+      if (index === steps.length - 1) await gate.finish(task.taskId);
+      else await gate.settle(task.taskId);
+      gate.assert(task.taskId);
+      await control.update({ results });
     }
     return { ok: true, result: { steps: control.state.results } };
   }
@@ -197,7 +204,7 @@ export function createActuatorService(gate: ActuatorGate) {
     async function work() {
       try {
         const value = await runTaskOnTab(task, id, control);
-        await gate.finish(task.taskId);
+        if (task.kind !== "act" && task.kind !== "replay") await gate.finish(task.taskId);
         return value;
       } finally { collect(gate.receipts(task.taskId)); await gate.suspend(task.taskId); }
     }

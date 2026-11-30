@@ -1,3 +1,4 @@
+import { startBridgeFixture } from "./bridge-fixture.ts";
 import { dropLocalMockSet, useLocalMockSet } from "./mock-local-set.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
@@ -6,6 +7,7 @@ import type { BrowserCommand } from "vitest/node";
 // e2e 的 manifest 带 <all_urls>（scripts/run-e2e.mjs），相当于用户已授权所有站点。
 
 export interface NoCdpScenarioResult {
+  unavailableMockStatus: number;
   mode: string;
   attachedAfterPanelCalls: number;
   observerMode: string;
@@ -50,13 +52,20 @@ const runNoCdpScenario: BrowserCommand<[string], NoCdpScenarioResult> = async (c
   const { context } = commandContext as unknown as CommandContext;
   const ext = await extensionPage(context);
   const page = await context.newPage();
+  const connectionKeys = ["omem.connections", "omem.connection.active"];
+  const before = await ext.evaluate(keys => chrome.storage.local.get(keys), connectionKeys);
+  const unsupported = await startBridgeFixture({ mockUnavailable: true });
   let mockSetId = "";
   let mockTab: number | null = null;
   try {
-    await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
+    await ext.evaluate(origin => chrome.storage.local.set({ "omem.cdpMode": "off",
+      "omem.connections": [{ id: "unsupported-mocks", name: "测试连接", url: origin, token: "om_fixture", kind: "local", createdAt: 1 }],
+      "omem.connection.active": "unsupported-mocks" }), unsupported.origin);
     const url = `${origin}/e2e/pick-fixture.html`;
     await page.goto(url);
     const tabId = await tabIdFor(ext, url);
+    const contaminated = await ext.evaluate(tabId => chrome.runtime.sendMessage({ type: "omem-mock:command", op: "state", tabId }), tabId);
+    if (contaminated.ok || contaminated.status !== 404) throw new Error("未复现连接残留导致的 Mock 列表 404：" + JSON.stringify(contaminated));
     // 页面钩子的 Mock：这个标签页选一个本地 Mock 集（不用 CDP），刷新后页面最早的请求就拿到固定响应。
     mockSetId = await useLocalMockSet(ext, tabId, new URL(origin).hostname, [{ method: "GET", path: "/e2e/pick-data.json", body: '{"source":"mock"}' }]);
     mockTab = tabId;
@@ -75,6 +84,7 @@ const runNoCdpScenario: BrowserCommand<[string], NoCdpScenarioResult> = async (c
     const current = await status(ext);
     const registered = await ext.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id).sort());
     return {
+      unavailableMockStatus: contaminated.status,
       mode: current.mode,
       attachedAfterPanelCalls: current.attachedTabs.length,
       observerMode: observer?.mode ?? "",
@@ -86,8 +96,10 @@ const runNoCdpScenario: BrowserCommand<[string], NoCdpScenarioResult> = async (c
     };
   } finally {
     if (mockSetId && mockTab !== null) await dropLocalMockSet(ext, mockTab, mockSetId);
+    await ext.evaluate(async ({ keys, before }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(before); }, { keys: connectionKeys, before });
     await page.close();
     await ext.close();
+    await unsupported.close();
   }
 };
 

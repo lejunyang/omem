@@ -130,25 +130,33 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 #### 扩展调用约定
 
-下表的短路径以 `/api/browser/bridge` 开头。六个接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
+下表的短路径以 `/api/browser/bridge` 开头。接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
+
+当前连接只按生效的归属、地址、令牌、浏览器身份、站点集合和 CDP 能力判变化。增改删无关连接、修改连接显示名或默认空间不会中止任务。开启 CDP 的拒绝先于任务代次检查，同时切换连接也给出 CDP 原因。
 
 | 接口 | 请求 | 返回与客户端行为 |
 | --- | --- | --- |
 | POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch/replay`（每项各写一个完整名字；实现回放后才声明 bridge-v1:replay）。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
+| POST ack | `{browser:<id>,taskId}` | 扩展持久保存领取后确认。确认或结果前同一浏览器再 poll 会按原 id 重发；运行中只确认，已完成直接重交原结果。 |
+| POST presence | `{browser:<id>,presence:boolean}` | 独立更新在场；焦点、活动和侧边栏变化不取消正在挂着的 poll。 |
 | POST result | `{taskId,ok,result?,error?,truncated?}` | `{ok:true}`。result 是对象；error 是给助手看的文字，truncated 是已截断的字段名数组。409 表示任务已结束，丢弃迟到结果。 |
 | GET watch | 无参数 | `{revision,watch:[{host,methods}],siteWriteMethods:["POST","PUT","PATCH","DELETE"]}`。watch 列出对本人助手上下文生效的非放行规则，methods 为 null 表示不限。名单上所有写方法都要挂住并问 judge，包括 watch 为空时。 |
-| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是最多 65536 字符的文本；有截断须标明。reason 为 rule、presence、approval 或 default。 |
-| GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
+| POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,redactedBodyPaths?,requestId?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?,rule?,skill?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是遮盖后最多 65536 字符的文本；有截断须标明。redactedBodyPaths 列出被遮盖的 JSON 字段，规则读到这些路径、其子路径或包含遮盖字段的父对象时转为单次审批；普通键用点号，含点号、括号、空格或引号的字面键用 JSON 引号下标，如 `$.items[0]["amount.secret"]`。宿主与字段读取共用识别引号的分段，`.0` 与 `[0]` 等价；上报标记先匹配正文中的完整路径，再尝试旧别名；歧义旧别名的全部候选保留未知，无法还原时将整个正文标为未知。reason 为 rule、presence、approval 或 default。 |
+| GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule?,body?,reason?,remember:boolean}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
 | POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
+
+HTTP 请求体和工具参数规则的保存校验都接受点号字段、数字下标和 JSON 双引号下标。引号内的转义必须符合 JSON 字符串语法。
+
+旧规则 `$.items[0].amount.secret` 始终表示嵌套字段，不归并到字面键 `amount.secret`。要匹配该字面键，须把规则路径改为 `$.items[0]["amount.secret"]`；旧路径对只有字面键的正文不命中，后续规则及在场默认行为仍会生效。
 
 **领到的任务**带 `{kind,taskId,runId,tabId?,args,expiresAt,skill?}`。只有 replay 任务带宿主登记的 skill。expiresAt 是 Unix 毫秒，单次工具调用总时限由 `browserBridge.timeoutSeconds` 指定（默认 120 秒，范围 1–600）。宿主按页排队。取消包为 `{kind:"cancel",taskId,runId}`。先处理取消，再开始新任务；扩展同样须按实际页面串行，自己的计时器到期也要停。
 
 | kind | args | result 对象 |
 | --- | --- | --- |
 | tabs | `{}` | `{tabs:[{tabId,title,url,active}]}`，只返回名单上的标签页。 |
-| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。start、limit 和 nextStart 是正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的结果。 |
+| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。完整 JSON 正文与独立可见配置块先按录制规则结构化遮盖，凭据对象或数组整体隐藏，之后才合并正文、处理普通文本、分页和选择器截断。正文与选择器共用保留节点对应关系的遮盖视图，块内子节点继承敏感父值的遮盖；JSON 保留缩进与普通字段。正文过滤 hidden、aria-hidden 属性下的内容；截图按实际渲染建立遮盖视图，包含属性隐藏但仍显示的配置；同时按原 DOM 节点合并正文视图识别出的遮盖范围，保留带可见行号的高亮 JSON 中跨行凭据父值的遮盖。截图只隐藏实际遮盖的节点及受保护字段、iframe、操作浮层，普通配置保持可见，截完恢复原节点。start、limit 和 nextStart 是遮盖后正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的遮盖后文本结果。 |
 | act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
 | replay | `{origin,site,from,startStep,totalSteps,steps:[ActuatorStep]}`；任务顶层带 skill | `{steps:[{id,ok,actionDone,data?}],stoppedAt?,reason?,text?,candidates?,screenshot?}`。from 是本次第一步的 id，startStep 是它在完整技能里的步号（从 1 起）。steps 已替换输入，只包含本次要执行的后半段。 |
@@ -158,6 +166,8 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 结果可附 `requests:[{id,method,url,source:"webRequest"|"gate",outcome:"response"|"unknown"|"not_sent"|"unverified",status?}]`，URL 按录制规则遮盖。`response` 表示核对到响应头；旧文档的正文接收与 Mock 后处理不在该结果内。
 
 原生入口前先登记发送状态并等待后台确认，仅已进入发送入口的请求参与网络归属。同址并发无法唯一对应时用 gate / unverified 报告“发送状态未核对”；旧页报错仍保留逐笔核对，错误作为补充。仍在 Mock 中且已撤销的请求用 gate / not_sent 报告“请求未发出”。只有唯一核对到 onSendHeaders 才用“已发出、结果未知”。文档离开会撤销尚未发送的许可。
+
+任务另带可选 `runTitle` 和 `initiator:{name?,channel?,conversationId?,conversationTitle?}`，均由宿主按原运行查询。扩展的 `BridgeTaskState` 保留这些字段、歧义 `candidates`、结束时间 `finishedAt`；done / failed 状态留 30 秒，message 写失败原因。运行历史账本仍按原数量保留，用于重复领取时重交结果。
 
 回放按数组顺序执行，先观察本步的请求，再触发动作。每个给出的 expect 条件都要满足。核对 expect 时，pending 等审批不计入单步 timeoutMs；批准并完成请求收尾后重新计算该步的预期截止时间，默认再等 15 秒。单步超时、审批拒绝或任务 expiresAt 到期仍停下，动作不重放。
 
@@ -180,7 +190,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 **执行前**核对标签页当前 origin。扩展每一步、每个目标页和重定向都重新检查自己的名单；fetch 固定同源，忽略任何授予跨源或提供凭据的页面内容。拦截必须先于可能触发请求的步骤。执行器要覆盖页面自己的请求和表单提交，覆盖不了就停止该操作并说明原因。
 
-**新文档**的任务钩子（`page-hook.ts`）与隔离桥成对注入。写请求先等带 documentId 的后台握手，最多 7 秒。未握手时的 inactive 不代表无任务。批准和发送范围绑定文档；取正文或等待 Mock 期间文档、任务改变则失败。
+**新文档**的任务钩子（`page-hook.ts`）与隔离桥成对注入。写请求先等带 documentId 的后台握手，最多 7 秒。未握手时的 inactive 不代表无任务。批准和发送范围绑定文档；取正文或等待 Mock 期间文档、任务改变则失败。所有完成握手的文档都可回传内部错误；解除标签页启动保护只认主文档的握手。
 
 DevTools 在没有站点授权的页面只补注入 `page-hook-observer.ts`，用于记录调用栈；没有隔离桥时手动 fetch / XHR POST 沿用原流程，不等待握手。两种入口共用请求包装，后续任务接入只允许升级为真实文档握手模式。
 
@@ -353,7 +363,9 @@ GET、HEAD 按读放行。使用 GET 改数据的站点应留在名单外。
 ### 其余的边界
 
 - **飞书网页不特殊对待**：飞书域名和别的站点一样，本人加进名单才会被碰，读放行，写请求按上面的规则判定。名单里有飞书域名时，助手能在飞书网页上以本人的登录做写操作（包括网页版里发消息）。根目录 `AGENTS.md`「渠道」列出了这项例外。想让飞书域名下的写请求每次都问，加一条主机是飞书域名、标了“在场也要问”的审批规则即可。
-- **交回前遮盖**：响应和页面内容在扩展里按录制的规则遮一遍再交给 omem，cookie、令牌不出浏览器。
+- **交回前遮盖**：写请求的地址、页面地址和正文先按录制规则遮盖，再发 judge。扩展内的原 URL 只用于关联实际网络事件，不交给 omem。`requestId` 标识原请求，复判沿用它；不同请求的敏感内容即使遮成一样，也分别审批。
+- **字段规则**：`redactedBodyPaths` 列出已遮盖的 JSON 路径，遮盖父对象也影响其子路径。规则要匹配的值被遮盖时，转为单次批准，`remember:false`；其余字段照常匹配。正文截断仍沿用原拒绝语义。响应和页面内容由通用结果边界再次遮盖。页面正文和提取值复用录制的敏感键判定，pwd、ticket、credential 和回跳字段同样遮盖；browser_fetch 响应仍按 JSON、表单或整段不透明正文处理。
+- **审批和记录**：pending 增加遮盖后的 `body`（最多 4,000 字符）、`reason` 和 boolean `remember`。记录增加 `reason`、`rule`、`skill`；原有判定 reason 的语义保持不变，记录按技能字段显示技能依据。
 - **留痕**：每次借用写 `audit_events`（哪次运行、哪个浏览器、方法、主机、路径、判定），「操作」页留最近的记录。
 
 通道只认本人的令牌。有多台在线浏览器时，优先取提问来源；其他情况由助手从 browser_tabs 的结果指定 browserId。

@@ -1,3 +1,4 @@
+import { bridgeHttpCommands } from "./bridge-http-command.ts";
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
 import { replayBridgeCommands } from "./bridge-replay-command.ts";
 import { realReplayCommands } from "./bridge-replay-real-command.ts";
@@ -141,17 +142,22 @@ interface PanelHarnessRequest {
   responseBody?: string;
 }
 
-export const browserCommands = {
+export const bridgeCommands = {
   ...replayBridgeCommands,
   ...realReplayCommands,
   ...bridgeBrowserCommands,
   ...bridgeSafetyCommands,
   ...bridgeObserverCommands,
+  ...bridgeHttpCommands,
   ...bridgeDocumentCommands,
   ...bridgeRedirectCommands,
   ...bridgeXhrCommands,
   ...bridgeInitializeCommands,
   ...realBridgeCommands,
+};
+
+export const browserCommands = {
+  ...bridgeCommands,
   runDiagnosticBufferScenario,
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,

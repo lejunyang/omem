@@ -27,6 +27,7 @@ describe("默认不用 CDP", () => {
   test("面板的几条消息都不连接调试器，Mock 由页面钩子改写 fetch 和 XHR", async () => {
     const result = await commands.runNoCdpScenario(window.location.origin);
     expect(result).toMatchObject({
+      unavailableMockStatus: 404,
       mode: "off",
       attachedAfterPanelCalls: 0,
       observerMode: "hook",

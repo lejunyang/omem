@@ -153,3 +153,13 @@ test("仅观察模式没有文档握手也不干预手动写请求；升级只�
   doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), documentId: "real-document" }) }));
   await waiting; expect(ready).toBe(true);
 });
+
+test("登记之前的内部错误也带任务 epoch 回传，手动请求不报任务失败", () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc);
+  const gate = createHookGate(); const failures: unknown[] = [];
+  doc.addEventListener("omem:gate-failure", e => failures.push(JSON.parse((e as CustomEvent).detail)));
+  gate.failure(new Error("正文读取失败")); expect(failures).toEqual([]);
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), active: true, epoch: "task" }) }));
+  gate.failure(new Error("正文读取失败"));
+  expect(failures).toEqual([{ epoch: "task", error: expect.stringContaining("正文读取失败") }]);
+});

@@ -1,3 +1,4 @@
+import { waitCondition } from "./wait-condition.ts";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import type { BrowserCommand } from "vitest/node";
@@ -47,7 +48,7 @@ const runRealReplay: BrowserCommand<[], void> = async ctx => {
       "omem.connection.active": "real-replay", "omem.assistant.sites": ["shop.example.test"], "omem.cdpMode": "off" }), { url: app.baseUrl, token });
     await page.goto(siteOrigin + "/page");
     await page.locator("#pending").evaluate(el => el.setAttribute("onclick", `const n=window.writes.length;window.write('pending').then(()=>{if(window.writes.length>n){const p=document.createElement('p');p.id='saved';p.textContent='保存完成';document.body.append(p)}})`));
-    await ext.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" }))?.state?.connected);
+    await waitCondition(() => ext.evaluate(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" }))?.state?.connected));
     const { browser, presence } = (await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }))).state;
     assert.equal(presence.present, false);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
