@@ -828,6 +828,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           const result = await Promise.race([asked, failed]).catch((e) => { throw promptError(e); });
           if (signal?.aborted) throw new Error("CANCELLED");
+          // The agent ended the turn as cancelled without omem asking (it got a stop signal: a restart of omem
+          // stops its children too): no answer. Failing keeps the run for the next omem while it stops (runs.ts).
+          if (result.stopReason === "cancelled") throw new Error("Agent 没做完就结束了这一轮（cancelled）");
           const last = segments.at(-1)!.trim();
           if (STREAM_QUOTA_NOTICE.test(last)) throw agentRunError(last, "quota");
           const codexError = codexErrorReply(last);
