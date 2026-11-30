@@ -24,6 +24,8 @@ type Key = Pick<Pending, "backend_key" | "session_id">;
 type Emit = (e: AgentEvent) => void;
 /** How long the sessions of work handed to agents are kept after the last run in it. */
 const RETAIN_IDLE_MS = 2 * 86400_000;
+/** How long a kept session no rule below claims stays after the last run in it. */
+const UNCLAIMED_IDLE_MS = 7 * 86400_000;
 /** Keep exhausted rows for the owner to inspect and requeue. */
 const GIVE_UP_AFTER = 12;
 const retryDelay = (attempts: number) => Math.min(60_000 * 2 ** attempts, 6 * 3600_000);
@@ -322,6 +324,30 @@ function releaseRetainedSessions(app: App) {
     if (!workId || working.has(workId) || activeElsewhere(app, p) || resumeIds.has(p.session_id) || (p.run_id && resumeRuns.has(p.run_id))) continue;
     const last = one<{ at: string | null }>(app.db, "select max(coalesce(finished_at, created_at)) at from runs where json_extract(input, '$.agentWorkId') = ?", workId)?.at;
     if (last && last >= weekAgo) continue;
+    update(app, p, "ready = 1, retry_at = ?", now());
+  }
+  // A long task's supervisor keeps one session (supervisor.ts `state.session`) while the task can
+  // still run; a paused, ended or done task, or a turn that broke off before saving it, lets it go.
+  const supervising = new Set(all<{ id: string }>(app.db,
+    "select json_extract(state,'$.session.id') id from long_tasks where status in ('draft','active') and json_extract(state,'$.session.id') is not null").map(r => r.id));
+  const supervised = all<Pending>(app.db, `select s.* from session_cleanup s join runs r on r.id=s.run_id
+     where s.ready=-1 and r.kind='supervise' and r.status not in ('queued','running')`);
+  for (const p of supervised) {
+    if (supervising.has(p.session_id) || activeElsewhere(app, p) || resumeIds.has(p.session_id)) continue;
+    update(app, p, "ready = 1, retry_at = ?", now());
+  }
+  // Every other kept session (a kind of run without a rule above, a private-chat command, a meeting…)
+  // goes after a week without a run in it. The rules above are by what the session is for, not by
+  // backend; a later turn that wanted it starts a new session (acp.ts falls back when resume fails).
+  const stale = all<Pending & { lane: string | null }>(app.db,
+    `select s.*, r.lane from session_cleanup s join runs r on r.id=s.run_id
+     where s.ready=-1 and r.status not in ('queued','running') and coalesce(r.finished_at, r.created_at) < ?
+       and r.kind not in ('ask','code','review','supervise')
+       and not (r.kind='agent' and (json_extract(r.input,'$.agentWorkId') is not null or json_type(r.input,'$.secondLookOf')='text'))`,
+    new Date(Date.now() - UNCLAIMED_IDLE_MS).toISOString());
+  for (const p of stale) {
+    if (activeElsewhere(app, p) || resumeIds.has(p.session_id) || (p.lane && lanes.has(p.lane))) continue;
+    if (p.run_id && (resumeRuns.has(p.run_id) || followedRuns.has(p.run_id))) continue;
     update(app, p, "ready = 1, retry_at = ?", now());
   }
 }
