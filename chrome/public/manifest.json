@@ -4,10 +4,10 @@
   "description": "omem 的浏览器扩展：DevTools 里的网络面板和 Mock、设备模拟、用户状态，在页面上选内容发给 omem，把操作录给助手。默认不连接调试接口。",
   "version": "0.1.0",
   "icons": {
-    "16": "icons/icon-inactive-16.png",
-    "32": "icons/icon-inactive-32.png",
-    "48": "icons/icon-inactive-48.png",
-    "128": "icons/icon-inactive-128.png"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-store-128.png"
   },
   "devtools_page": "devtools.html",
   "options_page": "options.html",
@@ -15,10 +15,10 @@
     "default_title": "omem 助手",
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon-inactive-16.png",
-      "32": "icons/icon-inactive-32.png",
-      "48": "icons/icon-inactive-48.png",
-      "128": "icons/icon-inactive-128.png"
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
     }
   },
   "background": {

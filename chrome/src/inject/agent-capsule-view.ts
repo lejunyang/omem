@@ -1,7 +1,8 @@
+import { brandSvg } from "../shared/brand";
 import { createOverlay, esc, icon, isTrustedClick, type Overlay } from "./overlay-kit";
 
 // 页面顶部的“助手在操作”胶囊（设计稿 overlay-agent，设计说明第 5 节）：
-// “● omem 助手 正在这个标签页里操作 · 第 3 / 5 步 · 暂停 · 停下”；等批准、等登录时写明在等什么。
+// “[标志] omem 助手 ● 正在这个标签页里操作 · 第 3 / 5 步 · 暂停 · 停下”；等批准、等登录时写明在等什么。
 // 只画，不知道任务从哪来：内容脚本 inject/agent-capsule.ts 收后台的状态调 render，浮层演示页（?agent=1）也用它看样子。
 // 整个胶囊 data-capture="hide"：「选择」、录制、助手自己的截图都不带它；宿主 omem-agent-capsule，录制不把点在上面的当操作。
 // 按钮只认本人真的点（isTrustedClick），网页用脚本点不动。
@@ -20,7 +21,7 @@ export type CapsuleAction = "pause" | "resume" | "stop";
 export const AGENT_CAPSULE_CSS = `
 .capsule {
   left: 50%; top: 10px; transform: translateX(-50%); max-width: calc(100vw - 24px);
-  pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 4px 5px 4px 12px;
+  pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 4px 5px 4px 6px;
   border-radius: 999px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg);
   font-size: 12.5px; white-space: nowrap;
 }
@@ -28,7 +29,8 @@ export const AGENT_CAPSULE_CSS = `
 .capsule .dot.accent { box-shadow: 0 0 0 3px var(--accent-soft); }
 .capsule .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .capsule .dot.paused { background: var(--muted); }
-.capsule .who { font-weight: 650; flex: none; }
+.capsule .brand { width: 18px; height: 18px; }
+.capsule .who { font-weight: 650; flex: none; margin-right: 2px; }
 .capsule .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
 .capsule .btn { border-radius: 999px; }
 `;
@@ -63,7 +65,8 @@ export function renderCapsule(overlay: Overlay, view: CapsuleView | null, onActi
   const toggle = view.phase === "paused" || view.phase === "login"
     ? `<button type="button" class="btn xs" data-action="resume">${icon("play", "xs")}继续</button>`
     : `<button type="button" class="btn xs" data-action="pause">${icon("pause", "xs")}暂停</button>`;
-  bar.innerHTML = `<span class="dot ${dot}"></span><span class="who">omem 助手</span><span class="what">${esc(capsuleText(view))}</span>${toggle}<button type="button" class="btn xs danger" data-action="stop">停下</button>`;
+  // 标志放最前（认出这是 omem 的），状态点挨着说明那一句（点的颜色说的是“在做 / 暂停 / 等你”）
+  bar.innerHTML = `${brandSvg(18)}<span class="who">omem 助手</span><span class="dot ${dot}"></span><span class="what">${esc(capsuleText(view))}</span>${toggle}<button type="button" class="btn xs danger" data-action="stop">停下</button>`;
   bar.addEventListener("click", (event) => {
     const action = (event.target as Element | null)?.closest?.("button")?.getAttribute("data-action") as CapsuleAction | null;
     if (action && isTrustedClick(event)) onAction(action);

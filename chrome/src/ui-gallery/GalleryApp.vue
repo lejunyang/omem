@@ -5,6 +5,7 @@ import {
   confirmDialog,
   promptDialog,
   UiBadge,
+  UiBrand,
   UiButton,
   UiButtonGroup,
   UiCheckbox,
@@ -137,7 +138,7 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
 <template>
   <div class="gallery">
     <header class="gallery-head">
-      <span class="side-brand">o</span>
+      <UiBrand class="side-brand" :size="22" />
       <div class="ui-grow">
         <h1>扩展的组件</h1>
         <p class="ui-muted">和 omem 网页同一套 token；扩展默认用 30px 一档，紧凑处 26 / 22px。演示数据是虚构的。</p>
@@ -244,6 +245,13 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
           ]"
           aria-label="开关"
         />
+      </section>
+
+      <section class="gallery-box">
+        <h2>标志 <small>UiBrand</small></h2>
+        <div class="gallery-row gallery-wrap" data-testid="gallery-brand">
+          <UiBrand :size="16" /><UiBrand :size="20" /><UiBrand :size="22" /><UiBrand :size="26" /><UiBrand :size="28" /><UiBrand :size="48" label="omem" />
+        </div>
       </section>
 
       <section class="gallery-box">
