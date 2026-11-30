@@ -2740,6 +2740,87 @@ export const migrations: readonly string[] = [
    );
    create index conversation_sessions_session on conversation_sessions(agent_session);
    create index conversation_sessions_person on conversation_sessions(person);`,
+  // The evaluation set (src/evals, docs/v2/evals.md): questions kept as cases, each with a stable id,
+  // its frozen evidence and tool recordings under <home>/evals/<id>/; an evaluation runs a set of
+  // cases under one or more configurations side by side and keeps each answer's score.
+  `create table eval_cases (
+     id text primary key,                      -- ec…: stable, what results and exports refer to
+     kind text not null default 'ask',         -- ask: the owner asked the assistant (other shapes later)
+     status text not null default 'active',    -- active | stale (drifted several evaluations in a row) | retired (an auto-collected one aged out) | deleted
+     user_id text not null default 'owner',
+     space_id text not null,
+     title text not null,
+     question text not null,
+     context text not null default '',         -- the conversation before the question
+     as_of text not null,                      -- when it was asked: what a re-run is cut to
+     base_run_id text,                         -- the run it was collected from
+     replay_id text,
+     evolution_id text,
+     original text not null default '{}',      -- the original answer, its AI, the owner's reaction
+     reference text not null default '',       -- the reference answer (may be empty)
+     reference_from text,                      -- owner | correction | reply
+     rubric text not null default '[]',        -- [{id, text}]: the points an answer is scored on
+     tags text not null default '[]',
+     added_by text not null,                   -- owner | assistant
+     signal text,                              -- why the assistant picked it (negative | correction)
+     complete integer not null default 1,
+     missing text not null default '[]',       -- what could not be frozen, in words
+     materials text not null default '{}',     -- an index of what was frozen (files hold the content)
+     drift_streak integer not null default 0,
+     pinned integer not null default 0,        -- the owner keeps it whatever its drift
+     created_at text not null,
+     updated_at text not null
+   );
+   create unique index eval_cases_run on eval_cases(base_run_id) where base_run_id is not null and status != 'deleted';
+   create index eval_cases_status on eval_cases(user_id, status, created_at);
+   create table eval_runs (
+     id text primary key,                      -- ev…
+     user_id text not null default 'owner',
+     title text not null,
+     set_spec text not null default '',        -- how the cases were chosen (default | tag:x | ids)
+     case_ids text not null default '[]',
+     configs text not null default '[]',       -- [{key, label, ai?, role?, skills?, note?}]
+     status text not null default 'queued',    -- queued | running | done | failed
+     task_run_id text,                         -- the run (kind eval) that carries it out
+     judge text not null default '{}',
+     summary text not null default '{}',
+     created_at text not null,
+     finished_at text
+   );
+   create index eval_runs_at on eval_runs(user_id, created_at);
+   create table eval_results (
+     id text primary key,
+     eval_run_id text not null,
+     case_id text not null,
+     config text not null,                     -- the configuration's key within its evaluation
+     run_id text,                              -- the arm (kind eval-arm)
+     status text not null,                     -- done | failed | skipped (drifted) | void (cited something later than the question)
+     health text not null,                     -- stable | frozen | drifted
+     health_note text not null default '',
+     answer text not null default '',
+     score real,                               -- 0..1 over the rubric points; null when there is nothing to score against
+     points text not null default '[]',        -- [{id, verdict: met | partial | missed, reason}]
+     misses text not null default '[]',        -- external calls that had no recording
+     frozen_used text not null default '[]',   -- frozen copies the arm was given
+     cost text not null default '{}',          -- {ms, peak, tools}
+     error text,
+     at text not null,
+     unique(eval_run_id, case_id, config)
+   );
+   create index eval_results_case on eval_results(case_id, at);
+   create table eval_pairs (
+     id text primary key,
+     eval_run_id text not null,
+     case_id text not null,
+     a text not null,
+     b text not null,
+     verdict text not null,                    -- a | b | tie
+     agree integer not null default 0,         -- both orders said the same
+     reason text not null default '',
+     judge text not null default '{}',
+     at text not null,
+     unique(eval_run_id, case_id, a, b)
+   );`,
 ];
 
 export type Db = DatabaseSync;

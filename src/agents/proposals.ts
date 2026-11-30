@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "./builtin-roles.ts";
-import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
+import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "./specs.ts";
 import { fileHistory } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "./behavior-changes.ts";
@@ -16,11 +16,12 @@ import { contentVersion, fingerprint, mayPropose, recordChoice } from "../items/
 export const proposalTarget = (p: { target: string; kind: string; title: string }) => `${p.target}:${p.kind}:${fingerprint(p.title)}`;
 
 /**
- * Changes proposed for a profile (agent spec or built-in role) by its review: a new prompt, a
+ * Changes proposed for a profile (agent spec or built-in role), mostly by its review: a new prompt, a
  * skill to write and attach, or settings (tools, skills). They change behaviour for every later
- * run, so prompt/settings changes wait for the owner. A skill change made by the profile's review
- * itself takes effect at once and the owner is told (applyReviewSkill: the owner's standing
- * word for reviews); one proposed elsewhere waits, and may also be adopted by replay.
+ * run, so prompt/settings changes wait for the owner. A skill change takes effect at once and the
+ * owner is told (applyReviewSkill: the owner's standing word for what agents learn). The skill
+ * proposals that wait are whole new texts for a skill the owner wrote or edited by hand; the nightly
+ * replay tries those out and shows what it found, the owner decides.
  */
 export const proposalContent = {
   prompt: z.object({ prompt: z.string().trim().min(1).max(12000) }),
@@ -64,22 +65,29 @@ export function applyProposal(app: App, id: string, by = "owner") {
   const p = one<Row>(app.db, "select id, target, kind, body, status from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
-  const content = JSON.parse(p.body);
-  const role = isBuiltinRole(p.target);
-  if (p.kind === "prompt") {
+  applyProposalContent(app, p.target, p.kind, JSON.parse(p.body), p.id);
+  run(app.db, "update profile_proposals set status = 'applied', resolved_at = ?, resolved_by = ? where id = ?", now(), by, id);
+  return { ok: true };
+}
+
+/** Put a proposal's content into use on its profile: as it was proposed, or the version of it the owner asked for (evolution.ts reviseProposal). */
+export function applyProposalContent(app: App, target: string, kind: ProposalKind, content: unknown, adopted?: string) {
+  const role = isBuiltinRole(target);
+  if (kind === "prompt") {
     const { prompt } = proposalContent.prompt.parse(content);
     if (role) {
-      const text = customizeRole(app, p.target);
+      const text = customizeRole(app, target);
       const head = /^---\n[\s\S]*?\n---\n/.exec(text)![0];
-      saveRoleOverride(app, p.target, `${head}\n${prompt.trim()}\n`);
-    } else saveAgentSpec(app, { name: p.target, prompt }, "user");
-  } else if (p.kind === "skill") {
+      saveRoleOverride(app, target, `${head}\n${prompt.trim()}\n`);
+    } else saveAgentSpec(app, { name: target, prompt }, "user");
+  } else if (kind === "skill") {
     const s = proposalContent.skill.parse(content);
-    saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active" }, "user");
-    attachSkills(app, p.target, [s.name], []);
+    // The commit says it was adopted: the owner agreed to this text, they did not write it (specs.ts skillWriter).
+    saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active", ...(adopted ? { adopted } : {}) }, "user");
+    attachSkills(app, target, [s.name], []);
   } else {
     const s = proposalContent.settings.parse(content);
-    attachSkills(app, p.target, s.add_skills, s.remove_skills);
+    attachSkills(app, target, s.add_skills, s.remove_skills);
     if (s.add_tools.length || s.remove_tools.length) {
       const edit = (tools: string[]) => {
         // Adding a tool the list leaves out of a group takes that exclusion away (it would win over the name).
@@ -88,16 +96,14 @@ export function applyProposal(app: App, id: string, by = "owner") {
         const still = new Set(expandTools(next));
         return [...next, ...s.remove_tools.filter((t) => still.has(t)).map((t) => `-${t}`)];
       };
-      if (role) updateRoleMeta(app, p.target, (m) => ({ ...m, tools: edit(m.tools) }), "user");
+      if (role) updateRoleMeta(app, target, (m) => ({ ...m, tools: edit(m.tools) }), "user");
       else {
         // A profile that lists no tools runs with the default read tools: the change starts from those, not from nothing.
-        const own = findAgentSpec(app, p.target)!.tools;
-        saveAgentSpec(app, { name: p.target, tools: edit(own.length ? own : DEFAULT_SPEC_TOOLS) }, "user");
+        const own = findAgentSpec(app, target)!.tools;
+        saveAgentSpec(app, { name: target, tools: edit(own.length ? own : DEFAULT_SPEC_TOOLS) }, "user");
       }
     }
   }
-  run(app.db, "update profile_proposals set status = 'applied', resolved_at = ?, resolved_by = ? where id = ?", now(), by, id);
-  return { ok: true };
 }
 
 export function rejectProposal(app: App, id: string, by = "owner") {
@@ -126,6 +132,9 @@ export function applyReviewSkill(ctx: Actor, input: { target: string; title: str
   const s = proposalContent.skill.parse(input.content);
   const said = mayPropose(app, OWNER, "profile", proposalTarget({ ...input, kind: "skill" }), contentVersion(JSON.stringify(s)));
   if (!said.ok) throw new HttpError(409, `${said.why}：同样的改动不再做，内容变了才可以`);
+  // Taken back from its notice, whoever had made it (behavior-changes.ts).
+  const taken = mayPropose(app, OWNER, "skill", s.name, contentVersion(s.body.trim()));
+  if (!taken.ok) throw new HttpError(409, `本人 ${taken.at.slice(0, 10)} 撤回过技能 ${s.name} 的这类改动：一个月内不再做同样的`);
   const prev = findSkill(app, s.name);
   // Switched off by the owner: a review does not rewrite it back into use.
   if (prev && skillHeld(app, s.name)) throw new HttpError(409, `本人停用了技能 ${s.name}，复盘不改它`);
@@ -161,6 +170,20 @@ export function applyReviewSkill(ctx: Actor, input: { target: string; title: str
   if (!askId && mountNote) askId = noteBehavior(ctx, { kind: isBuiltinRole(mountNote.profile) ? "role" : "agent", id: mountNote.profile }, mountNote.profile, mountNote.before,
     { change_effect: `「${mountNote.profile}」以后可以用技能「${s.name}」。`, change_reason: input.why }, [], { reviews: refs, quiet: opts.quiet });
   return { id, askId: askId ?? null, name: s.name, created: !prev, mounted: refs.filter((r) => r.mounted).map((r) => r.target), waits: null as string | null };
+}
+
+/**
+ * A whole new text for a skill whose text is the owner's own hand, from a run that was not acting on
+ * the owner's word (save_skill in a nightly tidy-up, a rule's handling): kept as the one proposal
+ * waiting for that skill and profile, which a later such write refines. Adopted, it is mounted on `target`.
+ */
+export function holdSkillForOwner(app: App, input: { target: string; name: string; description: string; body: string; effect?: string; why?: string; runId: string | null }) {
+  const title = truncate((input.effect?.trim() || input.description).replace(/\s+/g, " ").trim(), 160);
+  const same = one<{ id: string; title: string }>(app.db, `select id, title from profile_proposals where status = 'pending' and kind = 'skill' and target = ? and json_extract(body, '$.name') = ? and instr(reason, ?) = 1 order by created_at desc limit 1`, input.target, input.name, OWNER_EDITED);
+  const id = createProposal(app, { target: input.target, kind: "skill", title: same?.title ?? title, reason: [OWNER_EDITED, input.why?.trim()].filter(Boolean).join("\n\n"),
+    content: { name: input.name, description: input.description, body: input.body }, runId: input.runId });
+  if (same && same.title !== title) run(app.db, "update profile_proposals set title = ? where id = ?", title, id);
+  return id;
 }
 
 /** The owner took a review's change back from its notice: the proposals behind it count as declined (the same text is not made again), and what it mounted comes off. */
@@ -225,6 +248,57 @@ export function adoptPendingReviewSkills(app: App) {
   return { applied: done.length, left: left.length };
 }
 
+const DRAFTS_KEY = "draft_skills_direct_at";
+/** A long list in a notice: the first dozen lines, the rest counted. */
+const some = (lines: string[], n = 12) => [...lines.slice(0, n), ...(lines.length > n ? [`- 另有 ${lines.length - n} 个`] : [])].join("\n");
+/** The run that wrote a draft: the one its notice names, else the nightly tidy-up that was running when its text was committed. */
+function draftRun(app: App, name: string) {
+  const noted = one<{ run: string | null }>(app.db, `select json_extract(context,'$.change.runIds[0]') run from asks where json_extract(context,'$.handler') = 'behavior-change' and json_extract(context,'$.changeKey') = ?
+    order by created_at desc limit 1`, `skill:${name}`)?.run;
+  if (noted && one(app.db, "select 1 from runs where id = ?", noted)) return noted;
+  const wrote = fileHistory(app.libraryDir, `_skills/${name}/SKILL.md`, 20).find((c) => c.message.startsWith("agent: "));
+  const at = wrote ? new Date(Date.parse(wrote.at)).toISOString() : null;
+  return at ? one<{ id: string }>(app.db, "select id from runs where kind = 'dream' and started_at <= ? and coalesce(finished_at, ?) >= ? order by started_at desc limit 1", at, at, at)?.id ?? null : null;
+}
+/**
+ * Once, at the first start with agents' skills taking effect when saved: the drafts agents wrote
+ * before (a nightly tidy-up's, the assistant's in a conversation), which waited for two replay wins
+ * or `/approve`, are switched on, and one notice lists them. Each is a change of the run that wrote
+ * it (when that is known), so it is marked as the assistant's and can be taken back. Left as they
+ * are: a draft the owner switched off, one whose text is the owner's own hand, one omem or a plugin
+ * put there (its source decides), one nobody can say who wrote.
+ */
+export function adoptDraftSkills(app: App) {
+  if (one(app.db, "select 1 from kv where key = ?", DRAFTS_KEY)) return null;
+  const done: string[] = [], left: string[] = [];
+  for (const s of listSkills(app, { includeDrafts: true })) {
+    if (s.status !== "draft" || skillHeld(app, s.name)) continue;
+    const line = (text: string) => `- 技能「${s.name}」：${truncate(text.replace(/\s+/g, " ").trim(), 120)}`;
+    try {
+      const writer = skillWriter(app, s.name);
+      if (writer !== "agent") { left.push(line(writer === "owner" ? "正文是你自己写或改过的" : writer === "seed" ? "是插件或内置带来的草稿，启用与否跟着它的来源" : "看不出是谁写的")); continue; }
+      const ctx = { app, runId: draftRun(app, s.name), actor: "agent" as const };
+      const skill = { kind: "skill", id: s.name } as const;
+      const before = beforeBehavior(ctx, skill);
+      setSkillStatus(app, s.name, "active", "agent");
+      noteBehavior(ctx, skill, s.name, before, { change_effect: `开始用了：${s.description}`, change_reason: "提炼出来以后一直是草稿，现在助手自己提炼的技能直接生效" }, [], { quiet: true });
+      done.push(line(ctx.runId ? s.description : `${s.description}（查不到是哪一轮写的，这一个不想要就在技能页停用）`));
+    } catch (e) {
+      left.push(line(e instanceof HttpError ? e.message : "没能启用"));
+    }
+  }
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", DRAFTS_KEY, now());
+  if (done.length || left.length) notify(app, {
+    title: done.length ? `${done.length} 个技能草稿已经启用` : `${left.length} 个技能草稿没有自动启用`,
+    body: [
+      ...(done.length ? [`助手以前提炼的技能先当草稿，要等夜间回放两胜或你批准才用。现在改成保存后直接生效、事后告诉你，存量的 ${done.length} 个草稿这次一起启用了：`, some(done), `哪个不想要，${UNDO_DAYS} 天内在「进化」页撤回，之后也可以在技能页停用。`] : []),
+      ...(left.length ? [`没有动、还是草稿的 ${left.length} 个，要用就在技能页点“启用”：`, some(left)] : []),
+    ].join("\n\n"),
+    urgency: "later", link: "#/evolution",
+  });
+  return { applied: done.length, left: left.length };
+}
+
 /** Attach / detach skills on a spec or a built-in role. */
 export function attachSkills(app: App, target: string, add: string[], remove: string[], actor: "user" | "agent" = "user") {
   if (!add.length && !remove.length) return;
@@ -284,7 +358,7 @@ export async function expireProposals(app: App, at = Date.now()) {
         ...due.slice(0, 12).map((d) => `- ${d.target} · ${label[d.kind] ?? d.kind}：${d.title}（${expiresOn(d.created_at)} 过期）`),
         ...(due.length > 12 ? [`- 另有 ${due.length - 12} 条`] : []),
         "",
-        "要用的在 Agent 页采纳；不处理的到期自动过期，之后的复盘还可能再提。",
+        "要用的在「进化」页采纳；不处理的到期自动过期，之后的复盘还可能再提。",
       ].join("\n"),
       link: `#/agents?tab=agents&${targets.length === 1 ? `${isBuiltinRole(targets[0]) ? "role" : "name"}=${encodeURIComponent(targets[0])}` : ""}`,
       urgency: "later",

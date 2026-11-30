@@ -231,7 +231,10 @@ export function renderMessages(msgs: ThreadMessage[], app?: App) {
       const quote = q?.text
         ? `\n（引用回复${q.sender ? ` ${q.sender}` : ""} 的消息，本人这句话针对的是它：${q.text}）`
         : "";
-      return `${who}（${stamp(m.createdAt)}，msg:${m.id}）：${text}${quote}${attachmentText(app, m.meta.attachments)}${ctx}`;
+      // 接着改: the entry of 进化 the owner opened this conversation from (agents/evolution.ts reviseNote), as material.
+      const evo = (m.meta.evolution ?? null) as { note?: string } | null;
+      const evolution = evo?.note ? `\n（${evo.note}）` : "";
+      return `${who}（${stamp(m.createdAt)}，msg:${m.id}）：${text}${quote}${evolution}${attachmentText(app, m.meta.attachments)}${ctx}`;
     })
     .join("\n\n");
 }

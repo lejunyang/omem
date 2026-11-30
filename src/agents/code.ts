@@ -20,7 +20,7 @@ import type { CodeSyncConflict } from "./code-chain.ts";
 import { codeQuestionAnswers } from "./code-questions.ts";
 import { lapseWorkAsks } from "./ask-expiry.ts";
 import { businessOf, childSpaces, findSpace, getSpace, type Space } from "../core/spaces.ts";
-import { HttpError, stripAnsi, truncate } from "../core/util.ts";
+import { HttpError, localStamp, stripAnsi, truncate } from "../core/util.ts";
 import { resolveRunProfile, runRole } from "./runner.ts";
 import type { ReviewEstimate, ReviewMetrics, ReviewPlan } from "./review.ts";
 import { addRunEvent, getRun, ResumeRunAt, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
@@ -650,8 +650,17 @@ ${input.task}
   } catch (error) {
     if (activeBranchSync(app, rootRunId)?.stopped) return pauseBranchSync();
     if (!ctx.signal.aborted && !(error instanceof ResumeRunAt) && error instanceof Error && error.message !== "CANCELLED") {
+      const stops = await import("./code-stops.ts");
+      // A spent quota, by the owner's setting: the round goes back to the queue until it resets and goes
+      // on from here by itself (as after a restart), a few times in a row at most.
+      const plan = stops.quotaPlan(app, getRun(app, run.id), error);
       // Why, in a sentence, with the other delegations the same cause stopped (code-stops.ts); the backend's own words stay on the run page.
-      (await import("./code-stops.ts")).notifyCodeStop(app, run, error, owner);
+      stops.notifyCodeStop(app, run, error, owner, plan);
+      if (plan && "wait" in plan) {
+        ctx.output({ quotaWait: plan.wait });
+        ctx.event("status", { phase: "coder", text: `AI 额度用完，这一轮先停着，${localStamp(plan.wait.until, app.config.timezone, { short: true })} 再接着做（第 ${plan.wait.tries} 次等；工作区和已提交的改动都留着）` });
+        throw new ResumeRunAt(Date.parse(plan.wait.until));
+      }
     }
     throw error;
   }
@@ -777,7 +786,27 @@ ${input.task}
   async function code() {
     if (!run.output.coderStartedAt) ctx.output({ coderStartedAt: new Date().toISOString() });
     const prior = priorCodingRun(app, run, rootRunId, (input as { resumeSessionId?: string }).resumeSessionId);
-    const interrupted = !!run.input.restarted || !!retried;
+    // Back from waiting for a spent quota (code-stops.ts quotaPlan): the round goes on like one a restart cut off.
+    let waited = !!run.output.quotaWait;
+    const interrupted = !!run.input.restarted || !!retried || waited;
+    const goingAgain = async () => {
+      if (!waited) return;
+      waited = false;
+      ctx.output({ quotaWait: null });
+      (await import("./code-stops.ts")).noteCodeResumed(app, run, owner);
+    };
+    /** A weaker model took the round over for a spent quota (runner.ts `quotaSwitch`): said once per model. */
+    const switchedTo = new Set<string>();
+    const onCoderEvent = (e: import("./types.ts").AgentEvent) => {
+      ctx.event(e.type, { ...e, phase: "coder" });
+      // Its first tool call: the model is working, so the quota is back.
+      if (e.type === "tool" && waited) void goingAgain().catch(() => {});
+      const to = e.type === "status" && e.failover?.belowFloor ? String(e.failover.to ?? "") : "";
+      if (to && !switchedTo.has(to)) {
+        switchedTo.add(to);
+        void import("./code-stops.ts").then((m) => m.noteCodeSwitched(app, run, owner, to)).catch((error) => console.warn(`[omem] 换模型接着编码的记录没写上：${(error as Error).message}`));
+      }
+    };
     const attempt = codingAttemptOf(run) ?? (retried ? codingAttemptOf(retried) : undefined);
     const resumed = (input as { restarted?: { sessionId?: string; profileId?: string } }).restarted;
     let resumeCoder = attempt?.sessionId ?? resumed?.sessionId ?? (input as { resumeSessionId?: string }).resumeSessionId;
@@ -818,11 +847,12 @@ ${input.task}
       worktreeAccess: "commit",
       signal: ctx.signal,
       resumeSessionId,
-      codingRecovery: { resumeAI: ai, freshTask: () => withAnswers(withLessons(recoveryTask())), onSession: value => ctx.output({ coderAttempt: value }) },
+      codingRecovery: { resumeAI: ai, freshTask: () => withAnswers(withLessons(recoveryTask())), onSession: value => ctx.output({ coderAttempt: value }), quotaSwitch: app.config.agents.autoAdvance.codeOnQuota === "switch" },
       persistSession: true,
       artifacts: true,
-      onEvent: (e) => ctx.event(e.type, { ...e, phase: "coder" }),
+      onEvent: onCoderEvent,
       });
+      await goingAgain();
       ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
       return result;
     };

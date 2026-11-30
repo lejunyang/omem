@@ -51,6 +51,8 @@ const routes: RouteRecordRaw[] = [
   // /remote/<会话> shows that session alone, filling the page (App.vue renders it without the app frame).
   view("/remote/:id?", () => import("./views/Remote.vue"), "/remote"),
   view("/agents", () => import("./views/Agents.vue")),
+  // 进化 (views/Evolution.vue): the assistant's changes to how it works, and the evaluation sets.
+  view("/evolution", () => import("./views/Evolution.vue")),
   view("/rules/archive", () => import("./views/ArchiveRules.vue"), "/rules/archive"),
   view("/rules/probes", () => import("./views/Probes.vue"), "/rules/probes"),
   { path: "/rules/tasks", redirect: (to) => ({ path: "/rules", query: to.query }) },
@@ -78,12 +80,19 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 });
 
+// 进化 was a tab of the Agent page: its old address, in notifications and links kept from before, goes to the page.
+router.beforeEach((to) => {
+  if (to.path !== "/agents" || to.query.tab !== "evolution") return true;
+  const { tab: _tab, ...rest } = to.query;
+  return { path: "/evolution", query: rest, replace: true };
+});
+
 setNavigation((to) => void router.isReady().then(() => router.replace(to)));
 
 // After the first view has settled, pull every other chunk at idle; a share link or a login page
 // (opened by someone who may never see the app) does not.
 const BARE_START = /^\/(share\/|login|cli-login)/;
-router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
+router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
 
 // After the service is updated, chunks the open page knows by their old names are gone. Opening a
 // view that needs one reloads once (the new index points at the new chunks); a part of a page that

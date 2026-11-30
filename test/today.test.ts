@@ -249,7 +249,7 @@ describe("今天：复盘提的改动", () => {
     proposal(app, "回答前先查事项", "prompt");
     for (const i of [0, 1, 2]) proposedMetric(app, `退款失败数 ${i}`);
     const t = (await buildToday(app))!;
-    expect(t.question).toMatch(/复盘新提了 4 条改动，\[有空再看\]\([^)]*#\/agents\?tab=agents\)/);
+    expect(t.question).toMatch(/复盘新提了 4 条改动，\[有空再看\]\([^)]*#\/evolution\)/);
     expect(t.fields.some((f) => f.id.startsWith("a_") || f.id.startsWith("m_"))).toBe(false);
     expect(t.question).not.toContain("退款失败数");
     // The next mornings they are not mentioned again, until one is about to lapse.

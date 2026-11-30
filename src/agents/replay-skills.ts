@@ -7,28 +7,25 @@ import { json } from "../core/util.ts";
 import { similarity } from "../memory/quality.ts";
 import { embedQuery } from "../search/embeddings.ts";
 import { applyProposal, rejectProposal, proposalContent } from "./proposals.ts";
-import { loadRole } from "./runner.ts";
-import { findSkill, listAgentSpecs, listSkills, setSkillStatus, skillEditedByOwner, skillHeld } from "./specs.ts";
+import { findSkill, listAgentSpecs, skillEditedByOwner, skillHeld } from "./specs.ts";
 
 export type SkillCandidate = { id: string; name: string; description: string; text: string; owners: string[] };
 
+/**
+ * What K1 tries out: the skill proposals that wait for the owner (a whole new text for a skill whose
+ * text is the owner's own hand, or one from before skills took effect when saved). A skill an agent
+ * saves is in use at once, so there are no drafts to try; a draft is a skill somebody switched off.
+ */
 export function skillCandidates(app: App): SkillCandidate[] {
-  const profiles = listAgentSpecs(app, { includeDrafts: true });
-  const mounts = profiles.map((s) => ({ name: s.name, skills: s.skills }));
-  for (const name of roleNames) mounts.push({ name, skills: loadRole(name, app).skills });
-  // Not a draft the owner turned off themselves, nor one a replay already turned on once: trying those
-  // again would undo the owner's decision the next time it wins.
-  const drafts = listSkills(app, { includeDrafts: true }).filter((s) => s.status === "draft" && !skillHeld(app, s.name) && !skillDisplayTally(app, s.name).adopted).map((s) => ({
-    id: `skill:${s.name}`, name: s.name, description: s.description, text: s.body,
-    owners: mounts.filter((m) => m.skills.includes(s.name)).map((m) => m.name),
-  }));
+  const mounts = listAgentSpecs(app, { includeDrafts: true }).map((s) => s.name);
+  mounts.push(...roleNames);
   const proposals: SkillCandidate[] = [];
   for (const p of all<{ id: string; target: string; body: string }>(app.db, "select id, target, body from profile_proposals where kind = 'skill' and status = 'pending' order by created_at, id")) {
-    if (!mounts.some((m) => m.name === p.target)) continue;
+    if (!mounts.includes(p.target)) continue;
     const s = proposalContent.skill.safeParse(json(p.body, {}));
     if (s.success) proposals.push({ id: `proposal:${p.id}`, name: s.data.name, description: s.data.description, text: s.data.body, owners: [p.target] });
   }
-  return [...drafts, ...proposals];
+  return proposals;
 }
 
 export function skillTally(app: App, id: string) {
@@ -86,26 +83,28 @@ export async function fittingSkills(app: App, q: { question: string; spec: strin
   return out.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }
 
-/** Called after recording helped/hurt. State transitions make repeated application silent. */
+/**
+ * Called after recording helped/hurt. A proposal that won often enough is adopted for the owner,
+ * unless it would replace a text that is the owner's own hand: then its wins are shown and the owner
+ * decides. Two losses and no win: declined. State transitions make repeated application silent.
+ */
 export function decideSkill(app: App, id: string, replayId: string, markAdopted: () => void) {
   const candidate = skillCandidates(app).find((s) => s.id === id);
   if (!candidate) return;
   const { wins, losses } = skillTally(app, id);
   const threshold = app.config.replay.skills.adoptAfter;
   if (threshold > 0 && wins >= threshold && wins > losses) {
-    // A proposal's whole new text for a skill the owner wrote or edited: its wins are shown, the owner decides.
-    if (id.startsWith("proposal:") && findSkill(app, candidate.name) && skillEditedByOwner(app, candidate.name)) return;
+    if (findSkill(app, candidate.name) && (skillEditedByOwner(app, candidate.name) || skillHeld(app, candidate.name))) return;
     try {
-      if (id.startsWith("skill:")) setSkillStatus(app, candidate.name, "active", "agent");
-      else applyProposal(app, id.slice(9), `replay:${replayId}`);
+      applyProposal(app, id.slice(9), `replay:${replayId}`);
     } catch (e) {
       // The replay itself is done and its verdict stands: the candidate just stays waiting for the owner.
-      console.warn(`[omem] 复盘后启用技能「${candidate.name}」失败：${(e as Error).message}`);
+      console.warn(`[omem] 复盘后采纳技能提议「${candidate.name}」失败：${(e as Error).message}`);
       return;
     }
     markAdopted();
-    notify(app, { title: `技能「${candidate.name}」复盘后自动启用`, body: `技能「${candidate.name}」在 ${wins} 次复盘里让回答变好，已经启用。不想要的话在 Agent 页的技能里停用。`, urgency: "later", link: "#/agents?tab=skills" });
-  } else if (id.startsWith("proposal:") && losses >= 2 && wins === 0) {
+    notify(app, { title: `技能「${candidate.name}」的提议在回放里赢了，已经采纳`, body: `给技能「${candidate.name}」提的这一版在 ${wins} 次回放里让回答变好，已经替你采纳。不想要的话在 Agent 页的技能里改回去或停用。`, urgency: "later", link: `#/agents?tab=skills&name=${encodeURIComponent(candidate.name)}` });
+  } else if (losses >= 2 && wins === 0) {
     rejectProposal(app, id.slice(9), `replay:${replayId}`);
     run(app.db, "update profile_proposals set reason = reason || char(10) || ? where id = ?", "复盘里加上它两次都答得更差", id.slice(9));
   }

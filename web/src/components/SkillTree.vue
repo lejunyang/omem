@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from "vue";
 import Icon from "./Icon.vue";
+import { relTime } from "../store";
+import { markShort, markText, type SkillMark } from "../lib/skill-mark";
 
 /**
  * The skill groups in the list column (src/agents/agent-skills.ts): group → purpose → skill, folded.
  * The branch holding what is open on the right unfolds by itself.
  */
-type Skill = { name: string; group?: string | null; purpose?: string; enabled?: boolean };
+type Skill = { name: string; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark };
 type Group = { id: string; title: string; enabled: boolean; count: number; enabledCount: number };
 
 const props = defineProps<{ skills: Skill[]; groups: Group[]; group: string | null; purpose: string | null; skill: string | null }>();
@@ -65,6 +67,7 @@ watch(
           <template v-if="open.has(`${g.id}/${p.purpose}`)">
             <button v-for="s in p.list" :key="s.name" class="node lvl3 label" :class="{ on: skill === s.name, off: s.enabled === false }" role="treeitem" :title="s.name" @click="emit('skill', s.name)">
               <span class="ellipsis mono">{{ s.name }}</span>
+              <span v-if="s.mark" class="count" :title="markText(s.mark, relTime(s.mark.at))">{{ markShort(s.mark) }}</span>
             </button>
           </template>
         </template>

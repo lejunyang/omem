@@ -111,6 +111,10 @@ omem plugin failed-events | replay                      # 查看或重放失败�
 
 # 夜间复盘、决策评测与云端只读探测
 omem replay [list] | omem replay run [--run <id>] [--axis K1] # 查看夜间复盘结论或立即对某题回放盲评
+omem eval [list] | omem eval add --run <id>              # 评测集：看题和最近的评测；把一次问答收成一道题
+omem eval run --set default --config "" --config "ai=<后端>,<模型>" # 同一批题在几个配置下并排重答（配置还可写 role=、skill=、note=）
+omem eval show <评测id> --compare A,B                    # 逐题对照两个配置；omem eval case <题id> 看冻结的材料
+omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
 omem decision report [--days N]                         # 查看各决策场景的门槛表现与 AI 组选型完成率
 omem decision replay --scene <scene> --model <提供方>:<模型> # 用其他模型离线回放对比决策记录
 omem cloud-tools probe <后端档案>                        # 探测云端后端通过 HTTPS 调用本机只读工具的连通性

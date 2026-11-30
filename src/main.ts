@@ -1,6 +1,7 @@
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
+import "./evals/run.ts";
 import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./agents/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./agents/runs.ts";
 import { startSessionCleanup } from "./agents/session-cleanup.ts";
@@ -48,6 +49,8 @@ registerScheduleKind("profile-review", (app) => {
 });
 // Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
 registerScheduleKind("replay", (app) => void import("./agents/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`)));
+// The evaluation set's nightly collection (evals/cases.ts): no model, the questions the owner corrected or reacted badly to.
+registerScheduleKind("eval-collect", (app) => void import("./evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => console.warn(`[omem] 评测集收题失败：${(e as Error).message}`)));
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
 registerScheduleKind("outcome-review", (app) => void import("./agents/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`)));
 registerScheduleKind("rule", (app, s) => void import("./rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
@@ -202,6 +205,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       const adopted = (await import("./agents/proposals.ts")).adoptPendingReviewSkills(app);
       if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
     } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
+    // Once: the drafts agents wrote while skills still waited for a replay or `/approve` are switched on, told in one notice (agents/proposals.ts).
+    try {
+      const drafts = (await import("./agents/proposals.ts")).adoptDraftSkills(app);
+      if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
+    } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
     const { backfillPushed } = await import("./channels/notify-read.ts");
     const n = backfillPushed(app);
     if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);

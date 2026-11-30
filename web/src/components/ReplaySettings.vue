@@ -163,8 +163,8 @@ const lastText = computed(() => {
     </div>
 
     <div class="row wrap">
-      <span class="small">技能自动启用门槛</span>
-      <UiSelect :model-value="String(r.skills?.adoptAfter ?? 2)" size="sm" width="150px" aria-label="技能自动启用胜场" :options="[0, 1, 2, 3, 5].map((n) => ({ value: String(n), label: n ? `${n} 胜且胜多于负` : '只试用，不自动启用' }))" @change="(v) => save({ skills: { adoptAfter: Number(v) } })" />
+      <span class="small">技能提议自动采纳门槛</span>
+      <UiSelect :model-value="String(r.skills?.adoptAfter ?? 2)" size="sm" width="150px" aria-label="技能提议自动采纳胜场" :options="[0, 1, 2, 3, 5].map((n) => ({ value: String(n), label: n ? `${n} 胜且胜多于负` : '只试用，不自动采纳' }))" @change="(v) => save({ skills: { adoptAfter: Number(v) } })" />
     </div>
 
     <div class="field">

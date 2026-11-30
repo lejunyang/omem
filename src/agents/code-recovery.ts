@@ -15,16 +15,46 @@ export type CodingRecovery = {
   resumeAI?: CodingAI;
   freshTask: () => string;
   onSession: (attempt: CodingAttempt) => void;
+  /**
+   * The owner's setting for a spent quota is `switch` (agents.autoAdvance.codeOnQuota): once no backend of
+   * the coder's tier is left because quotas ran out, the round moves on to the other usable models, the
+   * strongest tier first, instead of stopping.
+   */
+  quotaSwitch?: boolean;
 };
+
+/**
+ * What the runner says when a coding turn has nowhere left to go (runner.ts), for whoever decides what
+ * happens to the round (code-stops.ts): when the first of the backends it may use is due back from a
+ * spent quota, by the host's own records.
+ */
+export class CodingStopped extends Error {
+  quotaBackAt?: string;
+  constructor(message: string, cause: unknown, quotaBackAt?: string) {
+    super(message, { cause });
+    this.name = "CodingStopped";
+    this.quotaBackAt = quotaBackAt;
+  }
+}
+
+/**
+ * A coding round waiting in the queue for a spent quota to reset (code-stops.ts quotaPlan), kept in its
+ * output: `tries` waits in a row without the coder getting anything done, `until` when it tries next.
+ */
+export type QuotaWait = { since: string; tries: number; until: string };
 
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const modelKey = (model?: string) => model?.trim().toLowerCase();
 const atLeastEffort = (candidate?: string, required?: string) => candidate === required || !required ||
   (!!candidate && efforts.includes(required) && efforts.indexOf(candidate) >= efforts.indexOf(required));
 
+const sameModel = (left: AgentProfile, right: AgentProfile) => left.id === right.id && modelKey(left.model) === modelKey(right.model);
+/** The highest tier (index into `tiers`, cheapest first) a profile is configured in at its effort; -1: in none. */
+export const codingTierRank = (profile: AgentProfile, tiers: AgentProfile[][]) =>
+  tiers.findLastIndex(tier => tier.some(member => sameModel(profile, member) && atLeastEffort(profile.effort, member.effort)));
+
 export function codingCandidateFloor(original: AgentProfile, tiers: AgentProfile[][]) {
-  const sameModel = (left: AgentProfile, right: AgentProfile) => left.id === right.id && modelKey(left.model) === modelKey(right.model);
-  const rank = (profile: AgentProfile) => tiers.findLastIndex(tier => tier.some(member => sameModel(profile, member) && atLeastEffort(profile.effort, member.effort)));
+  const rank = (profile: AgentProfile) => codingTierRank(profile, tiers);
   const minimum = rank(original);
   return (candidate: AgentProfile) => {
     if (sameModel(candidate, original)) return atLeastEffort(candidate.effort, original.effort);

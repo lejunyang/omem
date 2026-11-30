@@ -90,11 +90,12 @@ describe("picking tools by group", () => {
     expect(readAgentSpec(app, "plain").tools).toEqual([...DEFAULT_SPEC_TOOLS, "remember"]);
   });
 
-  it("turning a skill off keeps its frontmatter, and one the owner turned off is not tried out by the nightly replay", () => {
+  it("turning a skill off keeps its frontmatter and marks it as the owner's decision; a draft is never a replay candidate", () => {
     const app = testApp();
     saveSkill(app, { name: "weekly-note", description: "写周报的做法", body: "先列事实。", status: "draft" }, "agent");
-    expect(skillCandidates(app).map((c) => c.id)).toContain("skill:weekly-note");
-    // An agent enabling it (the replay), then the owner turning it off: held, and other frontmatter untouched.
+    // A draft is a skill somebody switched off: the nightly replay does not try it out (it tries waiting proposals).
+    expect(skillCandidates(app)).toEqual([]);
+    // An agent enabling it, then the owner turning it off: held, and other frontmatter untouched.
     writeFileSync(join(app.libraryDir, "_skills", "weekly-note", "SKILL.md"), ["---", "name: weekly-note", "description: 写周报的做法", "status: draft", "requires: [ai:image]", "---", "", "先列事实。", ""].join("\n"));
     setSkillStatus(app, "weekly-note", "active", "agent");
     expect(readFileSync(join(app.libraryDir, "_skills", "weekly-note", "SKILL.md"), "utf8")).toContain("requires:");
@@ -104,7 +105,6 @@ describe("picking tools by group", () => {
     expect(raw).toContain("status: draft");
     expect(raw).toContain("requires:");
     expect(skillHeld(app, "weekly-note")).toBe(true);
-    expect(skillCandidates(app).map((c) => c.id)).not.toContain("skill:weekly-note");
     // Enabled again by the owner: the mark goes with the draft status.
     setSkillStatus(app, "weekly-note", "active", "user");
     expect(skillHeld(app, "weekly-note")).toBe(false);

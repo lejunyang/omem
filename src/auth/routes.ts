@@ -86,6 +86,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Checks a run's token and that the request comes from this machine itself (agents/command-gate.ts).
   "POST /api/command-gate": "public",
   "POST /api/command-gate/stream/:permit": "public",
+  "POST /api/command-gate/tape": "public",
   "POST /api/credentials/outcome": "public",
   "POST /api/remote/agent-browser": "public", // Local agent run token in the handler.
   "GET /api/operation-gate/http": "public",
@@ -455,6 +456,10 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
   // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
   "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner", "POST /api/evolution/:id/:action": "owner",
+  // 评测集 (src/evals): the owner's cases, their frozen material, evaluations and the retrieval measure.
+  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
+  "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner", "GET /api/evals/runs/:id": "owner",
+  "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
 
   // agents, skills, rules and schedules: shared by everyone, managed by a few

@@ -19,6 +19,7 @@ export const CHOICE_KINDS = {
   "meeting-item": "一场会的结果要不要记到某件事项",
   profile: "复盘提的档案改动要不要（按档案和标题）",
   probe: "助手提议的预查要不要（按名字）",
+  skill: "助手自己加或改的技能要不要（按技能名）",
 } as const;
 export type ChoiceKind = keyof typeof CHOICE_KINDS;
 export type Choice = "keep" | "drop" | "later" | "merged";
@@ -36,6 +37,7 @@ export const CHANGED: Record<ChoiceKind, { days: number | null; versioned: boole
   "meeting-item": { days: null, versioned: false, why: "说过不用记的，这场会的结果不再问要不要记到这件事" },
   profile: { days: 30, versioned: true, why: "说过不要的档案改动一个月内不再提，内容改了才可以再提" },
   probe: { days: null, versioned: false, why: "说过不要的同名预查不再提" },
+  skill: { days: 30, versioned: true, why: "撤回过的技能改动一个月内助手不再自己做，换了内容的改法才可以" },
 };
 /** “以后再说” waits this long by default. */
 export const LATER_DAYS = 7;

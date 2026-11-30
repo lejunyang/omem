@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { get, post } from "../api";
 import { compactDiff, diffLines } from "../lib/diff";
 import { confirmDialog } from "../lib/dialog";
 import { fmtTime, relTime, toast } from "../store";
+import EvalCollectButton from "./EvalCollectButton.vue";
+import EvolutionCompare from "./EvolutionCompare.vue";
 import Icon from "./Icon.vue";
 import Markdown from "./Markdown.vue";
 import Skeleton from "./Skeleton.vue";
@@ -14,17 +17,25 @@ import VirtualList from "./VirtualList.vue";
 /**
  * 进化: what changed how omem works, from every source, as one list (src/agents/evolution.ts) —
  * who made or proposed it, what it changed, what will differ, and its state, with 撤回 / 采纳 / 不要
- * on the row. A row opens to why (the runs behind it), the replays that tried it, and the link to
- * the full comparison. `profile` / `skill` narrow the same list to that one; `short` is how it sits
- * inside that profile's or skill's own page: a few rows, no filters, a link to the full page.
+ * and 接着改 on the row. A row opens to why (the runs behind it), the replays that tried it, and the
+ * link to the full comparison, which opens in a sheet over the list (EvolutionCompare, `?change=<id>`
+ * in the address: the browser's back closes it). `profile` / `skill` narrow the same list to that one;
+ * `short` is how it sits inside that profile's or skill's own page: a few rows, no filters, a link to
+ * the full page (`#/evolution`), where the filters live in the address.
+ *
+ * 接着改 takes the entry into a conversation with the assistant (views/Ask.vue `?draft=&evolution=`);
+ * what is changed there comes back as a new entry that names this one (`follows` / `followedBy`).
  */
-type State = "applied" | "pending" | "undone" | "auto-undone" | "expired" | "rejected";
+type State = "applied" | "pending" | "undone" | "auto-undone" | "expired" | "rejected" | "superseded";
 type Action = "undo" | "adopt" | "reject";
+type Ref = { id: string; at: string; by: string; what: string; state: State };
 type Entry = {
   id: string; at: string; by: { key: string; name: string }; object: { type: string; label: string; name: string; link: string | null };
   effect: string; reason: string | null; state: State; actions: Action[]; daysLeft: number | null; compare: string | null; runs: string[]; tally: { wins: number; losses: number } | null;
+  revise: boolean; follows: Ref | null; followedBy: Ref[];
 };
 type Detail = {
+  compare: unknown[] | null;
   proposal: { kind: "prompt" | "skill" | "settings"; target: string; content: Record<string, unknown>; current: string | null } | null;
   runs: { id: string; title: string; kind: string }[];
   replays: { id: string; at: string; axis: string; verdict: string | null; question: string; baseRunId: string; baselineRunId: string | null; armRunId: string | null; reason: string | null }[];
@@ -36,13 +47,20 @@ const narrowed = computed(() => !!props.short);
 /** Rows shown inside a profile's or a skill's page; the rest is on the full page. */
 const SHORT = 6;
 
-const days = ref<30 | 90 | 0>(30);
+const route = useRoute();
+const router = useRouter();
+/** On the full page the filters are part of the address: coming back to it (from a conversation, a run) finds them as they were. */
+const q = (k: string) => (!narrowed.value && typeof route.query[k] === "string" ? (route.query[k] as string) : "");
+const days = ref<30 | 90 | 0>(q("days") === "90" ? 90 : q("days") === "all" ? 0 : 30);
 const loading = ref(true);
 const error = ref("");
 const entries = ref<Entry[]>([]);
 const summary = ref({ applied: 0, undone: 0, pending: 0 });
 let seq = 0;
-async function load() {
+/** The read in flight, for what has to wait for the list (landing on an entry). */
+let latest: Promise<void> = Promise.resolve();
+const load = () => (latest = read());
+async function read() {
   const mine = ++seq;
   loading.value = true;
   error.value = "";
@@ -63,24 +81,38 @@ async function load() {
 onMounted(load);
 watch(() => [props.profile, props.skill, days.value], load);
 
-const byFilter = ref("");
-const typeFilter = ref("");
-const stateFilter = ref<"" | "applied" | "pending" | "undone" | "closed">("");
+const byFilter = ref(q("by"));
+const typeFilter = ref(q("type"));
+const STATES = ["applied", "pending", "undone", "closed"] as const;
+const stateFilter = ref<"" | (typeof STATES)[number]>(STATES.find((x) => x === q("state")) ?? "");
+/** And the other way: an address opened while the page is up (a link, the browser's back) sets them. */
+watch(() => [route.query.state, route.query.by, route.query.type, route.query.days], () => {
+  if (narrowed.value || route.path !== "/evolution") return;
+  stateFilter.value = STATES.find((x) => x === q("state")) ?? "";
+  byFilter.value = q("by");
+  typeFilter.value = q("type");
+  days.value = q("days") === "90" ? 90 : q("days") === "all" ? 0 : 30;
+});
+watch([stateFilter, byFilter, typeFilter, days], () => {
+  if (narrowed.value || route.path !== "/evolution") return;
+  const { state: _s, by: _b, type: _t, days: _d, ...rest } = route.query;
+  void router.replace({ query: { ...rest, ...(stateFilter.value ? { state: stateFilter.value } : {}), ...(byFilter.value ? { by: byFilter.value } : {}), ...(typeFilter.value ? { type: typeFilter.value } : {}), ...(days.value !== 30 ? { days: days.value ? "90" : "all" } : {}) } });
+});
 const distinct = (pick: (e: Entry) => [string, string]) => [...new Map(entries.value.map(pick)).entries()].map(([value, label]) => ({ value, label }));
 const byOptions = computed(() => [{ value: "", label: "所有来源" }, ...distinct((e) => [e.by.key, e.by.name])]);
 const typeOptions = computed(() => [{ value: "", label: "所有对象" }, ...distinct((e) => [e.object.type, e.object.label])]);
 const stateOptions = [{ value: "", label: "全部" }, { value: "applied", label: "已生效" }, { value: "pending", label: "等你定" }, { value: "undone", label: "已撤回" }, { value: "closed", label: "没采用" }] as const;
-const inState = (e: Entry) => !stateFilter.value || (stateFilter.value === "undone" ? e.state === "undone" || e.state === "auto-undone" : stateFilter.value === "closed" ? e.state === "expired" || e.state === "rejected" : e.state === stateFilter.value);
+const inState = (e: Entry) => !stateFilter.value || (stateFilter.value === "undone" ? e.state === "undone" || e.state === "auto-undone" : stateFilter.value === "closed" ? e.state === "expired" || e.state === "rejected" || e.state === "superseded" : e.state === stateFilter.value);
 const shown = computed(() => {
   const list = entries.value.filter((e) => (!byFilter.value || e.by.key === byFilter.value) && (!typeFilter.value || e.object.type === typeFilter.value) && inState(e));
   return narrowed.value ? list.slice(0, SHORT) : list;
 });
 const more = computed(() => (narrowed.value ? Math.max(entries.value.length - SHORT, 0) : 0));
-const fullLink = computed(() => ({ path: "/agents", query: { tab: "evolution", ...(props.profile ? { profile: props.profile } : {}), ...(props.skill ? { skill: props.skill } : {}) } }));
+const fullLink = computed(() => ({ path: "/evolution", query: { ...(props.profile ? { profile: props.profile } : {}), ...(props.skill ? { skill: props.skill } : {}) } }));
 
 const STATE: Record<State, { text: string; tone: string }> = {
   applied: { text: "已生效", tone: "ok" }, pending: { text: "等你定", tone: "accent" }, undone: { text: "已撤回", tone: "" },
-  "auto-undone": { text: "自动撤回", tone: "warn" }, expired: { text: "已过期", tone: "" }, rejected: { text: "没采用", tone: "" },
+  "auto-undone": { text: "自动撤回", tone: "warn" }, expired: { text: "已过期", tone: "" }, rejected: { text: "没采用", tone: "" }, superseded: { text: "已有新版本", tone: "" },
 };
 const ACTION: Record<Action, string> = { undo: "撤回", adopt: "采纳", reject: "不要" };
 const VERDICT: Record<string, string> = { win: "加上以后更好", loss: "加上以后更差", tie: "差不多", void: "作废", failed: "没跑完" };
@@ -119,21 +151,91 @@ function settingsLines(c: Record<string, unknown>) {
 }
 
 const acting = ref("");
-async function act(e: Entry, action: Action) {
+async function act(e: Pick<Entry, "id" | "object">, action: Action) {
   if (action === "undo" && !(await confirmDialog(`撤回这次改动？`, { message: `${e.object.label}「${e.object.name}」会恢复到改动之前。`, okText: "撤回", danger: true }))) return;
   acting.value = e.id;
   try {
     await post(`/api/evolution/${encodeURIComponent(e.id)}/${action}`);
     toast(action === "undo" ? "已撤回" : action === "adopt" ? "已采纳" : "已记下，不再提同样的", "ok");
-    details.value = new Map([...details.value].filter(([k]) => k !== e.id));
-    await load();
-    emit("changed");
+    await changed(e.id);
   } catch (err) {
     toast((err as Error).message, "error");
   } finally {
     acting.value = "";
   }
 }
+/** Something about an entry changed (here or in the sheet): the list and what was opened of it are read again. */
+async function changed(id: string) {
+  details.value = new Map([...details.value].filter(([k]) => k !== id));
+  await load();
+  void sheet.value?.reload();
+  emit("changed");
+}
+
+// ---- the full comparison, in a sheet over the list ----------------------------------------------
+const sheet = ref<InstanceType<typeof EvolutionCompare>>();
+/** The full page opens whatever the address names (a notification's link); a short list only what is its own. */
+const compareId = computed(() => {
+  const id = typeof route.query.change === "string" ? route.query.change : "";
+  return id && (!narrowed.value || entries.value.some((e) => e.id === id)) ? id : "";
+});
+const openCompare = (e: Entry) => void router.push({ query: { ...route.query, change: e.id } });
+function closeCompare() {
+  // Opened from a page of this site (this list, a notification): back to it as it was. Opened by its address alone: the list stays.
+  if (window.history.state?.back) return router.back();
+  const { change: _change, ...rest } = route.query;
+  void router.replace({ query: rest });
+}
+const entryOf = (id: string) => entries.value.find((e) => e.id === id);
+
+// ---- 接着改: into a conversation with the assistant --------------------------------------------
+/** The conversation starts from a line saying which entry; the entry itself rides with the message (POST /api/ask `evolution`), the owner writes the rest. */
+function revise(e: Pick<Entry, "id" | "at" | "by" | "object" | "state">) {
+  const head = `接着改${e.object.label}「${e.object.name}」（${relTime(e.at)}${e.by.name}${e.state === "pending" ? "提的，还没生效" : "改的那次"}）：`;
+  void router.push({ path: "/ask", query: { draft: `${head}\n\n`, evolution: e.id } });
+}
+async function reviseById(id: string) {
+  const e = entryOf(id) ?? (await get<{ entry: Entry }>(`/api/evolution/${encodeURIComponent(id)}`).catch(() => null))?.entry;
+  if (e) revise(e);
+}
+async function actById(id: string, action: Action) {
+  const e = entryOf(id) ?? (await get<{ entry: Entry }>(`/api/evolution/${encodeURIComponent(id)}`).catch(() => null))?.entry;
+  if (e) await act(e, action);
+}
+
+// ---- from one entry to the one it continues, or that continues it ---------------------------
+const list = ref<{ scrollToIndex: (i: number, align?: "start" | "center") => Promise<void> }>();
+const refWords = (r: Ref) => `${relTime(r.at)}${r.by}${r.state === "pending" || r.state === "superseded" ? "提的" : "改的"}那条`;
+/** Open that entry in this list and bring it into view; a short list that does not hold it hands over to the full page. */
+async function show(id: string) {
+  if (narrowed.value && !shown.value.some((e) => e.id === id)) return void router.push({ path: "/evolution", query: { entry: id } });
+  if (!entries.value.some((e) => e.id === id)) {
+    // Older than the days listed: everything kept, once.
+    if (days.value === 0) return;
+    days.value = 0;
+    await nextTick();
+    await latest;
+  }
+  if (!shown.value.some((e) => e.id === id)) {
+    stateFilter.value = byFilter.value = typeFilter.value = "";
+    await nextTick();
+  }
+  const i = shown.value.findIndex((e) => e.id === id);
+  if (i < 0) return;
+  if (!open.value.has(id)) await toggle(shown.value[i]);
+  await nextTick();
+  await list.value?.scrollToIndex(i, "center");
+}
+/** `?entry=<id>`: land on that entry (a link from a profile's or skill's short list, or from the conversation that started from it). */
+const wanted = computed(() => (!narrowed.value && typeof route.query.entry === "string" ? route.query.entry : ""));
+let landing = false;
+watch([wanted, loading], async ([id, busy]) => {
+  if (!id || busy || landing) return;
+  landing = true;
+  try { await show(id); } finally { landing = false; }
+  const { entry: _entry, ...rest } = route.query;
+  void router.replace({ query: rest });
+}, { immediate: true });
 </script>
 
 <template>
@@ -154,7 +256,7 @@ async function act(e: Entry, action: Action) {
     <Skeleton v-if="loading && !entries.length" variant="lines" :rows="narrowed ? 3 : 8" />
     <p v-else-if="error" class="muted small">{{ error }}</p>
     <p v-else-if="!shown.length" class="muted small">{{ entries.length ? "这个筛选下没有记录。" : narrowed ? "最近没有改动。" : "这段时间没有改动。助手改了技能、角色、规则，或者复盘提了改进，都会出现在这里。" }}</p>
-    <VirtualList v-else :items="shown" :item-key="(e) => e.id" :estimate="76">
+    <VirtualList v-else ref="list" :items="shown" :item-key="(e) => e.id" :estimate="76">
       <template #default="{ item: e }">
         <article class="entry" :class="{ open: open.has(e.id) }">
           <div class="line">
@@ -167,15 +269,20 @@ async function act(e: Entry, action: Action) {
                 <span class="badge" :class="STATE[e.state].tone">{{ STATE[e.state].text }}</span>
                 <span v-if="note(e)" class="muted nowrap">{{ note(e) }}</span>
                 <span v-if="e.tally" class="muted nowrap">回放 {{ e.tally.wins }} 次变好 · {{ e.tally.losses }} 次变差</span>
+                <span v-if="e.follows" class="muted nowrap">接着改的</span>
+                <span v-if="e.followedBy.length" class="muted nowrap">之后接着改过 {{ e.followedBy.length }} 次</span>
               </div>
               <p class="effect" :class="{ clamp: !open.has(e.id) }">{{ open.has(e.id) ? e.effect : e.effect.replace(/\s*\n+\s*/g, " ") }}</p>
             </div>
-            <div v-if="e.actions.length" class="acts">
+            <div v-if="e.actions.length || e.revise" class="acts">
               <button v-for="a in e.actions" :key="a" class="btn sm" :class="a === 'adopt' ? 'primary' : 'ghost'" :disabled="acting === e.id" @click="act(e, a)">{{ ACTION[a] }}</button>
+              <button v-if="e.revise" class="btn sm ghost" :disabled="acting === e.id" title="和助手说这条要怎么改" @click="revise(e)">接着改</button>
             </div>
           </div>
           <div v-if="open.has(e.id)" class="more small">
             <p v-if="e.reason" class="why"><span class="muted">为什么：</span>{{ e.reason }}</p>
+            <p v-if="e.follows" class="refs"><span class="muted">接着这条改的：</span><button type="button" class="link" @click="show(e.follows.id)">{{ e.follows.what }} · {{ refWords(e.follows) }}</button></p>
+            <p v-if="e.followedBy.length" class="refs"><span class="muted">后续：</span><button v-for="f in e.followedBy" :key="f.id" type="button" class="link" @click="show(f.id)">{{ refWords(f) }}（{{ STATE[f.state].text }}）</button></p>
             <Skeleton v-if="details.get(e.id) === 'loading'" variant="lines" :rows="2" />
             <p v-else-if="detailError(e)" class="muted">{{ detailError(e) }}</p>
             <template v-else-if="detailOf(e)">
@@ -199,6 +306,7 @@ async function act(e: Entry, action: Action) {
                     <router-link :to="`/runs/${r.baseRunId}`">当时那次</router-link>
                     <router-link v-if="r.baselineRunId" :to="`/runs/${r.baselineRunId}`">照旧重答</router-link>
                     <router-link v-if="r.armRunId" :to="`/runs/${r.armRunId}`">加上它重答</router-link>
+                    <EvalCollectButton :run-id="r.baseRunId" />
                   </span>
                   <span v-if="r.reason" class="muted reason">{{ r.reason }}</span>
                 </div>
@@ -206,7 +314,7 @@ async function act(e: Entry, action: Action) {
               <p v-else-if="e.object.type === 'skill'" class="muted">还没有回放验证过这条。</p>
             </template>
             <p class="refs">
-              <router-link v-if="e.compare" :to="e.compare.slice(1)">看完整对照</router-link>
+              <button v-if="e.compare || detailOf(e)?.compare?.length" type="button" class="link" @click="openCompare(e)">看完整对照</button>
               <router-link v-if="e.object.link" :to="e.object.link.slice(1)">看现在的{{ e.object.label }}</router-link>
             </p>
           </div>
@@ -215,6 +323,7 @@ async function act(e: Entry, action: Action) {
     </VirtualList>
     <p v-if="more" class="small"><router-link :to="fullLink">还有 {{ more }} 条，去「进化」页看全部</router-link></p>
     <p v-else-if="narrowed && entries.length" class="small"><router-link :to="fullLink">在「进化」页看</router-link></p>
+    <EvolutionCompare v-if="compareId" ref="sheet" :id="compareId" :busy="acting === compareId" @close="closeCompare" @changed="changed(compareId)" @revise="reviseById" @act="actById" />
   </div>
 </template>
 
@@ -235,6 +344,8 @@ async function act(e: Entry, action: Action) {
 .more { margin: 8px 0 0 23px; display: grid; gap: 6px; min-width: 0; }
 .more p { margin: 0; overflow-wrap: anywhere; }
 .refs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; min-width: 0; }
+.link:hover, .link:focus-visible { text-decoration: underline; }
 .body { min-width: 0; overflow-wrap: anywhere; }
 .body summary { cursor: pointer; color: var(--ink-2); }
 .plain { margin: 0; padding-left: 18px; }
@@ -250,8 +361,10 @@ async function act(e: Entry, action: Action) {
 .replay .reason { flex-basis: 100%; overflow-wrap: anywhere; }
 .nowrap { white-space: nowrap; }
 @media (max-width: 600px) {
+  /* The buttons go under the entry: beside it they leave its words a strip a few characters wide. */
   .line { flex-wrap: wrap; }
-  .acts { margin-left: 23px; }
+  .main { flex-basis: calc(100% - 40px); }
+  .acts { margin-left: 23px; flex-wrap: wrap; }
   .filters .spacer { display: none; }
 }
 </style>

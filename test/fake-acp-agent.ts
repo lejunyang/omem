@@ -5,7 +5,7 @@
  * tokens, run events) without a model.
  */
 import { PassThrough, Readable, Writable } from "node:stream";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentSideConnection, ndJsonStream, RequestError, type McpServer } from "@agentclientprotocol/sdk";
@@ -214,6 +214,48 @@ new AgentSideConnection(
           const output = runAcme();
           await say(JSON.stringify({ ...response.outcome, output }));
         } else await say(JSON.stringify(response.outcome));
+        return { stopReason: "end_turn" };
+      }
+      // FAKE_MODE=eval: the evaluation set (test/evals.test.ts). A judging task is answered by rule: an
+      // answer that says “新做法” meets every point and wins a comparison. Anything else is a question:
+      // it searches, then does what FAKE_EVAL_PLAN (or the file FAKE_EVAL_PLAN_FILE) says — read a source, call other omem tools, run
+      // `acmectl` — and answers with what each gave (and “新做法” when the task carries that note).
+      if (process.env.FAKE_MODE === "eval") {
+        if (prompt.includes("# 这次做哪一种")) {
+          // The role's own text names both kinds of task: read only the task, which starts at the question.
+          const task = prompt.slice(prompt.lastIndexOf("# 问题（"));
+          const section = (title: string) => task.split(`# ${title}\n\n`)[1]?.split(/\n\n# /)[0] ?? "";
+          const good = (text: string) => text.includes("新做法");
+          if (section("这次做哪一种").includes("逐条判要点")) {
+            const ids = [...section("评分要点").matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+            const answer = section("要判的回答");
+            await say(JSON.stringify({ points: ids.map((id, i) => ({ id, verdict: good(answer) ? "met" : i === 0 ? "partial" : "missed", reason: good(answer) ? "用了新做法" : "没有用新做法" })), note: "" }));
+          } else {
+            const [a, b] = [good(section("甲的回答")), good(section("乙的回答"))];
+            await say(JSON.stringify({ better: a === b ? "平" : a ? "甲" : "乙", reason: a === b ? "两份差不多" : "这一份用了新做法" }));
+          }
+          return { stopReason: "end_turn" };
+        }
+        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string };
+        const message = /本人（[^）]*）：([^\n]*)/.exec(prompt.slice(prompt.lastIndexOf("# 本人新消息")))?.[1] ?? /# 任务\n\n([^\n]*)/.exec(prompt)?.[1] ?? "hello";
+        const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+        const env = { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string>;
+        const client = new Client({ name: "fake-eval", version: "1" });
+        await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env }));
+        const listed = (await client.listTools()).tools.map((t) => t.name);
+        const call = async (tool: string, args: Record<string, unknown>) => {
+          const r = (await client.callTool(listed.includes(tool) ? { name: tool, arguments: args } : { name: "omem_call", arguments: { tool, args } })) as { isError?: boolean; content?: { text?: string }[] };
+          return `${r.isError ? "ERR " : ""}${(r.content ?? []).map((c) => c.text ?? "").join("")}`;
+        };
+        const out: string[] = [`search=${(await call("search", { query: message })).slice(0, 40).replace(/\n/g, " ")}`];
+        if (plan.read) out.push(`read=${(await call("read_source", { source: plan.read })).replace(/\n/g, " ⏎ ").slice(0, 400)}`);
+        for (const c of plan.calls ?? []) out.push(`${c.tool}=${(await call(c.tool, c.args ?? {})).replace(/\n/g, " ").slice(0, 120)}`);
+        await client.close();
+        for (const args of plan.commands ?? []) {
+          const r = await new Promise<string>((done) => execFile("acmectl", args, { encoding: "utf8", env: { ...process.env } }, (e, stdout, stderr) => done(`${(e as { code?: number } | null)?.code ?? 0}:${stdout.trim()}${stderr.trim() ? ` !${stderr.trim()}` : ""}`)));
+          out.push(`acmectl ${args.join(" ")}=${r}`);
+        }
+        await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${prompt.includes("用新做法回答") ? "\n新做法" : ""}`);
         return { stopReason: "end_turn" };
       }
       // Replay tests: prefer the arm that read the candidate, consistently in both blind orders.
@@ -963,8 +1005,8 @@ ${JSON.stringify({ check, tools })}`);
           const memories = await call("recall", { agent: folder[1], folder: folder[2] });
           const id = /^- (m_[\w-]+)/m.exec(memories)?.[1];
           if (!id) throw new Error("没有读到档案经验");
-          await call("save_skill", { name: "folder-troubleshooting", description: "排查项目 A 的重复故障", body: `先核对现象，再按经验查原因。\n\n| 现象 | 原因 | 处理 |\n| --- | --- | --- |\n| 超时 | 连接耗尽 | 检查连接池，见 mem:${id} |`, draft: true, agent: folder[1] });
-          await say("已读完目录并保存技能草稿，经验保持原样。");
+          await call("save_skill", { name: "folder-troubleshooting", description: "排查项目 A 的重复故障", body: `先核对现象，再按经验查原因。\n\n| 现象 | 原因 | 处理 |\n| --- | --- | --- |\n| 超时 | 连接耗尽 | 检查连接池，见 mem:${id} |`, agent: folder[1] });
+          await say("已读完目录并保存技能，经验保持原样。");
         } finally {
           await client.close();
           // This stand-in serves one turn; exit even where Windows taskkill is unavailable.

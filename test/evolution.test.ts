@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { actOnEvolution, evolutionDetail, listEvolution } from "../src/agents/evolution.ts";
+import { actOnEvolution, evolutionDetail, listEvolution, readChange, reviseTopic } from "../src/agents/evolution.ts";
 import { createProposal } from "../src/agents/proposals.ts";
+import { loadRole } from "../src/agents/runner.ts";
 import { findSkill, saveSkill } from "../src/agents/specs.ts";
+import { renderMessages } from "../src/agents/sessions.ts";
+import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { addIgnoreRule, listIgnoreRules } from "../src/core/notify-lessons.ts";
@@ -77,6 +80,97 @@ describe("进化: one list of what changed how the assistant works", () => {
       const get = (who: keyof typeof tokens, url: string) => server.inject({ url, headers: { authorization: `Bearer ${tokens[who]}` } });
       expect((await get("member", "/api/evolution")).statusCode).toBe(403);
       expect((await get("owner", "/api/evolution?days=7")).json()).toMatchObject({ days: 7, entries: [], summary: { applied: 0, undone: 0, pending: 0 } });
+    } finally { await server.close(); }
+  });
+
+  /** A conversation the owner opened from one entry (POST /api/ask `evolution`), and a run of it. */
+  const followUp = (entry: string) => {
+    const thread = createThread(app, { spaceId: "personal", channel: "web" });
+    addMessage(app, thread.id, "user", "把第二步改掉", null, { evolution: { id: entry, ...reviseTopic(app, entry) } });
+    return { thread, ctx: () => ctxFor("ask", { conversationId: thread.id }) };
+  };
+
+  it("接着改: a change made in the conversation opened from an entry is a new entry linked to it, with its own 撤回", async () => {
+    saveSkill(app, { name: "notes", description: "记笔记", body: "旧做法" }, "user");
+    await callTool(ctxFor("ask"), "save_skill", { name: "notes", description: "记笔记", body: "按主题记", attach: false, change_effect: "以前按时间记 → 现在按主题记。" });
+    const first = listEvolution(app).entries.find((e) => e.object.name === "notes")!;
+    expect(first).toMatchObject({ revise: true, follows: null, followedBy: [] });
+
+    // What the assistant is told with the owner's message: which thing, what it did, where the rest is read.
+    const { thread, ctx } = followUp(first.id);
+    const told = renderMessages(threadMessages(app, thread.id, { limit: 5 }), app);
+    expect(told).toContain("把第二步改掉");
+    expect(told).toContain("技能「notes」");
+    expect(told).toContain(`read_change("${first.id}")`);
+    expect(told).toContain("以前按时间记 → 现在按主题记。");
+    const read = await callTool(ctx(), "read_change", { id: first.id });
+    expect(read.text).toContain("- 旧做法");
+    expect(read.text).toContain("+ 按主题记");
+
+    // Within the hour a write to the same skill would be folded into the first notice; one asked for from that entry is not.
+    await callTool(ctx(), "save_skill", { name: "notes", description: "记笔记", body: "按主题记，每条带日期", attach: false, change_effect: "每条笔记带上日期。" });
+    let list = listEvolution(app).entries.filter((e) => e.object.name === "notes");
+    expect(list).toHaveLength(2);
+    const next = list.find((e) => e.id !== first.id)!;
+    expect(next).toMatchObject({ effect: "每条笔记带上日期。", state: "applied", actions: ["undo"], follows: { id: first.id, what: "技能「notes」" }, followedBy: [] });
+    expect(list.find((e) => e.id === first.id)).toMatchObject({ follows: null, followedBy: [{ id: next.id, state: "applied" }] });
+    expect(readChange(app, next.id)).toContain(first.id);
+    // One more write in the same conversation goes into the follow-up's own notice.
+    await callTool(ctx(), "save_skill", { name: "notes", description: "记笔记", body: "按主题记，每条带日期和来源", attach: false, change_effect: "还带上来源。" });
+    list = listEvolution(app).entries.filter((e) => e.object.name === "notes");
+    expect(list).toHaveLength(2);
+    // A change to something else in that conversation continues nothing.
+    await callTool(ctx(), "save_skill", { name: "other", description: "别的", body: "别的做法", attach: false });
+    expect(listEvolution(app).entries.find((e) => e.object.name === "other")).toMatchObject({ follows: null });
+    // Taking the follow-up back leaves the first change in use.
+    await actOnEvolution(app, next.id, "undo");
+    expect(findSkill(app, "notes")!.body).toBe("按主题记");
+    expect(listEvolution(app).entries.find((e) => e.id === next.id)).toMatchObject({ state: "undone", revise: false });
+    // What the assistant has no tool for is not offered.
+    const rule = addIgnoreRule(app, "构建成功的例行通知不用提醒", "构建成功");
+    expect(listEvolution(app).entries.find((e) => e.id === `notify-rule:${rule.id}`)).toMatchObject({ revise: false });
+    expect(() => reviseTopic(app, `notify-rule:${rule.id}`)).toThrow("不能接着改");
+  });
+
+  it("接着改 on a waiting proposal: the version asked for takes effect as a change, and the proposal gives way to it", async () => {
+    const review = ctxFor("profile-review", { target: "reviewer" });
+    const prompt = createProposal(app, { target: "reviewer", kind: "prompt", title: "先报阻塞问题", reason: "本人两次纠正", content: { prompt: "按约定评审。阻塞问题放最前面。" }, runId: review.runId });
+    const skill = createProposal(app, { target: "assistant", kind: "skill", title: "回答前核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查原件" }, runId: review.runId });
+    expect(evolutionDetail(app, `proposal:${prompt}`).compare).toMatchObject([{ name: "提示词", status: "changed" }]);
+    expect(evolutionDetail(app, `proposal:${skill}`).compare).toMatchObject([{ name: "技能正文", status: "added", blocks: [{ kind: "add", text: "先查原件" }] }]);
+    expect(readChange(app, `proposal:${prompt}`)).toContain("阻塞问题放最前面");
+
+    // Only in the conversation the owner opened from that proposal.
+    expect((await callTool(ctxFor("ask"), "revise_proposal", { id: prompt, prompt: "按约定评审。" })).text).toContain("接着改");
+    const a = followUp(`proposal:${prompt}`);
+    expect(renderMessages(threadMessages(app, a.thread.id, { limit: 5 }), app)).toContain(`revise_proposal("${prompt}"`);
+    expect((await callTool(a.ctx(), "revise_proposal", { id: skill, prompt: "x" })).text).toContain("接着改");
+    const done = await callTool(a.ctx(), "revise_proposal", { id: prompt, prompt: "按约定评审。阻塞问题放最前面，其余按文件顺序。", change_effect: "评审结论先写阻塞问题，其余按文件顺序。", change_reason: "你说其余的按文件顺序" });
+    expect(done.isError).toBeFalsy();
+    expect(loadRole("reviewer", app).body).toContain("其余按文件顺序");
+    let entries = listEvolution(app).entries;
+    const change = entries.find((e) => e.id.startsWith("change:") && e.object.name === "reviewer")!;
+    expect(change).toMatchObject({ state: "applied", actions: ["undo"], effect: "评审结论先写阻塞问题，其余按文件顺序。", follows: { id: `proposal:${prompt}`, state: "superseded" } });
+    expect(entries.find((e) => e.id === `proposal:${prompt}`)).toMatchObject({ state: "superseded", actions: [], revise: false, followedBy: [{ id: change.id }] });
+    // Once is all: the proposal is closed.
+    expect((await callTool(a.ctx(), "revise_proposal", { id: prompt, prompt: "再改" })).text).toContain("已经处理过");
+
+    // A skill proposal: the assistant saves the text the owner asked for with save_skill, and the proposal gives way the same.
+    const b = followUp(`proposal:${skill}`);
+    expect((await callTool(b.ctx(), "revise_proposal", { id: skill, prompt: "x" })).text).toContain("save_skill");
+    await callTool(b.ctx(), "save_skill", { name: "audit", description: "退款核对", body: "先查原件，再对金额", agent: "assistant", change_effect: "回答退款前先查原件再对金额。" });
+    entries = listEvolution(app).entries;
+    expect(entries.find((e) => e.id === `proposal:${skill}`)).toMatchObject({ state: "superseded", followedBy: [{ what: "技能「audit」" }] });
+    expect(listEvolution(app).summary.pending).toBe(0);
+  });
+
+  it("a member cannot open a conversation from an entry", async () => {
+    createUser(app, { id: "member", name: "成员", role: "member" });
+    const token = createApiToken(app, "member", "t-member");
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const r = await server.inject({ method: "POST", url: "/api/ask", headers: { authorization: `Bearer ${token}` }, payload: { text: "改一下", evolution: "change:none" } });
+      expect(r.statusCode).toBe(403);
     } finally { await server.close(); }
   });
 });
