@@ -1450,6 +1450,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const src = one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", `conversation:${id}`);
     if (src) deleteSource(app, src.id);
     app.db.prepare("delete from conversations where id = ?").run(id);
+    // Its people's agent sessions are no longer referenced: the sweep retires them (session-cleanup.ts).
+    app.db.prepare("delete from conversation_sessions where conversation_id = ?").run(id);
     return { ok: true };
   });
 
