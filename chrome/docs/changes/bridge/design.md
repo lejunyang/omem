@@ -108,7 +108,7 @@ worker 被回收时，执行器及在途请求的状态已经丢失。恢复后�
 
 任务持久登记后发 `POST /api/browser/bridge/ack {browser,taskId}`。宿主收到确认或结果前重发同一任务 id；扩展正在执行的只重确认，已经完成的重交原结果。`POST /api/browser/bridge/presence {browser,presence}` 单独更新在场，保留正在挂着的 poll。
 
-判定请求在离开扩展前按 `redactUrl` / `redactBody` 遮盖。原 URL 仅留在本地请求跟踪里用于核对 webRequest；JSON `redactedBodyPaths` 标出遮盖的位置，字段规则读取这些位置、其子路径或包含遮盖字段的父对象时只允许单次批准。普通键沿用点号形式，特殊键使用 JSON 引号下标，例如 `$.items[0]["amount.secret"]`；嵌套字段仍为 `$.items[0].amount.secret`。宿主与字段读取共用识别引号的路径分段，按正文实际结构转换旧扩展直接拼接键名的标记，无法还原的标记保留未知状态。`.0` 与 `[0]` 等价，敏感字段在场也不跳过审批或提供记住选项。`requestId` 保持原请求身份，遮盖后相同的正文不会合并审批。pending 的 body 限 4,000 字符，remember 来自实际卡片的 ownerChoices；未知字段审批为 false。记录保留 reason、rule、skill。
+判定请求在离开扩展前按 `redactUrl` / `redactBody` 遮盖。原 URL 仅留在本地请求跟踪里用于核对 webRequest；JSON `redactedBodyPaths` 标出遮盖的位置，字段规则读取这些位置、其子路径或包含遮盖字段的父对象时只允许单次批准。普通键沿用点号形式，特殊键使用 JSON 引号下标，例如 `$.items[0]["amount.secret"]`；嵌套字段仍为 `$.items[0].amount.secret`。宿主与字段读取共用识别引号的路径分段，先有界收集正文的完整路径与旧别名候选，再归并上报标记。完整路径优先于同名旧别名；没有完整路径时才转换旧别名，有歧义就把全部候选保留为未知，无法还原时将整个正文标为未知。`.0` 与 `[0]` 等价，敏感字段在场也不跳过审批或提供记住选项。`requestId` 保持原请求身份，遮盖后相同的正文不会合并审批。pending 的 body 限 4,000 字符，remember 来自实际卡片的 ownerChoices；未知字段审批为 false。记录保留 reason、rule、skill。
 
 注入脚本共用 HTTP 上可用的消息 id；登记前内部错误也回传失败材料。主文档和子文档的握手都登记在原任务里；只有主文档能解除启动保护，子文档的失败不能被漏掉。普通步骤和回放都在请求核对后才记成功，末步保留 2.5 秒收尾窗口。
 
