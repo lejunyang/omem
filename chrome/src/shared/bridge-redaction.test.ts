@@ -7,3 +7,9 @@ test("遮盖保留 JSON 字段路径，数组、整段不透明和扫描上限�
   expect(redactedBodyPaths(redactBody("opaque text"))).toEqual(["$"]);
   expect(redactedBodyPaths(JSON.stringify(Array.from({ length: 1100 }, () => 1)))).toEqual(["$"]);
 });
+
+test("字面点号与括号键使用 JSON 引号，和嵌套字段保持不同路径", async () => {
+  const { redactedBodyPaths } = await import("./bridge-redaction.ts");
+  const body = JSON.stringify({ items: [{ amount: 5, "amount.secret": "synthetic-value", "amount[0].secret": "synthetic-value", payload: { secret: "synthetic-value" } }] });
+  expect(redactedBodyPaths(redactBody(body), body)).toEqual(['$.items[0]["amount.secret"]', '$.items[0]["amount[0].secret"]', "$.items[0].payload.secret"]);
+});
