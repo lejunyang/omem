@@ -7,6 +7,7 @@ import { advance, flowReminders, ownerAction, reopenStage, reportStage, stopFlow
 import { itemFlow } from "../src/flows/store.ts";
 import { describeStage, parseFlow } from "../src/flows/definitions.ts";
 import { createRun, getRun, __testHandlers } from "../src/agents/runs.ts";
+import { saveAgentSpec } from "../src/agents/specs.ts";
 import * as runner from "../src/agents/runner.ts";
 import { namedReviewAI } from "../src/agents/review.ts";
 import { itemProgress } from "../src/agents/progress.ts";
@@ -40,6 +41,8 @@ describe("研究逐条改缺陷", () => {
     { name: "覆盖两项", own: { agent: "verifier", skill: "verify" }, agent: "verifier", skill: "verify" },
   ])("改后重跑的实际运行配置：$name", async ({ own, agent, skill }) => {
     const f = await setup();
+    // The stages run on Agent profiles that must exist.
+    for (const name of ["inspector", "verifier"]) saveAgentSpec(f.app, { name, description: "检查", prompt: "按技能检查", status: "active" }, "user");
     const flow = itemFlow(f.app, f.item.id)!;
     flow.definition.stages.find(s => s.id === "try")!.by = { object: "trials", agent: "inspector", skill: "inspect" };
     flow.definition.stages.find(s => s.id === "fix")!.by = { object: "fixes", ...own };
