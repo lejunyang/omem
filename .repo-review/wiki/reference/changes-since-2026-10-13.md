@@ -9,6 +9,8 @@ updated: 2026-11-30
 
 连接切换用例的异步运行态和结果等待提前结束，任务没有被取消而等到步骤超时。Playwright 的 waitForFunction 将 Promise 视为真值；等待 Chrome 消息、storage 或 fetch 的结果时，改用共享的 waitCondition，实际为 true 才继续。
 
+最终源码 `9cffe940` 的完整扩展 e2e 连续三次通过，每遍 35 文件 101 项，零失败、零跳过。时长和完整命令见 `chrome/docs/changes/bridge/validation.md`。
+
 从 `chrome/e2e/wait-condition.ts`、`bridge-browser-commands.ts` 读起。HTTP、真实宿主与 popup 响应检查沿用同一等待；`test/browser-e2e-wait.test.ts` 覆盖异步 false 不提前继续、持续 false 按期限失败。
 
 ## 生效连接变化才停止浏览器任务（2026-11-30）
