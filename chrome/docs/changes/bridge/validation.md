@@ -8,6 +8,15 @@
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
 - **宿主类型**：`npm run typecheck` 通过。
 - **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，130.30 秒。
+- **连续整套回归**：源码 `2ae04341` 连续执行三遍，均为 35 文件、103 项通过，零失败、零跳过。命令为 `pnpm --filter omem-chrome run test:e2e --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/完整扩展回归-1.json"`，第二、三遍只将输出文件序号换成 2、3。构建和浏览器验证串行；三份报告、日志和汇总已交 T7。
+
+| 次数 | Vitest 测试耗时 | 含构建的命令耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 661.41 秒 | 670.99 秒 | 35 文件、103 项通过 |
+| 2 | 687.80 秒 | 695.37 秒 | 35 文件、103 项通过 |
+| 3 | 672.50 秒 | 680.74 秒 | 35 文件、103 项通过 |
+
+- **范围**：根目录全量测试按交办要求未跑。真实账号、日常 Chrome 和 Windows 真机未验。本轮沿用原有接口字段和扩展权限，界面无需配合。
 
 ## 完整遮盖路径优先与旧别名歧义（2026-11-30）
 
