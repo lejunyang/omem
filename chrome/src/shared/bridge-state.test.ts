@@ -53,3 +53,12 @@ test("回放新增字段保持数字键日志，旧日志仍可读，空任务�
   const old = { ...entry, state: { ...oldState, kind: "act" } };
   expect(bridgeJournal([old])).toEqual([old]);
 });
+
+test("完成及失败任务保留 30 秒，归属其他连接和过期状态不显示", async () => {
+  const { visibleBridgeTasks } = await import("./bridge-state.ts");
+  const state = { taskId: "done", runId: "run", kind: "act" as const, phase: "failed" as const, steps: [], index: 0, results: [], message: "页面失败", finishedAt: 1000 };
+  const entry = { taskId: "done", owner: "one", expiresAt: 2000, state, delivery: "sent" as const };
+  expect(visibleBridgeTasks([entry], "one", 30_999)).toEqual([state]);
+  expect(visibleBridgeTasks([entry], "one", 31_000)).toEqual([]);
+  expect(visibleBridgeTasks([entry], "other", 1001)).toEqual([]);
+});

@@ -1,5 +1,8 @@
+import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
+import { redactBody } from "../shared/recording.ts";
+import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
@@ -38,7 +41,16 @@ export function installGateBridge() {
     if (!request) return;
     const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error }) }));
     if (!state.active || request.epoch !== state.epoch) { respond(false, "任务已结束，请求未发送"); return; }
-    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw, completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+    // URL 在扩展内保留用于关联原生网络，离开扩展前由后台遮盖；正文在隔离桥就移除密钥。
+    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw: JSON.stringify({ ...request, body: redactBody(request.body), redactedBodyPaths: redactedBodyPaths(redactBody(request.body), request.body) }), completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+  });
+  function failure(error: unknown) {
+    if (state.active) void chrome.runtime.sendMessage({ type: "omem-bridge:request-failed",
+      raw: JSON.stringify({ epoch: state.epoch, error: String(error).slice(0, 2000) }) }).catch(() => undefined);
+  }
+  document.addEventListener(GATE_FAILURE, event => {
+    const value = parseGateFailure((event as CustomEvent).detail);
+    if (state.active && value?.epoch === state.epoch) failure(value.error);
   });
   document.addEventListener(GATE_COMPLETE, event => {
     const raw = (event as CustomEvent).detail;
@@ -69,7 +81,7 @@ export function installGateBridge() {
       throw new Error("需要开启 CDP 增强：文件或跨标签页表单无法安全等待审批");
     }
     const { epoch, documentId, expiresAt } = state;
-    const raw = JSON.stringify({ id: crypto.randomUUID(), epoch, method: value.method, url: value.url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType });
+    const raw = JSON.stringify({ id: requestId(), epoch, method: value.method, url: value.url, body: redactBody(value.fields.slice(0, 65536)), bodyTruncated: value.fields.length > 65536, contentType: value.contentType });
     const response = await chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw });
     if (!response?.ok) throw new Error(response?.error ?? "请求未获批准");
     if (!state.active || state.epoch !== epoch || state.documentId !== documentId || Date.now() >= expiresAt || JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("审批期间表单或任务已变化，请重新提交");
@@ -84,7 +96,7 @@ export function installGateBridge() {
     if (state.documentId && (!state.active || (matchesAnyHost(state.sites, value.url) && !needsBridgeJudge(value.method, value.url, state.watch)))) return;
     if (!state.documentId && !/^(POST|PUT|PATCH|DELETE)$/.test(value.method)) return;
     event.preventDefault();
-    void sendForm(form, submitter, value).catch(error => form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })));
+    void sendForm(form, submitter, value).catch(error => { failure(error); form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })); });
   });
   const initialization = sync();
   void initialization.catch(() => { /* 握手失败时未初始化的写请求由各入口明确拒绝。 */ });

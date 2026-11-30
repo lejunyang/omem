@@ -2,9 +2,9 @@ import type { ActuatorStep } from "../shared/bridge-protocol.ts";
 import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { REDACTED } from "../shared/recording.ts";
-import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
-import { candidate, locate, pageText, protectedElement, visible } from "./actuator-dom.ts";
+import { paginateBrowserText } from "../shared/bridge-results.ts";
+import { candidate, locate, visible } from "./actuator-dom.ts";
+import { pageText, pageView } from "./actuator-view.ts";
 import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
 
 const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number) => Promise<DomReply> };
@@ -21,9 +21,9 @@ if (!target.__omemActuator) {
     highlight(found.element, `等本人处理：${reason}`);
     return { reason, css: candidate(found.element).css };
   }
-  function extract(selectors: Record<string, string>) {
+  function extract(selectors: Record<string, string>, view = pageView(document.body)) {
     return Object.fromEntries(Object.entries(selectors).slice(0, 50).map(([key, css]) => [key,
-      [...document.querySelectorAll(css)].filter(visible).slice(0, 100).map(el => protectedElement(el) ? REDACTED : pageText(el as HTMLElement).slice(0, 2000))]));
+      [...document.querySelectorAll(css)].filter(visible).slice(0, 100).map(el => view.text(el).slice(0, 2000))]));
   }
   function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -91,7 +91,7 @@ if (!target.__omemActuator) {
       if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
       if (command.kind === "capture-hide") {
         const originals: { el: HTMLElement; value: string; priority: string }[] = [];
-        for (const el of document.querySelectorAll<HTMLElement>("body *")) if (visible(el) && (protectedElement(el) || el.tagName === "IFRAME" || (!el.children.length && redactPageText(el.innerText ?? "") !== (el.innerText ?? "")))) {
+        for (const el of pageView(document.body, "capture").hidden) {
           originals.push({ el, value: el.style.getPropertyValue("visibility"), priority: el.style.getPropertyPriority("visibility") });
           el.style.setProperty("visibility", "hidden", "important");
         }
@@ -105,8 +105,9 @@ if (!target.__omemActuator) {
       if (blocked) return { ok: false, reason: "login", login: blocked, error: blocked.reason };
       if (command.kind === "inspect") return { ok: true };
       if (command.kind === "read") {
-        const page = paginateBrowserText(pageText(document.body), command.start, command.limit);
-        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors) }) };
+        const view = pageView(document.body);
+        const page = paginateBrowserText(view.text(), command.start, command.limit);
+        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors, view) }) };
       }
       return step(command.step);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }

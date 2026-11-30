@@ -1,3 +1,4 @@
+import { waitCondition } from "./wait-condition.ts";
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
@@ -17,7 +18,7 @@ const runRealBridge: BrowserCommand<[], boolean> = async ctx => {
     await ext.evaluate(keys => chrome.storage.local.remove(keys), keys);
     await connectViaAdmin(context, ext, id, host.url);
     await ext.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": ["127.0.0.1"] }));
-    await ext.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" }))?.state?.connected, { timeout: 10_000 });
+    await waitCondition(() => ext.evaluate(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" }))?.state?.connected), 10_000);
     const result = await ext.evaluate(async origin => {
       const values = await chrome.storage.local.get(["omem.connections", "omem.bridge.identity"]);
       const token = values["omem.connections"][0].token;

@@ -1,5 +1,100 @@
 # 验证记录
 
+## 带行号的高亮 JSON 截图（2026-11-30）
+
+- **修复**：截图按原 DOM 节点合并正文及实际渲染两路遮盖范围。正文提供排除行号后的跨行凭据父值结构；截图视图继续覆盖属性隐藏但实际显示的配置。行间纯空白只参与文本替换，不隐藏整个父容器，普通字段保持可见。
+- **修复前回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t '带行号' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-修复前.json"`：1 项失败、3 项按筛选跳过。实际 browser_read PNG 中，凭据用户值区域仍有 682 个文字像素。
+- **HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-HTTP最终回归.json"`：1 文件、4 项通过，零失败、零跳过，56.16 秒。跨行凭据用户值、对象值、数组值区域的文字像素分别从 682、759、724 降为 0；普通金额仍有 61 个文字像素，区域哈希保持一致，普通配置像素与整页恢复也通过。
+- **宿主类型**：`npm run typecheck` 通过。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，164.69 秒。
+
+- **连续完整回归**：源码 `aff98f1c` 连续执行三遍完整扩展 e2e，每遍 35 文件、104 项通过，零失败、零跳过。命令为 `pnpm --filter omem-chrome run test:e2e --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-完整扩展回归-1.json"`，第二、三遍只将输出序号改为 2、3。三份报告、日志、汇总和前后截图均交 T7。
+
+| 次数 | Vitest 测试耗时 | 含构建的命令耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 683.62 秒 | 691.10 秒 | 35 文件、104 项通过 |
+| 2 | 684.61 秒 | 696.20 秒 | 35 文件、104 项通过 |
+| 3 | 682.21 秒 | 690.86 秒 | 35 文件、104 项通过 |
+
+- **范围**：根目录全量测试按要求未跑；真实账号、日常 Chrome 与 Windows 真机未验。本轮沿用现有字段和扩展权限，界面无需配合。
+
+## 截图遮盖属性隐藏但实际显示的配置（2026-11-30）
+
+- **修复**：正文和选择器继续过滤 hidden、aria-hidden 属性下的内容。截图按实际渲染建立视图，再复用整块 JSON 遮盖和原节点映射；属性隐藏但仍显示的凭据对象和数组也遮盖，普通配置保持可见。
+- **修复前回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t 'display: contents' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/属性过滤截图-修复前.json"`：1 项失败、2 项按筛选跳过。实际 browser_read 返回的 PNG 中，hidden 容器的凭据区域仍有 992 个文字像素。
+- **HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/属性过滤截图-HTTP回归.json"`：1 文件、3 项通过，零失败、零跳过，46.12 秒。常规和嵌套 display: contents 布局均核对 PNG 中凭据对象与数组原值区域无文字像素，普通配置像素不变，截图后整页恢复；正文和块内选择的既有断言保留。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，130.30 秒。
+- **连续整套回归**：源码 `2ae04341` 连续执行三遍，均为 35 文件、103 项通过，零失败、零跳过。命令为 `pnpm --filter omem-chrome run test:e2e --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/完整扩展回归-1.json"`，第二、三遍只将输出文件序号换成 2、3。构建和浏览器验证串行；三份报告、日志和汇总已交 T7。
+
+| 次数 | Vitest 测试耗时 | 含构建的命令耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 661.41 秒 | 670.99 秒 | 35 文件、103 项通过 |
+| 2 | 687.80 秒 | 695.37 秒 | 35 文件、103 项通过 |
+| 3 | 672.50 秒 | 680.74 秒 | 35 文件、103 项通过 |
+
+- **范围**：根目录全量测试按交办要求未跑。真实账号、日常 Chrome 和 Windows 真机未验。本轮沿用原有接口字段和扩展权限，界面无需配合。
+
+## 完整遮盖路径优先与旧别名歧义（2026-11-30）
+
+- **回归先复现**：`npx vitest run test/browser-bridge-gate.test.ts test/browser-bridge-redact.test.ts --maxWorkers=2`：修复前 2 文件、38 项中 7 项失败、31 项通过。完整嵌套 URL 标记被扁平键消费，歧义旧别名只保留一个候选；在场直接放行，离场进入普通审批。更早的一版测试使用了配置不接受的引号规则路径，修正为现有合法的父对象规则后得到上述结果。
+- **定向回归**：`npx vitest run test/browser-bridge-gate.test.ts test/browser-bridge-redact.test.ts test/operation-policy.test.ts --maxWorkers=2`：3 文件、74 项通过，零失败、零跳过。两种键顺序及在场、离场均 pending、remember=false；批准只供原 requestId 一次使用。保留八组数组单次审批、普通字段放行及零待批断言，节点数、路径数和总长度超限仍将整个正文标为未知。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T6/宿主路径归并与审批回归.json"`：19 文件、268 项通过，零失败、零跳过。报告已交 T6。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **待验范围**：T7 的布局修复由独立助手交付，宿主在本轮结束后合入。合齐后的三次整套扩展 e2e 尚未运行，不能沿用旧提交的三次结果。根目录全量测试按交办要求未跑；真实账号、日常 Chrome 与 Windows 真机未验。
+
+## 配置读取、块内选择与截图遮盖（2026-11-30）
+
+- **display: contents 回归**：共享视图保留无布局盒容器及可见后代，块内选择继续继承凭据父值的遮盖。常规布局和嵌套 contents 布局均检查普通配置选择器、实际 browser_read 截图、截图后恢复，以及 display:none、visibility:hidden、hidden、aria-hidden 内容的正文过滤。
+- **修复前**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t 'display: contents' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/display-contents-修复前失败回归.json"`：1 失败、2 筛选跳过。普通配置选择器返回空文本，JSON 解析失败。
+- **修复后扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测和构建通过，零失败、零跳过。日志为 `$OMEM_ARTIFACTS/T7/扩展检查.log`。
+- **修复后 HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/display-contents-HTTP回归通过.json"`：1 文件、3 项通过，零失败、零跳过，46.65 秒。常规与 contents 布局的读取截图、普通配置截图前像素和报告交到 T7。根目录全量检查及整套 e2e 三遍由最终合齐后统一验证，本项未运行。
+
+- **读取结果**：JSON 只替换敏感值范围，保留未遮盖字段的字面写法。正文、选择器和截图共用保留节点的遮盖视图；凭据对象或数组内的子节点继承父字段遮盖，普通字段与跨节点的普通文本仍按各自规则处理。隔离执行器与最终结果都不包含凭据子值。
+- **截图**：实际 browser_read 截图期间，敏感节点隐藏，普通缩进配置与截图前的像素一致，普通 amount 仍可见；截图后敏感节点恢复。产物已交 T7。
+- **宿主类型**：`npm run typecheck` 通过。
+- **宿主定向回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：18 文件、220 项通过，零失败、零跳过。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测和构建通过，零失败、零跳过。
+- **端到端回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge.e2e.test.ts e2e/bridge-replay.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/配置读取截图与通道回放回归.json"`：3 文件、17 项通过，零失败、零跳过，173.22 秒。包含整块配置、短分页、块内子节点、extract、实际读取截图、通道与回放。
+- **首轮结果**：只跑 HTTP 文件时为 1 项通过、1 项失败。新用例使用 credential 作为结果键，被通用结果边界按既有规则整体遮盖；改用普通结果键后，实际子节点内容断言通过。构建与 e2e 始终串行。
+- **待验范围**：本项未重跑根目录全量和已完成的整套 e2e 三遍；真实账号、日常 Chrome 与 Windows 真机未验。
+
+## 连接变更与通道用例隔离（2026-11-30）
+
+- **配置边界**：storage 通知先比较当前连接归属、实际地址和令牌、浏览器身份、站点集合及 CDP 能力。无关连接增改删、连接显示名和默认空间变化不重新登记、不中止任务；名单换序和重复项也不影响任务。直连与 peer 的地址、令牌、登录用户变化，以及有效连接切换仍停止任务。
+- **CDP 原因**：开启 CDP 时先报明确的 CDP 拒绝，再检查任务代次。领取落盘与配置切换交错、同时清空名单或删除连接也保留 CDP 原因。关闭 CDP 后恢复正常领取。
+- **用例隔离**：所有通道 browser command 使用独立的临时 Chromium profile，共用现有启动参数和构建产物。首次启动先经 `omem-net:get-cdp-status` 等后台注册队列完成，再创建测试页。每条结束后关闭浏览器并删除临时资料目录；连接、session 账本和 IndexedDB 不继承其他用例。假服务仍使用随机端口。构建与浏览器验证串行。
+- **相关单测**：`npm --prefix chrome run test -- src/background/bridge-client.test.ts src/background/bridge-service.test.ts src/background/bridge-gate.test.ts src/background/bridge-judgment.test.ts src/background/actuator-replay.test.ts`：5 文件 45 项通过，零失败、零跳过。包含原任务重发幂等与独立在场上报。
+- **扩展检查**：`npm --prefix chrome run check`：类型、84 文件 619 项单测、构建通过，零失败、零跳过。pnpm 在符号链接 node_modules 下报 `ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH`，因此使用 npm 调用同一组项目脚本。
+- **真实配置入口**：`npm --prefix chrome run test:e2e -- bridge.e2e.test.ts --reporter=default`：1 文件 2 项通过，零失败、零跳过。待批任务经无关连接增改删后批准，只发一次；有效连接切换停止，CDP 与令牌同时改变时拒绝，关闭后恢复读取。
+- **首次注册**：独立 profile 未等待内容脚本注册时，通道整组 49 项通过、3 项 XHR 失败。XHR 实例在钩子注册前创建会撞上启动保护或按手动请求执行。增加注册完成确认后，`npm --prefix chrome run test:e2e -- bridge-xhr.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/XHR注册完成后回归.json"`：1 文件 4 项通过，零失败、零跳过。首次失败报告保留为 `T5/首次独立资料目录回归.json`。
+- **最终通道回归**：`npm --prefix chrome run test:e2e -- bridge --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T5/通道端到端回归.json"`：10 文件 52 项通过，零失败、零跳过，耗时 391 秒。包括延迟 308 的 fetch / XHR / Mock 透传、CDP 边界、有效连接切换、回放、真实 omem 联调、请求撤销、跨文档和观察入口。
+- **完整验收**：合入工作分支并修正异步真值等待后，完整 e2e 在 9cffe940 上连续三遍通过，每遍 35 文件 101 项，零失败、零跳过。具体时长见下节；本项按分工不运行根目录全量检查。
+
+## HTTP、任务重发和回归等待边界（2026-11-30）
+
+- **宿主检查**：`npm run typecheck` 通过。`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/command-gate.test.ts test/http-gate.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：20 文件、250 项通过，零失败、零跳过，140.49 秒。
+- **扩展检查**：最终 `pnpm --filter omem-chrome run check`：类型、84 文件 619 项单测及构建通过，零失败、零跳过。构建与浏览器测试串行，避免同时改动 dist。
+- **HTTP 与失败回传**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge-initialize.e2e.test.ts`：2 文件 7 项通过。非回环 HTTP 页实际缺少 randomUUID，判定拒绝和登记前内部错误均停下当前步骤；子文档错误也保留。读取与 fetch 的敏感值按录制规则遮盖。
+- **同步后定向浏览器**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts e2e/bridge-observer.e2e.test.ts e2e/pick-and-hook.e2e.test.ts e2e/record.e2e.test.ts`：4 文件 7 项通过，零失败、零跳过，35.05 秒。覆盖 Mock 列表 404 的明确复现、隔离后的本地集、录制正文与恢复，以及观察钩子的先注册后升级。
+- **任务与字段**：假客户端覆盖 poll 回复发出后被对端中止，确认前按原 id 重发；扩展单测覆盖运行中去重、已完成结果重交和独立在场上报。任务候选、发起来源与 30 秒结束现场可读；被遮盖的字段、其子路径和包含它的父对象转单次审批，数组其他元素与普通字段仍按规则匹配。
+- **异步等待复验**：`npx vitest run test/browser-e2e-wait.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：7 文件 78 项通过，零失败、零跳过，52.83 秒。`pnpm --filter omem-chrome run test:e2e e2e/bridge.e2e.test.ts -t '无关连接变化'`：此前失败的连接用例通过，另一项按筛选跳过。
+- **异步等待相关浏览器**：`pnpm --filter omem-chrome run test:e2e e2e/bridge.e2e.test.ts e2e/bridge-real.e2e.test.ts e2e/bridge-http.e2e.test.ts e2e/popup.e2e.test.ts`：4 文件 7 项通过，零失败、零跳过，125.69 秒。包括原主通道与新增连接边界、真实宿主回放、HTTP 和 popup 的响应真值。
+- **异步状态屏障**：连接切换回归曾期望连接错误却得到步骤超时。运行态与 journal 结果的等待把异步函数传给 waitForFunction，Promise 为真值时提前返回；现有 Chromium 实测 false 条件在 21 毫秒内返回。连接、任务结果、HTTP、真实宿主及 popup 响应检查改用 wait-condition.ts，明确等待实际结果为真；根目录两项回归覆盖 false 等待与期限超时。
+- **等待边界**：审批超时先等原任务 pending，再让假服务令审批过期；观察入口先等注册完成。Mock 本地集用例先复现残留假连接的列表 404，建集和使用期间隔离连接，结束恢复。回放动作完成后的预期截止归 expectation；动作执行超时仍归 timeout，两种超时由单测分别验证。
+- **最终整套**：`pnpm --filter omem-chrome run test:e2e` 在同一提交 `9cffe940` 连续执行三次，每次 35 文件、101 项通过，零失败、零跳过。源码包含 T5 的连接边界、独立资料目录与异步真值等待修正。此前中断和修正前失败的运行不计入这三次。
+
+| 次数 | Vitest 测试耗时 | 含构建的命令耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 607.77 秒 | 615.16 秒 | 35 文件、101 项通过 |
+| 2 | 601.42 秒 | 608.76 秒 | 35 文件、101 项通过 |
+| 3 | 604.33 秒 | 611.68 秒 | 35 文件、101 项通过 |
+
+- **范围**：真实账号、日常 Chrome、Windows 真机未验；根目录全量测试按交办要求未跑。新增的浏览器 HTTP 端点只给本人，扩展权限没有变化。
+
 ## 回放等待审批与单步期限（2026-11-30）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、78 文件 566 项单测及构建通过，零失败、零跳过。

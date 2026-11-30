@@ -5,7 +5,8 @@ import { playwright } from "@vitest/browser-playwright";
 import vue from "@vitejs/plugin-vue";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
-import { browserCommands } from "./e2e/browser-commands";
+import { browserCommands, bridgeCommands } from "./e2e/browser-commands";
+import { isolateBridgeCommands } from "./e2e/bridge-isolation.ts";
 
 interface E2EImportMetaEnv extends ImportMetaEnv {
   readonly E2E_BROWSER_CHANNEL?: string;
@@ -29,6 +30,15 @@ export default defineConfig(({ mode }) => {
   const channel = executablePath ? undefined : env.E2E_BROWSER_CHANNEL || (headless ? "chromium" : undefined);
   // 默认使用按进程隔离的 profile，避免 MV3 service worker 复用旧扩展代码；需要复用浏览器登录态时仍可用 E2E_BROWSER_USER_DATA_DIR 显式指定。
   const userDataDir = env.E2E_BROWSER_USER_DATA_DIR || `./node_modules/.cache/omem-e2e-profile-${process.pid}`;
+  const launchOptions = {
+    channel, executablePath, headless,
+    args: [
+      `--disable-extensions-except=${extensionPath}`,
+      `--load-extension=${extensionPath}`,
+      "--no-default-browser-check",
+      "--no-first-run"
+    ]
+  };
 
   return {
     envPrefix: ["VITE_", "E2E_"],
@@ -42,19 +52,10 @@ export default defineConfig(({ mode }) => {
       browser: {
         enabled: true,
         headless,
-        commands: browserCommands,
+        commands: { ...browserCommands, ...isolateBridgeCommands(bridgeCommands, launchOptions) },
         provider: playwright({
           persistentContext: userDataDir,
-          launchOptions: {
-            channel,
-            executablePath,
-            args: [
-              `--disable-extensions-except=${extensionPath}`,
-              `--load-extension=${extensionPath}`,
-              "--no-default-browser-check",
-              "--no-first-run"
-            ]
-          }
+          launchOptions
         }),
         instances: [{ browser: "chromium" }]
       }

@@ -26,6 +26,120 @@ updated: 2026-12-01
 - **连接表单上的披露**：管理页「添加连接」的按钮上方一句概括，「具体会发什么」展开三类（连上后自动发的、点了才发的、只留在这台浏览器里的），末尾写明点按钮即同意，链到文档站的 `chrome-privacy` 页（还没写）。明细逐条对着代码写在 `chrome/src/shared/data-disclosure.ts`，改了发送内容或时机要一起改。新组件 `shared/ui/UiDisclosure.vue`。
 - **测试环境里的一处**：侧边栏被当成普通标签页打开（e2e、截图）时，后台在设置变了时改用前一个网页重新判断，停留计时到点时也按前一个网页算，否则在侧边栏上点了同意不会生效。
 
+## 操作规则可保存特殊字面键的字段路径（2026-12-01）
+
+HTTP 请求体与工具参数共用的字段路径校验接受 JSON 双引号下标。含点号、括号、空格或引号的键可按完整键名保存规则，合法 JSON 转义保留原义；无效转义和裸控制字符在保存时拒绝。
+
+旧点号路径仍表示嵌套字段，不归并到同名的字面键。针对字面键的旧规则须改用引号下标。保存后的特殊字面键规则能匹配原值；浏览器上报字段已遮盖时，在场和离场都转单次审批，不提供记住选项，批准只供原请求使用一次。
+
+从 `src/core/config.ts` 的 `jsonPattern` 读起。`test/operation-policy.test.ts` 覆盖保存、重载及 HTTP / 工具匹配；`test/browser-bridge-gate.test.ts` 验证实际审批、原请求隔离和旧点号规则的嵌套语义。
+
+## 带行号的配置截图保留完整凭据遮盖（2026-11-30）
+
+截图按原 DOM 节点合并正文与实际渲染两路识别出的遮盖范围。高亮 JSON 的可见 aria-hidden 行号混入截图文本时，正文视图仍提供跨行凭据父值的结构；凭据对象和数组的子值继续隐藏。属性隐藏但实际渲染的独立配置仍由截图视图遮盖，普通配置与金额保持可见，截图后恢复原节点。
+
+从 `chrome/src/inject/actuator-view.ts` 读起。`chrome/e2e/bridge-config-command.ts` 与 `bridge-http.e2e.test.ts` 补带行号场景，核对实际 browser_read PNG 的敏感值区域、普通字段像素及整页恢复。验证记录见 `chrome/docs/changes/bridge/validation.md`。
+
+源码 `aff98f1c` 的完整扩展 e2e 连续三遍通过，每遍 35 文件、104 项，零失败、零跳过。宿主相关回归 19 文件、268 项及扩展 627 项单测通过；命令、耗时和像素核对结果见上述验证记录。
+
+## 截图按实际渲染遮盖属性隐藏的配置（2026-11-30）
+
+正文继续过滤 hidden、aria-hidden 属性下的内容。截图单独按实际渲染建立遮盖视图，再复用完整 JSON 遮盖和节点映射。CSS 覆盖 hidden 或 aria-hidden 内容仍显示时，其中的凭据对象和数组也会在截图中隐藏。普通配置保持可见，截图后恢复原节点。
+
+从 `chrome/src/inject/actuator-view.ts` 和 `dom-actuator.ts` 读起。`chrome/e2e/bridge-config-command.ts` 解码实际 browser_read 返回的 PNG，核对敏感值区域无文字像素、普通配置像素不变及截图后整页恢复。
+
+源码 `2ae04341` 的完整扩展 e2e 连续三遍通过，每遍 35 文件、103 项，零失败、零跳过。命令和耗时在 `chrome/docs/changes/bridge/validation.md`；宿主相关回归 19 文件、268 项及扩展 627 项单测也通过。
+
+## 遮盖路径先匹配完整结构，再归并旧别名（2026-11-30）
+
+宿主先有界收集正文节点的完整路径与旧格式别名，再解析上报的遮盖标记。完整路径优先匹配，字面键的同名旧别名不会抢走嵌套 URL 的标记；只有完整路径未命中时才尝试旧别名。旧别名有歧义时，全部候选保留为未知；无法还原或超限时，整个正文按未知处理。
+
+两种键顺序及在场、离场均要求单次批准，不提供记住选项。批准仅供原 requestId 使用一次，普通字段继续按规则匹配。
+
+从 `src/remote/browser-bridge-redact.ts` 读起，路径比较仍复用 `src/agents/operation-policy.ts` 的现有分段。`test/browser-bridge-gate.test.ts` 覆盖实际审批与原请求授权，`test/browser-bridge-redact.test.ts` 覆盖完整路径优先、歧义候选及扫描上限。
+
+## 配置读取与截图共用保留节点的遮盖视图（2026-11-30）
+
+网页 JSON 只替换敏感值的原文范围，保留缩进与普通字段。正文、选择器和截图复用结构化遮盖和节点对应关系；命中凭据对象或数组内的子节点时，仍按敏感父值隐藏。普通文本跨节点的键值也遮盖，之后才分页和截断。
+
+共享视图保留没有布局盒的 `display: contents` 容器，可见后代仍参与完整 JSON 遮盖，块内选择器沿用节点映射。正文过滤 `display: none`、隐藏可见性和隐藏属性的内容；截图按实际渲染过滤，属性隐藏但仍显示的配置也参与遮盖。
+
+截图按实际遮盖范围隐藏原节点，普通缩进配置保持可见；截图后恢复原节点。读取过程不修改原页面。
+
+从 `chrome/src/shared/page-redaction.ts`、`chrome/src/inject/actuator-view.ts` 和 `dom-actuator.ts` 读起。`chrome/e2e/bridge-config-command.ts` 核对隔离执行器输出、实际 browser_read 截图、普通配置像素和 extract 结果。
+
+## 遮盖路径在生成时保留字面对象键边界（2026-11-30）
+
+扩展与宿主对含点号、括号、空格或引号的对象键使用 JSON 引号下标。`$.items[0]["amount.secret"]` 与嵌套路径 `$.items[0].amount.secret` 分开匹配；`.0` 和 `[0]` 仍读取同一成员。宿主按正文实际结构转换旧扩展的未转义标记，无法还原时按字段未知审批。
+
+从 `chrome/src/shared/bridge-redaction.ts`、`src/remote/browser-bridge-redact.ts` 和 `src/agents/operation-policy.ts` 读起。宿主回归验证两种数组写法的普通字段放行、零待批，并保留八组单次审批与原请求授权断言；隔离桥单测和通道 e2e 核对引号路径传递、判定正文遮盖与实际发送保留原正文。
+
+## 遮盖路径保留对象键中的空格和后缀（2026-11-30）
+
+操作规则路径先统一数组下标，再按完整路径分段。遮盖路径不丢弃对象键中的空格和后缀，`amount secret` 与同级普通字段 `amount` 分开匹配；普通字段放行规则仍可生效。被遮盖字段及其父子路径继续单次审批，`.0` 和 `[0]` 等价。
+
+从 `src/agents/operation-policy.ts` 读起。`test/browser-bridge-gate.test.ts` 覆盖同一数组元素中普通字段和带空格敏感键并存，并保留八组在场、离场、字段及元素父路径的单次审批断言。
+
+## 网页 JSON 配置先按结构遮盖再分页（2026-11-30）
+
+网页读取对完整 JSON 正文和可见的独立配置块复用录制的结构化遮盖。敏感键对应对象或数组时隐藏整个值，普通字段保留。配置与标题并列或被高亮标签拆开时，先处理完整块，再合并正文、处理普通文本、分页及选择器截断；原页面保持原样。
+
+从 `chrome/src/shared/bridge-results.ts` 和 `chrome/src/inject/actuator-dom.ts` 读起。`chrome/e2e/bridge-http-command.ts` 用非安全 HTTP 配置页核对隔离执行器输出、短页续读和选择器结果。
+
+## 遮盖数组路径与规则字段读取统一分段（2026-11-30）
+
+操作规则的 `.0` 与 `[0]` 都按成员键 `0` 读取和比较。被遮盖数组字段、其子路径和数组元素父路径在本人在场或离场时都转单次审批，不提供记住选项；批准只供原请求使用一次，同级普通字段继续按规则匹配。
+
+从 `src/agents/operation-policy.ts` 读起。`test/browser-bridge-gate.test.ts` 覆盖两种写法、数组元素父路径、在场与离场，以及原请求批准的消费与隔离。
+
+## 浏览器回归等待异步条件的实际真值（2026-11-30）
+
+连接切换用例的异步运行态和结果等待提前结束，任务没有被取消而等到步骤超时。Playwright 的 waitForFunction 将 Promise 视为真值；等待 Chrome 消息、storage 或 fetch 的结果时，改用共享的 waitCondition，实际为 true 才继续。
+
+最终源码 `9cffe940` 的完整扩展 e2e 连续三次通过，每遍 35 文件 101 项，零失败、零跳过。时长和完整命令见 `chrome/docs/changes/bridge/validation.md`。
+
+从 `chrome/e2e/wait-condition.ts`、`bridge-browser-commands.ts` 读起。HTTP、真实宿主与 popup 响应检查沿用同一等待；`test/browser-e2e-wait.test.ts` 覆盖异步 false 不提前继续、持续 false 按期限失败。
+
+## 生效连接变化才停止浏览器任务（2026-11-30）
+
+通道比较当前连接的归属、实际地址、令牌、浏览器身份、站点集合和 CDP 能力。无关连接增改删、连接显示名与默认空间变化保留原任务和审批，名单换序及重复项也不触发重连。开启 CDP 时先返回 CDP 拒绝，再检查任务代次。
+
+从 `chrome/src/background/bridge-client.ts`、`bridge-service.ts` 及 `bridge-service.test.ts` 读起。通道 e2e 经 `chrome/e2e/bridge-isolation.ts` 分别使用临时资料目录，先等待后台注册完成，结束后整体关闭；覆盖无关配置变化保持单次发送、有效连接切换停止和 CDP 同时切换的原因。
+
+## 遮盖字段所在父对象也转单次审批（2026-11-30）
+
+HTTP 字段规则读取包含遮盖字段的父对象时，按信息缺失转单次审批。遮盖字段的子路径同样处理；数组其他元素、同级普通字段和名字相似的字段继续正常匹配。
+
+从 `src/agents/operation-policy.ts` 的字段规则判定读起。`test/operation-policy.test.ts` 覆盖父子路径、数组与同级字段，`test/browser-bridge-gate.test.ts` 检查在场也转单次审批。
+
+## 浏览器回归的连接、注册和预期等待边界（2026-11-30）
+
+本地 Mock 集测试隔离扩展里共享的连接：旧假连接没有 Mock 接口时，标签页先加载远端列表会得到 404。用例明确复现这个错误，建集、选集和清理期间切为本地，结束后恢复。观察入口测试先等内容脚本注册队列完成，再移除自动脚本；CDP 状态回复也等待这条队列，迟到的注册不会覆盖测试前提。
+
+审批超时用例先等原任务的 pending，再让假服务将审批过期。回放动作完成后，预期探测跨过截止时间归为 expectation；动作执行超时仍为 timeout。
+
+从 `chrome/e2e/mock-local-set.ts`、`pick-browser-commands.ts`、`bridge-observer-command.ts`、`bridge-browser-commands.ts` 和 `chrome/src/background/actuator-service.ts` 读起。`actuator-replay.test.ts` 用慢响应分别检查两个阶段的分类。
+
+## 操作状态补齐来源、失败现场和审批依据（2026-11-30）
+
+任务状态提供歧义候选、运行标题、发起人及会话来源，结束状态保留 30 秒。记录提供在场、规则、技能、批准和默认依据；待批请求带有界的遮盖后正文、原因和能否记住批准。
+
+写请求地址与正文在离开扩展前遮盖。规则要读取的 JSON 路径被遮盖，或要匹配的父对象包含遮盖字段时，转为单次批准，其他字段沿用规则匹配。原请求 id 区分遮盖后相同的请求；响应和页面内容沿用通用遮盖边界。页面正文、提取值与错误文字复用录制的完整敏感键判定，pwd、ticket、credential 和回跳字段也遮盖。
+
+从 `chrome/src/shared/bridge-messages.ts`、`bridge-protocol.ts`、`bridge-redaction.ts` 和 `src/remote/browser-bridge-gate.ts`、`src/agents/operation-policy.ts`、`command-gate.ts` 读起。发起信息从运行和会话主键查询，不扫描运行事件。
+
+## 浏览器任务确认领取后才结束重发（2026-11-30）
+
+宿主在 poll 响应后继续保留未确认任务，再次轮询按原 id 重发。扩展先存领取账本再确认；运行中不重复执行，已完成的任务重交原结果。焦点、在场和侧边栏变化使用独立上报，不打断携带任务的响应。
+
+从 `src/remote/browser-bridge.ts` 的 acknowledge、`browser-bridge-http.ts` 的 ack / presence 和 `chrome/src/background/bridge-client.ts`、`bridge-service.ts` 读起。两端单测覆盖响应被对端中止、持久幂等与在场上报。
+
+## HTTP 页写请求异常回传步骤失败（2026-11-30）
+
+注入脚本共用可在非安全上下文使用的消息 id。请求在登记前读取正文或准备判定时出错，也将当前文档与任务范围内的失败材料交给后台。普通操作和回放都在请求核对完成后记录步骤成功；末步保留请求收尾窗口。所有完成握手的文档都能回传内部错误，解除启动保护只认主文档。
+
+从 `chrome/src/inject/request-id.ts`、`hook-gate.ts`、`gate-bridge.ts` 和 `chrome/src/background/bridge-gate.ts`、`actuator-service.ts` 读起。`chrome/e2e/bridge-http.e2e.test.ts` 用非回环 HTTP 测试页覆盖规则拒绝及登记前内部错误；执行器单测覆盖写请求失败不记点击成功。
+
 ## 关注程度对着“这个空间收什么”定；存量整理不再一次只跑一批（2026-11-30）
 
 - **原来**：当天早些时候给“忽略”加的一类写的是“和本人不相干的别人的私事”，例子和措辞都按工作场景写（“以后工作里不会去查它”）。omem 也用在学习和生活上，一个空间收什么各不相同。存量整理（`digest`、`triage`）在 `runs.ts` 里固定一个槽，十个空间的分级任务只能一批一批排着跑，模型的并发名额和角色的其他后端都用不上。
@@ -299,89 +413,4 @@ login 默认 meanwhile，缺登录时后台发起现有授权卡并继续下一�
 
 从 `src/search/browser-context.ts` 和 `browser-context-query.ts` 读起。`watches.items` 增加已遮盖的 `url`、完整 `condition` 和 `intervalMinutes`，保留任务 `id`、`paused`、状态、上次变化和规则链接。每组最多五条，计数和字段仍只返回本人的可访问空间；成员即使能读所属空间也看不到任务。接口约定见 `docs/v2/browser-extension.md` 第六节。
 
-
-## 浏览器盯住任务返回异步规则处理结果（2026-11-30）
-
-从 `src/browser/watches.ts` 的 `lastResult` 读起，再看 `src/rules/engine.ts` 和 `omem-events.ts`。每次变化记录命中、单行理由（最多 300 字符）、通知和交助手动作以及时间；规则停用或删除记“没有规则处理”。`changed` 立即返回，结果写入后发仅本人可见的 `changed/browser-watch` 事件。事件 id 防止旧判断覆盖新变化，延时动作保留已完成的动作标记。
-
-接口字段见 `docs/v2/browser-extension.md` 第五节，模型桩与事件回归见 `test/browser-watches.test.ts`。
-
-
-## 任务 XHR 与 fetch 共用禁止重定向的发送入口（2026-11-30）
-
-从 `chrome/src/inject/hook-send.ts` 和 `hook-xhr.ts` 读起。获准的任务 fetch、异步 XHR 与 Mock 透传统一在发送前登记、核对许可，再以 manual 发原地址。307 / 308 通过原请求的完成错误报告，不向新地址发送。无任务保留原来的跟随行为。
-
-`hook-xhr-response.ts` 保留常用响应类型、响应头、下载状态和事件。无法保留上传、显式凭据、XML 或 MIME 覆写语义时，任务在发送前明确拒绝。`bridge-redirect.e2e.test.ts` 覆盖普通及 Mock 透传 XHR，`bridge-xhr.e2e.test.ts` 核对响应类型、页面凭据、实例复用、超时、取消和拒绝。
-
-## 同址写请求归属不明时保留旧页错误与逐笔状态（2026-11-30）
-
-从 `chrome/src/background/bridge-requests.ts` 读起。两笔同址请求都到发送入口后，旧页完成错误也保留核对，不提前清除歧义记录。核对结束仍无法区分时逐笔返回 gate / unverified，报告发送状态未核对，并附页面错误。许可撤销和唯一网络归属规则沿用原实现。
-
-`bridge-requests.test.ts` 覆盖错误早于、晚于文档离开两种顺序；原有 Mock 中请求未发出、单笔换页、取消、到期和 CDP 回归保留。
-
-## DevTools 观察钩子与助手任务钩子分开注入（2026-11-30）
-
-- **行为**：DevTools 在未授权页面只记录调用栈，手动 fetch / XHR POST 不等待不存在的握手。助手任务注入继续等真实 documentId；后续任务可升级观察钩子，面板重复补注入不能解除要求。
-- **入口**：从 `chrome/src/inject/page-hook.ts` 和 `page-hook-observer.ts` 读注入模式，包装共用 `hook-install.ts`。`panel/page-hook-client.ts` 只取观察脚本，构建脚本把两种入口分别打包。
-- **回归**：`chrome/e2e/bridge-observer.e2e.test.ts` 验证真实面板补注入后的三种手动写请求和同文档升级；保留 `bridge-initialize.e2e.test.ts` 的两种初始化返回顺序。
-
-
-## 保存换页逐笔核对发送状态（2026-11-30）
-
-- **行为**：批准后仍在 Mock 中的请求不再参与网络归属。原生入口先登记并等后台确认，再重查任务范围和截止时间。换页时未到发送入口的请求报告未发出；同址无法区分的发送报告发送状态未核对；唯一核对发送回执后才报告已发出、结果未知。
-- **入口**：从 `chrome/src/background/bridge-requests.ts` 的发送生命周期读起，再看 `bridge-gate.ts`、`inject/hook-gate.ts` 和 `gate-bridge.ts`。fetch / XHR 的原生入口沿用同一许可。
-- **回归**：`chrome/e2e/bridge-document.e2e.test.ts` 覆盖两笔同址获批、不同 Mock 延迟、服务端只收到订单的换页场景；保留单笔换页和取消、CDP、到期零收件回归。
-
-
-## 豆包 CLI 的会话各用自己名字的 omem 工具服务（2026-11-30）
-
-- **现象**：两个用豆包 CLI（ACP）的编码交办同时跑时，后开的那个会话调 omem 工具用的是先开那个运行的令牌：修改项登记到了别人的交办里，宿主又让那个交办去做，兜底提交也用错了标题。豆包 CLI 的各个 `acp serve` 共用一个后台服务，推测它按名字复用工具服务，而 omem 给每个会话的服务都叫 `omem`。
-- **改法**：`McpAccess.name`（`src/agents/types.ts`）可以给会话里的 omem 服务另起名字，`acp.ts` 建会话时照用；`dispatch.ts` 的豆包 CLI ACP 路径按运行令牌起名（`doubaoMcpName`：`omem_` 加令牌哈希的前 8 位）。别的后端仍叫 `omem`。
-- **终端不带令牌**：常驻服务器上两个同时的豆包提问里，MCP 调用各落在自己的运行，但终端里的 `omem tool` 报“无效的工具令牌”：豆包的终端命令在共用的后台服务里执行，环境是先启动它的那个进程的（过期了就 401，还活着就会落到别人的运行；命令拦截的垫片也读这个令牌）。现在豆包进程的环境里不放 `OMEM_TOKEN`（`withoutRunToken`，ACP 和 `-p` 两条路都是），ACP 会话的说明里加一段（`DOUBAO_ACP_NOTE`）：omem 工具只用 MCP，受保护的命令行在豆包里不执行。
-- **测试**：`acp-cleanup.test.ts` 一条（假 ACP 的 `FAKE_MODE=mcp-names` 回报收到的服务名）、`doubao-cli.test.ts` 一条（环境去掉令牌）。
-
-## 保存后换文档按原请求核对网络结果（2026-11-30）
-
-从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 读起。获准的 keepalive 保存发出后换到同源列表，后台按原 documentId、frameId、方法和 URL 唯一关联浏览器 requestId。旧页先抛 fetch 错误仍保留请求；原文档离开后最多再等 2.5 秒核对响应头，受原任务期限限制。
-
-可核对成功时继续下一步；无法核对时交回“已发出、结果未知”，不继续操作。回包附遮盖后的原请求网络状态。页面离开也撤销尚未发送的许可，取消、到期、CDP 和登录接管仍保留撤销保护。`bridge-document.e2e.test.ts` 覆盖站点已收件后换文档的成功与未知路径。
-
-## 慢返回的写重定向交回原任务（2026-11-29）
-
-从 `chrome/src/inject/page-hook.ts` 的原生发送入口与 `background/bridge-requests.ts` 读起。获准 fetch 在原任务期限内等到响应头，重定向以原请求 id、epoch 和文档关联的完成错误交回助手；不再通过当前页面任务状态报告。manual 不跟随新地址，也不暴露 Location。
-
-`bridge-redirect.e2e.test.ts` 覆盖立即及延迟 4 秒的 307/308：响应头返回前没有任务成功结果，原任务收到重定向错误，新地址零收件，无任务仍正常跟随。
-
-## 获批请求完成后再结束助手任务（2026-11-29）
-
-从 `chrome/src/background/bridge-requests.ts` 与 `bridge-gate.ts` 的收尾读起。判定后继续跟踪原请求，直到页面完成 Mock 和实际发送，再决定任务结果；正常收尾不会提前撤销许可。请求完成按原 id、任务 epoch 和 Chrome 文档核对，取消和原任务到期仍结束等待并撤销未发送请求。
-
-`bridge-delayed-write.e2e.test.ts` 补入只有保存点击的 fetch / XHR 正向用例：透传后改延迟 4 秒，网站收件先于任务成功。原取消、CDP 和到期用例保留。
-
-## 新文档初始化写请求先完成握手（2026-11-29）
-
-从 `chrome/src/inject/gate-bridge.ts` 与 `hook-gate.ts` 读起。后台用 sender.documentId 绑定握手，MAIN 在收到该文档的状态前等待写请求，最多 7 秒；初始 inactive 不作无任务放行。批准和等待 Mock 的请求范围绑定原文档与任务，变化后不发送。同步 XHR 无法等待握手时明确失败。
-
-`bridge-initialize.e2e.test.ts` 控制状态和 Mock 配置的返回顺序，用普通初始化 POST 验证导航、新开页先判定再收件；无任务页面仍正常发送且没有判定。单测覆盖握手超时、取消及文档变化。
-
-## 任务写请求的重定向停止后交回助手（2026-11-29）
-
-从 `chrome/src/inject/page-hook.ts` 的原生发送入口读起。任务内获准的 fetch 写请求改用 manual；收到跳转即失败并通过桥报告任务，307/308 的新地址不会收到原方法和正文。无任务仍保留网页的重定向参数。
-
-`bridge-redirect.e2e.test.ts` 分别检查 307、308 的首次判定、入口收件、新地址零收件及无任务时的正常跟随。
-
-## 延迟透传中的写请求批准随任务失效（2026-11-29）
-
-从 `chrome/src/inject/hook-gate.ts` 读起。批准绑定任务批次与原截止时间，保留到 fetch / XHR 的真实发送入口。进入 Mock 和发送前重查范围；取消、登录接管、开启 CDP 或任务到期后，尚未发送的许可失效。
-
-`bridge-delayed-write.e2e.test.ts` 使用 4 秒透传延迟，分别验证取消、CDP 和到期，覆盖 fetch 与 XHR，断言网站没有收到写请求。
-
-## Chrome 扩展的助手通道与写请求判定（2026-11-29）
-
-- **从这里读起**：`chrome/docs/changes/bridge/design.md`；通道在 `background/bridge-service.ts`，步骤循环在 `actuator-service.ts`，唯一判定入口在 `bridge-gate.ts`。
-- **行为**：管理页名单非空且连上 omem 才登记和轮询。名单逐任务、逐请求检查；内容脚本执行点击、填写、预期和提取，MAIN fetch 借同源登录。领取和结果存在 session，worker 重启回报中断，不重做已执行步骤。
-- **新标签页动作**：`runSteps` 创建目标页后继续执行原动作；只有 `open_tab` 只开页。`bridge-browser-commands.ts` 用真实扩展检查新后台页的输入值与提取数据、新前台页的点击结果。
-- **元素预期失败**：`expect.appears` 保留执行器完整回复，只在 `missing` 时重试；歧义等明确错误经 `requireSuccess` 返回原因和候选，停止后续步骤。检查使用当前步骤的截止时间。
-- **写请求**：任务运行及最后一步后的 2.5 秒内先 judge，再 Mock，最后录制和采样。pending 结束后带原 askId 复判；失联不发。登录接管期间本人可以操作；CDP 开启拒绝助手任务。
-- **界面配合**：`shared/bridge-messages.ts` 给出状态、改名、任务控制、审批、提问上下文与广播。侧边栏提问已带 browser；「操作」页与管理页旧提示待界面任务接入。新增 idle 权限，alarms 原有。
-- **正文续读**：每页同时受 `limit`（UTF-16 单位）和 200,000 个 UTF-8 字节的限制。扩展按实际返回的正文生成 `nextStart`，分页边界保留完整代理对。
+较早的浏览器请求与盯住改动见 [[reference/changes-2026-11-29-to-30]]。

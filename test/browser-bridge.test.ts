@@ -104,3 +104,36 @@ it("短等到期仍可续等，同一任务再次挂起后沿用原期限", asyn
   await vi.advanceTimersByTimeAsync(105_000);
   expect(await bridge.wait("r1", taskId)).toMatchObject({ ok: false, error: expect.stringContaining("超时") });
 });
+
+it("响应发出后被对端中止，同一浏览器重新 poll 收到原任务，确认后不再重发", async () => {
+  const { bridge, read } = fixture();
+  const abort = new AbortController();
+  const poll = bridge.poll("home", false, abort.signal);
+  const output = read(1);
+  const first = (await poll).tasks[0]!;
+  abort.abort();
+  const resent = (await bridge.poll("home", true)).tasks;
+  expect(resent).toEqual([first]);
+  expect(() => bridge.acknowledge("other", first.taskId)).toThrow("已失效");
+  bridge.acknowledge("home", first.taskId);
+  const stop = new AbortController();
+  const empty = bridge.poll("home", false, stop.signal); stop.abort();
+  expect((await empty).tasks).toEqual([]);
+  bridge.result(first.taskId, { ok: true }); expect(await output).toEqual({ ok: true });
+});
+it("独立上报在场不唤醒或丢弃挂着的 poll", async () => {
+  const { bridge, read } = fixture();
+  const poll = bridge.poll("home", false);
+  bridge.presence("home", true); expect(bridge.isPresent("home")).toBe(true);
+  const output = read(1); const task = (await poll).tasks[0]!;
+  bridge.result(task.taskId, { ok: true }); await output;
+});
+
+it("任务来源只按运行和会话主键查询，带标题、渠道和发起人", async () => {
+  const { app, bridge, read } = fixture();
+  run(app.db, "insert into conversations(id,space_id,title,channel,created_at,updated_at) values('source','personal','项目 A','web',?,?)", new Date().toISOString(), new Date().toISOString());
+  run(app.db, "update runs set title='核对项目 A',input=? where id='r1'", JSON.stringify({ conversationId: "source" }));
+  const output = read(1); const task = (await bridge.poll("home", true)).tasks[0]!;
+  expect(task).toMatchObject({ runTitle: "核对项目 A", initiator: { channel: "web", conversationId: "source", conversationTitle: "项目 A" } });
+  bridge.result(task.taskId, { ok: true }); await output;
+});

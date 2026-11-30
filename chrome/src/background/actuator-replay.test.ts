@@ -120,3 +120,38 @@ test("回放只交约定的步骤结果，大请求回执不会挤掉账本", as
   expect(output).toMatchObject({ ok: true, result: { steps: [{ id: "save", ok: true, actionDone: true }, { id: "read", ok: true, actionDone: true }] } });
   expect(output.result?.jsonPrefix).toBeUndefined(); expect(output.result?.requests).toBeUndefined();
 });
+
+test("普通操作最后一步的写请求失败时不把点击记成成功", async () => {
+  task.kind = "act"; control.state.kind = "act";
+  control.state.steps = task.args.steps as typeof control.state.steps;
+  vi.mocked(gate.finish).mockRejectedValue(new Error("判定内部错误，请求未发出"));
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, error: "判定内部错误，请求未发出", result: { stoppedAt: "read", steps: [{ id: "save", ok: true }] } });
+});
+
+test("动作完成后预期探测跨过截止时间仍报告 expectation，动作执行超时报告 timeout", async () => {
+  vi.useFakeTimers();
+  const step = control.state.steps[0]!; step.timeoutMs = 1000; step.expect = { appears: { css: "#missing" } };
+  invoke.mockImplementation(async (_tab, command) => {
+    if (command.kind === "step" && command.step.action === "wait_for") await new Promise(resolve => setTimeout(resolve, 1500));
+    return { ok: true };
+  });
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(await output).toMatchObject({ ok: false, result: { reason: "expectation", steps: [{ id: "save", ok: false, actionDone: true }] } });
+  invoke.mockImplementation(async (_tab, command) => {
+    if (command.kind === "step" && command.step.action === "click") await new Promise(resolve => setTimeout(resolve, 1500));
+    return { ok: true };
+  });
+  const action = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(await action).toMatchObject({ ok: false, result: { reason: "timeout", steps: [{ id: "save", ok: false, actionDone: false }] } });
+});
+
+test("预期探测由页面返回 timeout 时同样归为 expectation", async () => {
+  control.state.steps[0]!.expect = { appears: { css: "#missing" } };
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" && command.step.action === "wait_for"
+    ? { ok: false, reason: "timeout", error: "页面执行器已到截止时间" } : { ok: true });
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: false, result: { reason: "expectation", steps: [{ id: "save", ok: false, actionDone: true }] } });
+});

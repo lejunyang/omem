@@ -15,6 +15,7 @@ export function createBridgeJournal(area: StorageAreaLike, runtime: RuntimeLike)
       entry.delivery = "outbox";
       entry.result = entry.state.kind === "replay" ? interruptedReplay(entry.state)
         : { ok: false, error: "扩展后台已重启，已停止任务；请重新确认页面后再操作", result: { steps: entry.state.results } };
+      entry.state.finishedAt = Date.now();
       entry.state.phase = "failed";
       entry.state.message = entry.result.error;
       if (entry.state.kind === "replay") entry.recoverScene = true;

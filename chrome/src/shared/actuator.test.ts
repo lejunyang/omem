@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { actuatorPattern, locateCandidates, LOGIN_RULES, loginReason } from "./actuator.ts";
 import { parseDomReply } from "./actuator-messages.ts";
-import { limitBrowserResult, paginateBrowserText, utf8Prefix } from "./bridge-results.ts";
+import { limitBrowserResult, paginateBrowserText, redactPageText, utf8Prefix } from "./bridge-results.ts";
 const rows = [
   { role: "button", name: "提交", text: "提交", css: "#save" },
   { role: "link", name: "详情", text: "查看详情", css: "#detail" },
@@ -68,4 +68,43 @@ test("结果先遮盖，再按字节截断；超大结构退为前缀，图片�
 test("接口响应沿用录制遮盖，不认识或截断的正文整体隐藏", () => {
   expect(limitBrowserResult({ ok: true, result: { contentType: "application/json", text: '{"name":"项目 A","token":"hidden"}' } }).result?.text).toBe('{"name":"项目 A","token":"[REDACTED]"}');
   expect(limitBrowserResult({ ok: true, result: { contentType: "application/json", text: '{"token":"hidden' } }).result?.text).toBe("[REDACTED OPAQUE BODY]");
+});
+
+test("页面正文与录制共用敏感键规则，字段别名和回跳地址都遮盖", async () => {
+  const { redactPageText } = await import("./bridge-results.ts");
+  const text = 'pwd=one ticket=two session_credential=three code=four return_url=five normal=six "api-key":"seven"';
+  expect(redactPageText(text)).toBe('pwd=[REDACTED] ticket=[REDACTED] session_credential=[REDACTED] code=[REDACTED] return_url=[REDACTED] normal=six "api-key":[REDACTED]');
+});
+
+test.each([
+  { credential: { user: "sample", value: "object-secret" }, amount: 5 },
+  { credential: [{ value: "array-secret" }], amount: 5 },
+  [{ credential: { value: "nested-secret" }, amount: 5 }],
+])("完整 JSON 正文遮盖凭据对象和数组，普通字段仍可读取：%j", config => {
+  const text = JSON.stringify(config, null, 2);
+  const safe = redactPageText(text);
+  expect(safe).not.toMatch(/object-secret|array-secret|nested-secret|sample/);
+  const expected = Array.isArray(config) ? [{ credential: "[REDACTED]", amount: 5 }] : { credential: "[REDACTED]", amount: 5 };
+  expect(JSON.parse(safe)).toEqual(expected);
+  expect(redactPageText(safe)).toBe(safe);
+  expect(limitBrowserResult({ ok: true, result: { text } }).result?.text).toBe(safe);
+});
+
+test("JSON 普通字段内的文本仍遮盖 Bearer、敏感键和地址查询", () => {
+  const safe = JSON.parse(redactPageText(JSON.stringify({ note: "Bearer bearer-secret pwd=text-secret", link: "https://example.test/?token=url-secret", amount: 5 })));
+  expect(safe).toEqual({ note: "Bearer [REDACTED] pwd=[REDACTED]", link: "https://example.test/?token=%5BREDACTED%5D", amount: 5 });
+});
+
+test("普通缩进 JSON 保持原文，遮盖只替换敏感值的范围", () => {
+  const ordinary = ' {\n  "amount": 5, "items": [true, null, {"note":"[normal]"}], "url":"https://example.test"\n} ';
+  expect(redactPageText(ordinary)).toBe(ordinary);
+  const config = ' {\n  "credential": {"value":"hidden", "items":["one", {"value":"two"}]},\n  "amount": 5\n} ';
+  expect(redactPageText(config)).toBe(' {\n  "credential": "[REDACTED]",\n  "amount": 5\n} ');
+});
+
+test("JSON 引号与转义键不改变敏感值范围，重复字段仍逐个遮盖", () => {
+  const config = '{"cred\\u0065ntial":{"value":"}\\\"["},"credential":[1,2],"note":"normal","amount":5}';
+  const safe = redactPageText(config);
+  expect(safe).toBe('{"cred\\u0065ntial":"[REDACTED]","credential":"[REDACTED]","note":"normal","amount":5}');
+  expect(redactPageText(safe)).toBe(safe);
 });

@@ -39,7 +39,7 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
     const read = step("read", "extract", { extract: { value: "#controlled-result" } });
     let steps: ActuatorStep[] = [fill, step("show", "click", { locator: { css: "#show" }, expect: { appears: { css: "#later" } } }), read];
     if (["expectation", "missing", "ambiguous", "page_error", "login", "site", "timeout"].includes(mode)) {
-      const middle = mode === "expectation" ? step("fail", "click", { locator: { css: "#show" }, expect: { appears: { css: "#absent" } }, timeoutMs: 250 })
+      const middle = mode === "expectation" ? step("fail", "click", { locator: { css: "#show" }, expect: { appears: { css: "#absent" } }, timeoutMs: 1500 })
         : mode === "ambiguous" ? step("fail", "click", { locator: { role: "button", name: "重复" } })
         : mode === "page_error" ? step("fail", "fill", { locator: { css: "#text" }, value: "不可填写" })
         : mode === "site" ? step("fail", "navigate", { value: "http://localhost/outside" })

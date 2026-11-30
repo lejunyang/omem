@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { BrowserCancel, BrowserResult, BrowserTask, JudgeInput } from "../src/shared/bridge-protocol.ts";
@@ -23,7 +24,8 @@ async function jsonBody(req: IncomingMessage, allowText = false) {
   const text = Buffer.concat(chunks).toString() || "{}";
   try { return JSON.parse(text); } catch (error) { if (allowText) return text; throw error; }
 }
-export async function startBridgeFixture(options: { delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean } = {}) {
+export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean } = {}) {
+  const approvals = new EventEmitter();
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
   const judges: JudgeInput[] = [];
@@ -35,7 +37,7 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
   const writeResults: { path: string; taskIds: string[] }[] = [];
   const redirectResults: { path: string; taskIds: string[] }[] = [];
   const loginVisits: string[] = [];
-  const asks = new Map<string, { approved?: boolean; input: JudgeInput }>();
+  const asks = new Map<string, { approved?: boolean; expired?: boolean; input: JudgeInput }>();
   const mockSet = { id: "bridge-mock", name: "测试写响应", space: "personal", revision: 1,
     sites: [{ host: "127.0.0.1" }], repo: null, scenes: [], updatedBy: "owner", updatedAt: new Date().toISOString(),
     content: { interfaces: [{ id: "write", label: "写请求", match: { method: "POST", path: "/write/:kind" },
@@ -96,25 +98,27 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }
+      if (["/api/browser/bridge/ack", "/api/browser/bridge/presence"].includes(url.pathname)) return json({ ok: true });
       if (url.pathname === "/api/browser/bridge/result") { const { taskId, ...result } = await jsonBody(req); results.set(taskId, result); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
         const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
         if (disconnected || input.url.endsWith("/offline")) return json({ error: "测试断线" }, 503);
-        if (input.url.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
+        if (new URL(input.url).pathname.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
         if (input.askId) {
           const answer = asks.get(input.askId);
+          if (answer?.expired) return json({ decision: "deny", reason: "approval", message: "测试审批已超时，请求未发送" });
           if (answer?.approved !== undefined) return json({ decision: answer.approved ? "allow" : "deny", reason: "approval" });
         }
         if (/\/(pending|timeout)$/.test(input.url)) {
-          const askId = input.askId ?? "ask-" + randomUUID(); if (!asks.has(askId)) asks.set(askId, { input });
+          const askId = input.askId ?? "ask-" + randomUUID(); if (!asks.has(askId)) { asks.set(askId, { input }); approvals.emit("pending", input.taskId); }
           return json({ decision: "pending", reason: "approval", askId });
         }
         return json({ decision: "allow", reason: "presence" });
       }
-      if (url.pathname === "/api/browser/bridge/pending") return json({ pending: [...asks].filter(([, a]) => a.approved === undefined).map(([askId, a]) => ({ askId, runId: a.input.runId, method: a.input.method, host: new URL(a.input.url).host, path: new URL(a.input.url).pathname, rule: "测试规则" })) });
+      if (url.pathname === "/api/browser/bridge/pending") return json({ pending: [...asks].filter(([, a]) => a.approved === undefined && !a.expired).map(([askId, a]) => ({ askId, runId: a.input.runId, method: a.input.method, host: new URL(a.input.url).host, path: new URL(a.input.url).pathname, rule: "测试规则" })) });
       if (/^\/api\/asks\/[^/]+\/answer$/.test(url.pathname)) { const ask = asks.get(url.pathname.split("/")[3]!); if (ask) ask.approved = (await jsonBody(req)).approved; return json({ ok: true }); }
-      if (url.pathname === "/api/mocks") return json({ sets: [mockSet] });
+      if (url.pathname === "/api/mocks") return options.mockUnavailable ? json({ error: "测试服务未提供 Mock 接口" }, 404) : json({ sets: [mockSet] });
       if (url.pathname === "/api/mocks/bridge-mock") return json(mockSet);
       return json({ error: "测试未实现此接口" }, 404);
     } catch (error) { json({ error: String(error) }, 500); }
@@ -122,6 +126,22 @@ export async function startBridgeFixture(options: { delayMs?: number; redirectDe
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return { origin, results, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+    waitApproval(taskId: string) {
+      if ([...asks.values()].some(ask => ask.input.taskId === taskId)) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const done = (id: string) => {
+          if (id !== taskId) return;
+          clearTimeout(timer); approvals.off("pending", done); resolve();
+        };
+        const timer = setTimeout(() => { approvals.off("pending", done); reject(new Error("未收到原任务的 pending 事件")); }, 20_000);
+        approvals.on("pending", done);
+      });
+    },
+    expireApproval(taskId: string) {
+      const ask = [...asks.values()].find(ask => ask.input.taskId === taskId);
+      if (!ask) throw new Error("测试审批尚未创建");
+      ask.expired = true;
+    },
     task(kind: BrowserTask["kind"], tabId?: number, args: Record<string, unknown> = {}, ms = 20_000) {
       const task: BrowserTask = { kind, taskId: randomUUID(), runId: "test-run", tabId, args: { origin, ...args }, expiresAt: Date.now() + ms }; queue.push(task); return task;
     }, async close() { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }

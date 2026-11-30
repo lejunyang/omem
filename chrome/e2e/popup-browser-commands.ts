@@ -1,3 +1,4 @@
+import { waitCondition } from "./wait-condition.ts";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import type { MockReply } from "../src/shared/mock-messages";
@@ -97,11 +98,11 @@ export const popupBrowserCommands = {
       } } });
       await command("change", { mutation: { kind: "sets", ids: [saved.id] } });
       await command("change", { mutation: { kind: "scene", setId: saved.id, id: "scene-a" } });
-      const responseIs = (expect: string) => target.waitForFunction(async ({ apiPath, expect }) => {
+      const responseIs = (expect: string) => waitCondition(() => target.evaluate(async ({ apiPath, expect }) => {
         const response = await fetch(apiPath);
         const data = await response.json();
         return (data.real ? "real" : data.scene) === expect;
-      }, { apiPath, expect }, { polling: 100, timeout: 10_000 });
+      }, { apiPath, expect }), 10_000, 100);
       const summary = page.getByTestId("popup-mock-summary");
       await summary.getByText("弹窗测试集").waitFor();
       const mockSummaryOn = await summary.innerText();

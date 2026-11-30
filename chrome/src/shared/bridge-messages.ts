@@ -11,11 +11,14 @@ export interface BridgeTaskState {
   phase: "queued" | "running" | "paused" | "login" | "pending" | "done" | "failed";
   steps: ActuatorStep[]; index: number; results: StepResult[]; message?: string;
   /** skill 只取宿主任务；index 仍是本次 steps 的下标，完整技能步号为 startStep + index。 */
+  runTitle?: string; initiator?: BrowserTask["initiator"]; finishedAt?: number;
+  candidates?: { role?: string; name?: string; text?: string; css?: string; locator?: { role?: string; name?: string; text?: string; css?: string }; description?: string }[];
   skill?: string; startStep?: number; totalSteps?: number; actionDone?: boolean; scene?: ReplayScene;
 }
 export interface BridgeRecord {
   at: number; kind: "task" | "judgment"; taskId?: string; runId?: string;
   description: string; outcome: string;
+  reason?: string; rule?: string;
   taskKind?: BrowserTask["kind"]; skill?: string; scene?: ReplayScene;
 }
 export interface BridgeState {

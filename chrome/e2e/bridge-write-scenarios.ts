@@ -34,7 +34,12 @@ export async function bridgeWriteScenarios(ext: Page, page: Page, fixture: Await
   for (const mode of ["timeout", "offline"]) {
     await page.locator("#form").evaluate((el, mode) => el.setAttribute("action", "/write/" + mode), mode);
     before = fixture.writes.length;
-    assert.equal((await result(click("#form button", mode === "timeout" ? 1500 : 20_000))).ok, false);
+    const timed = click("#form button");
+    if (mode === "timeout") {
+      await fixture.waitApproval(timed.taskId);
+      fixture.expireApproval(timed.taskId);
+    }
+    assert.equal((await result(timed)).ok, false);
     assert.equal(fixture.writes.length, before);
   }
   before = fixture.writes.length;
@@ -42,4 +47,14 @@ export async function bridgeWriteScenarios(ext: Page, page: Page, fixture: Await
   await answer(task.taskId, true);
   assert.equal((await result(task)).ok, true);
   assert.equal(fixture.writes.length, before + 1);
+  // 完整链路保留字面键边界；只有判定材料遮盖，真正发送的正文仍是网站的原请求。
+  const literalBody = { items: [{ amount: 5, "amount.secret": "synthetic-value" }] };
+  await page.locator("#allow").evaluate((el, body) => el.setAttribute("onclick",
+    `fetch('/write/literal-key',{method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(JSON.stringify(body))}}).catch(e=>window.errors.push(e.message))`), literalBody);
+  const literalTask = click("#allow");
+  assert.equal((await result(literalTask)).ok, true);
+  const judged = fixture.judges.find(input => input.taskId === literalTask.taskId)!;
+  assert.deepEqual(judged.redactedBodyPaths, ['$.items[0]["amount.secret"]']);
+  assert.deepEqual(JSON.parse(judged.body!), { items: [{ amount: 5, "amount.secret": "[REDACTED]" }] });
+  assert.deepEqual(fixture.writeBodies.at(-1), literalBody);
 }

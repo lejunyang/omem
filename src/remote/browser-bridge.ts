@@ -21,6 +21,7 @@ export type BrowserInfo = z.infer<typeof helloSchema>;
 export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay";
 export interface BrowserTask {
   taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number; skill?: string;
+  runTitle?: string; initiator?: { name?: string; channel?: string; conversationId?: string; conversationTitle?: string };
 }
 export type Cancel = { kind: "cancel"; runId: string; taskId: string };
 type Packet = BrowserTask | Cancel;
@@ -28,7 +29,7 @@ export interface BrowserResult {
   ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string; taskId?: string;
 }
 type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: (deliver?: boolean) => void };
-type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
+type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; acknowledged: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
 export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
 const online = (b: Browser) => Date.now() - b.seen <= 90_000;
 const present = (b: Browser) => b.presentAt !== null && Date.now() - b.presentAt <= 30_000;
@@ -113,7 +114,7 @@ export class BrowserBridge {
         else busy.add(tab!);
         if (waiting) continue;
       }
-      if (j.claimed) continue;
+      if (j.acknowledged) continue;
       j.claimed = true;
       packets.push(j.task);
     }
@@ -153,15 +154,34 @@ export class BrowserBridge {
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
     const ms = expiresAt - Date.now();
     if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
-    const task = { taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
+    const source = one<{ runTitle: string; name: string | null; channel: string | null; conversationId: string | null; conversationTitle: string | null }>(ctx.app.db,
+      `select r.title runTitle, u.name, c.channel, c.id conversationId, c.title conversationTitle from runs r
+       left join conversations c on c.id=json_extract(r.input,'$.conversationId')
+       left join users u on u.id=coalesce(r.user_id,'owner') where r.id=?`, ctx.runId);
+    const initiator = source ? { name: source.name?.slice(0, 160), channel: source.channel?.slice(0, 80),
+      conversationId: source.conversationId ?? undefined, conversationTitle: source.conversationTitle?.slice(0, 500) } : undefined;
+    const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
     audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
       const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
-      const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false };
+      const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false, acknowledged: false };
       this.jobs.set(task.taskId, job);
       queueMicrotask(() => browser.wake?.());
     });
+  }
+  /** 交给 HTTP 响应不等于对端收到；只有持久登记领取或最终结果才结束重发。 */
+  acknowledge(id: string, taskId: string) {
+    const job = this.claimed(id, taskId);
+    if (!job) throw new HttpError(409, "任务已失效，请丢弃任务");
+    job.acknowledged = true;
+    return { ok: true };
+  }
+  /** 在场变化独立于长轮询，不中止可能携带任务的响应。 */
+  presence(id: string, value: boolean) {
+    const b = this.connected(id);
+    b.seen = Date.now(); b.presentAt = value ? b.seen : null;
+    return { ok: true };
   }
   claimed(id: string, taskId?: string, runId?: string) {
     const b = this.browsers.get(id);

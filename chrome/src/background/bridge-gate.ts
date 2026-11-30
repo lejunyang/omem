@@ -1,5 +1,6 @@
+import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
-import { GATE_SYNC, inactiveGate, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
@@ -98,9 +99,9 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     const c = await refreshWatch();
     const body = redactBody(input.body);
     const progress = task.kind === "replay" ? replayProgress(control.state, await actuatorScene(tabId, sites)) : undefined;
-    const work = awaitBridgeJudgment({ browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
-      method: input.method, url: input.url, ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
-      contentType: input.contentType, page: { url: page.url!, title: page.title?.slice(0, 500) },
+    const work = awaitBridgeJudgment({ browserId: c.identity.id, requestId: input.id, taskId: task.taskId, runId: task.runId,
+      method: input.method, url: redactUrl(input.url), redactedBodyPaths: [...new Set([...(input.redactedBodyPaths ?? []), ...redactedBodyPaths(body, input.body)])], ...(body !== undefined && { body: body.slice(0, 65536) }), bodyTruncated: input.bodyTruncated || (body?.length ?? 0) > 65536,
+      contentType: input.contentType, page: { url: redactUrl(page.url!), title: page.title?.slice(0, 500) },
       ...(progress ? { progress } : task.kind === "act" ? { progress: { stoppedAt: control.state.steps[control.state.index]!.id, steps: control.state.results } } : {}) }, task.expiresAt, {
       judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal, timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),
       async pending() { await bridge.refreshPending(); return (await c.request<{ pending: BridgePending[] }>(BRIDGE_PATH + "/pending?browser=" + encodeURIComponent(c.identity.id), { timeoutMs: 7000, signal: control.signal })).pending; },
@@ -114,7 +115,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       async record(result) {
         const url = new URL(redactUrl(input.url));
         await bridge.journal.record({ at: Date.now(), kind: "judgment", taskId: task.taskId, runId: task.runId,
-          description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision }); bridge.broadcast();
+          description: `${input.method} ${url.host}${url.pathname}`, outcome: result.decision, reason: result.reason === "rule" && result.skill ? "skill" : result.reason, rule: result.rule, skill: result.skill }); bridge.broadcast();
       },
       async pendingState() {
         const index = control.state.index;
@@ -149,16 +150,21 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   function install() {
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-sending", "omem-bridge:request-complete", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
+      if (!["omem-bridge:hook-state", "omem-bridge:hook-ready", "omem-bridge:judge", "omem-bridge:request-sending", "omem-bridge:request-complete", "omem-bridge:request-failed", "omem-bridge:observed", "omem-bridge:unsupported"].includes(message?.type) || sender.tab?.id === undefined) return;
       const tabId = sender.tab.id;
       const work = async () => {
         if (message.type === "omem-bridge:hook-state") return { ok: true, state: { ...await state(tabId, sender), documentId: sender.documentId } };
         const lease = leases.get(tabId);
-        if (message.type === "omem-bridge:unsupported") {
+        if (message.type === "omem-bridge:request-failed") {
+          const value = parseGateFailure(message.raw);
+          if (lease && value?.epoch === lease.epoch && sender.documentId && lease.documents.has(sender.documentId)) lease.error = value.error;
+        } else if (message.type === "omem-bridge:unsupported") {
           if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
         } else if (message.type === "omem-bridge:hook-ready") {
-          if (lease && lease.epoch === message.epoch && sender.frameId === 0 && sender.documentId && message.documentId === sender.documentId) {
-            lease.documents.add(sender.documentId); await guard.ready(tabId);
+          if (lease && lease.epoch === message.epoch && sender.documentId && message.documentId === sender.documentId) {
+            // 所有握手文档都能报告内部失败；只有主文档握手可解除标签页的启动保护。
+            lease.documents.add(sender.documentId);
+            if (sender.frameId === 0) await guard.ready(tabId);
           }
         } else if (message.type === "omem-bridge:judge") {
           const input = parseGateRequest(message.raw);
