@@ -147,3 +147,9 @@
 - [x] 录制时的控制条和细红框（不进截图、不算一步、就地加标记、停止），管理页开关 `omem.record.overlay`，e2e `record-overlay.e2e.test.ts`。
 - [x] 居中模拟器换组件；侧边栏的删除、清空、放弃改 `confirmDialog`；`UiInput` 的 class 和 style 落外层。
 - [ ] 有界面的真实 Chrome 上看浮层；助手在操作、盯住两种浮层的界面等各自那一期。
+
+## 2026-12-01 图标和品牌标记
+
+- [x] 图标换成 omem 的标志（深色圆角方块 + 白色圆环），`scripts/make-icons.mjs` 生成满幅 16 / 32 / 48 / 128 和商店版式的 128；去掉“有启用的筛选方案就换蓝色图标”（旧的第 81 条作废），DevTools 面板图标同一个。
+- [x] 界面和页面浮层里的品牌标记改成画的（`UiBrand`、`brandSvg()`），不再写文字 “o”；单元测试 `brand.test.ts`。
+- [ ] 有界面的真实 Chrome 上看工具栏图标（浅色、深色主题）。

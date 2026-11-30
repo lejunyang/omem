@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { DEFAULT_DEVICE_PROFILES, getOrientedDeviceSize, type DeviceOrientation } from "../shared/device-emulation";
 import { normalizeSimulatorUrl, simulatorFrameName } from "../shared/device-simulator";
 import { loadDeviceProfilesFromStorage } from "../panel/persistent-state";
+import UiBrand from "../shared/ui/UiBrand.vue";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
 import UiInput from "../shared/ui/UiInput.vue";
@@ -148,7 +149,7 @@ onBeforeUnmount(() => { observer?.disconnect(); chrome.runtime.onMessage.removeL
 <template>
   <main class="sim-app">
     <header class="sim-header simulator-header">
-      <div class="sim-brand"><span class="sim-mark">o</span><div><strong>设备模拟器</strong><small>omem 助手 · 居中画布</small></div></div>
+      <div class="sim-brand"><UiBrand class="sim-mark" :size="26" /><div><strong>设备模拟器</strong><small>omem 助手 · 居中画布</small></div></div>
       <form class="sim-address" @submit.prevent="apply">
         <UiInput v-model="address" icon="globe" aria-label="网页地址" placeholder="https://example.com" />
         <UiButton type="submit" variant="primary" :disabled="busy">前往</UiButton>

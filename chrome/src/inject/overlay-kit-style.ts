@@ -31,10 +31,9 @@ export const OVERLAY_KIT_CSS = `
   white-space: nowrap;
 }
 .vsep { width: 1px; height: 18px; flex: none; background: var(--line); }
-.brand {
-  display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 6px;
-  color: var(--panel); background: var(--ink); font-weight: 700; font-size: 12px; line-height: 1;
-}
+/* omem 的标志：shared/brand.ts 的 brandSvg() 画的 SVG（方块 + 圆环，几何居中），这里只管尺寸 */
+.brand { display: block; width: 20px; height: 20px; flex: none; }
+.brand.sm { width: 16px; height: 16px; }
 
 /* ---------- 按钮（shared/ui/UiButton 的 sm / xs 两档） ---------- */
 button { font: inherit; color: inherit; margin: 0; }
