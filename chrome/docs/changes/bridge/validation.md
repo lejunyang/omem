@@ -1,5 +1,14 @@
 # 验证记录
 
+## 带行号的高亮 JSON 截图（2026-11-30）
+
+- **修复**：截图按原 DOM 节点合并正文及实际渲染两路遮盖范围。正文提供排除行号后的跨行凭据父值结构；截图视图继续覆盖属性隐藏但实际显示的配置。行间纯空白只参与文本替换，不隐藏整个父容器，普通字段保持可见。
+- **修复前回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts -t '带行号' --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-修复前.json"`：1 项失败、3 项按筛选跳过。实际 browser_read PNG 中，凭据用户值区域仍有 682 个文字像素。
+- **HTTP 回归**：`pnpm --filter omem-chrome run test:e2e e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-HTTP最终回归.json"`：1 文件、4 项通过，零失败、零跳过，56.16 秒。跨行凭据用户值、对象值、数组值区域的文字像素分别从 682、759、724 降为 0；普通金额仍有 61 个文字像素，区域哈希保持一致，普通配置像素与整页恢复也通过。
+- **宿主类型**：`npm run typecheck` 通过。
+- **扩展检查**：`pnpm --filter omem-chrome run check`：类型、84 文件／627 项单测及构建通过，零失败、零跳过。
+- **宿主相关回归**：`npx vitest run test/browser-bridge*.test.ts test/browser-replay*.test.ts test/operation-policy.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T7/行号截图-宿主相关回归.json"`：19 文件、268 项通过，零失败、零跳过，164.69 秒。
+
 ## 截图遮盖属性隐藏但实际显示的配置（2026-11-30）
 
 - **修复**：正文和选择器继续过滤 hidden、aria-hidden 属性下的内容。截图按实际渲染建立视图，再复用整块 JSON 遮盖和原节点映射；属性隐藏但仍显示的凭据对象和数组也遮盖，普通配置保持可见。
