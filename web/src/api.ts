@@ -14,6 +14,7 @@ export class ApiError extends Error {
 import { promptDialog } from "./lib/dialog";
 import { browserPage, createLive, type LiveSource } from "./lib/live";
 import type { Tone, UiField, ViewComponent } from "@omem-ai/plugin-sdk/blocks";
+import { modelLabel } from "./lib/model-names";
 export type { Report as InsightsReport, Metric as InsightMetric, RecordRef as InsightRecord, Breakdown as InsightBreakdown, BreakdownRecord as InsightBreakdownRecord } from "../../src/insights/types";
 export type { UiField, ViewComponent };
 
@@ -300,7 +301,7 @@ export function accountLabel(r: Pick<Run, "ai">, me: { id: string; ownerName?: s
   const whose = a.holder === me?.id ? (me?.id === "owner" ? "" : "自己的账号") : a.holder === "owner" ? `${me?.ownerName ?? "本人"}的账号` : `${a.name ?? a.holder}的账号`;
   return [a.borrowed && whose ? `借用${whose}` : whose, a.login].filter(Boolean).join(" · ");
 }
-export const aiLabel = (r: Pick<Run, "ai" | "profileId">) => (r.ai ? [r.ai.profile, r.ai.modelName ?? r.ai.model, r.ai.effort].filter(Boolean).join(" · ") : r.profileId ?? "");
+export const aiLabel = (r: Pick<Run, "ai" | "profileId">) => (r.ai ? [r.ai.profile, r.ai.modelName ?? modelLabel(r.ai.model), r.ai.effort].filter(Boolean).join(" · ") : r.profileId ?? "");
 export type RunEvent = { seq: number; at: string; type: string; data: any };
 export type Source = { id: string; spaceId: string; kind: string; uri: string; title: string; mime: string | null; meta: any; capturedAt: string; updatedAt: string; deletedAt: string | null; lines?: number; attention?: "focus" | "reference" | "ignore" | null; attentionBy?: "owner" | "agent" | "rule" | null; level?: { level: string; by: string | null; inherited: boolean } };
 export type Card = { id: string; spaceId: string; front: string; back: string; sourceRefs: string[]; dueAt: string; reps: number; lapses: number; state: number; suspended: boolean };

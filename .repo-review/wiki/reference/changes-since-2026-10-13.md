@@ -238,3 +238,9 @@ omem 切的工作分支每轮开始前会合进它切出来的那个分支的新
 
 从 `src/agents/code-sync.ts` 的 `implicitBase` 和 `code.ts` 的 `syncPhase` 读起；`test/code-sync.test.ts` 的 “takes in origin's copy …” 覆盖。
 
+## 接入点在各处显示成它背后的模型（2026-11-30）
+
+后端的模型检测结果缓存在 kv 里，接入点 ID 背后是什么模型是检测那一刻从 key 的列表算出来的；之后才在 API key 页“检查”出来的接入点，别处还显示 `ep-…`，思考强度也是空的。现在读缓存时按 key 当前的列表补上名字、强度和能看的内容（`src/agents/probe.ts` 的 `withKeyListing`，`cachedProbe` 和 `cachedProbeViews` 都经过它）。网页上几处自己拼“后端 · 模型 · 强度”的地方（角色的默认 AI、评审设置、修改项、流程阶段、首轮查看、运行列表）改用 `web/src/lib/model-names.ts` 的 `modelLabel`，名字来自新接口 `GET /api/ai/model-names`，在 API key 页检查后刷新。
+
+同一页“后端用的接入点”每行：选了几个角色后，角色选择框按选中文字撑宽，名字被挤成一列一个字。现在名字至少留 14em，角色框固定 220px（`AiModels.vue` 的 `.mrow`、`.mrow-acts .role-pick`）。
+

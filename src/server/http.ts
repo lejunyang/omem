@@ -4070,6 +4070,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     await freshModels();
     return aiView();
   });
+  // Endpoint IDs (`ep-…`) → the model each answered as when checked: for showing a model anywhere.
+  server.get("/api/ai/model-names", async () => ({
+    names: Object.assign({}, ...Object.values(readModelCache(app.home)).map((e) => e.endpoints ?? {})) as Record<string, string>,
+  }));
   server.get("/api/ai/policy", async () => ({
     classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app),
   }));

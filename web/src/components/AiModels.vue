@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { loadModelNames } from "../lib/model-names";
 import DecisionCalibration from "./DecisionCalibration.vue";
 import HelpText from "./HelpText.vue";
 import Skeleton from "./Skeleton.vue";
@@ -130,6 +131,8 @@ async function test(id: string, models?: string[]) {
       saveProviders(providers.value.map((x) => (x.id === id ? { ...x, anthropicUrl: r.anthropicUrl } : x)), `找到 Anthropic 格式地址 ${r.anthropicUrl}`);
       emit("changed");
     }
+    // The check names each endpoint: every page's model labels pick that up.
+    void loadModelNames(true);
     await load();
   } catch (e) {
     if (models?.length) for (const m of models) modelChecks.value[id] = { ...modelChecks.value[id], [m]: { model: m, ok: false, detail: (e as Error).message } };
@@ -619,9 +622,10 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+/* The name keeps its room: the actions column is as wide as its fixed-width picker, never the picked roles' text. */
 .mrow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(14em, 1fr) auto;
   align-items: center;
   gap: 4px 12px;
   padding: 6px 10px;
@@ -645,7 +649,8 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
   gap: 4px;
   min-width: 0;
 }
-.role-pick {
+.mrow-acts .role-pick {
+  flex: 0 1 220px;
   width: 220px;
   max-width: 100%;
 }

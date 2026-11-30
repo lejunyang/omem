@@ -8,7 +8,7 @@ import { AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormats } from "../src/core/config.ts";
 import { backendAvailable } from "../src/agents/availability.ts";
 import { backendHosts } from "../src/agents/egress-policy.ts";
-import { probeProfile } from "../src/agents/probe.ts";
+import { cachedProbe, probeProfile, saveProbe } from "../src/agents/probe.ts";
 import { testApp } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
@@ -115,6 +115,12 @@ describe("API-key providers", () => {
     cache.ark.info["glm-5"].inputs = ["text", "image"];
     writeFileSync(join(home, "cache", "ai-models.json"), JSON.stringify(cache));
     expect(await probeProfile(ep)).toMatchObject({ modelNames: { "ep-9": "glm-5" }, inputsByModel: { "ep-9": ["text", "image"] } });
+    // A probe cached before an endpoint was checked: reading it names that endpoint, and gives its levels, from the listing as it is now.
+    const kv = new Map<string, string>();
+    const db = { prepare: () => ({ get: (k: unknown) => (kv.has(String(k)) ? { value: kv.get(String(k)) } : undefined), run: (k: unknown, v: unknown) => kv.set(String(k), String(v)) }) };
+    saveProbe({ db }, "codex@ark", { at: "", agent: "codex", models: ["ep-9", "ep-later"], efforts: [], effortsByModel: { "ep-9": [], "ep-later": [] } });
+    noteModelAccess(home, "ark", { served: [["ep-later", "glm-5-260101"]] });
+    expect(cachedProbe({ db }, "codex@ark")).toMatchObject({ modelNames: { "ep-9": "glm-5", "ep-later": "glm-5" }, effortsByModel: { "ep-later": ["minimal", "low", "high"] }, efforts: ["minimal", "low", "high"] });
     // Codex on a third party's key: a home of its own that turns off what it fetches from OpenAI and GitHub, and no vendor hosts let through.
     const env = keyEnv(ep);
     expect(env.CODEX_HOME).toBe(join(home, "agents", "keyed", "codex@ark"));
