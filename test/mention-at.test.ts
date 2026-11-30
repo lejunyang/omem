@@ -73,3 +73,27 @@ it("cards too: @名字 in a card's Markdown, when sent and when the card is upda
     setMentionResolver(null);
   }
 });
+
+it("a card update Lark refuses for frequency is tried again instead of leaving the card stale", async () => {
+  const app = testApp(); apps.push(app);
+  const { updateLarkCard, buildCard, cardRetryWaits } = await import("../src/channels/lark-send.ts");
+  const waits = cardRetryWaits.splice(0, cardRetryWaits.length, 1, 1);
+  let tries = 0;
+  const limited = () => Object.assign(new Error("Request failed with status code 400"), { response: { data: { code: 230020 } } });
+  setLarkClient({ im: { message: { patch: async () => { if (++tries < 3) throw limited(); return { code: 0, data: {} }; } } } });
+  try {
+    await updateLarkCard("om_old", buildCard({ blocks: [{ markdown: "已失效" }] }));
+    expect(tries).toBe(3);
+    // Any other refusal is not retried, and the limit is not retried for ever.
+    tries = 0;
+    setLarkClient({ im: { message: { patch: async () => { tries++; throw Object.assign(new Error("no"), { response: { data: { code: 230001 } } }); } } } });
+    await expect(updateLarkCard("om_old", buildCard({ blocks: [{ markdown: "已失效" }] }))).rejects.toThrow();
+    expect(tries).toBe(1);
+    tries = 0;
+    setLarkClient({ im: { message: { patch: async () => { tries++; throw limited(); } } } });
+    await expect(updateLarkCard("om_old", buildCard({ blocks: [{ markdown: "已失效" }] }))).rejects.toThrow();
+    expect(tries).toBe(3);
+  } finally {
+    cardRetryWaits.splice(0, cardRetryWaits.length, ...waits);
+  }
+});
