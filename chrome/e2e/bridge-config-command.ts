@@ -7,7 +7,7 @@ import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition } from "./wait-condition.ts";
 
 /** 高亮节点里的敏感子值必须继承父字段遮盖，普通缩进配置在实际截图期间保持可见。 */
-export const runBridgeConfig: BrowserCommand<[], void> = async ctx => {
+export const runBridgeConfig: BrowserCommand<[layout?: "contents"], void> = async (ctx, layout) => {
   const { context } = ctx as unknown as { context: BrowserContext };
   const fixture = await startBridgeFixture();
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
@@ -16,16 +16,22 @@ export const runBridgeConfig: BrowserCommand<[], void> = async ctx => {
   try {
     await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
     await page.route(origin + "/**", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
-      <h1>项目 A 配置</h1><pre id="ordinary">{\n  "amount": 9,\n  "items": [1, 2]\n}</pre>
+      <h1>项目 A 配置</h1><div id="layout" style="display: ${layout ?? "block"}"><div style="display: ${layout ?? "block"}">
+      <pre id="ordinary">{\n  "amount": 9,\n  "items": [1, 2]\n}</pre>
       <pre id="config">{\n  "credential": <span id="credential">{"user":"sample","value":<span id="value">"object-private"</span>}</span>,
       "items": [{"credential": <span id="array">[<span id="array-value">{"value":"array-private"}</span>]</span>,"amount":<span id="amount">7</span>}]
-      }</pre><p>普通说明仍可读</p><p>pwd=<span id="plain-value">text-private</span></p>` }));
+      }</pre><p>普通说明仍可读</p><p>pwd=<span id="plain-value">text-private</span></p>
+      <div style="display: none"><pre>hidden-config-private</pre></div>
+      <div style="display: contents; visibility: hidden"><pre>invisible-config-private</pre></div>
+      <div style="display: contents" hidden><pre>hidden-attribute-private</pre></div>
+      <div style="display: contents" aria-hidden="true"><pre>aria-hidden-private</pre></div></div></div>` }));
     await ext.evaluate(url => chrome.storage.local.set({
       "omem.connections": [{ id: "bridge-config", name: "测试连接", url, token: "om_fixture", kind: "local", createdAt: 1 }],
       "omem.connection.active": "bridge-config", "omem.assistant.sites": ["project-a.test"], "omem.cdpMode": "off"
     }), fixture.origin);
     await waitCondition(() => ext.evaluate(async () => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.connected));
     await page.goto(origin + "/page");
+    if (layout === "contents") assert.equal(await page.locator("#layout").evaluate(el => el.getClientRects().length), 0);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
     const selectors = { parent: "#credential", value: "#value", array: "#array", arrayValue: "#array-value", amount: "#amount", config: "#config", ordinary: "#ordinary", plain: "#plain-value" };
     const invoke = (command: unknown) => ext.evaluate(async ({ tabId, command, origin }) => {
@@ -36,6 +42,8 @@ export const runBridgeConfig: BrowserCommand<[], void> = async ctx => {
     }, { tabId, command, origin });
     const raw = await invoke({ kind: "read", start: 0, limit: 200_000, selectors });
     assert.equal(raw.ok, true);
+    assert.deepEqual(JSON.parse(raw.data.ordinary[0]), { amount: 9, items: [1, 2] }, "可见普通配置选择器应保留文本");
+    assert.ok(!/hidden-config-private|invisible-config-private|hidden-attribute-private|aria-hidden-private/.test(raw.text));
     assert.ok(!/object-private|array-private|text-private|sample/.test(JSON.stringify(raw)));
     assert.deepEqual(raw.data.amount, ["7"]);
     assert.deepEqual(JSON.parse(raw.data.config[0]), { credential: "[REDACTED]", items: [{ credential: "[REDACTED]", amount: 7 }] });
@@ -69,9 +77,11 @@ export const runBridgeConfig: BrowserCommand<[], void> = async ctx => {
     const states = await page.evaluate(() => (window as any).captureStates);
     assert.ok(states.length > 0);
     for (const state of states) assert.deepEqual(state, { ordinary: "visible", amount: "visible", array: "hidden" });
+    for (const id of ["credential", "value", "array", "array-value", "plain-value"]) assert.equal(await page.locator("#" + id).isVisible(), true, "browser_read 截图后恢复原节点");
     if (process.env.OMEM_ARTIFACTS) {
       const directory = join(process.env.OMEM_ARTIFACTS, "T7"); await mkdir(directory, { recursive: true });
-      await writeFile(join(directory, "网页读取截图-普通配置可见-凭据子值隐藏.png"), Buffer.from(output.result!.screenshot as string, "base64"));
+      await writeFile(join(directory, `网页读取截图-${layout ?? "block"}-普通配置可见-凭据子值隐藏.png`), Buffer.from(output.result!.screenshot as string, "base64"));
+      await writeFile(join(directory, `普通配置-${layout ?? "block"}-截图前.png`), ordinaryBefore);
     }
     const extracted = fixture.task("act", tabId, { origin, steps: [{ id: "extract", action: "extract", extract: selectors }] });
     await waitCondition(() => fixture.results.has(extracted.taskId));
