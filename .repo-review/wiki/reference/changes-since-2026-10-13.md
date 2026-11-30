@@ -35,6 +35,7 @@ updated: 2026-12-01
 - **检索评测**：`src/evals/retrieval.ts`，不起 Agent，用证据包当标准证据算 nDCG@10、Recall@10/50、MRR@10；`omem eval retrieval` 可临时换重排模型、关掉某一路。
 - **入口**：`omem eval list | add | case | edit | rm | run | show --compare | retrieval | collect`；接口 `/api/evals/*`（只给本人）；页面 `web/src/components/EvalSets.vue`（「进化」页的“评测集”页签）和运行页的按钮。设计在 `docs/v2/evals.md`，用户文档在 `site/features/learning.md` 第 4 节。
 - **读其他页面时注意**：复盘那页说的“胜出的题收进私有回归集”还没接，但评测集已经在了；评测集的表和 `evals/` 目录不随设备拉取同步；不受管的 shell 命令重答时仍会真实执行。
+- **等结果时一次没连上不算结束**：`omem eval run` 轮询服务时有一次请求没通（服务正忙或在重启）就按空结果崩掉，评测其实还在服务里跑。现在接着等，连续 40 次连不上才报错并给出 `omem eval show <id>`。
 
 ## 编码的 AI 额度用完：换模型或等恢复后自己接着做（2026-12-01）
 
