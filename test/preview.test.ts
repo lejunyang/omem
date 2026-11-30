@@ -34,6 +34,16 @@ const freePort = (host: string) =>
       s.close(() => ok(p));
     });
   });
+async function reserveForwardPort() {
+  for (;;) {
+    const port = await freePort("::1"), server = createServer();
+    const reserved = await new Promise<boolean>((ok, fail) => {
+      server.once("error", error => (error as NodeJS.ErrnoException).code === "EADDRINUSE" ? ok(false) : fail(error));
+      server.listen(port, "127.0.0.1", () => ok(true));
+    });
+    if (reserved) return { port, release: () => new Promise<void>(ok => server.close(() => ok())) };
+  }
+}
 const ipv6 = await freePort("::1").then(() => true, () => false);
 
 describe("preview parsing", () => {
@@ -175,8 +185,9 @@ describe("preview of a delegation's workspace", () => {
   }, 60_000);
 
   it.skipIf(!ipv6)("starts the command in the workspace and forwards its port through `omem peer open`", async () => {
-    // The dev server listens on ::1 only, so this machine's 127.0.0.1 port is free for the forward.
-    const port = await freePort("::1");
+    // Reserve the IPv4 forward port while starting the IPv6 dev server and the peer UI.
+    const { port, release } = await reserveForwardPort();
+    closers.push(release);
     const work = mkdtempSync(join(tmpdir(), "omem-preview-"));
     writeFileSync(join(work, "server.mjs"), `
       import { createServer } from "node:http";
@@ -235,6 +246,7 @@ describe("preview of a delegation's workspace", () => {
     // A port that is not the preview's own is refused.
     await expect(tunnelConnect(laptop, "box", `/api/previews/${started.id}/tcp?port=${port + 1}`)).rejects.toMatchObject({ status: 404 });
 
+    await release();
     const fwd = await api<{ ports: { port: number; ok: boolean }[] }>("/api/local/forwards", { method: "POST", body: JSON.stringify({ preview: started.id, ports: [port] }) });
     expect(fwd.ports).toEqual([{ port, ok: true, error: null }]);
     // Same port number here, the Host header as the browser sent it.
