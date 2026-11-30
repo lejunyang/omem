@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { commands } from "vitest/browser";
-import type { GalleryScenarioResult, HereScenarioResult } from "./here-browser-commands";
+import type { GalleryScenarioResult, HereNeverScenarioResult, HereScenarioResult } from "./here-browser-commands";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
     runHereScenario: (origin: string) => Promise<HereScenarioResult>;
+    runHereNeverScenario: () => Promise<HereNeverScenarioResult>;
     runGalleryScenario: (origin: string) => Promise<GalleryScenarioResult>;
   }
 }
@@ -20,10 +21,15 @@ test("组件：下拉用键盘选、Esc 把焦点还给按钮、320 宽不溢出
   expect(result.navFocusAfterEnd).toBe("side-tab-mock");
 });
 
-test("「这一页」：侧边栏开着时停留 3 秒才查，带规范化地址和标题，显示计数，单子链到 omem，Esc 收起，回到同一页不重查", { timeout: 60_000 }, async () => {
+test("「这一页」：第一次问，这个站点可以后立刻查、显示计数、单子链到 omem；同站点换页不再问、不重查；另一个站点再问，所有网站都可以之后不再问", { timeout: 90_000 }, async () => {
   const result = await commands.runHereScenario(window.location.origin);
-  expect(result.queriedEarly).toBe(false);
-  expect(result.queries).toHaveLength(1);
+  const host = new URL(window.location.origin).host;
+  // 没同意之前不查，问的是这个站点（主机加端口）
+  expect(result.queriedBeforeConsent).toBe(false);
+  expect(result.askedSite).toBe(host);
+  // 点了同意：写进名单，不再等 3 秒的停留
+  expect(result.allowedAfterSite).toEqual([host]);
+  expect(result.consentToCountsMs).toBeLessThan(2500);
   // 追踪参数和普通片段去掉，查询参数排序
   expect(result.queries[0].url).toMatch(/\/e2e\/pick-fixture\.html$/);
   expect(result.queries[0].title).toBeTruthy();
@@ -37,6 +43,24 @@ test("「这一页」：侧边栏开着时停留 3 秒才查，带规范化地�
   expect(result.links[4]).toMatch(/#\/rules\?id=rule-w-1$/);
   expect(result.sheetClosedByEscape).toBe(true);
   expect(result.focusBack).toBe(true);
+  expect(result.askedOnSameSite).toBe(false);
   expect(result.queriesAfterRevisit).toBe(1);
+  // 另一个站点再问；所有网站都可以之后，第三个站点不问、照查
+  expect(result.askedOtherSite).toMatch(/^127\.0\.0\.1:\d+$/);
+  expect(result.askedOtherSite).not.toBe(host);
+  expect(result.allowAllAfter).toBe(true);
+  expect(result.askedThirdSite).toBe(false);
+  expect(result.thirdQueried).toBe(true);
   expect(result.extensionPageCounts).toBe(0);
+});
+
+test("「这一页」：这个站点不查 → 进排除名单，询问收起成只有地址的一条，不查，同站点换页也不再问", { timeout: 60_000 }, async () => {
+  const result = await commands.runHereNeverScenario();
+  expect(result.askedSite).toMatch(/^127\.0\.0\.1:\d+$/);
+  expect(result.excludedAfter).toEqual([result.askedSite]);
+  expect(result.allowedAfter).toEqual([]);
+  expect(result.consentGone).toBe(true);
+  expect(result.rowCounts).toBe(0);
+  expect(result.queries).toBe(0);
+  expect(result.askedAgain).toBe(false);
 });

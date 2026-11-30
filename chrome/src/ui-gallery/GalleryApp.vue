@@ -13,6 +13,7 @@ import {
   UiCountDot,
   UiDialogHost,
   UiDiff,
+  UiDisclosure,
   UiDot,
   UiEmpty,
   UiInput,
@@ -25,6 +26,7 @@ import {
   UiTextarea
 } from "../shared/ui";
 import UiIcon from "../shared/ui/UiIcon.vue";
+import HereConsent from "../sidepanel/HereConsent.vue";
 import HereRow from "../sidepanel/HereRow.vue";
 import HereSheet from "../sidepanel/HereSheet.vue";
 import type { PageStatus } from "../sidepanel/pages";
@@ -272,6 +274,14 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
       </section>
 
       <section class="gallery-box">
+        <h2>可折叠的明细 <small>UiDisclosure</small></h2>
+        <p class="ui-muted">一句常驻的话下面收着明细，点开再看；连接表单上“会发给 omem 什么”用的就是它。</p>
+        <UiDisclosure summary="具体会发什么">
+          <ul class="gallery-list"><li>每个标签页的主机名和路径：查有没有 Mock 集。</li><li>同意过的站点上的页面地址：查「这一页」。</li></ul>
+        </UiDisclosure>
+      </section>
+
+      <section class="gallery-box">
         <h2>对话框 <small>confirmDialog · promptDialog</small></h2>
         <p class="ui-muted">代替 window.confirm / prompt：Esc 和点遮罩是取消，关上后焦点回到点开它的按钮。</p>
         <div class="gallery-row"><UiButton variant="danger" data-testid="gallery-confirm" @click="askConfirm">删除…</UiButton><UiButton data-testid="gallery-prompt" @click="askPrompt">改名…</UiButton></div>
@@ -334,6 +344,10 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
         <HereRow :state="none" :open="false" />
         <HereRow :state="notWeb" :open="false" />
       </div>
+      <div class="gallery-side" style="width: 320px" data-shot="here-consent-320">
+        <HereConsent site="shop.example.test" />
+        <SideNav :pages="twoPages" current="pick" :statuses="{}" />
+      </div>
     </div>
     <div class="gallery-sides">
       <div v-for="width in [320, 400]" :key="width" class="gallery-side gallery-sheet" :style="{ width: `${width}px` }" :data-shot="`here-${width}`">
@@ -393,6 +407,12 @@ body {
   font-family: var(--mono);
   font-size: 11.5px;
   font-weight: 400;
+}
+.gallery-list {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--ink-2);
+  font-size: 12.5px;
 }
 .gallery-row {
   display: flex;
