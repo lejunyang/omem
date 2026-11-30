@@ -50,9 +50,11 @@ function matches(pattern: string, input: string) {
   try { return !!regexTest.runInContext(createContext({ pattern, input }), { timeout: 25 }); }
   catch { throw new MatchBudget(); }
 }
+function jsonPathParts(path: string): string[] {
+  return [...path.matchAll(/\.([\w-]+)|\[(\d+)\]/g)].map(m => m[1] ?? m[2]!);
+}
 export function field(obj: unknown, path: string): unknown {
-  for (const m of path.matchAll(/\.([\w-]+)|\[(\d+)\]/g)) {
-    const k = m[1] ?? m[2]!;
+  for (const k of jsonPathParts(path)) {
     if (!obj || typeof obj !== "object" || !Object.hasOwn(obj,k)) return undefined;
     obj = (obj as Record<string,unknown>)[k];
   }
@@ -63,7 +65,9 @@ function jsonMatches(obj: unknown, p: { jsonPath: string; regex: string }) {
   return v !== undefined && matches(p.regex, typeof v === "string" ? v : JSON.stringify(v));
 }
 function containsJsonPath(parent: string, child: string) {
-  return child === parent || child.startsWith(parent + ".") || child.startsWith(parent + "[");
+  // 和字段读取共用分段，点号数字与数组下标指向同一成员，不能靠不同写法绕过遮盖。
+  const a = jsonPathParts(parent), b = jsonPathParts(child);
+  return a.length <= b.length && a.every((part, i) => part === b[i]);
 }
 export const executableName = (s: string) => process.platform === "win32" ? s.toLowerCase() : s;
 export function hostMatches(pattern: string, hostname: string) {
