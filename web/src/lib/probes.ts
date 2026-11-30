@@ -1,11 +1,12 @@
 import { reactive } from "vue";
 import { post } from "../api";
+import { modelLabel } from "./model-names";
 
 /** The models and effort levels a backend offers (src/agents/probe.ts). */
 export type Probe = { agent?: string; models: string[]; efforts: string[]; effortsByModel?: Record<string, string[]>; modelNames?: Record<string, string>; inputsByModel?: Record<string, string[]>; modes?: string[]; error?: string; at?: string };
 
 /** What to show for a model: an endpoint ID (`ep-…`) as the model behind it. */
-export const modelName = (probe: { modelNames?: Record<string, string> } | null | undefined, m: string) => probe?.modelNames?.[m] ?? m;
+export const modelName = (probe: { modelNames?: Record<string, string> } | null | undefined, m: string) => probe?.modelNames?.[m] ?? modelLabel(m);
 /** A hint for a model's option: what it reads besides text, by its key's listing. */
 export function inputsHint(probe: { inputsByModel?: Record<string, string[]> } | null | undefined, m: string) {
   const inputs = probe?.inputsByModel?.[m];

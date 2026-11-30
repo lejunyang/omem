@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { modelLabel } from "../lib/model-names";
 import { computed, ref, watch } from "vue";
 import { get } from "../api";
 import { hasCap } from "../lib/caps";
@@ -39,7 +40,7 @@ const summary = computed(() => {
     d.tier ? `「${tiers.value.find((t) => t.id === d.tier)?.name ?? d.tier}」档` : "",
     d.split ? "" : "不拆需求",
     d.rotate === "on" ? "每轮换模型" : d.rotate === "off" ? "不换模型" : "",
-    d.ai.agent ? `功能评审用 ${[d.ai.agent, d.ai.model].filter(Boolean).join(" · ")}` : "",
+    d.ai.agent ? `功能评审用 ${[d.ai.agent, modelLabel(d.ai.model)].filter(Boolean).join(" · ")}` : "",
   ].filter(Boolean);
   return parts.length ? parts.join("，") : "沿用之前的";
 });
