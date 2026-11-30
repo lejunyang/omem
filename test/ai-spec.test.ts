@@ -164,6 +164,10 @@ it("本机和设备同用 Claude 时给出其他入口，并可按设备名限�
   app.config.agents.profiles.push({ ...p, id: "remote-writer", peer: { id: "device-a", agent: "claude" } });
   savePeers(app, [{ id: "device-a", url: "https://example.test", addedAt: "2026-01-01", token: "", back: { token: "", since: "2026-01-01", name: "设备甲" } }]);
   expect(parseAiSpec(app, "/claude")).toMatchObject({ ai: { profile: "claude" }, notes: [expect.stringContaining("/claude 设备甲")] });
+  // The CLI fallback of the same program is not offered as another choice, and can still be named.
+  app.config.agents.profiles.push({ ...p, id: "claude-cli", transport: "claude-cli", source: "claude" });
+  expect(parseAiSpec(app, "/claude").notes.join()).not.toContain("claude-cli");
+  expect(parseAiSpec(app, "/claude-cli").ai?.profile).toBe("claude-cli");
   for (const word of ["设备甲", "device-a"]) expect(parseAiSpec(app, "/claude " + word).ai?.profile).toBe("remote-writer");
 });
 

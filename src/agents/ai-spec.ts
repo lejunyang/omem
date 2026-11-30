@@ -172,7 +172,10 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
       if (found.length) { p = keys[0]; models = alternatives; hits = found; }
     }
   }
-  if (accessible.length > 1) result.notes.push("还有 " + accessible.filter(q => q !== p).map(q => q.peer ? `/${backendProgram(q)} ${devices.get(q.peer.id) || q.peer.id}` : "/" + q.id).join("、") + "，可用对应命令或设备名选");
+  // A CLI fallback of the same program as the ACP backend picked is not another choice (a subset of it).
+  const fallback = (q: AgentProfile) => p.transport === "acp" && q.transport !== "acp" && !q.peer && !q.keyRef && backendProgram(q) === backendProgram(p);
+  const others = accessible.filter(q => q !== p && !fallback(q));
+  if (others.length) result.notes.push("还有 " + others.map(q => q.peer ? `/${backendProgram(q)} ${devices.get(q.peer.id) || q.peer.id}` : "/" + q.id).join("、") + "，可用对应命令或设备名选");
   const base: AiPick = { profile: p.id, ...(effort ? { effort } : {}) };
   if (!model) return { ...result, ai: base };
   if (!hits.length) return { ...result, unknown: "找不到模型 " + model + "。可选：" + (models.map(m => m.name).join("、") || "还没有检测到模型") };

@@ -1080,6 +1080,11 @@ ${JSON.stringify({ check, tools })}`);
         await say("我先看一下材料。");
         await new Promise(() => {});
       }
+      // FAKE_STALL=cancelled: the agent ends the turn as cancelled by itself (as on a stop signal).
+      if (stall === "cancelled") {
+        await say("我先看一下材料。");
+        return { stopReason: "cancelled" };
+      }
       if (queueMs && trae) {
         const status = (state: string, position?: number) => conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "session_info_update", _meta: { trae: { queueStatus: { state, position, message: state === "ready" ? undefined : `排在第 ${position} 位` } } } } as never });
         await status("queued", 3);
