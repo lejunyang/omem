@@ -393,7 +393,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 | 文档与知识 | brief、lark-resource-parse |
 | 会议 | 通用 Agent 的 meeting-assistant 档案或角色 |
 | 提醒与跟进 | heartbeat、wake、mention、item-settle、work-state、flow-stage；通用 Agent 的 mention 触发。heartbeat、wake、item-settle、work-state 里安静结束的（定时跑了一次，没有要说的）归到整理（后台）：那是系统在空转，不是有人在用 |
-| 整理（后台） | archive、archive-rule-draft、thread-summary、learn-feed、ingest、ingest-shadow、wiki-plan、wiki-write、wiki-lint、wiki-organize、wiki-resolve、wiki-migrate、wiki-sweep、dream、sync、curate、memory-review、memory-organize、role-merge、profile-review、triage、digest、replay、replay-arm、replay-judge、kb-scout、quality-audit |
+| 整理（后台） | archive、archive-rule-draft、thread-summary、learn-feed、ingest、ingest-shadow、wiki-plan、wiki-write、wiki-lint、wiki-organize、wiki-resolve、wiki-migrate、wiki-sweep、dream、sync、curate、memory-review、memory-organize、role-merge、profile-review、triage、digest、replay、replay-arm、replay-judge、eval、eval-arm、eval-judge、kb-scout、quality-audit |
 | 其他 | 未识别的旧类型兜底；新增类型仍必须补表 |
 
 通用 Agent 的细分优先级：mention 触发 → 档案 → 角色。`wiki-writer / writer / distiller / summarizer` 归文档与知识，`reviewer / review-lead` 归评审，`coder` 归编码，`investigator` 归排查，`meeting-assistant` 归会议。其他档案、任务规则默认归排查，这是按常用用途选择的固定口径，不代表每轮工具实际用途。后台整理单列，默认不进用量与成本；成功率始终排除它。

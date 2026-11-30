@@ -16,7 +16,7 @@
 | **采集与归档** | 材料整理（`ingest`）、空间归档（`archivist`）、归档规则起草（`archive-rule-writer`）、原件定级（`triager`）、关注群筛选（`curator`）、飞书知识库侦察（`kb-scout`）、标注复核（`note-reviewer`） |
 | **Wiki** | 目录规划（`wiki-planner`）、页面撰写（`wiki-writer`）、发布前与每晚核对（`wiki-checker`）、原件变更巡检（`wiki-linter`）、目录归整（`wiki-organizer`）、精读整理（`distiller`）、卡片出题（`tutor`） |
 | **记忆与技能** | 夜间做梦（`dreamer`）、记忆盲评复核（`memory-reviewer`）、记忆目录整理（`memory-organizer`）、技能分组整理（`skill-organizer`） |
-| **复盘与改进** | 档案复盘（`coach`）、盯群经验提炼（`listen-coach`）、夜间回放盲评（`replay-judge`）、回复效果回扫（`outcome-reviewer`）、AI 规则起草（`ai-policy-writer`） |
+| **复盘与改进** | 档案复盘（`coach`）、盯群经验提炼（`listen-coach`）、夜间回放盲评（`replay-judge`）、评测集评判（`eval-judge`）、回复效果回扫（`outcome-reviewer`）、AI 规则起草（`ai-policy-writer`） |
 
 ### 档案多了怎么找：分组和搜索
 
@@ -67,7 +67,7 @@ Agent 页左边的列表按分组折叠，顶上有一个搜索框：
 
 **技能**（`library/_skills/<名>/SKILL.md`）是沉淀下来的标准操作手册，挂载到档案上供 Agent 按需调阅：
 - **开箱即用的内置技能**：包括 `lark-messaging`（飞书卡片与消息规范）、`lark-docs` / `lark-suite`（飞书文档与套件操作）、`wiki-writing`（读者优先的 Wiki 写法）、`research`（先查内库再查外网并交叉核对，严禁外发内部名称与代码）、`improve-loop`（固定度量命令测基线，逐轮尝试改动，无提升自动回退，达标或连续四轮停滞后输出报告）、`desktop-control`（用 `aad` 操作桌面与浏览器）。
-- **技能草稿由夜间复盘自动试用转正**：你或“做梦”提炼出的技能草稿，会由夜间回放盲评（`K1`）在真实历史问题上试用，累计两胜且胜多于负即自动启用（见 [学习与进步](./learning)）。
+- **助手提炼的技能直接生效、可撤回**：复盘、夜间“做梦”和对话里助手提炼出的技能保存后就启用，告诉你改了什么，7 天内可以撤回；技能页上标着是助手新加还是改过、来自哪里（见 [学习与进步](./learning)）。
 - **一键接管 Agent 自带的几百个技能（`omem skills take-over --on`）**：很多外部工具会往 `~/.claude/skills`、`~/.agents/skills` 里塞进几百个技能，导致提示词被截断、模型根本看不过来。开启**“Agent 自带的技能 → 接管”**后：
   1. omem 将这些技能收进统一技能库（保留原件备份可随时一键撤销），按名称前缀和用途自动归成**“分组 → 用途 → 技能”**三层目录树。
   2. 原 Agent 的技能目录里**只保留 omem 说明和每组一个一句话总入口**——Agent 平时只看几十个字的总入口，需要时才按图索骥读取具体技能全文，上下文瞬间清爽。

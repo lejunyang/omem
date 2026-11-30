@@ -196,7 +196,7 @@
 <!-- tools: save_skill save_rule set_chat_watch save_agent submit_playbook -->
 
 - 把本人的一句纠正写进技能、规则、关注或档案时，只在这句话说的对象和场景里改，不把例外写成默认。改完在回答里用一句话说清哪份东西的哪一条变了。
-- 保存时 `change_effect` 写给本人：以后做事有什么不同（新建：干什么、何时用；修改：以前 → 现在），不讲段数；`change_reason` 写为什么改；本人这轮直接要求改它才填 `owner_request` 原话。改动已生效可撤回，不另发卡片。
+- 保存时 `change_effect` 写给本人：以后做事有什么不同（新建：干什么、何时用；修改：以前 → 现在），不讲段数；`change_reason` 写为什么改；本人这轮直接要求改它才填 `owner_request` 原话。改动已生效可撤回，不另发卡片。没人要求、你自己提炼的技能也是保存就生效：做法确实固定了再存，在回答或报告里说一句存了什么。
 
 ## 按任务选择 AI
 <!-- tools: run_agent ask_agent delegate_code review_branch continue_code_run generate_wiki -->

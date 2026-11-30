@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { findSkill, readAgentSpec, readSkill, readSkillFile, saveAgentSpec, saveSkill, saveSkillFile, setSkillStatus, skillEditedByOwner } from "../src/agents/specs.ts";
+import { findSkill, readAgentSpec, readSkill, readSkillFile, saveAgentSpec, saveSkill, saveSkillFile, setSkillStatus, skillEditedByOwner, skillWriter } from "../src/agents/specs.ts";
 import { decideSkill } from "../src/agents/replay-skills.ts";
 import { commitLibrary } from "../src/core/git.ts";
 import { writeFileSync } from "node:fs";
@@ -17,8 +17,8 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { registerLarkAsks } from "../src/channels/lark-asks.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { findRule, saveRule } from "../src/rules/store.ts";
-import { behaviorChangeView, recentChanges, settleOldChanges } from "../src/agents/behavior-changes.ts";
-import { adoptPendingReviewSkills, createProposal } from "../src/agents/proposals.ts";
+import { behaviorChangeView, recentChanges, settleOldChanges, skillMarks } from "../src/agents/behavior-changes.ts";
+import { adoptDraftSkills, adoptPendingReviewSkills, applyProposal, createProposal } from "../src/agents/proposals.ts";
 import { pendingActions, pendingProfileProposals } from "../src/items/pending.ts";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
@@ -52,7 +52,9 @@ describe("Agent behavior changes", () => {
     const [n] = pending();
     expect(pending()).toHaveLength(1);
     expect(n.askId).toBe(firstAsk);
-    expect(n).toMatchObject({ urgency: "later", held: 1, title: "按你说的改了技能「project-a」" });
+    // The owner is in the conversation that made it and reads it in the reply: the notice stays on the web, no card of its own.
+    expect(n).toMatchObject({ urgency: "silent", title: "按你说的改了技能「project-a」" });
+    expect(n.held).toBeFalsy();
     const paragraphs = n.body.split("\n\n");
     // The first sentence is what will differ: a digest of the day can take it as it is.
     expect(paragraphs[0]).toBe("以前先写结论再核对 → 现在先核对两处数字再写结论。");
@@ -78,18 +80,20 @@ describe("Agent behavior changes", () => {
     expect(releaseLater(app, new Date(), { now: true })).toBe(0);
   });
 
-  it("stands in for an agent that did not say what differs: a new skill's own description, a draft named as one, the rule behind the run", async () => {
+  it("stands in for an agent that did not say what differs: a new skill's own description (in use at once), a draft profile named as one, the rule behind the run", async () => {
     const ctx = ctxFor({ rule: { id: "rule-x", name: "报警处理" } }, "agent");
+    // `draft` is no longer a way to save a skill: what an agent saves is in use, told, and can be taken back.
     await tool(ctx, "save_skill", { name: "alarm-notes", description: "处理某一类报警时照着查：先看最近的发布，再看日志里的第一条错误", body: "## 步骤\n\n先看发布", attach: false, draft: true, change_reason: "同一类报警这周处理了三次，每次都从头查" });
     const [n] = pending();
-    expect(n.title).toBe("新建了技能「alarm-notes」");
+    expect(n).toMatchObject({ title: "新建了技能「alarm-notes」", urgency: "later", held: 1 });
+    expect(readSkill(app, "alarm-notes").status).toBe("active");
     expect(n.body.split("\n\n")).toEqual([
       "处理某一类报警时照着查：先看最近的发布，再看日志里的第一条错误。",
       "为什么建：同一类报警这周处理了三次，每次都从头查（规则「报警处理」的一次处理）",
-      `现在是草稿、还没用上，不用处理；不想要 7 天内可以撤回。[看完整对照](#/ui/${n.askId})`,
+      `已经生效，不用处理；觉得不对 7 天内可以撤回。[看完整对照](#/ui/${n.askId})`,
     ]);
     // An hour has not passed: the touch-up goes into the notice of the new skill, which stays “新建了”.
-    await tool(ctx, "save_skill", { name: "alarm-notes", description: "处理某一类报警时照着查：先看最近的发布，再看日志里的第一条错误", body: "## 步骤\n\n先看发布\n\n## 失败时\n\n找值班的人", attach: false, draft: true });
+    await tool(ctx, "save_skill", { name: "alarm-notes", description: "处理某一类报警时照着查：先看最近的发布，再看日志里的第一条错误", body: "## 步骤\n\n先看发布\n\n## 失败时\n\n找值班的人", attach: false });
     const [merged] = pending();
     expect(pending()).toHaveLength(1);
     expect(merged).toMatchObject({ askId: n.askId, title: "新建了技能「alarm-notes」" });
@@ -98,8 +102,14 @@ describe("Agent behavior changes", () => {
     expect(findSkill(app, "alarm-notes")).toBeNull();
     // An answer to the assistant's question is said as that, not as the stored text of the answer.
     const conv = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    await tool(ctxFor({ conversationId: conv.id, fromAsk: true }), "save_skill", { name: "alarm-notes", description: "做法", body: "核对", attach: false });
-    expect(pending()[0].body).toContain("起因：你回答助手的提问之后。");
+    // Taken back: the assistant does not make it again on its own within a month; on the owner's word it does.
+    expect((await callTool(ctx, "save_skill", { name: "alarm-notes", description: "做法", body: "## 步骤\n\n先看发布", attach: false })).text).toContain("撤回过技能 alarm-notes 的这类改动");
+    expect(findSkill(app, "alarm-notes")).toBeNull();
+    await tool(ctxFor({ conversationId: conv.id, fromAsk: true }), "save_skill", { name: "alarm-steps", description: "做法", body: "核对", attach: false });
+    expect(pending().find((x) => x.title.includes("alarm-steps"))!.body).toContain("起因：你回答助手的提问之后。");
+    // A profile the assistant drafts on its own still waits for the owner, and its notice says so.
+    await tool(ctxFor({}, "agent"), "save_agent", { name: "alarm-helper", description: "处理报警", prompt: "按技能处理报警。", draft: true });
+    expect(pending().find((x) => x.title.includes("alarm-helper"))!.body).toContain("现在是草稿、还没用上");
   });
 
   it("tracks a skill, role mount, profile edits and skill grouping, but not a manual tool call", async () => {
@@ -208,7 +218,7 @@ describe("Agent behavior changes", () => {
     expect(JSON.stringify(view.files)).toContain("actions.1.task: 每周四复制上一期周报");
   });
 
-  it("puts a profile review's skill change in use at once, tells the owner, and takes it back with its mount; other proposals still wait", async () => {
+  it("puts a proposed skill change in use at once (a review's, a conversation's), tells the owner, and takes it back with its mount; prompt and settings proposals still wait", async () => {
     const proposals = () => all<{ kind: string; status: string; resolved_by: string | null }>(app.db, "select kind, status, resolved_by from profile_proposals order by created_at, id");
     const review = () => ctxFor({ target: "reviewer" }, "profile-review");
     const skill = { name: "go-review", description: "评审 Go 改动", body: "1. 每个 err 都要处理" };
@@ -234,11 +244,12 @@ describe("Agent behavior changes", () => {
     expect(proposals()).toEqual([{ kind: "skill", status: "rejected", resolved_by: "undo" }]);
     expect(recentChanges(app, { kind: "skill" })).toMatchObject([{ state: "undone" }]);
     expect((await callTool(review(), "propose_profile_change", args)).text).toContain("同样的改动不再做");
-    // Outside a review, and for a prompt or settings, it is still a proposal the owner answers.
-    expect(await tool(ctxFor(), "propose_profile_change", { ...args, skill: { ...skill, name: "go-review-chat" } })).toContain("等本人在 Agent 页确认");
-    expect(await tool(review(), "propose_profile_change", { target: "reviewer", kind: "settings", title: "加读会话", reason: "需要读原话", settings: { add_tools: ["read_conversation"] } })).toContain("等本人在 Agent 页确认");
-    expect(findSkill(app, "go-review-chat")).toBeNull();
-    expect(proposals().filter((p) => p.status === "pending").map((p) => p.kind).sort()).toEqual(["settings", "skill"]);
+    // Outside a review a skill change takes effect the same way; a prompt or settings is still a proposal the owner answers.
+    expect(await tool(ctxFor(), "propose_profile_change", { ...args, title: "对话里提的 Go 清单", skill: { ...skill, name: "go-review-chat" } })).toContain("已新建并启用，挂到 reviewer");
+    expect(findSkill(app, "go-review-chat")).toMatchObject({ status: "active" });
+    expect(recentChanges(app, { kind: "skill", id: "go-review-chat" })).toMatchObject([{ by: { key: "chat" }, state: "open" }]);
+    expect(await tool(review(), "propose_profile_change", { target: "reviewer", kind: "settings", title: "加读会话", reason: "需要读原话", settings: { add_tools: ["read_conversation"] } })).toContain("等本人在「进化」页确认");
+    expect(proposals().filter((p) => p.status === "pending").map((p) => p.kind)).toEqual(["settings"]);
     // A skill the owner switched off is not rewritten back into use.
     saveSkill(app, { name: "held", description: "做法", body: "旧" }, "user");
     setSkillStatus(app, "held", "draft", "user");
@@ -337,6 +348,136 @@ describe("Agent behavior changes", () => {
     expect(readSkill(app, "mine").body).toBe("原来的");
     expect(all<{ status: string; reason: string }>(app.db, "select status, reason from profile_proposals where id = ?", waiting)[0]).toMatchObject({ status: "pending", reason: expect.stringContaining("这个技能你自己改过") });
     expect(listNotifications(app).find((n) => n.title === "复盘提的 1 条技能改动仍等你定")?.body).toContain("- 技能「mine」：这个技能你自己改过，没有直接换，等你定。");
+  });
+
+  it("puts a skill the assistant distilled itself in use at once: told later after a nightly tidy-up, only on the web when the owner is in the conversation; marked with who made it", async () => {
+    // A nightly tidy-up (做梦): nobody is there, so the owner hears about it with the day's digest.
+    const dream: ToolContext = { ...ctxFor({}, "dream"), role: "dreamer" };
+    expect(await tool(dream, "save_skill", { name: "pool-check", description: "连接池报错时照着查", body: "先看连接数，再看慢查询。", attach: false, change_reason: "这个目录里三条经验说的是同一套查法" })).toContain("已经生效");
+    expect(readSkill(app, "pool-check").status).toBe("active");
+    const [told] = pending();
+    expect(told).toMatchObject({ title: "新建了技能「pool-check」", urgency: "later", held: 1 });
+    expect(told.body).toContain("（夜间整理（做梦）时提炼的）");
+    expect(skillMarks(app).get("pool-check")).toMatchObject({ by: { key: "dream", name: "做梦" }, asked: false, verb: "created", daysLeft: 7, askId: told.askId });
+
+    // In a conversation with the owner, the assistant's own idea: said in the reply, kept on the web, no card.
+    const conv = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const m = addMessage(app, conv.id, "user", "这类周报以后都这么写吧");
+    const chat = () => ctxFor({ conversationId: conv.id, messageIds: [m] });
+    await tool(chat(), "save_skill", { name: "weekly-note", description: "写周报的做法", body: "先列事实，再写结论。", attach: false });
+    const quiet = pending().find((n) => n.title.includes("weekly-note"))!;
+    expect(quiet).toMatchObject({ title: "新建了技能「weekly-note」", urgency: "silent" });
+    expect(quiet.held).toBeFalsy();
+    expect(skillMarks(app).get("weekly-note")).toMatchObject({ by: { key: "chat", name: "对话里的助手" }, asked: false, verb: "created" });
+    // A background write an hour later is not folded into a notice that never went out.
+    await tool({ ...ctxFor({}, "dream"), role: "dreamer" }, "save_skill", { name: "weekly-note", description: "写周报的做法", body: "先列事实，再写结论，最后列下周计划。", attach: false });
+    expect(pending().filter((n) => n.title.includes("weekly-note")).map((n) => n.urgency).sort()).toEqual(["later", "silent"]);
+    expect(skillMarks(app).get("weekly-note")).toMatchObject({ by: { key: "dream" }, verb: "changed" });
+
+    // The owner sees the mark in the list of skills; a member does not. Written over by hand: no mark.
+    createUser(app, { id: "member", name: "成员", role: "member" });
+    const tokens = { owner: createApiToken(app, "owner", "t-owner"), member: createApiToken(app, "member", "t-member") };
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const list = async (who: keyof typeof tokens) => (await server.inject({ url: "/api/skills", headers: { authorization: `Bearer ${tokens[who]}` } })).json() as { name: string; mark?: unknown }[];
+      expect((await list("owner")).find((x) => x.name === "pool-check")!.mark).toMatchObject({ by: { key: "dream", name: "做梦" }, verb: "created", daysLeft: 7 });
+      expect((await list("member")).find((x) => x.name === "pool-check")!.mark).toBeUndefined();
+      saveSkillFile(app, "pool-check", "SKILL.md", "---\nname: pool-check\ndescription: 连接池报错时照着查\n---\n\n本人重写的\n");
+      expect((await list("owner")).find((x) => x.name === "pool-check")!.mark).toBeUndefined();
+    } finally { await server.close(); }
+
+    // Taken back: the mark is the one of the change whose text is there again; with that one taken back too, the skill is gone.
+    await click(pending().find((n) => n.title.includes("weekly-note") && n.urgency === "later")!.askId!);
+    expect(skillMarks(app).get("weekly-note")).toMatchObject({ by: { key: "chat" }, verb: "created" });
+    await click(quiet.askId!);
+    expect(findSkill(app, "weekly-note")).toBeNull();
+    expect(skillMarks(app).has("weekly-note")).toBe(false);
+  });
+
+  it("leaves what the owner decided alone: a skill switched off, a text in the owner's hand at a nightly tidy-up; adopting a proposal is not writing it", async () => {
+    const dream = (): ToolContext => ({ ...ctxFor({}, "dream"), role: "dreamer" });
+    const proposals = (name: string) => all<{ id: string; status: string; target: string; reason: string }>(app.db, "select id, status, target, reason from profile_proposals where json_extract(body,'$.name') = ? order by created_at", name);
+    // Switched off by the owner: not rewritten back into use by the assistant's own idea, wherever it had it.
+    saveSkill(app, { name: "paused", description: "做法", body: "旧" }, "agent");
+    setSkillStatus(app, "paused", "draft", "user");
+    for (const ctx of [dream(), ctxFor()]) expect((await callTool(ctx, "save_skill", { name: "paused", description: "做法", body: "新", attach: false })).text).toContain("本人停用了技能 paused");
+    expect(readSkill(app, "paused")).toMatchObject({ body: "旧", status: "draft" });
+    // The owner asks for it by name in this turn: done as asked, and in use.
+    const conv = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const request = "把 paused 这个技能改成新的做法，然后用起来";
+    const m = addMessage(app, conv.id, "user", request);
+    await tool(ctxFor({ conversationId: conv.id, messageIds: [m] }), "save_skill", { name: "paused", description: "做法", body: "新", attach: false, owner_request: request });
+    expect(readSkill(app, "paused")).toMatchObject({ body: "新", status: "active" });
+    // A quote the owner did not write is not their word.
+    setSkillStatus(app, "paused", "draft", "user");
+    expect((await callTool(ctxFor({ conversationId: conv.id, messageIds: [m] }), "save_skill", { name: "paused", description: "做法", body: "更新", attach: false, owner_request: "本人没说过的话" })).isError).toBe(true);
+
+    // A text the owner wrote by hand: the nightly tidy-up's version waits as one proposal, refined in place.
+    saveSkill(app, { name: "handbook", description: "做法", body: "本人写的" }, "user");
+    const held = await tool(dream(), "save_skill", { name: "handbook", description: "做法", body: "做梦想换成的", agent: "reviewer", change_effect: "以前只写结论 → 现在先列依据。", change_reason: "目录里的经验都先列依据" });
+    expect(held).toContain("没有直接换成这一版");
+    expect(readSkill(app, "handbook").body).toBe("本人写的");
+    await tool(dream(), "save_skill", { name: "handbook", description: "做法", body: "做梦第二晚想换成的", agent: "reviewer" });
+    expect(proposals("handbook")).toMatchObject([{ status: "pending", target: "reviewer", reason: expect.stringContaining("这个技能你自己改过，没有直接换，等你定。") }]);
+    expect(pending().filter((n) => n.title.includes("handbook"))).toHaveLength(0);
+    // In a conversation the assistant's edit of it goes through as before: the owner reads it in the reply and can take it back.
+    await tool(ctxFor({ conversationId: conv.id, messageIds: [m] }), "save_skill", { name: "handbook", description: "做法", body: "对话里改的", attach: false });
+    expect(readSkill(app, "handbook").body).toBe("对话里改的");
+    expect(skillWriter(app, "handbook")).toBe("agent");
+
+    // The owner adopts the proposal: the text is the assistant's, agreed to. Later changes take effect by themselves.
+    saveSkillFile(app, "handbook", "SKILL.md", "---\nname: handbook\ndescription: 做法\n---\n\n本人又改了\n");
+    expect(skillWriter(app, "handbook")).toBe("owner");
+    applyProposal(app, proposals("handbook")[0].id);
+    expect(readSkill(app, "handbook").body).toBe("做梦第二晚想换成的");
+    expect(skillWriter(app, "handbook")).toBe("agent");
+    expect(await tool(dream(), "save_skill", { name: "handbook", description: "做法", body: "采纳以后再改的", attach: false })).toContain("已经生效");
+    expect(readSkill(app, "handbook").body).toBe("采纳以后再改的");
+    // Switching it off and on, and taking that change back, do not make it the owner's text either.
+    setSkillStatus(app, "handbook", "draft", "user");
+    setSkillStatus(app, "handbook", "active", "user");
+    expect(skillWriter(app, "handbook")).toBe("agent");
+    await click(pending().find((n) => n.title.includes("handbook"))!.askId!);
+    expect(readSkill(app, "handbook").body).toBe("做梦第二晚想换成的");
+    expect(skillWriter(app, "handbook")).toBe("agent");
+    // An adoption made before the commit said so: known by the proposal whose text it is.
+    saveSkill(app, { name: "legacy", description: "做法", body: "以前采纳的做法" }, "user");
+    expect(skillWriter(app, "legacy")).toBe("owner");
+    const old = createProposal(app, { target: "reviewer", kind: "skill", title: "以前的建议", reason: "两次被纠正", content: { name: "legacy", description: "做法", body: "以前采纳的做法" }, runId: null });
+    run(app.db, "update profile_proposals set status = 'applied', resolved_by = 'owner' where id = ?", old);
+    expect(skillWriter(app, "legacy")).toBe("agent");
+    // What omem or a plugin put there is nobody's hand.
+    writeFileSync(join(app.libraryDir, "_skills", "legacy", "SKILL.md"), "---\nname: legacy\ndescription: 做法\n---\n\n内置的做法\n");
+    commitLibrary(app.libraryDir, "omem: add built-in skills legacy");
+    expect(skillWriter(app, "legacy")).toBe("seed");
+  });
+
+  it("once, switches on the drafts agents wrote before and says so in one notice; the owner's, a plugin's and switched-off ones stay", async () => {
+    const file = (name: string) => join(app.libraryDir, "_skills", name, "SKILL.md");
+    // Written as a draft by a nightly tidy-up (its notice then said “草稿”), and by a run nobody can find now.
+    const dream = ctxFor({}, "dream");
+    saveSkill(app, { name: "from-dream", description: "连接池报错时照着查", body: "先看连接数", status: "draft" }, "agent");
+    run(app.db, "update runs set started_at = ?, finished_at = ? where id = ?", new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString(), dream.runId);
+    saveSkill(app, { name: "from-nowhere", description: "写周报的做法", body: "先列事实", status: "draft" }, "agent");
+    run(app.db, "update runs set started_at = ?, finished_at = ? where id = ?", new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() - 30_000).toISOString(), dream.runId);
+    // The owner's own draft, one the owner switched off, one a plugin brought.
+    saveSkill(app, { name: "mine", description: "做法", body: "本人写的", status: "draft" }, "user");
+    saveSkill(app, { name: "off", description: "做法", body: "助手写的" }, "agent");
+    setSkillStatus(app, "off", "draft", "user");
+    saveSkill(app, { name: "shipped", description: "做法", body: "旧" }, "agent");
+    writeFileSync(file("shipped"), "---\nname: shipped\ndescription: 做法\nstatus: draft\n---\n\n插件带来的\n");
+    commitLibrary(app.libraryDir, "omem: add skills of plugin demo");
+    expect(adoptDraftSkills(app)).toEqual({ applied: 2, left: 2 });
+    expect(["from-dream", "from-nowhere", "mine", "off", "shipped"].map((n) => readSkill(app, n).status)).toEqual(["active", "active", "draft", "draft", "draft"]);
+    expect(skillWriter(app, "from-dream")).toBe("agent");
+    const told = listNotifications(app).filter((n) => !n.askId);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ title: "2 个技能草稿已经启用", urgency: "later", link: "#/evolution" });
+    expect(told[0].body).toContain("- 技能「from-nowhere」：写周报的做法");
+    expect(told[0].body).toContain("- 技能「mine」：正文是你自己写或改过的");
+    expect(told[0].body).toContain("- 技能「shipped」：是插件或内置带来的草稿");
+    expect(told[0].body).not.toContain("「off」");
+    expect(adoptDraftSkills(app)).toBeNull();
   });
 
   it("still opens, keeps and takes back a notice sent when 保留 was an option", async () => {

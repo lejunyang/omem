@@ -98,6 +98,11 @@ function parseRole(name: string, raw: string, customized: boolean, overlay?: Rol
   };
 }
 
+/** A role as another version of its file reads (evals: one configuration per version), with the owner's added skills and tools on top as in use today. */
+export function roleFromText(name: string, text: string, app: App): Role {
+  return parseRole(name, text, true, isBuiltinRole(name) ? roleOverlay(app, name) : undefined);
+}
+
 const roleCache = new Map<string, Role>();
 /** A built-in role: the owner's customized copy in the library when there is one, else the package's. */
 export function loadRole(name: string, app?: App): Role {
@@ -384,9 +389,10 @@ export type RoleRunInput = {
 /**
  * A replay arm: it answers a past question as of its time (`view`), with only these read-only tools,
  * the backend in read-only mode, only the extra MCP servers marked `readOnly`, and the clock set to
- * the question's time.
+ * the question's time. An evaluation arm (evals/run.ts) is one whose view also carries its case's
+ * frozen evidence and recording; `roleText` runs it on another version of its role's instructions.
  */
-export type ReplayArm = { view: RunView; tools: string[] };
+export type ReplayArm = { view: RunView; tools: string[]; roleText?: string };
 
 /**
  * Urgent and members-only Feishu messages: a rule's agent when the rule allows them; the owner's own
@@ -561,7 +567,8 @@ export function prepareRun(
 ): PreparedRun {
   const userId = input.userId ?? runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;
-  const role = spec ? null : loadRole((input.actor as { role: RoleName }).role, app);
+  // An evaluation arm comparing versions of a role's instructions runs on the text it was given.
+  const role = spec ? null : input.replay?.roleText ? roleFromText((input.actor as { role: RoleName }).role, input.replay.roleText, app) : loadRole((input.actor as { role: RoleName }).role, app);
   const roleName = role ? (input.actor as { role: RoleName }).role : "assistant";
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
@@ -698,7 +705,11 @@ export function prepareRun(
   // descriptions of the skills close to it; a replay arm keeps the directory it is compared on.
   const suggest = tools.has("read_skill") && !input.replay && skillSuggestReady(app);
   const namedSkills = spec ? spec.skills : roleName === "assistant" && !suggest ? undefined : role!.skills;
-  const skillsOutside = profileSkills && skillsOutsideScope(app, profileSkills, readable);
+  // An evaluation arm whose configuration runs without some skills: they are not in its directory either.
+  const hideSkills = input.replay?.view.hideSkills;
+  const skillsOutside = hideSkills?.length
+    ? new Set([...(profileSkills ? skillsOutsideScope(app, profileSkills, readable) : skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
+    : profileSkills && skillsOutsideScope(app, profileSkills, readable);
   const skills = !tools.has("read_skill") ? "" : skillIndex(app, namedSkills, mounted.names, skillsOutside, suggest);
   // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
   const agentUse = tools.has("run_agent") ? "可用 run_agent 交给它们" : tools.has("ask_agent") ? "这次运行不能交办，需要它们的专长时用 ask_agent 请教" : "";
@@ -986,14 +997,25 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const specified = !!(personal.profile || personal.model || personal.effort);
   const requested = input.execution ?? (ownAI ? undefined : runInput.ai);
   const coding = input.codingRecovery;
-  const execution = input.borrow || login || (specified && requested?.source === "auto") ? undefined : validateExecution(app, requested, input.userId, !!coding, scope ?? null);
+  let execution: Execution | undefined;
+  try {
+    execution = input.borrow || login || (specified && requested?.source === "auto") ? undefined : validateExecution(app, requested, input.userId, !!coding, scope ?? null);
+  } catch (e) {
+    // Coding named for a group none of whose members can run, at least one of them for a spent quota: a
+    // stop on that quota like any other (code-stops.ts), with when the first of them is due back.
+    const back = coding && requested && e instanceof HttpError ? groupProfiles(app, requested.profile).map(p => outOfQuotaUntil(app, p)).filter((t): t is string => !!t).sort()[0] : undefined;
+    if (back) throw new (await import("./code-recovery.ts")).CodingStopped((e as Error).message, e, back);
+    throw e;
+  }
   input = { ...input, ...executionArgs(execution) };
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
   const tiers = ["cheap", "standard", "strong"] as const;
   // Capability comes from every configured member, regardless of its current availability.
   const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];
-  const meetsFloor = coding ? (await import("./code-recovery.ts")).codingCandidateFloor(resolveRunProfile(app, { ...input, actor }), tierMembers) : (_profile: AgentProfile) => true;
+  const recovery = coding ? await import("./code-recovery.ts") : null;
+  const asked = coding ? resolveRunProfile(app, { ...input, actor }) : undefined;
+  const meetsFloor = recovery && asked ? recovery.codingCandidateFloor(asked, tierMembers) : (_profile: AgentProfile) => true;
   const tierProfiles = coding ? tiers.map(tier => {
     const pick = groupPick(app, tier, scope, false, meetsFloor);
     if (!pick) return undefined;
@@ -1004,7 +1026,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     const { profile, model, effort } = coding.resumeAI;
     const resumed = { profileId: profile, model, effort };
     let usable = false;
-    try { usable = meetsFloor(resolveRunProfile(app, { actor, ...resumed })); } catch { /* The saved backend was removed. */ }
+    // A weaker model that took over for a spent quota (`quotaSwitch`, below) keeps its session while the quota is still out.
+    try { usable = meetsFloor(resolveRunProfile(app, { actor, ...resumed })) || (!!coding.quotaSwitch && !!asked && outOfQuotaUntil(app, accountFor(app, input.userId, asked)) !== null); } catch { /* The saved backend was removed. */ }
     input = usable ? { ...input, ...resumed } : { ...input, resumeSessionId: undefined };
   }
   const declared = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
@@ -1112,23 +1135,39 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const primaryIndex = options.findIndex(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort);
   if (primaryIndex >= 0 && (single || execution || chosen || specified || memberOrder)) options.unshift(...options.splice(primaryIndex, 1));
   if (single) options.splice(1);
+  // Coding with `quotaSwitch` (the owner's setting for a spent quota): what the floor leaves out is kept
+  // aside for when spent quotas leave nothing of the coder's tier (takeSpare below).
+  let spare: AgentProfile[] = [];
+  /** Backends this run may use that are set aside for a spent quota now: when the first is due back is how long a stopped round waits. */
+  const spentUntil: string[] = [];
   const candidates = options.flatMap(p => {
     if (p === primary) return [p];
-    if (!meetsFloor(p)) return [];
-    if (!member) return !excluded(app, p) && !accountBlocked(app, input.userId ?? OWNER, p) ? [accountFor(app, input.userId, p)] : [];
-    const plan = memberAccountPlan(app, member, p, runInput.ownAccountOnly);
-    return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
+    const low = !meetsFloor(p);
+    if (low && !coding?.quotaSwitch) return [];
+    const plan = member ? memberAccountPlan(app, member, p, runInput.ownAccountOnly) : null;
+    const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : accountBlocked(app, input.userId ?? OWNER, p) ? null : accountFor(app, input.userId, p);
+    if (!ready) return [];
+    if (excluded(app, ready)) {
+      const until = coding ? outOfQuotaUntil(app, ready) : null;
+      if (until) spentUntil.push(until);
+      return [];
+    }
+    if (!low) return [ready];
+    spare.push(ready);
+    return [];
   });
   // A space kept on this machine only is never handed to an AI borrowed from someone else's server (core/mesh.ts):
   // such backends are passed over; when the run starts on one, it says so instead.
   // Routine work on a member's line (items/member-routine.ts): on their own account or not at all, never the owner's login.
   if (input.runId && one<{ v: number | null }>(app.db, "select json_extract(input, '$.ownAccountOnly') v from runs where id = ?", input.runId)?.v) {
     for (let k = candidates.length - 1; k >= 0; k--) if (accountOf(candidates[k])?.userId !== input.userId) candidates.splice(k, 1);
+    spare = spare.filter(p => accountOf(p)?.userId === input.userId);
     if (!candidates.length) throw new Error("这是成员的线上的例行整理，只用成员自己的 AI 账号跑：没有登录了的、能隔离的后端");
   }
   if (candidates.length && localOnly(app, input.spaceId)) {
     if (lentByOthers(app, candidates[0])) throw new HttpError(400, `这个空间设了“仅本机”，不能用别人的 omem 借出的 AI（${candidates[0].id}）：给这次运行或这个角色换一个本机的后端`);
     for (let k = candidates.length - 1; k > 0; k--) if (lentByOthers(app, candidates[k])) candidates.splice(k, 1);
+    spare = spare.filter(p => !lentByOthers(app, p));
   }
   const chain = candidates.filter(p => {
     if (codeReview && !reviewProfileAllowed(p, app.config.review.excludedModels)) {
@@ -1140,6 +1179,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
+  // The strongest tier first among what is kept aside (the order they came in within a tier; in no tier, last).
+  spare = spare.filter(supports);
+  if (recovery) spare.sort((a, b) => recovery.codingTierRank(b, tierMembers) - recovery.codingTierRank(a, tierMembers));
+  const keptAside = [...spare];
   // The long task owns the queue deadline and reports timeouts in its work topic.
   if (supervising && !chain.length) throw agentRunError("指定的 AI 无法接手本轮，所需工具：" + requirement, "queue");
   if (!supervising && scope?.strict && (!chain.length || chain.every(p => !backendAvailable(p, app.home) || excluded(app, p) || !!downReason(app, p) || !hasRoom(app, p)))) {
@@ -1193,6 +1236,23 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   let acted = false;
   let writesBefore = 0;
   let retrySame: { index: number; sessionId?: string } | undefined;
+  /** A backend of this run was left because its quota is spent. */
+  let quotaLeft = false;
+  /** From this index on the chain holds what the coder's floor left out (`quotaSwitch`). */
+  let belowFrom = Infinity;
+  const takeSpare = () => {
+    const usable = spare.splice(0).filter(p => !excluded(app, p));
+    if (!usable.length) return false;
+    belowFrom = chain.length;
+    chain.push(...usable);
+    emit({ type: "status", text: "额度用完后没有不低于原编码档位的后端可换，按设置改用其余可用的模型（可能比原来的弱）" });
+    return true;
+  };
+  /** When the first of this run's backends is due back from a spent quota, by the host's records. */
+  const quotaBackAt = () => {
+    const at = Date.now();
+    return [...chain, ...keptAside].map(p => outOfQuotaUntil(app, p)).concat(spentUntil).filter((t): t is string => !!t && Date.parse(t) > at).sort()[0];
+  };
   // The default account's plan limit is nearly used: acquire puts it after the others.
   const nearlySpent = chain.length > 1 ? quotaAvoid(app, chain[0]) : null;
   const writes = () => (input.runId ? one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", input.runId)!.n : 0);
@@ -1229,8 +1289,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       const retry = retrySame?.index === i ? retrySame : undefined;
       retrySame = undefined;
       // The named AI is out of quota or past the owner's daily cap: go straight to the next.
+      if (!retry && pinned && i === 0 && chain.length === 1 && outOfQuotaUntil(app, chain[0]) && !networkReason(app, chain[0])) takeSpare();
       if (!retry && pinned && i === 0 && chain.length > 1) {
         const until = outOfQuotaUntil(app, chain[0]);
+        if (until && !networkReason(app, chain[0])) quotaLeft = true;
         const why = networkReason(app, chain[0]) ?? (until ? `额度用完（${new Date(until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复）` : dailyCapReached(app, chain[0]));
         if (why) {
           revokeToolToken(base.token);
@@ -1322,7 +1384,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
             : nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）`
             : `${firstWho}的模型已满`;
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
-          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
+          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: true } : {}) } });
         }
         if (profile.transport !== "doubao-cli" || doubaoFeatures(profile).acp)
           emit({ type: "status", text: aiUsageText(profile, prep.fullAccess ? "完全访问" : undefined, req.selection) });
@@ -1385,9 +1447,12 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         // The AI named for the run moves on only when it cannot take it (busy or broke down).
         const movable = e instanceof SandboxStartError || (pinned && i === 0 ? busy || down || resumeLost : busy || untouched || down);
         if (e instanceof ResumeRunAt || (e as Error).message === "CANCELLED" || input.signal?.aborted || !movable) throw e;
+        if (spent) quotaLeft = true;
+        // Nothing of the coder's tier is left and a spent quota is why: the models kept aside take over, when the owner's setting says so.
+        if (i === chain.length - 1 && quotaLeft) takeSpare();
         if (i === chain.length - 1) {
           if (!supervising && scope?.strict && untouched && (busy || down)) await waitForPolicy(app, scope, input.runId);
-          if (coding) throw new Error(`没有可用且确认不低于原编码档位的后端，已停止，不降档：${(e as Error).message}`, { cause: e });
+          if (recovery) throw new recovery.CodingStopped(`${belowFrom < Infinity ? "没有可用的后端可换（其余可用的模型也试过了），已停止" : "没有可用且确认不低于原编码档位的后端，已停止，不降档"}：${(e as Error).message}`, e, quotaLeft ? quotaBackAt() ?? new Date(Date.now() + 3_600_000).toISOString() : undefined);
           throw e;
         }
         if (!untouched && !coding) carry = (await import("./retry.ts")).partialAttemptNote(app, input.runId, writesBefore, e, aiLabel({ profile: prep.profile.id, model: prep.profile.model }));

@@ -22,6 +22,8 @@ type Message = {
   id: string; role: "user" | "assistant"; text: string; runId: string | null; createdAt: string;
   meta?: {
     autoFollowId?: string; attachments?: Attachment[]; runId?: unknown;
+    /** 接着改: the entry of 进化 this conversation was opened from (src/agents/evolution-follow.ts). */
+    evolution?: { id: string; label?: string };
     /** Host notes for the assistant: a wake-up it set, or a run_agent report handed back (src/agents/wakes.ts). */
     wake?: { note?: string; report?: { agent?: string; runId?: string } };
     /** A specialist round's report in a multi-Agent work conversation (src/agents/agent-work.ts). */
@@ -175,12 +177,15 @@ onMounted(() => {
   const draft = route.query.draft;
   if (typeof draft === "string" && draft && !id.value) {
     text.value = draft;
+    // 接着改 (进化页): the entry rides with the first message, so what is changed here is linked to it.
+    if (typeof route.query.evolution === "string") evolution.value = route.query.evolution;
     if (typeof route.query.space === "string" && state.spaces.some((s) => s.id === route.query.space)) state.space = route.query.space;
     void router.replace({ query: {} });
   }
   input.value?.focus();
 });
 watch(id, () => {
+  evolution.value = "";
   conversationSpace.value = null;
   messages.value = [];
   views.value = [];
@@ -220,6 +225,8 @@ const pending = computed(() => {
 
 // ---- attachments: paste, drop or pick files; each shows above the box and is referenced in the text as [图片1] / [文件1]
 const attachments = ref<Attachment[]>([]);
+/** The entry of 进化 the next message of a new conversation carries (接着改); dropped with its chip. */
+const evolution = ref("");
 const uploading = ref(0);
 const picker = ref<HTMLInputElement>();
 const dragging = ref(false);
@@ -296,9 +303,10 @@ async function send() {
   if ((!t && !files.length) || sending.value || uploading.value) return;
   sending.value = true;
   try {
-    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: state.space, conversationId: id.value, ...(files.length ? { attachments: files } : {}) });
+    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: state.space, conversationId: id.value, ...(files.length ? { attachments: files } : {}), ...(evolution.value && !id.value ? { evolution: evolution.value } : {}) });
     text.value = "";
     attachments.value = [];
+    evolution.value = "";
     if (r.conversationId !== id.value) await router.push(`/ask/${r.conversationId}`);
     else if (r.reply !== null) await loadConversation();
     else messages.value.push({ id: r.messageId!, role: "user", text: t || files.map((a) => `[${a.label}]`).join(" "), runId: r.runId, createdAt: new Date().toISOString(), meta: files.length ? { attachments: files } : undefined });
@@ -378,6 +386,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
                     <span class="small">[{{ a.label }}] {{ a.kind === "image" ? "" : a.filename }}</span>
                   </a>
                 </div>
+                <router-link v-if="m.meta?.evolution" class="sent-evo small" :to="{ path: '/evolution', query: { entry: m.meta.evolution.id } }"><Icon name="trend" :size="13" />带着进化页的记录{{ m.meta.evolution.label ? `：${m.meta.evolution.label}` : "" }}</router-link>
               </div>
             </div>
             <div v-else-if="folded(m)" class="msg bot">
@@ -415,6 +424,12 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
       </div>
       <VoiceChat v-if="talking" class="voice-panel" :space="state.space" @ended="voiceEnded" />
       <form class="composer" :class="{ dragging }" @submit.prevent="send" @dragover.prevent="dragging = true" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+        <div v-if="evolution" class="attachments">
+          <div class="chip evo small" title="这条消息会带上进化页那条记录，助手读得到它改了什么、为什么改">
+            <Icon name="trend" :size="14" /><span>带着进化页的那条记录</span>
+            <button type="button" class="chip-x" aria-label="不带这条记录" @click="evolution = ''"><Icon name="x" :size="12" /></button>
+          </div>
+        </div>
         <div v-if="attachments.length || uploading" class="attachments" aria-label="附件">
           <div v-for="a in attachments" :key="a.label" class="chip" :title="`点一下在光标处引用 [${a.label}]`">
             <button type="button" class="chip-main" @mousedown.prevent @click="insertAtCursor(`[${a.label}]`)">
@@ -676,6 +691,20 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   to {
     transform: rotate(360deg);
   }
+}
+.chip.evo {
+  padding: 3px 4px 3px 8px;
+  color: var(--ink-2);
+}
+.sent-evo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: inherit;
+  opacity: 0.8;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .sent-files {
   display: flex;

@@ -5,7 +5,7 @@ export const runKinds = [
   "dream", "code", "review", "tutor", "sync", "brief", "curate",
   "ingest-shadow", "note-review", "memory-review", "memory-organize", "skill-organize", "item-settle", "role-merge",
   "profile-review", "rule-fire", "rule-script", "guest", "lark-command", "lark-resource-parse", "wake",
-  "triage", "digest", "peer-agent", "replay", "replay-arm", "replay-judge", "kb-scout",
+  "triage", "digest", "peer-agent", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "kb-scout",
   "req-split", "design", "speaking-review", "mention", "work-state", "quality-audit", "wiki-sweep",
   "listen-coach", "outcome-review", "problem-follow", "item-deadline-check",
   "first-look", "probe", "supervise",

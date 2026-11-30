@@ -47,13 +47,13 @@ export function dreamFoldersText(folders: DreamFolder[]) {
   return folders.length ? `经验太多的目录：\n${folders.map((f) => `- 档案/角色 ${f.profile} · 目录 ${f.folder} · ${f.count} 条经验\n  标题样本：${f.subjects.join("；")}`).join("\n")}` : "";
 }
 
-/** Only after the agent completed: associate saved drafts by their mem: references, not guessed skill names. */
+/** Only after the agent completed: associate the skills it saved by their mem: references, not guessed skill names. */
 export function markDreamFolders(app: App, folders: DreamFolder[], runId: string) {
   const drafts = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'dream-skill'", runId)
     .map((e) => json<{ name: string; agent: string }>(e.data, { name: "", agent: "" }))
     .flatMap((e) => {
       const skill = findSkill(app, e.name);
-      if (!skill || skill.status !== "draft") return [];
+      if (!skill) return [];
       const homes = new Set([...skill.body.matchAll(/\bmem:([a-zA-Z0-9_-]+)/g)].flatMap((m) => {
         const memory = one<{ agent: string; folder: string }>(app.db, "select agent, folder from memories where id = ? and agent = ?", m[1], e.agent);
         return memory ? [keyOf({ profile: memory.agent, folder: memory.folder })] : [];

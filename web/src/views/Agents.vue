@@ -26,9 +26,10 @@ import AgentSkillsPanel from "../components/AgentSkillsPanel.vue";
 import SkillGroupPage from "../components/SkillGroupPage.vue";
 import SkillTree from "../components/SkillTree.vue";
 import { moveSkill } from "../lib/skill-move";
+import { markShort, markText, type SkillMark } from "../lib/skill-mark";
 import { compactDiff, diffLines } from "../lib/diff";
 import { confirmDialog, promptDialog } from "../lib/dialog";
-import { state, toast } from "../store";
+import { fmtTime, relTime, state, toast } from "../store";
 
 /**
  * Agent profiles: the specs the owner made, omem's built-in roles (customizable copies with
@@ -41,7 +42,7 @@ type RoleState = { name: string; description: string; customized: boolean; sourc
 type RoleRow = Pick<RoleState, "name" | "description"> & Partial<Pick<RoleState, "customized" | "sourceChanged">> & { group?: string };
 /** `canEdit` / `canDelete`: what the reader may do with it (`GET /api/agents`, `GET /api/skills`); older servers send neither. */
 type Editable = { canEdit?: boolean; canDelete?: boolean };
-type Skill = Editable & { replay?: SkillReplay; name: string; description: string; status: "active" | "draft"; group?: string | null; purpose?: string; enabled?: boolean };
+type Skill = Editable & { replay?: SkillReplay; name: string; description: string; status: "active" | "draft"; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark };
 type SkillGroup = { id: string; title: string; enabled: boolean; count: number; enabledCount: number };
 type Options = { unavailableBackends: UnavailableBackend[]; backends: { id: string; name: string; installed: boolean; transport?: string; model?: string; effort?: string; pluginBackend?: PluginBackend }[]; defaultBackend: string; globalDefaultBackend: string; tools: { name: string; description: string; write: boolean; roleOnly?: boolean }[]; toolGroups: { id: string; label: string; tools: string[] }[]; defaultTools: string[] };
 type SpecDetail = Omit<Spec, "skills"> & ProfileDetail;
@@ -53,10 +54,7 @@ type RoleSummary = Pick<RoleDetail, "name" | "description" | "defaults">;
 const route = useRoute();
 const router = useRouter();
 const owner = computed(() => state.me?.role === "owner");
-const tab = computed(() => (route.query.tab === "mcp" && owner.value ? "mcp" : route.query.tab === "evolution" && owner.value ? "evolution" : route.query.tab === "skills" ? "skills" : route.query.tab === "review" ? "review" : "agents"));
-/** 进化 narrowed to one profile or one skill (from that one's own page). */
-const evoProfile = computed(() => (tab.value === "evolution" && typeof route.query.profile === "string" ? route.query.profile : undefined));
-const evoSkill = computed(() => (tab.value === "evolution" && typeof route.query.skill === "string" ? route.query.skill : undefined));
+const tab = computed(() => (route.query.tab === "mcp" && owner.value ? "mcp" : route.query.tab === "skills" ? "skills" : route.query.tab === "review" ? "review" : "agents"));
 const specName = computed(() => (tab.value === "agents" && typeof route.query.name === "string" ? route.query.name : null));
 const roleName = computed(() => (tab.value === "agents" && typeof route.query.role === "string" ? route.query.role : null));
 const skillName = computed(() => (tab.value === "skills" && typeof route.query.name === "string" ? route.query.name : null));
@@ -558,35 +556,15 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <button class="tab" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button class="tab on">评审</button>
-        <button v-if="owner" class="tab" @click="go({ tab: 'evolution' })">进化</button>
       </div>
     </template>
   </ReviewSettings>
-  <div v-else-if="tab === 'evolution'" class="evo-page">
-    <div class="head row wrap">
-      <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
-      <button class="tab" @click="go({ tab: 'skills' })">技能</button>
-      <button class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
-      <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
-      <button class="tab on">进化</button>
-    </div>
-    <div class="evo-body">
-      <h2>进化</h2>
-      <p class="muted">助手自己改了什么做法、各处的复盘提了什么改进，都在这一页：谁提的、改了什么、以后会有什么不同。已经生效的在撤回期内可以撤回，等你定的可以直接采纳或不要。</p>
-      <p v-if="evoProfile || evoSkill" class="row wrap small scope">
-        <span>只看{{ evoProfile ? ` ${evoProfile} ` : `技能 ${evoSkill} ` }}的</span>
-        <button class="btn ghost sm" @click="go({ tab: 'evolution' })">看全部</button>
-      </p>
-      <EvolutionFeed :profile="evoProfile" :skill="evoSkill" @changed="loadLists" />
-    </div>
-  </div>
   <div v-else-if="tab === 'mcp'">
     <div class="head row wrap">
       <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
       <button class="tab" @click="go({ tab: 'skills' })">技能</button>
       <button class="tab on">MCP 服务</button>
       <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
-      <button class="tab" @click="go({ tab: 'evolution' })">进化</button>
     </div>
     <McpServices :servers="mcpServers" :loading="loading" :error="mcpError" @changed="loadLists" @dirty="(on) => dirty = on" />
   </div>
@@ -597,7 +575,6 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <button class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
-        <button v-if="owner" class="tab" @click="go({ tab: 'evolution' })">进化</button>
       </div>
       <div class="find">
         <input v-model="query" class="input sm" type="search" :placeholder="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" :aria-label="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" />
@@ -645,7 +622,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <div class="group row"><span>找到 {{ skillHits.length }} 个技能</span><span class="spacer" /><button class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <button v-for="x in skillHits.slice(0, SKILL_HITS)" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft'" class="badge">草稿</span><span v-if="x.enabled === false" class="badge">停用</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span></div>
               <div v-if="x.groupTitle" class="muted small ellipsis">{{ x.groupTitle }}{{ x.purpose ? ` · ${x.purpose}` : "" }}</div>
               <div class="muted small clamp">{{ x.description }}</div>
             </div>
@@ -661,9 +638,9 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           </template>
           <button v-for="x in looseSkills" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft'" class="badge">草稿</span><span v-if="x.enabled === false" class="badge">停用</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span></div>
               <div class="muted small clamp">{{ x.description }}</div>
-              <div v-if="x.replay" class="muted small">复盘 {{ x.replay.wins }} 胜 {{ x.replay.losses }} 负<span v-if="x.replay.adopted"> · 复盘后自动启用</span></div>
+              <div v-if="x.replay" class="muted small">复盘 {{ x.replay.wins }} 胜 {{ x.replay.losses }} 负<span v-if="x.replay.adopted"> · 回放后采纳</span></div>
             </div>
           </button>
           <p v-if="!skills.length" class="muted small hint">还没有技能。点“新建”，或对助理说“把刚才整理周报的做法记成技能”。</p>
@@ -676,7 +653,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <Icon name="layers" :size="34" />
         <h3>{{ tab === "agents" ? "Agent 档案" : "技能" }}</h3>
         <p v-if="tab === 'agents'">专门做某类事的 Agent：用途、提示词、后端与模型、工具和技能。内置角色是 omem 自己调用的，也可以自定义。</p>
-        <p v-else>可复用的做法（SKILL.md）。挂到档案上，它做对应的事之前会先读全文照做。草稿启用后才会出现在目录里。</p>
+        <p v-else>可复用的做法（SKILL.md）。挂到档案上，它做对应的事之前会先读全文照做。停用的技能不出现在目录里。</p>
         <button v-if="tab === 'skills' || owner" class="btn" @click="go({ tab, new: '1' })"><Icon name="plus" :size="14" />{{ tab === "agents" ? "新建 Agent 档案" : "新建技能" }}</button>
         <FeedbackStats v-if="tab === 'agents'" class="feedback" />
         <ReplayList v-if="tab === 'agents'" class="feedback" />
@@ -871,7 +848,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <button class="link" @click="go({ tab: 'skills', group: currentSkill.group })"><Icon name="left" :size="13" />{{ groupTitleOf(currentSkill.group) }}</button>
           <template v-if="currentSkill.purpose"><span class="muted">/</span><button class="link" @click="go({ tab: 'skills', group: currentSkill.group, purpose: currentSkill.purpose })">{{ currentSkill.purpose }}</button></template>
           <span class="spacer" />
-          <span v-if="currentSkill.enabled === false" class="badge">已停用</span>
+          <span v-if="currentSkill.enabled === false && currentSkill.status !== 'draft'" class="badge">已停用</span>
           <button v-if="currentSkill.canEdit !== false" class="btn ghost sm" @click="moveCurrent">移动</button>
         </nav>
         <nav v-else-if="currentSkill" class="crumbs small">
@@ -881,16 +858,20 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         </nav>
         <header class="dh row">
           <h2 class="mono">{{ skillName }}</h2>
-          <span v-if="currentSkill?.status === 'draft'" class="badge">草稿</span>
-          <span v-if="currentSkill?.replay" class="muted small">复盘 {{ currentSkill.replay.wins }} 胜 {{ currentSkill.replay.losses }} 负<span v-if="currentSkill.replay.adopted"> · 复盘后自动启用</span></span>
+          <span v-if="currentSkill?.status === 'draft'" class="badge">已停用</span>
+          <span v-if="currentSkill?.replay" class="muted small">复盘 {{ currentSkill.replay.wins }} 胜 {{ currentSkill.replay.losses }} 负<span v-if="currentSkill.replay.adopted"> · 回放后采纳</span></span>
           <span class="spacer" />
           <template v-if="currentSkill?.canEdit !== false">
             <button v-if="currentSkill?.status === 'draft'" class="btn sm" @click="approveSkill"><Icon name="check" :size="14" />启用</button>
-            <button v-else-if="currentSkill" class="btn ghost sm" title="停用后不再出现在任何 Agent 的技能里，夜间复盘也不会再试用它" @click="pauseSkill">停用</button>
+            <button v-else-if="currentSkill" class="btn ghost sm" title="停用后不再出现在任何 Agent 的技能里，助手也不会自己把它改回启用" @click="pauseSkill">停用</button>
             <button class="btn sm primary" :disabled="saving || !dirty" @click="saveSkill">保存</button>
           </template>
           <button v-if="currentSkill && currentSkill.canDelete !== false" class="btn ghost sm icon danger" title="删除" @click="removeSkill"><Icon name="trash" :size="14" /></button>
         </header>
+        <p v-if="currentSkill?.mark" class="skill-mark muted small">
+          <span :title="fmtTime(currentSkill.mark.at)">{{ markText(currentSkill.mark, relTime(currentSkill.mark.at)) }}</span>
+          <a :href="`#/ui/${currentSkill.mark.askId}`">{{ currentSkill.mark.daysLeft === null ? "看改了什么" : "看改了什么、撤回" }}</a>
+        </p>
         <div class="skill-workspace">
           <nav class="file-tree" aria-label="技能文件目录">
             <button v-if="currentSkill?.canEdit !== false" class="btn ghost sm" @click="newSkillFile"><Icon name="plus" :size="14" />新建文件</button>
@@ -917,10 +898,6 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
 
 <style scoped>
 .role-ai { margin-bottom: 20px; }
-.evo-body { max-width: 860px; margin: 0 auto; padding: 18px 16px 40px; display: grid; gap: 10px; min-width: 0; }
-.evo-body h2 { margin: 0; }
-.evo-body > p { margin: 0; }
-.evo-body .scope { gap: 8px; align-items: center; }
 .skill-evo { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 6px; min-width: 0; }
 .skill-evo h3 { margin: 0; font-size: 14px; }
 .skill-evo p { margin: 0; }
@@ -936,6 +913,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
 .crumbs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: -6px; }
 .crumbs .link { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .dh h2 { overflow-wrap: anywhere; min-width: 0; }
+.skill-mark { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: -4px 0 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .skill-workspace { grid-template-columns: 1fr; } .file-tree { max-height: 220px; border-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 10px; } }
 
 .agents {

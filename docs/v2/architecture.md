@@ -66,6 +66,8 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
   files/                      上传与采集的原始文件（代码仓库只记录路径，不复制）
   repos/                      对话接入 Git 链接后克隆的仓库（不在知识库 Git 中）
   runs/<run-id>/              交办编码的 worktree（work/<空间>/，借用工作区时是指向它的链接）与补丁（patches/<空间>.patch）
+                              问答运行另有 tape.jsonl：这次的工具调用和受管命令的返回，留 14 天（docs/v2/evals.md）
+  evals/<题 id>/               评测集一道题冻结的材料：case.json、sources/、pages/、memories.json、tape.jsonl（不随设备拉取同步）
   workspaces/<空间>/<n>/       omem 按需建的交办工作区，每个仓库最多 4 个（docs/v2/ide.md）
   agents/<id>/<版本>/          从 ACP 注册表下载的 Agent 程序
   （插件页面构建在包内 web/dist/plugins/<id>/，插件记录在 omem.db 的 plugin_records / plugin_blocks）

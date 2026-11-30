@@ -517,6 +517,8 @@ export function queueReason(app: App, r: Run): string | null {
   if (end && end.expiresAt > now() && one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("./wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
   const login = r.input.aiLoginWait as import("./credential-wait.ts").AiLoginWait | undefined;
   if (login && !login.ready && row.not_before && row.not_before > now()) return "等待成员登录 " + login.name;
+  // A coding round put back for a spent quota (code-stops.ts quotaPlan).
+  if (r.kind === "code" && r.output.quotaWait && row.not_before && row.not_before > now()) return `等 AI 额度恢复，${localStamp(row.not_before, app.config.timezone)} 接着做`;
   if (row.not_before && row.not_before > now()) return `定时，${localStamp(row.not_before, app.config.timezone)} 开始`;
   if (row.lane) {
     const busy = one<{ id: string }>(app.db, "select id from runs where lane = ? and status = 'running'", row.lane);

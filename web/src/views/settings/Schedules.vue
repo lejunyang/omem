@@ -58,7 +58,7 @@ const GROUPS: { id: string; label: string; kinds: string[] }[] = [
   { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "repo-sync", "activity"] },
   { id: "organize", label: "整理", kinds: ["digest", "dream", "memory-organize", "work-state", "wiki-coverage", "wiki-resolve", "archive-sweep"] },
   { id: "items", label: "事项与流程", kinds: ["heartbeat", "item-sweep", "item-digest", "brief", "weekly-report", "rule"] },
-  { id: "review", label: "复盘与质量", kinds: ["memory-review", "note-review", "quality-audit", "outcome-review", "replay", "profile-review"] },
+  { id: "review", label: "复盘与质量", kinds: ["memory-review", "note-review", "quality-audit", "outcome-review", "replay", "eval-collect", "profile-review"] },
 ];
 const grouped = computed(() => {
   const list = schedules.value ?? [];

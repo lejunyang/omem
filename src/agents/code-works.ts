@@ -2,7 +2,7 @@ import { runPredicate, type RunAudience } from "../auth/run-scope.ts";
 import { preCheckOf, type PreCheck } from "./pre-check.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import { json } from "../core/util.ts";
+import { json, localStamp, now } from "../core/util.ts";
 import { reqStatuses } from "../items/requirements.ts";
 import { designCounts, designForWork, type DesignCounts } from "../designs/store.ts";
 import type { DesignOrigin, DesignStatus } from "../designs/types.ts";
@@ -85,7 +85,9 @@ type RootRow = {
   /** A branch review of someone else's change (code.ts isOthersReview): its findings are the author's to fix. */
   others: number | null;
 };
-type RoundRow = { id: string; root: string; status: string; title: string; round: number | null; verdict: string | null; applied_at: string | null; discarded_at: string | null; stopped: string | null; stage: string | null; design_by: string | null; plan_checks: number | null; created_at: string; finished_at: string | null };
+type RoundRow = { id: string; root: string; status: string; title: string; round: number | null; verdict: string | null; applied_at: string | null; discarded_at: string | null; stopped: string | null; stage: string | null; design_by: string | null; plan_checks: number | null; created_at: string; finished_at: string | null;
+  /** Queued again until a spent quota resets (code-stops.ts quotaPlan): when it tries next. */
+  quota_until: string | null };
 
 const ROOT_COLS = `id, space_id, user_id, status, title, created_at,
   substr(json_extract(input, '$.task'), 1, 4000) task, json_extract(input, '$.itemId') item_id, json_extract(input, '$.contextItemId') context_item_id, json_extract(input, '$.repos') repos,
@@ -167,8 +169,9 @@ function roundsOf(app: App, roots: string[]): RoundRow[] {
   return all<RoundRow>(app.db, `select id, coalesce(json_extract(input, '$.continueFrom'), id) root, status, title, json_extract(input, '$.round') round,
       json_extract(output, '$.verdict') verdict, json_extract(output, '$.appliedAt') applied_at, json_extract(output, '$.discardedAt') discarded_at,
       coalesce(json_extract(output, '$.stoppedByOwner'),json_extract(output, '$.stoppedBySupervisor')) stopped, json_extract(output, '$.reviewStage') stage, json_extract(output, '$.designWait.by') design_by,
-      json_array_length(json_extract(output, '$.reviewPlan.checks')) plan_checks, created_at, finished_at
-    from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, ...roots, ...roots);
+      json_array_length(json_extract(output, '$.reviewPlan.checks')) plan_checks, created_at, finished_at,
+      case when status = 'queued' and not_before > ? then json_extract(output, '$.quotaWait.until') end quota_until
+    from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, now(), ...roots, ...roots);
 }
 
 function buildWorks(app: App, roots: RootRow[]): CodeWork[] {
@@ -221,7 +224,7 @@ function buildWorks(app: App, roots: RootRow[]): CodeWork[] {
       item: root.item_id ? items.get(root.item_id) ?? null : null, background: root.context_item_id ? items.get(root.context_item_id) ?? null : null, reqs: root.item_id ? reqs.get(root.item_id) ?? [] : [], repos, peer: root.peer, createdAt: root.created_at, updatedAt,
     };
     if (last.plan_checks && handedIn.has(last.id) && ["plan", "checks", "lead"].includes(last.stage ?? "")) work.review = { checks: last.plan_checks, done: Math.min(handedIn.get(last.id)!, last.plan_checks) };
-    describe(work, root, list, reviewing.has(last.id), nowMs - Date.parse(updatedAt), checking.has(last.id));
+    describe(work, root, list, reviewing.has(last.id), nowMs - Date.parse(updatedAt), checking.has(last.id), last.quota_until ? localStamp(last.quota_until, app.config.timezone, { short: true }) : "");
     return work;
   });
 }
@@ -270,7 +273,7 @@ const PHASE_TEXT: Record<WorkPhase, string> = { queued: "排队中", design: "�
 
 const OTHERS_NEXT = "把结论转给作者，由作者改；作者改完可以在这里复审。看完就清理评审工作区。";
 
-function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boolean, idleMs: number, checking = false) {
+function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boolean, idleMs: number, checking = false, quotaBack = "") {
   const last = list.at(-1)!;
   const set = (key: string, text: string, cls: WorkStage["cls"], group: WorkGroup, now: string, next: string, actions: WorkAction[] = []) => {
     w.stage = { key, text, cls, group };
@@ -291,6 +294,11 @@ function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boole
     return set("ended", text, "ok", "ended", root.settled === "pushed-outside" ? `你在 omem 外推送了这条分支，共 ${list.length} 轮` : `${text}，共 ${list.length} 轮`, w.branchReview ? "评审结束。要按意见修改，在这条分支上交办。" : `已结束。要接着改，在同一分支（${branchText}）上新交办，之前留下的项会接上。`);
   }
   if (discarded) return set("ended", w.branchReview ? "已清理" : "已丢弃", "", "ended", `${round}后丢弃`, "已结束。");
+  // Its round is back in the queue until a spent quota resets: nothing for the owner to do, and nothing running.
+  if (last.status === "queued" && quotaBack && !w.branchReview) {
+    w.phase = "queued";
+    return set("quota-wait", "等额度恢复", "warn", "active", `${round}${what ? `：${what}` : ""}，AI 额度用完，${quotaBack} 接着做`, "到时自己接着上次的进度做，不用管。账号补了额度或想换一个 AI 时，可以现在就接着做；有补充也可以先写下。", ["retry", "stop"]);
+  }
   if (last.status === "queued" || last.status === "running") {
     const phase = roundPhase(last.status, last.stage, checking)!;
     w.phase = phase;

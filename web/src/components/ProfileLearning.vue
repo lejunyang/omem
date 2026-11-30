@@ -84,7 +84,7 @@ const fb = computed(() => props.detail.usage.feedback30d ?? null);
         <h3>挂载技能</h3>
         <span class="muted small">可复用的做法；它做对应的事前会先读。点名字查看与编辑</span>
       </div>
-      <p v-for="s in detail.skills.filter((s) => s.replay)" :key="s.name" class="small muted">{{ s.name }} · 复盘 {{ s.replay!.wins }} 胜 {{ s.replay!.losses }} 负<span v-if="s.replay!.adopted"> · 复盘后自动启用</span></p>
+      <p v-for="s in detail.skills.filter((s) => s.replay)" :key="s.name" class="small muted">{{ s.name }} · 复盘 {{ s.replay!.wins }} 胜 {{ s.replay!.losses }} 负<span v-if="s.replay!.adopted"> · 回放后采纳</span></p>
       <ChipPicker :model-value="skillNames" :options="skillOptions" :missing="missing" add-label="＋ 挂载技能" openable @update:model-value="setSkills" @open="(n) => router.push({ path: '/agents', query: { tab: 'skills', name: n } })" />
     </section>
 

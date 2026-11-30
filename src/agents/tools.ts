@@ -13,7 +13,7 @@ import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "..
 import { groupPick, policyScope } from "./ai-policy.ts";
 import { inlineStages } from "../flows/inline.ts";
 import { reconcileResultSchema } from "../flows/reconcile-schema.ts";
-import { beforeBehavior, changeWords, noteBehavior } from "./behavior-changes.ts";
+import { beforeBehavior, changeWords, noteBehavior, ownerSaid } from "./behavior-changes.ts";
 import { getContext } from "../channels/listen.ts";
 import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation, recordSituationMark } from "../situations/marks.ts";
 import { escalateSituationArgs, escalateFromTurn, saveSituationArgs, startSituationArgs, updateSituationArgs, proposeSituationArgs, saveFromChat, startFromChat, updateFromTurn, proposeFromSettle } from "../situations/tools.ts";
@@ -107,7 +107,7 @@ import { latestRound, takeCodeSteering } from "./code-steer.ts";
 import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normalizeBranchSync, queueBranchSync, syncBranchTool, takeBranchSyncSteering, type BranchSync } from "./code-round-sync.ts";
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
-import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill } from "./specs.ts";
+import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
 import { isBuiltinRole, listRoleStates, updateRoleMeta } from "./builtin-roles.ts";
 import { describeThread, findThread, getThread, handedReportAgent, listThreads, threadMessages, updateThread } from "./threads.ts";
 import { AGENT_NOTE, setApprovalExecutor } from "./asks.ts";
@@ -121,6 +121,7 @@ import { CODE_STARTERS, WORK_BOARD_TOOLS, helpText, MERGED_TOOLS, metaSchemas, R
 import { pluginStore } from "../plugins/store.ts";
 import { docEditDecision, docPreview, wikiWriteDecision, WIKI_WRITE_OPERATIONS, type DocEditScope, type WikiWriteOperation, type WikiWriteScope, type WikiWriteTarget } from "../channels/lark-doc-approval.ts";
 import { asOfContent, cached, filterHits, memoryWhere, sourceHidden, sourceRows, TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "./replay-view.ts";
+import { isTaped, LIVE_TOOLS, recordTool } from "../evals/tape.ts";
 import { reportSchema as supervisorReportSchema } from "./supervisor-schema.ts";
 import type { SearchOptions } from "../search/search.ts";
 
@@ -662,6 +663,9 @@ def({
     if (/^(?:run:)?r[a-z0-9]{9}[0-9a-f]{10}$/.test(a.source)) throw new HttpError(400, "这是运行 id；用 read_run 的 run_id 参数读取。");
     const study = studyIdLabel(a.source);
     if (study) throw new HttpError(400, `这是研究的${study} id；用 read_ledger，item 填所属研究的事项 id。`);
+    // An evaluation arm: a source that is gone or was rewritten since the question is read from the case's frozen copy.
+    const given = ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, (spaceId) => canRead(ctx, spaceId));
+    if (given) return given;
     const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
     let id: string;
     try { id = location?.id ?? resolveSource(ctx, a.source, a.space); }
@@ -1651,7 +1655,10 @@ ${r.answer}${r.missed.length ? `
 });
 
 function hiddenSkills(ctx: ToolContext) {
-  return ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces) : undefined;
+  const outside = ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces) : undefined;
+  // An evaluation arm whose configuration runs without some skills.
+  const off = ctx.view?.hideSkills;
+  return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
 }
 
 def({
@@ -1669,7 +1676,7 @@ def({
     }
     const list = listSkills(ctx.app, { includeDrafts: a.include_drafts, exclude: hidden }).filter((s) => skillUsable(ctx.app, s) && !state.skills[s.name]?.group && skillEnabled(state, s.name));
     const groups = listSkillGroups(ctx.app, state).map((g) => `- ${g.id}（分组「${g.title}」，启用 ${g.enabledCount}/${g.count}${g.enabled ? "" : "，整组停用"}）：${g.description || g.autoDescription}`);
-    const lines = [...list.map((x) => `- ${x.name}${x.status === "draft" ? "（草稿）" : ""}：${x.description}`), ...groups];
+    const lines = [...list.map((x) => `- ${x.name}${x.status === "draft" ? "（已停用）" : ""}：${x.description}`), ...groups];
     return lines.length ? lines.join("\n") : "还没有技能。";
   },
 });
@@ -1695,7 +1702,7 @@ def({
     if (a.file) {
       return readSkillFile(ctx.app, a.name, a.file);
     }
-    return `# ${sk.name}${sk.status === "draft" ? "（草稿）" : ""}\n${sk.description}\n\n${sk.body}${sk.files.length ? `\n\n附带文件：${sk.files.join(", ")}（在 ${sk.dir} 下；要看内容用 read_skill 的 file 参数）` : ""}`;
+    return `# ${sk.name}${sk.status === "draft" ? "（已停用）" : ""}\n${sk.description}\n\n${sk.body}${sk.files.length ? `\n\n附带文件：${sk.files.join(", ")}（在 ${sk.dir} 下；要看内容用 read_skill 的 file 参数）` : ""}`;
   },
 });
 
@@ -1798,7 +1805,7 @@ def({
 def({
   name: "propose_profile_change",
   description:
-    "给某个 Agent 档案或内置角色提一条改进：prompt（完整的新正文，只改需要改的地方）、skill（新技能或改后的技能全文）、settings（加减工具、挂卸技能）。prompt 和 settings 等本人在 Agent 页确认后才生效；复盘档案时提的 skill 直接保存启用并挂上，宿主用 change_effect / change_reason 告诉本人，本人 7 天内可以撤回。偏好和经验不要用它，直接 remember(agent=…)。",
+    "给某个 Agent 档案或内置角色提一条改进：prompt（完整的新正文，只改需要改的地方）、skill（新技能或改后的技能全文）、settings（加减工具、挂卸技能）。prompt 和 settings 等本人在「进化」页确认后才生效；skill 直接保存启用并挂上，宿主用 change_effect / change_reason 告诉本人，本人 7 天内可以撤回（本人亲手写或改过的技能留作建议等本人定）。偏好和经验不要用它，直接 remember(agent=…)。",
   write: true,
   schema: z.object({
     target: z.string().describe("档案名或内置角色名"),
@@ -1815,21 +1822,51 @@ def({
     const { createProposal, applyReviewSkill } = await import("./proposals.ts");
     const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
     if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
-    // A skill change from a profile's review is in use at once (the owner's standing word for reviews): told, and taken back from its notice.
-    if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'profile-review'", ctx.runId)) {
+    // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.
+    if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId) {
       const r = applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
-      if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在 Agent 页确认。`;
+      if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在「进化」页确认。`;
       return `技能 ${r.name} 已${r.created ? "新建" : "更新"}并启用${r.mounted.length ? `，挂到 ${r.mounted.join("、")}` : ""}（记录 ${r.id}）。已经告诉本人改了什么，本人 7 天内可以撤回。`;
     }
     const id = createProposal(ctx.app, { target: a.target, kind: a.kind, title: a.title, reason: a.reason, content, runId: ctx.runId });
-    return `已提交建议 ${id}，等本人在 Agent 页确认。`;
+    return `已提交建议 ${id}，等本人在「进化」页确认。`;
+  },
+});
+
+def({
+  name: "read_change",
+  description: "读一条进化记录的全部内容：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
+  schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
+  handler: async (ctx, a) => {
+    if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
+    return (await import("./evolution.ts")).readChange(ctx.app, a.id);
+  },
+});
+
+def({
+  name: "revise_proposal",
+  description: "本人对一条还在等他定的档案提议（提示词或设置）点了“接着改”，并说了要改成什么样：把改好的版本直接用上。只能在那次对话里用。改动照常告诉本人、7 天内可撤回，原提议标成已有新版本。技能的提议不用它：用 save_skill 保存改好的全文。",
+  write: true,
+  schema: z.object({
+    ...changeWords,
+    id: z.string().describe("提议编号（本人消息后面的说明里给出）"),
+    prompt: z.string().optional().describe("提示词的提议：改好的完整正文（不含 frontmatter）"),
+    add_tools: z.array(z.string()).optional().describe("设置的提议：要加的工具"),
+    remove_tools: z.array(z.string()).optional().describe("设置的提议：要去掉的工具"),
+    add_skills: z.array(z.string()).optional().describe("设置的提议：要挂的技能"),
+    remove_skills: z.array(z.string()).optional().describe("设置的提议：要卸的技能"),
+  }),
+  handler: async (ctx, a) => {
+    const { id, ...input } = a;
+    const r = (await import("./evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
+    return `已按本人说的改好并用上（${r.target}）。这次改动已经记进进化页、告诉了本人，7 天内可以撤回；原提议标成已有新版本。`;
   },
 });
 
 def({
   name: "save_skill",
   description:
-    "新建或修改技能：把一套做法（步骤、格式、命令、检查清单）写成可复用的 SKILL.md。本人明确要求时直接保存；从经验中提炼、本人没要求时用 draft=true。",
+    "新建或修改技能：把一套做法（步骤、格式、命令、检查清单）写成可复用的 SKILL.md。保存后就生效，宿主告诉本人改了什么，本人 7 天内可以撤回；你自己提炼的（本人没要求）也一样，所以做法确实固定了再存。本人停用的、撤回过的，只有本人这一轮明确要求（带 owner_request）才改。",
   schema: z.object({
     ...changeWords,
     name: z.string().describe("小写字母、数字、连字符"),
@@ -1839,7 +1876,6 @@ def({
     from_recording: z.string().optional().describe("从远程操作的录制建技能时填录制 id：录制调用的接口、参数来源和页面用到的响应字段存成 recording/requests.md，正文仍由你写"),
     browser_steps: browserStepsSchema.optional().describe("固定步骤的完整 browser/steps.json；每步 sourceStep 指向录制步骤，writes 只能使用录制关联的写接口。宿主核对后保存"),
     recording_requests: z.array(z.string()).optional().describe("和 from_recording 一起用：只保存完成这件事用到的接口，每项是 read_recording 里接口的一段（如 \"POST /api/permission/bind\"）或完整请求编号（req-12，保存该次调用的示例和对应关系）；不填时保存略去埋点、静态资源、预检、轮询后的全部接口"),
-    draft: z.boolean().optional(),
     /** Which agent this skill belongs to: main assistant teaching a spec names it; a run inside a spec defaults to itself. */
     agent: z.string().optional().describe("把技能挂到哪个 Agent 档案或内置角色（如 reviewer，必须存在）；在某个档案或角色内运行时不填默认挂到自己；不挂任何档案（建共享技能）用 attach=false"),
     attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
@@ -1859,8 +1895,30 @@ def({
     }
     const targetSkill = { kind: "skill", id: a.name } as const;
     const fileNames = Object.keys(files ?? {});
+    // Not on the owner's word in this turn: a skill the owner switched off, or a change they took back, is left
+    // alone. A role whose job is tidying up (a nightly tidy-up, nobody asked) also leaves a text that is the
+    // owner's own hand: its version waits as a proposal, as a profile review's does.
+    if (ctx.actor === "agent" && ctx.runId) {
+      const { contentVersion, mayPropose, recordChoice } = await import("../items/choices.ts");
+      const taken = mayPropose(ctx.app, OWNER, "skill", a.name, contentVersion(a.body.trim()));
+      if (ownerSaid(ctx.app, ctx.runId, a.owner_request)) {
+        if (!taken.ok) recordChoice(ctx.app, { userId: OWNER, kind: "skill", target: a.name, choice: "keep", via: "chat" });
+      } else {
+        const ask = "本人这一轮明确要求改它时，带上 owner_request（本人的原话）再保存";
+        if (!taken.ok) throw new HttpError(409, `本人 ${taken.at.slice(0, 10)} 撤回过技能 ${a.name} 的这类改动：一个月内不要自己再做同样的。${ask}`);
+        const prev = findSkill(ctx.app, a.name);
+        if (prev && skillHeld(ctx.app, a.name)) throw new HttpError(409, `本人停用了技能 ${a.name}，没有改它。${ask}`);
+        if (prev && upkeepRoles.has(ctx.role ?? "") && skillEditedByOwner(ctx.app, a.name)) {
+          const { OWNER_EDITED, holdSkillForOwner } = await import("./proposals.ts");
+          if (fileNames.length) throw new HttpError(409, `技能 ${a.name} 的正文是本人亲手写或改过的，没有直接换；带附带文件的改动留不成建议，在报告里写清想改哪里、为什么，由本人决定。`);
+          const target = a.agent ? checkProfile(ctx, a.agent) : "assistant";
+          const id = holdSkillForOwner(ctx.app, { target, name: a.name, description: a.description, body: a.body, effect: a.change_effect, why: a.change_reason, runId: ctx.runId });
+          return `技能 ${a.name} 的正文是本人亲手写或改过的，没有直接换成这一版：已留作建议 ${id}（${OWNER_EDITED}），本人在「进化」页里采纳后生效。`;
+        }
+      }
+    }
     const before = beforeBehavior(ctx, targetSkill, fileNames);
-    const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: a.draft ? "draft" : "active", runId: ctx.runId }, ctx.actor);
+    const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
     noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
     if (a.from_recording) (await import("../remote/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
     // Skills are reusable global files; "belonging to" an agent means being listed in
@@ -1882,9 +1940,8 @@ def({
       }
     }
     const where = attachedTo ? `，并挂到 ${attachedTo}` : "";
-    if (ctx.role === "dreamer" && ctx.runId && attachedTo && sk.status === "draft")
-      addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
-    return `已保存技能 ${sk.name}${sk.status === "draft" ? ctx.role === "dreamer" ? "（草稿，等待夜间复盘试用）" : "（草稿，本人 /approve skill " + sk.name + " 后启用）" : ""}${where}。`;
+    if (ctx.role === "dreamer" && ctx.runId && attachedTo) addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
+    return `已保存技能 ${sk.name}${where}，已经生效${ctx.actor === "agent" && ctx.runId ? "；宿主会告诉本人改了什么，本人 7 天内可以撤回" : ""}。`;
   },
 });
 
@@ -1933,6 +1990,8 @@ def({
     if (!sp && slug.includes("/") && findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
     if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
     const id = space(ctx, sp);
+    const frozenPage = ctx.view?.frozen?.page(ctx.app, id, slug);
+    if (frozenPage) return frozenPage;
     // The page this writing run is drafting: its draft (wiki/verify.ts).
     const wv = await import("../wiki/verify.ts");
     const draft = wv.draftTarget(ctx.app, ctx.runId, id, checkSlug(slug)) ? wv.draftOf(ctx.app, ctx.runId!) : null;
@@ -8292,7 +8351,20 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
   return { tool: op.tool, args };
 }
 
+/**
+ * One tool call. A question-answering run's calls are also written to its recording
+ * (evals/tape.ts): the tool, the full arguments and what came back, so a run collected into the
+ * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
+ */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
+  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) return callToolNow(ctx, name, args);
+  const started = Date.now();
+  const out = await callToolNow(ctx, name, args);
+  recordTool(ctx.app, ctx.runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
+  return out;
+}
+
+async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (name === "omem_help" || name === "omem_call") {
     const parsed = metaArgs[name].safeParse(args ?? {});
     if (!parsed.success) return { text: `参数错误：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`, isError: true };
@@ -8361,6 +8433,9 @@ export async function callTool(ctx: ToolContext, name: string, args: unknown): P
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
   if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId ?? OWNER;
   if (ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) return { text: recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
+  // An evaluation arm: library reads are done live as of the question's time; everything else is
+  // answered from the case's recording, or told there was no such data then. Nothing outside is asked.
+  if (ctx.view?.tape && !LIVE_TOOLS.has(name)) return ctx.view.tape.tool(name, parsed.data);
   const op = { kind: "tool" as const, name, args: parsed.data };
   const who = operationWho(ctx);
   const decision = ctx.actor === "agent" ? decide(ctx.app, op, who) : undefined;

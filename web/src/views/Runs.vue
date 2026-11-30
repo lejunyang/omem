@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 import { accountLabel, aiLabel, get, onServerEvent, onServerResync, post, triggerLabel, type Run, type RunEvent } from "../api";
 import Icon from "../components/Icon.vue";
 import Skeleton from "../components/Skeleton.vue";
+import EvalCollectButton from "../components/EvalCollectButton.vue";
 import VirtualList from "../components/VirtualList.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import ChipPicker from "../components/ChipPicker.vue";
@@ -366,6 +367,7 @@ const kindOptions = computed(() => [
           <div v-if="mayOperate" class="row wrap">
             <button v-if="['queued', 'running'].includes(detail.run.status)" class="btn sm" @click="act('cancel')"><Icon name="stop" :size="13" />停止</button>
             <button v-if="['failed', 'cancelled'].includes(detail.run.status)" class="btn sm" @click="act('retry')"><Icon name="refresh" :size="13" />重试</button>
+            <EvalCollectButton v-if="isOwner && detail.run.kind === 'ask' && ['done', 'failed'].includes(detail.run.status)" :run-id="detail.run.id" />
           </div>
         </header>
 

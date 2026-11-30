@@ -28,7 +28,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 实测 2026-11-29：技能目录每行不再带文件路径之后（11 个内置技能，少约 1,800 字）。
   // 主助手的 MCP 对话含本人浏览器的站点边界及等待审批后结果的说明。
   // 实测 2026-12-01：自动建事项要写 follow / my_step（共同说明），简报对着变短的“今天”卡写，item-keeper 加“到期前看一眼”，work-state 自己归线之后。
-  "assistant": ["agent", 20448, 19428, 1679, 1581],
+  // 实测 2026-12-01：助手自己提炼的技能保存就生效（共同说明一句，dreamer 的第 6、6a 条）之后：assistant、heartbeat、dreamer、listen-coach。
+  "assistant": ["agent", 20494, 19474, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   "ingest": ["ingest", 10954, 10863, 5136, 5136],
@@ -43,8 +44,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "wiki-linter": ["wiki-lint", 5092, 5197, 2574, 2574],
   "wiki-organizer": ["wiki-organize", 4593, 4698, 2712, 2712],
   "wiki-checker": ["wiki-write", 6377, 6377, 4073, 4073],
-  "heartbeat": ["heartbeat", 8300, 8209, 3922, 3922],
-  "dreamer": ["dream", 10937, 10741, 5110, 5110],
+  "heartbeat": ["heartbeat", 8298, 8207, 3920, 3920],
+  "dreamer": ["dream", 11046, 10850, 5173, 5173],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
   "coder": ["code", 7399, 7399, 2915, 2915],
   "reviewer": ["review", 4720, 4720, 2532, 2532],
@@ -70,13 +71,15 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 实测：共同说明加了“什么算评审问题”、负责人接受前先核对触发前提之后。
   "review-lead": ["review", 6977, 6977, 4403, 4403],
   "replay-judge": ["replay-judge", 3480, 3480, 2465, 2465],
+  // 实测 2026-12-01：评测集的评判（逐条判要点、两份比较两种任务）。
+  "eval-judge": ["eval-judge", 3582, 3582, 2567, 2567],
   "kb-scout": ["kb-scout", 4781, 4781, 2728, 2728],
   "req-splitter": ["req-split", 6003, 6003, 3429, 3429],
   "business-analyst": ["code", 5341, 5341, 2767, 2767],
   "designer": ["design", 5890, 5890, 3200, 3200],
   "mention-triage": ["mention", 3669, 3669, 2654, 2654],
   "work-state": ["work-state", 6809, 6809, 4235, 4235],
-  "listen-coach": ["listen-coach", 6055, 6160, 3044, 3044],
+  "listen-coach": ["listen-coach", 6101, 6206, 3044, 3044],
   // 实测 2026-11-28：夜里复查改成回扫（分件、两种新标注、类型、查数记录），再加分几次做完的事怎么判之后。
   "outcome-reviewer": ["outcome-review", 6010, 6010, 3822, 3822],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。

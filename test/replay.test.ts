@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeChoice, modelStep, replayDigest, resolveEffect, scheduleReplays, selectQuestions, touchedBy } from "../src/agents/replay.ts";
 import { axisApplies, precheck, questionOf } from "../src/agents/replay.ts";
 import { fittingSkills, skillCandidates, skillTally } from "../src/agents/replay-skills.ts";
-import { saveAgentSpec, saveSkill, readSkill } from "../src/agents/specs.ts";
+import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/agents/specs.ts";
 import { createProposal, expireProposals } from "../src/agents/proposals.ts";
 import { profileDetail } from "../src/agents/profiles.ts";
 import { setEmbedderForTests } from "../src/search/embeddings.ts";
@@ -41,16 +41,19 @@ const FAKE = { id: "fake", transport: "acp" as const, command: process.execPath,
 const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 describe("K1 candidates, rotation and expiry", () => {
-  it("matches drafts and proposals, respects profile/role ownership and tries each candidate once per question", async () => {
+  it("matches the skill proposals that wait (never a draft), respects profile/role ownership and tries each candidate once per question", async () => {
     const app = testApp();
     try {
-      saveSkill(app, { name: "refund", description: "退款对账如何核对", body: "先核对流水", status: "draft" });
-      saveAgentSpec(app, { name: "accounting", description: "核对账目", prompt: "核对账目", skills: ["refund"] });
+      // A draft is a skill somebody switched off: not tried out.
+      saveSkill(app, { name: "paused", description: "退款对账如何核对", body: "先核对流水", status: "draft" });
+      saveAgentSpec(app, { name: "accounting", description: "核对账目", prompt: "核对账目", skills: ["paused"] });
       saveAgentSpec(app, { name: "other", description: "其他档案", prompt: "回答问题" });
       const q = { question: "退款对账如何核对", spec: "other", run: { id: "r-other" } };
+      expect(skillCandidates(app)).toEqual([]);
+      const own = createProposal(app, { target: "accounting", kind: "skill", title: "对账", reason: "反复使用", content: { name: "refund", description: q.question, body: "先核对流水" }, runId: null });
       expect(await fittingSkills(app, q)).toEqual([]);
       expect(await fittingSkills(app, { ...q, spec: null })).toEqual([]);
-      expect((await fittingSkills(app, { ...q, spec: "accounting" }))[0].id).toBe("skill:refund");
+      expect((await fittingSkills(app, { ...q, spec: "accounting" }))[0].id).toBe(`proposal:${own}`);
       const proposal = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: q.question, body: "先查原件" }, runId: null });
       expect((await fittingSkills(app, { ...q, spec: null }))[0].id).toBe(`proposal:${proposal}`);
       expect(skillCandidates(app)).toHaveLength(2);
@@ -75,7 +78,7 @@ describe("K1 candidates, rotation and expiry", () => {
       app.config.agents.roles["replay-judge"] = "fake";
       app.config.replay.plan.normal = ["A1"];
       app.config.replay.max = 2;
-      saveSkill(app, { name: "refund", description: "退款对账如何核对", body: "核对流水", status: "draft" });
+      const refund = createProposal(app, { target: "assistant", kind: "skill", title: "对账", reason: "反复使用", content: { name: "refund", description: "退款对账如何核对", body: "核对流水" }, runId: null });
       const best = pastAsk(app, "退款对账如何核对", "原回答", { minutesAgo: 100 });
       pastAsk(app, "退款对账是否完成", "原回答", { minutesAgo: 90 });
       pastAsk(app, "周报写了吗", "原回答", { minutesAgo: 10 });
@@ -85,7 +88,7 @@ describe("K1 candidates, rotation and expiry", () => {
       const inputs = picks.map((p) => ({ baseRunId: p.runId, signal: p.signal, axis: p.axis, candidateId: p.candidateId }));
       expect(inputs).toEqual(expect.arrayContaining([
         expect.objectContaining({ baseRunId: neg.runId, signal: "negative" }),
-        expect.objectContaining({ baseRunId: best.runId, axis: "K1", candidateId: "skill:refund" }),
+        expect.objectContaining({ baseRunId: best.runId, axis: "K1", candidateId: `proposal:${refund}` }),
       ]));
       expect(inputs.filter((p) => p.axis === "K1")).toHaveLength(1);
       app.config.replay.max = 1;
@@ -442,14 +445,14 @@ describe("K1 end to end over ACP", async () => {
     return one<{ id: string; verdict: string; variant: string; baseline_run_id: string; arm_run_id: string }>(app.db, "select * from replays where task_run_id = ?", task.id)!;
   }
 
-  it("injects only candidate text, records helped, activates after the second win, notifies once with later", async () => {
+  it("injects only candidate text, records helped, adopts the proposal after the second win, notifies once with later", async () => {
     const body = `先核对流水，再读原件。${"候选正文".repeat(1800)}尾部不应传入`;
-    saveSkill(app, { name: "refund", description: "退款对账如何核对", body, status: "draft" });
+    const id = createProposal(app, { target: "assistant", kind: "skill", title: "对账", reason: "复用", content: { name: "refund", description: "退款对账如何核对", body }, runId: null });
     const first = await replay();
     expect(first.verdict).toBe("win");
-    expect(JSON.parse(first.variant)).toMatchObject({ candidateId: "skill:refund", skillName: "refund" });
-    expect(skillTally(app, "skill:refund")).toEqual({ wins: 1, losses: 0, adopted: false });
-    expect(readSkill(app, "refund").status).toBe("draft");
+    expect(JSON.parse(first.variant)).toMatchObject({ candidateId: `proposal:${id}`, skillName: "refund" });
+    expect(skillTally(app, `proposal:${id}`)).toEqual({ wins: 1, losses: 0, adopted: false });
+    expect(findSkill(app, "refund")).toBeNull();
     const prompts = readFileSync(promptFile, "utf8").trim().split("\n").map((s) => JSON.parse(s) as string);
     expect(prompts[0]).not.toContain("这次多给你一份做法");
     expect(prompts[1]).toContain(`这次多给你一份做法（候选技能「refund」）。适用就照着做，不适用就忽略：\n\n${body.slice(0, 6000)}`);
@@ -460,11 +463,13 @@ describe("K1 end to end over ACP", async () => {
     const second = await replay();
     expect(second.verdict).toBe("win");
     expect(readSkill(app, "refund").status).toBe("active");
-    expect(skillTally(app, "skill:refund")).toEqual({ wins: 2, losses: 0, adopted: true });
+    expect(skillTally(app, `proposal:${id}`)).toEqual({ wins: 2, losses: 0, adopted: true });
+    // Adopted for the owner, not written by them: a later change may still take effect by itself.
+    expect(skillEditedByOwner(app, "refund")).toBe(false);
     expect(applyEffects(app, second.id)).toEqual([]);
-    const notices = all<{ body: string; context: string }>(app.db, "select body, context from notifications where title = ?", "技能「refund」复盘后自动启用");
+    const notices = all<{ body: string; context: string }>(app.db, "select body, context from notifications where title = ?", "技能「refund」的提议在回放里赢了，已经采纳");
     expect(notices).toHaveLength(1);
-    expect(notices[0].body).toContain("在 2 次复盘里让回答变好");
+    expect(notices[0].body).toContain("在 2 次回放里让回答变好");
     expect(JSON.parse(notices[0].context).urgency).toBe("later");
   }, 180_000);
 
@@ -477,29 +482,26 @@ describe("K1 end to end over ACP", async () => {
     expect(readSkill(app, "audit").status).toBe("active");
     expect(profileDetail(app, "assistant").skills.find((s) => s.name === "audit")?.replay).toEqual({ wins: 2, losses: 0, adopted: true });
     expect(profileDetail(app, "assistant").proposals.find((p) => p.id === id)?.replay).toEqual({ wins: 2, losses: 0, adopted: true });
-    expect(all(app.db, "select id from notifications where title = ?", "技能「audit」复盘后自动启用")).toHaveLength(1);
+    expect(all(app.db, "select id from notifications where title = ?", "技能「audit」的提议在回放里赢了，已经采纳")).toHaveLength(1);
   }, 180_000);
 
-  it("rejects a proposal after two losses and no win; a losing draft stays a draft", async () => {
+  it("rejects a proposal after two losses and no win", async () => {
     writeFileSync(resultFile, "loss");
     const id = createProposal(app, { target: "assistant", kind: "skill", title: "另一做法", reason: "试用", content: { name: "bad", description: "退款对账如何核对", body: "错误做法" }, runId: null });
     expect((await replay()).verdict).toBe("loss");
     expect((await replay()).verdict).toBe("loss");
     expect(one<any>(app.db, "select status, reason from profile_proposals where id = ?", id)).toMatchObject({ status: "rejected", reason: "试用\n复盘里加上它两次都答得更差" });
     expect(skillTally(app, `proposal:${id}`)).toEqual({ wins: 0, losses: 2, adopted: false });
-    saveSkill(app, { name: "draft", description: "退款对账如何核对", body: "另一做法", status: "draft" });
-    await replay(); await replay();
-    expect(readSkill(app, "draft").status).toBe("draft");
-    expect(skillTally(app, "skill:draft")).toMatchObject({ wins: 0, losses: 2 });
   }, 180_000);
 
   it("does not adopt by itself when adoptAfter is zero", async () => {
     writeFileSync(resultFile, "win");
     app.config.replay.skills.adoptAfter = 0;
     const question = "检查报销发票金额与日期";
-    saveSkill(app, { name: "no-auto", description: question, body: "核对发票", status: "draft" });
+    const id = createProposal(app, { target: "assistant", kind: "skill", title: "核对发票", reason: "复用", content: { name: "no-auto", description: question, body: "核对发票" }, runId: null });
     await replay(question); await replay(question);
-    expect(readSkill(app, "no-auto").status).toBe("draft");
-    expect(skillTally(app, "skill:no-auto")).toMatchObject({ wins: 2, losses: 0, adopted: false });
+    expect(findSkill(app, "no-auto")).toBeNull();
+    expect(one<any>(app.db, "select status from profile_proposals where id = ?", id)!.status).toBe("pending");
+    expect(skillTally(app, `proposal:${id}`)).toMatchObject({ wins: 2, losses: 0, adopted: false });
   }, 180_000);
 });

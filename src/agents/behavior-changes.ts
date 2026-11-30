@@ -18,7 +18,9 @@ import { listSkillFiles, readSkillFile, splitFrontmatter } from "./specs.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "./asks.ts";
+import { closeRevised, followedFor } from "./evolution-follow.ts";
 import type { ToolContext } from "./tools.ts";
+import { contentVersion, recordChoice } from "../items/choices.ts";
 
 export const BEHAVIOR_CHANGE = "behavior-change";
 /** How long a change can be taken back from its notice; left alone, it stays. */
@@ -109,15 +111,32 @@ export function beforeBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" 
   return snapshot(ctx.app, target, files);
 }
 
+type TurnInput = { coordinate?: unknown; handoff?: unknown; fromAsk?: unknown; userId?: string; conversationId?: string; messageIds?: string[] };
+/** The owner's own turn in a conversation with the assistant: not a round of agents reporting back, not somebody else speaking in a group. */
+function ownerTurn(app: App, id: string) {
+  const r = one<{ input: string; output: string; trigger: string | null }>(app.db, "select input,output,trigger from runs where id=? and kind='ask' and coalesce(user_id,'owner')='owner'", id);
+  if (!r) return null;
+  const input = json<TurnInput>(r.input, {});
+  if (input.coordinate || input.handoff || (input.userId ?? OWNER) !== OWNER || !input.conversationId) return null;
+  const by = json<RunTrigger | null>(r.trigger, null)?.by;
+  if (by && by.key !== `user:${OWNER}`) return null;
+  return { input, steered: json<{ steered?: string[] }>(r.output, {}).steered ?? [] };
+}
+/**
+ * The owner is in the conversation this run answers: what it changed is said in the reply they are
+ * reading, so the notice stays on the web (no card of its own); it is still listed and can be taken back.
+ */
+export const ownerPresent = (app: App, runId: string) => !!ownerTurn(app, runId);
+/** `quote` is something the owner wrote in the messages this turn answers: the change is on their word, not the assistant's own idea. */
+export function ownerSaid(app: App, id: string | null | undefined, quote: string | undefined) {
+  const t = id && quote ? ownerTurn(app, id) : null;
+  if (!t || t.input.fromAsk) return false;
+  return [...(t.input.messageIds ?? []), ...t.steered].some((msg) => one(app.db, `select 1 from messages where id=? and conversation_id=? and role='user' and instr(text, ?) > 0
+    and json_extract(meta,'$.speaker') is null and json_extract(meta,'$.asker') is null and json_extract(meta,'$.wake') is null and coalesce(json_extract(meta,'$.userId'),'owner')='owner'`, msg, t.input.conversationId!, quote!));
+}
+/** The owner asked for this very thing by name. */
 function wasRequested(app: App, id: string, quote: string | undefined, target: Target, name: string) {
-  if (!quote || ![name, target.id].some((n) => n && quote.includes(n))) return false;
-  const r = one<{ input: string; output: string }>(app.db, "select input,output from runs where id=? and kind='ask' and coalesce(user_id,'owner')='owner'", id);
-  if (!r) return false;
-  const input = json<{ coordinate?: unknown; handoff?: unknown; fromAsk?: unknown; userId?: string; conversationId?: string; messageIds?: string[] }>(r.input, {});
-  if (input.coordinate || input.handoff || input.fromAsk || (input.userId ?? OWNER) !== OWNER || !input.conversationId) return false;
-  const ids = [...(input.messageIds ?? []), ...(json<{ steered?: string[] }>(r.output, {}).steered ?? [])];
-  return ids.some((msg) => one(app.db, `select 1 from messages where id=? and conversation_id=? and role='user' and instr(text, ?) > 0
-    and json_extract(meta,'$.speaker') is null and json_extract(meta,'$.asker') is null and json_extract(meta,'$.wake') is null and coalesce(json_extract(meta,'$.userId'),'owner')='owner'`, msg, input.conversationId!, quote));
+  return !!quote && [name, target.id].some((n) => n && quote.includes(n)) && ownerSaid(app, id, quote);
 }
 
 const redact = (s: string) => s.replace(/^([^\n]*(?:api[-_]?key|token|secret|password|authorization|headers|env)\s*[:=]).*$/gim, "$1 [已省略]");
@@ -258,6 +277,16 @@ function fileViews(change: Pick<Change, "target" | "files">): FileView[] {
   });
 }
 
+/**
+ * A text before and after, as the comparison shows one file: for what is compared without being a
+ * stored change (a proposal against what is in use now). Null stands for “not there”.
+ */
+export function textComparison(name: string, before: string | null, after: string | null, format: "md" | "text" = "md") {
+  const blocks = diffParagraphs(paragraphs(redact(before ?? "")), paragraphs(redact(after ?? "")));
+  return { path: name, name, status: before === null ? "added" as const : after === null ? "removed" as const : "changed" as const, format, counts: counts(blocks),
+    blocks: blocks.map(({ kind, text, rewrite }) => ({ kind, text, ...(rewrite ? { rewrite } : {}) })) };
+}
+
 /** A setting value this long or shorter is shown whole, old → new. */
 const SHORT = 60;
 /** Places named in the host's stand-in summary; the rest is a count. */
@@ -351,6 +380,7 @@ function sourceOf(app: App, runId: string) {
   if (!r) return "助手的一次处理";
   const t = json<RunTrigger | null>(r.trigger, null);
   if (t?.via === "rule" && t.source) return `规则「${oneline(t.source.name, 30)}」的一次处理`;
+  if (r.kind === "dream") return "夜间整理（做梦）时提炼的";
   if (t?.via === "schedule" && t.source) return `定时的「${oneline(t.source.name, 30)}」`;
   if (t?.via === "mention") return `${t.by?.name ? oneline(t.by.name, 20) : "有人"}找你那次的处理`;
   if (r.kind === "profile-review") return `对「${oneline(String(json<{ target?: string }>(r.input, {}).target ?? ""), 30)}」最近工作的复盘`;
@@ -359,6 +389,14 @@ function sourceOf(app: App, runId: string) {
     return json<{ fromAsk?: unknown }>(r.input, {}).fromAsk ? `${who}回答助手的提问之后` : `${who}和助手的对话`;
   }
   return oneline(r.title, 40) || "助手的一次后台处理";
+}
+
+/** The text a change left in a skill, as the fingerprint the owner's 撤回 is remembered by; null when it did not change the text (its other files, its description). */
+function skillVersion(c: Pick<Change, "target" | "files">) {
+  const d = c.files[`_skills/${c.target.id}/SKILL.md`];
+  const body = (text: string | null | undefined) => { try { return text ? splitFrontmatter(Buffer.from(text, "base64").toString("utf8")).body.trim() : null; } catch { return null; } };
+  const after = body(d?.after.text);
+  return after === null || after === body(d?.before.text) ? null : contentVersion(after);
 }
 
 /** Later writes folded into a notice that are spelled out; earlier ones are in the full comparison. */
@@ -400,7 +438,7 @@ function currentLink(change: Change) {
 
 /** A profile review's change that took effect through this notice (agents/proposals.ts): taking the notice back takes it back too. */
 export type ReviewRef = { id: string; target: string; mounted: boolean };
-type Stored = { handler?: string; change?: Change; changeKey?: string; title?: string; name?: string; notes?: Note[]; notificationId?: string; proposals?: ReviewRef[]; /** Who took it back. */ undone?: string; /** Notices made before `notes`. */ runTitle?: string; reason?: string };
+type Stored = { handler?: string; change?: Change; changeKey?: string; title?: string; name?: string; notes?: Note[]; notificationId?: string; proposals?: ReviewRef[]; /** The entry of 进化 this change continues (evolution-follow.ts). */ follows?: string; /** Who took it back. */ undone?: string; /** Notices made before `notes`. */ runTitle?: string; reason?: string };
 
 /**
  * The full comparison for the question's page (`#/ui/<askId>`): what the notice said, then every
@@ -425,8 +463,32 @@ export function behaviorChangeView(app: App, askId: string) {
   };
 }
 
+/** Who makes changes, in the few kinds the owner tells apart (the 进化 list and its filter, the mark on a skill). */
+export const ORIGINS = {
+  review: "复盘", dream: "做梦", chat: "对话里的助手", "watch-coach": "关注经验", "skill-organizer": "技能整理", rule: "规则触发的处理", heartbeat: "巡检", mention: "有人找你的处理", schedule: "定时任务", background: "后台处理",
+} as const;
+export type Origin = { key: keyof typeof ORIGINS; name: string };
+const origin = (key: keyof typeof ORIGINS): Origin => ({ key, name: ORIGINS[key] });
+/** A run as one of ORIGINS: by what it is (`runs.kind`), then by how it was started (`trigger.via`). */
+export function originOf(runKind: string | null, via: string | null): Origin {
+  if (runKind === "profile-review") return origin("review");
+  if (runKind === "dream") return origin("dream");
+  if (runKind === "listen-coach") return origin("watch-coach");
+  if (runKind === "skill-organize") return origin("skill-organizer");
+  if (runKind === "heartbeat") return origin("heartbeat");
+  if (via === "rule") return origin("rule");
+  if (via === "mention" || runKind === "mention") return origin("mention");
+  if (via === "chat" || runKind === "ask") return origin("chat");
+  if (via === "schedule") return origin("schedule");
+  return origin("background");
+}
+
 export type ChangeRow = {
-  askId: string; at: string; title: string; target: { kind: Target["kind"]; id: string; label: string; name: string };
+  askId: string; at: string; title: string; by: Origin;
+  /** Made new, deleted, or changed (a skill, profile, rule or 关注 as a whole; the rest only ever change). */
+  verb: "created" | "removed" | "changed";
+  /** The owner asked for it in so many words in the conversation that made it; else the assistant's own idea. */
+  asked: boolean; target: { kind: Target["kind"]; id: string; label: string; name: string };
   /** What differs (the first write's words; "" for a notice made before they were kept), how many writes it stands for, and what the latest came from. */
   effect: string; reason: string | null; writes: number; source: string | null; review: boolean;
   /** The runs that made it (evidence), and what the first of them was: its kind and how it was started. */
@@ -448,8 +510,10 @@ export function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: st
     args.push(`agent:${filter.profile}`, `role:${filter.profile}`, filter.profile);
   } else if (filter.kind && filter.id) { where.push("json_extract(context,'$.changeKey')=?"); args.push(`${filter.kind}:${filter.id}`); }
   else if (filter.kind) { where.push("json_extract(context,'$.changeKey') like ?"); args.push(`${filter.kind}:%`); }
-  const rows = all<{ id: string; status: string; result: string | null; created_at: string; key: string | null; title: string | null; name: string | null; notes: string | null; refs: number; undone: string | null; lapsed: string | null; runs: string | null; run_kind: string | null; via: string | null }>(app.db,
+  const rows = all<{ id: string; status: string; result: string | null; created_at: string; key: string | null; title: string | null; name: string | null; notes: string | null; refs: number; undone: string | null; lapsed: string | null; runs: string | null; run_kind: string | null; via: string | null; had: number; has: number; asked: number | null }>(app.db,
     `select id, status, result, created_at, json_extract(context,'$.changeKey') key, json_extract(context,'$.title') title, json_extract(context,'$.name') name, json_extract(context,'$.notes') notes,
+      json_extract(context,'$.change.explicit') asked,
+      (select count(*) from json_each(asks.context,'$.change.files') f where json_type(f.value,'$.before.text') = 'text') had, (select count(*) from json_each(asks.context,'$.change.files') f where json_type(f.value,'$.after.text') = 'text') has,
       coalesce(json_array_length(context,'$.proposals'), 0) refs, json_extract(context,'$.undone') undone, json_extract(context,'$.lapsed') lapsed, json_extract(context,'$.change.runIds') runs,
       (select r.kind from runs r where r.id = json_extract(asks.context,'$.change.runIds[0]')) run_kind, (select json_extract(r.trigger,'$.via') from runs r where r.id = json_extract(asks.context,'$.change.runIds[0]')) via
      from asks where user_id='owner' and json_extract(context,'$.handler')=?${where.map((w) => ` and ${w}`).join("")} order by created_at desc, id desc limit ?`, BEHAVIOR_CHANGE, ...args, limit);
@@ -459,12 +523,38 @@ export function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: st
     const notes = json<Note[]>(r.notes, []);
     const state = r.status === "pending" ? "open" : r.undone || r.result?.startsWith("本人撤回") ? "undone" : r.status === "cancelled" && !r.lapsed ? "reverted" : "kept";
     return [{
-      askId: r.id, at: r.created_at, title: r.title ?? `${label[kind]}「${(r.key ?? "").slice(at + 1)}」更新了`, target: { kind, id: (r.key ?? "").slice(at + 1), label: label[kind], name: r.name ?? (r.key ?? "").slice(at + 1) },
+      askId: r.id, at: r.created_at, title: r.title ?? `${label[kind]}「${(r.key ?? "").slice(at + 1)}」更新了`, by: originOf(r.run_kind, r.via),
+      verb: !whole({ kind, id: "" }) ? "changed" : !r.had ? "created" : !r.has ? "removed" : "changed", asked: !!r.asked, target: { kind, id: (r.key ?? "").slice(at + 1), label: label[kind], name: r.name ?? (r.key ?? "").slice(at + 1) },
       effect: notes[0]?.effect ?? "", reason: notes[0]?.reason ?? null, writes: Math.max(notes.length, 1), source: notes.at(-1)?.source ?? null, review: r.refs > 0,
       runs: json<string[]>(r.runs, []), runKind: r.run_kind, via: r.via,
       state, daysLeft: state === "open" ? Math.max(Math.ceil((Date.parse(r.created_at) + UNDO_DAYS * 86400_000 - Date.now()) / 86400_000), 0) : 0,
     }];
   });
+}
+
+export type SkillMark = { by: Origin; asked: boolean; at: string; verb: "created" | "changed"; /** Days left to take it back; null once it stays. */ daysLeft: number | null; askId: string };
+/**
+ * The mark on a skill the assistant made or changed: for each skill whose text now is what the
+ * newest of the assistant's changes still standing left there, who made that change, when, and
+ * whether it can still be taken back. No mark once somebody (the owner by hand) wrote over it.
+ */
+export function skillMarks(app: App) {
+  const marks = new Map<string, SkillMark>(), seen = new Set<string>();
+  const body = (raw: string) => { try { return splitFrontmatter(raw).body.trim(); } catch { return raw.trim(); } };
+  for (const c of recentChanges(app, { kind: "skill" }, 1000)) {
+    const name = c.target.id;
+    // Taken back: the text went to what was there before, which an earlier change may have left.
+    if (seen.has(name) || c.state === "undone" || c.state === "reverted" || c.verb === "removed") continue;
+    seen.add(name);
+    const path = `_skills/${name}/SKILL.md`;
+    const left = one<{ text: string | null; had: string | null }>(app.db, "select json_extract(context, ?) text, json_type(context, ?) had from asks where id = ?", `$.change.files."${path}".after.text`, `$.change.files."${path}"`, c.askId);
+    let now: string;
+    try { now = readFileSync(libraryPath(app, path), "utf8"); } catch { continue; }
+    // A change of its other files only leaves SKILL.md as it was.
+    if (left?.had && (left.text === null || body(Buffer.from(left.text, "base64").toString("utf8")) !== body(now))) continue;
+    marks.set(name, { by: c.by, asked: c.asked, at: c.at, verb: c.verb === "created" ? "created" : "changed", daysLeft: c.state === "open" ? c.daysLeft : null, askId: c.askId });
+  }
+  return marks;
 }
 
 /**
@@ -487,7 +577,8 @@ function said(text: string | undefined, max: number) {
 
 /**
  * After the existing persistence API: tell the owner what the assistant changed about how it works —
- * a `later` notice with one action (撤回), nothing to answer. A write to the same thing while its
+ * a notice with one action (撤回), nothing to answer: `later`, or only on the web when the owner is in
+ * the conversation that made the change (ownerPresent). A write to the same thing while its
  * notice still waits for its time of day, or within an hour of it, goes into that notice (the card
  * already in Feishu is redrawn in place), so a skill made and then touched up is one notice.
  */
@@ -505,13 +596,19 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
     and json_extract(context,'$.handler')=? and json_extract(context,'$.changeKey')=? order by created_at desc limit 1`, BEHAVIOR_CHANGE, key);
   const old = prior ? json<Stored>(prior.context, {}) : null;
   const notice = !prior ? undefined : old?.notificationId
-    ? one<{ id: string; held: number | null }>(app.db, "select id, json_extract(context,'$.held') held from notifications where id=?", old.notificationId)
-    : one<{ id: string; held: number | null }>(app.db, "select id, json_extract(context,'$.held') held from notifications where user_id='owner' and json_extract(context,'$.askId')=? order by at desc limit 1", prior.id);
-  const open = !!prior && !!notice && (notice.held === 1 || Date.now() - Date.parse(old?.notes?.[0]?.at ?? prior.created_at) <= MERGE_MS);
+    ? one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where id=?", old.notificationId)
+    : one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where user_id='owner' and json_extract(context,'$.askId')=? order by at desc limit 1", prior.id);
+  // Said in the reply the owner is reading: the notice is for looking back on the web, not a card of its own.
+  const present = ownerPresent(app, runId);
+  // A write the owner was not there for does not disappear into a notice that never went out.
+  const open = !!prior && !!notice && (notice.held === 1 || Date.now() - Date.parse(old?.notes?.[0]?.at ?? prior.created_at) <= MERGE_MS) && (present || notice.urgency !== "silent");
   const explicit = wasRequested(app, runId, words.owner_request, target, name);
   const change: Change = { target, files: delta, runIds: [runId], explicit };
+  // 接着改 (evolution-follow.ts): a change the owner asked for from an entry of 进化 is a change of its own, with its own
+  // 撤回 — never folded into the entry it continues, nor into a notice that continues something else.
+  const follows = followedFor(app, runId, key) ?? undefined;
   // Don't merge across an intervening edit on the same file/setting (for example a manual edit).
-  const merge = open && !!old?.change && Object.entries(old.change.files).every(([p, d]) => (before[p] ?? fileText(app, p)).text === d.after.text);
+  const merge = open && !!old?.change && (old.follows ?? null) === (follows ?? null) && Object.entries(old.change.files).every(([p, d]) => (before[p] ?? fileText(app, p)).text === d.after.text);
   if (merge && old?.change) {
     change.runIds = [...new Set([...old.change.runIds, runId])];
     change.explicit &&= old.change.explicit;
@@ -538,8 +635,10 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   const verb = created(change) ? "新建了" : removed(change) ? "删除了" : null;
   const title = change.explicit ? `按你说的${verb ?? "改了"}${what}` : verb ? `${verb}${what}` : `${what}更新了`;
   const proposals = [...(merge ? old?.proposals ?? [] : []), ...(opts.reviews ?? [])];
-  const context = { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, name, notes, ...(proposals.length ? { proposals } : {}) };
+  const context = { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, name, notes, ...(proposals.length ? { proposals } : {}), ...(follows ? { follows } : {}) };
   const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId: OWNER, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
+  // A proposal that waited for the owner gives way to the version they asked for here.
+  if (follows) closeRevised(app, follows);
   // The web list opens in-app addresses; the Feishu card needs the full web address, or no link.
   const body = changeText(change, notes, `#/ui/${askId}`);
   const web = uiLink(app, askId);
@@ -555,7 +654,7 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   }
   run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);
   if (opts.quiet) return askId;
-  const n = notify(app, { title, body, askId, runId, urgency: "later", link: `#/ui/${askId}` });
+  const n = notify(app, { title, body, askId, runId, urgency: present ? "silent" : "later", link: `#/ui/${askId}` });
   run(app.db, "update asks set context=json_set(context,'$.notificationId',?) where id=?", n.id, askId);
   return askId;
 }
@@ -632,6 +731,10 @@ registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
     run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
     const refs = (ctx.proposals as ReviewRef[] | undefined) ?? [];
     if (refs.length) (await import("./proposals.ts")).reviewChangeUndone(app, refs, change.target.id);
+    // The assistant's own idea for a skill, taken back: it does not make the same one again by itself (tools.ts save_skill, proposals.ts applyReviewSkill).
+    // Remembered by name for a skill it made, by text for a text it changed; a change of other files only is not remembered.
+    const version = change.target.kind === "skill" && !change.explicit ? (created(change) ? null : skillVersion(change)) : undefined;
+    if (version !== undefined && (version || created(change))) recordChoice(app, { userId: OWNER, kind: "skill", target: change.target.id, version, choice: "drop", via: "undo" });
     const seen = new Set<string>();
     for (const id of change.runIds) {
       const conv = conversationOfRun(app, id);

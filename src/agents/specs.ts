@@ -2,7 +2,6 @@ import { validatePolicy } from "./ai-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
@@ -28,8 +27,9 @@ import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
  *   common SKILL.md format (name + description frontmatter, Markdown body,
  *   optional extra files beside it). Agents see the index and read on demand.
  *
- * Drafts (status: draft) are proposals, e.g. from the dreamer; they are not
- * offered to agents until the owner approves them.
+ * A skill an agent saves is in use at once (the owner is told and can take it back for some days,
+ * agents/behavior-changes.ts). `status: draft` on a skill means switched off: by the owner, or a
+ * draft from before skills took effect by themselves. A draft profile still waits for the owner.
  */
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -227,24 +227,6 @@ export function listSkills(app: App, opts: { includeDrafts?: boolean; exclude?: 
   return out;
 }
 
-/** Owner's skill library is file-backed. Read manifests only, without walking attached files. */
-export async function draftSkillSummary(app: App) {
-  const dir = skillsDir(app);
-  if (!existsSync(dir)) return null;
-  let count = 0, at = "";
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !NAME.test(entry.name)) continue;
-    try {
-      const path = skillPath(app, entry.name, "SKILL.md");
-      if (splitFrontmatter(await readFile(path, "utf8")).meta.status !== "draft") continue;
-      const updated = (await stat(path)).mtime.toISOString();
-      if (updated > at) at = updated;
-      if (++count === 100) break;
-    } catch { /* listSkills also omits incomplete or invalid manifests */ }
-  }
-  return count ? { count, at } : null;
-}
-
 export function findSkill(app: App, name: string) {
   return existsSync(join(skillsDir(app), name, "SKILL.md")) ? readSkill(app, name) : null;
 }
@@ -334,7 +316,8 @@ export function deleteSkillFile(app: App, name: string, path: string) {
   if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name);
 }
 
-export function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string>; runId?: string | null }, actor: "user" | "agent" = "agent") {
+/** `adopted`: the proposal the owner (or a replay for them) took this text from. The commit says so: adopting a text is not writing it (skillWriter). */
+export function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string>; runId?: string | null; adopted?: string }, actor: "user" | "agent" = "agent") {
   checkName(input.name);
   if (!input.description.trim()) throw new HttpError(400, "技能需要一句描述：做什么、什么时候用");
   if (!input.body.trim()) throw new HttpError(400, "技能正文不能为空");
@@ -357,7 +340,7 @@ export function saveSkill(app: App, input: { name: string; description: string; 
     mkdirSync(join(dir, rel, ".."), { recursive: true });
     writeFileSync(join(dir, rel), content);
   }
-  commitLibrary(app.libraryDir, `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);
+  commitLibrary(app.libraryDir, input.adopted ? `${actor}: ${ADOPT}${input.adopted} for skill ${input.name}` : `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);
   if (input.files?.[BROWSER_STEPS_FILE] !== undefined) reconcileSkillBrowserRules(app, input.name, validateBrowserSteps(input.files[BROWSER_STEPS_FILE]), input.runId);
   return readSkill(app, input.name);
 }
@@ -383,22 +366,25 @@ export function setSkillStatus(app: App, name: string, status: "active" | "draft
 /** A draft the owner turned off themselves (setSkillStatus): not a candidate for trying out. */
 export const skillHeld = (app: App, name: string) => splitFrontmatter(readRaw(app, "skill", name)).meta.tryout === false;
 
+const ADOPT = "adopt proposal ";
 /**
- * Whether the text of a skill as it is now is the owner's own hand: SKILL.md differs from the last
- * commit (edited in the folder), or the commit that wrote this text was the owner's (the library's
- * commits say who: `user: …`, `agent: …`, `omem: …`). Switching it on or off is not writing it, and
- * taking an agent's change back restores an earlier text: both are looked through to the commit that
- * wrote what is there. No history, or a commit that does not say: not the owner's (false).
+ * Who wrote the text of a skill as it is now. `owner`: SKILL.md differs from the last commit (edited
+ * in the folder), or the commit that wrote this text was the owner's own edit (the library's commits
+ * say who: `user: …`, `agent: …`, `omem: …`). `agent`: an agent wrote it, also when the owner then
+ * adopted it from a proposal: adopting is agreeing to a text, not writing one. `seed`: omem put it
+ * there (a built-in or a plugin's skill). Switching it on or off is not writing it, and taking an
+ * agent's change back restores an earlier text: both are looked through to the commit that wrote
+ * what is there. No history, or a commit that does not say: `unknown`.
  */
-export function skillEditedByOwner(app: App, name: string) {
+export function skillWriter(app: App, name: string): "owner" | "agent" | "seed" | "unknown" {
   const rel = `_skills/${checkName(name)}/SKILL.md`;
   const file = join(skillsDir(app), name, "SKILL.md");
-  if (!existsSync(file) || !existsSync(join(app.libraryDir, ".git"))) return false;
+  if (!existsSync(file) || !existsSync(join(app.libraryDir, ".git"))) return "unknown";
   const history = fileHistory(app.libraryDir, rel, 20);
-  if (!history.length) return false;
+  if (!history.length) return "unknown";
   const body = (raw: string | null) => { try { return raw === null ? null : splitFrontmatter(raw).body.trim(); } catch { return raw; } };
   const now = readFileSync(file, "utf8");
-  if (fileAt(app.libraryDir, history[0].hash, rel) !== now) return true;
+  if (fileAt(app.libraryDir, history[0].hash, rel) !== now) return "owner";
   const same = (c: { hash: string }) => body(fileAt(app.libraryDir, c.hash, rel)) === body(now);
   let i = 0;
   for (;;) {
@@ -407,11 +393,22 @@ export function skillEditedByOwner(app: App, name: string) {
     if (!history[i].message.startsWith("user: undo agent change ")) break;
     // It put an earlier text back: whose that was is at the commit that last had it.
     const earlier = history.findIndex((c, k) => k > i && same(c));
-    if (earlier < 0) return false;
+    if (earlier < 0) return "unknown";
     i = earlier;
   }
-  return /^user: (?!turn skill )/.test(history[i].message);
+  const message = history[i].message;
+  if (message.startsWith("agent: ")) return "agent";
+  if (message.startsWith("omem: ")) return "seed";
+  if (!/^user: (?!turn skill )/.test(message)) return "unknown";
+  if (message.startsWith(`user: ${ADOPT}`)) return "agent";
+  // Adopted before the commit said so: the text is the one of a proposal that was taken.
+  const text = body(now);
+  const adopted = all<{ body: string }>(app.db, "select body from profile_proposals where kind = 'skill' and status = 'applied' and json_extract(body, '$.name') = ?", name)
+    .some((p) => String(json<{ body?: string }>(p.body, {}).body ?? "").trim() === text);
+  return adopted ? "agent" : "owner";
 }
+/** The text there is the owner's own hand (skillWriter): an agent's whole new text does not replace it by itself. */
+export const skillEditedByOwner = (app: App, name: string) => skillWriter(app, name) === "owner";
 
 export function deleteSkill(app: App, name: string, actor: "user" | "agent" = "user") {
   const dir = join(skillsDir(app), checkName(name));

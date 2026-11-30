@@ -56,6 +56,8 @@ const nav = ref<NavEntry[]>([
   { to: "/learn", label: "学习", icon: "cap" },
   { to: "/agents", label: "Agent", icon: "layers", perm: "agents.manage" },
   { to: "/rules", label: "规则", icon: "zap", cap: "rules.view" },
+  // 进化: what changed how the assistant works, and the evaluation sets (views/Evolution.vue). The owner's.
+  { to: "/evolution", label: "进化", icon: "trend" },
   { to: "/quality", label: "抽检", icon: "sample" },
   { to: "/insights", label: "数据", icon: "chart", space: "metrics.view" },
   // 运行 stays last: pages added later (远程) go before it.

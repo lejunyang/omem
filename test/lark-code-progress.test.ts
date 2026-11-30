@@ -215,7 +215,10 @@ it.each([230001, 230002, 230020])("keeps the card ID on API error %s rather than
   const { ask } = fixture();
   await flushCodeProgress(app, ask.id);
   patch.mockResolvedValueOnce({ code, msg: "API error" });
-  await retryCodeProgress(app, ask.id);
+  const retried = retryCodeProgress(app, ask.id);
+  // A frequency limit (230020) is tried again after a short wait (updateLarkCard); the others fail at once.
+  await vi.advanceTimersByTimeAsync(1500);
+  await retried;
   expect(getRun(app, ask.id).output.codeChain).toMatchObject({ larkMessageId: "om_card" });
   expect(reply).toHaveBeenCalledTimes(1);
 });

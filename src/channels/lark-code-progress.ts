@@ -7,6 +7,7 @@ import { getThread } from "../agents/threads.ts";
 import { getRun } from "../agents/runs.ts";
 import { isLater, isTaskWork, listTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../agents/code-tasks.ts";
 import { findSpace } from "../core/spaces.ts";
+import { localStamp } from "../core/util.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../agents/review.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "./lark-send.ts";
 
@@ -96,12 +97,17 @@ function taskLines(app: App, rootId: string) {
     open.length > 8 ? `- ……另有 ${open.length - 8} 项` : "",
   ].filter(Boolean).join("\n");
 }
+/** A round back in the queue until a spent quota resets (agents/code-stops.ts quotaPlan), in words; else nothing. */
+function quotaWaitText(app: App, latest: ReturnType<typeof getRun>) {
+  const until = (latest.output.quotaWait as { until?: string } | undefined)?.until;
+  return latest.status === "queued" && until && Date.parse(until) > Date.now() ? `AI 额度用完，${localStamp(until, app.config.timezone, { short: true })} 恢复后自己接着做` : "";
+}
 function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>) {
   const w = workState(app, rootId);
   const owner = listTasks(app, rootId).filter((t) => t.state === "owner").length;
   const mine = listTasks(app, rootId).filter((t) => t.state === "assistant").length;
   const stage = String(latest.output.reviewStage ?? "");
-  if (["queued", "running"].includes(latest.status)) return latest.status === "queued" ? "排队中" : stage === "verify" ? "逐项验证中" : stage === "arbitrate" ? "评审负责人裁决异议中" : stage === "plan" ? "评审负责人在定这次评审看什么" : ["checks", "lead"].includes(stage) ? "阶段评审中" : "编码中";
+  if (["queued", "running"].includes(latest.status)) return latest.status === "queued" ? quotaWaitText(app, latest) || "排队中" : stage === "verify" ? "逐项验证中" : stage === "arbitrate" ? "评审负责人裁决异议中" : stage === "plan" ? "评审负责人在定这次评审看什么" : ["checks", "lead"].includes(stage) ? "阶段评审中" : "编码中";
   if (latest.output.verdict === "awaiting-design") return (latest.output.designWait as { by?: string } | undefined)?.by === "assistant" ? "方案写好了，助手在确认" : "方案写好了，等你确认（卡片在下面）";
   if (w.paused) return PAUSED[w.paused] ?? "已暂停";
   if (owner) return `等你决定 ${owner} 项（卡片在下面）${mine ? `，${mine} 项助手在处理` : ""}，其余照常推进`;
@@ -148,7 +154,7 @@ export function snapshot(app: App, chain: CodeChain) {
       : latest.status !== "done" ? `运行${latest.status}，等本人处理`
       : latest.output.verdict === "no-changes" ? "未产生改动，等本人处理"
       : `评审要求修改${chain.round >= maxCodeRounds(app, chain) ? "，已到自动推进上限" : ""}，等本人处理`
-    : latest.status === "queued" ? "已安排下一轮（复用原工作区和编码会话）" : "进行中";
+    : latest.status === "queued" ? quotaWaitText(app, latest) || "已安排下一轮（复用原工作区和编码会话）" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
   blocks.unshift({ markdown: `第 ${chain.round} 轮 · ${status}\n运行：${latest.id}` });
   const estimate = getRun(app, chain.rounds[0]).output.reviewEstimate as { tierName: string; reason: string } | undefined;
