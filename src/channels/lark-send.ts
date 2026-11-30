@@ -572,8 +572,26 @@ export async function deliverLark(to: Target, content: Content, d: Delivery = {}
 export async function updateLarkCard(messageId: string, card: Record<string, unknown>, bot?: string | null) {
   // The card's own message tells the chat (lark-bot's resolver looks it up).
   const shown = (await cardWithMentions(larkCardMarkdown(card), { replyTo: messageId })) as Record<string, unknown>;
-  check(await larkClientFor(bot).im.message.patch({ path: { message_id: messageId }, data: { content: JSON.stringify(shown) } }), "更新卡片");
+  const content = JSON.stringify(shown);
+  // A burst of updates in one chat (closing many old cards at once) hits Lark's per-chat limit: wait and try
+  // again, so the card does not stay in a state the database has already left.
+  for (let i = 0; ; i++) {
+    try {
+      check(await larkClientFor(bot).im.message.patch({ path: { message_id: messageId }, data: { content } }), "更新卡片");
+      return;
+    } catch (e) {
+      if (i >= cardRetryWaits.length || !rateLimited(e)) throw e;
+      await new Promise((r) => setTimeout(r, cardRetryWaits[i] * (1 + Math.random())));
+    }
+  }
 }
+
+/** Waits (ms, each stretched by up to as much again) between tries of a card update Lark refused for frequency. */
+export const cardRetryWaits = [600, 1500, 3000, 6000];
+const rateLimited = (e: unknown) => {
+  const x = e as { code?: number; message?: string; response?: { data?: { code?: number } } } | undefined;
+  return x?.response?.data?.code === 230020 || x?.code === 230020 || /\b230020\b/.test(String(x?.message ?? ""));
+};
 
 /** emoji_type: OnIt, DONE, THUMBSUP, OK, Get, CheckMark, CrossMark, Typing, SMILE … */
 export async function reactLark(messageId: string, emoji = "OnIt", bot?: string | null) {
