@@ -222,6 +222,18 @@ function folderLines(app: App, spaceId: string, ids: string[]) {
     .map(([k, n]) => `- ${k}「${nodePath(cat, k)}」：本批 ${n} 份，目录里共 ${sourcesUnder(cat, k).length} 份`).join("\n");
 }
 
+/**
+ * How a Feishu doc got in when nobody gave it directly: the doc whose link the capture followed.
+ * A fact for whoever judges how much it matters — what the owner opened or pasted says more about
+ * the owner than what a link in someone's page dragged along.
+ */
+export function broughtBy(app: App, meta: Record<string, unknown>) {
+  const url = typeof meta.parentUrl === "string" ? meta.parentUrl : "";
+  if (!url) return "";
+  const from = one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", url);
+  return from?.title ? `跟着《${truncate(from.title, 40)}》里的链接带进来的` : "跟着别的文档里的链接带进来的";
+}
+
 function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
@@ -236,8 +248,9 @@ function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
     const lv = effectiveLevel(s);
     const level = lv.level !== "normal" ? `，现在：${LEVEL_LABELS[lv.level]}${lv.by === "owner" ? "（本人定的）" : ""}${lv.inherited ? "（随目录）" : ""}` : "";
     const notes = sourceNotes(app, id);
+    const came = broughtBy(app, meta);
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
-    return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${top}`;
+    return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${top}`;
   }).filter(Boolean).join("\n");
 }
 

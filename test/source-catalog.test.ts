@@ -219,4 +219,53 @@ describe("the catalog of a space", () => {
     expect(named.title).toBe("模型平台");
     expect(named.unnamed).toBeUndefined();
   });
+
+  it("folds the web tree: ignored originals are counted apart, pages alone in their knowledge base share one folder", () => {
+    const app = testApp();
+    const doc = (token: string, kb: string, title: string) =>
+      upsertSource(app, { spaceId: "personal", kind: "doc", uri: `${ORIGIN}/wiki/${token}`, title, text: "x", meta: { via: "lark-cli", url: `${ORIGIN}/wiki/${token}`, wikiNodeToken: token, wikiSpaceId: kb } }).id;
+    run(app.db, "insert into wiki_spaces(id, name) values('kb1', ''), ('kb2', ''), ('kb3', '项目 A 知识库'), ('kb4', '项目 B 知识库'), ('kb5', '')");
+    run(app.db, "insert into wiki_nodes(token, wiki_space_id, parent_token, title) values('a1', 'kb1', null, '转让帖'), ('b1', 'kb2', 'b0', '周报'), ('b0', 'kb2', null, '团队'), ('c1', 'kb3', null, '退款方案'), ('d1', 'kb4', null, '首页'), ('d2', 'kb4', null, '排期'), ('d3', 'kb4', null, '没采集的页面'), ('e1', 'kb5', null, '接龙')");
+    const a1 = doc("a1", "kb1", "转让帖");
+    doc("b1", "kb2", "周报");
+    doc("c1", "kb3", "退款方案");
+    doc("d1", "kb4", "首页");
+    doc("d2", "kb4", "排期");
+    const e1 = doc("e1", "kb5", "接龙");
+    setAttention(app, [e1], "ignore", "agent");
+    catalogChanged(app);
+
+    // Agents and the plain tree: one folder per knowledge base, ignored ones included.
+    const plain = treeChildren(app, "personal", "");
+    expect(plain.nodes.filter((n) => n.kind === "wiki-space")).toHaveLength(5);
+    expect(plain).not.toHaveProperty("ignored");
+
+    const top = treeChildren(app, "personal", "", { fold: true });
+    expect(top.total).toBe(6);
+    expect(top.ignored).toBe(1);
+    // 项目 B 知识库 has two pages and stays a folder; the three with one page become one row; the ignored one is gone.
+    expect(top.nodes.map((n) => [n.kind, n.title, n.count])).toEqual([["wiki-space", "项目 B 知识库", 2], ["loose", "零散的知识库文档", 3]]);
+    const loose = treeChildren(app, "personal", "~loose", { fold: true });
+    expect(loose.nodes.map((n) => [n.title, n.sourceId ? "doc" : "", n.from ?? ""])).toEqual([["退款方案", "doc", "项目 A 知识库"], ["周报", "doc", ""], ["转让帖", "doc", ""]].sort((x, y) => x[0].localeCompare(y[0], "zh")));
+    expect(loose.nodes.find((n) => n.title === "周报")!.key).toBe("wn:b1");
+
+    // What was put aside is read with the level filter, folded the same way once there are enough.
+    const aside = treeChildren(app, "personal", "", { fold: true, level: "ignore" });
+    expect(aside.nodes.map((n) => [n.kind, n.count])).toEqual([["wiki-space", 1]]);
+    expect(aside).not.toHaveProperty("ignored");
+
+    // A level set on the knowledge base keeps its folder, so the owner can still change it there.
+    setNodeLevel(app, "personal", "wiki:kb1", "reference", "owner");
+    catalogChanged(app);
+    const kept = treeChildren(app, "personal", "", { fold: true });
+    expect(kept.nodes.filter((n) => n.kind === "loose")).toHaveLength(0);
+    expect(kept.nodes.filter((n) => n.kind === "wiki-space")).toHaveLength(4);
+
+    // An ignored page above a page still read keeps its place; the keyword search shows ignored ones again.
+    setNodeLevel(app, "personal", "wiki:kb1", null, "owner");
+    setAttention(app, [a1], "ignore", "owner");
+    catalogChanged(app);
+    expect(treeChildren(app, "personal", "", { fold: true }).ignored).toBe(2);
+    expect(treeChildren(app, "personal", "", { fold: true, q: "转让" }).nodes.map((n) => n.count)).toEqual([1]);
+  });
 });

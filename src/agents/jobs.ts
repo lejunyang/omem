@@ -68,7 +68,7 @@ import "../wiki/verify.ts";
 import "../wiki/migrate.ts";
 import "./wakes.ts";
 import "./supervisor-report.ts";
-import "./digest.ts";
+import { broughtBy } from "./digest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
 import "./work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
@@ -749,7 +749,8 @@ registerHandler("ingest", async (ctx) => {
       // A page of a Feishu knowledge base: where it sits there says which pages belong together.
       const wiki = s.meta as { wikiSpaceName?: string; wikiPath?: string };
       const placeNote = wiki.wikiPath ? `，在知识库${wiki.wikiSpaceName ? `《${wiki.wikiSpaceName}》` : ""}的目录：${wiki.wikiPath}` : "";
-      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
+      const came = broughtBy(ctx.app, s.meta as Record<string, unknown>);
+      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
     } catch {
       return `- 原件 ${id}（已不存在）`;
     }
