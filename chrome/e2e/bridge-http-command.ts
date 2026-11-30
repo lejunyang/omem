@@ -40,16 +40,16 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       assert.ok(!/page-secret|page-ticket|read-secret|fetch-secret/.test(JSON.stringify(output)));
     }
     // 配置与标题、普通文本并列，结构化遮盖必须在正文分页和选择器截断前完成。
-    const configs = [
-      { credential: { user: "sample", value: "object-secret".repeat(300) }, amount: 5 },
-      [{ credential: [{ value: "array-secret" }], amount: 7 }],
-    ];
+    const configs = {
+      object: { credential: { user: "sample", value: "object-secret".repeat(300) }, amount: 5 },
+      array: [{ credential: [{ value: "array-secret" }], amount: 7 }],
+    };
     await page.evaluate(configs => {
       const section = document.createElement("section"); section.id = "configs";
       section.innerHTML = '<h2>项目 A 配置</h2><pre id="object-config"></pre><div><code id="array-config"></code></div><p>普通说明仍可读</p>';
-      section.querySelector("pre")!.textContent = JSON.stringify(configs[0], null, 2);
+      section.querySelector("pre")!.textContent = JSON.stringify(configs.object, null, 2);
       // 高亮拆出的子节点不能让外层完整配置退回文本遮盖。
-      for (const part of ["[", JSON.stringify(configs[1][0]), "]"]) {
+      for (const part of ["[", JSON.stringify(configs.array[0]), "]"]) {
         const span = document.createElement("span"); span.textContent = part; section.querySelector("code")!.append(span);
       }
       document.body.append(section);
@@ -76,7 +76,7 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
     } while (start !== undefined);
     const whole = parts.join("");
     assert.ok(whole.includes('"amount":5')); assert.ok(whole.includes('"amount":7')); assert.ok(whole.includes("普通说明仍可读"));
-    assert.equal(await page.locator("#object-config").textContent(), JSON.stringify(configs[0], null, 2), "读取不能改原页面");
+    assert.equal(await page.locator("#object-config").textContent(), JSON.stringify(configs.object, null, 2), "读取不能改原页面");
     await page.locator("#deny").evaluate(el => el.setAttribute("onclick", "window.write('deny?token=private')"));
     for (const mode of ["deny", "internal"] as const) {
       if (mode === "internal") await page.evaluate(() => {

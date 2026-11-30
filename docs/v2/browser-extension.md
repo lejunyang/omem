@@ -152,7 +152,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | kind | args | result 对象 |
 | --- | --- | --- |
 | tabs | `{}` | `{tabs:[{tabId,title,url,active}]}`，只返回名单上的标签页。 |
-| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。start、limit 和 nextStart 是正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的结果。 |
+| read | `{origin,start,limit,selectors?,screenshot}` | `{text,nextStart?,data?,screenshot?}`。完整 JSON 正文与独立可见配置块先按录制规则结构化遮盖，凭据对象或数组整体隐藏，之后才合并正文、处理普通文本、分页和选择器截断。start、limit 和 nextStart 是遮盖后正文的 UTF-16 下标、长度和下一页起点；data 是选择器字段的遮盖后文本结果。 |
 | act | `{origin,steps:[ActuatorStep]}` | `{steps:[{id,ok,data?}],stoppedAt?,reason?,candidates?,screenshot?}`。stoppedAt 取步骤 id。定位不到、对上多个、登录、审批、超时分别用 missing、ambiguous、login、pending、timeout。中止时 ok 为 false，error 说明现场。 |
 | fetch | `{origin,method,path,query?,body?,headers?}` | `{status,text?,data?,contentType?}`。query 是字符串键值，body 是序列化文本。未指定 tabId 时在 origin 的后台页面执行。允许的头为 accept、content-type、if-match、if-none-match。 |
 | replay | `{origin,site,from,startStep,totalSteps,steps:[ActuatorStep]}`；任务顶层带 skill | `{steps:[{id,ok,actionDone,data?}],stoppedAt?,reason?,text?,candidates?,screenshot?}`。from 是本次第一步的 id，startStep 是它在完整技能里的步号（从 1 起）。steps 已替换输入，只包含本次要执行的后半段。 |
