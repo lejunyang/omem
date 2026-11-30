@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## Chrome 扩展：图标统一成 omem 的标志，商店截图重做（2026-12-01）
+
+- **为什么**：第一版商店素材里还是改名前旧插件的图标（蓝 / 灰的圆形图案，DevTools 面板是蓝底三条线）；界面里的品牌标记是小方块里写一个文字 “o”，字形受基线影响看着偏左下；商店截图按 1:1 排了太多内容，字小，演示网页的深蓝顶栏和彩色标签也不好看。
+- **图标**：`chrome/public/icons/` 换成 omem 标志（深色圆角方块 + 白色圆环，和 `site/public/logo.svg` 同一个图形）：`icon.svg`、满幅的 16 / 32 / 48 / 128 PNG（工具栏和 DevTools 面板用）、`icon-store-128.png`（manifest `icons.128`，图案 96×96 居中、四周各 16 像素透明），由 `chrome/scripts/make-icons.mjs` 生成，16 像素单独把环宽调到 2 像素。去掉了“有启用的筛选方案就把工具栏图标换成蓝色”（后台 `updateActionIconFromStorage` 和它的监听），工具栏图标固定一个。
+- **品牌标记**：Vue 界面用新组件 `chrome/src/shared/ui/UiBrand.vue`，页面浮层用 `chrome/src/shared/brand.ts` 的 `brandSvg()`，两边同一份几何参数；侧边栏、popup、管理页、DevTools 导航、居中模拟器、组件一览、「选择」工具条都换了，录制控制条和页面顶部的“助手在操作”胶囊也加上了标志。
+- **商店截图**：`chrome/scripts/shots-store.mjs` 按逻辑尺寸 1024×640 排版，输出 1280×800（×1.25，商店用）和 2560×1600（×2.5，带 `@2x`）；扩展所在的浏览器整体按 2.5 倍渲染，尺寸用 CDP 定（Playwright 的 `setViewportSize` 会把像素比改回 1）。演示网页结构取 `src/overlay-demo.html`，样式另写一份简洁的浅色版（白底、细边框、一个强调色、小而淡的状态标签），`overlay-demo.html` 自己不改。设备模拟那张改成横屏铺满画布；「操作」那张滚到等批准的写请求、底边被截一半的行藏掉；「选择」展开的那条换成大块的统计区，不再放大小标签。
+
 ## Chrome 扩展的隐私政策页（2026-12-01）
 
 - **为什么**：扩展准备公开上架 Chrome 应用商店。商店要求处理用户数据的扩展提供隐私政策，只存在浏览器本地的数据也算。

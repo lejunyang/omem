@@ -381,3 +381,11 @@
 - **storage**：新字段和两个新键都只加不改：旧任务没有 `lastResult`、`eventId` 照样读；两个新键读空不回写，也认数字键对象（`watch-task.test.ts`、`mock-conversations.test.ts`）。
 - **e2e**：新增 `watch-result.e2e.test.ts`（假 omem 带事件流：别处的任务和它的判断、「这一页」单子写条件、还在判断 → 事件到了换成结果、没命中和理由、规则停了、接手）；`mock-ui.e2e.test.ts` 的助手那段改成由假 ACP 在运行里交提议（`FAKE_MOCK_PROPOSE`，提议带对话 id），加了不是这段对话的提议不显示、同一张卡只出现一次、新对话（提示、撤销、omem 里多一段对话、再打开只认新的那段）；`panel-mock.e2e.test.ts` 加了流程状态起名字、维度取值选登录态档案、保存后侧边栏显示。
 - **没验的**：真实 Chrome 的侧边栏面板；真实 omem 的规则真的跑完以后发 `browser-watch` 事件（e2e 用假服务发）；两台真实浏览器之间接手；「切过去」登录态后页面上的账号真的换了（e2e 只看按钮在）。
+
+## 2026-12-01 图标统一成 omem 的标志，界面里的品牌标记改成画的
+
+- **改动**：`public/icons/` 换成 omem 标志（深色圆角方块 + 白色圆环）的一套：`icon.svg`、满幅的 `icon-16/32/48/128.png`（工具栏 `action.default_icon` 和 manifest `icons` 的 16 / 32 / 48）、`icon-store-128.png`（manifest `icons.128`，图案 96×96 居中、四周 16 像素透明），由 `scripts/make-icons.mjs` 生成；16 像素单独把环宽调到 2 像素。旧的蓝 / 灰两套和 DevTools 面板的 `panel.svg` 删了，面板图标改用 `icons/icon.svg`。
+- **删掉的 Chrome API 用法**：后台 `updateActionIconFromStorage` 和它的三处监听（启动、`onInstalled`、`onStartup`、`omem.filterPresets` 变化时 `chrome.action.setIcon` 换蓝 / 灰）。工具栏图标固定一个；角标（录制的 REC、「这一页」的个数）照旧。storage 没动：`omem.filterPresets` 照旧由面板读写，只是不再影响图标。
+- **品牌标记**：侧边栏、popup、管理页、DevTools 导航、居中模拟器、组件一览换成 `shared/ui/UiBrand.vue`；「选择」工具条、录制控制条（新加在最前面）、页面顶部胶囊（新加在“omem 助手”前，状态点挪到说明那一句前面）用 `shared/brand.ts` 的 `brandSvg()`。单元测试 `brand.test.ts`（几何居中、外沿和 logo 一致、图标 SVG 和 logo 同一个图形）。
+- **e2e**：没有新增：图标和品牌标记没有交互，e2e 不断言它们；整套照跑一遍确认没被牵连。截图 `scripts/shots.mjs` 浅色、深色各拍了带标记的几处，放大看过环在方块正中。
+- **没验的**：真实 Chrome 的工具栏（浅色、深色主题）上 16 / 32 像素图标的样子；用 `make-icons.mjs` 的无头 Chromium 生成的预览在 Chrome 深色工具栏的颜色 #35363a 上方块还认得出，#202124 上方块几乎融进去，只剩白环。
