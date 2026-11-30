@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 豆包 CLI 的说明列出这一轮的 omem 工具名（2026-11-30）
+
+- **现象**：11-29 起后台角色（笔记复核、质量巡检、评审负责人、评审项）开始落到豆包 CLI 上，这几类运行大多一次 omem 工具也没调到。评审负责人没登记计划，退回按条件选档。
+- **原因**：豆包把 ACP 传入的每个 MCP 服务都改名成 `acp_<十六进制>`（叫 `omem` 时也一样，11-26 起的记录都是），工具不直接列出，要先 `tool_search`。它的搜索不保证确切工具名排第一，搜 `submit_review` 曾返回内置的 `submit_plan`。工具不超过 30 个的运行没有 `omem_help` / `omem_call`，模型却按说明去搜这两个名字，或按 “omem” 搜，搜不到就认定没有 omem 工具；`DOUBAO_ACP_NOTE` 里“名字以 omem_ 开头”也是错的。
+- **改法**：`doubaoAcpNote(工具名)`（`src/agents/doubao-cli.ts`）替代固定的说明，`dispatch.ts` 按运行令牌取这一轮 MCP 列出的工具名（`doubaoToolNames`）写进去：说明服务在豆包里的名字、按工具名搜、搜不准就按用途搜，没有 `omem_help` 时说明列出的就是全部。豆包这边的三点（服务名丢失、MCP 工具一律延迟加载、确切名字不优先）已整理给豆包团队。
+- **测试**：`doubao-cli.test.ts` 两条（说明列出工具名、取到的就是本轮 MCP 的工具）。
+
 ## 豆包启动即退出不再空等，带密钥的 Codex 能在沙箱里跑（2026-11-30）
 
 - **豆包外壳**：豆包 CLI 原来经 `sh -c 'cat | doubao acp serve'` 启动。CLI 一启动就退出时（例如打不开运行锁文件），`cat` 还在等 omem 的标准输入，也占着标准输出，omem 看不到进程退出，要等空闲超时（可以设到 30 分钟）才结束。现在 `cat` 把消息转进命名管道，外壳等 CLI 退出后停掉 `cat`、带着 CLI 的退出码退出（`DOUBAO_STDIN_SHELL`，`src/agents/doubao-cli.ts`）。
