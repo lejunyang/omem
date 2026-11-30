@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { get, onServerEvent, post, type Ask as AskItem } from "../api";
+import { get, onServerEvent, onServerResync, post, type Ask as AskItem } from "../api";
 import AskCard from "./AskCard.vue";
 import Icon from "./Icon.vue";
 import Markdown from "./Markdown.vue";
@@ -40,10 +40,15 @@ async function scrollDown() {
 onMounted(load);
 watch(() => props.conversationId, load);
 const off = onServerEvent((e) => {
-  if (e.type === "ask" && e.conversationId === props.conversationId) void load();
+  if ((e.type === "ask" || e.type === "conversation") && e.conversationId === props.conversationId) void load();
   if (e.type === "run" && (e.status === "done" || e.status === "failed") && messages.value.some((m) => m.runId === e.runId)) void load();
 });
-onBeforeUnmount(() => off());
+// Back from a hidden tab (the live connection closes after a while): the reply and its questions came meanwhile.
+const offResync = onServerResync(() => void load());
+onBeforeUnmount(() => {
+  off();
+  offResync();
+});
 
 const pending = computed(() => {
   const answered = new Set(messages.value.filter((m) => m.role === "assistant").map((m) => m.runId));
@@ -90,15 +95,14 @@ defineExpose({ load });
         </div>
       </template>
       <div v-for="r in pending" :key="r" class="msg bot">
-        <RunActivity :run-id="r" open @text="scrollDown">
+        <RunActivity :run-id="r" open @text="scrollDown" @done="load">
           <template #default="{ text: live, running }">
             <Markdown v-if="live" :source="live" />
             <div v-if="running" class="row"><button class="btn ghost sm" @click="cancel(r)"><Icon name="stop" :size="13" />停止</button></div>
           </template>
         </RunActivity>
       </div>
-    </div>
-    <div v-if="waiting.length" class="asks">
+      <!-- In the scroll with the messages: a long question must not push them out of the column. -->
       <AskCard v-for="a in waiting" :key="a.id" :ask="a" @answered="load" />
     </div>
     <form class="composer" @submit.prevent="send">
@@ -144,11 +148,6 @@ defineExpose({ load });
 .msg.bot {
   display: grid;
   gap: 8px;
-}
-.asks {
-  display: grid;
-  gap: 8px;
-  padding-bottom: 8px;
 }
 .composer {
   display: flex;

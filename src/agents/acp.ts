@@ -879,7 +879,7 @@ function explain(error: unknown, profile: AgentProfile) {
   const text = `${e.message}${detail ? "：" + detail : ""}`;
   const cli = profile.command === "npx" || profile.command === "uvx" ? `${profile.command} ${profile.args.filter((a) => !a.startsWith("-") || a === "-y").slice(0, 2).join(" ")}` : profile.command;
   const needsLogin = /auth|login|log in|api.?key|credential|provider|configur/i.test(text);
-  const hint = !needsLogin ? "" : accountOf(profile) ? "（这次用的是你自己的账号：在 账号 → 我的 AI 账号 里重新登录后再试）" : `（先在终端直接运行 ${cli} 完成登录或配置，再回来使用）`;
+  const hint = !needsLogin ? "" : accountOf(profile) ? "（这次用的是你自己的账号：在 omem 网页左下角的人员图标（账号页）里的「我的 AI 账号」重新登录后再试）" : `（先在终端直接运行 ${cli} 完成登录或配置，再回来使用）`;
   return new Error(text + hint);
 }
 
