@@ -1,3 +1,4 @@
+import { redactedBodyPaths } from "./browser-bridge-redact.ts";
 import { z } from "zod";
 import type { ToolContext } from "../agents/tools.ts";
 import { cancelAsk } from "../agents/asks.ts";
@@ -7,14 +8,15 @@ import { digest } from "../agents/operation-policy.ts";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
+import { redactBody, redactUrl } from "./redact.ts";
 import { OWNER } from "../core/users.ts";
 import { browserBridge, browserId, webUrl, writeMethods } from "./browser-bridge.ts";
 import { normalizeReplayResult, replayProgressSchema } from "./browser-replay.ts";
 
 export const judgeSchema = z.object({
-  browserId, runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
+  browserId, requestId: z.string().min(1).max(128).optional(), runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
   method: z.enum(["GET", "HEAD", ...writeMethods]), url: webUrl, presence: z.boolean(),
-  body: z.string().max(65536).optional(), bodyTruncated: z.boolean().optional(), contentType: z.string().max(256).optional(),
+  body: z.string().max(65536).optional(), bodyTruncated: z.boolean().optional(), redactedBodyPaths: z.array(z.string().max(512)).max(256).optional(), contentType: z.string().max(256).optional(),
   progress: z.union([replayProgressSchema, z.object({ stoppedAt: z.string().max(128), steps: z.array(z.object({
     id: z.string().max(128), ok: z.boolean(), data: z.unknown().optional(),
   })).max(100) })]).optional(),
@@ -35,7 +37,9 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   const present = bridge.isPresent(req.browserId) && req.presence;
   const job = bridge.claimed(req.browserId, req.taskId, req.runId);
   const ctx = job?.ctx ?? ownerContext(app);
-  const url = new URL(req.url);
+  const url = new URL(redactUrl(req.url));
+  const body = redactBody(req.body);
+  const masked = redactedBodyPaths(body, req.body, req.redactedBodyPaths);
   url.hostname = url.hostname.replace(/\.$/, "");
   const finish = (d: Decision) => {
     audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
@@ -50,9 +54,9 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   if (job?.task.kind === "replay" && !req.taskId) return finish({ decision: "deny", reason: "default", message: "回放的写请求需要带原 taskId" });
   if (job?.task.kind === "replay") normalizeReplayResult(job.task, { ok: false, result: { ...req.progress, reason: "pending" } });
   const page = req.page ? new URL(req.page.url) : null;
-  const requestKey = digest([req.browserId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, req.body]);
-  const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody(req), bodyTruncated: req.bodyTruncated },
-    { page: page ? page.origin + page.pathname : "", browser: { browserId: req.browserId, present, requestKey, askId: req.askId,
+  const requestKey = digest([req.browserId, req.requestId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, body, masked]);
+  const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody({ ...req, body }), redactedBodyPaths: masked, bodyTruncated: req.bodyTruncated },
+    { page: page ? page.origin + page.pathname : "", browser: { body, browserId: req.browserId, present, requestKey, askId: req.askId,
       skill: job?.task.kind === "replay" ? job.task.skill : undefined,
       expiresAt: job?.task.expiresAt ?? Date.now() + app.config.browserBridge.timeoutSeconds * 1000 } });
   if (job) {
@@ -69,8 +73,11 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
 }
 
 export function browserPending(app: App, id: string) {
-  return { pending: all(app.db, `select id askId,run_id runId, json_extract(context,'$.browser.method') method,
-    json_extract(context,'$.browser.host') host,json_extract(context,'$.browser.path') path,json_extract(context,'$.browser.rule') rule
+  const pending = all<{ askId: string; runId: string | null; method: string; host: string; path: string; rule: string | null; body: string | null; reason: string | null; remember: number }>(app.db, `select id askId,run_id runId, json_extract(context,'$.browser.method') method,
+    json_extract(context,'$.browser.host') host,json_extract(context,'$.browser.path') path,json_extract(context,'$.browser.rule') rule,
+    json_extract(context,'$.browser.body') body,json_extract(context,'$.browser.reason') reason,
+    coalesce(json_extract(context,'$.ownerChoices'),0) remember
     from asks where status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=?
-    and json_extract(context,'$.expiresAt')>? order by created_at limit 256`, id, new Date().toISOString()) };
+    and json_extract(context,'$.expiresAt')>? order by created_at limit 256`, id, new Date().toISOString());
+  return { pending: pending.map(row => ({ ...row, body: row.body ?? undefined, reason: row.reason ?? undefined, remember: row.remember === 1 })) };
 }

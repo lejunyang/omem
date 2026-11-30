@@ -32,6 +32,14 @@ export function registerBrowserBridge(server: FastifyInstance, app: App) {
     try { return await bridge.poll(q.browser, q.presence === "1", controller.signal); }
     finally { reply.raw.off("close", close); }
   });
+  server.post("/api/browser/bridge/ack", options, async req => {
+    const input = parse(z.object({ browser: browserId, taskId: z.string().uuid() }), req.body);
+    return bridge.acknowledge(input.browser, input.taskId);
+  });
+  server.post("/api/browser/bridge/presence", options, async req => {
+    const input = parse(z.object({ browser: browserId, presence: z.boolean() }), req.body);
+    return bridge.presence(input.browser, input.presence);
+  });
   server.post("/api/browser/bridge/result", { ...options, bodyLimit: 8 * 1024 * 1024 }, async req => {
     const { taskId, ...value } = parse(z.object({
       taskId: z.string().uuid(), ok: z.boolean(), error: z.string().optional(),

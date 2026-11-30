@@ -311,7 +311,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     return true;
   }
   if (messageType === "omem-net:get-cdp-status") {
-    void cdpModeReady.then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
+    // 注册与 CDP 设置一起异步更新；状态确认包含它的完成，调用方才可安全使用当前注入模式。
+    void Promise.all([cdpModeReady, pageHookRefresh]).then(() => sendResponse({ ok: true, mode: cdpMode, attachedTabs: [...attachedTabs] }));
     return true;
   }
   if (isDiagnosticMessageType(messageType)) {

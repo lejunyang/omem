@@ -151,3 +151,138 @@ it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手�
     expect(JSON.parse(received.text.split("\n").at(-1)!)).toMatchObject(final);
   } finally { await server.close(); }
 });
+
+it.each([true, false].flatMap(presence => ["$.items.0.credential", "$.items[0].credential", "$.items.0", "$.items[0]"].map(jsonPath => ({ presence, jsonPath }))))(
+  "数组遮盖字段及元素父路径 $jsonPath 在 presence=$presence 时只供原请求批准一次", async ({ presence, jsonPath }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    const match = { kind: "http" as const, host: "shop.example.test", body: { jsonPath, regex: "synthetic-value" } };
+    saveOperationRules(app, [{ id: "array-rule", enabled: true, revision: 1, match, action: "deny" }]);
+    const input = { requestId: "array-one", body: '{"items":[{"credential":{"value":"synthetic-value"},"amount":5}]}', presence };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "array-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+    for (const path of ["$.items.0.amount", "$.items[0].amount"]) {
+      saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: path, regex: "^5$" } }, action: "deny" }]);
+      expect(await judge({ ...input, requestId: path })).toMatchObject({ decision: "deny", reason: "rule" });
+    }
+  });
+
+it.each([true, false].flatMap(presence => ["amount.secret", "amount[0].secret", 'amount."secret"', "amount\\secret", "amount secret"].map(key => ({ presence, key }))))(
+  "保存字面键 $key 的规则后，presence=$presence 时遮盖字段仍只供原请求批准一次", async ({ presence, key }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    const jsonPath = `$.items[0][${JSON.stringify(key)}]`;
+    saveOperationRules(app, [{ id: "literal-rule", enabled: true, revision: 1, action: "deny",
+      match: { kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^synthetic-value$" } } }]);
+    const input = { requestId: "literal-one", presence, body: JSON.stringify({ items: [{ amount: 5, [key]: "[REDACTED]" }] }), redactedBodyPaths: [jsonPath] };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "literal-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+  });
+
+it("旧点号规则只匹配嵌套字段，字面点号键要另存引号下标规则", async () => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", true);
+  const input = { requestId: "legacy-literal", presence: true, body: '{"items":[{"amount":5,"amount.secret":"[REDACTED]"}]}', redactedBodyPaths: ['$.items[0]["amount.secret"]'] };
+  const match = { kind: "http" as const, host: "shop.example.test", body: { jsonPath: "$.items[0].amount.secret", regex: "value" } };
+  saveOperationRules(app, [{ id: "field", enabled: true, revision: 1, action: "deny", match }]);
+  expect(await judge(input)).toMatchObject({ decision: "allow", reason: "presence" });
+  saveOperationRules(app, [{ id: "field", enabled: true, revision: 1, action: "deny", match: { ...match, body: { ...match.body, jsonPath: '$.items[0]["amount.secret"]' } } }]);
+  expect(await judge(input)).toMatchObject({ decision: "pending", reason: "rule" });
+});
+
+it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与带空格的敏感键并存时仍按规则放行", async jsonPath => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", false);
+  saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1,
+    match: { kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^5$" } }, action: "allow" }]);
+  const body = JSON.stringify({ items: [{ amount: 5, "amount secret": "synthetic-value" }] });
+  expect(await judge({ requestId: "ordinary-with-secret", body, redactedBodyPaths: ["$.items[0].amount secret"] })).toMatchObject({ decision: "allow", reason: "rule" });
+  expect(browserPending(app, "desk").pending).toHaveLength(0);
+});
+
+it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与字面点号敏感键并存时仍按规则放行", async jsonPath => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", false);
+  saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1,
+    match: { kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^5$" } }, action: "allow" }]);
+  const body = JSON.stringify({ items: [{ amount: 5, "amount.secret": "synthetic-value" }] });
+  const maskedBody = JSON.stringify({ items: [{ amount: 5, "amount.secret": "[REDACTED]" }] });
+  for (const input of [
+    { body },
+    { body: maskedBody, redactedBodyPaths: ["$.items[0].amount.secret"] },
+    { body: maskedBody, redactedBodyPaths: ['$.items[0]["amount.secret"]'] },
+  ]) {
+    expect(await judge({ requestId: "literal-key", ...input })).toMatchObject({ decision: "allow", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toHaveLength(0);
+  }
+});
+
+it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ presence, flatFirst }))))(
+  "嵌套 URL 的完整遮盖路径不被同级字面键消费，presence=$presence flatFirst=$flatFirst", async ({ presence, flatFirst }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    saveOperationRules(app, [{ id: "url-rule", enabled: true, revision: 1, action: "deny",
+      match: { kind: "http", host: "shop.example.test", body: { jsonPath: "$.payment.url", regex: "private" } } }]);
+    // 扩展已经移除 URL 的片段，正文没有占位符，宿主只能依赖上报的遮盖路径。
+    const payment = { url: "https://example.test/" };
+    const body = JSON.stringify(flatFirst ? { "payment.url": "metadata", payment } : { payment, "payment.url": "metadata" });
+    const input = { requestId: "url-one", body, redactedBodyPaths: ["$.payment.url"], presence };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "url-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+  });
+
+it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ presence, flatFirst }))))(
+  "歧义旧别名的嵌套候选保留单次审批，presence=$presence flatFirst=$flatFirst", async ({ presence, flatFirst }) => {
+    const { app, bridge, judge } = fixture();
+    bridge.presence("desk", presence);
+    saveOperationRules(app, [{ id: "legacy-rule", enabled: true, revision: 1, action: "deny",
+      match: { kind: "http", host: "shop.example.test", body: { jsonPath: "$.payment", regex: "private" } } }]);
+    const flat = { url: "https://example.test/" }, payment = { "route.url": "https://example.test/" };
+    const body = JSON.stringify(flatFirst ? { "payment.route": flat, payment } : { payment, "payment.route": flat });
+    const input = { requestId: "legacy-one", body, redactedBodyPaths: ["$.payment.route.url"], presence };
+    const decision = await judge(input);
+    expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
+    expect(browserPending(app, "desk").pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+    expect(await judge({ ...input, requestId: "legacy-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+    expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "deny" });
+  });
+
+it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹配，待批摘要有界", async () => {
+  const { app, bridge, judge } = fixture();
+  bridge.presence("desk", true);
+  const match = { kind: "http" as const, host: "shop.example.test", body: { jsonPath: "$.credentials.token", regex: "^secret$" } };
+  saveOperationRules(app, [{ id: "token-rule", title: "敏感字段规则", enabled: true, revision: 1, match, action: "deny" }]);
+  const input = { requestId: "request-one", body: '{"credentials":{"token":"secret"},"amount":5}', presence: true };
+  const decision = await judge(input);
+  expect(decision).toMatchObject({ decision: "pending", reason: "rule", rule: "敏感字段规则" });
+  expect(browserPending(app, "desk").pending).toMatchObject([{ body: '{"credentials":"[REDACTED]","amount":5}', remember: false, reason: expect.stringContaining("已遮盖") }]);
+  await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
+  expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
+  expect(await judge({ ...input, requestId: "request-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
+  saveOperationRules(app, [{ id: "parent-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.payload", regex: "secret" } }, action: "deny" }]);
+  expect(await judge({ requestId: "parent", body: '{"payload":{"token":"secret","amount":5}}', presence: true })).toMatchObject({ decision: "pending", reason: "rule" });
+  saveOperationRules(app, [{ id: "amount-rule", enabled: true, revision: 1, match: { ...match, body: { jsonPath: "$.amount", regex: "^5$" } }, action: "deny" }]);
+  expect(await judge(input)).toMatchObject({ decision: "deny", reason: "rule" });
+  saveOperationRules(app, []);
+  const pending = await judge({ body: JSON.stringify({ note: "x".repeat(6000), token: "secret" }) });
+  const row = browserPending(app, "desk").pending.find(p => p.askId === pending.askId)!;
+  expect(String(row.body).length).toBeLessThanOrEqual(4000); expect(row.remember).toBe(true);
+  expect(String(row.body)).not.toContain("secret");
+});

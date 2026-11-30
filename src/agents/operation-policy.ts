@@ -13,7 +13,7 @@ import type { ToolContext } from "./tools.ts";
 export type HttpSource = NonNullable<Extract<OperationRule["match"], { kind: "http" }>["source"]>;
 export type Operation =
   | { kind: "command"; executable: string; argv?: string[]; cwd?: string }
-  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; tunnel?: boolean }
+  | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; redactedBodyPaths?: string[]; tunnel?: boolean }
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
 export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string };
@@ -50,9 +50,22 @@ function matches(pattern: string, input: string) {
   try { return !!regexTest.runInContext(createContext({ pattern, input }), { timeout: 25 }); }
   catch { throw new MatchBudget(); }
 }
+function jsonPathParts(path: string): string[] {
+  const parts: string[] = [];
+  // 引号内的点号和括号都是对象键；只有引号外的 .0 与 [0] 表示同一个成员。
+  const segment = /\.([^.[\]]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]/y;
+  let offset = 1;
+  while (offset < path.length) {
+    segment.lastIndex = offset;
+    const match = segment.exec(path);
+    if (!match) return [path];
+    parts.push(match[3] ? JSON.parse(match[3]) : match[1] ?? match[2]!);
+    offset = segment.lastIndex;
+  }
+  return parts;
+}
 export function field(obj: unknown, path: string): unknown {
-  for (const m of path.matchAll(/\.([\w-]+)|\[(\d+)\]/g)) {
-    const k = m[1] ?? m[2]!;
+  for (const k of jsonPathParts(path)) {
     if (!obj || typeof obj !== "object" || !Object.hasOwn(obj,k)) return undefined;
     obj = (obj as Record<string,unknown>)[k];
   }
@@ -61,6 +74,11 @@ export function field(obj: unknown, path: string): unknown {
 function jsonMatches(obj: unknown, p: { jsonPath: string; regex: string }) {
   const v = field(obj,p.jsonPath);
   return v !== undefined && matches(p.regex, typeof v === "string" ? v : JSON.stringify(v));
+}
+function containsJsonPath(parent: string, child: string) {
+  // 和字段读取共用分段，点号数字与数组下标指向同一成员，不能靠不同写法绕过遮盖。
+  const a = jsonPathParts(parent), b = jsonPathParts(child);
+  return a.length <= b.length && a.every((part, i) => part === b[i]);
 }
 export const executableName = (s: string) => process.platform === "win32" ? s.toLowerCase() : s;
 export function hostMatches(pattern: string, hostname: string) {
@@ -120,6 +138,8 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
     if (op.tunnel && (m.methods || m.pathRegex || m.body)) return undefined;
     if ((m.methods && !m.methods.some(v => v.toUpperCase() === op.method.toUpperCase())) ||
         (m.pathRegex && !matches(m.pathRegex, u.pathname))) return false;
+    // 遮盖会影响子路径，也会改变父对象的匹配内容；两种情况都需要批准。
+    if (m.body && op.redactedBodyPaths?.some(path => containsJsonPath(path, m.body!.jsonPath) || containsJsonPath(m.body!.jsonPath, path))) return undefined;
     if (m.body && op.bodyTruncated) return undefined;
     return !m.body || jsonMatches(op.body, m.body);
   }

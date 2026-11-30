@@ -90,12 +90,12 @@ const runBridgeDocumentChange: BrowserCommand<["response" | "unknown" | "concurr
       assert.equal(receipts.filter(r => r.source === "webRequest" && r.status === 200).length, 1);
       assert.equal(receipts.filter(r => r.source === "gate" && r.outcome === "not_sent").length, 1);
       assert.ok(!JSON.stringify(result).includes("已发出、结果未知"), JSON.stringify(result));
-      assert.deepEqual(result.result?.steps, [{ id: "save", ok: true }]);
+      assert.deepEqual(result.result?.steps, [], "写请求未发送或结果未知时，当前保存步骤不能记成功");
       await new Promise(r => setTimeout(r, 6500));
       assert.deepEqual(fixture.writeBodies, [{ operationName: "SaveOrder", value: 1 }]);
     } else {
       assert.equal(result.ok, false, JSON.stringify({ result, network })); assert.match(result.error!, /已发出、结果未知/, JSON.stringify(network));
-      assert.deepEqual(result.result?.steps, [{ id: "save", ok: true }]);
+      assert.deepEqual(result.result?.steps, [], "写请求未发送或结果未知时，当前保存步骤不能记成功");
       assert.equal((result.result?.requests as any[])[0].outcome, "unknown");
     }
     assert.equal(fixture.writeResults[0]!.taskIds.includes(task.taskId), false);

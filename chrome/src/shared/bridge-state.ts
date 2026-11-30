@@ -41,3 +41,8 @@ export function needsBridgeJudge(method: string, url: string, watch: BridgeWatch
   return ["POST", "PUT", "PATCH", "DELETE", ...watch.siteWriteMethods].includes(method) ||
     watch.watch.some(rule => matchesAnyHost([rule.host], url) && (!rule.methods || rule.methods.includes(method)));
 }
+
+/** 结束状态保留 30 秒供任务卡展示，历史账本仍按原数量保留用于幂等。 */
+export function visibleBridgeTasks(entries: BridgeJournalEntry[], owner: string | undefined, now = Date.now()) {
+  return entries.filter(e => e.owner === owner && (e.delivery === "running" || (e.state.finishedAt !== undefined && now - e.state.finishedAt < 30_000))).map(e => e.state);
+}
