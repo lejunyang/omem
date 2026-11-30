@@ -700,6 +700,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
+    // Updates between setup and the first prompt (a command list, a config change) are no turn's activity.
+    touch = () => {};
     opts.signal?.removeEventListener("abort", onSetupAbort);
     let busy = false;
     /** Whether the agent takes words mid-turn (`_session/steering`); null until tried. */

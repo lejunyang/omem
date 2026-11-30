@@ -168,6 +168,20 @@ describe("agent stalls and provider queue", () => {
     expect(String((err as Error).message)).toMatch(/不支持设置 effort，无法使用指定值 high/);
   }, 60_000);
 
+  it("does not start a closed watchdog again on later activity", async () => {
+    const { idleWatchdog } = await import("../src/agents/spawn.ts");
+    let fired = 0;
+    const w = idleWatchdog(50, () => fired++);
+    w.close();
+    w.touch();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(fired).toBe(0);
+    const live = idleWatchdog(50, () => fired++);
+    live.touch();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(fired).toBe(1);
+  });
+
   it("fails a turn the agent ended as cancelled without omem asking, instead of answering with what it said so far", async () => {
     const err = await runAcp(fake({ FAKE_STALL: "cancelled" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
