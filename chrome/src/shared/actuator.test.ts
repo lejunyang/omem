@@ -89,3 +89,8 @@ test.each([
   expect(redactPageText(safe)).toBe(safe);
   expect(limitBrowserResult({ ok: true, result: { text } }).result?.text).toBe(safe);
 });
+
+test("JSON 普通字段内的文本仍遮盖 Bearer、敏感键和地址查询", () => {
+  const safe = JSON.parse(redactPageText(JSON.stringify({ note: "Bearer bearer-secret pwd=text-secret", link: "https://example.test/?token=url-secret", amount: 5 })));
+  expect(safe).toEqual({ note: "Bearer [REDACTED] pwd=[REDACTED]", link: "https://example.test/?token=%5BREDACTED%5D", amount: 5 });
+});

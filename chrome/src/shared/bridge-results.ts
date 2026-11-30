@@ -6,7 +6,7 @@ const RESULT_TEXT_BYTES = 200_000;
 /** 完整 JSON 配置按录制的结构规则遮盖，凭据为对象或数组时整个值一起隐藏。 */
 export function redactJsonText(text: string): string | undefined {
   if (!/^\s*[[{]/.test(text)) return undefined;
-  try { return JSON.stringify(redactJson(JSON.parse(text))); }
+  try { return JSON.stringify(clean(JSON.parse(text))); }
   catch { return undefined; }
 }
 
