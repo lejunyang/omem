@@ -11,6 +11,8 @@ updated: 2026-11-30
 
 从 `chrome/src/inject/actuator-view.ts` 读起。`chrome/e2e/bridge-config-command.ts` 与 `bridge-http.e2e.test.ts` 补带行号场景，核对实际 browser_read PNG 的敏感值区域、普通字段像素及整页恢复。验证记录见 `chrome/docs/changes/bridge/validation.md`。
 
+源码 `aff98f1c` 的完整扩展 e2e 连续三遍通过，每遍 35 文件、104 项，零失败、零跳过。宿主相关回归 19 文件、268 项及扩展 627 项单测通过；命令、耗时和像素核对结果见上述验证记录。
+
 ## 截图按实际渲染遮盖属性隐藏的配置（2026-11-30）
 
 正文继续过滤 hidden、aria-hidden 属性下的内容。截图单独按实际渲染建立遮盖视图，再复用完整 JSON 遮盖和节点映射。CSS 覆盖 hidden 或 aria-hidden 内容仍显示时，其中的凭据对象和数组也会在截图中隐藏。普通配置保持可见，截图后恢复原节点。
