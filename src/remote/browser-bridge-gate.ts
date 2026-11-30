@@ -39,7 +39,7 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   const ctx = job?.ctx ?? ownerContext(app);
   const url = new URL(redactUrl(req.url));
   const body = redactBody(req.body);
-  const masked = [...new Set([...(req.redactedBodyPaths ?? []), ...redactedBodyPaths(body, req.body)])];
+  const masked = redactedBodyPaths(body, req.body, req.redactedBodyPaths);
   url.hostname = url.hostname.replace(/\.$/, "");
   const finish = (d: Decision) => {
     audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
