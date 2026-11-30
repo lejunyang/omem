@@ -3,8 +3,17 @@ import type { BrowserResult } from "./bridge-protocol.ts";
 
 const RESULT_TEXT_BYTES = 200_000;
 
+/** 完整 JSON 配置按录制的结构规则遮盖，凭据为对象或数组时整个值一起隐藏。 */
+export function redactJsonText(text: string): string | undefined {
+  if (!/^\s*[[{]/.test(text)) return undefined;
+  try { return JSON.stringify(redactJson(JSON.parse(text))); }
+  catch { return undefined; }
+}
+
 /** 页面正文保留可读文字；沿用录制的键规则，遮盖嵌在文字中的结构和值。 */
 export function redactPageText(text: string): string {
+  const json = redactJsonText(text);
+  if (json !== undefined) return json;
   return text.replace(/https?:\/\/[^\s<>"']+/g, url => redactUrl(url))
     .replace(/\b(Bearer\s+)[\w.+/=-]+/gi, `$1${REDACTED}`)
     .replace(/((["']?)(\b[a-z][\w-]*)\2\s*[:=：]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&}\n]+)/gi,
