@@ -2,6 +2,7 @@ import type { App } from "../core/app.ts";
 import { one, withinTx } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 import { answerAsk, createAsk, getAsk } from "./asks.ts";
+import { routeCodeQuestion } from "./code-questions.ts";
 import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
 import { fieldsText } from "./ui-blocks.ts";
 import { createRun, runUser } from "./runs.ts";
@@ -90,7 +91,7 @@ export function checkSupervisorBasis(app: App, caller: string | null, target: st
 
 export function createWorkerAsk(app: App, input: Parameters<typeof createAsk>[1]) {
   const supervisor = longTaskForRun(app, input.runId);
-  if (!supervisor) return createAsk(app, input);
+  if (!supervisor) return routeCodeQuestion(app, input) ?? createAsk(app, input);
   if ((input.kind && input.kind !== "question") || (input.context?.handler && input.context.handler !== "review-escalation"))
     throw new HttpError(400, "只有工作者的问题和评审分歧可以交给助手跟进");
   return withinTx(app.db, () => {

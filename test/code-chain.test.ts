@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { codeChainFor, codeChainRounds, queueNextCodeRound, maxCodeRounds } from "../src/agents/code-chain.ts";
+import { codeChainFor, codeChainRounds, finishCodeAssistantTurn, followOwner, queueNextCodeRound, maxCodeRounds, trySettleCodeChain } from "../src/agents/code-chain.ts";
+import { answerAsk, createAsk, getAsk, listAsks, waitForAnswer } from "../src/agents/asks.ts";
+import { codeQuestionAnswers } from "../src/agents/code-questions.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { createRun, getRun, runUser, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns, runUser, setRunOutput } from "../src/agents/runs.ts";
 import { createUser } from "../src/core/users.ts";
+import { pendingView } from "../src/items/pending.ts";
 import { requestSplit } from "../src/agents/review-chain.ts";
 import { run } from "../src/core/db.ts";
 import { callTool } from "../src/agents/tools.ts";
@@ -115,4 +118,89 @@ describe("delegated coding chains", () => {
     expect(queueNextCodeRound(app, chain, "自动再试")).toBeNull();
   });
 
+  it("wakes only the originating assistant and returns its answer to the waiting coder", async () => {
+    const { app, code, ask, thread } = fixture();
+    codeChainFor(app, getRun(app, code.id));
+    const shown: string[] = [];
+    app.events.on("outlet-ask", a => shown.push(a.id));
+    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const asked = await callTool(coder, "ask_user", { question: "要保留旧入口吗？", wait_seconds: 0 });
+    expect(asked).toMatchObject({ isError: false, text: expect.stringContaining("已交给助手跟进") });
+    const id = asked.text.match(/ask\w+/)![0];
+    expect(getAsk(app, id)).toMatchObject({ status: "pending", shownAt: null, toName: "助手" });
+    expect(listAsks(app, { userId: "owner", status: "pending" })).toEqual([]);
+    expect((await pendingView(app, "owner")).asks).toEqual([]);
+    expect(shown).toEqual([]);
+    const [turn] = listRuns(app, { kind: "ask" }).filter(r => r.input.handoff);
+    expect(turn).toMatchObject({ parentId: ask.id, lane: thread.id, input: { handoff: { kind: "code-tasks", workId: code.id }, denyTools: expect.arrayContaining(["code_git_action"]) } });
+    const waiting = waitForAnswer(app, id, 1500);
+    const result = await callTool({ ...coder, runId: turn.id, role: "assistant" }, "settle_code_task", { run_id: code.id, action: "answer_question", ask_id: id, note: "保持现有入口。" });
+    expect(result).toMatchObject({ isError: false });
+    expect(await waiting).toMatchObject({ status: "answered", answer: "保持现有入口。", toName: "助手" });
+    expect((await callTool(coder, "wait_answer", { ask_id: id })).text).toContain("保持现有入口");
+  });
+
+  it("merges a queued work turn into the result with all unanswered questions, including a finished coder's ask", async () => {
+    const { app, code, ask } = fixture();
+    codeChainFor(app, getRun(app, code.id));
+    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const turns = () => listRuns(app, { kind: "ask" }).filter(r => r.input.handoff);
+    const first = await callTool(coder, "ask_user", { question: "退款是否兼容旧订单？", wait_seconds: 0 });
+    expect(turns()).toHaveLength(1);
+    const queued = turns()[0].id;
+    run(app.db, "update runs set status='done' where id=?", code.id);
+    const second = await callTool(coder, "ask_user", { question: "退款可否拆成两次？", wait_seconds: 0 });
+    expect(turns()).toHaveLength(1);
+    expect(trySettleCodeChain(app, code.id)).toBe(true);
+    expect(turns()).toMatchObject([{ id: queued, parentId: ask.id, input: { handoff: { kind: "code", runId: code.id } } }]);
+    const records = (turns()[0].input.messageIds as string[]).map(id => app.db.prepare("select text from messages where id=?").get(id)?.text);
+    expect(records).toEqual([expect.stringContaining("退款是否兼容旧订单？")]);
+    expect(records[0]).toContain("退款可否拆成两次？");
+    const id = first.text.match(/ask\w+/)![0];
+    expect(second.isError).toBe(false);
+    const result = await callTool({ ...coder, runId: queued, role: "assistant" }, "settle_code_task", { run_id: code.id, action: "answer_question", ask_id: id, note: "兼容旧订单。" });
+    expect(result.isError).toBe(false);
+    const next = queueNextCodeRound(app, codeChainFor(app, getRun(app, code.id))!, "继续退款", { manual: true })!;
+    expect(codeQuestionAnswers(app, code.id, next.run.id)).toContain("兼容旧订单。");
+  });
+
+  it("waits for the running handoff before handing off the terminal result", async () => {
+    const { app, code } = fixture();
+    codeChainFor(app, getRun(app, code.id));
+    const coder = { app, runId: code.id, role: "coder", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const turns = () => listRuns(app, { kind: "ask" }).filter(r => r.input.handoff);
+    await callTool(coder, "ask_user", { question: "保留原入口吗？", wait_seconds: 0 });
+    const [handoff] = turns();
+    run(app.db, "update runs set status='running' where id=?", handoff.id);
+    await callTool(coder, "ask_user", { question: "需要兼容旧订单吗？", wait_seconds: 0 });
+    run(app.db, "update runs set status='done' where id=?", code.id);
+    trySettleCodeChain(app, code.id);
+    expect(turns()).toHaveLength(1);
+    run(app.db, "update runs set status='done' where id=?", handoff.id);
+    finishCodeAssistantTurn(app, handoff);
+    expect(turns().filter(r => r.status === "queued")).toMatchObject([{ input: { handoff: { kind: "code", runId: code.id } } }]);
+  });
+
+  it("only the originating or report conversation can withdraw old questions or relay a rewritten one", async () => {
+    const { app, code } = fixture();
+    codeChainFor(app, getRun(app, code.id));
+    const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const unrelated = createThread(app, { spaceId: "personal", channel: "cli", userId: "owner" });
+    const caller = (conversationId: string) => ({ app, runId: createRun(app, { kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
+    const legacy = createAsk(app, { runId: code.id, question: "旧提问", context: { afterReply: true } });
+    expect((await callTool(caller(unrelated.id), "withdraw_ask", { ask_id: legacy.id })).isError).toBe(true);
+    expect(followOwner(app, code.id, other.id, "owner")).toBe(true);
+    const assistant = caller(other.id);
+    expect((await callTool(assistant, "withdraw_ask", { ask_id: legacy.id })).isError).toBe(false);
+    expect(getAsk(app, legacy.id).status).toBe("cancelled");
+    const asked = await callTool({ ...assistant, runId: code.id, role: "coder" }, "ask_user", { question: "内部冲突细节只给助手。", wait_seconds: 0 });
+    const id = asked.text.match(/ask\w+/)![0];
+    const relay = { run_id: code.id, action: "ask_owner", ask_id: id, note: "原需求没有定过。", question: "旧订单是否也按新规则计算退款？", options: ["一起改", "只改新订单"] };
+    expect((await callTool(assistant, "settle_code_task", relay)).isError).toBe(false);
+    expect((await callTool(assistant, "settle_code_task", relay)).isError).toBe(false);
+    const cards = listAsks(app, { userId: "owner", status: "pending" });
+    expect(cards).toMatchObject([{ handler: "code-question", conversationId: other.id, question: relay.question }]);
+    await answerAsk(app, cards[0].id, { choice: 1, by: "owner" });
+    expect(getAsk(app, id)).toMatchObject({ status: "answered", answer: "只改新订单" });
+  });
 });
