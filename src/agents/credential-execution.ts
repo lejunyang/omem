@@ -13,9 +13,10 @@ import { localAccount } from "./accounts.ts";
 import { commandLine, gatePaths } from "./command-gate.ts";
 import { confirmCredential } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, sharedHolders } from "./credential-access.ts";
-import { commandResource, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
+import { borrowedAiLogin, commandResource, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
-import { availableLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, usableCredential } from "./credentials.ts";
+import { availableLogin, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
+import { waitForCredential } from "./credential-wait.ts";
 import { launchRun } from "./egress-run.ts";
 import { decide, digest, operationWho } from "./operation-policy.ts";
 import { ownRun } from "./own-run.ts";
@@ -74,7 +75,7 @@ function commandEnv(owner: boolean, guarded: string) {
 type Ran = { execution: Execution; output: string; aborted: boolean };
 
 /**
- * Run one declared read-only command with `holder`'s login (the owner's machine login, or a member's
+ * Run one declared command with `holder`'s login (the owner's machine login, or a member's
  * account directory) in a throwaway directory. "unavailable": this machine cannot run it as that
  * holder (no sandbox); undefined: starting it failed.
  */
@@ -94,7 +95,9 @@ async function runWith(ctx: ToolContext & { runId: string }, entry: Entry, args:
     const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
       if (!eligible()) throw new Error("出借设置或运行已变化");
       const rule = decide(app, op, { ...operationWho(ctx), member: holder });
-      if (rule.action !== "allow" && rule.action !== "log") throw new Error("持有人的命令规则需要另行放行");
+      // The requester's own login: the command gate already decided this command for him, an approval included.
+      const approved = rule.action === "approve" && holder === (ctx.userId ?? OWNER);
+      if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
       if (event) {
         const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
         if (event.audited) audit(app, ctx.userId ?? OWNER, event.audited, method.kind, detail);
@@ -162,7 +165,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
     const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: "发起人的登录查不到，用本人的登录兜底" };
     audit(app, requester, "credentials.command", kind, detail);
     addRunEvent(app, runId, "status", { ...detail, text });
-    return { notice: text };
+    return { notice: text, ownerHome: true };
   }
   const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason: "发起人的登录查不到，用本人的登录兜底", text, audited: "credentials.command" });
   if (!ran || ran === "unavailable") return { execution: last, notice: `无法在${nameForOthers(app, OWNER)}的环境中执行此命令` };
@@ -175,6 +178,45 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
   if (url) inviteCredential(app, requester, method, "denied", { command: display, applyUrl: url, covered: false, ownerDenied: true, loggedIn: reason === "denied" });
   return { execution: ran.execution, notice: `${text}${nameForOthers(app, OWNER)}的${method.name}也没有这个资源的权限` +
     (url ? `；已把申请链接发给${name}，他用自己的${method.name}登录后去申请` : "，资源服务没有给申请链接") + "。把没查到的和要申请什么告诉对方。" };
+}
+
+const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" };
+
+/** A borrowed-AI run (borrowedAiLogin) without an executor whose requester has a usable login: the command runs with it, nothing else. */
+async function requesterExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, name = userName(app, requester);
+  const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && borrowedAiLogin(ctx) &&
+    usableCredential(app, requester, method.kind);
+  const ran = await runWith(ctx, entry, args, requester, eligible, runSignal, { reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
+    text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${display} 用${name}自己的${method.name}运行。`, audited: "credentials.command" });
+  if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
+  if (!ran) return { decision: "deny" as const, message: `无法用${name}自己的${method.name}运行这条命令` };
+  if (ran.aborted) return { execution: ran.execution };
+  const result: { reason?: string; applyUrl?: string | null; notice?: string } =
+    await credentialOutcome(app, requester, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
+  const reason = result.reason && OUTCOME_TEXT[result.reason];
+  const notice = reason ? reason + (result.applyUrl ? "，可前往 " + result.applyUrl : "") + "。" + (result.notice ?? "") : undefined;
+  return { execution: ran.execution, notice };
+}
+
+/**
+ * A borrowed-AI run whose requester has no usable login: as when his own run's command reports "not
+ * logged in" (credential-outcome.ts), omem starts his login and the conversation goes on once it works;
+ * a run without a conversation only reminds him (once a day). The command does not run.
+ */
+function askForLogin(ctx: ToolContext & { runId: string }, entry: Entry, display: string) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method } = entry, name = userName(app, requester);
+  if (credentialRefreshPending(requester, method, credentialHold(app, requester, method.kind)))
+    return `${name}的${method.name}正在自动续签，这条命令没有执行；不要让对方重新登录，稍后原样重试`;
+  const waits = canStartLogin(app, requester, method) && waitForCredential(app, requester, method.kind, runId, requester);
+  if (waits) {
+    startCredentialLogin(app, requester, method.kind, `运行 ${display} 要用你自己的${method.name}，你还没有在 omem 里授权${method.name}。`)
+      .catch(() => { /* Reported to them by the login itself. */ });
+    return `${name}没有可用的${method.name}登录，这条命令没有执行。已把登录链接发给${name}，授权完成后这段对话会自动接着做；` +
+      "不要自己发起登录，也不要为等授权设唤醒或轮询，先把这次没做成的告诉对方";
+  }
+  inviteCredential(app, requester, method, "none", { command: display, applyUrl: null, covered: false });
+  return `${name}没有可用的${method.name}登录，这条命令没有执行，已提醒${name}授权`;
 }
 
 /**
@@ -207,17 +249,40 @@ export async function memberExecution(ctx: ToolContext & { runId: string }, entr
   return { decision: "allow" as const, execution: ran.execution, notice };
 }
 
-/** Called only after the command gate allows the original argv in this run. Never called from an outcome report. */
+/**
+ * Called only after the command gate allows the original argv in this run. Never called from an outcome report.
+ * In a borrowed-AI run (borrowedAiLogin) it always answers with an execution, a deny, `executor` (the run's
+ * executor runs it as the requester) or `ownerHome` (the owner fallback lets the command run in the owner's
+ * environment the run already has); never leaves the command to run on whatever login the agent's environment holds.
+ */
 export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
   const parsed = credentialArgs(args);
   const readOnly = command.readOnly?.find(parsed.matches);
-  if (!readOnly) return;
-  const display = [command.name, ...(readOnly.subcommand ?? [])].join(" ");
-  if (ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);
-  if (ctx.commandHomeUser !== requester || usableCredential(app, requester, kind)) return;
+  const borrowed = borrowedAiLogin(ctx);
+  if (!readOnly && !borrowed) return;
+  const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : args.filter((x) => !x.startsWith("-")).slice(0, 2))].join(" ");
+  if (readOnly && ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);
+  if (borrowed && usableCredential(app, requester, kind)) {
+    // A sandboxed run streams it through the run's executor as the requester (command-executor.ts):
+    // his login, the run's workspace and stdin. Elsewhere omem runs it on his login in a throwaway directory.
+    if (executor && ctx.commandSandbox) return { executor: true as const };
+    return requesterExecution({ ...ctx, runId }, entry, args, display, live, runSignal);
+  }
+  const lent = readOnly && (ctx.commandHomeUser === requester || borrowed) && !usableCredential(app, requester, kind)
+    ? await lendExecution({ ...ctx, runId }, entry, args, parsed, display, live, runSignal) : undefined;
+  if (!borrowed || !live() || lent && ("decision" in lent || "execution" in lent && lent.execution)) return lent;
+  const notice = lent && "notice" in lent ? lent.notice : undefined;
+  return { decision: "deny" as const, message: [notice, askForLogin({ ...ctx, runId }, entry, display)].filter(Boolean).join("；") };
+}
+
+/** A read-only command of a requester without a usable login, on another holder's login (credentials.lending). */
+async function lendExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], parsed: ReturnType<typeof credentialArgs>,
+  display: string, live: () => boolean, runSignal: AbortSignal) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
+  const { method, command } = entry, { kind } = method;
   const resource = commandResource(command, args, parsed);
   if (!resource || !method.precheck) return;
   const denied = knownAccess(app, kind, resource, requester);
@@ -273,11 +338,11 @@ export function commandLoginNote(app: App, userId: string) {
     if (!startable.length) return "";
     return `- 命令行登录：${[...new Set(startable)].join("、")} 报没登录或登录过期时，omem 自己发起官方登录、把链接发给${userName(app, OWNER)}，授权后这段对话会自动接着做（输出里以 [omem] 开头的行会说明）。不要自己发起这些命令的登录，也不要为等授权设唤醒或轮询\n`;
   }
-  const names = [...new Set(credentialMethods().flatMap(m => m.provides.commands.filter(c => c.readOnly?.length).map(c => c.name)))];
+  const names = [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
   if (!names.length) return "";
   const who = userName(app, userId), owner = userName(app, OWNER);
   const fallback = app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
-    ? `${who}自己的登录查不到（没登录、过期、没权限）时，omem 会提醒他授权，并在同一条命令里改用${owner}的登录接着查`
-    : `${who}自己没有可用登录时，omem 按出借设置决定能不能借别人的`;
-  return `- 命令行登录：${names.join("、")} 用谁的登录由 omem 决定，直接运行即可；不要自己换 profile、配置文件或令牌，不要自己发起这些命令的登录，也不要为此让${who}去授权。${fallback}；输出里以 [omem] 开头的行会说明这次用了谁的登录、为什么\n`;
+    ? `只读命令在${who}自己的登录查不到（没登录、过期、没权限）时，omem 会提醒他授权，并在同一条命令里改用${owner}的登录接着查`
+    : `${who}自己没有可用登录时，只读命令由 omem 按出借设置决定能不能借别人的`;
+  return `- 命令行登录：${names.join("、")} 用谁的登录由 omem 决定，直接运行即可，和这一轮的 AI 用谁的登录无关；不要自己换 profile、配置文件或令牌，不要自己发起这些命令的登录，也不要为此让${who}去授权或接入 AI 账号。${fallback}；写操作等其余子命令只用${who}自己的登录，他没登录时 omem 把登录链接发给他、授权后接着做；输出里以 [omem] 开头的行会说明这次用了谁的登录、为什么\n`;
 }

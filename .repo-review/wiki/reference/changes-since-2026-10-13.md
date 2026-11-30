@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-11-30
 ---
 
+## 成员借用本人的 AI 登录时，命令仍用他自己的登录（2026-11-30）
+
+- **原来**：成员的一轮借用本人的 AI 登录（`commandHomeUser` 是本人、`userId` 是成员）时，凭据插件登记的命令一律被执行器以“命令的登录不跟着借”拒掉，只有登记为只读、且打开了“本人的登录兜底”的子命令能跑。成员自己登录了某个公司 CLI，提交、部署这类写命令照样跑不了，Agent 还会让他去接自己的 AI 账号。没隔离的这类运行里，命令则直接用本人环境里的登录。
+- **现在**：用哪份登录只看发起人。`borrowedAiLogin(ctx)`（`src/agents/credential-outcome.ts`）认出这类运行，命令拦截（`src/server/http.ts`）把插件登记的命令全部交给 `credentialExecution`，读写都算。他有可用登录时：沙箱运行照常经这一轮的执行器流式执行，`executionPermit` 以发起人身份放行（`asRequester`），`executorMounts` 用他的账号 HOME，登录变量取 `credentialMemberEnv`（不取本人的 AI 账号），工作区和 stdin 照旧，垫片回报的结局经 `/api/credentials/outcome` 记到他名下；没隔离的运行由 `requesterExecution` 经 `runWith` 在他的账号沙箱里跑（空工作目录、没有 stdin），结局（`credentialOutcome`）同样按他记。没有时：只读命令先按出借（`lendExecution`，从原函数拆出）和兜底处理，和他用自己的 AI 时一样；其余由 `askForLogin` 替他发起登录，对话等授权完接着做，没有对话的运行只提醒（`inviteCredential`），命令不执行。这类运行里没执行的命令一律拒绝，不再落到本人环境的登录上；兜底让命令在本人环境里跑的那一支用 `ownerHome` 标出。
+- **审批**：`runWith` 原来要求持有人的操作规则是放行，用发起人自己的登录时，命令拦截已经批准过的“需审批”也放行。
+- **拒绝说明**：执行器只会因为标准登录（git、npm、gh 等）和本人登记的受保护命令拒绝这类运行，说明改成“凭据插件登记的命令会改用发起人自己的登录运行，X 不是这类命令……请接入自己的 AI 账号”（`src/agents/command-executor.ts`）。成员运行的常驻说明（`commandLoginNote`）列出全部登记的命令，写明和这一轮的 AI 用谁的登录无关。
+- **测试**：`test/credential-execution.test.ts`（借用时已登录读写都用他的登录、审批后执行；未登录时不执行、不用本人登录、提醒授权或对话等待；兜底旧行为；新拒绝说明）、`test/command-executor.test.ts`（本人沙箱里的成员运行经执行器拿到他的 HOME、登录变量、工作区文件和 stdin，结局记他名下，没登录时拒绝）。
+
 ## 群里截图读得到了：只知道 key 的图片存成图片原件，复制到本轮能打开的地方（2026-11-30）
 
 - **存不成图片**：上下文里的图片没有采集名，`messageFile` 用 file_key（`img_v3_…`，没有扩展名）当文件名导入，`importFile` 认不出是图片、当二进制丢掉，只回“已下载到 …，omem 读不了它的正文”。现在名字没有扩展名时补上下载文件的扩展名。
