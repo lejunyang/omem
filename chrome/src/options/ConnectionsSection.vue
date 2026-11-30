@@ -13,6 +13,7 @@ import UiSelect from "../shared/ui/UiSelect.vue";
 import LoginPending from "../sidepanel/LoginPending.vue";
 import type { OmemContext } from "../sidepanel/use-omem";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
+import ConnectionDisclosure from "./ConnectionDisclosure.vue";
 
 // 管理页「omem 连接」（设计说明第 6 节）：连接列表（当前用哪条、重新登录、改名、删除）、默认发到的空间、添加连接
 // （本机 / 远程地址 / 配对的设备）。原来在侧边栏连接行下面展开，管理页做出来后搬到这里；侧边栏只留快速切换。
@@ -39,6 +40,8 @@ watch(
   { immediate: true }
 );
 
+/** 提交按钮上的字：披露里那句“点「…」表示同意”跟着它 */
+const submitLabel = computed(() => (kind.value === "peer" ? "添加" : "连接并登录"));
 const directConnections = computed(() => connections.value.filter((item) => item.kind !== "peer" && item.token));
 const kindOptions = computed(() => [
   { value: "local" as Kind, label: "本机" },
@@ -189,8 +192,10 @@ async function remove(id: string, label: string): Promise<void> {
         </label>
       </div>
       <UiNotice v-if="error" tone="danger" class="form-error">{{ error }}</UiNotice>
+      <!-- 商店要求的披露：连上以后会发什么，点按钮即同意（ConnectionDisclosure.vue）。这是扩展里唯一能新增连接的表单 -->
+      <ConnectionDisclosure :button="submitLabel" />
       <div>
-        <UiButton variant="primary" type="submit" :busy="busy">{{ busy ? "连接中…" : kind === "peer" ? "添加" : "连接并登录" }}</UiButton>
+        <UiButton variant="primary" type="submit" :busy="busy" data-testid="admin-connection-submit">{{ busy ? "连接中…" : submitLabel }}</UiButton>
       </div>
     </form>
   </section>

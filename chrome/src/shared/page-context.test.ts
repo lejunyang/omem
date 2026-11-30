@@ -46,7 +46,8 @@ describe("「这一页」的地址规范化", () => {
 });
 
 describe("该不该查", () => {
-  const base = { url: "https://shop.example.test/a", sidepanelOpen: true, connected: true };
+  // 同意之外的用例都按“已对所有网站同意”算；同意本身在最后一个用例
+  const base = { url: "https://shop.example.test/a", sidepanelOpen: true, connected: true, settings: { allowAll: true } };
   it("侧边栏开着、是网页、不是无痕、连上了才查", () => {
     expect(pageContextSkip(base)).toBeNull();
     expect(pageContextSkip({ ...base, sidepanelOpen: false })).toBe("closed");
@@ -57,13 +58,32 @@ describe("该不该查", () => {
   });
 
   it("开了“侧边栏关着也查”时侧边栏关着也查；排除的站点、搜索结果页不查（搜索页那一项可关）", () => {
-    expect(pageContextSkip({ ...base, sidepanelOpen: false, settings: { background: true } })).toBeNull();
-    expect(pageContextSkip({ ...base, settings: { excluded: ["*.example.test"] } })).toBe("excluded");
+    expect(pageContextSkip({ ...base, sidepanelOpen: false, settings: { background: true, allowAll: true } })).toBeNull();
+    expect(pageContextSkip({ ...base, settings: { excluded: ["*.example.test"], allowAll: true } })).toBe("excluded");
     const search = { ...base, url: "https://www.google.com/search?q=refund" };
     expect(pageContextSkip(search)).toBe("search");
-    expect(pageContextSkip({ ...search, settings: { skipSearch: false } })).toBeNull();
+    expect(pageContextSkip({ ...search, settings: { skipSearch: false, allowAll: true } })).toBeNull();
     // 排除的站点先于没连上：没连上时也不让地址出现在“要查的”里
     expect(pageContextSkip({ ...base, connected: false, settings: { excluded: ["shop.example.test"] } })).toBe("excluded");
+  });
+
+  it("没同意过的站点不查（consent）：放在原有原因之后，排除赢过同意，侧边栏关着也查同样要同意", () => {
+    const fresh = { url: "https://shop.example.test/a", sidepanelOpen: true, connected: true };
+    expect(pageContextSkip(fresh)).toBe("consent");
+    expect(pageContextSkip({ ...fresh, settings: { allowed: ["shop.example.test"] } })).toBeNull();
+    expect(pageContextSkip({ ...fresh, settings: { allowed: ["*.example.test"] } })).toBeNull();
+    expect(pageContextSkip({ ...fresh, settings: { allowed: ["other.example.test"] } })).toBe("consent");
+    // 原有的原因在前：没连上、搜索页、无痕、不是网页时不问
+    expect(pageContextSkip({ ...fresh, connected: false })).toBe("offline");
+    expect(pageContextSkip({ ...fresh, url: "https://www.bing.com/search?q=a" })).toBe("search");
+    expect(pageContextSkip({ ...fresh, incognito: true })).toBe("incognito");
+    expect(pageContextSkip({ ...fresh, url: "chrome://newtab" })).toBe("not-web");
+    // 排除永远赢过同意
+    expect(pageContextSkip({ ...fresh, settings: { allowAll: true, excluded: ["shop.example.test"] } })).toBe("excluded");
+    expect(pageContextSkip({ ...fresh, settings: { allowed: ["shop.example.test"], excluded: ["shop.example.test"] } })).toBe("excluded");
+    // 侧边栏关着也查：没同意的站点同样不查
+    expect(pageContextSkip({ ...fresh, sidepanelOpen: false, settings: { background: true } })).toBe("consent");
+    expect(pageContextSkip({ ...fresh, sidepanelOpen: false, settings: { background: true, allowed: ["shop.example.test"] } })).toBeNull();
   });
 
   it("认得几家搜索引擎的结果页，首页和别的页不算", () => {

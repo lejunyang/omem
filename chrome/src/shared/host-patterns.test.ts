@@ -80,15 +80,18 @@ describe("「这一页」的设置（omem.here.settings）", () => {
   });
 
   it("缺的项和类型不对的项用默认值；排除名单认数字键对象", () => {
-    expect(normalizeHereSettings({ background: true })).toEqual({ background: true, excluded: [], skipSearch: true });
-    expect(normalizeHereSettings({ background: "yes", skipSearch: false, excluded: { "0": "*.Example.test", "1": "bad/path" } })).toEqual({ background: false, excluded: ["*.example.test"], skipSearch: false });
+    expect(normalizeHereSettings({ background: true })).toEqual({ background: true, excluded: [], skipSearch: true, allowAll: false, allowed: [] });
+    expect(normalizeHereSettings({ background: "yes", skipSearch: false, excluded: { "0": "*.Example.test", "1": "bad/path" } })).toEqual({ background: false, excluded: ["*.example.test"], skipSearch: false, allowAll: false, allowed: [] });
+    // 同意的两项：allowAll 只认布尔，allowed 和排除名单同一个 normalizer（认数字键对象、丢掉不合格的、去重）
+    expect(normalizeHereSettings({ allowAll: "true", allowed: { "0": "Shop.Example.com", "1": "https://x.test", "2": "shop.example.com" } })).toMatchObject({ allowAll: false, allowed: ["shop.example.com"] });
+    expect(normalizeHereSettings({ allowAll: true, allowed: ["127.0.0.1:5173"] })).toMatchObject({ allowAll: true, allowed: ["127.0.0.1:5173"] });
     expect(normalizeHereSettings([])).toEqual(DEFAULT_HERE_SETTINGS);
   });
 
   it("整份写入：只改一项时别的项保持", async () => {
-    const area = memoryArea({ [HERE_SETTINGS_STORAGE_KEY]: { background: false, excluded: ["*.example.test"], skipSearch: false } });
+    const area = memoryArea({ [HERE_SETTINGS_STORAGE_KEY]: { background: false, excluded: ["*.example.test"], skipSearch: false, allowed: ["shop.example.com"] } });
     const settings = await loadHereSettings(area, {});
     await saveHereSettings(area, { ...settings, background: true }, {});
-    expect(area.data[HERE_SETTINGS_STORAGE_KEY]).toEqual({ background: true, excluded: ["*.example.test"], skipSearch: false });
+    expect(area.data[HERE_SETTINGS_STORAGE_KEY]).toEqual({ background: true, excluded: ["*.example.test"], skipSearch: false, allowAll: false, allowed: ["shop.example.com"] });
   });
 });

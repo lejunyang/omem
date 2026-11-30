@@ -90,7 +90,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
 - **连接行**：点连接名弹出快速切换（几条连接和「管理连接」）；连接的添加、登录、改名、删除在管理页。还没有连接时点它直接打开管理页。
 - **停在哪一页**：记住上次停的那一页（`chrome.storage.local` 的 `omem.sidepanel.view`）；正在录制时打开先显示「录制」；从页面工具条打开时显示「选择」。
-- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
+- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；没同意过的站点也不查，「这一页」那一条换成询问（「这个站点可以」「所有网站都可以」「这个站点不查」，`src/sidepanel/HereConsent.vue`），排除赢过同意；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
 - **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、图标、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。导航是六格等分（图标在上、字在下），不到六页时按六格的宽度靠左排；不要放点不开的占位页。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
 
 ## 界面组件和截图检查
@@ -129,7 +129,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 | --- | --- |
 | omem 连接 | 连接列表（用这条、重新登录、改名、删除）、默认发到的空间、添加连接（本机 / 远程地址 / 配对的设备） |
 | 允许助手使用的站点 | 主机模式名单（`*.example.test`、`localhost:5173`，不收协议和路径），`chrome.storage.local` 的 `omem.assistant.sites`。通道、执行器和请求判定共用硬闸；名单为空时不登记、不轮询 |
-| 这一页、诊断和盯住 | 「这一页」侧边栏关着也查、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个）；侧边栏关着时也显示盯住的标记（`omem.watch.overlay`） |
+| 这一页、诊断和盯住 | 「这一页」侧边栏关着也查、所有网站都查、同意过的站点、搜索结果页不查、排除的站点（`omem.here.settings`）；诊断的 console 采集（`omem.diagnostic.console`，和诊断页里的开关同一个）；侧边栏关着时也显示盯住的标记（`omem.watch.overlay`） |
 | Mock 集 | 本人能读到的集（omem 上的、只在这台浏览器的），本地集“存到 omem”（选空间）、导出 JSON、删除；导入 JSON 先校验，过了建成本地集。后台 `omem-mock:library`（`src/background/mock-library-service.ts`） |
 | 其他 | 录制时网页上的控制条和红框（`omem.record.overlay`）、CDP 增强开关、快捷键（只读，去 `chrome://extensions/shortcuts` 改）、版本 |
 
