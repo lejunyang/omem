@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { withAgentPath } from "../core/tools.ts";
+import { keyedHome } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { listAgentSpecs } from "./specs.ts";
@@ -102,6 +103,10 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const masked = [...new Set([...login, ...declared])].filter(path => !grant.includes(path));
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
+  // A keyed Codex / Claude Code points its config directory into the data directory, which the
+  // sandbox hides: opened writable as the backend's state, like the run's own scratch folder.
+  const keyed = profile && keyedHome(profile);
+  if (keyed) { mkdirSync(keyed.dir, { recursive: true }); checked.writable.push(canonical(keyed.dir)); }
   for (const file of existing) {
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }

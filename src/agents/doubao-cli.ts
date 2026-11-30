@@ -133,14 +133,32 @@ export function doubaoFeatures(profile: Pick<AgentProfile, "command" | "args" | 
 }
 
 /**
+ * The shell between omem and the CLI: `cat` copies omem's messages into a named pipe the CLI reads.
+ * A plain `cat | doubao` outlives the CLI: `cat` waits on omem's stdin and holds its stdout, so a
+ * CLI that quits at start (a busy runtime lock) looked like one that was still starting. Here the
+ * shell exits with the CLI's code and stops `cat`; a stop of the process group stops all three.
+ */
+export const DOUBAO_STDIN_SHELL = [
+  'd=$(mktemp -d) && mkfifo "$d/in" || exit 1',
+  "exec 3<&0",
+  'cat <&3 >"$d/in" 3<&- &',
+  "c=$!",
+  `trap 'kill "$c" 2>/dev/null; rm -rf "$d"; exit 143' TERM INT HUP`,
+  '"$0" "$@" <"$d/in" 3<&-',
+  "s=$?",
+  'kill "$c" 2>/dev/null; rm -rf "$d"',
+  "exit $s",
+].join("\n");
+
+/**
  * The profile as an ACP agent (`doubao acp serve`); same id, account and settings. The CLI takes only
  * a terminal, pipe or regular file as stdin, and Node's stdio pipes are sockets on Linux and macOS:
- * there `cat` hands it the messages through a real pipe (the process group is stopped as one).
+ * there it reads them through a named pipe (DOUBAO_STDIN_SHELL).
  */
 export function doubaoAcpProfile(profile: AgentProfile, platform = process.platform): AgentProfile {
   const args = [...profile.args, "acp", "serve"], exe = doubaoExecutable(profile);
   if (platform === "win32") return { ...profile, transport: "acp", command: exe, args };
-  return { ...profile, transport: "acp", command: "/bin/sh", args: ["-c", 'cat | "$0" "$@"', exe, ...args] };
+  return { ...profile, transport: "acp", command: "/bin/sh", args: ["-c", DOUBAO_STDIN_SHELL, exe, ...args] };
 }
 
 /**

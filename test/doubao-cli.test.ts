@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DOUBAO_ACP_NOTE, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
+import { DOUBAO_ACP_NOTE, DOUBAO_STDIN_SHELL, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
 import { runBackend } from "../src/agents/dispatch.ts";
@@ -382,5 +382,33 @@ describe("doubao cli", () => {
 
   it("probes models and each model's effort levels from argument errors", async () => {
     expect(await probeDoubaoCli(fake)).toEqual({ models: ["Auto", "Pro 1"], effortsByModel: { Auto: ["low", "medium", "high"], "Pro 1": ["low", "medium", "high", "xhigh", "max"] } });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the shell between omem and the Doubao CLI", () => {
+  const shell = async (script: string, feed?: string) => {
+    const { spawn } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "doubao-shell-"));
+    const exe = join(dir, "cli.sh");
+    writeFileSync(exe, script, { mode: 0o755 });
+    const child = spawn("/bin/sh", ["-c", DOUBAO_STDIN_SHELL, exe], { stdio: ["pipe", "pipe", "pipe"], detached: true });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    if (feed) child.stdin.write(feed);
+    const code = await new Promise<number | null>((done) => {
+      const t = setTimeout(() => { process.kill(-child.pid!, "SIGKILL"); done(-1); }, 5000);
+      child.once("exit", (c) => { clearTimeout(t); done(c); });
+    });
+    rmSync(dir, { recursive: true, force: true });
+    return { code, out };
+  };
+
+  it("exits with the CLI's code when the CLI quits at start, while omem still holds stdin open", async () => {
+    expect(await shell("#!/bin/sh\n[ -p /dev/stdin ] && echo pipe >&2\necho busy >&2\nexit 7\n")).toEqual({ code: 7, out: "pipe\nbusy\n" });
+  });
+
+  it("hands the CLI omem's messages through a pipe", async () => {
+    expect(await shell("#!/bin/sh\nread -r l; echo \"got $l\"\n", "hello\n")).toEqual({ code: 0, out: "got hello\n" });
   });
 });
