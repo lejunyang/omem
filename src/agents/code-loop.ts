@@ -580,6 +580,7 @@ export function advanceWork(app: App, rootId: string, opts: { owner?: boolean } 
   const last = lastRound(app, rootId);
   const rounds = app.db.prepare("select output from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?)").all(rootId, rootId) as { output: string }[];
   if (rounds.some((r) => { const o = JSON.parse(r.output); return o.appliedAt || o.discardedAt; })) throw new HttpError(409, "这次交办已经确认或丢弃了，新的要求请重新交办");
+  if (last.output.verdict === "sync-conflict" && last.output.syncConflict) return null;
   if (opts.owner) renewBudget(app, rootId, roundOf(last));
   const busy = ["queued", "running"].includes(last.status) || !!one(app.db, "select 1 from runs where kind = 'review' and status in ('queued', 'running') and json_extract(input, '$.codeRunId') = ?", last.id);
   if (busy) return null;

@@ -28,7 +28,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 主助手的 MCP 对话含本人浏览器的站点边界及等待审批后结果的说明。
   "assistant": ["agent", 19865, 18854, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
-  "ingest": ["ingest", 10465, 10374, 4884, 4884],
+  // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
+  "ingest": ["ingest", 10584, 10493, 5003, 5003],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   "archivist": ["archive", 4914, 4914, 2726, 2726],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
@@ -48,7 +49,7 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "tutor": ["tutor", 4513, 4513, 1954, 1954],
   "brief": ["brief", 8079, 7883, 3732, 3732],
   "curator": ["curate", 5597, 5506, 1821, 1821],
-  "triager": ["triage", 4935, 5040, 2511, 2511],
+  "triager": ["triage", 5476, 5581, 3074, 3074],
   "distiller": ["digest", 8292, 8397, 3484, 3484],
   "summarizer": ["thread-summary", 2851, 2851, 1851, 1851],
   "memory-reviewer": ["memory-review", 5097, 5097, 2538, 2538],

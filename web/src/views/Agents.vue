@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { modelLabel } from "../lib/model-names";
 import { hasCap, hasPerm } from "../lib/caps";
 import { fullAccessHint } from "../lib/probes";
 import { computed, onMounted, ref, watch } from "vue";
@@ -821,7 +822,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
       <div v-else-if="tab === 'agents' && selectedRole" class="page">
         <header class="dh row"><h2 class="mono">{{ selectedRole.name }}</h2><span class="badge">内置</span></header>
         <p>{{ selectedRole.description }}</p>
-        <p class="muted small">默认 AI · {{ [roleAi.agent || "跟随全局", roleAi.model, roleAi.effort].filter(Boolean).join(" · ") }}</p>
+        <p class="muted small">默认 AI · {{ [roleAi.agent || "跟随全局", modelLabel(roleAi.model), roleAi.effort].filter(Boolean).join(" · ") }}</p>
       </div>
 
       <!-- skill group -->

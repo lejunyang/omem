@@ -4,7 +4,7 @@ import { getThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
-import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { actingAs, endActing, setActing } from "./acting.ts";
 import { HttpError, now } from "../core/util.ts";
 import type { Rule } from "./types.ts";
@@ -87,7 +87,7 @@ function ask(app: App, rule: Rule, userId: string, privately = false) {
     conversationId: privately ? null : askIn(app, rule),
     userId,
     question: [
-      `${userName(app, OWNER)}的规则「${rule.name}」想在运行时用你的身份做事：${rule.description}`,
+      `${nameForOthers(app, OWNER)}的规则「${rule.name}」想在运行时用你的身份做事：${rule.description}`,
       task ? `要做的：${task.slice(0, 500)}` : "",
       "同意后，这条规则的助手轮到你时，会用你的登录运行插件登记过的命令（比如研发平台的命令行）、用你的飞书连接读写。你自己的飞书文件可直接写，其他文件和任务由机器人私聊请你批准。助手用机器人发消息。以你的身份写入会留下审计和运行记录。你随时可以在 omem 的“账号”页撤回。",
     ].filter(Boolean).join("\n\n"),

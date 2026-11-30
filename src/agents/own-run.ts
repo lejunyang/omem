@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { withAgentPath } from "../core/tools.ts";
+import { keyedHome } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { listAgentSpecs } from "./specs.ts";
@@ -29,7 +30,10 @@ function backendState(profile: AgentProfile | undefined, profiles: AgentProfile[
   const account = profile?.account ?? (layout ? accountCatalog(profiles).find(e => e.id === layout)?.account : undefined);
   const owned = entry?.statePaths || history ? [] : account?.owns ?? [];
   const paths = [...(entry?.statePaths ?? owned.filter(p => account?.dirs?.includes(p)).map(p => join("~", p))), ...(entry?.skills ? [entry.skills.write] : [])];
-  if (history) paths.push((history.env && env[history.env]) || history.root);
+  // A keyed Codex's history is its config directory in the data directory: planRun opens that one itself.
+  const keyed = profile && keyedHome(profile);
+  const historyDir = history?.env && env[history.env];
+  if (history) paths.push(historyDir && !(keyed && resolve(historyDir) === resolve(keyed.dir)) ? historyDir : history.root);
   const optional = [...(entry?.stateFiles ?? []), ...owned.filter(p => !account?.dirs?.includes(p)).map(p => join("~", p))];
   const dirs = [...new Set(paths.map(path => expandPath(path, env)))];
   const files = optional.map(path => expandPath(path, env));
@@ -102,13 +106,19 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const masked = [...new Set([...login, ...declared])].filter(path => !grant.includes(path));
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
+  // A keyed Codex / Claude Code points its config directory into the data directory, which the
+  // sandbox hides: opened writable as the backend's state, like the run's own scratch folder.
+  const keyed = profile && keyedHome(profile);
+  if (keyed) { mkdirSync(keyed.dir, { recursive: true }); checked.writable.push(canonical(keyed.dir)); }
   for (const file of existing) {
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   const machineSkills = (context.userId ?? runUser(app, runId ?? null)) === "owner" && !context.restricted
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
+  // A member account's install mount (the Doubao CLI's app folder) lies in the backend's own state
+  // here, which it writes (its runtime lock): only the executable's folder stays read-only (ownMounts).
   const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)),
-    ...mounts.map(p => expandPath(p))].map(canonical);
+    ...mounts.map(p => canonical(expandPath(p))).filter(p => !checked.writable.some(dir => under(p, dir)))].map(canonical);
   const isolatedNetwork = !!profile && egressRequested(app.config, profile, true);
   const dependencies = join(omemInstallDir(), "node_modules");
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));

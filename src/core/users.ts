@@ -337,9 +337,18 @@ export function userName(app: App, userId: string | null | undefined) {
   if (!userId || userId === OWNER) return "本人";
   return findUser(app, userId)?.name ?? userId;
 }
-/** A person as someone else reads the name: the owner by their own name (“本人” is the owner's word for themselves), else “主人”. */
+/**
+ * A person as someone else reads the name: the owner by their own name (“本人” is the owner's word for
+ * themselves). An owner who never set one in omem goes by the name of their Feishu login, else “主人”.
+ */
 export function nameForOthers(app: App, userId: string | null | undefined) {
   if (userId && userId !== OWNER) return userName(app, userId);
   const n = findUser(app, OWNER)?.name?.trim();
-  return n && n !== "本人" ? n : "主人";
+  if (n && n !== "本人") return n;
+  return one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'")?.value || "主人";
+}
+/** The owner's name as their lark-cli login knows it (channels/lark-auth.ts, at start): `nameForOthers` falls back to it. */
+export function noteOwnerLarkName(app: App, name: string | null | undefined) {
+  const n = name?.trim();
+  if (n) run(app.db, "insert into kv(key,value) values('owner_lark_name', ?) on conflict(key) do update set value = excluded.value", n.slice(0, 80));
 }

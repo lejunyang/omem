@@ -111,6 +111,144 @@ HTTP 字段规则读取包含遮盖字段的父对象时，按信息缺失转单
 
 从 `chrome/src/inject/request-id.ts`、`hook-gate.ts`、`gate-bridge.ts` 和 `chrome/src/background/bridge-gate.ts`、`actuator-service.ts` 读起。`chrome/e2e/bridge-http.e2e.test.ts` 用非回环 HTTP 测试页覆盖规则拒绝及登记前内部错误；执行器单测覆盖写请求失败不记点击成功。
 
+## 关注程度对着“这个空间收什么”定；存量整理不再一次只跑一批（2026-11-30）
+
+- **原来**：当天早些时候给“忽略”加的一类写的是“和本人不相干的别人的私事”，例子和措辞都按工作场景写（“以后工作里不会去查它”）。omem 也用在学习和生活上，一个空间收什么各不相同。存量整理（`digest`、`triage`）在 `runs.ts` 里固定一个槽，十个空间的分级任务只能一批一批排着跑，模型的并发名额和角色的其他后端都用不上。
+- **判断标准**：`roles/triager.md` 的四档改成对着“这个空间收什么、本人拿它做什么”定，同一份材料在不同空间可以不同档。依据的顺序：任务里的“本人要的”、“本人在这个空间定过的档”、环境里的空间说明（SPACE.md 的范围）和本人的偏好，都没有时看空间名字、类型和已有材料。流水账式的记录留不留看本人对这个空间怎么说，没说过不自己定成忽略。`roles/ingest.md`、`roles/distiller.md`、`set_source_attention` 的描述和 `skills/omem/references/sources.md` 同步成“这个空间不收的”。
+- **本人定过的档当例子**：`ownerChoices`（`src/agents/digest.ts`）列出本人在这个空间亲手定的原件（每档最近 8 份）、本人定的目录档和本人否定过的 Agent 目录档（最近 12 个），写进分级任务的“本人在这个空间定过的档”。Agent 定的不算例子。
+- **并发**：`bulkSlots(app)` = 后台并发数的三分之一、至少 1 个，替换原来的常量 `BULK_SLOTS = 1`。存量整理仍是单独一类，不占后台槽；每批用哪个账号由 `capacity.ts` 的模型槽决定（角色默认的满了用 `roleModels` 里配的其他后端）。各任务每批结束才排下一批，所以几个空间自然轮着跑。
+- **测试**：`test/attention.test.ts`（`ownerChoices`、`broughtBy`）、`test/run-bulk-share.test.ts`（并发 6 时同时两批）、`test/prompt-budget.test.ts` 的 triager / ingest 基准按实测更新。
+
+## 原件目录树收起零散文档和已忽略的；“忽略”包括和本人不相干的（2026-11-30）
+
+- **原来**：采集不看内容，定级靠新材料整理（`ingest`）和手动发起的分级任务（`triager`），两处的“忽略”都只写了“没有信息量的”（空模板、刷屏通知）。别人的二手转让帖、接龙这类写得很完整但和本人不相干的文档一直留在“一般”。目录树里每个知识库是一个顶层目录，别人分享的单篇文档各占一个（常驻服务器的个人空间顶层 303 个节点，288 个是知识库，其中 181 个只有一篇）；忽略的原件仍留在原目录。
+- **判断标准**：`roles/triager.md`、`roles/ingest.md`、`roles/distiller.md` 和 `set_source_attention` 的描述里，忽略分两类：没有信息量的；和本人不相干的别人的私事和个人记录。看讲的是谁的事、本人有没有份，不看写得认不认真；别的团队的业务资料是“仅检索”。本人自己写的、点名本人的不忽略。
+- **旁证**：`broughtBy`（`src/agents/digest.ts`）按 `meta.parentUrl` 给出“跟着《…》里的链接带进来的”，写进分级、精读和新材料整理任务里每份材料的那一行。
+- **目录树折叠**：`treeChildren` 的 `fold`（只有 `GET /api/sources/tree?fold=1` 用，Agent 的 `list_sources` 不变）。没有级别和关键词筛选时，忽略的原件不计入各节点，只剩忽略原件的节点不显示，返回里多 `ignored`；总数仍含忽略的。顶层的知识库节点若只显示一篇文档、往下是一条没有旁支的链，收进虚拟节点 `~loose`（“零散的知识库文档”，不是目录节点，不能设档），里面直接列那篇文档的节点（键不变，`from` 是知识库名）；这样的知识库少于 3 个时不收，知识库或途中节点设过档、指定过空间（`wiki_node_homes`）的保留原目录。
+- **网页**：`SourceTree.vue` 请求都带 `fold=1`；根上有 `ignored` 时在最下面加“已忽略”，它下面是同一棵树按 `level=ignore` 读的结果，键加 `~ig~` 前缀（`locate` 负责还原）；“零散的知识库文档”“已忽略”“仓库”这三个收纳目录没有设档菜单。
+- **测试**：`test/source-catalog.test.ts`（折叠前后顶层、`~loose` 的内容、忽略计数、设过档的知识库保留、关键词筛选时忽略的照常出现）。
+
+## 同一个会话里每个人有自己的 Agent 会话（2026-11-30）
+
+- **原来**：一个会话只有一个后端 Agent 会话（`conversations.agent_session` 等列），会话键里带发起人和账号，换人说话就对不上。群里 A、B、A 轮流问时每次换人都新开会话，只带摘要和最近 12 条消息，A 原来的会话被覆盖丢掉；成员每次换人还重新选 AI（`otherSender`），后端跟着来回换。
+- **现在**：新表 `conversation_sessions`（迁移追加在 `src/core/db.ts` 末尾），会话 × 人一条：会话键、后端会话 id、工作目录、轮数、`state`（上次给的场景、焦点、这个人这一轮所在的空间、上一轮最后一条消息时间）、最近使用时间。人是本人、成员 id，或 `guest:<飞书 id>`（几个同事一起、认不出是谁时不留会话）。`threadTurn`（`src/agents/sessions.ts`）只找自己那条：键、工作目录相同、没满 `maxTurns`、空间没变才恢复；满轮数、换了 AI 或账号时新开并删掉自己的旧会话。会话的 `agent_*` 列是最近使用那条的副本（`/status`、拉取和旧代码照旧读）；只有这几列的旧会话第一次读时按会话键认人（`personOfKey`）补成一条。
+- **中间的话**：接着自己的会话（在线或恢复）前，若上一轮之后有别人说过话，提示词前加“你上一轮之后会话里的其他消息”（`sinceLastTurn`）：从第一条别人的消息开始，含对他们的回复，最多 16 条、8000 字，更早的提示用 `read_conversation`。没人插话时不加。
+- **AI 跟人走**：重新选 AI 的条件从“没有会话或换了发起人”改成“这个人没有能接着用的会话、满轮数、或这一轮类型变了”；选中的照旧记在 `memberAuto[人]` / `auto`。换成别的时写状态“X 在本会话用的 AI 从 A 换成 B（原因，重新选择）”；规则不允许原来的 AI 时写“这一轮不能用（原因），改用 …”。额度、限流、故障时的换用仍由原来的回退链处理并写状态。
+- **上限与清理**：每个会话最多 3 人（`MAX_PEOPLE`），保存时把最久没用的挤出去，并立即删除它的后端会话（`retireSession`）。`resetAgentSession`（`/compact`、`/space`、`/link`）和 `updateThread({ agentSession: null })` 清空所有人的条目；删除会话（`DELETE /api/conversations/:id`）删掉条目；停用或删除的成员在读取时和清理循环里（`pruneUnusableSessions`）去掉。清理循环原来只保留被 `conversations.agent_session` 引用的对话会话，现在也保留被任何条目引用的，其余交给后端删除。拉取覆盖数据库时（`src/core/pull.ts` 的 `localize`）清空这张表，它不随拉取同步。在线进程每个会话仍只有一个（`Live.person`），换人时释放，记住的“已经给过的记忆和技能”也按人分开。
+- **测试**：`test/person-sessions.test.ts`（假 ACP：A、B、A 恢复 A 的会话并带上 B 的问答、没人插话不加；本人和成员的键与会话互不串；第 4 人挤掉最久没用的并删除其后端会话、他再来时冷启动；停用的成员被去掉并由清理循环删除；`/compact` 清空所有人、清理循环删除；旧会话按键认人后恢复）；`test/threads.test.ts` 不变通过。
+
+## 凭据插件可以在调用时判定只读，兜底不再只认事先列出的子命令（2026-11-30）
+
+- **原来**：成员没有可用登录、靠“本人的登录兜底”或出借跑命令时，只认插件 `readOnly` 里事先列出的子命令（每条命令最多 256 条）。按方法名判断的通用 RPC、一条 SQL、上千个查询子命令都列不进去，成员在这些查询上一律被拒。
+- **现在**：`CredentialCommand` 多了可选的 `readOnlyCall(call, ctx)`（`packages/plugin-sdk/credential.ts`，登记校验在 `src/agents/credential-registry.ts`）。`credentialExecution` 没命中 `readOnly` 时问它一次（`readOnlyCredentialCall`，`src/agents/credentials.ts`）：上下文用本人的（借出去的是本人的登录，成员自己的插件设置不参与），3 秒超时，出错或不是 true 都算否；true 等同命中 `readOnly`，走兜底和出借，不参与资源预检。本人自己的运行不问。
+- **测试**：`test/credential-execution.test.ts`（判定为只读时走兜底、上下文是本人的、判否和出错都不借）。
+
+## 对话里 CLI 后端起不来时换下一个；豆包 CLI 在本人沙箱里能拿到运行锁（2026-11-30）
+
+- **对话不换后端**：对话的第一个后端不是 ACP（豆包 CLI、claude-cli、codex-cli）时，`threadTurn` 只在额度、排队和沙箱起不来时换下一个，进程启动即退出、连接断开这类故障直接让这一轮失败，后备清单形同虚设（例：豆包 CLI 报“无法开始运行”，一轮 5 秒就失败）。现在和 ACP 一样：`isRetryableAgentError` 或 `isBackendDown` 时记下故障（`noteBreakdown`）换下一个，状态写“<后端> 出错（原因），改用 …”；这一次已经写过东西时，把写过的告诉接手的后端（`partialAttemptNote`）。豆包自己报的“Local wait timed out … Remote task completion is not confirmed”不算故障，仍让这一轮失败（远端可能还在做，换后端可能做两遍）。
+- **豆包 CLI 在沙箱里起不来**：豆包 CLI 每次启动都要写 `doubao_cli/app/runtime.lock`。本人沙箱把成员账号用的安装挂载（`account.mounts`，即整个 `doubao_cli/app`）当运行时只读挂上，盖住了可写的状态目录，锁打不开（`file_error=-5`），沙箱里的豆包运行从没成功过。现在落在后端可写状态目录里的这类挂载不再只读，可执行文件所在的 `app/current` 仍只读（`ownMounts` 按 `installRoot` 处理）。
+- **测试**：`test/choose-ai.test.ts`（对话的 CLI 后端启动即退出时改用后备）、`test/own-run.test.ts`（沙箱里 `doubao_cli/app` 可写、`app/current` 只读）。
+
+## 成员 AI 顺序用完后改用本人的其他 AI；失败原因不再贴到群里（2026-11-30）
+
+- **顺序用完就失败**：`selectMemberRunAccount` 按 `agents.members.order` 逐项试，都不行就抛错，本人另有额度充足的 AI（不在顺序里）也不用。现在顺序用完后，按这一轮的 failover 列表（`failoverProfiles`，含这一轮原本的 AI）再试，借本人登录仍要额度已知且充足；都不行才失败。运行状态写明改用了哪个。
+- **失败原因贴到群里**：`answerFromChannel` 把 `处理失败：<错误>` 原样发回会话，错误里是选账号的过程（谁没登录、本人哪个模型额度用完）。现在只有本人在自己读的会话里才看原文；群里或成员看到一句“这次没处理成，已经告诉…”，原因带运行 id 私下通知本人（`failureReply`）。
+- **测试**：`test/member-ai.test.ts`（顺序用完改用本人的 AI，全无空位才失败）、`test/channel-failure.test.ts`。
+
+## 成员借用本人的 AI 登录时，命令仍用他自己的登录（2026-11-30）
+
+- **原来**：成员的一轮借用本人的 AI 登录（`commandHomeUser` 是本人、`userId` 是成员）时，凭据插件登记的命令一律被执行器以“命令的登录不跟着借”拒掉，只有登记为只读、且打开了“本人的登录兜底”的子命令能跑。成员自己登录了某个公司 CLI，提交、部署这类写命令照样跑不了，Agent 还会让他去接自己的 AI 账号。没隔离的这类运行里，命令则直接用本人环境里的登录。
+- **现在**：用哪份登录只看发起人。`borrowedAiLogin(ctx)`（`src/agents/credential-outcome.ts`）认出这类运行，命令拦截（`src/server/http.ts`）把插件登记的命令全部交给 `credentialExecution`，读写都算。他有可用登录时：沙箱运行照常经这一轮的执行器流式执行，`executionPermit` 以发起人身份放行（`asRequester`），`executorMounts` 用他的账号 HOME，登录变量取 `credentialMemberEnv`（不取本人的 AI 账号），工作区和 stdin 照旧，垫片回报的结局经 `/api/credentials/outcome` 记到他名下；没隔离的运行由 `requesterExecution` 经 `runWith` 在他的账号沙箱里跑（空工作目录、没有 stdin），结局（`credentialOutcome`）同样按他记。没有时：只读命令先按出借（`lendExecution`，从原函数拆出）和兜底处理，和他用自己的 AI 时一样；其余由 `askForLogin` 替他发起登录，对话等授权完接着做，没有对话的运行只提醒（`inviteCredential`），命令不执行。这类运行里没执行的命令一律拒绝，不再落到本人环境的登录上；兜底让命令在本人环境里跑的那一支用 `ownerHome` 标出。
+- **审批**：`runWith` 原来要求持有人的操作规则是放行，用发起人自己的登录时，命令拦截已经批准过的“需审批”也放行。
+- **拒绝说明**：执行器只会因为标准登录（git、npm、gh 等）和本人登记的受保护命令拒绝这类运行，说明改成“凭据插件登记的命令会改用发起人自己的登录运行，X 不是这类命令……请接入自己的 AI 账号”（`src/agents/command-executor.ts`）。成员运行的常驻说明（`commandLoginNote`）列出全部登记的命令，写明和这一轮的 AI 用谁的登录无关。
+- **测试**：`test/credential-execution.test.ts`（借用时已登录读写都用他的登录、审批后执行；未登录时不执行、不用本人登录、提醒授权或对话等待；兜底旧行为；新拒绝说明）、`test/command-executor.test.ts`（本人沙箱里的成员运行经执行器拿到他的 HOME、登录变量、工作区文件和 stdin，结局记他名下，没登录时拒绝）。
+
+## 群里截图读得到了：只知道 key 的图片存成图片原件，复制到本轮能打开的地方（2026-11-30）
+
+- **存不成图片**：上下文里的图片没有采集名，`messageFile` 用 file_key（`img_v3_…`，没有扩展名）当文件名导入，`importFile` 认不出是图片、当二进制丢掉，只回“已下载到 …，omem 读不了它的正文”。现在名字没有扩展名时补上下载文件的扩展名。
+- **沙箱里看不到**：成员沙箱里 omem 的文件只经启动时固定的数据视图露出，中途下载的文件不在里面。`lark_message_file` 给的图片和读不了的附件、`read_source` 给的图片原始文件，都复制一份到本轮的 `runs/<id>/scratch/files` 再给路径（复制不链接，Agent 能写那里）。
+- **不知道用哪个工具**：群里上下文行只有 `![Image](img_…)` 和行末的消息 id，Agent 去试了公司 CLI 的飞书子命令。上下文带图片或文件时，这一轮后附一句用 `lark_message_file` 读。
+- **测试**：`test/lark-message-files.test.ts`（只知道 key 的图片存成图片原件、路径在本轮 scratch 里）。
+
+## 一轮开始后第一个超时点不再误杀正在干活的 Agent；成员命令被拒的说明写准（2026-11-30）
+
+- **误杀**：`idleWatchdog` 的 `close()` 只清掉定时器，之后再 `touch()` 会重新开一个。会话建好（setup 计时关掉）到第一轮开始之间，Agent 发来的更新（命令列表、配置变化）会碰到 setup 计时，把它重新打开；之后没人再碰它，一个超时长度后它照样触发，把正在干活的第一轮当作“超过 N 秒没有任何活动”停掉。一周内报这个错的 8 次运行里有 5 次是这样：这一轮开始后正好 601 秒被停，停之前几秒到一分多钟还有工具调用。现在关掉的计时器不会再被碰开（`src/agents/spawn.ts`），setup 结束后 `touch` 也先换成空操作（`src/agents/acp.ts`）。
+- **成员命令被拒的说明**：成员的一轮借用本人的 AI 登录时，命令的登录不跟着借，只有凭据插件登记为只读的子命令能用本人的登录兜底。兜底已经打开时，原来的拒绝仍写“只读命令在打开‘本人的登录兜底’后用本人的登录”，像是让人去打开开关。现在兜底打开时写明这条子命令没有登记为只读（`src/agents/command-executor.ts`）。
+- **测试**：`test/stall.test.ts`（关掉的计时器不再触发）、`test/credential-execution.test.ts`（两种拒绝说明）。
+
+## 点名 AI 的提示不再进回答，重启时被取消的对话轮次不再发空回答（2026-11-30）
+
+- **同名后备不算另一个选择**：`/claude` 同时对得上 `claude`（ACP）和它的后备 `claude-cli`，原来每次都提示“还有 /claude-cli，可用对应命令或设备名选”。现在选中 ACP 后端时不再列同一程序的 CLI 后备（`src/agents/ai-spec.ts`），别的设备、带密钥的后端照旧提示，`/claude-cli` 仍能点名。
+- **提示不进回答**：点名时的提示原来拼在这一轮回答的最前面，发进群里。现在记成运行的一步（`status` 事件，`src/agents/jobs.ts`）。
+- **重启时的对话轮次**：对话轮次不经 Agent 宿主，重启时 Agent 和 omem 一起收到停止信号。Claude 的 ACP 会把进行中的一轮按 `cancelled` 正常结束，omem 当成正常回答，群里出现“（Agent 没有给出文字回答）”。现在 omem 没要求取消而 Agent 以 `cancelled` 结束的一轮按失败处理（`src/agents/acp.ts`）：关停期间运行留在“运行中”，重启后在同一会话里接着做；不在关停时报失败，不发半截回答。
+- **测试**：`test/ai-spec.test.ts`（不提同名后备）、`test/stall.test.ts`（替身自己按 cancelled 结束时报失败）。
+
+## 豆包 CLI 的说明列出这一轮的 omem 工具名（2026-11-30）
+
+- **现象**：11-29 起后台角色（笔记复核、质量巡检、评审负责人、评审项）开始落到豆包 CLI 上，这几类运行大多一次 omem 工具也没调到。评审负责人没登记计划，退回按条件选档。
+- **原因**：豆包把 ACP 传入的每个 MCP 服务都改名成 `acp_<十六进制>`（叫 `omem` 时也一样，11-26 起的记录都是），工具不直接列出，要先 `tool_search`。它的搜索不保证确切工具名排第一，搜 `submit_review` 曾返回内置的 `submit_plan`。工具不超过 30 个的运行没有 `omem_help` / `omem_call`，模型却按说明去搜这两个名字，或按 “omem” 搜，搜不到就认定没有 omem 工具；`DOUBAO_ACP_NOTE` 里“名字以 omem_ 开头”也是错的。
+- **改法**：`doubaoAcpNote(工具名)`（`src/agents/doubao-cli.ts`）替代固定的说明，`dispatch.ts` 按运行令牌取这一轮 MCP 列出的工具名（`doubaoToolNames`）写进去：说明服务在豆包里的名字、按工具名搜、搜不准就按用途搜，没有 `omem_help` 时说明列出的就是全部。豆包这边的三点（服务名丢失、MCP 工具一律延迟加载、确切名字不优先）已整理给豆包团队。
+- **测试**：`doubao-cli.test.ts` 两条（说明列出工具名、取到的就是本轮 MCP 的工具）。
+
+## 豆包启动即退出不再空等，带密钥的 Codex 能在沙箱里跑（2026-11-30）
+
+- **豆包外壳**：豆包 CLI 原来经 `sh -c 'cat | doubao acp serve'` 启动。CLI 一启动就退出时（例如打不开运行锁文件），`cat` 还在等 omem 的标准输入，也占着标准输出，omem 看不到进程退出，要等空闲超时（可以设到 30 分钟）才结束。现在 `cat` 把消息转进命名管道，外壳等 CLI 退出后停掉 `cat`、带着 CLI 的退出码退出（`DOUBAO_STDIN_SHELL`，`src/agents/doubao-cli.ts`）。
+- **带密钥的 Codex / Claude Code**：它们的配置目录在数据目录的 `agents/keyed/<后端>` 里，是启动时才设的环境变量，沙箱不知道，进沙箱的一轮报 `CODEX_HOME … does not exist`。现在沙箱把这个目录当作后端状态开成可写（`keyedHome`，`src/agents/own-run.ts`）。成员的运行改用各自的 `agents/keyed-users/<成员>/<后端>`（`withKeyedUser`，`src/core/ai-keys.ts`），看不到本人和别的成员在这个后端上的会话记录。沙箱也不再删掉启动时给的 `OMEM_AI_KEY` / `OMEM_AI_BASE_URL`（`ownSandboxEnv`），原来进沙箱的一轮能启动却报 `Missing environment variable: OMEM_AI_KEY`。
+- **测试**：`test/doubao-cli.test.ts`（CLI 启动即退出时外壳立刻带回退出码）、`test/own-run.test.ts`、`test/ai-keys.test.ts`（本人与成员各自的配置目录）。
+
+## 给成员的登录提醒写主人的名字，远程页的对话跟得上（2026-11-30）
+
+- **主人的名字**：给成员看的提醒（借用主人登录、命令兜底、规则想用成员身份）原来写“本人”，成员看不懂。现在用 `nameForOthers`：主人在 omem 里设过名字就用它，没设时用飞书登录的名字（启动时由 lark-cli 读到，存在 kv 的 `owner_lark_name`），都没有才写“主人”。
+- **账号页在哪**：账号页不在菜单里，只有左下角的人员图标。提醒里统一写成 `MY_AI_ACCOUNTS`（`src/agents/accounts.ts`）。
+- **远程页的对话**：页面隐藏一阵后事件连接会断，回来时只有运行步骤重读，对话和等回答的卡片不重读。现在 `RemoteChat` 回来时重读，运行结束（`RunActivity` 的 `done`）也重读。等回答的卡片挪进对话的滚动区，太长时不再盖住下面的录制列表、也不把消息挤没。选项按钮（表单里的单选、多选和卡片自带的选项）是整句话时在卡片里换行，不再伸出卡片（`UiFields.vue` 的 `.opt`、`AskCard.vue` 的 `.choice`）。
+- **测试**：`test/agent-accounts.test.ts`（提醒写主人的飞书名字和左下角的人员图标）。
+
+## 助手先接手编码提问和 Git 同步冲突（2026-11-30）
+
+从对话发起的编码交办，`ask_user` 先交回发起助手；正在编码时叫醒助手，停下时把未答的问题放进结果里。助手能直接答，也能改写成给本人的简短问题；本人回答后仍回到原提问。需要撤回时，本交办各轮的提问和同步卡片都能关掉。
+
+同步停在冲突时，接手记录列仓库、同步步骤和冲突文件，不先发卡片。助手用 `settle_code_task` 放弃同步、写清做法再试或转交本人；续轮仍用原预算，处理后旧卡片失效。网页直接发起的交办和长任务沿用原路径。
+
+从 `src/agents/code-chain.ts`、`code-questions.ts` 和 `code.ts` 的 `settleCodeSync` 读起。`test/code-chain.test.ts` 检查提问、合并接手轮和会话边界；`test/code-sync.test.ts` 用临时 Git 仓库验证冲突、续轮、撤回和手动交办。
+
+## 只写了说明的评审档位不再接住所有改动（2026-11-30）
+
+评审设置里，档位可以“只写说明、不设条件”，意思是编码后请模型对照说明判断要不要升到这一档。但按条件选档时（`planReview`），没有条件的档位一律算命中，从上往下第一个就是它，于是改了 10 行的交办也走了六项“完整”评审。评审负责人自己定好了计划时用不到这一步，它没能登记计划（例如后端里没接上 omem 工具）时才退回按条件选档，问题就在这时出现。
+
+- **现在**：没有条件、有说明的档位只经 `refineReviewPlan` 由模型升档；条件和说明都没有的才是兜底。编码前的预估提示里，这种档位写成“只按说明判断”，不再写“兜底档”。
+- **测试**：`test/review.test.ts`（只有说明的档位不按条件命中，模型可以升到它）。
+
+## 关注的批次：系统消息有发言人，无人值守的轮次按“巡检与分诊”选 AI（2026-11-30）
+
+- **系统消息不再被当成本人说的话**：飞书自己发的行（群改名、置顶、进退群）没有发送人，进关注会话时 `speaker` 是空的，这条消息就被当成本人在会话里说的。一批里只要混进一条，预筛整批跳过（`jobs.ts` 只筛“每条都有发言人”的批次）、处理者调 `stay_quiet` 被拒（“这一轮在回答别人的消息”）、渲染成“本人：…”。现在没有发送人的行记成“系统消息”（`src/channels/lark-watch.ts` 的 `SYSTEM_SPEAKER`），快速通道同样。
+- **无人值守的轮次归“巡检与分诊”**：关注和持续跟进的会话是 `ask` 运行，原来一律按“对话”选 AI，“巡检与分诊”里写的不用哪些后端管不到它。现在一轮里只有群里别人的话、宿主的信号或唤醒时按“巡检与分诊”（`actorScope` 的 `declared`），会话记下 AI 是按哪一类选的（`settings.autoClass`）。
+- **有人介入后重新选**：本人在会话里说话、本人或成员在绑定群里 @ 机器人提问（`situations/chat.ts`）、本人在这一次的群里发言（`situations/instances.ts`）带 `attended`，这一轮按“对话”；会话是无人值守时开始的就重新选一次，之后的批次沿用到这个会话结束。会话指定了 AI（`/model`）时不改类别。
+- **测试**：`test/watch-prefilter.test.ts`（系统消息有发言人、整批可以不出声）、`test/listen-ai-class.test.ts`（无人值守、本人介入、介入后沿用）。
+
+## 接入点在各处显示成它背后的模型（2026-11-30）
+
+后端的模型检测结果缓存在 kv 里，接入点 ID 背后是什么模型是检测那一刻从 key 的列表算出来的；之后才在 API key 页“检查”出来的接入点，别处还显示 `ep-…`，思考强度也是空的。现在读缓存时按 key 当前的列表补上名字、强度和能看的内容（`src/agents/probe.ts` 的 `withKeyListing`，`cachedProbe` 和 `cachedProbeViews` 都经过它）。网页上几处自己拼“后端 · 模型 · 强度”的地方（角色的默认 AI、评审设置、修改项、流程阶段、首轮查看、运行列表）改用 `web/src/lib/model-names.ts` 的 `modelLabel`，名字来自新接口 `GET /api/ai/model-names`，在 API key 页检查后刷新。
+
+同一页“后端用的接入点”每行：选了几个角色后，角色选择框按选中文字撑宽，名字被挤成一列一个字。原来给角色框写的 `width: 220px` 是 class，落不到 UiSelect 上（它有按钮和 Teleport 两个根）；现在用它的 `width` 属性固定 220px，名字至少留 14em（`AiModels.vue` 的 `.mrow`）。
+
+## 每轮开始前的同步合 origin 上的来源分支（2026-11-30）
+
+omem 切的工作分支每轮开始前会合进它切出来的那个分支的新提交。原来按 `freshest` 取：本地分支和 origin 分叉时取本地的，于是本地 `release` 上一次旧交办直接提交、从没推送的几十个提交被合进了无关的交办，冲突全在那批文件上，两轮都卡在同步。现在 origin 有这个分支时合 `origin/<分支>`，只有 origin 没有时才用本地的（没有 origin 的仓库照旧）。本人明确要求“合并 main”这类同步不受影响。
+
+从 `src/agents/code-sync.ts` 的 `implicitBase` 和 `code.ts` 的 `syncPhase` 读起；`test/code-sync.test.ts` 的 “takes in origin's copy …” 覆盖。
+
+## 监工和没有专门规则的保留会话会被放掉（2026-11-30）
+
+保留的后端会话按它的用途释放（对话、交办、交给 Agent 的工作、规则批次），不看是哪个后端，所以新接一个 Agent 不用动这里。长任务的监工（`supervise`）以前没有规则，会话一直留在 codex / 豆包的历史里：现在只留任务在草稿或进行中、且是 `long_tasks.state.session` 记着的那个，暂停、结束、完成的任务和中途断掉没记下的那一轮都放掉。别的用途没有专门规则的保留会话（以后新加的运行类型、私聊指令、会议……）在最后一轮结束一周后放掉；之后想接着用的那一轮续不上时 ACP 会新开会话。对话挂着的会话、未收尾交办的会话照旧保留。
+
+从 `src/agents/session-cleanup.ts` 的 `releaseRetainedSessions` 末尾两段读起；`test/session-cleanup.test.ts` 的 “keeps a supervisor's session …” 覆盖。
+
+## HOME 下有别的挂载点时身份层退回只读（2026-11-30）
+
+远程桌面（xrdp）连着时会在 `~/thinclient_drives` 挂一个 FUSE。沙箱的用户命名空间里它是锁定的子挂载，内核拒绝拿带这种子挂载的目录做 overlay 底层（`Invalid argument`），于是用到身份层的运行全在 bwrap 启动时退出（“Agent 进程退出（1）”），故障转移把 traex、codex、豆包 CLI 依次试一遍后都失败。现在每轮都读 `/proc/self/mountinfo`：HOME 下有挂载点时这一轮的 HOME 只读，状态写明是哪个挂载点；没有了就回到身份层。
+
+从 `src/agents/sandbox-home.ts` 的 `homeSubmounts`（`overlaySupport` 每轮检查，`openHomeLayer` 启动前再查一次）读起；`test/sandbox-home.test.ts` 用假的 mountinfo 覆盖。
+
 ## 扩展接上盯住的处理结果、别的浏览器建的任务和 Mock 的新对话（2026-11-30）
 
 盯住：从 `chrome/src/background/watch-omem.ts`（对账读 `lastResult`、`changed` 返回的事件 id）和 `shared/watch-view.ts` 的 `watchVerdict` 读起。每条变化在侧边栏写 omem 的处理结果（命中，已通知你 / 已交给助手 / 没命中：理由 / 还在判断 / 没有规则处理），按 `lastChange.eventId` 对上这次变化。`browser-watch` 事件走扩展页面已有的那条 `GET /api/events` 订阅（`shared/mock-connection.ts`），转成 `omem-watch:sync` 让后台重新对账，不另开连接。omem 上有、本地没有的任务存 `chrome.storage.session` 的 `omem.watch.elsewhere`，「盯住」页标“另一台浏览器上建的”，`omem-watch:adopt` 按登记的定位接手，找不到就转成重新选一块；「这一页」的单子写条件。

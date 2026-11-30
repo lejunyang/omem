@@ -5,7 +5,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
-import { activeUser, findUser, listUsers, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, listUsers, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
 import { deleteConnection, connectionSecrets, findConnection, listConnections, storeConnection } from "../auth/vault.ts";
@@ -277,6 +277,9 @@ export function isolationStatus(app: App) {
 }
 
 /** Account selection and fallbacks use the same eligibility check. */
+/** Where a person finds 我的 AI 账号: the page has no menu entry, only the person icon at the bottom left. */
+export const MY_AI_ACCOUNTS = "omem 网页左下角的人员图标（账号页）里的「我的 AI 账号」";
+
 export function accountBlocked(app: App, userId: string, p: AgentProfile): string | null {
   if (!member(app, userId)) return null;
   const strict = app.config.agents.accountIsolation === "require";
@@ -297,8 +300,8 @@ export function accountBlocked(app: App, userId: string, p: AgentProfile): strin
     return null;
   }
   if (!entry) return null;
-  if (policy === "own") return `${entry.name} 只能用自己的账号：在 账号 → 我的 AI 账号 里登录 ${entry.name} 后再试`;
-  if (policy === "own-or-other") return `${entry.name} 要用自己的账号（没登录时换别的后端）：在 账号 → 我的 AI 账号 里登录 ${entry.name}`;
+  if (policy === "own") return `${entry.name} 只能用自己的账号：在 ${MY_AI_ACCOUNTS} 登录 ${entry.name} 后再试`;
+  if (policy === "own-or-other") return `${entry.name} 要用自己的账号（没登录时换别的后端）：在 ${MY_AI_ACCOUNTS} 登录 ${entry.name}`;
   return strict ? `这台机器不能隔离成员的运行：借用 ${entry.name} 的本人登录需要本人的 HOME，请先登录自己的账号` : null;
 }
 
@@ -328,7 +331,7 @@ export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile
   }
   const { notify } = await import("../core/notify.ts");
   notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
-    body: `你在 omem 里的对话这次用的是${userName(app, OWNER)}的 ${entry.name} 登录。在 omem 的 账号 → 我的 AI 账号 里登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
+    body: `你在 omem 里的对话这次借用的是${nameForOthers(app, OWNER)}的 ${entry.name} 账号。点 ${MY_AI_ACCOUNTS}，登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
 }
 
 export function unisolatedReason(app: App, userId: string, p: AgentProfile): string | undefined {
@@ -562,7 +565,7 @@ async function tell(app: App, userId: string, entry: AccountEntry, how: string, 
       userId,
       title: `omem 正在为你登录 ${entry.name}`,
       body: [
-        `这是 omem 为你（${userName(app, userId)}）发起的 ${entry.name} 登录（${how}）。只有你刚在 omem 的 账号 → 我的 AI 账号 里点了“登录”时才打开下面的链接；不是你点的就不要理会，也不要把验证码告诉别人。`,
+        `这是 omem 为你（${userName(app, userId)}）发起的 ${entry.name} 登录（${how}）。只有你刚在 ${MY_AI_ACCOUNTS} 点了“登录”时才打开下面的链接；不是你点的就不要理会，也不要把验证码告诉别人。`,
         `链接：${link.url}`,
         ...(link.code ? [`验证码：${link.code}`] : []),
         `${minutes} 分钟内有效。`,
@@ -889,7 +892,7 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
 async function tellExpired(app: App, userId: string, entry: AccountEntry, why: string) {
   try {
     const { notify } = await import("../core/notify.ts");
-    notify(app, { userId, title: `你在 omem 的 ${entry.name} 登录过期了`, body: `${why}。在 omem 的 账号 → 我的 AI 账号 里重新登录 ${entry.name}；之前的文件都还在。重新登录前，你的运行${accountPolicy(app, entry.id) === "owner" ? "借用 omem 主人的登录" : accountPolicy(app, entry.id) === "own" ? "用不了这个后端" : "换别的后端"}。`, link: "#/account" });
+    notify(app, { userId, title: `你在 omem 的 ${entry.name} 登录过期了`, body: `${why}。在 ${MY_AI_ACCOUNTS} 重新登录 ${entry.name}；之前的文件都还在。重新登录前，你的运行${accountPolicy(app, entry.id) === "owner" ? `借用${nameForOthers(app, OWNER)}的登录` : accountPolicy(app, entry.id) === "own" ? "用不了这个后端" : "换别的后端"}。`, link: "#/account" });
   } catch (e) {
     console.warn(`[omem] 告诉 ${userId} 登录过期失败：${(e as Error).message}`);
   }

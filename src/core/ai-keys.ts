@@ -91,15 +91,38 @@ export function keyEnv(profile: Pick<AgentProfile, "keyRef" | "id" | "command"> 
  */
 const KEYED_CLAUDE_SETTINGS = JSON.stringify({ skipWebFetchPreflight: true }, null, 2) + "\n";
 const KEYED_CODEX_TOML = ["# Written by omem for Codex on a third party's API key: nothing beyond the model's own API.", "check_for_update_on_startup = false", "", "[analytics]", "enabled = false", "", "[features]", "plugins = false", "remote_models = false", ""].join("\n");
-function thirdPartyHome(profile: Pick<AgentProfile, "id" | "command"> & { keyModels?: string[] }): Record<string, string> {
+const safeName = (s: string) => s.replace(/[^\w@.-]/g, "_");
+const membersRoot = () => join(keyHome ?? omemHome(), "agents", "keyed-users");
+
+/**
+ * The variable and folder of that config directory, or null for other profiles. The owner's runs share
+ * `agents/keyed/<backend>`; a member's run has its own (`agents/keyed-users/<user>/<backend>`, set by
+ * `withKeyedUser`), so the sandbox opening it does not show them the other runs' sessions.
+ */
+export function keyedHome(profile: Pick<AgentProfile, "id"> & Partial<Pick<AgentProfile, "env">> & { keyModels?: string[]; keyVars?: string[] }): { name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"; dir: string } | null {
   const codex = /^codex/.test(profile.id);
-  if (!profile.keyModels || !(codex || /^claude/.test(profile.id))) return {};
-  const dir = join(keyHome ?? omemHome(), "agents", "keyed", profile.id.replace(/[^\w@.-]/g, "_"));
-  mkdirSync(dir, { recursive: true });
-  const [name, text] = codex ? ["config.toml", KEYED_CODEX_TOML] : ["settings.json", KEYED_CLAUDE_SETTINGS];
-  const file = join(dir, name);
+  if (!profile.keyModels || !profile.keyVars?.length || !(codex || /^claude/.test(profile.id))) return null;
+  const name = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const set = profile.env?.[name];
+  const member = set && resolve(set).startsWith(membersRoot() + "/") ? resolve(set) : undefined;
+  return { name, dir: member ?? join(keyHome ?? omemHome(), "agents", "keyed", safeName(profile.id)) };
+}
+
+/** The profile as a member's run launches it: a keyed Codex / Claude Code with their own config directory. */
+export function withKeyedUser<P extends Pick<AgentProfile, "id"> & Partial<Pick<AgentProfile, "env">> & { keyModels?: string[]; keyVars?: string[] }>(profile: P, userId: string | undefined, owner: string): P {
+  const home = keyedHome(profile);
+  if (!home || !userId || userId === owner) return profile;
+  return { ...profile, env: { ...profile.env, [home.name]: join(membersRoot(), safeName(userId), safeName(profile.id)) } };
+}
+
+function thirdPartyHome(profile: Pick<AgentProfile, "id" | "command"> & Partial<Pick<AgentProfile, "env">> & { keyModels?: string[]; keyVars?: string[] }): Record<string, string> {
+  const home = keyedHome(profile);
+  if (!home) return {};
+  mkdirSync(home.dir, { recursive: true });
+  const [name, text] = home.name === "CODEX_HOME" ? ["config.toml", KEYED_CODEX_TOML] : ["settings.json", KEYED_CLAUDE_SETTINGS];
+  const file = join(home.dir, name);
   if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeFileSync(file, text);
-  return codex ? { CODEX_HOME: dir } : { CLAUDE_CONFIG_DIR: dir };
+  return { [home.name]: home.dir };
 }
 
 export const DEFAULT_BASE: Record<string, string> = {
@@ -348,7 +371,7 @@ export type ModelInfo = { formats?: ("chat" | "responses" | "anthropic")[]; type
 type ModelCache = Record<string, { at: number; models: string[]; info?: Record<string, ModelInfo>; error?: string; endpointOnly?: boolean; endpoints?: Record<string, string> }>;
 const cacheFile = (home: string) => join(home, "cache", "ai-models.json");
 /** The listing kept for each key, for config.ts to pick a key's backend models from; read again when the file changes. */
-let listedMemo: { file: string; mtime: number; cache: ModelCache } | null = null;
+let listedMemo: { file: string; stamp: string; cache: ModelCache } | null = null;
 /** The name to show for a model: an endpoint ID (`ep-…`) means nothing, the listed model it answered as does. */
 export function modelDisplayName(model: string | undefined | null): string {
   if (!model) return model ?? "";
@@ -358,9 +381,10 @@ export function modelDisplayName(model: string | undefined | null): string {
 }
 function listedCache(): ModelCache | null {
   const file = cacheFile(keyHome ?? omemHome());
-  let mtime = 0;
-  try { mtime = statSync(file).mtimeMs; } catch { return null; }
-  if (!listedMemo || listedMemo.file !== file || listedMemo.mtime !== mtime) listedMemo = { file, mtime, cache: readModelCache(keyHome ?? omemHome()) };
+  // Size as well as time: two writes within one tick of the file clock keep the same mtime.
+  let stamp = "";
+  try { const st = statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { return null; }
+  if (!listedMemo || listedMemo.file !== file || listedMemo.stamp !== stamp) listedMemo = { file, stamp, cache: readModelCache(keyHome ?? omemHome()) };
   return listedMemo.cache;
 }
 useListedModels((provider) => {
@@ -378,6 +402,7 @@ export function readModelCache(home: string): ModelCache {
 function writeModelCache(home: string, c: ModelCache) {
   mkdirSync(join(home, "cache"), { recursive: true });
   writeFileSync(cacheFile(home), JSON.stringify(c, null, 2) + "\n");
+  listedMemo = null;
 }
 export const MODEL_CACHE_MS = 24 * 3600_000;
 

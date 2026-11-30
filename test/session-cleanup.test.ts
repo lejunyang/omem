@@ -135,6 +135,43 @@ describe("durable Doubao cleanup", () => {
     expect(pending(app).map((x) => [x.session_id, x.ready]).sort()).toEqual([["review-open", -1], ["work-new", -1]]);
   });
 
+  it("keeps a supervisor's session while its long task can run, and lets other unclaimed kept sessions go after a week", async () => {
+    const app = authorized();
+    const keep = (runId: string, id: string) =>
+      run(app.db, "insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at) values(?,?,?,?,?,?,?,?,?,-1,'')", "doubao:cli_bot", id, "doubao-cli", "doubao-cli", null, "cli_bot", app.home, runId, process.pid);
+    const done = (id: string, at?: string) => run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", at ?? new Date().toISOString(), id);
+    const task = (id: string, status: string, session: string) => {
+      run(app.db, "pragma foreign_keys = off");
+      run(app.db, `insert into long_tasks(id,space_id,user_id,thread_id,item_id,goal,ai,status,brief,budget,notifications,state,created_at,updated_at)
+        values(?,'personal','owner',?,?,'导出改造','{}',?,'{}','{}','{}',?,'','')`, id, "t-" + id, "i-" + id, status, JSON.stringify({ session: { id: session, stage: "", ai: {} } }));
+      run(app.db, "pragma foreign_keys = on");
+    };
+    // Supervisor rounds: the active task's current session, an ended task's, a paused one's, and a
+    // session from a round that broke off before it was saved.
+    for (const name of ["live", "ended", "paused", "lost"]) {
+      const r = createRun(app, { kind: "supervise", spaceId: "personal", title: "跟进", input: { longTaskId: name } });
+      done(r.id); keep(r.id, "sup-" + name);
+    }
+    task("live", "active", "sup-live"); task("ended", "ended", "sup-ended"); task("paused", "paused", "sup-paused");
+    // A kind without a rule of its own: one idle for ten days, one from yesterday; and an ask
+    // still attached to its conversation, which stays however old.
+    const stale = createRun(app, { kind: "design", spaceId: "personal", title: "方案", input: {} });
+    const fresh = createRun(app, { kind: "design", spaceId: "personal", title: "方案", input: {} });
+    const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "问答", input: {} });
+    done(stale.id, new Date(Date.now() - 10 * 86400_000).toISOString()); done(fresh.id, new Date(Date.now() - 86400_000).toISOString());
+    done(ask.id, new Date(Date.now() - 30 * 86400_000).toISOString());
+    keep(stale.id, "other-stale"); keep(fresh.id, "other-fresh"); keep(ask.id, "ask-kept");
+    run(app.db, "insert into conversations(id,space_id,title,created_at,updated_at,agent_session) values('c1','personal','问答','','','ask-kept')");
+    const deleted: string[] = [];
+    setDoubaoFetchForTests(async (input, init) => {
+      if (init?.method === "DELETE") { deleted.push(String(input).split("/").pop()!.split("?")[0]); return ok({}); }
+      return ok({ session: { status: "idle" } });
+    });
+    await recoverSessionCleanup(app, () => {});
+    expect(deleted.sort()).toEqual(["other-stale", "sup-ended", "sup-lost", "sup-paused"]);
+    expect(pending(app).map((x) => x.session_id).sort()).toEqual(["ask-kept", "other-fresh", "sup-live"]);
+  });
+
   it("forgets an already deleted session, while retaining denied or malformed queries", async () => {
     const app = authorized();
     const cleanup = await sessionCleanup(app, { id: "doubao-cli", transport: "doubao-cli", command: "doubao", args: [], env: {}, idleTimeoutMs: 5000 }, { cwd: app.home }, () => {});

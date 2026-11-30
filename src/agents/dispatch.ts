@@ -6,7 +6,7 @@ import { runCli } from "./cli.ts";
 import { doubaoAppFor, doubaoApps, runDoubao } from "./doubao.ts";
 import { retireRecordedSession, sessionCleanup } from "./session-cleanup.ts";
 import { backendCapabilities } from "./capabilities.ts";
-import { DOUBAO_ACP_NOTE, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "./doubao-cli.ts";
+import { doubaoAcpNote, doubaoAcpProfile, doubaoAcpSessionId, doubaoFeatures, doubaoMcpName, doubaoRetry, runDoubaoCli, withoutRunToken } from "./doubao-cli.ts";
 import { probeFor } from "./probe.ts";
 import { requireReviewModel, resolveModelOption, reviewProfileAllowed } from "./models.ts";
 import { afterTurn, quotaEvents } from "./quota.ts";
@@ -14,7 +14,7 @@ import { sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } f
 import { networkEnvironment, withNetworkPolicy } from "./network-policy.ts";
 import { cloudTurn } from "./cloud-tools.ts";
 import { relayFailure } from "../core/ai-relay.ts";
-import { toolContextForToken, revokeToolToken } from "./tools.ts";
+import { contextToolNames, mcpTools, toolContextForToken, revokeToolToken } from "./tools.ts";
 
 /** One turn on any backend: ACP, a CLI fallback, the Doubao CLI or the Doubao OpenAPI. */
 export async function runBackend(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
@@ -48,6 +48,13 @@ export async function runBackend(app: App, profile: AgentProfile, req: AgentRequ
   }
 }
 
+/** The names the run's MCP server lists (what the Doubao note tells the agent to search for). */
+export function doubaoToolNames(app: App, req: Pick<AgentRequest, "mcp">) {
+  const ctx = req.mcp && toolContextForToken(app, req.mcp.token);
+  if (!ctx) return [];
+  try { return mcpTools(contextToolNames(ctx)).map((t) => t.name); } catch { return []; }
+}
+
 async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   const excluded = req.codeReview ? app.config.review.excludedModels : undefined;
   if (excluded?.length) {
@@ -72,7 +79,7 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       // that service's environment, so the token stays out of the process (`withoutRunToken`).
       ...(req.mcp ? { mcp: { ...req.mcp, name: doubaoMcpName(req.mcp.token), env: withoutRunToken(req.mcp.env) } } : {}),
       env: withoutRunToken(req.env),
-      system: [req.system, DOUBAO_ACP_NOTE].filter(Boolean).join("\n\n"),
+      system: [req.system, doubaoAcpNote(doubaoToolNames(app, req))].filter(Boolean).join("\n\n"),
       resumeSessionId,
       cleanup: { ...cleanup, discard: (id) => cleanup.discard(id) },
     }, emit), req.signal, () => emit({ type: "status", text: "豆包 CLI 的后台服务正在退出，稍后重新连接" }));

@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
 import { findUser, OWNER, updateUser } from "../core/users.ts";
 import { now } from "../core/util.ts";
-import { accountEntries, loggedIn } from "../agents/accounts.ts";
+import { MY_AI_ACCOUNTS, accountEntries, loggedIn } from "../agents/accounts.ts";
 import { sandboxSupport } from "../agents/sandbox.ts";
 
 /**
@@ -29,7 +29,7 @@ export function ownAccountProblem(app: App, userId: string): string | null {
   const support = sandboxSupport();
   if (!support.ok) return `这台机器不能把成员的运行和本人的隔开（${support.reason ?? "没有沙箱"}），成员的线不用本人的额度跑`;
   const mine = accountEntries(app).filter((e) => loggedIn(app, userId, e.id));
-  if (!mine.length) return "还没有登录自己的 AI 账号：在 账号 → 我的 AI 账号 里登录一个";
+  if (!mine.length) return "还没有登录自己的 AI 账号：在 " + MY_AI_ACCOUNTS + " 登录一个";
   return null;
 }
 

@@ -2725,6 +2725,21 @@ export const migrations: readonly string[] = [
    create unique index situation_first_response on situation_marks(instance_id) where kind='first-response';`,
   `alter table browser_watches add column last_event_id text;
    alter table browser_watches add column last_result text;`,
+  // One agent session per person in a conversation (agents/person-sessions.ts). The conversation's
+  // agent_* columns stay as a copy of the most recently used entry.
+  `create table conversation_sessions (
+     conversation_id text not null,
+     person text not null,
+     session_key text not null,
+     agent_session text,
+     cwd text,
+     turns integer not null default 0,
+     state text not null default '{}',
+     last_used_at text not null,
+     primary key(conversation_id, person)
+   );
+   create index conversation_sessions_session on conversation_sessions(agent_session);
+   create index conversation_sessions_person on conversation_sessions(person);`,
 ];
 
 export type Db = DatabaseSync;

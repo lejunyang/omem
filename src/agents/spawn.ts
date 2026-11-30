@@ -236,15 +236,22 @@ export function idleTimeoutFor(profile: { idleTimeoutMs: number; effort?: string
   return Math.round(profile.idleTimeoutMs * (EFFORT_IDLE_FACTOR[String(profile.effort ?? "").toLowerCase()] ?? 1));
 }
 
-/** Abort if the agent stays silent for too long; any activity resets the timer. */
+/**
+ * Abort if the agent stays silent for too long; any activity resets the timer. Closed is for good: activity
+ * after that (an update that arrives between the end of a session's setup and its first prompt) must not
+ * start it again, or it would stop a busy turn a whole timeout later.
+ */
 export function idleWatchdog(ms: number, onIdle: () => void) {
   let timer = setTimeout(onIdle, ms);
+  let closed = false;
   return {
     touch() {
+      if (closed) return;
       clearTimeout(timer);
       timer = setTimeout(onIdle, ms);
     },
     close() {
+      closed = true;
       clearTimeout(timer);
     },
   };

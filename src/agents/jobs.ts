@@ -45,7 +45,7 @@ import { describeFlags, guardSource } from "../sources/guard.ts";
 import { learningProgress, studyStats } from "../learn/cards.ts";
 import { getGoal, listGoals, localClock, upsertGoal } from "../learn/goals.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./threads.ts";
-import { createRun, getRun, listRuns, ResumeAfterAiLogin, runUser, registerHandler, updateQueuedRun, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, getRun, listRuns, ResumeAfterAiLogin, runUser, registerHandler, updateQueuedRun, type RunContext } from "./runs.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../memory/quality.ts";
 import { relationCandidates } from "../core/space-candidates.ts";
@@ -68,7 +68,7 @@ import "../wiki/verify.ts";
 import "../wiki/migrate.ts";
 import "./wakes.ts";
 import "./supervisor-report.ts";
-import "./digest.ts";
+import { broughtBy } from "./digest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
 import "./work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
@@ -232,8 +232,10 @@ async function runAsk(ctx: RunContext) {
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
     answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt)).text);
   }
+  // What the command noted (another backend that answers to the same name) is for whoever typed it, in the run's
+  // steps, not in the answer the chat gets.
   const notes = ctx.run.input.commandNotes as string[] | undefined;
-  if (notes?.length) answer = notes.join("\n") + "\n\n" + answer;
+  for (const text of notes ?? []) addRunEvent(ctx.app, ctx.run.id, "status", { text });
   // It said it has nothing to say (stay_quiet, only where nobody waits on the turn): nothing is posted.
   const quiet = quietReason(ctx.app, ctx.run.id);
   // Woken by a wake-up it set: nobody waits on it either.
@@ -747,7 +749,8 @@ registerHandler("ingest", async (ctx) => {
       // A page of a Feishu knowledge base: where it sits there says which pages belong together.
       const wiki = s.meta as { wikiSpaceName?: string; wikiPath?: string };
       const placeNote = wiki.wikiPath ? `，在知识库${wiki.wikiSpaceName ? `《${wiki.wikiSpaceName}》` : ""}的目录：${wiki.wikiPath}` : "";
-      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
+      const came = broughtBy(ctx.app, s.meta as Record<string, unknown>);
+      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${warn}${reactionNote}${replyNote}`;
     } catch {
       return `- 原件 ${id}（已不存在）`;
     }

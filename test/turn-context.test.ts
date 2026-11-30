@@ -156,7 +156,8 @@ describe("当轮事项", async () => {
     const second = await (await ask({ conversationId: first.conversationId })).json();
     expect((await waitForRun(app, second.runId)).output.turnContext).toMatchObject({ item: { id: line.id } });
     expect(latest()).not.toContain("# 这一轮在说的事");
-    run(app.db, "update conversations set agent_turns=20 where id=?", first.conversationId);
+    // Each person's turns are counted on their own session (agents/person-sessions.ts).
+    run(app.db, "update conversation_sessions set turns=20 where conversation_id=?", first.conversationId);
     const refresh = await (await ask({ conversationId: first.conversationId })).json();
     await waitForRun(app, refresh.runId);
     expect(latest()).toContain("# 这一轮在说的事");
