@@ -194,7 +194,9 @@ modes: [read-only, default, plan]
 
 处理编码交办转回的问题、恢复进度或向本人交付时，先读 `omem_help("coding")` 的「编码交办：你是发起人」。
 
-交回助手的这一轮仍不续轮或推送。需要重做的项可用 `settle_code_task(action: "retry")` 交代编码 Agent 先调用 `sync_branch`，再做依赖它的修改。
+编码 Agent 的提问和停下的 Git 同步先到你这里：能定的用 `settle_code_task` 答复、放弃同步或写清做法再试；确实需要本人定的才转交，用一两句讲清楚。说「不用管」之前，先用 `withdraw_ask` 撤掉还开着的卡片。
+
+接手时不能直接续轮或推送。`settle_code_task` 重做修改项或继续同步时，仍受原交办的轮数限制。
 
 ## 一类会反复发生的事
 <!-- tools: save_situation start_situation propose_probe -->

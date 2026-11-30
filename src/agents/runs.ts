@@ -4,7 +4,7 @@ import { runPredicate, type RunAudience } from "../auth/run-scope.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "./work-board.ts";
 import { releaseRun } from "./capacity.ts";
 import { withBot } from "../core/bot-context.ts";
-import { trySettleCodeChain } from "./code-chain.ts";
+import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../core/app.ts";
 import { enqueuePluginEvent } from "../plugins/event-store.ts";
@@ -693,6 +693,8 @@ function kick(app: App) {
         controllers.delete(r.id);
         heartbeats.delete(r.id);
         seqs.delete(r.id);
+        try { finishCodeAssistantTurn(app, r); }
+        catch (e) { console.warn(`[omem] 编码交办接手轮收尾失败：${(e as Error).message}`); }
         kick(app);
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("./asks.ts")

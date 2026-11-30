@@ -88,6 +88,7 @@ export async function pendingView(app: App, userId: string) {
      from asks a left join runs r on r.id=coalesce(a.run_id,json_extract(a.context,'$.runId')) left join conversations t on t.id=a.conversation_id
      left join items i on i.id=coalesce(json_extract(a.context,'$.itemId'),json_extract(a.context,'$.lineId'),json_extract(r.input,'$.itemId'),json_extract(r.input,'$.lineState'))
      where a.status='pending' and a.user_id=? and (i.id is null or ${itemOwner})
+       and json_extract(a.context,'$.codeQuestionWorkId') is null
        and (coalesce(json_extract(a.context,'$.handler'),'')!='item-step' or i.status not in ('done','cancelled','expired')) and ${visible("i.space_id")}
        and ${visible("r.space_id")} and ${visible("t.space_id")} and ${visible("json_extract(a.context,'$.spaceId')")}
        and ${visible("json_extract(a.context,'$.repo')")}

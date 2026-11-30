@@ -10,6 +10,7 @@ import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun 
 import { all, one } from "../core/db.ts";
 import { backendAvailable } from "./availability.ts";
 import { hostToldOwner } from "./code-chain.ts";
+import { listTasks, waitingText } from "./code-tasks.ts";
 import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
@@ -206,6 +207,7 @@ export function renderMessages(msgs: ThreadMessage[], app?: App) {
       const who = report
         ? `${report.agent}（交办给它的 Agent，第 ${report.round} 轮${report.status === "done" ? "报告" : "失败"}）`
         : m.meta.codeResult ? "编码交办（结果记录）"
+        : m.meta.codeQuestionWake ? "编码交办（宿主转交提问）"
         : m.meta.itemStepApproval ? "宿主（本人卡片确认，仅对当轮有效）"
         : handedBy ? `${handedBy} 交回的报告（宿主转交，不是本人说的）`
         : m.meta.wake ? "唤醒（之前设的，不是本人说的）"
@@ -469,7 +471,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   } else if (auto) own = resolveRunProfile(app, { actor });
   const watched = messages.some((m) => typeof m.meta.speaker === "string");
   const coordinate = (ctx.run.input as { coordinate?: { workId: string } }).coordinate;
-  const handoff = (ctx.run.input as { handoff?: { kind: string } }).handoff;
+  const handoff = (ctx.run.input as { handoff?: { kind: string; runId?: string; workId?: string } }).handoff;
   // Only wake notes in this turn (none from the owner): the agent picks up its own work.
   const woken = messages.every((m) => !!m.meta.wake);
   const awareness = promptOverride ? "" : awarenessNote(app, ctx.run.id, true, resolved, guestTurn);
@@ -549,6 +551,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   }
   let sentFocus = false;
   const switched = ctx.run.input.ai as Execution | undefined;
+  const addedTasks = handoff?.kind === "code-tasks" && handoff.workId && !messages.some(m => m.meta.codeTasks) &&
+    listTasks(app, handoff.workId).some(t => t.state === "assistant") ? `\n\n${waitingText(app, handoff.workId)}` : "";
   const turnMessage = (selected: typeof prep, fresh: boolean, carry = "") => {
     const withTools = selected.tools.size > 0 && selected.capabilities.omemAccess !== "http";
     const currentBrief = brief && !withTools ? workStateBrief(app, undefined, false) : brief;
@@ -566,9 +570,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       : coordinate
       ? coordinationNote(app, coordinate.workId, messages)
       : handoff?.kind === "code-tasks"
-        ? `# 交办里有修改项等你处理
+        ? `# 交办里有修改项或提问等你处理
 
-${renderMessages(messages, app)}
+${renderMessages(messages, app)}${addedTasks}
 
 交办还在推进，别的项照常在做。上面“等你处理”的项是编码 Agent 和评审处理不了、交给你的（没有问本人）。你是发起交办的人，不是转发的人：先对照“这次交办原来要的”想清楚这一项对本人要的东西重不重要，再逐项用 settle_code_task 处理：
 - retry：你查清楚了原因或换了做法，note 写清编码 Agent 这次具体怎么做（太大的写明先做哪一部分，依赖别的项的写明顺序）；
@@ -576,7 +580,7 @@ ${renderMessages(messages, app)}
 - skip：不该做或做不了（等别的团队、缺外部字段），note 写在等什么；
 - owner：只有业务或功能上要本人取舍时，写 question 和两三个 options。
 编码 Agent 或评审负责人认为要本人定的项也在上面：原需求、本人之前的话、既有约定已经定了做法的，你直接定；不合理的评审改动（超出需求、只是偏好、和本人的要求冲突）skip 驳回并写理由；需求要求了却没人做的用 add 新增；定不了才 owner。
-本人不需要知道这些处理：都处理完、没有要本人决定的，调用 stay_quiet 结束这一轮。`
+编码 Agent 的提问按上面列出的 id 处理。都处理完、没有要本人决定的，调用 stay_quiet 结束这一轮。`
         : handoff?.kind === "design"
         ? `# 交办的方案等你确认
 
@@ -597,7 +601,7 @@ ${renderMessages(messages, app)}
 
 1. 用 settle_code_task 处理“等你处理”的项（retry 写清这次怎么做，later 记成以后再做，skip 写理由，owner 只在要本人取舍时写 question 和 options）；需求已经做完、剩下的待做项和原来要的无关的，也可以 later。你 retry 的项在自动推进的轮数之内会接着开下一轮。
 2. 给本人写一条汇报，用本人的话，不用修改项编号和宿主的说法（“阶段评审”“修改项”“T41–T45”都不要出现，要指某一处就说它是什么问题）：本人要的哪些已经能用、还差什么、你的判断和建议（比如“功能已经齐了，剩下的是并发边界，建议先推上去在真机上试，剩下的记着以后再说”）。发现交办偏离了原来的问题，直接说出来。
-3. 只有“在等本人决定”的项、宿主问本人要不要先推送，以及轮数用完、本人暂停、运行失败时，才需要本人回复；写清本人要决定的是什么，给的选择是本人看得懂的做法，不是转给编码 Agent 的指令。其余不要让本人确认或回复。
+3. 编码 Agent 的提问和 Git 同步冲突先按上面列出的动作处理，只有确实需要本人定的才转交；跟本人说不用处理之前，先撤回还开着的卡片。只有“在等本人决定”的项、宿主问本人要不要先推送，以及轮数用完、本人暂停、运行失败时，才需要本人回复；写清本人要决定的是什么，给的选择是本人看得懂的做法，不是转给编码 Agent 的指令。其余不要让本人确认或回复。
 ${hostToldNote(app, handoff)}
 这一轮不能交办、续轮或推送（continue_code_run、apply_code_run 不可用）。`
         : situation

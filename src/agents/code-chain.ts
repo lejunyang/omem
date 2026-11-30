@@ -1,15 +1,16 @@
 import { workBudgetStop, createCodeRound, longTaskForRun, signalCodeWork } from "./supervisor-code.ts";
 import type { Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, newId, now } from "../core/util.ts";
+import { all, one, run, withinTx } from "../core/db.ts";
+import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { getThread } from "./threads.ts";
 import type { Run } from "./runs.ts";
-import { createRun, getRun, setRunOutput, updateQueuedRun } from "./runs.ts";
+import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "./runs.ts";
 import { refreshWork, workForChild } from "./agent-work.ts";
 import { homeOf, moveHome } from "./home.ts";
 import { addCodeNote, markNotesDelivered, notesText, pendingNotes, roundStage, type RoundReview } from "./code-steer.ts";
-import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
+import { cancelHostAsks, conversationOfRun, getAsk, ROUND_ASKS } from "./asks.ts";
+import { fieldsText } from "./ui-blocks.ts";
 import { goalText, isTaskWork, listTasks, POLISH_STAGES, workOwner, waitingText, workRootOf, workState } from "./code-tasks.ts";
 
 /**
@@ -87,13 +88,12 @@ export function queueNextCodeRound(
   app: App,
   chain: CodeChain,
   task: string,
-  opts: { resumeSessionId?: string; manual?: boolean; handOffBy?: string; execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; reviewOnly?: string[]; roundReview?: RoundReview; extraInput?: Record<string, unknown> } = {},
+  opts: { resumeSessionId?: string; manual?: boolean; handOffBy?: string; execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; reviewOnly?: string[]; roundReview?: RoundReview; extraInput?: Record<string, unknown>; afterSyncStop?: { maxRounds: number } } = {},
 ): { run: Run; chain: CodeChain; handedOff?: true } | null {
   // Round 1 + automatic continuations up to maxCodeRounds; further rounds need continue_code_run.
   // Reload under a write lock: stale callers and separate MCP processes cannot queue duplicates.
   const expectedLastRunId = chain.lastCodeRunId;
-  app.db.exec("BEGIN IMMEDIATE");
-  try {
+  return withinTx(app.db, () => {
     chain = (getRun(app, chain.rounds[0]).output.codeChain as CodeChain | undefined) ?? chain;
     const current = getRun(app, chain.lastCodeRunId!);
     const root = String(current.input.continueFrom ?? current.id);
@@ -104,12 +104,11 @@ export function queueNextCodeRound(
     if (opts.manual && ["queued", "running"].includes(current.status)) {
       if (opts.handOffBy && ["queued", "coding"].includes(roundStage(current))) {
         addCodeNote(app, current.id, task, opts.handOffBy);
-        app.db.exec("COMMIT");
         return { run: current, chain, handedOff: true };
       }
       throw new HttpError(409, `第 ${chain.round} 轮 ${current.id} 仍为 ${current.status}，不能重复启动`);
     }
-    if (!opts.manual && (chain.awaitingUser || chain.round >= maxCodeRounds(app, chain))) return null;
+    if (!opts.manual && ((!opts.afterSyncStop && chain.awaitingUser) || chain.round >= (opts.afterSyncStop?.maxRounds ?? maxCodeRounds(app, chain)))) return null;
     if (!opts.manual && current.id !== expectedLastRunId) return null;
     if (!opts.manual && current.status !== "running" && current.status !== "done") return null;
     const last = one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", chain.lastCodeRunId!);
@@ -130,7 +129,7 @@ export function queueNextCodeRound(
       task = `${task}\n\n${notesText(notes, app.config.timezone)}`;
       markNotesDelivered(app, chain.lastCodeRunId!, notes);
     }
-    const next: CodeChain = { ...chain, round: chain.round + 1, awaitingUser: false, waitReason: undefined, rounds: [...chain.rounds] };
+    const next: CodeChain = { ...chain, ...(opts.afterSyncStop ? { maxRounds: opts.afterSyncStop.maxRounds } : {}), round: chain.round + 1, awaitingUser: false, waitReason: undefined, rounds: [...chain.rounds] };
     const r = createCodeRound(app, {
       kind: "code",
       spaceId: last.space_id,
@@ -171,7 +170,7 @@ export function queueNextCodeRound(
     // The work moved on: what the earlier rounds asked the owner (plan, result, a stop) is answered.
     for (const id of chain.rounds) cancelHostAsks(app, id, ROUND_ASKS);
     return { run: r, chain: next };
-  } catch (e) { app.db.exec("ROLLBACK"); throw e; } finally { if (app.db.isTransaction) app.db.exec("COMMIT"); }
+  });
 }
 
 /** No automatic round while waiting for the owner; their answer resumes the chain. */
@@ -236,9 +235,13 @@ export function settleCodeChain(app: App, runId: string) {
       // new user source and does not invoke source indexing inside this transaction.
       const branchReview = !!(r.input as { branches?: unknown }).branches;
       const taskWork = isTaskWork(app, r.id);
-      const next = approved ? "" : branchReview ? "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。" : taskWork ? stopText(app, workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
-      const waiting = taskWork ? [goalText(app, workRootOf(app, r.id)), waitingText(app, workRootOf(app, r.id))].filter(Boolean).join("\n\n") : "";
-      const text = `${branchReview ? `分支评审 ${r.id}` : `编码交办第 ${chain.round} 轮 ${r.id}`} 已结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}。${next}\n\n${String(r.output.review ?? r.output.coderSummary ?? "").slice(0, 12000)}${waiting ? `\n\n${waiting}` : ""}`;
+      const rootId = chain.rounds[0];
+      const conflict = r.output.syncConflict as CodeSyncConflict[] | undefined;
+      const sync = r.output.verdict === "sync-conflict" && conflict?.length ? syncConflictText(r.id, conflict) : "";
+      const questions = codeQuestionsText(app, pendingCodeQuestions(app, rootId));
+      const next = approved || sync ? "" : branchReview ? "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。" : taskWork ? stopText(app, workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
+      const waiting = taskWork ? [goalText(app, rootId), waitingText(app, rootId)].filter(Boolean).join("\n\n") : "";
+      const text = [`${branchReview ? `分支评审 ${r.id}` : `编码交办第 ${chain.round} 轮 ${r.id}`} 已结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}。${next}`, sync, questions, String(r.output.review ?? r.output.coderSummary ?? "").slice(0, 12000), waiting].filter(Boolean).join("\n\n");
       const to = reportConversation(app, chain, r);
       run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
         messageId, to, "assistant", text, r.id, JSON.stringify({ codeResult: r.id, record: true }), now());
@@ -257,7 +260,7 @@ export function trySettleCodeChain(app: App, runId: string): boolean {
     return false;
   }
   try {
-    wakeAssistantForCodeResult(app, runId);
+    withinTx(app.db, () => wakeAssistantForCodeResult(app, runId));
   } catch (error) {
     console.warn(`[omem] 编码交办结果交给主助手失败 ${runId}：${(error as Error).message}`);
   }
@@ -308,6 +311,106 @@ export function reportConversation(app: App, chain: CodeChain, r?: Run) {
   return work?.workConversationId ?? chain.conversationId;
 }
 
+/** A conversational delegation that is still handled by its originating assistant, not a long task. */
+export function codeAssistantFor(app: App, r: Run) {
+  if (r.kind !== "code" || r.input.branches || r.input.manual || r.input.peerCoder) return null;
+  const chain = r.output.codeChain as CodeChain | undefined;
+  const rootId = chain?.rounds[0];
+  if (!chain || !rootId || !chain.rounds.includes(r.id)) return null;
+  const root = rootId === r.id ? r : getRun(app, rootId);
+  if (root.input.manual || longTaskForRun(app, r.id)) return null;
+  const origin = one<{ kind: string }>(app.db, "select kind from runs where id=?", chain.askRunId);
+  const originConversation = conversationOfRun(app, chain.askRunId);
+  const userId = runUser(app, r.id);
+  if (origin?.kind !== "ask" || !originConversation || runUser(app, chain.askRunId) !== userId) return null;
+  const conversationId = reportConversation(app, chain, r);
+  return { chain, rootId, originConversation, conversationId, userId };
+}
+
+/** Includes the original topic and the one the owner chose for later reports. */
+export function codeAssistantIn(app: App, callerId: string | null, userId: string, r: Run) {
+  const target = codeAssistantFor(app, r);
+  const conversation = conversationOfRun(app, callerId);
+  if (!target || target.userId !== userId || !conversation ||
+    (conversation !== target.originConversation && conversation !== target.conversationId) ||
+    !one(app.db, "select 1 from runs where id=? and kind='ask'", callerId) || runUser(app, callerId) !== userId) return null;
+  return target;
+}
+
+export type CodeSyncConflict = { space: string; label: string; conflicts: string[] };
+
+function syncConflictText(runId: string, conflicts: CodeSyncConflict[]) {
+  return ["## 有 Git 同步冲突等助手决定（没有给本人发卡片）",
+    ...conflicts.map(c => `- 仓库 ${c.space}，${c.label}：${c.conflicts.join("、") || "没有列出的冲突文件"}`),
+    `用 settle_code_task（run_id=${runId}）：sync_abort 放弃同步（resume=true 可接着做原任务）；sync_retry 在 note 写清怎样解决，再试一轮；确实需要本人处理，才用 sync_owner 写清原因。续轮受原交办预算限制。`,
+  ].join("\n");
+}
+
+function pendingCodeQuestions(app: App, rootId: string, onlyNew = false) {
+  return all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.codeQuestionWorkId')=?
+    ${onlyNew ? "and json_extract(context,'$.codeQuestionHandedOff') is null" : ""}
+    and not exists (select 1 from asks owner where owner.status='pending' and json_extract(owner.context,'$.codeQuestionId')=asks.id)
+    order by created_at, rowid`, rootId).map(a => a.id);
+}
+
+function codeQuestionsText(app: App, ids: string[]) {
+  if (!ids.length) return "";
+  return ["## 编码 Agent 的未答提问（没有给本人发卡片）",
+    ...ids.map(id => {
+      const ask = getAsk(app, id);
+      return [`- ${id}（运行 ${ask.runId}）：${truncate(ask.question, 1500)}`,
+        ask.options.length ? `  选项：${ask.options.map(o => o.label).join(" / ")}` : "",
+        ask.ui?.fields?.length ? truncate(fieldsText(ask.ui.fields), 1500) : ""].filter(Boolean).join("\n");
+    }),
+    "能定的用 settle_code_task(action=answer_question, ask_id=提问 id, note=答案)，编码侧可以用 wait_answer 取；只有本人能定时才用 ask_owner，自己改写成一两句，不贴文件列表或工作区路径。不再需要的问题用 withdraw_ask 撤掉。",
+  ].join("\n");
+}
+
+/** Queue or extend the same assistant turn while the code is in flight. A terminal round carries its own list. */
+export function wakeAssistantForCodeQuestions(app: App, rootId: string) {
+  return withinTx(app.db, () => {
+    const chain = getRun(app, rootId).output.codeChain as CodeChain | undefined;
+    if (!chain?.lastCodeRunId) return;
+    const r = getRun(app, chain.lastCodeRunId);
+    if (r.status !== "queued" && r.status !== "running") return;
+    const target = codeAssistantFor(app, r);
+    const ids = pendingCodeQuestions(app, rootId, true);
+    if (!target || !ids.length) return;
+    const waiting = assistantTurnFor(app, rootId);
+    if (waiting?.status === "running") return;
+    const { conversationId, userId } = target;
+    const queued = waiting ? getRun(app, waiting.id) : null;
+    if (queued && queued.lane !== conversationId) return;
+    const messageId = newId("msg");
+    run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进。\n\n${codeQuestionsText(app, ids)}`, r.id, JSON.stringify({ codeQuestionWake: rootId, record: true }), now());
+    run(app.db, "update conversations set updated_at=? where id=?", now(), conversationId);
+    if (queued) {
+      updateQueuedRun(app, queued.id, { input: { ...queued.input, messageIds: [...(queued.input.messageIds as string[]), messageId] } });
+    } else {
+      createRun(app, {
+        kind: "ask", spaceId: getThread(app, conversationId).spaceId, title: "编码交办：编码 Agent 有提问",
+        input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
+        lane: conversationId, parentId: chain.askRunId, userId,
+      });
+    }
+    for (const id of ids) run(app.db, "update asks set context=json_set(context,'$.codeQuestionHandedOff',1) where id=?", id);
+  });
+}
+
+/** A running handoff may have missed new questions or the terminal result. */
+export function finishCodeAssistantTurn(app: App, turn: Run) {
+  const handoff = turn.input.handoff as Handoff | undefined;
+  if (turn.kind !== "ask" || !handoff?.workId || !["code-tasks", "code"].includes(handoff.kind)) return;
+  const chain = getRun(app, handoff.workId).output.codeChain as CodeChain | undefined;
+  if (!chain?.lastCodeRunId) return;
+  const last = getRun(app, chain.lastCodeRunId);
+  if (!codeAssistantFor(app, last)) return;
+  if (last.status === "queued" || last.status === "running") wakeAssistantForCodeQuestions(app, handoff.workId);
+  else if (last.output.codeResultMessageId && !last.output.codeResultHandedOff)
+    withinTx(app.db, () => wakeAssistantForCodeResult(app, last.id));
+}
+
 /**
  * The owner steered the work from another conversation of theirs (a later topic of the group, a
  * private chat): from now on it reports there. Kept on the ask run that started it, apart from the
@@ -332,28 +435,27 @@ export function followOwner(app: App, runId: string, conversationId: string | un
  * unless it passes a question on. One turn per work at a time: a later one picks up what came since.
  */
 export function wakeAssistantForTasks(app: App, rootId: string): string | null {
-  const last = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
-  if (!last) return null;
-  const r = getRun(app, last.id);
-  const chain = r.output.codeChain as CodeChain | undefined;
-  const waiting = listTasks(app, rootId).filter(t => t.state === "assistant");
-  if (!waiting.length) return null;
-  // Each transition to "assistant" has already notified the supervisor, including the question id.
-  if (longTaskForRun(app, rootId)) return null;
-  if (!chain) return null;
-  if (assistantTurnFor(app, rootId)) return null;
-  const conversationId = reportConversation(app, chain, r);
-  const messageId = newId("msg");
-  run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
-    messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进，有修改项等你处理。\n\n${waitingText(app, rootId)}`, r.id, JSON.stringify({ codeTasks: rootId, record: true }), now());
-  return createRun(app, {
-    kind: "ask",
-    spaceId: getThread(app, conversationId).spaceId,
-    title: `编码交办：修改项等助手处理`,
-    input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
-    lane: conversationId,
-    parentId: chain.askRunId,
-  }).id;
+  return withinTx(app.db, () => {
+    const last = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
+    if (!last) return null;
+    const r = getRun(app, last.id);
+    const chain = r.output.codeChain as CodeChain | undefined;
+    if (!chain || !listTasks(app, rootId).some(t => t.state === "assistant")) return null;
+    // Each transition to "assistant" has already notified the supervisor, including the question id.
+    if (longTaskForRun(app, rootId) || assistantTurnFor(app, rootId)) return null;
+    const conversationId = reportConversation(app, chain, r);
+    const messageId = newId("msg");
+    run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进，有修改项等你处理。\n\n${waitingText(app, rootId)}`, r.id, JSON.stringify({ codeTasks: rootId, record: true }), now());
+    return createRun(app, {
+      kind: "ask",
+      spaceId: getThread(app, conversationId).spaceId,
+      title: "编码交办：修改项等助手处理",
+      input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
+      lane: conversationId,
+      parentId: chain.askRunId,
+    }).id;
+  });
 }
 
 /**
@@ -377,10 +479,14 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
   // An automatic next round is already queued: nothing to tell yet.
   if (r.status === "done" && r.output.verdict === "changes-requested" && chain.round < maxCodeRounds(app, chain) && !chain.awaitingUser) return;
   const supervised = signalCodeWork(app, runId, `第 ${chain.round} 轮结束：${r.status}，${r.output.reviewStop ?? r.output.verdict ?? r.error ?? ""}`, ["not-converging", "stalemate", "polishing"].includes(String(r.output.reviewStop)));
+  const rootId = isTaskWork(app, r.id) ? workRootOf(app, r.id) : chain.rounds[0];
+  const waiting = assistantTurnFor(app, rootId);
+  const conversationId = reportConversation(app, chain, r);
+  if (!supervised && waiting && codeAssistantFor(app, r) &&
+    (waiting.status === "running" || getRun(app, waiting.id).lane !== conversationId)) return;
   setRunOutput(app, runId, { codeResultHandedOff: true });
   if (supervised) return;
   // The owner moved this work to another conversation (new Feishu topic): the handoff goes there.
-  const conversationId = reportConversation(app, chain, r);
   let movedMessageId = messageId;
   const written = one<{ text: string; conversation_id: string }>(app.db, "select text, conversation_id from messages where id = ?", messageId);
   if (written && written.conversation_id !== conversationId) {
@@ -391,13 +497,13 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
         movedMessageId, conversationId, "assistant", handoffText, r.id, JSON.stringify({ codeResult: r.id, record: true, movedFrom: written.conversation_id }), now());
     }
   }
-  const rootId = isTaskWork(app, r.id) ? workRootOf(app, r.id) : chain.rounds[0];
   const handoff = { kind: "code", runId, workId: rootId };
-  // A turn for its tasks still waiting takes the result too: one turn, which now also reports.
-  const waiting = assistantTurnFor(app, rootId);
+  // An unstarted turn takes the result too: one turn, which now also reports.
   if (waiting?.status === "queued") {
     const q = getRun(app, waiting.id);
-    if (updateQueuedRun(app, q.id, { input: { ...q.input, messageIds: [...((q.input.messageIds as string[] | undefined) ?? []), movedMessageId], handoff }, title: `编码交办第 ${chain.round} 轮结束：${r.status}` })) return;
+    const ids = ((q.input.messageIds as string[] | undefined) ?? []).filter(id =>
+      !one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.codeQuestionWake') is not null", id));
+    if (updateQueuedRun(app, q.id, { input: { ...q.input, messageIds: [...ids, movedMessageId], handoff }, title: `编码交办第 ${chain.round} 轮结束：${r.status}` })) return;
   }
   createRun(app, {
     kind: "ask",
@@ -419,8 +525,10 @@ type Handoff = { kind: string; runId?: string; workId?: string };
  */
 export function reportedSince(app: App, conversationId: string, handoff: Handoff, self: string): string | null {
   if (handoff.kind !== "code" || !handoff.runId) return null;
-  const finished = getRun(app, handoff.runId).finishedAt;
-  if (!finished) return null;
+  const r = getRun(app, handoff.runId);
+  const finished = r.finishedAt;
+  if (!finished || (r.output.verdict === "sync-conflict" && r.output.syncConflict) ||
+    (handoff.workId && pendingCodeQuestions(app, handoff.workId).length)) return null;
   const names = [handoff.runId, handoff.workId].filter((x): x is string => !!x);
   const turns = all<{ id: string; input: string }>(app.db,
     `select id, input from runs where kind = 'ask' and status = 'done' and id != ? and json_extract(input, '$.conversationId') = ?
@@ -442,16 +550,22 @@ export function reportedSince(app: App, conversationId: string, handoff: Handoff
  */
 export function hostToldOwner(app: App, handoff: Handoff): string[] {
   if (handoff.kind !== "code" || !handoff.runId) return [];
-  const started = getRun(app, handoff.runId).createdAt;
-  const asks = all<{ question: string; options: string }>(app.db,
-    "select question, options from asks where status = 'pending' and created_at >= ? and json_extract(context, '$.handler') is not null and (run_id = ? or json_extract(context, '$.rootId') = ? or json_extract(context, '$.workId') = ?)",
-    started, handoff.runId, handoff.workId ?? "", handoff.workId ?? "");
+  const r = getRun(app, handoff.runId);
+  const target = codeAssistantFor(app, r);
+  type Card = { id: string; question: string; options: string };
+  const asks = all<Card>(app.db,
+    "select id, question, options from asks where status = 'pending' and created_at >= ? and json_extract(context, '$.notificationOnly') is not 1 and json_extract(context, '$.handler') is not null and (run_id = ? or json_extract(context, '$.rootId') = ? or json_extract(context, '$.workId') = ?)",
+    r.createdAt, handoff.runId, handoff.workId ?? "", handoff.workId ?? "");
+  const older = target ? all<Card>(app.db, `select id, question, options from asks where status='pending' and kind='question' and user_id=?
+    and json_extract(context,'$.notificationOnly') is not 1 and coalesce(json_extract(context,'$.handler'),'') in ('','code-sync','code-question')
+    and run_id in (select value from json_each(?))`, target.userId, JSON.stringify(target.chain.rounds)) : [];
+  const cards = [...new Map([...asks, ...older].map(card => [card.id, card])).values()];
   const notes = all<{ title: string; body: string }>(app.db,
     "select title, body from notifications where at >= ? and (link like ? or link like ? or json_extract(context, '$.runId') = ?)",
-    started, `%${handoff.runId}%`, `%${handoff.workId ?? handoff.runId}%`, handoff.runId);
+    r.createdAt, `%${handoff.runId}%`, `%${handoff.workId ?? handoff.runId}%`, handoff.runId);
   const cut = (s: string) => (s.length > 1500 ? `${s.slice(0, 1500)}…` : s);
   return [
-    ...asks.map((a) => `- 卡片：${cut(a.question)}${(JSON.parse(a.options) as { label: string }[]).length ? `\n  按钮：${(JSON.parse(a.options) as { label: string }[]).map((o) => o.label).join(" / ")}` : ""}`),
+    ...cards.map((a) => `- 卡片 ${a.id}：${cut(a.question)}${(JSON.parse(a.options) as { label: string }[]).length ? `\n  按钮：${(JSON.parse(a.options) as { label: string }[]).map((o) => o.label).join(" / ")}` : ""}`),
     ...notes.map((n) => `- 通知「${n.title}」：${cut(n.body)}`),
   ];
 }
