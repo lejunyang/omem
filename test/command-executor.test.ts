@@ -328,3 +328,70 @@ KUBECONFIG=from-request exec kubectl "$dir"
     }
   });
 }
+
+it.skipIf(!support.ok)("成员借用本人 AI 登录的沙箱运行：插件登记的写命令经执行器用他的 HOME 和登录变量，带工作区和 stdin，结果记到他名下", async () => {
+  const { issueToolToken } = await import("../src/agents/tools.ts");
+  const { run } = await import("../src/core/db.ts");
+  const app = testApp();
+  const root = mkdtempSync(join(tmpdir(), "borrowed-ai-command-"));
+  const ownerHome = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
+  for (const dir of [join(ownerHome, ".fixture"), cwd, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(ownerHome, ".fixture", "login"), "owner");
+  writeFileSync(join(cwd, "change.patch"), "patch-body");
+  vi.stubEnv("HOME", ownerHome); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+  vi.stubEnv("SAMPLE_TOKEN", "owner");
+  // The member's login of the plugin's backend says where his token is; the owner's environment has his own.
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh",
+    account: { dirs: [".backend"], owns: [".backend"], env: { SAMPLE_TOKEN: "{home}/.fixture/token" } } });
+  app.config.agents.profiles = [profile];
+  const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"] };
+  const unregister = registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
+    provides: { backends: [profile.id], commands: [sample] } }, undefined, app);
+  createUser(app, { id: "member", name: "示例成员", role: "member" });
+  const member = ensureAccountHome(app, "member");
+  mkdirSync(join(member, ".fixture"), { recursive: true });
+  writeFileSync(join(member, ".fixture", "login"), "member");
+  run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('member','fixture:sample','logged-in','{\"scope\":\"self\"}')");
+  writeFileSync(join(bin, "samplecli"), `#!/bin/sh -e
+test "$SAMPLE_TOKEN" = "$HOME/.fixture/token"
+cat "$HOME/.fixture/login"; printf " "
+cat "$2"; printf " "
+read line; printf "%s" "$line"
+`, { mode: 0o755 });
+  app.config.agents.ownSandbox.mode = "require";
+  const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
+  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId("member"), title: "示例", input: {} }).id;
+  // The member's run on the owner's AI login: no account of his on the profile, so the owner's sandbox.
+  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("member"), userId: "member", runId, profile, cwd });
+  expect(prep.isolation.box).toBeTruthy();
+  prep.isolation.box!.plan.ro.push(bin);
+  try {
+    const invoke = () => {
+      const child = launch("/bin/sh", ["-ec", 'printf "stdin-body\\n" | samplecli commit change.patch'],
+        { cwd, ownSandbox: prep.isolation.box, env: { ...profile.env, ...prep.mcp.env } });
+      child.stdin.end();
+      let stdout = "", stderr = "";
+      child.stdout.on("data", b => stdout += b); child.stderr.on("data", b => stderr += b);
+      return once(child, "close").then(([code]) => ({ code, stdout, stderr }));
+    };
+    const result = await invoke();
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("member patch-body stdin-body");
+    const audit = app.db.prepare("select actor, detail from audit_events where action='command.execute' and target='samplecli'").all() as { actor: string; detail: string }[];
+    expect(audit).toHaveLength(1);
+    expect(audit[0].actor).toBe("member");
+    expect(JSON.parse(audit[0].detail)).toMatchObject({ holder: "member", argv: ["commit", "change.patch"] });
+    // The wrapper's outcome report counts for him.
+    const used = app.db.prepare("select user_id from credential_holds where kind='fixture:sample' and last_used_at is not null").all() as { user_id: string }[];
+    expect(used.map(r => r.user_id)).toEqual(["member"]);
+    // Without a usable login of his the executor does not run it, and the owner's login is never used.
+    run(app.db, "update credential_holds set state='expired' where user_id='member'");
+    const refused = await invoke();
+    expect(refused.code).not.toBe(0);
+    expect(refused.stdout).not.toContain("owner");
+    expect(refused.stderr).toContain("示例成员没有可用的示例登录");
+  } finally {
+    revokeToolToken(prep.token); await server.close(); unregister(); vi.unstubAllEnvs();
+    app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);

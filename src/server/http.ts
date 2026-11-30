@@ -87,7 +87,7 @@ import { declaredPaths } from "../agents/credential-registry.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, legacyCommand, migrateCommands, operationRulesSchema, roleGroups, operationScopeSchema, commandRuleSchema, configSchema, egressSchema, ownSandboxSchema, fullAccessMode, networkPolicySchema, outletSettings, prepareConfigSave, saveConfig } from "../core/config.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../agents/command-executor.ts";
 import { credentialExecution, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
-import { credentialCommand, credentialOutcome, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
+import { borrowedAiLogin, credentialCommand, credentialOutcome, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
 import { listNotifications, markRead } from "../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
@@ -413,7 +413,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (registered && (member || (!entry && !sameCommandIdentity(ctx))))
       return { decision: "deny", message: "本人登记的命令只能在发起人自己的账号环境中执行" };
     const reports = reportable(ctx);
-    if (reports || ownerFallback(app, ctx)) {
+    // A member's run on the owner's AI login: a declared command still runs on his own login (or not at all).
+    const borrowed = borrowedAiLogin(ctx);
+    if (reports || borrowed || ownerFallback(app, ctx)) {
       if (entry && b.credentialExecution) {
         // Extend the wrapper's offline timeout only once the authenticated host answers.
         reply.raw.writeProcessing?.();
@@ -431,11 +433,17 @@ export async function startServer(app: App, opts: { port?: number; host?: string
           const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return loan;
+          // His own login in the run's executor: the wrapper reports the outcome, which counts as his.
+          if (loan && "executor" in loan) return { ...decision, report: true, permit: allowed() };
+          const execution = loan && "execution" in loan ? loan.execution : undefined;
+          // Nothing ran on his login and the owner fallback did not take it: the agent's environment holds the owner's login.
+          if (borrowed && !execution && !(loan && "ownerHome" in loan && loan.ownerHome))
+            return { decision: "deny", message: (loan && "notice" in loan && loan.notice) || "这一轮的 AI 借用的是本人的登录，这条命令要用发起人自己的登录，没有执行" };
           // Outcomes are reported only for the requester's own environment (the owner's HOME is not theirs).
-          return { ...decision, report: reports, ...loan, permit: loan?.execution ? undefined : allowed() };
+          return { ...decision, report: reports, ...loan, permit: execution ? undefined : allowed() };
         } finally { s.off("close", cancel); unsubscribe(); }
       }
-      if (entry) return { ...decision, report: reports, permit: allowed() };
+      if (entry) return borrowed ? { decision: "deny", message: "这一轮的 AI 借用的是本人的登录，这条命令要经 omem 用发起人自己的登录运行" } : { ...decision, report: reports, permit: allowed() };
     }
     return { ...decision, permit: allowed() };
   });
@@ -462,7 +470,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.post("/api/credentials/outcome", async req => {
     const ctx = gateCaller(req);
-    if (!ctx.runId || !reportable(ctx)) throw new HttpError(403, "需要发起人自己账号的本机运行");
+    // A borrowed-AI run's sandbox ran the declared command on the requester's login (credential execution).
+    if (!ctx.runId || !(reportable(ctx) || borrowedAiLogin(ctx) && ctx.commandSandbox)) throw new HttpError(403, "需要发起人自己账号的本机运行");
     return credentialOutcome(app, ctx.userId ?? OWNER, ctx.runId, q(outcomeSchema, req.body));
   });
   server.post("/api/remote/agent-browser", async req => {
