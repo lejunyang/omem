@@ -34,6 +34,7 @@ const providesSchema = z.object({
     loginEnv: loginEnvSchema.optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
     readOnly: z.array(match).max(256).optional(),
+    readOnlyCall: z.custom<NonNullable<CredentialCommand["readOnlyCall"]>>(v => typeof v === "function").optional(),
     resource: z.array(z.object({ match, key: z.string().min(1).max(1024) }).strict()).max(64).optional(),
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
       denied: z.array(outcome).optional(), applyUrl: z.string().startsWith("$.").optional() }).strict().optional(),

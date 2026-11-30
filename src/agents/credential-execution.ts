@@ -15,7 +15,7 @@ import { confirmCredential } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, sharedHolders } from "./credential-access.ts";
 import { borrowedAiLogin, commandResource, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
-import { availableLogin, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
+import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { launchRun } from "./egress-run.ts";
 import { decide, digest, operationWho } from "./operation-policy.ts";
@@ -260,10 +260,14 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
   const parsed = credentialArgs(args);
-  const readOnly = command.readOnly?.find(parsed.matches);
+  const words = args.filter((x) => !x.startsWith("-")).slice(0, 2);
+  // A declared match, or the plugin's call-time decision for calls a declaration cannot list (shown by its first
+  // words). Only a member's call asks the plugin: the owner's own runs need it for nothing but rare lending.
+  const readOnly = command.readOnly?.find(parsed.matches) ?? (requester !== OWNER && command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall,
+    { command: command.name, argv: [...args], cwd: "", member: requester, runId }) ? { subcommand: words } : undefined);
   const borrowed = borrowedAiLogin(ctx);
   if (!readOnly && !borrowed) return;
-  const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : args.filter((x) => !x.startsWith("-")).slice(0, 2))].join(" ");
+  const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : words)].join(" ");
   if (readOnly && ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);
   if (borrowed && usableCredential(app, requester, kind)) {
     // A sandboxed run streams it through the run's executor as the requester (command-executor.ts):
