@@ -93,7 +93,7 @@ type Row = {
 };
 
 export function toAsk(r: Row, requester?: string): Ask {
-  const context = JSON.parse(r.context ?? "{}") as { operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; lapsed?: string; handler?: string; stageCard?: Ask["stageCard"] };
+  const context = JSON.parse(r.context ?? "{}") as { operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; handler?: string; stageCard?: Ask["stageCard"] };
   // A delegated approver sees the decision, not data returned using the requester's privileges.
   const hidePayload = context.operationApproval && context.askedBy !== r.user_id && requester !== context.askedBy;
   return {
@@ -123,7 +123,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     ui: context.stageCard ? { ...stageCardUi(context.stageCard), ...(r.ui ? (JSON.parse(r.ui) as AskUi) : {}) } : r.ui ? (JSON.parse(r.ui) as AskUi) : null,
     value: r.value ? (JSON.parse(r.value) as Record<string, unknown>) : null,
     askedBy: context.askedBy ?? null,
-    toName: context.supervisorTaskId ? "助手" : context.toName ?? null,
+    toName: context.supervisorTaskId || (context.codeQuestionWorkId && r.answered_by !== "code-owner") ? "助手" : context.toName ?? null,
     lapsed: context.lapsed ?? null,
   };
 }
@@ -351,6 +351,10 @@ export function cancelHostAsks(app: App, runId: string, handler: string | string
 export function cancelAsk(app: App, id: string, result?: string) {
   const r = one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
   if (!r) return;
+  if (JSON.parse(r.context ?? "{}").codeQuestionWorkId) {
+    lapseAsk(app, id, result ?? "编码 Agent 已收回这个问题");
+    return;
+  }
   run(app.db, "update asks set status = 'cancelled', answered_at = ?, result = coalesce(?, result) where id = ?", now(), result ?? null, id);
   closed(app, { ...toAsk(r), status: "cancelled", ...(result ? { result } : {}) });
 }
@@ -365,7 +369,11 @@ export function lapseAsk(app: App, id: string, reason: string) {
   if (!r) return false;
   const changed = run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?) where id = ? and status = 'pending'", now(), reason, id).changes;
   if (!changed) return false;
-  closed(app, getAsk(app, id));
+  const ask = getAsk(app, id);
+  if (JSON.parse(r.context ?? "{}").codeQuestionWorkId) {
+    for (const w of [...(waiters.get(id) ?? [])]) w(ask);
+    for (const relay of all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.codeQuestionId')=?", id)) lapseAsk(app, relay.id, reason);
+  } else closed(app, ask);
   return true;
 }
 
@@ -475,6 +483,8 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
   const row = askRow(app, id);
   const before = toAsk(row);
   const context = JSON.parse(row.context ?? "{}") as Record<string, unknown>;
+  if (context.codeQuestionWorkId && input.by !== "code-assistant" && input.by !== "code-owner")
+    throw new HttpError(403, "这个提问交给了发起编码交办的助手");
   if (context.larkApprover && (input.by !== before.userId || input.by !== context.larkApprover))
     throw new HttpError(403, "只有这次使用飞书身份的成员能批准");
   const scope = before.handler && askHandlers.get(before.handler)?.scope;
@@ -555,7 +565,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
     }
     const set = waiters.get(id);
     if (set?.size) for (const w of [...set]) w(ask);
-    else if (!ask.consumed && !runActive(app, ask.runId)) await deliverAnswer(app, ask);
+    else if (!context.codeQuestionWorkId && !ask.consumed && !runActive(app, ask.runId)) await deliverAnswer(app, ask);
     return getAsk(app, id);
   };
   if (input.deferEffects && !action) {
@@ -656,7 +666,7 @@ async function deliverAnswer(app: App, ask: Ask) {
  */
 export const LARK_SUGGESTION_FALLBACK_MS = 60_000;
 export async function settleAsks(app: App, runId: string) {
-  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and kind != 'suggestion' and status = 'answered' and consumed = 0", runId)) await deliverAnswer(app, toAsk(r));
+  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and kind != 'suggestion' and status = 'answered' and consumed = 0 and json_extract(context,'$.codeQuestionWorkId') is null", runId)) await deliverAnswer(app, toAsk(r));
   const channel = one<{ channel: string }>(app.db, "select c.channel from conversations c join runs r on c.id = json_extract(r.input, '$.conversationId') where r.id = ?", runId)?.channel;
   // Feishu shows them once the reply is posted (a short timer could overtake a slow send); the long
   // one only catches a reply that never went out, so its buttons and confirmations are not lost.

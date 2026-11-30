@@ -11,10 +11,13 @@ import { dirname, join, resolve } from "node:path";
 import type { App } from "../core/app.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
-import { all, one } from "../core/db.ts";
+import { all, one, withinTx } from "../core/db.ts";
 import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, resolveRef } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
-import { cancelHostAsks, createAsk, registerAskHandler, ROUND_ASKS } from "./asks.ts";
+import { cancelHostAsks, createAsk, getAsk, lapseAsk, registerAskHandler, ROUND_ASKS } from "./asks.ts";
+import { abortSync, syncInProgress, unmerged } from "./code-sync.ts";
+import type { CodeSyncConflict } from "./code-chain.ts";
+import { codeQuestionAnswers } from "./code-questions.ts";
 import { lapseWorkAsks } from "./ask-expiry.ts";
 import { businessOf, childSpaces, findSpace, getSpace, type Space } from "../core/spaces.ts";
 import { HttpError, stripAnsi, truncate } from "../core/util.ts";
@@ -107,14 +110,17 @@ export type CodeInput = {
   fromReview?: string;
   /**
    * Git work before coding (code-sync.ts): pull the target branch's remote commits and/or merge or
-   * rebase onto another branch; conflicts go to the coding Agent, then to the owner. `syncOnly`:
+   * rebase onto another branch; conflicts go to the coding Agent first. `syncOnly`:
    * that is the whole task, no coding after it.
    */
   sync?: BranchSync;
   syncOnly?: boolean;
-  /** A later round: finish a sync stopped on conflicts the owner has since resolved. */
+  /** A later round: finish a sync stopped on conflicts, or continue after abandoning it. */
   syncResume?: boolean;
   syncResumeFrom?: string;
+  syncAssistantNote?: string;
+  skipImplicitSync?: boolean;
+  resumeInterruptedCoding?: boolean;
   /** A later round: move the unapplied work onto the target branch's latest commit. */
   moveToTarget?: boolean;
   moveToTargetMode?: "merge" | "rebase";
@@ -317,7 +323,8 @@ export async function runCodeTask(ctx: RunContext) {
   const { app, run } = ctx;
   const input = run.input as CodeInput;
   // A later round continues the first run: same worktrees and its coding Agent session.
-  const chain = (await import("./code-chain.ts")).codeChainFor(app, run);
+  const { codeChainFor, codeAssistantFor, reportConversation } = await import("./code-chain.ts");
+  const chain = codeChainFor(app, run);
   const continueFrom = (input as { continueFrom?: string }).continueFrom;
   const rootRunId = continueFrom ?? run.id;
   const repos = codeRepos(app, run.spaceId!, input.repos);
@@ -425,9 +432,14 @@ ${input.task}
     : `${input.task}${itemBrief}${where}`;
   // ---- Git work first: a sync the owner asked for, finishing one stopped on conflicts, or moving the
   // work onto the target branch's latest commit. Conflicts go to the coding Agent (code-sync.ts).
+  const conflictContext = () => [
+    input.syncAssistantNote ? `## 助手对这次冲突的说明\n\n${input.syncAssistantNote}` : "",
+    codeQuestionAnswers(app, rootRunId, run.id),
+  ];
   const branchSyncRound = {
     app, run, trees: worktrees, roots: new Map(repos.map(repo => [repo.id, repo.rootPath!])), event: ctx.event,
-    conflictText: (wt: WorktreeRef, stopped: import("./code-sync.ts").SyncState) => conflictTask(wt, stopped.conflicts, stopped.label, input.task, true),
+    conflictText: (wt: WorktreeRef, stopped: import("./code-sync.ts").SyncState) =>
+      [conflictTask(wt, stopped.conflicts, stopped.label, input.task, true), ...conflictContext()].filter(Boolean).join("\n\n"),
   };
   const taskWork = !!getRun(app, rootRunId).input.taskMode && !input.branches && !input.peerCoder;
   const hasWork = taskWork && (await import("./code-tasks.ts")).listTasks(app, rootRunId).some(task => task.state === "todo" || task.state === "coding");
@@ -451,13 +463,13 @@ ${input.task}
     if (recoveringBranchSync) setRunOutput(app, rootRunId, { syncPending: null });
   }
   const priorSyncRuns = new Map<string, Run>();
-  for (let from = input.syncResume ? input.syncResumeFrom : undefined; from && !priorSyncRuns.has(from);) {
+  for (let from = input.syncResume || input.resumeInterruptedCoding ? input.syncResumeFrom : undefined; from && !priorSyncRuns.has(from);) {
     const paused = getRun(app, from);
     priorSyncRuns.set(from, paused);
     from = (paused.input as CodeInput).syncResumeFrom;
   }
   // Finishing a stopped sync: continue the interrupted coding, or start the first task if it had never started.
-  if (input.syncResume && !input.syncOnly) {
+  if ((input.syncResume && !input.syncOnly) || input.resumeInterruptedCoding) {
     const paused = [...priorSyncRuns.values()].at(-1);
     coderTask = `${String((paused ?? getRun(app, rootRunId)).input.task ?? "")}${itemBrief}${where}${paused ? `\n\n${input.task}` : ""}`;
   }
@@ -509,19 +521,21 @@ ${input.task}
     const taken = tasks.takeTasks(app, rootRunId, run.id);
     // This run coded before a restart stopped it (its tasks are done or being verified): it goes on
     // to verification and review with what it wrote, not as a round with nothing to code.
-    if (continueFrom && !taken.length && !ranBefore && !input.roundNotes && !pendingNotes(app, run.id).length && !hasBranchSyncRequests(app, rootRunId)) {
+    const planning = (!continueFrom || (input.resumeInterruptedCoding && !getRun(app, rootRunId).output.coderStartedAt)) &&
+      !tasks.listTasks(app, rootRunId).some(t => t.coderRun !== run.id);
+    if (continueFrom && !planning && !taken.length && !ranBefore && !input.roundNotes && !pendingNotes(app, run.id).length && !hasBranchSyncRequests(app, rootRunId)) {
       gitOnly = reverted.length ? `这一轮只做了回退：${reverted.join("；")}` : "这一轮没有要编码的修改项";
       // Only a round that reverted skips the stage review (what it took back had been reviewed).
       ctx.output({ gitOnly: reverted.length > 0 });
     }
     const w = tasks.workState(app, rootRunId);
-    const planning = !continueFrom && !tasks.listTasks(app, rootRunId).some((t) => t.coderRun !== run.id);
     const list = taken.map((t) => tasks.taskText(app, t)).join("\n\n");
-    const head = continueFrom ? "# 这一轮要做的修改项" : `${input.task}${itemBrief}`;
+    const original = continueFrom && planning ? getRun(app, rootRunId).input.task : input.task;
+    const head = continueFrom && !planning ? "# 这一轮要做的修改项" : `${original}${itemBrief}`;
     coderTask = [
       head,
-      continueFrom ? list : taken.length && taken.every((t) => t.origin.carried) ? `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”）。先用 \`plan_tasks\` 拆分上面的任务${w.budgetBy === "owner" ? `（本人给的预算：最多自动推进 ${w.budget} 轮）` : "，并估计要几轮"}，再逐项做；同一分支上之前的交办留下的这几项也在这一轮做（任务里已经要求的不要再拆一遍）：\n\n${list}` : taken.length ? `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”），这些已经列好，逐项做：\n\n${list}` : `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”）。先用 \`plan_tasks\` 拆分${w.budgetBy === "owner" ? `（本人给的预算：最多自动推进 ${w.budget} 轮）` : "，并估计要几轮"}，再逐项做。`,
-      continueFrom ? "继续在原工作区做待做项，已完成和不做的项不要重做。每项单独提交并用 finish_task 说明；可先交已验证的一批。" : "",
+      continueFrom && !planning ? list : taken.length && taken.every((t) => t.origin.carried) ? `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”）。先用 \`plan_tasks\` 拆分上面的任务${w.budgetBy === "owner" ? `（本人给的预算：最多自动推进 ${w.budget} 轮）` : "，并估计要几轮"}，再逐项做；同一分支上之前的交办留下的这几项也在这一轮做（任务里已经要求的不要再拆一遍）：\n\n${list}` : taken.length ? `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”），这些已经列好，逐项做：\n\n${list}` : `## 修改项\n\n这次交办按修改项推进（做法见角色说明里的“修改项”）。先用 \`plan_tasks\` 拆分${w.budgetBy === "owner" ? `（本人给的预算：最多自动推进 ${w.budget} 轮）` : "，并估计要几轮"}，再逐项做。`,
+      continueFrom && !planning ? "继续在原工作区做待做项，已完成和不做的项不要重做。每项单独提交并用 finish_task 说明；可先交已验证的一批。" : "",
       (await import("./code-helpers.ts")).parallelTaskHint(app, run.id, taken, repos),
       continueFrom && typeof input.roundNotes === "string" ? input.roundNotes : "",
       outside ? `## ${outside.owner ? "本人在这一轮之前改过代码" : "分支上有别人的新提交"}\n\n${outside.owner ? "本人" : "分支上"}改过这些文件（检查点 ${outside.checkpoint.seq}）：${outside.files.slice(0, 30).join("、")}${outside.files.length > 30 ? ` 等 ${outside.files.length} 个` : ""}。这些改动保留，不要覆盖或回退；和你要做的冲突时先用 report_task 交给本人。` : "",
@@ -605,15 +619,14 @@ ${input.task}
     setRunOutput(app, rootRunId, { worktrees, syncPending: [{ space, kind: "sync", label, conflicts }] });
     ctx.output({ verdict: "sync-conflict" });
     if (ctx.signal.aborted) throw new Error("已取消，Git 冲突保留待继续");
-    const ask = askSyncConflict(app, getRun(app, run.id), chain ? (await import("./code-chain.ts")).reportConversation(app, chain) : null, [{ space, label, conflicts, path }]);
-    ctx.output({ reviewAskId: ask.id });
+    reportSyncStop([{ space, label, conflicts, path }]);
     return { verdict: "sync-conflict" };
   }
   async function syncPhase(): Promise<"stopped" | { summary: string; report: string; conflicts: number } | null> {
     if (input.branches) return null;
     // Every coding round starts from the target branch's latest commits on origin, asked or not:
     // coding on an old commit leaves the work to be merged by hand later. Nothing to pull, no trace.
-    const implicit = !input.sync && !hasBranchSyncRequests(app, rootRunId) && !input.syncResume && !input.moveToTarget && !input.syncOnly && !retryOf && !run.input.restarted && !run.output.coderStartedAt && !input.peerFinished && worktrees.some((w) => w.targetBranch);
+    const implicit = !input.skipImplicitSync && !input.sync && !hasBranchSyncRequests(app, rootRunId) && !input.syncResume && !input.moveToTarget && !input.syncOnly && !retryOf && !run.input.restarted && !run.output.coderStartedAt && !input.peerFinished && worktrees.some((w) => w.targetBranch);
     const cs = await import("./code-sync.ts");
     const unfinished = worktrees.some((w) => cs.syncInProgress(w.path));
     const req: BranchSync | undefined = (inlineSync ? undefined : input.sync) ?? (implicit ? { pull: true } : unfinished ? { fetch: false } : undefined);
@@ -640,7 +653,7 @@ ${input.task}
         stopped = await cs.finishSync(wt.path, was.label, resolver, found);
         if (!stopped && was.kind === "move") { cs.popWip(wt.path); wt.start = was.start ?? wt.start; }
         if (!stopped && cs.hasSyncStash(wt.path)) stopped = await cs.popStash(wt.path, resolver);
-        steps = [{ label: `${was.label}（本人处理后继续）`, from, to: git(wt.path, ["rev-parse", "HEAD"]).stdout.trim(), conflicts: [...new Set([...was.conflicts, ...found])] }];
+        steps = [{ label: `${was.label}（${input.syncAssistantNote ? "按助手说明重试" : "本人处理后继续"}）`, from, to: git(wt.path, ["rev-parse", "HEAD"]).stdout.trim(), conflicts: [...new Set([...was.conflicts, ...found])] }];
         if (stopped) pending.push({ ...was, label: stopped.label, conflicts: stopped.conflicts });
       } else if (input.moveToTarget) {
         const m = await cs.moveToTarget(root, wt, resolver, input.moveToTargetMode ?? "merge");
@@ -676,11 +689,20 @@ ${input.task}
     setRunOutput(app, rootRunId, { syncPending: pending.length ? pending : null });
     for (const l of lines) ctx.event("status", { text: l });
     if (pending.length) {
-      const ask = askSyncConflict(app, getRun(app, run.id), chain ? (await import("./code-chain.ts")).reportConversation(app, chain) : null, pending.map((p) => ({ ...p, path: worktrees.find((w) => w.space === p.space)!.path })));
-      ctx.output({ verdict: "sync-conflict", reviewAskId: ask.id, coderSummary: lines.join("\n") });
+      reportSyncStop(pending.map(p => ({ ...p, path: worktrees.find(w => w.space === p.space)!.path })));
+      ctx.output({ coderSummary: lines.join("\n") });
       return "stopped";
     }
     return { summary: lines.join("\n"), report: reports.join("\n\n"), conflicts };
+  }
+  function reportSyncStop(left: (CodeSyncConflict & { path: string })[]) {
+    const current = getRun(app, run.id);
+    if (codeAssistantFor(app, current)) {
+      ctx.output({ verdict: "sync-conflict", syncConflict: left.map(({ space, label, conflicts }) => ({ space, label, conflicts })), reviewAskId: null });
+    } else {
+      const ask = askSyncConflict(app, current, chain ? reportConversation(app, chain, current) : null, left);
+      ctx.output({ verdict: "sync-conflict", reviewAskId: ask.id });
+    }
   }
   function resolverFor(wt: WorktreeRef): import("./code-sync.ts").Resolver {
     return async (files, label) => {
@@ -690,7 +712,7 @@ ${input.task}
         execution: input.execution,
         spaceId: run.spaceId!,
         spaces,
-        task: [conflictTask(wt, files, label, String(getRun(app, rootRunId).input.task ?? input.task)), lessonsText(app, [wt.space])].filter(Boolean).join("\n\n"),
+        task: [conflictTask(wt, files, label, String(getRun(app, rootRunId).input.task ?? input.task)), ...conflictContext(), lessonsText(app, [wt.space])].filter(Boolean).join("\n\n"),
         runId: run.id,
         cwd: workDirOf(wt),
         worktrees: [wt],
@@ -736,14 +758,14 @@ ${input.task}
       execution: input.execution,
       spaceId: run.spaceId!,
       spaces,
-      task: interrupted && startup ? recoveryTask() : withLessons(task),
+      task: withAnswers(interrupted && startup ? recoveryTask() : withLessons(task)),
       runId: run.id,
       cwd,
       worktrees,
       worktreeAccess: "commit",
       signal: ctx.signal,
       resumeSessionId,
-      codingRecovery: { resumeAI: ai, freshTask: () => withLessons(recoveryTask()), onSession: value => ctx.output({ coderAttempt: value }) },
+      codingRecovery: { resumeAI: ai, freshTask: () => withAnswers(withLessons(recoveryTask())), onSession: value => ctx.output({ coderAttempt: value }) },
       persistSession: true,
       artifacts: true,
       onEvent: (e) => ctx.event(e.type, { ...e, phase: "coder" }),
@@ -752,6 +774,7 @@ ${input.task}
       return result;
     };
     const withLessons = (text: string) => [text, lessonsText(app, repos.map(r => r.id))].filter(Boolean).join("\n\n");
+    const withAnswers = (text: string) => [text, codeQuestionAnswers(app, rootRunId, run.id)].filter(Boolean).join("\n\n");
     // A new session on a later round has not seen the original task: give it along with this round's.
     const first = continueFrom && !retried ? String(getRun(app, rootRunId).input.task ?? "") : "";
     // …and what the earlier rounds did, which it reads from the branch rather than from their history.
@@ -1407,55 +1430,149 @@ ${truncate(task, 3000)}
 
 要求：
 1. 读两边的改动（\`git diff\`、\`git log --merge\`、\`git show :2:<文件>\` / \`:3:<文件>\`），按两边的意图合并，不要简单地选一边丢掉另一边的功能。
-2. 业务上拿不准取舍的（两边都改了同一个规则、同一个接口）用 ask_user 问本人，给出选项并说明各自的后果；本人没回答前不要猜。
+2. 业务上拿不准取舍的（两边都改了同一个规则、同一个接口）用 ask_user 提问，给出选项并说明各自的后果；没收到答复前不要猜。
 3. 解决后删掉所有冲突标记，只跑和冲突解决相关的检查。
 4. ${inline ? "按同步工具的说明完成提交或登记，留在这个会话接着做。" : "不要 commit，不要继续或中止 merge / rebase / cherry-pick / revert，宿主会接着做。"}
-5. 结束时逐个文件说明怎么解决的；实在解决不了的，说明卡在哪里（会交给本人）。`;
+5. 结束时逐个文件说明怎么解决的；实在解决不了的，说明卡在哪里，宿主会转交。`;
 }
 
 const SYNC_GO = "已解决，继续";
 const SYNC_STOP = "放弃这次同步";
 
 /** Conflicts the coding Agent could not resolve: the owner resolves them in the worktree, or gives up the sync. */
-function askSyncConflict(app: App, run: Run, conversationId: string | null, left: { space: string; label: string; conflicts: string[]; path: string }[]) {
+function askSyncConflict(app: App, r: Run, conversationId: string | null, left: (CodeSyncConflict & { path?: string })[], why?: string) {
   return createAsk(app, {
-    runId: run.id,
+    runId: r.id,
     conversationId,
+    userId: runUser(app, r.id),
     question: [
-      `「${truncate(run.title, 40)}」的 Git 同步有冲突没能自动解决：`,
-      ...left.map((l) => `- ${l.space}（${l.label}）：${l.conflicts.join("、")}\n  工作区：${l.path}`),
+      `「${truncate(r.title, 40)}」的 Git 同步有冲突没能自动解决：`,
+      ...left.map(l => why
+        ? `- ${l.space}（${l.label}）：${l.conflicts.length} 个冲突文件${l.conflicts.length ? `（${l.conflicts.slice(0, 3).join("、")}${l.conflicts.length > 3 ? "等" : ""}）` : ""}`
+        : `- ${l.space}（${l.label}）：${l.conflicts.join("、")}\n  工作区：${l.path}`),
+      ...(why ? [`需要你处理：${why}`] : []),
       "在工作区里解决、对这些文件 git add 之后点“继续”（不用 commit）；也可以放弃这次同步，工作区回到同步前的样子。",
     ].join("\n"),
     options: [{ label: SYNC_GO }, { label: SYNC_STOP }],
-    context: { handler: "code-sync", codeRunId: run.id },
+    context: { handler: "code-sync", codeRunId: r.id, ...(why ? { assistantRouted: true } : {}) },
   });
 }
 
+function stoppedSync(app: App, r: Run) {
+  const rootId = String(r.input.continueFrom ?? r.id);
+  const root = getRun(app, rootId);
+  const pending = root.output.syncPending as CodeSyncConflict[] | null | undefined;
+  const latest = latestRound(app, r.id);
+  if (!pending?.length || latest.id !== r.id || r.output.verdict !== "sync-conflict" ||
+    [root, r].some(run => run.output.appliedAt || run.output.discardedAt || run.output.supersededBy))
+    throw new HttpError(409, "这次 Git 同步已经处理或交办已结束，卡片不再可用");
+  return { root, pending };
+}
+
+function closeSyncCards(app: App, rootId: string, reason: string) {
+  for (const id of workRoundIds(app, rootId)) {
+    for (const ask of all<{ id: string }>(app.db, "select id from asks where run_id=? and status='pending' and json_extract(context,'$.handler')='code-sync'", id))
+      lapseAsk(app, ask.id, reason);
+  }
+}
+
+function abortStoppedSync(app: App, r: Run, pending?: CodeSyncConflict[]) {
+  const rootId = String(r.input.continueFrom ?? r.id);
+  const active = activeBranchSync(app, rootId);
+  for (const wt of worktreesOf(app, rootId)) {
+    if (!existsSync(wt.path) || (pending && !pending.some(p => p.space === wt.space))) continue;
+    if (active) abortBranchSync(app, r, wt);
+    else abortSync(wt.path);
+    if (pending && (syncInProgress(wt.path) || unmerged(wt.path).length)) throw new HttpError(409, `${wt.space} 还有没处理完的 Git 冲突`);
+  }
+  setRunOutput(app, rootId, { syncPending: null });
+  setRunOutput(app, r.id, { verdict: "sync-aborted", reviewAskId: null });
+  closeSyncCards(app, rootId, "这次 Git 同步已放弃");
+}
+
+/** Only the assistant of the exact stopped round can act, and only within the normal round budget. */
+export async function settleCodeSync(app: App, args: { runId: string; callerId: string | null; userId: string; action: "sync_abort" | "sync_retry" | "sync_owner"; note: string; resume?: boolean }, checkSpace: (id: string) => unknown) {
+  const { codeAssistantIn, maxCodeRounds, queueNextCodeRound, saveCodeChain } = await import("./code-chain.ts");
+  const { isTaskWork, workState } = await import("./code-tasks.ts");
+  const outcome = withinTx(app.db, () => {
+    const r = getRun(app, args.runId);
+    const target = codeAssistantIn(app, args.callerId, args.userId, r);
+    if (!target || !r.output.syncConflict) throw new HttpError(403, "只能处理这个会话里交给助手的 Git 同步冲突");
+    const { root, pending } = stoppedSync(app, r);
+    if (r.status !== "done") throw new HttpError(409, "等这一轮结束后再处理同步冲突");
+    const trees = worktreesOf(app, root.id);
+    for (const p of pending) {
+      const wt = trees.find(w => w.space === p.space);
+      if (!wt || !existsSync(wt.path)) throw new HttpError(409, `找不到 ${p.space} 的工作区`);
+    }
+    for (const wt of trees) checkSpace(wt.space);
+    if (args.action === "sync_owner") {
+      const open = typeof r.output.reviewAskId === "string" ? getAsk(app, r.output.reviewAskId) : null;
+      if (open?.status === "pending") return `已在等本人处理（${open.id}）。`;
+      closeSyncCards(app, root.id, "助手重新交给本人处理");
+      const ask = askSyncConflict(app, r, target.conversationId, pending, args.note);
+      setRunOutput(app, r.id, { reviewAskId: ask.id });
+      return `已交给本人（${ask.id}）。`;
+    }
+    if (args.action === "sync_abort") {
+      abortStoppedSync(app, r, pending);
+      const ready = { ...target.chain, awaitingUser: false, waitReason: undefined };
+      saveCodeChain(app, ready, ready.askRunId, ...ready.rounds);
+    }
+    return { r, root, chain: target.chain };
+  });
+  if (typeof outcome === "string") return outcome;
+  const { r, root, chain } = outcome;
+  const abort = args.action === "sync_abort";
+  const syncOnly = !!(root.input as CodeInput).syncOnly || !!(r.input as CodeInput).syncOnly || !!(r.input as CodeInput).moveToTarget;
+  if (abort && (!args.resume || root.input.syncOnly)) return "已放弃这次同步，工作区已退出冲突状态，没有另开一轮。";
+  const next = withinTx(app.db, () => {
+    if (!abort) stoppedSync(app, getRun(app, r.id));
+    const work = isTaskWork(app, r.id) ? workState(app, root.id) : null;
+    if (work?.paused) return null;
+    const title = abort ? "已放弃上次 Git 同步，继续原任务" : "按助手说明继续 Git 同步";
+    const queued = queueNextCodeRound(app, chain, `${title}\n\n${args.note}`, {
+      afterSyncStop: { maxRounds: work?.until ?? maxCodeRounds(app, chain) },
+      execution: work?.execution, reviewExecution: work?.reviewExecution,
+      resumeSessionId: typeof r.output.coderSessionId === "string" ? r.output.coderSessionId : undefined,
+      extraInput: { syncResumeFrom: r.id, resumeInterruptedCoding: abort || !syncOnly,
+        ...(abort ? { skipImplicitSync: true } : { syncResume: true, syncAssistantNote: args.note, syncOnly }) },
+    });
+    if (queued) closeSyncCards(app, root.id, "助手已接手处理这次 Git 同步");
+    return queued;
+  });
+  if (next) return `${abort ? "已放弃同步；" : "已交代如何解决冲突；"}第 ${next.chain.round} 轮已排上（${next.run.id}）。`;
+  return `${abort ? "已放弃同步；" : "同步仍停在冲突；"}交办暂停、轮数已用完或刚有变更，未另开一轮。`;
+}
+
 registerAskHandler("code-sync", async (app, ask, ctx) => {
-  const run = getRun(app, String(ctx.codeRunId));
-  const rootId = String(run.input.continueFrom ?? run.id);
+  const r = getRun(app, String(ctx.codeRunId));
+  const rootId = String(r.input.continueFrom ?? r.id);
   const root = getRun(app, rootId);
   if (ask.choice === 1) {
-    const { abortSync } = await import("./code-sync.ts");
-    const active = activeBranchSync(app, rootId);
-    for (const wt of worktreesOf(app, rootId)) if (existsSync(wt.path)) {
-      if (active) abortBranchSync(app, run, wt);
-      else abortSync(wt.path);
-    }
-    setRunOutput(app, rootId, { syncPending: null });
-    setRunOutput(app, run.id, { verdict: "sync-aborted" });
-    notify(app, { userId: ask.userId, title: `已放弃这次同步：${run.title}`, body: "工作区回到了同步前的样子。", link: `#/runs/${run.id}` });
+    withinTx(app.db, () => {
+      const pending = ctx.assistantRouted ? stoppedSync(app, getRun(app, r.id)).pending : undefined;
+      abortStoppedSync(app, r, pending);
+    });
+    notify(app, { userId: ask.userId, title: `已放弃这次同步：${r.title}`, body: "工作区回到了同步前的样子。", link: `#/runs/${r.id}` });
     return;
   }
   const note = ask.choice === null ? ask.answer ?? "" : (ask.answer ?? "").slice(SYNC_GO.length + 1);
   try {
+    if (ctx.assistantRouted) stoppedSync(app, getRun(app, r.id));
     const live = activeBranchSync(app, rootId);
-    await queueGitRound(app, run, `继续 Git 同步（本人已处理冲突）${note.trim() ? `：${note.trim()}` : ""}`, {
-      syncResume: true, syncOnly: !!(root.input as CodeInput).syncOnly || !!(run.input as CodeInput).moveToTarget,
-      ...(live ? { syncResumeFrom: run.id } : {}),
-    }, ask.userId, live && typeof run.output.coderSessionId === "string" ? run.output.coderSessionId : undefined);
+    await queueGitRound(app, r, `继续 Git 同步（本人已处理冲突）${note.trim() ? `：${note.trim()}` : ""}`, {
+      syncResume: true, syncOnly: !!(root.input as CodeInput).syncOnly || !!(r.input as CodeInput).moveToTarget,
+      ...(live ? { syncResumeFrom: r.id } : {}),
+    }, ask.userId, live && typeof r.output.coderSessionId === "string" ? r.output.coderSessionId : undefined);
+    closeSyncCards(app, rootId, "本人已继续这次 Git 同步");
   } catch (e) {
-    notify(app, { userId: ask.userId, title: `没能继续同步：${run.title}`, body: (e as Error).message, link: `#/runs/${run.id}` });
+    notify(app, { userId: ask.userId, title: `没能继续同步：${r.title}`, body: (e as Error).message, link: `#/runs/${r.id}` });
+  }
+}, (app, ask, ctx, by) => {
+  if (ctx.assistantRouted) {
+    if (ask.userId !== by) throw new HttpError(403, "只有被问的人能处理同步冲突");
+    stoppedSync(app, getRun(app, String(ctx.codeRunId)));
   }
 });
 
