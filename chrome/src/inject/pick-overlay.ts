@@ -18,6 +18,7 @@ import {
   shortSelector,
   unionRect
 } from "../shared/pick";
+import { brandSvg } from "../shared/brand";
 import type { PickCommitPayload, PickResponse, PickStartMode } from "../shared/pick-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
 import { elementContext, pageContext } from "./dom-context";
@@ -65,7 +66,7 @@ function createPicker(): PickApi {
     <div class="layer hover" data-capture="hide"></div>
     <div class="region-catcher" hidden></div>
     <div class="toolbar bar" role="toolbar" aria-label="选择" data-capture="hide">
-      <span class="brand" aria-hidden="true">o</span>
+      ${brandSvg(20)}
       <div class="seg" role="group" aria-label="方式">
         <button type="button" data-mode="element" title="单击选中元素（E）">元素</button>
         <button type="button" data-mode="region" title="拖动框选区域（R）">区域</button>

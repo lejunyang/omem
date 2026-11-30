@@ -29,8 +29,6 @@ import {
 } from "./shared/cdp-mode";
 import { createTabOperationQueue } from "./background/tab-operation-queue";
 import { installMockLibrary } from "./background/mock-library-service.ts";
-import { normalizeFilterPresets } from "./shared/filter-presets";
-import { getStorageItems } from "./shared/extension-storage";
 import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state-service.ts";
 import { createResourceSearchService } from "./background/resource-search-service";
 import { isUserStateMessage } from "./shared/user-state-messages";
@@ -139,10 +137,7 @@ interface RawCdpInitiator {
 
 const DEBUGGER_VERSION = "1.3";
 const MOCK_OFFSCREEN_URL = "mock-offscreen.html";
-const FILTER_PRESET_STORAGE_KEY = "omem.filterPresets";
 const DEVTOOLS_PANEL_PORT_NAME = "omem-devtools-panel";
-const INACTIVE_ICON_PATHS = iconPaths("inactive");
-const ACTIVE_ICON_PATHS = iconPaths("active");
 const tabInitiators = new Map<number, Map<string, RequestInitiator>>();
 const tabNetworkControls = new Map<number, NetworkControlSettings>();
 const tabMockedRequests = new Map<number, Set<string>>();
@@ -230,25 +225,6 @@ void chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).cat
 chrome.commands?.onCommand.addListener((command, tab) => {
   void sidepanelService.handleCommand(command, tab).catch(() => undefined);
   void pickService.handleCommand(command, tab).catch(() => undefined);
-});
-
-void updateActionIconFromStorage();
-
-chrome.runtime.onInstalled.addListener(() => {
-  void updateActionIconFromStorage();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  void updateActionIconFromStorage();
-});
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local") {
-    return;
-  }
-  if (FILTER_PRESET_STORAGE_KEY in changes) {
-    void updateActionIconFromStorage();
-  }
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -591,25 +567,6 @@ function isDeviceEmulationRuntimeMessage(value: unknown): value is DeviceEmulati
     type === "omem-device:refresh" ||
     type === "omem-device:viewport-changed"
   );
-}
-
-async function updateActionIconFromStorage(): Promise<void> {
-  try {
-    const items = await getStorageItems(chrome.storage.local, [FILTER_PRESET_STORAGE_KEY]);
-    const enabledFilterExists = normalizeFilterPresets(items[FILTER_PRESET_STORAGE_KEY]).some((preset) => preset.enabled);
-    await chrome.action.setIcon({ path: enabledFilterExists ? ACTIVE_ICON_PATHS : INACTIVE_ICON_PATHS });
-  } catch {
-    // Icon state is best-effort and should not affect DevTools/background features.
-  }
-}
-
-function iconPaths(state: "active" | "inactive"): Record<string, string> {
-  return {
-    "16": `icons/icon-${state}-16.png`,
-    "32": `icons/icon-${state}-32.png`,
-    "48": `icons/icon-${state}-48.png`,
-    "128": `icons/icon-${state}-128.png`
-  };
 }
 
 async function applyNetworkControls(tabId: number, controls: NetworkControlSettings): Promise<void> {

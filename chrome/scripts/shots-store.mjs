@@ -1,11 +1,16 @@
-// Chrome 应用商店的素材：5 张 1280×800 的截图（网页 + 扩展界面合成在一张图里）、440×280 的小宣传图、
-// 128 图标的核对（图案要在中间 96×96、四周各留 16 像素透明）、扩展的安装包 zip。
+// Chrome 应用商店的素材：5 张 1280×800 的截图（网页 + 扩展界面合成在一张图里，另有一张备选）、每张一份 2560×1600 的 @2x 大图、
+// 440×280 的小宣传图、扩展图标的核对（manifest 的 128 图标要图案在中间 96×96、四周各留 16 像素透明）、扩展的安装包 zip。
 // 用法：pnpm --filter omem-chrome run build && node chrome/scripts/shots-store.mjs [输出目录] [--only=shots,tile,icon,zip]
 // 输出目录也可以用环境变量 OMEM_STORE_OUT 指定，都没给就是当前目录下的 store-assets。
 //
-// 截图的做法：先在真实构建里把各个界面按合成时的尺寸拍下来（侧边栏 400 宽、网页 879 宽、DevTools 面板 1280 宽），
-// 再放进一张 1280×800 的合成页（顶上一行标题条，颜色和字体用扩展自己的 token）里截一张。真实的 Chrome 窗口边框不画。
-// 演示数据全是虚构的：示例商城 · 退款改造，站点 shop.example.test，人是小王、小林。
+// 清晰度：商店只收 1280×800。第一版按 1:1 排，字和控件在图里很小、看着糊。现在按逻辑尺寸 1024×640 排版，
+// 再按 1.25 倍输出 1280×800（@2x 那份按 2.5 倍输出 2560×1600）：字和控件比第一版大一圈，每张只讲一件事。
+// 各个界面在真实构建里拍，扩展所在的浏览器整体按 2.5 倍渲染（--force-device-scale-factor），拍下来的图在两种输出里都只缩不放。
+// Playwright 的 setViewportSize 会把像素比改回 1：这里定尺寸用 CDP 的 Emulation.setDeviceMetricsOverride、截图用 Page.captureScreenshot。
+// 拍好的图放进合成页（顶上一行标题条：标志、「omem 助手」、一句不超过 12 字的标题；颜色和字体用扩展自己的 token）里截一张。真实的 Chrome 窗口边框不画。
+//
+// 演示数据全是虚构的：示例商城 · 退款改造，站点 shop.example.test，人是小王、小林。演示网页的结构取 src/overlay-demo.html，
+// 样式另写一份简洁的浅色版（STORE_SHOP_CSS）：overlay-demo 那份故意和 omem 不像，是给浮层截图看对比用的，不改它。
 // Mock 和「操作」两张复用 shots-mock.mjs、shots-act.mjs 的假 omem 和流程，只在它们拍到要的那一张时按这里的尺寸另拍一份。
 // 商店要 24 位、不带透明通道的 PNG：Playwright 截出来的是 RGBA，这里自己解开再按 RGB 重新编码（不引图片库）。
 import { createServer as createHttpServer } from "node:http";
@@ -129,36 +134,77 @@ function opaqueBox(buffer) {
   return { left, top, right, bottom, width, height };
 }
 
-// ---------- 演示网站：示例商城的商家后台（和 src/overlay-demo.html 同一张，样式内联，补上「操作」要点的几个元素） ----------
+// ---------- 演示网站：示例商城的商家后台（结构取 src/overlay-demo.html，样式换成简洁的浅色版，补上「操作」要点的几个元素） ----------
 
 const SITE = "https://shop.example.test";
 const SHOP_URL = `${SITE}/admin/refunds`;
 const demoHtml = await readFile(join(root, "src", "overlay-demo.html"), "utf8");
-const demoCss = await readFile(join(root, "src", "overlay-demo", "overlay-demo.css"), "utf8");
+
+// 商店图里的网页：白底、细边框、留白足、中性灰字，只用一个克制的强调色（取扩展 token 的 --accent），顶栏也是浅色。
+// 状态是小而淡的标签（浅灰底 + 一个小色点），不用大色块和重阴影。颜色值抄自扩展的 tokens.css 浅色那一块，
+// 用 --s- 前缀：不和页面浮层（Shadow DOM 里自己的 --ink 那些）撞名。
+const STORE_SHOP_CSS = `
+:root {
+  --s-bg: #ffffff; --s-soft: #fafaf8; --s-sunken: #f3f2ee; --s-ink: #1f2328; --s-ink-2: #4b5059; --s-muted: #7a7f88;
+  --s-line: #ebe9e4; --s-line-strong: #dcd9d2; --s-accent: #2f5bd3;
+  --s-amber: #c08a2e; --s-red: #c4554f; --s-green: #4f9a6b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--s-bg); }
+.site { display: grid; grid-template-rows: 52px 1fr; height: 100vh; color: var(--s-ink); font: 14px/1.5 "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.site header { display: flex; gap: 12px; align-items: center; padding: 0 24px; background: var(--s-bg); border-bottom: 1px solid var(--s-line); }
+.site header b { font-size: 15px; font-weight: 650; letter-spacing: 0.2px; }
+.site header b::after { content: "商家后台"; margin-left: 10px; padding-left: 10px; color: var(--s-muted); font-weight: 400; font-size: 13.5px; border-left: 1px solid var(--s-line-strong); }
+.site header b { white-space: nowrap; }
+.site header span { padding: 1px 9px; color: var(--s-muted); font-size: 12px; white-space: nowrap; border: 1px solid var(--s-line); border-radius: 999px; }
+.site header .who { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; padding: 0; color: var(--s-ink-2); font-size: 13px; border: 0; }
+.site header .who::before { content: "王"; display: grid; place-items: center; width: 24px; height: 24px; color: var(--s-ink-2); font-size: 12px; background: var(--s-sunken); border-radius: 999px; }
+.body { display: grid; grid-template-columns: 176px 1fr; min-height: 0; }
+nav { display: grid; gap: 2px; align-content: start; padding: 16px 12px; background: var(--s-bg); border-right: 1px solid var(--s-line); }
+nav a { display: block; padding: 6px 12px; color: var(--s-muted); text-decoration: none; border-radius: 6px; }
+nav a.on { color: var(--s-ink); font-weight: 600; background: var(--s-sunken); }
+main { display: grid; gap: 18px; align-content: start; min-width: 0; padding: 24px 28px; overflow: hidden; }
+h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: 0.2px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stat { padding: 14px 16px; background: var(--s-bg); border: 1px solid var(--s-line); border-radius: 10px; }
+.stat small { color: var(--s-muted); font-size: 12.5px; }
+.stat div { margin-top: 2px; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tbar { display: flex; gap: 8px; align-items: center; }
+.tbar .grow { flex: 1; }
+.tbar input { flex: 0 1 240px; min-width: 120px; height: 32px; padding: 0 12px; color: var(--s-ink); font: inherit; font-size: 13.5px; background: var(--s-bg); border: 1px solid var(--s-line-strong); border-radius: 8px; outline: none; }
+.tbar input::placeholder { color: var(--s-muted); }
+.sbtn { height: 32px; padding: 0 14px; color: var(--s-ink); font: inherit; font-size: 13.5px; white-space: nowrap; background: var(--s-bg); border: 1px solid var(--s-line-strong); border-radius: 8px; }
+.sbtn.pri { color: #fff; font-weight: 500; background: var(--s-accent); border-color: var(--s-accent); }
+.tbar .lnk { height: 32px; padding: 0 6px; color: var(--s-muted); font: inherit; font-size: 13.5px; white-space: nowrap; background: none; border: 0; }
+table.t { width: 100%; border: 1px solid var(--s-line); border-spacing: 0; border-radius: 10px; overflow: hidden; font-variant-numeric: tabular-nums; }
+.t th, .t td { padding: 11px 14px; font-size: 13.5px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--s-line); }
+.t tr:last-child td { border-bottom: 0; }
+.t th { color: var(--s-muted); font-size: 12.5px; font-weight: 500; background: var(--s-soft); }
+.t th.c { width: 40px; }
+.t td:nth-child(2) { color: var(--s-ink-2); }
+.tag { display: inline-flex; gap: 6px; align-items: center; padding: 1px 8px 1px 7px; color: var(--s-ink-2); font-size: 12px; line-height: 18px; background: var(--s-sunken); border-radius: 999px; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: var(--s-muted); }
+.tag.p::before { background: var(--s-amber); }
+.tag.f::before { background: var(--s-red); }
+.tag.o::before { background: var(--s-green); }
+.cb { position: relative; display: inline-block; width: 15px; height: 15px; vertical-align: -3px; background: var(--s-bg); border: 1px solid var(--s-line-strong); border-radius: 4px; }
+.cb.on { background: var(--s-accent); border-color: var(--s-accent); }
+.cb.on::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
+#login:empty { display: none; }
+@media (max-width: 760px) {
+  .body { grid-template-columns: 1fr; }
+  nav { display: none; }
+  main { padding: 20px 22px; }
+  .t th, .t td { padding: 10px 12px; }
+}
+`;
+
 // shots-act.mjs 的任务会点 #filter、#check-all、#bulk、#export、#remark、#drop：这里把演示页的输入框和按钮对上这些 id，
-// #bulk、#remark、#export、#drop 各发一个写请求（和 shots-act.mjs 的 SHOP_HTML 一样），手机宽度下收起左侧导航。
+// #bulk、#remark、#export、#drop 各发一个写请求（和 shots-act.mjs 的 SHOP_HTML 一样），窄的时候收起左侧导航。
 const SHOP_HTML = demoHtml
   .replace(/<!--[\s\S]*?-->/, "")
-  .replace('<link rel="stylesheet" href="./overlay-demo/overlay-demo.css" />', `<style>${demoCss}
-.sbtn, .tbar .lnk { white-space: nowrap; }
-.tbar input { flex: 0 1 260px; min-width: 120px; }
-.tbar .lnk { height: 32px; padding: 0 6px; color: var(--s-muted); font: inherit; background: none; border: 0; }
-#login:empty { display: none; }
-@media (max-width: 1000px) {
-  .body { grid-template-columns: 132px 1fr; }
-  main { padding: 18px 16px; }
-  .t th, .t td { padding: 10px 10px; }
-}
-@media (max-width: 600px) {
-  .body { grid-template-columns: 1fr; }
-  nav, .site header span:not(.who), .t th:nth-child(6), .t td:nth-child(6), .t th:nth-child(3), .t td:nth-child(3), .tbar .lnk, #remark { display: none; }
-  main { padding: 14px 12px; }
-  .stats { gap: 8px; }
-  .stat div { font-size: 19px; }
-  .tbar input { width: 100%; min-width: 0; }
-  .site { height: auto; min-height: 100vh; }
-}
-</style>`)
+  .replace("<header><b>示例商城 · 商家后台</b>", "<header><b>示例商城</b>")
+  .replace('<link rel="stylesheet" href="./overlay-demo/overlay-demo.css" />', `<style>${STORE_SHOP_CSS}</style>`)
   .replace('<script type="module" src="./overlay-demo/main.ts"></script>', `<script>
 const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
 document.querySelector("#bulk").onclick = () => post("/api/refunds/batch-approve", { ids: ["r-88102", "r-88117", "r-88120", "r-88136"] });
@@ -170,7 +216,7 @@ document.querySelector("#drop").onclick = () => fetch("/api/merchants/m-20931/se
   .replace('<th class="c"></th>', '<th class="c"><i class="cb" id="check-all"></i></th>')
   .replace(/<span class="grow"><\/span>\s*<button class="sbtn">导出<\/button>/, '<span class="grow"></span><button class="lnk" id="drop">解绑结算账户</button><button class="sbtn" id="remark">备注</button><button class="sbtn" id="export">导出</button>')
   .replace("<h1>退款管理</h1>", '<h1>退款管理</h1><div id="login"></div>');
-if (!SHOP_HTML.includes('id="drop"') || SHOP_HTML.includes("main.ts")) throw new Error("演示页的结构变了：shots-store.mjs 里的替换对不上 src/overlay-demo.html");
+if (!SHOP_HTML.includes('id="drop"') || !SHOP_HTML.includes("<header><b>示例商城</b>") || SHOP_HTML.includes("overlay-demo.css") || SHOP_HTML.includes("main.ts")) throw new Error("演示页的结构变了：shots-store.mjs 里的替换对不上 src/overlay-demo.html");
 
 /** 演示网站的路由：挂在每个新页面上（页面级的路由比 shots-act.mjs 挂在整个浏览器上的先匹配，所以「操作」那张也是这个页面）。 */
 async function routeShop(page) {
@@ -216,16 +262,24 @@ const fake = createHttpServer((req, res) => {
 
 // ---------- 合成页 ----------
 
-const W = 1280;
-const H = 800;
+// 逻辑尺寸（CSS 像素）。输出：商店那份 ×1.25 = 1280×800，@2x 那份 ×2.5 = 2560×1600。
+const W = 1024;
+const H = 640;
+const OUTPUTS = [
+  { suffix: "", scale: 1.25 },
+  { suffix: "@2x", scale: 2.5 }
+];
+// 拍界面时的像素比：取两种输出里大的那个，合成时只缩不放
+const SOURCE_SCALE = 2.5;
 const BAR = 44;
 const BODY = H - BAR;
-const SIDE_W = 400;
+const SIDE_W = 360;
 const PAGE_W = W - SIDE_W - 1;
-const DOCK_PAGE_H = 258;
+const DOCK_PAGE_H = 168;
 const DOCK_PANEL_H = BODY - DOCK_PAGE_H - 1;
 const tokens = await readFile(join(root, "src", "shared", "ui", "tokens.css"), "utf8");
-const iconSvg = await readFile(join(root, "public", "icons", "icon-active.svg"), "utf8");
+// 扩展的图标（和文档站的 logo 同一个图形：深色圆角方块 + 白色圆环），标题条和宣传图都用它
+const iconSvg = (await readFile(join(root, "public", "icons", "icon.svg"), "utf8")).trim();
 const dataUrl = (png) => `data:image/png;base64,${png.toString("base64")}`;
 
 /** 一张商店截图的合成页：顶上标题条，下面按 layout 摆网页和扩展界面（side：左网页右侧边栏；dock：上网页下 DevTools；full：一整张）。 */
@@ -239,49 +293,115 @@ function composeHtml(title, layout, images) {
         : `<div class="col">${cell(images.full, W, BODY)}</div>`;
   return `<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><style>${tokens}
 * { box-sizing: border-box; }
-html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: var(--bg); }
-.bar { display: flex; gap: 12px; align-items: center; height: ${BAR}px; padding: 0 20px; color: var(--ink); font: 600 16px/1 var(--sans); background: var(--panel); border-bottom: 1px solid var(--line); }
+html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: var(--bg); -webkit-font-smoothing: antialiased; }
+.bar { display: flex; gap: 10px; align-items: center; height: ${BAR}px; padding: 0 18px; color: var(--ink); font-family: var(--sans); background: var(--panel); border-bottom: 1px solid var(--line); }
 .bar svg { width: 22px; height: 22px; flex: none; }
-.bar .name { color: var(--muted); font-weight: 500; font-size: 14px; }
-.bar .sep { width: 1px; height: 16px; background: var(--line-strong); }
+.bar .name { font-size: 14px; font-weight: 650; }
+.bar .sep { width: 1px; height: 16px; margin: 0 4px; background: var(--line-strong); }
+.bar .title { color: var(--ink-2); font-size: 14.5px; font-weight: 500; }
 .row { display: flex; height: ${BODY}px; }
 .col { display: flex; flex-direction: column; height: ${BODY}px; }
 img { display: block; flex: none; }
-.vline { flex: none; width: 1px; background: var(--line-strong); }
-.hline { flex: none; height: 1px; background: var(--line-strong); }
-</style></head><body><div class="bar">${iconSvg}<span class="name">omem 助手</span><i class="sep"></i><span>${title}</span></div>${body}</body></html>`;
+.vline { flex: none; width: 1px; background: var(--line); }
+.hline { flex: none; height: 1px; background: var(--line); }
+</style></head><body><div class="bar">${iconSvg}<span class="name">omem 助手</span><i class="sep"></i><span class="title">${title}</span></div>${body}</body></html>`;
 }
 
-/** 小宣传图（440×280）：图标、名字、一句话，留足边距。 */
+/** 小宣传图（440×280）：标志、名字、一句话，底下一排能做的事，版面撑满。 */
 function tileHtml() {
   return `<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><style>${tokens}
 * { box-sizing: border-box; }
-html, body { margin: 0; width: 440px; height: 280px; overflow: hidden; }
-body { display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 0 40px; color: var(--ink); font-family: var(--sans); background: var(--panel); border-top: 6px solid var(--accent); }
-.head { display: flex; gap: 16px; align-items: center; }
-.head svg { width: 72px; height: 72px; flex: none; }
-h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: 0.5px; }
-p { margin: 0; color: var(--ink-2); font-size: 18px; line-height: 1.5; }
-</style></head><body><div class="head">${iconSvg}<h1>omem 助手</h1></div><p>把网页上的内容、报错和操作<br>交给自己部署的 omem</p></body></html>`;
+html, body { margin: 0; width: 440px; height: 280px; overflow: hidden; -webkit-font-smoothing: antialiased; }
+body { display: flex; flex-direction: column; justify-content: space-between; padding: 30px 32px 28px; color: var(--ink); font-family: var(--sans); background: var(--panel); }
+.head { display: flex; gap: 18px; align-items: center; }
+.head svg { width: 76px; height: 76px; flex: none; }
+h1 { margin: 0; font-size: 44px; font-weight: 700; letter-spacing: 0.5px; }
+p { margin: 0; color: var(--ink-2); font-size: 20px; line-height: 1.5; }
+.chips { display: flex; gap: 8px; }
+.chips span { flex: 1 1 auto; padding: 4px 10px; color: var(--ink-2); font-size: 14px; text-align: center; border: 1px solid var(--line-strong); border-radius: 999px; }
+</style></head><body><div class="head">${iconSvg}<h1>omem 助手</h1></div><p>把网页上的内容、报错和操作<br>交给自己部署的 omem</p><div class="chips"><span>选择</span><span>录制</span><span>Mock</span><span>网络</span><span>助手操作</span></div></body></html>`;
 }
 
-/** 把一页拍成 PNG Buffer（不落盘，交给合成页）。 */
-async function grab(page, width, height) {
-  await page.setViewportSize({ width, height });
-  await page.waitForTimeout(400);
-  return page.screenshot({ type: "png" });
+// 每个页面一个 CDP 会话：会话断开时它设的尺寸也会撤掉，所以留着不断
+const cdpSessions = new WeakMap();
+async function cdp(page) {
+  if (!cdpSessions.has(page)) cdpSessions.set(page, await page.context().newCDPSession(page));
+  return cdpSessions.get(page);
+}
+
+/** 页面的视口定成逻辑尺寸 width × height、SOURCE_SCALE 倍（代替 setViewportSize，见文件开头）。 */
+async function sizePage(page, width, height) {
+  await (await cdp(page)).send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: SOURCE_SCALE, mobile: false });
+}
+
+/** 把一页按逻辑尺寸 width × height、SOURCE_SCALE 倍拍成 PNG Buffer（不落盘，交给合成页）。 */
+async function grab(page, width, height, options = {}) {
+  const session = await cdp(page);
+  await sizePage(page, width, height);
+  await page.waitForTimeout(450);
+  if (options.trim) await trimPartial(page);
+  const { data } = await session.send("Page.captureScreenshot", { format: "png", fromSurface: true });
+  return Buffer.from(data, "base64");
+}
+
+/**
+ * 滚动区最底下被截了一半的行藏起来（第一版「操作」页最后一条记录只露出半行）：
+ * 列表行（li）和表单里的一项（.ui-field）跨过所在滚动区（或视口）的底边就设成不可见；
+ * 一个列表的行全藏了，连它所在的那一节（标题）一起藏。
+ */
+async function trimPartial(page) {
+  await page.evaluate(() => {
+    /** 元素实际能露出来的下沿：往上找会裁内容的祖先（overflow 不是 visible），取它们和视口里最靠上的那个 */
+    const clipBottom = (el) => {
+      let bottom = window.innerHeight;
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        if (getComputedStyle(node).overflowY !== "visible") bottom = Math.min(bottom, node.getBoundingClientRect().bottom);
+      }
+      return bottom;
+    };
+    for (const el of document.querySelectorAll("li, .ui-field")) {
+      const rect = el.getBoundingClientRect();
+      const bottom = clipBottom(el);
+      if (rect.height && rect.top < bottom && rect.bottom > bottom + 0.5) el.style.visibility = "hidden";
+    }
+    for (const list of document.querySelectorAll("ol, ul")) {
+      const rect = list.getBoundingClientRect();
+      const bottom = clipBottom(list);
+      if (!(rect.top < bottom && rect.bottom > bottom)) continue;
+      const shown = [...list.children].some((li) => li.style.visibility !== "hidden" && li.getBoundingClientRect().top < bottom);
+      if (!shown) (list.closest("section") ?? list).style.visibility = "hidden";
+    }
+  });
+}
+
+/** 让这个标签页所在的窗口里网页的可视区正好是 width × height（「选择」的截图走 captureVisibleTab，截的是真实窗口，不能靠模拟视口）。 */
+async function fitWindow(page, width, height) {
+  const session = await cdp(page);
+  const { windowId } = await session.send("Browser.getWindowForTarget");
+  for (let i = 0; i < 3; i++) {
+    const [w, h] = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    // 窗口按整数 DIP 设，乘上 2.5 倍以后可视区可能差 1 个逻辑像素：差 1 以内就算对上（最后拍网页时 grab 还会再定一次尺寸）
+    if (Math.abs(w - width) <= 1 && Math.abs(h - height) <= 1) return;
+    const { bounds } = await session.send("Browser.getWindowBounds", { windowId });
+    await session.send("Browser.setWindowBounds", { windowId, bounds: { width: bounds.width + width - w, height: bounds.height + height - h } });
+    await page.waitForTimeout(300);
+  }
+  console.log(`「选择」：网页可视区没能调到 ${width}×${height}（现在 ${(await page.evaluate(() => [window.innerWidth, window.innerHeight])).join("×")}）`);
 }
 
 const results = [];
+/** 合成页按两种倍数各截一张：商店用的 1280×800 和 @2x 的 2560×1600。 */
 async function writeComposite(browser, file, title, layout, images) {
-  const page = await browser.newPage();
-  await page.setViewportSize({ width: W, height: H });
-  await page.setContent(composeHtml(title, layout, images), { waitUntil: "load" });
-  await page.waitForTimeout(200);
-  const png = toRgbPng(await page.screenshot({ type: "png" }));
-  await writeFile(join(outDir, file), png);
-  results.push(file);
-  await page.close();
+  const html = composeHtml(title, layout, images);
+  for (const { suffix, scale } of OUTPUTS) {
+    const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: scale });
+    await page.setContent(html, { waitUntil: "load" });
+    await page.waitForTimeout(200);
+    const name = file.replace(/\.png$/, `${suffix}.png`);
+    await writeFile(join(outDir, name), toRgbPng(await page.screenshot({ type: "png" })));
+    results.push(name);
+    await page.close();
+  }
 }
 
 // ---------- 截图 ----------
@@ -305,9 +425,10 @@ async function shootStore() {
     reducedMotion: "reduce",
     locale: "zh-CN",
     // 不用 Playwright 的视口模拟：「选择」的截图走 captureVisibleTab，截的是真实窗口，模拟的视口和窗口对不上时裁出来是空的。
-    // 窗口就开成网页那一格的大小，「选择」那一页不改视口；别的页面拍之前各自 setViewportSize。
+    // 「选择」那一页用 fitWindow 把窗口调到网页那一格的大小；别的页面拍之前由 grab 用 CDP 定尺寸。
+    // 整个浏览器按 SOURCE_SCALE 倍渲染：captureVisibleTab 截出来的记录缩略图也是高清的。
     viewport: null,
-    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, "--no-first-run", `--window-size=${PAGE_W},${BODY}`]
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, "--no-first-run", `--window-size=${PAGE_W},${BODY}`, `--force-device-scale-factor=${SOURCE_SCALE}`]
   });
   browser.on("page", (page) => void routeShop(page));
   // 合成页另开一个不带扩展的浏览器：合成页是 about:blank，开在扩展的浏览器里会被「这一页」当成上一个网页
@@ -321,7 +442,6 @@ async function shootStore() {
     // 干净的网页（DevTools 两张的上半截）
     const shop = await browser.newPage();
     await routeShop(shop);
-    await shop.setViewportSize({ width: W, height: DOCK_PAGE_H });
     await shop.goto(SHOP_URL);
     await shop.locator("#bulk").waitFor();
     // 浏览器启动时自带的空白页也关掉，免得侧边栏的「这一页」落到它上面
@@ -329,13 +449,15 @@ async function shootStore() {
     const dockPage = await grab(shop, W, DOCK_PAGE_H);
     await shop.close();
 
-    // 1. 侧边栏「选择」：记下两条，写一句引用一条；网页上正在选“审核中”，Shift 加选申请时间量距离
+    // 1. 侧边栏「选择」：记下两条（三个统计数的那一块、「批量通过」按钮），展开统计那一条，写一句引用它；
+    //    网页上正在选“审核中”，Shift 加选申请时间量距离。展开的那条选大块的：第一版展开的是一个小标签，缩略图被放大得发糊。
     {
-      // 新开一个不改视口的网页标签（窗口本身就是 PAGE_W × BODY）
+      // 新开一个不改视口的网页标签，窗口调到 PAGE_W × BODY
       const shop = await browser.newPage();
       await routeShop(shop);
       await shop.goto(SHOP_URL);
       await shop.locator("#bulk").waitFor();
+      await fitWindow(shop, PAGE_W, BODY);
       const side = await browser.newPage();
       await side.goto(extUrl("sidepanel.html"));
       await side.evaluate(async (conn) => {
@@ -349,11 +471,19 @@ async function shootStore() {
       await side.locator(".omem-dot.is-ok").waitFor({ timeout: 10_000 }).catch(() => console.log("「选择」：没有连上假的 omem"));
       const tabId = await side.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id ?? -1, SHOP_URL);
       // 两次之间隔开：截图走 captureVisibleTab，每秒最多 2 次
-      for (const [selector, count] of [[".tag.f", 1], ["#bulk", 2]]) {
+      for (const [selector, count] of [[".stats", 1], ["#bulk", 2]]) {
         await side.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
         await shop.bringToFront();
         await shop.locator("omem-pick-root .toolbar").waitFor({ state: "visible" });
-        await shop.click(selector);
+        if (selector === ".stats") {
+          // 点在两张统计卡中间的空隙上：选中的是整排统计（.stats），不是其中一张
+          const at = await shop.evaluate(() => {
+            const [a, b] = [...document.querySelectorAll(".stat")].map((el) => el.getBoundingClientRect());
+            return { x: (a.right + b.left) / 2, y: (a.top + a.bottom) / 2 };
+          });
+          await shop.mouse.move(at.x, at.y);
+          await shop.mouse.click(at.x, at.y);
+        } else await shop.click(selector);
         await shop.keyboard.press("Enter");
         await side.waitForFunction((n) => document.querySelectorAll(".record-card").length >= n, count, { timeout: 15_000 });
         await shop.waitForTimeout(1200);
@@ -364,14 +494,14 @@ async function shootStore() {
       await shop.bringToFront();
       await shop.waitForTimeout(3800);
       await side.bringToFront();
-      await side.setViewportSize({ width: SIDE_W, height: BODY });
       await side.reload();
       await side.locator(".record-card").first().waitFor();
       await side.locator("[data-testid=here-counts]").waitFor({ timeout: 8000 }).catch(() => console.log("「选择」：「这一页」没有等到计数"));
+      // 列表新的在上：nth(1) 是第一条记下的（统计那一块）
       await side.getByTestId("pick-composer").click();
-      await side.keyboard.type("这条为什么失败？");
+      await side.keyboard.type("今日退款");
       await side.locator(".record-cite").nth(1).click();
-      await side.keyboard.type("批量通过会不会跳过它");
+      await side.keyboard.type("算不算失败的那笔？");
       await side.locator(".record-row").nth(1).click();
       const sidePng = await grab(side, SIDE_W, BODY);
       // 网页：选中“审核中”，Shift 加选“申请时间”，鼠标停在主元素上
@@ -386,7 +516,7 @@ async function shootStore() {
       await shop.keyboard.press("Escape");
       await side.close();
       await shop.close();
-      await writeComposite(plain, "01-pick.png", "选中页面内容，直接问 omem", "side", { page: pagePng, side: sidePng });
+      await writeComposite(plain, "01-pick.png", "选中页面内容，直接提问", "side", { page: pagePng, side: sidePng });
     }
 
     // 2. DevTools「Mock」：复用 shots-mock.mjs 的流程，只在它拍 panel-mock 时按合成的尺寸另拍一份
@@ -404,7 +534,7 @@ async function shootStore() {
     // 3. DevTools 网络页：e2e 的 harness 模拟 DevTools API，几条请求（一条 500），点开第一条看响应
     {
       const page = await browser.newPage();
-      await page.setViewportSize({ width: W, height: DOCK_PANEL_H });
+      await sizePage(page, W, DOCK_PANEL_H);
       await page.goto(`${origin}/e2e/panel-network-harness.html`);
       await page.getByTestId("panel-tab-network").waitFor();
       for (const [method, url, body, requestBody] of [
@@ -451,15 +581,20 @@ async function shootStore() {
       await writeComposite(plain, "alt-04-login.png", "测试账号登录态，一键切换", "dock", { page: dockPage, panel: loginPng });
     }
 
-    // 4. 设备模拟：居中的手机预览（扩展自己的页面，整张）
+    // 4. 设备模拟：居中模拟器，左边设备选择那一栏，手机横过来铺满画布（第一版竖屏的手机只占画布中间一小条，两侧大片空白）
     {
       const page = await browser.newPage();
       await routeShop(page);
-      await page.setViewportSize({ width: W, height: BODY });
+      await sizePage(page, W, BODY);
       await page.goto(extUrl(`simulator.html?${new URLSearchParams({ url: SHOP_URL, profile: "iphone-15" })}`));
       await page.getByTestId("simulator-frame").waitFor({ timeout: 10_000 }).catch(() => console.log("模拟器：没有等到画布"));
-      await page.waitForTimeout(1200);
-      const full = await grab(page, W, BODY);
+      await page.getByTestId("simulator-orientation").getByText("横屏").click();
+      await page.getByRole("button", { name: "应用并载入" }).click();
+      await page.waitForFunction(() => /852 × 393/.test(document.querySelector(".sim-caption")?.textContent ?? ""), null, { timeout: 10_000 }).catch(() => console.log("模拟器：没有换成横屏"));
+      await page.waitForTimeout(1500);
+      // 点「横屏」「应用并载入」时左栏跟着滚下去了：滚回顶上，让设备预设那一项露出来
+      await page.evaluate(() => document.querySelectorAll("*").forEach((el) => { if (el.scrollTop) el.scrollTop = 0; }));
+      const full = await grab(page, W, BODY, { trim: true });
       await page.close();
       await writeComposite(plain, "04-device.png", "手机尺寸预览这一页", "full", { full });
     }
@@ -478,7 +613,24 @@ async function shootStore() {
           await page.bringToFront();
           await page.locator("[data-testid=here-counts]").waitFor({ timeout: 8000 }).catch(() => console.log("「操作」：「这一页」没有等到计数"));
         }
-        sidePng = await grab(page, SIDE_W, BODY);
+        // 等批准的那条写请求是这张图要讲的事：滚到它整个露出来（上面在不在场那一块往上滚走一截）。
+        // trim：再往下“最近的记录”跨过底边的行藏掉（第一版最后一行只露出半行）
+        await sizePage(page, SIDE_W, BODY);
+        await page.waitForTimeout(300);
+        // 先让任务卡顶到滚动区上沿（留 10px），上面那块整块滚走、不留半截字；等批准那条放不下时再退回“刚好露出它”
+        await page.evaluate(() => {
+          const task = document.querySelector("[data-testid=act-task]");
+          const pending = document.querySelector("[data-testid=act-pending]");
+          if (!pending) return;
+          if (task) {
+            task.scrollIntoView({ block: "start" });
+            let scroller = task.parentElement;
+            while (scroller && getComputedStyle(scroller).overflowY === "visible") scroller = scroller.parentElement;
+            scroller?.scrollBy(0, -10);
+          }
+          if (pending.getBoundingClientRect().bottom > window.innerHeight) pending.scrollIntoView({ block: "end" });
+        });
+        sidePng = await grab(page, SIDE_W, BODY, { trim: true });
         if (target) pagePng = await grab(target, PAGE_W, BODY);
       };
       await shootAct({ browser, extUrl, shoot, wanted: (name) => name.startsWith("side-act"), omemUrl, api: actApi });
@@ -496,37 +648,34 @@ async function shootStore() {
   }
 }
 
-// ---------- 小宣传图、商店用的图标 ----------
+// ---------- 小宣传图、图标核对 ----------
 
 async function shootTileAndIcon() {
   const browser = await chromium.launch({ headless: true, channel: "chromium" });
   try {
     if (want("tile")) {
-      const page = await browser.newPage({ viewport: { width: 440, height: 280 } });
-      await page.setContent(tileHtml(), { waitUntil: "load" });
-      await page.waitForTimeout(200);
-      await writeFile(join(outDir, "promo-small-440x280.png"), toRgbPng(await page.screenshot({ type: "png" })));
-      results.push("promo-small-440x280.png");
-      await page.close();
+      // 商店用 440×280；另出一份 2 倍的给别处用
+      for (const [name, scale] of [["promo-small-440x280.png", 1], ["promo-small-440x280@2x.png", 2]]) {
+        const page = await browser.newPage({ viewport: { width: 440, height: 280 }, deviceScaleFactor: scale });
+        await page.setContent(tileHtml(), { waitUntil: "load" });
+        await page.waitForTimeout(200);
+        await writeFile(join(outDir, name), toRgbPng(await page.screenshot({ type: "png" })));
+        results.push(name);
+        await page.close();
+      }
     }
     if (want("icon")) {
-      const icon = JSON.parse(await readFile(join(root, "public", "manifest.json"), "utf8")).icons["128"];
-      const box = opaqueBox(await readFile(join(root, "public", icon)));
-      const ok = box.left >= 16 && box.top >= 16 && box.right <= 111 && box.bottom <= 111;
-      console.log(`manifest 的 128 图标 ${icon}：${box.width}×${box.height}，图案占 x ${box.left}–${box.right}、y ${box.top}–${box.bottom}（要求在 16–111 以内）：${ok ? "符合" : "不符合"}`);
-      if (!ok) {
-        // 同一张 SVG 缩到 96×96 放在 128×128 的正中，四周透明
-        for (const [name, svg] of [["icon-128-store.png", icon.replace(/-128\.png$/, ".svg")], ["icon-128-store-active.png", "icons/icon-active.svg"]]) {
-          const source = await readFile(join(root, "public", svg), "utf8");
-          const page = await browser.newPage({ viewport: { width: 128, height: 128 } });
-          await page.setContent(`<!doctype html><html><head><style>html,body{margin:0;background:transparent}div{width:96px;height:96px;margin:16px}svg{display:block;width:96px;height:96px}</style></head><body><div>${source}</div></body></html>`);
-          const png = await page.screenshot({ type: "png", omitBackground: true });
-          await writeFile(join(outDir, name), png);
-          const check = opaqueBox(png);
-          console.log(`${name}：图案占 x ${check.left}–${check.right}、y ${check.top}–${check.bottom}`);
-          results.push(name);
-          await page.close();
-        }
+      // 图标在扩展里（public/icons，由 scripts/make-icons.mjs 生成）：这里只核对 manifest 引用的每一个的尺寸和版式
+      const manifest = JSON.parse(await readFile(join(root, "public", "manifest.json"), "utf8"));
+      const refs = [...Object.entries(manifest.icons ?? {}).map(([size, file]) => ["icons", size, file]), ...Object.entries(manifest.action?.default_icon ?? {}).map(([size, file]) => ["action", size, file])];
+      for (const [where, size, file] of refs) {
+        const box = opaqueBox(await readFile(join(root, "public", file)));
+        const n = Number(size);
+        // 商店的 128 图标：图案在中间 96×96（四周各 16 像素透明）；其余满幅
+        const store = where === "icons" && n === 128;
+        const ok = box.width === n && box.height === n && (store ? box.left >= 16 && box.top >= 16 && box.right <= 111 && box.bottom <= 111 : box.left <= 1 && box.top <= 1);
+        console.log(`${where}.${size} ${file}：${box.width}×${box.height}，图案占 x ${box.left}–${box.right}、y ${box.top}–${box.bottom}${store ? "（要求在 16–111 以内）" : "（满幅）"}：${ok ? "符合" : "不符合"}`);
+        if (!ok) process.exitCode = 1;
       }
     }
   } finally {

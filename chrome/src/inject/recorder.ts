@@ -5,6 +5,7 @@
 // 录制中页面上还有右下角的控制条（计时、步数、加标记、停止）和视口四周一圈细红框（设计稿 overlay-record），
 // 都用 overlay-kit.ts 画；管理页「其他」可以分别关掉（shared/record-overlay.ts）。它们不进步骤截图（后台截图前发
 // omem-record:capture 让这里藏起来），点在上面的也不记成本人的操作（isOverlayNode）。步骤序号气泡不画：会挡页面，还会被截进图里。
+import { brandSvg } from "../shared/brand";
 import { clipText, cssPath, type ElementLike } from "../shared/element-context";
 import { DEFAULT_RECORD_OVERLAY, formatElapsed, loadRecordOverlay, normalizeRecordOverlay, RECORD_OVERLAY_STORAGE_KEY, type RecordOverlaySettings } from "../shared/record-overlay";
 import { isSensitiveField, type StepAction, VALUE_LIMIT } from "../shared/recording";
@@ -193,6 +194,7 @@ function createRecorder(): RecorderApi {
       </div>
       <div class="card rec-toast" role="status" data-capture="hide" hidden></div>
       <div class="bar rec-bar" role="toolbar" aria-label="录制" data-capture="hide" hidden>
+        ${brandSvg(20)}
         <span class="dot live" aria-hidden="true"></span>
         <span class="mono strong rec-time" title="录了多久">00:00</span>
         <span class="small muted rec-steps">0 步</span>

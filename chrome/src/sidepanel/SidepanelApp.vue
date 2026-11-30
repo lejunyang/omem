@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { loadPendingView, loadSidepanelView, normalizePendingView, saveSidepanelView, SIDEPANEL_PENDING_VIEW_KEY } from "../shared/sidepanel";
+import UiBrand from "../shared/ui/UiBrand.vue";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiDialogHost from "../shared/ui/UiDialogHost.vue";
 import UiDot from "../shared/ui/UiDot.vue";
@@ -146,7 +147,7 @@ function relogin(): void {
   <main class="side">
     <!-- 连接行：品牌、连接（点开管理）、发到哪个空间、演示。320 宽时藏掉人名和“发到”两个字 -->
     <header class="side-head">
-      <span class="side-brand" aria-hidden="true" title="omem">o</span>
+      <UiBrand class="side-brand" :size="22" />
       <button
         class="omem-chip"
         type="button"

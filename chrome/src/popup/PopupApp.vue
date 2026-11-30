@@ -4,6 +4,7 @@ import { openSidepanel } from "../background/sidepanel-service";
 import type { PickResponse, PickStartMode } from "../shared/pick-messages";
 import { SIDEPANEL_OPEN_COMMAND } from "../shared/sidepanel";
 import UiBadge from "../shared/ui/UiBadge.vue";
+import UiBrand from "../shared/ui/UiBrand.vue";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiButtonGroup from "../shared/ui/UiButtonGroup.vue";
 import UiCheckbox from "../shared/ui/UiCheckbox.vue";
@@ -107,7 +108,7 @@ function openManagePage(): void {
 <template>
   <main class="popup">
     <header class="pop-head">
-      <span class="pop-brand" aria-hidden="true">o</span>
+      <UiBrand class="pop-brand" :size="22" />
       <div class="pop-head-main">
         <strong>omem 助手</strong>
         <span class="pop-conn" data-testid="popup-connection">

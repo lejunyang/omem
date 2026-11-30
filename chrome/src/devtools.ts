@@ -2,7 +2,7 @@ import { installRecordingBridge } from "./panel/recording-bridge";
 
 chrome.devtools.panels.create(
   "omem",
-  "icons/panel.svg",
+  "icons/icon.svg",
   "panel.html",
   () => {
     // Panel creation is intentionally side-effect free; panel.ts owns network capture.
