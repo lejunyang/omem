@@ -56,8 +56,8 @@ describe("operation rules", () => {
     ["$.payload.0.amount", "deny"], ["$.payload.1.token", "deny"],
   ])("keeps masked parent and child paths unknown while matching siblings: %s", (jsonPath, action) => {
     const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write",
-      body: { payload: [{ token: "[REDACTED]", amount: 5 }, { token: "value" }], payloadExtra: "value" },
-      redactedBodyPaths: ["$.payload[0].token"] };
+      body: { payload: [{ token: "[REDACTED]", amount: 5, "amount secret": "[REDACTED]" }, { token: "value" }], payloadExtra: "value" },
+      redactedBodyPaths: ["$.payload[0].token", "$.payload[0].amount secret"] };
     expect(run(op, rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "." } })).action).toBe(action);
   });
   it("rejects malformed patterns and denies operations exceeding the regex budget", () => {
