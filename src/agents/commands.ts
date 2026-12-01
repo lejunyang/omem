@@ -37,6 +37,13 @@ import {
   type Thread,
 } from "./threads.ts";
 
+/** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
+export function stopConversationRuns(app: App, threadId: string, runId?: string) {
+  const runs = runsInLane(app, threadId).filter(r => !runId || r.id === runId);
+  for (const r of runs) cancelRun(app, r.id);
+  return runs.length;
+}
+
 /**
  * Slash commands talk to omem itself, without a model: thread control
  * (/new /resume /link /stop /status), routing (/space /agent /as /mode),
@@ -128,10 +135,14 @@ const commands: Record<string, Command> = {
   stop: {
     usage: "/stop",
     help: "停止本会话正在运行和排队的任务",
-    run: ({ app, thread }) => {
+    run: async ({ app, thread, inb }) => {
+      const { isTurnAuthor, turnPerson } = await import("./turn-others.ts");
+      const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
       const lane = runsInLane(app, thread.id);
-      for (const r of lane) cancelRun(app, r.id);
-      return lane.length ? `已停止 ${lane.length} 个任务。` : "没有正在运行的任务。";
+      const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
+        .map(r => cancelRun(app, r.id)).length;
+      if (!count && lane.length) return "只有这轮的发起人或本人可以停止它。";
+      return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
     },
   },
   sessions: {
