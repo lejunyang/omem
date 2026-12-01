@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 操作截图按原任务卡停下，假服务补齐领取确认（2026-12-02）
+
+- **脚本问题**：刚结束的任务卡保留 30 秒，截图脚本点第一个“停下”会点到旧卡，当前任务继续占用标签页。改为按 taskId 等待并点当前卡，任务结果超时直接报告，不吞掉后继续排队。
+- **假服务**：明确处理 ack 和 presence，任务保留到领取确认、结果到达后清理该任务的待批；等待空闲只看未结束的任务，不等旧卡消失。
+- **入口**：`chrome/scripts/shots-act.mjs`；假服务单测 `test/browser-shots-act.test.ts`。`pnpm --filter omem-chrome run shots` 新增为现有 `shots.mjs` 的命令入口，Mock 和操作截图仍由同一脚本调用，商店截图用 `shots:store`。
+
+
 ## 通道 e2e 按领取确认和原任务事件等待（2026-12-02）
 
 - **假通道**：poll 返回的任务保留到 ack 或 result，在场变化取消回包后仍能重发；取消包只交一次。结果等待以原 taskId 的 result 事件完成。

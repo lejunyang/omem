@@ -36,6 +36,7 @@ export function createActApi() {
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
       const send = (status, value) => {
+        if (res.destroyed) return;
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(value));
       };
@@ -43,11 +44,18 @@ export function createActApi() {
       const path = url.pathname.replace("/api/browser/bridge/", "");
       if (path === "hello") { api.hellos++; return send(200, { ok: true }); }
       if (path === "poll") {
-        // 交了结果才从队列里拿掉：扩展在场状态一变就打断在途的 poll，那一次回包里的任务会丢，下一次 poll 要再给（扩展按 taskId 去重）
+        // 和真实通道一样保留到确认领取：在场变化取消 poll 后仍可重发，ack 后交给 journal 负责恢复。
         if (!queue.length) await new Promise((ok) => setTimeout(ok, 150));
         return send(200, { tasks: [...queue] });
       }
+      if (path === "ack") {
+        const at = queue.findIndex((task) => task.taskId === body.taskId);
+        if (at >= 0) queue.splice(at, 1);
+        return send(200, { ok: true });
+      }
+      if (path === "presence") return send(200, { ok: true });
       if (path === "result") {
+        for (const [id, ask] of asks) if (ask.input.taskId === body.taskId) asks.delete(id);
         results.set(body.taskId, body);
         const at = queue.findIndex((task) => task.taskId === body.taskId);
         if (at >= 0) queue.splice(at, 1);
@@ -154,7 +162,10 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
       await new Promise((ok) => setTimeout(ok, 150));
     }
   };
-  const result = (task) => wait(() => api.results.has(task.taskId), 30_000).catch(() => console.log(`「操作」截图：任务 ${task.taskId} 没有交回结果`));
+  const result = (task) => wait(() => api.results.has(task.taskId), 30_000).catch(async (error) => {
+    const state = await side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }));
+    throw new Error(`${error.message}，任务 ${task.taskId} 没有交回结果：${JSON.stringify(state.state?.tasks)}`);
+  });
   try {
     await side.goto(extUrl("sidepanel.html"));
     await side.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": [], "omem.sidepanel.view": "act", "omem.cdpMode": "off", "omem.bridge.identity": { id: "b-demo", name: "Windows 上的 Chrome" } }));
@@ -217,8 +228,10 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
 
     // 在场，有一个任务停在第 4 步
     const running = api.task(tabId, refundSteps(step("s4", "点击「批量通过」", "wait_for", { locator: { css: "#confirm-dialog" }, timeoutMs: 110_000 })));
-    await shots("side-act-{w}", () => side.locator('[data-testid=act-steps] li[data-state="current"]').waitFor({ timeout: 20_000 }));
-    await side.getByTestId("act-stop").first().click();
+    // 刚结束的任务卡还会保留 30 秒；只能在这个任务卡里等待和点“停下”，不能点第一张旧卡。
+    const runningCard = side.locator(`[data-testid=act-task][data-task="${running.taskId}"]`);
+    await shots("side-act-{w}", () => runningCard.locator('[data-testid=act-steps] li:nth-child(4)[data-state="current"]').waitFor({ timeout: 20_000 }));
+    await runningCard.getByTestId("act-stop").click();
     await result(running);
 
     // 不在场：第 4 步点「批量通过」发写请求，等你批准；别的页上的横幅、popup 的胶囊
@@ -247,8 +260,7 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
 
     // 等你登录：页面上出了密码框（等上一个任务真的结束，同一个标签页上的任务排队）
     await presence("active", true);
-    await wait(() => side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }).then((r) => !r.state.tasks.length && !r.state.pending.length)), 30_000)
-      .catch(async () => console.log("「操作」截图：上一个任务没结束", JSON.stringify((await side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }))).state?.tasks)));
+    await wait(() => side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }).then((r) => !r.state.tasks.some(task => !["done", "failed"].includes(task.phase)) && !r.state.pending.length)), 30_000);
     await shop.evaluate(() => (document.querySelector("#login").innerHTML = '<input type="password" aria-label="密码">'));
     const login = api.task(tabId, refundSteps(step("s4", "点击「批量通过」", "click", { locator: { css: "#remark" } })));
     await shots("side-act-{w}-login", () => side.getByTestId("act-login").waitFor({ timeout: 20_000 }).catch(async (error) => {

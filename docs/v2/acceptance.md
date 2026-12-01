@@ -3167,6 +3167,7 @@ TraeX 与其他 ACP 的清理补验：
 | 14o-3a | configure 只给 identity、给相同类别的另一份 keep、清掉某类后重新加入、keep:null 改回整份 | 只改探针保留清单、快照和手动接管项；给清单当场删未列出的值；类别有键/无键翻转才联动；改回整份不恢复已删值。两处旧本地保存调用发 configure，助手仍必带 keep | `user-state-assistant.test.ts`、`use-user-state-context.test.ts` |
 | 14o-3b | identity 消息带未保存的同源 GET 草稿；再试其他源、其他端口、非法字段、POST、敏感参数、名单外和无痕页 | 合法草稿只交回限长 label，档案不变；非法草稿在取值前拒绝；不带草稿沿用已存探针。组件改为只试不存待接 | `user-state-assistant.test.ts`、`use-user-state-context.test.ts`、`user-state-panel-settings.e2e.test.ts` 的真实后台草稿检查 |
 | 14o-3c | 假通道 poll 回包未确认，再 poll；ack 后再 poll；XHR 已发送后不结束响应 | 未确认任务重发，已确认任务不重复发；结果和审批按原 taskId 等待；XHR 收到一次请求、派发 timeout 并交回任务失败，三个完整 e2e 连跑中 bridge 和 bridge-xhr 均通过 | `test/browser-bridge-fixture.test.ts`、`bridge.e2e.test.ts`、`bridge-xhr.e2e.test.ts` |
+| 14o-3d | 刚结束的任务卡还在时运行操作截图，停下当前第 4 步任务后派不在场的任务 | 停下按钮按 taskId 找当前卡，收到结果后下一任务进入 pending；假服务确认领取并清理完成任务的待批；只等活动任务结束 | `test/browser-shots-act.test.ts`、`chrome/scripts/shots-act.mjs` |
 | 14o-4 | 侧边栏「操作」页：助手不在场时切档案，同时 omem 上有一张“提议一份登录态设定”的卡 | 任务卡标题是宿主给的“切到登录态档案「…」”；切换的待批卡写动作、档案名字（不是 id）、站点和“你不在场时要你批准”；提议的卡列出档案、站点、三类键名、认账号的接口和字段、助手的理由，按钮是「存成这份设定」「不用」，没有“以后不再问”；320 宽不溢出 | `src/sidepanel/login-pending.test.ts`、`shots-act.mjs` 的 `side-act-*-login-state` |
 
 ### 盯住页面上的一块：omem 登记与规则（2026-11-29）
