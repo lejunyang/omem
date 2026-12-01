@@ -13,7 +13,7 @@ import { localAccount } from "./accounts.ts";
 import { commandLine, gatePaths } from "./command-gate.ts";
 import { confirmCredential } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, sharedHolders } from "./credential-access.ts";
-import { borrowedAiLogin, commandResource, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
+import { borrowedAiLogin, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
 import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
@@ -228,7 +228,7 @@ function askForLogin(ctx: ToolContext & { runId: string }, entry: Entry, display
 export async function memberExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], member: string, ruleId: string,
   live: () => boolean, runSignal: AbortSignal, stillConsented: () => boolean) {
   const { app, runId } = ctx, { method, command } = entry, name = userName(app, member);
-  const display = [command.name, ...args.filter((x) => !x.startsWith("-")).slice(0, 2)].join(" ");
+  const display = [command.name, ...commandWords(args)].join(" ");
   if (!sandboxSupport().ok) return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这次跳过他` };
   if (!usableCredential(app, member, method.kind)) {
     if (credentialRefreshPending(member, method, credentialHold(app, member, method.kind)))
@@ -260,7 +260,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
   const parsed = credentialArgs(args);
-  const words = args.filter((x) => !x.startsWith("-")).slice(0, 2);
+  const words = commandWords(args);
   // A declared match, or the plugin's call-time decision for calls a declaration cannot list (shown by its first
   // words). Only a member's call asks the plugin: the owner's own runs need it for nothing but rare lending.
   const readOnly = command.readOnly?.find(parsed.matches) ?? (requester !== OWNER && command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall,
