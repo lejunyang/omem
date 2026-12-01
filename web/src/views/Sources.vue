@@ -20,6 +20,8 @@ import Markdown from "../components/Markdown.vue";
 import SourceAttention, { type SourceNote } from "../components/SourceAttention.vue";
 import DigestJobs from "../components/DigestJobs.vue";
 import SourceStructured from "../components/SourceStructured.vue";
+import ChatDigest from "../components/ChatDigest.vue";
+import { chatIdOf } from "../lib/findings";
 import { sourceDisplay, type Lines } from "../lib/source-display";
 import { currentSpace, fmtTime, relTime, state, toast } from "../store";
 
@@ -316,6 +318,9 @@ function expandedInView(path: string) {
   return q.value || expandedOnce.value.has(path) ? "down" : "right";
 }
 const isChat = computed(() => detail.value?.source.kind === "chat");
+/** The Feishu chat a chat source is (a month of its history too), for its profile and 整理结果. */
+const digestChat = computed(() => (detail.value && !detail.value.source.deletedAt ? chatIdOf(detail.value.source) : null));
+const digestGroup = computed(() => (detail.value?.source.meta?.chatMode ?? detail.value?.source.meta?.chatKind) !== "p2p");
 const larkChatId = computed(() => (detail.value && /^lark:oc_[\w-]+$/.test(detail.value.source.uri) ? detail.value.source.uri.slice(5) : null));
 async function backfill() {
   if (!larkChatId.value) return;
@@ -530,6 +535,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <p v-for="(h, i) in archive?.history" :key="i" class="muted">{{ fmtTime(h.at) }} · {{ spaceName(h.from_space) }} → {{ spaceName(h.to_space) }} · <RichText :text="h.reason" /></p>
           </div>
         </header>
+        <ChatDigest v-if="digestChat" :key="digestChat" :chat-id="digestChat" :group="digestGroup" />
         <div v-if="detail.source.deletedAt" class="card pad muted">这份原件已于 {{ fmtTime(detail.source.deletedAt) }} 移除，只保留了身份记录。</div>
         <div v-else class="body">
           <div class="text">
