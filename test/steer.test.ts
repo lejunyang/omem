@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
 import { takeSteering } from "../src/agents/steer.ts";
+import { fireWake } from "../src/agents/wakes.ts";
+import { listRuns } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { one, run } from "../src/core/db.ts";
 import { addMember, createUser } from "../src/core/users.ts";
@@ -31,6 +33,23 @@ describe("messages sent while a turn runs", () => {
     expect(one<{ run_id: string }>(app.db, "select run_id from messages where id = ?", extra.messageId)?.run_id).toBe(first.runId);
     // Handed over once.
     expect((await callTool(ctx, "list_spaces", {})).text).not.toContain("你工作期间收到的新消息");
+    app.db.close();
+  });
+
+  it("include a wake that lands while the turn runs, such as an approved command, instead of a turn behind it", async () => {
+    const app = testApp();
+    const first = await receive(app, { channel: "web", conversationId: "c_wake_steer", text: "申请权限后执行" });
+    run(app.db, "update runs set status = 'running' where id = ?", first.runId);
+    const w = fireWake(app, { note: "本人已批准命令 `tool apply`，请原样重新执行", target: { conversationId: "c_wake_steer" }, setBy: { runId: first.runId!, agent: "命令审批" }, setAt: new Date().toISOString() });
+    expect(getRun(app, w.runId!).status).toBe("queued");
+    const taken = takeSteering(app, first.runId!);
+    expect(taken).toContain("唤醒（之前设的，不是本人说的）");
+    expect(taken).toContain("请原样重新执行");
+    const dropped = getRun(app, w.runId!);
+    expect(dropped.status).toBe("cancelled");
+    expect(dropped.output.steeredInto).toBe(first.runId);
+    // The run list says where it went.
+    expect(listRuns(app, { brief: true }).find((r) => r.id === w.runId)?.output.steeredInto).toBe(first.runId);
     app.db.close();
   });
 
