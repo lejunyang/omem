@@ -2,6 +2,7 @@ import { classifyError, isMinuteRateLimit } from "./ai-errors.ts";
 import { AI_MINUTE, aiRateLimit } from "./ai-rate-limit.ts";
 import type { App } from "./app.ts";
 import type { Config } from "./config.ts";
+import { inlineImages } from "./image-tokens.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
@@ -45,10 +46,17 @@ type Payload = Record<string, unknown>;
 const object = (value: unknown) => value && typeof value === "object" ? value as Payload : undefined;
 const tokenNumber = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
+/**
+ * What a request is reserved for in the key's per-minute queue before it goes out: its text by size
+ * (a byte is about a quarter token), its inline images by their pixel size (`image-tokens.ts`; their
+ * base64 counted as text was tens of times what providers bill), and the output it may produce. The
+ * provider's own usage replaces this once the answer is back.
+ */
 export function estimatedAiTokens(body: string | Buffer, fields: Payload, defaultOutput = 4096) {
   const output = tokenNumber(fields.max_completion_tokens) ?? tokenNumber(fields.max_output_tokens)
     ?? tokenNumber(fields.max_tokens) ?? defaultOutput;
-  return Math.ceil(Buffer.byteLength(body) / 4)
+  const images = inlineImages(fields);
+  return Math.ceil(Math.max(0, Buffer.byteLength(body) - images.base64Chars) / 4) + images.tokens
     + output * Math.max(1, tokenNumber(fields.n) ?? 1, tokenNumber(fields.best_of) ?? 1);
 }
 

@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## API key 限额排队时图片按尺寸估 token（2026-12-01）
+
+- **现象**：API key 的 RPM / TPM 队列用请求体字节 ÷ 4 估 token。codex 看图时把图片以 base64 放进请求，一张 400 KB 的截图被估成约 13 万 token，实际计费只有几百到一两千（本机方舟后端的运行里，4 张截图一起看上下文只多了 2517）。估算超过接入点的 TPM 时，这个请求要等前一分钟清空才发；codex 每一步重发整段历史，看过图之后每一步都可能这样等。
+- **改动**：`src/core/image-tokens.ts` 从 PNG、JPEG（跳过 EXIF 找帧头）、GIF、WebP 文件头读宽高，每张图按 28×28 一块记 1 token，单张至多 16384，读不出尺寸按 2048。`estimatedAiTokens` 找出 OpenAI 的 `data:image/…;base64,` 和 Anthropic / Gemini 的 `{media_type|mime_type, data}` 图片块，从按字节算的部分扣掉它们的 base64 长度，再加上按尺寸算的数。转发、决策模型、key 检查、向量与重排、图片生成共用这个估算。上游返回的实际用量照旧在响应后替换估算。
+- **测试**：`test/image-tokens.test.ts`；本机 400 张已存图片的宽高和 `file` 读出的一致。
+
 ## TraeX 看图时上传失败改为换后端重试（2026-12-01）
 
 - **现象**：TraeX 的看图工具默认先把本地图片传到它自己的 TOS 再交给模型，偶尔上传失败，返回 `Internal error：{"message":"failed to resolve image resource: tool image upload failed; retry the request","trae_error_info":"badRequest","will_retry":false}`。TraeX 自己不重试；omem 也不认这句话，运行直接失败。11-25 到 11-30 有 16 个运行因此失败（整理、归档、问答、Wiki 都有），同一张图过几分钟再跑就成功了。
