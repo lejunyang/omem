@@ -32,7 +32,7 @@ const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; labe
   { id: "dream", kind: "dream", cron: "30 3 * * *", enabled: true, label: "每晚整理记忆与页面：合并重复和存量整理写下的经验记忆、处理冲突与过期、按不足信号补漏（第一次只看最近 7 天；没有新的记忆、事项和对话时不做，变化不多时攒几晚再做）" },
   { id: "quality-audit", kind: "quality-audit", cron: "10 5 * * *", enabled: true, label: "每晚抽检：从助手自己写的页面里抽几页，由核对角色对照原件和代码看一遍，有事实问题的交回修改；按运行类型统计准确率，掉下来的那一类改成每页都看（没有新写的页面时什么都不做）" },
   { id: "profile-review", kind: "profile-review", cron: "10 4 * * *", enabled: true, label: "复盘 Agent 档案和内置角色：最近的运行和本人随后的纠正沉淀成它们的记忆，提示词、技能和设置的改动提为待确认的建议（最近没有足够运行或没有纠正时什么都不做）" },
-  { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；巡检时一次排一段，回补更早的回答时一段交完接着排下一段；本人标的和按表情记的不碰（每天条数在设置 → 代你回复 里改）" },
+  { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；只在设定的时段里排（默认凌晨 0–7 点），一段交完接着排下一段；本人标的和按表情记的不碰（时段和每天条数在设置 → 代你回复 里改）" },
   { id: "replay", kind: "replay", cron: "30 4 * * *", enabled: false, label: "夜间复盘：挑最近的问题回到提问时重答，基线和只改一处的变体对比，盲评后把结论用在记忆复核、原件级别和任务选型上（先给 replay-judge 选模型；每晚题数在设置 → 自检与复盘 里改）" },
   { id: "eval-collect", kind: "eval-collect", cron: "50 4 * * *", enabled: true, label: "评测集收题：每晚把最近被本人纠正过、得到负面表情的问答收进评测集，标“助手挑的”，冻结当时引用的证据和外部查询的返回（每晚最多 3 题，不调模型）；顺手清掉过期的工具录像" },
   { id: "repo-sync", kind: "repo-sync", cron: "0 * * * *", enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },

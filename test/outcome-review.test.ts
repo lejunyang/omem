@@ -41,6 +41,8 @@ const fresh = () => {
   apps.push(app);
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
   app.config.agents.default = "strong";
+  // Whatever the hour the tests run at; the hours have their own case.
+  Object.assign(app.config.replies.outcome.review, { fromHour: 0, toHour: 24 });
   return app;
 };
 
@@ -214,8 +216,8 @@ describe("回扫回答", () => {
     await handle(app, sweep.id);
     expect(replyOutcome(app, old)).toMatchObject({ label: "resolved", first: { label: "unjudged" }, swept: true });
     run(app.db, "update runs set status = 'done' where id = ?", sweep.id);
-    // The job's limit is reached: it ends, and the regular days go on.
-    const [next] = scheduleOutcomeReview(app);
+    // The job's limit is reached: it ends, and the regular days go on (the stretch that ended queued the next).
+    const next = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind = 'outcome-review' and status = 'queued'")!.id);
     expect(sweepStatus(app).job).toBeNull();
     expect(batchOf(next.input).map((p) => p.runId)).toEqual([recent]);
     run(app.db, "update runs set status = 'done' where id = ?", next.id);
@@ -301,7 +303,8 @@ describe("回扫回答", () => {
     const [sweep] = scheduleOutcomeReview(app);
     hand = () => [r1, r2].map((id, i) => ({ title: `第 ${i + 1} 件`, answers: [answer(id, i ? "corrected" : "resolved")], outcome: "done", type: "咨询答疑", new_type: { description: "问在哪、是什么" } }));
     await handle(app, sweep.id);
-    run(app.db, "update runs set status = 'done' where id = ?", sweep.id);
+    // The stretch that ended queued the next one for r3: take it as run and given up on.
+    run(app.db, "update runs set status = 'done' where kind = 'outcome-review'");
     // r2 was read by another model (under an older setting); r3 was given up on.
     run(app.db, "update reply_outcomes set swept_by = 'other · Model_Y' where run_id = ?", r2);
     run(app.db, "update reply_outcomes set swept_at = ?, sweep_tries = 2 where run_id = ?", ago(1), r3);
@@ -323,5 +326,35 @@ describe("回扫回答", () => {
     expect(replyOutcome(app, r1)).toMatchObject({ swept: true, judge: "model-x" });
     expect(replyOutcome(app, r2)).toMatchObject({ swept: false, judge: null, taskId: null });
     expect(batchOf(getRun(app, again.queued[0]).input).map((p) => p.runId)).toEqual([r2, r3]);
+  });
+
+  it("只在设定的时段里排：时段外不排新的一段，时段里一段交完接着排；跨零点的时段、同一个钟点算全天", async () => {
+    const app = fresh();
+    app.config.timezone = "UTC";
+    const a = conversation(app, "会话甲"), b = conversation(app, "会话乙");
+    const a1 = a.ask(60, "一", "一");
+    const b1 = b.ask(59, "二", "二");
+    const hour = new Date().getUTCHours();
+    const review = app.config.replies.outcome.review;
+    // One conversation's stretch to a run here, so that a second stretch is left to queue.
+    Object.assign(review, { batch: 1, fromHour: (hour + 1) % 24, toHour: (hour + 2) % 24 || 24 });
+    expect(sweepStatus(app).hours).toMatchObject({ open: false });
+    expect(scheduleOutcomeReview(app)).toEqual([]);
+    expect(startSweepJob(app, { since: ago(24 * 5) }).queued).toEqual([]);
+    Object.assign(review, { fromHour: hour, toHour: hour + 1 });
+    expect(sweepStatus(app).hours).toMatchObject({ from: hour, open: true });
+    const [sweep] = scheduleOutcomeReview(app);
+    expect(batchOf(sweep.input).map((p) => p.runId)).toEqual([a1]);
+    hand = () => [{ title: "一件事", answers: [answer(a1, "resolved")], outcome: "done", type: "咨询答疑", new_type: { description: "问在哪、是什么" } }];
+    await handle(app, sweep.id);
+    const queued = all<{ id: string }>(app.db, "select id from runs where kind = 'outcome-review' and status = 'queued' and id != ?", sweep.id);
+    expect(queued.map((r) => batchOf(getRun(app, r.id).input).map((p) => p.runId))).toEqual([[b1]]);
+    // Over midnight, and the whole day.
+    Object.assign(review, { fromHour: (hour + 23) % 24, toHour: (hour + 1) % 24 });
+    expect(sweepStatus(app).hours.open).toBe(true);
+    Object.assign(review, { fromHour: (hour + 1) % 24, toHour: hour });
+    expect(sweepStatus(app).hours.open).toBe(false);
+    Object.assign(review, { fromHour: (hour + 5) % 24, toHour: (hour + 5) % 24 });
+    expect(sweepStatus(app).hours.open).toBe(true);
   });
 });

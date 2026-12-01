@@ -115,6 +115,15 @@ function saveReplyReviewMax(raw: string) {
   const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(1, Math.min(5000, Math.round(n))) : 200;
   return saveReplyReview({ max: v }, `每天最多回扫 ${v} 次回答`);
 }
+/** The hours the sweep starts stretches in: 0–23 to start, 0–24 to end; the same hour twice is the whole day. */
+function saveReplyReviewHour(key: "fromHour" | "toHour", raw: string) {
+  const n = Number(raw);
+  const top = key === "fromHour" ? 23 : 24;
+  const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(0, Math.min(top, Math.round(n))) : key === "fromHour" ? 0 : 7;
+  const review = config.value.replies?.outcome?.review ?? {};
+  const from = key === "fromHour" ? v : review.fromHour ?? 0, to = key === "toHour" ? v : review.toHour ?? 7;
+  return saveReplyReview({ [key]: v }, from === to % 24 ? "回扫全天都排" : `回扫只在 ${from} 点到 ${to} 点排`);
+}
 const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === false);
 </script>
 
@@ -314,8 +323,16 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="72" aria-label="发出几小时后判断" :value="config.replies?.outcome?.afterHours ?? 6" @change="saveReplyHours(($event.target as HTMLInputElement).value)" />
       </SetRow>
       <SetRow label="回扫" :off="outcomeOff">
-        <template #hint><HelpText>发出满一天的回答，由 outcome-reviewer 读那个会话的整段对话：分成一件件事，重新判每次回答的结果、缺了什么，记下任务类型和查数记录；第一遍的标注留着，你标的和按表情记的不改。在 Agent 页给它选一个比决策模型强的模型。</HelpText></template>
+        <template #hint><HelpText>发出满一天的回答，由 outcome-reviewer 读那个会话的整段对话：分成一件件事，重新判每次回答的结果、缺了什么，记下任务类型和查数记录；第一遍的标注留着，你标的和按表情记的不改。回扫只用 Agent 页给它选的那个 AI，它用不了时等它恢复，不换别的模型。</HelpText></template>
         <UiCheckbox :model-value="config.replies?.outcome?.review?.enabled !== false" switch aria-label="回扫回答" @change="(v: boolean) => saveReplyReview({ enabled: v }, v ? '回扫回答' : '不再回扫回答')" />
+      </SetRow>
+      <SetRow label="回扫的时段" hint="只在这段时间里排新的一段，默认凌晨；两个数一样是全天。按定时任务页的时区" :off="outcomeOff || config.replies?.outcome?.review?.enabled === false">
+        <label class="hour-pair">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="23" aria-label="回扫开始（时）" :value="config.replies?.outcome?.review?.fromHour ?? 0" @change="saveReplyReviewHour('fromHour', ($event.target as HTMLInputElement).value)" />
+          <span class="muted small">点到</span>
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="24" aria-label="回扫结束（时）" :value="config.replies?.outcome?.review?.toHour ?? 7" @change="saveReplyReviewHour('toHour', ($event.target as HTMLInputElement).value)" />
+          <span class="muted small">点</span>
+        </label>
       </SetRow>
       <SetRow label="每天最多回扫几次回答" hint="1–5000" :off="outcomeOff || config.replies?.outcome?.review?.enabled === false">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="5000" aria-label="每天最多回扫几次回答" :value="config.replies?.outcome?.review?.max ?? 200" @change="saveReplyReviewMax(($event.target as HTMLInputElement).value)" />
@@ -325,6 +342,8 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
 </template>
 
 <style scoped>
+.hour-pair { display: flex; align-items: center; gap: 8px; }
+.hour-pair .set-num.input { width: 64px; }
 .fast-ai {
   display: flex;
   flex-wrap: wrap;
