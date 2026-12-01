@@ -4,7 +4,7 @@ import { answerAsk, getAsk } from "../src/agents/asks.ts";
 import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
-import { browserPending, judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
+import { browserPending, judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
 import { testApp } from "./helpers.ts";
 
 const origin = "https://shop.example.test";
@@ -28,6 +28,12 @@ function fixture() {
   });
   return { app, bridge, invoke, pending };
 }
+
+it("判定路由接受登录态用 omem-extension 表达的地址，其他协议仍拒", () => {
+  const body = { browserId: "desk", method: "POST", url: "omem-extension://shop.example.test/login-state/apply", presence: true };
+  expect(judgeSchema.parse(body)).toEqual(body);
+  expect(judgeSchema.safeParse({ ...body, url: "ftp://shop.example.test/login-state/apply" }).success).toBe(false);
+});
 
 it("看登录态：档案和键名交给助手，Cookie 和存储的值不出浏览器", async () => {
   const { app, bridge, invoke } = fixture();
