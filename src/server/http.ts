@@ -87,7 +87,7 @@ import { declaredPaths } from "../agents/credential-registry.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, legacyCommand, migrateCommands, operationRulesSchema, roleGroups, operationScopeSchema, commandRuleSchema, configSchema, egressSchema, ownSandboxSchema, fullAccessMode, networkPolicySchema, outletSettings, prepareConfigSave, saveConfig } from "../core/config.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../agents/command-executor.ts";
 import { credentialExecution, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
-import { borrowedAiLogin, credentialCommand, credentialOutcome, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
+import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
 import { isTaped, recordCommand } from "../evals/tape.ts";
 import { listNotifications, markRead, notificationHistory } from "../core/notify.ts";
@@ -411,7 +411,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     const decision = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
-    const allowed = () => b.stream ? executionPermit(ctx, bearer(req), b) : undefined;
+    // A turn answering a colleague: the gate allows a declared command only after the owner approved it.
+    const allowed = () => b.stream ? executionPermit(ctx, bearer(req), b, !!guestCredential(ctx, b.command, b.args)) : undefined;
     // A rule's run switched to a member who agreed (rules/run-as.ts): declared commands run on their login.
     const registered = app.config.security.protectedCommands.some(c => executableName(c.name) === executableName(b.command));
     const entry = credentialCommand(b.command, b.args);

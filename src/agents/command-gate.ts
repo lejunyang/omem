@@ -10,7 +10,7 @@ import { redactBody } from "../remote/redact.ts";
 import { pathToFileURL } from "node:url";
 import { standardCommandLogins } from "./own-sandbox.ts";
 import { remoteGit } from "./git-command.ts";
-import { credentialCommand } from "./credential-outcome.ts";
+import { credentialCommand, guestCredential } from "./credential-outcome.ts";
 import { judgeCredential } from "./credentials.ts";
 import { shownArgv } from "./command-args.ts";
 import { commandDeclarations, type CredentialCommand } from "./credential-registry.ts";
@@ -643,14 +643,25 @@ async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof ope
 export async function gateOperation(app: App, ctx: ToolContext, op: Operation, req: {browser?: BrowserCheck; approver?: string; reason?: string; stage?: "before-wrapper" | "wrapper"; /** An HTTP request's page, shown to the approver. */ page?: string} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
   const who = operationWho(ctx);
   if (op.kind === "http" && op.source === "browser" && req.browser?.skill) who.skill = req.browser.skill;
-  const evaluate = (): PolicyDecision | Promise<PolicyDecision> => egress ? egress.evaluate() : commandPolicy(app, op, who);
-  const decision = await evaluate();
-  if (req.browser && op.kind === "http") return browserDecision(app, ctx, op, decision, req.browser, req.page ?? "");
-  if (decision.plugin) {
-    const detail = { plugin: decision.plugin, action: decision.rule ? decision.action : "abstain", reason: decision.reason, runId: ctx.runId };
-    audit(app, who.member, "command.judge", decision.plugin, detail);
-    if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: "插件判定：" + (decision.rule?.title ?? detail.action), ...detail });
+  // Answering a colleague who is not an omem user: a declared command uses the owner's login, so the
+  // owner approves every such call, read or write. A rule or the plugin may still refuse it outright.
+  const guest = op.kind === "command" && !egress ? guestCredential(ctx, op.executable, op.argv) : undefined;
+  const forGuest = (d: PolicyDecision): PolicyDecision => {
+    if (!guest || d.action === "deny") return d;
+    if (d.rule && d.action === "approve")
+      return d.rule.approval?.approver === "caller" ? { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner" } } } : d;
+    return { action: "approve", rule: { id: `guest/${guest.method.kind}/${guest.command.name}`, enabled: true, revision: 1,
+      match: { kind: "command", executable: guest.command.name }, action: "approve", title: `替不是 omem 用户的同事运行 ${guest.command.name}`, approval: { approver: "owner" } } };
+  };
+  const evaluate = async (): Promise<PolicyDecision> => forGuest(await (egress ? egress.evaluate() : commandPolicy(app, op, who)));
+  const judged: PolicyDecision = await (egress ? egress.evaluate() : commandPolicy(app, op, who));
+  if (req.browser && op.kind === "http") return browserDecision(app, ctx, op, judged, req.browser, req.page ?? "");
+  if (judged.plugin) {
+    const detail = { plugin: judged.plugin, action: judged.rule ? judged.action : "abstain", reason: judged.reason, runId: ctx.runId };
+    audit(app, who.member, "command.judge", judged.plugin, detail);
+    if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: "插件判定：" + (judged.rule?.title ?? detail.action), ...detail });
   }
+  const decision = forGuest(judged);
   const policy = decision.rule;
   if (policy?.approval?.approver === "caller" && (ctx.role === "guest" || ctx.commandHomeUser === null))
     return { decision: "deny", message: "访客运行没有调用者审批权限" };
@@ -677,7 +688,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const key = digest([who.member, policy.id, policy.revision, target, ...judgedScope, who.role, who.profile, who.space, who.backend]);
   const runKey = digest([who.member, runId, policy.id, policy.revision, ...(decision.plugin ? [...judgedScope, target] : [])]);
   const takeGrant = () => {
-    const latest = egress ? egress.evaluate() : decide(app, op, who);
+    const latest = forGuest(egress ? egress.evaluate() : decide(app, op, who));
     if (decision.plugin ? latest.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
       : latest.rule?.id !== policy.id || latest.rule.revision !== policy.revision || latest.action !== "approve") return false;
     if (egress?.fallback && one(app.db, "select 1 from asks where json_extract(context,'$.key')=? and status='answered' and approved=1 and json_extract(context,'$.scope')='always' limit 1", key)) return true;
@@ -708,11 +719,13 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     const approver = await approverFor(app, rule, req.approver, who.member);
     if (egress?.signal?.aborted) return { decision: "deny", message: "出网入口已关闭" };
     approverName = approver.name;
-    ask = pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason: safeReason(req.reason),
+    const asker = guest && runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", runId)?.name : undefined;
+    const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${req.reason ? `；${req.reason}` : ""}` : req.reason);
+    ask = pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
       grant: { judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
         ...(decision.plugin && decision.remember ? { remember: decision.remember, rememberChoice: decision.judgeKey && runId ? 2 : 1 } : {}),
         shown: op.kind === "command" ? shownArgv(op.argv!) : undefined, member: who.member, kind: op.kind, ruleId: policy.id, revision: policy.revision, runKey, egressFallback: egress?.fallback, fieldSummary: egress?.fieldSummary, argsHash: op.kind === "command" ? digest(op.argv) : undefined,
-        ownerChoices: approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app,"main")) } });
+        ownerChoices: !policy.id.startsWith("guest/") && approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app,"main")) } });
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
     if (rule.approver === "run" && approver.userId !== OWNER) {
       const { notify } = await import("../core/notify.ts");
