@@ -30,6 +30,19 @@ it("moves a role run to the next backend when the first fails before doing anyth
   await expect(runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "再总结" })).rejects.toThrow();
 }, 60_000);
 
+it("keeps a run marked fixedAI on its role's own AI: it fails instead of moving to a fallback", async () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  app.config.agents.profiles.push({ id: "broken", name: "broken", transport: "acp", command: process.execPath, args: ["-e", "console.error('Local execution environment preparation failed: ENVIRONMENT_ERROR.'); process.exit(1)"], env: {}, idleTimeoutMs: 20000 });
+  app.config.agents.profiles.push({ id: "spare", name: "spare", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" }, idleTimeoutMs: 60000 });
+  app.config.agents.default = "broken";
+  app.config.agents.fallback = [{ profile: "spare" }];
+  const events: AgentEvent[] = [];
+  await expect(runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结一下", ownAI: true, fixedAI: true, onEvent: (e) => events.push(e) })).rejects.toThrow();
+  expect(events.some((e) => e.type === "status" && /改用|spare/.test(e.text))).toBe(false);
+  app.db.close();
+}, 60_000);
+
 it.each([true, false])("skips text-only profiles for item upkeep (cloud primary = %s)", async cloudFirst => {
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";

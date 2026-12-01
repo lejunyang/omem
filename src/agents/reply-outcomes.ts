@@ -1,4 +1,5 @@
 import type { App } from "../core/app.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { all, one, run } from "../core/db.ts";
 import { decide, decisionReady, type DecisionQuestion } from "../core/decision.ts";
 import { OWNER, userName } from "../core/users.ts";
@@ -55,7 +56,7 @@ export type OutcomeRow = {
   label: ReplyLabel | null; confidence: number | null; by: string | null; evidence: string; labelled_at: string | null;
   revised_label: ReplyLabel | null; revised_by: string | null; revised_why: string | null; revised_at: string | null; due_at: string;
   checked: "confirmed" | "revised" | null; checked_label: ReplyLabel | null; checked_by: string | null; checked_why: string | null; checked_pick: string | null; checked_at: string | null;
-  task_id?: string | null; missing?: string | null; swept_at?: string | null; sweep_tries?: number;
+  task_id?: string | null; missing?: string | null; swept_at?: string | null; sweep_tries?: number; swept_by?: string | null;
 };
 type Row = OutcomeRow;
 /** Who stands for the owner in `by` / `revised_by`: what they set is ground truth, nobody else changes it. */
@@ -74,7 +75,20 @@ export type ReplyOutcome = {
   evidence: FollowUp[];
   /** The sweep's reading (docs/v2/reply-sweep.md): the task it belongs to and what was missing. */
   taskId: string | null; missing: string | null; swept: boolean;
+  /** The judge: the model whose sweep read this answer (`judgeOf`), null before the sweep or when it gave none. */
+  judge: string | null;
 };
+
+/**
+ * The judge behind a sweep's `by` ("backend · model"): the model, under the name it answers as (an endpoint
+ * ID means nothing) and written one way. Two models read the same conversation differently — one calls
+ * more answers accepted, another more of them unclear — so labels are only compared within one judge.
+ */
+export function judgeOf(by: string | null | undefined): string | null {
+  const parts = (by ?? "").split(" · ").map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  return modelDisplayName(parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]).trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
 
 /** A reply went out. The last message of a run is the one what follows is measured from. */
 export function noteReply(app: App, r: { runId?: string | null; channel: "lark" | "conversation"; chatId?: string | null; conversationId?: string | null; messageId?: string | null; at?: string }) {
@@ -292,7 +306,7 @@ function view(app: App, o: Row): ReplyOutcome {
     revised: o.revised_label ? { label: o.revised_label, by: o.revised_by ?? "", why: o.revised_why ?? "", at: o.revised_at ?? "" } : null,
     checked: o.checked && o.checked_label ? { verdict: o.checked, label: o.checked_label, by: o.checked_by ?? "", why: o.checked_why ?? "", pick: o.checked_pick ?? "", at: o.checked_at ?? "" } : null,
     evidence: json<FollowUp[]>(o.evidence, []),
-    taskId: o.task_id ?? null, missing: o.missing ?? null, swept: !!o.swept_at,
+    taskId: o.task_id ?? null, missing: o.missing ?? null, swept: !!o.swept_at, judge: o.swept_at ? judgeOf(o.swept_by) : null,
   };
 }
 
@@ -426,7 +440,7 @@ export function sweepReply(app: App, runId: string, r: { label: string; by: stri
   if (!o) return null;
   const by = truncate(r.by, 80), why = truncate(r.why.trim(), 400), at = now();
   const missing = r.missing?.trim() ? truncate(r.missing.trim(), 80) : null;
-  run(app.db, "update reply_outcomes set task_id = ?, missing = ?, swept_at = ? where run_id = ?", r.taskId, missing, at, runId);
+  run(app.db, "update reply_outcomes set task_id = ?, missing = ?, swept_at = ?, swept_by = ? where run_id = ?", r.taskId, missing, at, by, runId);
   if (ownerJudged(o) || o.by === "表情") return replyOutcome(app, runId);
   const kept = o.revised_label && o.revised_by === OWNER_BY;
   if (kept) return replyOutcome(app, runId);
@@ -454,7 +468,7 @@ export function unsweepReplies(app: App, runIds: string[]): number {
       checked_why = case when checked_pick = 'sweep' then null else checked_why end,
       checked_at = case when checked_pick = 'sweep' then null else checked_at end,
       checked_pick = case when checked_pick = 'sweep' then null else checked_pick end,
-      task_id = null, missing = null, swept_at = null, sweep_tries = 0
+      task_id = null, missing = null, swept_at = null, swept_by = null, sweep_tries = 0
     where run_id in (select value from json_each(?))`, ids);
   run(app.db, "delete from data_queries where run_id in (select value from json_each(?))", ids);
   run(app.db, "delete from reply_tasks where id in (select value from json_each(?)) and not exists (select 1 from reply_outcomes o where o.task_id = reply_tasks.id)", JSON.stringify(tasks));

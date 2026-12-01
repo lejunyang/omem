@@ -357,6 +357,12 @@ export type RoleRunInput = {
   reuseSession?: boolean;
   /** A second role inside someone else's run (a Wiki page's checker): its own role's AI, not the run's `ai` nor a chooser's pick. */
   ownAI?: boolean;
+  /**
+   * Only this role's own AI, never another: for a judge whose readings are compared over time (the sweep of
+   * answers), a different model is a different yardstick. No chooser, no fallbacks; when that AI cannot take
+   * the run, the run fails and its caller tries again later.
+   */
+  fixedAI?: boolean;
   /** Comparison run: writes are recorded, not applied; no fallback. */
   shadow?: { parentRunId: string | null };
   /** omem tools this run must not have (a consulted agent cannot hand work on). */
@@ -1126,7 +1132,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
 
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
-  const single = supervising || !!input.boardAccess || !!input.shadow || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never");
+  const single = supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never");
   const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
   const hostable = needsHost && !single ? list.filter(hasHostTools) : list;

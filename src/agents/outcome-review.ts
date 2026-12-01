@@ -2,8 +2,14 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, json, localStamp, now, truncate } from "../core/util.ts";
-import { ASKER_KINDS, askerOf, exchange, messageKey, reactions, registerPastReplies, replyOutcome, sweepReply, turnSpeaker, unsweepReplies, type OutcomeRow } from "./reply-outcomes.ts";
+import { notify } from "../core/notify.ts";
+import { accountFor } from "./accounts.ts";
+import { backendAvailable } from "./availability.ts";
+import { downReason, excludedReason, hasRoom } from "./capacity.ts";
+import { quotaAvoid } from "./quota.ts";
+import { ASKER_KINDS, askerOf, exchange, judgeOf, messageKey, reactions, registerPastReplies, replyOutcome, sweepReply, turnSpeaker, unsweepReplies, type OutcomeRow } from "./reply-outcomes.ts";
 import { chatName } from "./run-scope.ts";
+import { resolveRunProfile } from "./runner.ts";
 import { createRun, registerHandler, type RunContext } from "./runs.ts";
 import { defineTaskType, resolveTaskType, taskTypesText } from "./task-types.ts";
 
@@ -15,6 +21,11 @@ import { defineTaskType, resolveTaskType, taskTypesText } from "./task-types.ts"
  * label and what was missing, each task's outcome, kind and topics, and the data looked up
  * (`review_reply_outcomes`). A conversation's next stretch waits until this one is in, so a task that
  * goes on can be continued. The first pass (reply-outcomes.ts) stays as the provisional label.
+ *
+ * One judge reads them all: the AI the role is set to, and no other (`sweepJudge`). Models differ in how
+ * they read the same conversation, so a sweep that moved to whatever backend was free would make one day's
+ * numbers incomparable with the next. Answers a day old can wait: when the judge cannot read now (quota,
+ * breakdown, no room), nothing is queued and the patrol's next tick looks again.
  *
  * Besides the answers of the last days, a job (`POST /api/replies/sweep`) sweeps further back, oldest
  * first; answers from before replies were noted are noted first.
@@ -95,6 +106,38 @@ export function nextBatch(app: App, rows: Pending[], batch: number): Pending[] {
   return out;
 }
 
+const BLOCKED_KEY = "reply_sweep_blocked";
+/** The judge out this long with answers waiting: the owner is told, once a day at most. */
+const TELL_AFTER = 12 * HOUR;
+
+/**
+ * The sweep's judge: the AI the role outcome-reviewer is set to (Agent 页), on the owner's account. `name`
+ * is what its readings are kept under (`judgeOf`); `blocked` says why it cannot take a stretch now.
+ */
+export function sweepJudge(app: App): { name: string; ai: string; blocked: string | null } {
+  try {
+    const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role: "outcome-reviewer" } }));
+    const ai = [p.id, p.model].filter(Boolean).join(" · ");
+    const quota = quotaAvoid(app, p);
+    const blocked = !backendAvailable(p, app.home) ? "后端没有装好"
+      : excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
+    return { name: judgeOf(ai) ?? p.id, ai: [p.id, judgeOf(ai)].filter(Boolean).join(" · "), blocked };
+  } catch (e) {
+    return { name: "", ai: "", blocked: (e as Error).message };
+  }
+}
+
+/** The judge cannot read and answers wait: remembered since when, and said to the owner when it lasts. */
+function judgeBlocked(app: App, judge: { ai: string; blocked: string | null }, waiting: number, at: number) {
+  const kept = json<{ since: number; told?: number } | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", BLOCKED_KEY)?.value ?? "null", null);
+  const tell = !!kept && at - kept.since >= TELL_AFTER && (!kept.told || at - kept.told >= DAY);
+  if (tell) {
+    const days = app.config.replies.outcome.review.days;
+    notify(app, { title: "回扫回答停着", body: `回扫的判官 ${judge.ai || "outcome-reviewer"} 现在用不了（${judge.blocked}），${waiting} 次回答在等。回扫不换别的模型判，它恢复后接着扫；停得超过 ${days} 天，更早的回答要回补才扫得到。要换判官，在 Agent 页给 outcome-reviewer 选别的 AI。` });
+  }
+  if (!kept || tell) run(app.db, "insert or replace into kv(key, value) values(?, ?)", BLOCKED_KEY, JSON.stringify({ since: kept?.since ?? at, ...(tell ? { told: at } : kept?.told ? { told: kept.told } : {}) }));
+}
+
 /** A job that still has answers to read in its range, under its limit. */
 function jobGoing(app: App, at: number) {
   const w = windowOf(app, at);
@@ -117,6 +160,9 @@ export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "")
   if (today >= Math.max(cfg.review.max, job?.perDay ?? 0)) return [];
   const picks = nextBatch(app, pendingAnswers(app, at), cfg.review.batch);
   if (!picks.length) return [];
+  const judge = sweepJudge(app);
+  if (judge.blocked) { judgeBlocked(app, judge, pendingAnswers(app, at).length, at); return []; }
+  run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
   const places = new Set(picks.map(placeOf)).size;
   return [createRun(app, { kind: "outcome-review", spaceId: "personal", userId: OWNER, title: `回扫回答（${places} 个会话，${picks.length} 次回答）`, input: { picks: picks.map((p): BatchPick => ({ runId: p.run_id })) } })];
 }
@@ -127,16 +173,22 @@ export function batchOf(input: Record<string, unknown> | string | null | undefin
   return Array.isArray(v.picks) ? (v.picks as BatchPick[]).filter((p) => p && typeof p.runId === "string") : [];
 }
 
-/** Start sweeping further back (the owner's call): note older answers first, optionally read a range again. */
-export function startSweepJob(app: App, o: { since: string; until?: string | null; limit?: number; perDay?: number; reset?: boolean }) {
+/**
+ * Start sweeping further back (the owner's call): note older answers first, optionally read a range again
+ * — all of it (`reset`, after the role's instructions changed), or only what another judge than the
+ * role's AI now read or nobody concluded (`rejudge`, after the judge changed).
+ */
+export function startSweepJob(app: App, o: { since: string; until?: string | null; limit?: number; perDay?: number; reset?: boolean; rejudge?: boolean }) {
   if (Number.isNaN(Date.parse(o.since))) throw new HttpError(400, "since 要是一个时间");
   const since = new Date(o.since).toISOString();
   const until = o.until ? new Date(o.until).toISOString() : null;
   const registered = registerPastReplies(app, since);
   let reset = 0;
-  if (o.reset) {
-    const ids = all<{ run_id: string }>(app.db, "select run_id from reply_outcomes where at >= ? and at <= ? and (swept_at is not null or sweep_tries > 0)", since, until ?? now()).map((r) => r.run_id);
-    reset = unsweepReplies(app, ids);
+  if (o.reset || o.rejudge) {
+    const judge = sweepJudge(app).name;
+    if (!o.reset && !judge) throw new HttpError(400, "outcome-reviewer 现在没有可用的 AI，不知道按谁重判");
+    const rows = all<{ run_id: string; swept_by: string | null }>(app.db, "select run_id, swept_by from reply_outcomes where at >= ? and at <= ? and (swept_at is not null or sweep_tries > 0)", since, until ?? now());
+    reset = unsweepReplies(app, rows.filter((r) => o.reset || judgeOf(r.swept_by) !== judge).map((r) => r.run_id));
   }
   const job: SweepJob = { since, until, limit: o.limit ?? 1_000_000, perDay: o.perDay ?? 600, startedAt: now() };
   run(app.db, "insert or replace into kv(key, value) values(?, ?)", JOB_KEY, JSON.stringify(job));
@@ -154,7 +206,7 @@ export function sweepStatus(app: App, at = Date.now()) {
   const pending = pendingAnswers(app, at).length;
   const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
   const runs = all<{ id: string; status: string; title: string; created_at: string }>(app.db, "select id, status, title, created_at from runs where kind = 'outcome-review' order by created_at desc limit 10");
-  return { job: w.job, jobDone: w.job ? jobDone(app, w.job, w.until) : 0, pending, sweptToday: today, runs };
+  return { job: w.job, jobDone: w.job ? jobDone(app, w.job, w.until) : 0, pending, sweptToday: today, judge: sweepJudge(app), runs };
 }
 
 type Line = { at: string; text: string };
@@ -386,7 +438,7 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
   if (!live.length) return { quiet: true, summary: "这一段的回答都已经回扫过了" };
   const spaces = [...new Set(["personal", ...live.map((p) => one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id).filter((s): s is string => !!s)])];
   const { runRole } = await import("./runner.ts");
-  const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, task: reviewTask(app, live), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+  const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: reviewTask(app, live), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const left = live.filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId)).map((p) => p.runId);
   // Not handed in: tried again in a later stretch; after that, left with the first pass's label.
