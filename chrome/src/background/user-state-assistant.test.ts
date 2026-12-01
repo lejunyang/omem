@@ -201,3 +201,10 @@ it.each(["assistant", "profile", "incognito"])("草稿取值仍受 %s 范围约�
   await expect(handleUserStateMessage({ type: "omem-user-state:identity", profileId: "p1", tabId: 7, identity: settings.identity })).rejects.toThrow("同源站点和助手站点名单");
   expect(api.scripting.executeScript).not.toHaveBeenCalled();
 });
+
+it("编辑页新建存整份档案仍使用原来的默认接管项", async () => {
+  const { handleUserStateMessage } = await import("./user-state-service.ts");
+  noValues(await handleUserStateMessage({ type: "omem-user-state:configure", settings: { name: "整份档案", sites: settings.sites, keep: null } }));
+  expect(storedProfile().controls).toEqual({ cookie: true, webStorage: false });
+  expect(storedProfile().keep).toBeUndefined();
+});
