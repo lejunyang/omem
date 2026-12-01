@@ -171,8 +171,11 @@ defineExpose({ text });
 </template>
 
 <style scoped>
+/* One column no wider than the place it sits in: a step's long command line is cut with an ellipsis
+   instead of widening the list, the answer below it and the page. */
 .activity {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .summary {
@@ -239,6 +242,7 @@ defineExpose({ text });
   margin: 0;
   padding: 4px 0 4px 6px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   font-size: 12.5px;
   color: var(--ink-2);
@@ -247,6 +251,7 @@ defineExpose({ text });
 }
 .steps li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding-left: 8px;
   min-width: 0;
@@ -255,6 +260,8 @@ defineExpose({ text });
   display: flex;
   align-items: center;
   gap: 8px;
+  /* A set width, not the content's: some browsers size a button by its text whatever min-width says. */
+  width: 100%;
   min-width: 0;
   border: 0;
   background: none;
@@ -263,6 +270,10 @@ defineExpose({ text });
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+.step .ellipsis {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .step:hover .ellipsis {
   color: var(--ink);
