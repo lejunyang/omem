@@ -330,7 +330,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     }
   });
 
-  it("假 ACP 按单轮点名运行，写明越过的规则，下一轮回到原会话 AI", async () => {
+  it("假 ACP 按点名运行，写明越过的规则，下一轮沿用点名的 AI 并接着原 Agent 会话", async () => {
     const profiles = app.config.agents.profiles, deny = app.config.agents.policy.deny;
     app.config.agents.profiles = [...profiles, { ...profiles.find(p => p.id === "fake")!, id: "second" }];
     app.config.agents.policy.deny = [...deny, "backend:second"];
@@ -345,7 +345,8 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       }));
       const next = await waitForRun(app, (await send("接着整理")).runId!);
       expect(next.error).toBeNull();
-      expect(next.ai?.profile).toBe("fake");
+      expect(next.ai?.profile).toBe("second");
+      expect(runEvents(app, next.id).some(e => /继续会话中/.test(String((e.data as { text?: string }).text)))).toBe(true);
     } finally {
       app.config.agents.profiles = profiles;
       app.config.agents.policy.deny = deny;

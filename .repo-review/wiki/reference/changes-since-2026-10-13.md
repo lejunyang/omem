@@ -36,6 +36,12 @@ updated: 2026-12-02
 - **位置**：`chrome/src/shared/user-state-profiles.ts`、`user-state-settings.ts`、`user-state-identity.ts`、`chrome/src/background/user-state-service.ts`、`user-state-inspect.ts`、`login-state-task.ts`、`chrome/src/inject/browser-fetch.ts`、`src/remote/browser-login-contract.ts`、`browser-login-tools.ts`、`src/core/json-path.ts`、`skills/omem/references/browser.md`、`docs/v2/browser-extension.md` 第九节。
 - **测试**：`chrome` 单元测试（键名清单、`keep` 的存切和清空、探针只取一个字段、各出口不含值）与 `user-state-login.e2e.test.ts` 的 `assistant` 场景（看键名 → 保存设定 → 存 A → 换 B → 切回 → 探针读到 A）；omem 侧 `test/browser-bridge-login.test.ts` 用假扩展覆盖能力检查、提议的批准与拒绝、存切的在场/规则判定和审计。
 
+## 点名的 AI 留在会话里，`/opus` 直接选模型（2026-12-02）
+
+- **点名沿用**：本人或成员发 `/claude opus 问题` 时，除了这一轮用它，还写进会话设置（本人：`settings.profile/model/effort` 和 `ownerNamedAi`；成员：`setMemberThreadAi`），之后的消息不再退回默认模型，也不因换模型丢掉 Agent 会话。`/ai off` 恢复自动选择。以前这种写法只管一轮，下一轮回到默认（常见的是 sonnet），模型来回换、每次换都开新的 Agent 会话。
+- **只写模型名**：`/opus`、`/sonnet high`、`/opus5.5 high 问题` 在没有同名后端、组名时按模型名找后端：对话角色自己的后端优先，本机先于其他设备，已配置的优先；不带版本号的按模型名的分段前缀匹配，带版本号的按整串包含匹配。只对斜杠命令本身生效（`parseAiSpec` 的 `bareModel`），`/topic`、`/跟进` 后面的任务文字不按模型名解析。
+- **从这里读起**：`src/agents/ai-command.ts` 的 `applyPick`，`src/agents/ai-spec.ts` 的 `modelOwner`；用例在 `test/ai-spec.test.ts`、`test/threads.test.ts`。
+
 ## 盯住文字遮盖后再限长（2026-12-02）
 
 - **发送**：登记基线和变化前后文字先遮盖，再用 `clipWatchText` 截到 8000 字符。短密钥值遮盖后扩长也能登记和补发。
