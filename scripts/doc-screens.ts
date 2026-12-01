@@ -71,6 +71,8 @@ import { writePage } from "../src/wiki/store.ts";
 import { defineMetric, recordPoints } from "../src/data/metrics.ts";
 import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
 import { writeWorkFile } from "../src/sources/work.ts";
+import { recordFinding, type FindingInput } from "../src/sources/findings.ts";
+import { writeProfileFact } from "../src/sources/profiles.ts";
 import { overflowIssues, overflowReport } from "./overflow-check.ts";
 
 const serveOnly = process.argv.includes("--serve");
@@ -1140,6 +1142,45 @@ setParent(app, exportFix.id, refundLine.id);
 upsertItem(app, exportFix.id, { status: "done" }, "user");
 const qaChat = upsertSource(app, { spaceId: "shop", kind: "chat", uri: "lark:oc_demo_refund_qa", title: "退款改造测试群", text: "[11-18 10:00] 小李: 回放脚本在测试环境跑通了", meta: { chatId: "oc_demo_refund_qa", chatMode: "group" } }).id;
 await addMaterials(app, refundLine.id, [{ kind: "source", ref: qaChat }], "owner");
+// 整理结果与画像 (docs/v2/source-findings.md): what 整理 noted from the two groups' lines, the discussion
+// group's profile and 小王's shared profile under his person card. Seeded only with --serve so the
+// existing shots of the sources, work and personal Wiki pages stay as they are.
+async function seedFindings() {
+  const larkPerson = (name: string, local: string) => run(app.db, "insert or ignore into lark_people(email, name, cli_open_id, updated_at) values(?,?,?,?)", `${local}@example.com`, name, `ou_demo_${local}`, ago(30));
+  larkPerson("小王", "xiaowang");
+  larkPerson("阿青", "aqing");
+  larkPerson("小李", "xiaoli");
+  const w = { userId: "owner", runId: null, by: "ingest" };
+  const L = (source: string, from: number, to = from) => `src:${source}#L${from}-L${to}`;
+  const note = async (at: string, f: FindingInput) => {
+    const id = await recordFinding(app, f, w);
+    run(app.db, "update source_findings set created_at = ?, updated_at = ? where id = ?", at, at, id);
+  };
+  await note(ago(17, 4), { kind: "info", summary: "部分发货的订单申请退款时，系统按整单金额退了钱", refs: [L(chat, 1)], topic: "部分发货退款口径", itemId: refundLine.id, people: [{ id: "ou_demo_xiaowang", role: "asker" }] });
+  await note(ago(17, 3), { kind: "decision", summary: "未发货的行走取消流程，不算进退款", refs: [L(chat, 4, 5)], topic: "部分发货退款口径", itemId: refundLine.id, people: [{ id: "ou_demo_xiaowang", role: "asker" }, { id: "ou_demo_aqing", role: "decider" }] });
+  await note(ago(13, 6), { kind: "ask", summary: "小李问优惠券按行分摊还是整单扣，要一个口径", refs: [L(chat, 2)], topic: "满减分摊口径", itemId: couponAsk?.id ?? null, people: [{ id: "ou_demo_xiaoli", role: "asker" }] });
+  await note(ago(13, 5), { kind: "decision", summary: "阿青定下：优惠按各行实付比例分摊，尾差放最后一行", refs: [L(chat, 3)], topic: "满减分摊口径", itemId: refundLine.id, people: [{ id: "ou_demo_aqing", role: "decider" }] });
+  await note(ago(2, 4), { kind: "blocker", summary: "满减分摊以前出过负数，这次要先补上测试再上线", refs: [L(chat, 6)], topic: "满减分摊出现负数", itemId: negDefect.id, people: [{ id: "ou_demo_xiaoli", role: "driver" }] });
+  await note(ago(1, 2), { kind: "progress", summary: "回放脚本在测试环境跑通了", refs: [L(qaChat, 1)], topic: "上月退款单回放", itemId: replay.id, people: [{ id: "ou_demo_xiaoli", role: "driver" }] });
+  const fact = async (subject: string, aspect: string, text: string, refs: string[], topic?: string, at?: string) => {
+    const r = await writeProfileFact(app, { subject, aspect, text, refs, topic }, w);
+    if (at) run(app.db, "update profile_facts set created_at = ?, updated_at = ? where id = ?", at, at, r.id);
+  };
+  const group = "chat:oc_demo_refund";
+  await fact(group, "purpose", "退款改造的产品、后端和测试在这里定退款口径、对缺陷", [L(chat, 2, 3), L(chat, 6)]);
+  await fact(group, "kind", "项目群：只谈退款改造这一件事", [L(chat, 1, 6)]);
+  await fact(group, "topic", "满减按各行实付比例分摊、尾差归最后一行已经定了，剩下的是测试怎么覆盖", [L(chat, 2, 3)], "满减分摊口径", ago(3));
+  await fact(group, "driver", "阿青拍板口径，小李提的问题", [L(chat, 2, 3)], "满减分摊口径", ago(3));
+  await fact(group, "topic", "以前满减分摊出过负数，这次上线前要补测试", [L(chat, 6)], "满减分摊出现负数", ago(2));
+  await fact(group, "driver", "小李在推，先补测试用例", [L(chat, 6)], "满减分摊出现负数", ago(2));
+  await fact(group, "topic", "部分发货只退已发货的行，未发货的行走取消", [L(chat, 1), L(chat, 4, 5)], "部分发货退款口径", ago(20));
+  await fact(group, "driver", "小王提出来，阿青定的", [L(chat, 1), L(chat, 5)], "部分发货退款口径", ago(20));
+  const xiaowang = "person:xiaowang@example.com";
+  await fact(xiaowang, "role", "后端，负责退款金额的计算", [L(chat, 1), L(chat, 4)]);
+  await fact(xiaowang, "works_on", "部分发货的退款改成只算已发货的行", [L(chat, 1), L(chat, 4)]);
+  await fact(xiaowang, "key_in", "在退款改造讨论群里提出整单退款的问题，追问未发货的行怎么算", [L(chat, 1), L(chat, 4)], "部分发货退款口径");
+  writePage(app, "personal", "people/小王-xiaowang", { meta: { title: "小王", summary: "退款改造的后端" }, body: "## 摘要\n\n退款改造的后端，周五要和他对发货状态的接口。\n" }, { actor: "work-state" });
+}
 // Messages per day in the two groups over the last two weeks (the 14-day activity of 人和群).
 for (const [chatId, perDay] of [["oc_demo_refund", [3, 5, 2, 0, 0, 8, 12, 9, 4, 0, 1, 14, 18, 11]], ["oc_demo_refund_qa", [0, 0, 1, 2, 0, 0, 0, 3, 6, 2, 0, 0, 5, 7]]] as const) {
   perDay.forEach((n, i) => {
@@ -2008,6 +2049,8 @@ const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0)
 const url = app.baseUrl;
 if (serveOnly) {
   const fl = await fastLane();
+  await seedFindings();
+  console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
   console.log(`进行中的长轮次（中途消息、前台回应）：${url}/#/ask/${longTurn.id}`);
