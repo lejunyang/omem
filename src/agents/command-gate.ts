@@ -25,7 +25,7 @@ import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC, HttpError, now, truncate, we
 import { activeUser, findUser, listUsers, OWNER, userName } from "../core/users.ts";
 import { audit } from "../auth/permissions.ts";
 import { addRunEvent } from "./runs.ts";
-import { cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "./asks.ts";
+import { askNotice, cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "./asks.ts";
 import type { ToolContext } from "./tools.ts";
 import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../channels/lark-send.ts";
 
@@ -845,7 +845,12 @@ async function openAsk(
   ].filter(Boolean).join("\n\n");
   // The web shows it to the approver (the owner for someone without an omem account); Feishu gets the card below.
   const ask = createAsk(app, { runId: c.runId, conversationId: null, userId: c.approver.userId, kind: "approval", question, options: (c.grant.browser ? ["只这一次", ...(c.grant.ownerChoices ? ["以后不再审批"] : [])] : c.grant.judge ? [...(c.grant.keyed ? ["只这一次", "本轮对同一对象放行"] : ["只这一次"]), ...(c.grant.remember ? [rememberLabel(c.grant.remember)] : [])] : c.grant.ownerChoices ? ["只这一次","这次运行里的同类操作","以后按这条规则放行"] : ["只这一次"]).map(label => ({label})), tool: c.grant.kind, args: { command: c.command, args: c.grant.shown ?? c.args, cwd: c.cwd }, context, allowText: true });
-  const sending = sendCard(app, ask.id, context, c.runId).catch((e: Error) => console.warn(`[omem] 命令审批卡片没发出去：${e.message}`));
+  const sending = sendCard(app, ask.id, context, c.runId).catch(async (e: Error) => {
+    console.warn(`[omem] 命令审批卡片没发出去：${e.message}`);
+    // Without its card the approver would not hear of it: a notification leading to the web instead.
+    const { notify } = await import("../core/notify.ts");
+    try { notify(app, { askId: ask.id, userId: ask.userId, title: "有操作等你批准", body: askNotice(ask), link: `#/ui/${ask.id}` }); } catch { /* The web still lists it. */ }
+  });
   if (c.grant.egressFallback === undefined && !c.grant.browser) await sending;
   // Past its time nobody can approve it any more.
   setTimeout(() => void expireCommandAsks(app).catch(() => {}), c.rule.expireHours * 3600_000 + 1000).unref();
