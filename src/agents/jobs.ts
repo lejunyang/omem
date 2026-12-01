@@ -766,6 +766,15 @@ registerHandler("ingest", async (ctx) => {
       ctx.event("status", { text: `原件 ${id} 疑似含有针对助理的指令：${describeFlags(fresh)}` });
     }
   }
+  // What this run reads of each source (a chat from its new lines to the end now, a document whole):
+  // once it finishes, the follow-up of an item takes 整理's findings for these lines (flows/follow-findings.ts).
+  const reading: { sourceId: string; from: number; to: number; version: string }[] = [];
+  for (const id of sourceIds) {
+    try {
+      const s = getSource(ctx.app, id);
+      reading.push({ sourceId: s.id, from: sourceStarts?.[id] ?? (s.meta as { appendedFrom?: number }).appendedFrom ?? 1, to: sourceLineCount(ctx.app, s.id), version: s.updatedAt });
+    } catch { /* gone: nothing read */ }
+  }
   const lines = sourceIds.map((id) => {
     try {
       const s = getSource(ctx.app, id);
@@ -824,6 +833,7 @@ registerHandler("ingest", async (ctx) => {
       parentId: ctx.run.id,
     });
   const r = await agent(ctx, "ingest", ctx.run.spaceId!, task);
+  (await import("../flows/follow-findings.ts")).noteIngestRead(ctx.app, runUser(ctx.app, ctx.run.id), reading);
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await import("../flows/follow-places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   return quietOf(ctx, r.text);

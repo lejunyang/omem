@@ -19,7 +19,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 实测 2026-12-01：只挂确定属于在办事项的提交、不问本人之后。
   "commit-claim": ["commit-claim", 4474, 4579, 2072, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
-  "item-follow": ["item-follow", 6004, 6109, 3602, 3602],
+  // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读原件再修订之后。
+  "item-follow": ["item-follow", 6219, 6324, 3817, 3817],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
   "flow-reconcile": ["flow-reconcile", 6296, 6296, 3616, 3616],
   // Mid-round branch sync: the assistant passes `sync` and waits on the round, the coder calls sync_branch.

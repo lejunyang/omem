@@ -268,7 +268,7 @@ describe("上下文跟进：同一个群在两个空间各有一份", () => {
     const batches = listRuns(app, { kind: "item-follow" });
     expect(batches).toHaveLength(1);
     expect((batches[0].input.batch as { parts: { source: string; from: number }[] }).parts).toEqual([expect.objectContaining({ source: mine.id, from: 2 })]);
-    expect(all(app.db, "select source_id from item_follow_cursors where item_id=?", i.id)).toEqual([{ source_id: mine.id }]);
+    expect(all(app.db, "select source_id from item_follow_cursors where item_id=? and source_id!='~findings'", i.id)).toEqual([{ source_id: mine.id }]);
   });
   it("事项所在空间没有时，选本人可写、最早建立的那份", async () => {
     const app = appFor();
