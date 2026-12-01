@@ -124,6 +124,7 @@ defineExpose({ load });
   min-height: 0;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 16px;
   padding: 4px 2px 14px;
@@ -147,6 +148,7 @@ defineExpose({ load });
 }
 .msg.bot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .composer {

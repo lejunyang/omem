@@ -518,6 +518,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   margin: 0 auto;
   padding: 24px 24px 40px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
 }
 .intro {
@@ -549,6 +550,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
 }
 .msg.bot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 /* Material handed to the assistant (a report, a wake-up): one quiet line, opened on demand. */
