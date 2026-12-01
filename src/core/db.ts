@@ -2878,6 +2878,8 @@ export const migrations: readonly string[] = [
    );
    create index profile_facts_subject on profile_facts(subject, aspect, updated_at);
    create index profile_facts_revises on profile_facts(revises) where revises is not null;`,
+  // 事项收尾 judges the 整理结果 about an item once each (src/items/expiry.ts): the ids already looked at.
+  `alter table item_checks add column findings text not null default '[]';`,
 ];
 
 export type Db = DatabaseSync;

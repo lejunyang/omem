@@ -9,7 +9,7 @@ import { addMaterials } from "../src/items/materials.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
 import { ingestChatContext } from "../src/sources/ingest-context.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { ingestReadRanges, upsertSource } from "../src/sources/store.ts";
 
 /** What 整理 is told about a chat before it reads the new lines (docs/v2/source-findings.md), on the real ACP path. */
 describe("ingest task: the chat's profile, people, items and last findings", async () => {
@@ -73,5 +73,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     expect(prompt).toContain(`${item.id}「退款改造上线」`);
     expect(prompt).toContain(`${linked.id}「退款对账」`);
     expect(one(app.db, "select state, empty_batches, last_batch from item_chat_follow where item_id = ? and chat_id = 'oc_refund'", linked.id)).toEqual({ state: "active", empty_batches: 1, last_batch: queued.id });
+    // The lines this batch read are on record, so 事项收尾 takes them from its findings (items/expiry.ts).
+    expect(ingestReadRanges(app, team.id)).toEqual([[2, 3]]);
   });
 });
