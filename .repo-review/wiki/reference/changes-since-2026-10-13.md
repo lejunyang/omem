@@ -16,6 +16,17 @@ updated: 2026-12-02
 - **接口和网页**：`GET /api/findings`、`GET /api/profiles`、`GET /api/profiles/person-of-page`、`POST /api/findings/:id/retract`、`POST /api/profile-facts/:id/retract`，返回带 `canRetract`。群原件页“群画像与整理结果”（`ChatDigest`），事项面板和工作线“整理结果”（`FindingList`），人物卡“共享画像”（`PersonProfile`）；演示数据只在 `doc-screens.ts --serve` 时写入。
 - 工具分组：`read_findings`、`read_profile` 进 read 组（15 个，已到上限），`record_findings`、`revise_source_finding`、`update_profile` 进 curate 组；`record_findings` 在 `ROLE_TOOLS` 和 `CORE_TOOLS`。
 
+## 登录态的两样设定接上界面：只存这几项、现在是谁（2026-12-02）
+
+- **DevTools 登录态页**：档案详情多两栏，组件 `LoginKeepEditor.vue`、`LoginKeyPicker.vue`、`LoginIdentityEditor.vue`，纯函数在 `chrome/src/panel/login-settings-view.ts`，三条消息（`omem-user-state:inspect`、`identity`、`configure`）由 `use-user-state-context.ts` 的 `inspectTab`、`probeIdentity`、`configureProfile` 发。
+  - **只存这几项**：勾这一页现在的键名（同名 Cookie 合成一行，值只显示长度），读不到时退回档案里已有的键并说原因；设了以后三组标签可增删。保存走 `configure`，后台保存时马上按清单裁掉已存的值，新加的键下次存时才有值。“改回存整份”因为 `configure` 要求 `keep`，由界面经 `updateProfile({ keep: undefined })` 直接写。
+  - **怎么看出现在是谁**：保存前用 `identityProblem` 查同源、助手站点名单、字段路径（补上开头的 `$.`），后台的 zod 错误由 `configureErrorText` 按字段翻；「试一下」后台只认已存的探针，有改动时先保存。没有 `keep` 的档案单独设探针，先过 `validateUserStateSettings` 再本地写。
+  - **现在是谁**：`whoTargets` / `whoWatchKey` 决定问哪几份、什么时候问（打开页面、换档案、切换或停用、探针改了、页面跳走），取不到不显示。
+  - **本人手动切换以后**：列表上方“已切到「X」，已打开的页面刷新后生效”加「刷新当前页」；停用按钮下一句说明。
+- **「操作」页**：`chrome/src/sidepanel/login-pending.ts` 把登录态的两种待批（`/login-state/propose`、`/login-state/<动作>`）的 `body` 摆成字段，档案 id 换成本地的名字；提议的卡按钮是「存成这份设定」「不用」。
+- **测试和截图**：`login-settings-view.test.ts`、`login-pending.test.ts`；e2e `user-state-panel-settings.e2e.test.ts`（`runLoginScenario("panel")`，`panel-page.ts` 的替身可以指定被检查的真实标签页）；截图 `scripts/shots-login.mjs`（`panel-login-who`、`panel-login-settings*`、`panel-login-pick`、`panel-login-switched`）和 `shots-act.mjs` 的 `side-act-*-login-state`。
+- **没有的**：设定由谁定的档案里不记，界面不标；隐私政策页按现状补了助手看得到什么。
+
 ## 扩展接上 Mock 对话读取、当前浏览器和盯住定位（2026-12-02）
 
 - **Mock 对话以 omem 为准**：侧边栏的新命令 `history` 读 `GET /api/mocks/:id/conversation`（没有集时按记下的对话 id 读），在打开、换集、重连、一轮跑完和收到这段对话的 `conversation` 事件时读；助手的回答也显示。`omem.mock.conversations` 改成缓存（多了可选的 `conversationIds`、`messages`，只留最近 20 条的消息），离线或接口报错时显示缓存并标“离线，显示的是上次的记录”。换资料目录也接得上。
