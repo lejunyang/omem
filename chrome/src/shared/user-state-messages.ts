@@ -1,4 +1,4 @@
-import type { LoginSettings, LoginStateResult } from "./user-state-settings.ts";
+import type { UserStateSettings, LoginStateResult, LoginIdentity } from "./user-state-settings.ts";
 import type { UserStateProfile } from "./user-state-profiles.ts";
 
 export interface UserStateMessageResponse {
@@ -21,9 +21,9 @@ export type UserStateStorageChange = {
 );
 
 export type UserStateMessage =
-  | { type: "omem-user-state:configure"; settings: LoginSettings }
+  | { type: "omem-user-state:configure"; settings: UserStateSettings }
   | { type: "omem-user-state:inspect"; tabId: number }
-  | { type: "omem-user-state:identity"; profileId: string; tabId: number }
+  | { type: "omem-user-state:identity"; profileId: string; tabId: number; identity?: LoginIdentity }
   | { type: "omem-user-state:apply-profile"; profile: UserStateProfile }
   | { type: "omem-user-state:disable-profile" }
   | { type: "omem-user-state:capture"; profile: UserStateProfile }

@@ -63,3 +63,11 @@ it("交给 omem 的摘要只有动作、档案和站点", () => {
   expect(loginStateSummary("apply", { profileId: "p1", origin })).toEqual({ 动作: "切到登录态档案", 档案: "p1", 站点: origin });
   expect(loginStateSummary("disable", { origin })).toEqual({ 动作: "停用登录态档案", 档案: "当前在用的", 站点: origin });
 });
+
+it("登录态判定的页面地址先遮盖凭据，保留业务路径和参数", async () => {
+  chrome.tabs.get = async () => ({ id: 42, url: origin + "/account?token=PRIVATE_URL_VALUE&view=orders#PRIVATE_FRAGMENT", title: "账号页" }) as chrome.tabs.Tab;
+  await executeLoginStateTask(task({ action: "apply", profileId: "p1" }), control(), bridge());
+  expect(judged[0]).toMatchObject({ page: { url: origin + "/account?token=%5BREDACTED%5D&view=orders", title: "账号页" } });
+  expect(JSON.stringify(judged)).not.toContain("PRIVATE_URL_VALUE");
+  expect(JSON.stringify(judged)).not.toContain("PRIVATE_FRAGMENT");
+});

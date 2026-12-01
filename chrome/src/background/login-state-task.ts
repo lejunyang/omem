@@ -1,4 +1,5 @@
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BrowserResult, type BrowserTask } from "../shared/bridge-protocol.ts";
+import { redactUrl } from "../shared/recording.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import type { createBridgeService } from "./bridge-service.ts";
@@ -39,7 +40,7 @@ async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: 
   await awaitBridgeJudgment({
     browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
     method: "POST", url: loginOperationUrl(task.args.origin as string, action),
-    body: JSON.stringify(loginStateSummary(action, task.args)), page: { url, ...(title && { title: title.slice(0, 500) }) },
+    body: JSON.stringify(loginStateSummary(action, task.args)), page: { url: redactUrl(url), ...(title && { title: title.slice(0, 500) }) },
   }, task.expiresAt, {
     judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal,
       timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),

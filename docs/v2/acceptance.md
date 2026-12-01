@@ -3161,8 +3161,14 @@ TraeX 与其他 ACP 的清理补验：
 | 14n | 再开一个匹配标签页、不同主机的标签页、同主机不同端口的标签页，应用档案 | 两个匹配页各还原自己的会话标记，同源 iframe 读取相同的值；其他主机不受影响。同主机不同端口共享 Cookie，Web Storage 保持隔离 | Chromium 本地登录 e2e 通过 |
 | 14o | 停用档案后登录另一账号，再启用并关闭、重开浏览器 | 停用时保留应用后的数据且不回写档案。重开后仍显示已启用，新开匹配页加载后继续监听 Storage | Chromium 本地登录 e2e 通过 |
 | 14o-1 | 假 omem 派 `login-state` 的 inspect 任务；再派 configure（本人已确认过）、capture；换成 B 登录后派 apply；最后再 inspect 一次 | 看只返回档案、Cookie 和存储的键名与长度、探针的账号名，不含任何值；保存后档案只存列出的键；切换后被操作的页自己刷新成 A，别的匹配页不动；探针交回 A | `user-state-login.e2e.test.ts`（`assistant` 场景，Chromium 148）、`test/browser-bridge-login.test.ts` |
+| 14o-1a | 登录态存、切、停用判定的页面地址带 token 查询参数和非路由片段 | 交给 omem 的地址已遮盖敏感参数、去掉片段，业务路径和参数保留；摘要不含值 | `chrome/src/background/login-state-task.test.ts` |
+| 14o-1b | 向 `/api/browser/bridge/judge` 提交不能解析的地址或非法登录态操作 URL | 返回 400，不抛 URL 构造异常或返回 500 | `test/browser-bridge-login.test.ts` |
 | 14o-2 | 用过期能力声明的扩展调三个工具；提议的卡不批准、超时；不在场存和切；给该站点写一条匹配 `^/login-state/(capture|apply|disable)$` 的拒绝规则 | 旧扩展得到“不支持登录态通道”且不派任务；提议拒绝或超时返回“本人没同意”，不保存；不在场出审批卡、批准后按原摘要重判并带回结果；规则拒绝时不执行；每次任务与判定有审计，审计里没有值 | `test/browser-bridge-login.test.ts` |
 | 14o-3 | DevTools 登录态页（检查的是登录站的标签页）：点「只存选中的几项」勾一个 Cookie、一个 localStorage、一个 sessionStorage 键保存；在 Cookie 一组回车加一个键名；把页面从助手站点名单里拿掉再点「从这一页改选」；身份探针先填别的主机、再填同源接口和不带 `$.` 的字段，点「试一下」；「用现在的登录更新」；换成 B 登录后在面板上应用这份档案，点「刷新当前页」 | 勾选框只列键名和长度，不出现值；保存后档案的 `keep` 是勾的那几项，已存的其他值被删；加的键名立刻存进 `keep`；名单里没有这个站点时说“当前页面读不到”并列档案里已有的键；不同源时在表单旁说要同源，不保存；同源的试一下显示“取到了：A”，存下的路径补成 `$.account`；存下的 Cookie 只有清单里的；应用后列表上方出“已切到「测试账号 A」，已打开的页面刷新后生效”，列表上写“在用 · 现在是 A”，页面上仍是 B，点刷新后是 A，提示收起；停用按钮下有一句说明 | `user-state-panel-settings.e2e.test.ts`（`runLoginScenario("panel")`）、`src/panel/login-settings-view.test.ts` |
+| 14o-3a | configure 只给 identity、给相同类别的另一份 keep、清掉某类后重新加入、keep:null 改回整份 | 只改探针保留清单、快照和手动接管项；给清单当场删未列出的值；类别有键/无键翻转才联动；改回整份不恢复已删值。两处旧本地保存调用发 configure，助手仍必带 keep | `user-state-assistant.test.ts`、`use-user-state-context.test.ts` |
+| 14o-3b | identity 消息带未保存的同源 GET 草稿；再试其他源、其他端口、非法字段、POST、敏感参数、名单外和无痕页 | 合法草稿只交回限长 label，档案不变；非法草稿在取值前拒绝；不带草稿沿用已存探针。组件改为只试不存待接 | `user-state-assistant.test.ts`、`use-user-state-context.test.ts`、`user-state-panel-settings.e2e.test.ts` 的真实后台草稿检查 |
+| 14o-3c | 假通道 poll 回包未确认，再 poll；ack 后再 poll；XHR 已发送后不结束响应 | 未确认任务重发，已确认任务不重复发；结果和审批按原 taskId 等待；XHR 收到一次请求、派发 timeout 并交回任务失败，三个完整 e2e 连跑中 bridge 和 bridge-xhr 均通过 | `test/browser-bridge-fixture.test.ts`、`bridge.e2e.test.ts`、`bridge-xhr.e2e.test.ts` |
+| 14o-3d | 刚结束的任务卡还在时运行操作截图，停下当前第 4 步任务后派不在场的任务 | 停下按钮按 taskId 找当前卡，收到结果后下一任务进入 pending；假服务确认领取并清理完成任务的待批；只等活动任务结束 | `test/browser-shots-act.test.ts`、`chrome/scripts/shots-act.mjs` |
 | 14o-4 | 侧边栏「操作」页：助手不在场时切档案，同时 omem 上有一张“提议一份登录态设定”的卡 | 任务卡标题是宿主给的“切到登录态档案「…」”；切换的待批卡写动作、档案名字（不是 id）、站点和“你不在场时要你批准”；提议的卡列出档案、站点、三类键名、认账号的接口和字段、助手的理由，按钮是「存成这份设定」「不用」，没有“以后不再问”；320 宽不溢出 | `src/sidepanel/login-pending.test.ts`、`shots-act.mjs` 的 `side-act-*-login-state` |
 
 ### 盯住页面上的一块：omem 登记与规则（2026-11-29）
