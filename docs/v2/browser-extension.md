@@ -220,6 +220,9 @@ pending 时保存请求和 askId，继续 poll；工具向助手返回 askId、t
 | `browser_wait` | 用首次挂起时的 taskId 领取扩展最终响应、步骤结果或失败原因。每次等 15 秒，仍在执行或等审批时可续等至原任务到期。 |
 | `browser_replay` | 读取技能步骤、替换输入并派 replay 任务；对不上交回现场，用 from 按步骤 id 续放。宿主、扩展和侧边栏「操作」页均已接入。 |
 | `browser_fetch` | 在某个站点的页面里发一个同源请求，带着页面的登录（第四期） |
+| `browser_login_state` | 看这个标签页的登录态：档案清单、Cookie 和两类存储的键名与长度、档案设了身份探针时的当前账号名（见第九节） |
+| `browser_login_propose` | 提议这个站点由哪些键构成登录、用哪个接口的哪个字段认账号名；总要本人确认后才保存 |
+| `browser_login_switch` | 存下现在的登录、切到某份档案或停用当前档案；算写操作，按在场和操作规则判定 |
 
 步骤是工具和扩展之间的约定：
 
@@ -708,6 +711,16 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 - **值不出浏览器**：cookie 和令牌的值只存在扩展里，不发给 omem，不进对话。助手看到的只有键名、遮盖后的请求，以及“当前是哪个账号”这类本人确认过可以读的字段。
 - **切换由扩展执行**：助手发的是“切到哪一份档案”的指令（第三期的通道），算一次写操作，按第四期的在场规则判定。
 - **和 Mock 的场景连起来**：场景可以写明要用哪份登录态，切场景时一起切。
+
+### 助手帮着认、存和切（2026-12-01）
+
+- **通道**：新任务类型 `login-state`，扩展在 hello 里声明 `bridge-v1:login-state`。没有这个能力时三个工具直接回答“这台浏览器的扩展版本不支持登录态通道”，不派任务。任务带 `title`（如“切到登录态档案”“保存登录态设定「测试账号 A」”），侧边栏「操作」页的任务卡直接显示它；待批项的 `body` 是站点和键名的摘要，不新增界面必须理解的字段。
+- **看**（`browser_login_state`，只读）：返回档案清单 `[{ id, name, sites, active, updatedAt, keep?, identity? }]`、这一页能用的 Cookie（名字、域、路径、HttpOnly、Secure、会话、分区、值的长度；父域 Cookie 也算）和 `localStorage` / `sessionStorage` 的键名与长度（各最多 200 条、键名最多 256 字）、档案设了身份探针时的 `identity: { label }`。页面不在名单里或无痕窗口照现有读操作拒绝。
+- **设定**（`keep`、`identity`）：`keep` 是 `{ cookies, localStorage, sessionStorage }` 三组键名（各最多 200 个）；显式给出后捕获、切换、自动回写和清空都只碰列出的键，空列表表示这一类不存，缺省与旧档案一样整份接管。`identity` 是 `{ url, path, label? }`：url 必须与档案管的站点同源、在助手站点名单里、只能是 GET，且不带账号密码和片段；`path` 与操作规则的字段路径共用解析（`$.user.name`、`[0]`、`["a.b"]`）。探针由扩展在页面环境用页面自己的登录取，只交出那一个标量、限长 200 并遮盖，其余响应不出浏览器。扩展和 omem 各校验一次。
+- **提议**（`browser_login_propose`，写）：`{ profile?, name?, sites, keep, identity?, reason }`。omem 建一张审批卡，列出站点、要存的键名、探针地址和字段、助手给的理由；「操作」页的待批准列表和飞书卡片是同一个提问。批准后才把设定交给扩展保存（`omem-user-state:configure` 那条路），拒绝或超时返回“本人没同意”，不保存。动作记审计 `browser.login.propose`。
+- **按在场规则判定**（`browser_login_switch`，写）：`{ action: "capture" | "apply" | "disable", profile?, name?, tab?, browser? }`。扩展执行前对 `POST omem-extension://<站点主机>/login-state/capture|apply|disable` 走同一个判定入口（`bridge-gate` 的 judge）：本人在场默认放行，不在场要批准，操作规则可以拒绝或要求在场也问。要求某类动作必须批准时，写一条 `kind: "http"`、`source: "browser"`、`host` 为该站点、`methods: ["POST"]`、`pathRegex: "^/login-state/(capture|apply|disable)$"` 的规则。每次任务和判定都记 `browser.task` / `browser.judge` 审计。
+- **结果**：`{ ok, profile: { id, name }, changed: { cookies, storageKeys }, needsReload, otherMatchedTabs, reasons }`。`apply` 成功后扩展自己刷新被操作的那一页，别的匹配标签页不动、数量放在 `otherMatchedTabs`。缺父域授权、没有该标签页的 `sessionStorage` 快照这类限制用 `parent_domain_permission`、`session_storage_no_snapshot` 如实带回，不假装成功。
+- **Mock 场景的核对**：`loginProfile` 只是给本人看的提示和「切过去」（和 popup 的登录态下拉同一个入口），扩展不自动切；界面上的切换是本人点的，不需要判定。助手没有切 Mock 场景的工具，因此不存在“助手经 Mock 带起登录态切换”的路径；以后加这类工具时按上面同一条判定。
 
 ## 和最初方案不同的地方
 
