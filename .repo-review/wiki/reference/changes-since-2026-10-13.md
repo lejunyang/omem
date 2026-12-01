@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 通道 e2e 按领取确认和原任务事件等待（2026-12-02）
+
+- **假通道**：poll 返回的任务保留到 ack 或 result，在场变化取消回包后仍能重发；取消包只交一次。结果等待以原 taskId 的 result 事件完成。
+- **用例状态**：审批等原任务的 pending；worker 重启前等本任务发出请求并进入下一步。XHR 先等 hello 和钩子安装，超时用例等原生请求到达后保持响应未结束，验证 timeout 事件和失败结果。
+- **入口**：`chrome/e2e/bridge-fixture.ts`、`bridge-browser-commands.ts`、`bridge-extra-scenarios.ts`、`bridge-xhr-command.ts`；假服务回归在 `test/browser-bridge-fixture.test.ts`。
+
+
 ## 浏览器判定的无效地址返回 400（2026-12-02）
 
 - **参数错误**：判定 schema 先确认 URL 能解析，再检查 http(s) 或 omem-extension 协议。非法地址按入参错误返回 400。
