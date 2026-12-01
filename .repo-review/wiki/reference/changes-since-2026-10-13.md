@@ -20,10 +20,11 @@ updated: 2026-12-01
 
 - **现象**：`desktop-control` 的 SKILL.md 被助手改过一次，之后开发时把仓库新版同步进数据目录走的是编辑接口（记成 `user: edit skill`），“助手改过”的标记也被冲掉。播种按整个技能判断，从此连没人动过的 `scripts/browser.mjs` 也停在旧版，页面上看不出来；旧脚本在成员沙箱里直接起 Chrome，没有请求守卫。
 - **改动**：
-  - `seedBuiltinSkills` 先按原来的规则整份更新；不行时逐个文件看：库里的文件是 omem 的（数据目录 Git 里 omem 提交过这一版，或等于仓库历史里发过的某一版，`packagedVersions` 读 omem 自己的 Git 检出，npm 安装没有这份历史）就换成新版，改过的不动；新版新加的文件补上，库里删掉过的不补。提交说明写 `名字（文件）`，只提交自己写的路径，没提交的手改不会被记成 omem 的。
+  - `seedBuiltinSkills` 先按原来的规则整份更新；不行时逐个文件看：库里的文件是 omem 的（数据目录 Git 里 omem 提交过这一版，或等于仓库历史里发过的某一版，`packagedVersions` 读 omem 自己的 Git 检出，npm 安装没有这份历史）就换成新版；新版新加的文件补上，库里删掉过的不补。改过的文件用 `git merge-file` 把新版合进来，基准取 omem 发过的版本里离库里这份最近的一版（逐行 LCS 距离，没有仓库历史时用本安装播种过的版本），同一处两边都改了才不动；合并提交记 `omem: merge built-in skills`，不算 omem 的原文，所以仍标改过、以后继续合并。提交说明写 `名字（文件）`，只提交自己写的路径，没提交的手改不会被记成 omem 的。
   - `GET /api/skills` 给内置技能带 `builtin.files`（和新版不一样、会留着的文件）；技能页列表和分组树标“内置·已改过”，详情写明哪几个文件，`POST /api/skills/:name/builtin-reset` “换成内置新版”（只有库里有的文件保留）。
 - **位置**：`src/agents/specs.ts`、`src/server/http.ts`、`src/auth/routes.ts`、`web/src/views/Agents.vue`、`web/src/components/SkillTree.vue`、`AGENTS.md`、`site/features/agents.md`。
-- **测试**：`test/desktop-control.test.ts` 加“按文件跟新版……”一例（仓库是浅克隆时跳过）。
+- **线上数据**：三个看起来被本人改过的内置技能（`desktop-control`、`lark-docs`、`lark-messaging`），`user:` 提交都是开发会话经编辑接口同步的仓库旧版，真正的改动只有助手加的几条；已合成新版加助手的改动。
+- **测试**：`test/desktop-control.test.ts` 加“按文件跟新版……”和“合并新版……”两例（前者在仓库是浅克隆时跳过）。
 
 ## 成员的写操作没权限时可请本人逐条批准；沙箱里的浏览器改走执行器（2026-12-01）
 

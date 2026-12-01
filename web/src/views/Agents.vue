@@ -634,7 +634,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <div class="group row"><span>找到 {{ skillHits.length }} 个技能</span><span class="spacer" /><button class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <button v-for="x in skillHits.slice(0, SKILL_HITS)" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的新版不一样：${x.builtin.files.join('、')}；omem 更新时不覆盖这些文件`">内置·已改过</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的版本不同：${x.builtin.files.join('、')}；omem 更新时合进新版、保留改动`">内置·已改过</span></div>
               <div v-if="x.groupTitle" class="muted small ellipsis">{{ x.groupTitle }}{{ x.purpose ? ` · ${x.purpose}` : "" }}</div>
               <div class="muted small clamp">{{ x.description }}</div>
             </div>
@@ -650,7 +650,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           </template>
           <button v-for="x in looseSkills" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的新版不一样：${x.builtin.files.join('、')}；omem 更新时不覆盖这些文件`">内置·已改过</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的版本不同：${x.builtin.files.join('、')}；omem 更新时合进新版、保留改动`">内置·已改过</span></div>
               <div class="muted small clamp">{{ x.description }}</div>
               <div v-if="x.replay" class="muted small">复盘 {{ x.replay.wins }} 胜 {{ x.replay.losses }} 负<span v-if="x.replay.adopted"> · 回放后采纳</span></div>
             </div>
@@ -885,7 +885,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <a :href="`#/ui/${currentSkill.mark.askId}`">{{ currentSkill.mark.daysLeft === null ? "看改了什么" : "看改了什么、撤回" }}</a>
         </p>
         <p v-if="currentSkill?.builtin?.files.length" class="skill-mark muted small">
-          <span>内置技能。{{ currentSkill.builtin.files.join("、") }} 和 omem 自带的新版不一样，omem 更新时不覆盖它们；最近的改动里看是谁改的</span>
+          <span>内置技能。{{ currentSkill.builtin.files.join("、") }} 有和 omem 自带版本不同的改动（最近的改动里看是谁改的）；omem 更新时把新版合进来、保留这些改动，同一处两边都改了就先不动</span>
           <button v-if="currentSkill.canEdit !== false" class="btn ghost sm" @click="resetBuiltin">换成内置新版</button>
         </p>
         <div class="skill-workspace">

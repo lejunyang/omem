@@ -4062,7 +4062,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 ### 内置技能按文件跟新版，改过的在技能页标出来（2026-12-01）
 
 - 准备：某个内置技能的 SKILL.md 被你或助手改过，它的脚本或参考文档没人动。
-- 升级 omem 并重启：脚本和参考文档换成新版，SKILL.md 保持你的版本；知识库 Git 里有一条 `omem: update built-in skills 名字（文件）`。
+- 升级 omem 并重启：脚本和参考文档换成新版；SKILL.md 里 omem 新版改的段落合进来，助手加的内容还在；知识库 Git 里有 `omem: update built-in skills 名字（文件）` 和 `omem: merge built-in skills 名字（SKILL.md）`。新版和改动落在同一段时，SKILL.md 保持原样。
 - 打开 Agent → 技能：这个技能在列表里标着“内置·已改过”，悬停看到是哪几个文件；详情里写着“内置技能。SKILL.md 和 omem 自带的新版不一样……”，旁边有“换成内置新版”。
 - 点“换成内置新版”并确认：内容换成 omem 自带的版本，标记消失；最近的改动里能看到旧内容。
 - 自动化覆盖：`test/desktop-control.test.ts`。
