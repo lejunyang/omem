@@ -130,7 +130,8 @@ describe("platform packs", async () => {
 
   it("keeps a watched GitHub repository in sync from where it stopped", async () => {
     connect("connect-github");
-    let updated = "2026-11-01T00:00:00Z";
+    // Inside the first sync's window (the last 30 days) whatever day the test runs.
+    const updated = new Date(Date.now() - 86400_000).toISOString();
     routes = [
       [/\/repos\/acme\/app\/issues\?/, (c) => (new URL(c.url).searchParams.get("since")! < updated ? [{ number: 7, updated_at: updated }] : [])],
       [/\/repos\/acme\/app\/issues\/7\/comments/, () => [{ user: { login: "wang" }, body: "复现了", created_at: "2026-11-01T01:00:00Z" }]],
