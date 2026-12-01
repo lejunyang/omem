@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "./pull-repos.ts";
-import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION } from "../situations/schema.ts";
+import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../situations/schema.ts";
 import { migrateItemProviders } from "../items/provider-schema.ts";
 import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.ts";
 import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-schema.ts";
@@ -2827,6 +2827,7 @@ export const migrations: readonly string[] = [
   `alter table reply_outcomes add column swept_by text;
    update reply_outcomes set swept_by = coalesce(case when checked_pick = 'sweep' then checked_by end, (select t."by" from reply_tasks t where t.id = reply_outcomes.task_id))
      where swept_at is not null;`,
+  SITUATION_WATCH_MIGRATION,
 ];
 
 export type Db = DatabaseSync;

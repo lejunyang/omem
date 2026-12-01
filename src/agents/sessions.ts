@@ -18,7 +18,7 @@ import { truncate, localStamp, now } from "../core/util.ts";
 import { turnSpaceFor, userName } from "../core/users.ts";
 import { openAcp, runAcp, type AcpHandle } from "./acp.ts";
 import { retireSession, runBackend } from "./dispatch.ts";
-import { hasHostTools } from "./capabilities.ts";
+import { hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands } from "./capabilities.ts";
 import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetryableAgentError, noteBreakdown, noteQuota, prepareRun, turnHeader, quietAfterAll, quietSet, recordIsolation, recordRunAI, resolveRunProfile, type Actor } from "./runner.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
@@ -508,15 +508,24 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   };
   let own: AgentProfile | undefined;
   let chosen: ChooseResult | null = null;
+  // A follow-up's turns, watching (class `watch`) and work handed on by a backend that cannot run the
+  // protected commands check things with them (capabilities.ts): unless the AI was named, the backends
+  // that can run them go first, and an AI kept from a turn when none of them could be used is chosen
+  // again once one can.
+  const needsCommands = !guestTurn && prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
+  const steerCommands = needsCommands && !pinned && !memberOrder && !login;
+  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home);
+  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }))
+    && failoverProfiles(app, actor, resolveRunProfile(app, { actor }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
   // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
   const rolledOver = !!mine?.session && mine.turns >= maxTurns;
-  if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged)) {
+  if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged || keptWithoutCommands)) {
     const current = resolveRunProfile(app, { actor });
-    chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)) });
+    chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands });
     const pick = chosen?.pick;
     auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
     if (previousAuto && auto && JSON.stringify(auto) !== JSON.stringify(previousAuto)) {
-      const why = classChanged ? "这一轮的类型变了" : rolledOver ? `上一个 Agent 会话已满 ${maxTurns} 轮` : "没有能接着用的 Agent 会话";
+      const why = classChanged ? "这一轮的类型变了" : keptWithoutCommands ? "这一轮需要内部命令行，原来的执行不了" : rolledOver ? `上一个 Agent 会话已满 ${maxTurns} 轮` : "没有能接着用的 Agent 会话";
       ctx.event("status", { text: `${who}在本会话用的 AI 从 ${aiLabel(previousAuto)} 换成 ${aiLabel(auto)}（${why}，重新选择）` });
     }
     if (JSON.stringify(auto) !== JSON.stringify(previousAuto ?? null)) saveAuto(auto);
@@ -548,6 +557,19 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (auto && !chosen) ctx.event("status", { text: `${who}在本会话用的 ${aiLabel(auto)} 这一轮不能用（${reason}），改用 ${aiLabel({ profile: next.id, model: next.model, effort: next.effort })}` });
     raw = next;
     Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
+  }
+  if (steerCommands && !runsProtectedCommands(raw)) {
+    const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, member ? userId : undefined, scope ?? null)]).find(commandsReady);
+    if (next) {
+      ctx.event("status", { text: `本次需要内部命令行，${aiLabel(pickOf(raw))} 执行不了，改用 ${aiLabel(pickOf(next))}` });
+      raw = next;
+      Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
+      // Kept for the later turns, so they do not choose again each time.
+      if (auto) {
+        auto = { profile: raw.id, model: raw.model, effort: raw.effort };
+        saveAuto(auto);
+      }
+    }
   }
   if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home))) {
     const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home));
@@ -737,6 +759,13 @@ ${WAKE_NOTE}`
     return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
   });
   if (member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);
+  if (steerCommands) chain.splice(1, chain.length - 1, ...protectedFirst(chain.slice(1)));
+  let commandsMissingSaid = false;
+  const noteCommands = (p: AgentProfile) => {
+    if (!needsCommands || commandsMissingSaid || runsProtectedCommands(p)) return;
+    commandsMissingSaid = true;
+    emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
+  };
   const skip = (p: AgentProfile) => excluded(app, p) || !!downReason(app, p);
   const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home) && !quotaPressure(app, p).reason;
   const quotaWhy = !pinned && !promptOverride && !approvedStep && chain.length > 1 ? quotaPressure(app, prep.profile).reason : null;
@@ -748,6 +777,7 @@ ${WAKE_NOTE}`
     try {
       checkAccount(prep);
       if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
+      noteCommands(prep.profile);
       const run = async (resume: boolean) => {
         beginPrompt();
         return runBackend(
@@ -814,7 +844,7 @@ ${WAKE_NOTE}`
     if (ordered || chain.length - from < 2) return;
     ordered = true;
     const r = await fallbackOrder(app, { scope, scene: "conversation", who: label, from: chain[0], why, options: chain.slice(from), userId: member ? userId : undefined, signal: ctx.signal });
-    chain.splice(from, chain.length - from, ...r.order);
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
   };
@@ -852,6 +882,7 @@ ${WAKE_NOTE}`
     let networkStopped: Promise<void> | undefined;
     try {
       const used = curPrep.profile;
+      noteCommands(used);
       const strictSelection = memberOrder ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
       checkAccount(curPrep);
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });

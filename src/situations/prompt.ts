@@ -5,6 +5,7 @@ import { one } from "../core/db.ts";
 import { getContext } from "../channels/listen.ts";
 import { playbookOf } from "../channels/listen-cases.ts";
 import { truncate } from "../core/util.ts";
+import { watchOf } from "./watch.ts";
 import { situationCases, type SituationInstance } from "./instances.ts";
 
 function replyNote(chatId: string | null, reply: "none" | "draft" | "auto" | "shadow") {
@@ -17,7 +18,8 @@ function replyNote(chatId: string | null, reply: "none" | "draft" | "auto" | "sh
 
 export function situationPrompt(app: App, i: SituationInstance, material: string, closing: boolean, withTools: boolean, starting = false) {
   const c = getContext(app, i.contextId);
-  const start = `# 持续跟进：${i.title}\n\n事项 ${i.itemId}；开始 ${i.startedAt}；窗口到 ${i.windowUntil}；现状：${i.current}`;
+  const watching = watchOf(i.watch);
+  const start = `# 持续跟进：${i.title}\n\n事项 ${i.itemId}；开始 ${i.startedAt}；窗口到 ${i.windowUntil}；现状：${i.current}${watching.length ? `；在盯：${watching.join("、")}` : ""}`;
   const note = c?.note ? `本人的说明：${c.note}` : "";
   const mode = c?.knobs.reply ?? "none";
   const reply = withTools ? replyNote(i.chatId, mode) : "";
@@ -32,7 +34,7 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
     `## 新信号与进展\n${material}`,
     starting ? "窗口内别的运行记到本事项的发现会送进来，和这一次的材料一起判断。发现和这一次有关的异常，指出依据最支持的原因；还不能确定就说清楚。" : "",
     reply,
-    withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；窗口内按说明盯着，自己用 wake 排窗口内下一次复查。用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
+    withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；${watching.length ? "" : "查清后用 update_situation(title=看得懂是哪一次的标题, watch=[服务名、发布单名或单号、项目名…]) 改标题、登记要盯的标识，别的会话里（含机器人发的卡片）出现这些标识的新消息会送进来；"}窗口内按说明盯着，自己用 wake 排窗口内下一次复查。用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
   ].filter(Boolean).join("\n\n");
 }
 

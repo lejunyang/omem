@@ -8,7 +8,9 @@ import { onLarkReaction } from "../src/channels/lark-feedback.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { contextsOfChat, getContext } from "../src/channels/listen.ts";
-import { correctionsSinceBrief, lessonsText } from "../src/channels/watch-trial.ts";
+import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, shortenCheckedOnce } from "../src/channels/watch-trial.ts";
+import { addRunEvent } from "../src/agents/runs.ts";
+import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 
 /** Records what the bot would post; every message gets the next om_<n>. */
@@ -133,5 +135,62 @@ describe("a 关注 learns before it replies by itself", () => {
     // "别自动回了" is a reply mode, not the end of the 关注.
     await callTool(owner, "set_chat_watch", { context: c.id, reply: "none" });
     expect(getContext(app, c.id)).toMatchObject({ status: "active", knobs: { reply: "none" } });
+  });
+});
+
+describe("“查了什么” of a case", () => {
+  it("keeps omem's tools by name, whatever wrapper the backend gave them", () => {
+    for (const title of ["read_source", "mcp.omem.read_source", "Tool: omem/read_source", "omem_1a2b3c4d / read_source", "mcp__acp_9f8e7d__read_source", "使用 mcp__acp_9f8e7d__read_source"])
+      expect(checkedNames(title)).toEqual(["read_source"]);
+    expect(checkedNames("search")).toEqual(["search"]);
+    for (const title of ["omem_help", "mcp.omem.omem_call", "omem_1a2b3c4d / stay_quiet", "使用 mcp__acp_9f8e7d__read_skill", "Tool: omem/lark_send"]) expect(checkedNames(title)).toEqual([]);
+  });
+  it("keeps a command as its program and first subcommand", () => {
+    expect(checkedNames("shopctl --no-auto-upgrade --site cn --json apm service methods --psm shop.order.api | jq -c '.data | {a: .b}'")).toEqual(["shopctl apm"]);
+    expect(checkedNames("/usr/local/bin/git -C ~/repo log --oneline -5")).toEqual(["git log"]);
+    expect(checkedNames("set -o pipefail\ncd /tmp/work && FOO=1 shopctl --as user --json release get 42 | head -5")).toEqual(["shopctl release"]);
+    expect(checkedNames("node ~/.omem/library/_skills/shop/scripts/cli-auth.mjs alarm-run cn history --limit 3")).toEqual(["cli-auth alarm-run"]);
+    expect(checkedNames("curl -s https://tenant.larkoffice.com/x")).toEqual(["curl"]);
+    expect(checkedNames("omem tool read_item id=it1")).toEqual(["read_item"]);
+  });
+  it("leaves out reading files, getting ready, help and skills", () => {
+    for (const title of [
+      "cat ~/.omem/library/_skills/shop/SKILL.md ~/.omem/library/_skills/shop/references/a.md",
+      "sed -n '1,80p' notes.md", "head -40 a.log", "rg -n 'release' ~/.omem/library/_skills", "ls -la ~/.omem/bin", "date -Iseconds",
+      "command -v shopctl\ncommand -v jq", "jq '.data' out.json", "Read file '~/.omem/library/_skills/shop/SKILL.md'", "Search for 'release' in SKILL.md",
+      "shopctl --no-auto-upgrade --site cn apm service methods --help", "shopctl --version", "shopctl self skill get shop", "python3 -c 'import json'",
+      "搜索工具信息", "tool_search", "execute_defer_tool", "mcp__acp_9f8e7d__tool_search", "read_skill",
+    ]) expect(checkedNames(title), title).toEqual([]);
+  });
+  it("merges by count and stays within the limit", () => {
+    expect(checkedLine(["omem_1a / read_source", "mcp.omem.read_source", "shopctl apm list", "cat x", "shopctl apm get 1"])).toBe("read_source×2、shopctl apm×2");
+    expect(checkedLine(["cat SKILL.md", "omem_help"])).toBeNull();
+    const many = Array.from({ length: 60 }, (_, i) => `tool_number_${i}`);
+    const line = checkedLine(many)!;
+    expect(line.length).toBeLessThanOrEqual(CHECKED_MAX);
+    expect(line).toMatch(/^tool_number_0、.* 等 \d+ 项$/);
+    const shown = line.replace(/ 等 \d+ 项$/, "").split("、").length;
+    expect(Number(line.match(/等 (\d+) 项/)![1])).toBe(60 - shown);
+  });
+  it("shortens the cases saved with whole commands, once", () => {
+    const app = testApp();
+    const r = createRun(app, { kind: "ask", title: "跟进" });
+    addRunEvent(app, r.id, "tool", { title: "cat ~/.omem/library/_skills/shop/SKILL.md", status: "completed" });
+    addRunEvent(app, r.id, "tool", { title: "omem_1a2b3c4d / read_source", status: "completed" });
+    addRunEvent(app, r.id, "tool", { title: "shopctl --json release get 42 | jq .", status: "completed" });
+    expect(checkedOf(app, r.id)).toBe("read_source、shopctl release");
+    const insert = (id: string, handle: string | null, checked: string) => run(app.db, "insert into reply_samples(id, handle_run, channel, chat_id, chat_kind, ask, last_ms, created_at, checked) values (?, ?, 'lark', 'oc_x', 'group', '问', 0, '2026-12-01T00:00:00Z', ?)", id, handle, checked);
+    const long = "cat ~/.omem/library/_skills/shop/SKILL.md、".repeat(500);
+    insert("rs_a", r.id, long);
+    insert("rs_b", "r_gone", long);
+    insert("rs_c", null, "read_source");
+    expect(shortenCheckedOnce(app)).toBe(2);
+    const checked = (id: string) => one<{ checked: string | null }>(app.db, "select checked from reply_samples where id = ?", id)!.checked;
+    expect(checked("rs_a")).toBe("read_source、shopctl release");
+    expect(checked("rs_b")!.length).toBe(CHECKED_MAX);
+    expect(checked("rs_c")).toBe("read_source");
+    run(app.db, "update reply_samples set checked = ? where id = 'rs_c'", long);
+    expect(shortenCheckedOnce(app)).toBe(0);
+    app.db.close();
   });
 });

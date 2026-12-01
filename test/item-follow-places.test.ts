@@ -345,3 +345,19 @@ it.each(["due", "stage"] as const)("临近 %s 只加一批额度，预筛无关�
     { outcome: "看过，没有变化。临近计划时间或截止时间，今天的批数放宽一倍" },
   ]);
 });
+
+it("跟进登记的标识出现在机器人消息里也算线索，机器人那行不单独当成变化；没有标识的机器人卡片不算", async () => {
+  const { app, item, base } = setup();
+  run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,watch)
+    values('sit_demo','ctx_demo','owner',?,'conv_demo','personal','上线盯盘','active',?,?,'','["shop.order.api"]')`, item.id, new Date(base - DAY).toISOString(), new Date(base + DAY).toISOString());
+  const alarm = chat(app, "oc_alarm_p2p", "变更检测", "p2p");
+  const hit = alarm.say("变更检测到异常 PSM: shop.order.api 下游成功率报警", base - 1000);
+  chat(app, "oc_alarm_all", "报警汇总").say("变更检测到异常 PSM: shop.pay.api", base - 1000);
+  run(app.db, "update lark_messages set sender_kind='app',sender_name='变更检测' where chat_id in ('oc_alarm_p2p','oc_alarm_all')");
+  const calls = judge(app, name => name === "place1" ? 0.95 : 0.05);
+  await discoverFollowChats(app, item, new Date(base), "example-anchor", () => true, () => {});
+  expect(calls.map(c => c.names)).toEqual([["place1"]]);
+  expect(calls[0].material.place1).toMatchObject({ 会话: "变更检测", 为什么是候选: expect.stringContaining("机器人消息"), 消息: [expect.stringContaining("变更检测（机器人）：变更检测到异常 PSM: shop.order.api")] });
+  expect(JSON.stringify(calls[0].material)).not.toContain("shop.pay.api");
+  expect(itemMaterials(app, item.id).map(m => m.ref)).toEqual([hit.source]);
+});

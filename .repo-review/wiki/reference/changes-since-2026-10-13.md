@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 持续跟进按标识收信号、开始时告诉本人；后端次序按能否执行受保护命令；“查了什么”只留摘要（2026-12-01）
+
+- **现象**：上线时持续跟进开了一回，但变更检测机器人发在本人私聊里的异常卡片没有送进这一回；本人看不到它开始了；这一回被派给执行不了内部命令行的后端，整晚只读了消息；案例的“查了什么”塞进了整条 shell 命令。
+- 持续跟进的一回可以登记要盯的标识（`update_situation` 的 `watch`），之后任何本人能看到的飞书会话里出现这些标识的新消息（包括机器人发在本人私聊的卡片）都会合批送进这一回，所在会话加进事项材料；`title` 可把这一回改成看得懂的标题。规则新开一回时私聊本人一句（同一条 10 分钟一次）。事项自动找会话时，机器人消息里出现标识也算线索。新列 `situation_instances.watch`；新模块 `src/situations/watch.ts`，挂在 `lark-messages.ts` 的 `storeMessages` 之后；`auth/permissions.ts` 导出 `othersPersonal`。
+- `BackendCapabilities.protectedCommands`：豆包 CLI 两种模式和云端豆包执行不了插件声明的受保护命令（`withoutRunToken`）。登记了受保护命令时，巡检分诊（class `watch`）、持续跟进的每一轮、由执行不了的后端交出去的运行，在选型结果和回退链里把能执行的后端排在前面；都用不了才用豆包，并在运行里写一句“内部命令行查不了”。会话沿用的豆包在能执行的后端恢复后重新选。给执行不了的后端的说明改成：交给别的 Agent（有 run_agent / ask_agent 时）或写明哪步没查，不要试浏览器。代码：`src/agents/capabilities.ts`、`choose-ai.ts`、`runner.ts`（`runRole`、`protectedCommandsNote`）、`sessions.ts`（`threadTurn`）、`doubao-cli.ts`。测试：`test/protected-commands-routing.test.ts`。
+- 关注案例的“查了什么”（`checkedOf`）只留工具名和“程序 子命令”，按次数合并，读文件、读技能、`--help`、后端内部步骤不计，最长 200 字；启动时一次性改写已有案例（`shortenCheckedOnce`）。测试：`test/watch-trial.test.ts`。
+
 ## 回扫回答固定一个判官，数据页按判官分开（2026-12-01）
 
 - **现象**：`outcome-reviewer` 设的是一个模型，实际的回扫结果却是几个模型混着判的：它的额度快用完时，运行按兜底顺序换到了别的后端。几个模型判的松紧差得不小（一个把两成回答判成“解决了”，另一个只有百分之六，“看不出”则反过来），当天谁在判会直接改变“回复有用的占比”。

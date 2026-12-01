@@ -10,6 +10,7 @@ import { requireSituation, saveSituation } from "./settings.ts";
 import { requireInstance, startSituation, updateSituation } from "./instances.ts";
 import { attachSituationChat, bindSituationChat, contextForBinding, situationOfRun } from "./chat.ts";
 import { MAX_EXTENSION_MINUTES } from "./limits.ts";
+import { WATCH_MAX, cleanWatch, watchOf } from "./watch.ts";
 import { proposeSituation } from "./teaching.ts";
 
 const name = z.string().trim().min(1).max(80);
@@ -21,7 +22,9 @@ export const saveSituationArgs = z.object({ id: z.string().optional(), name: nam
 export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(100).describe("持续跟进规则的确切名字或 id"), about: note });
 export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
 export const updateSituationArgs = z.object({ mode: z.enum(["lead", "assist"]).optional(), current: z.string().trim().min(1).max(300).optional(), extend_minutes: z.number().int().min(1).max(MAX_EXTENSION_MINUTES).optional(), summary: z.string().trim().min(1).max(3000).optional().describe("结束这一次并写小结"),
-  chat: z.string().trim().min(1).max(100).optional().describe("确认是这一次对应的群后，填 chat_id 绑定或换群；不发消息") });
+  chat: z.string().trim().min(1).max(100).optional().describe("确认是这一次对应的群后，填 chat_id 绑定或换群；不发消息"),
+  title: z.string().trim().min(2).max(120).optional().describe("查清范围后把这一回的标题改成看得懂是哪一次（如上线单的名字）；事项和会话标题一起改"),
+  watch: z.array(z.string().trim().min(1).max(100)).max(WATCH_MAX).optional().describe("这一回要盯的标识（服务名、发布单名或单号、项目名等短词），整组替换，[] 清空；跟进进行中任何飞书会话里出现它们的新消息（含机器人卡片）都会送进来，这一回结束即失效。少于 3 个字符或纯数字的会被忽略") });
 export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z.string(), steps: z.array(z.string().trim().min(1).max(100)).min(3).max(6), until: z.string().trim().min(1).max(100),
   gist: z.string().trim().min(2).max(40).describe("十来个字概括这几步是在干什么（“按日志查清入口为什么没下发”），给本人看的大白话，不带 id 和内部代号") });
 
@@ -61,11 +64,12 @@ export async function startFromChat(ctx: ToolContext, a: z.infer<typeof startSit
 export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateSituationArgs>, write: (space?: string | null) => string) {
   const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
   if (!ctx.runId || !i || i.userId !== OWNER) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
-  const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined;
-  if (!update && !a.chat) throw new HttpError(400, "请给现状、模式、延长时间、小结或这一次的群");
+  const watched = a.watch && cleanWatch(a.watch);
+  const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined || a.title !== undefined || watched !== undefined;
+  if (!update && !a.chat) throw new HttpError(400, "请给现状、模式、延长时间、小结、标题、要盯的标识或这一次的群");
   write(i.spaceId);
   const runId = ctx.runId;
-  const patch = { mode: a.mode, current: a.current, extendMinutes: a.extend_minutes, summary: a.summary };
+  const patch = { mode: a.mode, current: a.current, extendMinutes: a.extend_minutes, summary: a.summary, title: a.title, watch: watched?.kept };
   let next;
   let warning = "";
   if (a.chat) {
@@ -81,7 +85,9 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
     await attachSituationChat(ctx.app, i, chat, runId).catch((error: Error) => { warning = `；群原件未挂到事项：${error.message}`; });
   } else next = updateSituation(ctx.app, i, patch, runId);
   const bound = a.chat ? `已绑定这一次的群 ${a.chat}（未发消息）${warning}。` : "";
-  return bound + (next.status === "ended" ? `已结束「${next.title}」：${next.summary}` : `现状：${next.current}；窗口到 ${next.windowUntil}`);
+  const ids = watchOf(next.watch);
+  const watching = watched === undefined || next.status === "ended" ? "" : `${ids.length ? `在盯：${ids.join("、")}` : "不再盯任何标识"}${watched.dropped.length ? `（忽略了过短或纯数字的：${watched.dropped.join("、")}）` : ""}。`;
+  return bound + watching + (next.status === "ended" ? `已结束「${next.title}」：${next.summary}` : `标题：${next.title}；现状：${next.current}；窗口到 ${next.windowUntil}`);
 }
 
 export async function escalateFromTurn(ctx: ToolContext, a: z.infer<typeof escalateSituationArgs>, write: (space?: string | null) => string) {

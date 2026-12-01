@@ -188,7 +188,8 @@ export function doubaoAcpNote(toolNames: string[] = []) {
     names.length ? `- 这一轮能用的 omem 工具：${names.join("、")}。` : "",
     "- 用 `tool_search` 按工具名搜；按名字搜出来的不是它（例如搜 submit_review 得到 submit_plan），就改用这个工具的用途搜（如“提交评审结论”），再用 `execute_defer_tool` 按返回的完整名字调用。",
     names.length && !names.includes("omem_help") ? "- 这一轮没有 omem_help 和 omem_call，上面列出的就是全部，直接用。" : "",
-    "- 这个后端的终端里没有本轮的 omem 令牌，不要在终端里跑 `omem tool`。受保护的命令行（插件声明的内部命令）在这里不会执行；要用它们就照实说明，或用 run_agent / ask_agent 交给别的 Agent。",
+    // What to do about the protected commands its terminal cannot run is in the run's environment notes (runner.ts protectedCommandsNote).
+    "- 这个后端的终端里没有本轮的 omem 令牌，不要在终端里跑 `omem tool`。",
   ].filter(Boolean).join("\n");
 }
 

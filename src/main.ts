@@ -213,6 +213,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const { backfillPushed } = await import("./channels/notify-read.ts");
     const n = backfillPushed(app);
     if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);
+    // Once: cases whose “查了什么” held whole commands are worked out again, short (channels/watch-trial.ts).
+    try {
+      const shortened = (await import("./channels/watch-trial.ts")).shortenCheckedOnce(app);
+      if (shortened) console.log(`[omem] ${shortened} 个关注案例的“查了什么”改成了简短摘要`);
+    } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }
   startWorker(app);
   startSessionCleanup(app, (runId, e) => {
