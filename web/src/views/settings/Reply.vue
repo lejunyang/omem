@@ -91,6 +91,20 @@ function saveGuests(patch: Record<string, unknown>, note = "已保存访客设�
   const cur = config.value.lark.guests ?? { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false };
   return saveConfig({ lark: { ...config.value.lark, guests: { ...cur, ...patch } } }, note);
 }
+// What someone else's message does to a turn another person started (src/agents/turn-others.ts); each member may choose their own on 我的账号.
+const OTHERS = [
+  { value: "follow", label: "照做", title: "补充和改方向都照做；发起人没要求过的改动先向发起人确认" },
+  { value: "material", label: "只当材料", title: "对原来的事有帮助就采纳；改目标或另加要求要发起人确认" },
+  { value: "separate", label: "另开会话", title: "不并入，别人的消息另开一个会话单独处理" },
+];
+const OTHERS_HINT: Record<string, string> = {
+  follow: "补充和改方向都照做，最后一并回应补充的人；发起人没要求过的改动（写文档、发消息、记记忆等）先向发起人确认。",
+  material: "对原来的事有帮助就采纳；改目标或另加要求不照做，会说明需要发起人确认。",
+  separate: "不并入进行中的一轮，别人的消息另开一个会话单独处理。",
+};
+const others = computed(() => (config.value?.sessions?.others ?? "follow") as string);
+const saveOthers = (v: string) => saveConfig({ sessions: { ...config.value.sessions, others: v } });
+
 const guestsOff = computed(() => !config.value?.lark?.guests?.enabled);
 
 function saveCommands(patch: Record<string, unknown>, note = "已保存私聊指令") {
@@ -227,6 +241,13 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
       <SetRow v-if="fl" label="预查库" :hint="fl.probes.length ? `${fl.probes.length} 个预查：${fl.probes.slice(0, 3).map((p) => p.name).join('、')}${fl.probes.length > 3 ? ' 等' : ''}` : '还没有预查'">
         <router-link to="/rules/probes" class="btn sm">管理预查</router-link>
+      </SetRow>
+    </SetCard>
+
+    <SetCard id="set-others" title="别人补充进行中的会话" :keys="['sessions.others']">
+      <template #help>一个人交代的事还在做，另一个人在同一个会话或话题里 @ 机器人时怎么办。你自己的补充一律照做；只有发起人能看的内容（个人记忆、个人空间）任何一档都不会对别人说。完全无关的另一件事会另开会话并行处理。成员可以在“我的账号”里给自己发起的会话另选一档，没选的沿用这里的默认。</template>
+      <SetRow label="默认" :hint="OTHERS_HINT[others]">
+        <UiSegmented :model-value="others" size="sm" aria-label="别人补充进行中的会话时" :options="OTHERS" @change="saveOthers" />
       </SetRow>
     </SetCard>
 

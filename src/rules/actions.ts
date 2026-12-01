@@ -6,7 +6,7 @@ import { captureSpace as chatSpace, archivedMessageSpaces } from "../core/captur
 import { OWNER } from "../core/users.ts";
 import { one, run } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
-import { createRun, getRun, runsInLane, updateQueuedRun } from "../agents/runs.ts";
+import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../agents/runs.ts";
 import { readAgentSpec } from "../agents/specs.ts";
 import { getThread, resolveThread, updateThread } from "../agents/threads.ts";
 import { listWorkFiles, workFileLines } from "../sources/work.ts";
@@ -33,9 +33,9 @@ const outputsOf = (extra: Extra, limit?: number) => (extra.outputs?.length ? ste
  */
 export const ruleLane = (ruleId: string, chatId?: string | null) => `rule:${ruleId}:${chatId ?? "-"}`;
 /** One trigger a run handles: the first is its own task, the rest joined while it was in progress. */
-export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; summary: string; /** Agent material; older queued runs have only the summary. */ material?: string };
+export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; senderId?: string; summary: string; /** Agent material; older queued runs have only the summary. */ material?: string; publicSummary?: string; front?: { messageId: string; targetRunId: string; sender: string; instruction: string } };
 const MAX_TRIGGERS = 60;
-const triggerOf = (e: RuleEvent): RuleTrigger => ({ messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600), material: eventSummary(e, 8000) });
+const triggerOf = (e: RuleEvent): RuleTrigger => ({ messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600), material: eventSummary(e, 8000), ...(e.kind === "message" && e.message ? { publicSummary: truncate(e.message.text, 600) } : {}) });
 
 /**
  * Where this trigger goes: into the lane's waiting run (joined), or a new run in the lane — after the
@@ -62,14 +62,39 @@ function joinLane(app: App, rule: Rule, a: AgentAction, e: RuleEvent, lane: stri
   }
   const waiting = own.find((r) => r.status === "queued" && (r.input.rule as { mergeReply?: string }).mergeReply !== "separate");
   if (waiting) {
-    const triggers = [...((waiting.input.triggers as RuleTrigger[] | undefined) ?? []), trigger];
-    const kept = triggers.slice(0, MAX_TRIGGERS);
-    const more = ((waiting.input.moreTriggers as number | undefined) ?? 0) + triggers.length - kept.length;
-    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, triggers: kept, ...(more ? { moreTriggers: more } : {}) } }))
-      return { joined: { action: "agent", ok: true, detail: `并入正在进行的处理（这一批 ${kept.length + more} 条）`, runId: waiting.id } };
+    const count = appendRuleTriggers(app, waiting, [trigger]);
+    if (count) return { joined: { action: "agent", ok: true, detail: `并入正在进行的处理（这一批 ${count} 条）`, runId: waiting.id } };
   }
   const running = own.find((r) => r.status === "running");
   return { lane, triggers: [trigger], ...(running ? { resumeFromRun: running.id } : {}) };
+}
+
+function appendRuleTriggers(app: App, waiting: Run, incoming: RuleTrigger[]) {
+  const triggers = [...((waiting.input.triggers as RuleTrigger[] | undefined) ?? []), ...incoming];
+  // Directly addressed supplements must not be dropped from a large rule burst.
+  if (incoming.some(t => t.front) && triggers.length > MAX_TRIGGERS) return 0;
+  const kept = triggers.slice(0, MAX_TRIGGERS);
+  const more = ((waiting.input.moreTriggers as number | undefined) ?? 0) + triggers.length - kept.length;
+  return updateQueuedRun(app, waiting.id, { input: { ...waiting.input, triggers: kept, ...(more ? { moreTriggers: more } : {}) } }) ? kept.length + more : 0;
+}
+
+/** Append to the rule's lane, keeping the original action, tool scope and reply policy. */
+export function queueRuleSupplement(app: App, work: Run, triggers: RuleTrigger[]) {
+  const rule = work.input.rule as { id: string; merge?: boolean; mergeReply?: string };
+  if (!work.lane || !rule?.id || rule.merge === false || rule.mergeReply === "separate" || work.input.firstLook) return;
+  const waiting = runsInLane(app, work.lane).find(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook
+    && (r.input.rule as typeof rule | undefined)?.id === rule.id && (r.input.rule as typeof rule).mergeReply !== "separate"
+    && !(r.input.triggers as RuleTrigger[] | undefined)?.some(t => t.front && t.front.targetRunId !== work.id));
+  if (waiting && appendRuleTriggers(app, waiting, triggers)) return waiting.id;
+  const { moreTriggers: _more, resumeSessionId: _oldSession, ...input } = work.input;
+  const first = triggers[0];
+  if (input.replyAt && first.messageId) {
+    const at = input.replyAt as { chatId: string; messageId: string; inThread?: boolean };
+    input.replyAt = { ...at, messageId: first.messageId, inThread: !!first.topicId || at.inThread };
+  }
+  if (input.silent && first.messageId) input.silent = { ...input.silent as object, messageId: first.messageId, topicId: first.topicId };
+  return createRun(app, { kind: "agent", lane: work.lane, title: work.title, spaceId: work.spaceId, userId: OWNER, trigger: work.trigger,
+    input: { ...input, triggers, resumeFromRun: work.id, frontRuleContinuation: true } }).id;
 }
 
 /**
@@ -442,7 +467,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       task,
       ...(threadId && reply === "auto" ? { threadId } : {}),
       ...(replyAt && reply === "auto" ? { replyAt } : {}),
-      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, merge: a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       lark,
@@ -547,7 +572,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       spec: spec.name,
       ...assistantScope(spec.name, space, lark),
       task,
-      rule: { id: rule.id, name: rule.name, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, merge: a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       silent: { chatId, messageId: e.message.id, topicId: e.message.topicId ?? null },

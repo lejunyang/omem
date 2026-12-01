@@ -43,7 +43,7 @@ const channelOf = (id: string) => (id === "main" ? "lark" : `lark:${id}`);
 function todayRuns(app: App, id: string) {
   const day = new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone });
   const since = new Date(`${day}T00:00:00`).toISOString();
-  return one<{ n: number }>(app.db, "select count(*) n from runs r join conversations c on c.id = r.lane where r.kind = 'ask' and c.channel = ? and r.created_at > ?", channelOf(id), since)?.n ?? 0;
+  return one<{ n: number }>(app.db, "select count(*) n from runs r join conversations c on c.id = case when r.kind='front' then json_extract(r.input,'$.conversationId') else r.lane end where r.kind in ('ask','front') and c.channel = ? and r.created_at > ?", channelOf(id), since)?.n ?? 0;
 }
 
 async function botNames() {

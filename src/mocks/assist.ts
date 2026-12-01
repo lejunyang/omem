@@ -1,15 +1,16 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ask } from "../agents/jobs.ts";
-import { createThread, reattachThread } from "../agents/threads.ts";
 import { can } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
-import { one, run, withinTx } from "../core/db.ts";
+import { one } from "../core/db.ts";
 import { getSpace } from "../core/spaces.ts";
-import { personalSpaceId } from "../core/users.ts";
+import { OWNER, personalSpaceId } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { redactBody, redactUrl } from "../remote/redact.ts";
+import { browserBridge, browserId } from "../remote/browser-bridge.ts";
 import { importText } from "../sources/import.ts";
+import { assistConversation, readMockConversation, type SetRow } from "./conversation.ts";
 import { mockContentSchema } from "./schema.ts";
 import { resolveBrowserSite } from "./sites.ts";
 import { parseMock } from "./store.ts";
@@ -20,6 +21,7 @@ const clueList = z.array(z.string().min(1).max(2048)).max(60);
 const assistBody = z.strictObject({
   setId: z.string().min(1).max(100).optional(),
   fresh: z.boolean().optional(),
+  browser: browserId.optional(),
   space: z.string().min(1).max(100).optional(),
   pageUrl: address, pageTitle: z.string().max(500).optional(),
   sceneId: mockContentSchema.shape.scenes.element.shape.id.optional(),
@@ -32,7 +34,6 @@ const assistBody = z.strictObject({
   clues: z.object({ scripts: clueList.optional(), apiPaths: clueList.optional() }).optional(),
 });
 type Input = z.output<typeof assistBody>;
-type SetRow = { id: string; space: string; repo: string | null; conversationId: string | null };
 
 function clueUrl(value: string, base: string) {
   const url = URL.parse(value, base);
@@ -51,30 +52,17 @@ function sampleMaterial(input: Input, pageUrl: string) {
   }, null, 2);
 }
 
-// The set keeps its originating conversation; the per-user channel key selects the current one.
-function assistConversation(app: App, user: string, set: SetRow | undefined, fresh: boolean) {
-  const space = personalSpaceId(user);
-  return withinTx(app.db, () => {
-    const key = set ? JSON.stringify([set.id, user]) : null;
-    if (!fresh && key) {
-      const existing = one<{ id: string }>(app.db, `select id from conversations where channel='mock-assist'
-        and external_id=? and status='active' and space_id=? and user_id=? limit 1`, key, space, user);
-      if (existing) return existing.id;
-    }
-    if (!fresh && set?.conversationId) {
-      const original = one<{ id: string }>(app.db, `select id from conversations where id=? and user_id=?
-        and space_id=? and channel='mock-assist' and status='active'`, set.conversationId, user, space);
-      if (original) return original.id;
-    }
-    const thread = createThread(app, { spaceId: space, userId: user, channel: "mock-assist", key, title: "Mock 助手" });
-    if (key) reattachThread(app, thread.id, "mock-assist", key);
-    if (set && !set.conversationId)
-      run(app.db, "update mock_sets set conversation_id=? where id=? and conversation_id is null", thread.id, set.id);
-    return thread.id;
-  });
-}
-
 export function registerMockAssistRoute(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  const localQuery = z.strictObject({ conversationId: z.string().min(1).max(100).optional() });
+  server.get("/api/mocks/conversation", async req => {
+    const query = parseMock(localQuery, req.query);
+    return readMockConversation(app, who(req), { conversationId: query.conversationId });
+  });
+  server.get("/api/mocks/:id/conversation", async req => {
+    parseMock(z.strictObject({}), req.query);
+    const { id } = parseMock(z.object({ id: z.string().min(1).max(100) }), req.params);
+    return readMockConversation(app, who(req), { setId: id });
+  });
   server.post("/api/mocks/assist", async req => {
     const input = parseMock(assistBody, req.body), user = who(req);
     const pageUrl = redactUrl(input.pageUrl);
@@ -102,7 +90,10 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
       `采样原件：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
     ].join("\n");
     const conversationId = assistConversation(app, user, set, input.fresh ?? false);
-    const { runId } = await ask(app, { userId: user, conversationId, text });
-    return { conversationId, runId };
+    // 通道只登记本人的浏览器；成员不能借同名 id 使用本人的登录。
+    const browser = input.browser && user === OWNER && browserBridge(app).list().some(b => b.browserId === input.browser)
+      ? { id: input.browser, url: pageUrl, title: input.pageTitle ?? "" } : undefined;
+    const { runId } = await ask(app, { userId: user, conversationId, text, meta: { mockAssistText: input.text, ...(browser && { browser }) } });
+    return { conversationId, runId, ...(input.browser && !browser && { browserIgnored: "浏览器未连接或不属于当前用户，已忽略" }) };
   });
 }

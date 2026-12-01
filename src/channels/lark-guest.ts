@@ -92,7 +92,7 @@ export function guestSpaces(app: App, groupSpace?: string): string[] {
 }
 
 /** An empty space for guests when nothing else is open to them: the run needs one to stand in. */
-function emptyGuestSpace(app: App) {
+export function emptyGuestSpace(app: App) {
   if (!findSpace(app, "guest")) {
     try {
       createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });

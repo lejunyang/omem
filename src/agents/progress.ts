@@ -407,15 +407,15 @@ export function progressPage(views: ProgressView[]) {
   return { views, totalUsage };
 }
 
-export function runProgress(app: App, id: string, reader: Reader, history = false) {
-  const root = rootRun(app, id, reader);
+export function runProgress(app: App, id: string, reader: Reader, history = false, subtree?: Forest) {
+  const root = subtree ? (subtree.nodes.has(id) ? id : undefined) : rootRun(app, id, reader);
   if (!root) {
     // Detail access can allow a redacted code run without permission to read its review.
     const base = !reader.spaces && canReadRun(app, reader.user, id) && one(app.db, "select 1 from runs where id=?", id);
     if (base) return [];
     throw new HttpError(404, "运行不存在");
   }
-  const graph = runForest(app, [root], reader);
+  const graph = subtree ?? runForest(app, [root], reader);
   const views = workViews(app, graph, reader);
   const items = new Set([...graph.nodes.values()].filter(r => r.flowStart && r.item).map(r => r.item!));
   for (const item of items) {
@@ -480,6 +480,6 @@ export function progressText(views: ProgressView[]) {
       return [`- ${t.id} ${t.title}（${labels[t.state]}）`, t.waitingOn, t.who?.model, attempt, t.decision?.result, usage(t.usage)].filter(Boolean).join(" · ");
     });
     if (b.tasks.length > lines.length) lines.push(`另有 ${b.tasks.length - lines.length} 项`);
-    return [`${b.title}（${b.kind} · ${labels[b.state]}）`, b.waitingOn, usage(b.usage), ...lines].filter(Boolean).join("\n");
+    return [`${b.title}（${b.kind} · ${labels[b.state]}${b.runId ? ` · ${b.runId}` : ""}）`, b.waitingOn, usage(b.usage), ...lines].filter(Boolean).join("\n");
   }).join("\n\n") || "没有可见的进度";
 }

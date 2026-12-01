@@ -341,6 +341,18 @@ addMessage(app, probe.id, "assistant", [
 addMessage(app, probe.id, "assistant", "查清了：变慢来自退款列表的一条计数查询（`count(distinct order_id)` 用了临时表），同一时段没有发布，写接口流量也没涨。要的话我可以起一份索引方案。");
 run(app.db, "update conversations set updated_at = ? where id = ?", "2026-10-20T08:00:00.000Z", probe.id);
 
+// ---- a long turn still going: what it said on the way, and the front desk answering meanwhile ----
+const longTurn = createThread(app, { channel: "web", spaceId: "shop", title: "上月退款对账差额排查", userId: "owner" });
+const longAsk = createRun(app, { kind: "ask", lane: longTurn.id, spaceId: "shop", title: "上月退款对账差了 312.40 元", input: { conversationId: longTurn.id } });
+run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date(Date.now() - 6 * 60_000).toISOString(), longAsk.id);
+const longQ = addMessage(app, longTurn.id, "user", "上月退款对账差了 312.40 元，帮我查清楚差在哪几笔。", longAsk.id);
+addMessage(app, longTurn.id, "assistant", "先对了支付流水和退款单：差额集中在 10 月 28–30 日的 7 笔部分发货退款，正在逐笔核对运费的分摊。", null, { interim: true, runId: longAsk.id, replyTo: [longQ] });
+const longFront = createRun(app, { kind: "front", lane: `front:${longTurn.id}`, spaceId: "shop", title: "现在查到哪了？", input: { conversationId: longTurn.id, workingRunId: longAsk.id } });
+const frontQ = addMessage(app, longTurn.id, "user", "现在查到哪了？", longFront.id);
+addMessage(app, longTurn.id, "assistant", "7 笔里已经核完 4 笔，都是运费重复退了一次；剩下 3 笔还在核对，结果出来会一起回你。", longFront.id, { front: true, replyTo: [frontQ], workingRunId: longAsk.id });
+run(app.db, "update runs set status = 'done', started_at = ?, finished_at = ? where id = ?", new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() - 50_000).toISOString(), longFront.id);
+run(app.db, "update conversations set updated_at = ? where id = ?", "2026-10-20T07:00:00.000Z", longTurn.id);
+
 // ---- a delegation with a multi-check review ---------------------------------------------------
 const r = createRun(app, { kind: "code", spaceId: "shop", title: "退款按已发货行分摊订单优惠", input: { task: "按《退款改造需求》实现：只退已发货的行，订单优惠按实付比例分摊，尾差归最后一行，金额超两位小数报错；补测试。", repos: ["shop"], itemId: item.id } });
 const wtPath = join(app.runsDir, r.id, "work", "shop");
@@ -1998,6 +2010,7 @@ if (serveOnly) {
   const fl = await fastLane();
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
+  console.log(`进行中的长轮次（中途消息、前台回应）：${url}/#/ask/${longTurn.id}`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
@@ -2252,6 +2265,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
+  { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },

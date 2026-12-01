@@ -42,6 +42,7 @@ const ROLE_RUNS: Record<string, string[]> = {
   brief: ["brief"],
   curator: ["curate"],
   gatekeeper: ["guest"],
+  "front-desk": ["front"],
   guest: ["guest"],
   "kb-scout": ["kb-scout"],
   "req-splitter": ["req-split"],

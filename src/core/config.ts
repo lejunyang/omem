@@ -268,6 +268,7 @@ export const roleNames = [
   "item-keeper",
   "coach",
   "gatekeeper",
+  "front-desk",
   "guest",
   "review-business",
   "review-arch",
@@ -294,7 +295,7 @@ export type RoleName = (typeof roleNames)[number];
  * exactly one group (test/role-groups.test.ts); a new role goes into the group of its use.
  */
 export const roleGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
-  { id: "chat", title: "对话与代答", roles: ["assistant", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-keeper", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
@@ -458,6 +459,9 @@ export const supervisorAiSchema = z.object({
   profile: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional(),
 });
 
+export const sessionOthersSchema = z.enum(["follow", "material", "separate"]);
+export type SessionOthers = z.infer<typeof sessionOthersSchema>;
+
 export const configSchema = z.object({
   browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
@@ -558,6 +562,7 @@ export const configSchema = z.object({
   }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
   sessions: z
     .object({
+      others: sessionOthersSchema.default("follow"),
       turnContextChars: z.number().int().min(256).default(1800),
       /** Keep a thread's agent process alive this long after a reply (ACP agents). */
       liveMinutes: z.number().min(0).default(20),
@@ -590,7 +595,7 @@ export const configSchema = z.object({
       /** A message that is only material (shared group, forward, image, file) waits this long for the words that usually follow. */
       contentWaitMs: z.number().int().min(0).default(15_000),
     })
-    .default(() => ({ turnContextChars: 1800, liveMinutes: 20, maxLive: 3, maxTurns: 40, background: { enabled: true, liveMinutes: 60, maxLive: 3, maxContextRatio: 0.6, maxContextTokens: 120_000 }, codeResumeMaxTokens: 100_000, idleHours: 12, mergeMs: 1500, contentWaitMs: 15_000 })),
+    .default(() => ({ others: "follow" as const, turnContextChars: 1800, liveMinutes: 20, maxLive: 3, maxTurns: 40, background: { enabled: true, liveMinutes: 60, maxLive: 3, maxContextRatio: 0.6, maxContextTokens: 120_000 }, codeResumeMaxTokens: 100_000, idleHours: 12, mergeMs: 1500, contentWaitMs: 15_000 })),
   agents: z
     .object({
       default: z.string().optional(),
