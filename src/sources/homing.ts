@@ -9,6 +9,7 @@ import { lineRoot } from "../agents/home.ts";
 import { scopeOf } from "../agents/run-scope.ts";
 import { listArchiveRules, moveSource, prepareArchive, queueArchive, REJUDGE, sourceRoute } from "./archive.ts";
 import { backfillDocLinks, chatsLinking, docLinksComplete, docTokens } from "./doc-links.ts";
+import { chatFacts } from "./chat-brief.ts";
 import { getSource, sourceText } from "./store.ts";
 import { moveWorkFile } from "./work.ts";
 
@@ -66,6 +67,8 @@ export type Evidence = {
   attention?: { level: string; by: string | null };
   /** A working file: the item or rule it belongs to and that one's space. */
   belongsTo?: { kind: "item" | "rule"; id: string; title: string; space: string };
+  /** A chat: what 整理 wrote about it (its purpose, kind, what it talks about lately), each with the lines it rests on. */
+  chatProfile?: { aspect: string; topic?: string; text: string; refs: string[] }[];
 };
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -162,6 +165,9 @@ export function archiveEvidenceFor(app: App, ids: string[]): Map<string, Evidenc
     if (s.level && !s.level.inherited && s.level.by) e.attention = { level: s.level.level, by: s.level.by };
     const owner = s.kind === "work" ? belongsTo(app, meta) : undefined;
     if (owner) e.belongsTo = owner;
+    // Only what the chat is for and about; which space that is stays the archivist's call.
+    const chat = s.kind === "chat" ? chatFacts(app, s).facts : [];
+    if (chat.length) e.chatProfile = chat.map((f) => ({ aspect: f.aspect, ...(f.topic ? { topic: f.topic } : {}), text: f.text, refs: f.refs.slice(0, 2) }));
     out.set(id, e);
   }
   return out;
