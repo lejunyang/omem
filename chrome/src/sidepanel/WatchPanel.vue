@@ -113,8 +113,9 @@ async function remove(task: AnyTask): Promise<void> {
   if (ok) await run(task.id, () => watchData.remove(task.id));
 }
 
+/** 本地的按任务高亮（别的页面先打开）；别的浏览器建的只在当前页上按 omem 给的定位标出来 */
 function highlight(task: AnyTask): void {
-  void run(task.id, () => watchData.highlight(task));
+  void run(task.id, () => ("elsewhere" in task ? watchData.locate(task) : watchData.highlight(task)));
 }
 
 function relocate(task: AnyTask): void {

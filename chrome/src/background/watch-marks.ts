@@ -1,6 +1,7 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, originPattern } from "../shared/connections.ts";
 import type { WatchMark } from "../inject/watch-marks.ts";
-import { WATCH_MARKS_PORT, type WatchMarksHello } from "../shared/watch-messages.ts";
+import { isWatchLocateMessage, normalizeWatchLocate, WATCH_LOCATE_MISSING, WATCH_MARKS_PORT, type WatchMarksHello } from "../shared/watch-messages.ts";
+import { highlightLocator } from "./watch-page.ts";
 import { loadWatchOverlay, normalizeWatchOverlay, WATCH_OVERLAY_STORAGE_KEY } from "../shared/watch-overlay.ts";
 import { publicWatchTask, WATCH_TASKS_KEY, watchTaskStore, watchUrl, type WatchTask } from "../shared/watch-task.ts";
 import { WATCH_STATE_LABELS, watchShownState } from "../shared/watch-view.ts";
@@ -112,6 +113,17 @@ export function createWatchMarksService() {
         sideWindows.delete(port);
         void refresh();
       });
+    });
+    // 按 omem 给的定位标出一块（别的浏览器建的任务、「这一页」的盯住项）：只认扩展自己的页面，形状不对的不做
+    chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
+      if (!isWatchLocateMessage(raw)) return;
+      const message = normalizeWatchLocate(raw);
+      if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(ownPrefix) || !message) {
+        reply({ ok: false, error: "定位不对，没有标出来" });
+        return;
+      }
+      void highlightLocator(message.tabId, message.url, message.locator).then(reply, () => reply({ ok: false, error: WATCH_LOCATE_MISSING }));
+      return true;
     });
     chrome.tabs.onActivated.addListener(() => void refresh());
     chrome.tabs.onUpdated.addListener((_tabId, change) => {

@@ -2,6 +2,7 @@ import type { MockTabState } from "./mock-session.ts";
 import type { CompiledInterface } from "./mock-compile.ts";
 import type { MockSample } from "./mock-samples.ts";
 import type { MockContent, MockVariant } from "./mock-set.ts";
+import type { MockHistory } from "./mock-conversations.ts";
 import type { MockDecision, MockLocation, MockProposal, MockProposalPreview, MockRevision, MockSet, MockSetSummary, MockSnapshot } from "./mock-sync-types.ts";
 
 export interface MockHit {
@@ -45,9 +46,13 @@ export interface MockCommands {
   sampling: Cmd<{ enabled: boolean }, number>;
   samples: Cmd<{}, MockSample[]>;
   sampleScene: Cmd<{}, MockContent>;
-  assist: Cmd<{ text: string; setId?: string; space?: string; fresh?: boolean }, { conversationId: string; runId: string }>;
-  /** 这个人在这个集上当前的 Mock 对话（上一次 assist 记下的）；没说过话时为 null */
-  conversation: Cmd<SetId, string | null>;
+  /** browser：这台浏览器在助手通道里登记的 id（没登记、站点名单为空时不带）；omem 不认时回 browserIgnored 说明 */
+  assist: Cmd<{ text: string; setId?: string; space?: string; fresh?: boolean; browser?: string }, { conversationId: string; runId: string; browserIgnored?: string }>;
+  /**
+   * 这个集（没有 id 时是这个站点）当前的 Mock 对话：cached 只读本地缓存（先显示用），否则问 omem，
+   * 读到了更新缓存（source "omem"），读不到退回缓存（source "offline"）。从来没说过话时 conversationId 为 null。
+   */
+  history: Cmd<{ id?: string; cached?: boolean }, MockHistory>;
   site: Cmd<{}, MockLocation[]>;
 }
 export type MockCommand = { [K in keyof MockCommands]: { type: "omem-mock:command"; tabId: number; op: K } & MockCommands[K]["args"] }[keyof MockCommands];

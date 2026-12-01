@@ -3273,6 +3273,23 @@ TraeX 与其他 ACP 的清理补验：
 
 没验：「切过去」以后页面上的账号真的换了；真实 Agent 交提议。
 
+### 扩展：Mock 对话从 omem 读、带上这台浏览器，按 omem 的定位标出盯住的一块（2026-12-02）
+
+`node chrome/scripts/run-e2e.mjs e2e/mock-history.e2e.test.ts e2e/watch-result.e2e.test.ts`，两条都连假 omem。Mock 那条的假服务有一个集、assist（记下请求体，写本人的话和助手的回答，发 `conversation` 和 `run` 事件）、`GET /api/mocks/:id/conversation`（可以让它返回 503）和助手通道的几个接口；第二个资料目录用 Playwright 另起一个干净的持久上下文，加载同一份构建。
+
+| 操作 | 预期 |
+| --- | --- |
+| 允许助手使用的站点里有这一页，在 Mock 页说一句 | assist 的请求体带 `browser`（通道登记的 id）；助手的回答从 omem 读回来，显示在对话区左边 |
+| omem 对这台浏览器回 `browserIgnored`，再说一句 | 照常发问；那句话后面一行小字“助手这次用不了这台浏览器：〈说明〉”，不弹错误 |
+| 对话接口返回 503，重开侧边栏 | 显示上次的记录（本人的两句话和回答），顶上“离线，显示的是上次的记录” |
+| 干净的资料目录（没有通道登记）连同一个 omem，打开同一个集 | 看得到前面说过的两句话和两条回答；再发问时请求体不带 `browser` |
+| 在这里点「新对话」说一句，重开侧边栏 | 请求体带 `fresh: true`；只剩新的那句话和它的回答 |
+| 「这一页」单子里本地和别处的盯住项点「在页面上看」 | 页面上那一块滚到视野里、闪一下虚线框 |
+| 「盯住」页里别处建的那条（当前页就是它登记的那一页）点「在页面上标出来」 | 同上，只高亮，不接手 |
+| 用不存在的定位、或 `css` 不是字符串的定位发 `omem-watch:locate` | 分别回“这一页上找不到这一块”“定位不对，没有标出来”，页面不动 |
+
+单元测试 `mock-conversations.test.ts`（缓存的旧结构、数字键、读空不回写、只留最近 20 条消息、换一段清空、站点几段对话、接口返回校验）、`mock-history.test.ts`（先缓存后接口、离线、新对话、别处换了一段、提议只认这段的、同一张卡只留一张）、`watch-locate.test.ts`（定位的形状和限长）。`mock-ui.e2e.test.ts` 连真实 omem 照过：读回的提议和事件同时到时卡片只出现一次。没验：真实 omem 上登记、在线的浏览器发问后助手真的用这台浏览器；真实 Chrome 的侧边栏面板。
+
 ### 这一页在 omem 里有什么：接口（2026-11-29）
 
 用 `test/browser-context.test.ts`、`test/browser-watches.test.ts` 验证 `GET` / `POST /api/browser/context`，不启动真实 Agent 或浏览器。

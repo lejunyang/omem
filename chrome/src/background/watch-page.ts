@@ -1,6 +1,7 @@
 import type { WatchPageAction } from "../inject/watch.ts";
 import { originPattern } from "../shared/connections.ts";
-import { watchUrl, type WatchTask } from "../shared/watch-task.ts";
+import { WATCH_LOCATE_MISSING, type WatchLocateResponse } from "../shared/watch-messages.ts";
+import { watchUrl, type WatchLocator, type WatchTask } from "../shared/watch-task.ts";
 import { WATCH_TEXT_MAX, type WatchText } from "../shared/watch-text.ts";
 
 export type WatchRead =
@@ -136,4 +137,17 @@ export function createWatchPageReader() {
       return tab && !tab.incognito ? tab.url : undefined;
     }
   };
+}
+
+/**
+ * 按定位在一个标签页上标出一块（滚过去、闪一下虚线框），不经过本地任务：「盯住」页里别的浏览器建的任务、
+ * 「这一页」列出的盯住项用（定位来自 omem）。只在地址相同、有站点权限、不是无痕的标签页上做；
+ * 页面里只跑 inject/watch.js 的 highlight（安全的查找函数 locateWatchElement），找不到就如实说。
+ */
+export async function highlightLocator(tabId: number, url: string, locator: WatchLocator): Promise<WatchLocateResponse> {
+  if (!(await hasPermission(url).catch(() => false))) return { ok: false, error: "请先授权这个站点" };
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (!matchesTab(tab, url)) return { ok: false, error: "请先打开要盯的页面" };
+  const found = await invoke(tabId, { url, locator }, "highlight").catch(() => null);
+  return found === true ? { ok: true, highlighted: true } : { ok: false, error: WATCH_LOCATE_MISSING };
 }

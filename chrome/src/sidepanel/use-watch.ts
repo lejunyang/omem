@@ -6,6 +6,7 @@ import {
   normalizeWatchRequest,
   WATCH_CHANGED,
   WATCH_MARKS_PORT,
+  WATCH_LOCATE_MISSING,
   WATCH_REQUEST_KEY,
   type WatchMarksHello,
   type WatchMessage,
@@ -14,6 +15,7 @@ import {
 } from "../shared/watch-messages";
 import type { ElsewhereWatch, WatchPatch, WatchTask } from "../shared/watch-task";
 import { groupWatchTasks, watchNavStatus } from "../shared/watch-view";
+import { locateWatch } from "./watch-locate";
 
 // 侧边栏「盯住」页的数据和动作（后台 background/watch-service.ts，消息 shared/watch-messages.ts）：
 // - 全部任务（当前连接的）和“这一页上的”（后台按当前标签页的地址列出）；后台广播 omem-watch:changed 时重读。
@@ -144,6 +146,17 @@ export function useWatch() {
   }
 
   /**
+   * 别处建的任务在当前页上标出来：只在当前页就是它登记的那一页时（不替本人开页面），按 omem 给的定位找，
+   * 找不到如实说（后台的 WATCH_LOCATE_MISSING）。
+   */
+  async function locate(task: ElsewhereWatch): Promise<void> {
+    if (!task.locator) throw new Error(WATCH_LOCATE_MISSING);
+    const tab = target.value;
+    if (!tab || !hereIds.value.has(task.id)) throw new Error("先切到这一条登记的那个页面");
+    await locateWatch(tab.id, task.url, task.locator);
+  }
+
+  /**
    * 也在这台浏览器上盯（别处建的任务）：在原页面上按 omem 登记的定位读一次基线，接成本地任务。
    * omem 没给定位、或者这台浏览器上的页面里找不到唯一的那一块：转成「重新选一块」，返回 "pick"（本人在页面上选好就接手）。
    */
@@ -259,7 +272,7 @@ export function useWatch() {
     (chrome.permissions.onAdded as unknown as chrome.events.Event<() => void> | undefined)?.removeListener(onPermissions);
   });
 
-  return { tasks, elsewhere, groups, hereIds, target, loaded, error, now, focus, grantOrigin, navStatus, reload, check, setPaused, update, remove, highlight, relocate, adopt, startPick, grant };
+  return { tasks, elsewhere, groups, hereIds, target, loaded, error, now, focus, grantOrigin, navStatus, reload, check, setPaused, update, remove, highlight, locate, relocate, adopt, startPick, grant };
 }
 
 /** 任务所在站点的授权模式（和后台检查用的同一个：协议 + 主机，不带端口） */
