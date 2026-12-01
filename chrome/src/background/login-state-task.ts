@@ -6,6 +6,7 @@ import type { TaskControl } from "./bridge-client.ts";
 import { awaitBridgeJudgment } from "./bridge-judgment.ts";
 import { actuatorDelay } from "./actuator-service.ts";
 import { executeUserStateTask } from "./user-state-service.ts";
+import { loginOperationUrl, type LoginAction } from "../../../src/remote/browser-login-contract.ts";
 
 type Bridge = ReturnType<typeof createBridgeService>;
 
@@ -14,7 +15,7 @@ type Bridge = ReturnType<typeof createBridgeService>;
  * 不在场要批准、规则可以拒绝，和页面写请求同一个判定入口）。设定已经在 omem 那边
  * 让本人确认过，这里只保存。
  *
- * 交给 omem 的只有档案名、站点、键名和身份探针的地址字段，没有 Cookie 和存储的值。
+ * 交给 omem 的只有动作、档案名和站点，没有 Cookie 和存储的值。
  */
 export async function executeLoginStateTask(task: BrowserTask, control: TaskControl, bridge: Bridge): Promise<BrowserResult> {
   const action = String(task.args.action ?? "");
@@ -25,19 +26,19 @@ export async function executeLoginStateTask(task: BrowserTask, control: TaskCont
   if (action !== "configure" && task.args.origin !== new URL(tab.url).origin) throw new Error("标签页已不在任务指定的站点");
   const sites = await loadAssistantSites(chrome.storage.local);
   if (!matchesAnyHost(sites, tab.url)) throw new Error("站点不在允许助手使用的名单里");
-  if (action !== "inspect" && action !== "configure") await judgeLoginState(task, control, bridge, tab.url, tab.title, action);
+  if (action !== "inspect" && action !== "configure") await judgeLoginState(task, control, bridge, tab.url, tab.title, action as LoginAction);
   const result = await executeUserStateTask(task.args, task.tabId);
   return { ok: true, result: result as Record<string, unknown> };
 }
 
 /** 和页面写请求同一套：判定、写一条记录、等批准、批准后按原摘要重判。 */
-async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: Bridge, url: string, title: string | undefined, action: string): Promise<void> {
+async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: Bridge, url: string, title: string | undefined, action: LoginAction): Promise<void> {
   const c = bridge.client.config();
   if (!c) throw new Error("问不到 omem，登录态没有切换");
   const host = new URL(url).host;
   await awaitBridgeJudgment({
     browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
-    method: "POST", url: `omem-extension://${host}/login-state/${action}`,
+    method: "POST", url: loginOperationUrl(task.args.origin as string, action),
     body: JSON.stringify(loginStateSummary(action, task.args)), page: { url, ...(title && { title: title.slice(0, 500) }) },
   }, task.expiresAt, {
     judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal,
