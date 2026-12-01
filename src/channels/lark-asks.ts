@@ -412,6 +412,9 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
   });
   addAskSink({
     async show(app, ask) {
+      // A held command sends its own approval card to an approver with a Feishu id (agents/command-gate.ts):
+      // shown already, so no notification card says the same again.
+      if (ask.handler === "command-gate") return !!one(app.db, "select 1 from asks where id = ? and json_extract(context, '$.lark.id') is not null", ask.id);
       const to = targetFor(app, ask, ownerOpenId());
       if (!to) return false;
       // A deadline check can be the owner’s explicit timed reminder, not an additional nudge.
