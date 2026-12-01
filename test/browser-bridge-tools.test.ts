@@ -117,3 +117,21 @@ it("提问页跳转后默认读取和同源请求都使用原标签页的新站�
   await reportCurrentTab(bridge, "https://outside.test/");
   expect((await outside).text).toContain("站点不在名单里");
 });
+
+it("只有浏览器上下文时默认列这台，显式参数可换浏览器，不猜标签页", async () => {
+  const { bridge, invoke, ctx, app } = fixture();
+  ctx.browser = { id: "desk", url: "https://shop.example.test/orders", title: "订单" };
+  bridge.hello(info);
+  bridge.hello({ ...info, browserId: "other" });
+  const tabs = invoke("browser_tabs");
+  const first = (await bridge.poll("desk", false)).tasks[0]!;
+  bridge.result(first.taskId, { ok: true, result: { tabs: [{ tabId: 42, title: "订单", url: ctx.browser.url, active: true }] } });
+  expect((await tabs).text).toContain('"browserId":"desk"');
+  expect((await tabs).text).not.toContain('"browserId":"other"');
+  expect((await invoke("browser_read")).text).toContain("选择标签页");
+  const other = invoke("browser_tabs", { browserId: "other" });
+  const task = (await bridge.poll("other", false)).tasks[0]!;
+  bridge.result(task.taskId, { ok: true, result: { tabs: [] } });
+  expect((await other).text).toContain('"browserId":"other"');
+  app.db.close();
+});

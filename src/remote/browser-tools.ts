@@ -13,7 +13,7 @@ import { HttpError } from "../core/util.ts";
 export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
 
 const tabId = z.number().int().nonnegative();
-export const browserOrigin = z.object({ id: browserId, tabId, url: webUrl.transform(redactUrl), title: z.string().max(500) });
+export const browserOrigin = z.object({ id: browserId, tabId: tabId.optional(), url: webUrl.transform(redactUrl), title: z.string().max(500) });
 export type BrowserOrigin = z.output<typeof browserOrigin>;
 const target = { browserId: browserId.optional(), tabId: tabId.optional(), url: webUrl.optional() };
 const selectors = z.record(z.string(), z.string().min(1).max(2048));
@@ -55,7 +55,8 @@ export const tabsTool = {
   name: "browser_tabs", description: "列出本人在线的浏览器、在场状态、站点名单及名单内的标签页。",
   schema: z.object({ browserId: browserId.optional() }),
   async handler(ctx: ToolContext, a: { browserId?: string }) {
-    const browsers = browserBridge(ctx.app).list().filter(b => !a.browserId || b.browserId === a.browserId);
+    const id = a.browserId ?? ctx.browser?.id;
+    const browsers = browserBridge(ctx.app).list().filter(b => !id || b.browserId === id);
     if (!browsers.length) return offlineMessage;
     const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
     const results = await Promise.all(browsers.map(async b => ({ ...b, ...await getTabs(ctx, b, deadline) })));

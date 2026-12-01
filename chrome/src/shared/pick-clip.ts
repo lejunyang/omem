@@ -1,5 +1,6 @@
 import type { ElementContext, PageContext } from "./element-context";
 import { type PickDraftSegment, type PickRecord, refLabel } from "./pick";
+import { redactUrl } from "./recording.ts";
 
 // 把侧边栏「选择」页的输入框内容和引用到的记录整理成发给 omem 的一段 Markdown：
 // 正文在前（引用写成 [#3 标题]），后面逐条列出页面、截图位置、元素的位置 / 属性 / 文本 / 精简 HTML / 样式 / 间距。
@@ -47,7 +48,7 @@ function contextLines(context: ElementContext, indent: string): string[] {
 
 function pageLines(record: ClipRecord): string[] {
   const page = record.pageContext;
-  const lines = [`- 页面：${record.pageTitle || "（无标题）"}（${record.pageUrl}）`];
+  const lines = [`- 页面：${record.pageTitle || "（无标题）"}（${redactUrl(record.pageUrl)}）`];
   if (!page) return lines;
   if (page.description) lines.push(`- 页面描述：${page.description}`);
   lines.push(`- 视口：${page.viewport.width}×${page.viewport.height}，DPR ${page.devicePixelRatio}，滚动到 ${page.scroll.y}px${page.lang ? `，语言 ${page.lang}` : ""}`);

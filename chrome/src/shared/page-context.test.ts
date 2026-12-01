@@ -146,13 +146,13 @@ describe("接口返回", () => {
     const result = normalizePageContext({
       groups: [
         ...sample.groups,
-        { id: "watches", total: 2, items: [{ type: "watch", id: "w-1", title: "订单状态", label: "订单状态", state: "ok", paused: false, ruleId: "rule 1", lastChangedAt: "2026-11-29T12:00:00.000Z" }, { type: "watch" }, { type: "watch", id: "w-2", title: "退款", url: "https://shop.example.test/refunds", condition: " 出现失败就叫我 ", intervalMinutes: 20, state: "rule_stopped", paused: true, ruleId: "rule-2" }] }
+        { id: "watches", total: 2, items: [{ type: "watch", id: "w-1", title: "订单状态", label: "订单状态", state: "ok", paused: false, ruleId: "rule 1", lastChangedAt: "2026-11-29T12:00:00.000Z" }, { type: "watch" }, { type: "watch", id: "w-2", title: "退款", locator: { css: "#refunds", role: "table", name: "退款", heading: "退款列表" }, url: "https://shop.example.test/refunds", condition: " 出现失败就叫我 ", intervalMinutes: 20, state: "rule_stopped", paused: true, ruleId: "rule-2" }] }
       ]
     });
     const watches = result.groups.find((group) => group.id === "watches")!;
     expect(watches.items).toEqual([
       { type: "watch", id: "w-1", title: "订单状态", state: "ok", paused: false, ruleId: "rule 1", lastChangedAt: "2026-11-29T12:00:00.000Z" },
-      { type: "watch", id: "w-2", title: "退款", state: "rule_stopped", paused: true, ruleId: "rule-2", url: "https://shop.example.test/refunds", condition: "出现失败就叫我", intervalMinutes: 20 }
+      { type: "watch", id: "w-2", title: "退款", state: "rule_stopped", paused: true, ruleId: "rule-2", locator: { css: "#refunds", role: "table", name: "退款", heading: "退款列表" }, url: "https://shop.example.test/refunds", condition: "出现失败就叫我", intervalMinutes: 20 }
     ]);
     expect(pageContextHash(watches.items[0])).toBe("/rules?id=rule%201");
     expect(pageContextCounts(result)).toEqual([
