@@ -5,7 +5,11 @@ export type Metric = { key: string; label: string; value: number | null; previou
   /** This number is one cell of a small table of its section (the page lays such numbers out as a table, not as figures). */
   cell?: { table: string; row: string; col: string } };
 export type Chart = { title: string; kind: "area" | "line" | "hbar"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; unit?: string; points?: Metric[] };
-export type Section = { id: string; title: string; description: string; empty?: string; error?: string; metrics: Metric[]; charts: Chart[]; notes: string[] };
+export type Section = {
+  id: string; title: string; description: string; empty?: string; error?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
+  /** The models that swept this period's answers (most answers first): reply outcomes of two periods compare only under the same ones. */
+  judges?: string[];
+};
 /** One record in a number's breakdown: who started it, how long it took and how it ended, when it is a run (or belongs to one). */
 export type BreakdownRecord = RecordRef & { by?: string; seconds?: number; result?: string };
 /** A way to split a number's records (scene, agent, space, model, who, conversation, how it ended): the largest groups first. */

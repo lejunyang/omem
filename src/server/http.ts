@@ -2114,10 +2114,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return (await import("../agents/reply-outcomes.ts")).reviseReply(app, (req.params as { id: string }).id, b.label, "本人", b.why?.trim() || "本人在运行页改的");
   });
   // The sweep of answers (agents/outcome-review.ts, docs/v2/reply-sweep.md): how far it is, and the owner
-  // starting it further back (a trial stretch first, `reset` to read a range again) or stopping that.
+  // starting it further back (a trial stretch first, `reset` to read a range again, `rejudge` to read again
+  // only what another judge than the role's AI read) or stopping that.
   server.get("/api/replies/sweep", async () => (await import("../agents/outcome-review.ts")).sweepStatus(app));
   server.post("/api/replies/sweep", async (req) => {
-    const b = q(z.object({ since: z.string().min(4), until: z.string().optional(), limit: z.number().int().min(1).max(1_000_000).optional(), perDay: z.number().int().min(1).max(5000).optional(), reset: z.boolean().optional() }), req.body);
+    const b = q(z.object({ since: z.string().min(4), until: z.string().optional(), limit: z.number().int().min(1).max(1_000_000).optional(), perDay: z.number().int().min(1).max(5000).optional(), reset: z.boolean().optional(), rejudge: z.boolean().optional() }), req.body);
     return (await import("../agents/outcome-review.ts")).startSweepJob(app, b);
   });
   server.delete("/api/replies/sweep", async () => (await import("../agents/outcome-review.ts")).stopSweepJob(app));

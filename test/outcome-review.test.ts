@@ -25,7 +25,9 @@ const { createUser } = await import("../src/core/users.ts");
 const { ensureDefaultSchedules, listSchedules } = await import("../src/core/scheduler.ts");
 const { clearInsightsCache, insights } = await import("../src/insights/insights.ts");
 const { replyOutcome, replyOutcomeText, reviseReply } = await import("../src/agents/reply-outcomes.ts");
-const { batchOf, listReplyTasks, reviewTask, scheduleOutcomeReview, startSweepJob, sweepStatus } = await import("../src/agents/outcome-review.ts");
+const { batchOf, listReplyTasks, reviewTask, scheduleOutcomeReview, startSweepJob, sweepJudge, sweepStatus } = await import("../src/agents/outcome-review.ts");
+const { runRole } = await import("../src/agents/runner.ts");
+const { agentProfileSchema } = await import("../src/core/config.ts");
 const { defineTaskType, listTaskTypes, resolveTaskType, updateTaskType } = await import("../src/agents/task-types.ts");
 const { testApp } = await import("./helpers.ts");
 
@@ -33,7 +35,14 @@ const apps: App[] = [];
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 afterEach(() => { hand = () => []; tasks.length = 0; for (const app of apps.splice(0)) app.db.close(); });
-const fresh = () => { const app = testApp(); apps.push(app); return app; };
+/** The sweep's judge is the role's AI: a backend that is there on any machine, answering as the model the fake reviewer reports. */
+const fresh = () => {
+  const app = testApp();
+  apps.push(app);
+  app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
+  app.config.agents.default = "strong";
+  return app;
+};
 
 /** A conversation; `ask` adds a question and the run that answered it `hours` ago, with a first label already on it. */
 function conversation(app: App, title = "虚构会话") {
@@ -257,5 +266,62 @@ describe("回扫回答", () => {
     expect(value("quality:reply:checked")).toBe(3);
     expect(value("quality:reply:agree")).toBe(33.3);
     expect(quality.metrics.find((m) => m.key === "quality:reply:checked")?.label).toBe("回扫过的");
+  });
+
+  it("判官固定：只用角色设的 AI，它用不了就不排、不换别的，停久了告诉本人；结论记下是谁判的", async () => {
+    const app = fresh();
+    const c = conversation(app);
+    const r1 = c.ask(30, "一", "一");
+    expect(sweepJudge(app)).toMatchObject({ name: "model-x", ai: "strong · model-x", blocked: null });
+    app.config.agents.capacity.limits = [{ profile: "strong", max: 0 }];
+    expect(sweepStatus(app).judge.blocked).toContain("并行上限");
+    const at = Date.now();
+    expect(scheduleOutcomeReview(app, at)).toEqual([]);
+    expect(all(app.db, "select id from notifications where title = '回扫回答停着'")).toHaveLength(0);
+    // Still out half a day later: said once, not at every tick.
+    expect(scheduleOutcomeReview(app, at + 13 * HOUR)).toEqual([]);
+    expect(scheduleOutcomeReview(app, at + 14 * HOUR)).toEqual([]);
+    const told = all<{ body: string }>(app.db, "select body from notifications where title = '回扫回答停着'");
+    expect(told).toHaveLength(1);
+    expect(told[0].body).toContain("strong · model-x");
+    expect(told[0].body).toContain("1 次回答在等");
+    app.config.agents.capacity.limits = [];
+    const [sweep] = scheduleOutcomeReview(app);
+    hand = () => [{ title: "一件事", answers: [answer(r1, "resolved")], outcome: "done", type: "咨询答疑", new_type: { description: "问在哪、是什么" } }];
+    await handle(app, sweep.id);
+    expect(vi.mocked(runRole).mock.lastCall![1]).toMatchObject({ role: "outcome-reviewer", ownAI: true, fixedAI: true });
+    expect(replyOutcome(app, r1)).toMatchObject({ swept: true, judge: "model-x" });
+    expect(one(app.db, "select swept_by from reply_outcomes where run_id = ?", r1)).toEqual({ swept_by: "strong · model-x" });
+  });
+
+  it("换了判官：rejudge 只重判别的模型判的和没交出结论的；数据页按判官分开，前后两段判官不同就不比", async () => {
+    const app = fresh();
+    const c = conversation(app);
+    const r1 = c.ask(30, "一", "一"), r2 = c.ask(29.9, "二", "二"), r3 = c.ask(29.8, "三", "三");
+    const [sweep] = scheduleOutcomeReview(app);
+    hand = () => [r1, r2].map((id, i) => ({ title: `第 ${i + 1} 件`, answers: [answer(id, i ? "corrected" : "resolved")], outcome: "done", type: "咨询答疑", new_type: { description: "问在哪、是什么" } }));
+    await handle(app, sweep.id);
+    run(app.db, "update runs set status = 'done' where id = ?", sweep.id);
+    // r2 was read by another model (under an older setting); r3 was given up on.
+    run(app.db, "update reply_outcomes set swept_by = 'other · Model_Y' where run_id = ?", r2);
+    run(app.db, "update reply_outcomes set swept_at = ?, sweep_tries = 2 where run_id = ?", ago(1), r3);
+    expect(replyOutcome(app, r2)).toMatchObject({ judge: "model-y" });
+    expect(replyOutcome(app, r3)).toMatchObject({ swept: true, judge: null });
+    clearInsightsCache(app);
+    const quality = insights(app, "owner", { compare: true }).sections.find((x) => x.id === "quality")!;
+    const metric = (key: string) => quality.metrics.find((m) => m.key === key);
+    expect(quality.judges).toEqual(["model-x", "model-y"]);
+    expect(metric("quality:reply:judge:model-x:n")).toMatchObject({ value: 1, cell: { table: "回扫的判官", row: "model-x" } });
+    expect(metric("quality:reply:judge:model-x:rate")?.value).toBe(100);
+    expect(metric("quality:reply:judge:model-y:rate")?.value).toBe(0);
+    expect(quality.notes.join("\n")).toContain("由 2 个模型回扫过（model-x 1 次、model-y 1 次）");
+    // The period before had no sweep: the reply numbers are not set against it.
+    expect(metric("quality:reply:rate")?.previous).toBeUndefined();
+    expect(quality.notes.join("\n")).toContain("回复的结果不和上一段比");
+    const again = startSweepJob(app, { since: ago(24 * 3), rejudge: true });
+    expect(again.reset).toBe(2);
+    expect(replyOutcome(app, r1)).toMatchObject({ swept: true, judge: "model-x" });
+    expect(replyOutcome(app, r2)).toMatchObject({ swept: false, judge: null, taskId: null });
+    expect(batchOf(getRun(app, again.queued[0]).input).map((p) => p.runId)).toEqual([r2, r3]);
   });
 });

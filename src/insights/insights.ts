@@ -294,6 +294,20 @@ export function qualitySection(c: Ctx): Section {
       const left = outcomes.filter(o => !o.swept && o.label && o.label !== "unjudged");
       if (swept.length && left.length) s.metrics.push(metric(c, "quality:reply:unswept", "还没回扫的", left.length, refs(left), undefined, "发出不满一天的回答，或回扫还没扫到的：它们按第一遍的临时结论算。"));
     }
+    // Who judged (reply-outcomes.ts `judgeOf`): models read the same conversation differently, so each
+    // judge's answers are counted on their own, and a period read by several says so.
+    const judges = new Map<string, typeof outcomes>();
+    for (const o of outcomes) if (o.judge) judges.set(o.judge, [...(judges.get(o.judge) ?? []), o]);
+    const byCount = [...judges].sort((a, b) => b[1].length - a[1].length);
+    for (const [judge, js] of byCount) {
+      const jc = js.filter(o => CLEAR_LABELS.includes(o.label!));
+      s.metrics.push(
+        metric(c, `quality:reply:judge:${judge}:n`, `${judge} · 回扫的回答`, js.length, refs(js), undefined, undefined, { table: "回扫的判官", row: judge, col: "回扫的回答" }),
+        metric(c, `quality:reply:judge:${judge}:rate`, `${judge} · 回复有用的占比`, ratio(jc.filter(o => USEFUL_LABELS.includes(o.label!)).length, jc.length), refs(jc), "%", "只算这个判官回扫的回答，算法同“回复有用的占比”。", { table: "回扫的判官", row: judge, col: "回复有用的占比" }),
+      );
+    }
+    if (byCount.length) s.judges = byCount.map(([judge]) => judge);
+    if (byCount.length > 1) s.notes.push(`这一段的回答由 ${byCount.length} 个模型回扫过（${byCount.map(([judge, js]) => `${judge} ${js.length} 次`).join("、")}）。不同模型判的松紧不一样，合在一起的占比只作参考，按“回扫的判官”一表分开看；要统一，用现在的判官重判（回补时带 rejudge）。`);
   }
   const replay = replayRows(c);
   for (const [key, label] of [["win", "夜间复盘：改了更好"], ["tie", "夜间复盘：没差别"], ["loss", "夜间复盘：改了更差"]]) if (replay.length) {
@@ -535,6 +549,9 @@ const builders = [usageSection, coverageSection, shieldSection, othersSection, q
 type Cached = { at: number; report: Report; records: Map<string, RecordRef[]>; runs: Map<string, RunRow>; visible: (r: RunRow) => boolean; f: Normal };
 const cache = new WeakMap<App, Map<string, Cached>>();
 export function clearInsightsCache(app: App) { cache.delete(app); }
+/** Whether two periods' answers were swept by the same models (or neither was swept). */
+const sameJudges = (a?: Section, b?: Section) => [...(a?.judges ?? [])].sort().join("\n") === [...(b?.judges ?? [])].sort().join("\n");
+const judgesText = (s: Section) => s.judges?.length ? `由 ${s.judges.join("、")} 回扫` : "没有回扫过的";
 function compute(app: App, viewer: string, input: Filters): Cached {
   const f = normalizeFilters(app, input);
   // Permission state is part of the key: revoked access cannot reuse an older answer.
@@ -549,6 +566,11 @@ function compute(app: App, viewer: string, input: Filters): Cached {
       if (prev) {
         const previous = build(prev);
         const lookup = new Map(previous.metrics.map(m => [m.key, m]));
+        // Another judge is another yardstick: the reply outcomes are then left without an earlier number.
+        if (!sameJudges(s, previous)) {
+          for (const key of [...lookup.keys()]) if (key.startsWith("quality:reply:")) lookup.delete(key);
+          s.notes.push(`回复的结果不和上一段比：上一段${judgesText(previous)}，这一段${judgesText(s)}。`);
+        }
         for (const m of s.metrics) if (lookup.has(m.key) && m.key !== "knowledge:lessons" && m.key !== "knowledge:pages" && m.key !== "knowledge:read" && !m.key.startsWith("usage:week:")) m.previous = lookup.get(m.key)!.value;
       }
       return s;
@@ -660,7 +682,8 @@ export function insightBreakdown(app: App, viewer: string, input: Filters, metri
     try {
       const before = compute(app, viewer, { ...input, from: dayAdd(f.from, -f.days), to: dayAdd(f.from, -1), compare: false }).report;
       const p = before.sections.flatMap(s => s.metrics).find(x => x.key === metricKey);
-      if (p) previous = p.value;
+      const judged = (sections: Section[]) => sections.find(s => s.id === "quality");
+      if (p && (!metricKey.startsWith("quality:reply:") || sameJudges(judged(cached.report.sections), judged(before.sections)))) previous = p.value;
     } catch { /* the period before may fall outside what can be counted */ }
   }
   return {
