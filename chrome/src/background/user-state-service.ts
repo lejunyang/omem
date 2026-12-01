@@ -230,9 +230,9 @@ async function configureProfile(raw: UserStateSettings, profiles: UserStateProfi
     const before = keepControls(base.keep);
     const after = keepControls(settings.keep);
     profile.keep = settings.keep ?? undefined;
-    profile.controls = {
-      cookie: !old || before.cookie !== after.cookie ? after.cookie : base.controls.cookie,
-      webStorage: !old || before.webStorage !== after.webStorage ? after.webStorage : base.controls.webStorage,
+    profile.controls = !old && settings.keep ? after : {
+      cookie: before.cookie !== after.cookie ? after.cookie : base.controls.cookie,
+      webStorage: before.webStorage !== after.webStorage ? after.webStorage : base.controls.webStorage,
     };
   }
   await saveProfiles(upsert(profiles, Object.hasOwn(settings, "keep") ? restrictUserStateProfile(profile) : profile));
