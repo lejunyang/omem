@@ -13,6 +13,7 @@ import WikiCoverage from "../components/WikiCoverage.vue";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import type { NavNode } from "../lib/wikiTree";
 import Markdown from "../components/Markdown.vue";
+import PersonProfile from "../components/PersonProfile.vue";
 import { fmtTime, openCitation, relTime, state, toast } from "../store";
 
 type PageSummary = { slug: string; title: string; summary: string; kind: string; updatedAt: string; staleSources: number };
@@ -49,6 +50,8 @@ const stalePageList = ref<StalePage[]>([]);
 const upkeep = ref<Upkeep | null>(null);
 const page = ref<PageData | null>(null);
 const notFound = ref(false);
+/** A person card (`personal` → `people/…`, written by work-state): its shared profile goes under it. */
+const personCard = computed(() => space.value === "personal" && !!page.value?.slug.startsWith("people/") && page.value.slug.split("/").length === 2);
 const toc = ref<{ id: string; text: string; level: number }[]>([]);
 const filter = ref("");
 const runs = ref<Run[]>([]);
@@ -493,6 +496,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           </div>
         </div>
         <Markdown :source="page.body" :space="space" :existing-pages="slugs" @rendered="onRendered" />
+        <PersonProfile v-if="personCard" :key="page.slug" :slug="page.slug" />
         <footer v-if="page.context.backlinks.length" class="backlinks">
           <div class="section-title">链接到本页</div>
           <div class="row wrap">

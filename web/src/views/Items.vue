@@ -10,6 +10,7 @@ import UiDateTime from "../components/UiDateTime.vue";
 import UiSegmented from "../components/UiSegmented.vue";
 import UiSelect from "../components/UiSelect.vue";
 import ItemMaterials, { type Material } from "../components/ItemMaterials.vue";
+import FindingList from "../components/FindingList.vue";
 import ItemPlaces, { type Place, type ItemRun } from "../components/ItemPlaces.vue";
 import ItemFlow from "../components/ItemFlow.vue";
 import ItemObjects from "../components/ItemObjects.vue";
@@ -79,6 +80,9 @@ async function loadDetail() {
   if (seq === detailSeq && id === itemId.value) designs.value = list?.designs ?? [];
 }
 const designs = ref<DesignSummary[]>([]);
+/** How many 整理结果 the opened item has (its section shows only when there are some). */
+const findingCount = ref(0);
+watch(itemId, () => (findingCount.value = 0));
 const startingDesign = ref(false);
 /**
  * What the opened item lets this person do (`can` from GET /api/items/:id): edit its content and
@@ -417,6 +421,11 @@ async function addNote() {
         <PluginSlots at="item.panel" :item-id="detail.item.id" :space="detail.item.spaceId" />
         <ItemPlaces :places="detail.places ?? []" :runs="detail.runs ?? []" />
         <ItemMaterials :item-id="detail.item.id" :materials="detail.materials ?? []" :readonly="!canEdit" @changed="loadDetail" />
+        <!-- What 整理 read in the chats about this item (docs/v2/source-findings.md), newest first; only once there is some. -->
+        <section v-show="findingCount" class="item-findings" aria-labelledby="item-findings-title">
+          <div id="item-findings-title" class="section-title">整理结果</div>
+          <FindingList :key="detail.item.id" :item="detail.item.id" :hide-item="detail.item.id" empty="整理还没有把群里的消息关联到这件事。" @count="(n) => (findingCount = n)" />
+        </section>
         <div class="designs">
           <div class="section-title row">方案<span class="spacer" /><button v-if="canEdit" class="btn ghost sm" @click="startingDesign = true"><Icon name="plus" :size="13" />跟进一份技术方案</button></div>
           <DesignRow v-for="d in designs" :key="d.id" :design="d" />
@@ -850,6 +859,14 @@ async function addNote() {
 .refs {
   display: grid;
   gap: 6px;
+}
+.item-findings {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.item-findings .section-title {
+  margin-bottom: 4px;
 }
 .designs {
   display: grid;
