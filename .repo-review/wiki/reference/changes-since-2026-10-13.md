@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 凭据插件可以声明几处申请链接（2026-12-01）
+
+- **现象**：同一个命令行工具，不同的报错把权限申请链接放在不同字段（一种在 `details` 的链接列表里，另一种在 HTTP 响应体里）。`outcomes.applyUrl` 只能写一个位置，另一种报错认出了“没权限”，提醒里却没有链接。
+- **改动**：`outcomes.applyUrl` 可以写成数组（最多 8 个），`classifyFailure` 按顺序取第一个是 http(s) 链接的值。写一个字符串的旧声明照旧。`credential-registry.ts`、`credential-outcome.ts`、插件 SDK 的 `CredentialCommand` 类型、`docs/v2/credentials.md`。
+- **测试**：`test/credential-outcome.test.ts`。
+
 ## 运行记录里借用登录的命令不再显示成选项的值（2026-12-01）
 
 - **现象**：成员的只读命令用自己或本人的登录运行时，运行记录写“使用某某自己的字节云账号运行 bytedcli cn user”：`--site cn --as user --json merchant-rpc …` 里的选项名去掉了，值留了下来。
