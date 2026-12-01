@@ -1,5 +1,6 @@
 import type { App } from "../core/app.ts";
 import { requireReadableItem } from "../items/store.ts";
+import { messagePerson } from "./turn-others.ts";
 import { mayJoinTurn } from "./steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../core/users.ts";
 import { HttpError, now, RUN_TITLE_MAX, truncate } from "../core/util.ts";
@@ -7,11 +8,11 @@ import { all, one, run } from "../core/db.ts";
 import { injectionScore } from "../sources/guard.ts";
 import type { CommandTask } from "./ai-command.ts";
 import { reviewReply, runCommand } from "./commands.ts";
-import { createRun, queuedInLane, updateQueuedRun } from "./runs.ts";
+import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "./runs.ts";
 import { larkBy, userBy } from "../core/run-trigger.ts";
 import { overDailyLimit } from "./assistants.ts";
 import { moveHome, runOfLarkMessage } from "./home.ts";
-import { addMessage, createThread, findThread, resolveThread, updateThread, type Thread, type ThreadAddress } from "./threads.ts";
+import { addMessage, createThread, findThread, resolveThread, updateThread, type Thread, type ThreadAddress, type ThreadMessage } from "./threads.ts";
 
 /**
  * Every message from the owner, whatever the channel, enters here:
@@ -37,6 +38,8 @@ export type Inbound = Partial<ThreadAddress> & {
   /** Sender in the originating bot's app, resolved by the Feishu adapter. */
   larkSenderId?: string;
   topicRootId?: string;
+  /** A group message addressed to this bot, not an unattended rule/watch trigger. */
+  addressedToBot?: boolean;
   /** The message this one replies to / quotes (Feishu 引用回复): sender, readable text and optional origin link. */
   quote?: { messageId?: string; sender?: string; text?: string; origin?: string };
   /** Wait this long for more messages before starting (defaults to sessions.mergeMs for chats, 0 for web). */
@@ -201,6 +204,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   if (inb.externalMessageId) meta.externalId = inb.externalMessageId;
   if ((inb.channel === "lark" || inb.channel?.startsWith("lark:")) && inb.externalMessageId) {
     meta.larkInThread = !!inb.topicId;
+    if (inb.topicId) meta.topicId = inb.topicId;
     if (inb.larkSenderId) meta.larkSenderId = inb.larkSenderId;
   }
   if (inb.topicRootId) meta.topicRootId = inb.topicRootId;
@@ -212,39 +216,89 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   // The owner replying to a message of some work carries that work on here (agents/home.ts).
   if (inb.quote?.messageId && userId === OWNER && !inb.speaker && !inb.asker) followQuoted(app, inb.quote.messageId, thread.id, inb.externalMessageId);
   const mergeMs = inb.mergeMs ?? (inb.conversationId || !inb.channel || inb.channel === "web" || inb.channel === "cli" ? 0 : app.config.sessions.mergeMs);
-  const notBefore = new Date(Date.now() + mergeMs).toISOString();
-
-  const waiting = queuedInLane(app, thread.id, "ask");
-  // Bursts merge into a waiting turn of the same sender, or of someone whose access the sender's covers
-  // (steer.ts mayJoinTurn): the turn keeps its own user's permissions.
-  if (waiting && !turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait && mayJoinTurn(app, (waiting.input.userId as string | undefined) ?? OWNER, userId, [{ meta }], waiting.input.messageIds ?? [waiting.input.messageId])) {
-    const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
-    // A fixed window (a watched chat's batch) is never pushed back, only brought forward.
-    const due = inb.fixedWindow ? app.db.prepare("select not_before from runs where id = ?").get(waiting.id) as { not_before: string | null } | undefined : undefined;
-    const later = !!due?.not_before && due.not_before <= notBefore;
-    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, ...(inb.fromAsk ? { fromAsk: true } : {}) }, notBefore: mergeMs && !later ? notBefore : undefined, title: truncate(`${waiting.title} / ${text.replace(/\s+/g, " ")}`, RUN_TITLE_MAX) })) {
-      app.db.prepare("update messages set run_id = ? where id = ?").run(waiting.id, messageId);
-      steerSoon(app, thread.id);
-      return { thread, messageId, runId: waiting.id, merged: true, reply: null, started };
+  const trigger = { via: "chat" as const, by: inb.asker ? larkBy(inb.askerId ?? null, inb.asker) : inb.speaker ? larkBy(null, inb.speaker) : userBy(app, userId), where: thread.channel === "web" ? "网页" : thread.title || thread.channel };
+  const messages = [{ id: messageId, text, meta }];
+  const opts = { userId, trigger, mergeMs, fixedWindow: inb.fixedWindow };
+  if (!inb.speaker && !inb.fromAsk && !inb.meta && !freshTask && !turnAi && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
+    const { frontWork } = await import("./front-desk.ts");
+    const work = frontWork(app, thread, inb, messagePerson(messages));
+    if (work.length) {
+      const over = overDailyLimit(app, thread.channel);
+      if (over) return { thread, messageId, runId: null, merged: false, reply: over, started };
+      const front = queueTurn(app, thread, messages, { ...opts, workingRunIds: work.map(r => r.id) });
+      return { thread, messageId, runId: front!.runId, merged: false, reply: null, started };
     }
   }
-  // An assistant with a daily limit (agents/assistants.ts): past it the sender is told, nothing runs.
-  const over = overDailyLimit(app, thread.channel);
-  if (over) return { thread, messageId, runId: null, merged: false, reply: over, started };
-  const run = createRun(app, {
-    kind: "ask",
-    spaceId: turnSpaceFor(app, userId, thread.spaceId),
-    title: truncate(text.replace(/\s+/g, " "), RUN_TITLE_MAX),
-    input: { conversationId: thread.id, messageIds: [messageId], ...(turnAi ? { turnAi } : {}), ...(commandNotes?.length ? { commandNotes } : {}), ...(thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...(inb.fromAsk ? { fromAsk: true } : {}), ...(userId === OWNER ? {} : { userId }), ...((inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId ? { continueCodeAskId: (inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId } : {}) },
-    lane: thread.id,
-    userId,
-    notBefore: mergeMs ? notBefore : null,
-    // A colleague asking in the owner's group, or the speaker of a watched chat, is the one behind it; else the sender.
-    trigger: { via: "chat", by: inb.asker ? larkBy(inb.askerId ?? null, inb.asker) : inb.speaker ? larkBy(null, inb.speaker) : userBy(app, userId), where: thread.channel === "web" ? "网页" : thread.title || thread.channel },
+  const queued = queueTurn(app, thread, messages, {
+    ...opts, checkLimit: true, input: {
+      ...(turnAi ? { turnAi } : {}), ...(commandNotes?.length ? { commandNotes } : {}),
+      ...(inb.fromAsk ? { fromAsk: true } : {}),
+      ...((inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId ? { continueCodeAskId: (inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId } : {}),
+    },
   });
-  app.db.prepare("update messages set run_id = ? where id = ?").run(run.id, messageId);
+  if (!queued) return { thread, messageId, runId: null, merged: false, reply: overDailyLimit(app, thread.channel), started };
   steerSoon(app, thread.id);
-  return { thread, messageId, runId: run.id, merged: false, reply: null, started };
+  return { thread, messageId, ...queued, reply: null, started };
+}
+
+// Past the median (111 s) and before p75 (283 s), let someone already waiting get a separate reply.
+export const FRONT_AFTER_MS = 3 * 60_000;
+export const frontLane = (conversationId: string) => `front:${conversationId}`;
+
+export function workingTurn(app: App, conversationId: string) {
+  const row = one<{ id: string }>(app.db, `select id from runs where lane = ? and kind = 'ask' and status = 'running'
+    and json_extract(input, '$.itemStepApproval') is null and json_extract(input, '$.turnAi') is null limit 1`, conversationId);
+  const work = row && getRun(app, row.id);
+  return work && !stopRequested(work.id) && !work.output.replacedBy ? work : undefined;
+}
+
+/** Queue already saved messages. Front handoffs reuse this without going through commands or intake again. */
+export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage, "id" | "text" | "meta">[], opts: {
+  userId: string; trigger: Run["trigger"]; mergeMs?: number; fixedWindow?: boolean; input?: Record<string, unknown>;
+  workingRunIds?: string[]; checkLimit?: boolean; handedFromFront?: boolean;
+}) {
+  const { userId, trigger, mergeMs = 0, input = {}, workingRunIds } = opts;
+  const workingRunId = workingRunIds?.[0];
+  const kind = workingRunId ? "front" : "ask";
+  const lane = workingRunId ? frontLane(thread.id) : thread.id;
+  const notBefore = new Date(Date.now() + mergeMs).toISOString();
+  const title = (prefix: string) => truncate(prefix + messages.map(m => m.text.replace(/\s+/g, " ")).join(" / "), RUN_TITLE_MAX);
+  const ids = messages.map(m => m.id);
+  const bind = (runId: string) => {
+    run(app.db, "update messages set run_id = ? where conversation_id = ? and id in (select value from json_each(?))", runId, thread.id, JSON.stringify(ids));
+    app.emit({ type: "conversation", conversationId: thread.id });
+  };
+  const waiting = queuedInLane(app, lane, kind);
+  // A front burst uses the same reader and target throughout. An ask keeps its original user's permissions.
+  const waitingUser = waiting ? (waiting.input.userId as string | undefined) ?? runUser(app, waiting.id) : OWNER;
+  const fromFront = input.passedOn || opts.handedFromFront;
+  // A transfer is authorized for exactly the messages from its front run. Never mix it with direct input.
+  const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn;
+  if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
+    && JSON.stringify(waiting.input.workingRunIds ?? [waiting.input.workingRunId]) === JSON.stringify(workingRunIds)
+    : !input.turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
+      && !(fromFront && (waiting.input.handoff || waiting.input.coordinate || waiting.input.wake)) && compatibleTransfer
+      && mayJoinTurn(app, waitingUser, userId, messages, waiting.input.messageIds ?? [waiting.input.messageId]))) {
+    const due = opts.fixedWindow && one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id);
+    const later = !!due && !!due.not_before && due.not_before <= notBefore;
+    const previous = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
+    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...new Set([...previous, ...ids])],
+      ...(input.fromAsk ? { fromAsk: true } : {}), ...(input.recoverReply ? { recoverReply: true } : {}) },
+      notBefore: mergeMs && !later ? notBefore : undefined, title: title(waiting.title + " / ") })) {
+      bind(waiting.id);
+      return { runId: waiting.id, merged: true };
+    }
+  }
+  // The daily limit has always allowed joining an existing ask, but not starting a new run.
+  if (opts.checkLimit && overDailyLimit(app, thread.channel)) return null;
+  const queued = createRun(app, {
+    kind, lane, userId, trigger, spaceId: turnSpaceFor(app, userId, thread.spaceId), title: title(""),
+    input: { conversationId: thread.id, messageIds: ids, ...(userId === OWNER ? {} : { userId }),
+      ...(workingRunId ? { workingRunId, workingRunIds, frontPerson: messagePerson(messages) } : thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...input },
+    notBefore: mergeMs ? notBefore : null,
+  });
+  bind(queued.id);
+  return { runId: queued.id, merged: false };
 }
 
 function followQuoted(app: App, quoted: string, conversationId: string, anchor: string | undefined) {
@@ -261,6 +315,12 @@ function followQuoted(app: App, quoted: string, conversationId: string, anchor: 
 /** A turn already running in this conversation gets the new words now when its agent can take them. */
 function steerSoon(app: App, threadId: string) {
   void import("./sessions.ts").then((m) => m.steerLiveTurn(app, threadId)).catch((e) => console.warn("[omem] 补充消息交给进行中的一轮失败：", (e as Error).message));
+}
+
+/** The original external message to quote when an answer is posted outside its channel waiter. */
+export function replyAddress(messages: Pick<ThreadMessage, "meta">[]) {
+  const m = messages.find(m => typeof m.meta.externalId === "string");
+  return m ? { larkReplyTo: String(m.meta.externalId), larkInThread: !!m.meta.larkInThread } : {};
 }
 
 // ---- delivering to threads -------------------------------------------------

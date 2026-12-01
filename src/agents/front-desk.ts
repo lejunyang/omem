@@ -1,0 +1,277 @@
+import type { App } from "../core/app.ts";
+import { all, one } from "../core/db.ts";
+import { relatedSpaces } from "../core/spaces.ts";
+import { OWNER, scopeFor, turnSpaceFor } from "../core/users.ts";
+import { HttpError, truncate } from "../core/util.ts";
+import { guestSpaces, emptyGuestSpace } from "../channels/lark-guest.ts";
+import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
+import { findRule } from "../rules/store.ts";
+import { workInConversation } from "./agent-work.ts";
+import { FRONT_AFTER_MS, flushRecoveredReplies, queueTurn, retryChannelReply, replyAddress, workingTurn, type Inbound } from "./inbox.ts";
+import { interimProgress, liveProgress, messagesById, seesProgress, workTreeText } from "./live-progress.ts";
+import { longTaskInThread } from "./long-tasks.ts";
+import { runForest, type Reader } from "./progress-runs.ts";
+import { quickRoleAI } from "./quick-role-ai.ts";
+import { cancelRun, getRun, isStopping, runUser, setRunOutput, stopRequested, type Run, type RunContext } from "./runs.ts";
+import { runRole } from "./runner.ts";
+import { renderMessages, steerLiveTurn, threadActor } from "./sessions.ts";
+import { addMessage, getThread, guestSender, type Thread } from "./threads.ts";
+import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
+
+// A cold reply should take seconds, not leave someone behind a second long prompt.
+const FRONT_BUDGET_MS = 45_000;
+// Keep the cold prompt small enough for the cheap tier; older detail yields to the current turn.
+const SNAPSHOT_CHARS = 6000;
+// A week includes recent unfinished follow-ups without revisiting the whole conversation.
+const RELATED_DAYS_MS = 7 * 86400_000;
+// Include only a few other roots inline; their full trees remain readable by id.
+const RELATED_SHOWN = 3;
+
+const triggersOf = (r: Run) => (r.input.triggers as RuleTrigger[] | undefined) ?? [];
+// Same scope as run-scope.ts: a whole-chat operation overlaps any of its topics.
+const sameTopic = (a?: string | null, b?: string | null) => !a || !b || a === b;
+const active = (r: Run) => r.status === "running" && !stopRequested(r.id) && !r.output.replacedBy;
+
+export function frontWork(app: App, thread: Thread, inb: Inbound, person: string) {
+  const ask = workingTurn(app, thread.id);
+  const ruleRuns = inb.addressedToBot && inb.isGroup && inb.chatId && (inb.channel === "lark" || inb.channel?.startsWith("lark:"))
+    ? all<{ id: string }>(app.db, `select id from runs where kind='agent' and status='running' and lane like 'rule:%'
+        and substr(lane,-length(?))=? and json_type(input,'$.rule')='object' order by rowid`, `:${inb.chatId}`, `:${inb.chatId}`)
+      .map(r => getRun(app, r.id)).filter(r => active(r) && (!triggersOf(r).length || triggersOf(r).some(t => sameTopic(t.topicId, inb.topicId))))
+    : [];
+  const old = ask?.startedAt && Date.now() - Date.parse(ask.startedAt) >= FRONT_AFTER_MS;
+  return [...(ask && (ruleRuns.length || old || !isTurnAuthor(person, turnPerson(app, ask))) ? [ask] : []), ...ruleRuns];
+}
+
+function otherWork(app: App, threadId: string, workingRunId: string, reader: Reader, ownPerson?: string) {
+  const mine = (id: string) => !ownPerson || turnPerson(app, getRun(app, id)) === ownPerson;
+  const roots = all<{ id: string }>(app.db, "select id from runs where lane=? and kind='ask' and id!=? and created_at>=? order by created_at desc",
+    threadId, workingRunId, new Date(Date.now() - RELATED_DAYS_MS).toISOString()).filter(r => mine(r.id));
+  const lines: string[] = [];
+  const work = workInConversation(app, threadId, { includeRoot: true });
+  if (work && work.askRunId !== workingRunId && mine(work.askRunId) && seesProgress(app, work.askRunId, reader)) {
+    const status = work.awaitingUser ? "等本人" : work.rounds.some(r => r.status === "queued") ? "进行中" : "最近一轮已结束";
+    lines.push(`工作会话（运行 ${work.askRunId}）：${truncate(work.title, 150)} · ${status}`);
+  }
+  const task = longTaskInThread(app, threadId);
+  if (task && !ownPerson?.startsWith("guest:") && !["ended", "done"].includes(task.status) && (reader.user === task.userId || reader.user === OWNER) && (!reader.spaces || reader.spaces.includes(task.spaceId))) {
+    const latest = one<{ id: string }>(app.db, "select id from runs where kind='supervise' and lane=? order by created_at desc limit 1", `supervisor:${task.id}`)?.id;
+    const status = { draft: "等确认", active: "进行中", paused: "暂停", done: "已完成", ended: "已结束" }[task.status];
+    lines.push(`长任务 ${task.id}${latest && seesProgress(app, latest, reader) ? `（运行 ${latest}）` : ""}：${truncate(task.goal, 150)} · ${status}`);
+  }
+  if (!roots.length) return lines.join("\n\n");
+  try {
+    const forest = runForest(app, roots.map(r => r.id), reader);
+    const active = new Set<string>();
+    for (const node of forest.nodes.values()) {
+      if (node.status !== "running" && node.status !== "queued") continue;
+      // Continued coding runs are connected by continueFrom even if there is no parent_id edge.
+      const parents = [node.parent, node.first];
+      while (parents.length) {
+        const id = parents.pop();
+        if (!id || active.has(id)) continue;
+        const parent = forest.nodes.get(id);
+        if (!parent) continue;
+        active.add(id);
+        parents.push(parent.parent, parent.first);
+      }
+    }
+    for (const { id } of roots.filter(r => active.has(r.id)).slice(0, RELATED_SHOWN)) {
+      lines.push(`较早一轮 ${id}：${truncate(forest.nodes.get(id)!.title, 100)}\n${truncate(workTreeText(app, id, reader), 500)}`);
+    }
+  } catch (e) {
+    if (!(e instanceof HttpError && e.status === 413)) throw e;
+    const visible = roots.filter(r => seesProgress(app, r.id, reader)).slice(0, RELATED_SHOWN);
+    lines.push(`会话此前派出的工作过多，请按运行细看：${visible.map(r => r.id).join("、")}`);
+  }
+  return lines.join("\n\n");
+}
+
+function publicWork(app: App, working: Run) {
+  // Read only states and counts, never titles, ids or results, for runs the sender cannot inspect.
+  const states = all<{ status: string }>(app.db, "select status from agent_work_tasks where work_id=? order by seq",
+    typeof working.output.boardId === "string" ? working.output.boardId : working.id);
+  const children = states.length ? states : all<{ status: string }>(app.db, `with recursive tree(id) as (
+    values(?) union select r.id from tree join runs r on r.parent_id=tree.id
+    union select r.id from tree cross join runs r indexed by runs_continue_from on json_extract(r.input,'$.continueFrom')=+tree.id
+  ) select status from tree join runs using(id) where tree.id!=?`, working.id, working.id);
+  const counts = new Map<string, number>();
+  for (const { status } of children) counts.set(status, (counts.get(status) ?? 0) + 1);
+  return children.length ? `${children.length} 块（${[...counts].map(([state, count]) => `${state} ${count} 块`).join("、")}）` : "";
+}
+
+export function workSnapshot(app: App, threadId: string, working: Run, reader: Reader, person = reader.user, limit = SNAPSHOT_CHARS) {
+  const thread = getThread(app, threadId);
+  const rule = working.input.rule as { id: string; name?: string; merge?: boolean; mergeReply?: string } | undefined;
+  const full = isTurnAuthor(person, turnPerson(app, working));
+  const at = working.startedAt;
+  const ai = full && working.ai && [working.ai.profile, working.ai.model, working.ai.effort].filter(Boolean).join(" · ");
+  const words = (ids: unknown) => messagesById(app, threadId, ids).filter(m => m.role === "user").slice(-6).reverse()
+    .map(m => `- msg:${m.id} ${truncate(m.text, 300)}`).join("\n");
+  const [chat, topic] = (thread.key ?? "").split("#");
+  const events = rule ? triggersOf(working).filter(t => full || t.messageId && sameTopic(t.topicId, topic)).slice(-6).map(t => {
+    const summary = full ? t.summary : t.publicSummary ?? one<{ content: string }>(app.db, "select content from lark_messages where message_id=? and chat_id=?", t.messageId, chat)?.content;
+    return summary ? `- ${truncate(summary, 300)}` : "";
+  }).filter(Boolean).join("\n") : "";
+  const initial = rule ? events : words(working.input.messageIds ?? [working.input.messageId]);
+  const joined = words(working.output.steered);
+  const tree = (full && workTreeText(app, working.id, reader)) || publicWork(app, working);
+  const other = otherWork(app, threadId, working.id, reader, !full || person.startsWith("guest:") ? person : undefined);
+  const progress = (full && liveProgress(app, working, reader, threadId)) || interimProgress(app, working.id, threadId);
+  const describ = rule && full && (findRule(app, rule.id)?.description ?? rule.name);
+  const policy = !isTurnAuthor(person, turnPerson(app, working)) ? ` · 别人的补充：${othersForTurn(app, working)} · 你不能停止这轮` : "";
+  const noMerge = rule && (rule.merge === false || rule.mergeReply === "separate" || working.input.firstLook);
+  return truncate([
+    `## ${rule ? "正在处理的规则运行" : "正在处理的对话轮"}（${working.id}）\n${at ? `已用 ${Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 1000))} 秒` : "开始时间未记录"}${full && at ? ` · 开始：${at}` : ""}${ai ? ` · AI：${ai}` : ""}${policy}${noMerge ? " · 规则不接收追加事件" : ""}`,
+    describ && `规则说明：${truncate(describ, 450)}`,
+    initial && `${rule ? "触发事件摘要" : "用户原话"}：\n${truncate(initial, 850)}`,
+    joined && `已并入的消息：\n${truncate(joined, 450)}`,
+    tree && `### 派出的工作\n${truncate(tree, 1350)}`,
+    progress && `### 工作轮的进展\n${progress}`,
+    other && `## 会话里其他还没结束的工作\n${other}`,
+  ].filter(Boolean).join("\n\n"), limit);
+}
+
+// Targets and message ids are bound to this invocation, never supplied by the agent.
+export function frontToolRun(ctx: { app: App; runId: string | null; userId?: string; role?: string }) {
+  if (ctx.role !== "front-desk" || !ctx.runId || runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只有前台轮能用这个工具");
+  const front = getRun(ctx.app, ctx.runId);
+  if (front.kind !== "front" || front.status !== "running" || stopRequested(front.id)) throw new HttpError(409, "这次前台轮已不在运行");
+  return front;
+}
+
+export function frontInput(app: App, front: Run) {
+  const thread = getThread(app, String(front.input.conversationId));
+  const userId = runUser(app, front.id);
+  const messages = messagesById(app, thread.id, front.input.messageIds);
+  if (!messages.length) throw new HttpError(404, "前台轮的消息已不存在");
+  const person = messagePerson(messages);
+  const ids = (front.input.workingRunIds as string[] | undefined) ?? [String(front.input.workingRunId)];
+  return { thread, userId, person, messages, work: ids.map(id => getRun(app, id)) };
+}
+
+function selectedWork(work: Run[], id?: string) {
+  return id ? work.find(r => r.id === id) : work.length === 1 ? work[0] : undefined;
+}
+export const openingSeparate = new Set<string>();
+const chooseWork = "请用 run_id 指定快照里的一个工作轮。";
+
+export async function passToTurn(app: App, front: Run, id?: string): Promise<string> {
+  const { thread, userId, person, messages, work } = frontInput(app, front);
+  const out = getRun(app, front.id).output;
+  if (out.handedTo || openingSeparate.has(front.id)) return "这几条消息已经另行交给主助手。";
+  const working = selectedWork(work, id ?? out.passedTarget as string | undefined);
+  if (!working) return chooseWork;
+  const isRule = working.kind === "agent";
+  if (!out.passedTo) {
+    const own = isTurnAuthor(person, turnPerson(app, working));
+    const mode = own ? null : othersForTurn(app, working);
+    if (mode === "separate") return "这位发起人的设置不接收别人的补充；请当场答，或为另一件事另开会话。";
+    let next: string;
+    if (isRule) {
+      const triggers = messages.map(m => ({ messageId: typeof m.meta.externalId === "string" ? m.meta.externalId : null,
+        senderId: typeof m.meta.larkSenderId === "string" ? m.meta.larkSenderId : undefined,
+        topicId: typeof m.meta.topicId === "string" ? m.meta.topicId : (thread.key ?? "").split("#")[1] ?? null, at: m.createdAt,
+        summary: `有人在群里 @ 机器人补充：${truncate(m.text, 450)}`, publicSummary: truncate(m.text, 450), material: `有人在群里 @ 机器人补充：\n${renderMessages([{ ...m, meta: { userId: m.meta.userId, asker: m.meta.asker } }], app)}`,
+        front: { messageId: m.id, targetRunId: working.id, sender: person, instruction: mode ? othersNote(app, working, person, mode, m.meta) : "这是本人直接给这条规则的指令，在规则允许的范围内照做。" },
+      }));
+      const queued = queueRuleSupplement(app, working, triggers);
+      if (!queued) return "这条规则不接收追加事件；请当场答，或把另一件事交给主助手。";
+      next = queued;
+    } else {
+      next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, input: { passedOn: { frontRunId: front.id, targetRunId: working.id } } })!.runId;
+    }
+    setRunOutput(app, front.id, { passedTo: next, passedTarget: working.id });
+    if (!isRule && active(working)) await steerLiveTurn(app, thread.id).catch(e => console.warn(`[omem] 前台转交 ${front.id}：${(e as Error).message}`));
+  } else if (out.passedTarget && out.passedTarget !== working.id) return "这几条消息已经转交给另一个工作轮。";
+  const taken = one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.frontHandled')=?", messages[0].id, working.id);
+  if (taken) return "正在处理的那一轮已接到这几条消息。";
+  if (active(getRun(app, working.id))) return "已转给正在处理的那一轮，等它接走；没接到的话会另起一轮处理。";
+  return "工作轮已结束，已把这几条消息排成后续一轮。";
+}
+
+export function stopWorkingTurn(app: App, front: Run, reason: string, id?: string) {
+  const { person, work } = frontInput(app, front);
+  const previous = getRun(app, front.id).output.stoppedTurn;
+  if (previous) return String(previous);
+  const working = selectedWork(work, id);
+  if (!working) return chooseWork;
+  if (!isTurnAuthor(person, turnPerson(app, working))) return working.kind === "agent" ? "只有本人可以停止规则的运行。" : "只有这轮的发起人或本人可以停止它。";
+  if (!active(working)) return "那一轮已结束，不用再停。";
+  cancelRun(app, working.id);
+  const text = `已要求停止工作轮 ${working.id}。已派出的任务不受影响。`;
+  setRunOutput(app, front.id, { stoppedTurn: text, stopReason: reason });
+  return text;
+}
+
+export function handToAssistant(app: App, front: Run, ended = false) {
+  const { thread, userId, messages } = frontInput(app, front);
+  const out = getRun(app, front.id).output;
+  if (out.handedTo || openingSeparate.has(front.id) || out.passedTo) return "这几条消息已经交出去了。";
+  if (!ended && workingTurn(app, thread.id)) return "本会话还有工作轮在运行；另一件事请用 start_separate 另开会话。";
+  const next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, handedFromFront: true, input: { ...(front.input.recoverReply ? { recoverReply: true } : {}) } })!;
+  setRunOutput(app, front.id, { handedTo: next.runId });
+  return "已交给本会话的主助手，渠道会直接等它的回答。";
+}
+
+export async function runFrontDesk(ctx: RunContext) {
+  const { app, run: front } = ctx;
+  const { thread, userId, person, messages, work } = frontInput(app, front);
+  const ids = messages.map(m => m.id);
+  const workingRunId = work[0].id;
+  const current = work.filter(active);
+  const outcome = () => getRun(app, front.id).output;
+  const out = outcome();
+  if (!current.length && !out.handedTo && !out.passedTo && !out.stoppedTurn) handToAssistant(app, front, true);
+  let answer = typeof out.stoppedTurn === "string" ? out.stoppedTurn : "";
+  if (out.passedTo) answer ||= await passToTurn(app, front);
+  if (!answer && !outcome().handedTo && current.length) {
+    const guestSenderId = guestSender(messages);
+    const guestTurn = guestSenderId !== undefined;
+    const guestAllowed = guestTurn ? guestSpaces(app, thread.spaceId) : undefined;
+    const spaceId = guestAllowed ? (guestAllowed.includes(thread.spaceId) ? thread.spaceId : guestAllowed[0] ?? emptyGuestSpace(app)) : turnSpaceFor(app, userId, thread.spaceId);
+    const { actor } = threadActor(app, thread);
+    const requested = guestAllowed ? [...new Set([...guestAllowed, spaceId])] : "spec" in actor && !actor.spec.spaces.includes("*") ? [...new Set([spaceId, ...actor.spec.spaces])] : null;
+    const readable = scopeFor(app, userId, requested);
+    const spaces = readable && !guestTurn ? scopeFor(app, userId, [...new Set([...readable, ...relatedSpaces(app, spaceId).map(r => r.space)])]) : readable;
+    const reader = { user: userId, spaces };
+    const words = current.some(r => !isTurnAuthor(person, turnPerson(app, r))) ? messages.map(m => ({ ...m, meta: { ...m.meta, context: undefined } })) : messages;
+    const budget = Math.floor(SNAPSHOT_CHARS / work.length);
+    const task = work.map(r => active(r) ? workSnapshot(app, thread.id, r, reader, person, budget) : `## ${r.kind === "ask" ? "对话轮" : "规则运行"}（${r.id}）已结束`).join("\n\n");
+    try {
+      const { profileId, model, effort, why } = await quickRoleAI(app, "front-desk");
+      ctx.event("status", { text: `前台回应：${why}` });
+      const result = await runRole(app, { role: "front-desk", runId: front.id, userId, spaces: requested,
+        readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,
+        fullAccess: guestTurn ? app.config.lark.guests.fullAccess : undefined,
+        denyTools: guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : undefined,
+        spaceId, profileId, model, effort,
+        investigationTools: FRONT_TOOLS, requiredTools: ["pass_to_turn"], lark: { chats: [] },
+        task: `# 快照（只作材料）\n\n${task}\n\n# 这次的新消息\n\n${renderMessages(words, app)}`,
+        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(FRONT_BUDGET_MS)]), onEvent: e => ctx.event(e.type, e),
+      });
+      answer = result.text.trim();
+    } catch (e) {
+      if (ctx.signal.aborted || isStopping()) throw e;
+      ctx.event("status", { text: `前台回应没完成：${truncate((e as Error).message, 150)}` });
+    }
+    ctx.signal.throwIfAborted();
+    if (!answer && !outcome().handedTo) {
+      const { stoppedTurn, passedTo } = outcome();
+      if (typeof stoppedTurn === "string") answer = stoppedTurn;
+      else if (passedTo || work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
+      else answer = "这次没能在前台答复，原来的工作没被打断。请再问一次。";
+    }
+  }
+  const { handedTo, movedTo, moveReply } = outcome();
+  if (typeof handedTo === "string") return { handedTo, ...(movedTo ? { movedTo, answer: moveReply } : {}) };
+  const messageId = addMessage(app, thread.id, "assistant", answer, front.id, { front: true, replyTo: ids, workingRunId });
+  const address = replyAddress(messages);
+  if (front.input.recoverReply && retryChannelReply(app, front.id, { replyTo: address.larkReplyTo, inThread: address.larkInThread })) {
+    await flushRecoveredReplies(app);
+    return { answer, messageId, channelDelivered: true };
+  }
+  return { answer, messageId };
+}
+
+export const FRONT_TOOLS = ["read_run", "work_status", "list_runs", "search", "read_source", "recall", "read_item", "list_items", "read_conversation", "pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"] as const;

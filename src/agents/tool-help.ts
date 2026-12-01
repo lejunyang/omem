@@ -15,7 +15,7 @@ export const CORE_TOOLS = new Set([
   "list_spaces", "search", "scan", "read_source", "source_outline", "find_symbol", "list_pages", "read_page", "write_page",
   "recall", "remember", "supersede", "list_items", "read_item", "upsert_item", "notify",
   "list_conversations", "read_conversation", "list_skills", "read_skill",
-  "ask_user", "wait_answer", "suggest_next", "show", "lark_send",
+  "ask_user", "wait_answer", "suggest_next", "say", "show", "lark_send",
   "list_sources", "write_file", "list_runs", "read_run", "wake", "cancel_wake",
 ]);
 /** What a background role exists to hand in: always its own tool, and only for that role. */
@@ -27,13 +27,15 @@ export const CORE_TOOLS = new Set([
  */
 export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task"];
 
-/** Local conversation work. These tools require run_agent and are never lent to workers. */
+/** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
 
 export const ROLE_TOOLS = ["name_work_branch", "claim_commits", "note_item_change", "submit_item_step", "describe_source", "classify_source", "propose_archive_rule", "review_notes", "review_memories", "settle_items", "submit_plan", "submit_review", "submit_change_points", "review_task", "code_workspace", "rule_review", "propose_knowledge_mapping", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "attach_artifact", "report_tests", "submit_brief", "submit_design", "reply_to_asker", "submit_page_check", "submit_level_check", "settle_wiki_question", "meeting_suggest", "submit_playbook", "review_reply_outcomes", "submit_line_state", "propose_lines", "meeting_outcomes", "read_flow_object", "submit_flow_reconcile", "update_situation", "escalate_situation", "mark_situation", "read_situation_review", "propose_situation", "sync_assigned_item", "first_look_outcome", "mention_result"];
 for (const t of ROLE_TOOLS) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("supervise_report", "record_follow_trial");
 CORE_TOOLS.add("supervise_report");
+ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant");
+for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");
 CORE_TOOLS.add("sync_branch");
 /**
@@ -63,11 +65,12 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_level_check", "settle_wiki_question", "answer_wiki_question"] },
   { id: "supervise", capability: "items.edit", label: "长任务跟进", doc: "supervise", tools: ["start_long_task", "message_supervisor", "long_task_status", "supervise_report", "record_follow_trial"] },
   { id: "delegate", capability: "owner", label: "交给别的 Agent 与查看运行", doc: "agents", tools: ["list_agents", "run_agent", ...WORK_BOARD_TOOLS, "ask_agent", "list_ai_backends", "propose_ai_policy", "switch_run_ai", "list_runs", "read_run", "take_over_run", "revise_reply_outcome", "review_reply_outcomes"] },
+  { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"] },
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "mock", capability: "sources.view", label: "浏览器 Mock 集与站点归属", doc: "mock", tools: ["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch"] },
   { id: "remote", capability: "owner", label: "远程操作的录制", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule"] },
-  { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "show", "ui_page", "notify", "stay_quiet", "mention_result"] },
+  { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", "mention_result"] },
   { id: "wake", capability: "owner", label: "唤醒、规则与在跟的问题", doc: "owner", tools: ["wake", "cancel_wake", "track_problem", "list_rules", "save_rule", "report_rule_failure", "act_as", "save_situation", "start_situation", "update_situation", "escalate_situation", "mark_situation", "propose_situation", "propose_probe", "first_look_outcome"] },
   { id: "coding", capability: "code.delegate", label: "编码交办与跟进", doc: "code", tools: ["propose_repo_lesson", "delegate_code", "review_branch", "share_review", "continue_code_run", "revise_finding", "stop_code_run", "resplit_change_points", "retry_code_progress", "apply_code_run", "settle_code_task"] },
   { id: "improve", capability: "code.delegate", label: "改进循环：度量、留下或回退", doc: "code", tools: ["improve_start", "improve_round", "improve_status"] },

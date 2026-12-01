@@ -2,7 +2,7 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 ## 助手帮着认、存和切登录态；值不出浏览器（2026-12-01）
@@ -17,6 +17,60 @@ updated: 2026-12-01
 - **位置**：`chrome/src/shared/user-state-profiles.ts`、`user-state-settings.ts`、`user-state-identity.ts`、`chrome/src/background/user-state-service.ts`、`user-state-inspect.ts`、`login-state-task.ts`、`chrome/src/inject/browser-fetch.ts`、`src/remote/browser-login-contract.ts`、`browser-login-tools.ts`、`src/core/json-path.ts`、`skills/omem/references/browser.md`、`docs/v2/browser-extension.md` 第九节。
 - **测试**：`chrome` 单元测试（键名清单、`keep` 的存切和清空、探针只取一个字段、各出口不含值）与 `user-state-login.e2e.test.ts` 的 `assistant` 场景（看键名 → 保存设定 → 存 A → 换 B → 切回 → 探针读到 A）；omem 侧 `test/browser-bridge-login.test.ts` 用假扩展覆盖能力检查、提议的批准与拒绝、存切的在场/规则判定和审计。
 
+## 盯住文字遮盖后再限长（2026-12-02）
+
+- **发送**：登记基线和变化前后文字先遮盖，再用 `clipWatchText` 截到 8000 字符。短密钥值遮盖后扩长也能登记和补发。
+- **比对**：本地原文、指纹和待发变化保留原样；仅密钥值变化仍上报，相同原文不重复报。
+- **从这里读起**：`chrome/src/background/watch-omem.ts`、`chrome/src/shared/watch-text.ts`；回归用例在 `chrome/src/background/watch-omem.test.ts`。
+
+## 盯住文字只在上报边界遮盖（2026-12-01）
+
+- **上报**：登记基线、变化前后文字和旧任务补登记复用 `shared/page-redaction.ts`；遮盖地址密钥、Bearer 和敏感键值，完整 JSON 的凭据值也遮盖。
+- **比对**：本地基线、指纹和待发记录保留原文。仅密钥值变化也能检测到，发送副本遮盖，恢复补发不改变本地比较口径。
+- **从这里读起**：`chrome/src/background/watch-omem.ts`、`watch-checks.ts`、`chrome/src/shared/page-redaction.ts`；测试 `watch-omem.test.ts`、`watch-service.test.ts` 与 `chrome/e2e/watch.e2e.test.ts`。隐私政策的 Watch 行和未遮盖说明同步。
+
+
+## 选择内容随附的来源地址先遮盖（2026-12-01）
+
+- **发送**：选择发给 omem 的 `pageUrl`、记录里的来源地址和当前浏览器上下文地址统一经 `redactUrl`；移除用户名密码、遮盖密钥查询，保留路径和业务参数。选择的元素内容保持原样。
+- **出处**：omem 沿用遮盖后的地址存来源元数据与链接；测试核对路径仍可定位原页面。
+- **从这里读起**：`chrome/src/sidepanel/use-clip-send.ts`、`chrome/src/shared/pick-clip.ts`；测试 `use-clip-send.test.ts`、`omem-send.test.ts`、`chrome/e2e/omem-send.e2e.test.ts`。隐私政策的生效日期保留，发送说明与 Changes 同步。
+
+
+## 只读 Mock 集当前用户的进行中对话（2026-12-01）
+
+- **接口**：`GET /api/mocks/:id/conversation` 返回当前对话、最近 50 条有界正文和最多 100 条本段待处理提议。无集时用 `/api/mocks/conversation?conversationId=`，id 来自 assist；无对话返回 null 和空数组。
+- **隔离**：与 assist 同档权限；查用户、个人空间、渠道与进行中状态，集另查空间读权限；提议在 SQL 中按空间过滤。内部记录、唤醒和过程消息不返回。
+- **当前对话**：创建与读取共用同一个认法，fresh 后读新对话。新消息保存原话供读取，历史消息沿用存量正文。消息在 SQL 截短，提议补 `(conversation_id,status,id)` 索引，迁移只追加。
+- **从这里读起**：`src/mocks/conversation.ts`、`assist.ts`、`proposals.ts`、`src/auth/routes.ts`；测试 `test/mocks-conversation.test.ts`。
+
+
+## 页面上下文的盯住项带登记定位（2026-12-01）
+
+- **接口**：`GET` / `POST /api/browser/context` 的 watches 项新增原样登记的 `locator`，沿用登记的字段上限和已有 `url`；只读查询不改变登记或检查状态。
+- **接线**：扩展共享 `ContextWatch` 和解析保留定位，界面可展示 CSS、角色、名称和标题；旧版未返回时省略。
+- **从这里读起**：`src/search/browser-context.ts`、`browser-context-query.ts`、`chrome/src/shared/page-context.ts`；测试 `test/browser-watches.test.ts` 与扩展 `page-context.test.ts`。
+
+
+## Mock 助手沿用当前浏览器上下文（2026-12-01）
+
+- **行为**：`POST /api/mocks/assist` 接受 `browser` id；本人的在线浏览器传入消息 `meta.browser`，工具默认选它。未知或成员传入的 id 忽略，响应 `browserIgnored` 说明。
+- **标签页**：浏览器上下文允许不带标签页号，助手先列这台浏览器的标签页再选；显式工具参数仍可换浏览器。
+- **从这里读起**：`src/mocks/assist.ts`、`src/remote/browser-tools.ts`；测试 `test/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts`。
+
+
+
+## 长对话不干等：中途消息、前台回应、别人的补充三档（2026-12-02）
+
+- **背景**：常驻服务器 14 天里 23% 的对话轮超过 5 分钟、9% 超过 10 分钟；进行中再发的消息只被并入，飞书上回一个表情，要等这一轮结束才有回复；`dispatch_work` 几乎没被用过。
+- **中途消息**（`src/agents/say.ts`）：工具 `say`（`CORE_TOOLS`、分组 `ask`）只在有人等的对话轮里可用，消息行 `run_id` 为空、`meta = { interim: true, runId, replyTo }`，每轮最多 8 条、间隔 20 秒。按 `run_id` 或 `meta.runId` 取“这一轮回答”的地方（渠道重试、回答效果、会话摘要、网页的“已回答”判断）都排除 `meta.interim`。满 4 分钟没出声、之后每 10 分钟，宿主提醒一次（`sayNudgeDue`，每分钟的运行检查即时注入，或附在下一次工具结果后，以 `output.sayNudgedAt` 去重）。
+- **前台回应**（`src/agents/front-desk.ts`、`inbox.ts` 的 `frontWork`）：新运行类型 `front`，lane `front:<会话>`，角色 `front-desk`。发起人和本人的消息在工作轮满 3 分钟（`FRONT_AFTER_MS`）后走前台，之前照旧直接并入；别的成员和获准直接问主助手的同事的消息不看时间，一律先走前台。主会话的 lane 和 Agent 进程不动。前台的工具：`pass_to_turn`（转交，复用并入路径；没被接走就另起一轮并主动投递）、`stop_turn`、`start_separate`（`front-separate.ts`：飞书开普通话题，已在话题里则在群主线新开并留指路；网页和 CLI 新会话；`output.movedTo`）、`hand_to_assistant`。工作轮在前台开始前已结束时不调模型，直接排一轮（`output.handedTo`），渠道跟着它等。
+- **看得到什么**（`live-progress.ts`）：发起人和本人看到计划、工具标题、中途消息和整棵任务树（含子任务再派出的）；别人只看到原话、公开进展和分头工作的状态。
+- **别人的补充**（`turn-others.ts`）：`sessions.others` 为 `follow`（默认）/ `material` / `separate`，成员的个人选择存在 `users.settings.sessionOthers`，接口 `GET/PUT /api/me/sessions/settings`。转交给工作轮时附一段说明：谁说的、按哪一档、对方看不到哪些空间。`follow` 下发起人没要求过的写操作先用 `say` 向发起人确认。
+- **规则的运行**（`rules/actions.ts` 的 `queueRuleSupplement`）：群里有规则的 Agent 运行在办事时，`@` 机器人的消息先走前台；转交给规则运行时作为追加事件并入（`RuleTrigger.front`），规则设了不合并的不接收。
+- **并行的条件**：`roles/assistant.md` 新增“要查很久的时候”一节，`dispatch_work` / `run_agent` 的描述开头写任务形状；没有把 `dispatch_work` 加进 `CORE_TOOLS`。
+- **网页**：对话页显示“中途说的”和“前台回应”，中途消息不让进行中的一轮显示成已结束；设置 → 代你回复 新增“别人补充进行中的会话”，账号页新增成员自己的选择；演示数据加了一个进行中的长轮次（`ask-long-turn`）。
+- **没验的**：真实模型上助手主动说进展的时机、前台判断相关性的准确度、飞书开话题的真机表现。
 
 ## 附按钮前后的文字算同一段回答；`suggest_next` 写明先写正文、调用后不再补话（2026-12-01）
 

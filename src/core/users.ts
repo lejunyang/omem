@@ -25,6 +25,7 @@ export type UserStatus = "active" | "pending";
  * off unless they turn it on: granting “群聊消息 / 单聊消息” only lets the assistant read them when asked.
  */
 export type UserSettings = {
+  sessionOthers?: import("./config.ts").SessionOthers | null;
   loginAny?: boolean; featuresOff?: Record<string, string[]>;
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };

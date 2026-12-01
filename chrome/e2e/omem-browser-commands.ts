@@ -9,6 +9,7 @@ import type { BrowserCommand } from "vitest/node";
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY } from "../src/shared/connections";
 import { connectViaAdmin } from "./admin-browser-commands";
 import { clearPickRecords } from "./pick-browser-commands";
+import type { ClipRequest } from "../src/shared/omem-client.ts";
 
 // 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在扩展管理页连接它（真实确认页点「允许」），
 // 记一条元素，存为原件、再问 omem，回到 omem 的接口核对内容。需要先构建 omem 的网页（web/dist）。
@@ -21,6 +22,9 @@ export interface OmemSendScenarioResult {
   imageSourceKind: string;
   askText: string;
   conversationLink: boolean;
+  sentClips: ClipRequest[];
+  sourcePageUrl: string;
+  sourcePageReachable: boolean;
 }
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -134,8 +138,8 @@ export async function connectSidepanel(context: BrowserContext, side: Page, exte
 }
 
 /** 在测试页上用「元素」选中 #submit 记下一条（记下的内容有 expected 条为止）。 */
-async function pickSubmit(side: Page, page: Page, origin: string, expected: number): Promise<void> {
-  const fixture = `${origin}/e2e/pick-fixture.html`;
+async function pickSubmit(side: Page, page: Page, origin: string, expected: number, query = ""): Promise<void> {
+  const fixture = `${origin}/e2e/pick-fixture.html${query}`;
   await page.goto(fixture);
   const tabId = await side.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id ?? -1, fixture);
   await side.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
@@ -154,12 +158,17 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
   const extensionId = new URL(worker.url()).host;
   const side = await context.newPage();
   const page = await context.newPage();
+  const sentClips: ClipRequest[] = [];
   try {
     // 1. 连接：管理页添加本机连接，确认页点「允许」，再回到侧边栏。
     const userName = await connectSidepanel(context, side, extensionId, omem.url);
+    await side.route(`${omem.url}/api/clips`, async (route) => {
+      sentClips.push(route.request().postDataJSON() as ClipRequest);
+      await route.continue();
+    });
 
     // 2. 在页面上记一条元素
-    await pickSubmit(side, page, origin, 1);
+    await pickSubmit(side, page, origin, 1, "?token=fixture-token&order=42#/details?secret=fixture-route");
 
     // 3. 写描述、引用，存为原件
     await side.bringToFront();
@@ -171,7 +180,11 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
     await side.locator(".send-result.is-done").waitFor({ timeout: 20_000 });
     const sourceLink = (await side.locator(".send-result a").getAttribute("href")) ?? "";
     const sourceId = decodeURIComponent(sourceLink.split("/sources/")[1] ?? "");
-    const source = (await (await fetch(`${omem.url}/api/sources/${encodeURIComponent(sourceId)}`)).json()) as { source?: { title: string }; title?: string; text?: string; lines?: string[] };
+    const source = (await (await fetch(`${omem.url}/api/sources/${encodeURIComponent(sourceId)}`)).json()) as {
+      source?: { title: string; meta?: { pageUrl?: string } }; title?: string; text?: string; lines?: string[]
+    };
+    const sourcePageUrl = source.source?.meta?.pageUrl ?? "";
+    const sourcePageReachable = !!sourcePageUrl && (await fetch(sourcePageUrl)).ok;
     const sourceText = source.text ?? (source.lines ?? []).join("\n");
     const imageId = /src:([\w-]+)/.exec(sourceText)?.[1] ?? "";
     const image = (await (await fetch(`${omem.url}/api/sources/${encodeURIComponent(imageId)}`)).json()) as { source?: { kind: string }; kind?: string };
@@ -191,7 +204,8 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
       sourceTitle: source.source?.title ?? source.title ?? "",
       imageSourceKind: image.source?.kind ?? image.kind ?? "",
       askText: conversation.messages.find((message) => message.role === "user")?.text ?? "",
-      conversationLink: askLink.includes(`${omem.url}/#/ask/`)
+      conversationLink: askLink.includes(`${omem.url}/#/ask/`),
+      sentClips, sourcePageUrl, sourcePageReachable
     };
   } catch (error) {
     // 失败时留一张侧栏截图，并带上发送结果的文字，方便看是连接、截图还是发送出了问题。

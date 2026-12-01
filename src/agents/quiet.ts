@@ -14,6 +14,7 @@ export function mayStayQuiet(app: App, run: Run): boolean {
   const collect = (run.input as { metricCollect?: unknown; listenAssist?: unknown }).metricCollect ?? (run.input as { listenAssist?: unknown }).listenAssist;
   if (run.kind === "agent") return !!(input.wake || input.rule || input.silent || input.meeting || input.mention || collect);
   if (run.kind === "ask") {
+    if (run.input.passedOn) return false;
     // Tasks handed back for the assistant to settle: the owner needs to hear only what is left for them.
     if (input.handoff?.kind === "code-tasks" || input.handoff?.kind === "design") return true;
     // A round's result the host already put before the owner on its own card: the turn may have nothing to add.
@@ -25,7 +26,7 @@ export function mayStayQuiet(app: App, run: Run): boolean {
     return msgs.length > 0 && msgs.every((m) => !!m.meta.wake || typeof m.meta.speaker === "string");
   }
   // People's turns elsewhere: a guest's question, the owner's private-chat command, an outside agent.
-  return !["guest", "lark-command", "peer-agent"].includes(run.kind);
+  return !["front", "guest", "lark-command", "peer-agent"].includes(run.kind);
 }
 
 /** Why the run chose to say nothing (stay_quiet), or null when it did not. */

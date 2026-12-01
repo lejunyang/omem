@@ -75,7 +75,8 @@ import { ask, conversationMessages, scheduleIngest, scheduleSpaceSync, stalePage
 import { createMcpServer } from "../agents/mcp-server.ts";
 import { listAgentProfiles, loadRole, profileFor, resolveRunProfile } from "../agents/runner.ts";
 import type { RoleName } from "../core/config.ts";
-import { addRunEvent, cancelRun, countRuns, createRun, getRun, listRuns, reviewRounds, runAis, queueReason, runEvents, runUser } from "../agents/runs.ts";
+import { frontLane, workingTurn } from "../agents/inbox.ts";
+import { addRunEvent, cancelRun, countRuns, runsInLane, createRun, getRun, listRuns, reviewRounds, runAis, queueReason, runEvents, runUser } from "../agents/runs.ts";
 import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, toolContextForToken, toolList } from "../agents/tools.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
@@ -266,6 +267,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     revokeShare(app, (req.params as { id: string }).id, who(req));
     return { ok: true };
   });
+  server.get("/api/me/sessions/settings", async req => (await import("../agents/turn-others.ts")).sessionOthersSettings(app, who(req)));
+  server.put("/api/me/sessions/settings", async req => (await import("../agents/turn-others.ts")).saveSessionOthers(app, who(req), req.body));
+
   server.get("/api/me", async (req) => {
     const u = getUser(app, who(req));
     // What the page may offer: global permissions, and the spaces this person writes or manages.
@@ -1490,7 +1494,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const c = one<{ user_id: string }>(app.db, "select * from conversations where id = ?", id);
     if (!c || (who(req) !== OWNER && c.user_id !== who(req))) throw new HttpError(404, "对话不存在");
-    return { conversation: c, messages: conversationMessages(app, id) };
+    const turn = workingTurn(app, id);
+    const working = turn?.startedAt && canReadRun(app, who(req), turn.id) ? { runId: turn.id, startedAt: turn.startedAt } : null;
+    const front = runsInLane(app, frontLane(id)).filter(r => r.kind === "front" && canReadRun(app, who(req), r.id))
+      .map(r => ({ runId: r.id, startedAt: r.startedAt, status: r.status }));
+    return { conversation: c, messages: conversationMessages(app, id), working, front };
   });
   server.delete("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
@@ -4454,7 +4462,7 @@ function runContext(app: App, r: ReturnType<typeof getRun>, userId: string) {
   const own = (r.input as { itemId?: string }).itemId;
   const itemIds = [...new Set([...(own ? [own] : []), ...itemsOfRun(app, root).map((i) => i.id), ...itemsOfRun(app, r.id).map((i) => i.id)])];
   // An ask turn's title is the start of its messages: the page shows them whole.
-  const messageIds = conv && r.kind === "ask" ? ((r.input as { messageIds?: unknown }).messageIds as string[] | undefined) ?? [] : [];
+  const messageIds = conv && (r.kind === "ask" || r.kind === "front") ? ((r.input as { messageIds?: unknown }).messageIds as string[] | undefined) ?? [] : [];
   const question = messageIds.length
     ? all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and role = 'user' and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, conv!.id, ...messageIds).map((m) => m.text).join("\n\n")
     : "";

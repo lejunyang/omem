@@ -261,9 +261,9 @@ function stretchText(app: App, rows: OutcomeRow[], n: number, at: number): strin
     for (const m of all<{ role: string; text: string; meta: string; created_at: string; run_id: string | null }>(app.db,
       "select role, text, meta, created_at, run_id from messages where conversation_id = ? and created_at > ? and created_at <= ? and json_extract(meta, '$.command') is null order by created_at limit 400",
       conv, new Date(start).toISOString(), new Date(end).toISOString())) {
-      const meta = json<{ speaker?: unknown; userId?: unknown; wake?: unknown }>(m.meta, {});
+      const meta = json<{ speaker?: unknown; userId?: unknown; wake?: unknown; interim?: boolean }>(m.meta, {});
       if (meta.wake) continue;
-      if (m.role === "assistant") { if (!m.run_id || !ids.has(m.run_id)) add(m.created_at, "助手（这一段不判的消息）：", m.text, 240); continue; }
+      if (m.role === "assistant") { if (!m.run_id || !ids.has(m.run_id)) add(m.created_at, meta.interim === true ? "助手（中途消息，不判）：" : "助手（这一段不判的消息）：", m.text, 240); continue; }
       if (m.role === "user") add(m.created_at, `${turnSpeaker(app, meta).name}：`, m.text, 500);
     }
   }
