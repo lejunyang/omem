@@ -144,7 +144,10 @@ function withinAllowedSites(allowed: string[], settings: LoginSettings) {
   return allowed.some(site => hostMatches(site, url.hostname)) && loginOriginMatches(settings.sites, settings.identity.url);
 }
 
-/** 等本人点确认；超时就把这条撤掉，免得卡片一直挂着却被当没提过。 */
+/**
+ * 等本人点确认。这条提问有自己的处理入口（只记审计），不会被工具审批那一套接手，
+ * 等回答的人只能自己看状态，所以每隔不到一秒看一次数据库；超时就撤掉，免得卡片一直挂着却被当没提过。
+ */
 async function waitApproval(ctx: ToolContext, askId: string, deadline: number) {
   while (Date.now() < deadline) {
     const ask = getAsk(ctx.app, askId);

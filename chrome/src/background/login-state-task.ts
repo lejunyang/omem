@@ -21,23 +21,24 @@ export async function executeLoginStateTask(task: BrowserTask, control: TaskCont
   if (task.tabId === undefined || !Number.isInteger(task.tabId)) throw new Error("登录态任务没有指定标签页");
   const tab = await chrome.tabs.get(task.tabId).catch(() => undefined);
   if (!tab?.url) throw new Error("标签页已关闭");
-  if (task.args.origin !== new URL(tab.url).origin) throw new Error("标签页已不在任务指定的站点");
+  // 保存设定不落在这个页面上，只要求标签页还在名单里；存和切要求还是任务指定的站点。
+  if (action !== "configure" && task.args.origin !== new URL(tab.url).origin) throw new Error("标签页已不在任务指定的站点");
   const sites = await loadAssistantSites(chrome.storage.local);
   if (!matchesAnyHost(sites, tab.url)) throw new Error("站点不在允许助手使用的名单里");
-  if (action !== "inspect" && action !== "configure") await judgeLoginState(task, control, bridge, tab.url, action);
+  if (action !== "inspect" && action !== "configure") await judgeLoginState(task, control, bridge, tab.url, tab.title, action);
   const result = await executeUserStateTask(task.args, task.tabId);
   return { ok: true, result: result as Record<string, unknown> };
 }
 
 /** 和页面写请求同一套：判定、写一条记录、等批准、批准后按原摘要重判。 */
-async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: Bridge, url: string, action: string): Promise<void> {
+async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: Bridge, url: string, title: string | undefined, action: string): Promise<void> {
   const c = bridge.client.config();
   if (!c) throw new Error("问不到 omem，登录态没有切换");
   const host = new URL(url).host;
   await awaitBridgeJudgment({
     browserId: c.identity.id, taskId: task.taskId, runId: task.runId,
     method: "POST", url: `omem-extension://${host}/login-state/${action}`,
-    body: JSON.stringify(loginStateSummary(action, task.args)), page: { url, title: (await chrome.tabs.get(task.tabId!))?.title?.slice(0, 500) },
+    body: JSON.stringify(loginStateSummary(action, task.args)), page: { url, ...(title && { title: title.slice(0, 500) }) },
   }, task.expiresAt, {
     judge: value => c.request<BridgeJudgment>(BRIDGE_PATH + "/judge", { body: value, signal: control.signal,
       timeoutMs: Math.max(1, Math.min(7000, task.expiresAt - Date.now())) }),
