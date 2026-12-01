@@ -2821,6 +2821,12 @@ export const migrations: readonly string[] = [
      at text not null,
      unique(eval_run_id, case_id, a, b)
    );`,
+  // Who read each answer in the sweep (agents/outcome-review.ts): "backend · model" as the run reported it.
+  // Labels are compared within one judge (reply-outcomes.ts `judgeOf`); earlier sweeps are filled in from
+  // the reading they left, or from the task they put the answer in.
+  `alter table reply_outcomes add column swept_by text;
+   update reply_outcomes set swept_by = coalesce(case when checked_pick = 'sweep' then checked_by end, (select t."by" from reply_tasks t where t.id = reply_outcomes.task_id))
+     where swept_at is not null;`,
 ];
 
 export type Db = DatabaseSync;

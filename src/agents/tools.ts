@@ -51,6 +51,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { upkeepRoles } from "../core/config.ts";
 import { nameIds, notify } from "../core/notify.ts";
@@ -2270,7 +2271,8 @@ def({
     if (ctx.role !== "outcome-reviewer") throw new HttpError(403, "只有 outcome-reviewer 能交回扫的结论");
     if (!ctx.runId) throw new HttpError(400, "review_reply_outcomes 只在回扫回答的运行里用");
     const { submitTasks } = await import("./outcome-review.ts");
-    const by = [ctx.agentProfile, ctx.model].filter(Boolean).join(" · ") || "outcome-reviewer";
+    // The model under the name it answers as: an endpoint ID would not say who judged.
+    const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || "outcome-reviewer";
     return submitTasks(ctx.app, ctx.runId, by, a.tasks);
   },
 });
