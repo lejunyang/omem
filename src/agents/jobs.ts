@@ -210,8 +210,16 @@ async function runAsk(ctx: RunContext) {
   try {
     r = await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id));
   } catch (e) {
+    // A restart cut it off: it continues after the restart, nothing to say.
+    const { graceForInterrupt, isStopping } = await import("./runs.ts");
+    await graceForInterrupt(e, ctx.signal);
+    if (ctx.signal.aborted || isStopping()) throw e;
     // Nobody waits on a coordination turn: say it stopped, where the owner follows the work.
-    if (coordinate && !ctx.signal.aborted) await deliverCoordination(ctx, coordinate, `协调这一轮时出错，工作停在这里：${(e as Error).message}\n\n回复这条话题可以让我接着做。`, { failed: true }).catch(() => {});
+    if (coordinate) await deliverCoordination(ctx, coordinate, `协调这一轮时出错，工作停在这里：${(e as Error).message}\n\n回复这条话题可以让我接着做。`, { failed: true }).catch(() => {});
+    // Nor on a turn started by an answered card or a handed-back result: the answer would have been posted, so is the failure.
+    else if (handedOff || ctx.run.input.fromAsk)
+      await deliverToThread(ctx.app, input.conversationId, `这一轮没做完就停了：${truncate((e as Error).message.split("\n")[0], 300)}\n\n回复“重试”或接着说，我从这里继续。`, { runId: ctx.run.id, replyTo: ids, failed: true })
+        .catch((err: Error) => console.warn(`[omem] 运行 ${ctx.run.id} 失败的消息没发出：${err.message}`));
     throw e;
   }
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
