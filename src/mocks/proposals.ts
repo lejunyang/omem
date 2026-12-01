@@ -126,6 +126,13 @@ export function listProposals(app: App, setId: string, after = "") {
   return all<Meta>(app.db, `select ${metaColumns} from mock_proposals where set_id=? and status='pending' and id>? order by id limit 100`, setId, after);
 }
 
+/** 只取这段对话的待处理概要，空间过滤在同一条索引查询里完成。 */
+export function listConversationProposals(app: App, conversationId: string, spaces: string[] | null, setId?: string) {
+  return all<Meta>(app.db, `select ${metaColumns} from mock_proposals where conversation_id=? and status='pending'
+    ${setId ? "and set_id=?" : ""} ${spaces ? "and space_id in (select value from json_each(?))" : ""}
+    order by id limit 100`, conversationId, ...(setId ? [setId] : []), ...(spaces ? [JSON.stringify(spaces)] : []));
+}
+
 function proposalRow(app: App, setId: string, pid: string) {
   const row = one<Meta & { space: string; changes: string; guards: string; result: string }>(app.db,
     `select ${metaColumns},space_id space,changes,guards,result from mock_proposals where id=? and set_id=?`, pid, setId);

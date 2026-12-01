@@ -68,6 +68,13 @@ export interface MockLocation {
   environment?: "dev" | "staging" | "prod";
 }
 
+/** omem 当前 Mock 对话的只读接口；本地集传 assist 返回的 conversationId。 */
+export interface MockConversation {
+  conversationId: string | null;
+  messages: Array<{ role: "user" | "assistant"; text: string; at: string; runId?: string }>;
+  proposals: MockProposal[];
+}
+
 export interface MockAssistInput {
   text: string;
   pageUrl: string;
