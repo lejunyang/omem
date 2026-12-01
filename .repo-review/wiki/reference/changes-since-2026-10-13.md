@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## Mock 助手沿用当前浏览器上下文（2026-12-01）
+
+- **行为**：`POST /api/mocks/assist` 接受 `browser` id；本人的在线浏览器传入消息 `meta.browser`，工具默认选它。未知或成员传入的 id 忽略，响应 `browserIgnored` 说明。
+- **标签页**：浏览器上下文允许不带标签页号，助手先列这台浏览器的标签页再选；显式工具参数仍可换浏览器。
+- **从这里读起**：`src/mocks/assist.ts`、`src/remote/browser-tools.ts`；测试 `test/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts`。
+
+
 
 ## 附按钮前后的文字算同一段回答；`suggest_next` 写明先写正文、调用后不再补话（2026-12-01）
 

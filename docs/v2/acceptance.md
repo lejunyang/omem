@@ -3225,6 +3225,17 @@ TraeX 与其他 ACP 的清理补验：
 
 `watch-service.test.ts` 另覆盖：上报变化记下事件 id、新变化清掉旧结果、`sync` 读回 `lastResult`、别处的任务只给当前连接、接手时读不到那一块报“重新选一块”、对还没接手的任务「重新选一块」就是用新定位接手。没验：真实 omem 的规则跑完发事件、两台真实浏览器之间接手。
 
+### Mock 助手的当前浏览器（2026-12-01）
+
+用 `test/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts` 验证，问答入口用桩，工具调用经假扩展通道。
+
+| 操作 | 预期 |
+| --- | --- |
+| 本人 assist 带已登记在线浏览器 id | 消息 `meta.browser` 带 id、已遮盖页面地址和标题；默认 `browser_tabs` 只读这台，显式参数可换浏览器 |
+| 只带浏览器，不给标签页 | 不猜标签页；读取前提示用 `browser_tabs` 选择 |
+| 未知 id，或成员带本人的 id | 正常返回对话和运行 id，另有 `browserIgnored`；不向运行传浏览器 |
+| id 非字符串或超过 128 字符 | 400，未创建材料或启动问答 |
+
 ### Mock：新对话、按对话认提议、状态名字和维度的登录态（2026-11-30）
 
 `node chrome/scripts/run-e2e.mjs e2e/mock-ui.e2e.test.ts e2e/panel-mock.e2e.test.ts`，侧边栏这条连真实 omem，假 ACP 在运行里按 `FAKE_MOCK_PROPOSE` 排好的参数调 `propose_mock_change`（提议带这段对话的 id）。

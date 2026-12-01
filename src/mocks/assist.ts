@@ -6,9 +6,10 @@ import { can } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { one, run, withinTx } from "../core/db.ts";
 import { getSpace } from "../core/spaces.ts";
-import { personalSpaceId } from "../core/users.ts";
+import { OWNER, personalSpaceId } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { redactBody, redactUrl } from "../remote/redact.ts";
+import { browserBridge, browserId } from "../remote/browser-bridge.ts";
 import { importText } from "../sources/import.ts";
 import { mockContentSchema } from "./schema.ts";
 import { resolveBrowserSite } from "./sites.ts";
@@ -20,6 +21,7 @@ const clueList = z.array(z.string().min(1).max(2048)).max(60);
 const assistBody = z.strictObject({
   setId: z.string().min(1).max(100).optional(),
   fresh: z.boolean().optional(),
+  browser: browserId.optional(),
   space: z.string().min(1).max(100).optional(),
   pageUrl: address, pageTitle: z.string().max(500).optional(),
   sceneId: mockContentSchema.shape.scenes.element.shape.id.optional(),
@@ -102,7 +104,10 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
       `采样原件：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
     ].join("\n");
     const conversationId = assistConversation(app, user, set, input.fresh ?? false);
-    const { runId } = await ask(app, { userId: user, conversationId, text });
-    return { conversationId, runId };
+    // 通道只登记本人的浏览器；成员不能借同名 id 使用本人的登录。
+    const browser = input.browser && user === OWNER && browserBridge(app).list().some(b => b.browserId === input.browser)
+      ? { id: input.browser, url: pageUrl, title: input.pageTitle ?? "" } : undefined;
+    const { runId } = await ask(app, { userId: user, conversationId, text, ...(browser && { meta: { browser } }) });
+    return { conversationId, runId, ...(input.browser && !browser && { browserIgnored: "浏览器未连接或不属于当前用户，已忽略" }) };
   });
 }
