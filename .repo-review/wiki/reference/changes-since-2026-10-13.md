@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 浏览器判定的无效地址返回 400（2026-12-02）
+
+- **参数错误**：判定 schema 先确认 URL 能解析，再检查 http(s) 或 omem-extension 协议。非法地址按入参错误返回 400。
+- **入口**：`src/remote/browser-bridge-gate.ts`；HTTP 回归在 `test/browser-bridge-login.test.ts`，合法登录态操作地址和协议限制保持原约定。
+
+
 ## 登录态身份探针可试未保存的草稿（2026-12-02）
 
 - **消息**：`omem-user-state:identity` 增加可选 `identity`，带了用草稿，不带用档案；取值和已存探针共用同源、站点名单、GET 和字段路径校验，不写档案。
