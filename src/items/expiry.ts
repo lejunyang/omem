@@ -1,8 +1,11 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { now, truncate, localStamp } from "../core/util.ts";
+import { accessibleSpaces } from "../core/users.ts";
+import { json, now, truncate, localStamp } from "../core/util.ts";
+import { chatOfLines, FINDING_KIND_LABELS, parseLineRef, refsVisible, type FindingKind, type LineRef } from "../sources/findings.ts";
+import { ingestReadRanges } from "../sources/store.ts";
 import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "./store.ts";
-import { lineLike } from "./tree.ts";
+import { descendantIds, lineLike } from "./tree.ts";
 
 /**
  * Items close themselves, so the owner never has to tick off what they already handled, and is never
@@ -17,9 +20,11 @@ import { lineLike } from "./tree.ts";
  *   has something coming is kept with the evidence for it; one worth keeping but not now is put aside
  *   (`snoozed`, 以后再说: no reminders, a much longer period, LATER_DAYS); the rest expire as scheduled.
  *   Nothing of this goes on a card: what expired is on the items page.
- * - Handled elsewhere: when the owner said something in the item's source chat afterwards,
- *   or reacted to the message, the item-keeper role reads that and closes it as done with the
- *   reason (a DONE reaction closes it without a model). Each piece of evidence is judged once.
+ * - Handled elsewhere: when 整理 found the owner replying, a result or a decision about it
+ *   (owner_reply / result / decision findings), when the owner said something afterwards in its
+ *   source chat that no 整理 read, or reacted to the message, the item-keeper role reads that and
+ *   closes it as done with the reason (a DONE reaction closes it without a model). Each piece of
+ *   evidence is judged once.
  *   What the assistant follows by itself (candidates, items/auto.ts) is looked at the same way.
  * - Items already past their deadline when this arrived (the backlog) wait for the owner to
  *   look at the preview and apply it once, rather than vanishing on the first sweep.
@@ -150,18 +155,48 @@ export function markExpiryReviewed(app: App, itemId: string, runId?: string) {
   run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,'[]','agent',?)", itemId, now(), REVIEWED, "到期前看过一次", runId ?? null);
 }
 
+/**
+ * What 整理 recorded lately that bears on an item about to expire, each with its references: findings
+ * about it or an item under it, and findings tied to no item in its source chats (same topic when both
+ * have one) since its last progress. Background (`info`) is left out. Empty → the item-keeper reads the
+ * source as before.
+ */
+export function recentFindings(app: App, item: Item, since: string, limit = 5): { own: SettleFinding[]; chat: SettleFinding[] } {
+  const cols = "id, source_id, kind, item_id, summary, refs, created_at";
+  const own = all<FindingRow>(app.db,
+    `select ${cols} from source_findings where item_id in (select value from json_each(?)) and kind != 'info' and superseded_at is null and retracted = 0
+      order by created_at desc, id desc limit 50`, JSON.stringify(itemTree(app, item)));
+  const places = new Map<string, string | null>();
+  for (const r of lineRefs(item.sourceRefs)) {
+    const { chatId, threadId } = chatOfLines(app, r.sourceId, r.from, r.to);
+    if (chatId && !places.has(chatId)) places.set(chatId, threadId);
+  }
+  const chat: FindingRow[] = [];
+  for (const [chatId, threadId] of places)
+    for (const r of all<FindingRow & { thread_id: string | null }>(app.db,
+      `select ${cols}, thread_id from source_findings where chat_id = ? and item_id is null and kind != 'info' and superseded_at is null and retracted = 0 and created_at >= ?
+        order by created_at desc, id desc limit 50`, chatId, since))
+      if (!threadId || !r.thread_id || r.thread_id === threadId) chat.push(r);
+  const cache = new Map<string, boolean>();
+  const pick = (rows: FindingRow[]) => rows.filter((r) => refsVisible(app, item.userId, json<string[]>(r.refs, []), null, cache)).slice(0, limit).map((r) => toSettleFinding(app, r));
+  return { own: pick(own), chat: pick(chat) };
+}
+
 export function expiringTask(app: App, ds: DueItem[]) {
   const tz = app.config.timezone;
   return ds.map((d) => {
     const i = d.item;
     const auto = one<{ text: string }>(app.db, "select text from item_events where item_id = ? and kind = 'auto' order by id limit 1", i.id)?.text;
     const last = all<{ at: string; text: string; actor: string }>(app.db, "select at, text, actor from item_events where item_id = ? and kind not in ('reminded','reminder-failed',?) order by id desc limit 3", i.id, REVIEWED).reverse();
+    const found = recentFindings(app, i, d.lastActivity);
     return [
       `### ${i.id} [${i.kind}/${i.status}] ${i.title}`,
       `建于 ${localStamp(i.createdAt, tz)}；最后一次进展 ${localStamp(d.lastActivity, tz)}；${d.expiry.text}，${localStamp(d.expiry.at, tz)} 过期${i.waitingOn ? `；等待 ${i.waitingOn}` : ""}${i.sourceRefs.length ? `；来源 ${i.sourceRefs.slice(0, 4).join(" ")}` : ""}`,
       i.detail ? `详情：${truncate(i.detail, 300)}` : "",
       auto ? `助手自己建的：${truncate(auto.split("\n").slice(0, 2).join("；"), 300)}` : "",
       last.length ? `时间线最后几条：\n${last.map((e) => `- ${localStamp(e.at, tz).slice(5)}（${e.actor === "user" ? "本人" : "助手"}）${truncate(e.text.split("\n")[0], 160)}`).join("\n")}` : "",
+      found.own.length ? `这件事最近的整理结果（新的在前）：\n${found.own.map((f) => findingLine(f, i)).join("\n")}` : "",
+      found.chat.length ? `来源会话在最后一次进展之后的整理结果（没关联事项，看是不是这件事；新的在前）：\n${found.chat.map((f) => `- ${f.id} [${f.kind} ${FINDING_KIND_LABELS[f.kind] ?? ""}] ${truncate(f.summary, 200)} ${f.refs.slice(0, 3).join(" ")}`).join("\n")}` : "",
     ].filter(Boolean).join("\n");
   }).join("\n\n");
 }
@@ -175,14 +210,106 @@ export function keepItem(app: App, id: string, actor: "user" | "agent" = "user")
 
 // ------------------------------------------------------------ handled elsewhere
 
-export type Candidate = { item: Item; lines: { atMs: number; text: string; ref: string }[]; latestMs: number; reactions: string[] };
+/** 整理结果 (sources/findings.ts) that can say an item was dealt with. */
+const SETTLE_KINDS = ["owner_reply", "result", "decision"] as const;
+/** Owner lines a queued or running 整理 will read are waited for this long, then read as they are. */
+const INGEST_WAIT_MS = 12 * 3600_000;
+const MAX_FINDINGS = 8;
+const MAX_SEEN = 300;
+
+export type SettleFinding = { id: string; kind: FindingKind; summary: string; refs: string[]; itemId: string | null; itemTitle: string | null };
+export type OwnerLine = { atMs: number; text: string; ref: string };
+/**
+ * `findings`: the 整理结果 about it since the last look (the evidence, each citing its lines), `seen` the ids
+ * to remember as judged. `lines`: the owner's later lines no 整理 has read (its fallback), `latestMs` how
+ * far those have been looked at. `reactions`: the owner's emoji on the cited message.
+ */
+export type Candidate = { item: Item; lines: OwnerLine[]; latestMs: number; reactions: string[]; findings: SettleFinding[]; seen: string[]; more?: number };
 
 const isDoneReaction = (r: string) => /^(DONE|CHECKMARK|CHECK|已完成)$/i.test(r);
 
+type FindingRow = { id: string; source_id: string; kind: string; item_id: string | null; summary: string; refs: string; created_at: string };
+const lineRefs = (refs: string[]) => refs.map(parseLineRef).filter((r): r is LineRef => !!r);
+const overlaps = (a: LineRef, b: LineRef) => a.sourceId === b.sourceId && a.from <= b.to && a.to >= b.from;
+
+/** The item and everything under it, in the spaces its person may read (as flows/follow-places.ts treeOf). */
+const itemTree = (app: App, item: Item) => [item.id, ...descendantIds(app, item.id, accessibleSpaces(app, item.userId) ?? undefined)];
+
+function toSettleFinding(app: App, r: FindingRow): SettleFinding {
+  const title = r.item_id ? one<{ title: string }>(app.db, "select title from items where id = ?", r.item_id)?.title ?? null : null;
+  return { id: r.id, kind: r.kind as FindingKind, summary: r.summary, refs: json<string[]>(r.refs, []), itemId: r.item_id, itemTitle: title };
+}
+
 /**
- * Open items whose source chat shows the owner acting on them since the last look: later
- * lines in the same chat/topic, or reactions on the cited message (read through lark-cli,
- * at most once a day per item and `maxReactionChecks` per sweep). DONE closes right away.
+ * The current 整理结果 that may say this item was dealt with, not judged yet: those 整理 tied to it (or
+ * to an item under it), and those it tied to nothing that cite the owner's later lines in its source
+ * chat. One that only restates the lines the item came from is not evidence. Only what the item's
+ * person may see; newest last.
+ */
+function freshFindings(app: App, item: Item, ownerLines: OwnerLine[], seen: Set<string>): FindingRow[] {
+  const kinds = JSON.stringify(SETTLE_KINDS);
+  const rows = all<FindingRow>(app.db,
+    `select id, source_id, kind, item_id, summary, refs, created_at from source_findings
+      where item_id in (select value from json_each(?)) and kind in (select value from json_each(?)) and superseded_at is null and retracted = 0
+      order by created_at desc, id desc limit 100`, JSON.stringify(itemTree(app, item)), kinds);
+  const owner = lineRefs(ownerLines.map((l) => l.ref));
+  for (const source of new Set(owner.map((r) => r.sourceId)))
+    for (const r of all<FindingRow>(app.db,
+      `select id, source_id, kind, item_id, summary, refs, created_at from source_findings
+        where source_id = ? and item_id is null and kind in (select value from json_each(?)) and superseded_at is null and retracted = 0
+        order by created_at desc, id desc limit 100`, source, kinds))
+      if (lineRefs(json<string[]>(r.refs, [])).some((a) => owner.some((b) => overlaps(a, b)))) rows.push(r);
+  const origin = lineRefs(item.sourceRefs);
+  const cache = new Map<string, boolean>();
+  const out = new Map<string, FindingRow>();
+  for (const r of rows) {
+    if (seen.has(r.id) || out.has(r.id)) continue;
+    const refs = json<string[]>(r.refs, []);
+    const cited = lineRefs(refs);
+    if (cited.length && cited.every((a) => origin.some((b) => a.sourceId === b.sourceId && a.from >= b.from && a.to <= b.to))) continue;
+    if (!refsVisible(app, item.userId, refs, null, cache)) continue;
+    out.set(r.id, r);
+  }
+  return [...out.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+}
+
+/**
+ * Which of the owner's later lines no finished 整理 has read: those it did read speak through its
+ * findings. `waiting`: some are in a 整理 batch still queued or running (not for longer than
+ * INGEST_WAIT_MS), so the lines wait for it rather than being read twice.
+ */
+function unreadOwnerLines(app: App, lines: OwnerLine[]): { unread: OwnerLine[]; waiting: boolean } {
+  const ranges = new Map<string, [number, number][]>();
+  const pending = new Map<string, number | null>();
+  const unread: OwnerLine[] = [];
+  let waiting = false;
+  for (const l of lines) {
+    const ref = parseLineRef(l.ref);
+    if (!ref) { unread.push(l); continue; }
+    if (!ranges.has(ref.sourceId)) ranges.set(ref.sourceId, ingestReadRanges(app, ref.sourceId));
+    if (ranges.get(ref.sourceId)!.some(([a, b]) => a <= ref.from && ref.from <= b)) continue;
+    if (!pending.has(ref.sourceId)) {
+      // The earliest line a queued or running 整理 batch reads of this chat.
+      const starts = all<{ input: string }>(app.db,
+        "select input from runs where kind = 'ingest' and status in ('queued','running') and exists(select 1 from json_each(input, '$.sourceIds') where value = ?)", ref.sourceId)
+        .map((r) => json<{ sourceStarts?: Record<string, number> }>(r.input, {}).sourceStarts?.[ref.sourceId] ?? 1);
+      pending.set(ref.sourceId, starts.length ? Math.min(...starts) : null);
+    }
+    const start = pending.get(ref.sourceId);
+    if (start != null && ref.from >= start && Date.now() - l.atMs < INGEST_WAIT_MS) { waiting = true; continue; }
+    unread.push(l);
+  }
+  return { unread, waiting };
+}
+
+/**
+ * Open items that may have been dealt with since the last look, each with its evidence:
+ * - 整理结果 (owner_reply, result, decision) about it or an item under it, or about the owner's later
+ *   lines in its source chat; each is judged once (`item_checks.findings`).
+ * - The owner's later lines in the same chat/topic that no 整理 has read (the chat is only kept
+ *   searchable or ignored, its batch failed, the space does not digest), as before (`evidence_ms`).
+ * - Reactions on the cited message (read through lark-cli, at most once a day per item and
+ *   `maxReactionChecks` per sweep). DONE closes right away.
  */
 export async function handledCandidates(app: App, opts: { maxReactionChecks?: number; userId?: string } = {}): Promise<Candidate[]> {
   if (!app.config.items.infer) return [];
@@ -198,39 +325,61 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
     // A line is not closed by one reply in its chat: its lifecycle ends it (items/lifecycle.ts).
     if (lineLike(app, item)) continue;
     const chatRefs = item.sourceRefs.filter((r) => r.startsWith("src:"));
-    if (!chatRefs.length) continue;
-    const f = ownerFollowUp(app, chatRefs);
-    if (!f.triggers.length) continue;
-    const check = one<{ evidence_ms: number; reactions_at: string | null }>(app.db, "select evidence_ms, reactions_at from item_checks where item_id = ?", item.id);
+    const f = chatRefs.length ? ownerFollowUp(app, chatRefs, 1000) : null;
+    const check = one<{ evidence_ms: number; reactions_at: string | null; findings: string }>(app.db, "select evidence_ms, reactions_at, findings from item_checks where item_id = ?", item.id);
     let reactions: string[] = [];
-    const ids = f.triggers.map((t) => t.messageId).filter((x): x is string => !!x);
-    const reactionsDue = ids.length && reactionChecks > 0 && Date.now() - Date.parse(item.createdAt) > 3600_000 && (!check?.reactions_at || Date.now() - Date.parse(check.reactions_at) > DAY);
-    if (reactionsDue) {
-      reactionChecks--;
-      for (const id of ids.slice(0, 3)) reactions.push(...((await ownerReactions(app, id)) ?? []));
-      run(app.db, "insert into item_checks(item_id, checked_at, evidence_ms, reactions_at) values(?,?,0,?) on conflict(item_id) do update set reactions_at = excluded.reactions_at", item.id, now(), now());
-      const done = reactions.find(isDoneReaction);
-      if (done) {
-        upsertItem(app, item.id, { status: "done", note: `推断已处理：本人对来源消息回了 ${done} 表情。不对的话在事项页恢复。` }, "agent");
-        continue;
+    if (f?.triggers.length) {
+      const ids = f.triggers.map((t) => t.messageId).filter((x): x is string => !!x);
+      const reactionsDue = ids.length && reactionChecks > 0 && Date.now() - Date.parse(item.createdAt) > 3600_000 && (!check?.reactions_at || Date.now() - Date.parse(check.reactions_at) > DAY);
+      if (reactionsDue) {
+        reactionChecks--;
+        for (const id of ids.slice(0, 3)) reactions.push(...((await ownerReactions(app, id)) ?? []));
+        run(app.db, "insert into item_checks(item_id, checked_at, evidence_ms, reactions_at) values(?,?,0,?) on conflict(item_id) do update set reactions_at = excluded.reactions_at", item.id, now(), now());
+        const done = reactions.find(isDoneReaction);
+        if (done) {
+          upsertItem(app, item.id, { status: "done", note: `推断已处理：本人对来源消息回了 ${done} 表情。不对的话在事项页恢复。` }, "agent");
+          continue;
+        }
       }
     }
-    const fresh = f.latestMs > (check?.evidence_ms ?? 0);
-    if (fresh || reactions.length) out.push({ item, lines: f.lines, latestMs: f.latestMs, reactions });
+    const fresh = freshFindings(app, item, f?.lines ?? [], new Set(json<string[]>(check?.findings ?? "[]", [])));
+    const shown = fresh.slice(-MAX_FINDINGS);
+    // The owner's later lines 整理 has not read: judged as they are, each once (evidence_ms).
+    let lines: OwnerLine[] = [];
+    let latestMs = check?.evidence_ms ?? 0;
+    if (f?.lines.length) {
+      const { unread, waiting } = unreadOwnerLines(app, f.lines);
+      const newer = waiting ? [] : unread.filter((l) => l.atMs > latestMs);
+      if (newer.length) {
+        lines = newer.slice(-6);
+        latestMs = newer.at(-1)!.atMs;
+      }
+    }
+    if (shown.length || lines.length || reactions.length)
+      out.push({ item, lines, latestMs, reactions, findings: shown.map((r) => toSettleFinding(app, r)), seen: fresh.map((r) => r.id), ...(fresh.length > shown.length ? { more: fresh.length - shown.length } : {}) });
   }
   return out;
 }
 
-/** Remember that this evidence was looked at, so the same lines are not judged again. */
-export function markChecked(app: App, c: Candidate) {
+/** Remember that this evidence was looked at, so the same lines and findings are not judged again. */
+export function markChecked(app: App, c: { item: { id: string }; latestMs: number; seen?: string[] }) {
+  const before = json<string[]>(one<{ findings: string }>(app.db, "select findings from item_checks where item_id = ?", c.item.id)?.findings ?? "[]", []);
+  const findings = [...new Set([...before, ...(c.seen ?? [])])].slice(-MAX_SEEN);
   run(
     app.db,
-    "insert into item_checks(item_id, checked_at, evidence_ms) values(?,?,?) on conflict(item_id) do update set checked_at = excluded.checked_at, evidence_ms = max(item_checks.evidence_ms, excluded.evidence_ms)",
+    `insert into item_checks(item_id, checked_at, evidence_ms, findings) values(?,?,?,?) on conflict(item_id) do update set checked_at = excluded.checked_at,
+      evidence_ms = max(item_checks.evidence_ms, excluded.evidence_ms), findings = excluded.findings`,
     c.item.id,
     now(),
     c.latestMs,
+    JSON.stringify(findings),
   );
 }
+
+const findingLine = (f: SettleFinding, item: Item) => {
+  const about = f.itemId === item.id ? "" : f.itemId ? `（下面的事项 ${f.itemId}${f.itemTitle ? `「${truncate(f.itemTitle, 40)}」` : ""}）` : "（整理没关联事项，引用的是本人之后在来源会话里的话）";
+  return `- ${f.id} [${f.kind} ${FINDING_KIND_LABELS[f.kind] ?? ""}] ${truncate(f.summary, 200)}${about} ${f.refs.slice(0, 3).join(" ")}`;
+};
 
 export function candidatesTask(app: App, cs: Candidate[]) {
   return cs
@@ -239,10 +388,11 @@ export function candidatesTask(app: App, cs: Candidate[]) {
       const fmt = (ms: number) => localStamp(ms, app.config.timezone);
       return [
         `### ${i.id} [${i.kind}/${i.status}] ${i.title}`,
-        `建于 ${localStamp(i.createdAt, app.config.timezone)}${i.waitingOn ? `；等待 ${i.waitingOn}` : ""}${i.dueAt ? `；截止 ${i.dueAt}` : ""}；来源 ${i.sourceRefs.join(" ")}`,
+        `建于 ${localStamp(i.createdAt, app.config.timezone)}${i.waitingOn ? `；等待 ${i.waitingOn}` : ""}${i.dueAt ? `；截止 ${i.dueAt}` : ""}${i.sourceRefs.length ? `；来源 ${i.sourceRefs.join(" ")}` : ""}`,
         i.detail ? `详情：${truncate(i.detail, 300)}` : "",
         c.reactions.length ? `本人对来源消息回了表情：${c.reactions.join("、")}` : "",
-        c.lines.length ? `本人之后在同一会话里说的话：\n${c.lines.map((l) => `- ${fmt(l.atMs)} ${truncate(l.text, 200)}（${l.ref}）`).join("\n")}` : "",
+        c.findings.length ? `整理结果（整理读过原话后记下的；依据是每条的引用，要细看用 read_source 读引用前后几行）：\n${c.findings.map((f) => findingLine(f, i)).join("\n")}${c.more ? `\n（还有 ${c.more} 条更早的，需要时用 read_findings 读）` : ""}` : "",
+        c.lines.length ? `本人之后在同一会话里说的话（这几行没有经过整理）：\n${c.lines.map((l) => `- ${fmt(l.atMs)} ${truncate(l.text, 200)}（${l.ref}）`).join("\n")}` : "",
       ]
         .filter(Boolean)
         .join("\n");

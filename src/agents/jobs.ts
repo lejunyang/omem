@@ -1126,7 +1126,7 @@ export async function sweepItems(app: App) {
       kind: "item-settle",
       spaceId: "personal",
       title: `看看哪些事项已经办了（${cs.length}）`,
-      input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs })) },
+      input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) },
     });
     return { expired, settle: settle.id };
   }
@@ -1160,14 +1160,15 @@ registerHandler("item-settle", async (ctx) => {
     const r = await agent(ctx, "item-keeper", "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。\n\n${String(ctx.run.input.task ?? "")}`, null);
     return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
-  const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number }[] };
-  const r = await agent(ctx, "item-keeper", "personal", `这些事项还开着，本人之后在来源会话里有动静：\n\n${task}`, null);
-  // Judged once: the same lines do not come back; a later reply of the owner's does.
+  const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number; findings?: string[] }[] };
+  const r = await agent(ctx, "item-keeper", "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：\n\n${task}`, null);
+  // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
+  // this run corrected of them is its own judgment, not new evidence.
   const { markChecked } = await import("../items/expiry.ts");
-  const { getItem } = await import("../items/store.ts");
+  const revised = all<{ id: string }>(ctx.app.db, "select id from source_findings where run_id = ?", ctx.run.id).map((x) => x.id);
   for (const c of checks) {
     try {
-      markChecked(ctx.app, { item: getItem(ctx.app, c.id), lines: [], latestMs: c.latestMs, reactions: [] });
+      if (one(ctx.app.db, "select 1 from items where id = ?", c.id)) markChecked(ctx.app, { item: { id: c.id }, latestMs: c.latestMs, seen: [...(c.findings ?? []), ...revised] });
     } catch {}
   }
   const closed = checks.filter((c) => one(ctx.app.db, "select 1 from items where id = ? and status in ('done','cancelled')", c.id)).length;

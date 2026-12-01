@@ -389,6 +389,41 @@ export function markIngestedTo(app: App, id: string) {
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
 }
 /**
+ * What finished ingest runs read of a source, per person (kv `ingest_read:<user>:<id>`): merged line
+ * ranges (a chat from where its new lines began, a document whole) and the version last read. Unlike
+ * `ingestedTo`, a failed run, a skipped one (“only searchable”, “ignore”, auto-ingest off) or one still
+ * waiting adds nothing: later runs take what 整理 read from its findings and read the rest as it is
+ * (flows/follow-findings.ts, items/expiry.ts, sources/chat-brief.ts).
+ */
+export type IngestReads = { r: [number, number][]; v: string | null };
+const ingestReadKey = (userId: string, id: string) => `ingest_read:${userId}:${id}`;
+export function ingestRead(app: App, userId: string, id: string): IngestReads {
+  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", ingestReadKey(userId, id))?.value;
+  try {
+    const o = v ? (JSON.parse(v) as IngestReads) : null;
+    return { r: (o?.r ?? []).filter((x) => Array.isArray(x) && x.length === 2), v: o?.v ?? null };
+  } catch { return { r: [], v: null }; }
+}
+export function noteIngestRead(app: App, userId: string, reads: { sourceId: string; from: number; to: number; version: string }[]) {
+  for (const x of reads) {
+    if (!(x.to >= x.from && x.from >= 1)) continue;
+    const merged: [number, number][] = [];
+    for (const [a, b] of [...ingestRead(app, userId, x.sourceId).r, [x.from, x.to] as [number, number]].sort((m, n) => m[0] - n[0])) {
+      const last = merged.at(-1);
+      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+      else merged.push([a, b]);
+    }
+    // A chat read in order is one range; gaps are batches that failed. The newest ranges are kept.
+    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ingestReadKey(userId, x.sourceId),
+      JSON.stringify({ r: merged.slice(-50), v: x.version } satisfies IngestReads));
+  }
+}
+export const ingestReadRanges = (app: App, id: string, userId = "owner") => ingestRead(app, userId, id).r;
+export function markIngestRead(app: App, id: string, from: number, to: number, userId = "owner") {
+  const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
+  noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
+}
+/**
  * `meta.appendedFrom` of a source that just got lines from `firstNew` on: the first line no ingest
  * run was handed yet. Lines appended earlier and still unread (several messages before the first
  * request to digest them) keep their earlier start, so the run does not begin at the last message.
