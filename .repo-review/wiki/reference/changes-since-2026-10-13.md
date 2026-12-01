@@ -2,8 +2,14 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-01
+updated: 2026-12-02
 ---
+
+## 盯住文字遮盖后再限长（2026-12-02）
+
+- **发送**：登记基线和变化前后文字先遮盖，再用 `clipWatchText` 截到 8000 字符。短密钥值遮盖后扩长也能登记和补发。
+- **比对**：本地原文、指纹和待发变化保留原样；仅密钥值变化仍上报，相同原文不重复报。
+- **从这里读起**：`chrome/src/background/watch-omem.ts`、`chrome/src/shared/watch-text.ts`；回归用例在 `chrome/src/background/watch-omem.test.ts`。
 
 ## 盯住文字只在上报边界遮盖（2026-12-01）
 

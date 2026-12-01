@@ -18,6 +18,10 @@ function fixture(baselineText: string) {
     if (init.method === "GET") return Response.json({ watches: [] });
     if (init.body) bodies.push(JSON.parse(String(init.body)));
     if (!online) throw new Error("离线");
+    // 与 omem 接口同样拒绝超长文字，避免只检查发出了请求却漏掉服务端拒绝。
+    const body = bodies.at(-1)!;
+    if ([body.baselineText, body.oldText, body.newText].some((text) => typeof text === "string" && text.length > 8000))
+      return Response.json({ error: "文字超过 8000 字符" }, { status: 400 });
     return Response.json({ id: task.id, ruleId: "rule-a", eventId: "event-a" });
   }));
   return { task, bodies, api: watchApi({ base: "https://omem.example.test", token: "om_fixture" }),
@@ -25,6 +29,44 @@ function fixture(baselineText: string) {
 }
 
 describe("盯住发送的文字遮盖", () => {
+  it("8000 字符基线含短 token 时，遮盖后的登记副本仍在接口上限内", async () => {
+    const raw = "a".repeat(7992) + " token=x";
+    const h = fixture(raw);
+    expect(raw).toHaveLength(8000);
+    await expect(h.api.register(h.task)).resolves.toMatchObject({ id: h.task.id, ruleId: "rule-a" });
+    expect(h.bodies[0]!.baselineText).toHaveLength(8000);
+    expect(h.bodies[0]!.baselineText).toBe("a".repeat(7992) + " token=[");
+    expect(h.task.baselineText).toBe(raw);
+  });
+
+  it("8000 字符新旧文字含短 token 时，补发成功且本地原文和指纹不变", async () => {
+    const oldText = "a".repeat(7992) + " token=x";
+    const newText = "a".repeat(7992) + " token=y";
+    const h = fixture(oldText);
+    const old = await fingerprintWatchText(oldText);
+    const next = await fingerprintWatchText(newText);
+    expect(next.hash).not.toBe(old.hash);
+    const original = { ...h.task, baselineHash: old.hash, ruleId: "rule-a" };
+    const observed = observeWatch(original, { kind: "read", value: next }, 2).task;
+    h.offline();
+    const pending = await reportWatch(observed, h.api);
+    const restored = normalizeWatchTask(JSON.parse(JSON.stringify(pending)))!;
+    expect(restored).toMatchObject({ baselineText: newText, baselineHash: next.hash, pendingChange: { oldText, newText } });
+    h.online();
+    const reported = await reportWatch(restored, h.api);
+    const changes = h.bodies.filter((body) => "newText" in body);
+    expect(changes).toHaveLength(2);
+    for (const body of changes) {
+      expect(body.oldText).toHaveLength(8000);
+      expect(body.newText).toHaveLength(8000);
+      expect(body.oldText).not.toContain("token=x");
+      expect(body.newText).not.toContain("token=y");
+    }
+    expect(reported).toMatchObject({ baselineText: newText, baselineHash: next.hash, pendingChange: undefined, lastChange: { eventId: "event-a" } });
+    expect(observeWatch(reported, { kind: "read", value: next }, 3).task.pendingChange).toBeUndefined();
+    expect(original.baselineText).toBe(oldText);
+  });
+
   it.each([
     { raw: "状态正常 token=fixture-token Bearer fixture-bearer https://viewer:fixture-pass@example.test/orders?api_key=fixture-key&view=list",
       safe: "状态正常 token=[REDACTED] Bearer [REDACTED] https://example.test/orders?api_key=%5BREDACTED%5D&view=list" },
