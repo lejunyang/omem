@@ -81,7 +81,7 @@ export function placeView(app: App, p: Place): PlaceView | null {
     const c = one<{ title: string; summary: string; space_id: string; updated_at: string; external_id: string | null; channel: string }>(app.db, "select title, summary, space_id, updated_at, external_id, channel from conversations where id = ?", p.ref);
     if (!c) return null;
     const last = one<{ text: string; created_at: string }>(app.db, "select text, created_at from messages where conversation_id = ? and json_extract(meta, '$.command') is null order by created_at desc limit 1", p.ref);
-    const lastAnswer = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 1", p.ref);
+    const lastAnswer = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') is not 1 order by created_at desc limit 1", p.ref);
     const summary = c.summary.trim() ? c.summary.trim().split("\n").filter((l) => l.trim()).slice(0, 2).join(" ") : (lastAnswer?.text ?? last?.text ?? "");
     const chat = c.channel.startsWith("lark") && c.external_id?.startsWith("oc_") ? c.external_id.split("#") : null;
     const title = c.title || (chat ? `飞书「${chatName(app, chat[0])}」${chat[1] ? "的话题" : ""}` : p.ref);

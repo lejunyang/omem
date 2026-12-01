@@ -1,6 +1,6 @@
 import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
 import { receive, type Inbound } from "../agents/inbox.ts";
-import { getRun, waitForRun } from "../agents/runs.ts";
+import { getRun, waitForAnswerRun } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
 import { notify } from "../core/notify.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";
@@ -28,26 +28,29 @@ export async function answerFromChannel(
     await hooks.onMerged?.();
     return null;
   }
-  await hooks.onStart?.(r.runId);
-  let done = await waitForRun(app, r.runId);
-  // Switched to another AI mid-turn (switch_run_ai): the turn is done again by a new run; its answer is this one.
-  for (let hops = 0; done.status !== "done" && getRun(app, done.id).output.replacedBy && hops < 5; hops++) {
-    const next = String(getRun(app, done.id).output.replacedBy);
-    r.runId = next;
-    await hooks.onStart?.(next);
-    done = await waitForRun(app, next);
-  }
-  // Card answers may merge into this turn. That background turn posts through the thread sender.
-  if (getRun(app, r.runId).output.channelDelivered) return null;
-  // The turn that was running when it came took the message (steer.ts) and answers it.
-  if (done.status === "cancelled" && getRun(app, r.runId).output.steeredInto) {
+  // Front bursts queue one reply; only the oldest of their inbound channel calls sends it.
+  const started = getRun(app, r.runId);
+  if (started.kind === "front" && (started.input.messageIds as string[])[0] !== r.messageId) {
     await hooks.onMerged?.();
     return null;
   }
-  const answer = done.status === "done" ? String((getRun(app, r.runId).output as { answer?: string }).answer ?? "") : done.status === "cancelled" ? "（已停止）"
-    : failureReply(app, r.runId, done.error ?? done.status, input);
+  await hooks.onStart?.(r.runId);
+  const done = await waitForAnswerRun(app, r.runId, hooks.onStart);
+  if (done.output.movedTo || done.output.channelDelivered) return null;
+  // A late front handoff can join a waiting ask that already owns the channel reply.
+  if (started.kind === "front" && done.kind === "ask" && ((done.input.messageIds as string[] | undefined)?.[0] ?? done.input.messageId) !== r.messageId) {
+    await hooks.onMerged?.();
+    return null;
+  }
+  // The turn that was running when it came took the message (steer.ts) and answers it.
+  if (done.status === "cancelled" && done.output.steeredInto) {
+    await hooks.onMerged?.();
+    return null;
+  }
+  const answer = done.status === "done" ? String(done.output.answer ?? "") : done.status === "cancelled" ? "（已停止）"
+    : failureReply(app, done.id, done.error ?? done.status, input);
   const note = r.started === "renewed" ? "（距上次对话较久，已开始新会话并带上之前的摘要；/resume 可回到原会话）\n\n" : "";
-  return note + (await resolveCitations(app, answer, { runId: r.runId, chatId: input.chatId }));
+  return note + (await resolveCitations(app, answer, { runId: done.id, chatId: input.chatId }));
 }
 
 /**

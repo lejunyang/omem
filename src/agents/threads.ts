@@ -36,6 +36,8 @@ export type ThreadSettings = {
   memberAuto?: Record<string, NonNullable<ThreadSettings["auto"]> | null>;
   /** Other threads whose summaries are included as background. */
   links?: string[];
+  /** The linked origin of a separate task is navigation only, not investigation context. */
+  separatedFrom?: string;
   /** Sources used by the summarizer for this watch conversation. */
   summaryOrigins?: { hash: string; spaces: string[] | null };
   /** Last channel message id seen in this thread (replies go under it, e.g. inside a topic). */
@@ -237,8 +239,11 @@ export type ThreadAddress = {
 export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; started: "new" | "renewed" | null } {
   const cs = chatSettings(app, addr.channel, addr.chatId);
   if (addr.topicId) {
-    const isolated = one<Row>(app.db, "select * from conversations where channel = ? and external_id = ? and status = 'active' and json_extract(settings, '$.isolatedTopic') = 1 order by updated_at desc limit 1", addr.channel, `${addr.chatId}#${addr.topicId}`);
-    if (isolated) return { thread: toThread(isolated), started: null };
+    // Explicit work topics keep their own lane even in chat mode. Only isolatedTopic cuts off the group context.
+    const own = one<Row>(app.db, `select * from conversations where channel=? and external_id=? and status='active'
+      and (json_extract(settings,'$.isolatedTopic')=1 or json_extract(settings,'$.separatedFrom') is not null)
+      order by updated_at desc limit 1`, addr.channel, `${addr.chatId}#${addr.topicId}`);
+    if (own) return { thread: toThread(own), started: null };
   }
   const mode = cs.mode ?? (addr.topicId ? "topic" : "chat");
   const key = mode === "topic" && addr.topicId ? `${addr.chatId}#${addr.topicId}` : addr.chatId;

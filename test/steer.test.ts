@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { receive } from "../src/agents/inbox.ts";
-import { getRun } from "../src/agents/runs.ts";
-import { takeSteering } from "../src/agents/steer.ts";
+import { receive, registerThreadSender } from "../src/agents/inbox.ts";
+import { getRun, setRunOutput } from "../src/agents/runs.ts";
+import { injectSteering, takeSteering } from "../src/agents/steer.ts";
 import { fireWake } from "../src/agents/wakes.ts";
 import { listRuns } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
@@ -15,6 +15,7 @@ describe("messages sent while a turn runs", () => {
     const app = testApp();
     const first = await receive(app, { channel: "web", conversationId: "c_steer", text: "查一下登录失败的原因" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
+    setRunOutput(app, first.runId!, { personalTurn: true });
     // Nothing waits yet: no tool call picks anything up.
     expect(takeSteering(app, first.runId!)).toBeNull();
 
@@ -24,6 +25,9 @@ describe("messages sent while a turn runs", () => {
     const r = await callTool(ctx, "list_spaces", {});
     expect(r.text).toContain("你工作期间收到的新消息");
     expect(r.text).toContain("顺便看看是不是只有安卓端");
+    expect(r.text).toContain("问进度或现在就能答：立刻用 say");
+    expect(r.text).toContain("冲突时以新消息为准，最后一并回应");
+    expect(r.text).toContain("另一件事：用 say 说一声什么时候看");
 
     // The waiting turn had only that message: it is dropped, and says which turn took it.
     const dropped = getRun(app, extra.runId!);
@@ -45,12 +49,36 @@ describe("messages sent while a turn runs", () => {
     const taken = takeSteering(app, first.runId!);
     expect(taken).toContain("唤醒（之前设的，不是本人说的）");
     expect(taken).toContain("请原样重新执行");
+    expect(taken).toContain("结合它们继续当前的工作，不用停下重来；和正在做的事冲突时以新消息为准。最后的回复要一并回应它们。");
+    expect(taken).not.toContain("立刻用 say");
     const dropped = getRun(app, w.runId!);
     expect(dropped.status).toBe("cancelled");
     expect(dropped.output.steeredInto).toBe(first.runId);
     // The run list says where it went.
     expect(listRuns(app, { brief: true }).find((r) => r.id === w.runId)?.output.steeredInto).toBe(first.runId);
     app.db.close();
+  });
+
+  it("gives immediate steering the same say instructions and replies under the added question", async () => {
+    const app = testApp();
+    const chat = { channel: "lark", chatId: "oc_injected", topicId: "omt_injected", isGroup: true, mergeMs: 0 };
+    const first = await receive(app, { ...chat, externalMessageId: "om_first", text: "查一下退款规则" });
+    run(app.db, "update runs set status = 'running' where id = ?", first.runId);
+    setRunOutput(app, first.runId!, { personalTurn: true });
+    const extra = await receive(app, { ...chat, externalMessageId: "om_extra", text: "查到哪了？" });
+    expect(await injectSteering(app, first.runId!, async text => {
+      expect(text).toContain("查到哪了？");
+      expect(text).toContain("问进度或现在就能答：立刻用 say");
+      return "injected";
+    })).toBe(true);
+    expect(getRun(app, extra.runId!).output.steeredInto).toBe(first.runId);
+    const sent: Record<string, unknown>[] = [];
+    const unregister = registerThreadSender("lark", async (_thread, _text, meta) => { sent.push(meta); });
+    try {
+      const ctx = toolContextForToken(app, issueToolToken({ runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+      await callTool(ctx, "say", { text: "已核对退款规则" });
+      expect(sent).toEqual([expect.objectContaining({ replyTo: [first.messageId, extra.messageId], larkReplyTo: "om_extra", larkInThread: true })]);
+    } finally { unregister(); app.db.close(); }
   });
 
   it("leave the turn that takes over when a turn switches its own AI", async () => {

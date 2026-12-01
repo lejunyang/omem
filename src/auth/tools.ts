@@ -20,7 +20,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   run_agent: "runs.operate", ask_agent: "runs.operate", dispatch_work: "runs.operate", work_cancel: "runs.operate",
   work_review: "runs.operate", work_status: "runs.view", list_item_proposals: "items.view",
   propose_item_update: "memory.write", resolve_item_proposal: "items.edit",
-  peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
+  peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
   scan: "search.use", find_symbol: "search.use", source_outline: "sources.view", list_sources: "sources.view",
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",
   describe_source: "sources.edit", review_notes: "sources.edit",

@@ -43,7 +43,7 @@ export const USEFUL_LABELS: readonly ReplyLabel[] = ["resolved", "next"];
 export const CLEAR_LABELS: readonly ReplyLabel[] = ["resolved", "next", "supplement", "corrected", "taken_over", "followup"];
 
 /** Runs that answer someone. Patrols, briefs and coordination turns also post, but nobody asked. */
-const ANSWERING = new Set(["ask", "guest", "lark-command", "agent", "rule-fire"]);
+const ANSWERING = new Set(["ask", "front", "guest", "lark-command", "agent", "rule-fire"]);
 /** In a busy group, only what comes this soon after a reply is taken to be about it (unless it is in its thread or quotes it). */
 const NEARBY_MS = 2 * 3600_000;
 /** A reply still not judged this long after it was sent (no decision model, or it keeps failing) is closed as “没判”. */
@@ -234,7 +234,7 @@ export function registerPastReplies(app: App, since: string): number {
 }
 
 function registerReplies(app: App, since: string, skip: Set<string> = new Set()): number {
-  const runs = all<{ id: string; input: string; created_at: string; finished_at: string | null }>(app.db, "select id, input, created_at, finished_at from runs where created_at >= ? and kind in ('ask','guest','lark-command','agent','rule-fire') and status = 'done'", since).filter((r) => !skip.has(r.id));
+  const runs = all<{ id: string; input: string; created_at: string; finished_at: string | null }>(app.db, "select id, input, created_at, finished_at from runs where created_at >= ? and kind in ('ask','front','guest','lark-command','agent','rule-fire') and status = 'done'", since).filter((r) => !skip.has(r.id));
   let n = 0;
   for (const r of runs) {
     const sent = one<{ message_id: string; chat_id: string | null; conversation_id: string | null; at: string }>(app.db, "select message_id, chat_id, conversation_id, at from lark_sent where run_id = ? and purpose = 'answer' order by at desc limit 1", r.id);

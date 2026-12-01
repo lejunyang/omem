@@ -502,8 +502,8 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
 }
 
 /** Bind /topic to the real Feishu topic before allowing its AI task to start. */
-export async function openLarkTopic(messageId: string): Promise<{ topicId: string; messageId: string }> {
-  const sent = await sendLark({ replyTo: messageId, inThread: true, uuid: `topic-${messageId}` }, { text: "这项任务在本话题中开始，使用独立上下文。" });
+export async function openLarkTopic(messageId: string, text = "这项任务在本话题中开始，使用独立上下文。"): Promise<{ topicId: string; messageId: string }> {
+  const sent = await sendLark({ replyTo: messageId, inThread: true, uuid: `topic-${messageId}` }, { text });
   if (!sent.threadId || !sent.messageId) throw new Error("飞书未返回话题 ID，任务尚未启动。请在支持话题回复的聊天中重试。");
   return { topicId: sent.threadId, messageId: sent.messageId };
 }
