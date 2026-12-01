@@ -30,6 +30,7 @@ import {
 import { createTabOperationQueue } from "./background/tab-operation-queue";
 import { installMockLibrary } from "./background/mock-library-service.ts";
 import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state-service.ts";
+import { executeLoginStateTask } from "./background/login-state-task.ts";
 import { createResourceSearchService } from "./background/resource-search-service";
 import { isUserStateMessage } from "./shared/user-state-messages";
 import { isResourceSearchMessage } from "./shared/resource-search-messages";
@@ -170,7 +171,9 @@ diagnosticService.install();
 // 侧边栏顶部的「这一页」：侧边栏开着时，当前网页停留 3 秒后查 omem 里有什么（同样要同步注册监听）。
 createContextService().install();
 createWatchService().install();
-const browserBridge = createBridgeService((task, control) => browserActuator.execute(task, control));
+// 登录态任务不碰页面，交后台登录态服务；其余都交给页面执行器（判定与租约在里面）。
+const browserBridge = createBridgeService((task, control) =>
+  task.kind === "login-state" ? executeLoginStateTask(task, control, browserBridge) : browserActuator.execute(task, control));
 const browserGate = createBridgeGate(browserBridge);
 const browserActuator = createActuatorService(browserGate);
 browserGate.install();

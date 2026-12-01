@@ -23,7 +23,7 @@ import {
 } from "../shared/user-state-storage-plan.ts";
 import { accessUserStateStorage, type UserStateStorageRequest } from "../inject/user-state-storage-access.ts";
 import {
-  applyUserStateCookies, captureUserStateCookies, observedUserStateCookie, userStateManagesCookie
+  applyUserStateCookies, captureUserStateCookies, observedUserStateCookie, planUserStateCookies, userStateManagesCookie
 } from "./user-state-cookies.ts";
 
 let operationQueue: Promise<unknown> = Promise.resolve();
@@ -223,9 +223,11 @@ async function configureProfile(raw: LoginSettings, profiles: UserStateProfile[]
   const settings = validateUserStateSettings(raw, await loadAssistantSites(chrome.storage.local));
   const old = settings.profile ? profiles.find(item => item.id === settings.profile) : undefined;
   if (settings.profile && !old) throw new Error("登录态档案不存在");
+  // 显式给出的清单决定接管哪一类：列了才有，空列表就是这一类不存。
   const profile = restrictUserStateProfile({ ...(old ?? createUserStateProfile({ id: crypto.randomUUID(), name: settings.name!, matchPatterns: settings.sites, now: Date.now() })),
     name: settings.name ?? old!.name, matchPatterns: settings.sites, keep: settings.keep, identity: settings.identity,
-    controls: { cookie: true, webStorage: true }, updatedAt: Date.now() });
+    controls: { cookie: settings.keep.cookies.length > 0, webStorage: settings.keep.localStorage.length > 0 || settings.keep.sessionStorage.length > 0 },
+    updatedAt: Date.now() });
   await saveProfiles(upsert(profiles, profile));
   return { id: profile.id, name: profile.name };
 }
@@ -243,7 +245,7 @@ export function switchUserState(input: { action: LoginAction; profile?: string; 
     if (!tab.url || tab.incognito || !matchesAnyHost(sites, tab.url)) throw new Error("无法操作这个标签页的登录态");
     const profile = input.profile ? profiles.find(item => item.id === input.profile) : input.action === "disable"
       ? profiles.find(item => item.enabled && userStateProfileMatchesUrl(item, tab.url!))
-      : input.action === "capture" && input.name ? createUserStateProfile({ id: crypto.randomUUID(), name: input.name, matchPatterns: [new URL(tab.url).origin + "/*"], controls: { cookie: true, webStorage: true }, now: Date.now() }) : undefined;
+      : input.action === "capture" && input.name ? createUserStateProfile({ id: crypto.randomUUID(), name: input.name, matchPatterns: [new URL(tab.url).origin + "/*"], now: Date.now() }) : undefined;
     if ((input.action !== "disable" || input.profile) && !profile) throw new Error("登录态档案不存在或缺少名字");
     if (profile && !userStateProfileMatchesUrl(profile, tab.url)) throw new Error("登录态档案不匹配这个标签页");
     const result: LoginSwitchResult = { ok: true, profile: profile ? { id: profile.id, name: profile.name } : null,
@@ -267,10 +269,28 @@ export function switchUserState(input: { action: LoginAction; profile?: string; 
     }
     await operateProfile(input.action, selected, profiles, [{ id: input.tabId, url: tab.url }]);
     const saved = (await loadUserStateProfiles()).find(item => item.id === selected.id)!;
-    result.changed.cookies = saved.controls.cookie ? saved.cookieJar.length : 0;
+    result.changed.cookies = !saved.controls.cookie ? 0 : input.action === "capture"
+      ? saved.cookieJar.length : planUserStateCookies(saved, await captureUserStateCookies(saved), Date.now()).apply.length;
     const plan = planUserStateStorage(saved, new URL(tab.url).origin, input.tabId);
     result.changed.storageKeys = saved.controls.webStorage ? Object.keys(plan.localStorage).length + Object.keys(plan.sessionStorage).length : 0;
     if (input.action === "apply") { result.needsReload = true; await chrome.tabs.reload(input.tabId); }
     return result;
   });
+}
+
+/**
+ * 通道里的登录态任务（助手发的）：看走只读摘要，改设定只做事先确认过的保存，
+ * 存、切、停用与界面点按钮走同一批函数和同一个队列。
+ */
+export async function executeUserStateTask(args: Record<string, unknown>, tabId: number) {
+  const action = args.action;
+  if (action === "inspect") return readUserState(tabId, Date.now() + 15_000);
+  if (action === "configure") {
+    const saved = await configureUserStateProfile(args.settings as LoginSettings);
+    return { ok: true, profile: saved };
+  }
+  if (action !== "capture" && action !== "apply" && action !== "disable") throw new Error("不认识的登录态动作");
+  return switchUserState({ action, tabId,
+    ...(typeof args.profileId === "string" && args.profileId ? { profile: args.profileId } : {}),
+    ...(typeof args.name === "string" && args.name ? { name: args.name } : {}) });
 }
