@@ -215,6 +215,13 @@ describe("replies", () => {
     expect(replyFromSegments(["我先核对一下。", "查到 3 条。", answer])).toBe(answer);
     // A short closing line after a final tool call (a write) keeps the answer before it.
     expect(replyFromSegments(["我先查。", "答案是 42，依据是原件第 3 行。", "已记下。"])).toBe("答案是 42，依据是原件第 3 行。\n\n已记下。");
+    // A one-line closing sentence after attaching buttons, longer than 80 characters, still keeps the answer.
+    const closing = "This turn only answers the question; I didn't write anything to memory or the knowledge base.";
+    const full = `结论：${"查询接口不返回审核 ID，要用工具 ID 和 Source 调审核代理查。".repeat(12)}`;
+    expect(replyFromSegments(["正在读代码。", full, closing])).toBe(`${full}\n\n${closing}`);
+    // A long final answer after short narration stays on its own.
+    const long = `结论：${"接口返回审核 ID，依据在原件第 3 行。".repeat(4)}`;
+    expect(replyFromSegments(["正在读 E 后台的保存和送审代码。", long])).toBe(long);
   });
 
   it("turns links to files on this machine into readable references", () => {
