@@ -1251,6 +1251,15 @@ registerHandler("wiki-plan", async (ctx) => {
       return pages.length ? `空间 ${id}（${pages.length} 页）：\n${pages.length > 60 ? `${folderOverview(pages)}\n用 list_pages(space="${id}", folder=…) 看具体页面` : pages.map((p) => `- ${id}:${p.slug}「${p.title}」`).join("\n")}` : "";
     })
     .filter(Boolean);
+  // Chats the plan may draw on: their profiles and what 整理 found in them, with the lines cited, so the
+  // planner reads those lines rather than whole chats (sources/chat-brief.ts).
+  const brief = await import("../sources/chat-brief.ts");
+  const reader = { userId, scope: scopeFor(ctx.app, userId, sources) ?? sources };
+  const chats = sourceIds?.length ? { ids: sourceIds, without: 0 } : brief.organizedChats(ctx.app, reader.scope);
+  const chatBlock = [
+    brief.chatBrief(ctx.app, chats.ids, reader),
+    chats.without ? `另有 ${chats.without} 个聊天原件还没有整理结果：按目录概况和 search 找，要用时读原件。` : "",
+  ].filter(Boolean).join("\n\n");
   const r = await agent(
     ctx,
     "wiki-planner",
@@ -1265,6 +1274,7 @@ registerHandler("wiki-plan", async (ctx) => {
         ? `已有页面（${existing.length} 页，路径里的 / 是目录）：\n${existing.length > 80 ? `${folderOverview(existing)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看某个目录里的页面。` : existing.map((p) => `- ${p.slug}「${p.title}」`).join("\n")}`
         : "目前还没有页面。",
       ...(sourceIds?.length ? [] : sources.map(id => `材料空间 ${id}：\n${sourceMap(ctx.app, id)}`)),
+      chatBlock,
     ].filter(Boolean).join("\n\n"),
     [spaceId],
     readSpaces,
