@@ -112,7 +112,7 @@ const itemLink = (id: string) => (hasCap("work.view") ? `/work/${id}` : `/items/
             <span v-if="f.people.length" class="people">{{ peopleLine(f.people) }}</span>
           </p>
         </div>
-        <button v-if="canMark" type="button" class="lnk small wrong" :disabled="busy === f.id" :aria-label="`这条整理有误：${f.summary}`" @click="wrong(f)">有误</button>
+        <button v-if="canMark && f.canRetract !== false" type="button" class="lnk small wrong" :disabled="busy === f.id" :aria-label="`这条整理有误：${f.summary}`" @click="wrong(f)">有误</button>
       </li>
     </ol>
     <button v-if="!loading && more" type="button" class="lnk small older" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? "加载中…" : "更早的整理结果" }}</button>

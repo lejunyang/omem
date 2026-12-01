@@ -1030,11 +1030,23 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid) };
   });
   // 整理结果与画像 (docs/v2/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
+  /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */
+  const retractableBy = (userId: string) => {
+    const spaces = new Map<string, boolean>();
+    return (sourceIds: string[]) => sourceIds.length > 0 && sourceIds.every((id) => {
+      const space = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)?.space_id;
+      if (!space) return false;
+      if (!spaces.has(space)) spaces.set(space, canWrite(app, userId, space));
+      return spaces.get(space)!;
+    });
+  };
   server.get("/api/findings", async (req) => {
     const o = q(z.object({ item: z.string().optional(), source: z.string().optional(), chat: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).optional(), before: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "before 要是 ISO 时间").optional() }), req.query);
     if (!o.item && !o.source && !o.chat) throw new HttpError(400, "给 item、source 或 chat 之一");
     const { listFindings } = await import("../sources/findings.ts");
-    return { findings: listFindings(app, who(req), { item: o.item, source: o.source, chat: o.chat, limit: o.limit ?? 50, before: o.before && new Date(o.before).toISOString() }) };
+    const user = who(req);
+    const writable = retractableBy(user);
+    return { findings: listFindings(app, user, { item: o.item, source: o.source, chat: o.chat, limit: o.limit ?? 50, before: o.before && new Date(o.before).toISOString() }).map((f) => ({ ...f, canRetract: writable([f.sourceId]) })) };
   });
   server.post("/api/findings/:id/retract", async (req) => {
     const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
@@ -1045,7 +1057,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/profiles", async (req) => {
     const o = q(z.object({ subject: z.string().min(1) }), req.query);
     const { readProfile } = await import("../sources/profiles.ts");
-    return readProfile(app, who(req), o.subject, { includeStale: true });
+    const user = who(req);
+    const writable = retractableBy(user);
+    const p = readProfile(app, user, o.subject, { includeStale: true });
+    return { ...p, facts: p.facts.map((f) => ({ ...f, canRetract: writable(f.refs.map((r) => /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1] ?? "")) })) };
   });
   server.get("/api/profiles/person-of-page", async (req) => {
     const o = q(z.object({ page: z.string().min(1) }), req.query);
