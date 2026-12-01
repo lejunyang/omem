@@ -605,10 +605,11 @@ describe("progress card", () => {
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);
-    const p = await startProgress(app, { messageId: "om_q", inThread: false }, "r_x");
+    const runId = createRun(app, { kind: "ask", title: "x", input: {}, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" }).id;
+    const p = await startProgress(app, { messageId: "om_q", inThread: false }, runId);
     expect(client.calls.map((c) => c.op)).toEqual(["react", "reply"]);
-    app.emit({ type: "run-event", runId: "r_x", seq: 1, event: { type: "tool", data: { id: "t1", title: "mcp__omem__search", status: "in_progress" }, at: "" } } as never);
-    app.emit({ type: "run-event", runId: "r_x", seq: -1, event: { type: "text-delta", data: { text: "部分答案" }, at: "" } } as never);
+    app.emit({ type: "run-event", runId, seq: 1, event: { type: "tool", data: { id: "t1", title: "mcp__omem__search", status: "in_progress" }, at: "" } } as never);
+    app.emit({ type: "run-event", runId, seq: -1, event: { type: "text-delta", data: { text: "部分答案" }, at: "" } } as never);
     expect(client.calls.filter((c) => c.op === "patch")).toHaveLength(0);
     const live = client.calls.find((c) => c.op === "reply")!;
     expect(live.args.data.content).toContain("思考气泡暂不可用");

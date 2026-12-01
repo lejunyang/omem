@@ -9,6 +9,7 @@ import { coldContext, nudgeLiveTurns, releaseAll, sinceLastTurn } from "../src/a
 import { conversationMessages } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
+import { setCotSdk } from "../src/channels/lark-cot.ts";
 import { setLarkBotClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";
@@ -142,12 +143,16 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     const text = `已核对[退款说明](src:${doc.id}#L1)，接下来核对记录。`;
     app.config.agents.profiles[0].env.FAKE_THREAD_SAY = text;
     const replies: { path: { message_id: string }; data: { content: string; reply_in_thread: boolean } }[] = [];
+    const patches: { path: { message_id: string }; data: { content: string } }[] = [];
     await setupLarkBot(app, "main", {
       request: async () => ({ bot: { open_id: "ou_bot", app_name: "小助手" } }),
-      im: { message: { reply: async (payload: typeof replies[number]) => {
-        replies.push(payload);
-        return { code: 0, data: { message_id: `om_sent_${replies.length}` } };
-      } } },
+      im: { message: {
+        reply: async (payload: typeof replies[number]) => {
+          replies.push(payload);
+          return { code: 0, data: { message_id: `om_sent_${replies.length}` } };
+        },
+        patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
+      } },
     });
     const turn = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     const runId = turn.runId!;
@@ -161,6 +166,16 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(replies[0].data.content).not.toContain(`src:${doc.id}`);
     expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "progress", run_id: null });
     expect(one(app.db, "select 1 from reply_outcomes where run_id = ?", runId)).toBeUndefined();
+    // What it says next is appended to the same card: no second message.
+    expect(getRun(app, runId).output.larkTurnCard).toBe("om_sent_1");
+    setRunOutput(app, runId, { said: { count: 1, lastAt: stamp(Date.now() - 60_000) } });
+    expect((await callTool({ app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
+    expect(replies).toHaveLength(1);
+    expect(patches).toHaveLength(1);
+    expect(patches[0].path.message_id).toBe("om_sent_1");
+    expect(patches[0].data.content).toContain("接下来核对记录");
+    expect(patches[0].data.content).toContain("记录里有 3 笔对不上");
+    expect(conversationMessages(app, turn.thread.id).filter(m => (m.meta as { interim?: boolean }).interim).map(m => (m.meta as { larkMessageId?: string }).larkMessageId)).toEqual(["om_sent_1", "om_sent_1"]);
     expect(retryChannelReply(app, runId)).toBe(false);
     const later = stamp(Date.now() + 1000);
     expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true)).toContain("助理（中途消息）");
@@ -186,10 +201,16 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(retryChannelReply(app, runId, { replyTo: "om_question", inThread: true })).toBe(true);
     expect(one(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual({ key: `recovered-reply:${final.id}` });
     await flushRecoveredReplies(app);
-    expect(replies).toHaveLength(2);
-    expect(replies[1].data.content).toContain("核对退款规则");
-    expect(replies[1].data.content).not.toContain("已核对");
-    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_2'")).toEqual({ purpose: "answer", run_id: runId });
+    // The answer replaces the whole card it spoke on; nothing new is posted.
+    expect(replies).toHaveLength(1);
+    expect(patches).toHaveLength(2);
+    expect(patches[1].path.message_id).toBe("om_sent_1");
+    expect(patches[1].data.content).toContain("核对退款规则");
+    expect(patches[1].data.content).not.toContain("已核对");
+    expect(patches[1].data.content).not.toContain("对不上");
+    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "answer", run_id: runId });
+    expect(getRun(app, runId).output.larkTurnCard).toBeNull();
+    expect(messages().find(m => m.id === final.id)?.meta).toMatchObject({ larkMessageId: "om_sent_1" });
     expect(messages().find(m => m.id === interim.id)?.runId).toBeNull();
   } finally {
     releaseAll();
@@ -197,3 +218,56 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     await server.close();
   }
 }, 25_000);
+
+it("answers a Feishu message on the card the turn spoke on: one message for the whole turn", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-say-card-"));
+  const text = "规则核对完了，接下来核对记录。";
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    lark: { ownerOpenId: "ou_owner", appId: "cli_bot" },
+    agents: { default: "fake", restartHold: { enabled: false }, profiles: [{ id: "fake", transport: "acp", command: process.execPath,
+      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_SAY: text } }] },
+    sessions: { mergeMs: 0, contentWaitMs: 0 },
+  }));
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  const replies: { to: string; content: string }[] = [];
+  const patches: { id: string; content: string }[] = [];
+  const overrides: Record<string, (a: any) => Promise<unknown>> = {
+    request: async (o: { url: string }) => (o.url.includes("/bot/v3/info") ? { bot: { open_id: "ou_bot", app_name: "助手" } } : { code: 0, data: {} }),
+    "im.message.reply": async ({ path, data }) => { replies.push({ to: path.message_id, content: data.content }); return { code: 0, data: { message_id: `om_reply_${replies.length}` } }; },
+    "im.message.patch": async ({ path, data }) => { patches.push({ id: path.message_id, content: data.content }); return { code: 0 }; },
+    "im.messageReaction.create": async () => ({ code: 0, data: { reaction_id: "r1" } }),
+  };
+  const client = (path: string): any => new Proxy(function () {}, {
+    get: (_t, k) => (typeof k !== "string" || k === "then" ? undefined : client(path ? `${path}.${k}` : k)),
+    apply: (_t, _this, args) => (overrides[path] ?? (async () => ({ code: 0, data: {} })))(args[0]),
+  });
+  // The thinking bubble works, so there is no fallback status card: the only card is the one `say` opens.
+  setCotSdk({ request: async (r: { method: string; url: string }) => (r.method === "POST" && r.url.endsWith("/message_cot") ? { code: 0, data: { cot_id: "cot_1", message_id: "om_cot_1" } } : { code: 0, data: {} }) });
+  try {
+    const bot = await setupLarkBot(app, "main", client(""));
+    await bot.message({
+      sender: { sender_type: "user", sender_id: { open_id: "ou_owner" } },
+      message: { message_id: "om_ask", chat_id: "oc_dm", chat_type: "p2p", message_type: "text", create_time: String(Date.now()), content: JSON.stringify({ text: "核对退款规则" }), mentions: [] },
+    });
+    await bot.settled();
+    expect(replies).toHaveLength(1);
+    expect(replies[0].to).toBe("om_ask");
+    expect(replies[0].content).toContain("规则核对完了");
+    expect(replies[0].content).toContain("处理中");
+    const answer = patches.at(-1)!;
+    expect(answer.id).toBe("om_reply_1");
+    expect(answer.content).toContain("核对退款规则");
+    expect(answer.content).not.toContain("规则核对完了");
+    expect(answer.content).not.toContain("处理中");
+    const runId = one<{ id: string }>(app.db, "select id from runs where kind = 'ask'")!.id;
+    expect(getRun(app, runId).output.larkTurnCard).toBeNull();
+    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_reply_1'")).toEqual({ purpose: "answer", run_id: runId });
+  } finally {
+    info.mockRestore();
+    releaseAll();
+    setCotSdk(null);
+    setLarkBotClient("main", null);
+    await server.close();
+  }
+}, 40_000);
