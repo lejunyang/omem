@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 盯住文字只在上报边界遮盖（2026-12-01）
+
+- **上报**：登记基线、变化前后文字和旧任务补登记复用 `shared/page-redaction.ts`；遮盖地址密钥、Bearer 和敏感键值，完整 JSON 的凭据值也遮盖。
+- **比对**：本地基线、指纹和待发记录保留原文。仅密钥值变化也能检测到，发送副本遮盖，恢复补发不改变本地比较口径。
+- **从这里读起**：`chrome/src/background/watch-omem.ts`、`watch-checks.ts`、`chrome/src/shared/page-redaction.ts`；测试 `watch-omem.test.ts`、`watch-service.test.ts` 与 `chrome/e2e/watch.e2e.test.ts`。隐私政策的 Watch 行和未遮盖说明同步。
+
+
 ## 选择内容随附的来源地址先遮盖（2026-12-01）
 
 - **发送**：选择发给 omem 的 `pageUrl`、记录里的来源地址和当前浏览器上下文地址统一经 `redactUrl`；移除用户名密码、遮盖密钥查询，保留路径和业务参数。选择的元素内容保持原样。

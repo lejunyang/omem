@@ -145,7 +145,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,redactedBodyPaths?,requestId?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?,rule?,skill?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是遮盖后最多 65536 字符的文本；有截断须标明。redactedBodyPaths 列出被遮盖的 JSON 字段，规则读到这些路径、其子路径或包含遮盖字段的父对象时转为单次审批；普通键用点号，含点号、括号、空格或引号的字面键用 JSON 引号下标，如 `$.items[0]["amount.secret"]`。宿主与字段读取共用识别引号的分段，`.0` 与 `[0]` 等价；上报标记先匹配正文中的完整路径，再尝试旧别名；歧义旧别名的全部候选保留未知，无法还原时将整个正文标为未知。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule?,body?,reason?,remember:boolean}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
-| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId?,url,title}`；选择发送的 `pageUrl`、记录的来源地址和浏览器上下文地址先经 `redactUrl`，保留路径和业务参数，元素内容不变 | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
+| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId?,url,title}`；选择发送的 `pageUrl`、记录的来源地址和浏览器上下文地址先经 `redactUrl`，保留路径和业务参数，元素内容不变 | 本轮默认使用这个浏览器；带 tabId 时默认选该标签页，省略时先用 `browser_tabs` 选择。页面关闭或移出名单时提示重新选页。 |
 
 HTTP 请求体和工具参数规则的保存校验都接受点号字段、数字下标和 JSON 双引号下标。引号内的转义必须符合 JSON 字符串语法。
 
@@ -380,7 +380,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 - **任务**：扩展生成 id，从所选元素读取初始基线。先登记 omem，再把任务写入 `omem.watch.tasks`。默认间隔 20 分钟，最短 5 分钟。浏览器最多存 20 条；omem 每人最多存 50 条。
 - **检查**：一个 `chrome.alarms` 闹钟每分钟挑最多三项。已开的页面直接读取；关页后按 `whenClosed` 跳过或后台打开。后台同时只开一页，最多等 15 秒，读完关闭。
-- **比对**：复用「这一页」的规范化地址，并沿用「选择」的 CSS、角色、名字和所在标题定位。合并空白、去掉时间片段，对全文算 SHA-256；送出的旧文字和新文字各限 8000 字符。相同检查状态每项至多 30 分钟一次心跳，状态变化立即上报。
+- **比对**：复用「这一页」的规范化地址，并沿用「选择」的 CSS、角色、名字和所在标题定位。合并空白、去掉时间片段，对原文全文算 SHA-256；登记基线、送出的旧文字和新文字先经共享 `page-redaction.ts` 的页面文字规则遮盖，接口各限 8000 字符。本地原文、指纹和条件判断保持原样，只有密钥值变化时也能检测到。相同检查状态每项至多 30 分钟一次心跳，状态变化立即上报。
 - **定位失效**：连续三次定位不到由扩展上报 `invalid`，停止检查。跳过和没权限不计次数，跨主机跳转计一次并提示可能需要登录。
 - **离线和对账**：变化先写本地，断线期间每项保留最新一条待发变化。连接恢复后，每轮尝试补发当前连接的待发报告，补发不占读页名额，暂停和失效的任务也会补发。启动和切换连接时用 GET 对账。已登记却被 omem 删除的本地任务一并删除；从未登记的旧本地任务补建。
 
@@ -406,7 +406,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `label` / `condition` | 非空；标签最多 160 字符，条件最多 500 字符 |
 | `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
 | `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
-| `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
+| `baselineText` / `oldText` / `newText` | 发往 omem 的文本按页面规则遮盖 URL 密钥查询、Bearer 和敏感键值；各最多 8000 字符，允许空文本。本地比对仍用原文指纹 |
 | 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`、`lastResult`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
 
 `lastResult` 是最近一次变化的处理结果。刚登记或新变化仍在处理中时为 `null`，结果出来后按下表读取。
