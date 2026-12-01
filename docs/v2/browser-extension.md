@@ -528,7 +528,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
     ] },
     { "id": "watches", "total": 1, "items": [
-      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "locator": { "css": "#orders", "role": "table", "name": "订单", "heading": "订单列表" }, "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -548,6 +548,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | --- | --- |
 | `id` / `ruleId` | 盯住任务 id / 关联规则 id；操作任务用 `id` |
 | `url` | 登记地址，密钥值已经遮盖；别的浏览器建的任务也返回 |
+| `locator` | 原样返回登记的 `{css,role?,name?,heading?}`；`css` 最多 2000 字符，其余各最多 300 字符，限长沿用第五节登记校验 |
 | `condition` / `intervalMinutes` | 本人写的条件（最多 500 字符）/ 检查间隔分钟数（5–1440） |
 | `title` / `label` | 任务标签，最多 160 字符 |
 | `state` / `paused` | 关联规则启停后的状态 / 是否暂停检查，含义同第五节 |

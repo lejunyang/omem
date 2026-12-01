@@ -326,7 +326,7 @@ describe("browser watches", () => {
     const items = get.json().groups[0].items;
     expect(items).toHaveLength(5);
     expect(items[0]).toEqual({ type: "watch", id: first.id, label: "订单状态", title: "订单状态", spaceId: "personal", ruleId: first.ruleId,
-      url: "https://shop.example.com/orders?token=%5BREDACTED%5D", condition: task().condition, intervalMinutes: 5,
+      url: "https://shop.example.com/orders?token=%5BREDACTED%5D", locator: task().locator, condition: task().condition, intervalMinutes: 5,
       state: "rule_stopped", paused: true, lastChangedAt: "2026-11-29T12:00:00.000Z" });
     expect(items[1]).toMatchObject({ id: "watch-1", condition: task().condition, intervalMinutes: 6, paused: false });
     expect(JSON.stringify(get.json())).not.toContain("secret");
@@ -334,6 +334,18 @@ describe("browser watches", () => {
     expect(JSON.stringify(get.json())).not.toContain("elsewhere");
     expect((await server.inject("/api/browser/context?url=file:///page")).statusCode).toBe(400);
     expect(judge).not.toHaveBeenCalled();
+  });
+  it("上下文原样返回登记定位及其上限，不写入检查状态", async () => {
+    const locator = { css: "#" + "a".repeat(1999), role: "r".repeat(300), name: "n".repeat(300), heading: "h".repeat(300) };
+    await create("max-locator", { locator });
+    const before = listBrowserWatches(app, "owner");
+    const response = await post("/api/browser/context", { url: task().url });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().groups[0].items[0].locator).toEqual(locator);
+    expect(listBrowserWatches(app, "owner")).toEqual(before);
+    expect((await post("/api/browser/watches", task("too-long", { locator: { css: "a".repeat(2001) } }))).statusCode).toBe(400);
+    await create("css-only", { locator: { css: "#only" } });
+    expect((await post("/api/browser/context", { url: task().url })).json().groups[0].items[1].locator).toEqual({ css: "#only" });
   });
   it("浏览器上下文不向成员暴露本人的盯住任务，即使成员能访问任务所属空间", async () => {
     createSpace(app, { id: "project-a", name: "项目 A" });
