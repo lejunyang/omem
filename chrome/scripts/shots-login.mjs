@@ -32,7 +32,7 @@ const scope = { origin: SITE, topLevelSite: SITE, frameUrl: SITE };
 
 /** 登录态的几张。wanted 不要这些就什么都不做。 */
 export async function shootLogin({ browser, extUrl, shoot, wanted, log = console.log }) {
-  const names = ["panel-login-who", "panel-login-settings", "panel-login-pick", "panel-login-switched"];
+  const names = ["panel-login-who", "panel-login-settings", "panel-login-settings-draft", "panel-login-pick", "panel-login-switched"];
   if (!names.some((name) => wanted(name))) return;
   await routeSite(browser);
   await browser.addCookies([
@@ -92,6 +92,15 @@ export async function shootLogin({ browser, extUrl, shoot, wanted, log = console
     await panel.getByTestId("login-identity-result").scrollIntoViewIfNeeded().catch(() => undefined);
     await panel.waitForTimeout(200);
     await shoot(panel, "panel-login-settings");
+
+    // 改了字段路径没保存就试：结果旁提示“还没保存”
+    await panel.getByTestId("login-identity-path").fill('data.user["name"]');
+    await panel.getByTestId("login-identity-try").click();
+    await panel.getByTestId("login-identity-unsaved").waitFor({ timeout: 10_000 }).catch(() => log("登录态：试草稿没有“还没保存”"));
+    await panel.getByTestId("login-identity-result").scrollIntoViewIfNeeded().catch(() => undefined);
+    await panel.waitForTimeout(200);
+    await shoot(panel, "panel-login-settings-draft");
+    await panel.getByTestId("login-identity-path").fill("$.data.user.name");
 
     // 窄的面板（DevTools 停在右边）
     await panel.setViewportSize({ width: 560, height: 700 });

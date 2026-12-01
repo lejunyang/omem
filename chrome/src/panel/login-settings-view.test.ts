@@ -4,8 +4,10 @@ import type { LoginStateResult } from "../shared/user-state-settings";
 import {
   addKeepName,
   configureErrorText,
+  identityFromDraft,
   identityProblem,
   identityTryText,
+  tryIdentityDraft,
   keepFromSelection,
   normalizeJsonPath,
   pickKey,
@@ -161,5 +163,33 @@ describe("怎么看出现在是谁：表单的校验和错误", () => {
     expect(identityTryText({ ok: true }).ok).toBe(false);
     expect(identityTryText({ ok: false, error: "身份探针须在档案的同源站点和助手站点名单里" }).text).toContain("DevTools 正在检查的这个标签页");
     expect(identityTryText({ ok: false, error: "超时" }).text).toBe("没取到：超时");
+  });
+
+  test("试一下拿表单里的草稿去取，只调探针、不经保存", async () => {
+    const calls: unknown[] = [];
+    const outcome = await tryIdentityDraft({ url: ` ${site}/api/me `, path: "account", label: " " }, profileSites, ["shop.example.test"], async (identity) => {
+      calls.push(identity);
+      return { ok: true, label: "A" };
+    });
+    // 草稿原样带过去（补 $.、去空白、空说明不带）；函数没有保存的入口，结果直接显示
+    expect(calls).toEqual([{ url: `${site}/api/me`, path: "$.account" }]);
+    expect(outcome).toEqual({ result: { ok: true, text: "取到了：A" } });
+  });
+
+  test("试一下前本地校验不过：不发消息，返回原因", async () => {
+    let called = false;
+    const outcome = await tryIdentityDraft({ ...draft, url: "https://other.example.test/api/me" }, profileSites, ["*.example.test"], async () => {
+      called = true;
+      return { ok: true, label: "A" };
+    });
+    expect(called).toBe(false);
+    expect(outcome).toMatchObject({ problem: { field: "url" } });
+    const notListed = await tryIdentityDraft(draft, profileSites, ["other.example.test"], async () => ({ ok: true, label: "A" }));
+    expect(notListed).toMatchObject({ problem: { sites: true } });
+    expect("problem" in notListed && notListed.problem.message).toContain("才能保存或试");
+  });
+
+  test("identityFromDraft 和保存用的是同一份写法", () => {
+    expect(identityFromDraft({ url: `${site}/api/me`, path: "data.name", label: " 工号 " })).toEqual({ url: `${site}/api/me`, path: "$.data.name", label: "工号" });
   });
 });
