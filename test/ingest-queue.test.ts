@@ -3,7 +3,8 @@ import { scheduleIngest } from "../src/agents/jobs.ts";
 import { cancelRun, getRun, listRuns } from "../src/agents/runs.ts";
 import { run, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
+import { appendToSource, getSource, upsertSource } from "../src/sources/store.ts";
+import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -49,7 +50,7 @@ describe("ingest batching", () => {
     expect(next.input.sourceStarts).toEqual({ [a.id]: 2 });
   });
 
-  it("bounds batches, isolates spaces and instructions, and leaves running/cancelled inputs intact", () => {
+  it("bounds batches, isolates spaces, and leaves running/cancelled inputs intact", () => {
     const app = setup();
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const ids = Array.from({ length: 85 }, (_, i) => upsertSource(app, { spaceId: "personal", kind: "note", uri: `note:${i}`, title: "材料", text: `内容 ${i}` }).id);
@@ -65,8 +66,49 @@ describe("ingest batching", () => {
     expect(getRun(app, old.id).input).toEqual(old.input);
     cancelRun(app, next.id);
     expect(scheduleIngest(app, "personal", [ids[0]], "历史材料")!.id).not.toBe(next.id);
-    expect(scheduleIngest(app, "personal", [ids[0]], "只检查决定")!.id).not.toBe(old.id);
+    expect(scheduleIngest(app, "personal", [ids[0]], "飞书群附件")!.id).not.toBe(old.id);
     const other = upsertSource(app, { spaceId: "project-a", kind: "note", uri: "other", title: "材料", text: "另一个空间" });
     expect(scheduleIngest(app, "personal", [other.id], "历史材料")!.spaceId).toBe("project-a");
+  });
+  it("keeps one waiting run per space however the material came, and says which is from where", () => {
+    const app = setup();
+    const note = (uri: string) => upsertSource(app, { spaceId: "personal", kind: "note", uri, title: "材料", text: `内容 ${uri}` }).id;
+    const [a, b, c, d] = ["n:a", "n:b", "n:c", "n:d"].map(note);
+    const first = scheduleIngest(app, "personal", [a], "飞书群新消息")!;
+    expect(first.input.note).toBe("飞书群新消息");
+    // Same wording: nothing to tell apart yet.
+    expect(scheduleIngest(app, "personal", [b], "飞书群新消息")!.input.sourceNotes).toBeUndefined();
+    // Another capture path, an attachment, something with no note: the same run.
+    expect(scheduleIngest(app, "personal", [c], "会议记录")!.id).toBe(first.id);
+    const merged = scheduleIngest(app, "personal", [d])!;
+    expect(merged.id).toBe(first.id);
+    expect(listRuns(app, { kind: "ingest" })).toHaveLength(1);
+    expect(merged.input.sourceIds).toEqual([a, b, c, d]);
+    expect(merged.input.note).toBe("");
+    expect(merged.input.sourceNotes).toEqual({ [a]: "飞书群新消息", [b]: "飞书群新消息", [c]: "会议记录" });
+    // The same source asked for again under another wording keeps what it had.
+    expect(scheduleIngest(app, "personal", [a], "飞书新消息、日程或妙记")!.input.sourceNotes).toEqual(merged.input.sourceNotes);
+  });
+  it("a Feishu chat is read from its new lines on, not from the top on every message", () => {
+    const app = setup();
+    const msg = (id: string, text: string) => ({ message_id: id, chat_id: "oc_a", msg_type: "text", content: text, create_time: "2026-11-01 10:00", sender: { id: "ou_w", name: "小王", sender_type: "user" } });
+    const save = (...m: ReturnType<typeof msg>[]) => persistChatMessages(app, { chatId: "oc_a", spaceId: "personal", name: "项目 A 群", messages: m }).id!;
+    // Three messages arrive one by one before anything asks for the chat to be digested.
+    const id = save(msg("om_1", "退款口径按已发货的行算，未发货的整单退，运费单独一行。"));
+    save(msg("om_2", "好的"));
+    save(msg("om_3", "收到"));
+    expect(getSource(app, id).meta.appendedFrom).toBe(1);
+    const first = scheduleIngest(app, "personal", [id], "飞书群新消息")!;
+    expect(first.input.sourceStarts).toEqual({ [id]: 1 });
+    // The run starts: these three lines are its to read. The other capture path replays them: nothing new.
+    run(app.db, "update runs set status = 'done' where id = ?", first.id);
+    run(app.db, "insert into kv(key, value) values(?, ?)", `ingest_to:${id}`, "3");
+    save(msg("om_2", "好的"));
+    expect(scheduleIngest(app, "personal", [id], "飞书新消息、日程或妙记")).toBeNull();
+    // Two more: the next run begins at the first of them.
+    save(msg("om_4", "那历史订单呢？"));
+    save(msg("om_5", "历史订单不动。"));
+    expect(getSource(app, id).meta.appendedFrom).toBe(4);
+    expect(scheduleIngest(app, "personal", [id], "飞书新消息、日程或妙记")!.input.sourceStarts).toEqual({ [id]: 4 });
   });
 });
