@@ -1,8 +1,9 @@
 import { validatePolicy } from "./ai-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
-import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
@@ -552,7 +553,7 @@ export function seedBuiltinSkills(app: App, packageRoot: string) {
   if (!existsSync(dir)) return [];
   const added: string[] = [];
   const updated: string[] = [];
-  const partly: string[] = [], partlyPaths: string[] = [];
+  const partly: string[] = [], partlyPaths: string[] = [], merged: string[] = [];
   const seeded = (c: string) => /^omem: (add|update) built-in skills /.test(c);
   for (const name of readdirSync(dir)) {
     const src = join(dir, name, "SKILL.md");
@@ -579,12 +580,19 @@ export function seedBuiltinSkills(app: App, packageRoot: string) {
     }
     if (files.length) partly.push(`${name}（${files.join("、")}）`);
     partlyPaths.push(...files.map((f) => `_skills/${name}/${f.replace(/\\/g, "/")}`));
+    // The changed ones: omem's new text merged in around the changes, when the two do not overlap.
+    const mergedFiles = changedBuiltinFiles(join(dir, name), mine).filter((f) => !files.includes(f) && existsSync(join(mine, f))
+      && mergeBuiltinFile(app, packageRoot, name, f, seeded, versions));
+    if (mergedFiles.length) merged.push(`${name}（${mergedFiles.join("、")}）`);
+    partlyPaths.push(...mergedFiles.map((f) => `_skills/${name}/${f.replace(/\\/g, "/")}`));
   }
   // Only what was written here: an edit lying uncommitted in the library must not pass for omem's.
   if (added.length) commitLibrary(app.libraryDir, `omem: add built-in skills ${added.join(", ")}`, added.map((n) => `_skills/${n}`));
-  if (updated.length || partly.length) commitLibrary(app.libraryDir, `omem: update built-in skills ${[...updated, ...partly].join(", ")}`,
+  // Merged files are not omem's text (the message says merge, not update): they stay marked as changed and keep being merged.
+  if (updated.length || partly.length || merged.length) commitLibrary(app.libraryDir,
+    [updated.length || partly.length ? `omem: update built-in skills ${[...updated, ...partly].join(", ")}` : "", merged.length ? `omem: merge built-in skills ${merged.join(", ")}` : ""].filter(Boolean).join("; "),
     [...updated.map((n) => `_skills/${n}`), ...partlyPaths]);
-  return [...added, ...updated, ...partly];
+  return [...added, ...updated, ...partly, ...merged];
 }
 
 const filesUnder = (dir: string, base = ""): string[] =>
@@ -628,6 +636,45 @@ function packagedVersions(packageRoot: string, name: string) {
   }
   versionCache.set(key, out);
   return out;
+}
+
+/** How many lines two texts do not share, in order (the size of a line diff). */
+function lineDistance(a: string, b: string) {
+  const x = a.split("\n"), y = b.split("\n");
+  let prev = new Array<number>(y.length + 1).fill(0);
+  for (let i = 1; i <= x.length; i++) {
+    const row = new Array<number>(y.length + 1).fill(0);
+    for (let j = 1; j <= y.length; j++) row[j] = x[i - 1] === y[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], row[j - 1]);
+    prev = row;
+  }
+  return x.length + y.length - 2 * prev[y.length];
+}
+
+/**
+ * A text-file of a built-in skill that someone changed: merge omem's new version in around the change
+ * (`git merge-file`). The base is the omem version the copy is closest to — the version the change was
+ * made on — from omem's repository history, or what this install seeded. Overlapping changes: left alone.
+ */
+function mergeBuiltinFile(app: App, packageRoot: string, name: string, f: string, seededBy: (message: string) => boolean, versions?: Map<string, Set<string>> | null) {
+  const rel = f.replace(/\\/g, "/"), file = join(skillsDir(app), name, f);
+  const next = readFileSync(join(packageRoot, "skills", "library", name, f));
+  const now = readFileSync(file);
+  if (next.includes(0) || now.includes(0)) return false;
+  const mine = now.toString("utf8");
+  const bases = [...(versions?.get(rel) ?? [])].map((h) => git(packageRoot, ["cat-file", "blob", h])).filter((r) => r.ok).map((r) => r.stdout);
+  for (const c of fileHistory(app.libraryDir, `_skills/${name}/${rel}`)) if (seededBy(c.message)) { const t = fileAt(app.libraryDir, c.hash, `_skills/${name}/${rel}`); if (t !== null) bases.push(t); }
+  if (!bases.length) return false;
+  const base = bases.map((t) => ({ t, d: lineDistance(t, mine) })).sort((a, b) => a.d - b.d)[0].t;
+  const tmp = mkdtempSync(join(tmpdir(), "omem-skill-merge-"));
+  try {
+    writeFileSync(join(tmp, "mine"), mine); writeFileSync(join(tmp, "base"), base); writeFileSync(join(tmp, "next"), next);
+    const r = git(tmp, ["merge-file", "-p", "mine", "base", "next"]);
+    if (!r.ok || r.stdout === mine) return false;
+    writeFileSync(file, r.stdout);
+    return true;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 /** A library file of a built-in skill is still omem's: as omem last seeded it, or equal to a version omem shipped. */

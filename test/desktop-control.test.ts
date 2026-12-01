@@ -74,6 +74,38 @@ describe("desktop-control skill", () => {
     expect(readSkill(app, "desktop-control").body).not.toContain("助手加的一段");
   });
 
+  it("merges omem's new text into a changed file around the change, and leaves overlapping changes alone", () => {
+    const app = testApp();
+    const pkg = (tag: string, edit: (t: string) => string) => {
+      const d = mkdtempSync(join(tmpdir(), "omem-pkg-"));
+      cpSync(join(root, "skills/library/lark-messaging"), join(d, "skills/library/lark-messaging"), { recursive: true });
+      const f = join(d, "skills/library/lark-messaging/SKILL.md");
+      writeFileSync(f, edit(readFileSync(f, "utf8")));
+      return { d, tag };
+    };
+    const v1 = pkg("v1", (t) => t);
+    seedBuiltinSkills(app, v1.d);
+    const file = join(app.libraryDir, "_skills/lark-messaging/SKILL.md");
+    // An agent adds a section at the end.
+    const s = readSkill(app, "lark-messaging");
+    saveSkill(app, { name: "lark-messaging", description: s.description, body: s.body + "\n\n## 助手补的一节\n\n内容。" }, "agent");
+    // omem's next version changes the first line of the body.
+    const firstLine = s.body.split("\n").find((l) => l.trim())!;
+    const v2 = pkg("v2", (t) => t.replace(firstLine, firstLine + "（新版）"));
+    expect(seedBuiltinSkills(app, v2.d)).toEqual(["lark-messaging（SKILL.md）"]);
+    expect(readFileSync(file, "utf8")).toContain(firstLine + "（新版）");
+    expect(readFileSync(file, "utf8")).toContain("## 助手补的一节");
+    expect(seedBuiltinSkills(app, v2.d)).toEqual([]);
+    expect(builtinSkillState(app, v2.d, "lark-messaging")).toEqual({ files: ["SKILL.md"] });
+    // The same line changed on both sides: nothing is written.
+    const before = readFileSync(file, "utf8");
+    writeFileSync(file, before.replace(firstLine + "（新版）", firstLine + "（本地）"));
+    commitLibrary(app.libraryDir, "agent: update skill lark-messaging");
+    const v3 = pkg("v3", (t) => t.replace(firstLine, firstLine + "（再新版）"));
+    expect(seedBuiltinSkills(app, v3.d)).toEqual([]);
+    expect(readFileSync(file, "utf8")).toContain(firstLine + "（本地）");
+  });
+
   it("only teaches commands the aad CLI has, and keeps the safety rules", () => {
     const text = readFileSync(join(root, "skills/library/desktop-control/SKILL.md"), "utf8");
     for (const c of ["aad apps", "aad describe", "aad find", "aad do click", "aad do fill", "aad capture", "aad probe"]) expect(text).toContain(c);
