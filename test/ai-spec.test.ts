@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { parseAiSpec } from "../src/agents/ai-spec.ts";
+import { parseAiCommand } from "../src/agents/ai-command.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
@@ -91,7 +92,18 @@ it("单轮命令和相邻消息独立排队，也不被进行中的一轮拿走"
   const third = await send("下一件事");
   expect(third.runId).not.toBe(second.runId);
   expect(getRun(app, third.runId!).input.turnAi).toBeUndefined();
-  expect(getThread(app, conversationId).settings.profile).toBeUndefined();
+  // The AI named with the question stays for the later turns of this conversation.
+  expect(getThread(app, conversationId).settings).toMatchObject({ profile: "claude", model: "claude-opus-5-5", effort: "high", ownerNamedAi: true });
+});
+it("只写模型名也能选：/opus、/deepseek，限于命令本身", async () => {
+  expect(parseAiCommand(app, "/opus")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5" } } });
+  expect(parseAiCommand(app, "/opus5.5 high 查一下")).toMatchObject({ spec: { ai: { profile: "claude", model: "claude-opus-5-5", effort: "high" }, rest: "查一下" } });
+  expect(parseAiCommand(app, "/deepseek")).toMatchObject({ spec: { ai: { profile: "traex", model: "deepseek-v4.1-flash" } } });
+  expect(parseAiCommand(app, "/strange command")).toBeNull();
+  expect(parseAiSpec(app, "deep dive into the login page").ai).toBeUndefined();
+  const r = await send("/opus");
+  expect(r.reply).toContain("你在本会话将使用 claude · claude-opus-5-5");
+  expect(getThread(app, conversationId).settings).toMatchObject({ profile: "claude", model: "claude-opus-5-5" });
 });
 it("本人点名、成员点名及默认值保存分别校验", async () => {
   const room = { channel: "lark", chatId: "demo", isGroup: true };
