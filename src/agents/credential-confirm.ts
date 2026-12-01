@@ -18,11 +18,42 @@ registerAskHandler(handler, async (_app, ask) => { signalDecision(ask); }, (_app
   if (answer.choice === null) throw new HttpError(400, "请选择是否同意");
 });
 
+const ownerWrite = "credential-owner-write";
+const ownerWriteOptions = ["用我的账号执行这一次", "不行"].map(label => ({ label }));
+
+registerAskHandler(ownerWrite, async (_app, ask) => { signalDecision(ask); }, (_app, ask, context, by, answer) => {
+  if (by !== OWNER) throw new HttpError(403, "只有本人能批准用自己的账号执行");
+  if (String(context.expiresAt) <= now()) throw new HttpError(409, "确认已过期");
+  if (answer.choice === null) throw new HttpError(400, "请选择是否同意");
+});
+
 export function expireCredentialAsks(app: App) {
-  for (const { id } of all<{id: string}>(app.db, `select id from asks where status='pending'
-    and json_extract(context,'$.handler')='credential-confirm' and json_extract(context,'$.expiresAt')<=? limit 200`, now())) {
-    cancelAsk(app, id, "持有人没同意");
+  for (const { id, h } of all<{id: string; h: string}>(app.db, `select id, json_extract(context,'$.handler') h from asks where status='pending'
+    and json_extract(context,'$.handler') in ('credential-confirm','credential-owner-write') and json_extract(context,'$.expiresAt')<=? limit 200`, now())) {
+    cancelAsk(app, id, h === ownerWrite ? "本人没批准" : "持有人没同意");
   }
+}
+
+/**
+ * A member's write command came back "no permission" on his own login (credential-outcome.ts): the owner
+ * is asked, on a card only he can answer, whether this one call may run on his login. Every call asks
+ * again; nothing is remembered. True only when the owner said yes within the time.
+ */
+export async function confirmOwnerWrite(app: App, runId: string, requester: string, methodName: string, line: string, signal: AbortSignal) {
+  const title = one<{ title: string }>(app.db, "select title from runs where id = ?", runId)?.title ?? "";
+  const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
+  const thread = conversation ? findThread(app, conversation) : null;
+  const expiresAt = new Date(Date.now() + timeout).toISOString();
+  const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: ownerWriteOptions,
+    question: `${userName(app, requester)}要执行一条写操作，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计），下次再要还会问你。\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
+    context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt } });
+  const pending = waitDecision(ask.id, timeout, signal);
+  if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
+    deliverToThread(app, thread.id, "已请本人确认用他的账号执行这一条，等他答复（10 分钟内）。")).catch(() => {});
+  const answer = await pending;
+  if (!answer) cancelAsk(app, ask.id, "本人没批准");
+  addRunEvent(app, runId, "status", { text: `用本人的${methodName}执行写操作：${answer?.answer ?? "本人 10 分钟内没批准"}`, askId: ask.id, requester });
+  return !signal.aborted && answer?.choice === 0;
 }
 
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,

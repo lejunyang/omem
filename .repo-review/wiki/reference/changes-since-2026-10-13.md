@@ -14,6 +14,17 @@ updated: 2026-12-01
 - **位置**：`src/agents/types.ts`（`replyFromSegments`）。
 - **测试**：`test/agent-work.test.ts` 的 replies 加两例：长回答后的英文收尾保留正文；短旁白后的长回答单独作为回答。
 
+## 成员的写操作没权限时可请本人逐条批准；沙箱里的浏览器改走执行器（2026-12-01）
+
+- **现象**：成员要执行一条生产写操作（接口测试调用），他自己的账号没权限，助手只能让他去申请权限，申请又交不了单接口条件，转去用浏览器代办，又报“请求守卫服务不可用”。那次调用的命令退出码是 0、输出写着权限检查没过，宿主当成了成功。
+- **写操作请本人批准**：
+  - `credentialOutcome` 在退出码 0 时也按插件声明的 `denied` 认没权限（垫片上报结果时总带输出）。成员自己的写命令（不是只读声明的）没权限时，按“人、凭据、参数”记一天，并在 `[omem]` 一行告诉 Agent 可以原样再跑一次请本人批准。
+  - 原样再跑：`credentialExecution` 走 `ownerWriteExecution`，私聊本人发 `credential-owner-write` 卡（`confirmOwnerWrite`，只有本人能答，十分钟），批准才用本人的登录执行这一次（`runWith` 的 `ownerApproved` 让本人批准顶替“要审批”的规则；`deny` 的规则照样拦），写 `credentials.owner-write` 审计，记号清掉。只在 `credentials.ownerFallback` 打开时生效。
+  - 兜底里“成员自己的登录跑出没权限”也认退出码 0 的拒绝。
+- **沙箱里的浏览器**：成员运行的环境说明加一句开浏览器用 `aad omem-browser open …`（执行器跑内置脚本并接管请求守卫）。`aad` 因为没有请求守卫拒绝操作时（`BROWSER.REQUEST_GATE`），执行器在标准错误补一句该怎么开。内置 `desktop-control` 技能同步写了这条。
+- **位置**：`src/agents/credential-execution.ts`、`credential-outcome.ts`、`credential-confirm.ts`、`command-gate.ts`（垫片上报）、`runner.ts`、`desktop-worker.ts`、`skills/library/desktop-control/SKILL.md`、`docs/v2/credentials.md`、`site/features/plugins.md`。
+- **测试**：`test/credential-execution.test.ts` 加“成员的写操作自己没权限……”一例。
+
 ## 唤醒交给正在跑的一轮；不用后端自带的定时器；并入的一轮不显示“已取消”（2026-12-01）
 
 - **现象**：一轮运行里命令审批 90 秒没批，命令先返回；几分钟后成员批准了，宿主排了一轮“唤醒”，它要等原来那一轮做完（十几分钟）才开始。那一轮最后说“已安排 21:02 自动复查”，用的却是 TRAE CLI 自带、只在当前会话里有效的定时任务，运行结束就没了，到点什么也没发生。成员中途追问的那句交给了正在跑的一轮，运行页却把为它排的一轮显示成“已取消”。

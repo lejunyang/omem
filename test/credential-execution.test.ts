@@ -598,3 +598,45 @@ it("借用流程先执行调用者的插件判定，拒绝时不预检或借用"
     expect(verify).not.toHaveBeenCalled();
   } finally { remove(); }
 });
+
+it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）：原样重跑时请本人在卡片上批准，批准才用本人的登录执行这一次", async () => {
+  app.config.credentials.ownerFallback = true;
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  const write = ["edit", "--project", "sample"];
+  const report = async (code: number) => (await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: write, code, output: JSON.stringify({ code: "DENIED" }) } })).json();
+  const ownerCard = async () => {
+    const pending = () => listAsks(app, { userId: "owner", status: "pending" })[0];
+    await vi.waitFor(() => expect(pending()?.handler).toBe("credential-owner-write"));
+    return pending();
+  };
+  // Before any refusal the write is the member's own business: nothing is asked.
+  expect((await gate(write)).execution).toBeUndefined();
+  const refused = await report(0);
+  expect(refused.reason).toBe("denied");
+  expect(refused.notice).toContain("原样再运行同一条命令");
+  const pending = gate(write);
+  const card = await ownerCard();
+  expect(card.question).toContain("读者要执行一条写操作");
+  expect(card.question).toContain("edit --project sample");
+  // Only the owner decides on his own login.
+  await expect(answerAsk(app, card.id, { by: "reader", choice: 0 })).rejects.toThrow("只有本人");
+  await answerAsk(app, card.id, { by: "owner", choice: 0 });
+  const ran = await pending;
+  expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
+  expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
+  expect(ran.notice).toContain("本人批准");
+  expect(all(app.db, "select 1 from audit_events where action = 'credentials.owner-write'")).toHaveLength(1);
+  // Once: the same command afterwards is the member's own again.
+  expect((await gate(write)).execution).toBeUndefined();
+  // Refused again, the owner says no: nothing runs.
+  await report(7);
+  const second = gate(write);
+  await answerAsk(app, (await ownerCard()).id, { by: "owner", choice: 1 });
+  expect(await second).toMatchObject({ decision: "deny" });
+  // Without the fallback setting nothing is asked.
+  await report(7);
+  app.config.credentials.ownerFallback = false;
+  expect((await gate(write)).execution).toBeUndefined();
+});
