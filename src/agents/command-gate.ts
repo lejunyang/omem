@@ -251,7 +251,8 @@ async function request(path, data, timeout) {
 
 async function reportOutcome(code, output) {
   try {
-    const res = await request("/api/credentials/outcome", { command: name, args, code, output: code === 0 ? "" : output }, 5000);
+    // Also on success: some tools exit 0 and say "no permission" in their JSON (credential-outcome.ts).
+    const res = await request("/api/credentials/outcome", { command: name, args, code, output }, 5000);
     const reason = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" }[res.value?.reason];
     if (res.status === 200 && reason) process.stderr.write("[omem] " + reason + (res.value.applyUrl ? "，可前往 " + res.value.applyUrl : "") + "。" + (res.value.notice ? res.value.notice : "") + "\n");
   } catch {}

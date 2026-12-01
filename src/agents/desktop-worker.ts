@@ -8,6 +8,7 @@ import { createServer as listener, connect } from "node:net";
 import { mkdirSync } from "node:fs";
 
 const [, , socket, program] = process.argv;
+const UNGATED = "[omem] 这个浏览器不是经 omem 打开的，没有请求守卫，aad 不操作它。用 `aad omem-browser open <资料名> [--url 网址]` 重新打开（还有 close、list），把返回的 port 设成 AAD_CDP_PORT；不要自己起 Chrome，也不要运行技能目录里的旧脚本。\n";
 mkdirSync("/tmp/.omem-executor-tmp", { recursive: true });
 const server = createServer({ maxHeaderSize: 4 << 20 }, (req, res) => {
   void (async () => {
@@ -42,13 +43,17 @@ const server = createServer({ maxHeaderSize: 4 << 20 }, (req, res) => {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.flushHeaders();
       req.pipe(child.stdin);
+      // A browser the agent started itself has nobody holding its request gate, and aad leaves it alone.
+      let tail = "", ungated = false;
       async function forward(stream: NodeJS.ReadableStream, fd: number) {
         for await (const chunk of stream) {
+          if (!managed && fd === 1 && !ungated) { tail = (tail + Buffer.from(chunk).toString()).slice(-4096); ungated = tail.includes("BROWSER.REQUEST_GATE"); }
           if (!res.write(JSON.stringify([fd, Buffer.from(chunk).toString("base64")]) + "\n"))
             await once(res, "drain");
         }
       }
       const [[code]] = await Promise.all([closed, forward(child.stdout, 1), forward(child.stderr, 2)]);
+      if (ungated) res.write(JSON.stringify([2, Buffer.from(UNGATED).toString("base64")]) + "\n");
       res.end(JSON.stringify([0, code ?? 1]) + "\n");
     } finally { stop(); }
   })().catch(e => {

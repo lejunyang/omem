@@ -51,7 +51,7 @@ function setDefault(v: AccountsDefault) {
       <SetRow label="出借方式" :hint="lendingHint">
         <UiSegmented :model-value="cred.lending" size="sm" aria-label="凭据的出借方式" :options="LENDING.map((l) => ({ value: l.value, label: l.label, title: l.hint }))" @change="setLending" />
       </SetRow>
-      <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就提醒他去授权，同时用你的登录接着查，不等他。不再先核对他自己有没有权限" :off="cred.lending !== 'auto'">
+      <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就提醒他去授权，同时用你的登录接着查，不等他。写操作他自己没权限时，会私聊发卡片问你要不要用你的登录执行那一条" :off="cred.lending !== 'auto'">
         <UiCheckbox :model-value="!!cred.ownerFallback" switch size="sm" :disabled="cred.lending !== 'auto'" aria-label="成员查不到时用你的登录兜底" @change="setFallback" />
       </SetRow>
       <SetRow label="拉持有人进群" hint="持有人不在提问的群里、机器人又拉不进来时，用你的身份把他拉进群" :off="cred.lending === 'off'">

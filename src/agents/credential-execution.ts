@@ -11,9 +11,9 @@ import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC } from "../core/util.ts";
 import { catalogProfile } from "./catalog.ts";
 import { localAccount } from "./accounts.ts";
 import { commandLine, gatePaths } from "./command-gate.ts";
-import { confirmCredential } from "./credential-confirm.ts";
+import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, sharedHolders } from "./credential-access.ts";
-import { borrowedAiLogin, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
 import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
@@ -80,7 +80,7 @@ type Ran = { execution: Execution; output: string; aborted: boolean };
  * holder (no sandbox); undefined: starting it failed.
  */
 async function runWith(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], holder: string, eligible: () => boolean,
-  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string }): Promise<Ran | "unavailable" | undefined> {
+  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean }): Promise<Ran | "unavailable" | undefined> {
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const cwd = mkdtempSync(join(tmpdir(), "omem-credential-"));
@@ -96,7 +96,8 @@ async function runWith(ctx: ToolContext & { runId: string }, entry: Entry, args:
       if (!eligible()) throw new Error("出借设置或运行已变化");
       const rule = decide(app, op, { ...operationWho(ctx), member: holder });
       // The requester's own login: the command gate already decided this command for him, an approval included.
-      const approved = rule.action === "approve" && holder === (ctx.userId ?? OWNER);
+      // Or the owner approved this very call on his own login (ownerWriteExecution).
+      const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved);
       if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
       if (event) {
         const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
@@ -143,7 +144,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
       if (own.aborted || !eligible()) return { execution: last };
       const result: { reason?: "unauthenticated" | "expired" | "denied" | "failed"; applyUrl?: string | null } =
         await credentialOutcome(app, requester, runId, { command: command.name, args, code: last.code, output: own.output }, false);
-      if (last.code === 0 || !result.reason || result.reason === "failed") return { execution: last };
+      if (!result.reason || result.reason === "failed") return { execution: last };
       reason = result.reason;
       applyUrl = result.applyUrl ?? null;
     } else if (ownHome) return { notice: `无法用${name}自己的${method.name}运行这条命令` };
@@ -178,6 +179,37 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
   if (url) inviteCredential(app, requester, method, "denied", { command: display, applyUrl: url, covered: false, ownerDenied: true, loggedIn: reason === "denied" });
   return { execution: ran.execution, notice: `${text}${nameForOthers(app, OWNER)}的${method.name}也没有这个资源的权限` +
     (url ? `；已把申请链接发给${name}，他用自己的${method.name}登录后去申请` : "，资源服务没有给申请链接") + "。把没查到的和要申请什么告诉对方。" };
+}
+
+/**
+ * A member's write command that his own login was refused for, run again as it was: the owner decides on
+ * a card whether it runs on his login this once (credential-confirm.ts confirmOwnerWrite). Read-only
+ * commands go through fallbackExecution instead; nothing here is remembered beyond the one call.
+ */
+async function ownerWriteExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
+  const name = userName(app, requester), owner = nameForOthers(app, OWNER);
+  const isolated = ctx.commandHomeUser === requester || executor;
+  const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
+  if (!availableLogin(app, OWNER, kind) || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed")
+    return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，本人的${method.name}在这里也用不了；请${name}自己申请权限` };
+  const yes = await confirmOwnerWrite(app, runId, requester, method.name, commandLine(command.name, args), AbortSignal.any([runSignal, method.signal]));
+  if (!eligible()) return { decision: "deny" as const, message: "运行或设置已变化，这条命令没有执行" };
+  if (!yes) return { decision: "deny" as const, message: `本人没有批准用他的${method.name}执行，这条命令没有执行；请${name}自己申请权限，之后再用他自己的登录执行` };
+  clearDeniedWrite(requester, kind, args);
+  const reason = "发起人没有权限，本人批准用他的登录执行这一次写操作";
+  const text = `${name}没有权限；本人批准，这次用${owner}的${method.name}运行 ${display}。`;
+  const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason };
+  if (!isolated) {
+    // The command runs right after this answer, in the owner's environment this run already has.
+    audit(app, requester, "credentials.owner-write", kind, detail);
+    addRunEvent(app, runId, "status", { ...detail, text });
+    return { notice: text, ownerHome: true };
+  }
+  const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason, text, audited: "credentials.owner-write", ownerApproved: true });
+  if (!ran || ran === "unavailable") return { decision: "deny" as const, message: `无法在${owner}的环境中执行这条命令` };
+  if (!ran.aborted) await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
+  return { execution: ran.execution, notice: text };
 }
 
 const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" };
@@ -266,6 +298,8 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const readOnly = command.readOnly?.find(parsed.matches) ?? (requester !== OWNER && command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall,
     { command: command.name, argv: [...args], cwd: "", member: requester, runId }) ? { subcommand: words } : undefined);
   const borrowed = borrowedAiLogin(ctx);
+  if (!readOnly && requester !== OWNER && deniedWrite(requester, kind, args) && ownerFallback(app, ctx))
+    return ownerWriteExecution({ ...ctx, runId }, entry, args, [command.name, ...words].join(" "), live, runSignal, executor);
   if (!readOnly && !borrowed) return;
   const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : words)].join(" ");
   if (readOnly && ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);

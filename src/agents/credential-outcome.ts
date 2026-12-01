@@ -6,7 +6,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
-import { executableName, field } from "./operation-policy.ts";
+import { digest, executableName, field } from "./operation-policy.ts";
 
 import type { ToolContext } from "./tools.ts";
 import { OWNER, userName } from "../core/users.ts";
@@ -148,13 +148,30 @@ export function classifyFailure(command: CredentialCommand, output: string) {
   return { reason: "failed" as const, applyUrl: null };
 }
 
+/**
+ * A member's write command his own login had no permission for, by member, command kind and exact
+ * arguments, for a day: running the very same command again asks the owner whether it may run on his
+ * login this once (credential-execution.ts ownerWriteExecution). Kept in memory: after a restart the
+ * member's login is simply tried first again.
+ */
+const deniedWrites = new Map<string, number>();
+const DENIED_WRITE_MS = 86_400_000;
+const deniedKey = (user: string, kind: string, args: string[]) => [user, kind, digest(args)].join("\n");
+export function deniedWrite(user: string, kind: string, args: string[]) {
+  const at = deniedWrites.get(deniedKey(user, kind, args));
+  return !!at && Date.now() - at < DENIED_WRITE_MS;
+}
+export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
+
 /** onBehalf: the run works as this person with their consent (rules/run-as.ts): their login is waited for like one's own. */
 export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false) {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
   const resource = commandResource(command, req.args);
-  if (req.code === 0) {
+  // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
+  const refused = req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
+  if (req.code === 0 && !refused) {
     if (resource) recordAccess(app, method.kind, resource, user, true, runId);
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     return {};
@@ -178,5 +195,12 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     }
   }
   if (resource && result.reason === "denied") recordAccess(app, method.kind, resource, user, false, runId, result.applyUrl ?? undefined);
+  // A member's own write (not a declared read) that his login may not do: the owner can be asked to run it once.
+  if (result.reason === "denied" && remind && user !== OWNER && app.config.credentials.ownerFallback &&
+      !command.readOnly?.find(credentialArgs(req.args).matches)) {
+    for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
+    deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
+    notice = (notice ? notice + " " : "") + `这是写操作。可以先让${userName(app, user)}自己申请权限；要请本人用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请本人批准（只对这一次有效）。`;
+  }
   return notice ? { ...result, notice } : result;
 }
