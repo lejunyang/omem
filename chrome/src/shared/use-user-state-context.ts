@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, type ComputedRef, type Ref } from "vue";
-import { getStorageItems, setStorageItemsAndVerify } from "./extension-storage";
-import type { UserStateMessage, UserStateMessageResponse } from "./user-state-messages";
-import type { LoginSettings, LoginStateResult } from "./user-state-settings";
+import { getStorageItems, setStorageItemsAndVerify } from "./extension-storage.ts";
+import type { UserStateMessage, UserStateMessageResponse } from "./user-state-messages.ts";
+import type { UserStateSettings, LoginStateResult } from "./user-state-settings.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
   createUserStateProfile,
@@ -11,7 +11,7 @@ import {
   type UserStateApplyMode,
   type UserStateControls,
   type UserStateProfile
-} from "./user-state-profiles";
+} from "./user-state-profiles.ts";
 
 export interface UserStateContext {
   addProfile: () => Promise<void>;
@@ -19,7 +19,7 @@ export interface UserStateContext {
   applyProfile: (profileId: string) => Promise<void>;
   captureProfile: (profileId: string) => Promise<void>;
   /** 保存“只存这几项”和身份探针（后台 omem-user-state:configure，和助手保存的是同一条路） */
-  configureProfile: (settings: LoginSettings) => Promise<{ ok: boolean; error?: string }>;
+  configureProfile: (settings: UserStateSettings) => Promise<{ ok: boolean; error?: string }>;
   /** 这个标签页现在有哪些 cookie 和存储键（只有键名和长度，omem-user-state:inspect） */
   inspectTab: (tabId: number) => Promise<{ ok: true; state: LoginStateResult } | { ok: false; error: string }>;
   /** 按档案存下的身份探针现取一次账号名（omem-user-state:identity） */
@@ -36,8 +36,7 @@ export interface UserStateContext {
   userStateMessage: Ref<string>;
 }
 
-// keep、identity 只在两处走这条本地写入：“改回存整份”（configure 要求必须给 keep，表达不了“没有设定”），
-// 和还没有 keep 的档案单独设身份探针（同理；写之前界面先用 validateUserStateSettings 做同一份校验）。其余一律走 configureProfile。
+// keep 和 identity 的旧编辑调用在这里转成后台 configure，档案值由后台合并。
 export type UserStateProfilePatch = Partial<Pick<UserStateProfile, "name" | "matchPatterns" | "applyMode" | "keep" | "identity">> & {
   controls?: Partial<UserStateControls>;
 };
@@ -116,6 +115,14 @@ export function useUserStateContext(): UserStateContext {
     if (!profileId) {
       return;
     }
+    if (Object.hasOwn(patch, "keep") || Object.hasOwn(patch, "identity")) {
+      const profile = profiles.value.find(item => item.id === profileId)!;
+      const result = await configureProfile({ profile: profileId, sites: profile.matchPatterns,
+        ...(Object.hasOwn(patch, "keep") ? { keep: patch.keep ?? null } : {}),
+        ...(Object.hasOwn(patch, "identity") ? { identity: patch.identity ?? null } : {}) });
+      if (!result.ok) throw new Error(result.error ?? "保存登录态设定失败");
+      return;
+    }
     profiles.value = profiles.value.map((profile) =>
       profile.id === profileId
         ? {
@@ -190,7 +197,7 @@ export function useUserStateContext(): UserStateContext {
     await loadProfiles();
   }
 
-  async function configureProfile(settings: LoginSettings): Promise<{ ok: boolean; error?: string }> {
+  async function configureProfile(settings: UserStateSettings): Promise<{ ok: boolean; error?: string }> {
     // 先让界面上没写完的改动（名字、站点）落盘：后台按存储里的档案合并设定，不能读到旧的
     await profileWriteQueue;
     const result = await sendUserStateMessage({ type: "omem-user-state:configure", settings });

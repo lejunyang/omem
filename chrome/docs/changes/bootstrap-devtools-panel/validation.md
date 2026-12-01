@@ -1,5 +1,10 @@
 # 验证记录
 
+## 登录态部分设定（2026-12-02）
+
+- **消息边界**：扩展编辑支持省略 keep、keep:null 和 identity:null；助手提议仍必带 keep。两处旧本地保存调用在共享层转成 configure。
+- **回归**：`user-state-assistant.test.ts`、`user-state-service.test.ts`、`use-user-state-context.test.ts` 覆盖快照保留、数字键旧档案、空字段不覆盖与接管类别转换。
+
 ## 盯住发送的基线与变化文字（2026-12-01）
 
 - **发送边界**：`watch-omem.ts` 的登记和变化上报直接复用 `shared/page-redaction.ts`。页面 URL、Bearer、敏感键值和完整 JSON 的敏感值只在发送副本中遮盖。本地归一化原文、全文指纹、待发变化保持不变。

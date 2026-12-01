@@ -1,9 +1,9 @@
 import { createUserStateProfile, originsFromMatchPatterns } from "../shared/user-state-profiles.ts";
-import { keptStorage, restrictUserStateProfile, validateUserStateSettings, type LoginSettings, type LoginSwitchResult } from "../shared/user-state-settings.ts";
+import { keptStorage, restrictUserStateProfile, validateUserStateSettings, type LoginSettings, type UserStateSettings, type LoginSwitchResult } from "../shared/user-state-settings.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { inspectUserState, inspectUserStateIdentity } from "./user-state-inspect.ts";
-import type { LoginAction } from "../../../src/remote/browser-login-contract.ts";
+import { loginSettingsSchema, type LoginAction } from "../../../src/remote/browser-login-contract.ts";
 import { getStorageItems, setStorageItemsAndVerify } from "../shared/extension-storage.ts";
 import type { UserStateMessage, UserStateMessageResponse, UserStateStorageChange } from "../shared/user-state-messages.ts";
 import {
@@ -195,7 +195,6 @@ async function loadUserStateProfiles(): Promise<UserStateProfile[]> {
 }
 
 async function saveProfiles(profiles: UserStateProfile[]): Promise<void> {
-  profiles = profiles.map(restrictUserStateProfile);
   await setStorageItemsAndVerify(chrome.storage.local, {
     [USER_STATE_PROFILE_STORAGE_KEY]: profiles,
     [ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]: profiles.find((profile) => profile.enabled)?.id ?? null
@@ -219,20 +218,35 @@ async function operateProfile(action: "capture" | "apply", profile: UserStatePro
   }
   await saveProfiles(withSingleActiveProfile(upsert(profiles, profile), profile.id));
 }
-async function configureProfile(raw: LoginSettings, profiles: UserStateProfile[]) {
+async function configureProfile(raw: UserStateSettings, profiles: UserStateProfile[]) {
   const settings = validateUserStateSettings(raw, await loadAssistantSites(chrome.storage.local));
   const old = settings.profile ? profiles.find(item => item.id === settings.profile) : undefined;
   if (settings.profile && !old) throw new Error("登录态档案不存在");
-  // 显式给出的清单决定接管哪一类：列了才有，空列表就是这一类不存。
-  const profile = restrictUserStateProfile({ ...(old ?? createUserStateProfile({ id: crypto.randomUUID(), name: settings.name!, matchPatterns: settings.sites, now: Date.now() })),
-    name: settings.name ?? old!.name, matchPatterns: settings.sites, keep: settings.keep, identity: settings.identity,
-    controls: { cookie: settings.keep.cookies.length > 0, webStorage: settings.keep.localStorage.length > 0 || settings.keep.sessionStorage.length > 0 },
-    updatedAt: Date.now() });
-  await saveProfiles(upsert(profiles, profile));
+  const base = old ?? createUserStateProfile({ id: crypto.randomUUID(), name: settings.name!, matchPatterns: settings.sites, now: Date.now() });
+  const profile = { ...base, name: settings.name ?? base.name, matchPatterns: settings.sites, updatedAt: Date.now() };
+  // 身份探针单独保存不能裁掉快照，也不能覆盖本人手动选择的接管项。
+  if (Object.hasOwn(settings, "identity")) profile.identity = settings.identity ?? undefined;
+  if (Object.hasOwn(settings, "keep")) {
+    const before = keepControls(base.keep);
+    const after = keepControls(settings.keep);
+    profile.keep = settings.keep ?? undefined;
+    profile.controls = {
+      cookie: !old || before.cookie !== after.cookie ? after.cookie : base.controls.cookie,
+      webStorage: !old || before.webStorage !== after.webStorage ? after.webStorage : base.controls.webStorage,
+    };
+  }
+  await saveProfiles(upsert(profiles, Object.hasOwn(settings, "keep") ? restrictUserStateProfile(profile) : profile));
   return { id: profile.id, name: profile.name };
 }
+/** 整份可存两类；清单仅在有键与无键之间变化时联动接管。 */
+function keepControls(keep: UserStateSettings["keep"]) {
+  return { cookie: !keep || keep.cookies.length > 0,
+    webStorage: !keep || keep.localStorage.length > 0 || keep.sessionStorage.length > 0 };
+}
 export function configureUserStateProfile(settings: LoginSettings) {
-  return enqueue(async () => configureProfile(settings, await loadUserStateProfiles()));
+  // 通道里的助手设定必须带 keep，不借用编辑页的部分更新能力。
+  const parsed = loginSettingsSchema.parse(settings);
+  return enqueue(async () => configureProfile(parsed, await loadUserStateProfiles()));
 }
 export function readUserState(tabId: number, expiresAt: number) {
   return enqueue(async () => inspectUserState(await loadUserStateProfiles(), tabId, expiresAt));
