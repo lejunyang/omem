@@ -1,5 +1,13 @@
 # 验证记录
 
+## 选择发送的页面地址（2026-12-01）
+
+- **发送边界**：来源地址、引用记录正文里的页面地址及问答附带的当前标签页地址复用录制的 URL 遮盖规则。保留路径、普通查询参数及前端路由，去掉认证信息和密钥值。用户选择的正文、元素属性、HTML 和截图保持原内容。
+- **相关单测**：`pnpm --filter omem-chrome exec vitest run sidepanel/use-clip-send.test.ts shared/omem-send.test.ts`，2 文件、17 项通过，0 失败、0 跳过。覆盖问答、存原件、演示、多条引用记录、安全地址和空来源。
+- **扩展检查**：`pnpm --filter omem-chrome run check`，类型检查、88 文件 648 项单测和构建通过，0 失败、0 跳过。
+- **浏览器验证**：`pnpm exec vite build --config web/vite.config.ts` 构建测试网页后，`node chrome/scripts/run-e2e.mjs e2e/omem-send.e2e.test.ts` 通过 1 文件、1 项，0 失败、0 跳过。无头 Chromium 加载真实扩展，临时 omem 使用假 ACP；核对发出请求中的安全地址、选择内容和截图，并从原件元数据读回来源地址、实际打开成功。
+- **未验范围**：真实账号、真实站点及 Chrome 原生侧边栏容器内的人工复验；浏览器上下文地址的凭据遮盖由发送入口单测覆盖。
+
 ## 回放通道（2026-11-30）
 
 `pnpm --filter omem-chrome run check` 的类型、78 文件 562 项单测和构建通过；`pnpm --filter omem-chrome run test:e2e --` 完整回归 32 文件 97 项通过。回放继续使用同一个执行器、站点名单、storage 适配和审批通道，CDP 默认关闭，权限没有新增。详细命令与恢复边界见 `../bridge/validation.md` 和 `../bridge/design.md`。
