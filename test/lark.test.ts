@@ -185,6 +185,30 @@ describe("feishu bot messaging", () => {
     expect(threadMessages(app, t.id).pop()!.meta.speaker).toBe("小王");
   });
 
+  it("tells the people a card waits on when someone else clicks it", async () => {
+    const app = testApp();
+    app.config.lark.ownerOpenId = "ou_owner";
+    const { rememberPerson } = await import("../src/channels/lark-people.ts");
+    const { createAsk, getAsk } = await import("../src/agents/asks.ts");
+    const { listNotifications } = await import("../src/core/notify.ts");
+    rememberPerson(app, { name: "小林", botOpenId: "ou_lin" });
+    rememberPerson(app, { name: "本人", botOpenId: "ou_owner" });
+    const ask = createAsk(app, { runId: null, conversationId: null, kind: "suggestion", question: "",
+      options: [{ label: "提交并复查", message: "用我的身份提交表单并复查" }] });
+    recordInteraction(app, { messageId: "om_next", chatId: "oc_g", conversationId: null, runId: null, purpose: "ask", allowed: ["ou_owner"], payload: { askId: ask.id } });
+    const click = () => handleCardAction(app, { operator: { open_id: "ou_lin" }, context: { open_message_id: "om_next" }, action: { tag: "button", name: "opt_0" } }, async (id) => id);
+
+    expect(await click()).toMatchObject({ toast: { type: "error", content: "只有 本人 可以处理，已提醒" } });
+    expect(getAsk(app, ask.id).status).toBe("pending");
+    const [n] = listNotifications(app);
+    expect(n).toMatchObject({ title: "小林 想点你的卡片" });
+    expect(n.body).toContain("「提交并复查」");
+    expect(n.link).toContain("oc_g");
+    // A second click updates the same notice.
+    await click();
+    expect(listNotifications(app).map((x) => x.title)).toEqual(["小林 想点你的卡片（2 次）"]);
+  });
+
   it("lets the named person act when the card was given their lark-cli open_id", async () => {
     const app = testApp();
     const client = fakeClient();
