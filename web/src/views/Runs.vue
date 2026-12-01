@@ -19,7 +19,7 @@ import ProgressBoard from "../components/ProgressBoard.vue";
 import ContextUsage from "../components/ContextUsage.vue";
 import FirstLookStages from "../components/FirstLookStages.vue";
 import { msText } from "../lib/first-look";
-import { fmtTime, relTime, runKindLabel, state, statusLabel, toast } from "../store";
+import { fmtTime, relTime, runKindLabel, runStatusText, state, statusLabel, toast } from "../store";
 import { promptDialog } from "../lib/dialog";
 
 const route = useRoute();
@@ -329,7 +329,7 @@ const kindOptions = computed(() => [
               <span class="st" :class="r.status" />
               <div class="grow">
                 <div class="clamp2" :title="hintOf(r)">{{ r.title }}</div>
-                <div class="muted small ellipsis">{{ runKindLabel[r.kind] ?? r.kind }}<template v-if="r.status !== 'done'"> · {{ statusLabel[r.status] }}</template> · {{ relTime(r.createdAt) }}<template v-if="r.parentId"> · 后续</template><template v-if="aiShort(r)"> · <span :title="[aiLabel(r), accountLabel(r, state.me)].filter(Boolean).join(' · ')">{{ aiShort(r) }}</span></template></div>
+                <div class="muted small ellipsis">{{ runKindLabel[r.kind] ?? r.kind }}<template v-if="r.status !== 'done'"> · {{ runStatusText(r) }}</template> · {{ relTime(r.createdAt) }}<template v-if="r.parentId"> · 后续</template><template v-if="aiShort(r)"> · <span :title="[aiLabel(r), accountLabel(r, state.me)].filter(Boolean).join(' · ')">{{ aiShort(r) }}</span></template></div>
                 <div v-if="r.trigger && (r.trigger.via !== 'chat' || r.trigger.by?.key !== 'user:owner')" class="muted small ellipsis by" :title="triggerLabel(r.trigger, true)"><Icon :name="r.trigger.by ? 'user' : r.trigger.via === 'schedule' ? 'clock' : 'zap'" :size="11" />{{ triggerLabel(r.trigger) }}</div>
                 <div v-if="r.waiting" class="muted small ellipsis" :title="r.waiting">{{ r.waiting }}</div>
               </div>
@@ -354,7 +354,7 @@ const kindOptions = computed(() => [
         <header class="dh">
           <div class="row wrap small">
             <span class="badge accent">{{ runKindLabel[detail.run.kind] ?? detail.run.kind }}</span>
-            <span class="badge" :class="{ ok: detail.run.status === 'done', danger: detail.run.status === 'failed', warn: detail.run.status === 'running' }">{{ statusLabel[detail.run.status] }}</span>
+            <span class="badge" :class="{ ok: detail.run.status === 'done', danger: detail.run.status === 'failed', warn: detail.run.status === 'running' }">{{ runStatusText(detail.run) }}</span>
             <span class="muted">{{ fmtTime(detail.run.createdAt) }}<template v-if="detail.run.finishedAt"> → {{ fmtTime(detail.run.finishedAt) }}</template></span>
             <span v-if="aiLabel(detail.run)" class="muted" title="这次运行用的后端、模型和思考强度">· {{ aiLabel(detail.run) }}</span>
             <span v-if="accountLabel(detail.run, state.me)" class="muted" :title="detail.run.ai?.account?.reason ?? '这次运行用的 AI 账号'">· {{ accountLabel(detail.run, state.me) }}</span>

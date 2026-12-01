@@ -9,7 +9,7 @@ import { recordWatchMaterial, watchSourceSpaces } from "../core/message-origins.
 import { findThread, guestSender, threadMessages } from "./threads.ts";
 
 /**
- * Messages sent to a conversation while its turn is running reach that turn at its next tool call
+ * Messages sent to a conversation while its turn is running (and wake notes landing there) reach that turn at its next tool call
  * (after the tool's result), the way one adds a note to a coding agent mid-task: the turn takes
  * them into account without being interrupted or redone. Until a tool call picks them up they wait
  * in the conversation's next queued turn, which runs as before when the turn ends first (or calls
@@ -47,7 +47,9 @@ export function claimSteering(app: App, runId: string) {
   const next = queuedInLane(app, r.lane, "ask");
   if (!next || next.input.itemStepApproval || next.input.turnAi) return null;
   const ids = (next.input.messageIds as string[] | undefined) ?? [];
-  const msgs = threadMessages(app, conversationId, { limit: 400 }).filter((m) => ids.includes(m.id) && m.role === "user" && !m.meta.answer);
+  // Wake notes (an approved command, a delegated report, a wake set earlier) join too: waiting behind
+  // the turn that is still on the same work would only hand them over after it gave up on them.
+  const msgs = threadMessages(app, conversationId, { limit: 400 }).filter((m) => ids.includes(m.id) && (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
   if (!msgs.length || msgs.some((message) => message.meta.firstLookRequested)) return null;
   const turnUser = input.userId ?? OWNER, sender = (next.input.userId as string | undefined) ?? OWNER;
   if (!mayJoinTurn(app, turnUser, sender, msgs, input.messageIds ?? [input.messageId])) return null;
