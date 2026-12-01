@@ -50,11 +50,13 @@ export function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
   return chosen.matched ? { ...p, model: chosen.value } : p;
 }
 
-function queueRulesOf(app: App, p: AgentProfile) {
+export type QueuePolicy = { maxWaitSeconds?: number; maxPosition?: number; dailyAfter?: number };
+function queueRulesOf(app: App, p: AgentProfile): QueuePolicy {
   const rules = app.config.agents.queue.filter(r => r.profile === p.id || r.profile === sourceOf(p));
-  return { ...rules.find(r => !r.model), ...rules.find(r => r.model === p.model) };
+  const { profile: _p, model: _m, ...merged }: Partial<(typeof rules)[number]> = Object.assign({}, ...rules.filter(r => !r.model), ...rules.filter(r => r.model === p.model));
+  return { ...merged, maxPosition: merged.maxPosition ?? app.config.agents.queueMaxPosition };
 }
-/** Model rules override backend rules field by field; omitted fields keep the backend default. */
+/** Model rules override backend rules field by field; omitted fields keep the backend's, then the general limit on the position. */
 export function queuePolicyOf(app: App, p: AgentProfile) {
   return queueRulesOf(app, p);
 }
