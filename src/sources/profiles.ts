@@ -276,7 +276,9 @@ export function speakersOf(app: App, sourceId: string, from = 1): string[] {
 
 /**
  * The open items of this person a chat is tied to: the chat's sources are among an item's materials,
- * or some current finding of the chat points at it. Not an item the owner took the chat out of
+ * some current finding of the chat points at it, or the item came from lines of this chat (its
+ * sources cite them), so 整理 can tie the owner's later reply to it (事项收尾 goes by that,
+ * items/expiry.ts). Not an item the owner took the chat out of
  * (removed from its materials, or dropped from its 关注's list): that chat is not to be tied to it again.
  */
 export function chatOpenItems(app: App, chatId: string, userId: string = OWNER): { id: string; title: string }[] {
@@ -284,6 +286,9 @@ export function chatOpenItems(app: App, chatId: string, userId: string = OWNER):
   const ids = new Set<string>([
     ...all<{ item_id: string }>(app.db, "select distinct item_id from item_materials where kind = 'source' and ref in (select value from json_each(?))", JSON.stringify(sources)).map((r) => r.item_id),
     ...all<{ item_id: string }>(app.db, "select distinct item_id from source_findings where chat_id = ? and item_id is not null and superseded_at is null and retracted = 0", chatId).map((r) => r.item_id),
+    ...all<{ id: string }>(app.db, `select i.id from items i where i.user_id = ? and i.status not in ('done','cancelled','expired')
+        and exists(select 1 from json_each(i.source_refs) j, json_each(?) s where j.value = 'src:' || s.value or substr(j.value, 1, length(s.value) + 5) = 'src:' || s.value || '#')
+      order by i.created_at desc limit 20`, userId, JSON.stringify(sources)).map((r) => r.id),
   ]);
   const out: { id: string; title: string }[] = [];
   for (const id of ids) {
