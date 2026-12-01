@@ -26,7 +26,7 @@ export function createActApi() {
   const queue = [];
   const results = new Map();
   const asks = new Map();
-  const api = { queue, results, asks, down: false, hellos: 0 };
+  const api = { queue, results, asks, down: false, hellos: 0, extraPending: [] };
   let seq = 0;
   api.handle = (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -58,6 +58,12 @@ export function createActApi() {
         const target = new URL(body.url);
         if (body.askId && asks.get(body.askId)?.approved !== undefined) return send(200, { decision: asks.get(body.askId).approved ? "allow" : "deny", reason: "approval" });
         if (body.method === "DELETE") return send(200, { decision: "deny", reason: "rule", message: "规则：结算账户不让助手删" });
+        // 登录态的存、切、停用（扩展 login-state-task.ts 判定的 omem-extension://<主机>/login-state/<动作>）：不在场时要批准，和 omem 一样
+        if (target.pathname.startsWith("/login-state/")) {
+          const askId = body.askId ?? `ask-${++seq}`;
+          if (!asks.has(askId)) asks.set(askId, { input: body, rule: "未配置放行规则", login: true });
+          return send(200, { decision: "pending", reason: "default", askId });
+        }
         if (target.pathname.endsWith("/batch-approve")) {
           const askId = body.askId ?? `ask-${++seq}`;
           if (!asks.has(askId)) asks.set(askId, { input: body, rule: api.rule ?? null });
@@ -66,8 +72,11 @@ export function createActApi() {
         return send(200, { decision: "allow", reason: "presence" });
       }
       if (path.startsWith("pending")) {
-        const pending = [...asks].filter(([, a]) => a.approved === undefined).map(([askId, a]) => ({ askId, runId: a.input.runId, method: a.input.method, host: new URL(a.input.url).host, path: new URL(a.input.url).pathname, rule: a.rule }));
-        return send(200, { pending });
+        const pending = [...asks].filter(([, a]) => a.approved === undefined).map(([askId, a]) => ({ askId, runId: a.input.runId, method: a.input.method, host: new URL(a.input.url).host, path: new URL(a.input.url).pathname, rule: a.rule,
+          // 登录态的卡片带 omem 存下的摘要（动作、档案、站点，没有值）；别的卡片照旧不带，截图不变
+          ...(a.login ? { body: a.input.body, reason: "没见过的写接口", remember: true } : {}) }));
+        // omem 那边直接建的提问（助手提议一份登录态设定，browser_login_propose）：不经过判定，挂在这里
+        return send(200, { pending: [...pending, ...api.extraPending] });
       }
       const ask = asks.get(url.pathname.split("/")[3]);
       if (ask) ask.approved = body.approved;
@@ -96,7 +105,7 @@ function refundSteps(fourth) {
 }
 
 export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api }) {
-  if (!["side-act", "popup-act"].some((name) => wanted(name))) return;
+  if (!["side-act", "popup-act", "side-act-320-login-state", "side-act-400-login-state"].some((name) => wanted(name))) return;
   const worker = browser.serviceWorkers().find((item) => item.url().endsWith("/assets/background.js")) ?? browser.serviceWorkers()[0];
   await browser.route(`${SITE}/**`, (route) => {
     const request = route.request();
@@ -178,6 +187,34 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
     // 先攒几条记录：规则拒绝的、放行的写请求、做完和停下的任务
     for (const button of ["#drop", "#export", "#remark"]) await result(api.task(tabId, [step("w", "发一个写请求", "click", { locator: { css: button } })]));
 
+    // 登录态：助手切档案（不在场，等你批准）+ 助手提议一份设定（omem 那边的提问）。值不出现，只有键名、站点和探针
+    if (wanted("side-act-320-login-state") || wanted("side-act-400-login-state")) {
+      await side.evaluate((site) => chrome.storage.local.set({ "omem.userStateProfiles": [
+        { id: "p-a", name: "测试账号 A", enabled: false, matchPatterns: [`${site}/*`], controls: { cookie: true, webStorage: false }, applyMode: "patch-only", cookieJar: [], storageByScope: {}, createdAt: 1, updatedAt: 1 }
+      ] }), SITE);
+      await presence("idle", false);
+      const loginTask = { kind: "login-state", taskId: "t-login", runId: "r0mx1login", tabId, title: "切到登录态档案「测试账号 A」",
+        args: { action: "apply", origin: SITE, profileId: "p-a" }, expiresAt: Date.now() + 120_000 };
+      api.queue.push(loginTask);
+      api.extraPending = [{ askId: "ask-propose", runId: "r0mx1login", method: "POST", host: "shop.example.test", path: "/login-state/propose", rule: "登录态设定", remember: false,
+        reason: "退出再登录时只有这三项变了",
+        body: JSON.stringify({ 档案: "p-a", 站点: `${SITE}/*`, "Cookie 键": "session_id、csrf_token", 本地存储键: "auth.accessToken", 会话存储键: "这一类不存",
+          身份探针: `${SITE}/api/me 的 $.data.user.name`, 理由: "退出再登录时只有这三项变了；/api/me 返回当前账号名" }) }];
+      // 前面攒记录的三个任务卡还在，侧边栏拉高一些，任务卡和两张待批卡片一起截进来
+      await side.bringToFront();
+      for (const width of widths) {
+        await side.setViewportSize({ width, height: 1700 });
+        await wait(() => side.evaluate(() => document.querySelectorAll("[data-testid=act-pending][data-login]").length === 2), 20_000)
+          .catch(() => console.log("「操作」截图：没有等到两张登录态的待批卡片"));
+        await side.waitForTimeout(400);
+        await shoot(side, `side-act-${width}-login-state`);
+      }
+      api.extraPending = [];
+      await side.locator('[data-testid=act-pending][data-login="switch"]').getByTestId("act-deny").click().catch(() => undefined);
+      await result(loginTask);
+      await presence("active", true);
+    }
+
     // 在场，有一个任务停在第 4 步
     const running = api.task(tabId, refundSteps(step("s4", "点击「批量通过」", "wait_for", { locator: { css: "#confirm-dialog" }, timeoutMs: 110_000 })));
     await shots("side-act-{w}", () => side.locator('[data-testid=act-steps] li[data-state="current"]').waitFor({ timeout: 20_000 }));
@@ -222,7 +259,7 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
     await result(login);
   } finally {
     await worker.evaluate(() => globalThis.__actRestore?.()).catch(() => undefined);
-    await side.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.sidepanel.view", "omem.bridge.identity"])).catch(() => undefined);
+    await side.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.sidepanel.view", "omem.bridge.identity", "omem.userStateProfiles", "omem.activeUserStateProfileId"])).catch(() => undefined);
     await browser.unroute(`${SITE}/**`).catch(() => undefined);
     await shop.close();
     await side.close();

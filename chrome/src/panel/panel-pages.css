@@ -564,6 +564,88 @@ body {
   min-width: 140px;
   max-width: 260px;
 }
+/* 本人手动切换以后的提示：在列表上方，跟着整页 */
+.login-done {
+  flex: none;
+  padding: 8px 10px 0;
+}
+.login-disable-help {
+  margin-top: -6px;
+}
+.login-who {
+  gap: 6px;
+  flex-wrap: nowrap;
+  color: var(--ink-2);
+}
+.login-who > .ui-icon {
+  flex: none;
+  color: var(--accent);
+}
+.login-who > span {
+  min-width: 0;
+}
+.login-who b {
+  font-weight: 650;
+}
+/* 两样设定：只存这几项、怎么看出现在是谁 */
+.login-settings {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.login-keep-area {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+.login-keep-kind {
+  padding-top: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.login-chip.is-key {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.login-chip.is-key > .ui-ellipsis {
+  min-width: 0;
+}
+.login-chip-input.is-key {
+  flex-basis: 140px;
+  min-width: 120px;
+}
+.login-field {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.login-field > span:first-child {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.login-path-help code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.login-link {
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.login-link:hover {
+  text-decoration: underline;
+}
+.pn-msg.is-ok {
+  color: var(--ok);
+}
 
 /* ---------- 设备模拟 ---------- */
 .device-status {

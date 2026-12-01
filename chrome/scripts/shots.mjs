@@ -9,6 +9,7 @@
 // 被裁掉又不是省略号的元素。有问题就失败（退出码 1）；--report-only 或 OVERFLOW_REPORT_ONLY=1 只报告。
 // Mock 的几张（侧边栏 side-mock-*、DevTools panel-mock-*、popup-mock、admin-mocks-*）在 shots-mock.mjs：假的 omem 上一个演示集，
 // 一个用 route 接住的假网站 shop.example.test，在上面真的选集、切场景、和助手说、试用、冲突。
+// 登录态两样设定的几张（panel-login-who、panel-login-settings*、panel-login-pick、panel-login-switched）在 shots-login.mjs。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
 // 在 e2e 的测试页上真的选两个元素、真的录一段、真的出几次错（诊断页），所以截到的是真实的组件和状态。
@@ -23,6 +24,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 import { createActApi, shootAct } from "./shots-act.mjs";
 import { createMockApi, shootMock } from "./shots-mock.mjs";
+import { shootLogin } from "./shots-login.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
@@ -647,6 +649,9 @@ try {
 
   // ---------- 「操作」：侧边栏各状态、横幅、popup 的胶囊（shots-act.mjs） ----------
   await shootAct({ browser, extUrl, shoot, wanted, omemUrl, api: actApi });
+
+  // ---------- 登录态的两样设定、现在是谁、切换后的提示（shots-login.mjs） ----------
+  await shootLogin({ browser, extUrl, shoot, wanted });
 
   // ---------- 管理页：1440 和 390，各分类（整页） ----------
   {
