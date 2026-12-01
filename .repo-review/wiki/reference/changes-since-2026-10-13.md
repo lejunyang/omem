@@ -48,6 +48,18 @@ updated: 2026-12-02
 
 
 
+## 长对话不干等：中途消息、前台回应、别人的补充三档（2026-12-02）
+
+- **背景**：常驻服务器 14 天里 23% 的对话轮超过 5 分钟、9% 超过 10 分钟；进行中再发的消息只被并入，飞书上回一个表情，要等这一轮结束才有回复；`dispatch_work` 几乎没被用过。
+- **中途消息**（`src/agents/say.ts`）：工具 `say`（`CORE_TOOLS`、分组 `ask`）只在有人等的对话轮里可用，消息行 `run_id` 为空、`meta = { interim: true, runId, replyTo }`，每轮最多 8 条、间隔 20 秒。按 `run_id` 或 `meta.runId` 取“这一轮回答”的地方（渠道重试、回答效果、会话摘要、网页的“已回答”判断）都排除 `meta.interim`。满 4 分钟没出声、之后每 10 分钟，宿主提醒一次（`sayNudgeDue`，每分钟的运行检查即时注入，或附在下一次工具结果后，以 `output.sayNudgedAt` 去重）。
+- **前台回应**（`src/agents/front-desk.ts`、`inbox.ts` 的 `frontWork`）：新运行类型 `front`，lane `front:<会话>`，角色 `front-desk`。发起人和本人的消息在工作轮满 3 分钟（`FRONT_AFTER_MS`）后走前台，之前照旧直接并入；别的成员和获准直接问主助手的同事的消息不看时间，一律先走前台。主会话的 lane 和 Agent 进程不动。前台的工具：`pass_to_turn`（转交，复用并入路径；没被接走就另起一轮并主动投递）、`stop_turn`、`start_separate`（`front-separate.ts`：飞书开普通话题，已在话题里则在群主线新开并留指路；网页和 CLI 新会话；`output.movedTo`）、`hand_to_assistant`。工作轮在前台开始前已结束时不调模型，直接排一轮（`output.handedTo`），渠道跟着它等。
+- **看得到什么**（`live-progress.ts`）：发起人和本人看到计划、工具标题、中途消息和整棵任务树（含子任务再派出的）；别人只看到原话、公开进展和分头工作的状态。
+- **别人的补充**（`turn-others.ts`）：`sessions.others` 为 `follow`（默认）/ `material` / `separate`，成员的个人选择存在 `users.settings.sessionOthers`，接口 `GET/PUT /api/me/sessions/settings`。转交给工作轮时附一段说明：谁说的、按哪一档、对方看不到哪些空间。`follow` 下发起人没要求过的写操作先用 `say` 向发起人确认。
+- **规则的运行**（`rules/actions.ts` 的 `queueRuleSupplement`）：群里有规则的 Agent 运行在办事时，`@` 机器人的消息先走前台；转交给规则运行时作为追加事件并入（`RuleTrigger.front`），规则设了不合并的不接收。
+- **并行的条件**：`roles/assistant.md` 新增“要查很久的时候”一节，`dispatch_work` / `run_agent` 的描述开头写任务形状；没有把 `dispatch_work` 加进 `CORE_TOOLS`。
+- **网页**：对话页显示“中途说的”和“前台回应”，中途消息不让进行中的一轮显示成已结束；设置 → 代你回复 新增“别人补充进行中的会话”，账号页新增成员自己的选择；演示数据加了一个进行中的长轮次（`ask-long-turn`）。
+- **没验的**：真实模型上助手主动说进展的时机、前台判断相关性的准确度、飞书开话题的真机表现。
+
 ## 附按钮前后的文字算同一段回答；`suggest_next` 写明先写正文、调用后不再补话（2026-12-01）
 
 - **现象**：助手写完一千多字的回答，加载工具（`ToolSearch`）、调 `suggest_next` 附按钮，最后补了一句英文收尾；飞书和会话里只收到这句收尾，正文丢了。另一轮把结论写在思考里，附按钮后只写了一句英文，本人只看到这一句。

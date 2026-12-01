@@ -22,6 +22,10 @@ type Message = {
   id: string; role: "user" | "assistant"; text: string; runId: string | null; createdAt: string;
   meta?: {
     autoFollowId?: string; attachments?: Attachment[]; runId?: unknown;
+    /** Said mid-turn (the `say` tool): the turn it belongs to is still running, or ended with its own answer below. */
+    interim?: boolean;
+    /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
+    front?: boolean;
     /** 接着改: the entry of 进化 this conversation was opened from (src/agents/evolution-follow.ts). */
     evolution?: { id: string; label?: string };
     /** Host notes for the assistant: a wake-up it set, or a run_agent report handed back (src/agents/wakes.ts). */
@@ -219,7 +223,8 @@ onBeforeUnmount(() => {
 
 /** Runs that belong to a user message but have no assistant reply yet. */
 const pending = computed(() => {
-  const answered = new Set(messages.value.filter((m) => m.role === "assistant").map((m) => m.runId));
+  // What a turn said on the way is not its answer: the turn stays open below until that arrives.
+  const answered = new Set(messages.value.filter((m) => m.role === "assistant" && !m.meta?.interim).map((m) => m.runId));
   return [...new Set(messages.value.filter((m) => m.role === "user" && m.runId && !answered.has(m.runId)).map((m) => m.runId!))];
 });
 
@@ -399,8 +404,13 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
                 <Markdown :source="folded(m)!.body" />
               </details>
             </div>
+            <div v-else-if="m.meta?.interim" class="msg bot interim">
+              <span class="msg-tag muted small"><Icon name="clock" :size="13" />中途说的 · {{ relTime(m.createdAt) }}</span>
+              <Markdown :source="m.text" />
+            </div>
             <div v-else class="msg bot">
-              <RunActivity v-if="m.runId" :run-id="m.runId" :show-text="false" />
+              <span v-if="m.meta?.front" class="msg-tag muted small" title="上一件事还在处理，这条由前台先回"><Icon name="chat" :size="13" />前台回应</span>
+              <RunActivity v-if="m.runId && !m.meta?.front" :run-id="m.runId" :show-text="false" />
               <Markdown :source="m.text" />
               <button v-if="conversationOwner === state.me?.id && m.meta?.autoFollowId" class="btn ghost sm" :disabled="!!stoppingFollow" @click="detachFollow(m.meta.autoFollowId)">不用跟进</button>
               <UiView v-for="v in viewsFor(m.runId)" :key="v.id" :components="v.components" :title="v.title" :space="conversationSpace ?? undefined" />
@@ -552,6 +562,20 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+}
+/* Said on the way or by the front desk: a quiet tag above, a rule on the left for what is not the final answer. */
+.msg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.msg.bot:has(> .msg-tag) {
+  gap: 4px;
+}
+.msg.bot.interim {
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
 }
 /* Material handed to the assistant (a report, a wake-up): one quiet line, opened on demand. */
 .handback {

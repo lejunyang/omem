@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema, roleNames, type RoleName } from "../src/core/config.ts";
 import type { RunKind } from "../src/agents/runs.ts";
+import { FRONT_TOOLS } from "../src/agents/front-desk.ts";
 import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
 import { seedBuiltinSkills } from "../src/agents/specs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
@@ -29,7 +30,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 主助手的 MCP 对话含本人浏览器的站点边界及等待审批后结果的说明。
   // 实测 2026-12-01：自动建事项要写 follow / my_step（共同说明），简报对着变短的“今天”卡写，item-keeper 加“到期前看一眼”，work-state 自己归线之后。
   // 实测 2026-12-01：助手自己提炼的技能保存就生效（共同说明一句，dreamer 的第 6、6a 条）之后：assistant、heartbeat、dreamer、listen-coach。
-  "assistant": ["agent", 20494, 19474, 1679, 1581],
+  // 实测：合入 say 和按任务形状分头做的说明后，MCP 对话为 20736 字符。
+  "assistant": ["agent", 20736, 19474, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   "ingest": ["ingest", 10954, 10863, 5136, 5136],
@@ -61,6 +63,7 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "skill-organizer": ["skill-organize", 3808, 3913, 2579, 2579],
   "item-keeper": ["item-settle", 6387, 6296, 2758, 2758],
   "coach": ["profile-review", 6499, 6664, 1704, 1704],
+  "front-desk": ["front", 1345, 1345, 941, 941],
   "gatekeeper": ["guest", 3328, 3328, 2313, 2313],
   "guest": ["guest", 3907, 3907, 2003, 2003],
   "review-business": ["review", 4830, 4830, 2256, 2256],
@@ -105,8 +108,8 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
     for (const role of roleNames) {
       const [kind, mcpChat, mcpBackground, noneChat, noneBackground] = measured[role];
       for (const chat of [true, false]) {
-        const scene = { chat, kind: chat ? "ask" as const : kind, awareness: chat };
-        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene });
+        const scene = { chat, kind: chat && kind !== "front" ? "ask" as const : kind, awareness: chat };
+        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}) });
         revokeToolToken(prep.token);
         const mcp = chat ? mcpChat : mcpBackground;
         const none = chat ? noneChat : noneBackground;

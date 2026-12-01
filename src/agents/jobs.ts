@@ -31,7 +31,7 @@ import { syncDirectorySpace } from "../sources/import.ts";
 import { appendToSource, getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../sources/store.ts";
 import { folderOverview, listPages, organizeNeeds, pageExists, syncWiki } from "../wiki/store.ts";
 import { runCodeTask } from "./code.ts";
-import { deliverToThread, receive } from "./inbox.ts";
+import { deliverToThread, receive, replyAddress } from "./inbox.ts";
 import { homeFor } from "./home.ts";
 import { resolveRunProfile, runRole } from "./runner.ts";
 import { replyOf } from "./types.ts";
@@ -45,7 +45,7 @@ import { describeFlags, guardSource } from "../sources/guard.ts";
 import { learningProgress, studyStats } from "../learn/cards.ts";
 import { getGoal, listGoals, localClock, upsertGoal } from "../learn/goals.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./threads.ts";
-import { addRunEvent, createRun, getRun, listRuns, ResumeAfterAiLogin, runUser, registerHandler, updateQueuedRun, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, getRun, listRuns, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "./runs.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../memory/quality.ts";
 import { relationCandidates } from "../core/space-candidates.ts";
@@ -160,9 +160,28 @@ export async function ask(app: App, input: { text: string; ownerText?: boolean; 
   return { conversationId: r.thread.id, messageId: r.messageId, runId: r.runId, reply: r.reply, merged: r.merged };
 }
 
-registerHandler("ask", ctx => ctx.run.input.itemStepApproval
-  ? import("../flows/takeover.ts").then(m => m.runApprovedItemStep(ctx, runAsk))
-  : runAsk(ctx));
+registerHandler("front", async (ctx) => (await import("./front-desk.ts")).runFrontDesk(ctx));
+
+registerHandler("ask", async ctx => {
+  if (ctx.run.input.itemStepApproval) return (await import("../flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
+  if (!ctx.run.input.separated) return runAsk(ctx);
+  const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
+  const [chatId, topic] = (thread.key ?? "").split("#");
+  if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
+  const { startReplyProgress } = await import("../channels/lark-progress.ts");
+  const { botOfChannel, withBot } = await import("../core/bot-context.ts");
+  const { finishCot } = await import("../channels/lark-cot.ts");
+  const { showThinking } = await import("../channels/lark-agent-cot.ts");
+  const { messagesById } = await import("./live-progress.ts");
+  const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
+  return withBot(botOfChannel(thread.channel), async () => {
+    const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,
+      { bubble: showThinking(ctx.app, own), fallbackCard: false });
+    let ok = false;
+    try { const out = await runAsk(ctx); ok = true; return out; }
+    finally { finishCot(ctx.app, ctx.run.id, ok); await progress.close(); }
+  });
+});
 
 async function runAsk(ctx: RunContext) {
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
@@ -172,6 +191,11 @@ async function runAsk(ctx: RunContext) {
   const instance = (await import("../situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
   if (instance?.status === "ended") return { answer: "", quiet: true, skipped: "这一次跟进已结束" };
   if (!msgs.length) return { answer: "", skipped: "消息已不存在" };
+  const passed = ctx.run.input.passedOn as { frontRunId: string } | undefined;
+  const passedIds = passed && one<{ input: string }>(ctx.app.db, "select input from runs where id=? and kind='front'", passed.frontRunId);
+  const originalIds = passedIds ? (JSON.parse(passedIds.input) as { messageIds: string[] }).messageIds : ids;
+  const separated = ctx.run.input.separated === true;
+  const passedAddress = passed || separated ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
   const coordinate = (ctx.run.input as { coordinate?: { workId: string; sourceRunIds?: string[] } }).coordinate;
   // A coding round's result handed to the assistant, already told by a turn about the same work that
   // ended after it (a wake-up it set for the round): not a second report of the same result.
@@ -216,10 +240,12 @@ async function runAsk(ctx: RunContext) {
     if (ctx.signal.aborted || isStopping()) throw e;
     // Nobody waits on a coordination turn: say it stopped, where the owner follows the work.
     if (coordinate) await deliverCoordination(ctx, coordinate, `协调这一轮时出错，工作停在这里：${(e as Error).message}\n\n回复这条话题可以让我接着做。`, { failed: true }).catch(() => {});
-    // Nor on a turn started by an answered card or a handed-back result: the answer would have been posted, so is the failure.
-    else if (handedOff || ctx.run.input.fromAsk)
-      await deliverToThread(ctx.app, input.conversationId, `这一轮没做完就停了：${truncate((e as Error).message.split("\n")[0], 300)}\n\n回复“重试”或接着说，我从这里继续。`, { runId: ctx.run.id, replyTo: ids, failed: true })
+    // A card answer, handed-back result or front transfer posts its own answer, including failure.
+    else if (handedOff || ctx.run.input.fromAsk || passed || separated) {
+      if (passed || separated) setRunOutput(ctx.app, ctx.run.id, { channelDelivered: true });
+      await deliverToThread(ctx.app, input.conversationId, `这一轮没做完就停了：${truncate((e as Error).message.split("\n")[0], 300)}\n\n回复“重试”或接着说，我从这里继续。`, { runId: ctx.run.id, replyTo: ids, failed: true, ...passedAddress })
         .catch((err: Error) => console.warn(`[omem] 运行 ${ctx.run.id} 失败的消息没发出：${err.message}`));
+    }
     throw e;
   }
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
@@ -271,14 +297,14 @@ async function runAsk(ctx: RunContext) {
   }
   // Woken by a result (a coding delegation ended) or by tasks waiting on it: nobody waits on this turn, so it is posted.
   const handoff = (ctx.run.input as { handoff?: { kind: string; workId?: string } }).handoff;
-  if (handoff || ctx.run.input.fromAsk) {
+  if (handoff || ctx.run.input.fromAsk || passed || separated) {
     // What the turn left unsettled is said where the owner reads it, not left as a silent wait.
     const { listTasks, taskLabel } = await import("./code-tasks.ts");
     const left = handoff?.workId ? listTasks(ctx.app, handoff.workId).filter((t) => t.state === "assistant") : [];
     if ((handoff?.kind === "code-tasks" || handoff?.kind === "design" || handoff?.kind === "code") && quiet && !left.length) return { answer, quiet: true, session: r.mode };
     const note = left.length ? `\n\n（${left.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 40)}」`).join("、")} 交给了助手，这一轮还没处理，交办在这几项上停着。）` : "";
     answer = `${quiet ? "" : answer}${note}`.trim() || answer;
-    await deliverToThread(ctx.app, input.conversationId, answer, { runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids });
+    await deliverToThread(ctx.app, input.conversationId, answer, { runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, ...passedAddress });
     maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode, channelDelivered: true };
   }
@@ -380,10 +406,12 @@ async function runAgentTask(ctx: RunContext) {
   // work, and is told what happened in the work since (the owner's words, other agents' reports).
   let resumeSessionId: string | undefined = resumeRule;
   let fullTask = task;
-  if (triggers && triggers.length + (moreTriggers ?? 0) > 1) {
-    const { triggerNote } = await import("./steer.ts");
+  if (triggers && (triggers.length + (moreTriggers ?? 0) > 1 || ctx.run.input.frontRuleContinuation)) {
+    const { markRuleFrontHandled, triggerNote } = await import("./steer.ts");
     const separate = (rule as { mergeReply?: string } | undefined)?.mergeReply === "separate";
-    fullTask = `${fullTask}\n\n---\n\n${triggerNote(triggers.slice(1), moreTriggers ?? 0, !!lark?.chats?.length, separate ? "排队期间" : "上一轮处理期间", separate)}`;
+    markRuleFrontHandled(ctx.app, triggers, ctx.run.id);
+    if (ctx.run.input.frontRuleContinuation) fullTask = `下方原规则任务只作背景；这次只处理文末的追加事件，不要重做原事件的操作。\n\n${fullTask}`;
+    fullTask = `${fullTask}\n\n---\n\n${triggerNote(ctx.run.input.frontRuleContinuation ? triggers : triggers.slice(1), moreTriggers ?? 0, !!lark?.chats?.length, separate ? "排队期间" : "上一轮处理期间", separate)}`;
   }
   if (resumeFromRun && !resumeSessionId) {
     const previous = getRun(ctx.app, resumeFromRun);
@@ -535,7 +563,7 @@ registerHandler("thread-summary", async (ctx) => {
   const fresh = threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80 }).filter((m) => !m.meta.command);
   if (!fresh.length) return { quiet: true };
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
-  const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : "助理");
+  const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
   const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(m.text, 1200)}`).join("\n\n");
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"

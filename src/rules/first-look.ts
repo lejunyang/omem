@@ -1,4 +1,4 @@
-import { groupPick, policyScope } from "../agents/ai-policy.ts";
+import { quickRoleAI } from "../agents/quick-role-ai.ts";
 import type { App } from "../core/app.ts";
 import { one, run as sql } from "../core/db.ts";
 import { noteHandling } from "../core/handling.ts";
@@ -81,34 +81,7 @@ export type Delivered = { to: Dest | "none"; why: string[]; messageId: string | 
 
 // ------------------------------------------------------------------ the AI
 
-/** The lowest effort a backend lists, by the usual names; else its first. */
-function lowest(efforts: string[]) {
-  const order = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-  const known = efforts.filter((e) => order.includes(e)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  return known[0] ?? efforts[0];
-}
-
-/**
- * Which AI looks first: the one set for the role first-look (agents.roles / agents.roleModels) when the
- * owner set one; else the cheap tier at a low effort; else the default backend at its lowest effort.
- * No model is named here: what a backend offers comes from its last detection.
- */
-export async function firstLookAI(app: App): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
-  const { profileFor } = await import("../agents/runner.ts");
-  const { cachedProbe, effortsFor } = await import("../agents/probe.ts");
-  const a = app.config.agents;
-  if (a.roles["first-look"] || a.roleModels["first-look"]) return { profileId: profileFor(app, "first-look").id, why: "按设置里给“帮你回复”指定的 AI" };
-  const cheap = groupPick(app, "cheap", policyScope(app, "first-look"));
-  if (cheap) {
-    const efforts = effortsFor(cachedProbe(app, cheap.profile), cheap.model);
-    const effort = efforts.includes("low") ? "low" : cheap.effort ?? (efforts.length ? lowest(efforts) : undefined);
-    return { profileId: cheap.profile, ...(cheap.model ? { model: cheap.model } : {}), ...(effort ? { effort } : {}), why: "便宜档，低 effort" };
-  }
-  const p = profileFor(app, "first-look");
-  const efforts = effortsFor(cachedProbe(app, p.id), p.model);
-  const effort = efforts.length ? lowest(efforts) : undefined;
-  return { profileId: p.id, ...(effort ? { effort } : {}), why: "默认后端的最低 effort" };
-}
+export const firstLookAI = (app: App) => quickRoleAI(app, "first-look");
 
 // ------------------------------------------------------------------ the run
 
