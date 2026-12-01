@@ -18,7 +18,7 @@ import { getRun, setRunOutput } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { addNotificationSink, setPushChannel, deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../core/notify.ts";
-import { larkOpenIdOf, OWNER } from "../core/users.ts";
+import { larkOpenIdOf, nameForOthers, OWNER } from "../core/users.ts";
 import { webLink } from "../core/util.ts";
 import { botOfChannel, withBot } from "../core/bot-context.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../sources/import.ts";
@@ -738,6 +738,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // whoever the message @-ed, whoever wrote the quoted message: bots too); anyone else in the chat
     // when it is sent. Each person once; a name written again stays a name.
     const people: Record<string, string> = { ...m.people, ...(!m.fromApp && m.senderId && m.senderName ? { [m.senderName]: m.senderId } : {}) };
+    // A user's senderName is their omem name (the owner's is “本人”); the agent writes the name the
+    // chat knows them by. Without it the “@小林” it wrote stayed text, one @ went in front, and
+    // sendLark's pass then left the written name as a plain second “小林”.
+    const user = !m.fromApp && m.senderId ? who(m) : null;
+    if (user) people[nameForOthers(app, user)] = m.senderId;
     // Others in the chat: sendLark (lark-send.ts setMentionResolver).
     const out = await realMentions(app, text, null, people);
     return !m.fromApp && m.senderId && !out.includes(`<at id=${m.senderId}>`) ? `<at id=${m.senderId}></at> ${out}` : out;
