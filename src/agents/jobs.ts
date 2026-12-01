@@ -808,7 +808,12 @@ registerHandler("ingest", async (ctx) => {
   const origins = new Map<string, string[]>();
   for (const id of sourceIds) if (sourceNotes?.[id]) origins.set(sourceNotes[id], [...(origins.get(sourceNotes[id]) ?? []), id]);
   const noteText = note ? `\n\n补充说明：${note}` : origins.size === 1 && [...origins.values()][0].length === sourceIds.length ? `\n\n补充说明：${[...origins.keys()][0]}` : origins.size ? `\n\n补充说明（各份材料的来历）：\n${[...origins].map(([n, ids]) => `- ${n}：${ids.join("、")}`).join("\n")}` : "";
-  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${mentions}${outsideNote}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  // What is on record about the chats in this batch: their profiles, the people, the items tied to them, the last findings.
+  const starts = Object.fromEntries(sourceIds.map((id) => {
+    try { return [id, sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom]; } catch { return [id, undefined]; }
+  }));
+  const chatsBefore = (await import("../sources/ingest-context.ts")).ingestChatContext(ctx.app, sourceIds, starts, { userId: runUser(ctx.app, ctx.run.id), scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${mentions}${outsideNote}${chatsBefore}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
@@ -819,6 +824,8 @@ registerHandler("ingest", async (ctx) => {
       parentId: ctx.run.id,
     });
   const r = await agent(ctx, "ingest", ctx.run.spaceId!, task);
+  // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
+  try { (await import("../flows/follow-places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   return quietOf(ctx, r.text);
 });
 

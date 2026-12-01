@@ -82,7 +82,7 @@ import { CHAT_ASPECTS, currentFact, PERSON_ASPECTS, readProfile, retractProfileF
 import { CHANGE_TYPES, addChange } from "../items/changes.ts";
 import { outcomesSchema, submitOutcomes } from "./meeting-outcomes.ts";
 import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
-import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents } from "../items/store.ts";
+import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents, findItem } from "../items/store.ts";
 import { lineStateSchema, NEXT_KINDS, proposeSchema } from "../items/line-schemas.ts";
 import { metricViewSchema } from "../data/metrics.ts";
 import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../memory/store.ts";
@@ -2134,7 +2134,7 @@ def({
     const tree = (i: { parentId: string | null; id: string }) => `${i.parentId ? ` 上层 ${i.parentId}` : ""}${under.get(i.id) ? ` 下面 ${under.get(i.id)} 件在办` : ""}`;
     return items
       .map((i) => {
-        const head = `- ${i.id} [${i.kind}/${i.status}] ${i.title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${i.waitingOn}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && canWrite(ctx.app, ctx.userId ?? OWNER, i.spaceId) ? "可写" : "只读：用 propose_item_update 路由，勿挂到其他事项"}）${i.detail ? "\n  " + truncate(i.detail, 200) : ""}`;
+        const head = `- ${i.id} [${i.kind}/${i.status}] ${i.title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${i.waitingOn}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && canWrite(ctx.app, ctx.userId ?? OWNER, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${i.detail ? "\n  " + truncate(i.detail, 200) : ""}`;
         if (!a.with_timeline) return head;
         return head + "\n" + itemEvents(ctx.app, i.id).filter((e) => !asOf || e.at <= asOf).slice(-6).map((e) => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(e.text, 160)} [事件 ${e.id}] ${e.sourceRefs.join(" ")}`).join("\n");
       })
@@ -3509,7 +3509,10 @@ const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<原�
 /** Who writes, as sources/findings.ts records it: the run's profile or role, or the person. */
 function findingWriter(ctx: ToolContext): FindingWriter {
   const userId = ctx.userId ?? OWNER;
-  return { userId, runId: ctx.runId, by: ctx.actor === "user" ? `user:${userId}` : (ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "agent"), scope: ctx.spaces };
+  return {
+    userId, runId: ctx.runId, by: ctx.actor === "user" ? `user:${userId}` : (ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "agent"), scope: ctx.spaces,
+    itemScope: itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null,
+  };
 }
 const findingLine = (f: Finding, tz: string) => {
   const extra = [f.topic ? `话题「${f.topic}」` : "", f.itemId ? `事项 ${f.itemId}${f.itemTitle ? `「${truncate(f.itemTitle, 40)}」` : ""}` : "", f.people.length ? `人：${f.people.map((p) => `${p.name || p.id}（${p.role}）`).join("、")}` : ""].filter(Boolean).join("；");
@@ -3526,9 +3529,22 @@ async function findingToItem(ctx: ToolContext, itemId: string, kind: string, sum
   }
 }
 
+/** A finding said the whole chat is about its item: the chat goes among the item's materials (flows/follow-places.ts). */
+async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: string | undefined) {
+  if (!itemId) return "whole_chat 要和 item_id 一起用，没有挂群";
+  const userId = ctx.userId ?? OWNER;
+  const item = findItem(ctx.app, itemId);
+  const readable = itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
+  if (!item || item.userId !== userId || (readable && !readable.includes(item.spaceId))) return "没有挂群：不能发现该事项";
+  const row = one<{ chat_id: string | null; refs: string }>(ctx.app.db, "select chat_id, refs from source_findings where id = ?", findingId);
+  if (!row?.chat_id) return "引用的不是群聊，没有挂群";
+  const { linkChatFromFinding } = await import("../flows/follow-places.ts");
+  const r = await linkChatFromFinding(ctx.app, { findingId, itemId, chatId: row.chat_id, userId, runId: ctx.runId, refs: JSON.parse(row.refs) as string[] });
+  return r.linked ? r.why : `没有挂群：${r.why}`;
+}
 def({
   name: "record_findings",
-  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。返回每条的 id 和处理结果。",
+  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
   write: true,
   schema: z.object({
     findings: z.array(z.object({
@@ -3538,6 +3554,7 @@ def({
       item_id: z.string().trim().min(1).optional(),
       topic: z.string().trim().max(60).optional(),
       people: z.array(findingPerson).max(20).optional(),
+      whole_chat: z.boolean().optional().describe("和 item_id 一起用：整个群都在谈这件事（单事临时群、为它建的项目群），宿主把群挂进事项材料"),
     })).min(1).max(50),
   }),
   handler: async (ctx, a) => {
@@ -3547,7 +3564,9 @@ def({
     for (const [i, f] of a.findings.entries()) {
       try {
         const id = await recordFinding(ctx.app, { kind: f.kind, summary: f.summary, refs: f.refs, itemId: f.item_id ?? null, topic: f.topic ?? null, people: f.people ?? [] }, w);
-        out.push(`${i + 1}. ${id} 已记下${f.item_id ? `；${await findingToItem(ctx, f.item_id, f.kind, f.summary, f.refs)}` : ""}`);
+        const notes = f.item_id ? [await findingToItem(ctx, f.item_id, f.kind, f.summary, f.refs)] : [];
+        if (f.whole_chat) notes.push(await wholeChatToItem(ctx, id, f.item_id));
+        out.push(`${i + 1}. ${id} 已记下${notes.length ? `；${notes.join("；")}` : ""}`);
       } catch (e) {
         out.push(`${i + 1}. 没有记：${(e as Error).message}`);
       }

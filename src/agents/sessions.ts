@@ -44,6 +44,7 @@ import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
 import { afterTurn, noteRateLimit, quotaPressure } from "./quota.ts";
 import { peopleInChat, workStateBrief, workStateStamp } from "./work-state.ts";
+import { personBrief } from "../sources/profiles.ts";
 import { awarenessNote } from "./awareness.ts";
 import { attachmentText } from "./attachments.ts";
 import type { Execution } from "./execution.ts";
@@ -636,7 +637,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const said = coordinate || handoff || watched || woken ? "" : messages.filter((m) => m.role === "user").map((m) => m.text).join("\n");
   // The owner's own turns carry the work state of the last weeks (agents/work-state.ts): with a new
   // session's background, and again in a running one once the nightly write-up changed it. In a group,
-  // the cards of the people who write there. Not for a colleague's question, nor turns nobody typed.
+  // the cards of the people who write there. Not for turns nobody typed. A member's turn and a colleague's
+  // question get the people's shared profile instead, as far as that reader may see it (never the owner's cards).
   const personalTurn = !coordinate && !handoff && !watched && !woken && !messages.some(m => typeof m.meta.asker === "string");
   const ownerTurn = userId === "owner" && personalTurn;
   ctx.output({ personalTurn });
@@ -646,8 +648,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const briefNew = !!brief && canResume && t.settings.workStateSeen !== briefStamp;
   if (brief && t.settings.workStateSeen !== briefStamp) updateThread(app, threadId, { settings: { ...getThread(app, threadId).settings, workStateSeen: briefStamp } });
   const chatId = t.channel === "lark" && t.settings.group && t.key ? t.key.split("#")[0] : "";
-  const people = ownerTurn && chatId ? peopleInChat(app, chatId) : [];
-  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(people.length ? [`## 这个群里常和本人打交道的人\n\n${people.join("\n")}`] : [])];
+  const reader = guestTurn || (personalTurn && userId !== "owner")
+    ? { userId, guest: guestTurn, scope: toolContextForToken(app, prep.token)?.spaces ?? [space] } : null;
+  const people = !chatId ? [] : ownerTurn ? peopleInChat(app, chatId) : reader ? peopleInChat(app, chatId, 5, (who) => personBrief(app, who, reader)) : [];
+  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(people.length ? [ownerTurn ? `## 这个群里常和本人打交道的人\n\n${people.join("\n")}` : `## 这个群里常发言的人（整理记下的画像）\n\n${people.join("\n")}`] : [])];
   const continuing = canResume || !!liveFor(threadId, person);
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
