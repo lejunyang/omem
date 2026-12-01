@@ -4,6 +4,7 @@ import type { DemoInfo } from "../shared/demo";
 import type { ClipRequest } from "../shared/omem-client";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
+import { redactUrl } from "../shared/recording.ts";
 
 // 侧边栏里“把一份材料交给 omem”的发送：「选择」页和「诊断」页共用（内容不同，发出去以后怎么显示一样）。
 // 三种去向：问 omem（新对话，发出后每 3 秒看一次助手回答，最多等 5 分钟）、存为原件（一篇笔记）、
@@ -39,6 +40,9 @@ export function useClipSend(omem: OmemContext, demo: DemoContext) {
         const context = await chrome.runtime.sendMessage({ type: "omem-bridge:context", windowId: window.id }) as BridgeReply;
         if (context.ok && context.browser) clip.browser = context.browser;
       }
+      // 页面地址属于发送上下文；遮盖凭据时保留用户主动选择的正文和截图。
+      if (clip.pageUrl) clip.pageUrl = redactUrl(clip.pageUrl);
+      if (clip.browser) clip.browser = { ...clip.browser, url: redactUrl(clip.browser.url) };
       const result = await omem.send(clip);
       if (result.mode === "note") {
         state.value = { phase: "done", mode: "demo", goal: inDemo?.goal ?? "", link: omem.webUrl(`/ask/${result.conversationId}`) };
