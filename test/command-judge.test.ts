@@ -67,3 +67,42 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
     expect((await failed).decision).toBe("deny");
   } finally { drop(); app.db.close(); }
 }, 20000);
+
+it("回答不是 omem 用户的同事时，插件命令每次都等本人批准，插件拒绝的照样拒绝", async () => {
+  const app = testApp();
+  const runId = createRun(app, { kind: "ask", title: "同事提问" }).id;
+  app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
+  const name = "sample";
+  const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(() => ({ action: "log" }));
+  const drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name, judge }] } });
+  const pending = async () => {
+    await vi.waitFor(() => expect(listAsks(app, { status: "pending" })[0]).toBeDefined(), { timeout: 5000 });
+    return listAsks(app, { status: "pending" })[0]!;
+  };
+  try {
+    // The owner's own turn: a read the plugin lets through runs without a card.
+    expect((await commandGate(app, { ...ctx, commandHomeUser: "owner" }, { command: name, args: ["get", "a"], cwd: app.home })).decision).toBe("allow");
+    const read = commandGate(app, ctx, { command: name, args: ["get", "a"], cwd: app.home });
+    const card = await pending();
+    expect(card.userId).toBe("owner");
+    expect(card.question).toContain("小王");
+    expect(card.options.map(o => o.label)).toEqual(["只这一次"]);
+    await answerAsk(app, card.id, { by: "owner", approved: true });
+    expect((await read).decision).toBe("allow");
+    // Approved once: the same call asks again.
+    const again = commandGate(app, ctx, { command: name, args: ["get", "a"], cwd: app.home });
+    await answerAsk(app, (await pending()).id, { by: "owner", approved: false });
+    expect((await again).decision).toBe("deny");
+    // A write the plugin holds for its caller goes to the owner, never to the colleague.
+    judge.mockReturnValue({ action: "approve", approver: "caller", reason: "写入" });
+    const write = commandGate(app, ctx, { command: name, args: ["update", "a"], cwd: app.home });
+    const held = await pending();
+    expect(held.userId).toBe("owner");
+    await answerAsk(app, held.id, { by: "owner", approved: false });
+    expect((await write).decision).toBe("deny");
+    judge.mockReturnValue({ action: "deny" });
+    expect((await commandGate(app, ctx, { command: name, args: ["drop", "a"], cwd: app.home })).decision).toBe("deny");
+    expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+  } finally { drop(); app.db.close(); }
+}, 20000);

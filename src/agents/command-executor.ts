@@ -16,7 +16,7 @@ import { COMMAND_TIMEOUT_SEC, HttpError } from "../core/util.ts";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "./accounts.ts";
-import { borrowedAiLogin, credentialCommand } from "./credential-outcome.ts";
+import { borrowedAiLogin, credentialCommand, guestCredential } from "./credential-outcome.ts";
 import { credentialMemberEnv, usableCredential } from "./credentials.ts";
 import { credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "./credential-registry.ts";
 import { launchRun } from "./egress-run.ts";
@@ -188,7 +188,8 @@ export function sameCommandIdentity(ctx: ToolContext) {
   return commandActor(ctx) && ctx.commandHomeUser === (ctx.userId ?? OWNER);
 }
 
-export function executionPermit(ctx: ToolContext, token: string, call: Call) {
+/** `ownerApproved`: the gate held this call for the owner, who approved it (a turn answering a colleague, credential-outcome.ts `guestCredential`). */
+export function executionPermit(ctx: ToolContext, token: string, call: Call, ownerApproved = false) {
   const scope = ctx.commandSandbox;
   if (!scope) return;
   const { app, runId } = ctx;
@@ -207,8 +208,11 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call) {
   const user = ctx.userId ?? OWNER;
   // A member's run on the owner's AI login: a declared command runs here as the requester, on his own login.
   const asRequester = !!entry && borrowedAiLogin(ctx) && usableCredential(app, user, entry.method.kind);
-  if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester)
-    throw new Error(commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
+  const forGuest = ownerApproved && !!entry && !!guestCredential(ctx, call.command, call.args);
+  if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester && !forGuest)
+    throw new Error(commandActor(ctx) && ctx.commandHomeUser === null
+      ? `这一轮在回答不是 omem 用户的同事，${call.command} 不能用本人的登录运行`
+      : commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
       // A member's run on a backend that cannot keep his own login borrows the owner's AI login only. Commands
       // a credential plugin declares never get here (the command gate runs them on his own login); these do.
       ? (entry

@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 替群里的同事运行插件命令，先等本人批准（2026-12-01）
+
+- **现象**：本人也在的群设成交给主助手后，不是 omem 用户的同事 @ 机器人让它查或调内部接口，插件判定放行，执行器却直接拒绝（“本轮没有使用这份命令凭据的权限”）。助手只能回“我没有权限”，本人收不到任何审批。
+- **原因**：这类回答是访客轮（`sessions.ts` 的 `guestTurn`），令牌里 `commandHomeUser` 为 null；`executionPermit` 只认同身份或成员借用，访客轮一律拒绝，命令审批根本没走到。
+- **改动**：
+  - **审批**：新增 `guestCredential(ctx, 命令, 参数)`（`credential-outcome.ts`），只认本人的助手运行、不是 `guest` 角色、`commandHomeUser === null` 时凭据插件登记的命令。`gateOperation` 用 `forGuest` 改写判定：插件或规则拒绝的照旧拒绝；已是 approve 的保留原规则（`approver: caller` 改成本人）；其余（放行、log、没判定）合成 `guest/<插件>/<命令>` 规则，审批人本人，不给扩大授权的选项（只有“只这一次”）。卡片理由写“替群里的同事 某某 运行，用的是你的登录”，名字取自运行的 `trigger.by.name`。`takeGrant` 复核时同样经过 `forGuest`。
+  - **执行**：`executionPermit` 加 `ownerApproved` 参数，`/api/command-gate` 在闸门放行后对访客轮的插件命令传 true，执行器用本人的登录运行；插件没登记的命令（git、gh、本人登记的命令……）在访客轮仍拒绝，提示改为“这一轮在回答不是 omem 用户的同事，X 不能用本人的登录运行”。
+- **测试**：`test/command-judge.test.ts` 新增一例（只读也发卡、卡片写同事名、只有一次授权、caller 改本人、deny 不发卡），`test/credential-execution.test.ts` 新增执行器一例。
+- **文档**：`site/features/lark-groups.md` 访客一节、`docs/v2/status.md` 访客在本人也在的群一行、`docs/v2/acceptance.md` 19h3。
+
 ## 成员也能请助手拉人进群，机器人在群里时由机器人拉（2026-12-01）
 
 - **现象**：成员在群里对机器人说“拉我进 X 群”，助手只能回复“这需要本人来做”，本人还得自己再去说一遍。`lark_invite` 只给本人的运行，拉人也总是用本人身份。

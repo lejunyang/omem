@@ -17,6 +17,17 @@ export function reportable(ctx: ToolContext) {
 }
 
 /**
+ * A turn of the owner's assistant answering a colleague who is not an omem user (a group the owner is in,
+ * sessions.ts `guestTurn`): it has no command login of its own. A command a credential plugin declares
+ * runs on the owner's login only after the owner approves that call (command-gate.ts).
+ */
+export function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
+  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || ctx.role === "guest" || ctx.shadow || ctx.view || ctx.boardAccess ||
+      (ctx.userId ?? OWNER) !== OWNER) return undefined;
+  return credentialCommand(name, args);
+}
+
+/**
  * A member's run whose AI backend borrows the owner's login (the run is in the owner's HOME or sandbox):
  * the AI quota is the owner's, but a command a credential plugin declares still uses the requester's
  * own login, read or write, in his account sandbox. Without his login he is asked to log in; only a
