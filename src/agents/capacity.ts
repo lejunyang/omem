@@ -14,6 +14,9 @@ import { resolveModelChoice } from "./models.ts";
  * agent and its CLI fallback are one account) and per model, so slots are counted by source and
  * model, not by omem's own queue. Role runs take a slot before they start (and wait, or move to a
  * free alternative, when it is full); conversation turns are counted but never wait.
+ * A member's own login of a backend (agents/accounts.ts) is another account at the provider, with
+ * its own concurrency and queue: its slots are counted apart (`slotKeyOf`), each login up to the
+ * same limits, so one person's runs never fill the slots of another's login.
  */
 
 type Slot = { key: string; runId: string | null; waiting: boolean };
@@ -29,6 +32,13 @@ export function sourceOf(p: AgentProfile) {
   return p.source ?? builtinProfiles.find((b) => b.id === p.id)?.source ?? p.id;
 }
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
+/** A user's own account (agents/sandbox.ts) is kept apart from the owner's: `acct:<user>/` before the key. */
+const accountScope = (p: AgentProfile) => {
+  const a = accountOf(p);
+  return a ? `acct:${a.userId}/` : "";
+};
+/** What a slot is counted under: the login it runs with, then the source and model. */
+const slotKeyOf = (p: AgentProfile) => accountScope(p) + keyOf(p);
 
 /** Resolve a configured name against cached choices, before a session confirms the model ID. */
 export function queueProfileOf(app: App, p: AgentProfile): AgentProfile {
@@ -111,11 +121,11 @@ export function backendLimitOf(app: App, p: AgentProfile): number | undefined {
 }
 
 export function usedOf(app: App, p: AgentProfile) {
-  const k = keyOf(p);
+  const k = slotKeyOf(p);
   return [...state(app).slots].filter((s) => s.key === k && !s.waiting).length;
 }
 export function backendUsedOf(app: App, p: AgentProfile) {
-  const src = `${sourceOf(p)}|`;
+  const src = `${accountScope(p)}${sourceOf(p)}|`;
   return [...state(app).slots].filter((s) => s.key.startsWith(src) && !s.waiting).length;
 }
 
@@ -123,7 +133,7 @@ export const hasRoom = (app: App, p: AgentProfile) => usedOf(app, p) < limitOf(a
 
 function take(app: App, p: AgentProfile, runId: string | null) {
   const s = state(app);
-  const slot: Slot = { key: keyOf(p), runId, waiting: false };
+  const slot: Slot = { key: slotKeyOf(p), runId, waiting: false };
   s.slots.add(slot);
   let done = false;
   return () => {
@@ -301,11 +311,6 @@ function quotaState(app: App): Record<string, { until: string; message: string; 
  * Kept per account (`source`), or per model of an account (`source|model`) when the provider said a
  * limit of one model was reached (a model's own daily limit): the account's other models stay usable.
  */
-/** A user's own account (agents/sandbox.ts) is kept apart from the owner's: `acct:<user>/` before the key. */
-const accountScope = (p: AgentProfile) => {
-  const a = accountOf(p);
-  return a ? `acct:${a.userId}/` : "";
-};
 export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
   return outOfQuotaEntry(app, p, at)?.until ?? null;
 }
@@ -422,7 +427,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
     return { index, release: take(app, options[index], opts.runId) };
   }
   const s = state(app);
-  const marker: Slot = { key: keyOf(usable[0]), runId: opts.runId, waiting: true };
+  const marker: Slot = { key: slotKeyOf(usable[0]), runId: opts.runId, waiting: true };
   let told = false;
   try {
     for (;;) {
@@ -462,13 +467,19 @@ export function choosableProfiles(app: App) {
   return installed.filter((p) => p.transport === "acp" || p.transport === "doubao" || !acpSources.has(sourceOf(p)));
 }
 
-/** Models in use or waiting now, and how each did in the last 7 days. */
-export function loadReport(app: App) {
+/**
+ * Models in use or waiting now. The machine's own logins for everyone; a member's own login only
+ * for that member (`own`), never another member's.
+ */
+export function loadReport(app: App, userId?: string) {
   const s = state(app);
-  const byKey = new Map<string, { source: string; model: string; used: number; waiting: number }>();
+  const mine = userId ? `acct:${userId}/` : null;
+  const byKey = new Map<string, { source: string; model: string; used: number; waiting: number; own?: true }>();
   for (const slot of s.slots) {
-    const [source, model] = slot.key.split("|");
-    const e = byKey.get(slot.key) ?? { source, model, used: 0, waiting: 0 };
+    const own = slot.key.startsWith("acct:");
+    if (own && !(mine && slot.key.startsWith(mine))) continue;
+    const [source, model] = (own ? slot.key.slice(mine!.length) : slot.key).split("|");
+    const e = byKey.get(slot.key) ?? { source, model, used: 0, waiting: 0, ...(own ? { own: true as const } : {}) };
     if (slot.waiting) e.waiting++; else e.used++;
     byKey.set(slot.key, e);
   }

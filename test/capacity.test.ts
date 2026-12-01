@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import type { AgentProfile } from "../src/core/config.ts";
-import { acquire, disabledReason, excluded, excludedReason, holdForRun, limitOf, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
+import { acquire, backendUsedOf, disabledReason, excluded, excludedReason, hasRoom, holdForRun, limitOf, loadReport, releaseRun, sourceOf, usedOf } from "../src/agents/capacity.ts";
 
 const fakeApp = (perModel: number, limits: { profile: string; model?: string; max: number }[] = []) =>
   ({ config: { agents: { capacity: { perModel, limits } } }, db: { prepare: () => ({ get: () => undefined }) } }) as unknown as App;
@@ -33,6 +33,34 @@ describe("model capacity", () => {
     expect((await acquire(app, [p("traex", "cheap")], { runId: "r3" })).index).toBe(0);
     hold.release();
     s.release();
+  });
+
+  it("counts each login's slots apart: a member's own login neither fills nor waits for the owner's", async () => {
+    const app = fakeApp(1, [{ profile: "traex", max: 1 }]);
+    const owner = p("traex", "m1");
+    const own = (userId: string) => ({ ...owner, ownAccount: { userId, backend: "traex", home: "/tmp/none", env: {}, hide: [], ro: [] } }) as AgentProfile;
+    const a = await acquire(app, [owner], { runId: "r1" });
+    // The owner's login is full; the member's own is another account at the provider.
+    expect(hasRoom(app, owner)).toBe(false);
+    expect(hasRoom(app, own("xiaowang"))).toBe(true);
+    const b = await acquire(app, [own("xiaowang")], { runId: "r2" });
+    expect([usedOf(app, owner), usedOf(app, own("xiaowang")), usedOf(app, own("xiaolin"))]).toEqual([1, 1, 0]);
+    expect([backendUsedOf(app, owner), backendUsedOf(app, own("xiaowang"))]).toEqual([1, 1]);
+    // The same member's second run waits on that login, with the same limit.
+    let got = false;
+    const c = acquire(app, [own("xiaowang")], { runId: "r3" }).then((x) => { got = true; return x; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(got).toBe(false);
+    // Everyone sees the machine's logins; a member's own shows to that member only.
+    expect(loadReport(app)).toEqual([{ source: "traex", model: "m1", used: 1, waiting: 0 }]);
+    expect(loadReport(app, "xiaowang")).toContainEqual({ source: "traex", model: "m1", used: 1, waiting: 1, own: true });
+    expect(loadReport(app, "xiaolin")).toHaveLength(1);
+    a.release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(got).toBe(false);
+    b.release();
+    (await c).release();
+    expect(got).toBe(true);
   });
 
   it("leaves out a backend the owner turned off, its CLI fallback with it, until the time given", () => {
