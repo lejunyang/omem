@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
 import { cotEvent, finishCot, setCotSdk } from "../src/channels/lark-cot.ts";
-import { startReplyProgress } from "../src/channels/lark-progress.ts";
+import { getRun } from "../src/agents/runs.ts";
+import { answerOnCard, sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../src/channels/lark-progress.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { testApp } from "./helpers.ts";
 
@@ -117,4 +118,44 @@ it("never starts presentation for a queued turn closed before it runs", async ()
   await vi.advanceTimersByTimeAsync(60_000);
   expect(replies).toHaveLength(0);
   expect(app.events.listenerCount("event")).toBe(0);
+});
+
+it("keeps one card per turn: the fallback status card reuses the card the turn already spoke on, and the answer clears it", async () => {
+  const id = task();
+  setTurnCard(app, id, "om_said");
+  const p = await startProgress(app, at, id, false);
+  expect(p.messageId).toBe("om_said");
+  expect(replies).toHaveLength(0);
+  await p.finish("最终答案");
+  expect(patches[0].path.message_id).toBe("om_said");
+  expect(patches[0].data.content).toContain("最终答案");
+  expect(turnCard(app, id)).toBeNull();
+
+  const other = task();
+  const fresh = await startProgress(app, at, other, false);
+  expect(fresh.messageId).toBe("om_progress");
+  expect(getRun(app, other).output.larkTurnCard).toBe("om_progress");
+});
+
+it("posts the answer as a reply when the card can no longer be updated", async () => {
+  setLarkClient({ im: {
+    message: { reply: async (args: any) => { replies.push(args); return { code: 0, data: { message_id: "om_answer" } }; }, patch: async () => { throw new Error("message has been deleted"); } },
+    messageReaction: { create: () => reaction(), delete: async () => ({ code: 0 }) },
+  } });
+  expect(await answerOnCard("om_said", at, task(), "最终答案", "id r_test")).toBe("om_answer");
+  expect(replies).toHaveLength(1);
+  expect(replies[0].path.message_id).toBe("om_question");
+  expect(replies[0].data.content).toContain("最终答案");
+});
+
+it("shows what a turn said oldest first with its time, and drops the oldest lines when they outgrow one card", () => {
+  const text = (card: Record<string, unknown>) => JSON.stringify(card);
+  const short = text(sayCard([{ at: "2026-03-02T06:05:00Z", markdown: "已核对规则" }, { at: "2026-03-02T06:12:00Z", markdown: "有 3 笔对不上" }], "Asia/Shanghai"));
+  expect(short.indexOf("**14:05** 已核对规则")).toBeGreaterThan(-1);
+  expect(short.indexOf("**14:12** 有 3 笔对不上")).toBeGreaterThan(short.indexOf("**14:05**"));
+  expect(short).toContain("做完后这里换成最终回答");
+  const long = text(sayCard(Array.from({ length: 8 }, (_, i) => ({ at: "2026-03-02T06:05:00Z", markdown: `第 ${i + 1} 条` + "查".repeat(3000) })), "Asia/Shanghai"));
+  expect(long).toContain("更早的 3 条已省略");
+  expect(long).not.toContain("第 3 条");
+  expect(long).toContain("第 8 条");
 });
