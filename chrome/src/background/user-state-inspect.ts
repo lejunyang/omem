@@ -8,9 +8,11 @@ import type { PageFetchInput } from "../inject/browser-fetch.ts";
 import type { LoginIdentity } from "../shared/user-state-settings.ts";
 
 /** 编辑页也按同样的站点和无痕边界取身份；label 在 MAIN world 已遮盖并限长，这里只核对长度。 */
-export async function inspectUserStateIdentity(profile: UserStateProfile, tabId: number, expiresAt = Date.now() + 15_000) {
-  if (!profile.identity) return undefined;
-  const identity = loginIdentitySchema.parse(profile.identity);
+export async function inspectUserStateIdentity(profile: UserStateProfile, tabId: number, expiresAt = Date.now() + 15_000, draft?: LoginIdentity) {
+  // 草稿与已存探针只在来源上不同，取值和同源校验共用同一条路径，试取不保存。
+  const probe = draft ?? profile.identity;
+  if (!probe) return undefined;
+  const identity = loginIdentitySchema.parse(probe);
   const tab = await chrome.tabs.get(tabId);
   const sites = await loadAssistantSites(chrome.storage.local);
   if (!tab.url || tab.incognito || !userStateProfileMatchesUrl(profile, tab.url) || !matchesAnyHost(sites, tab.url)
