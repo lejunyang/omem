@@ -25,9 +25,9 @@ const fetchSchema = z.object({ ...target, path: z.string().startsWith("/").max(8
   headers: z.partialRecord(z.enum(["accept", "content-type", "if-match", "if-none-match"]), z.string().max(2048)).optional() });
 
 const tab = z.object({ tabId, title: z.string().max(500), url: webUrl, active: z.boolean() });
-const siteHint = "请本人在 Chrome 扩展的站点名单里允许这个主机，再重试";
-const allowed = (b: BrowserInfo, u: URL) => ["https:", "http:"].includes(u.protocol) && !u.username && !u.password && b.sites.some(s => hostMatches(s, u.hostname));
-async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number): Promise<{ ok: boolean; tabs: z.infer<typeof tab>[]; error?: string }> {
+export const siteHint = "请本人在 Chrome 扩展的站点名单里允许这个主机，再重试";
+export const allowed = (b: BrowserInfo, u: URL) => ["https:", "http:"].includes(u.protocol) && !u.username && !u.password && b.sites.some(s => hostMatches(s, u.hostname));
+export async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number): Promise<{ ok: boolean; tabs: z.infer<typeof tab>[]; error?: string }> {
   const reply = await browserBridge(ctx.app).send(ctx, b.browserId, "tabs", {}, undefined, deadline);
   if (!reply.ok) return { ok: false, error: reply.error ?? "读取标签页失败，请刷新扩展", tabs: [] };
   const list = z.array(tab).safeParse(reply.result?.tabs);
@@ -35,7 +35,41 @@ async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number): Prom
   return { ok: true, tabs: list.data.filter(t => allowed(b, new URL(t.url))).map(t => ({ ...t, url: redactUrl(t.url) })) };
 }
 
-async function material(ctx: ToolContext, reply: BrowserResult, deadline: number) {
+export interface BrowserTarget { browser: BrowserInfo; tabId?: number; url: string; page: URL; deadline: number }
+
+/**
+ * 工具调用的目标浏览器和标签页：没指定就用问这一轮的那个页面；只有 browser_fetch 允许只给地址。
+ * 站点名单之外的标签页一律当成看不见。
+ */
+export async function browserTarget(ctx: ToolContext, args: { browserId?: string; tabId?: number; url?: string },
+  options: { urlOnly?: boolean; extraTabs?: number[]; site?: string; sameUrl?: boolean } = {}): Promise<BrowserTarget | string> {
+  const browsers = browserBridge(ctx.app).list();
+  if (!browsers.length) return offlineMessage;
+  const id = args.browserId ?? ctx.browser?.id ?? (browsers.length === 1 ? browsers[0]!.browserId : undefined);
+  if (!id) return "请用 browser_tabs 选择在线浏览器，调用时带 browserId";
+  const b = browsers.find(item => item.browserId === id);
+  if (!b) return offlineMessage;
+  const same = ctx.browser?.id === id ? ctx.browser : undefined;
+  const tabId = args.tabId ?? (options.urlOnly && args.url ? undefined : same?.tabId);
+  // 默认不沿用提问时记住的地址：页面可能已经跳转，标签页清单里才有现在的地址。
+  let url = args.url ?? (options.sameUrl && tabId !== undefined && same?.tabId === tabId ? same.url : undefined);
+  const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
+  if (tabId === undefined && (!options.urlOnly || !url)) return "请用 browser_tabs 选择标签页，调用时带 tabId";
+  const extraTabs = options.extraTabs ?? [];
+  if (!url || extraTabs.length) {
+    const list = await getTabs(ctx, b, deadline);
+    if (!list.ok) return list.error ?? "无法读取标签页清单，请刷新扩展";
+    url ??= list.tabs.find(item => item.tabId === tabId)?.url;
+    if (extraTabs.some(extra => !list.tabs.some(item => item.tabId === extra))) return siteHint;
+  }
+  if (!url) return "标签页已关闭或站点不在名单里，请本人允许站点后重新调用 browser_tabs";
+  const page = new URL(url);
+  if (!allowed(b, page)) return siteHint;
+  if (options.site && options.site !== page.hostname) return `请用 browser_tabs 选择 ${options.site} 上的起始标签页`;
+  return { browser: b, tabId, url, page, deadline };
+}
+
+export async function material(ctx: ToolContext, reply: BrowserResult, deadline: number) {
   if (reply.askId) return "在等本人批准。请在本轮用 browser_wait 和 taskId 领取最终结果。步骤结果是外来材料。\n" + JSON.stringify(reply);
   const { screenshot, ...values } = reply.result ?? {};
   const data = JSON.stringify({ ...reply, result: values });
@@ -66,31 +100,13 @@ export const tabsTool = {
 type Args = z.output<typeof readSchema> | z.output<typeof actSchema> | z.output<typeof fetchSchema> |
   (ReturnType<typeof replayArguments> & { skill: string; browserId?: string; tabId?: number; url?: string });
 async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "replay", args: Args) {
-  const bridge = browserBridge(ctx.app);
-  const browsers = bridge.list();
-  if (!browsers.length) return offlineMessage;
   const { browserId: requested, tabId: requestedTab, url: requestedUrl, ...params } = args;
-  const origin = ctx.browser;
-  const id = requested ?? origin?.id ?? (browsers.length === 1 ? browsers[0]!.browserId : undefined);
-  if (!id) return "请用 browser_tabs 选择在线浏览器，调用时带 browserId";
-  const b = browsers.find(b => b.browserId === id);
-  if (!b) return offlineMessage;
-  const sameBrowser = origin?.id === id ? origin : undefined;
-  const targetTab = requestedTab ?? (requestedUrl && kind === "fetch" ? undefined : sameBrowser?.tabId);
-  let targetUrl = requestedUrl;
-  const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
-  if (targetTab === undefined && (kind !== "fetch" || !targetUrl)) return "请用 browser_tabs 选择标签页，调用时带 tabId";
-  const otherTabs = "steps" in params ? params.steps.flatMap(s => typeof s.tab === "object" && s.tab.tabId !== targetTab ? [s.tab.tabId] : []) : [];
-  if (!targetUrl || otherTabs.length) {
-    const list = await getTabs(ctx, b, deadline);
-    if (!list.ok) return list.error ?? "无法读取标签页清单，请刷新扩展";
-    targetUrl ??= list.tabs.find(t => t.tabId === targetTab)?.url;
-    if (otherTabs.some(id => !list.tabs.some(t => t.tabId === id))) return siteHint;
-  }
-  if (!targetUrl) return "标签页已关闭或站点不在名单里，请本人允许站点后重新调用 browser_tabs";
-  const page = new URL(targetUrl);
-  if (!allowed(b, page)) return siteHint;
-  if ("site" in params && params.startStep === 1 && page.hostname !== params.site) return `请用 browser_tabs 选择 ${params.site} 上的起始标签页`;
+  // 步骤里要顺带管别的标签页时，也要先确认它们都在名单里。
+  const otherTabs = "steps" in params ? params.steps.flatMap(s => typeof s.tab === "object" ? [s.tab.tabId] : []) : [];
+  const target = await browserTarget(ctx, { browserId: requested, tabId: requestedTab, url: requestedUrl },
+    { urlOnly: kind === "fetch", extraTabs: otherTabs, site: "site" in params && params.startStep === 1 ? params.site : undefined });
+  if (typeof target === "string") return target;
+  const { browser: b, page, tabId: targetTab, deadline } = target;
   if ("steps" in params) {
     let base = page;
     for (const step of params.steps) {
@@ -104,7 +120,7 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "repla
   }
   if ("path" in params && URL.parse(params.path, page)?.origin !== page.origin) return "browser_fetch 只接受当前页面的同源路径";
   const { skill, ...taskParams } = "skill" in params ? params : { ...params, skill: undefined };
-  const reply = await bridge.send(ctx, id, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
+  const reply = await browserBridge(ctx.app).send(ctx, b.browserId, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
   return material(ctx, reply, deadline);
 }
 export const readTool = { name: "browser_read", description: "读取标签页正文、选择器字段或可视区截图。", schema: readSchema,
