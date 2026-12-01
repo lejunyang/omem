@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 只读 Mock 集当前用户的进行中对话（2026-12-01）
+
+- **接口**：`GET /api/mocks/:id/conversation` 返回当前对话、最近 50 条有界正文和最多 100 条本段待处理提议。无集时用 `/api/mocks/conversation?conversationId=`，id 来自 assist；无对话返回 null 和空数组。
+- **隔离**：与 assist 同档权限；查用户、个人空间、渠道与进行中状态，集另查空间读权限；提议在 SQL 中按空间过滤。内部记录、唤醒和过程消息不返回。
+- **当前对话**：创建与读取共用同一个认法，fresh 后读新对话。新消息保存原话供读取，历史消息沿用存量正文。消息在 SQL 截短，提议补 `(conversation_id,status,id)` 索引，迁移只追加。
+- **从这里读起**：`src/mocks/conversation.ts`、`assist.ts`、`proposals.ts`、`src/auth/routes.ts`；测试 `test/mocks-conversation.test.ts`。
+
+
 ## 页面上下文的盯住项带登记定位（2026-12-01）
 
 - **接口**：`GET` / `POST /api/browser/context` 的 watches 项新增原样登记的 `locator`，沿用登记的字段上限和已有 `url`；只读查询不改变登记或检查状态。

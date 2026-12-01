@@ -62,7 +62,7 @@ describe("Mock 采样和对话", () => {
       const response = await post({ browser }, user);
       expect(response.statusCode).toBe(200);
       expect(response.json()).toMatchObject({ runId: "run-test", browserIgnored: expect.stringContaining("已忽略") });
-      expect(vi.mocked(ask).mock.lastCall?.[1].meta).toBeUndefined();
+      expect(vi.mocked(ask).mock.lastCall?.[1].meta).not.toHaveProperty("browser");
     }
   });
 
