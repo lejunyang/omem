@@ -10,7 +10,7 @@ const origin = "https://shop.example.test";
 const keep = { cookies: ["sid"], localStorage: ["token"], sessionStorage: ["session"] };
 const settings = { name: "测试账号 A", sites: [origin + "/*"], keep, identity: { url: origin + "/whoami", path: '$.user["display.name"]' } };
 let data: Record<string, unknown>;
-let api: { cookies: { set: ReturnType<typeof vi.fn> }; tabs: { reload: ReturnType<typeof vi.fn> }; permissions: { contains: ReturnType<typeof vi.fn> }; scripting: { executeScript: ReturnType<typeof vi.fn> } };
+let api: { cookies: { set: ReturnType<typeof vi.fn> }; tabs: { get: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn> }; permissions: { contains: ReturnType<typeof vi.fn> }; scripting: { executeScript: ReturnType<typeof vi.fn> } };
 beforeEach(() => {
   vi.resetModules();
   data = { [profilesKey]: [], [activeKey]: null, [ASSISTANT_SITES_STORAGE_KEY]: ["shop.example.test"] };
@@ -160,4 +160,44 @@ it("存整份档案只保存探针和显式清掉探针都不改接管项；助�
   expect(storedProfile().identity).toBeUndefined();
   expect(() => configureUserStateProfile({ name: "助手提议", sites: settings.sites } as never)).toThrow();
   expect(() => configureUserStateProfile({ ...settings, keep: null } as never)).toThrow();
+});
+
+it("identity 消息使用草稿试取且不保存，不传草稿仍读已存探针", async () => {
+  const { handleUserStateMessage } = await import("./user-state-service.ts");
+  const profile = { ...createUserStateProfile({ id: "p1", name: "账号 A", matchPatterns: settings.sites, now: 1 }), identity: settings.identity };
+  data[profilesKey] = [profile];
+  const before = JSON.stringify(data);
+  api.scripting.executeScript.mockResolvedValue([{ documentId: "document", result: { label: "账号 A", hidden: secret } }]);
+  const draft = { ...settings.identity, path: "$.name" };
+  const result = await handleUserStateMessage({ type: "omem-user-state:identity", profileId: "p1", tabId: 7, identity: draft });
+  noValues(result);
+  expect(result).toEqual({ ok: true, identity: { label: "账号 A" } });
+  expect(api.scripting.executeScript.mock.calls.at(-1)![0].args![1]).toEqual(draft);
+  expect(JSON.stringify(data)).toBe(before);
+  await handleUserStateMessage({ type: "omem-user-state:identity", profileId: "p1", tabId: 7 });
+  expect(api.scripting.executeScript.mock.calls.at(-1)![0].args![1]).toEqual(settings.identity);
+});
+
+it.each([
+  { url: "https://other.example.test/me", path: "$.name" },
+  { url: origin + ":8443/me", path: "$.name" },
+  { url: origin + "/me", path: "$.name()" },
+  { url: origin + "/me", path: "$.name", method: "POST" },
+  { url: origin + "/me?token=" + secret, path: "$.name" },
+])("草稿和已存探针使用同一校验拒绝非法输入：%j", async invalid => {
+  const { handleUserStateMessage } = await import("./user-state-service.ts");
+  data[profilesKey] = [createUserStateProfile({ id: "p1", name: "账号 A", matchPatterns: settings.sites, now: 1 })];
+  const before = JSON.stringify(data);
+  await expect(handleUserStateMessage({ type: "omem-user-state:identity", profileId: "p1", tabId: 7, identity: invalid } as never)).rejects.toThrow();
+  expect(api.scripting.executeScript).not.toHaveBeenCalled();
+  expect(JSON.stringify(data)).toBe(before);
+});
+
+it.each(["assistant", "profile", "incognito"])("草稿取值仍受 %s 范围约束", async boundary => {
+  const { handleUserStateMessage } = await import("./user-state-service.ts");
+  data[profilesKey] = [createUserStateProfile({ id: "p1", name: "账号 A", matchPatterns: boundary === "profile" ? ["https://other.example.test/*"] : settings.sites, now: 1 })];
+  if (boundary === "assistant") data[ASSISTANT_SITES_STORAGE_KEY] = [];
+  if (boundary === "incognito") api.tabs.get.mockResolvedValue({ id: 7, url: origin + "/account", incognito: true });
+  await expect(handleUserStateMessage({ type: "omem-user-state:identity", profileId: "p1", tabId: 7, identity: settings.identity })).rejects.toThrow("同源站点和助手站点名单");
+  expect(api.scripting.executeScript).not.toHaveBeenCalled();
 });

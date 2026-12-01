@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, type ComputedRef, type Ref } from "vue";
 import { getStorageItems, setStorageItemsAndVerify } from "./extension-storage.ts";
 import type { UserStateMessage, UserStateMessageResponse } from "./user-state-messages.ts";
-import type { UserStateSettings, LoginStateResult } from "./user-state-settings.ts";
+import type { UserStateSettings, LoginStateResult, LoginIdentity } from "./user-state-settings.ts";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
   createUserStateProfile,
@@ -22,8 +22,8 @@ export interface UserStateContext {
   configureProfile: (settings: UserStateSettings) => Promise<{ ok: boolean; error?: string }>;
   /** 这个标签页现在有哪些 cookie 和存储键（只有键名和长度，omem-user-state:inspect） */
   inspectTab: (tabId: number) => Promise<{ ok: true; state: LoginStateResult } | { ok: false; error: string }>;
-  /** 按档案存下的身份探针现取一次账号名（omem-user-state:identity） */
-  probeIdentity: (profileId: string, tabId: number) => Promise<{ ok: boolean; label?: string; error?: string }>;
+  /** 按草稿或档案存下的身份探针现取一次账号名，不保存（omem-user-state:identity） */
+  probeIdentity: (profileId: string, tabId: number, identity?: LoginIdentity) => Promise<{ ok: boolean; label?: string; error?: string }>;
   deleteProfile: (profileId: string) => Promise<void>;
   disableProfile: () => Promise<void>;
   profileDraftPattern: Ref<string>;
@@ -210,8 +210,8 @@ export function useUserStateContext(): UserStateContext {
     return result.ok && result.state ? { ok: true, state: result.state } : { ok: false, error: result.error ?? "读不到这个标签页" };
   }
 
-  async function probeIdentity(profileId: string, tabId: number): Promise<{ ok: boolean; label?: string; error?: string }> {
-    const result = await sendUserStateMessage({ type: "omem-user-state:identity", profileId, tabId });
+  async function probeIdentity(profileId: string, tabId: number, identity?: LoginIdentity): Promise<{ ok: boolean; label?: string; error?: string }> {
+    const result = await sendUserStateMessage({ type: "omem-user-state:identity", profileId, tabId, ...(identity ? { identity } : {}) });
     return result.ok ? { ok: true, ...(result.identity ? { label: result.identity.label } : {}) } : { ok: false, error: result.error };
   }
 
