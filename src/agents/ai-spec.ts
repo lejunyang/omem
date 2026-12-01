@@ -65,6 +65,21 @@ function resolveModel(models: ReturnType<typeof modelsFor>, query: string) {
   return q ? models.filter(m => compact(m.name).includes(q) || compact(m.id).includes(q)) : [];
 }
 
+// The profile whose models include one named by this word: a model's name or id has a part that
+// starts with it (opus → claude-opus-5-5), or contains it when it carries a version (opus5.5).
+function modelOwner(app: App, profiles: AgentProfile[], word: string, userId?: string) {
+  const letters = /^([a-z][a-z-]*?)(\d[\d.]*)?$/.exec(word);
+  if (!letters || letters[1].length < 3) return undefined;
+  const q = compact(word);
+  const matches = (m: { id: string; name: string }) => [m.id, m.name].some(s =>
+    letters[2] ? compact(s).includes(q) : s.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(letters[1])));
+  const role = app.config.agents.roles.assistant ?? app.config.agents.default;
+  const configured = new Set(app.config.agents.profiles.map(p => p.id));
+  const order = [...profiles].filter(p => backendAvailable(p, app.home)).sort((a, b) =>
+    Number(b.id === role) - Number(a.id === role) || Number(!!a.peer) - Number(!!b.peer) || Number(configured.has(b.id)) - Number(configured.has(a.id)));
+  return order.find(p => modelsFor(app, p, userId).some(matches));
+}
+
 export function validateCommandNames(config: App["config"], home: string, commands: string[]) {
   const devices = new Map(pairedIn(home).map(p => [p.id, p.back?.name]));
   const occupied = new Map<string, Set<string>>();
@@ -83,7 +98,7 @@ export function validateCommandNames(config: App["config"], home: string, comman
   for (const p of profiles) for (const name of p.aliases ?? []) register(name, "后端 " + p.id, true);
 }
 
-export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLogin = false }: { userId?: string; waitForLogin?: boolean } = {}): AiSpec {
+export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLogin = false, bareModel = false }: { userId?: string; waitForLogin?: boolean; bareModel?: boolean } = {}): AiSpec {
   const body = text.trim().replace(/^\//, "");
   const lower = body.toLowerCase();
   const result: AiSpec = { rest: text.trim(), notes: [] };
@@ -112,7 +127,15 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
       result.notes.push("按 /" + name + " 理解");
     }
   }
-  if (!name) return result;
+  if (!name) {
+    // A slash command that is a bare model name (/opus, /sonnet high, /astra): the backend that has
+    // that model, the conversation role's own backend first. Only for the command itself, not for the
+    // free text after /topic or /跟进, whose first English word may happen to begin a model name.
+    const owner = bareModel && word ? modelOwner(app, profiles, word, userId) : undefined;
+    if (!owner) return result;
+    const named = parseAiSpec(app, "/" + owner.id + " " + body, { userId, waitForLogin });
+    return named.ai || named.ambiguous ? named : result;
+  }
   let tail = body.slice(length);
   const group = groups.find(g => [g.name, g.id].some(n => n.toLowerCase() === name));
   if (userId !== OWNER && !isAiMember(app, userId)) return { ...result, unknown: "这个账号不能选择 AI。" };

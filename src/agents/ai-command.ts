@@ -40,7 +40,17 @@ function applyPick(app: App, thread: Thread, userId: string, pick: AiPick, mode:
   }
   const effective = checkCommandPick(app, thread, userId, pick, mode === "save");
   const named = [pick.profile, pick.model, pick.effort].filter(Boolean).join(" · ");
-  if (mode === "chat" && rest) return { thread, task: rest, turnAi: pick, notes };
+  // "/claude opus <question>" also keeps that AI for the later turns of this conversation: people expect
+  // the AI they named to stay, not to fall back to the default on the next message. The turn itself
+  // still carries the pick (turnAi), so it is queued apart from words for a turn already running.
+  if (mode === "chat" && rest) {
+    if (userId === OWNER) thread = updateThread(app, thread.id, { settings: { profile: pick.profile, model: pick.model ?? null, effort: pick.effort ?? null, ownerNamedAi: true } });
+    else {
+      setMemberThreadAi(app, thread.id, userId, { profile: pick.profile, model: pick.model, effort: pick.effort });
+      thread = getThread(app, thread.id);
+    }
+    return { thread, task: rest, turnAi: pick, notes: [...notes, "本会话之后也用 " + named + "，/ai off 恢复自动选择。"] };
+  }
   if (mode === "save") {
     if (userId !== OWNER) setMemberAi(app, userId, { ...pick, model: pick.model ?? "", effort: pick.effort ?? "" });
     else {
@@ -110,7 +120,7 @@ export function parseAiCommand(app: App, text: string, userId?: string) {
   let specText = wrapper ? text.replace(/^\/ai\s*/i, "") : text.slice(1);
   const save = wrapper ? /^save\s+/i.test(specText) : /^(\S+)\s+save(?:\s|$)/i.test(specText);
   if (save) specText = wrapper ? specText.replace(/^save\s+/i, "") : specText.replace(/^(\S+)\s+save\b/i, "$1");
-  const spec = parseAiSpec(app, specText, { userId });
+  const spec = parseAiSpec(app, specText, { userId, bareModel: true });
   if (!spec.ai && !spec.group && !spec.ambiguous && !spec.unknown)
     return wrapper ? "用法：/ai save 后端 模型 强度，或 /ai off。" : null;
   return { spec, save };
