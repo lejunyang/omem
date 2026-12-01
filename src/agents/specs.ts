@@ -1,12 +1,13 @@
 import { validatePolicy } from "./ai-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { commitLibrary, fileAt, fileHistory } from "../core/git.ts";
+import { commitLibrary, fileAt, fileHistory, git } from "../core/git.ts";
 import { roleNames } from "../core/config.ts";
 import { HttpError, json } from "../core/util.ts";
 import { all } from "../core/db.ts";
@@ -540,16 +541,19 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
 
 /**
  * Skills that ship with omem (skills/library/<name>/ in the package, SKILL.md plus any
- * references/ files) are copied into the library the first time; afterwards the library copy
- * is the owner's to edit. The check is per skill name, so a skill added by a newer omem
- * reaches an existing install at its next start while edited or deleted-and-recreated
- * copies of older ones are never overwritten.
+ * references/ or scripts/ files) are copied into the library the first time; afterwards they follow
+ * omem's newer versions file by file: a file still as omem shipped it (any version) is replaced, a
+ * file the owner or an agent changed stays theirs (the skill page says so, and offers the new one).
+ * The check is per skill name, so a skill added by a newer omem reaches an existing install at its
+ * next start; a file deleted from the library copy is not put back.
  */
 export function seedBuiltinSkills(app: App, packageRoot: string) {
   const dir = join(packageRoot, "skills", "library");
   if (!existsSync(dir)) return [];
   const added: string[] = [];
   const updated: string[] = [];
+  const partly: string[] = [], partlyPaths: string[] = [];
+  const seeded = (c: string) => /^omem: (add|update) built-in skills /.test(c);
   for (const name of readdirSync(dir)) {
     const src = join(dir, name, "SKILL.md");
     if (!existsSync(src)) continue;
@@ -557,35 +561,110 @@ export function seedBuiltinSkills(app: App, packageRoot: string) {
     if (!existsSync(join(mine, "SKILL.md"))) {
       cpSync(join(dir, name), mine, { recursive: true, force: false });
       added.push(name);
-    } else if (canUpdateSeededSkill(app, name, join(dir, name), c => /^omem: (add|update) built-in skills /.test(c))) {
+      continue;
+    }
+    const versions = packagedVersions(packageRoot, name);
+    if (canUpdateSeededSkill(app, name, join(dir, name), seeded, versions)) {
       cpSync(join(dir, name), mine, { recursive: true, force: true });
       updated.push(name);
+      continue;
     }
+    // Someone changed part of it: the files nobody changed still follow omem.
+    const files = changedBuiltinFiles(join(dir, name), mine).filter((f) => existsSync(join(mine, f))
+      ? omemsFile(app, name, f, seeded, versions)
+      : !fileHistory(app.libraryDir, `_skills/${name}/${f}`, 1).length);
+    for (const f of files) {
+      mkdirSync(dirname(join(mine, f)), { recursive: true });
+      copyFileSync(join(dir, name, f), join(mine, f));
+    }
+    if (files.length) partly.push(`${name}（${files.join("、")}）`);
+    partlyPaths.push(...files.map((f) => `_skills/${name}/${f.replace(/\\/g, "/")}`));
   }
-  if (added.length) commitLibrary(app.libraryDir, `omem: add built-in skills ${added.join(", ")}`);
-  if (updated.length) commitLibrary(app.libraryDir, `omem: update built-in skills ${updated.join(", ")}`);
-  return [...added, ...updated];
+  // Only what was written here: an edit lying uncommitted in the library must not pass for omem's.
+  if (added.length) commitLibrary(app.libraryDir, `omem: add built-in skills ${added.join(", ")}`, added.map((n) => `_skills/${n}`));
+  if (updated.length || partly.length) commitLibrary(app.libraryDir, `omem: update built-in skills ${[...updated, ...partly].join(", ")}`,
+    [...updated.map((n) => `_skills/${n}`), ...partlyPaths]);
+  return [...added, ...updated, ...partly];
 }
 
 const filesUnder = (dir: string, base = ""): string[] =>
   readdirSync(join(dir, base), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(dir, join(base, e.name)) : [join(base, e.name)]));
 
+/** The packaged files of a built-in skill that the library copy does not have as they are. */
+function changedBuiltinFiles(pkg: string, mine: string) {
+  return filesUnder(pkg).filter((f) => !existsSync(join(mine, f)) || !readFileSync(join(pkg, f)).equals(readFileSync(join(mine, f))));
+}
+
 /** The packaged version of a built-in skill differs from the library copy. */
 function builtinChanged(pkg: string, mine: string) {
-  return filesUnder(pkg).some((f) => !existsSync(join(mine, f)) || readFileSync(join(pkg, f), "utf8") !== readFileSync(join(mine, f), "utf8"));
+  return changedBuiltinFiles(pkg, mine).length > 0;
+}
+
+const blobHash = (bytes: Buffer) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+
+/**
+ * Every version each file of a built-in skill has had in omem's own repository, when omem runs from a
+ * git checkout (an npm install has no history: only what this install seeded counts). A library file
+ * equal to one of them was copied from omem, whoever made the copy.
+ */
+const versionCache = new Map<string, Map<string, Set<string>> | null>();
+function packagedVersions(packageRoot: string, name: string) {
+  const key = packageRoot + "\n" + name;
+  if (versionCache.has(key)) return versionCache.get(key)!;
+  let out: Map<string, Set<string>> | null = null;
+  if (existsSync(join(packageRoot, ".git"))) {
+    const prefix = `skills/library/${name}/`;
+    const r = git(packageRoot, ["log", "--format=", "--raw", "--no-abbrev", "--no-renames", "--", prefix]);
+    if (r.ok) {
+      out = new Map();
+      for (const line of r.stdout.split("\n")) {
+        const m = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w+\t(.+)$/.exec(line);
+        if (!m || /^0+$/.test(m[1]) || !m[2].startsWith(prefix)) continue;
+        const rel = m[2].slice(prefix.length);
+        if (!out.has(rel)) out.set(rel, new Set());
+        out.get(rel)!.add(m[1]);
+      }
+    }
+  }
+  versionCache.set(key, out);
+  return out;
+}
+
+/** A library file of a built-in skill is still omem's: as omem last seeded it, or equal to a version omem shipped. */
+function omemsFile(app: App, name: string, f: string, seededBy: (message: string) => boolean, versions?: Map<string, Set<string>> | null) {
+  const bytes = readFileSync(join(skillsDir(app), name, f));
+  if (versions?.get(f.replace(/\\/g, "/"))?.has(blobHash(bytes))) return true;
+  const rel = `_skills/${name}/${f.replace(/\\/g, "/")}`;
+  const seeded = fileHistory(app.libraryDir, rel).find(c => seededBy(c.message));
+  return !!seeded && fileAt(app.libraryDir, seeded.hash, rel) === bytes.toString("utf8");
 }
 
 /**
  * The library copy of a built-in skill is still what omem put there: every file in it equals its
- * content at the latest commit omem made of it (seeding or an earlier update). A copy the owner or
- * an agent edited (or one from before the library kept history) stays theirs and is never replaced.
+ * content at the latest commit omem made of it (seeding or an earlier update), or a version omem
+ * shipped (`versions`). A copy the owner or an agent edited stays theirs and is never replaced whole.
  */
-export function canUpdateSeededSkill(app: App, name: string, pkg: string, seededBy: (message: string) => boolean) {
+export function canUpdateSeededSkill(app: App, name: string, pkg: string, seededBy: (message: string) => boolean, versions?: Map<string, Set<string>> | null) {
   const mine = join(skillsDir(app), name);
   if (!builtinChanged(pkg, mine)) return false;
-  return filesUnder(mine).every((f) => {
-    const rel = `_skills/${name}/${f.replace(/\\/g, "/")}`;
-    const seeded = fileHistory(app.libraryDir, rel).find(c => seededBy(c.message));
-    return !!seeded && fileAt(app.libraryDir, seeded.hash, rel) === readFileSync(join(mine, f), "utf8");
-  });
+  return filesUnder(mine).every((f) => omemsFile(app, name, f, seededBy, versions));
+}
+
+/**
+ * For the skill page: a built-in skill whose library copy differs from the version this omem ships.
+ * After the start-up seeding that means someone changed those files, and omem leaves them alone.
+ */
+export function builtinSkillState(app: App, packageRoot: string, name: string): { files: string[] } | null {
+  const pkg = join(packageRoot, "skills", "library", checkName(name));
+  if (!existsSync(join(pkg, "SKILL.md"))) return null;
+  return { files: changedBuiltinFiles(pkg, join(skillsDir(app), name)).map((f) => f.replace(/\\/g, "/")) };
+}
+
+/** The skill page's “换成内置新版”: the packaged files over the library copy (files only the copy has stay). */
+export function resetBuiltinSkill(app: App, packageRoot: string, name: string) {
+  const pkg = join(packageRoot, "skills", "library", checkName(name));
+  if (!existsSync(join(pkg, "SKILL.md"))) throw new HttpError(404, `${name} 不是内置技能`);
+  cpSync(pkg, join(skillsDir(app), name), { recursive: true, force: true });
+  commitLibrary(app.libraryDir, `omem: update built-in skills ${name}（本人换成内置新版）`, [`_skills/${name}`]);
+  return readSkill(app, name);
 }

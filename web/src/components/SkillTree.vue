@@ -8,7 +8,7 @@ import { markShort, markText, type SkillMark } from "../lib/skill-mark";
  * The skill groups in the list column (src/agents/agent-skills.ts): group → purpose → skill, folded.
  * The branch holding what is open on the right unfolds by itself.
  */
-type Skill = { name: string; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark };
+type Skill = { name: string; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark; builtin?: { files: string[] } };
 type Group = { id: string; title: string; enabled: boolean; count: number; enabledCount: number };
 
 const props = defineProps<{ skills: Skill[]; groups: Group[]; group: string | null; purpose: string | null; skill: string | null }>();
@@ -67,7 +67,7 @@ watch(
           <template v-if="open.has(`${g.id}/${p.purpose}`)">
             <button v-for="s in p.list" :key="s.name" class="node lvl3 label" :class="{ on: skill === s.name, off: s.enabled === false }" role="treeitem" :title="s.name" @click="emit('skill', s.name)">
               <span class="ellipsis mono">{{ s.name }}</span>
-              <span v-if="s.mark" class="count" :title="markText(s.mark, relTime(s.mark.at))">{{ markShort(s.mark) }}</span>
+              <span v-if="s.mark" class="count" :title="markText(s.mark, relTime(s.mark.at))">{{ markShort(s.mark) }}</span><span v-if="s.builtin?.files.length" class="count" :title="`和 omem 自带的新版不一样：${s.builtin.files.join('、')}`">内置·已改过</span>
             </button>
           </template>
         </template>
