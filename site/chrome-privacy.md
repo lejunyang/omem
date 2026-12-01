@@ -45,7 +45,7 @@ Without a signed-in omem connection, nothing is sent anywhere. The local feature
 | **"This page"** ("这一页", top of the side panel) | The page URL after redaction (see section 3; tracking parameters such as `utm_*` also removed), the tab title, and the first `<h1>` heading if the extension already has access to that site | **Only on sites you agreed to.** The first time a site would be queried, the side panel asks; you choose "this site", "all websites" or "never on this site", and it does not ask again. On agreed sites: automatic when you stay on a tab for 3 seconds while the side panel is open. With "query even when the side panel is closed" turned on (off by default), for every agreed tab you switch to | Your omem server (`POST /api/browser/context`), which returns related notes and documents. Results are cached for the browser session | Answer "never on this site"; remove a site from the agreed list or turn off "all websites" on the options page; add sites to the exclusion list (it overrides agreement); close the side panel. Search result pages are skipped by default. Incognito tabs, non-web pages and very long URLs are never sent |
 | **Select** ("选择") | Screenshots, the selected elements' position, attributes, text, simplified HTML and styles, the page URL and title, and your note | Stored locally when you pick something; sent only when you click send | Your omem server (`POST /api/clips`), as a question or a saved note. Page URLs are redacted before sending, including those listed in the selected records. When you ask from the side panel, the current tab's redacted URL and title and this browser's id are attached | Don't use it; delete items in the Select page |
 | **Diagnostics** ("诊断") | On sites you granted access to: recent page errors and stack traces, and up to 30 failed requests per tab (method, redacted URL, status or error, timing). Console messages only if you turn that on (off by default) | Collected automatically; kept in the page's memory and in session storage, cleared when the browser closes | Stays local. Sent to omem only when you click send on the Diagnostics page, with the parts you include | Don't grant site access; keep console capture off |
-| **Watch** ("盯住") | For each watched block: page URL (redacted), how to locate the block, your label and condition, the check interval, and the block's text | When you create a watch; then automatic checks at your interval, while Chrome is running | Your omem server (`/api/browser/watches`): the watch itself when created; the time and result of each check; the old and new text when the block changes. If you chose "open in background", the extension opens the page in a background tab to check it, then closes it | Pause or delete the watch in the side panel |
+| **Watch** ("盯住") | For each watched block: page URL (redacted), how to locate the block, your label and condition, the check interval, and the block's text | When you create a watch; then automatic checks at your interval, while Chrome is running. Local comparison uses the original normalized text | Your omem server (`/api/browser/watches`): the watch itself when created, with its baseline text redacted; the time and result of each check; redacted old and new text when the block changes. Text uses the page-text rules in section 3. If you chose "open in background", the extension opens the page in a background tab to check it, then closes it | Pause or delete the watch in the side panel |
 | **Mock** ("Mock") | Mock sets (endpoints, variants, scenes); while sampling is on, the real requests and responses the page makes | Sets are stored locally or in omem as you choose. Samples are stored locally | Your omem server when you save a set to a space, or when you ask the assistant for data ("和助手说"). The assistant request carries your message, the page title, the redacted page URL, up to 60 redacted request samples and up to 60 script and API path URLs from the page | Keep sets local ("只在这台浏览器"); don't use the assistant |
 | **Mock scripts** | Scripts you or the assistant wrote for a Mock variant | When a page request matches that variant | Run inside a sandboxed extension page declared in the manifest, which has no access to Chrome extension APIs. Scripts are stored locally or in your omem Mock sets | Don't use script variants |
 | **Recording** ("录制") and **Demo** ("演示") | Your clicks and inputs on the recorded tabs (values of password, card, one-time code and similar fields are not recorded; other values up to 500 characters are), page URLs and titles, screenshots of each step, network requests with redacted headers and bodies | Only between start and stop of a recording you start | Stored locally until you click "只保存", "整理成技能" or "记进演示", which upload it to omem (`POST /api/remote/recordings/import`); discarding deletes it | Don't record; discard the recording |
@@ -60,7 +60,7 @@ While the side panel or DevTools panel is open and signed in, the extension also
 
 ## 3. Redaction before sending
 
-The rules live in `chrome/src/shared/recording.ts` and match the omem server's own redaction rules. Masked values are replaced with `[REDACTED]`.
+The rules live in `chrome/src/shared/recording.ts` and `chrome/src/shared/page-redaction.ts` and match the omem server's own redaction rules. Masked values are replaced with `[REDACTED]`.
 
 | What | How it is masked |
 | --- | --- |
@@ -69,17 +69,18 @@ The rules live in `chrome/src/shared/recording.ts` and match the omem server's o
 | **JSON bodies** | Keys matching the same names are masked at any depth; `url` / `href` values are redacted as URLs |
 | **Form bodies** (`a=1&b=2`) | Values of matching keys are masked |
 | **Other bodies** | Bodies that are neither JSON nor form data are replaced entirely with `[REDACTED OPAQUE BODY]`. Bodies are cut at 32 KB after masking |
-| **Page text returned to the assistant** | URLs inside the text are redacted, `Bearer …` tokens masked, and `password=…`, `token: …`, `api_key=…` style pairs masked |
+| **Page text returned to the assistant and Watch text sent to omem** | URLs inside the text are redacted, `Bearer …` tokens masked, and `password=…`, `token: …`, `api_key=…` style pairs masked. In complete JSON text, sensitive values at any depth are masked without changing the other text |
 | **Recorded input values** | Not recorded for password, file and hidden inputs, for fields marked as passwords, one-time codes or card numbers, and for fields whose name, id, label or placeholder looks like a password, token, verification code, card number or ID number |
 
 Not redacted:
 
 - **Screenshots** you take with Select or during a recording are sent as images, as captured. Screenshots returned to the assistant have the on-page credential values that the rules above recognize masked first; anything else visible on the page is in the image.
 - **Content you choose to send** with Select (element text, attributes and HTML; `value` attributes of password inputs and attributes named like `token`, `secret`, `password` or `auth` are left out). Page URLs attached to it are redacted, including the current tab's URL when you ask from the side panel.
-- **The text of watched blocks**.
 - **Mock sets** contain whatever you or the assistant put in them.
 
 Redaction is pattern-based. It catches common names for secrets but cannot recognize every secret.
+
+Watch keeps the original normalized baseline and pending change text in local storage for comparison and retries. Redaction applies to the outgoing copy, so a change to a secret value still triggers a report even if the redacted old and new text look the same.
 
 ## 4. Local storage and retention
 
@@ -153,3 +154,4 @@ Changes to this policy are published on this page with a new effective date. The
 
 - **2026-12-01:** first version.
 - **2026-12-01:** clarified redaction of page URLs sent with Select and side-panel questions.
+- **2026-12-01:** clarified redaction of Watch baseline and change text before sending, while local comparison retains the original normalized text.

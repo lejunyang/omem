@@ -1,6 +1,7 @@
 import { ACTIVE_CONNECTION_STORAGE_KEY, CONNECTIONS_STORAGE_KEY, normalizeConnections, resolveEndpoint } from "../shared/connections.ts";
 import { getStorageItems } from "../shared/extension-storage.ts";
 import { omemRequest } from "../shared/omem-client.ts";
+import { redactPageText } from "../shared/page-redaction.ts";
 import {
   isWatchCheckState, normalizeElsewhereWatch, normalizeWatchResult, normalizeWatchTask, type ElsewhereWatch, type StoredWatchTask, type WatchChange,
   type WatchCheck, type WatchPatch, type WatchResult, type WatchTask
@@ -73,9 +74,10 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
         };
       });
     },
+    // 只遮盖网络副本；本地基线和待发变化仍用原文，密钥值变化也能触发检查。
     async register({ id, url, label, locator, condition, intervalMinutes, whenClosed, baselineText, space }) {
       const result = await request<{ id: string; ruleId: string }>(WATCH_PATH, {
-        body: { id, url, label, locator, condition, intervalMinutes, whenClosed, baselineText, space }
+        body: { id, url, label, locator, condition, intervalMinutes, whenClosed, baselineText: redactPageText(baselineText), space }
       });
       if (result?.id !== id || typeof result.ruleId !== "string" || !result.ruleId) throw new Error("omem 没有返回有效的盯住任务和规则编号");
       return result;
@@ -84,7 +86,9 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
     async remove(id) { await request(path(id), { method: "DELETE" }); },
     async checked(id, { at, state }) { await request(`${path(id)}/checked`, { body: { at: new Date(at).toISOString(), state } }); },
     async changed(id, { at, url, oldText, newText }) {
-      const result = await request<{ eventId?: unknown }>(`${path(id)}/changed`, { body: { at: new Date(at).toISOString(), url, oldText, newText } });
+      const result = await request<{ eventId?: unknown }>(`${path(id)}/changed`, {
+        body: { at: new Date(at).toISOString(), url, oldText: redactPageText(oldText), newText: redactPageText(newText) }
+      });
       return typeof result?.eventId === "string" && result.eventId ? { eventId: result.eventId.slice(0, 100) } : {};
     }
   };
