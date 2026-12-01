@@ -368,6 +368,15 @@ async function verifyPanelSettings(context: BrowserContext, origin: string) {
     await showPanelPage(panel, "user-state");
     await panel.getByTestId("login-keep-whole").waitFor();
 
+    // 草稿通过真实后台在当前页 GET，不先存探针，档案和登录值都保持原样。
+    const beforeProbe = await savedProfile(extension, id);
+    const draft = { url: origin + "/whoami", path: "$.account" };
+    const probe = await send(extension, { type: "omem-user-state:identity", profileId: id, tabId, identity: draft });
+    assert.deepEqual(probe.identity, { label: "A" });
+    assert.ok(!JSON.stringify(probe).includes("token-A"));
+    assert.deepEqual(await savedProfile(extension, id), beforeProbe);
+    assert.equal(await whoami(page), "A");
+
     // 只存这几项：列的是这一页现取的键名（值只显示长度）
     await panel.getByTestId("login-keep-pick").click();
     await panel.getByTestId("login-keep-picker").waitFor();

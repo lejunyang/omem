@@ -16,6 +16,46 @@ updated: 2026-12-02
 - **接口和网页**：`GET /api/findings`、`GET /api/profiles`、`GET /api/profiles/person-of-page`、`POST /api/findings/:id/retract`、`POST /api/profile-facts/:id/retract`，返回带 `canRetract`。群原件页“群画像与整理结果”（`ChatDigest`），事项面板和工作线“整理结果”（`FindingList`），人物卡“共享画像”（`PersonProfile`）；演示数据只在 `doc-screens.ts --serve` 时写入。
 - 工具分组：`read_findings`、`read_profile` 进 read 组（15 个，已到上限），`record_findings`、`revise_source_finding`、`update_profile` 进 curate 组；`record_findings` 在 `ROLE_TOOLS` 和 `CORE_TOOLS`。
 
+## 操作截图按原任务卡停下，假服务补齐领取确认（2026-12-02）
+
+- **脚本问题**：刚结束的任务卡保留 30 秒，截图脚本点第一个“停下”会点到旧卡，当前任务继续占用标签页。改为按 taskId 等待并点当前卡，任务结果超时直接报告，不吞掉后继续排队。
+- **假服务**：明确处理 ack 和 presence，任务保留到领取确认、结果到达后清理该任务的待批；等待空闲只看未结束的任务，不等旧卡消失。
+- **入口**：`chrome/scripts/shots-act.mjs`；假服务单测 `test/browser-shots-act.test.ts`。`pnpm --filter omem-chrome run shots` 新增为现有 `shots.mjs` 的命令入口，Mock 和操作截图仍由同一脚本调用，商店截图用 `shots:store`。
+
+
+## 通道 e2e 按领取确认和原任务事件等待（2026-12-02）
+
+- **假通道**：poll 返回的任务保留到 ack 或 result，在场变化取消回包后仍能重发；取消包只交一次。结果等待以原 taskId 的 result 事件完成。
+- **用例状态**：审批等原任务的 pending；worker 重启前等本任务发出请求并进入下一步。XHR 先等 hello 和钩子安装，超时用例等原生请求到达后保持响应未结束，验证 timeout 事件和失败结果。
+- **入口**：`chrome/e2e/bridge-fixture.ts`、`bridge-browser-commands.ts`、`bridge-extra-scenarios.ts`、`bridge-xhr-command.ts`；假服务回归在 `test/browser-bridge-fixture.test.ts`。
+
+
+## 浏览器判定的无效地址返回 400（2026-12-02）
+
+- **参数错误**：判定 schema 先确认 URL 能解析，再检查 http(s) 或 omem-extension 协议。非法地址按入参错误返回 400。
+- **入口**：`src/remote/browser-bridge-gate.ts`；HTTP 回归在 `test/browser-bridge-login.test.ts`，合法登录态操作地址和协议限制保持原约定。
+
+
+## 登录态身份探针可试未保存的草稿（2026-12-02）
+
+- **消息**：`omem-user-state:identity` 增加可选 `identity`，带了用草稿，不带用档案；取值和已存探针共用同源、站点名单、GET 和字段路径校验，不写档案。
+- **界面接口**：`shared/use-user-state-context.ts` 的 `probeIdentity(profileId, tabId, identity?)` 已接草稿。组件 `LoginIdentityEditor.vue` 的先保存流程和“保存并试一下”文案仍需调整；有清单档案清除探针须显式传 `identity: null`。
+- **入口**：`chrome/src/background/user-state-inspect.ts`；回归 `user-state-assistant.test.ts`、`use-user-state-context.test.ts`，真实浏览器消息在 `user-state-browser-commands.ts` 的面板场景。
+
+
+## 登录态设定只改传入的字段（2026-12-02）
+
+- **扩展编辑消息**：`omem-user-state:configure` 的 `keep` 可省略（保留）或传 null（改回整份）；`identity` 可省略（保留）或传 null（清掉）。助手提议仍走必带 keep 的原契约。
+- **接管和快照**：传清单时当场删掉未列出的值，接管勾选项只随有键/无键状态翻转。只改探针不裁快照、不改接管。共享层将两处旧本地保存调用转到后台。
+- **入口**：`chrome/src/shared/user-state-settings.ts`、`chrome/src/background/user-state-service.ts`、`chrome/src/shared/use-user-state-context.ts`；回归见 `user-state-assistant.test.ts` 和 `use-user-state-context.test.ts`。
+
+
+## 登录态判定的页面地址先遮盖（2026-12-02）
+
+- **判定材料**：存、切、停用档案时，页面地址按普通写请求的 `redactUrl` 处理，去掉凭据、敏感查询参数和非路由片段。动作、档案和站点摘要保持原有字段。
+- **入口**：`chrome/src/background/login-state-task.ts`；回归见同目录 `login-state-task.test.ts`。英文隐私政策同步说明已遮盖。
+
+
 ## 登录态的两样设定接上界面：只存这几项、现在是谁（2026-12-02）
 
 - **DevTools 登录态页**：档案详情多两栏，组件 `LoginKeepEditor.vue`、`LoginKeyPicker.vue`、`LoginIdentityEditor.vue`，纯函数在 `chrome/src/panel/login-settings-view.ts`，三条消息（`omem-user-state:inspect`、`identity`、`configure`）由 `use-user-state-context.ts` 的 `inspectTab`、`probeIdentity`、`configureProfile` 发。

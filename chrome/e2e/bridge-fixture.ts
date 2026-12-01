@@ -24,7 +24,7 @@ async function jsonBody(req: IncomingMessage, allowText = false) {
   const text = Buffer.concat(chunks).toString() || "{}";
   try { return JSON.parse(text); } catch (error) { if (allowText) return text; throw error; }
 }
-export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean } = {}) {
+export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean; holdWrites?: boolean } = {}) {
   const approvals = new EventEmitter();
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
@@ -90,16 +90,31 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
       }
       if (url.pathname.startsWith("/write/")) {
         writeBodies.push(await jsonBody(req, true)); writeHeaders.push(req.headers);
-        writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname);
+        writes.push(url.pathname); writeResults.push({ path: url.pathname, taskIds: [...results.keys()] }); events.push("write:" + url.pathname); approvals.emit("write", url.pathname);
+        // timeout 用例等收到原生请求再验证超时；响应由浏览器取消结束，不拿固定延迟猜它已发送。
+        if (options.holdWrites) return;
         if (options.writeDelayMs) await new Promise(r => setTimeout(r, options.writeDelayMs));
         if (res.destroyed) return;
         return json({ ok: true, value: 1, token: "secret" });
       }
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
-      if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; return json({ tasks: queue.splice(0) }); }
-      if (["/api/browser/bridge/ack", "/api/browser/bridge/presence"].includes(url.pathname)) return json({ ok: true });
-      if (url.pathname === "/api/browser/bridge/result") { const { taskId, ...result } = await jsonBody(req); results.set(taskId, result); return json({ ok: true }); }
+      if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; // poll 在途可能被在场变化取消。任务保留到 ack / result，cancel 包只交一次。
+        const tasks = [...queue];
+        for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "cancel") queue.splice(i, 1);
+        return json({ tasks }); }
+      if (url.pathname === "/api/browser/bridge/ack") {
+        const { taskId } = await jsonBody(req);
+        const index = queue.findIndex(task => task.taskId === taskId);
+        if (index >= 0) queue.splice(index, 1);
+        return json({ ok: true });
+      }
+      if (url.pathname === "/api/browser/bridge/presence") return json({ ok: true });
+      if (url.pathname === "/api/browser/bridge/result") { const { taskId, ...result } = await jsonBody(req); results.set(taskId, result);
+        const index = queue.findIndex(task => task.taskId === taskId);
+        if (index >= 0) queue.splice(index, 1);
+        approvals.emit("result", taskId);
+        return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
         const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
@@ -128,6 +143,29 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return { origin, results, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+    waitResult(task: { taskId: string; expiresAt?: number }) {
+      if (results.has(task.taskId)) return Promise.resolve(results.get(task.taskId)!);
+      return new Promise<BrowserResult>((resolve, reject) => {
+        const done = (id: string) => {
+          if (id !== task.taskId) return;
+          clearTimeout(timer); approvals.off("result", done); resolve(results.get(id)!);
+        };
+        const timer = setTimeout(() => { approvals.off("result", done); reject(new Error("未收到原任务的 result 事件：" + task.taskId)); },
+          task.expiresAt ? Math.max(1, task.expiresAt - Date.now() + 5000) : 25_000);
+        approvals.on("result", done);
+      });
+    },
+    waitWrite(path: string) {
+      if (writes.includes(path)) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const done = (value: string) => {
+          if (value !== path) return;
+          clearTimeout(timer); approvals.off("write", done); resolve();
+        };
+        const timer = setTimeout(() => { approvals.off("write", done); reject(new Error("未收到原生写请求：" + path)); }, 10_000);
+        approvals.on("write", done);
+      });
+    },
     waitApproval(taskId: string) {
       if ([...asks.values()].some(ask => ask.input.taskId === taskId)) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {

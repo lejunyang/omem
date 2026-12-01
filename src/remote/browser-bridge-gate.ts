@@ -18,6 +18,8 @@ import { normalizeReplayResult, replayProgressSchema } from "./browser-replay.ts
  * 下游按主机和路径匹配操作规则；页面本身的地址仍按 http(s) 校验（`page.url`）。
  */
 const judgedUrl = z.string().max(8192).refine(value => {
+  // 无效地址是调用参数错误，让 schema 返回失败，不能把 URL 构造异常变成 500。
+  if (!URL.canParse(value)) return false;
   const protocol = new URL(value).protocol;
   return protocol === "http:" || protocol === "https:" || protocol === "omem-extension:";
 }, "判定地址不是 http(s) 或 omem-extension 地址");

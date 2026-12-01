@@ -1,5 +1,15 @@
 # 验证记录
 
+## 操作截图的任务卡定位（2026-12-02）
+
+- **原因**：刚结束的任务卡继续展示 30 秒，脚本点第一个“停下”可能点旧卡。按 taskId 找当前卡，并等该任务交回结果后再排下一项。
+- **假服务**：补明确的 ack、presence 和完成后的待批清理；空闲等待只数活动任务。回归在 `test/browser-shots-act.test.ts`；截图入口 `pnpm --filter omem-chrome run shots` 和 `shots:store`。
+
+## 登录态部分设定（2026-12-02）
+
+- **消息边界**：扩展编辑支持省略 keep、keep:null 和 identity:null；助手提议仍必带 keep。两处旧本地保存调用在共享层转成 configure。
+- **回归**：`user-state-assistant.test.ts`、`user-state-service.test.ts`、`use-user-state-context.test.ts` 覆盖快照保留、数字键旧档案、空字段不覆盖与接管类别转换。
+
 ## 盯住发送的基线与变化文字（2026-12-01）
 
 - **发送边界**：`watch-omem.ts` 的登记和变化上报直接复用 `shared/page-redaction.ts`。页面 URL、Bearer、敏感键值和完整 JSON 的敏感值只在发送副本中遮盖。本地归一化原文、全文指纹、待发变化保持不变。
