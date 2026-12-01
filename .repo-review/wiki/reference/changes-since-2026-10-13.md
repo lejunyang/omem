@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## TraeX 看图时上传失败改为换后端重试（2026-12-01）
+
+- **现象**：TraeX 的看图工具默认先把本地图片传到它自己的 TOS 再交给模型，偶尔上传失败，返回 `Internal error：{"message":"failed to resolve image resource: tool image upload failed; retry the request","trae_error_info":"badRequest","will_retry":false}`。TraeX 自己不重试；omem 也不认这句话，运行直接失败。11-25 到 11-30 有 16 个运行因此失败（整理、归档、问答、Wiki 都有），同一张图过几分钟再跑就成功了。
+- **改动**：`runner.ts` 的 `isTransientUpstream` 认这句话，按上游临时故障处理，和断流一样换下一个后端接手（带上已做的写入），这个模型连着出两次才暂时排到后面（`capacity.ts` 的 `noteFailure`）。`test/choose-ai.test.ts`。
+- **另一条路**：`traex image-transport base64` 让 TraeX 直接把图片放进请求、不经 TOS。它是本机 TraeX 的全局设置，omem 不替本人改。
+
 ## 进化页搬到导航、完整对照可返回可左右排、可以接着改（2026-12-01）
 
 - **为什么**：进化原来是 Agent 页的第五个标签，标签在窄列表栏里换行，点进去又是另一种布局；完整对照是单独一页，进去回不来，只有上下排列；一条改动只能撤回，想再调一下得撤回后重新交代。
