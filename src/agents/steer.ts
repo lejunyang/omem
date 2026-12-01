@@ -87,7 +87,7 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
     renderMessages(msgs, app),
     "",
     mode ? othersNote(app, work, person, mode, msgs[0].meta) : hasSay && runningSayTurn(app, runId)
-      ? "问进度或现在就能答：立刻用 say 回一句，再接着做。补材料或改要求：并入当前工作，冲突时以新消息为准，最后一并回应。另一件事：用 say 说一声什么时候看，手上的做完再接着做它。"
+      ? "问进度或现在就能答：立刻用 say 回一句，再接着做。补材料或改要求：并入当前工作，冲突时以新消息为准。另一件事：用 say 说一声什么时候看，手上的做完再接着做它。say 说过的不保留，最后的回答要一并回应这些消息。"
       : "结合它们继续当前的工作，不用停下重来；和正在做的事冲突时以新消息为准。最后的回复要一并回应它们。",
     ...(!other && sender !== turnUser ? [`这一轮按${turnUser === OWNER ? "本人" : userName(app, turnUser)}的权限进行（补充的人能看到的不比这少），补充里要的东西也只在这个范围里做；回复时一并回应补充的人。`] : []),
   ].join("\n");
