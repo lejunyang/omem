@@ -25,7 +25,9 @@ import { defineTaskType, resolveTaskType, taskTypesText } from "./task-types.ts"
  * One judge reads them all: the AI the role is set to, and no other (`sweepJudge`). Models differ in how
  * they read the same conversation, so a sweep that moved to whatever backend was free would make one day's
  * numbers incomparable with the next. Answers a day old can wait: when the judge cannot read now (quota,
- * breakdown, no room), nothing is queued and the patrol's next tick looks again.
+ * breakdown, no room), nothing is queued and the patrol's next tick looks again. For the same reason
+ * stretches start only in the owner's hours for it (the small hours by default), one after the other
+ * until the day's answers are read, the day's share is used or the hours end.
  *
  * Besides the answers of the last days, a job (`POST /api/replies/sweep`) sweeps further back, oldest
  * first; answers from before replies were noted are noted first.
@@ -138,6 +140,14 @@ function judgeBlocked(app: App, judge: { ai: string; blocked: string | null }, w
   if (!kept || tell) run(app.db, "insert or replace into kv(key, value) values(?, ?)", BLOCKED_KEY, JSON.stringify({ since: kept?.since ?? at, ...(tell ? { told: at } : kept?.told ? { told: kept.told } : {}) }));
 }
 
+/** Whether a stretch may start now: inside the hours the owner gave the sweep (`fromHour`–`toHour`, local time). */
+export function sweepOpen(app: App, at = Date.now()) {
+  const { fromHour: from, toHour: to } = app.config.replies.outcome.review;
+  if (from === to % 24) return true;
+  const hour = Number(localStamp(at, app.config.timezone).slice(11, 13));
+  return from < to ? hour >= from && hour < to : hour >= from || hour < to;
+}
+
 /** A job that still has answers to read in its range, under its limit. */
 function jobGoing(app: App, at: number) {
   const w = windowOf(app, at);
@@ -147,19 +157,19 @@ function jobGoing(app: App, at: number) {
 
 /**
  * Queue the next stretch when nothing of the sweep is waiting or running (`finishing`: the run that is
- * ending and asks for the next) and the day's share is not used up. Called on the patrol's tick, by the
- * nightly schedule, and while a job lasts by each stretch as it ends; one run at a time.
+ * ending and asks for the next), the sweep's hours are on and the day's share is not used up. Called on
+ * the patrol's tick, by the nightly schedule, and by each stretch as it ends; one run at a time.
  */
 export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "") {
   const cfg = app.config.replies.outcome;
-  if (!cfg.enabled || !cfg.review.enabled) return [];
+  if (!cfg.enabled || !cfg.review.enabled || !sweepOpen(app, at)) return [];
   if (one(app.db, "select 1 from runs where kind = 'outcome-review' and status in ('queued','running') and id != ? limit 1", finishing)) return [];
   if (sweepJob(app) && !jobGoing(app, at)) run(app.db, "delete from kv where key = ?", JOB_KEY);
   const job = sweepJob(app);
   const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
   if (today >= Math.max(cfg.review.max, job?.perDay ?? 0)) return [];
   const picks = nextBatch(app, pendingAnswers(app, at), cfg.review.batch);
-  if (!picks.length) return [];
+  if (!picks.length) { run(app.db, "delete from kv where key = ?", BLOCKED_KEY); return []; }
   const judge = sweepJudge(app);
   if (judge.blocked) { judgeBlocked(app, judge, pendingAnswers(app, at).length, at); return []; }
   run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
@@ -206,7 +216,8 @@ export function sweepStatus(app: App, at = Date.now()) {
   const pending = pendingAnswers(app, at).length;
   const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
   const runs = all<{ id: string; status: string; title: string; created_at: string }>(app.db, "select id, status, title, created_at from runs where kind = 'outcome-review' order by created_at desc limit 10");
-  return { job: w.job, jobDone: w.job ? jobDone(app, w.job, w.until) : 0, pending, sweptToday: today, judge: sweepJudge(app), runs };
+  const { fromHour, toHour } = app.config.replies.outcome.review;
+  return { job: w.job, jobDone: w.job ? jobDone(app, w.job, w.until) : 0, pending, sweptToday: today, judge: sweepJudge(app), hours: { from: fromHour, to: toHour, open: sweepOpen(app, at) }, runs };
 }
 
 type Line = { at: string; text: string };
@@ -446,8 +457,8 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
   run(app.db, "update reply_outcomes set swept_at = ? where run_id in (select value from json_each(?)) and sweep_tries >= ?", now(), JSON.stringify(left), MAX_TRIES);
   const tasks = one<{ n: number }>(app.db, "select count(distinct task_id) n from reply_outcomes where run_id in (select value from json_each(?)) and task_id is not null", JSON.stringify(live.map((p) => p.runId)))?.n ?? 0;
   const done = live.length - left.length;
-  // Going further back, the next stretch starts right away instead of at the patrol's next tick.
-  if (done > 0 && jobGoing(app, Date.now())) scheduleOutcomeReview(app, Date.now(), ctx.run.id);
+  // The next stretch starts right away instead of at the patrol's next tick: the sweep's hours are short.
+  if (done > 0) scheduleOutcomeReview(app, Date.now(), ctx.run.id);
   return {
     quiet: true, swept: done, tasks, left: left.length,
     summary: [`回扫了 ${done} 次回答，分成 ${tasks} 件${left.length ? `；${left.length} 次没交结论${left.some((id) => (one<{ sweep_tries: number }>(app.db, "select sweep_tries from reply_outcomes where run_id = ?", id)?.sweep_tries ?? 0) >= MAX_TRIES) ? "，其中交了两回都没交的按第一遍留着" : "，下一段再看"}` : ""}。`, truncate(r.text.trim(), 1500)].filter(Boolean).join("\n"),

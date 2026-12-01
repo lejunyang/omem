@@ -920,16 +920,20 @@ export const configSchema = z.object({
       /**
        * The sweep (agents/outcome-review.ts, docs/v2/reply-sweep.md): every answer a day old, up to `days`
        * days back, is read again by the role outcome-reviewer with its conversation, `batch` answers to a
-       * run, at most `max` answers a day (a job further back may allow more).
+       * run, at most `max` answers a day (a job further back may allow more). Stretches start only from
+       * `fromHour` to `toHour` in the owner's time zone (the small hours by default, when nobody waits for
+       * the judge's quota; may run over midnight; the same hour twice, or 0 to 24, is the whole day).
        */
       review: z.object({
         enabled: z.boolean().default(true),
         max: z.number().int().min(1).max(5000).default(200),
         batch: z.number().int().min(1).max(40).default(15),
         days: z.number().int().min(2).max(14).default(3),
-      }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3 })),
-    }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3 } })),
-  }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3 } } })),
+        fromHour: z.number().int().min(0).max(23).default(0),
+        toHour: z.number().int().min(0).max(24).default(7),
+      }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 })),
+    }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
+  }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
   notes: z.object({
     /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
     review: z.object({
