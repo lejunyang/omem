@@ -409,3 +409,10 @@
 - **品牌标记**：侧边栏、popup、管理页、DevTools 导航、居中模拟器、组件一览换成 `shared/ui/UiBrand.vue`；「选择」工具条、录制控制条（新加在最前面）、页面顶部胶囊（新加在“omem 助手”前，状态点挪到说明那一句前面）用 `shared/brand.ts` 的 `brandSvg()`。单元测试 `brand.test.ts`（几何居中、外沿和 logo 一致、图标 SVG 和 logo 同一个图形）。
 - **e2e**：没有新增：图标和品牌标记没有交互，e2e 不断言它们；整套照跑一遍确认没被牵连。截图 `scripts/shots.mjs` 浅色、深色各拍了带标记的几处，放大看过环在方块正中。
 - **没验的**：真实 Chrome 的工具栏（浅色、深色主题）上 16 / 32 像素图标的样子；用 `make-icons.mjs` 的无头 Chromium 生成的预览在 Chrome 深色工具栏的颜色 #35363a 上方块还认得出，#202124 上方块几乎融进去，只剩白环。
+
+## 2026-12-02 Mock 对话从 omem 读、带上这台浏览器，按 omem 的定位标出盯住的一块
+
+- **改动**：Mock 的命令 `conversation` 换成 `history`（读 omem 的对话接口，失败退回缓存）；`assist` 多带 `browser`，回 `browserIgnored`。新消息 `omem-watch:locate`（`background/watch-marks.ts`），在一个标签页上按给定的定位闪一下那一块，只用 `chrome.scripting.executeScript` 跑已有的 `inject/watch.js`，先查 `chrome.permissions.contains` 和标签页地址。
+- **storage**：`omem.mock.conversations` 的条目多了可选的 `conversationIds`、`messages`（上次从 omem 读到的消息，缓存），键也可以是 `site:<origin>`。旧结构（只有对话 id）照常读、当没有缓存；数字键对象照认；读空不回写；最近 20 条才带消息，每段 30 条、每条 4000 字符（`mock-conversations.test.ts`）。
+- **e2e**：新增 `mock-history.e2e.test.ts`（假 omem：发问请求带浏览器 id、助手回答从接口读回、omem 不认浏览器时的说明、接口坏了显示缓存并标离线、另起一个干净的资料目录连同一个假 omem 看到同样的对话、新对话后只剩新的一段）；`watch-result.e2e.test.ts` 加了「这一页」单子里本地和别处的盯住项闪一下、「盯住」页别处的那条在页面上标出来、找不到和形状不对的回答。
+- **没验的**：真实 Chrome 的侧边栏面板；真实 omem 上用登记过、在线的浏览器发问后助手真的用这台浏览器（e2e 用假服务核对请求体）；两台真实电脑之间接着看同一段对话（e2e 用两个资料目录）。

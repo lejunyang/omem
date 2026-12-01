@@ -2,6 +2,7 @@ import { resolveEndpoint, type OmemConnection, type ResolvedEndpoint } from "../
 import { MockCache, mockCacheScope } from "../shared/mock-cache.ts";
 import { subscribeMockEvents, type MockEvent } from "../shared/mock-events.ts";
 import { OmemError, omemRequest } from "../shared/omem-client.ts";
+import { normalizeMockConversationReply } from "../shared/mock-conversations.ts";
 import { clipBody, redactUrl } from "../shared/recording.ts";
 import { mockSetDetail, snapshotOf, type MockAssistInput, type MockDecision, type MockLocation, type MockProposal,
   type MockProposalPreview, type MockRevision, type MockSet, type MockSetSummary, type MockSnapshot } from "../shared/mock-sync-types.ts";
@@ -241,10 +242,22 @@ export class MockSync {
       const url = new URL(path, input.pageUrl);
       return ["http:", "https:"].includes(url.protocol) ? [redactUrl(url.href).slice(0, 2048)] : [];
     });
-    return this.request<{ conversationId: string; runId: string }>("/api/mocks/assist", {
+    return this.request<{ conversationId: string; runId: string; browserIgnored?: string }>("/api/mocks/assist", {
       body: { ...input, samples, pageUrl: redactUrl(input.pageUrl),
         clues: { scripts: clues(input.clues?.scripts), apiPaths: clues(input.clues?.apiPaths) } }
     });
+  }
+
+  /**
+   * 读当前用户的 Mock 对话（以 omem 为准）：有集时读这个集上的当前对话；没有集时按 assist 返回的对话 id 读。
+   * 返回的形状不对按接口失败处理（抛错），调用方退回缓存。
+   */
+  async conversation(target: { setId: string } | { conversationId: string }) {
+    const path = "setId" in target ? setPath(target.setId) + "/conversation"
+      : "/api/mocks/conversation?" + new URLSearchParams({ conversationId: target.conversationId });
+    const reply = normalizeMockConversationReply(await this.request<unknown>(path));
+    if (!reply) throw new OmemError("omem 返回的对话格式不对", 502);
+    return reply;
   }
 
   async subscribe(onEvent: (event: MockEvent) => void, signal: AbortSignal) {

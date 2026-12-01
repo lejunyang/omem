@@ -1,13 +1,14 @@
 import { computed, onBeforeUnmount, onMounted, type Ref, ref, watch } from "vue";
 import type { PageContextState } from "../shared/page-context";
-import { WATCH_CHANGED, WATCH_REQUEST_KEY, type WatchResponse, type WatchSideRequest } from "../shared/watch-messages";
-import type { WatchTask } from "../shared/watch-task";
+import { WATCH_CHANGED, WATCH_LOCATE_MISSING, WATCH_REQUEST_KEY, type WatchResponse, type WatchSideRequest } from "../shared/watch-messages";
+import type { WatchLocator, WatchTask } from "../shared/watch-task";
+import { locateWatch } from "./watch-locate";
 import { hereWatchCount } from "../shared/watch-view";
 
 /**
  * 「这一页」那一行和单子里的盯住任务（设计说明 3.1）：本地的（后台按「这一页」的标签页列出，只读 storage）为准；
  * omem 返回的 watches 组里本地没有的（别的浏览器建的）只列出来、链到规则页，数也算上（watch-view.ts 的 hereWatchCount）。
- * 单子里每条可以暂停 / 继续、跳到「盯住」页那一条。
+ * 单子里每条可以暂停 / 继续、跳到「盯住」页那一条，有定位的还能在页面上滚到并闪一下那一块（locate）。
  */
 export function useHereWatches(here: Ref<PageContextState | null>) {
   const local = ref<WatchTask[]>([]);
@@ -44,6 +45,21 @@ export function useHereWatches(here: Ref<PageContextState | null>) {
     return response?.ok ? null : response?.error ?? "扩展后台没有回答";
   }
 
+  /**
+   * 在「这一页」的标签页上滚到并闪一下这一条盯的那一块：本地的用自己的定位，别的浏览器建的用 omem 返回的
+   * （登记时的定位，按不可信数据处理，后台再校验）。成功回 null，失败回一句话（例如“这一页上找不到这一块”）。
+   */
+  async function locate(item: { url?: string; locator?: WatchLocator }): Promise<string | null> {
+    const tabId = here.value?.tabId;
+    if (tabId === undefined || !item.url || !item.locator) return WATCH_LOCATE_MISSING;
+    try {
+      await locateWatch(tabId, item.url, item.locator);
+      return null;
+    } catch (failure) {
+      return (failure as Error).message;
+    }
+  }
+
   /** 跳到「盯住」页并定位那一条：和页面上点胶囊同一个请求（omem.watch.request），「盯住」页读到后滚过去 */
   async function focus(id: string): Promise<void> {
     const windowId = (await chrome.windows.getCurrent().catch(() => undefined))?.id;
@@ -61,7 +77,7 @@ export function useHereWatches(here: Ref<PageContextState | null>) {
   });
   onBeforeUnmount(() => chrome.runtime.onMessage.removeListener(onMessage));
 
-  return { local, remote, count, setPaused, focus };
+  return { local, remote, count, setPaused, focus, locate };
 }
 
 export type HereWatches = ReturnType<typeof useHereWatches>;
