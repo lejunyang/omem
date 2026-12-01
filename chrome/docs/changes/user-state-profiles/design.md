@@ -23,6 +23,14 @@
 - 共享模型与工具放在 `src/shared/user-state-profiles.ts`。
 - 后台权限、Cookie、标签页、脚本注入逻辑放在独立服务模块，避免继续膨胀 `background.ts`。
 
+## 助手设定与浏览器内的边界（2026-12-01）
+
+档案新增可选 `keep: {cookies, localStorage, sessionStorage}` 和 `identity: {url, path, label?}`。`keep` 的每一类是键名列表，各最多 200 项、每个名字最多 256 字符。缺省沿用旧档案；显式设定后，捕获、切换和自动回写都只接管列出的键。清空模式也只清这些键。
+
+身份探针使用同源 GET。字段路径与宿主操作规则共用解析函数，支持 `$.user.name`、数字下标和 JSON 引号下标。页面环境读取完整响应，只提取一个标量字段、转为最多 200 字符的文字并遮盖；对象、数组、缺字段和失败响应不返回身份。
+
+后台新接口 `omem-user-state:configure` 保存设定；`omem-user-state:inspect` 返回档案摘要和键名元数据；`omem-user-state:identity` 现取一个身份字段。它们只接收扩展页面调用。Cookie 与 Storage 快照留在扩展，助手出口逐字段构造，不展开原档案或页面对象。
+
 ## 数据模型
 
 ```ts

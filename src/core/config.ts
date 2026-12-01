@@ -1,3 +1,4 @@
+import { jsonPathPattern } from "./json-path.ts";
 import { emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -381,7 +382,7 @@ export type CommandRule = z.infer<typeof commandRuleSchema>;
 
 const pattern = z.string().max(2000).refine(s => { try { new RegExp(s); return true; } catch { return false; } }, "无效的正则表达式");
 const names = z.array(z.string().min(1).max(200)).max(200);
-export const jsonPattern = z.object({ jsonPath: z.string().max(500).regex(/^\$(?:\.[\w-]+|\[\d+\]|\["(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"\])*$/), regex: pattern }).strict();
+export const jsonPattern = z.object({ jsonPath: z.string().max(500).regex(jsonPathPattern), regex: pattern }).strict();
 export const operationScopeSchema = z.object({ members: names.optional(), roles: names.optional(), spaces: names.optional(), backends: names.optional(),
   skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/).optional() }).strict();
 export const operationRuleSchema = z.object({
