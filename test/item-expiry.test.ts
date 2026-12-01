@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../src/agents/jobs.ts";
-import { listRuns } from "../src/agents/runs.ts";
+import { createRun, listRuns } from "../src/agents/runs.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { applyBacklog, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/items/expiry.ts";
+import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/items/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/items/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { chatOpenItems } from "../src/sources/profiles.ts";
+import { recordFinding, retractFindingAs, reviseFinding } from "../src/sources/findings.ts";
+import { markIngestRead, upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const DAY = 86_400_000;
@@ -171,5 +173,111 @@ describe("items close themselves", () => {
     expect(getItem(app, drop.id).status).toBe("expired");
     expect(getItem(app, fresh.id).status).toBe("open");
     expect(all(app.db, "select 1 from asks")).toHaveLength(0);
+  });
+});
+
+describe("事项收尾 goes by what 整理 found", () => {
+  const t = Date.now() - 3 * 3600_000;
+  const ingest = { userId: "owner", runId: null, by: "ingest" };
+  /** A chat where 小王 asks and the owner answers, an item from the ask, and 整理 having read both lines. */
+  function setup() {
+    const app = testApp();
+    setLarkCliForTests(async (args) => (args.includes("auth") ? { data: { identities: { user: { openId: "ou_me" } } } } : { data: { messages: [] } }));
+    const text = [line(t, "小王", "@本人 员工号要加白", "om_1"), line(t + 60_000, "本人（本人）", "已经加白了，你再试试", "om_2")];
+    const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text: text.join("\n") });
+    const item = upsertItem(app, undefined, { title: "给员工号加白", sourceRefs: [`src:${chat.id}#L1`] });
+    run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
+    applyBacklog(app);
+    return { app, chat, item, text };
+  }
+
+  it("hands the item-keeper the owner_reply finding and its lines, not the owner's words, and judges it once", async () => {
+    const { app, chat, item } = setup();
+    markIngestRead(app, chat.id, 1, 2);
+    const ask = await recordFinding(app, { kind: "ask", summary: "小王请本人给员工号加白", refs: [`src:${chat.id}#L1`], itemId: item.id }, ingest);
+    const reply = await recordFinding(app, { kind: "owner_reply", summary: "本人回复员工号的加白办好了", refs: [`src:${chat.id}#L2`], itemId: item.id }, ingest);
+    const cs = await handledCandidates(app);
+    expect(cs.map((c) => c.item.id)).toEqual([item.id]);
+    // The ask that started the item is not evidence of it being done; the owner's lines 整理 read are not repeated.
+    expect(cs[0].findings.map((f) => f.id)).toEqual([reply]);
+    expect(cs[0].lines).toEqual([]);
+    const task = candidatesTask(app, cs);
+    expect(task).toContain(`${reply} [owner_reply 本人回复 / 办了] 本人回复员工号的加白办好了 src:${chat.id}#L2-L2`);
+    expect(task).not.toContain("已经加白了，你再试试");
+    expect(task).not.toContain("本人之后在同一会话里说的话");
+    expect(task).not.toContain(ask);
+
+    const r = await sweepItems(app);
+    const settle = listRuns(app, { kind: "item-settle" }).find((x) => x.id === r.settle)!;
+    expect(settle.input.checks).toEqual([{ id: item.id, latestMs: 0, findings: [reply] }]);
+    expect(settle.input.task).toContain(`src:${chat.id}#L2-L2`);
+    markChecked(app, cs[0]);
+    expect(await handledCandidates(app)).toEqual([]);
+  });
+
+  it("drops a finding marked wrong, and gives the corrected one in place of the old", async () => {
+    const { app, chat, item } = setup();
+    markIngestRead(app, chat.id, 1, 2);
+    const wrong = await recordFinding(app, { kind: "result", summary: "加白已上线", refs: [`src:${chat.id}#L2`], itemId: item.id }, ingest);
+    expect((await handledCandidates(app))[0].findings.map((f) => f.id)).toEqual([wrong]);
+    await retractFindingAs(app, wrong, "owner", "本人只是让他再试，还没确认");
+    expect(await handledCandidates(app)).toEqual([]);
+
+    const said = await recordFinding(app, { kind: "owner_reply", summary: "本人说加白好了", refs: [`src:${chat.id}#L2`], itemId: item.id }, ingest);
+    const cs = await handledCandidates(app);
+    markChecked(app, cs[0]);
+    const fixed = await reviseFinding(app, said, { patch: { summary: "本人说加白好了，让小王再试" }, reason: "原话还让对方再试" }, ingest);
+    const again = await handledCandidates(app);
+    expect(again[0].findings.map((f) => f.id)).toEqual([fixed]);
+    expect(candidatesTask(app, again)).not.toContain(said);
+  });
+
+  it("takes an owner_reply 整理 tied to no item when it cites the owner's later lines in the item's chat", async () => {
+    const { app, chat, item } = setup();
+    // 整理 is told about the item the chat's lines started, so it can tie the owner's reply to it.
+    expect(chatOpenItems(app, "oc_refund").map((i) => i.id)).toEqual([item.id]);
+    markIngestRead(app, chat.id, 1, 2);
+    const loose = await recordFinding(app, { kind: "owner_reply", summary: "本人回复已加白", refs: [`src:${chat.id}#L2`] }, ingest);
+    const elsewhere = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_other", title: "茶水间", text: line(t, "本人（本人）", "好了", "om_9") });
+    await recordFinding(app, { kind: "owner_reply", summary: "本人说好了", refs: [`src:${elsewhere.id}#L1`] }, ingest);
+    const cs = await handledCandidates(app);
+    expect(cs[0].findings.map((f) => f.id)).toEqual([loose]);
+    expect(candidatesTask(app, cs)).toContain("整理没关联事项");
+  });
+
+  it("reads the owner's lines as they are where 整理 did not: skipped, failed, still waiting", async () => {
+    const { app, chat, item, text } = setup();
+    // Never sent to 整理 (a chat only kept searchable): the lines, as before.
+    let cs = await handledCandidates(app);
+    expect(cs[0].findings).toEqual([]);
+    expect(cs[0].lines.map((l) => l.text)).toEqual([expect.stringContaining("已经加白了")]);
+    markChecked(app, cs[0]);
+    expect(await handledCandidates(app)).toEqual([]);
+
+    // A new reply waits while a 整理 batch that reads it is queued…
+    upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text: [...text, line(t + 120_000, "本人（本人）", "回归也过了", "om_3")].join("\n") });
+    const batch = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [chat.id], sourceStarts: { [chat.id]: 3 } } });
+    expect(await handledCandidates(app)).toEqual([]);
+    // …and is read as it is when that batch failed.
+    run(app.db, "update runs set status = 'failed' where id = ?", batch.id);
+    cs = await handledCandidates(app);
+    expect(cs[0].lines.map((l) => l.text)).toEqual([expect.stringContaining("回归也过了")]);
+    expect(candidatesTask(app, cs)).toContain("这几行没有经过整理");
+
+    // Read by a batch that finished and found nothing about the item: nothing to judge.
+    markIngestRead(app, chat.id, 3, 3);
+    expect(await handledCandidates(app)).toEqual([]);
+    expect(item.id).toBeTruthy();
+  });
+
+  it("shows what 整理 found lately on an item about to expire", async () => {
+    const { app, chat, item } = setup();
+    const progress = await recordFinding(app, { kind: "progress", summary: "小王说周四再测一次", refs: [`src:${chat.id}#L2`] }, ingest);
+    age(app, item.id, 13.5);
+    const due = expiringForReview(app, { userId: "owner" });
+    expect(due.map((d) => d.item.id)).toEqual([item.id]);
+    const task = expiringTask(app, due);
+    expect(task).toContain("来源会话在最后一次进展之后的整理结果");
+    expect(task).toContain(`${progress} [progress 进展] 小王说周四再测一次 src:${chat.id}#L2-L2`);
   });
 });

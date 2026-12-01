@@ -4,6 +4,7 @@ import { json, localStamp, now, truncate } from "../core/util.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type FindingPerson, type LineRef } from "../sources/findings.ts";
 import { findItem } from "../items/store.ts";
+import { ingestRead, noteIngestRead, type IngestReads } from "../sources/store.ts";
 import { descendantIds } from "../items/tree.ts";
 
 /**
@@ -15,33 +16,8 @@ import { descendantIds } from "../items/tree.ts";
 
 // ------------------------------------------------------------------ what 整理 has read
 
-type Reads = { r: [number, number][]; v: string | null };
-const readKey = (userId: string, sourceId: string) => `ingest_read:${userId}:${sourceId}`;
-
-/**
- * An ingest run that finished: it read these lines of each source (a chat from where its new lines
- * began, a document whole) at that version. Kept per person and source as merged line ranges.
- */
-export function noteIngestRead(app: App, userId: string, reads: { sourceId: string; from: number; to: number; version: string }[]) {
-  for (const x of reads) {
-    if (x.to < x.from) continue;
-    const prev = ingestRead(app, userId, x.sourceId);
-    const ranges = [...prev.r, [x.from, x.to] as [number, number]].sort((a, b) => a[0] - b[0]);
-    const merged: [number, number][] = [];
-    for (const [a, b] of ranges) {
-      const last = merged.at(-1);
-      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
-      else merged.push([a, b]);
-    }
-    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", readKey(userId, x.sourceId),
-      JSON.stringify({ r: merged.slice(-20), v: x.version } satisfies Reads));
-  }
-}
-
-export function ingestRead(app: App, userId: string, sourceId: string): Reads {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", readKey(userId, sourceId))?.value;
-  return json<Reads>(v ?? "", { r: [], v: null });
-}
+type Reads = IngestReads;
+export { ingestRead, noteIngestRead };
 
 export const readCovers = (reads: Reads, line: number) => reads.r.some(([a, b]) => line >= a && line <= b);
 
