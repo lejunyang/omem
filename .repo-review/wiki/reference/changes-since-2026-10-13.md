@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 下游改读整理结果：事项跟进、事项收尾、写 Wiki、归空间、定关注（2026-12-02）
+
+同一批群消息原来被整理、事项跟进、事项收尾、写 Wiki 各读一遍。第二期让下游按整理结果工作，只按引用读那几行；设计见 `docs/v2/source-findings.md` 第二期。
+
+- **整理读过哪些行**：本人的 ingest 运行正常结束时记下每份原件这次读的行区间（kv `ingest_read:<人>:<原件>`，文档记版本；`src/sources/store.ts` 的 `noteIngestRead` / `ingestRead` / `ingestReadRanges`）。失败、取消、跳过（只供检索、忽略、关了自动整理）的不记，这些行下游照旧读原文。
+- **事项跟进**（`src/flows/follow.ts` 的 `collect`，`src/flows/follow-findings.ts`）：整理读过的行只推进游标，批次内容换成这件事和下面事项新增的整理结果（游标是 `item_follow_cursors` 的 `~findings` 行，按 `created_at, id` 前进，每批最多 60 条）；有整理结果的批次不再调决策模型预筛。退路：omem 会话、整理没读的材料按原始行给，另起一节；整理还拿着的行等，最多 `ingest.chatWaitMinutes + 45` 分钟。`note_item_change` 接受整理结果引用的行和本次 `read_source` 读过的行。整理任务里加上正在跟进这份原件的事项（`itemsFollowing`），整理才能关联到它们。
+- **事项收尾**（`src/items/expiry.ts`）：推断已办的依据改为关联到这件事或其下事项的 `owner_reply` / `result` / `decision` 整理结果，以及引用本人后来原话的未关联同类；只引用事项来源行的不算。整理没读过的本人原话照旧附原话，排队中的批次最多等 12 小时。`item_checks` 加列 `findings`，同一条只判一次；item-settle 自己修订出的整理结果也记为判过。DONE 表情路径不变。到期前看一眼附最近的整理结果。`chatOpenItems` 补上来源引用了这个群的本人事项。
+- **写 Wiki**（`src/sources/chat-brief.ts`）：规划和写作任务附涉及的群的画像和整理结果（只取决定、结果、背景、阻塞、进展，带引用），写明整理读过哪些行、其余回原件读；整个空间规划列最近整理过的 8 个群。`wiki-planner`、`wiki-writer` 加 `read_findings`、`read_profile`、`revise_source_finding`，页面引用原件行。distiller（存量整理）不变。
+- **归空间和分级**：archivist 的旁证加 `chatProfile`（不进重判指纹，同一个群已有判断照旧沿用）；`digest_jobs` 的分级不再选整理定过档的原件（`attention_run` 是 ingest 运行），任务写了要求时例外，聊天原件附群画像和整理定的档。
+- 角色：`item-follow`、`item-keeper` 加 `read_findings`、`revise_source_finding`；各角色依据原件行引用，整理有误时先 `read_source` 再 `revise_source_finding` 并写依据。
+
 ## 整理结果与画像；事项跟哪些群改由整理决定（2026-12-02）
 
 起因：一个研究事项被自动挂进三个无关的值班群。事项跟进前的找群先按标题两字切词和群消息字面重合打分（“修问题”的“问题”），再让决策模型只看标题和一句现状判断；挂上一个后，值班同学和自动回复账号又被当成“共同参与者”把同团队的群连带进来。设计见 `docs/v2/source-findings.md`。

@@ -5,7 +5,7 @@ import { truncate } from "../core/util.ts";
 import { LEVEL_LABELS, type Level } from "./attention.ts";
 import { listFindings, parseLineRef, refsVisible, type Finding, type FindingKind } from "./findings.ts";
 import { chatProfile, type ProfileFact } from "./profiles.ts";
-import { getSource, sourceLineCount } from "./store.ts";
+import { getSource, ingestReadRanges, sourceLineCount } from "./store.ts";
 
 /**
  * What a run that is not 整理 is told about the chats it works from (docs/v2/source-findings.md,
@@ -66,11 +66,20 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
   const shown = (kinds ? all_.filter((f) => kinds.includes(f.kind)) : all_).slice(0, LIMITS.findings);
   if (shown.length) parts.push(`整理结果（新的在前）：\n${shown.map((f) => `- ${findingLine(f)}`).join("\n")}`);
   else if (all_.length) parts.push("整理结果都是事项往来（要本人做或答、本人的回复、改期），没有决定、结论或背景");
-  const range = citedRange(all_, s.id);
+  // What 整理 actually read (finished runs), not the span its findings happen to cite: lines it read and
+  // wrote nothing about held nothing to note; lines it never read are left to the original.
+  const read = ingestReadRanges(app, s.id).filter(([a]) => a <= lines);
   const level = s.level?.level as Level | undefined;
-  if (range) {
-    const rest = range.from > 1 || range.to < lines;
-    parts.push(`整理结果引用的是第 ${range.from}–${range.to} 行（共 ${lines} 行）${rest ? "；其余的行没有整理结果（还没整理到、整理失败，或整理结果出现之前就有的），要用时 read_source / search 读原件" : ""}`);
+  const span = (r: [number, number][]) => r.map(([a, b]) => (a === b ? `${a}` : `${a}–${Math.min(b, lines)}`)).join("、");
+  if (read.length) {
+    const unread: [number, number][] = [];
+    let next = 1;
+    for (const [a, b] of read) { if (a > next) unread.push([next, a - 1]); next = Math.max(next, b + 1); }
+    if (next <= lines) unread.push([next, lines]);
+    parts.push(`整理读过第 ${span(read)} 行（共 ${lines} 行）${unread.length ? `；第 ${span(unread)} 行整理没读过（还没整理到、整理失败，或这项记录开始之前就有的），要用时 read_source / search 读原件` : "，读过的行里没写成整理结果的，整理认为没有要记的"}`);
+  } else if (citedRange(all_, s.id)) {
+    const range = citedRange(all_, s.id)!;
+    parts.push(`整理结果引用了第 ${range.from}–${range.to} 行（共 ${lines} 行），但没有整理读过哪些行的记录：整理结果之外的内容要用时 read_source / search 读原件`);
   } else if (level === "ignore" || level === "reference") {
     parts.push(`关注程度是“${LEVEL_LABELS[level]}”，整理不读它，没有整理结果；要用时直接读原件`);
   } else {

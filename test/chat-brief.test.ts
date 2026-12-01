@@ -12,7 +12,7 @@ import { boot } from "../src/main.ts";
 import { setAttention } from "../src/sources/attention.ts";
 import { chatBrief, organizedChats, sourceIdsIn } from "../src/sources/chat-brief.ts";
 import { archiveEvidenceFor } from "../src/sources/homing.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { markIngestRead, upsertSource } from "../src/sources/store.ts";
 import { generateWiki } from "../src/wiki/generate.ts";
 
 /**
@@ -71,7 +71,11 @@ describe("downstream runs read the chat's findings and profile", async () => {
     // The owner's to-do is no Wiki material; the chatter is not given at all, only where it is.
     expect(brief).not.toContain("接口文档");
     expect(brief).not.toContain("闲聊第");
-    expect(brief).toContain("整理结果引用的是第 31–35 行（共 36 行）；其余的行没有整理结果");
+    // No record yet of what 整理 read: the cited lines are named, the rest is left to the original.
+    expect(brief).toContain("整理结果引用了第 31–35 行（共 36 行），但没有整理读过哪些行的记录");
+    // Once a finished run's reading is recorded, what it read counts as covered and the rest is named.
+    markIngestRead(app, team.id, 30, 35);
+    expect(chatBrief(app, [team.id], { userId: "owner", scope: ["proj"] })).toContain("整理读过第 30–35 行（共 36 行）；第 1–29、36 行整理没读过");
     // What 整理 does not cover says so: a chat it skips by its level, a chat it has not organized.
     expect(brief).toContain(`### 原件 ${quiet.id}「茶水间」（群 oc_quiet）\n关注程度是“忽略”，整理不读它`);
     expect(brief).toMatch(new RegExp(`### 原件 ${fresh.id}「新拉的群」（群 oc_new）\\n还没有整理结果（共 1 行`));
