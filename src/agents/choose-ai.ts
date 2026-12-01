@@ -13,6 +13,7 @@ import { isAiMember, memberAccountPlan, selectedMemberAccount } from "./accounts
 import { memberAi } from "./member-ai.ts";
 import { jsonIn } from "./oneshot.ts";
 import { quotaAvoid, quotaView } from "./quota.ts";
+import { protectedFirst, runsProtectedCommands } from "./capabilities.ts";
 
 /**
  * Choosing the AI for a run before it starts, the same way for every kind of run: the owner's
@@ -64,6 +65,8 @@ export type ChoiceRecord = {
   order?: string[];
   left?: string[];
 };
+
+const PROTECTED_FIRST = "；本次需要内部命令行，能执行的后端排在前面";
 
 // An endpoint ID is shown as the model behind it (core/ai-keys.ts modelDisplayName).
 const label = (c: AiPick) => [c.profile, c.model && modelDisplayName(c.model), c.effort].filter(Boolean).join(" · ");
@@ -154,7 +157,9 @@ function ranked(keys: string[], probabilities: Record<string, number>, first?: s
  */
 export async function chooseAI(
   app: App,
-  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId?: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void },
+  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId?: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
+    /** The run checks things with the protected commands (capabilities.ts prefersProtectedCommands): the backends that can run them go first, in the order chosen. */
+    protectedCommands?: boolean },
 ): Promise<ChooseResult | null> {
   const r = app.config.agents.routing;
   const current = label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
@@ -191,14 +196,16 @@ export async function chooseAI(
       ...eligible.filter(g => !ranking?.order.includes(g.id))].flatMap(g => g.profiles);
     const rest = scopedProfiles(app, scope, candidates, true).filter(usable);
     const seen = new Set<string>();
-    const order = [...ordered, ...rest].filter(p => {
+    const listed = [...ordered, ...rest];
+    const order = (o.protectedCommands ? protectedFirst(listed) : listed).filter(p => {
       const key = JSON.stringify(pickOf(p));
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
     if (!order.length) return skip("没有符合范围的 AI");
-    const reason = ranking?.reason ?? (scope.use.length ? "按组的先后" : "按范围内的默认先后");
+    const moved = order[0] !== listed.find(p => order.includes(p));
+    const reason = (ranking?.reason ?? (scope.use.length ? "按组的先后" : "按范围内的默认先后")) + (moved ? PROTECTED_FIRST : "");
     const pick = pickOf(order[0]);
     record({ outcome: "chosen", ai: pick, picked: label(pick), by: ranking?.by === "decision" ? "决策模型" : "设置", reason, order: order.map(p => label(pickOf(p))) });
     return { pick: { ...pick, reason }, order, reason, by: ranking?.by ?? "static" };
@@ -267,7 +274,9 @@ export async function chooseAI(
     (guidance ? "、成员写的选型偏好" : "") +
     "和每个候选的适用场景对照任务和时间。同样合适时选空闲、额度宽裕、已能运行的，快用完和刚出过故障的排到后面。拿不准就按原来的设置。";
   const nameOf = (k: string) => (opts[k].pick ? label(opts[k].pick!) : `原来的 ${current}`);
-  const done = (order: string[], reason: string, by: OrderSource): ChooseResult => {
+  const done = (ranking: string[], given: string, by: OrderSource): ChooseResult => {
+    const order = o.protectedCommands ? [...ranking.filter(k => runsProtectedCommands(opts[k].profile)), ...ranking.filter(k => !runsProtectedCommands(opts[k].profile))] : ranking;
+    const reason = given + (order[0] !== ranking[0] ? PROTECTED_FIRST : "");
     const pick = opts[order[0]].pick;
     record({ outcome: pick ? "chosen" : "kept", ...(pick ? { ai: pick, picked: label(pick) } : {}), by: by === "decision" ? "决策模型" : "通用模型", reason, options, order: order.map(nameOf), ...(left.length ? { left } : {}) });
     return { pick: pick ? { ...pick, reason } : null, order: order.map((k) => opts[k].profile), by, reason };

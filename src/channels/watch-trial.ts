@@ -396,17 +396,135 @@ export function noteAutoReply(app: App, c: ListenContext, chatId: string, messag
   recordCase(app, c, { chatId, chatName: chatName(app, chatId), runId: null, asker: a?.who, ask: a?.text ?? "", replyTo, decision: "auto", final: textOf(content) || "（卡片或文件）", replyId: messageId });
 }
 
-/** What a run looked at, in a line (its tool calls by name): the “查了什么” of a case. */
+/** The longest “查了什么” of a case. */
+export const CHECKED_MAX = 200;
+
+// Tools (omem's, other MCP servers') under the names the backends give them: `mcp.omem.x`,
+// `Tool: omem/x`, `omem_<hex> / x`, `mcp__acp_<hex>__x`, `使用 mcp__omem__x`.
+const TOOL_TITLE = [/^mcp\.\w+\.(\w+)$/, /^Tool:\s*[\w-]+\/(\w+)$/, /^omem_[0-9a-f]+\s*\/\s*(\w+)$/, /^(?:使用\s*)?mcp__[\w-]+?__(\w+)$/];
+/** Not what was checked: help, staying quiet, the reply itself, skills. */
+const NOT_CHECKS = new Set(["omem_help", "omem_call", "stay_quiet", "lark_send", "read_skill", "list_skills"]);
+/** The backend's own steps (deferred tool lookup, file reads and searches), not checks. */
+const BACKEND_STEP = /^(搜索工具信息|tool_search|execute_defer_tool|Read file\b|Read\b|Search for\b|Searching\b|List(?:ed)? (?:directory|files)\b|Glob\b|Grep\b|Find files\b|Thinking\b|Write file\b|Edit file\b|View image\b)/i;
+/** Commands that read files or get the shell ready rather than check anything. */
+const PREP = new Set(["cat", "sed", "head", "tail", "rg", "grep", "ls", "date", "jq", "awk", "wc", "sort", "uniq", "cut", "tr", "find", "echo", "printf", "pwd", "cd", "mkdir", "touch", "set", "export", "unset", "which", "type", "test", "[", "[[", "true", "false", "sleep", "for", "do", "done", "if", "then", "else", "fi", "while", "until", "case", "esac", "tee", "xargs", "stat", "file", "realpath", "dirname", "basename", "env", "source", ".", "read", "column", "less", "more", "nl", "diff", "base64", "md5sum", "sha256sum", "open", "rm", "cp", "mv", "chmod"]);
+/** Wrappers whose command is the one after them. */
+const WRAPPERS = new Set(["sudo", "time", "nice", "nohup", "exec", "stdbuf"]);
+/** Interpreters: what counts is the script they run. */
+const INTERPRETERS = /^(node|python[\d.]*|bash|sh|zsh|deno|bun|tsx|ruby|perl)$/;
+/** Options that take no value, so the word after them is a subcommand. */
+const FLAG_ONLY = /^--?(no-[\w-]+|json|j|yes|y|verbose|v|quiet|q|debug|force|f|all|a|raw|pretty|dry-run|plain|silent|s|color|no-color|insecure|k|l|L)$/;
+
+/** Shell text split into statements (newlines, `;`, `&&`, `||`), each as its first pipeline stage's words; quotes kept together. */
+function statements(text: string): string[][] {
+  const out: string[][] = [];
+  let words: string[] = [], word = "", quote = "", piped = false;
+  const endWord = () => { if (word && !piped) words.push(word); word = ""; };
+  const endStatement = () => { endWord(); if (words.length) out.push(words); words = []; piped = false; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === quote) quote = ""; else word += c; continue; }
+    if (c === "'" || c === '"') { quote = c; continue; }
+    if (c === "\\" && text[i + 1] === "\n") { i++; endWord(); continue; }
+    if (c === "\n" || c === ";" || (c === "&" && text[i + 1] === "&") || (c === "|" && text[i + 1] === "|")) { if (c === "&" || c === "|") i++; endStatement(); continue; }
+    if (c === "|") { endWord(); piped = true; continue; }
+    if (c === "&" || c === "(" || c === ")" || c === "`") { endWord(); continue; }
+    if (/\s/.test(c)) { endWord(); continue; }
+    word += c;
+  }
+  endStatement();
+  return out;
+}
+
+const base = (path: string) => path.replace(/\/+$/, "").split("/").pop() ?? path;
+const isWord = (w: string) => /^[A-Za-z][\w.:-]*$/.test(w);
+
+/** A shell statement as `program subcommand`, or null for reading files, getting ready, help and the like. */
+function commandOf(words: string[]): string | null {
+  let i = 0;
+  while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || WRAPPERS.has(words[i]))) i++;
+  if (words[i] === "timeout") { i++; while (i < words.length && (words[i].startsWith("-") || /^\d/.test(words[i]))) i++; }
+  if (words[i] === "command" || words[i] === "builtin") return null;
+  if (i >= words.length) return null;
+  let program = base(words[i++]);
+  if (words.slice(i).some(w => ["--help", "-h", "help", "--version", "-V", "version"].includes(w))) return null;
+  if (words.some(w => /(^|\/)SKILL\.md$/i.test(w))) return null;
+  if (INTERPRETERS.test(program) || program === "npx" || program === "pnpx") {
+    while (i < words.length && words[i].startsWith("-") && !["-e", "-c", "--eval"].includes(words[i])) i++;
+    if (i >= words.length || ["-e", "-c", "--eval"].includes(words[i])) return null;
+    program = base(words[i++]).replace(/\.(m?[jt]s|py|sh|rb|pl)$/, "");
+  }
+  if (PREP.has(program) || !isWord(program)) return null;
+  if (program === "omem" && words[i] === "tool") return words[i + 1] && isWord(words[i + 1]) && !NOT_CHECKS.has(words[i + 1]) ? words[i + 1] : null;
+  let sub: string | undefined;
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w.startsWith("-")) {
+      // `--name value`: the value is skipped, unless the option takes none.
+      if (!w.includes("=") && !FLAG_ONLY.test(w) && i + 1 < words.length && !words[i + 1].startsWith("-")) i++;
+      continue;
+    }
+    if (isWord(w)) sub = w;
+    break;
+  }
+  // Reading a skill through the command itself (`x skill get …`, `x self skill …`).
+  if (sub && [sub, words[i + 1]].some(w => w && /^skills?$/i.test(w))) return null;
+  return sub ? `${program} ${sub}` : program;
+}
+
+/** One tool step's title as what it checked: omem's tool name, `program subcommand`, or nothing. */
+export function checkedNames(title: string): string[] {
+  const t = title.trim().replace(/^`([\s\S]*)`$/, "$1");
+  if (!t || BACKEND_STEP.test(t)) return [];
+  for (const re of TOOL_TITLE) {
+    const m = t.match(re);
+    if (m) return NOT_CHECKS.has(m[1]) || BACKEND_STEP.test(m[1]) ? [] : [m[1]];
+  }
+  if (/^[a-z][a-z0-9_]*$/.test(t) && t.includes("_")) return NOT_CHECKS.has(t) ? [] : [t];
+  return statements(t).flatMap(words => commandOf(words) ?? []);
+}
+
+/** What steps looked at, in a line of at most CHECKED_MAX characters: each name once with how often. */
+export function checkedLine(titles: string[]): string | null {
+  const counts = new Map<string, number>();
+  for (const title of titles) for (const name of checkedNames(title)) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const items = [...counts].map(([n, k]) => (k > 1 ? `${n}×${k}` : n));
+  if (!items.length) return null;
+  const more = (n: number) => (n ? ` 等 ${n} 项` : "");
+  let line = "";
+  for (let i = 0; i < items.length; i++) {
+    const next = line ? `${line}、${items[i]}` : items[i];
+    const rest = items.length - i - 1;
+    if (next.length + more(rest).length <= CHECKED_MAX) { line = next; continue; }
+    return line ? line + more(items.length - i) : truncate(items[i], CHECKED_MAX - more(rest).length) + more(rest);
+  }
+  return line;
+}
+
+/** What a run looked at, in a line (its tool calls by name, its commands by program): the “查了什么” of a case. */
 export function checkedOf(app: App, runId: string | null) {
   if (!runId) return null;
-  const rows = all<{ title: string }>(app.db, "select json_extract(data, '$.title') title from run_events where run_id = ? and type = 'tool' and json_extract(data, '$.status') = 'completed'", runId);
-  const counts = new Map<string, number>();
-  for (const r of rows) {
-    const name = String(r.title ?? "").replace(/^mcp\.omem\./, "").replace(/^omem_call$/, "");
-    if (!name || /^(omem_help|stay_quiet|lark_send|read_skill)$/.test(name)) continue;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
+  const rows = all<{ title: string | null }>(app.db, "select json_extract(data, '$.title') title from run_events where run_id = ? and type = 'tool' and json_extract(data, '$.status') = 'completed'", runId);
+  return checkedLine(rows.map(r => String(r.title ?? "")));
+}
+
+/**
+ * Once: cases saved before “查了什么” was kept short held whole commands (tens of thousands of
+ * characters) and the backends' tool wrappers. Worked out again from the run's steps; where those
+ * are gone, cut to the limit.
+ */
+export function shortenCheckedOnce(app: App) {
+  const key = "reply_samples_checked_short";
+  if (one(app.db, "select 1 from kv where key = ?", key)) return 0;
+  let n = 0;
+  for (const r of all<{ id: string; handle_run: string | null; checked: string }>(app.db, "select id, handle_run, checked from reply_samples where checked is not null")) {
+    const again = r.handle_run && one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' limit 1", r.handle_run) ? checkedOf(app, r.handle_run) : truncate(r.checked, CHECKED_MAX);
+    if (again === r.checked) continue;
+    run(app.db, "update reply_samples set checked = ? where id = ?", again, r.id);
+    n++;
   }
-  return counts.size ? [...counts].map(([n, k]) => (k > 1 ? `${n}×${k}` : n)).join("、") : null;
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, new Date().toISOString());
+  return n;
 }
 
 /** A 关注's handler looked at a batch and said nothing: a case (the owner replying there later teaches when to speak). */

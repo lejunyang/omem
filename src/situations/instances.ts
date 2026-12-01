@@ -13,6 +13,8 @@ import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation } from "./settings.ts";
+import { backfillWatch, forgetWatch } from "./watch.ts";
+import { notify, recurringOf } from "../core/notify.ts";
 
 export const WINDOW_MS = DEFAULT_WINDOW_MINUTES * 60_000;
 export const MAX_ACTIVE = DEFAULT_ACTIVE;
@@ -22,12 +24,14 @@ export const CLOSE_GRACE_MS = 2 * 60_000;
 const canRead = (app: App, userId: string, spaceId: string) => accessibleSpaces(app, userId)?.includes(spaceId) ?? true;
 const iso = (ms: number) => new Date(ms).toISOString();
 const columns = `id, context_id contextId, user_id userId, item_id itemId, conversation_id conversationId, space_id spaceId,
- title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId,mode,quiet_until quietUntil`;
+ title,status,started_at startedAt,window_until windowUntil,current,summary,ended_at endedAt,closing_run closingRun,closing_deadline closingDeadline,chat_id chatId,mode,quiet_until quietUntil,watch`;
 export type SituationInstance = {
   id: string; contextId: string; userId: string; itemId: string; conversationId: string; spaceId: string; title: string;
   mode: "lead" | "assist"; quietUntil: string | null;
   status: "active" | "ended"; startedAt: string; windowUntil: string; current: string; summary: string | null;
   endedAt: string | null; closingRun: string | null; closingDeadline: string | null; chatId: string | null;
+  /** JSON array of the identifiers this round watches for (watch.ts). */
+  watch: string;
 };
 
 export function listSituations(app: App, userId: string, opts: { contextId?: string; status?: SituationInstance["status"]; limit?: number } = {}) {
@@ -109,6 +113,7 @@ export async function startSituation(app: App, userId: string, contextId: string
 
 /** One decision at a time per situation; different situations and their conversation lanes stay independent. */
 const tails = new WeakMap<App, Map<string, Promise<unknown>>>();
+export const serialSituation = <T>(app: App, contextId: string, fn: () => Promise<T>) => serial(app, contextId, fn);
 function serial<T>(app: App, id: string, fn: () => Promise<T>): Promise<T> {
   let map = tails.get(app);
   if (!map) tails.set(app, map = new Map());
@@ -175,8 +180,27 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     mark(i);
     if (e.message) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, key, i.id, now());
     if (runId) touchSituation(app, i);
+    if (starts) tellStart(app, i, latest, e, text);
     return { detail: `${starts ? "开始一次跟进" : "并入正在进行的跟进"} ${i.id}`, ...(runId ? { runId } : {}) };
   });
+}
+
+/**
+ * A round a rule began (not one the owner started, not a signal merged in): one plain line to the owner
+ * — which 持续跟进, set off by what, watching what. Once per 持续跟进 in ten minutes.
+ */
+const START_NOTICE_HOURS = 10 / 60;
+function tellStart(app: App, i: SituationInstance, c: ListenContext, e: RuleEvent, summary: string) {
+  const cause = `situation-start:${c.id}`;
+  if (recurringOf(app, cause, i.userId, START_NOTICE_HOURS)) return;
+  const what = (e.message?.cardTitle || e.message?.text || e.object?.title || e.doc?.title || e.omem?.title || summary).replace(/\s+/g, " ").trim();
+  const where = e.chat ? `（${e.chat.kind === "p2p" ? "私聊" : "群"}「${truncate(e.chat.name, 40)}」${e.sender?.name ? ` ${truncate(e.sender.name, 30)}` : ""}）` : "";
+  try {
+    notify(app, { userId: i.userId, title: `持续跟进「${c.name}」开始了一回`, body: `因为：${truncate(what, 160)}${where}\n这一回在盯：${i.title}`,
+      link: `#/items/${i.itemId}`, urgency: "normal", plain: true, cause });
+  } catch (err) {
+    console.warn(`[omem] 持续跟进开始的通知没有发出：${(err as Error).message}`);
+  }
 }
 
 export function touchSituation(app: App, i: SituationInstance, at = Date.now()) {
@@ -196,11 +220,12 @@ export function finishSituation(app: App, userId: string, id: string, summary?: 
     run(app.db, "delete from situation_feedback where instance_id=?", id);
     run(app.db, "delete from situation_seen where context_id=?", i.id);
   });
+  forgetWatch(app);
   if (i.closingRun && i.closingRun !== runId && one(app.db, "select 1 from runs where id=? and status in ('queued','running')", i.closingRun)) cancelRun(app, i.closingRun);
   return requireInstance(app, userId, id);
 }
 
-export function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string; mode?: "lead" | "assist" }, runId: string) {
+export function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string; mode?: "lead" | "assist"; title?: string; watch?: string[] }, runId: string) {
   if (i.status !== "active") throw new HttpError(409, "这一次跟进已经结束");
   if (!canWrite(app, i.userId, i.spaceId)) throw new HttpError(403, "不能写这个空间的跟进");
   if (patch.summary !== undefined) return finishSituation(app, i.userId, i.id, patch.summary, runId);
@@ -210,6 +235,20 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
     recordSituationMark(app, i, "mode", { mode: patch.mode }, runId);
   }
   if (patch.current !== undefined) run(app.db, "update situation_instances set current=? where id=?", patch.current, i.id);
+  if (patch.title !== undefined) {
+    const c = requireSituation(app, i.userId, i.contextId);
+    const title = patch.title.startsWith(`${c.name}：`) ? truncate(patch.title, 200) : `${c.name}：${truncate(patch.title, 180)}`;
+    if (title !== i.title) {
+      run(app.db, "update situation_instances set title=? where id=?", title, i.id);
+      upsertItem(app, i.itemId, { title }, "agent", runId);
+      if (findThread(app, i.conversationId)) updateThread(app, i.conversationId, { title });
+    }
+  }
+  if (patch.watch !== undefined) {
+    run(app.db, "update situation_instances set watch=? where id=?", JSON.stringify(patch.watch), i.id);
+    forgetWatch(app);
+    if (patch.watch.length) backfillWatch(app, { id: i.id, startedMs: Date.parse(i.startedAt), watch: patch.watch });
+  }
   const minutes = patch.extendMinutes;
   if (minutes !== undefined) run(app.db, "update situation_instances set window_until=max(window_until,?) where id=?", iso(Date.now() + minutes * 60_000), i.id);
   return requireInstance(app, i.userId, i.id);
