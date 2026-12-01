@@ -186,6 +186,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/sources/:id/messages": cap("sources.view", "src:p.id"),
   "GET /api/sources/:id/relations": cap("sources.view", "src:p.id"),
   "GET /api/sources/:id/archive": cap("sources.view", "src:p.id"),
+  // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): the handlers give each reader only what cites sources they may see.
+  "GET /api/findings": "self",
+  "POST /api/findings/:id/retract": "self",
+  "GET /api/profiles": "self",
+  "GET /api/profiles/person-of-page": "self",
+  "POST /api/profile-facts/:id/retract": "self",
   "DELETE /api/sources/:id": cap("sources.edit", "src:p.id"),
   "PUT /api/sources/:id/visibility": s("space.manage", "src:p.id"),
   "POST /api/sources/:id/move": AGENTS,

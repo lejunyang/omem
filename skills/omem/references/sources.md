@@ -52,6 +52,18 @@
 - `move_file(source, path?, space?, why)`：把工作文件挪到别的路径或空间（整理散落的文件时用，数据相关的放法见技能 data-sources）；id 不变，`src:` 引用照样能打开。要有原来和目标空间的编辑权。
 - `digest_sources` 整理存量材料：`parallel`（同时几批）、`batch`（每批几份）、`chars`（精读每批附多少字正文）；`after`（等另一个整理任务做完再开始，如先分级再精读）；`action: "pace"` 调整已有任务。
 
+## 整理结果与画像
+
+整理读完一批新材料后交出整理结果（哪份原件的哪几行说了一件什么事），顺带更新群和人的画像。别的运行读这些，不再从头读整批消息；每条都带引用，有疑问就回原件。
+
+- **读整理结果**：`read_findings(item_id | source | chat_id, since?, before?, limit?, include_revised?)`，新的在前。只给你能看到全部引用原件、没作废的；`include_revised` 附上之前的版本和修订依据。
+- **读画像**：`read_profile(subject, include_stale?)`，`subject` 写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人），没有邮箱按 open_id。最近在谈的事（`topic`）两周没有新引用算过期，默认不给。
+- **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。这个工具只给整理角色，不随分组授出。
+- **改整理结果**：`revise_source_finding(finding_id, reason, kind? / item_id? / summary? / refs? / topic?, wrong?)`。先用 `read_source` 读这条引用的行（新给的引用也要读过），再改；没读过会被拒。`item_id: null` 去掉事项关联，`wrong: true` 标整条误判。旧的留在修订链里。
+- **写画像**：`update_profile(subject, aspect, text, refs, topic?, revises?, reason?, retract?)`。群的 aspect：`purpose` 用途、`kind` 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、`topic` 最近在谈的事、`driver` 某话题谁在推；人的 aspect：`role` 角色和团队、`works_on` 在做什么、`key_in` 在哪个群或话题里是关键人物。`topic` / `driver` / `key_in` 要写 `topic`。同一条事实再交一次只会补引用、算作最近又提到。修订带 `revises` 和 `reason`，新引用要先 `read_source` 读过；`retract: true` 加 `revises` 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。
+- **看得到什么**：一条整理结果或画像事实，引用的原件你全都看得到才给你。成员和访客的运行同样只拿到他们能看到的那部分。
+- **没有运行的调用**：`omem mcp` 在同一个会话里先读后改可以；一次性的 `omem tool` 没法证明读过，改不了，本人在网页上标“有误”。
+
 ## 原件归档
 
 - 原件归档优先用设置与规则，不确定的仍留在个人空间；不创建“待归档”空间。规则与历史预览在网页 `#/rules/archive` 管理，归属修正在原件详情。迁移保留 ID 和引用，目标重复时拒绝覆盖。
