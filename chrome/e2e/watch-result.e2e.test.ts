@@ -27,4 +27,12 @@ test("盯住：变了以后 omem 怎么处理的随事件更新；别的浏览�
   expect(r.adoptedBaseline).toContain("12,486.50");
   expect(r.adoptedState).toBe("ok");
   expect(r.elsewhereAfterAdopt).toBe(0);
+  // 按 omem 给的定位标出来：「这一页」的单子里本地和别处的都能闪一下；「盯住」页里别处的那条在当前页上能标出来；
+  // 定位不到如实说，形状不对的不做
+  expect(r.sheetLocalFlash).toBe(true);
+  expect(r.sheetRemoteFlash).toBe(true);
+  expect(r.markShown).toBe(true);
+  expect(r.markFlash).toBe(true);
+  expect(r.missingError).toBe("这一页上找不到这一块");
+  expect(r.badShapeError).toBe("定位不对，没有标出来");
 });

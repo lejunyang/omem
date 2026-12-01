@@ -100,7 +100,7 @@
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台（按标签页；界面里用 `src/shared/use-mock-tab.ts`，popup、侧边栏、DevTools 读的是同一份），监听 `omem-mock:changed`；管理页的集清单（不跟标签页）走 `omem-mock:library`（`background/mock-library-service.ts`）。类型在 `src/shared/mock-messages.ts`，三处界面共用的纯函数在 `shared/mock-view.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
-  - `omem.mock.conversations`（local：每个集“和助手说”的当前对话 id，按连接和集记，最多 100 条，`shared/mock-conversations.ts`；后台在 assist 成功后写，侧边栏按它认提议）
+  - `omem.mock.conversations`（local：每个集“和助手说”的当前对话 id 和上次从 omem 读到的消息，按连接和集记（没有集时按站点 `site:<origin>`），最多 100 条，`shared/mock-conversations.ts`；后台在 assist 成功、读到 omem 的对话后写。对话以 omem 为准，这里只是先显示和离线时用的缓存）
   - IndexedDB `omem-mock` 存 summaries、details、history、locations 和 samples。集缓存和历史按连接隔离，真实样本按标签页和采样会话隔离，关闭标签页清除。
   - `omem.mockRules`、`omem.mockGroups`：旧的“组 + 规则”，已经没有界面，安装或更新时删掉（页面钩子和桥里读它们的旧分支也删了）
   - `omem.networkControls`

@@ -155,3 +155,10 @@
 - [x] 图标换成 omem 的标志（深色圆角方块 + 白色圆环），`scripts/make-icons.mjs` 生成满幅 16 / 32 / 48 / 128 和商店版式的 128；去掉“有启用的筛选方案就换蓝色图标”（旧的第 81 条作废），DevTools 面板图标同一个。
 - [x] 界面和页面浮层里的品牌标记改成画的（`UiBrand`、`brandSvg()`），不再写文字 “o”；单元测试 `brand.test.ts`。
 - [ ] 有界面的真实 Chrome 上看工具栏图标（浅色、深色主题）。
+
+## 2026-12-02 接上 omem 的三处接口
+
+- [x] Mock「和助手说」带上这台浏览器（`assist.browser`），omem 不认时对话里一行说明。
+- [x] Mock 对话从 omem 读（`history`），本地 `omem.mock.conversations` 只当缓存；离线标一句；换资料目录也看得到（e2e `mock-history`）。
+- [x] 「盯住」页别的浏览器建的任务、「这一页」的盯住项，按 omem 给的定位在页面上标出来（`omem-watch:locate`）。
+- [ ] 真实 Chrome 的侧边栏面板里过一遍。

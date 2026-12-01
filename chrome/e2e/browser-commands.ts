@@ -12,6 +12,7 @@ import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
 import { mockUiBrowserCommands } from "./mock-ui-browser-commands.ts";
 import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
+import { mockHistoryBrowserCommands } from "./mock-history-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
 import { watchBrowserCommands } from "./watch-browser-commands.ts";
@@ -167,6 +168,7 @@ export const browserCommands = {
   ...omemBrowserCommands,
   ...mockSetsBrowserCommands,
   ...mockUiBrowserCommands,
+  ...mockHistoryBrowserCommands,
   runMockTrial,
   ...diagnosticBrowserCommands,
   ...diagnosticPanelCommands,
