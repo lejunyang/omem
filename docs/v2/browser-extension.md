@@ -634,8 +634,14 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 从 `settings.sites` 读取绑定。每项含 host，可带 pathPrefix、environment（dev、staging、prod）及 repo（仓库空间 id）。本人 PATCH `{settings:{sites:[…]}}` 替换整个站点数组，其他设置沿用原值。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
 | `POST /api/mocks/assist` | 传 `{setId?,space?,fresh?,browser?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId,browserIgnored?}`。`fresh:true` 新建这个人对这个集的当前对话，之后不带 fresh 的请求续接新的；旧对话保留。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
+| `GET /api/mocks/:id/conversation` | 当前用户在这个集上的进行中对话，返回 `{conversationId,messages,proposals}`；没有时为 `{conversationId:null,messages:[],proposals:[]}`。权限与 assist 同档 `ask.send`，另校验集的 `space.read` 和对话的用户、个人空间。 |
+| `GET /api/mocks/conversation?conversationId=…` | 本地集没有 omem id 时，传 assist 返回的对话 id；只读该用户个人空间中进行中的 `mock-assist` 对话。未传 id、未知、其他人的或已归档对话都返回空。无集 assist 每次新建，fresh 后用新的返回 id 查询。 |
 | `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，每项含 id、setId、baseRevision、status、runId、conversationId、createdAt；取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
 | `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId、conversationId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
+
+对话读取只返回这次对话中本人和助手的最近 50 条消息，按时间从早到晚排列。每条为 `{role:"user"|"assistant",text,at,runId?}`，`at` 是 UTC ISO 时间，`text` 最多 16000 个 UTF-16 单位；没有运行 id 时省略 `runId`。内部记录、唤醒和过程消息不返回。新 assist 消息读取本人输入的原话；历史消息沿用已存正文。
+
+`proposals` 沿用提议列表的待处理概要形状（见下表），只取这个当前对话、可读空间和指定集，最多 100 条。本地集按对话取，省略集过滤。集用 `(channel,external_id,status)` 索引定位当前会话，消息用 `(conversation_id,created_at)` 索引与 SQL 限长，提议用 `(conversation_id,status,id)` 索引。接口只读，fresh 仍由 assist 新开并绑定当前对话。
 
 扩展可在调用 assist 前订阅 `GET /api/events`（SSE）。用对话 id 对，不要用 runId：提议的 `conversationId` 对应 assist 返回的 `conversationId`，后续轮或助手另起的运行也归到这个 Mock 对话。`runId` 只标识实际提交提议的运行；事件只通知变化，预览按需读取。
 
