@@ -95,7 +95,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       return;
     }
     const state: BridgeTaskState = { taskId: packet.taskId, runId: packet.runId, kind: packet.kind, tabId: packet.tabId,
-      runTitle: packet.runTitle, initiator: packet.initiator, phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
+      title: packet.title, runTitle: packet.runTitle, initiator: packet.initiator, phase: "queued", steps: packet.kind === "act" ? packet.args.steps as ActuatorStep[] : [], index: 0, results: [],
       ...(packet.kind === "replay" && replayTaskFields(packet)) };
     const entry: BridgeJournalEntry = { taskId: packet.taskId, owner: c.owner, expiresAt: packet.expiresAt, state, delivery: "running" };
     await deps.journal.add(entry);
@@ -155,7 +155,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     try {
       if (!connected) {
         await c.request(BRIDGE_PATH + "/hello", { body: { browserId: c.identity.id, name: c.identity.name,
-          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch", "replay"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
+          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
         if (epoch !== generation) return;
         connected = true; publish();
       }

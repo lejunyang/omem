@@ -82,11 +82,14 @@ export function taskSource(task: BridgeTaskView): string {
   if (task.kind === "act") return "助手临场操作";
   if (task.kind === "read") return "助手在读页面";
   if (task.kind === "fetch") return "助手在页面里发一个请求";
+  if ((task.kind as string) === "login-state") return "助手在管这个页面的登录态";
   return "助手在看开着的标签页";
 }
 
 /** 任务卡的标题：有步骤时是正在做的那一步，否则是来源那一句。 */
 export function taskTitle(task: BridgeTaskView): string {
+  // 宿主给了标题就照它显示（登录态这类没有步骤的任务靠这一句）。
+  if (task.title) return task.title;
   const step = task.steps[task.index];
   if (task.steps.length && step) return step.description || stepFallback(step);
   return taskSource(task);
