@@ -12,8 +12,10 @@ export type Finding = {
   id: string; sourceId: string; chatId: string | null; threadId: string | null; kind: FindingKind;
   itemId: string | null; itemTitle: string | null; topic: string | null; summary: string; refs: string[];
   people: { id: string; name: string; role: string }[]; createdAt: string; by: string; revises: string | null;
+  /** The server says whether this reader may mark it wrong (write access to the space of every cited source). */
+  canRetract?: boolean;
 };
-export type ProfileFact = { id: string; aspect: string; topic: string | null; text: string; refs: string[]; updatedAt: string; stale: boolean; by: string };
+export type ProfileFact = { id: string; aspect: string; topic: string | null; text: string; refs: string[]; updatedAt: string; stale: boolean; by: string; canRetract?: boolean };
 export type Profile = { subject: string; name: string | null; facts: ProfileFact[] };
 
 export const FINDING_KIND_LABEL: Record<FindingKind, string> = {

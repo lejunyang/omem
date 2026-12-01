@@ -178,8 +178,8 @@ describe("source findings and profiles", async () => {
     const { findings } = await res.json();
     expect(findings.length).toBeGreaterThan(0);
     const f = findings.find((x: { summary: string }) => x.summary === "退款接口定在周五联调");
-    expect(Object.keys(f).sort()).toEqual(["by", "chatId", "createdAt", "id", "itemId", "itemTitle", "kind", "people", "refs", "revises", "sourceId", "summary", "threadId", "topic"].sort());
-    expect(f).toMatchObject({ chatId: "oc_refund", threadId: "omt_a", kind: "deadline", by: "ingest", revises: null });
+    expect(Object.keys(f).sort()).toEqual(["by", "canRetract", "chatId", "createdAt", "id", "itemId", "itemTitle", "kind", "people", "refs", "revises", "sourceId", "summary", "threadId", "topic"].sort());
+    expect(f).toMatchObject({ chatId: "oc_refund", threadId: "omt_a", kind: "deadline", by: "ingest", revises: null, canRetract: false });
     expect(findings.every((x: { refs: string[] }) => !x.refs.some((r) => r.includes(secret.id)))).toBe(true);
     const withItem = (await (await as("owner", `/api/findings?chat=oc_refund&limit=200`)).json()).findings.find((x: { itemTitle: string | null }) => x.itemTitle === "退款改造上线");
     expect(withItem.itemId).toBeTruthy();
@@ -191,7 +191,7 @@ describe("source findings and profiles", async () => {
 
     const profile = await (await as("wang", "/api/profiles?subject=chat:oc_refund")).json();
     expect(profile).toMatchObject({ subject: "chat:oc_refund", name: "退款改造群" });
-    expect(Object.keys(profile.facts[0]).sort()).toEqual(["aspect", "by", "id", "refs", "stale", "text", "topic", "updatedAt"]);
+    expect(Object.keys(profile.facts[0]).sort()).toEqual(["aspect", "by", "canRetract", "id", "refs", "stale", "text", "topic", "updatedAt"]);
     expect(profile.facts.some((x: { text: string }) => x.text.includes("预算"))).toBe(false);
     // The web page shows stale facts, marked.
     expect((await (await as("owner", "/api/profiles?subject=chat:oc_refund")).json()).facts.some((x: { stale: boolean }) => x.stale)).toBe(true);
@@ -201,6 +201,7 @@ describe("source findings and profiles", async () => {
     // A reader may not mark it wrong; one who may write the space can, and it is gone for everyone.
     const body = JSON.stringify({ reason: "不是这个意思" });
     expect((await as("wang", `/api/findings/${f.id}/retract`, { method: "POST", body })).status).toBe(403);
+    expect((await (await as("lin", "/api/findings?chat=oc_refund&limit=200")).json()).findings.find((x: { id: string }) => x.id === f.id).canRetract).toBe(true);
     const ok = await as("lin", `/api/findings/${f.id}/retract`, { method: "POST", body });
     expect(await ok.json()).toEqual({ ok: true });
     expect(one(app.db, `select "by" by_, retracted from source_findings where revises = ?`, f.id)).toEqual({ by_: "user:lin", retracted: 1 });

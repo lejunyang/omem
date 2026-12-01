@@ -60,7 +60,7 @@ function gone(id: string) {
         <template v-for="g in groups" :key="g.aspect">
           <dt>{{ g.label }}</dt>
           <dd>
-            <ProfileFactRow v-for="f in g.facts" :key="f.id" :fact="f" :label="g.aspect === 'key_in' ? f.topic ?? undefined : undefined" :can-mark="canMark" @gone="gone" />
+            <ProfileFactRow v-for="f in g.facts" :key="f.id" :fact="f" :label="g.aspect === 'key_in' ? f.topic ?? undefined : undefined" :can-mark="canMark && f.canRetract !== false" @gone="gone" />
           </dd>
         </template>
       </dl>

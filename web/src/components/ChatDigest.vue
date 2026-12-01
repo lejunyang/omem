@@ -96,15 +96,15 @@ const summary = computed(() => [
         <p v-else-if="!hasProfile" class="muted small">整理还没写过{{ where }}的画像。新消息整理过几批后，这里会写它是做什么的、最近在谈什么、谁在推。</p>
         <template v-else>
           <dl v-if="purpose.length || kinds.length" class="basics">
-            <template v-if="purpose.length"><dt>用途</dt><dd><ProfileFactRow v-for="f in purpose" :key="f.id" :fact="f" :can-mark="canMark" @gone="gone" /></dd></template>
-            <template v-if="kinds.length"><dt>类型</dt><dd><ProfileFactRow v-for="f in kinds" :key="f.id" :fact="f" :can-mark="canMark" @gone="gone" /></dd></template>
+            <template v-if="purpose.length"><dt>用途</dt><dd><ProfileFactRow v-for="f in purpose" :key="f.id" :fact="f" :can-mark="canMark && f.canRetract !== false" @gone="gone" /></dd></template>
+            <template v-if="kinds.length"><dt>类型</dt><dd><ProfileFactRow v-for="f in kinds" :key="f.id" :fact="f" :can-mark="canMark && f.canRetract !== false" @gone="gone" /></dd></template>
           </dl>
           <div v-if="fresh.length" class="topics">
             <div class="section-title">最近在谈</div>
             <div v-for="t in fresh" :key="t.name" class="topic">
               <div class="tn">{{ t.name }}</div>
-              <ProfileFactRow v-for="f in t.about" :key="f.id" :fact="f" :can-mark="canMark" @gone="gone" />
-              <ProfileFactRow v-for="f in t.drivers" :key="f.id" :fact="f" label="谁在推" :can-mark="canMark" @gone="gone" />
+              <ProfileFactRow v-for="f in t.about" :key="f.id" :fact="f" :can-mark="canMark && f.canRetract !== false" @gone="gone" />
+              <ProfileFactRow v-for="f in t.drivers" :key="f.id" :fact="f" label="谁在推" :can-mark="canMark && f.canRetract !== false" @gone="gone" />
             </div>
           </div>
           <p v-else-if="!older.length" class="muted small">还没有记下最近在谈的话题。</p>
@@ -113,8 +113,8 @@ const summary = computed(() => [
             <div v-if="showOlder" class="topics stale">
               <div v-for="t in older" :key="t.name" class="topic">
                 <div class="tn">{{ t.name }}</div>
-                <ProfileFactRow v-for="f in t.about" :key="f.id" :fact="f" :can-mark="canMark" @gone="gone" />
-                <ProfileFactRow v-for="f in t.drivers" :key="f.id" :fact="f" label="谁在推" :can-mark="canMark" @gone="gone" />
+                <ProfileFactRow v-for="f in t.about" :key="f.id" :fact="f" :can-mark="canMark && f.canRetract !== false" @gone="gone" />
+                <ProfileFactRow v-for="f in t.drivers" :key="f.id" :fact="f" label="谁在推" :can-mark="canMark && f.canRetract !== false" @gone="gone" />
               </div>
             </div>
           </div>
