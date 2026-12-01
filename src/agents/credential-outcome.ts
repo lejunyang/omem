@@ -81,6 +81,24 @@ export function credentialArgs(args: string[]) {
   return { matches, options };
 }
 
+/** Switches that take no value in most command-line tools: the word after one is not its value. */
+const SWITCHES = new Set(["json", "j", "debug", "verbose", "quiet", "yes", "dry-run", "no-color", "pretty", "nomask"]);
+
+/**
+ * The first `n` words of the subcommand, for showing a call to people (`bytedcli --site cn --json tcc config get`
+ * shows as `tcc config`): option values are left out, a word after a common switch is kept.
+ */
+export function commandWords(args: string[], n = 2) {
+  const end = args.indexOf("--");
+  const list = end < 0 ? args : args.slice(0, end);
+  const words = list.filter((a, i) => {
+    if (a.startsWith("-")) return false;
+    const flag = i > 0 ? /^--?([\w-]+)$/.exec(list[i - 1]!) : null;
+    return !flag || SWITCHES.has(flag[1]!);
+  });
+  return (words.length ? words : list.filter((a) => !a.startsWith("-"))).slice(0, n);
+}
+
 export function commandResource(command: CredentialCommand, args: string[], { matches, options } = credentialArgs(args)) {
   for (const { match, key } of command.resource ?? []) {
     if (!matches(match)) continue;

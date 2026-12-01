@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { expect, it } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../src/agents/command-gate.ts";
 import { credentialHold, registerCredential } from "../src/agents/credentials.ts";
-import { classifyFailure, commandResource } from "../src/agents/credential-outcome.ts";
+import { classifyFailure, commandResource, commandWords } from "../src/agents/credential-outcome.ts";
 import { whoCan } from "../src/agents/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -107,4 +107,12 @@ if (mode === 'denied') {
     expect(commandGateDir(app)).toBeNull();
     expect(existsSync(join(paths.guarded, name))).toBe(false);
   } finally { drop(); revokeToolToken(token); await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+it("shows a call by its subcommand words, without option values", () => {
+  expect(commandWords(["--site", "cn", "--as", "user", "--json", "merchant-rpc", "svc", "menu-detail", "--app-id", "1575"])).toEqual(["merchant-rpc", "svc"]);
+  expect(commandWords(["--json", "tcc", "config", "get", "ns", "--region", "CN"])).toEqual(["tcc", "config"]);
+  expect(commandWords(["show", "--project", "alpha"])).toEqual(["show"]);
+  expect(commandWords(["--profile", "work"])).toEqual(["work"]);
+  expect(commandWords(["run", "--", "--site", "x"])).toEqual(["run"]);
 });

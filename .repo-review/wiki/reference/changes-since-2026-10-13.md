@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 运行记录里借用登录的命令不再显示成选项的值（2026-12-01）
+
+- **现象**：成员的只读命令用自己或本人的登录运行时，运行记录写“使用某某自己的字节云账号运行 bytedcli cn user”：`--site cn --as user --json merchant-rpc …` 里的选项名去掉了，值留了下来。
+- **改动**：`credential-outcome.ts` 新增 `commandWords`，取子命令的前两个词：选项后面的词当作它的值不算，常见开关（`--json`、`--verbose`、`--dry-run` 等）后面的词照常算。`credential-execution.ts` 的显示和成员 / 兜底提示都用它，命令匹配不变。
+- **测试**：`test/credential-outcome.test.ts`。
+
 ## 本人在群里 @ 机器人，回答开头不再出现“@名字 名字”（2026-12-01）
 
 - **现象**：本人在群里 @ 机器人，回答开头是一个真的 @ 加一个纯文字的名字（“@小林 小林 已改好”）。
