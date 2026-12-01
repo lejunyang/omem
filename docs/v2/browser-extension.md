@@ -145,7 +145,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,redactedBodyPaths?,requestId?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?,rule?,skill?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是遮盖后最多 65536 字符的文本；有截断须标明。redactedBodyPaths 列出被遮盖的 JSON 字段，规则读到这些路径、其子路径或包含遮盖字段的父对象时转为单次审批；普通键用点号，含点号、括号、空格或引号的字面键用 JSON 引号下标，如 `$.items[0]["amount.secret"]`。宿主与字段读取共用识别引号的分段，`.0` 与 `[0]` 等价；上报标记先匹配正文中的完整路径，再尝试旧别名；歧义旧别名的全部候选保留未知，无法还原时将整个正文标为未知。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule?,body?,reason?,remember:boolean}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
-| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
+| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId?,url,title}`；选择发送的 `pageUrl`、记录的来源地址和浏览器上下文地址先经 `redactUrl`，保留路径和业务参数，元素内容不变 | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
 
 HTTP 请求体和工具参数规则的保存校验都接受点号字段、数字下标和 JSON 双引号下标。引号内的转义必须符合 JSON 字符串语法。
 

@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 选择内容随附的来源地址先遮盖（2026-12-01）
+
+- **发送**：选择发给 omem 的 `pageUrl`、记录里的来源地址和当前浏览器上下文地址统一经 `redactUrl`；移除用户名密码、遮盖密钥查询，保留路径和业务参数。选择的元素内容保持原样。
+- **出处**：omem 沿用遮盖后的地址存来源元数据与链接；测试核对路径仍可定位原页面。
+- **从这里读起**：`chrome/src/sidepanel/use-clip-send.ts`、`chrome/src/shared/pick-clip.ts`；测试 `use-clip-send.test.ts`、`omem-send.test.ts`、`chrome/e2e/omem-send.e2e.test.ts`。隐私政策的生效日期保留，发送说明与 Changes 同步。
+
+
 ## 只读 Mock 集当前用户的进行中对话（2026-12-01）
 
 - **接口**：`GET /api/mocks/:id/conversation` 返回当前对话、最近 50 条有界正文和最多 100 条本段待处理提议。无集时用 `/api/mocks/conversation?conversationId=`，id 来自 assist；无对话返回 null 和空数组。
