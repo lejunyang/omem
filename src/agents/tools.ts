@@ -77,6 +77,8 @@ import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
 import { validateItemRefs } from "../items/evidence.ts";
+import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
+import { CHAT_ASPECTS, currentFact, PERSON_ASPECTS, readProfile, retractProfileFact, writeProfileFact } from "../sources/profiles.ts";
 import { CHANGE_TYPES, addChange } from "../items/changes.ts";
 import { outcomesSchema, submitOutcomes } from "./meeting-outcomes.ts";
 import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
@@ -653,6 +655,15 @@ def({
   },
 });
 
+/** What this run read, so a correction can be checked against it (sources/findings.ts requireReadBefore). */
+function noteRead(ctx: ToolContext, r: ReadRange) {
+  if (ctx.view || ctx.shadow) return;
+  try {
+    if (!ctx.runId) noteLocalRead(ctx.userId ?? OWNER, r);
+    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
+  } catch (e) { console.warn(`[omem] 没记下读过的原件：${(e as Error).message}`); }
+}
+
 def({
   name: "read_source",
   description: "读取一个来源的内容：原件 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。",
@@ -700,6 +711,7 @@ def({
     const r = readSource(ctx.app, id, from, to);
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
+    noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
     if (view?.asOf && TIME_CUT_KINDS.has(s.kind)) {
@@ -3463,29 +3475,176 @@ def({
 
 // A cross-space discovery never gets to change the destination item itself: the host puts the note
 // and its checked references on the item's timeline, nothing else (items/update-proposals.ts).
+/**
+ * Progress on an item handed in by a run (propose_item_update, record_findings): only the caller's own
+ * item in the spaces it may discover items in, the references checked as the caller, the current space
+ * writable. Settled by items/update-proposals.ts submitItemUpdate (the same again is not recorded twice).
+ */
+async function routeItemProgress(ctx: ToolContext, itemId: string, note: string, refs: string[]) {
+  const item = requireItem(ctx.app, itemId, ctx.userId ?? OWNER, "read");
+  const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
+  if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
+  writeSpace(ctx);
+  validateItemRefs(ctx.app, refs, ctx.userId ?? OWNER, ctx.spaces);
+  const { submitItemUpdate } = await import("../items/update-proposals.ts");
+  return { item, ...submitItemUpdate(ctx.app, { itemId: item.id, userId: ctx.userId ?? OWNER, fromSpace: ctx.spaceId, runId: ctx.runId, note, refs }) };
+}
 def({
   name: "propose_item_update",
   description: "发现只读空间已有同一事项时，把这次的进展交给宿主：本人的事项还开着就记到它的时间线上（带来源，注明是哪个空间的整理记的），事项本身的状态和字段不变；已经结束的不并入；成员的事项仍作为提案等复核。不创建重复事项。相同事项/来源/说明重试不重复记。",
   write: true,
   schema: z.object({ item_id: z.string(), note: z.string().trim().min(1), source_refs: z.array(z.string()).min(1) }),
   handler: async (ctx, a) => {
-    const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
-    const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
-    if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
-    writeSpace(ctx);
-    validateItemRefs(ctx.app, a.source_refs, ctx.userId ?? OWNER, ctx.spaces);
-    const sourceRefs = JSON.stringify([...new Set(a.source_refs)].sort());
-    const old = one<{ id: string; status: string }>(ctx.app.db, "select id, status from item_update_proposals where item_id=? and user_id=? and note=? and source_refs=? and status in ('pending','apply')", item.id, ctx.userId ?? OWNER, a.note, sourceRefs);
-    if (old) return `这条进展已经交过（${old.id}），目标 ${item.id}（${item.spaceId}），不重复记`;
-    const id = newId("ip");
-    run(ctx.app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,run_id,note,source_refs,created_at) values(?,?,?,?,?,?,?,?)", id, item.id, ctx.userId ?? OWNER, ctx.spaceId, ctx.runId, a.note, sourceRefs, now());
-    const { settleItemUpdate } = await import("../items/update-proposals.ts");
-    const settled = settleItemUpdate(ctx.app, id);
-    if (settled === "apply") return `已把这条进展记到 ${item.id}（${item.spaceId}）的时间线上（${id}）；事项的状态和字段没有动`;
-    if (settled === "reject") return `${item.id} 已经结束，这条进展没有并入（${id}）。确实又有本人要亲自做的事，按新建事项的要求另建，不要挂到别的旧事项上`;
-    return `已路由提案 ${id} 到 ${item.id}（${item.spaceId}），用 list_item_proposals / resolve_item_proposal 复核；未修改事项`;
+    const r = await routeItemProgress(ctx, a.item_id, a.note, a.source_refs);
+    if (r.outcome === "duplicate") return `这条进展已经交过（${r.id}），目标 ${r.item.id}（${r.item.spaceId}），不重复记`;
+    if (r.outcome === "apply") return `已把这条进展记到 ${r.item.id}（${r.item.spaceId}）的时间线上（${r.id}）；事项的状态和字段没有动`;
+    if (r.outcome === "reject") return `${r.item.id} 已经结束，这条进展没有并入（${r.id}）。确实又有本人要亲自做的事，按新建事项的要求另建，不要挂到别的旧事项上`;
+    return `已路由提案 ${r.id} 到 ${r.item.id}（${r.item.spaceId}），用 list_item_proposals / resolve_item_proposal 复核；未修改事项`;
   },
 });
+// ------------------------------------------------------------------ 整理结果与画像 (docs/v2/source-findings.md)
+
+const findingPerson = z.object({ id: z.string().trim().min(1).describe("飞书 open_id"), name: z.string().optional().describe("名字；宿主按 open_id 查得到就用查到的"), role: z.enum(PERSON_ROLES).describe("driver 推进的 / asker 提出的 / decider 拍板的 / helper 处理的") });
+const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<原件id>#L起-L止，至少一条");
+/** Who writes, as sources/findings.ts records it: the run's profile or role, or the person. */
+function findingWriter(ctx: ToolContext): FindingWriter {
+  const userId = ctx.userId ?? OWNER;
+  return { userId, runId: ctx.runId, by: ctx.actor === "user" ? `user:${userId}` : (ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "agent"), scope: ctx.spaces };
+}
+const findingLine = (f: Finding, tz: string) => {
+  const extra = [f.topic ? `话题「${f.topic}」` : "", f.itemId ? `事项 ${f.itemId}${f.itemTitle ? `「${truncate(f.itemTitle, 40)}」` : ""}` : "", f.people.length ? `人：${f.people.map((p) => `${p.name || p.id}（${p.role}）`).join("、")}` : ""].filter(Boolean).join("；");
+  return `- ${f.id} [${f.kind}] ${f.summary}${extra ? `（${extra}）` : ""}\n  ${f.refs.join(" ")} · ${localStamp(f.createdAt, tz)} · ${f.by}${f.revises ? ` · 修订自 ${f.revises}` : ""}`;
+};
+/** Progress of a finding onto its item's timeline, as propose_item_update does it; what happened, in words. */
+async function findingToItem(ctx: ToolContext, itemId: string, kind: string, summary: string, refs: string[]) {
+  if (kind === "info") return "背景信息不记到事项时间线";
+  try {
+    const r = await routeItemProgress(ctx, itemId, summary, refs);
+    return r.outcome === "duplicate" ? `这条进展之前已记到 ${r.item.id}（${r.id}）` : r.outcome === "apply" ? `已记到 ${r.item.id} 的时间线（${r.id}）` : r.outcome === "reject" ? `${r.item.id} 已经结束，没有并入（${r.id}）` : `成员的事项，作为提案 ${r.id} 等复核`;
+  } catch (e) {
+    return `没有记到事项时间线：${(e as Error).message}`;
+  }
+}
+
+def({
+  name: "record_findings",
+  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。返回每条的 id 和处理结果。",
+  write: true,
+  schema: z.object({
+    findings: z.array(z.object({
+      kind: z.enum(FINDING_KINDS),
+      summary: z.string().trim().min(1).max(300),
+      refs: lineRefs,
+      item_id: z.string().trim().min(1).optional(),
+      topic: z.string().trim().max(60).optional(),
+      people: z.array(findingPerson).max(20).optional(),
+    })).min(1).max(50),
+  }),
+  handler: async (ctx, a) => {
+    writeSpace(ctx);
+    const w = findingWriter(ctx);
+    const out: string[] = [];
+    for (const [i, f] of a.findings.entries()) {
+      try {
+        const id = await recordFinding(ctx.app, { kind: f.kind, summary: f.summary, refs: f.refs, itemId: f.item_id ?? null, topic: f.topic ?? null, people: f.people ?? [] }, w);
+        out.push(`${i + 1}. ${id} 已记下${f.item_id ? `；${await findingToItem(ctx, f.item_id, f.kind, f.summary, f.refs)}` : ""}`);
+      } catch (e) {
+        out.push(`${i + 1}. 没有记：${(e as Error).message}`);
+      }
+    }
+    return out.join("\n");
+  },
+});
+def({
+  name: "read_findings",
+  description: "读整理结果：按事项（item_id）、原件（source）或群（chat_id）读，可按时间（since / before）截取，新的在前。每条带引用；对结论有疑问时用 read_source 回到原件，确认有误用 revise_source_finding 修订。只返回你能看到全部引用原件的、没有作废的；include_revised 时附上每条之前的版本。",
+  schema: z.object({
+    item_id: z.string().optional(), source: z.string().optional(), chat_id: z.string().optional(),
+    since: z.string().optional().describe("ISO 时间，只要这之后记的"), before: z.string().optional().describe("ISO 时间，只要这之前记的（翻页）"),
+    limit: z.number().int().min(1).max(200).optional(), include_revised: z.boolean().optional(),
+  }),
+  handler: (ctx, a) => {
+    if (!a.item_id && !a.source && !a.chat_id) throw new HttpError(400, "给 item_id、source 或 chat_id 之一");
+    const userId = ctx.userId ?? OWNER;
+    const list = listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
+    if (!list.length) return "没有整理结果（或你看不到它们引用的原件）。";
+    return list.map((f) => {
+      const line = findingLine(f, ctx.app.config.timezone);
+      if (!a.include_revised || !f.revises) return line;
+      const chain = findingChain(ctx.app, f.id, userId, ctx.spaces);
+      const reason = chain.find((x) => x.id === f.id)?.reason;
+      const older = chain.filter((x) => x.id !== f.id && x.createdAt <= f.createdAt);
+      return `${line}${reason ? `\n  修订依据：${reason}` : ""}\n  之前的版本：\n${older.map((x) => `    · ${x.id} [${x.kind}] ${x.summary}（${x.by}${x.reason ? `；当时的修订依据：${x.reason}` : ""}）`).join("\n")}`;
+    }).join("\n");
+  },
+});
+def({
+  name: "revise_source_finding",
+  description: "读过原件后修订一条整理结果：改 kind / item_id（传 null 去掉关联）/ summary / refs / topic，或用 wrong 标为误判。必须写 reason（依据）；本次运行要先用 read_source 读过这条引用的行（新给的引用也要读过），不能凭整理结果改整理结果。旧的保留在修订链里。改了事项关联时，宿主照 record_findings 的做法把它记到新事项的时间线。",
+  write: true,
+  schema: z.object({
+    finding_id: z.string(),
+    kind: z.enum(FINDING_KINDS).optional(),
+    item_id: z.string().trim().min(1).nullable().optional(),
+    summary: z.string().trim().min(1).max(300).optional(),
+    refs: lineRefs.optional(),
+    topic: z.string().trim().max(60).nullable().optional(),
+    wrong: z.boolean().optional().describe("这条整理整个是误判"),
+    reason: z.string().trim().min(1).max(500).describe("依据：读原件看到了什么"),
+  }),
+  handler: async (ctx, a) => {
+    writeSpace(ctx);
+    const w = findingWriter(ctx);
+    const old = currentFinding(ctx.app, a.finding_id, w.userId, ctx.spaces);
+    requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[], a.refs ?? []);
+    const id = await reviseFinding(ctx.app, old.id, { retract: a.wrong, reason: a.reason, patch: { kind: a.kind, summary: a.summary, refs: a.refs, itemId: a.item_id, topic: a.topic } }, w);
+    if (a.wrong) return `已把 ${old.id} 标为误判（${id}），之后不再给别的运行`;
+    const itemId = a.item_id === undefined ? old.item_id : a.item_id;
+    const itemNote = itemId && itemId !== old.item_id ? `；${await findingToItem(ctx, itemId, a.kind ?? old.kind, a.summary ?? old.summary, a.refs ?? (JSON.parse(old.refs) as string[]))}` : "";
+    return `已修订：${old.id} → ${id}${itemNote}`;
+  },
+});
+def({
+  name: "update_profile",
+  description: "新增或修订一条群或人的画像事实。subject：chat:<群 id> 或 person:<open_id / 邮箱>。aspect：群 purpose 用途、kind 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、topic 最近在谈的事、driver 某话题谁在推；人 role 角色和团队、works_on 在做什么、key_in 在哪个群或话题里是关键人物。topic / driver / key_in 要写 topic（话题短语）。text 一句话，refs 至少一条引用。同一条事实再说一遍只会补上引用。修订时带 revises（旧事实 id）和 reason，引用的行要在本次运行里先 read_source 读过；retract 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。",
+  write: true,
+  schema: z.object({
+    subject: z.string().trim().min(1),
+    aspect: z.enum([...CHAT_ASPECTS, ...PERSON_ASPECTS]),
+    topic: z.string().trim().max(60).optional(),
+    text: z.string().trim().min(1).max(300),
+    refs: lineRefs,
+    revises: z.string().optional(),
+    retract: z.boolean().optional().describe("和 revises 一起用：那条事实有误，不再给别的运行"),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  handler: async (ctx, a) => {
+    writeSpace(ctx);
+    const w = findingWriter(ctx);
+    if ((a.revises || a.retract) && !a.reason) throw new HttpError(400, "修订或标有误要写 reason（依据）");
+    if (a.retract) {
+      if (!a.revises) throw new HttpError(400, "retract 要和 revises（那条事实的 id）一起用");
+      const old = currentFact(ctx.app, a.revises, w.userId, ctx.spaces);
+      requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[]);
+      return `已把 ${old.id} 标为有误（${retractProfileFact(ctx.app, old.id, a.reason!, w)}）`;
+    }
+    if (a.revises) requireReadBefore(ctx.app, ctx.runId, w.userId, [], a.refs);
+    const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, topic: a.topic ?? null, text: a.text, refs: a.refs, revises: a.revises ?? null, reason: a.reason ?? null }, w);
+    return r.action === "merged" ? `这条事实已有（${r.id}，${r.subject}），补上了引用` : r.action === "revised" ? `已修订 ${a.revises} → ${r.id}（${r.subject}）` : `已记下 ${r.id}（${r.subject}）`;
+  },
+});
+def({
+  name: "read_profile",
+  description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用原件的事实；最近在谈的事（topic）两周没有新引用算过期，默认不给，include_stale 时带上并标出。",
+  schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
+  handler: (ctx, a) => {
+    const p = readProfile(ctx.app, ctx.userId ?? OWNER, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
+    const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
+    if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
+    return `${head}\n${p.facts.map((f) => `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`).join("\n")}`;
+  },
+});
+
 def({
   name: "list_item_proposals",
   description: "查看还没处理的跨空间事项进展提案，读来源后决定应用或驳回（本人事项的进展宿主会直接并入，这里通常只有成员的）。",

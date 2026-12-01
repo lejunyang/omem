@@ -58,6 +58,9 @@ export const pullTables: Table[] = [
   { name: "profile_proposals", key: ["id"], newer: "sync_updated_at" },
   { name: "item_repairs", key: ["id"] },
   { name: "item_update_proposals", key: ["id"], newer: "sync_updated_at" },
+  // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): rows are only added and marked superseded.
+  { name: "source_findings", key: ["id"], newer: "updated_at" },
+  { name: "profile_facts", key: ["id"], newer: "updated_at" },
   { name: "asks", key: ["id"], newer: "sync_updated_at" },
   { name: "ui_views", key: ["id"], local: ["delivered_at"] },
   { name: "ui_pages", key: ["id", "version"] },

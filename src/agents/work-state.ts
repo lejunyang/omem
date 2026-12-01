@@ -29,7 +29,7 @@ const nameSlug = (name: string) => name.trim().replace(SLUG_BAD, "-").replace(/^
  * address book shares (the same person is often several rows: seen by lark-cli, seen by the bot).
  * `namesakes`: more than one email under the name, so the name alone does not tell who it is.
  */
-function personEmail(app: App, p: { id?: string | null; name: string; email?: string | null }): { email: string | null; namesakes: boolean } {
+export function personEmail(app: App, p: { id?: string | null; name: string; email?: string | null }): { email: string | null; namesakes: boolean } {
   const emails = all<{ email: string }>(app.db, "select distinct email from lark_people where name = ? and email is not null", p.name.trim()).map((r) => r.email);
   if (p.email) return { email: p.email, namesakes: emails.length > 1 };
   const own = p.id ? one<{ email: string | null }>(app.db, "select email from lark_people where (cli_open_id = ? or bot_open_id = ? or user_id = ?) and email is not null", p.id, p.id, p.id)?.email : null;

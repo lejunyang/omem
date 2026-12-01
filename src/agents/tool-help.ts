@@ -38,6 +38,9 @@ ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistan
 for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");
 CORE_TOOLS.add("sync_branch");
+// 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
+ROLE_TOOLS.push("record_findings");
+CORE_TOOLS.add("record_findings");
 /**
  * A run allowed this few tools gets every one of them directly: a background role or profile
  * with an exact list just over the line otherwise spends a turn on omem_help for each tool it
@@ -56,9 +59,9 @@ export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.wr
 export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: string[] }[] = [
   { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"] },
   { id: "flow", capability: "owner", label: "流程：一件事的阶段和关卡", doc: "flows", tools: ["list_flows", "save_flow", "flow_start", "stage_report", "stage_reopen", "note_item_change", "submit_item_step", "claim_commits", "attach_object", "read_flow_reviews", "read_flow_object", "submit_flow_reconcile"] },
-  { id: "read", capability: "sources.view", label: "查找与阅读原件", doc: "sources", tools: ["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_conversations", "read_conversation", "peer_search", "peer_read", "who_can", "read_situation_review"] },
+  { id: "read", capability: "sources.view", label: "查找与阅读原件", doc: "sources", tools: ["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_conversations", "read_conversation", "peer_search", "peer_read", "who_can", "read_situation_review", "read_findings", "read_profile"] },
   { id: "collect", capability: "sources.edit", label: "收进材料", doc: "sources", tools: ["import_url", "save_note", "write_file", "move_file", "digest_sources", "lark_wiki_crawl"] },
-  { id: "curate", capability: "owner", label: "空间与原件治理", doc: "sources", tools: ["create_space", "connect_repository", "relate_spaces", "add_users", "set_source_attention", "annotate_source", "review_notes", "attention_rules", "describe_source", "classify_source", "propose_archive_rule"] },
+  { id: "curate", capability: "owner", label: "空间与原件治理", doc: "sources", tools: ["create_space", "connect_repository", "relate_spaces", "add_users", "set_source_attention", "annotate_source", "review_notes", "attention_rules", "describe_source", "classify_source", "propose_archive_rule", "record_findings", "revise_source_finding", "update_profile"] },
   { id: "memory", capability: "memory.write", label: "记忆", doc: "memory", tools: ["recall", "remember", "supersede", "forget", "review_memories", "list_memory_folders", "organize_memories"] },
   { id: "track", capability: "items.edit", label: "事项与需求", doc: "items", tools: ["req_tree", "req_read", "save_requirements", "split_requirements", "list_items", "read_item", "upsert_item", "settle_items", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "submit_line_state", "propose_lines", "meeting_outcomes", "sync_assigned_item"] },
   { id: "notifications", capability: "agents.manage", label: "事项通知排查", doc: "items", tools: ["repair_item_association", "inspect_item_notification", "read_item_repair", "refresh_item_notification", "ignore_notification_rule"] },
