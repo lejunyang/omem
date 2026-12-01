@@ -235,3 +235,110 @@
 | `scripts/shots.mjs`（登录态 6 张、「操作」页登录态 2 张，浅色和深色） | 溢出检查通过 |
 
 已知：`shots-act.mjs` 里“不在场：点「批量通过」等批准”（`side-act-*-away`）在 HEAD 上同样超时（停下前一个任务后拿不到结果），这次把登录态那两张放到它前面截；没有查原因。
+
+
+## 2026-12-02 登录态后台与通道收尾
+
+截图超时出在脚本。结束任务卡保留 30 秒，旧脚本点第一个“停下”会点旧卡。按 taskId 等到当前任务第 4 步再点“停下”，等它交回结果后才排下一项。假服务明确处理领取确认、重发和完成后的待批清理。
+
+### 接口与行为
+
+| 位置 | 原来 | 现在 |
+| --- | --- | --- |
+| `login-state-task.ts` | 判定带原页面地址 | 与普通写请求共用 redactUrl，敏感查询参数和非路由片段先遮盖 |
+| `user-state-service.ts` 的 configure | keep 必填，每次重算接管项并裁快照 | 扩展编辑消息支持省略 keep 或 keep:null；只改探针保留快照、清单和接管项；传清单才裁值，类别有键/无键翻转才联动接管 |
+| `user-state-inspect.ts` | 只试已存探针 | 草稿与已存探针共用同源、名单、GET、字段路径和限长校验，只试不存 |
+| `browser-bridge-gate.ts` | 无效 URL 构造抛异常，接口返回 500 | schema 拒绝无法解析的地址，接口返回 400 |
+| `bridge-fixture.ts` 与通道用例 | poll 就删任务；重启可能拿旧写记录；XHR 100 ms 包括判定握手 | 等 ack 后移出队列；结果、审批和重启等原任务事件；XHR 先确认原生请求到达，保持响应未完成，验证 timeout 和失败 |
+| `shots-act.mjs` | 点第一张任务卡、吞结果超时；等旧卡消失才继续 | 按 taskId 点当前第 4 步任务；结果超时报错；空闲只看活动任务；假服务明确处理 ack、presence 和待批清理 |
+
+扩展编辑的 `omem-user-state:configure` 参数是 `{ settings: { profile?, name?, sites, keep?: { cookies, localStorage, sessionStorage } | null, identity?: { url, path, label? } | null } }`。省略 keep / identity 保留原值，null 清掉；新档案要给 name。新建存整份档案仍默认接管 Cookie，Storage 默认关。助手的 `LoginSettings` 和 `browser_login_propose` 仍必带 keep。
+
+`omem-user-state:identity` 参数是 `{ profileId, tabId, identity?: { url, path, label? } }`。带 identity 用草稿，否则用已存探针；返回 `{ ok, identity?: { label }, error? }`，不保存、不交出其他响应字段。
+
+### 组件待接
+
+`LoginIdentityEditor.vue` 的 `tryIt` 仍先保存。应先用 identityProblem 检查草稿，再调用 `probeIdentity(profile.id, tabId, draftIdentity())`，显示试取结果，不触发保存或 saved 事件；按钮文案统一“试一下”。其 write 函数也应统一调用 configure，只改探针时省略 keep，清除时显式传 identity:null。
+
+两处旧本地保存调用已在 `shared/use-user-state-context.ts` 转到 configure。`LoginKeepEditor.vue` 可进一步直接用 configureProfile 传 keep:null，并显示后台保存错误；当前仍经共享兼容入口保存。
+
+### 已运行的检查
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过 |
+| `npx vitest run test/browser-bridge*.test.ts test/browser-e2e-wait.test.ts test/browser-shots-act.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2` | 14 文件、156 用例通过，0 失败、0 跳过 |
+| `pnpm --filter omem-chrome run check` | 类型、96 个单元文件的 721 用例和构建通过，0 失败、0 跳过 |
+| `pnpm --filter omem-chrome exec vitest run src/background/user-state-assistant.test.ts src/background/user-state-service.test.ts src/shared/use-user-state-context.test.ts` | 3 文件、32 用例通过，0 失败、0 跳过 |
+| 原 main 的 shots.mjs / shots-act.mjs，筛选 side-act（只报告溢出） | 复现任务 t-5 拿不到结果，随后 act-pending 等待 20 秒超时；退出 1 |
+
+| `pnpm --filter omem-chrome run shots <目录>` | 完整流程通过，165 张浅色截图，溢出检查通过；涵盖 shots.mjs、shots-act.mjs、shots-mock.mjs |
+| `pnpm --filter omem-chrome run shots <目录> --dark` | 完整流程通过，深色截图和溢出检查通过；当前任务等到第 4 步后停下，待批、登录接管均走完 |
+| `pnpm --filter omem-chrome run shots:store <目录>` | shots-store.mjs 完整通过，5 张功能合成图及宣传图、打包产物生成 |
+
+
+### 三次完整 e2e
+
+三次串行使用 `node chrome/scripts/run-e2e.mjs --reporter=default --reporter=json --outputFile=node_modules/.cache/login-followups/e2e-round-<轮次>.json`，输出记录到对应的日志。浏览器是无头 Chromium 156，使用隔离资料目录。
+
+| 轮次 | 整套结果 | bridge.e2e | bridge-xhr.e2e | 耗时 |
+| --- | --- | --- | --- | --- |
+| 1 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 702.30 秒 |
+| 2 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 717.11 秒 |
+| 3 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 686.72 秒 |
+
+旧的两次整套失败在本轮基线复跑时通过。查到的确定问题是测试夹具和等待：poll 返回即移除任务，会让被取消的回包丢任务；重启用例用之前任务留下的写记录提前继续；XHR 的 100 ms 超时包含了判定和发送握手。修订后等待领取确认和原任务事件，三次整套都通过。
+
+只改身份的单元用例同时保留 Cookie、localStorage 和 sessionStorage 中已存的清单外值；再次显式提交清单时才裁掉这些值。
+
+
+### 修改文件
+
+**设计、状态、验收和使用说明**
+
+- `.repo-review/wiki/reference/changes-since-2026-10-13.md`
+- `chrome/docs/changes/bootstrap-devtools-panel/validation.md`
+- `chrome/docs/changes/bridge/validation.md`
+- `chrome/docs/changes/user-state-profiles/design.md`
+- `chrome/docs/changes/user-state-profiles/tasks.md`
+- `chrome/docs/changes/user-state-profiles/validation.md`
+- `docs/v2/acceptance.md`
+- `docs/v2/browser-extension.md`
+- `docs/v2/status.md`
+- `site/chrome-privacy.md`
+- `skills/omem/references/browser.md`
+
+**浏览器用例和夹具**
+
+- `chrome/e2e/bridge-browser-commands.ts`
+- `chrome/e2e/bridge-extra-scenarios.ts`
+- `chrome/e2e/bridge-fixture.ts`
+- `chrome/e2e/bridge-xhr-command.ts`
+- `chrome/e2e/user-state-browser-commands.ts`
+
+**截图脚本和命令**
+
+- `chrome/package.json`
+- `chrome/scripts/shots-act.mjs`
+
+**扩展后台**
+
+- `chrome/src/background/login-state-task.test.ts`
+- `chrome/src/background/login-state-task.ts`
+- `chrome/src/background/user-state-assistant.test.ts`
+- `chrome/src/background/user-state-inspect.ts`
+- `chrome/src/background/user-state-service.ts`
+
+**扩展共享层**
+
+- `chrome/src/shared/use-user-state-context.test.ts`
+- `chrome/src/shared/use-user-state-context.ts`
+- `chrome/src/shared/user-state-messages.ts`
+- `chrome/src/shared/user-state-settings.ts`
+
+**omem 判定和单元用例**
+
+- `src/remote/browser-bridge-gate.ts`
+- `test/browser-bridge-fixture.test.ts`
+- `test/browser-bridge-login.test.ts`
+- `test/browser-shots-act.test.ts`
