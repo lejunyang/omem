@@ -1,6 +1,6 @@
 ---
 description: 为一个代码仓库或一组材料规划 Wiki 目录
-tools: [search, scan, read_source, source_outline, list_sources, find_symbol, list_pages, read_page, submit_plan, write_page, move_page]
+tools: [search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, submit_plan, write_page, move_page]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -18,6 +18,7 @@ modes: [read-only, default, plan]
 - 已有页面（`list_pages`，页面多时先给目录概况）要考虑复用，不要无故推倒；已有的目录结构也一样，新页面放进现有目录，目录风格（命名、层级）跟着已有的走。
 - 任务里列了相关空间已有的页面。定页面前先读和你要写的主题重叠的那几页：那边已经讲清楚的主题不再写，写进 `submit_plan` 的 `reuse`，index 里链接过去（`[[空间:路径|标题]]`）；本空间确实有特有的内容（自己的入口、口径、例外）才另写一页，在这页的 `overlap` 里写明和那边怎么分工。标题和相关空间页面相近却没写 `overlap` 的计划，宿主会退回。
 - 讲流程、步骤、字段的页面，调查入口写到具体的代码文件和符号，写作和核对都按代码数步骤。
+- 聊天原件先看任务里列的群画像和整理结果，把要用的引用写进调查入口；要原话时按引用 `read_source` 那几行，不整段读群。整理结果和原件不符时以原件为准，用 `revise_source_finding` 修订并写依据。
 
 ## 目录原则
 

@@ -6,6 +6,7 @@ import { getSpace } from "../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/attention.ts";
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
+import { chatFacts, factLine } from "../sources/chat-brief.ts";
 import { executionSchema, type Execution } from "./execution.ts";
 import { quietReason } from "./quiet.ts";
 import { runRole } from "./runner.ts";
@@ -59,11 +60,18 @@ const DIGEST_CHARS = 150_000;
 const DIGEST_MAX = 40;
 const MAX_FAILURES = 3;
 
+/**
+ * A level 整理 (an ingest run) set after reading the source in full. Grading reads titles and the first
+ * lines only, so it leaves these alone, unless the owner wrote what the job is for: 整理 did not know that.
+ */
+const BY_INGEST = "(s.attention_by = 'agent' and exists (select 1 from runs ar where ar.id = s.attention_run and ar.kind = 'ingest'))";
+
 /** Which sources a job covers: its filter in its space; a digest skips reference and ignore. */
 function pendingSql(app: App, job: DigestJob, keepDone = false) {
   const f: SourceFilter = { ...job.body.filter, space: job.spaceId };
   const w = filterSql(f, null, app);
-  const skip = job.mode === "digest" ? `(${levelSql()} is null or ${levelSql()} in ('focus'))` : "(s.attention_by is null or s.attention_by != 'owner')";
+  const skip = job.mode === "digest" ? `(${levelSql()} is null or ${levelSql()} in ('focus'))`
+    : `((s.attention_by is null or s.attention_by != 'owner')${(job.body.goal ?? "").trim() ? "" : ` and not ${BY_INGEST}`})`;
   return {
     from: `from sources s left join digest_done d on d.job_id = ? and d.source_id = s.id where ${w.sql} and (${skip}${keepDone ? " or d.source_id is not null" : ""})`,
     params: [job.id, ...w.params],
@@ -254,6 +262,18 @@ export function ownerChoices(app: App, spaceId: string) {
   return lines.join("\n");
 }
 
+/**
+ * For grading a chat: what 整理 wrote about it (purpose, kind, lately) and the level 整理 gave it or
+ * another month of it after reading the lines, with the reason. The triager weighs these; nothing is decided here.
+ */
+function chatNotes(app: App, s: { id: string; kind: string; uri: string; meta: string }) {
+  const { facts, ingestLevel } = chatFacts(app, { ...s, meta: json<Record<string, unknown>>(s.meta, {}) });
+  const lines: string[] = [];
+  if (facts.length) lines.push(`  群画像：${facts.map((f) => `${factLine(f)}`).join("；")}`);
+  if (ingestLevel) lines.push(`  整理读过${ingestLevel.sourceId === s.id ? "后" : `同一个群的 ${ingestLevel.sourceId} 后`}定的档：${LEVEL_LABELS[ingestLevel.level]}${ingestLevel.reason ? `（${truncate(ingestLevel.reason, 80)}）` : ""}`);
+  return lines.length ? `\n${lines.join("\n")}` : "";
+}
+
 function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
@@ -270,7 +290,8 @@ function sourceLines(app: App, ids: string[], head: number, spaceId?: string) {
     const notes = sourceNotes(app, id);
     const came = broughtBy(app, meta);
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
-    return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${top}`;
+    const chat = head && s.kind === "chat" ? chatNotes(app, s) : "";
+    return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${chat}${top}`;
   }).filter(Boolean).join("\n");
 }
 
