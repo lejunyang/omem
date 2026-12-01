@@ -103,6 +103,8 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
         const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
+        // 和真实判定路由同一层入参校验：页面写请求是 http(s)，登录态用 omem-extension 表达。
+        if (!["http:", "https:", "omem-extension:"].includes(new URL(input.url).protocol)) return json({ error: "Invalid URL" }, 400);
         if (disconnected || input.url.endsWith("/offline")) return json({ error: "测试断线" }, 503);
         if (new URL(input.url).pathname.endsWith("/deny")) return json({ decision: "deny", reason: "rule", message: "测试规则拒绝" });
         if (input.askId) {
