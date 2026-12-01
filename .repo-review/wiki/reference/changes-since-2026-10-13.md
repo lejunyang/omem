@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 整理结果与画像；事项跟哪些群改由整理决定（2026-12-02）
+
+起因：一个研究事项被自动挂进三个无关的值班群。事项跟进前的找群先按标题两字切词和群消息字面重合打分（“修问题”的“问题”），再让决策模型只看标题和一句现状判断；挂上一个后，值班同学和自动回复账号又被当成“共同参与者”把同团队的群连带进来。设计见 `docs/v2/source-findings.md`。
+
+- **整理结果**（新表 `source_findings`，`src/sources/findings.ts`）：整理每批用 `record_findings` 交“几行说明了一件事”，带引用、类型、话题、相关的人，可带 `item_id`；带 `item_id` 的进展走原 `propose_item_update` 的路径进时间线（抽成 `routeItemProgress` / `submitItemUpdate`，`info` 不进），整理角色不再有 `propose_item_update`。读者只拿到引用原件全部可见的；修订写新行（`superseded_at / superseded_by`），标有误是 `retracted = 1` 的新行；`revise_source_finding` 和带 `revises` 的 `update_profile` 要求本次运行 `read_source` 过对应行（`read_source` 记 `source-read` 运行事件；没有运行的本机 `omem mcp` 记在进程内，一次性 `omem tool` 改不了）。`revise_finding` 已被编码评审占用，所以叫 `revise_source_finding`。
+- **画像**（新表 `profile_facts`，`src/sources/profiles.ts`）：群的用途、类型、话题、谁在推，人的角色、在做什么、在哪里是关键人物；人的键邮箱优先（复用 work-state 的 `personEmail`）；群话题 14 天没新引用算过期。整理和 work-state 用 `update_profile` 写；`personBrief` 给本人运行人物卡加卡里没有的共享事实，给成员和访客运行只给能看到的共享事实（`ownerContextParts` 的 `reader`、分诊、群对话开头）。
+- **整理任务**附“群的背景”（`src/sources/ingest-context.ts`）：群画像、这批发言人的画像、群已关联的开着的事项（`chatOpenItems`，排除本人移除过的）、最近的整理结果，各有上限。`roles/ingest.md` 第 3 步改为整理结果与事项，加“群和人的画像”一节（值班轮转的人、自动回复账号、只说客套话的人不算关键人物）。
+- **事项关联**：删掉 `discoverFollowChats` / `observeFollowChats` / 历史证据行和决策场景 `item-place`（旧配置的键被忽略）。整理结果带 `whole_chat` 时宿主把群挂进事项材料（“整理关联”，`linkChatFromFinding`），本人移除或从关注拿掉的不挂回；助手挂的群连续 5 批整理（ingest 结束时 `settleIngestBatch` 计，只算写了这个群整理结果的运行）没有这件事就放下；`item_chat_follow` 的 after_ms / checked_at / clues / evidence 不再写。
+- **接口和网页**：`GET /api/findings`、`GET /api/profiles`、`GET /api/profiles/person-of-page`、`POST /api/findings/:id/retract`、`POST /api/profile-facts/:id/retract`，返回带 `canRetract`。群原件页“群画像与整理结果”（`ChatDigest`），事项面板和工作线“整理结果”（`FindingList`），人物卡“共享画像”（`PersonProfile`）；演示数据只在 `doc-screens.ts --serve` 时写入。
+- 工具分组：`read_findings`、`read_profile` 进 read 组（15 个，已到上限），`record_findings`、`revise_source_finding`、`update_profile` 进 curate 组；`record_findings` 在 `ROLE_TOOLS` 和 `CORE_TOOLS`。
+
 ## 扩展接上 Mock 对话读取、当前浏览器和盯住定位（2026-12-02）
 
 - **Mock 对话以 omem 为准**：侧边栏的新命令 `history` 读 `GET /api/mocks/:id/conversation`（没有集时按记下的对话 id 读），在打开、换集、重连、一轮跑完和收到这段对话的 `conversation` 事件时读；助手的回答也显示。`omem.mock.conversations` 改成缓存（多了可选的 `conversationIds`、`messages`，只留最近 20 条的消息），离线或接口报错时显示缓存并标“离线，显示的是上次的记录”。换资料目录也接得上。
