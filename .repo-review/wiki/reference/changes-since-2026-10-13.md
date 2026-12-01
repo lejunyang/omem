@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 扩展接上 Mock 对话读取、当前浏览器和盯住定位（2026-12-02）
+
+- **Mock 对话以 omem 为准**：侧边栏的新命令 `history` 读 `GET /api/mocks/:id/conversation`（没有集时按记下的对话 id 读），在打开、换集、重连、一轮跑完和收到这段对话的 `conversation` 事件时读；助手的回答也显示。`omem.mock.conversations` 改成缓存（多了可选的 `conversationIds`、`messages`，只留最近 20 条的消息），离线或接口报错时显示缓存并标“离线，显示的是上次的记录”。换资料目录也接得上。
+- **带上这台浏览器**：发问时问后台 `omem-bridge:context` 拿通道登记的 id，作为 `assist.browser` 发出；`browserIgnored` 写成对话里一行说明。
+- **提议**：读回的待处理提议和事件走同一个读详情入口，`upsertById` 保证同一张卡只留一张。
+- **盯住定位**：新消息 `omem-watch:locate`（`background/watch-marks.ts`）按 omem 给的定位在当前页闪一下那一块，形状和限长在 `normalizeWatchLocate` 校验，页面里只用 `locateWatchElement`；「这一页」单子的盯住项和「盯住」页别的浏览器建的任务用它。
+- **从这里读起**：`chrome/src/sidepanel/use-mock-assist.ts`、`chrome/src/shared/mock-history.ts`、`mock-conversations.ts`、`chrome/src/background/mock-tab-service.ts` 的 `history`、`watch-marks.ts`、`watch-page.ts` 的 `highlightLocator`；测试 `mock-history.test.ts`、`mock-conversations.test.ts`、`watch-locate.test.ts`，e2e `mock-history.e2e.test.ts`、`watch-result.e2e.test.ts`。
+
 ## 盯住文字遮盖后再限长（2026-12-02）
 
 - **发送**：登记基线和变化前后文字先遮盖，再用 `clipWatchText` 截到 8000 字符。短密钥值遮盖后扩长也能登记和补发。

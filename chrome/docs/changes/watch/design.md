@@ -51,6 +51,7 @@
 | `delete` | `id` | `id` |
 | `check` | `id` | `task`、`outcome`（读过、跳过、没权限、顺延或失效） |
 | `highlight` | `id`，可带目标 `tabId` | `highlighted: true`。只在已打开的匹配标签页上闪现，供本人确认区域 |
+| `locate` | `tabId`、`url`、`locator`（不经过本地任务） | `highlighted: true`，找不到时 error 为“这一页上找不到这一块”。给别的浏览器建的任务和「这一页」的盯住项用，定位来自 omem，见下文“按 omem 的定位标出来” |
 | `adopt` | `id`（别处的任务）、`tabId`（已打开的原页面） | `task: WatchTask`。按 omem 登记的定位读一次基线，用同一 id 重新登记（规则、暂停不变），存成本地任务并补报一次 `ok`；页面里找不到唯一的那一块、omem 没给定位时报错，界面转成「重新选一块」 |
 | `sync` | 无 | `synced: true`。重新对账（事件订阅收到 `browser-watch` 时发） |
 
@@ -74,13 +75,17 @@
 
 对账时 GET 列表里本地没有的任务（多半是别的浏览器建的）存在 `chrome.storage.session` 的 `omem.watch.elsewhere`（`{ owner, tasks }`，只认同一个连接，最多 50 条，GET 成功才整份重写），`list` 一起返回。它们只读：没有新旧文字和基线，状态、检查时间、`lastResult` 都是那边报给 omem 的；定位锚点取 omem 登记的，坏了就没有。界面上能看条件和状态、跳到规则、「也在这台浏览器上盯」（`adopt`）；在原页面上「重新选一块」（`relocate`）对还没接手的任务也有效，新选的那一块就是接手用的定位。接手以后两台浏览器各自按间隔看，变化都交给同一条规则。
 
+### 按 omem 的定位标出来
+
+别处建的任务（和「这一页」单子里的盯住项）有 omem 返回的登记定位时，可以在当前页上标出来，不接手。消息 `omem-watch:locate` 由 `background/watch-marks.ts` 处理（不进 `watch-service.ts` 那组，`isWatchMessage` 不认它）：只认扩展自己页面发来的；`shared/watch-messages.ts` 的 `normalizeWatchLocate` 只收固定形状（`tabId` 是非负整数，`url` 是 http(s)、最多 4096 字符，按 `watchAddress` 遮盖；`locator` 按登记的上限，`css` 最多 2000，其余截到 300，多余字段丢掉），形状不对回“定位不对，没有标出来”。`watch-page.ts` 的 `highlightLocator` 再查站点权限、标签页的地址和 `url` 相同、不是无痕窗口，然后只跑 `inject/watch.js` 的 `highlight`（`locateWatchElement` 找唯一的元素，滚过去闪 1.6 秒虚线框）；不读文字、不改任何状态。侧边栏只在当前页就是登记的那一页时给按钮，不替本人开页面。
+
 ## 页面上的标记
 
 `src/background/watch-marks.ts` 决定在哪画：侧边栏的「盯住」页（常驻）连 `omem-watch:marks` 端口、发 `{ type: "omem-watch:marks-window", windowId }`，后台在这个窗口当前的网页上画；端口断了（侧边栏关了）就撤。管理页打开“侧边栏关着时也显示”（`omem.watch.overlay` 的 `always`，`shared/watch-overlay.ts`）后每个窗口当前的网页都画。只画有站点权限的网页、当前连接的任务，状态是没权限的不画；任务、连接、设置、站点权限变了，切了标签页、页面加载完都重画。页面脚本 `inject/watch-marks.js` 用 `markRegion` 画虚线框加胶囊（标签 + 状态点），元素找不到就不画、页面有变化时再找，不计入找不到的次数。标记标 `data-capture="hide"`，任何截图都不带；点胶囊发 `open-side` 带 `focus`。
 
 ## 界面
 
-侧边栏「盯住」页（`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`）用 `list`（全部、带 `tabId` 各一次）分出“这一页上的”“别的页面”（别处建的按地址一样分组，标“另一台浏览器上建的”），收到 `omem-watch:changed` 重读；变化那一块的标题后面写 omem 的处理结果（`watch-view.ts` 的 `watchVerdict`：命中，已通知你 / 命中，已交给助手 / 没命中：理由 / 跳过了 / 处理出错 / 没有规则处理（规则已停）/ 还在判断），展开对比时整句理由写在下面；立刻看一次、暂停、改、删、高亮都走上面那组消息。“在页面上看”对别的页面的任务先开一个标签页、等加载完再 `highlight`。「这一页」（`use-here-watches.ts`）和 popup 用带 `tabId` 的 `list` 数本地任务，omem 的上下文接口返回的 `watches` 组里本地没有的再加上（`watch-view.ts` 的 `hereWatchCount`）；「这一页」的单子里每条写条件那句话，别处建的标出来、链到规则页。显示用的纯函数（状态、间隔、时间、按词比对、分组、角标）都在 `shared/watch-view.ts`。
+侧边栏「盯住」页（`sidepanel/WatchPanel.vue`、`WatchItem.vue`、`use-watch.ts`）用 `list`（全部、带 `tabId` 各一次）分出“这一页上的”“别的页面”（别处建的按地址一样分组，标“另一台浏览器上建的”），收到 `omem-watch:changed` 重读；变化那一块的标题后面写 omem 的处理结果（`watch-view.ts` 的 `watchVerdict`：命中，已通知你 / 命中，已交给助手 / 没命中：理由 / 跳过了 / 处理出错 / 没有规则处理（规则已停）/ 还在判断），展开对比时整句理由写在下面；立刻看一次、暂停、改、删、高亮都走上面那组消息。“在页面上看”对别的页面的任务先开一个标签页、等加载完再 `highlight`。「这一页」（`use-here-watches.ts`）和 popup 用带 `tabId` 的 `list` 数本地任务，omem 的上下文接口返回的 `watches` 组里本地没有的再加上（`watch-view.ts` 的 `hereWatchCount`）；「这一页」的单子里每条写条件那句话，别处建的标出来、链到规则页；有定位的每条后面一个「在页面上看」（`locate`）。「盯住」页里别处建的那条在当前页上时多一个「在页面上标出来」（同样是 `locate`）。显示用的纯函数（状态、间隔、时间、按词比对、分组、角标）都在 `shared/watch-view.ts`。
 
 ## omem 对接
 

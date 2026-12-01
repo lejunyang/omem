@@ -1,5 +1,5 @@
 import type { ElementContext } from "./element-context.ts";
-import type { ElsewhereWatch, WatchPatch, WatchTask, WatchWhenClosed } from "./watch-task.ts";
+import { normalizeWatchLocator, watchAddress, type ElsewhereWatch, type WatchLocator, type WatchPatch, type WatchTask, type WatchWhenClosed } from "./watch-task.ts";
 
 export interface WatchCreateInput {
   url: string;
@@ -104,6 +104,34 @@ export function normalizeWatchRequest(value: unknown, windowId: number | undefin
   const grantOrigin = typeof raw.grantOrigin === "string" && /^https?:\/\/[^/]+\/\*$/.test(raw.grantOrigin) ? raw.grantOrigin : undefined;
   if (!focus && !grantOrigin) return null;
   return { focus, grantOrigin, windowId: typeof raw.windowId === "number" ? raw.windowId : undefined, at: raw.at };
+}
+
+/**
+ * 按定位在页面上标出一块（滚过去、闪一下虚线框），不经过本地任务：给“别的浏览器建的任务”和「这一页」列出的盯住项用。
+ * 定位和地址来自 omem，当成不可信的数据：后台只认扩展自己的页面发来的、形状对的（normalizeWatchLocate），
+ * 只在地址相同、有站点权限的标签页上用安全的查找函数找元素，找到了只做高亮，不做别的动作。
+ */
+export interface WatchLocateMessage {
+  type: "omem-watch:locate";
+  tabId: number;
+  url: string;
+  locator: WatchLocator;
+}
+export type WatchLocateResponse = { ok: true; highlighted: true } | { ok: false; error: string };
+/** 找不到这一块时的说法（侧边栏原样显示） */
+export const WATCH_LOCATE_MISSING = "这一页上找不到这一块";
+
+export function isWatchLocateMessage(message: unknown): boolean {
+  return (message as { type?: unknown } | null)?.type === "omem-watch:locate";
+}
+
+/** 校验并限长一次「标出来」：标签页 id 是非负整数，地址是 http(s)，定位按登记的上限（css 2000，其余 300） */
+export function normalizeWatchLocate(raw: unknown): WatchLocateMessage | null {
+  const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!value || value.type !== "omem-watch:locate" || !Number.isInteger(value.tabId) || (value.tabId as number) < 0) return null;
+  const url = typeof value.url === "string" && value.url.length <= 4096 ? watchAddress(value.url) : undefined;
+  const locator = normalizeWatchLocator(value.locator);
+  return url && locator ? { type: "omem-watch:locate", tabId: value.tabId as number, url, locator } : null;
 }
 
 /** 侧边栏开着时连这个口子（带窗口），后台在这个窗口当前的网页上画盯住的标记；断开就撤。 */
