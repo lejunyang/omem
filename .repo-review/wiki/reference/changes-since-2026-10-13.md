@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 登录态设定只改传入的字段（2026-12-02）
+
+- **扩展编辑消息**：`omem-user-state:configure` 的 `keep` 可省略（保留）或传 null（改回整份）；`identity` 可省略（保留）或传 null（清掉）。助手提议仍走必带 keep 的原契约。
+- **接管和快照**：传清单时当场删掉未列出的值，接管勾选项只随有键/无键状态翻转。只改探针不裁快照、不改接管。共享层将两处旧本地保存调用转到后台。
+- **入口**：`chrome/src/shared/user-state-settings.ts`、`chrome/src/background/user-state-service.ts`、`chrome/src/shared/use-user-state-context.ts`；回归见 `user-state-assistant.test.ts` 和 `use-user-state-context.test.ts`。
+
+
 ## 登录态判定的页面地址先遮盖（2026-12-02）
 
 - **判定材料**：存、切、停用档案时，页面地址按普通写请求的 `redactUrl` 处理，去掉凭据、敏感查询参数和非路由片段。动作、档案和站点摘要保持原有字段。

@@ -108,3 +108,56 @@ it("真实探针入口不返回整段响应，缺字段和对象不交 label", a
   expect(await target.__omemBrowserIdentityFetch!(input, { ...settings.identity, path: "$.missing" })).toBeUndefined();
   delete target.__omemBrowserFetch; delete target.__omemBrowserIdentityFetch;
 });
+
+function storedProfile() {
+  return (data[profilesKey] as ReturnType<typeof createUserStateProfile>[])[0];
+}
+
+it("configure 只改身份时保留 keep、快照和手动接管选择，省略身份时保留原探针", async () => {
+  const { handleUserStateMessage } = await import("./user-state-service.ts");
+  const profile = { ...createUserStateProfile({ id: "p1", name: "账号 A", matchPatterns: settings.sites, now: 1 }),
+    keep, identity: settings.identity, controls: { cookie: false, webStorage: false },
+    cookieJar: [{ name: "other", value: secret, domain: "shop.example.test", path: "/", secure: true, httpOnly: true, session: true, storeId: "0" }] };
+  data[profilesKey] = [profile];
+  const identity = { ...settings.identity, path: "$.name" };
+  noValues(await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "p1", sites: settings.sites, identity } }));
+  expect(storedProfile()).toMatchObject({ keep, identity, controls: profile.controls, cookieJar: [{ name: "other", value: secret }] });
+  await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "p1", sites: settings.sites, keep } });
+  expect(storedProfile().identity).toEqual(identity);
+  expect(storedProfile().cookieJar).toEqual([]);
+});
+
+it("keep 同类仍有键时保留手动接管；有键与无键翻转才联动，已存值当场裁掉", async () => {
+  const { configureUserStateProfile, switchUserState, handleUserStateMessage } = await import("./user-state-service.ts");
+  const profile = await configureUserStateProfile(settings);
+  await switchUserState({ action: "capture", profile: profile.id, tabId: 7 });
+  storedProfile().controls = { cookie: false, webStorage: false };
+  const configure = (next: typeof keep | null) => handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: profile.id, sites: settings.sites, keep: next } });
+  noValues(await configure({ cookies: ["other"], localStorage: [], sessionStorage: ["new"] }));
+  expect(storedProfile().controls).toEqual({ cookie: false, webStorage: false });
+  expect(storedProfile().cookieJar).toEqual([]);
+  expect(Object.values(storedProfile().storageByScope)[0]).toMatchObject({ localStorage: {}, sessionStorageByTab: { "7:0": {} } });
+  await configure({ cookies: [], localStorage: [], sessionStorage: ["new"] });
+  expect(storedProfile().controls).toEqual({ cookie: false, webStorage: false });
+  await configure({ cookies: ["sid"], localStorage: [], sessionStorage: [] });
+  expect(storedProfile().controls).toEqual({ cookie: true, webStorage: false });
+  await configure({ cookies: ["sid"], localStorage: ["token"], sessionStorage: [] });
+  expect(storedProfile().controls).toEqual({ cookie: true, webStorage: true });
+  await configure(null);
+  expect(storedProfile().keep).toBeUndefined();
+  expect(storedProfile().controls).toEqual({ cookie: true, webStorage: true });
+  expect(storedProfile().cookieJar).toEqual([]);
+});
+
+it("存整份档案只保存探针和显式清掉探针都不改接管项；助手仍要求 keep", async () => {
+  const { configureUserStateProfile, handleUserStateMessage } = await import("./user-state-service.ts");
+  const profile = createUserStateProfile({ id: "old", name: "旧档案", matchPatterns: settings.sites, now: 1 });
+  data[profilesKey] = { "0": profile };
+  noValues(await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "old", sites: settings.sites, identity: settings.identity } }));
+  expect(storedProfile().keep).toBeUndefined();
+  expect(storedProfile().controls).toEqual(profile.controls);
+  await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "old", sites: settings.sites, identity: null } });
+  expect(storedProfile().identity).toBeUndefined();
+  expect(() => configureUserStateProfile({ name: "助手提议", sites: settings.sites } as never)).toThrow();
+  expect(() => configureUserStateProfile({ ...settings, keep: null } as never)).toThrow();
+});
