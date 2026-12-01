@@ -170,17 +170,29 @@ export const replyOf = (r: { text: string; reply?: string }) => (r.reply && r.re
 /**
  * Agents narrate between tool calls ("我先核对…", "已查到…") and then write the answer. The
  * narration has been shown as live progress; the reply is the text after the last tool call.
- * A closing line after a final tool call ("已记下", or a sentence after attaching next-step
- * buttons) keeps the segment before it: very short, or one line far shorter than the answer it
- * follows (an English closing sentence runs past 80 characters).
+ * A very short closing line after a final tool call ("已记下") keeps the segment before it.
  */
 export function replyFromSegments(segments: string[]): string | undefined {
   const parts = segments.map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2) return undefined;
   const last = parts[parts.length - 1];
-  const prev = parts[parts.length - 2];
-  const closing = last.length < 80 || (!last.includes("\n") && last.length < 240 && prev.length >= last.length * 4);
-  return closing ? `${prev}\n\n${last}` : last;
+  return last.length < 80 ? `${parts[parts.length - 2]}\n\n${last}` : last;
+}
+/**
+ * Calls that are not a step of the work: attaching next-step buttons to the answer (`suggest_next`,
+ * whatever prefix the backend gives its title) and loading tool definitions (Claude Code's
+ * `ToolSearch`). Text on both sides of them is one stretch of the answer.
+ */
+export const KEEPS_REPLY_TOGETHER = /(?:^|[\s.:/_])suggest_next$|^ToolSearch$/;
+/** A tool call starts: a new text segment, unless the call is one of KEEPS_REPLY_TOGETHER. */
+export function cutSegment(segments: string[], title?: string | null) {
+  const last = segments.length - 1;
+  if (!segments[last].trim()) return;
+  if (title && KEEPS_REPLY_TOGETHER.test(title.trim())) {
+    if (!segments[last].endsWith("\n\n")) segments[last] += "\n\n";
+    return;
+  }
+  segments.push("");
 }
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
 export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {

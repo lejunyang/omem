@@ -13,7 +13,7 @@ import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from ".
 import { accountOf } from "./sandbox.ts";
 import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason, type QueuePolicy } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
-import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
+import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
 import { keyEnv } from "../core/ai-keys.ts";
 import { registerRelayClient } from "../core/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "./network-policy.ts";
@@ -378,7 +378,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             break;
           case "tool_call": {
             gotOutput = true;
-            if (segments[segments.length - 1].trim()) segments.push("");
+            cutSegment(segments, update.title);
             const t = { title: update.title, kind: update.kind ?? undefined, status: update.status ?? "pending", startedAt: Date.now() };
             tools.set(update.toolCallId, t);
             emit({ type: "tool", id: update.toolCallId, title: t.title, kind: t.kind, status: t.status, input: update.rawInput });

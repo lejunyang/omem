@@ -5,7 +5,7 @@ import { addMessage, createThread, threadMessages } from "../src/agents/threads.
 import { saveAgentSpec } from "../src/agents/specs.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../src/agents/agent-work.ts";
 import { deliverCoordination } from "../src/agents/jobs.ts";
-import { replyFromSegments } from "../src/agents/types.ts";
+import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../src/agents/types.ts";
 import { localPathLinks } from "../src/channels/common.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -215,13 +215,27 @@ describe("replies", () => {
     expect(replyFromSegments(["我先核对一下。", "查到 3 条。", answer])).toBe(answer);
     // A short closing line after a final tool call (a write) keeps the answer before it.
     expect(replyFromSegments(["我先查。", "答案是 42，依据是原件第 3 行。", "已记下。"])).toBe("答案是 42，依据是原件第 3 行。\n\n已记下。");
-    // A one-line closing sentence after attaching buttons, longer than 80 characters, still keeps the answer.
+  });
+
+  it("keeps the answer together across attaching buttons and loading tools", () => {
+    const answer = `结论：${"查询接口不返回审核 ID，要用工具 ID 和 Source 调审核代理查。".repeat(3)}`;
     const closing = "This turn only answers the question; I didn't write anything to memory or the knowledge base.";
-    const full = `结论：${"查询接口不返回审核 ID，要用工具 ID 和 Source 调审核代理查。".repeat(12)}`;
-    expect(replyFromSegments(["正在读代码。", full, closing])).toBe(`${full}\n\n${closing}`);
-    // A long final answer after short narration stays on its own.
-    const long = `结论：${"接口返回审核 ID，依据在原件第 3 行。".repeat(4)}`;
-    expect(replyFromSegments(["正在读 E 后台的保存和送审代码。", long])).toBe(long);
+    const segments = [""];
+    const say = (t: string) => { segments[segments.length - 1] += t; };
+    say("正在读代码。");
+    cutSegment(segments, "Terminal");
+    say(answer);
+    for (const title of ["ToolSearch", "omem: suggest_next"]) cutSegment(segments, title);
+    say(closing);
+    expect(replyFromSegments(segments)).toBe(`${answer}\n\n${closing}`);
+    for (const title of ["mcp.omem.suggest_next", "Tool: omem/suggest_next", "Run mcp_omem_suggest_next", "mcp__omem__suggest_next"]) expect(KEEPS_REPLY_TOGETHER.test(title)).toBe(true);
+    // A real step after the narration still starts the reply afresh.
+    const work = [""];
+    work[0] += "我先查一下。";
+    cutSegment(work, "omem: search");
+    work[work.length - 1] += answer;
+    expect(replyFromSegments(work)).toBe(answer);
+    expect(KEEPS_REPLY_TOGETHER.test("omem tool search query=suggest_next_steps")).toBe(false);
   });
 
   it("turns links to files on this machine into readable references", () => {
