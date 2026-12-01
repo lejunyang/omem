@@ -3,12 +3,11 @@ import type { UserStateProfile } from "../shared/user-state-profiles.ts";
 import { userStateProfileMatchesUrl } from "../shared/user-state-profiles.ts";
 import { loadAssistantSites } from "../shared/assistant-sites.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { redactPageText } from "../shared/page-redaction.ts";
 import { readUserStateMetadata } from "../inject/user-state-metadata.ts";
 import type { PageFetchInput } from "../inject/browser-fetch.ts";
 import type { LoginIdentity } from "../shared/user-state-settings.ts";
 
-/** 编辑页也按同样的站点和无痕边界取身份，MAIN world 的返回只收一个短 label。 */
+/** 编辑页也按同样的站点和无痕边界取身份；label 在 MAIN world 已遮盖并限长，这里只核对长度。 */
 export async function inspectUserStateIdentity(profile: UserStateProfile, tabId: number, expiresAt = Date.now() + 15_000) {
   if (!profile.identity) return undefined;
   const identity = loginIdentitySchema.parse(profile.identity);
@@ -24,8 +23,7 @@ export async function inspectUserStateIdentity(profile: UserStateProfile, tabId:
     }).__omemBrowserIdentityFetch(input, probe),
     args: [{ url: identity.url, method: "GET", id: crypto.randomUUID(), expiresAt }, identity] });
   const value = reply?.result;
-  return value && typeof value.label === "string" && value.label.length <= 200
-    ? { label: redactPageText(value.label).slice(0, 200) } : undefined;
+  return value && typeof value.label === "string" && value.label.length <= 200 ? { label: value.label } : undefined;
 }
 
 /** Cookie API 只在扩展内读值；跨边界对象逐字段构造，禁止展开 Chrome 或档案对象。 */

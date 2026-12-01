@@ -165,7 +165,7 @@ async function updateStorage(message: UserStateStorageChange, tabId: number, url
   };
   const local = message.area === "localStorage";
   const values = local ? current.localStorage : planUserStateStorage(profile, origin, tabId).sessionStorage;
-  if (profile.keep && message.action !== "snapshot" && !profile.keep[message.area].includes(message.key)) return;
+  // 不在 keep 清单里的键由 keptStorage 过滤掉，不用先早退一次。
   const next = keptStorage(profile, message.area, mutateStorage(values, message));
   const entry: StoredWebStorage = {
     scope,
@@ -187,7 +187,7 @@ function mutateStorage(values: Record<string, string>, message: UserStateStorage
   return next;
 }
 
-export async function loadUserStateProfiles(): Promise<UserStateProfile[]> {
+async function loadUserStateProfiles(): Promise<UserStateProfile[]> {
   const items = await getStorageItems(chrome.storage.local, [USER_STATE_PROFILE_STORAGE_KEY, ACTIVE_USER_STATE_PROFILE_STORAGE_KEY]);
   const profiles = normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]);
   return withSingleActiveProfile(profiles, typeof items[ACTIVE_USER_STATE_PROFILE_STORAGE_KEY] === "string"
@@ -269,8 +269,8 @@ export function switchUserState(input: { action: LoginAction; profile?: string; 
     }
     await operateProfile(input.action, selected, profiles, [{ id: input.tabId, url: tab.url }]);
     const saved = (await loadUserStateProfiles()).find(item => item.id === selected.id)!;
-    result.changed.cookies = !saved.controls.cookie ? 0 : input.action === "capture"
-      ? saved.cookieJar.length : planUserStateCookies(saved, await captureUserStateCookies(saved), Date.now()).apply.length;
+    // 要写进去的 Cookie 与当前浏览器里有什么无关，不用再抓一遍。
+    result.changed.cookies = !saved.controls.cookie ? 0 : planUserStateCookies(saved, [], Date.now() / 1000).apply.length;
     const plan = planUserStateStorage(saved, new URL(tab.url).origin, input.tabId);
     result.changed.storageKeys = saved.controls.webStorage ? Object.keys(plan.localStorage).length + Object.keys(plan.sessionStorage).length : 0;
     if (input.action === "apply") { result.needsReload = true; await chrome.tabs.reload(input.tabId); }
