@@ -106,6 +106,7 @@ import { checkSlug, confirmPage, folderOf, folderOverview, listPages, movePages,
 import { keepOwnerSection } from "./work-state.ts";
 import { addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, runUser, setRunOutput, stopRequested } from "./runs.ts";
 import { latestRound, takeCodeSteering } from "./code-steer.ts";
+import { say, sayAllowed, takeSayNudge } from "./say.ts";
 import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normalizeBranchSync, queueBranchSync, syncBranchTool, takeBranchSyncSteering, type BranchSync } from "./code-round-sync.ts";
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
@@ -1276,7 +1277,7 @@ function assistantTaskScope(ctx: ToolContext, agent = "assistant") {
  */
 const LEND_DENIED = new Set([
   "lark_write", "lark_invite", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
-  "lark_send", "lark_react", "lark_card", "lark_send_file", "reply_to_asker", "meeting_suggest",
+  "lark_send", "lark_react", "lark_card", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
   "run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS,
   "stay_quiet", "report_rule_failure", "act_as", ...ROLE_TOOLS,
 ]);
@@ -1425,7 +1426,7 @@ function authorizedWork(ctx: ToolContext, id: string, edit: boolean) {
 
 def({
   name: "dispatch_work", write: true,
-  description: "并行派出 2～6 块互不依赖、能分别验收的任务。device 指定设备，默认 borrow 借后端在本机只读调查；需要对方仓库或登录时用 remote，默认只读。每块写明目标、材料和验收条件；一两步能完成或各块要互等时不用。派出后结束回合，必选块收齐会再叫你。",
+  description: "各查一个系统、仓库或材料时，并行派出 2～6 块互不依赖、能分别验收的任务。device 指定设备，默认 borrow 借后端在本机只读调查；需要对方仓库或登录时用 remote，默认只读。每块写明目标、材料和验收条件；一两步能完成或各块要互等时不用。派出后结束回合，必选块收齐会再叫你。",
   schema: z.object({ title: z.string().trim().min(1).max(160), work_id: z.string().optional(), tasks: z.array(z.object({
     title: z.string().trim().min(1).max(160), goal: z.string().trim().min(1), accept: z.string().trim().min(1),
     ...boardDestination, space: z.string().optional(), agent: z.string().optional(), execution: boardExecution.optional(), required: z.boolean().optional(), deadline_minutes: z.number().int().positive().max(525600).optional(),
@@ -1466,9 +1467,15 @@ def({
   handler: async (ctx, a) => {
     const { boardForReader, itemProgress, runProgress, progressText } = await import("./progress.ts");
     const reader = { user: ctx.userId ?? OWNER, spaces: ctx.spaces };
+    const root = a.work_id ?? a.run_id;
+    if (ctx.role === "front-desk" && root && reader.user !== OWNER && runUser(ctx.app, root) !== reader.user) throw new HttpError(404, "找不到运行");
     if (a.work_id) {
       authorizedWork(ctx, a.work_id, false);
       return JSON.stringify(boardForReader(ctx.app, a.work_id, reader));
+    }
+    if (ctx.role === "front-desk" && a.run_id) {
+      const { seesProgress, workTreeText } = await import("./live-progress.ts");
+      if (seesProgress(ctx.app, a.run_id, reader)) return workTreeText(ctx.app, a.run_id, reader) || "没有可见的进度";
     }
     return progressText(a.item_id ? itemProgress(ctx.app, a.item_id, reader) : runProgress(ctx.app, a.run_id!, reader));
   },
@@ -1508,7 +1515,7 @@ def({
 def({
   name: "run_agent",
   description:
-    "把一件事交给某个 Agent 档案去做（后台运行）。没有专门档案时 name=assistant 使用主助手角色完成这次任务，不新建档案。多步/长任务（要调查、产出、可能再交办或需要本人定夺）用 own_topic=true：omem 为这件事单独建一个工作会话（飞书里是一条新话题）。每轮 Agent 交回报告后，你会在那个工作会话里接手：决定继续交办（可以换 Agent）、向本人汇报结论，或请本人决定；只是接着交办时你的回复留在工作会话里（话题里有一张原地更新的进度卡），做完、要本人决定或卡住时才发到话题里，报告折叠在下面。交办前看对方档案（list_agents）有没有做完这件事要用的工具：没有的，那一步你自己做，或用 extra_tools 借给它这一轮，不要让它每轮回头找你代做。简单一次性的事 own_topic 保持 false：报告只交回给你，不会原样发给本人或群里；这一轮结束后（你在这一轮里用 read_run 读过完成的报告就不再）omem 会在本会话再给你一轮，由你按报告写回复。要在这一轮就用到结果，用 ask_agent 同步等它，不要 run_agent 之后反复 read_run 轮询。" +
+    "有一件能单独交付的工作时，交给合适的 Agent 档案在后台做。没有专门档案时 name=assistant 使用主助手角色完成这次任务，不新建档案。多步/长任务（要调查、产出、可能再交办或需要本人定夺）用 own_topic=true：omem 为这件事单独建一个工作会话（飞书里是一条新话题）。每轮 Agent 交回报告后，你会在那个工作会话里接手：决定继续交办（可以换 Agent）、向本人汇报结论，或请本人决定；只是接着交办时你的回复留在工作会话里（话题里有一张原地更新的进度卡），做完、要本人决定或卡住时才发到话题里，报告折叠在下面。交办前看对方档案（list_agents）有没有做完这件事要用的工具：没有的，那一步你自己做，或用 extra_tools 借给它这一轮，不要让它每轮回头找你代做。简单一次性的事 own_topic 保持 false：报告只交回给你，不会原样发给本人或群里；这一轮结束后（你在这一轮里用 read_run 读过完成的报告就不再）omem 会在本会话再给你一轮，由你按报告写回复。要在这一轮就用到结果，用 ask_agent 同步等它，不要 run_agent 之后反复 read_run 轮询。" +
     "继续一个已经在独立工作会话里进行的工作（本人补充了要求，或你看了报告认为还要再推进）：传 work_id（或 own_topic=true 且不传 name，取本会话最近一个仍在进行的工作），在原工作会话里排下一轮，同一个 Agent 接着它上一轮的会话，name 不传沿用上一轮的 Agent；不要为同一件事新开一个工作会话。上一轮它回头找你代做的（缺工具），这一轮用 extra_tools 借给它，或你先做完那一步再交办。",
   schema: z.object({
     execution: executionSchema.optional(),
@@ -2130,11 +2137,12 @@ function toolRunAudience(ctx: ToolContext) {
 
 def({
   name: "list_runs",
-  description: "查看后台运行（交办的编码、整理、评审等）的状态。",
+  description: "查看对话、前台回应及后台运行（交办的编码、整理、评审等）的状态。",
   schema: z.object({ kind: z.string().optional(), status: z.string().optional(), limit: z.number().int().optional() }),
   handler: (ctx, a) =>
     listRuns(ctx.app, { ...toolRunAudience(ctx), kind: a.kind, status: a.status, limit: a.limit ?? 20 })
-      .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.title} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(r.error, 100) : ""}`)
+      .filter(r => ctx.role !== "front-desk" || (ctx.userId ?? OWNER) === OWNER || runUser(ctx.app, r.id) === ctx.userId)
+      .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.kindLabel ? `${r.kindLabel}：` : ""}${r.title} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(r.error, 100) : ""}`)
       .join("\n") || "（无）",
 });
 
@@ -2178,7 +2186,7 @@ function runSteps(events: { type: string; data: unknown }[], status: string): st
 
 def({
   name: "read_run",
-  description: "读取一次运行的结果：总结、检查输出、评审结论、diff 摘要和子运行状态（Wiki 规划完成后还须查看各页写作状态）。按任务板报告的续页提示传 offset 读取下一段。",
+  description: "读取一次运行的当前进展或结果：总结、检查输出、评审结论、diff 摘要和子运行状态（Wiki 规划完成后还须查看各页写作状态）。按任务板报告的续页提示传 offset 读取下一段。",
   schema: z.object({ run_id: z.string({ error: "run_id 必填，填 list_runs 或 read_item 返回的运行 id" }).describe("运行的 id（r 开头）"), offset: z.number().int().nonnegative().optional().describe("任务板报告的起点，首段为 0，续页用上页给出的值") }),
   handler: async (ctx, a) => {
     const id = a.run_id.replace(/^run:/, ""), study = studyIdLabel(id);
@@ -2188,11 +2196,21 @@ def({
     const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
     if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
     const user = ctx.userId ?? OWNER;
-    if (!canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
+    if ((ctx.role === "front-desk" && user !== OWNER && runUser(ctx.app, r.id) !== user) || !canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
     if (["code", "review"].includes(r.kind) && !canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
     if (a.offset !== undefined) {
       if (!r.input.boardTaskId || typeof r.output.answer !== "string") throw new HttpError(400, "该运行没有任务板报告");
       return reportPage(r.output.answer, r.id, a.offset);
+    }
+    let live = "";
+    if (r.status === "running") {
+      const { liveProgress, workTreeText } = await import("./live-progress.ts");
+      const reader = { user, spaces: allowed };
+      const conversationId = typeof r.input.conversationId === "string" ? r.input.conversationId : undefined;
+      const progress = liveProgress(ctx.app, r, reader, conversationId);
+      const work = workTreeText(ctx.app, r.id, reader);
+      live = [progress, work && `派出的工作：\n${truncate(work, 2400)}`].filter(Boolean).join("\n\n");
+      if (ctx.role === "front-desk") return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n${live}`;
     }
     const children = listRuns(ctx.app, { ...toolRunAudience(ctx), parentId: r.id, limit: 200 }).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
     const childText = children.length ? `\n子运行：\n${children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
@@ -2217,7 +2235,47 @@ def({
       const rows = reviews.filter((x) => x.round === round).flatMap((x) => x.findings.map((f) => `- #${f.id} [${SEVERITY_LABEL[f.severity]} · ${x.check_name}] ${f.title}${f.file_path ? ` — ${f.file_path}${f.line ? `:${f.line}` : ""}` : ""}${f.state !== "open" ? ` · 负责人：${f.state}` : ""}${f.decision ? ` · 本人：${DECISION_LABEL[f.decision]}${f.decision_note ? `（${f.decision_note}）` : ""}` : ""}`));
       if (rows.length) findingText = `第 ${round} 轮评审的问题（continue_code_run 的 fix 用这些编号）：\n${rows.join("\n")}\n`;
     }
-    return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${runSteps(events, r.status)}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+    return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${runSteps(events, r.status)}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+  },
+});
+
+def({
+  name: "pass_to_turn", write: true,
+  description: "把和手头工作有关的消息交给工作轮。多个工作轮时填快照的 run_id。只转交一次。",
+  schema: z.object({ run_id: z.string().optional() }),
+  handler: async (ctx, a) => {
+    const { frontToolRun, passToTurn } = await import("./front-desk.ts");
+    return passToTurn(ctx.app, frontToolRun(ctx), a.run_id);
+  },
+});
+
+def({
+  name: "stop_turn", write: true,
+  description: "只在明确要求停止时用。多个工作轮时填快照的 run_id。只停该轮，不停已派出的任务。",
+  schema: z.object({ reason: z.string().trim().min(1).max(300), run_id: z.string().optional() }),
+  handler: async (ctx, a) => {
+    const { frontToolRun, stopWorkingTurn } = await import("./front-desk.ts");
+    return stopWorkingTurn(ctx.app, frontToolRun(ctx), a.reason, a.run_id);
+  },
+});
+
+def({
+  name: "start_separate", write: true,
+  description: "另一件事而且不能当场答：用一句标题另开会话（飞书另开话题）并行做。成功后宿主会发指路消息，直接结束。",
+  schema: z.object({ title: z.string().trim().min(1).max(100) }),
+  handler: async (ctx, a) => {
+    const { frontToolRun } = await import("./front-desk.ts");
+    return (await import("./front-separate.ts")).startSeparate(ctx.app, frontToolRun(ctx), a.title);
+  },
+});
+
+def({
+  name: "hand_to_assistant", write: true,
+  description: "这条消息和规则无关，且本会话没有对话轮在运行：让主助手在这里答。转交后直接结束。",
+  schema: z.object({}),
+  handler: async (ctx) => {
+    const { frontToolRun, handToAssistant } = await import("./front-desk.ts");
+    return handToAssistant(ctx.app, frontToolRun(ctx));
   },
 });
 
@@ -4847,6 +4905,14 @@ def({
     lapseAsk(ctx.app, ask.id, reason);
     return `已撤回提问 ${ask.id}。`;
   },
+});
+
+def({
+  name: "say",
+  write: true,
+  description: "对话中先回一句再接着做：预计要查很久、查到阶段结论或被问进度时用。用一两句写已知事实、接下来查什么；不写客套话。最后的回答不重复原话。",
+  schema: z.object({ text: z.string().trim().min(1).max(1500).describe("中途消息（Markdown）") }),
+  handler: (ctx, a) => say(ctx, a.text),
 });
 
 def({
@@ -8309,7 +8375,7 @@ export const toolAlwaysApproves = (name: string) => alwaysApprove.has(name);
 // ------------------------------------------------------------------ registry
 
 export function toolList(filter?: Set<string> | null) {
-  return tools.filter((t) => !filter || (filter.has(t.name) && (!WORK_BOARD_TOOLS.includes(t.name) || filter.has("run_agent"))));
+  return tools.filter((t) => !filter || (filter.has(t.name) && (t.name === "work_status" || !WORK_BOARD_TOOLS.includes(t.name) || filter.has("run_agent"))));
 }
 
 /** Leave out the tools that are not for this person now (Tool.available). */
@@ -8484,7 +8550,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,
     deniedCapability: scope.deniedCapability, isError: true,
   };
-  if ((ctx.tools && (!ctx.tools.has(name) || (WORK_BOARD_TOOLS.includes(name) && !ctx.tools.has("run_agent"))))
+  if ((ctx.tools && (!ctx.tools.has(name) || (name !== "work_status" && WORK_BOARD_TOOLS.includes(name) && !ctx.tools.has("run_agent"))))
       || (tool.available && !tool.available(ctx.app, ctx.userId ?? OWNER))) {
     return { text: `工具 ${name} 不可用：本次运行未开放，请勿重试。`, isError: true };
   }
@@ -8520,7 +8586,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const acting = ruleLarkMember(ctx);
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
   if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId ?? OWNER;
-  if (ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) return { text: recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
+  if ((ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) || (ctx.view && name === "say"))
+    return { text: recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
   // An evaluation arm: library reads are done live as of the question's time; everything else is
   // answered from the case's recording, or told there was no such data then. Nothing outside is asked.
   if (ctx.view?.tape && !LIVE_TOOLS.has(name)) return ctx.view.tape.tool(name, parsed.data);
@@ -8659,7 +8726,10 @@ async function steering(ctx: ToolContext) {
   if (!ctx.runId) return "";
   try {
     // …and what the owner said in a background run's scope meanwhile (awareness.ts), each message once.
-    return branchSyncSteering(ctx) + ((await import("./steer.ts")).takeSteering(ctx.app, ctx.runId) ?? takeCodeSteering(ctx.app, ctx.runId) ?? "") + (ctx.shadow || ctx.view ? "" : ownerNews(ctx.app, ctx.runId));
+    const hasSay = sayAllowed(ctx);
+    const words = (await import("./steer.ts")).takeSteering(ctx.app, ctx.runId, hasSay) ?? takeCodeSteering(ctx.app, ctx.runId) ?? "";
+    const news = ctx.shadow || ctx.view ? "" : ownerNews(ctx.app, ctx.runId);
+    return branchSyncSteering(ctx) + words + news + (hasSay ? takeSayNudge(ctx.app, ctx.runId) : "");
   } catch (e) {
     console.warn("[omem] 补充消息没能交给正在进行的一轮：", (e as Error).message);
     return "";
