@@ -42,7 +42,7 @@ type RoleState = { name: string; description: string; customized: boolean; sourc
 type RoleRow = Pick<RoleState, "name" | "description"> & Partial<Pick<RoleState, "customized" | "sourceChanged">> & { group?: string };
 /** `canEdit` / `canDelete`: what the reader may do with it (`GET /api/agents`, `GET /api/skills`); older servers send neither. */
 type Editable = { canEdit?: boolean; canDelete?: boolean };
-type Skill = Editable & { replay?: SkillReplay; name: string; description: string; status: "active" | "draft"; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark };
+type Skill = Editable & { replay?: SkillReplay; name: string; description: string; status: "active" | "draft"; group?: string | null; purpose?: string; enabled?: boolean; mark?: SkillMark; builtin?: { files: string[] } };
 type SkillGroup = { id: string; title: string; enabled: boolean; count: number; enabledCount: number };
 type Options = { unavailableBackends: UnavailableBackend[]; backends: { id: string; name: string; installed: boolean; transport?: string; model?: string; effort?: string; pluginBackend?: PluginBackend }[]; defaultBackend: string; globalDefaultBackend: string; tools: { name: string; description: string; write: boolean; roleOnly?: boolean }[]; toolGroups: { id: string; label: string; tools: string[] }[]; defaultTools: string[] };
 type SpecDetail = Omit<Spec, "skills"> & ProfileDetail;
@@ -511,6 +511,18 @@ async function pauseSkill() {
     await openSkillFile("SKILL.md");
   } catch (e) { toast((e as Error).message, "error"); }
 }
+/** A built-in skill someone changed: omem's version over it (the old text stays in the library's Git). */
+async function resetBuiltin() {
+  const s = currentSkill.value;
+  if (!s?.builtin || !(await confirmDialog(`把 ${s.name} 换成内置新版？`, { message: `${s.builtin.files.join("、")} 会换成 omem 自带的版本，现在的内容留在知识库 Git 历史里；只有这份技能里有的文件保留。之后它跟着 omem 更新。`, okText: "换成内置新版", danger: true }))) return;
+  try {
+    await post(`/api/skills/${encodeURIComponent(s.name)}/builtin-reset`, {});
+    dirty.value = false;
+    await loadLists();
+    await loadSkill();
+    toast("已换成内置新版", "ok");
+  } catch (e) { toast((e as Error).message, "error"); }
+}
 async function removeSkill() {
   if (!skillName.value || !(await confirmDialog(`删除技能 ${skillName.value}？`, { message: "文件的历史仍保留在知识库 Git 中；挂载它的档案会显示为已不存在。", okText: "删除", danger: true }))) return;
   await del(`/api/skills/${encodeURIComponent(skillName.value)}`);
@@ -622,7 +634,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <div class="group row"><span>找到 {{ skillHits.length }} 个技能</span><span class="spacer" /><button class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <button v-for="x in skillHits.slice(0, SKILL_HITS)" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的新版不一样：${x.builtin.files.join('、')}；omem 更新时不覆盖这些文件`">内置·已改过</span></div>
               <div v-if="x.groupTitle" class="muted small ellipsis">{{ x.groupTitle }}{{ x.purpose ? ` · ${x.purpose}` : "" }}</div>
               <div class="muted small clamp">{{ x.description }}</div>
             </div>
@@ -638,7 +650,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           </template>
           <button v-for="x in looseSkills" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span></div>
+              <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的新版不一样：${x.builtin.files.join('、')}；omem 更新时不覆盖这些文件`">内置·已改过</span></div>
               <div class="muted small clamp">{{ x.description }}</div>
               <div v-if="x.replay" class="muted small">复盘 {{ x.replay.wins }} 胜 {{ x.replay.losses }} 负<span v-if="x.replay.adopted"> · 回放后采纳</span></div>
             </div>
@@ -871,6 +883,10 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
         <p v-if="currentSkill?.mark" class="skill-mark muted small">
           <span :title="fmtTime(currentSkill.mark.at)">{{ markText(currentSkill.mark, relTime(currentSkill.mark.at)) }}</span>
           <a :href="`#/ui/${currentSkill.mark.askId}`">{{ currentSkill.mark.daysLeft === null ? "看改了什么" : "看改了什么、撤回" }}</a>
+        </p>
+        <p v-if="currentSkill?.builtin?.files.length" class="skill-mark muted small">
+          <span>内置技能。{{ currentSkill.builtin.files.join("、") }} 和 omem 自带的新版不一样，omem 更新时不覆盖它们；最近的改动里看是谁改的</span>
+          <button v-if="currentSkill.canEdit !== false" class="btn ghost sm" @click="resetBuiltin">换成内置新版</button>
         </p>
         <div class="skill-workspace">
           <nav class="file-tree" aria-label="技能文件目录">

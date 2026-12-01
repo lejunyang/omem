@@ -16,6 +16,15 @@ updated: 2026-12-01
 - **位置**：`src/agents/types.ts`、`src/agents/acp.ts`、`src/agents/cli.ts`、`src/agents/tools.ts`、`roles/_common.md`、`skills/omem/references/owner.md`。
 - **测试**：`test/agent-work.test.ts` 加“附按钮和加载工具不切开回答”一例，覆盖四种后端标题，真正的工具调用仍然切段。
 
+## 内置技能按文件跟新版；改过的在技能页标出来（2026-12-01）
+
+- **现象**：`desktop-control` 的 SKILL.md 被助手改过一次，之后开发时把仓库新版同步进数据目录走的是编辑接口（记成 `user: edit skill`），“助手改过”的标记也被冲掉。播种按整个技能判断，从此连没人动过的 `scripts/browser.mjs` 也停在旧版，页面上看不出来；旧脚本在成员沙箱里直接起 Chrome，没有请求守卫。
+- **改动**：
+  - `seedBuiltinSkills` 先按原来的规则整份更新；不行时逐个文件看：库里的文件是 omem 的（数据目录 Git 里 omem 提交过这一版，或等于仓库历史里发过的某一版，`packagedVersions` 读 omem 自己的 Git 检出，npm 安装没有这份历史）就换成新版，改过的不动；新版新加的文件补上，库里删掉过的不补。提交说明写 `名字（文件）`，只提交自己写的路径，没提交的手改不会被记成 omem 的。
+  - `GET /api/skills` 给内置技能带 `builtin.files`（和新版不一样、会留着的文件）；技能页列表和分组树标“内置·已改过”，详情写明哪几个文件，`POST /api/skills/:name/builtin-reset` “换成内置新版”（只有库里有的文件保留）。
+- **位置**：`src/agents/specs.ts`、`src/server/http.ts`、`src/auth/routes.ts`、`web/src/views/Agents.vue`、`web/src/components/SkillTree.vue`、`AGENTS.md`、`site/features/agents.md`。
+- **测试**：`test/desktop-control.test.ts` 加“按文件跟新版……”一例（仓库是浅克隆时跳过）。
+
 ## 成员的写操作没权限时可请本人逐条批准；沙箱里的浏览器改走执行器（2026-12-01）
 
 - **现象**：成员要执行一条生产写操作（接口测试调用），他自己的账号没权限，助手只能让他去申请权限，申请又交不了单接口条件，转去用浏览器代办，又报“请求守卫服务不可用”。那次调用的命令退出码是 0、输出写着权限检查没过，宿主当成了成功。
