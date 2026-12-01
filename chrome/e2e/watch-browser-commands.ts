@@ -12,6 +12,7 @@ type Row = Registration & { ruleId: string; paused: boolean; state: string; last
 
 export interface WatchScenario {
   task: WatchTask;
+  registration: Registration;
   tabList: WatchTask[];
   highlighted: boolean;
   unchangedReports: number;
@@ -20,6 +21,7 @@ export interface WatchScenario {
   background: { visits: number; tabsLeft: number };
   skipped: { outcome: string | undefined; visits: number };
   afterRestart: WatchTask;
+  afterSecretChange: WatchTask;
   missingCounts: number[];
   checksAfterInvalid: number;
   deleted: boolean;
@@ -34,7 +36,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 async function startFixture() {
   const fixture = await readFile(new URL("watch-fixture.html", import.meta.url));
-  let text: string | null = "通过 10:01";
+  let text: string | null = "通过 token=fixture-old 10:01";
   let visits = 0;
   const rows = new Map<string, Row>();
   const changes: WireChange[] = [];
@@ -181,6 +183,7 @@ const runWatchScenario: BrowserCommand<[], WatchScenario> = async (commandContex
       if (!("task" in created)) throw new Error("创建未返回任务");
       const task = created.task;
       const id = task.id;
+      const registration: Registration = { ...fixture.rows.get(id)! };
       const check = async () => {
         const result = await send(ext, { type: "omem-watch:check", id });
         if (!("task" in result)) throw new Error("检查未返回任务");
@@ -190,18 +193,18 @@ const runWatchScenario: BrowserCommand<[], WatchScenario> = async (commandContex
       const tabList = "tasks" in list ? list.tasks : [];
       const highlighted = "highlighted" in await send(ext, { type: "omem-watch:highlight", id, tabId });
 
-      await fixture.setText("通过 10:45");
+      await fixture.setText("通过 token=fixture-old 10:45");
       await page.reload();
       await page.locator("#status").waitFor();
       await check();
       const unchangedReports = fixture.changes.length;
-      await fixture.setText("失败 3 分钟前");
+      await fixture.setText("失败 token=fixture-old 3 分钟前");
       await page.reload();
       await page.locator("#status").waitFor();
       await check();
 
       await page.close();
-      await fixture.setText("复核中");
+      await fixture.setText("复核中 token=fixture-old");
       const beforeBackground = fixture.visits();
       await check();
       const tabsLeft = await ext.evaluate(async (url) => (await chrome.tabs.query({})).filter((tab) => tab.url?.startsWith(url)).length, url);
@@ -214,11 +217,17 @@ const runWatchScenario: BrowserCommand<[], WatchScenario> = async (commandContex
       await page.goto(url);
       await page.locator("#status").waitFor();
       let afterRestart: WatchTask | undefined;
-      await fixture.setText("已恢复");
+      await fixture.setText("已恢复 token=fixture-old");
       await page.reload();
       await page.locator("#status").waitFor();
       await restartWorker(context, ext, worker.url(), async () => { afterRestart = (await check()).task; });
       if (!afterRestart) throw new Error("worker 恢复后未返回任务");
+
+      // 只有密钥值变化：网络旧新文字相同，本地原文指纹仍须触发一次上报。
+      await fixture.setText("已恢复 token=fixture-new");
+      await page.reload();
+      await page.locator("#status").waitFor();
+      const afterSecretChange = (await check()).task;
 
       await fixture.setText(null);
       await page.reload();
@@ -227,8 +236,8 @@ const runWatchScenario: BrowserCommand<[], WatchScenario> = async (commandContex
       if (invalid.outcome !== "invalid") throw new Error("任务应保持失效");
       const deleted = "id" in await send(ext, { type: "omem-watch:delete", id }) && fixture.rows.size === 0;
       const alarmPeriod = await ext.evaluate(async () => (await chrome.alarms.get("omem.watch.minute"))?.periodInMinutes);
-      return { task, tabList, highlighted, unchangedReports, changes: fixture.changes, checks: fixture.checks, background,
-        skipped, afterRestart, missingCounts, checksAfterInvalid: fixture.checks.length, deleted, alarmPeriod };
+      return { task, registration, tabList, highlighted, unchangedReports, changes: fixture.changes, checks: fixture.checks, background,
+        skipped, afterRestart, afterSecretChange, missingCounts, checksAfterInvalid: fixture.checks.length, deleted, alarmPeriod };
     } finally {
       await ext.evaluate(async ({ keys, before }) => {
         await chrome.storage.local.remove(keys);

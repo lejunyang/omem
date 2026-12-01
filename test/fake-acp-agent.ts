@@ -49,8 +49,10 @@ process.stdin.on("end", () => input.end());
 const echo = process.env.FAKE_MODE === "echo";
 const turns = new Map<string, number>();
 const resumed = new Set<string>();
-// FAKE_MODE=thread: no tools, answer with what the host sent (for session/thread tests).
+// FAKE_MODE=thread: echo the host's prompt; FAKE_THREAD_SAY adds an interim tool call before the answer.
 const threadMode = process.env.FAKE_MODE === "thread";
+const frontGate = process.env.FAKE_FRONT_GATE;
+const gateWithoutSteering = new Set<string>();
 const delay = Number(process.env.FAKE_DELAY ?? 0);
 /** Prompts this process got in FAKE_MODE=gap. */
 let gapPrompts = 0;
@@ -152,8 +154,9 @@ new AgentSideConnection(
       if (method === "_session/steering") {
         if (!process.env.FAKE_STEER) throw Object.assign(new Error("Method not found"), { code: -32601 });
         const id = String(params.sessionId);
-        if (!inTurn.has(id)) return { outcome: "promptRequired" };
+        if (!inTurn.has(id) || gateWithoutSteering.has(id)) return { outcome: "promptRequired" };
         const text = ((params.prompt as { text?: string }[]) ?? []).map((b) => b.text ?? "").join("");
+        if (process.env.FAKE_STEER_LOG) appendFileSync(process.env.FAKE_STEER_LOG, JSON.stringify(text) + "\n");
         steeredIn.set(id, [...(steeredIn.get(id) ?? []), ...[...text.matchAll(/本人（[^）]*）：([^\n]*)/g)].map((m) => m[1])]);
         return { outcome: "injected" };
       }
@@ -1200,14 +1203,81 @@ ${JSON.stringify({ check, tools })}`);
         return { stopReason: "end_turn" };
       }
       if (threadMode) {
+        const front = frontGate && prompt.includes("# 这次的新消息");
+        if (front) {
+          const words = prompt.slice(prompt.lastIndexOf("# 这次的新消息"));
+          const script = /@front-(pass|stop|empty|fail|read|work|split|hand)/.exec(words)?.[1];
+          if (script === "fail") throw Error("假前台启动失败");
+          if (script && script !== "empty") {
+            const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+            const client = new Client({ name: "fake-front", version: "1" });
+            await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+            try {
+              const id = /正在处理的(?:对话轮|规则运行)（([^）]+)）/.exec(prompt)?.[1];
+              const target = /@target (\w+)/.exec(words)?.[1];
+              const name = { pass: "pass_to_turn", stop: "stop_turn", read: "read_run", work: "work_status", split: "start_separate", hand: "hand_to_assistant" }[script as "pass" | "stop" | "read" | "work" | "split" | "hand"];
+              const args = script === "pass" ? { run_id: target } : script === "stop" ? { reason: "发送人明确要求停止", run_id: target }
+                : script === "split" ? { title: "核对账单" } : script === "hand" ? {} : { run_id: id };
+              const tools = (await client.listTools()).tools.map(t => t.name);
+              const call = async () => {
+                const res = await client.callTool({ name, arguments: args });
+                return (res.isError ? "拒绝：" : "") + (res.content as { text?: string }[]).map(c => c.text ?? "").join("");
+              };
+              const answer = await call();
+              if (script === "pass") await call();
+              if (process.env.FAKE_TOOL_LOG) appendFileSync(process.env.FAKE_TOOL_LOG, JSON.stringify({ name, answer, tools }) + "\n");
+              await say(answer);
+            } finally { await client.close(); }
+          } else if (!script) await say("已经核对退款记录，正在复查差异。");
+          return { stopReason: "end_turn" };
+        }
         const n = (turns.get(p.sessionId) ?? 0) + 1;
         turns.set(p.sessionId, n);
         inTurn.add(p.sessionId);
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        inTurn.delete(p.sessionId);
-        const steered = steeredIn.get(p.sessionId) ?? [];
-        steeredIn.delete(p.sessionId);
+        const interim = process.env.FAKE_THREAD_SAY;
+        if (interim && n === 1) {
+          const server = sessions.get(p.sessionId)![0] as Extract<McpServer, { command: string }>;
+          const client = new Client({ name: "fake", version: "1" });
+          await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
+          try {
+            const result = await client.callTool({ name: "say", arguments: { text: interim } });
+            if (result.isError) throw new Error(JSON.stringify(result.content));
+          } finally { await client.close(); }
+          const sayGate = process.env.FAKE_THREAD_GATE;
+          while (sayGate && !existsSync(sayGate)) await new Promise((r) => setTimeout(r, 25));
+        }
         const part = prompt.slice(prompt.lastIndexOf("# 本人新消息"));
+        const gate = frontGate && /@hold ([a-z-]+)/.exec(part)?.[1];
+        const viaTool: string[] = [];
+        try {
+          if (frontGate && gate) {
+            if (gate.startsWith("next-")) gateWithoutSteering.add(p.sessionId);
+            const path = join(frontGate, gate);
+            appendFileSync(path + ".ready", "");
+            const until = Date.now() + 20_000;
+            while (!existsSync(path + ".go")) {
+              if (Date.now() >= until) throw Error("测试未放行工作轮");
+              await new Promise(r => setTimeout(r, 15));
+            }
+            if (gate === "next-tool") {
+              const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+              const client = new Client({ name: "fake-steer-tool", version: "1" });
+              await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+              try {
+                const result = await client.callTool({ name: "search", arguments: { query: "项目 A" } });
+                const resultText = (result.content as { text?: string }[]).map(c => c.text ?? "").join("\n");
+                viaTool.push(...[...resultText.matchAll(/本人（[^）]*）：([^\n]*)/g)].map(m => m[1]));
+              } finally { await client.close(); }
+            }
+          }
+          if (frontGate && /@ask-fail/.test(part)) throw Error("假工作轮失败");
+          if (delay) await new Promise((r) => setTimeout(r, delay));
+        } finally {
+          inTurn.delete(p.sessionId);
+          gateWithoutSteering.delete(p.sessionId);
+        }
+        const steered = [...(steeredIn.get(p.sessionId) ?? []), ...viaTool];
+        steeredIn.delete(p.sessionId);
         const msgs = [...part.matchAll(/本人（[^）]*）：([^\n]*)/g)].map((m) => m[1]);
         const role = /# 角色：([^\n]*)/.exec(prompt)?.[1] ?? "";
         const text = JSON.stringify({ session: p.sessionId, turn: n, resumed: resumed.has(p.sessionId), cold: prompt.includes("# 会话背景"), msgs, role, summary: /## 本会话到目前为止的摘要\n\n([^\n]*)/.exec(prompt)?.[1] ?? null, context: prompt.includes("的上下文，"), memories: [...part.matchAll(/- mem:(\w+)/g)].map((m) => m[1]), woken: prompt.includes("# 唤醒\n"), ...(steered.length ? { steered } : {}), ...(legacy || configMode ? state : {}) });

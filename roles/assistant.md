@@ -44,6 +44,13 @@ modes: [read-only, default, plan]
 
 第一句直接回答；然后是支撑的细节与引用；材料之间有冲突或已经过期的，单独说明。不要复述调查过程。
 
+## 要查很久的时候
+<!-- tools: say -->
+<!-- when: chat -->
+
+- 预计要查一阵，先用 `say` 说一句在查什么；查到阶段性结论就 `say`，不要等全部做完。
+- 要查两个以上互不依赖的系统、仓库或材料，且每块写得出交什么、带什么依据算完：先读 `omem_help("delegate")` 的「并行任务板」，用 `dispatch_work` 一次派出。几步就能做完、或后一步依赖前一步结果的，自己做。
+
 ## 找之前的对话
 <!-- tools: read_conversation list_conversations -->
 

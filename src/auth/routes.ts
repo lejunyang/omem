@@ -71,6 +71,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/credentials/:kind/sharing": "self",
   "DELETE /api/credentials/:kind": "self",
   "GET /api/me": "self",
+  "GET /api/me/sessions/settings": "self",
+  "PUT /api/me/sessions/settings": "self",
   // Each person's own AI accounts (docs/v2/agent-accounts.md): the handlers act on the caller's own only.
   "GET /api/me/agent-accounts": "self",
   "PUT /api/me/agent-accounts/settings": "self",
@@ -149,6 +151,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/spaces/:id/sites": "owner",
   "DELETE /api/spaces/:id/sites": "owner",
   "POST /api/mocks/assist": cap("ask.send", "global"),
+  "GET /api/mocks/:id/conversation": cap("ask.send", "global"),
+  "GET /api/mocks/conversation": cap("ask.send", "global"),
   "GET /api/mocks": "self",
   "GET /api/mocks/:id": s("space.read", "mock:p.id"),
   "POST /api/mocks": cap("sources.edit", "b.space"),

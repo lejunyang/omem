@@ -7,7 +7,7 @@ import "./agents/jobs.ts";
 import { ask, scheduleIngest, scheduleSpaceSync, type PageBrief } from "./agents/jobs.ts";
 import { createMcpServer } from "./agents/mcp-server.ts";
 import { listAgentProfiles } from "./agents/runner.ts";
-import { createRun, getRun, waitForRun, type Run } from "./agents/runs.ts";
+import { createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
 import { callTool, contextToolNames, mcpTools, toolSchemas } from "./agents/tools.ts";
 import { toolArgs } from "./agents/tool-cli.ts";
 import { ROLE_TOOLS } from "./agents/tool-help.ts";
@@ -85,7 +85,7 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean } = {}) {
+async function runJob(make: (app: App) => Run | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
@@ -98,7 +98,8 @@ async function runJob(make: (app: App) => Run | { runId: string | null; reply?: 
   }
   const runId = ("runId" in created ? created.runId : created.id)!;
   const state = { last: "" };
-  const stream = opts.stream !== false;
+  const front = opts.answer && getRun(app, runId).kind === "front";
+  const stream = opts.stream !== false && !front;
   let abortSse: AbortController | undefined;
   if (remote) {
     abortSse = new AbortController();
@@ -128,10 +129,12 @@ async function runJob(make: (app: App) => Run | { runId: string | null; reply?: 
     app.events.on("event", (e: AppEvent) => {
       if (e.type === "run-event" && e.runId === runId) printEvent(e.event as never, stream, state);
     });
+  let awaiting = runId;
   process.on("SIGINT", () => {
-    import("./agents/runs.ts").then((m) => m.cancelRun(app, runId));
+    import("./agents/runs.ts").then((m) => m.cancelRun(app, awaiting));
   });
-  const r = await waitForRun(app, runId);
+  const r = opts.answer ? await waitForAnswerRun(app, runId, id => { awaiting = id; }) : await waitForRun(app, runId);
+  if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);
   if (opts.children) {
     const { listRuns } = await import("./agents/runs.ts");
     for (const child of listRuns(app, { parentId: runId, limit: 200 }).reverse()) {
@@ -1060,7 +1063,7 @@ program
   .option("-s, --space <id>", "空间", "personal")
   .option("-c, --conversation <id>", "延续对话")
   .action(async (question: string[], o) => {
-    await runJob((app) => ask(app, { text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }));
+    await runJob((app) => ask(app, { text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }), { answer: true });
   });
 
 const plugin = program.command("plugin").description("插件：打成场景包、列出、安装（本地目录、npm 包或 GitHub tag，源码先确认再构建）、链接开发目录、更新、删除、启用和停用（docs/v2/plugins.md）");

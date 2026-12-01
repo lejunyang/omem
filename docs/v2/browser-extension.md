@@ -145,7 +145,7 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 | POST judge | `{browserId,taskId?,runId?,presence,method,url,body?,bodyTruncated?,redactedBodyPaths?,requestId?,contentType?,page?:{url,title?},progress?,askId?,skill?}` | `{decision,reason,message?,askId?,rule?,skill?}`。任务引起的请求始终带领取时的 taskId 和 runId。act 另带 `progress:{stoppedAt,steps:[{id,ok,data?}]}`；replay 必须带下文的 progress（含 actionDone 和 text），供助手看到挂起位置和已完成步骤。skill 只作诊断，判定不采信。body 是遮盖后最多 65536 字符的文本；有截断须标明。redactedBodyPaths 列出被遮盖的 JSON 字段，规则读到这些路径、其子路径或包含遮盖字段的父对象时转为单次审批；普通键用点号，含点号、括号、空格或引号的字面键用 JSON 引号下标，如 `$.items[0]["amount.secret"]`。宿主与字段读取共用识别引号的分段，`.0` 与 `[0]` 等价；上报标记先匹配正文中的完整路径，再尝试旧别名；歧义旧别名的全部候选保留未知，无法还原时将整个正文标为未知。reason 为 rule、presence、approval 或 default。 |
 | GET pending | `?browser=<id>` | `{pending:[{method,host,path,askId,runId,rule?,body?,reason?,remember:boolean}]}`。订阅 `GET /api/events` 的 ask 事件后刷新；侧栏打开或重连时也重新读取。 |
 | POST /api/asks/:id/answer | `{approved:false}` 拒绝；`{approved:true,choice:0}` 批一次；卡片提供“以后不再审批”时 choice 为 1 | 和飞书卡片共用一次回答。审批人由规则指定，本人侧栏只回答归本人的卡片。 |
-| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId,url,title}` | 本轮默认使用这个浏览器和 tabId。省略 url 时，宿主先发 tabs 查当前地址，再按当前 origin 派发；页面关闭或移出名单时提示重新选页。 |
+| POST /api/clips | 原来的 ask 正文可带 `browser:{id,tabId?,url,title}`；选择发送的 `pageUrl`、记录的来源地址和浏览器上下文地址先经 `redactUrl`，保留路径和业务参数，元素内容不变 | 本轮默认使用这个浏览器；带 tabId 时默认选该标签页，省略时先用 `browser_tabs` 选择。页面关闭或移出名单时提示重新选页。 |
 
 HTTP 请求体和工具参数规则的保存校验都接受点号字段、数字下标和 JSON 双引号下标。引号内的转义必须符合 JSON 字符串语法。
 
@@ -383,7 +383,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 - **任务**：扩展生成 id，从所选元素读取初始基线。先登记 omem，再把任务写入 `omem.watch.tasks`。默认间隔 20 分钟，最短 5 分钟。浏览器最多存 20 条；omem 每人最多存 50 条。
 - **检查**：一个 `chrome.alarms` 闹钟每分钟挑最多三项。已开的页面直接读取；关页后按 `whenClosed` 跳过或后台打开。后台同时只开一页，最多等 15 秒，读完关闭。
-- **比对**：复用「这一页」的规范化地址，并沿用「选择」的 CSS、角色、名字和所在标题定位。合并空白、去掉时间片段，对全文算 SHA-256；送出的旧文字和新文字各限 8000 字符。相同检查状态每项至多 30 分钟一次心跳，状态变化立即上报。
+- **比对**：复用「这一页」的规范化地址，并沿用「选择」的 CSS、角色、名字和所在标题定位。合并空白、去掉时间片段，对原文全文算 SHA-256；登记基线、送出的旧文字和新文字先经共享 `page-redaction.ts` 的页面文字规则遮盖，再用 `clipWatchText` 截到 8000 字符，截断不拆开 UTF-16 代理对。本地原文、指纹和条件判断保持原样，只有密钥值变化时也能检测到。相同检查状态每项至多 30 分钟一次心跳，状态变化立即上报。
 - **定位失效**：连续三次定位不到由扩展上报 `invalid`，停止检查。跳过和没权限不计次数，跨主机跳转计一次并提示可能需要登录。
 - **离线和对账**：变化先写本地，断线期间每项保留最新一条待发变化。连接恢复后，每轮尝试补发当前连接的待发报告，补发不占读页名额，暂停和失效的任务也会补发。启动和切换连接时用 GET 对账。已登记却被 omem 删除的本地任务一并删除；从未登记的旧本地任务补建。
 
@@ -409,7 +409,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `label` / `condition` | 非空；标签最多 160 字符，条件最多 500 字符 |
 | `locator` | `css` 必填，最多 2000 字符；`role`、`name`、`heading` 可选，各最多 300 字符 |
 | `intervalMinutes` / `whenClosed` | 整数 5–1440；`open_background` 或 `skip` |
-| `baselineText` / `oldText` / `newText` | 各最多 8000 字符，允许空文本 |
+| `baselineText` / `oldText` / `newText` | 发往 omem 的文本按页面规则遮盖 URL 密钥查询、Bearer 和敏感键值，再截到各最多 8000 字符，允许空文本。长度按 UTF-16 单位计，本地比对仍用原文指纹 |
 | 列表中的任务 | 上述登记字段，另有 `state`、`lastCheckedAt`、`lastChangedAt`、`ruleId`、`paused`、`lastResult`；`space` 是实际空间 id；`baselineText` 仅前 200 字符，时间未发生为 `null` |
 
 `lastResult` 是最近一次变化的处理结果。刚登记或新变化仍在处理中时为 `null`，结果出来后按下表读取。
@@ -531,7 +531,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
       { "type": "skill", "name": "refund-guide", "description": "查询订单并核对退款状态。" }
     ] },
     { "id": "watches", "total": 1, "items": [
-      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
+      { "type": "watch", "id": "watch-1", "title": "订单状态", "label": "订单状态", "url": "https://shop.example.com/orders", "locator": { "css": "#orders", "role": "table", "name": "订单", "heading": "订单列表" }, "condition": "出现失败的行就叫我", "intervalMinutes": 20, "state": "ok", "paused": false, "lastChangedAt": "2026-11-29T12:00:00.000Z", "spaceId": "project-a", "ruleId": "rule-example" }
     ] }
   ]
 }
@@ -551,6 +551,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | --- | --- |
 | `id` / `ruleId` | 盯住任务 id / 关联规则 id；操作任务用 `id` |
 | `url` | 登记地址，密钥值已经遮盖；别的浏览器建的任务也返回 |
+| `locator` | 原样返回登记的 `{css,role?,name?,heading?}`；`css` 最多 2000 字符，其余各最多 300 字符，限长沿用第五节登记校验 |
 | `condition` / `intervalMinutes` | 本人写的条件（最多 500 字符）/ 检查间隔分钟数（5–1440） |
 | `title` / `label` | 任务标签，最多 160 字符 |
 | `state` / `paused` | 关联规则启停后的状态 / 是否暂停检查，含义同第五节 |
@@ -635,14 +636,21 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | `GET /api/browser/site?url=<编码后的页面地址>` | 返回 `{matches}`。每项含 space、repo、host、source，可带 pathPrefix 和 environment。repo 可为 null。先查 settings，无匹配时查 mock。主机越具体越优先，同级取最长匹配路径。并列候选一并返回，未知地址返回空数组。 |
 | `GET /api/spaces/:id`、`PATCH /api/spaces/:id` | 从 `settings.sites` 读取绑定。每项含 host，可带 pathPrefix、environment（dev、staging、prod）及 repo（仓库空间 id）。本人 PATCH `{settings:{sites:[…]}}` 替换整个站点数组，其他设置沿用原值。 |
 | `POST /api/spaces/:id/sites`、`DELETE /api/spaces/:id/sites?host=…&pathPrefix=…` | 本人添加或移除一个绑定，返回该空间的站点数组。 |
-| `POST /api/mocks/assist` | 传 `{setId?,space?,fresh?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId}`。`fresh:true` 新建这个人对这个集的当前对话，之后不带 fresh 的请求续接新的；旧对话保留。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
+| `POST /api/mocks/assist` | 传 `{setId?,space?,fresh?,browser?,pageUrl,pageTitle?,sceneId?,text,samples,clues?}`，返回 `{conversationId,runId,browserIgnored?}`。`fresh:true` 新建这个人对这个集的当前对话，之后不带 fresh 的请求续接新的；旧对话保留。需要 `ask.send` 和个人空间的 `sources.edit`。指定或识别出目标空间后，也需要该空间的 `sources.edit`。 |
+| `GET /api/mocks/:id/conversation` | 当前用户在这个集上的进行中对话，返回 `{conversationId,messages,proposals}`；没有时为 `{conversationId:null,messages:[],proposals:[]}`。权限与 assist 同档 `ask.send`，另校验集的 `space.read` 和对话的用户、个人空间。 |
+| `GET /api/mocks/conversation?conversationId=…` | 本地集没有 omem id 时，传 assist 返回的对话 id；只读该用户个人空间中进行中的 `mock-assist` 对话。未传 id、未知、其他人的或已归档对话都返回空。无集 assist 每次新建，fresh 后用新的返回 id 查询。 |
 | `GET /api/mocks/:id/proposals` | 返回 `{proposals}`，每页最多 100 条待处理概要，每项含 id、setId、baseRevision、status、runId、conversationId、createdAt；取下一页传末项 id 为 after。加 `?proposal=<pid>` 读取指定提议的 status、逐项 changes 和完整 result，已处理的提议也可查。新建提议使用预留的集 id。 |
 | `POST /api/mocks/:id/proposals/:pid/accept` 或 `POST /api/mocks/:id/proposals/:pid/reject` | 无请求体，返回 id、setId、space、runId、conversationId 和 status（accepted 或 rejected）。接受时另有 revision。若同时修改了同一目标，接受返回 409，原提议仍待处理。 |
+
+对话读取只返回这次对话中本人和助手的最近 50 条消息，按时间从早到晚排列。每条为 `{role:"user"|"assistant",text,at,runId?}`，`at` 是 UTC ISO 时间，`text` 最多 16000 个 UTF-16 单位；没有运行 id 时省略 `runId`。内部记录、唤醒和过程消息不返回。新 assist 消息读取本人输入的原话；历史消息沿用已存正文。
+
+`proposals` 沿用提议列表的待处理概要形状（见下表），只取这个当前对话、可读空间和指定集，最多 100 条。本地集按对话取，省略集过滤。集用 `(channel,external_id,status)` 索引定位当前会话，消息用 `(conversation_id,created_at)` 索引与 SQL 限长，提议用 `(conversation_id,status,id)` 索引。接口只读，fresh 仍由 assist 新开并绑定当前对话。
 
 扩展可在调用 assist 前订阅 `GET /api/events`（SSE）。用对话 id 对，不要用 runId：提议的 `conversationId` 对应 assist 返回的 `conversationId`，后续轮或助手另起的运行也归到这个 Mock 对话。`runId` 只标识实际提交提议的运行；事件只通知变化，预览按需读取。
 
 | 新增字段 | 约定 |
 | --- | --- |
+| `assist.browser` | 可选字符串，1–128 字符。仅本人已登记且在线的浏览器生效；沿用运行消息的 `meta.browser`，浏览器工具默认用它，未给标签页时先用 `browser_tabs` 选择。不认识或不属于调用者的 id 按省略处理，返回 `browserIgnored` 说明，仍正常发问。 |
 | `assist.fresh` | 可选 boolean，缺省 false；true 新建当前对话。未指定集时本来就每次新建 |
 | `proposal.conversationId` | 列表概要、指定预览、接受/拒绝结果和提议工具返回均包含；没有对话来源时为 null |
 | 提议事件的 `conversationId` | 来自提议保存的对话 id；独立工作会话沿父链归到原 Mock 对话，最多查 32 层，不按集的首次对话猜测 |

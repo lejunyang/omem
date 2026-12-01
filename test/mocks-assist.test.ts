@@ -9,6 +9,8 @@ import { HttpError } from "../src/core/util.ts";
 import { registerMockAssistRoute } from "../src/mocks/assist.ts";
 import { decideProposal, proposeMockChange } from "../src/mocks/proposals.ts";
 import { saveMockSet } from "../src/mocks/store.ts";
+import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { browserOrigin } from "../src/remote/browser-tools.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/jobs.ts", async importOriginal => ({
@@ -43,6 +45,26 @@ describe("Mock 采样和对话", () => {
     payload: { pageUrl: url, text: "列出三条订单", samples: [], ...fields },
   });
   const sourceCount = () => one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
+
+  it("本人的已登记浏览器沿用消息上下文，标签页留给助手选择", async () => {
+    browserBridge(app).hello({ browserId: "browser-a", name: "浏览器 A", version: "1", sites: ["shop.example.test"], capabilities: [] });
+    const response = await post({ browser: "browser-a", pageTitle: "订单", pageUrl: url + "?token=secret" }, "owner");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).not.toHaveProperty("browserIgnored");
+    const origin = vi.mocked(ask).mock.calls[0][1].meta?.browser;
+    expect(browserOrigin.parse(origin)).toEqual({ id: "browser-a", url: url + "?token=%5BREDACTED%5D", title: "订单" });
+    expect(origin).not.toHaveProperty("tabId");
+  });
+
+  it("未知和其他用户的浏览器仍正常发问，并说明已忽略", async () => {
+    browserBridge(app).hello({ browserId: "browser-owner", name: "浏览器", version: "1", sites: [], capabilities: [] });
+    for (const [user, browser] of [["owner", "unknown"], ["member-a", "browser-owner"]]) {
+      const response = await post({ browser }, user);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ runId: "run-test", browserIgnored: expect.stringContaining("已忽略") });
+      expect(vi.mocked(ask).mock.lastCall?.[1].meta).not.toHaveProperty("browser");
+    }
+  });
 
   it("保留可读的样本与出处，二次遮盖地址、正文和站点线索，本人原话放最后", async () => {
     const text = "  保留真实的状态值\n加一个空列表。 ";
@@ -150,7 +172,7 @@ describe("Mock 采样和对话", () => {
 
   it("拒绝超量样本、超长正文和线索，数量与长度的上限仍可用", async () => {
     const before = sourceCount();
-    for (const body of [{ fresh: "true" }, { samples: Array(61).fill(sample) }, { samples: [{ ...sample, requestBody: "a".repeat(32769) }] },
+    for (const body of [{ browser: "a".repeat(129) }, { browser: 1 }, { fresh: "true" }, { samples: Array(61).fill(sample) }, { samples: [{ ...sample, requestBody: "a".repeat(32769) }] },
       { samples: [{ ...sample, responseBody: "b".repeat(32769) }] }, { clues: { scripts: Array(61).fill("a.js") } },
       { clues: { apiPaths: ["/" + "a".repeat(2048)] } }]) expect((await post(body)).statusCode).toBe(400);
     expect(ask).not.toHaveBeenCalled();

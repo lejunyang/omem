@@ -187,6 +187,20 @@ describe("发给 omem 的内容", () => {
     }
   });
 
+  it("每条记录的页面地址遮盖凭据，所选内容和本地记录保留原文", () => {
+    const first = { ...record, pageUrl: "https://viewer:fixture-pass@shop.example.com/refund?token=fixture-token&order=42",
+      elements: [{ ...record.elements[0]!, text: "token=chosen-text", context: undefined }] };
+    const second = { ...record, id: "r2", seq: 4, pageUrl: "https://shop.example.com/orders?api_key=fixture-key#/detail?secret=fixture-route" };
+    const clip = buildClip([{ type: "text", text: "token=chosen-note " }, { type: "ref", id: "r1" }, { type: "ref", id: "r2" }], [first, second])!;
+    expect(clip.text).toContain("https://shop.example.com/refund?token=%5BREDACTED%5D&order=42");
+    expect(clip.text).toContain("https://shop.example.com/orders?api_key=%5BREDACTED%5D#/detail");
+    for (const secret of ["fixture-pass", "fixture-token", "fixture-key", "fixture-route"]) expect(clip.text).not.toContain(secret);
+    expect(clip.text).toContain("token=chosen-note");
+    expect(clip.text).toContain("token=chosen-text");
+    expect(clip.images).toHaveLength(2);
+    expect(first.pageUrl).toContain("fixture-token");
+  });
+
   it("只引用记录、没写字时用记录做标题；什么都没有返回 null", () => {
     expect(buildClip([{ type: "ref", id: "r1" }], [record])!.title).toBe("退款申请：按钮 button#submit");
     expect(buildClip([{ type: "text", text: "  " }], [record])).toBeNull();

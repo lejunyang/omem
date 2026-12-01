@@ -15,8 +15,8 @@ export type ScopeKey = { kind: ScopeKind; key: string; topic: string };
 
 /** How long after it ended a run still counts as “just done” for the runs sharing its scope. */
 export const RECENT_MINUTES = 30;
-/** Runs that are bookkeeping, not work anyone would do twice. */
-const IGNORED_KINDS = ["thread-summary", "wake", "note-review", "memory-review", "outcome-review", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "role-merge", "profile-review", "flow-review", "speaking-review", "sync", "learn-feed"];
+/** Bookkeeping or conversation history, not work anyone would do twice. */
+const IGNORED_KINDS = ["front", "thread-summary", "wake", "note-review", "memory-review", "outcome-review", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "role-merge", "profile-review", "flow-review", "speaking-review", "sync", "learn-feed"];
 
 type RunRow = { id: string; kind: string; input: string; lane: string | null; parent_id: string | null; user_id: string | null; created_at: string };
 
@@ -126,7 +126,7 @@ export type RelatedRun = {
 };
 
 const KIND_LABEL: Record<string, string> = {
-  ask: "对话", agent: "Agent", heartbeat: "定时巡检", mention: "有人找你（分诊）", ingest: "整理新材料", "rule-fire": "规则", "rule-script": "规则脚本", "first-look": "帮你回复", probe: "预查",
+  ask: "对话", front: "前台回应", agent: "Agent", heartbeat: "定时巡检", mention: "有人找你（分诊）", ingest: "整理新材料", "rule-fire": "规则", "rule-script": "规则脚本", "first-look": "帮你回复", probe: "预查",
   code: "编码交办", review: "评审", dream: "整理记忆", "item-settle": "事项收尾", guest: "访客提问", "lark-command": "私聊指令", "wiki-write": "写 Wiki", "wiki-plan": "规划 Wiki",
 };
 
