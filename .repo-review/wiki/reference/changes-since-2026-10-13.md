@@ -5,12 +5,23 @@ kind: reference
 updated: 2026-12-01
 ---
 
+
 ## 过程列表里的长命令不再把页面撑宽（2026-12-01）
 
 - **现象**：问答页里助手调了很长的命令行时，“过程”列表在部分浏览器里不省略，整行撑出正文栏，页面出现横向滚动条。
 - **原因**：`RunActivity` 的几层网格没有写列宽，列的最小宽度由内容决定；步骤那一行是按钮，有的浏览器按按钮里的整行文字算最小宽度，`min-width: 0` 拦不住。
 - **改动**：`RunActivity` 的 `.activity`、`.steps`、`.steps li` 和问答页、远程页聊天的消息列都写成 `minmax(0, 1fr)` 一列；步骤按钮给定 `width: 100%`，文字超出用省略号，点开仍能看完整参数。
 - **位置**：`web/src/components/RunActivity.vue`、`web/src/views/Ask.vue`、`web/src/components/RemoteChat.vue`。
+
+## 回扫回答只在凌晨排（2026-12-01）
+
+- **原因**：回扫整天跟着巡检排，回补更早的回答时一段接一段，白天也占着判官的额度和并行名额。
+- **改动**：
+  - **时段**：`replies.outcome.review.fromHour` / `toHour`（本人时区的钟点，默认 0–7 点，可跨零点，两个数一样或 0–24 是全天）。时段外 `scheduleOutcomeReview` 不排新的一段，正在跑的照常跑完；回补也只在时段里进行。
+  - **时段里连着排**：一段交出结论后马上排下一段（以前只有回补这样，平时等巡检），直到当天的回答扫完、当天的条数用完或时段结束。
+  - **设置页**：代你回复 → 回复发出后看有没有用 加“回扫的时段”。`GET /api/replies/sweep` 多 `hours`（`from`、`to`、`open`）。
+- **位置**：`src/core/config.ts`、`src/agents/outcome-review.ts`（`sweepOpen`）、`src/core/scheduler.ts`、`web/src/views/settings/Reply.vue`、`docs/v2/reply-sweep.md`。
+- **测试**：`test/outcome-review.test.ts` 加“只在设定的时段里排”一例。
 
 ## 持续跟进按标识收信号、开始时告诉本人；后端次序按能否执行受保护命令；“查了什么”只留摘要（2026-12-01）
 
