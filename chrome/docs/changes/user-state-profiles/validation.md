@@ -211,3 +211,15 @@
 - `pnpm --filter omem-chrome run check` 通过。29 个单元测试文件、205 个用例，扩展类型和构建通过。
 - `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/popup-user-state.e2e.test.ts` 通过。2 个文件、6 个用例。运行时用 `E2E_BROWSER_EXECUTABLE_PATH` 选择本机已有的 Playwright Chromium 148。
 - 根目录 `npm run typecheck` 通过。指定的 6 个根仓库 Vitest 文件共 71 个用例通过。
+
+## 2026-12-01 助手看、提议和切换
+
+在本地登录站（`e2e/fixtures/user-state-login.ts`）上连一个假 omem（`e2e/bridge-fixture.ts`），扩展按 `login-state` 任务走一遍：inspect 只看键名和长度；configure 是本人确认过的设定；capture 存下 A 的登录；页面换成 B 后 apply 切回 A，扩展自己刷新那一页；最后再 inspect 一次，身份探针交回 `{ label: "A" }`。全程结果里没有 Cookie 和存储的值，断言序列化后的结果不含 `token-A`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm --filter omem-chrome run check`（类型、单元测试、构建） | 通过；`login-state-task.test.ts` 3 例（看和保存不判定、存切先判定、判定拒绝和换站不执行、摘要只有键名） |
+| `pnpm --filter omem-chrome run test:e2e e2e/user-state-assistant.e2e.test.ts e2e/user-state-login.e2e.test.ts` | 通过；新增的 `assistant` 场景与原来的切换、标签页、重启三例都通过 |
+| `pnpm --filter omem-chrome run test:e2e`（整套） | 通过；36 个文件、106 个用例，Chromium 156（无头） |
+| `npm run typecheck`（omem 根目录） | 通过 |
+| `npx vitest run test/browser-bridge-login.test.ts test/browser-bridge-tools.test.ts test/browser-bridge-gate.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/peer-tools.test.ts test/esm.test.ts test/config-merge.test.ts` | 通过；登录态工具 6 例，浏览器工具原有 4 例保持通过 |

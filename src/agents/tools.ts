@@ -5,6 +5,7 @@ import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-p
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
+import { loginProposeTool, loginStateTool, loginSwitchTool } from "../remote/browser-login-tools.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
 import { linkSiteTool } from "../mocks/sites.ts";
 import { siteQuerySchema } from "../mocks/hosts.ts";
@@ -1771,6 +1772,9 @@ def(readTool);
 def(actTool);
 def(fetchTool);
 def(waitTool);
+def(loginStateTool);
+def(loginProposeTool);
+def(loginSwitchTool);
 def(replayTool);
 def({
   name: "list_mock_sets", description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",

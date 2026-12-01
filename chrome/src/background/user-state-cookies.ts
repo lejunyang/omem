@@ -12,7 +12,7 @@ const guardedChanges = new Map<string, number>();
 export async function captureUserStateCookies(profile: UserStateProfile): Promise<StoredCookie[]> {
   const details: chrome.cookies.GetAllDetails & { partitionKey: CookiePartitionKey } = { partitionKey: {} };
   // 省略 partitionKey 时 getAll 只返回普通 Cookie。空对象包含普通 Cookie 和分区 Cookie。
-  return (await chrome.cookies.getAll(details)).map(toStoredCookie).filter((cookie) => cookieUrl(cookie, profile));
+  return (await chrome.cookies.getAll(details)).map(toStoredCookie).filter((cookie) => userStateManagesCookie(profile, cookie));
 }
 
 /** 明确保留 Cookie 的域、路径和分区。清空模式只需先清理档案没有的身份。 */
@@ -32,10 +32,10 @@ export async function applyUserStateCookies(profile: UserStateProfile): Promise<
 
 /** 旧快照可能过期。只覆盖模式跳过它，清空模式也把它视为缺失。 */
 export function planUserStateCookies(profile: UserStateProfile, current: StoredCookie[], now: number) {
-  const apply = profile.cookieJar.filter((cookie) => cookie.expirationDate === undefined || cookie.expirationDate > now);
+  const apply = profile.cookieJar.filter((cookie) => userStateManagesCookie(profile, cookie) && (cookie.expirationDate === undefined || cookie.expirationDate > now));
   const desired = new Set(apply.map(cookieIdentityKey));
   const expire = profile.applyMode === "clear-then-apply"
-    ? current.filter((cookie) => !desired.has(cookieIdentityKey(cookie))) : [];
+    ? current.filter((cookie) => userStateManagesCookie(profile, cookie) && !desired.has(cookieIdentityKey(cookie))) : [];
   return { apply, expire };
 }
 
@@ -51,7 +51,7 @@ export function observedUserStateCookie(change: chrome.cookies.CookieChangeInfo)
 }
 
 export function userStateManagesCookie(profile: UserStateProfile, cookie: StoredCookie): boolean {
-  return Boolean(cookieUrl(cookie, profile));
+  return (!profile.keep || profile.keep.cookies.includes(cookie.name)) && Boolean(cookieUrl(cookie, profile));
 }
 
 function cookieUrl(cookie: StoredCookie, profile: UserStateProfile): string | undefined {
