@@ -1,4 +1,3 @@
-import { userStateManagesCookie } from "./user-state-cookies.ts";
 import { loginIdentitySchema, loginOriginMatches, loginStateResultSchema } from "../../../src/remote/browser-login-contract.ts";
 import type { UserStateProfile } from "../shared/user-state-profiles.ts";
 import { userStateProfileMatchesUrl } from "../shared/user-state-profiles.ts";
@@ -34,8 +33,10 @@ export async function inspectUserState(profiles: UserStateProfile[], tabId: numb
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || tab.incognito || !matchesAnyHost(await loadAssistantSites(chrome.storage.local), tab.url)) throw new Error("无法读取这个标签页的登录态");
   const origin = new URL(tab.url).origin;
-  const cookieProfile = { matchPatterns: [origin + "/*"] } as UserStateProfile;
-  const cookies = (await chrome.cookies.getAll({ partitionKey: {} } as chrome.cookies.GetAllDetails)).filter(cookie => userStateManagesCookie(cookieProfile, cookie));
+  // 助手看到的是“这一页能用的登录数据”，父域 Cookie 也算；值只用来数长度。
+  const page = new URL(tab.url);
+  const cookies = (await chrome.cookies.getAll({ partitionKey: {} } as chrome.cookies.GetAllDetails))
+    .filter(cookie => cookieAppliesTo(cookie, page));
   const [storage] = await chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", func: readUserStateMetadata, args: [origin] });
   const active = profiles.find(profile => profile.enabled && userStateProfileMatchesUrl(profile, tab.url!));
   const identity = active ? await inspectUserStateIdentity(active, tabId, expiresAt) : undefined;
@@ -48,4 +49,14 @@ export async function inspectUserState(profiles: UserStateProfile[], tabId: numb
     })),
     localStorage: storage?.result?.localStorage ?? [], sessionStorage: storage?.result?.sessionStorage ?? [], identity
   });
+}
+
+/** 与浏览器投递一致：父域 Cookie 也适用于子域，路径要能覆盖当前页。 */
+function cookieAppliesTo(cookie: chrome.cookies.Cookie, page: URL) {
+  const host = page.hostname.toLowerCase();
+  const domain = cookie.domain.replace(/^\./, "").toLowerCase();
+  if (domain !== host && !host.endsWith("." + domain)) return false;
+  if (cookie.secure && page.protocol !== "https:") return false;
+  return cookie.path === "/" || page.pathname === cookie.path
+    || page.pathname.startsWith(cookie.path.endsWith("/") ? cookie.path : cookie.path + "/");
 }

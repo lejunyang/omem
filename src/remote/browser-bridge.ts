@@ -18,9 +18,11 @@ export const helloSchema = z.object({
   capabilities: z.array(z.string().min(1).max(64)).max(64),
 });
 export type BrowserInfo = z.infer<typeof helloSchema>;
-export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay";
+export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay" | "login-state";
 export interface BrowserTask {
   taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number; skill?: string;
+  /** 界面上任务卡的标题；登录态这类任务靠它显示“切到哪份档案”。 */
+  title?: string;
   runTitle?: string; initiator?: { name?: string; channel?: string; conversationId?: string; conversationTitle?: string };
 }
 export type Cancel = { kind: "cancel"; runId: string; taskId: string };
@@ -144,7 +146,7 @@ export class BrowserBridge {
     });
   }
 
-  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string): Promise<BrowserResult> {
+  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string, title?: string): Promise<BrowserResult> {
     const browser = this.browsers.get(id);
     if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
@@ -160,7 +162,8 @@ export class BrowserBridge {
        left join users u on u.id=coalesce(r.user_id,'owner') where r.id=?`, ctx.runId);
     const initiator = source ? { name: source.name?.slice(0, 160), channel: source.channel?.slice(0, 80),
       conversationId: source.conversationId ?? undefined, conversationTitle: source.conversationTitle?.slice(0, 500) } : undefined;
-    const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt, ...(kind === "replay" ? { skill } : {}) };
+    const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt,
+      ...(kind === "replay" ? { skill } : {}), ...(title ? { title: title.slice(0, 300) } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
     audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
