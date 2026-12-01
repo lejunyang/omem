@@ -226,6 +226,32 @@ async function loadRoutine() {
   if (!state.me || state.me.role === "owner" || state.me.role === "observer" || !capAnywhere("items.edit")) return;
   routine.value = await get<Routine>("/api/work/routine").catch(() => null);
 }
+// What someone else's message does to a turn I started (GET/PUT /api/me/sessions/settings); the owner sets the default in 设置 → 代你回复.
+type Others = "follow" | "material" | "separate";
+type OthersSettings = { others: Others | null; defaultOthers: Others; effectiveOthers: Others };
+const OTHERS_LABEL: Record<Others, string> = { follow: "照做", material: "只当材料", separate: "另开会话" };
+const OTHERS_HINT: Record<Others, string> = {
+  follow: "补充和改方向都照做；我没要求过的改动会先向我确认。",
+  material: "对我原来的事有帮助就采纳；改目标或另加要求要我确认。",
+  separate: "不并入我的这一轮，别人的消息另开一个会话处理。",
+};
+const sessionOthers = ref<OthersSettings | null>(null);
+const othersOptions = computed(() => [
+  { value: "", label: `沿用默认（${OTHERS_LABEL[sessionOthers.value?.defaultOthers ?? "follow"]}）` },
+  ...(Object.keys(OTHERS_LABEL) as Others[]).map((value) => ({ value, label: OTHERS_LABEL[value] })),
+]);
+async function loadOthers() {
+  if (state.me?.role === "owner") return;
+  sessionOthers.value = await get<OthersSettings>("/api/me/sessions/settings").catch(() => null);
+}
+async function setOthers(v: string) {
+  try {
+    sessionOthers.value = await put<OthersSettings>("/api/me/sessions/settings", { others: v || null });
+    toast("已保存", "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
 const routineHint = computed(() => {
   const r = routine.value;
   if (!r) return "";
@@ -239,7 +265,7 @@ async function setRoutine(on: boolean) {
     toast((e as Error).message, "error");
   }
 }
-onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadRoutine()]).catch((e) => toast((e as Error).message, "error")));
+onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadRoutine(), loadOthers()]).catch((e) => toast((e as Error).message, "error")));
 </script>
 
 <template>
@@ -380,6 +406,18 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           </div>
           <span class="spacer" />
           <UiCheckbox :model-value="routine.on" switch size="sm" aria-label="每天整理我自己的线" @change="setRoutine" />
+        </div>
+      </template>
+
+      <template v-if="sessionOthers">
+        <h2 class="section-title">别人补充我的会话</h2>
+        <div class="card pad row wrap feature">
+          <div class="stack tight">
+            <span>我交代的事还在做，别人在同一个会话里 @ 机器人时</span>
+            <span class="muted small">{{ OTHERS_HINT[sessionOthers.effectiveOthers] }}只有我能看的内容（个人记忆、个人空间）不会对别人说。</span>
+          </div>
+          <span class="spacer" />
+          <UiSelect :model-value="sessionOthers.others ?? ''" size="sm" aria-label="别人补充我的会话时" :options="othersOptions" @change="(v) => setOthers(v as string)" />
         </div>
       </template>
 

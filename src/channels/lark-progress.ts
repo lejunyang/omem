@@ -47,7 +47,7 @@ export async function startProgress(_app: App, at: { messageId: string; inThread
  * `bubble: false` (settings → 思考气泡 off, or not the owner's own message under `own`): only the
  * "on it" reaction, no thinking bubble and no fallback card; the answer is posted as a reply.
  */
-export function startReplyProgress(app: App, at: { chatId: string; messageId: string; inThread: boolean }, runId: string, opts: { bubble?: boolean } = {}) {
+export function startReplyProgress(app: App, at: { chatId: string; messageId: string; inThread: boolean }, runId: string, opts: { bubble?: boolean; fallbackCard?: boolean } = {}) {
   const bubble = opts.bubble !== false;
   // Updates come from run events (any context): they go through the bot that took the message.
   const bot = currentBot();
@@ -58,7 +58,7 @@ export function startReplyProgress(app: App, at: { chatId: string; messageId: st
   let pending: Promise<Progress | null> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   const fallback = () => {
-    if (closed || pending) return;
+    if (closed || pending || opts.fallbackCard === false) return;
     pending = withBot(bot, () => startProgress(app, at, runId, false)).catch(() => null);
   };
   const begin = () => {

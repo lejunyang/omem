@@ -24,6 +24,7 @@ export type Run = {
   quiet?: boolean;
   id: string;
   kind: RunKind;
+  kindLabel?: string;
   spaceId: string | null;
   status: RunStatus;
   title: string;
@@ -70,6 +71,7 @@ function withModelName<T extends { model?: string } | null>(ai: T): T {
 const toRun = (r: Row): Run => ({
   id: r.id,
   kind: r.kind as RunKind,
+  ...(r.kind === "front" ? { kindLabel: "前台回应" } : {}),
   spaceId: r.space_id,
   status: r.status as RunStatus,
   title: r.title,
@@ -416,7 +418,7 @@ type Handler = (ctx: RunContext) => Promise<Record<string, unknown> | void>;
 const handlers = new Map<string, Handler>();
 const controllers = new Map<string, AbortController>();
 /** Conversations get their own slots so a long background job never delays a reply. */
-const INTERACTIVE = new Set<string>(["ask", "agent", "first-look"]);
+const INTERACTIVE = new Set<string>(["ask", "front", "agent", "first-look"]);
 /**
  * The bulk digest of stored material (digest.ts: grading and distilling batch after batch) gets
  * slots of its own: new material (ingest), the heartbeat and other background work keep theirs and
@@ -481,13 +483,13 @@ export const RESTART_RESUME_MS = 12 * 3600_000;
  * its earlier state saved) until the run continues in it or ends (session-cleanup.ts).
  */
 export function markRestarted(app: App) {
-  const cut = all<{ id: string; started_at: string | null }>(app.db, "select id, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
+  const cut = all<{ id: string; kind: string; started_at: string | null }>(app.db, "select id, kind, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
   const recent = new Date(Date.now() - RESTART_RESUME_MS).toISOString();
   for (const r of cut) {
     const writes = one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", r.id)!.n;
     const sid = one<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'session' order by seq desc limit 1", r.id);
     const sessionId = sid ? json<{ sessionId?: string }>(sid.data, {}).sessionId : undefined;
-    const kept = sessionId && r.started_at && r.started_at >= recent
+    const kept = r.kind !== "front" && sessionId && r.started_at && r.started_at >= recent
       ? one<{ ready: number; profile_id: string | null; cwd: string }>(app.db, "select ready, profile_id, cwd from session_cleanup where session_id = ? and transport = 'acp' order by rowid desc limit 1", sessionId)
       : undefined;
     if (kept) run(app.db, "update session_cleanup set ready = -1 where session_id = ? and transport = 'acp'", sessionId!);
@@ -502,7 +504,7 @@ export function startWorker(app: App) {
   // Channel adapters waiting for these answers belonged to the previous process.
   // The resumed handler must deliver its result itself, including turns still queued at restart.
   run(app.db, `update runs set input = json_set(input, '$.recoverReply', json('true'))
-    where kind = 'ask' and status in ('queued','running')
+    where kind in ('ask','front') and status in ('queued','running')
     and json_extract(input, '$.conversationId') in (select id from conversations where channel not in ('web','cli'))`);
   // Runs interrupted by a restart go back to the queue; handlers are written to be re-runnable.
   // Each is told it was cut off, and its agent session is kept so it continues there (runner.ts).
@@ -517,7 +519,10 @@ export function startWorker(app: App) {
   setInterval(() => {
     if (!stopping) void import("./inbox.ts").then(m => m.flushRecoveredReplies(app)).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
   }, 30_000).unref();
-  setInterval(() => watchStalls(app), 60_000).unref();
+  setInterval(() => {
+    watchStalls(app);
+    if (!stopping) void import("./sessions.ts").then(m => m.nudgeLiveTurns(app)).catch(e => console.warn(`[omem] 提醒会话汇报进展失败：${(e as Error).message}`));
+  }, 60_000).unref();
   kick(app);
 }
 
@@ -815,6 +820,26 @@ export function waitForRun(app: App, id: string): Promise<Run> {
     timer = setInterval(check, 1500);
     check();
   });
+}
+
+/** The only running turn that may take a front transfer. Otherwise it gets its own ask. */
+export function passedWorkingRun(app: App, input: Record<string, unknown>) {
+  const id = (input.passedOn as { frontRunId?: string } | undefined)?.frontRunId;
+  const target = (input.passedOn as { targetRunId?: string } | undefined)?.targetRunId;
+  if (id && target) return one(app.db, `select 1 from runs f join json_each(f.input,'$.workingRunIds') w on w.value=? where f.id=? and f.kind='front'`, target, id) ? target : undefined;
+  return id && one<{ target: string | null }>(app.db, "select json_extract(input,'$.workingRunId') target from runs where id=? and kind='front'", id)?.target;
+}
+
+/** Follow the run responsible for the answer, without changing the original run's event stream. */
+export async function waitForAnswerRun(app: App, id: string, onNext?: (id: string) => void | Promise<void>) {
+  let done = await waitForRun(app, id);
+  for (let hops = 0; hops < 5; hops++) {
+    const next = done.kind === "front" && done.status === "done" ? (done.output.movedTo ? null : done.output.handedTo) : done.status !== "done" ? done.output.replacedBy : null;
+    if (typeof next !== "string") break;
+    await onNext?.(next);
+    done = await waitForRun(app, next);
+  }
+  return done;
 }
 
 /** Test-only: override the handler for a run kind (real ACP agents are not needed in unit tests). */

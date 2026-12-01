@@ -384,6 +384,7 @@ function sourceOf(app: App, runId: string) {
   if (t?.via === "schedule" && t.source) return `定时的「${oneline(t.source.name, 30)}」`;
   if (t?.via === "mention") return `${t.by?.name ? oneline(t.by.name, 20) : "有人"}找你那次的处理`;
   if (r.kind === "profile-review") return `对「${oneline(String(json<{ target?: string }>(r.input, {}).target ?? ""), 30)}」最近工作的复盘`;
+  if (r.kind === "front") return "前台回应";
   if (t?.via === "chat" || r.kind === "ask") {
     const who = t?.by && t.by.key !== `user:${OWNER}` ? oneline(t.by.name, 20) : "你";
     return json<{ fromAsk?: unknown }>(r.input, {}).fromAsk ? `${who}回答助手的提问之后` : `${who}和助手的对话`;
