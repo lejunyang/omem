@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 登录态判定的页面地址先遮盖（2026-12-02）
+
+- **判定材料**：存、切、停用档案时，页面地址按普通写请求的 `redactUrl` 处理，去掉凭据、敏感查询参数和非路由片段。动作、档案和站点摘要保持原有字段。
+- **入口**：`chrome/src/background/login-state-task.ts`；回归见同目录 `login-state-task.test.ts`。英文隐私政策同步说明已遮盖。
+
+
 ## 登录态的两样设定接上界面：只存这几项、现在是谁（2026-12-02）
 
 - **DevTools 登录态页**：档案详情多两栏，组件 `LoginKeepEditor.vue`、`LoginKeyPicker.vue`、`LoginIdentityEditor.vue`，纯函数在 `chrome/src/panel/login-settings-view.ts`，三条消息（`omem-user-state:inspect`、`identity`、`configure`）由 `use-user-state-context.ts` 的 `inspectTab`、`probeIdentity`、`configureProfile` 发。
