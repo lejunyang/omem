@@ -28,6 +28,13 @@ it("every @名字 the bot posts into a group becomes a real mention when the per
   expect(await realMentions(app, "@小王 和 @一帆", null, { 小王: "ou_w" })).toBe("<at id=ou_w></at> 和 @一帆");
 });
 
+it("an @ already put in front is not followed by the same name again as plain text", async () => {
+  const app = testApp(); apps.push(app);
+  setLarkClient({ im: { chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: "ou_w", name: "小王" }], has_more: false } }) } } });
+  expect(await realMentions(app, "<at id=ou_w></at> @小王 已改好", "oc_team")).toBe("<at id=ou_w></at> 已改好");
+  expect(await realMentions(app, "<at id=ou_w></at> 已改好，@小王 看下", "oc_team")).toBe("<at id=ou_w></at> 已改好，小王 看下");
+});
+
 it("sendLark turns @名字 into real mentions for every path, and leaves code and emails alone", async () => {
   const app = testApp(); apps.push(app);
   const { sendLark, setMentionResolver } = await import("../src/channels/lark-send.ts");

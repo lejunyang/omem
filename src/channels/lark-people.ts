@@ -375,13 +375,15 @@ export async function realMentions(app: App, text: string, chatId: string | null
     if (!id) continue;
     const tag = `<at id=${id}></at>`;
     // The first time it is written outside code and not inside an email becomes the mention; later
-    // ones stay plain names.
+    // ones stay plain names. Written right after the same @ (one already put in front), it is that @
+    // again and goes away instead of standing there as a second name.
     let first = !out.includes(tag);
     out = replaceStandalone(out, `@${name}`, () => {
       if (!first) return name;
       first = false;
       return tag;
     });
+    out = out.replace(new RegExp(`(${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s)`), "$1");
   }
   return out;
 }
