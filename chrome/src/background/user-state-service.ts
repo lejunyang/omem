@@ -57,7 +57,7 @@ export function handleUserStateMessage(
     if (message.type === "omem-user-state:identity") {
       const profile = profiles.find(item => item.id === message.profileId);
       if (!profile) return { ok: false };
-      return { ok: true, identity: await inspectUserStateIdentity(profile, message.tabId) };
+      return { ok: true, identity: await inspectUserStateIdentity(profile, message.tabId, undefined, message.identity) };
     }
     if (message.type === "omem-user-state:configure") return { ok: true, profile: await configureProfile(message.settings, profiles) };
     if (message.type === "omem-user-state:disable-profile") {

@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 登录态身份探针可试未保存的草稿（2026-12-02）
+
+- **消息**：`omem-user-state:identity` 增加可选 `identity`，带了用草稿，不带用档案；取值和已存探针共用同源、站点名单、GET 和字段路径校验，不写档案。
+- **界面接口**：`shared/use-user-state-context.ts` 的 `probeIdentity(profileId, tabId, identity?)` 已接草稿。组件 `LoginIdentityEditor.vue` 的先保存流程和“保存并试一下”文案仍需调整；有清单档案清除探针须显式传 `identity: null`。
+- **入口**：`chrome/src/background/user-state-inspect.ts`；回归 `user-state-assistant.test.ts`、`use-user-state-context.test.ts`，真实浏览器消息在 `user-state-browser-commands.ts` 的面板场景。
+
+
 ## 登录态设定只改传入的字段（2026-12-02）
 
 - **扩展编辑消息**：`omem-user-state:configure` 的 `keep` 可省略（保留）或传 null（改回整份）；`identity` 可省略（保留）或传 null（清掉）。助手提议仍走必带 keep 的原契约。

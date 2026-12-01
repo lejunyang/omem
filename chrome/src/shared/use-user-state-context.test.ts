@@ -22,3 +22,14 @@ it.each([
   expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: "omem-user-state:configure", settings: { profile: "p1", sites: profile.matchPatterns, ...fields } });
   expect(set).not.toHaveBeenCalled();
 });
+
+it("草稿试取只发 identity 消息，不调用 configure 或写本地", async () => {
+  const identity = { url: "https://shop.example.test/me", path: "$.name" };
+  const set = vi.fn();
+  const sendMessage = vi.fn(async () => ({ ok: true, identity: { label: "账号 A" } }));
+  vi.stubGlobal("chrome", { runtime: { sendMessage }, storage: { local: { set } } });
+  const context = useUserStateContext();
+  expect(await context.probeIdentity("p1", 7, identity)).toEqual({ ok: true, label: "账号 A" });
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: "omem-user-state:identity", profileId: "p1", tabId: 7, identity });
+  expect(set).not.toHaveBeenCalled();
+});

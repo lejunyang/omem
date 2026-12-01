@@ -48,7 +48,7 @@ omem 和扩展之间加一种任务 `kind: "login-state"`，扩展在 hello 里�
 | 消息 | 参数 | 返回 |
 | --- | --- | --- |
 | `omem-user-state:inspect` | `{ tabId }` | `{ ok, state: LoginStateResult }`：档案摘要（含 `keep`、`identity`）、Cookie 与存储的键名和长度、`identity?: { label }` |
-| `omem-user-state:identity` | `{ profileId, tabId }` | `{ ok, identity?: { label } }`：按档案设定现取一次探针 |
+| `omem-user-state:identity` | `{ profileId, tabId, identity?: LoginIdentity }` | `{ ok, identity?: { label } }`：带 identity 用未保存的草稿，否则用档案探针；校验一致，只取一次不保存 |
 | `omem-user-state:configure` | `{ settings: { profile?, name?, sites, keep?: LoginKeep | null, identity?: LoginIdentity | null } }` | `{ ok, profile: { id, name } }`：保存传入的设定字段；省略不动，null 清掉；助手提议仍必带 keep |
 
 类型在 `chrome/src/shared/user-state-settings.ts`（`LoginKeep`、`LoginIdentity`、`LoginSettings`、`UserStateSettings`、`LoginStateResult`、`LoginSwitchResult`），校验与宿主共用 `src/remote/browser-login-contract.ts`。DevTools 的登录态页显示和编辑 `keep`、`identity`，显示“当前是谁”的 `label`；popup 不放这些。
@@ -59,7 +59,7 @@ omem 和扩展之间加一种任务 `kind: "login-state"`，扩展在 hello 里�
 
 - **只存这几项**：勾选框的行来自 `inspect`（同名 Cookie 合成一行，值只显示长度）；`inspect` 失败或 DevTools 检查的页面不在档案的站点里时，退回用档案里已存的键名，并说明原因。已在 `keep` 里、这一页没有的键也列出来（标“现在没有”），改选时不会被悄悄去掉。保存走 `configure`：`configureProfile` 先 `restrictUserStateProfile`，所以**已存的、不在清单里的值保存时就删掉**，新加的键下次存时才有值；接管勾选项只在这一类从有键变成无键或反过来时联动，其余保留手动选择。
 - **改回存整份**：扩展消息支持 `keep: null`；共享层把旧的 `updateProfile({ keep: undefined })` 调用转成 `configure`。之前裁掉的值不会回来，下次存时才是整份。助手的 `loginSettingsSchema` 仍必带清单。
-- **身份探针**：保存前界面用 `identityProblem` 先查（同源、助手站点名单、字段路径写法），字段路径开头的 `$.` 由 `normalizeJsonPath` 补上。有 `keep` 的档案走 `configure`；没有 `keep` 的旧 `updateProfile({ identity })` 调用由共享层转成只带身份字段的 `configure`，不动清单、快照和接管项。省略 `identity` 保留原探针，`identity: null` 清掉。`identity` 消息只按已存下的探针取，所以“试一下”在有改动时先保存。
+- **身份探针**：保存前界面用 `identityProblem` 先查（同源、助手站点名单、字段路径写法），字段路径开头的 `$.` 由 `normalizeJsonPath` 补上。有 `keep` 的档案走 `configure`；没有 `keep` 的旧 `updateProfile({ identity })` 调用由共享层转成只带身份字段的 `configure`，不动清单、快照和接管项。省略 `identity` 保留原探针，`identity: null` 清掉。`identity` 消息支持草稿，只取一次不保存。共享 `probeIdentity` 已接可选草稿；组件 `LoginIdentityEditor.vue` 的 `tryIt` 仍先保存，需要接成校验草稿后直接 `probeIdentity(profile.id, tabId, draftIdentity())`，按钮文案改为“试一下”。同组件有清单档案的清除按钮要显式传 `identity: null`。
 - **现在是谁**：在用的那份和选中的那份（有探针、检查的页面在档案的站点里）各发一次 `identity`；触发条件是 `whoWatchKey` 变了（打开页面、换选中、在用的变了、探针改了、页面跳走）以及本人在页面上切换、停用以后。失败不显示。
 - **切换后的提示**：只对本人在面板上的切换，放在列表上方，带「刷新当前页」（刷新被检查的标签页）；助手经通道切换时后台已经刷新被操作的那一页。
 - **没有的**：设定由谁定的（助手提议还是本人改）档案里不记，界面不标。
