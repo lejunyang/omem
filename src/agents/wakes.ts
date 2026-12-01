@@ -118,10 +118,13 @@ export function fireWake(app: App, w: WakeInput, trigger?: string): { runId?: st
     const messageId = handed
       ? addMessage(app, conversationId, "assistant", handed.report!, null, { wake: { note: handed.head ?? "", setAt: w.setAt, trigger: trigger ?? null, report: { agent: handed.agent ?? w.setBy.agent, runId: handed.runId } }, record: true })
       : addMessage(app, conversationId, "assistant", body, null, { wake: { note: w.note, setAt: w.setAt, trigger: trigger ?? null }, record: true });
+    // A turn still running there takes the note at once when its agent takes words mid-turn, else at
+    // its next tool call (steer.ts); the queued turn is only for when it ends first.
+    const steer = () => void import("./sessions.ts").then((m) => m.steerLiveTurn(app, conversationId)).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
     const waiting = queuedInLane(app, conversationId, "ask");
     if (waiting) {
       const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
-      if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, wake: true } })) return { runId: waiting.id };
+      if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, wake: true } })) { steer(); return { runId: waiting.id }; }
     }
     const r = createRun(app, {
       kind: "ask",
@@ -132,6 +135,7 @@ export function fireWake(app: App, w: WakeInput, trigger?: string): { runId?: st
       parentId: w.setBy.runId,
     });
     exec(app.db, "update messages set run_id = ? where id = ?", r.id, messageId);
+    steer();
     return { runId: r.id };
   }
   const origin = target.resumeRunId ? getRun(app, target.resumeRunId) : null;

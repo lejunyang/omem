@@ -272,7 +272,7 @@ export function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: 
   const limit = Math.min(opts.limit ?? 100, 500);
   // Titles are short labels; a brief list keeps the head of the task for the hover hint.
   const cols = opts.brief
-    ? "*, json_object('task', substr(coalesce(json_extract(input,'$.task'), json_extract(input,'$.text'), ''), 1, 600), 'wake', json_extract(input,'$.wake')) as input, '{}' as output"
+    ? "*, json_object('task', substr(coalesce(json_extract(input,'$.task'), json_extract(input,'$.text'), ''), 1, 600), 'wake', json_extract(input,'$.wake')) as input, case when json_extract(output,'$.steeredInto') is null then '{}' else json_object('steeredInto', json_extract(output,'$.steeredInto')) end as output"
     : "*";
   const review = opts.reviewAudience && runPredicate(opts.reviewAudience);
   const hidden = review ? `, (kind in ('code','review') and not ${review.sql}) hide_review` : "";

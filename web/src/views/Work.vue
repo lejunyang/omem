@@ -18,7 +18,7 @@ import { confirmDialog, promptDialog } from "../lib/dialog";
 import { dayKey, fmt } from "../lib/time";
 import { byMonth, dayKeyLabel, dayLabel, endedLine, ORIGIN_FILTERS, TYPE_FILTERS, type ChangeLite, type EndedLine, type ItemLite, type Line, type NextLite, type Place } from "../lib/work";
 import { capAnywhere, capIn, hasCap } from "../lib/caps";
-import { fmtTime, itemKindLabel, relTime, runKindLabel, state, statusLabel, toast } from "../store";
+import { fmtTime, itemKindLabel, relTime, runKindLabel, runStatusText, state, toast } from "../store";
 
 /**
  * The work page, the start page (docs/v2/status.md “工作线”): what the owner is pushing on this month,
@@ -424,7 +424,7 @@ async function ask(text = question.value) {
             <div class="list">
               <router-link v-for="r in home.runs.slice(0, 5)" :key="r.id" :to="`/runs/${r.id}`" class="li">
                 <span class="status" :class="r.status" />
-                <span class="grow"><span class="lt">{{ r.title }}</span><span class="muted small">{{ runKindLabel[r.kind] ?? r.kind }} · {{ statusLabel[r.status] ?? r.status }} · {{ relTime(r.createdAt) }}</span></span>
+                <span class="grow"><span class="lt">{{ r.title }}</span><span class="muted small">{{ runKindLabel[r.kind] ?? r.kind }} · {{ runStatusText(r) }} · {{ relTime(r.createdAt) }}</span></span>
               </router-link>
             </div>
           </div>

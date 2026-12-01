@@ -186,6 +186,11 @@ export const statusLabel: Record<string, string> = {
   superseded: "已被更正",
   retracted: "已撤回",
 };
+/** A run's status as shown; a turn whose messages the running turn took (steer.ts) reads as merged, not cancelled. */
+export function runStatusText(r: { status: string; output?: Record<string, unknown> | null }) {
+  if (r.status === "cancelled" && r.output?.steeredInto) return "已并入进行中的一轮";
+  return statusLabel[r.status] ?? r.status;
+}
 export const memoryKindLabel: Record<string, string> = {
   fact: "事实",
   agreement: "约定",
