@@ -1,6 +1,6 @@
 ---
 description: 按页面计划调查并写一篇 Wiki 页面
-tools: [search, scan, read_source, source_outline, list_sources, find_symbol, list_pages, read_page, write_page, read_skill, settle_wiki_question]
+tools: [search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, write_page, read_skill, settle_wiki_question]
 skills: [wiki-writing]
 writes: false
 modes: [read-only, default, plan]
@@ -15,6 +15,7 @@ modes: [read-only, default, plan]
 - 从计划里的入口出发，自己读代码和文档，顺着调用链追到底；不要只凭文件名或注释猜。
 - 弄清：输入是什么、经过哪些步骤、每步做了什么判断、结果存在哪、出错时怎样。
 - 找真实的例子：测试用例、示例配置、文档里的场景，用它们讲解。
+- 聊天原件先看任务里列的群画像和整理结果，按引用 `read_source` 那几行，不整段读群；正文引用原件行，不引用整理结果。整理结果和原件不符时以原件为准，用 `revise_source_finding` 修订并写依据。
 - 设计动机：有文档或注释记录的写成事实并引用；只是你从代码推断的，明确写“从实现看，……”。
 - 讲“分几步”“先…再…”、状态、字段含义时，读代码数一遍，不照抄文档；文档和代码不一致以代码为准。
 - 要写“没有”“未取得”“找不到”之前，先 `search` 并读相关原件的全文（会议原件找转写段落，聊天原件看后面的消息）。找到了就照实写；找了确实没有、又定不下来的，不写进页面，记成这页的未决问题（见“提交”）。
