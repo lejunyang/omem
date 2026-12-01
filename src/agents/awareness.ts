@@ -294,7 +294,8 @@ export function checkedBeforeSend(app: App, runId: string | null | undefined): b
 
 /** The item ids an item tool call names or made. */
 function itemsOfCall(name: string, args: Record<string, unknown>, text: string): string[] {
-  if (name === "read_item" || name === "propose_item_update") return [args.item_id].filter((x): x is string => typeof x === "string");
+  if (name === "read_item" || name === "propose_item_update" || name === "revise_source_finding") return [args.item_id].filter((x): x is string => typeof x === "string");
+  if (name === "record_findings") return [...new Set(((args.findings as { item_id?: string }[] | undefined) ?? []).map((f) => f.item_id).filter((x): x is string => typeof x === "string"))];
   if (name === "upsert_item") return [typeof args.id === "string" ? args.id : /事项 ([A-Za-z0-9_-]+)：/.exec(text)?.[1]].filter((x): x is string => !!x);
   if (name === "settle_items") return ((args.verdicts as { item_id?: string }[] | undefined) ?? []).map((v) => v.item_id).filter((x): x is string => typeof x === "string");
   if (name === "notify") return [args.entity_id].filter((x): x is string => typeof x === "string");

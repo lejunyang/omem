@@ -1029,6 +1029,35 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
     return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid) };
   });
+  // 整理结果与画像 (docs/v2/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
+  server.get("/api/findings", async (req) => {
+    const o = q(z.object({ item: z.string().optional(), source: z.string().optional(), chat: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).optional(), before: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "before 要是 ISO 时间").optional() }), req.query);
+    if (!o.item && !o.source && !o.chat) throw new HttpError(400, "给 item、source 或 chat 之一");
+    const { listFindings } = await import("../sources/findings.ts");
+    return { findings: listFindings(app, who(req), { item: o.item, source: o.source, chat: o.chat, limit: o.limit ?? 50, before: o.before && new Date(o.before).toISOString() }) };
+  });
+  server.post("/api/findings/:id/retract", async (req) => {
+    const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
+    const { retractFindingAs } = await import("../sources/findings.ts");
+    await retractFindingAs(app, (req.params as { id: string }).id, who(req), b.reason);
+    return { ok: true };
+  });
+  server.get("/api/profiles", async (req) => {
+    const o = q(z.object({ subject: z.string().min(1) }), req.query);
+    const { readProfile } = await import("../sources/profiles.ts");
+    return readProfile(app, who(req), o.subject, { includeStale: true });
+  });
+  server.get("/api/profiles/person-of-page", async (req) => {
+    const o = q(z.object({ page: z.string().min(1) }), req.query);
+    const { personOfPage } = await import("../sources/profiles.ts");
+    return { subject: personOfPage(app, o.page) };
+  });
+  server.post("/api/profile-facts/:id/retract", async (req) => {
+    const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
+    const { retractProfileFactAs } = await import("../sources/profiles.ts");
+    retractProfileFactAs(app, (req.params as { id: string }).id, who(req), b.reason);
+    return { ok: true };
+  });
   // Chat sources captured from Feishu: messages with quotes, images and reactions for a chat-like view.
   server.get("/api/sources/:id/messages", async (req) => {
     const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional() }), req.query);

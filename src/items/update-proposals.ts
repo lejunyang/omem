@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
-import { now } from "../core/util.ts";
+import { newId, now } from "../core/util.ts";
 import { isClosed } from "./store.ts";
 
 /**
@@ -40,6 +40,21 @@ export function settleItemUpdate(app: App, id: string): "apply" | "reject" | nul
   });
   if (alive) app.emit({ type: "changed", entity: "item", id: item!.id, spaceId: item!.space_id });
   return alive ? "apply" : "reject";
+}
+
+/**
+ * Hand in progress on an item (checks of who may are the caller's: agents/tools.ts routeItemProgress).
+ * The same item, note and references again is not recorded twice (`duplicate`, with the earlier id);
+ * otherwise it is settled at once as above: `apply`, `reject`, or `pending` for a member's item.
+ */
+export function submitItemUpdate(app: App, p: { itemId: string; userId: string; fromSpace: string; runId: string | null; note: string; refs: string[] }): { id: string; outcome: "duplicate" | "apply" | "reject" | "pending" } {
+  const sourceRefs = JSON.stringify([...new Set(p.refs)].sort());
+  const old = one<{ id: string }>(app.db, "select id from item_update_proposals where item_id=? and user_id=? and note=? and source_refs=? and status in ('pending','apply')", p.itemId, p.userId, p.note, sourceRefs);
+  if (old) return { id: old.id, outcome: "duplicate" };
+  const id = newId("ip");
+  run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,run_id,note,source_refs,created_at) values(?,?,?,?,?,?,?,?)", id, p.itemId, p.userId, p.fromSpace, p.runId, p.note, sourceRefs, now());
+  const settled = settleItemUpdate(app, id);
+  return { id, outcome: settled ?? "pending" };
 }
 
 /** Everything still pending, oldest first (the sweep; the first one after an upgrade clears what piled up). */

@@ -2830,6 +2830,54 @@ export const migrations: readonly string[] = [
   SITUATION_WATCH_MIGRATION,
   // 无集的 Mock 对话也能按当前对话取提议，不扫描其他集的历史。
   `create index mock_proposals_conversation on mock_proposals(conversation_id,status,id);`,
+  // What 整理 found in a batch, line by line, and what it learned about chats and people
+  // (docs/v2/source-findings.md; sources/findings.ts, sources/profiles.ts). A correction is a new row:
+  // the old one gets superseded_at / superseded_by; a retraction is a row with retracted = 1.
+  `create table source_findings (
+     id text primary key,                      -- sf…
+     source_id text not null,
+     chat_id text,                             -- from lark_messages of the cited lines (the host, not the model)
+     thread_id text,
+     kind text not null,                       -- progress | decision | deadline | blocker | result | ask | owner_reply | info
+     item_id text,
+     topic text,
+     summary text not null,
+     refs text not null default '[]',          -- ["src:<id>#L1-L3", …]
+     people text not null default '[]',        -- [{id, name, role}]
+     run_id text,
+     "by" text not null,                       -- the role or profile of the run, or user:<id>
+     reason text,                              -- why a revision or retraction was made
+     retracted integer not null default 0,
+     revises text,
+     superseded_at text,
+     superseded_by text,
+     created_at text not null,
+     updated_at text not null                  -- changes when the row is superseded (pulls take the newer)
+   );
+   create index source_findings_item on source_findings(item_id, created_at) where item_id is not null;
+   create index source_findings_source on source_findings(source_id, created_at);
+   create index source_findings_chat on source_findings(chat_id, created_at) where chat_id is not null;
+   create index source_findings_revises on source_findings(revises) where revises is not null;
+   create table profile_facts (
+     id text primary key,                      -- pf…
+     subject text not null,                    -- chat:<chat_id> | person:<email or open_id>
+     aspect text not null,                     -- chat: purpose kind topic driver; person: role works_on key_in
+     topic text,
+     text text not null,
+     refs text not null default '[]',
+     run_id text,
+     "by" text not null,
+     reason text,
+     retracted integer not null default 0,
+     revises text,
+     superseded_at text,
+     superseded_by text,
+     stale_at text,
+     created_at text not null,
+     updated_at text not null
+   );
+   create index profile_facts_subject on profile_facts(subject, aspect, updated_at);
+   create index profile_facts_revises on profile_facts(revises) where revises is not null;`,
 ];
 
 export type Db = DatabaseSync;
