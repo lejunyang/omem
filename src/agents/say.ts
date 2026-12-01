@@ -74,7 +74,7 @@ function dueNudge(app: App, runId: string, at: number) {
   const turn = runningSayTurn(app, runId);
   if (!turn || !sayNudgeDue(turn.startedAt, turn.output, at)) return null;
   const minutes = Math.floor((at - Date.parse(turn.startedAt!)) / 60_000);
-  return `\n\n---\n【宿主提醒，不是本人说的】这一轮已经进行了 ${minutes} 分钟，本人还在等。用 say 发一两句现在查到了什么、还差什么；后面的活能拆成几块互不依赖的调查或核对时，用 dispatch_work 分头做。不用因此停下或收尾。`;
+  return `\n\n---\n【宿主提醒，不是本人说的】这一轮已经进行了 ${minutes} 分钟，本人还在等。有了阶段结论或卡住的地方，用 say 记一两句已经确定了什么、还差什么（不写正在做的动作，没有新结论可以不说）；后面的活能拆成几块互不依赖的调查或核对时，用 dispatch_work 分头做。不用因此停下或收尾。`;
 }
 
 export function takeSayNudge(app: App, runId: string) {

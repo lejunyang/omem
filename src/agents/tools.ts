@@ -5092,8 +5092,8 @@ def({
 def({
   name: "say",
   write: true,
-  description: "对话中先回一句再接着做：预计要查很久、查到阶段结论或被问进度时用。用一两句写已知事实、接下来查什么；不写客套话。最后的回答不重复原话。",
-  schema: z.object({ text: z.string().trim().min(1).max(1500).describe("中途消息（Markdown）") }),
+  description: "对话进行中记一句进展：追加在这一轮的进展里（飞书上是同一张卡片，不另发消息），最后的回答会整体替换它。只写对方现在用得上的：已确定的阶段结论、卡在哪、要对方知道或决定的事，被问进度时答一句。不写正在做的动作（在读什么、改哪一处、跑什么命令）和客套话，没有新结论就不说。说过的不保留，结论都要写进最后的回答。",
+  schema: z.object({ text: z.string().trim().min(1).max(1500).describe("这一条进展（Markdown，一两句）") }),
   handler: (ctx, a) => say(ctx, a.text),
 });
 

@@ -29,7 +29,7 @@ import { answerFromChannel, resolveCitations } from "./common.ts";
 import { registerCodeProgress } from "./lark-code-progress.ts";
 import { postNotificationAsk, registerLarkAsks } from "./lark-asks.ts";
 import { showSuggestions } from "../agents/asks.ts";
-import { startReplyProgress } from "./lark-progress.ts";
+import { answerOnCard, sayCard, setTurnCard, startReplyProgress, turnCard } from "./lark-progress.ts";
 import { finishCot } from "./lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "./lark-agent-cot.ts";
 import { watchWorkProgress } from "./lark-work-progress.ts";
@@ -557,8 +557,18 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const cite = { runId, chatId };
     const markdown = await resolveCitations(app, raw, cite);
     if (meta.interim === true) {
+      // Everything the turn said on the way sits on one card, appended in place: only the first
+      // line posts a message. The turn's answer replaces the card (below, and where the bot replies).
+      const said = runId ? all<{ id: string; text: string; created_at: string }>(app.db, `select id, text, created_at from messages
+        where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') = 1 and json_extract(meta, '$.runId') = ?
+        order by created_at, rowid`, thread.id, runId) : [];
+      const lines = await Promise.all(said.filter((m) => m.id !== omemId).map(async (m) => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, cite) })));
+      const card = sayCard([...lines, { at: said.find((m) => m.id === omemId)?.created_at ?? new Date().toISOString(), markdown }], app.config.timezone);
+      const open = runId ? turnCard(app, runId) : null;
+      if (open && await updateLarkCard(open, card).then(() => true, () => false)) return sent(open);
       const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true } : { chatId };
-      const posted = await sendLark({ ...to, purpose: "progress", conversationId: thread.id }, { markdown });
+      const posted = await sendLark({ ...to, purpose: "progress", conversationId: thread.id }, { card });
+      if (runId) setTurnCard(app, runId, posted.messageId);
       return sent(posted.messageId);
     }
     const note = answerNote(app, cite.runId);
@@ -568,7 +578,19 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       await updateLarkCard(meta.progressMessageId, buildCard({ blocks: [{ markdown: head || "（没有回答）" }, ...(note ? [{ note }] : [])] }));
       if (markdown.length > 18000) await sendLark({ replyTo: typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : meta.progressMessageId, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, runId, uuid: `reply-tail-${runId}` }, { markdown: markdown.slice(18000) });
       markLarkSent(app, meta.progressMessageId, { purpose: "answer", runId, chatId, bot: ref });
+      setTurnCard(app, runId, null);
       await sent(meta.progressMessageId);
+      return;
+    }
+    // The turn's own answer (it answers its messages; a failure notice or a note on the way is not
+    // one) takes the place of the card it spoke on.
+    const spoken = runId && meta.failed !== true && Array.isArray(meta.replyTo) ? turnCard(app, runId) : null;
+    if (spoken && runId) {
+      setTurnCard(app, runId, null);
+      const anchor = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : spoken;
+      const holder = await answerOnCard(spoken, { messageId: anchor, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic }, runId, markdown, note);
+      markLarkSent(app, holder, { purpose: "answer", runId, chatId, bot: ref });
+      await sent(holder);
       return;
     }
     // Inside a topic any of its messages keeps the reply there. In the chat itself a reply quotes,
@@ -971,6 +993,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             if (runId && runId !== id) {
               finishCot(app, runId, true, true);
               await presentation?.close();
+              // The card the old run spoke on goes with the turn: the new run's words and answer land there.
+              const card = turnCard(app, runId);
+              if (card) { setTurnCard(app, runId, null); setTurnCard(app, id, card); }
             }
             runId = id;
             // settings → 思考气泡: by default only the owner's own message gets one.
@@ -1006,7 +1031,12 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const shown = await toAsker(m, renderBotMentions(app, ref, answer));
       // Read the recorded AI after completion so fallbacks show the backend that answered.
       const note = answerNote(app, runId);
-      const sentId = p ? (await p.finish(shown, note), p.messageId) : (await reply(m.chatId, shown, replyMessageId, replyInThread, note, { runId, ...(runId ? { uuid: `reply-${runId}` } : {}) })).messageId;
+      // What it said on the way sits on a card: the answer replaces that card, nothing else is posted.
+      const spoken = !p && runId ? turnCard(app, runId) : null;
+      if (spoken && runId) setTurnCard(app, runId, null);
+      const sentId = p ? (await p.finish(shown, note), p.messageId)
+        : spoken && runId ? await answerOnCard(spoken, { messageId: replyMessageId, inThread: replyInThread }, runId, shown, note)
+        : (await reply(m.chatId, shown, replyMessageId, replyInThread, note, { runId, ...(runId ? { uuid: `reply-${runId}` } : {}) })).messageId;
       delivered = true;
       // The progress card became the answer: reactions on it are about this run.
       if (sentId) markLarkSent(app, sentId, { purpose: "answer", runId, chatId: m.chatId, bot: ref });
