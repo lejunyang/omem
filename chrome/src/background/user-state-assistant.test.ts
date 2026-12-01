@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createUserStateProfile, USER_STATE_PROFILE_STORAGE_KEY as profilesKey, ACTIVE_USER_STATE_PROFILE_STORAGE_KEY as activeKey } from "../shared/user-state-profiles.ts";
+import { createUserStateProfile, storageScopeKey, USER_STATE_PROFILE_STORAGE_KEY as profilesKey, ACTIVE_USER_STATE_PROFILE_STORAGE_KEY as activeKey } from "../shared/user-state-profiles.ts";
 import { ASSISTANT_SITES_STORAGE_KEY } from "../shared/assistant-sites.ts";
 import { userStateIdentityLabel } from "../shared/user-state-identity.ts";
 import { validateUserStateSettings } from "../shared/user-state-settings.ts";
@@ -115,16 +115,19 @@ function storedProfile() {
 
 it("configure 只改身份时保留 keep、快照和手动接管选择，省略身份时保留原探针", async () => {
   const { handleUserStateMessage } = await import("./user-state-service.ts");
+  const scope = { origin, topLevelSite: origin, frameUrl: origin };
   const profile = { ...createUserStateProfile({ id: "p1", name: "账号 A", matchPatterns: settings.sites, now: 1 }),
     keep, identity: settings.identity, controls: { cookie: false, webStorage: false },
-    cookieJar: [{ name: "other", value: secret, domain: "shop.example.test", path: "/", secure: true, httpOnly: true, session: true, storeId: "0" }] };
+    cookieJar: [{ name: "other", value: secret, domain: "shop.example.test", path: "/", secure: true, httpOnly: true, session: true, storeId: "0" }],
+    storageByScope: { [storageScopeKey(scope)]: { scope, localStorage: { other: secret }, sessionStorageByTab: { "7:0": { other: secret } } } } };
   data[profilesKey] = [profile];
   const identity = { ...settings.identity, path: "$.name" };
   noValues(await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "p1", sites: settings.sites, identity } }));
-  expect(storedProfile()).toMatchObject({ keep, identity, controls: profile.controls, cookieJar: [{ name: "other", value: secret }] });
+  expect(storedProfile()).toMatchObject({ keep, identity, controls: profile.controls, cookieJar: [{ name: "other", value: secret }], storageByScope: profile.storageByScope });
   await handleUserStateMessage({ type: "omem-user-state:configure", settings: { profile: "p1", sites: settings.sites, keep } });
   expect(storedProfile().identity).toEqual(identity);
   expect(storedProfile().cookieJar).toEqual([]);
+  expect(Object.values(storedProfile().storageByScope)[0]).toMatchObject({ localStorage: {}, sessionStorageByTab: { "7:0": {} } });
 });
 
 it("keep 同类仍有键时保留手动接管；有键与无键翻转才联动，已存值当场裁掉", async () => {
