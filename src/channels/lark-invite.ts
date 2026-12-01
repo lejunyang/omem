@@ -7,9 +7,11 @@ import { larkCli } from "./lark-cli.ts";
 import { rememberPerson } from "./lark-people.ts";
 
 /**
- * Adding people and bots to the owner's groups, as the owner (lark-cli, user identity). The one
- * general way to do it (`lark_invite`): people always wait for the owner's OK on a card that lists
- * every group and every person; bots omem can name join directly unless `lark.invite.botApproval`.
+ * Adding people and bots to the owner's groups. The one general way to do it (`lark_invite`): people go
+ * in through omem's bot when it is in the group, otherwise as the owner (lark-cli, user identity).
+ * People wait for the owner's OK on a card that lists every group and every person (members of omem
+ * ask through the same card), except that someone may have the bot add people to the very group they
+ * are talking to it in; bots omem can name join directly unless `lark.invite.botApproval`.
  * Rules bring omem's own bot in through `inviteOwnBot`, which uses the same call.
  *
  * Ids are lark-cli's own (user identity): open_ids of people (`ou_…`, the ones capture sees, not the
@@ -229,17 +231,72 @@ export async function addChatMembers(chatId: string, kind: "open_id" | "user_id"
   return { invalid: list(d.invalid_id_list), notExisted: list(d.not_existed_id_list), pending: list(d.pending_approval_id_list) };
 }
 
-export type InviteOutcome = { chatId: string; chatName: string; added: string[]; invalid: string[]; notExisted: string[]; pending: string[]; error?: string };
+export type InviteOutcome = { chatId: string; chatName: string; added: string[]; byBot: string[]; invalid: string[]; notExisted: string[]; pending: string[]; left: string[]; leftOpenIds: string[]; error?: string };
 
-/** Run resolved invites group by group; one group failing leaves the others alone. */
-export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { runId?: string | null; approved?: boolean } = {}): Promise<InviteOutcome[]> {
+/** A person's id for omem's bot: its own open_id for the main bot, else the tenant-wide user_id. */
+function botIdOf(app: App, bot: string, openId: string): { type: "open_id" | "user_id"; id: string } | null {
+  const row = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", openId);
+  if (bot === "main" && row?.bot_open_id) return { type: "open_id", id: row.bot_open_id };
+  return row?.user_id ? { type: "user_id", id: row.user_id } : null;
+}
+
+/**
+ * Add people as omem's bot, which works only in a group the bot is in (and that lets it add members).
+ * Returns the lark-cli open_ids it added or left pending; the rest are for the owner's identity.
+ */
+async function addPeopleAsBot(app: App, bot: string, chatId: string, people: Invitee[]): Promise<{ added: string[]; pending: string[] }> {
+  const { larkClientFor } = await import("./lark-send.ts");
+  const out = { added: [] as string[], pending: [] as string[] };
+  for (const type of ["open_id", "user_id"] as const) {
+    const ids = new Map<string, string>();
+    for (const p of people) {
+      const b = botIdOf(app, bot, p.openId);
+      if (b?.type === type) ids.set(b.id, p.openId);
+    }
+    for (let i = 0; i < ids.size; i += PEOPLE_PER_CALL) {
+      const batch = [...ids.keys()].slice(i, i + PEOPLE_PER_CALL);
+      let r: { code?: number; data?: { invalid_id_list?: string[]; not_existed_id_list?: string[]; pending_approval_id_list?: string[] } };
+      try {
+        r = await larkClientFor(bot).im.chatMembers.create({ path: { chat_id: chatId }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: batch } });
+      } catch {
+        // Not in the group, no right to add members there, the bot not connected: the owner's identity takes over.
+        return out;
+      }
+      if (r.code || !r.data) return out;
+      const failed = new Set([...(r.data.invalid_id_list ?? []), ...(r.data.not_existed_id_list ?? [])]);
+      const pending = new Set(r.data.pending_approval_id_list ?? []);
+      for (const id of batch) {
+        if (failed.has(id)) continue;
+        (pending.has(id) ? out.pending : out.added).push(ids.get(id)!);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Run resolved invites group by group; one group failing leaves the others alone. People go in through
+ * omem's bot first (`bot`, when it is in the group); whoever it could not add goes in as the owner,
+ * unless `ownerIdentity` is false (no approval to act as the owner): then they are reported as `left`.
+ */
+export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { runId?: string | null; approved?: boolean; bot?: string | null; ownerIdentity?: boolean; requestedBy?: string } = {}): Promise<InviteOutcome[]> {
   const { asOwner } = await import("./lark-auth.ts");
   const outcomes: InviteOutcome[] = [];
   for (const r of resolved) {
     const label = new Map<string, string>([...r.people.map((p) => [p.openId, p.email ? `${p.name}（${p.email}）` : p.name] as const), ...r.bots.map((b) => [b.appId, `机器人 ${b.name}`] as const)]);
-    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], invalid: [], notExisted: [], pending: [] };
+    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [] };
+    let people = r.people;
+    if (opts.bot !== null && people.length && app.config.lark.appId) {
+      const viaBot = await addPeopleAsBot(app, opts.bot ?? "main", r.chatId, people);
+      o.byBot.push(...viaBot.added);
+      o.pending.push(...viaBot.pending);
+      const done = new Set([...viaBot.added, ...viaBot.pending]);
+      people = people.filter((p) => !done.has(p.openId));
+    }
+    const asOwnerToo = opts.ownerIdentity !== false;
+    if (!asOwnerToo) o.leftOpenIds.push(...people.map((p) => p.openId));
     const batches: ["open_id" | "app_id", string[]][] = [];
-    for (let i = 0; i < r.people.length; i += PEOPLE_PER_CALL) batches.push(["open_id", r.people.slice(i, i + PEOPLE_PER_CALL).map((p) => p.openId)]);
+    if (asOwnerToo) for (let i = 0; i < people.length; i += PEOPLE_PER_CALL) batches.push(["open_id", people.slice(i, i + PEOPLE_PER_CALL).map((p) => p.openId)]);
     for (let i = 0; i < r.bots.length; i += BOTS_PER_CALL) batches.push(["app_id", r.bots.slice(i, i + BOTS_PER_CALL).map((b) => b.appId)]);
     const errors: string[] = [];
     for (const [kind, ids] of batches) {
@@ -260,15 +317,18 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
     audit(app, OWNER, "lark.invite", r.chatId, {
       runId: opts.runId ?? null,
       approved: !!opts.approved,
+      ...(opts.requestedBy && opts.requestedBy !== OWNER && { requestedBy: opts.requestedBy }),
       chat: r.chatName,
       people: r.people,
       bots: r.bots,
-      result: { added: named(o.added), invalid: named(o.invalid), notExisted: named(o.notExisted), pending: named(o.pending), error: o.error ?? null },
+      result: { added: named(o.added), byBot: named(o.byBot), invalid: named(o.invalid), notExisted: named(o.notExisted), pending: named(o.pending), left: named(o.leftOpenIds), error: o.error ?? null },
     });
     o.added = named(o.added);
+    o.byBot = named(o.byBot);
     o.invalid = named(o.invalid);
     o.notExisted = named(o.notExisted);
     o.pending = named(o.pending);
+    o.left = named(o.leftOpenIds);
     outcomes.push(o);
   }
   return outcomes;
@@ -278,10 +338,14 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
 export function describeOutcomes(outcomes: InviteOutcome[]) {
   return outcomes
     .map((o) => {
-      const lines = [o.added.length ? `已用本人身份把 ${o.added.join("、")} 拉进「${o.chatName}」（${o.chatId}）` : `「${o.chatName}」（${o.chatId}）：没有拉进任何人`];
+      const lines: string[] = [];
+      if (o.byBot.length) lines.push(`已用机器人把 ${o.byBot.join("、")} 拉进「${o.chatName}」（${o.chatId}）`);
+      if (o.added.length) lines.push(`已用本人身份把 ${o.added.join("、")} 拉进「${o.chatName}」（${o.chatId}）`);
+      if (!lines.length) lines.push(`「${o.chatName}」（${o.chatId}）：没有拉进任何人`);
       if (o.pending.length) lines.push(`  等群主或管理员审批：${o.pending.join("、")}`);
       if (o.invalid.length) lines.push(`  无效（离职、不可见或应用未启用）：${o.invalid.join("、")}`);
       if (o.notExisted.length) lines.push(`  不存在：${o.notExisted.join("、")}`);
+      if (o.left.length) lines.push(`  机器人拉不进（不在群里或群里只许群主和管理员拉人）：${o.left.join("、")}`);
       if (o.error) lines.push(`  失败：${o.error}`);
       return lines.join("\n");
     })
@@ -289,13 +353,14 @@ export function describeOutcomes(outcomes: InviteOutcome[]) {
 }
 
 /** What the owner approves: every group, every person and bot, and why. */
-export function inviteQuestion(resolved: ResolvedInvite[], reason: string) {
+export function inviteQuestion(resolved: ResolvedInvite[], reason: string, requester?: string) {
   const groups = resolved.map((r) => {
     const who = [...r.people.map((p) => `- ${p.name}${p.email ? `（${p.email}）` : ""}`), ...r.bots.map((b) => `- 机器人 ${b.name}`)];
     return `**「${r.chatName}」**\n${who.join("\n")}`;
   });
   const n = resolved.reduce((s, r) => s + r.people.length + r.bots.length, 0);
-  return `以你的身份把下面 ${n} 个成员拉进 ${resolved.length} 个群？\n\n原因：${reason}\n\n${groups.join("\n\n")}\n\n批准后一次全部执行；只想拉其中一部分就拒绝并说明。`;
+  const who = requester ? `${requester} 请助手把下面 ${n} 个成员拉进 ${resolved.length} 个群。机器人在群里时由机器人拉，拉不进的用你的身份拉，可以吗？` : `以你的身份把下面 ${n} 个成员拉进 ${resolved.length} 个群？机器人在群里时由机器人拉。`;
+  return `${who}\n\n原因：${reason}\n\n${groups.join("\n\n")}\n\n批准后一次全部执行；只想拉其中一部分就拒绝并说明。`;
 }
 
 /**
