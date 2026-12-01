@@ -18,7 +18,7 @@ export interface ReplayScene {
   stepNumber: number; step: Omit<ActuatorStep, "value">; actionDone?: boolean; interruptedAfter?: number;
 }
 export interface BrowserTask {
-  taskId: string; runId: string; kind: "tabs" | "read" | "act" | "fetch" | "replay"; skill?: string;
+  taskId: string; runId: string; kind: "tabs" | "read" | "act" | "fetch" | "replay" | "login-state"; skill?: string;
   runTitle?: string; initiator?: { name?: string; channel?: string; conversationId?: string; conversationTitle?: string };
   tabId?: number; args: Record<string, unknown>; expiresAt: number;
 }

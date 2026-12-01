@@ -1,3 +1,5 @@
+import { field, jsonPathParts } from "../core/json-path.ts";
+export { field } from "../core/json-path.ts";
 import { createHash } from "node:crypto";
 import { Script, createContext } from "node:vm";
 import { isDeepStrictEqual } from "node:util";
@@ -49,27 +51,6 @@ function matches(pattern: string, input: string) {
   if (input.length > 8192) throw new MatchBudget();
   try { return !!regexTest.runInContext(createContext({ pattern, input }), { timeout: 25 }); }
   catch { throw new MatchBudget(); }
-}
-function jsonPathParts(path: string): string[] {
-  const parts: string[] = [];
-  // 引号内的点号和括号都是对象键；只有引号外的 .0 与 [0] 表示同一个成员。
-  const segment = /\.([^.[\]]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]/y;
-  let offset = 1;
-  while (offset < path.length) {
-    segment.lastIndex = offset;
-    const match = segment.exec(path);
-    if (!match) return [path];
-    parts.push(match[3] ? JSON.parse(match[3]) : match[1] ?? match[2]!);
-    offset = segment.lastIndex;
-  }
-  return parts;
-}
-export function field(obj: unknown, path: string): unknown {
-  for (const k of jsonPathParts(path)) {
-    if (!obj || typeof obj !== "object" || !Object.hasOwn(obj,k)) return undefined;
-    obj = (obj as Record<string,unknown>)[k];
-  }
-  return obj;
 }
 function jsonMatches(obj: unknown, p: { jsonPath: string; regex: string }) {
   const v = field(obj,p.jsonPath);
