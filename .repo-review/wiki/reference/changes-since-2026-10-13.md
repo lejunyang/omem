@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 页面上下文的盯住项带登记定位（2026-12-01）
+
+- **接口**：`GET` / `POST /api/browser/context` 的 watches 项新增原样登记的 `locator`，沿用登记的字段上限和已有 `url`；只读查询不改变登记或检查状态。
+- **接线**：扩展共享 `ContextWatch` 和解析保留定位，界面可展示 CSS、角色、名称和标题；旧版未返回时省略。
+- **从这里读起**：`src/search/browser-context.ts`、`browser-context-query.ts`、`chrome/src/shared/page-context.ts`；测试 `test/browser-watches.test.ts` 与扩展 `page-context.test.ts`。
+
+
 ## Mock 助手沿用当前浏览器上下文（2026-12-01）
 
 - **行为**：`POST /api/mocks/assist` 接受 `browser` id；本人的在线浏览器传入消息 `meta.browser`，工具默认选它。未知或成员传入的 id 忽略，响应 `browserIgnored` 说明。
