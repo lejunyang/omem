@@ -37,7 +37,11 @@ let assistEvents: ((event: import("../shared/mock-events").MockEvent) => void) |
 const mock = useMockTab(tabId, { hits: true, onEvent: (event) => assistEvents?.(event) });
 const { view, state, sets, currentSetId, currentSet, active } = mock;
 const page = computed(() => (tab.value ? { origin: new URL(tab.value.url).origin } : null));
-const assist = useMockAssist(mock, page, { space: () => (locations.value.length ? undefined : omemSpace.value || undefined) });
+// online：连上 omem 且集不是离线缓存时；从断开变回连上，对话区再从 omem 读一次
+const assist = useMockAssist(mock, page, {
+  space: () => (locations.value.length ? undefined : omemSpace.value || undefined),
+  online: () => omemStatus.value.state === "ok" && !!view.value && !view.value.offline
+});
 assistEvents = assist.onEvent;
 
 const content = shallowRef<MockSet | null>(null);

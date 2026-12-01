@@ -12,7 +12,7 @@ import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import { createMockTabStore, type StoredMockTab } from "./mock-tab-store.ts";
 import { appendHit, appendSample, forgetObservations, getHits, getSamples, sampleCount, resetSamples } from "./mock-observations.ts";
 import { changeMockChoice } from "./mock-choice.ts";
-import { mockConversationStore } from "../shared/mock-conversations.ts";
+import { joinConversationMessages, mockConversationStore, mockSiteKey, type MockHistory } from "../shared/mock-conversations.ts";
 
 type Connection = Awaited<ReturnType<typeof currentMockConnection>>;
 interface Page {
@@ -171,6 +171,43 @@ export function createMockTabService(deps: Dependencies) {
     });
   }
 
+  /**
+   * 「和助手说」的对话记录，以 omem 为准、本地缓存兜底（shared/mock-conversations.ts）：
+   * - cached：只读缓存（侧边栏先显示用），不发请求；
+   * - 有集：读 GET /api/mocks/:id/conversation；omem 上还没有、但缓存里记着一段（助手新建的集刚存下来，对话还挂在
+   *   站点那一段上）时，按对话 id 读那一段；
+   * - 没有集：按缓存里这个站点记下的几段对话 id 逐段读，合成一列；
+   * - 读到了整份换掉缓存；没连接、断线、接口报错（含旧版 omem 没有这个接口的 404）都退回缓存（source "offline"），由界面标一句。
+   */
+  async function history(p: Page, setId: string | undefined, cachedOnly: boolean): Promise<MockHistory> {
+    const owner = p.connection.owner;
+    const key = setId ?? mockSiteKey(p.url.origin);
+    const cached = owner ? await conversations.cached(owner, key).catch(() => null) : null;
+    const fallback = (source: MockHistory["source"]): MockHistory => ({ conversationId: cached?.conversationId ?? null,
+      conversationIds: cached?.conversationIds ?? [], messages: cached?.messages ?? [], proposals: [], source });
+    if (cachedOnly) return fallback("cache");
+    if (!owner || setId?.startsWith("local-")) return fallback("offline");
+    const { sync } = p.connection;
+    try {
+      let live: Omit<MockHistory, "source">;
+      if (setId) {
+        const reply = await sync.conversation({ setId });
+        const known = !reply.conversationId && cached?.conversationId ? await sync.conversation({ conversationId: cached.conversationId }) : null;
+        const use = known?.conversationId ? known : reply;
+        live = { ...use, conversationIds: use.conversationId ? [use.conversationId] : [] };
+      } else {
+        const parts = await Promise.all((cached?.conversationIds ?? []).map((id) => sync.conversation({ conversationId: id })));
+        const kept = parts.filter((part) => part.conversationId);
+        live = { conversationId: kept.at(-1)?.conversationId ?? null, conversationIds: kept.map((part) => part.conversationId!),
+          messages: joinConversationMessages(kept.map((part) => part.messages)), proposals: kept.flatMap((part) => part.proposals) };
+      }
+      await conversations.saveHistory(owner, key, live).catch(() => undefined);
+      return { ...live, source: "omem" };
+    } catch {
+      return fallback("offline");
+    }
+  }
+
   async function command(m: MockCommand) {
     const tab = m.tabId;
     let reload = false;
@@ -189,7 +226,7 @@ export function createMockTabService(deps: Dependencies) {
         }
         case "revisions": return sync.revisions(m.id);
         case "proposals": return sync.proposals(m.id);
-        case "conversation": return conversations.current(p.connection.owner, m.id);
+        case "history": return history(p, m.id, m.cached === true);
         case "proposal": return sync.preview(m.id, m.proposal);
         case "samples": return samples();
         case "link":
@@ -206,9 +243,12 @@ export function createMockTabService(deps: Dependencies) {
           const reply = await sync.assist({ pageTitle: p.title.slice(0, 500), pageUrl: redactUrl(p.url.href), text: m.text, setId: m.setId,
             space: m.space ?? (matches.length === 1 ? matches[0].space : undefined), sceneId: m.setId ? state.selections[m.setId]?.scene : undefined,
             ...(m.fresh ? { fresh: true } : {}),
+            // 只收通道登记的 id 的形状（1–128 字符），不是字符串的当没带；omem 认不认由它自己判断
+            ...(typeof m.browser === "string" && m.browser.length > 0 && m.browser.length <= 128 ? { browser: m.browser } : {}),
             ...mockAssistFields(await samples(), Array.isArray(scripts) ? scripts.filter(s => typeof s === "string").slice(0, 60) : [], p.url.href) });
           // 记下这个集当前的对话：侧边栏关了再开时按它认提议（omem 对同一人同一集续接这一段，fresh 时换成新的）
-          if (m.setId) await conversations.remember(p.connection.owner, m.setId, reply.conversationId).catch(() => undefined);
+          // 还没有集时按站点记（omem 每次都新开一段，这几段都算这个站点的）
+          await conversations.remember(p.connection.owner, m.setId ?? mockSiteKey(p.url.origin), reply.conversationId, Date.now(), !m.setId).catch(() => undefined);
           return reply;
         }
         case "publish": reload = true; return sync.publishLocal(m.id, m.space);

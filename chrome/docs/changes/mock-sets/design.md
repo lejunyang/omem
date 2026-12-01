@@ -58,10 +58,10 @@
 | proposals / proposal / try / endTrial | 集 id / 集和提议 id / 同前 / 空参数 | 列表 / 含 changes、result 的详情 / 试用状态 / 结束试用的状态 |
 | accept / reject | 集和提议 id | 决定结果及相关运行 |
 | sampling / samples / sampleScene | enabled / 空参数 / 空参数 | 样本数 / 脱敏样本 / 含“真实”变体与场景的 MockContent 草稿 |
-| assist | text，可带 setId、space、fresh（另起一段新对话） | conversationId、runId。后台补当前页面、场景、样本、脚本名和接口路径；有集时把返回的 conversationId 记成这个集的当前对话 |
-| conversation | 集 id | 这个人在这个集上当前的对话 id（上一次 assist 记下的），没说过话时 null |
+| assist | text，可带 setId、space、fresh（另起一段新对话）、browser（这台浏览器在助手通道里登记的 id，1–128 字符） | conversationId、runId，omem 不认这台浏览器时另有 browserIgnored（一句说明）。后台补当前页面、场景、样本、脚本名和接口路径；把返回的 conversationId 记成这个集（没有集时是这个站点）的当前对话 |
+| history | 可带集 id；cached 为 true 时只读本地缓存 | `{conversationId,conversationIds,messages,proposals,source}`：这段对话里本人和助手的话、等着的提议。source 是 cache（只读缓存）、omem（从接口读到，已写回缓存）或 offline（读不到接口，退回缓存）。有集时读 `GET /api/mocks/:id/conversation`；omem 上还没有但缓存记着一段时按对话 id 补读；没有集时按这个站点记下的几段对话 id 逐段读 `GET /api/mocks/conversation?conversationId=`，按时间合成一列 |
 
-`omem-mock:changed` 带的 event 只有 changed 一类（经后台按标签页转来）。run、conversation 这类事件不经后台，订阅它的扩展页面在自己页面里收：`shared/mock-connection.ts` 的 `mockEventBus`（侧边栏用它知道助手这一轮跑完了却没交提议）。
+`omem-mock:changed` 带的 event 只有 changed 一类（经后台按标签页转来）。run、conversation 这类事件不经后台，订阅它的扩展页面在自己页面里收：`shared/mock-connection.ts` 的 `mockEventBus`（侧边栏用它知道助手这一轮跑完了却没交提议，收到这段对话的 conversation 事件就再读一次 history）。
 
 管理页的集清单不跟标签页，走另一条消息 `omem-mock:library`（`mockLibrary(op, args)`，后台 `background/mock-library-service.ts`，只收扩展自己页面发的）：
 
@@ -83,10 +83,10 @@
 2026-11-29 接上了四处界面，读写都经上面的消息，设计说明在 [surfaces/design.md](../surfaces/design.md) 第 11.10 节。
 
 - **共用**：`shared/use-mock-tab.ts` 按 tabId 读 state、发 change，收到 `omem-mock:changed` 合并 150 毫秒后重读；失败抛 `MockCommandError`（带 status 和 409 时的 current）。纯函数在 `shared/mock-view.ts`（变体的种类、命中原因、出处、接口分组、流程顺序、逐行差异、补丁预览、提议画成改动卡、草稿改了几处、409 后重新套、采样场景并进已有的集、从一条请求建接口、导入校验），单元测试 `mock-view.test.ts`。
-- **侧边栏**（`sidepanel/MockPanel.vue`）：跟着本窗口当前的网页（`use-web-tab.ts`）；页面看得见时开采样，切走或换标签页时关旧页的；“和助手说”在 `use-mock-assist.ts`：按集分对话（没有集时按站点），提议只认这段对话的（提议和事件的 `conversationId` 对上当前对话；`runId` 只标交提议的那次运行，不用它认，同一个集上别人的、本人以前的对话交的都不显示），试用用 try / endTrial，存下来用 accept，409 时让助手在新版本上重交一份。「新对话」清掉侧边栏里的记录和卡片，下一句带 `fresh`（输入框上方一行“下一句会开一个新对话”，发出前可撤销）。关了再开时当前对话的 id 问后台（`conversation`），等着的提议只读回这段对话的。场景或选中的维度取值带登录态档案时，场景卡里一行“要用登录态「X」”，本机有这份档案的给「切过去」（`use-user-state-context` 的 `applyProfile`，同 popup 的登录态下拉），不自动切；流程的小段写状态的 `label`。
-- **当前对话记在哪**：`chrome.storage.local` 的 `omem.mock.conversations`（`shared/mock-conversations.ts`）：`[{ scope, setId, conversationId, at }]`，scope 是连接的缓存归属（换了 omem 或账号就不算），同一连接同一集只留最新一条，最多 100 条。助手新建的集（预留 id）被接受以后，提议所在的对话记成它的当前对话。
+- **侧边栏**（`sidepanel/MockPanel.vue`）：跟着本窗口当前的网页（`use-web-tab.ts`）；页面看得见时开采样，切走或换标签页时关旧页的；“和助手说”在 `use-mock-assist.ts`：按集分对话（没有集时按站点），提议只认这段对话的（提议和事件的 `conversationId` 对上当前对话；`runId` 只标交提议的那次运行，不用它认，同一个集上别人的、本人以前的对话交的都不显示），试用用 try / endTrial，存下来用 accept，409 时让助手在新版本上重交一份。「新对话」清掉侧边栏里的记录和卡片，下一句带 `fresh`（输入框上方一行“下一句会开一个新对话”，发出前可撤销）。对话记录以 omem 为准：打开、换集、重新连上 omem、一轮跑完、收到这段对话的 conversation 事件时读一次 `history`（先 cached 再接口），本人说的和助手的回答都显示（助手的长回答先收起 8 行），等着的提议从 history 的返回里取、和事件走同一个读详情的入口，同一张卡只留一张（合并规则在 `shared/mock-history.ts`，单元测试 `mock-history.test.ts`）。读不到接口时显示缓存，顶上一句“离线，显示的是上次的记录”。发问时带上这台浏览器（`bridgeBrowserId`，问后台 `omem-bridge:context`，同「选择」发提问），omem 回 browserIgnored 时对话里一行不显眼的“助手这次用不了这台浏览器：……”。场景或选中的维度取值带登录态档案时，场景卡里一行“要用登录态「X」”，本机有这份档案的给「切过去」（`use-user-state-context` 的 `applyProfile`，同 popup 的登录态下拉），不自动切；流程的小段写状态的 `label`。
+- **当前对话和缓存记在哪**：`chrome.storage.local` 的 `omem.mock.conversations`（`shared/mock-conversations.ts`）：`[{ scope, setId, conversationId, at, conversationIds?, messages? }]`，scope 是连接的缓存归属（换了 omem 或账号就不算），setId 是集 id、没有集时是 `site:<页面 origin>`（一个站点最多记 5 段对话 id），同一连接同一键只留最新一条，最多 100 条。messages 是上次从 omem 读到的消息，只是缓存：最近的 20 条带，每段最多 30 条、每条 4000 字符；换了一段对话（新对话、别处 fresh）就清掉，omem 说这个集上没有进行中的对话时整条删掉。旧结构（只有对话 id）照常读，当成没有缓存的消息。助手新建的集（预留 id）被接受以后，提议所在的对话记成它的当前对话。
 - **DevTools**（`panel/components/mock/`、`panel/use-mock-editor.ts`）：维度表最后一行给每个取值选登录态档案（下拉列本机的档案名，可选“不用”），流程的每个状态可以填名字（`label`，侧边栏显示它，流转仍按 id 指）；草稿按集记在面板里（深层响应式，切页不丢），保存带 baseRevision；409 后 `rebaseDraft` 以新版为底把本人改过的项搬上去，同一项两边都改了的列出来。透传后改的预览对着这个接口最近一次真实响应（网络页记下的，或后台的采样）。
 - **popup**（`popup/use-mock-switch.ts`）：总开关和场景下拉，只切换不新建。
 - **管理页**（`options/MockSetsSection.vue`）：走 `omem-mock:library`；导入先用 `mockContentSchema` 校验，过了建本地集。
 
-和服务端的约定里界面发现的出入：代码出处是 omem 原件的行（`src:<id>#L起-L止`），扩展不知道文件名，只写“第 12–40 行”；`assist` 不收这台浏览器和标签页的信息（宿主是 strict 的 schema，没有 `browser` 字段），所以这一版不带。早先的两条（新对话只能清本地记录、流程状态只有 id）在 omem 加了 `fresh` 和状态的 `label` 以后已经接上（2026-11-30）。
+和服务端的约定里界面发现的出入：代码出处是 omem 原件的行（`src:<id>#L起-L止`），扩展不知道文件名，只写“第 12–40 行”；早先的三条（`assist` 不收这台浏览器、对话只存在本地、新对话只能清本地记录）在 omem 加了 `browser`、对话读取接口和 `fresh` 以后已经接上（2026-12-02）；流程状态只有 id 的那条（新对话只能清本地记录、流程状态只有 id）在 omem 加了状态的 `label` 以后已经接上（2026-11-30）。
