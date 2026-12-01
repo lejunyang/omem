@@ -8,11 +8,11 @@ import type { BrowserContext, Page } from "playwright";
  * （被检查的页面当作 https://example.com/，没有请求）。storage、后台消息、权限都是真的，所以 Mock、登录态、设备模拟的编辑
  * 能在这里走一遍；网络页的请求列表用 panel-network-harness.html。
  */
-export async function openExtensionPanel(context: BrowserContext, tabId = -1): Promise<Page> {
+export async function openExtensionPanel(context: BrowserContext, tabId = -1, inspectedUrl?: string): Promise<Page> {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const extensionId = new URL(worker.url()).host;
   const page = await context.newPage();
-  await page.addInitScript(installDevtoolsStub, tabId);
+  await page.addInitScript(installDevtoolsStub, inspectedUrl ? { tabId, url: inspectedUrl } : tabId);
   await page.goto(`chrome-extension://${extensionId}/panel.html`);
   await page.getByTestId("panel-tab-network").waitFor();
   return page;
@@ -24,16 +24,21 @@ export async function showPanelPage(page: Page, view: string): Promise<void> {
 }
 
 /** 在页面脚本之前跑：给 chrome 补一个 devtools 替身。只放面板启动和这几页会用到的几个接口。 */
-export function installDevtoolsStub(tabId: number): void {
+// 传对象时被检查的页面就是那个真实标签页：location.href 回它的地址，reload 真的刷新它（登录态页的“刷新当前页”要看得到效果）。
+export function installDevtoolsStub(target: number | { tabId: number; url: string }): void {
+  const tabId = typeof target === "number" ? target : target.tabId;
+  const url = typeof target === "number" ? "https://example.com/" : target.url;
   const listeners = { addListener() {}, removeListener() {} };
   const har = { entries: [] };
   (chrome as unknown as { devtools: unknown }).devtools = {
     inspectedWindow: {
       tabId,
       eval(expression: string, callback?: (result: unknown, error?: unknown) => void) {
-        callback?.(expression === "location.href" ? "https://example.com/" : undefined, undefined);
+        callback?.(expression === "location.href" ? url : undefined, undefined);
       },
-      reload() {},
+      reload() {
+        if (typeof target !== "number") void chrome.tabs.reload(tabId);
+      },
       getResources(callback?: (resources: unknown[]) => void) {
         callback?.([]);
       }
