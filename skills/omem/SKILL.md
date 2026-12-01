@@ -97,7 +97,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `code-results` | 编码的验证结果：截图、报告与测试结果（只给编码、评审角色和设备的外部 Agent） | 同上 |
 | `lark-msg` | 飞书消息、卡片、表情、文件 | [references/lark.md](references/lark.md) |
 | `lark-docs` | 用自己的飞书连接读写文档，目录长期授权仅限本人 | 同上 |
-| `lark-owner` | 用自己的飞书连接读表格、多维表格、任务、日历、邮件、妙记等（`lark_read`），本人可按审批规则写表格、多维表格、幻灯片、Markdown 文件、任务和评论（`lark_write`），本人可把人或机器人拉进本人的群（`lark_invite`，拉人每次经本人批准） | 同上 |
+| `lark-owner` | 用自己的飞书连接读表格、多维表格、任务、日历、邮件、妙记等（`lark_read`），本人可按审批规则写表格、多维表格、幻灯片、Markdown 文件、任务和评论（`lark_write`），把人或机器人拉进本人的群（`lark_invite`，机器人在群里时由机器人拉；拉人经本人批准，成员也可以提出，拉进当前群的直接拉） | 同上 |
 | `lark-capture` | 飞书会话列表、盯群、采集设置、历史回溯、知识库归属 | 同上 |
 | `english` | 英语练习、陪练画像与今日学习 | [references/learning.md](references/learning.md) |
 | `learning` | 学习目标与卡片 | [references/learning.md](references/learning.md) |
