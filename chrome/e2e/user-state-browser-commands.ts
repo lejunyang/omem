@@ -17,9 +17,9 @@ import { loginHost, startLoginSite } from "./fixtures/user-state-login.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition as until } from "./wait-condition.ts";
 import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state-settings.ts";
-import { installDevtoolsStub, showPanelPage } from "./panel-page.ts";
+import { installDevtoolsStub, openExtensionPanel, showPanelPage } from "./panel-page.ts";
 
-type Scenario = "switch" | "tabs" | "restart" | "assistant";
+type Scenario = "switch" | "tabs" | "restart" | "assistant" | "panel";
 
 export const userStateBrowserCommands = {
   runLoginScenario: (async (command, scenario: Scenario) => {
@@ -29,6 +29,7 @@ export const userStateBrowserCommands = {
     try {
       if (scenario === "restart") return await verifyRestart(site.origin);
       if (scenario === "assistant") return await verifyAssistant(context, site.origin);
+      if (scenario === "panel") return await verifyPanelSettings(context, site.origin);
       const pages: Page[] = [];
       const open = async () => {
         const page = await context.newPage();
@@ -175,7 +176,7 @@ async function verifyTabs(
 
   await extension.getByTestId("user-state-apply").click();
   // 应用以后给的是验证时留给界面的那句话：已打开的页面要刷新
-  await extension.getByTestId("user-state-applied").getByText("已经打开的页面要刷新才会显示这个账号").waitFor();
+  await extension.getByTestId("user-state-applied").getByText("已打开的页面刷新后生效", { exact: false }).waitFor();
   assert.deepEqual(await storageState(main), ["token-A", "marker-A"]);
   assert.deepEqual(await storageState(second), ["token-A", "second-tab"]);
   const frame = main.frame({ url: new URL("/frame", main.url()).href })!;
@@ -340,6 +341,89 @@ async function verifyAssistant(context: BrowserContext, origin: string) {
     return await browserVersion(page);
   } finally {
     await omem.close();
+  }
+}
+
+/**
+ * DevTools 登录态页的两样设定（docs/v2/browser-extension.md 第九节的界面部分）：在页面上勾“只存这几项”、加一个键名标签、
+ * 填身份探针并“试一下”；存下 A、换成 B 登录、在页面上切回 A，出“已切到”的提示并能刷新当前页，列表上显示现在是谁。
+ * 面板以普通扩展页打开（panel-page.ts 的替身），被检查的就是登录站的那个真实标签页。
+ */
+async function verifyPanelSettings(context: BrowserContext, origin: string) {
+  const extension = await context.newPage();
+  await openExtension(context, extension);
+  const setSites = (sites: string[]) => extension.evaluate((list) => chrome.storage.local.set({ "omem.assistant.sites": list, "omem.cdpMode": "off" }), sites);
+  await setSites(["app.accounts.localhost"]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(origin + "/account");
+  await login(page, "A");
+  const tabId = await extension.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id, page.url());
+  if (tabId === undefined) throw new Error("找不到登录站标签页");
+  const id = "panel-a";
+  await seedProfiles(extension, [createUserStateProfile({ id, name: "测试账号 A", matchPatterns: [origin + "/*"], now: Date.now(), applyMode: "patch-only", controls: { cookie: true, webStorage: true } })]);
+  const panel = await openExtensionPanel(context, tabId, page.url());
+  panel.setDefaultTimeout(8000);
+  try {
+    await showPanelPage(panel, "user-state");
+    await panel.getByTestId("login-keep-whole").waitFor();
+
+    // 只存这几项：列的是这一页现取的键名（值只显示长度）
+    await panel.getByTestId("login-keep-pick").click();
+    await panel.getByTestId("login-keep-picker").waitFor();
+    assert.equal(await panel.getByTestId("login-keep-note").count(), 0, "这一页读得到，不该退回档案里的键");
+    assert.ok(!(await panel.getByTestId("login-keep-picker").innerText()).includes("token-A"), "勾选框里不出现值");
+    for (const key of ["cookies-__Host-session", "localStorage-token", "sessionStorage-marker"]) await panel.getByTestId(`login-pick-${key}`).click();
+    await panel.getByTestId("login-keep-save").click();
+    await panel.getByTestId("login-keep-saved").waitFor();
+    assert.deepEqual((await savedProfile(extension, id)).keep, { cookies: ["__Host-session"], localStorage: ["token"], sessionStorage: ["marker"] });
+
+    // 标签：回车加一个键名，马上保存
+    await panel.getByTestId("login-keep-input-cookies").fill("variant");
+    await panel.getByTestId("login-keep-input-cookies").press("Enter");
+    await until(async () => (await savedProfile(extension, id)).keep?.cookies.includes("variant") === true);
+
+    // 这一页不在助手站点名单里时，退回列档案里已有的键
+    await setSites([]);
+    await panel.getByTestId("login-keep-repick").click();
+    await panel.getByTestId("login-keep-note").getByText("当前页面读不到", { exact: false }).waitFor();
+    await panel.getByTestId("login-keep-cancel").click();
+    await setSites(["app.accounts.localhost"]);
+
+    // 身份探针：不同源的先在界面上拦下，同源的“试一下”取到 A（字段路径补上 $.）
+    await panel.getByTestId("login-identity-url").fill("http://127.0.0.1:9/whoami");
+    await panel.getByTestId("login-identity-path").fill("account");
+    await panel.getByTestId("login-identity-save").click();
+    await panel.getByTestId("login-identity-problem").getByText("同源", { exact: false }).waitFor();
+    await panel.getByTestId("login-identity-url").fill(origin + "/whoami");
+    await panel.getByTestId("login-identity-try").click();
+    await panel.getByTestId("login-identity-result").getByText("取到了：A").waitFor();
+    assert.deepEqual((await savedProfile(extension, id)).identity, { url: origin + "/whoami", path: "$.account" });
+
+    // 存一份：只存清单里的键
+    await panel.getByTestId("user-state-capture").click();
+    await until(async () => (await savedProfile(extension, id)).cookieJar.some((cookie) => cookie.name === "__Host-session" && cookie.value === "A"));
+    const stored = await savedProfile(extension, id);
+    assert.ok(stored.cookieJar.every((cookie) => ["__Host-session", "variant"].includes(cookie.name)), "只存清单里的 cookie");
+    assert.equal(Object.values(stored.storageByScope)[0]?.localStorage.token, "token-A");
+
+    // 换账号登录 B，再在面板上切回 A
+    await login(page, "B");
+    await panel.getByTestId("user-state-apply").click();
+    await panel.getByTestId("user-state-applied").getByText("已切到「测试账号 A」", { exact: false }).waitFor();
+    await panel.getByTestId("login-who").getByText("A", { exact: true }).waitFor();
+    await panel.getByTestId("user-state-row").getByText("在用 · 现在是 A").waitFor();
+    assert.equal(await whoami(page), "A", "cookie 已经切回 A");
+    // 页面上显示的还是 B，刷新以后才是 A
+    await page.locator("#account").getByText("B", { exact: true }).waitFor();
+    await panel.getByTestId("user-state-reload").click();
+    await page.locator("#account").getByText("A", { exact: true }).waitFor();
+    assert.equal(await panel.getByTestId("user-state-applied").count(), 0, "刷新以后提示收起");
+    await panel.getByTestId("user-state-disable-help").waitFor();
+    return await browserVersion(page);
+  } finally {
+    await panel.close().catch(() => undefined);
+    await extension.evaluate(() => chrome.runtime.sendMessage({ type: "omem-user-state:disable-profile" })).catch(() => undefined);
   }
 }
 

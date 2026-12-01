@@ -15,7 +15,7 @@
 - 安装依赖：`pnpm install --filter omem-chrome`
 - 类型、单元测试、构建：`pnpm --filter omem-chrome run check`
 - e2e 测试：`pnpm --filter omem-chrome run test:e2e`（无头 Chromium 加载真实构建；首次 `test:e2e:install-browser`）。DevTools 面板的网络页用 `e2e/panel-network-harness.html`（假的 DevTools API 和 storage）；其余几页用 `e2e/panel-page.ts` 的 `openExtensionPanel` 在真实扩展里打开 `panel.html`（补一个 `chrome.devtools` 替身）
-- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态（「操作」页的几张在 `scripts/shots-act.mjs`：通道照后台 e2e 的假服务搭，在场的键鼠和窗口焦点在 service worker 里换成可拨的值）、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、页面浮层（`overlay-*`，在 `src/overlay-demo.html` 上真的选择和录制，浅色、深色网页各一张）、居中模拟器、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告。Mock 的几张（`side-mock-*`、`panel-mock-*`、`popup-mock`、`admin-mocks-*`）在 `scripts/shots-mock.mjs`，假网站 `shop.example.test` 用 route 接住
+- 截图和溢出检查：`pnpm --filter omem-chrome run build && node chrome/scripts/shots.mjs <目录> [--dark] [--only=名字前缀]`：侧边栏 320 / 400 宽的各个状态（「操作」页的几张在 `scripts/shots-act.mjs`：通道照后台 e2e 的假服务搭，在场的键鼠和窗口焦点在 service worker 里换成可拨的值）、popup 360 宽、DevTools 面板 1280×600 的各页和 560 宽、页面浮层（`overlay-*`，在 `src/overlay-demo.html` 上真的选择和录制，浅色、深色网页各一张）、居中模拟器、组件一览（`src/ui-gallery.html`，不打进扩展），有超出视口、伸出自己的框、被裁掉又不是省略号的元素就失败；`--report-only` 或 `OVERFLOW_REPORT_ONLY=1` 只报告。Mock 的几张（`side-mock-*`、`panel-mock-*`、`popup-mock`、`admin-mocks-*`）在 `scripts/shots-mock.mjs`，假网站 `shop.example.test` 用 route 接住；登录态两样设定的几张（`panel-login-who`、`panel-login-settings*`、`panel-login-pick`、`panel-login-switched`）在 `scripts/shots-login.mjs`
 - 本地测试页：`pnpm --filter omem-chrome run preview:test` 后打开 `http://127.0.0.1:5173/test-page.html`
 
 ## 代码组织规则

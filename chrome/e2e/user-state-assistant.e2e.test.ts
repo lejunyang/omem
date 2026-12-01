@@ -3,7 +3,7 @@ import { commands } from "vitest/browser";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    runLoginScenario: (scenario: "switch" | "tabs" | "restart" | "assistant") => Promise<string>;
+    runLoginScenario: (scenario: "switch" | "tabs" | "restart" | "assistant" | "panel") => Promise<string>;
   }
 }
 

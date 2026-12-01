@@ -132,7 +132,7 @@ async function getInspectedViewportSize(): Promise<{ width: number; height: numb
     <div class="pn-main">
       <NetworkPage v-if="page === 'network'" :mock-on="mockOn" />
       <MockEditorPage v-else-if="page === 'mock'" :editor="mockEditor" :real-responses="realResponses" />
-      <UserStatePanel v-else-if="page === 'user-state'" :context="userState" :inspected-url="inspectedUrl" :reload-tab="reloadInspected" />
+      <UserStatePanel v-else-if="page === 'user-state'" :context="userState" :inspected-url="inspectedUrl" :tab-id="inspectedTab ?? -1" :reload-tab="reloadInspected" />
       <DeviceEmulationPanel v-else-if="page === 'device-emulation'" :context="deviceEmulation" />
       <ResourceSearchPanel v-else :context="resourceSearch" />
     </div>
