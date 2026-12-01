@@ -267,6 +267,11 @@ new AgentSideConnection(
         return { stopReason: "end_turn" };
       }
       // FAKE_QUOTA=1: Codex with the plan's quota spent (the message as text, then "Internal error" with codexErrorInfo).
+      // FAKE_MODE=cancelled: ends the turn as cancelled by itself, as an agent does when a restart signals it.
+      if (process.env.FAKE_MODE === "cancelled") {
+        await say("改了一半");
+        return { stopReason: "cancelled" };
+      }
       if (process.env.FAKE_QUOTA === "1") {
         const message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 hours.";
         await say(`${message}\n\n`);

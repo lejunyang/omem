@@ -455,6 +455,22 @@ let stopping = false;
 export function stopWorker() {
   stopping = true;
 }
+export const isStopping = () => stopping;
+
+/**
+ * How long a run whose agent ended the turn by itself as cancelled waits before it counts as failed.
+ * A restart under pm2 signals the agent processes before omem: the agent's "cancelled" arrives before
+ * omem knows it is stopping, and the run would end up failed instead of being resumed after the restart.
+ */
+export const INTERRUPT_GRACE_MS = 3000;
+
+/** An agent that ended its turn as cancelled by itself: wait (once per error) to see whether omem is stopping. */
+export async function graceForInterrupt(error: unknown, signal?: AbortSignal) {
+  const e = error as { interrupted?: boolean; graced?: boolean } | null;
+  if (!e?.interrupted || e.graced || stopping || signal?.aborted) return;
+  e.graced = true;
+  await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS).unref());
+}
 
 /** How long after it started an interrupted run still continues in its agent session. */
 export const RESTART_RESUME_MS = 12 * 3600_000;
@@ -672,8 +688,9 @@ function kick(app: App) {
         settleWikiWrite(app, r);
         app.emit({ type: "run", runId: r.id, status });
       })
-      .catch((error: Error) => {
+      .catch(async (error: Error) => {
         flushText(app, r.id);
+        await graceForInterrupt(error, controller.signal);
         if (stopping && !controller.signal.aborted) return;
         if (error instanceof ResumeRunAt && !controller.signal.aborted) {
           run(app.db, `update runs set status='queued',not_before=case
