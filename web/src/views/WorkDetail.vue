@@ -8,6 +8,8 @@ import ItemFlow from "../components/ItemFlow.vue";
 import ItemChain from "../components/ItemChain.vue";
 import ProgressBoard from "../components/ProgressBoard.vue";
 import ItemMaterials, { type Material } from "../components/ItemMaterials.vue";
+import FindingList from "../components/FindingList.vue";
+import { loadFindings } from "../lib/findings-api";
 import ItemMetrics from "../components/ItemMetrics.vue";
 import LineAsk from "../components/LineAsk.vue";
 import Markdown from "../components/Markdown.vue";
@@ -55,12 +57,14 @@ type Detail = {
    */
   can?: { edit: boolean; operate: boolean }; mine?: boolean; partial?: boolean; person?: { id: string; name: string };
 };
-type Tab = "timeline" | "items" | "flow" | "people" | "listen" | "data";
+type Tab = "timeline" | "findings" | "items" | "flow" | "people" | "listen" | "data";
 
 const route = useRoute(), router = useRouter();
 const id = pageParam("work");
 const d = ref<Detail | null>(null), error = ref(""), loading = ref(true);
 const metricCount = ref(0);
+/** Whether 整理 linked any lines to it (docs/v2/source-findings.md): its tab shows only then. */
+const hasFindings = ref(false);
 const expanded = ref(false);
 /**
  * Someone reading a line or item that is not theirs (the owner's, for an observer or a member): the server
@@ -81,10 +85,16 @@ async function load() {
   } finally {
     if (n === seq) loading.value = false;
   }
-  const m = await get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []);
-  if (n === seq) metricCount.value = m.length;
+  const [m, f] = await Promise.all([
+    get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []),
+    loadFindings({ item: want }, { limit: 1 }).catch(() => []),
+  ]);
+  if (n === seq) {
+    metricCount.value = m.length;
+    hasFindings.value = f.length > 0;
+  }
 }
-watch(id, () => { d.value = null; loading.value = true; error.value = ""; expanded.value = false; void load(); }, { immediate: true });
+watch(id, () => { d.value = null; loading.value = true; error.value = ""; expanded.value = false; hasFindings.value = false; void load(); }, { immediate: true });
 let timer: ReturnType<typeof setTimeout> | undefined;
 const off = onServerEvent((e) => {
   if (e.type !== "changed" || e.entity !== "item") return;
@@ -151,6 +161,7 @@ const tabs = computed(() => {
   const kids = flatChildren(x.children, true).length;
   return [
     { key: "timeline" as Tab, label: `时间线${x.timeline.length ? ` ${x.timeline.length}` : ""}` },
+    ...(hasFindings.value ? [{ key: "findings" as Tab, label: "整理结果" }] : []),
     { key: "items" as Tab, label: `工作项${kids ? ` ${kids}` : ""}` },
     // Someone else's flow page reads the item and its flow: only with 看事项 and 看流程 there.
     ...((x.flow && (!shared.value || (capIn("items.view", x.item.spaceId) && capIn("flows.view", x.item.spaceId)))) || (!isLine.value && !shared.value) ? [{ key: "flow" as Tab, label: "流程" }] : []),
@@ -455,6 +466,12 @@ const editing = ref(false);
             </section>
           </template>
 
+          <!-- 整理结果: the lines of the chats 整理 tied to it, newest first. -->
+          <template v-else-if="tab === 'findings'">
+            <p class="muted small findings-lead">整理读群消息时记下的、和这{{ isLine ? "条线" : "件事" }}有关的几行，每条后面是原文。</p>
+            <FindingList :key="item.id" :item="item.id" :hide-item="item.id" :limit="20" empty="整理还没有把群里的消息关联到这里。" />
+          </template>
+
           <!-- 工作项 -->
           <template v-else-if="tab === 'items'">
             <div v-if="editable" class="row wrap hang">
@@ -613,6 +630,7 @@ const editing = ref(false);
 
 .tabs { margin-bottom: 0; }
 .panel { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.findings-lead { margin: 0; }
 .week { display: grid; gap: 8px; }
 .wh { display: flex; gap: 8px; align-items: baseline; font-size: 14px; font-weight: 650; margin: 8px 0 0; }
 .wh .muted { font-size: 12px; font-weight: 400; }
