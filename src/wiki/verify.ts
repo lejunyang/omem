@@ -265,6 +265,11 @@ export async function writeAndVerify(ctx: RunContext) {
   const pagesNow = listPages(app, spaceId);
   const same = sameTopicElsewhere(app, spaceId, brief.title, scopeFor(app, userId, readSpaces));
   const pageQuestions = listQuestions(app, { spaceId, page: brief.slug, status: ["open", "needs-owner", "answered"], limit: RESOLVE_LIMIT });
+  // Chats this page is to be written from (the plan's entry points, the owner's words) or already cites:
+  // their profiles and what 整理 found, with the lines cited, instead of reading the chats whole.
+  const cited = exists ? all<{ source_id: string }>(app.db, "select distinct c.source_id from page_cites c join pages p on p.id = c.page_id where p.space_id = ? and p.slug = ?", spaceId, brief.slug).map((r) => r.source_id) : [];
+  const { chatBrief, sourceIdsIn } = await import("../sources/chat-brief.ts");
+  const chats = chatBrief(app, [...sourceIdsIn(...(brief.entry_points ?? []), instructions), ...cited], { userId, scope: scopeFor(app, userId, readSpaces) ?? readSpaces });
   const task = [
     `页面：${brief.slug}「${brief.title}」（类型：${brief.kind}）`,
     kindBrief(spaceId, brief.kind),
@@ -275,6 +280,7 @@ export async function writeAndVerify(ctx: RunContext) {
     brief.overlap ? `相关空间已有同主题的页面 ${brief.overlap.pages.join("、")}，规划决定本空间仍写这一页：${brief.overlap.reason}。先读那几页，它们讲过的部分链接过去，这页只写本空间特有的。` : "",
     same.length && !brief.overlap ? `相关空间已有标题相近的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}：先读，同一件事就链接过去，只写本空间特有的。` : "",
     instructions ? `本人的补充要求：${instructions}` : "",
+    chats,
     pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、原件；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照原件和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +

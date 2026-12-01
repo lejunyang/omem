@@ -38,13 +38,15 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
   "ingest": ["ingest", 11590, 11499, 5750, 5750],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
-  "archivist": ["archive", 4873, 4873, 2685, 2685],
+  // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
+  "archivist": ["archive", 4942, 4942, 2754, 2754],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
   "ai-policy-writer": ["ai-policy-draft", 2973, 2973, 1958, 1958],
   "archive-rule-writer": ["archive-rule-draft", 3106, 3106, 2091, 2091],
   // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
-  "wiki-planner": ["wiki-plan", 5990, 5990, 3802, 3802],
-  "wiki-writer": ["wiki-write", 6109, 6109, 3805, 3805],
+  // 实测 2026-12-02：聊天原件先看群画像和整理结果、按引用读那几行之后（wiki-planner、wiki-writer）。
+  "wiki-planner": ["wiki-plan", 6107, 6107, 3919, 3919],
+  "wiki-writer": ["wiki-write", 6225, 6225, 3921, 3921],
   "wiki-linter": ["wiki-lint", 5092, 5197, 2574, 2574],
   "wiki-organizer": ["wiki-organize", 4593, 4698, 2712, 2712],
   "wiki-checker": ["wiki-write", 6377, 6377, 4073, 4073],
