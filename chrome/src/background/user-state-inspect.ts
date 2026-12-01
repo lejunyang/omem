@@ -56,7 +56,6 @@ function cookieAppliesTo(cookie: chrome.cookies.Cookie, page: URL) {
   const host = page.hostname.toLowerCase();
   const domain = cookie.domain.replace(/^\./, "").toLowerCase();
   if (domain !== host && !host.endsWith("." + domain)) return false;
-  if (cookie.secure && page.protocol !== "https:") return false;
   return cookie.path === "/" || page.pathname === cookie.path
     || page.pathname.startsWith(cookie.path.endsWith("/") ? cookie.path : cookie.path + "/");
 }
