@@ -169,15 +169,16 @@ export async function sendMentionReply(app: App, runId: string, text: string, by
     const at = botIdOf(app, m.senderId);
     const sent = await sendLark({ replyTo: m.lastMessageId, inThread: true, runId, purpose: "answer" }, { markdown: atAsker(text, m.senderName, at) });
     r = { via: "group", by, at: new Date().toISOString(), messageId: sent.messageId, chatId: m.chatId, where: `在${whereOf(m)}里 ${m.senderName} 那条消息的话题里` };
-    follow(app, runId, m.chatId, sent.threadId ?? m.topicId, m.chatName, sent.messageId);
+    follow(app, runId, m.chatId, sent.threadId ?? m.topicId, m.chatName, sent.messageId, atAsker(text, m.senderName, null));
   } else if (app.config.mentions.reply.lark.p2pVia === "group") {
     const { targetChat } = await import("../rules/forward.ts");
     const person = cliIdOf(app, m.senderId);
     const t = await targetChat(app, "有人找你", { chatId: m.chatId, name: m.senderName, kind: "p2p" }, person ? { id: person, name: m.senderName } : undefined);
     note = t.note;
-    const sent = await sendLark({ chatId: t.chatId, runId, purpose: "answer" }, { markdown: `**${m.senderName} 在私聊里问${m.what ? `：${m.what}` : ""}**\n\n${text}` });
+    const posted = `**${m.senderName} 在私聊里问${m.what ? `：${m.what}` : ""}**\n\n${text}`;
+    const sent = await sendLark({ chatId: t.chatId, runId, purpose: "answer" }, { markdown: posted });
     r = { via: "p2p-group", by, at: new Date().toISOString(), messageId: sent.messageId, chatId: t.chatId, where: `在你、${m.senderName} 和机器人的群里` };
-    follow(app, runId, t.chatId, null, `和${m.senderName}`, sent.messageId);
+    follow(app, runId, t.chatId, null, `和${m.senderName}`, sent.messageId, posted);
   } else if (viaDoubao(app, m)) {
     return doubaoReply(app, runId, m, text, by);
   } else {
@@ -239,13 +240,18 @@ async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string
   return { ...r, note: d.outcome === "unverified" ? "（豆包说已发出，没能读私聊核对，请你打开私聊看一眼）" : "（已在私聊里核对）" };
 }
 
-/** The work is now followed where the reply went. */
-function follow(app: App, runId: string, chatId: string, topicId: string | null, title: string, messageId: string) {
+/**
+ * The work is now followed where the reply went, and the reply is kept in that chat's conversation:
+ * whoever carries on there (the asker or the owner, often in a fresh session) sees what was said.
+ */
+function follow(app: App, runId: string, chatId: string, topicId: string | null, title: string, messageId: string, text: string) {
   void (async () => {
-    const { resolveThread } = await import("../agents/threads.ts");
+    const { resolveThread, addMessage } = await import("../agents/threads.ts");
     const { moveHome } = await import("../agents/home.ts");
     const { captureSpace } = await import("../core/capture-space.ts");
     const t = resolveThread(app, { channel: "lark", chatId, topicId: topicId ?? undefined, isGroup: true, title, spaceId: captureSpace(app, chatId), userId: OWNER }).thread;
+    // No run on the message: the reply's outcome is followed in the chat (lark_sent), not counted again here.
+    addMessage(app, t.id, "assistant", text, null, { mentionReply: runId, larkMessageId: messageId });
     moveHome(app, runId, t.id, messageId);
   })().catch((e) => console.warn("[omem] 回复后记录这件事在哪里聊失败：", (e as Error).message));
 }

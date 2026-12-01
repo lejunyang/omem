@@ -1,10 +1,11 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/agents/runner.ts";
 import { cancelRun, createRun, getRun, waitForRun } from "../src/agents/runs.ts";
-import { releaseAll } from "../src/agents/sessions.ts";
+import { coldContext, releaseAll } from "../src/agents/sessions.ts";
+import { getThread } from "../src/agents/threads.ts";
 import { toolContextForToken } from "../src/agents/tools.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -502,6 +503,10 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     await replyToAsker(app, handling(p2p), "看完了");
     expect(cli.filter((a) => a.includes("+chat-create"))).toHaveLength(1);
     expect(sent.every((s) => s.to.startsWith("oc_made"))).toBe(true);
+    // The reply is kept in the new group's conversation: someone carrying on there (a fresh session) sees it.
+    await vi.waitFor(() => expect(one(app.db, "select 1 from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.role = 'assistant' and m.text like '%看完了%'")).toBeTruthy());
+    const conv = one<{ id: string }>(app.db, "select m.conversation_id id from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.text like '%看完了%'")!.id;
+    expect(coldContext(app, getThread(app, conv), undefined, [], false)).toContain("看完了");
     app.config.mentions.reply.lark.p2pVia = "signed";
     const id = handling(p2p);
     await replyToAsker(app, id, "下午给你结论");
