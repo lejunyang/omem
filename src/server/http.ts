@@ -944,7 +944,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/agents/load", async (req) => {
     const c = await import("../agents/capacity.ts");
-    if (who(req) !== OWNER) return { now: c.loadReport(app), recent: c.recentStats(app) };
+    if (who(req) !== OWNER) return { now: c.loadReport(app, who(req)), recent: c.recentStats(app) };
     const q = await import("../agents/quota.ts");
     const quota = (await q.quotaProfiles(app)).map((p) => ({ profile: p.id, name: p.name ?? p.id, ...(q.quotaView(app, p) ?? { source: c.sourceOf(p), plan: null, readAt: null, windows: [] }) }));
     // Daily caps the owner set per model, with today's count so far.
