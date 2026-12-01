@@ -13,6 +13,7 @@
 - [x] 新增用户状态管理 popup 面板。
 - [x] 新增用户状态持久化服务，使用 `chrome.storage.local`。
 - [x] 新增 background 用户状态消息协议和服务模块。
+- [x] 扩展 configure 支持 keep:null 和部分设定保存，只改探针时保留快照与接管选择；助手提议仍必带 keep。
 - [x] 实现动态 host 权限申请。
 - [x] 实现 Cookie 读取、覆盖、监听和同步。
 - [x] Cookie 模型支持 `partitionKey`，按 `storeId + partitionKey + name + domain + path` 唯一定位。
