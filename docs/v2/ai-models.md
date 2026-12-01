@@ -6,7 +6,12 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 ## 服务端排队、每日避让与额度读取
 
-`agents.queue` 按后端编号或来源（`sourceOf`）匹配，可再限定模型。模型规则覆盖同后端规则里填写的字段，其余沿用后端规则；未设置等待秒数时沿用 `agents.queueTimeoutMinutes`。
+`agents.queue` 按后端编号或来源（`sourceOf`）匹配，可再限定模型。模型规则覆盖同后端规则里填写的字段，其余沿用后端规则（同一后端或同一模型有几条规则时按先后合并）；未设置等待秒数时沿用 `agents.queueTimeoutMinutes`，未设置位置时沿用 `agents.queueMaxPosition`（默认 800，只对会报排队位置的后端起作用）。
+
+设置页有两处入口：
+
+- **默认值**：后端与模型 → 通用 → 排队与兜底 的“前方超过多少位就换”，写 `agents.queueMaxPosition`。
+- **某个后端或模型**：该后端卡片“用量”里的“排队时前方超过 N 位就换别的后端”和每个模型行的“排队前方超过”，写 `agents.queue` 里对应规则的 `maxPosition`；留空就删掉这个字段，规则里的等待秒数和每日次数保持不变。只填了排队位置的模型行不写 `capacity.limits`。
 
 模型规则按实际模型 ID 匹配。ACP 探测保存模型 ID 和显示名，选型前把点名的别名或显示名按 ACP 同一套匹配方式解析。会话报告当前模型或完成切换后，确认的 ID 直接用于排队阈值、每日避让、计数、额度窗口及成功清除；旧探测目录不会重新解释它。同一模型的标准写法、别名和已报告的默认模型共用计数与停用。
 
@@ -19,7 +24,7 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 | `profile` | 后端编号或 source，必填 |
 | `model` | 可选；不填时覆盖该后端全部模型 |
 | `maxWaitSeconds` | 正数；排队超过这些秒就停止当前模型 |
-| `maxPosition` | 非负整数；队列位置超过此值立即停止，等于此值仍等待 |
+| `maxPosition` | 非负整数；队列位置超过此值立即停止，等于此值仍等待；不填用 `agents.queueMaxPosition` |
 | `dailyAfter` | 正整数；同来源、同模型在本地一天里因排队放弃到这个次数，记为当天暂不可用 |
 
 例如 `{ "agents": { "queue": [{ "profile": "backend-a", "maxWaitSeconds": 45, "maxPosition": 10, "dailyAfter": 3 }] } }`。保存走 `PUT /api/settings`，每次提交完整数组，`[]` 清空。

@@ -11,7 +11,7 @@ import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalo
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf } from "./sandbox.ts";
-import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason } from "./capacity.ts";
+import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason, type QueuePolicy } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
 import { keyEnv } from "../core/ai-keys.ts";
@@ -768,7 +768,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         let entered = false;
         let queuedAt = 0;
         let lastPosition: number | undefined;
-        const queuePolicy = opts.app ? queuePolicyOf(opts.app, profile) : {};
+        const queuePolicy: QueuePolicy = opts.app ? queuePolicyOf(opts.app, profile) : {};
         const queueBudget = queuePolicy.maxWaitSeconds === undefined ? opts.queueTimeoutMs : queuePolicy.maxWaitSeconds * 1000;
         const abandonQueue = () => {
           queueW?.close();

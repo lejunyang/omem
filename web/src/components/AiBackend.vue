@@ -29,6 +29,9 @@ export type AgentLoad = {
   daily?: { profile: string; model: string; perDay: number; used: number }[];
 };
 type Limit = { profile: string; model?: string; max: number; perDay?: number };
+/** One model's line under 用量: its limits (capacity.limits) and how deep a provider queue it sits out (agents.queue). */
+type ModelRow = { profile: string; model?: string; max: number | ""; perDay?: number | ""; queuePos?: number | "" };
+type QueueRule = { profile: string; model?: string; maxPosition?: number; maxWaitSeconds?: number; dailyAfter?: number };
 
 const props = defineProps<{ source: string; profiles: Profile[]; all: Profile[]; config: any; load: AgentLoad | null }>();
 const emit = defineEmits<{ save: [agents: Record<string, unknown>, note: string]; reload: []; changed: []; network: [policies: unknown[]] }>();
@@ -115,7 +118,7 @@ const kinds = computed(() => [...new Set(props.profiles.map((p) => KIND[p.transp
 const blocked = computed(() => props.profiles.map((p) => networkBlock(p.id)).find(Boolean) ?? null);
 /** Where limits are written: the account (source) when a profile of that id exists, else the profile. */
 const limitKey = computed(() => (ids.value.includes(props.source) ? props.source : primary.value.id));
-const mineLimit = (l: Limit) => l.profile === props.source || ids.value.includes(l.profile);
+const mineLimit = (l: { profile: string }) => l.profile === props.source || ids.value.includes(l.profile);
 
 // ---- the default model, for the ACP agent and its CLI fallback at once
 async function setDefault(key: "model" | "effort", value: string) {
@@ -182,17 +185,28 @@ function saveAliases() {
 
 // ---- runs at once and the account's quota
 const capacity = computed(() => props.config.agents.capacity);
-const cap = ref<string>(""), modelLimits = ref<Limit[]>([]), avoidAbove = ref<string>(""), perDayBelow = ref<string>("");
+const queueRules = computed(() => (props.config.agents.queue ?? []) as QueueRule[]);
+const cap = ref<string>(""), modelLimits = ref<ModelRow[]>([]), avoidAbove = ref<string>(""), perDayBelow = ref<string>(""), queuePos = ref<string>("");
 function resetUsage() {
   const mine = (capacity.value.limits as Limit[]).filter(mineLimit);
   const whole = mine.find((l) => !l.model);
   cap.value = whole ? String(whole.max) : "";
-  modelLimits.value = mine.filter((l) => l.model).map((l) => ({ ...l }));
+  const rules = queueRules.value.filter(mineLimit);
+  const wholeRule = rules.find((r) => !r.model);
+  queuePos.value = wholeRule?.maxPosition !== undefined ? String(wholeRule.maxPosition) : "";
+  const rows: ModelRow[] = mine.filter((l) => l.model).map((l) => ({ ...l }));
+  for (const r of rules) {
+    if (!r.model || r.maxPosition === undefined) continue;
+    const row = rows.find((l) => l.model === r.model);
+    if (row) row.queuePos = r.maxPosition;
+    else rows.push({ profile: limitKey.value, model: r.model, max: "", queuePos: r.maxPosition });
+  }
+  modelLimits.value = rows;
   const own = capacity.value.quotaBySource?.[props.source] ?? {};
   avoidAbove.value = own.avoidAbove !== undefined ? String(own.avoidAbove) : "";
   perDayBelow.value = own.perDayBelow !== undefined ? String(own.perDayBelow) : "";
 }
-watch(() => JSON.stringify([capacity.value.limits, capacity.value.quotaBySource?.[props.source]]), resetUsage, { immediate: true });
+watch(() => JSON.stringify([capacity.value.limits, capacity.value.quotaBySource?.[props.source], queueRules.value]), resetUsage, { immediate: true });
 const clamp = (v: unknown, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
 // v-model on a number input gives a number once something is typed (an empty box stays "").
 const filled = (v: unknown) => String(v ?? "").trim() !== "";
@@ -204,11 +218,24 @@ function saveUsage() {
   if (modelLimits.value.some((l) => !l.model)) return toast("每一行都要选模型", "error");
   const own: Limit[] = [
     ...(filled(cap.value) ? [{ profile: limitKey.value, max: clamp(cap.value, 0, 32) }] : []),
-    ...modelLimits.value.map((l) => {
-      const perDay = l.perDay !== undefined && String(l.perDay) !== "" ? clamp(l.perDay, 0, 100000) : undefined;
-      return { profile: limitKey.value, model: l.model, max: clamp(l.max, 0, 32), ...(perDay !== undefined ? { perDay } : {}) };
+    // A line that only says how deep a queue to sit out leaves the model's limits at their defaults.
+    ...modelLimits.value.filter((l) => filled(l.max) || filled(l.perDay)).map((l) => {
+      const perDay = filled(l.perDay) ? clamp(l.perDay, 0, 100000) : undefined;
+      return { profile: limitKey.value, model: l.model, max: filled(l.max) ? clamp(l.max, 0, 32) : (capacity.value.perModel ?? 3), ...(perDay !== undefined ? { perDay } : {}) };
     }),
   ];
+  // Queue positions: this backend's rules keep what else they say (wait seconds, daily count).
+  const pos = new Map<string, number>();
+  if (filled(queuePos.value)) pos.set("", clamp(queuePos.value, 0, 1_000_000));
+  for (const l of modelLimits.value) if (filled(l.queuePos)) pos.set(l.model!, clamp(l.queuePos, 0, 1_000_000));
+  const mineRules: QueueRule[] = [];
+  for (const { maxPosition, ...rest } of queueRules.value.filter(mineLimit)) {
+    const key = rest.model ?? "", at = pos.get(key);
+    pos.delete(key);
+    if (at !== undefined || rest.maxWaitSeconds !== undefined || rest.dailyAfter !== undefined) mineRules.push({ ...rest, ...(at !== undefined ? { maxPosition: at } : {}) });
+  }
+  for (const [model, at] of pos) mineRules.push({ profile: limitKey.value, ...(model ? { model } : {}), maxPosition: at });
+  const queue = [...queueRules.value.filter((r) => !mineLimit(r)), ...mineRules];
   const limits = [...(capacity.value.limits as Limit[]).filter((l) => !mineLimit(l)), ...own];
   const bySource = { ...(capacity.value.quotaBySource ?? {}) };
   const t = {
@@ -217,12 +244,12 @@ function saveUsage() {
   };
   if (Object.keys(t).length) bySource[props.source] = t;
   else delete bySource[props.source];
-  emit("save", { capacity: { ...capacity.value, limits, quotaBySource: bySource } }, `已保存 ${name.value} 的用量设置`);
+  emit("save", { capacity: { ...capacity.value, limits, quotaBySource: bySource }, queue }, `已保存 ${name.value} 的用量设置`);
 }
 const now = computed(() => props.load?.now.filter((n) => n.source === props.source) ?? []);
 const running = computed(() => now.value.reduce((s, n) => s + n.used, 0));
 const recent = (model: string) => props.load?.recent.find((r) => r.profile === props.source && r.model === model);
-const today = (l: Limit) => props.load?.daily?.find((d) => (d.profile === l.profile || ids.value.includes(d.profile)) && d.model === l.model);
+const today = (l: { profile: string; model?: string }) => props.load?.daily?.find((d) => (d.profile === l.profile || ids.value.includes(d.profile)) && d.model === l.model);
 const quota = computed(() => props.load?.quota?.find((q) => q.source === props.source));
 const spent = computed(() => props.load?.outOfQuota?.filter((q) => q.source === props.source || q.account === props.source) ?? []);
 const windowLabel = (n: string) => n.replace(/^5h/, "5 小时").replace(/^7d/, "一周");
@@ -385,15 +412,17 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
           </template>
         </div>
         <label class="row small"><span>整个账号同时最多</span><input v-model="cap" class="input sm num" type="number" inputmode="numeric" min="0" max="32" placeholder="不限" aria-label="整个账号同时最多" /><span>个</span><span class="muted">（每个模型默认最多 {{ capacity.perModel ?? 3 }} 个）</span></label>
+        <label class="row small"><span>排队时前方超过</span><input v-model="queuePos" class="input sm num" type="number" inputmode="numeric" min="0" :placeholder="String(config.agents.queueMaxPosition ?? 800)" aria-label="排队时前方超过多少位就换别的后端" /><span>位就换别的后端</span></label>
         <div v-for="(l, i) in modelLimits" :key="i" class="row wrap small">
           <UiSelect v-if="models.length" :model-value="l.model ?? ''" size="sm" width="180px" aria-label="模型" :options="[...new Set([...(l.model ? [l.model] : []), ...models])].map((m) => ({ value: m, label: m }))" @change="(v) => (l.model = v)" />
           <input v-else v-model="l.model" class="input sm-input mono" placeholder="模型" aria-label="模型" />
-          <label class="row">同时最多<input v-model.number="l.max" class="input sm num" type="number" inputmode="numeric" min="0" max="32" aria-label="同时最多" />个</label>
+          <label class="row">同时最多<input v-model.number="l.max" class="input sm num" type="number" inputmode="numeric" min="0" max="32" :placeholder="String(capacity.perModel ?? 3)" aria-label="同时最多" />个</label>
           <label class="row">每天最多<input v-model.number="l.perDay" class="input sm num" type="number" inputmode="numeric" min="0" placeholder="不限" aria-label="每天最多" />次<span v-if="today(l)" class="muted">（今天 {{ today(l)!.used }}）</span></label>
+          <label class="row">排队前方超过<input v-model.number="l.queuePos" class="input sm num" type="number" inputmode="numeric" min="0" :placeholder="queuePos || String(config.agents.queueMaxPosition ?? 800)" aria-label="排队前方超过多少位就换" />位就换</label>
           <span class="spacer" />
           <button class="btn ghost sm icon" aria-label="移除" @click="modelLimits.splice(i, 1)"><Icon name="x" :size="14" /></button>
         </div>
-        <p class="small muted">设成 0 的不会被自动选中，只在你点名时用。有的模型每天限次数却不告诉剩多少：填“每天最多”，omem 自己数，到了当天不再自动选它。</p>
+        <p class="small muted">“同时最多”设成 0 的不会被自动选中，只在你点名时用。有的模型每天限次数却不告诉剩多少：填“每天最多”，omem 自己数，到了当天不再自动选它。排队位置只对会报排队位置的后端有用，留空用“排队与兜底”里的默认值，模型那一行填了的以模型为准。</p>
         <template v-if="quota">
           <div class="row wrap small">
             <span class="grow">

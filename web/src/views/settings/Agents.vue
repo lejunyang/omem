@@ -91,6 +91,13 @@ async function saveQueueMinutes(v: string) {
   await saveConfig({ agents: { ...config.value.agents, queueTimeoutMinutes: Number(v) } }, `排队最多等待 ${v} 分钟`);
   void load();
 }
+async function saveQueuePosition(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const v = Math.max(1, Math.min(1_000_000, Math.round(Number(input.value) || 800)));
+  input.value = String(v);
+  await saveConfig({ agents: { ...config.value.agents, queueMaxPosition: v } }, `排队前方超过 ${v} 位就换后端`);
+  void load();
+}
 /** The groups as runs see them now, one line each: the old three tiers are edited there (规则 → AI 组). */
 const groupLines = computed(() => {
   const backends = aiPolicy.data?.backends ?? [];
@@ -302,6 +309,9 @@ async function saveEdit() {
         <template #help>后端排队、被限流、额度快用完或出故障时换一个后端接着做。配了决策模型时，换谁、按什么顺序由它按任务选型里的总体偏好和候选说明决定；下面是没有决策模型时的顺序，也是决策模型没排到的后端的顺序。模型满了时按这个顺序找有空位的。</template>
         <SetRow label="排队最多等" hint="排队期间不算空闲超时">
           <UiSelect :model-value="String(config.agents.queueTimeoutMinutes ?? 30)" size="sm" width="120px" aria-label="排队最多等待" :options="queueMinuteOptions" @change="saveQueueMinutes" />
+        </SetRow>
+        <SetRow label="前方超过多少位就换" hint="后端报的排队位置超过这个数就不等了，马上换下一个；某个后端或模型要不一样，在它的“用量”里改">
+          <input class="input set-num" type="number" inputmode="numeric" min="1" step="1" aria-label="排队前方超过多少位就换后端" :value="config.agents.queueMaxPosition ?? 800" @change="saveQueuePosition" />
         </SetRow>
         <div class="set-pad">
           <div v-for="(f, i) in fallbacks" :key="i" class="fb-row">

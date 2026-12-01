@@ -29,9 +29,30 @@ describe("provider queue policy", () => {
     try {
       app.config.agents.queue = [{ profile: "shared", maxWaitSeconds: 5, maxPosition: 10, dailyAfter: 3 }, { profile: "alias", model: "m1", maxWaitSeconds: 1 }];
       expect(queuePolicyOf(app, { ...fake("alias"), source: "shared" })).toMatchObject({ maxWaitSeconds: 1, maxPosition: 10, dailyAfter: 3 });
-      expect(queuePolicyOf(app, fake("other"))).toEqual({});
+      // No rule: only the general limit on how many may be ahead.
+      expect(queuePolicyOf(app, fake("other"))).toEqual({ maxPosition: 800 });
+      app.config.agents.queueMaxPosition = 300;
+      expect(queuePolicyOf(app, fake("other")).maxPosition).toBe(300);
+      // A rule without a position keeps the general one; a model's own position wins over its backend's.
+      expect(queuePolicyOf(app, fake("alias"))).toMatchObject({ maxWaitSeconds: 1, maxPosition: 300 });
+      app.config.agents.queue.push({ profile: "shared", model: "m1", maxPosition: 2000 });
+      expect(queuePolicyOf(app, { ...fake("alias"), source: "shared" }).maxPosition).toBe(2000);
     } finally { app.db.close(); }
   });
+
+  it("gives up at once when more are ahead than the general limit, with no rule for the backend", async () => {
+    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    try {
+      app.config.agents.profiles = [fake("queued"), fake("spare", false)];
+      app.config.agents.default = "queued";
+      app.config.agents.fallback = [{ profile: "spare" }];
+      app.config.agents.queueMaxPosition = 2;
+      const events: AgentEvent[] = [];
+      const result = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结", onEvent: e => events.push(e) });
+      expect(result.profileId).toBe("spare");
+      expect(events).toContainEqual(expect.objectContaining({ type: "status", text: expect.stringMatching(/queued · m1 排队第 3 位 \/ 已等 \d+ 秒，换备选/) }));
+    } finally { app.db.close(); }
+  }, 30_000);
 
   it.each([{ maxPosition: 2 }, { maxWaitSeconds: 0.2 }])("abandons the queued model and runs the fallback (%j)", async rule => {
     const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
