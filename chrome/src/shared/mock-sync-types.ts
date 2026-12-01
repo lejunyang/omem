@@ -68,6 +68,13 @@ export interface MockLocation {
   environment?: "dev" | "staging" | "prod";
 }
 
+/** omem 当前 Mock 对话的只读接口；本地集传 assist 返回的 conversationId。 */
+export interface MockConversation {
+  conversationId: string | null;
+  messages: Array<{ role: "user" | "assistant"; text: string; at: string; runId?: string }>;
+  proposals: MockProposal[];
+}
+
 export interface MockAssistInput {
   text: string;
   pageUrl: string;
@@ -77,6 +84,8 @@ export interface MockAssistInput {
   space?: string;
   /** true：这个人对这个集另起一段新对话（之后不带 fresh 的接着新的）；旧对话留在 omem 里 */
   fresh?: boolean;
+  /** 扩展登记的浏览器 id；只指定浏览器时由助手选择标签页 */
+  browser?: string;
   samples: Array<{ method: string; url: string; status: number | null; contentType: string;
     requestBody?: string; responseBody?: string; truncated?: boolean }>;
   clues?: { scripts?: string[]; apiPaths?: string[] };

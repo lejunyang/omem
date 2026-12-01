@@ -25,4 +25,14 @@ test("连接真实的 omem，把选中的元素存为原件、再问 omem", { ti
   expect(result.askText).toContain("退款按钮的埋点要核对");
   expect(result.askText).toContain("omem-file:");
   expect(result.conversationLink).toBe(true);
+  expect(result.sentClips.map((clip) => clip.mode)).toEqual(["source", "ask"]);
+  expect(result.sourcePageUrl).toMatch(/\/e2e\/pick-fixture\.html\?token=%5BREDACTED%5D&order=42#\/details$/);
+  expect(result.sourcePageReachable).toBe(true);
+  for (const clip of result.sentClips) {
+    expect(clip.pageUrl).toBe(result.sourcePageUrl);
+    expect(clip.text).toContain(result.sourcePageUrl);
+    expect(clip.text).toContain('data-track="refund_submit"');
+    expect(JSON.stringify(clip)).not.toContain("fixture-token");
+    expect(JSON.stringify(clip)).not.toContain("fixture-route");
+  }
 });
