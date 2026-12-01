@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 中途的话记在一张卡片上，回答原地替换它（2026-12-02）
+
+- **现象**：`say` 每说一句就在飞书里多一条消息、多一次提醒，内容又常是“正在改哪一处”这类动作，打扰人。
+- **一轮一张卡片**（`src/channels/lark-progress.ts`）：`runs.output.larkTurnCard` 记这一轮在飞书里的卡片。第一条 `say` 发出“处理中”卡片，之后每条把这一轮全部中途消息重画到同一张卡片上（`sayCard`：带时间、旧的在前，超过 18000 字省略最早的），更新失败才另发一张。气泡不可用时的后备卡片（`startProgress`）和它共用：先有哪张就用哪张。
+- **回答替换卡片**：机器人直接回复的路径（`lark-bot.ts` 里 `answerFromChannel` 之后）和 `postToThread`（恢复投递、转交后的轮次）都先看 `turnCard`，有就用 `answerOnCard` 原地换成回答并清掉记录；卡片更新不了时改发回复。`postToThread` 只认这一轮自己的回答（带 `replyTo`、不是 `failed`）。换 AI 重跑时卡片跟到新的运行上。卡片更新不产生新消息提醒，完成的信号是提问那条消息上的完成表情。
+- **网页**（`web/src/views/Ask.vue`）：这一轮的回答出来后，`meta.runId` 指向它的中途消息不再显示；消息行还在，下一轮的上下文照常带上。
+- **说什么**：`say` 的工具描述、`skills/omem/references/owner.md`、`roles/assistant.md`、并入消息的指示和宿主的定时提醒都改成：只写对方用得上的阶段结论、卡点和要对方决定的事，不写正在做的动作，没有新结论可以不说；说过的不保留，结论都写进最后的回答。
+- **用例**：`test/say.test.ts`（第二条 `say` 只更新卡片；恢复投递和机器人直接回复都替换卡片）、`test/lark-progress.test.ts`（后备卡片复用、更新失败改发回复、超长省略）。
+
 ## 点名的 AI 留在会话里，`/opus` 直接选模型（2026-12-02）
 
 - **点名沿用**：本人或成员发 `/claude opus 问题` 时，除了这一轮用它，还写进会话设置（本人：`settings.profile/model/effort` 和 `ownerNamedAi`；成员：`setMemberThreadAi`），之后的消息不再退回默认模型，也不因换模型丢掉 Agent 会话。`/ai off` 恢复自动选择。以前这种写法只管一轮，下一轮回到默认（常见的是 sonnet），模型来回换、每次换都开新的 Agent 会话。
