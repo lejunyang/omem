@@ -2828,6 +2828,8 @@ export const migrations: readonly string[] = [
    update reply_outcomes set swept_by = coalesce(case when checked_pick = 'sweep' then checked_by end, (select t."by" from reply_tasks t where t.id = reply_outcomes.task_id))
      where swept_at is not null;`,
   SITUATION_WATCH_MIGRATION,
+  // 无集的 Mock 对话也能按当前对话取提议，不扫描其他集的历史。
+  `create index mock_proposals_conversation on mock_proposals(conversation_id,status,id);`,
 ];
 
 export type Db = DatabaseSync;

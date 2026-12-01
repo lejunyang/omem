@@ -1,5 +1,6 @@
 import { normalizeStoredList } from "./stored-list";
 import { redactUrl } from "./recording";
+import { normalizeWatchLocator, type WatchLocator } from "./watch-task.ts";
 import { matchesAnyHost } from "./host-patterns";
 
 // 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（原件、Wiki、技能、相近的页面和记忆）。
@@ -146,6 +147,8 @@ export interface ContextWatch {
   condition?: string;
   url?: string;
   intervalMinutes?: number;
+  /** 登记定位；旧版 omem 未提供时省略 */
+  locator?: WatchLocator;
 }
 export type ContextItem = ContextSource | ContextPage | ContextMemory | ContextSkill | ContextWatch;
 export type ContextGroupId = "url-sources" | "site-sources" | "wiki" | "related" | "skills" | "watches";
@@ -186,7 +189,9 @@ function normalizeItem(value: unknown): ContextItem | null {
   if (item.type === "skill" && str(item.name)) return { type: "skill", name: str(item.name), description: str(item.description) };
   if (item.type === "watch" && str(item.id)) {
     const interval = typeof item.intervalMinutes === "number" && Number.isFinite(item.intervalMinutes) ? Math.round(item.intervalMinutes) : undefined;
+    const locator = normalizeWatchLocator(item.locator);
     return {
+      ...(locator && { locator }),
       type: "watch", id: str(item.id), title: str(item.title) || str(item.label) || "盯住", state: str(item.state), paused: item.paused === true, ruleId: str(item.ruleId),
       ...(str(item.lastChangedAt) ? { lastChangedAt: str(item.lastChangedAt) } : {}),
       ...(str(item.condition).trim() ? { condition: str(item.condition).trim().slice(0, 500) } : {}),
