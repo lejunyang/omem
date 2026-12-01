@@ -67,7 +67,7 @@ watch(
           <template v-if="open.has(`${g.id}/${p.purpose}`)">
             <button v-for="s in p.list" :key="s.name" class="node lvl3 label" :class="{ on: skill === s.name, off: s.enabled === false }" role="treeitem" :title="s.name" @click="emit('skill', s.name)">
               <span class="ellipsis mono">{{ s.name }}</span>
-              <span v-if="s.mark" class="count" :title="markText(s.mark, relTime(s.mark.at))">{{ markShort(s.mark) }}</span><span v-if="s.builtin?.files.length" class="count" :title="`和 omem 自带的新版不一样：${s.builtin.files.join('、')}`">内置·已改过</span>
+              <span v-if="s.mark" class="count" :title="markText(s.mark, relTime(s.mark.at))">{{ markShort(s.mark) }}</span><span v-if="s.builtin?.files.length" class="count" :title="`和 omem 自带的版本不同：${s.builtin.files.join('、')}`">内置·已改过</span>
             </button>
           </template>
         </template>
