@@ -377,11 +377,34 @@ export function sourceOutline(app: App, id: string) {
   return { symbols, sections };
 }
 
+/**
+ * How far an appended source (a chat) has been handed to the ingest role: the line count when a run
+ * last started reading it. Two capture paths see the same message (the bot as it arrives, the
+ * owner's poll minutes later) and each asks for the chat to be digested; without this the second
+ * run reads the lines the first one already did.
+ */
+export const ingestedTo = (app: App, id: string) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`)?.value ?? 0);
+export const sourceLineCount = (app: App, id: string) => one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id)?.n ?? 0;
+export function markIngestedTo(app: App, id: string) {
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
+}
+/**
+ * `meta.appendedFrom` of a source that just got lines from `firstNew` on: the first line no ingest
+ * run was handed yet. Lines appended earlier and still unread (several messages before the first
+ * request to digest them) keep their earlier start, so the run does not begin at the last message.
+ */
+export function appendedStart(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
+  const before = existing?.meta.appendedFrom;
+  return existing && typeof before === "number" && before < firstNew && ingestedTo(app, existing.id) < before ? before : firstNew;
+}
+
 /** Append lines to a conversation-like source (chat transcripts). */
 export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
   const existing = findSourceByUri(app, input.spaceId, input.uri);
   const prev = existing && !existing.deletedAt ? sourceText(app, existing.id) : "";
   const text = (prev ? prev + "\n" : "") + input.lines.join("\n");
+  // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
   const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
-  return { ...upsertSource(app, { ...input, text, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom } }), appendedFrom };
+  const unread = appendedStart(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
+  return { ...upsertSource(app, { ...input, text, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom: unread } }), appendedFrom };
 }

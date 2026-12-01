@@ -7,7 +7,7 @@ import { hasStoredFile } from "../core/stored-files.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../sources/import.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";
 import { queueResourceParsing } from "./lark-resource-parse.ts";
-import { findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../sources/store.ts";
+import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../sources/store.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
 import { noteDocLinks } from "../sources/doc-links.ts";
 import { cliIdsIn, learnCliPeople, peopleByCliIds } from "./lark-people.ts";
@@ -590,7 +590,7 @@ export function persistChatMessages(app: App, input: { chatId: string; spaceId: 
     one<SourceRow>(app.db, "select * from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, input.spaceId) ??
     (mine ? one<SourceRow>(app.db, "select * from sources where uri=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`) : undefined);
   const spaceId = existing?.space_id ?? input.spaceId;
-  const targets = new Map<string, { source?: SourceRow; lines: string[]; positions: Map<string, number>; writes: { message: LarkMessage; line: number; resources: Record<string, ResourceRef> }[] }>();
+  const targets = new Map<string, { source?: SourceRow; had: number; lines: string[]; positions: Map<string, number>; writes: { message: LarkMessage; line: number; resources: Record<string, ResourceRef> }[] }>();
   const validSources = new Map<string, SourceRow | undefined>();
   let sourceId: string | undefined;
   let status: UpsertResult["status"] = "unchanged";
@@ -612,7 +612,7 @@ export function persistChatMessages(app: App, input: { chatId: string; spaceId: 
       const lines = source?.text ? source.text.split("\n") : [];
       const positions = new Map<string, number>();
       lines.forEach((line, i) => { const id = /\(([^()]+)\)$/.exec(line)?.[1]; if (id && !positions.has(id)) positions.set(id, i); });
-      target = { source, lines, positions, writes: [] };
+      target = { source, had: lines.length, lines, positions, writes: [] };
       targets.set(targetKey, target);
     }
     // Text-only legacy messages (or a previous failed structured write) reuse their old line.
@@ -626,7 +626,12 @@ export function persistChatMessages(app: App, input: { chatId: string; spaceId: 
   }
   for (const target of targets.values()) {
     const source = target.source;
-    const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri: source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text: target.lines.join("\n"), meta: source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) } });
+    const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
+    // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
+    // new message had the whole chat read again from its first line. A replayed message changes no count.
+    const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
+    if (added.length) meta.appendedFrom = appendedStart(app, source ? { id: source.id, meta } : null, Math.min(...added));
+    const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri: source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text: target.lines.join("\n"), meta });
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
     // The source is written first: on failure the next call recovers each message id from its text.
