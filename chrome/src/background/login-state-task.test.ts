@@ -3,7 +3,6 @@ import { executeLoginStateTask, loginStateSummary } from "./login-state-task.ts"
 import type { BrowserTask } from "../shared/bridge-protocol.ts";
 import type { TaskControl } from "./bridge-client.ts";
 
-const secret = "DO_NOT_EXPORT_LOGIN_VALUE";
 const origin = "https://shop.example.test";
 vi.mock("./user-state-service.ts", () => ({ executeUserStateTask: vi.fn(async (args: Record<string, unknown>, tabId: number) =>
   ({ action: args.action, tabId, profile: { id: "p1", name: "测试账号 A" } })) }));
@@ -59,11 +58,8 @@ it("判定拒绝和标签页换了站点时不执行", async () => {
     control(), bridge())).rejects.toThrow("站点");
 });
 
-it("交给 omem 的摘要只有键名、站点和地址字段", () => {
-  const body = loginStateSummary("configure", { settings: { name: "测试账号 A", sites: [origin + "/*"],
-    keep: { cookies: ["sid"], localStorage: ["token"], sessionStorage: [] }, identity: { url: origin + "/whoami", path: "$.account" } },
-    reason: "认账号" });
-  expect(JSON.stringify(body)).toContain("sid");
-  expect(JSON.stringify(body)).not.toContain(secret);
+it("交给 omem 的摘要只有动作、档案和站点", () => {
+  expect(loginStateSummary("capture", { name: "测试账号 A", origin })).toEqual({ 动作: "把现在的登录存成一份", 档案: "测试账号 A", 站点: origin });
   expect(loginStateSummary("apply", { profileId: "p1", origin })).toEqual({ 动作: "切到登录态档案", 档案: "p1", 站点: origin });
+  expect(loginStateSummary("disable", { origin })).toEqual({ 动作: "停用登录态档案", 档案: "当前在用的", 站点: origin });
 });

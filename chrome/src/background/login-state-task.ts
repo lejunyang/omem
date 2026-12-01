@@ -67,26 +67,9 @@ async function judgeLoginState(task: BrowserTask, control: TaskControl, bridge: 
 }
 
 const text = (value: unknown, max = 200) => typeof value === "string" ? value.slice(0, max) : "";
-const names = (value: unknown) => Array.isArray(value) ? value.filter(v => typeof v === "string").slice(0, 200).map(v => (v as string).slice(0, 256)) : [];
-const rows = (list: string[]) => list.length ? list.join("、") : "这一类不存";
 
-/** 待批卡片和「操作」页上的摘要：只有动作、档案、站点和键名，没有值。 */
+/** 待批卡片和「操作」页上的摘要：只有动作、档案、站点，没有值。 */
 export function loginStateSummary(action: string, args: Record<string, unknown>): Record<string, string> {
-  if (action === "configure") {
-    const settings = (args.settings ?? {}) as Record<string, unknown>;
-    const keep = (settings.keep ?? {}) as Record<string, unknown>;
-    const identity = (settings.identity ?? undefined) as Record<string, unknown> | undefined;
-    return {
-      "动作": "保存登录态设定",
-      "档案": text(settings.name) || text(settings.profile),
-      "站点": text(names(settings.sites).join("、"), 500),
-      "Cookie 键": rows(names(keep.cookies)),
-      "本地存储键": rows(names(keep.localStorage)),
-      "会话存储键": rows(names(keep.sessionStorage)),
-      "身份探针": identity ? `${text(identity.url, 400)} 的 ${text(identity.path, 200)}` : "不设",
-      "理由": text(args.reason, 300),
-    };
-  }
   return {
     "动作": action === "capture" ? "把现在的登录存成一份" : action === "apply" ? "切到登录态档案" : "停用登录态档案",
     "档案": text(args.name) || text(args.profileId) || "当前在用的",
