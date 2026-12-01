@@ -3,10 +3,13 @@ import type { App } from "../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
-import { addRunEvent, cancelRun, queuedInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
 import { renderMessages } from "./sessions.ts";
+import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../core/message-origins.ts";
-import { findThread, guestSender, threadMessages } from "./threads.ts";
+import { findThread, guestSender } from "./threads.ts";
+import { messagesById } from "./live-progress.ts";
+import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
 
 /**
  * Messages sent to a conversation while its turn is running (and wake notes landing there) reach that turn at its next tool call
@@ -15,21 +18,27 @@ import { findThread, guestSender, threadMessages } from "./threads.ts";
  * in the conversation's next queued turn, which runs as before when the turn ends first (or calls
  * no more tools). Messages picked up leave that turn; an emptied turn is dropped.
  */
-export function takeSteering(app: App, runId: string): string | null {
+export function takeSteering(app: App, runId: string, hasSay = true): string | null {
   const r = one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (r?.kind === "agent" && r.status === "running" && r.lane?.startsWith("rule:")) return takeTriggers(app, runId, r.lane, JSON.parse(r.input));
-  const claim = claimSteering(app, runId);
+  const claim = claimSteering(app, runId, hasSay);
   return claim && claim.commit() ? claim.text : null;
 }
 
-/** ACP may run tools before acknowledging steering; a changed queue cannot retract that text. */
-export async function injectSteering(app: App, runId: string, deliver: AcpHandle["steer"]) {
-  const claim = claimSteering(app, runId);
+// A tool call before the steering acknowledgement must not take the same messages again.
+const injecting = new Set<string>();
+export async function injectSteering(app: App, runId: string, deliver: AcpHandle["steer"], hasSay = true) {
+  const claim = claimSteering(app, runId, hasSay);
   if (!claim) return false;
-  claim.recordDelivery();
-  if (await deliver(claim.text) !== "injected") return false;
-  claim.commit();
-  return true;
+  injecting.add(runId);
+  try {
+    claim.recordDelivery();
+    if (await deliver(claim.text) !== "injected") return false;
+    claim.commit();
+    return true;
+  } finally {
+    injecting.delete(runId);
+  }
 }
 
 /**
@@ -37,22 +46,38 @@ export async function injectSteering(app: App, runId: string, deliver: AcpHandle
  * yet: `commit` moves them into the turn (false when the waiting turn changed meanwhile). Used at a
  * tool call (takeSteering) and when the agent takes words mid-turn (sessions.ts steerLiveTurn).
  */
-export function claimSteering(app: App, runId: string) {
+export function claimSteering(app: App, runId: string, hasSay = true) {
+  if (injecting.has(runId)) return null;
   const r = one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (!r || r.kind !== "ask" || r.status !== "running" || !r.lane || ending(app, runId)) return null;
   const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; turnAi?: unknown };
   const conversationId = input.conversationId;
   // A card authorizes one step, not messages moved in from another turn (in either direction).
   if (!conversationId || input.itemStepApproval || input.turnAi) return null;
-  const next = queuedInLane(app, r.lane, "ask");
+  const latest = queuedInLane(app, r.lane, "ask");
+  const next = latest && (runsInLane(app, r.lane).find(r => r.kind === "ask" && r.status === "queued"
+    && r.input.passedOn && passedWorkingRun(app, r.input) === runId) ?? latest);
   if (!next || next.input.itemStepApproval || next.input.turnAi) return null;
+  if (next.input.passedOn && passedWorkingRun(app, next.input) !== runId) return null;
+  const transfer = next.input.passedOn as { frontRunId: string } | undefined;
   const ids = (next.input.messageIds as string[] | undefined) ?? [];
   // Wake notes (an approved command, a delegated report, a wake set earlier) join too: waiting behind
   // the turn that is still on the same work would only hand them over after it gave up on them.
-  const msgs = threadMessages(app, conversationId, { limit: 400 }).filter((m) => ids.includes(m.id) && (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
+  const msgs = messagesById(app, conversationId, ids).filter((m) => (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
   if (!msgs.length || msgs.some((message) => message.meta.firstLookRequested)) return null;
   const turnUser = input.userId ?? OWNER, sender = (next.input.userId as string | undefined) ?? OWNER;
-  if (!mayJoinTurn(app, turnUser, sender, msgs, input.messageIds ?? [input.messageId])) return null;
+  const work = getRun(app, runId);
+  const person = messagePerson(msgs);
+  const author = turnPerson(app, work);
+  const other = transfer && !isTurnAuthor(person, author);
+  const mode = other && othersForTurn(app, work);
+  if (mode === "separate") return null;
+  if (transfer) {
+    const front = getRun(app, transfer.frontRunId);
+    const authorized = new Set(front.input.messageIds as string[]);
+    if (front.input.conversationId !== conversationId || msgs.some(m => !authorized.has(m.id))) return null;
+  } else if (!(person === OWNER && author?.startsWith("guest:") && !msgs.some(m => m.meta.speaker))
+    && !mayJoinTurn(app, turnUser, sender, msgs, input.messageIds ?? [input.messageId])) return null;
   const taken = new Set(msgs.map((m) => m.id));
   const text = [
     "",
@@ -61,12 +86,14 @@ export function claimSteering(app: App, runId: string) {
     "",
     renderMessages(msgs, app),
     "",
-    "结合它们继续当前的工作，不用停下重来；和正在做的事冲突时以新消息为准。最后的回复要一并回应它们。",
-    ...(sender !== turnUser ? [`这一轮按${turnUser === OWNER ? "本人" : userName(app, turnUser)}的权限进行（补充的人能看到的不比这少），补充里要的东西也只在这个范围里做；回复时一并回应补充的人。`] : []),
+    mode ? othersNote(app, work, person, mode, msgs[0].meta) : hasSay && runningSayTurn(app, runId)
+      ? "问进度或现在就能答：立刻用 say 回一句，再接着做。补材料或改要求：并入当前工作，冲突时以新消息为准，最后一并回应。另一件事：用 say 说一声什么时候看，手上的做完再接着做它。"
+      : "结合它们继续当前的工作，不用停下重来；和正在做的事冲突时以新消息为准。最后的回复要一并回应它们。",
+    ...(!other && sender !== turnUser ? [`这一轮按${turnUser === OWNER ? "本人" : userName(app, turnUser)}的权限进行（补充的人能看到的不比这少），补充里要的东西也只在这个范围里做；回复时一并回应补充的人。`] : []),
   ].join("\n");
   const commit = () => {
-    const now = queuedInLane(app, r.lane!, "ask");
-    if (now?.id !== next.id || ending(app, runId)) return false;
+    const now = getRun(app, next.id);
+    if (now.status !== "queued" || ending(app, runId)) return false;
     const rest = ((now.input.messageIds as string[] | undefined) ?? []).filter((id) => !taken.has(id));
     if (rest.length) {
       if (!updateQueuedRun(app, next.id, { input: { ...now.input, messageIds: rest } })) return false;
@@ -76,7 +103,10 @@ export function claimSteering(app: App, runId: string) {
       cancelRun(app, next.id);
       if (one<{ status: string }>(app.db, "select status from runs where id = ?", next.id)?.status !== "cancelled") return false;
     }
-    for (const id of taken) run(app.db, "update messages set run_id = ? where id = ?", runId, id);
+    for (const id of taken) {
+      if (transfer) run(app.db, "update messages set run_id=?, meta=json_set(meta,'$.frontHandled',?) where id=?", runId, runId, id);
+      else run(app.db, "update messages set run_id = ? where id = ?", runId, id);
+    }
     const before = (one<{ s: string | null }>(app.db, "select json_extract(output, '$.steered') s from runs where id = ?", runId)?.s);
     setRunOutput(app, runId, { steered: [...(before ? (JSON.parse(before) as string[]) : []), ...taken] });
     addRunEvent(app, runId, "status", { text: `收到 ${taken.size} 条补充消息，交给正在进行的这一轮` });
@@ -127,16 +157,19 @@ function ending(app: App, runId: string) {
  * The same rule fired again in this chat while this run works on it (rules/actions.ts joinLane): the
  * triggers waiting in the lane's next run come to this one, which drops that run.
  */
-function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?: unknown; rule?: { id?: string; mergeReply?: string }; lark?: { chats?: string[] | null } }): string | null {
-  if (input.firstLook || input.rule?.mergeReply === "separate" || ending(app, runId)) return null;
-  const next = queuedInLane(app, lane, "agent");
-  if (!next || next.input.firstLook || (next.input.rule as { id?: string } | undefined)?.id !== input.rule?.id) return null;
-  if ((next.input.rule as { mergeReply?: string }).mergeReply === "separate") return null;
+function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?: unknown; rule?: { id?: string; merge?: boolean; mergeReply?: string }; lark?: { chats?: string[] | null } }): string | null {
+  if (input.firstLook || (input.rule?.merge === false || input.rule?.mergeReply === "separate") || ending(app, runId)) return null;
+  const next = runsInLane(app, lane).findLast(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook
+    && (r.input.rule as { id?: string; mergeReply?: string } | undefined)?.id === input.rule?.id
+    && (r.input.rule as { mergeReply?: string } | undefined)?.mergeReply !== "separate"
+    && !(r.input.triggers as RuleTrigger[] | undefined)?.some(t => t.front && t.front.targetRunId !== runId));
+  if (!next) return null;
   const triggers = (next.input.triggers as RuleTrigger[] | undefined) ?? [];
   if (!triggers.length) return null;
   setRunOutput(app, next.id, { steeredInto: runId });
   cancelRun(app, next.id);
   if (one<{ status: string }>(app.db, "select status from runs where id = ?", next.id)?.status !== "cancelled") return null;
+  markRuleFrontHandled(app, triggers, runId);
   const more = (next.input.moreTriggers as number | undefined) ?? 0;
   const before = one<{ s: string | null }>(app.db, "select json_extract(output, '$.joinedTriggers') s from runs where id = ?", runId)?.s;
   setRunOutput(app, runId, { joinedTriggers: (before ? Number(before) : 0) + triggers.length + more });
@@ -144,9 +177,13 @@ function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?
   return ["", "---", triggerNote(triggers, more, !!input.lark?.chats?.length, "你处理期间")].join("\n");
 }
 
+export function markRuleFrontHandled(app: App, triggers: RuleTrigger[], runId: string) {
+  for (const t of triggers) if (t.front) run(app.db, "update messages set meta=json_set(meta,'$.frontHandled',?) where id=?", runId, t.front.messageId);
+}
+
 /** The joined triggers as the agent reads them, and how to answer them (also for a run that starts with several, jobs.ts). */
 export function triggerNote(triggers: RuleTrigger[], more: number, canPost: boolean, when: string, separate = false) {
-  const materials = triggers.map((t, i) => `## 追加事件 ${i + 1}${t.messageId ? `（飞书消息 ${t.messageId}${t.topicId ? `，话题 ${t.topicId}` : ""}）` : ""}\n\n${t.material ?? t.summary}\n`);
+  const materials = triggers.map((t, i) => `## 追加事件 ${i + 1}${t.messageId ? `（飞书消息 ${t.messageId}${t.topicId ? `，话题 ${t.topicId}` : ""}）` : ""}\n\n${t.material ?? t.summary}${t.front?.instruction ? `\n\n${t.front.instruction}` : ""}\n`);
   // Separate replies (rules/actions.ts): a wave waited together, each still done and answered on its own.
   if (separate)
     return [

@@ -368,6 +368,8 @@ export type RoleRunInput = {
   /** omem tools this run must not have (a consulted agent cannot hand work on). */
   denyTools?: string[];
   /** 完全访问 decided for this run (a rule's switch, the guest setting); undefined = the profile's or role's own (prepareRun). */
+  guestTurn?: boolean;
+  guestSenderId?: string;
   fullAccess?: boolean;
   /** Feishu chats it may post into (a rule's agent: only the chat that triggered it), and whether it may buzz people or post to some members only. */
   lark?: LarkAccess;
@@ -811,7 +813,7 @@ export function prepareRun(
     } },
     // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
     // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
-    extraMcp: (input.boardAccess && profile.peer) || input.reviewCheck || input.reviewLead ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    extraMcp: (input.boardAccess && profile.peer) || input.reviewCheck || input.reviewLead || roleName === "front-desk" ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
     allowWrites,
     modes: readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
     label: spec ? spec.name : roleName,
@@ -1070,7 +1072,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     && !!cloudAccess(app, profile).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
   const supports = (profile: AgentProfile) => (!needsHost || hasHostTools(profile))
     && (!needsAccess || ["mcp", "shell-bridge"].includes(backendCapabilities(profile).omemAccess) || overHttp(profile));
-  const told = await lessonsOfTask(app, input);
+  const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
   // Nothing pins the AI (no execution, no caller's pick, not a session being continued, not a coding
   // or review run): choose among the owner's candidates (choose-ai.ts). The run's own AI then follows

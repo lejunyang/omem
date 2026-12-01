@@ -42,7 +42,7 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
   // Pairs of (owner message, the assistant's next reply) and (assistant reply, the owner's next message).
   const assistant = all<{ id: string; conversation_id: string; text: string; created_at: string }>(
     app.db,
-    "select id, conversation_id, text, created_at from messages where role = 'assistant' and created_at > ? order by created_at desc limit 400",
+    "select id, conversation_id, text, created_at from messages where role = 'assistant' and json_extract(meta, '$.interim') is not 1 and created_at > ? order by created_at desc limit 400",
     since,
   );
   const notFound: Shortcomings["notFound"] = [];
@@ -62,7 +62,7 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
   for (const m of owner) {
     if (corrections.length >= limit) break;
     if (!CORRECTION.test(m.text)) continue;
-    const a = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'assistant' and created_at <= ? order by created_at desc limit 1", m.conversation_id, m.created_at);
+    const a = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') is not 1 and created_at <= ? order by created_at desc limit 1", m.conversation_id, m.created_at);
     if (!a) continue;
     corrections.push({ messageId: m.id, conversationId: m.conversation_id, said: truncate(m.text.replace(/\s+/g, " "), 200), answer: truncate(a.text.replace(/\s+/g, " "), 200), at: m.created_at });
   }

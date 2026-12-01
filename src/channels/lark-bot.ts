@@ -519,7 +519,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       await postToThread(thread, chatId, keyTopic, raw, meta, omemId, runId);
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
-      if (!GONE.test(errorText(e)) || ownerPrivateChat(chatId)) throw e;
+      if (meta.interim === true || !GONE.test(errorText(e)) || ownerPrivateChat(chatId)) throw e;
       const to = kv(app, "lark_owner_chat") ? { chatId: kv(app, "lark_owner_chat")! } : cfg.ownerOpenId ? { userId: cfg.ownerOpenId } : null;
       if (!to) throw e;
       const line = homeOf(app, runId);
@@ -543,11 +543,12 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const sent = async (id: string | undefined) => {
       if (!id) return;
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where id = ?", id, omemId);
+      if (meta.interim === true) return;
       noteAnchor(app, runId, thread.id, id);
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 回答后的确认卡片发送失败：", (e as Error).message));
     };
     // It asked the owner on a card here and the answer only says that again: into the card, not a second message.
-    if (runId) {
+    if (runId && meta.interim !== true) {
       const { foldIntoAsk } = await import("./lark-asks.ts");
       const folded = await foldIntoAsk(app, runId, chatId, raw).catch((e) => void console.warn(`[omem] 回答并进提问卡片失败，照常发出：${(e as Error).message}`));
       if (folded) return sent(folded);
@@ -555,6 +556,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Internal citations and paths on this machine mean nothing in Feishu.
     const cite = { runId, chatId };
     const markdown = await resolveCitations(app, raw, cite);
+    if (meta.interim === true) {
+      const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true } : { chatId };
+      const posted = await sendLark({ ...to, purpose: "progress", conversationId: thread.id }, { markdown });
+      return sent(posted.messageId);
+    }
     const note = answerNote(app, cite.runId);
     // Retry the saved result on its original progress card. This never starts a new AI turn.
     if (typeof meta.progressMessageId === "string" && runId) {
@@ -946,6 +952,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           externalMessageId: m.messageId,
           larkSenderId: m.senderId,
           topicRootId: m.rootId,
+          addressedToBot: m.mentionsBot && !m.fromApp,
           openTopic: async () => {
             const topic = await openLarkTopic(m.messageId);
             replyMessageId = topic.messageId;
@@ -967,7 +974,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             }
             runId = id;
             // settings → 思考气泡: by default only the owner's own message gets one.
-            presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: showThinking(app, userId === OWNER && !asker && !m.fromApp) });
+            presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, userId === OWNER && !asker && !m.fromApp) });
           },
           onMerged: async () => {
             const { reactLark } = await import("./lark-send.ts");
