@@ -860,11 +860,12 @@ export function isBackendDown(e: unknown): boolean {
 }
 
 /**
- * The provider's side broke off the model's answer (the stream was cut, came back empty, was reset):
- * the backend process is fine and another try, or another backend, usually works.
+ * The provider's side broke off the model's answer (the stream was cut, came back empty, was reset)
+ * or failed a step of its own on the way (TraeX could not upload an image a tool read, and says to
+ * retry): the backend process is fine and another try, or another backend, usually works.
  */
 export function isTransientUpstream(e: unknown): boolean {
-  return e instanceof Error && /stream disconnected|Client network socket disconnected before secure TLS connection was established|empty (llm )?(response|stream)|llm response empty|RST_STREAM|stream (was )?(terminated|closed|reset)|upstream (error|connect|request timeout|timed out)|bad gateway|service unavailable|gateway time-?out|\b50[234] (bad gateway|service|gateway)|ECONNREFUSED|ETIMEDOUT|unexpected EOF/i.test(e.message);
+  return e instanceof Error && /stream disconnected|image upload failed|failed to resolve image resource|Client network socket disconnected before secure TLS connection was established|empty (llm )?(response|stream)|llm response empty|RST_STREAM|stream (was )?(terminated|closed|reset)|upstream (error|connect|request timeout|timed out)|bad gateway|service unavailable|gateway time-?out|\b50[234] (bad gateway|service|gateway)|ECONNREFUSED|ETIMEDOUT|unexpected EOF/i.test(e.message);
 }
 
 /** How a backend broke down: its process or connection (`crash`), or the upstream model stream (`transient`); null when it did not. */

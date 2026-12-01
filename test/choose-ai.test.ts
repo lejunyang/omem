@@ -210,6 +210,8 @@ describe("moving on when a backend breaks down", () => {
     expect(breakdownKind(new Error("命令行后端退出码 1：rpc error: code = 13 desc = stream terminated by RST_STREAM with error code: INTERNAL_ERROR"))).toBe("transient");
     expect(breakdownKind(new Error("Agent 进程退出（1）"))).toBe("crash");
     expect(breakdownKind(new Error("Client network socket disconnected before secure TLS connection was established"))).toBe("transient");
+    // TraeX failed to upload an image a tool read (its own TOS step) and asks to retry the request.
+    expect(breakdownKind(new Error('Internal error：{"message":"failed to resolve image resource: tool image upload failed; retry the request","trae_error_info":"badRequest","will_retry":false}'))).toBe("transient");
     expect(breakdownKind(new Error("certificate has expired"))).toBeNull();
     expect(breakdownKind(new Error("Internal error：model `x` is unavailable because its metadata could not be resolved"))).toBeNull();
   });
