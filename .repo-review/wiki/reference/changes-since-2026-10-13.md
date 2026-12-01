@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-01
 ---
 
+## 助手帮着认、存和切登录态；值不出浏览器（2026-12-01）
+
+- **现象**：扩展的“登录态”只会照档案整份存整份切，本人不容易判断一个站点上哪些 Cookie 和存储键算登录、哪个接口能看出“现在是谁”；助手也碰不到这套档案。
+- **改动**：
+  - **档案可以只存指定的键**：`UserStateProfile` 加可选 `keep`（Cookie / `localStorage` / `sessionStorage` 三组键名）和 `identity`（同源 GET 的地址和字段路径）。显式给出后捕获、切换、自动回写和清空都只碰列出的键，空列表表示这一类不存；没有这两项的老档案行为不变。字段路径和操作规则共用 `src/core/json-path.ts`。
+  - **身份探针**：扩展在页面环境用页面自己的登录取完整响应，只取出指定路径上的一个标量、限长 200 并遮盖，其余不出浏览器；对象、数组、缺字段、失败响应都不返回。
+  - **三个工具**（`browser` 分组）：`browser_login_state` 看档案、键名和长度、探针的账号名；`browser_login_propose` 提议一份设定，omem 建审批卡、总要本人确认，同意后才交扩展保存；`browser_login_switch` 存、切、停用，算写操作。
+  - **通道**：任务类型 `login-state` 和能力 `bridge-v1:login-state`；任务带 `title` 给「操作」页，待批项的 `body` 是键名摘要。存切执行前对 `POST omem-extension://<站点主机>/login-state/<动作>` 走同一个判定入口（在场放行、不在场要批准、操作规则可拒绝），任务和判定都记审计。
+  - **Mock**：场景和维度上的 `loginProfile` 只是提示和「切过去」，本人点了才切；助手没有切场景的工具，所以没有经 Mock 带起切换的路径。
+- **位置**：`chrome/src/shared/user-state-profiles.ts`、`user-state-settings.ts`、`user-state-identity.ts`、`chrome/src/background/user-state-service.ts`、`user-state-inspect.ts`、`login-state-task.ts`、`chrome/src/inject/browser-fetch.ts`、`src/remote/browser-login-contract.ts`、`browser-login-tools.ts`、`src/core/json-path.ts`、`skills/omem/references/browser.md`、`docs/v2/browser-extension.md` 第九节。
+- **测试**：`chrome` 单元测试（键名清单、`keep` 的存切和清空、探针只取一个字段、各出口不含值）与 `user-state-login.e2e.test.ts` 的 `assistant` 场景（看键名 → 保存设定 → 存 A → 换 B → 切回 → 探针读到 A）；omem 侧 `test/browser-bridge-login.test.ts` 用假扩展覆盖能力检查、提议的批准与拒绝、存切的在场/规则判定和审计。
+
 
 ## 附按钮前后的文字算同一段回答；`suggest_next` 写明先写正文、调用后不再补话（2026-12-01）
 

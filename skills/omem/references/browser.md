@@ -10,8 +10,20 @@
 | `browser_fetch` | `url` 可选定站点；`path` 以 / 开头，可加 `method, query, body, headers`。只请求同源地址，头只支持小写的 accept、content-type、if-match、if-none-match。 |
 | `browser_wait` | 用挂起时返回的 `taskId` 在本轮领取最终结果。每次最多等 15 秒，提示还在等待时用同一 taskId 继续等。 |
 | `browser_replay` | `{skill, inputs:{输入名:值}, tab?, from?, browser?}`。回放技能的 `browser/steps.json`。`tab` 是标签页编号，`browser` 是浏览器编号；省略时沿用提问页。`from` 是步骤 id，包含该步。 |
+| `browser_login_state` | 同目标参数。看这个标签页的登录态：档案清单（名字、站点、在不在用、`keep`/`identity` 设定）、Cookie 与 `localStorage`/`sessionStorage` 的键名和长度、档案设了身份探针时的 `identity:{label}`。 |
+| `browser_login_propose` | 同目标参数，加 `profile?, name?, sites, keep:{cookies,localStorage,sessionStorage}, identity?:{url,path,label?}, reason`。提议一份登录态设定；总要本人确认，同意后才保存。 |
+| `browser_login_switch` | 同目标参数，加 `action: "capture"\|"apply"\|"disable", profile?, name?`。存下现在的登录、切到某份档案或停用。算写操作，按在场和操作规则判定。 |
 
 步骤支持 navigate、open_tab、close_tab、click、fill、press_key、select_option、wait_for、extract。动作可带 tab、timeoutMs、extract，以及 `expect`（地址正则、元素出现、请求返回状态）。
+
+## 登录态
+
+一个站点的登录由哪些 Cookie 和存储键构成、哪个请求能看出“现在是谁”，本人未必清楚。先 `browser_login_state` 看键名和长度（父域和分区 Cookie 也算），需要更细的内容用 `browser_read` / 录制看遮盖后的请求和响应；agent 拿到的任何结果里都没有 Cookie 和存储的值。
+
+- **提议设定**：用 `browser_login_propose` 说“存这几项就够、用这个接口的这个字段当账号名”。`sites` 是这个档案管的站点，`keep` 三组键名，`identity.url` 是同一站点上只读的 GET 地址，`identity.path` 是响应里的字段路径（和操作规则同一套写法，如 `$.user.name`、`$[0].account`、`$["a.b"]`）。这一步不看在场，总要本人确认；卡片上列站点、键名、探针和 `reason`，本人同意后才保存，拒绝或超时都返回“本人没同意”、不保存。保存后这份档案的捕获、切换、自动回写和清空只碰列出的键；空列表表示这一类不存。
+- **存和切**：`browser_login_switch` 的 `capture` 把这一页的登录存成一份（给 `profile` 存进已有档案，给 `name` 新建一份），`apply` 切到某份档案（`profile` 是 `browser_login_state` 里的档案 id），`disable` 停用当前档案。本人在场默认放行，不在场要批准；给这个站点写一条 `POST /login-state/(capture|apply|disable)` 的操作规则可以拒绝或要求在场也问。批准与拒绝都在「操作」页和飞书卡片上点，用 `browser_wait` 领取原任务的结果。
+- **切换以后**：扩展自己刷新被操作的那一页，别的匹配标签页不动（数量在 `otherMatchedTabs`）。父域 Cookie 缺授权、这一页没有 `sessionStorage` 快照这类限制用 `reasons` 如实带回，不假装成功。
+- **扩展版本**：旧扩展没有 `bridge-v1:login-state` 时三个工具都直接说这台浏览器的扩展版本不支持，不派任务。
 
 ## 固定步骤回放
 

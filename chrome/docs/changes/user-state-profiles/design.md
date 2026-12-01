@@ -31,6 +31,28 @@
 
 后台新接口 `omem-user-state:configure` 保存设定；`omem-user-state:inspect` 返回档案摘要和键名元数据；`omem-user-state:identity` 现取一个身份字段。它们只接收扩展页面调用。Cookie 与 Storage 快照留在扩展，助手出口逐字段构造，不展开原档案或页面对象。
 
+### 助手通道（2026-12-01）
+
+omem 和扩展之间加一种任务 `kind: "login-state"`，扩展在 hello 里声明 `bridge-v1:login-state`。任务带 `title`（给「操作」页的任务卡直接显示），`args` 是 `{ action: "inspect" | "configure" | "capture" | "apply" | "disable", origin, profileId?, name?, settings?, reason? }`：
+
+- `inspect` 只读，直接返回 `LoginStateResult`；
+- `configure` 是本人已经在 omem 确认过的设定，扩展只校验和保存，不再判定；
+- `capture` / `apply` / `disable` 执行前对 `POST omem-extension://<站点主机>/login-state/<动作>` 走 `bridge-gate` 的同一个判定入口（在场放行、不在场要批准、操作规则可拒绝），判定和任务都记审计；`reason` 只用来写摘要，不参与判定。
+
+执行入口是 `user-state-service` 的 `executeUserStateTask`，和界面点按钮走同一批函数、同一个队列。`capture`/`apply` 只操作任务指定的标签页，`apply` 成功后刷新它一次，别的匹配页不动、数量写进 `otherMatchedTabs`。结果类型 `LoginSwitchResult`。
+
+### 给界面留的接口
+
+界面只发消息，不碰数据和探针：
+
+| 消息 | 参数 | 返回 |
+| --- | --- | --- |
+| `omem-user-state:inspect` | `{ tabId }` | `{ ok, state: LoginStateResult }`：档案摘要（含 `keep`、`identity`）、Cookie 与存储的键名和长度、`identity?: { label }` |
+| `omem-user-state:identity` | `{ profileId, tabId }` | `{ ok, identity?: { label } }`：按档案设定现取一次探针 |
+| `omem-user-state:configure` | `{ settings: LoginSettings }` | `{ ok, profile: { id, name } }`：保存设定（和助手保存的是同一条路） |
+
+类型在 `chrome/src/shared/user-state-settings.ts`（`LoginKeep`、`LoginIdentity`、`LoginSettings`、`LoginStateResult`、`LoginSwitchResult`），校验与宿主共用 `src/remote/browser-login-contract.ts`。DevTools 的登录态页显示和编辑 `keep`、`identity`，显示“当前是谁”的 `label`；popup 不放这些。
+
 ## 数据模型
 
 ```ts
@@ -218,6 +240,12 @@ manifest 新增：
   - sessionStorage tab 数量
 
 ## 验证策略
+
+### 助手通道的验证（2026-12-01）
+
+- `pnpm --filter omem-chrome run check`（类型、单元测试、构建）。
+- `user-state-login.e2e.test.ts` 的 `assistant` 场景：本地登录站 + 假 omem，看键名 → 保存设定 → 存 A → 换 B → 切回 → 探针读到 A。
+- omem：`test/browser-bridge-login.test.ts` 用假扩展覆盖能力检查、提议的批准/拒绝/超时、存切的在场/规则判定和审计。
 
 - 单元测试：
   - 配置 normalizer。
