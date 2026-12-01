@@ -389,6 +389,27 @@ export function markIngestedTo(app: App, id: string) {
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
 }
 /**
+ * The lines of a chat that an ingest run read and finished (merged ranges, kv `ingest_read:<id>`).
+ * Unlike `ingestedTo`, a failed run, a skipped one (“only searchable”, “ignore”, auto-ingest off) or
+ * one still waiting adds nothing: later runs take what 整理 read from its findings, and read the
+ * rest as it is (items/expiry.ts handledCandidates).
+ */
+export function ingestReadRanges(app: App, id: string): [number, number][] {
+  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_read:${id}`)?.value;
+  try { return v ? (JSON.parse(v) as [number, number][]).filter((r) => Array.isArray(r) && r.length === 2) : []; } catch { return []; }
+}
+export function markIngestRead(app: App, id: string, from: number, to: number) {
+  if (!(to >= from && from >= 1)) return;
+  const merged: [number, number][] = [];
+  for (const [a, b] of [...ingestReadRanges(app, id), [from, to] as [number, number]].sort((x, y) => x[0] - y[0])) {
+    const last = merged.at(-1);
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  // A chat read in order is one range; gaps are batches that failed. The newest ranges are kept.
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_read:${id}`, JSON.stringify(merged.slice(-50)));
+}
+/**
  * `meta.appendedFrom` of a source that just got lines from `firstNew` on: the first line no ingest
  * run was handed yet. Lines appended earlier and still unread (several messages before the first
  * request to digest them) keep their earlier start, so the run does not begin at the last message.

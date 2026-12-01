@@ -28,7 +28,7 @@ import { offerDeadlineChecks, queueDeadlineCheck } from "../items/deadline-check
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../items/assigned-sweep.ts";
 import { listItems, upsertItem, UTC } from "../items/store.ts";
 import { syncDirectorySpace } from "../sources/import.ts";
-import { appendToSource, getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../sources/store.ts";
+import { appendToSource, getSource, ingestedTo, markIngestedTo, markIngestRead, sourceLineCount, sourceText } from "../sources/store.ts";
 import { folderOverview, listPages, organizeNeeds, pageExists, syncWiki } from "../wiki/store.ts";
 import { runCodeTask } from "./code.ts";
 import { deliverToThread, receive, replyAddress } from "./inbox.ts";
@@ -789,6 +789,13 @@ registerHandler("ingest", async (ctx) => {
       return `- 原件 ${id}（已不存在）`;
     }
   });
+  // The chat lines this run reads; once it finishes, what it found there stands for them (items/expiry.ts).
+  const reading = sourceIds.flatMap((id) => {
+    const s = one<{ kind: string; meta: string }>(ctx.app.db, "select kind, meta from sources where id = ? and deleted_at is null", id);
+    if (s?.kind !== "chat") return [];
+    const from = sourceStarts?.[id] ?? json<{ appendedFrom?: number }>(s.meta, {}).appendedFrom ?? 1;
+    return [{ id, from, to: sourceLineCount(ctx.app, id) }];
+  });
   const known = await knownNearMaterial(ctx.app, ctx.run.spaceId!, sourceIds, sourceStarts);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
   const handed = handedToMentions(ctx.app, sourceIds);
@@ -824,6 +831,7 @@ registerHandler("ingest", async (ctx) => {
       parentId: ctx.run.id,
     });
   const r = await agent(ctx, "ingest", ctx.run.spaceId!, task);
+  for (const x of reading) markIngestRead(ctx.app, x.id, x.from, x.to);
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await import("../flows/follow-places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   return quietOf(ctx, r.text);
@@ -1116,7 +1124,7 @@ export async function sweepItems(app: App) {
       kind: "item-settle",
       spaceId: "personal",
       title: `看看哪些事项已经办了（${cs.length}）`,
-      input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs })) },
+      input: { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) },
     });
     return { expired, settle: settle.id };
   }
@@ -1150,14 +1158,15 @@ registerHandler("item-settle", async (ctx) => {
     const r = await agent(ctx, "item-keeper", "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。\n\n${String(ctx.run.input.task ?? "")}`, null);
     return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
-  const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number }[] };
-  const r = await agent(ctx, "item-keeper", "personal", `这些事项还开着，本人之后在来源会话里有动静：\n\n${task}`, null);
-  // Judged once: the same lines do not come back; a later reply of the owner's does.
+  const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number; findings?: string[] }[] };
+  const r = await agent(ctx, "item-keeper", "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：\n\n${task}`, null);
+  // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
+  // this run corrected of them is its own judgment, not new evidence.
   const { markChecked } = await import("../items/expiry.ts");
-  const { getItem } = await import("../items/store.ts");
+  const revised = all<{ id: string }>(ctx.app.db, "select id from source_findings where run_id = ?", ctx.run.id).map((x) => x.id);
   for (const c of checks) {
     try {
-      markChecked(ctx.app, { item: getItem(ctx.app, c.id), lines: [], latestMs: c.latestMs, reactions: [] });
+      if (one(ctx.app.db, "select 1 from items where id = ?", c.id)) markChecked(ctx.app, { item: { id: c.id }, latestMs: c.latestMs, seen: [...(c.findings ?? []), ...revised] });
     } catch {}
   }
   const closed = checks.filter((c) => one(ctx.app.db, "select 1 from items where id = ? and status in ('done','cancelled')", c.id)).length;

@@ -62,7 +62,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "note-reviewer": ["note-review", 4938, 4938, 2750, 2750],
   "memory-organizer": ["memory-organize", 4579, 4684, 2312, 2312],
   "skill-organizer": ["skill-organize", 3808, 3913, 2579, 2579],
-  "item-keeper": ["item-settle", 6387, 6296, 2758, 2758],
+  // 实测 2026-12-02：事项收尾改按整理结果判断（依据是引用的原件行，整理有误时修订）之后。
+  "item-keeper": ["item-settle", 6567, 6476, 2938, 2938],
   "coach": ["profile-review", 6499, 6664, 1704, 1704],
   "front-desk": ["front", 1345, 1345, 941, 941],
   "gatekeeper": ["guest", 3328, 3328, 2313, 2313],
