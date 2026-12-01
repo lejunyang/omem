@@ -1408,7 +1408,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const manage = can(app, who(req), "agents.manage");
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
     const marks = who(req) === OWNER ? (await import("../agents/behavior-changes.ts")).skillMarks(app) : null;
-    return listSkills(app, { includeDrafts: true }).map(({ body: _b, files: _f, ...s }) => ({ ...s, canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}) }));
+    // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
+    const { builtinSkillState } = await import("../agents/specs.ts"), root = (await import("../setup.ts")).packageRoot();
+    return listSkills(app, { includeDrafts: true }).map(({ body: _b, files: _f, ...s }) => {
+      const builtin = builtinSkillState(app, root, s.name);
+      return { ...s, canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}), ...(builtin ? { builtin } : {}) };
+    });
+  });
+  // The skill page's “换成内置新版”: omem's version over the library copy of a built-in skill.
+  server.post("/api/skills/:name/builtin-reset", async (req) => {
+    if (!can(app, who(req), "agents.manage")) throw new HttpError(403, "没有管理技能的权限");
+    const { resetBuiltinSkill } = await import("../agents/specs.ts");
+    const { body: _b, files: _f, ...s } = resetBuiltinSkill(app, (await import("../setup.ts")).packageRoot(), (req.params as { name: string }).name);
+    return s;
   });
   // The agents' own skill folders and the groups (agents/agent-skills.ts, docs/v2/agent-skills.md).
   const ownerSkills = (req: { headers: Record<string, unknown> }) => {

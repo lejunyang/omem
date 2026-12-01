@@ -2,7 +2,8 @@ import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdte
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listSkills, readSkill, saveSkill, seedBuiltinSkills } from "../src/agents/specs.ts";
+import { builtinSkillState, listSkills, readSkill, resetBuiltinSkill, saveSkill, seedBuiltinSkills } from "../src/agents/specs.ts";
+import { commitLibrary, git } from "../src/core/git.ts";
 import { agentPathDirs, desktopControl, installOptions, installSpec, installTool, toolCommand, toolStatus, withAgentPath } from "../src/core/tools.ts";
 import { summarizeProbe } from "../src/setup.ts";
 import { testApp } from "./helpers.ts";
@@ -48,6 +49,29 @@ describe("desktop-control skill", () => {
     expect(readSkill(app, "improve-loop").body).toContain("本人加的一段");
     // Already current: nothing to do.
     expect(seedBuiltinSkills(app, root)).toEqual([]);
+  });
+
+  // An older shipped version of the script, from this checkout's history (absent in a shallow clone).
+  const oldScript = git(root, ["show", "18fc0da21:skills/library/desktop-control/scripts/browser.mjs"]);
+  it.skipIf(!oldScript.ok)("follows omem file by file when one file was changed, counts any shipped version as omem's, and says what stays", () => {
+    const app = testApp();
+    seedBuiltinSkills(app, root);
+    const script = join(app.libraryDir, "_skills/desktop-control/scripts/browser.mjs");
+    // Someone copied an older shipped script in by hand, and an agent changed SKILL.md.
+    writeFileSync(script, oldScript.stdout);
+    commitLibrary(app.libraryDir, "user: edit skill desktop-control");
+    const s = readSkill(app, "desktop-control");
+    saveSkill(app, { name: "desktop-control", description: s.description, body: s.body + "\n助手加的一段" }, "agent");
+    expect(seedBuiltinSkills(app, root)).toEqual(["desktop-control（scripts/browser.mjs）"]);
+    expect(readFileSync(script, "utf8")).toBe(readFileSync(join(root, "skills/library/desktop-control/scripts/browser.mjs"), "utf8"));
+    expect(readSkill(app, "desktop-control").body).toContain("助手加的一段");
+    expect(seedBuiltinSkills(app, root)).toEqual([]);
+    // The page says which files stay as they are, and can put omem's version back.
+    expect(builtinSkillState(app, root, "desktop-control")).toEqual({ files: ["SKILL.md"] });
+    expect(builtinSkillState(app, root, "no-such-skill")).toBeNull();
+    resetBuiltinSkill(app, root, "desktop-control");
+    expect(builtinSkillState(app, root, "desktop-control")).toEqual({ files: [] });
+    expect(readSkill(app, "desktop-control").body).not.toContain("助手加的一段");
   });
 
   it("only teaches commands the aad CLI has, and keeps the safety rules", () => {
