@@ -28,7 +28,7 @@ import { offerDeadlineChecks, queueDeadlineCheck } from "../items/deadline-check
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../items/assigned-sweep.ts";
 import { listItems, upsertItem, UTC } from "../items/store.ts";
 import { syncDirectorySpace } from "../sources/import.ts";
-import { appendToSource, getSource, sourceText } from "../sources/store.ts";
+import { appendToSource, getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../sources/store.ts";
 import { folderOverview, listPages, organizeNeeds, pageExists, syncWiki } from "../wiki/store.ts";
 import { runCodeTask } from "./code.ts";
 import { deliverToThread, receive } from "./inbox.ts";
@@ -548,18 +548,6 @@ registerHandler("thread-summary", async (ctx) => {
 // ------------------------------------------------------------------- ingest
 
 /**
- * How far an appended source (a chat) has been handed to the ingest role: the line count when a run
- * last started reading it. Two capture paths see the same message (the bot as it arrives, the
- * owner's poll minutes later) and each asks for the chat to be digested; without this the second
- * run reads the lines the first one already did.
- */
-const ingestedTo = (app: App, id: string) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`)?.value ?? 0);
-const sourceLineCount = (app: App, id: string) => one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id)?.n ?? 0;
-function markIngestedTo(app: App, id: string) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
-}
-
-/**
  * How much of an appended chat is not read yet, from line `start` on: few short lines (a “好的”, a
  * “收到”) wait to be read with what follows (config `ingest`), more is read soon.
  */
@@ -615,19 +603,19 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
   const enqueue = () => {
     let first: ReturnType<typeof createRun> | null = null;
     for (const [space, ids] of groups) {
-      // A source already in a waiting run joins it whatever the note says (the two capture paths
-      // word theirs differently); otherwise merge only into waiting work with the same instructions.
+      // One waiting run per space takes whatever comes next, however it came (the note only says
+      // where the material is from, kept per source once they differ): the lane is serial, so a run
+      // per kind of capture only made the same space wait several times over.
       // Running inputs are immutable; later material waits in the space's lane. Bound each Agent task to 40 sources.
       const due = new Map<string, string | null>();
       const pending = all<{ id: string; not_before: string | null }>(app.db,
         "select id, not_before from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and user_id is null order by created_at,rowid", space)
         .map(r => (due.set(r.id, r.not_before), getRun(app, r.id)));
-      const sameNote = (r: { input: Record<string, unknown> }) => String(r.input.note ?? "") === note;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
         const soon = new Date(Date.now() + 30_000).toISOString();
         let r = pending.find(r => (r.input.sourceIds as string[]).includes(id))
-          ?? pending.find(r => sameNote(r) && (r.input.sourceIds as string[]).length < 40);
+          ?? pending.find(r => (r.input.sourceIds as string[]).length < 40);
         if (r) {
           const merged = [...new Set([...(r.input.sourceIds as string[]), id])];
           const starts = { ...(r.input.sourceStarts as Record<string, number> | undefined) };
@@ -636,7 +624,14 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
           starts[id] = Math.min(previous, start);
           // Counted from the earliest line the batch reads: lines that came while it waited add up.
           const small = chats.has(id) && chatBacklogSmall(app, id, starts[id]);
-          const input = { ...r.input, sourceIds: merged, sourceStarts: starts };
+          const had = r.input.sourceIds as string[];
+          const input: Record<string, unknown> = { ...r.input, sourceIds: merged, sourceStarts: starts };
+          const notes = r.input.sourceNotes as Record<string, string> | undefined;
+          if (!had.includes(id) && (notes || String(r.input.note ?? "") !== note)) {
+            const earlier = String(r.input.note ?? "");
+            input.sourceNotes = { ...(notes ?? (earlier ? Object.fromEntries(had.map(x => [x, earlier])) : {})), ...(note ? { [id]: note } : {}) };
+            input.note = "";
+          }
           // A few more chat lines never hurry a waiting batch; enough of them, or a document, brings a long wait forward.
           const was = due.get(r.id);
           const sooner = !small && !!was && Date.parse(was) > Date.parse(soon);
@@ -725,7 +720,7 @@ registerHandler("archive-rule-draft", async ctx => {
 });
 
 registerHandler("ingest", async (ctx) => {
-  const { sourceIds, note, sourceStarts } = ctx.run.input as { sourceIds: string[]; note?: string; sourceStarts?: Record<string, number> };
+  const { sourceIds, note, sourceStarts, sourceNotes } = ctx.run.input as { sourceIds: string[]; note?: string; sourceStarts?: Record<string, number>; sourceNotes?: Record<string, string> };
   // Optional local judge: mark parts that look like instructions aimed at the assistant.
   const flagged = new Map<string, string>();
   for (const id of sourceIds) {
@@ -773,7 +768,11 @@ registerHandler("ingest", async (ctx) => {
   const outsideNote = outside.length ? `\n\n本人不在这些群里（机器人被拉进去的）：${outside.join("、")}。这里是别人的事：不建本人的事项、不通知本人，除非有人点名找本人；别人 @ 机器人问的事机器人已经回答，不用接着查。` : "";
   // What the owner kept and dropped of the items ingest made on its own (items/auto.ts).
   const lessons = itemLessons(ctx.app, "ingest");
-  const task = `新进入的材料：\n${lines.join("\n")}${note ? `\n\n补充说明：${note}` : ""}${mentions}${outsideNote}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  // Material that came different ways in one run: which is from where.
+  const origins = new Map<string, string[]>();
+  for (const id of sourceIds) if (sourceNotes?.[id]) origins.set(sourceNotes[id], [...(origins.get(sourceNotes[id]) ?? []), id]);
+  const noteText = note ? `\n\n补充说明：${note}` : origins.size === 1 && [...origins.values()][0].length === sourceIds.length ? `\n\n补充说明：${[...origins.keys()][0]}` : origins.size ? `\n\n补充说明（各份材料的来历）：\n${[...origins].map(([n, ids]) => `- ${n}：${ids.join("、")}`).join("\n")}` : "";
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${mentions}${outsideNote}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {

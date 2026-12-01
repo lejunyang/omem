@@ -6,7 +6,7 @@ import { createCard, dueCards, reviewCard } from "../src/learn/cards.ts";
 import { listMemories, memoryHistory, remember, supersede } from "../src/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { importText } from "../src/sources/import.ts";
-import { appendToSource, deleteSource, readSource, upsertSource } from "../src/sources/store.ts";
+import { appendToSource, deleteSource, markIngestedTo, readSource, upsertSource } from "../src/sources/store.ts";
 import { listPages, pageContext, readPage, writePage } from "../src/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
@@ -43,10 +43,15 @@ describe("sources and search", () => {
   it("appends chat lines and remembers where new content starts", () => {
     const app = testApp();
     const a = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["[10:00] 甲: 你好"] });
-    appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["[10:01] 乙: 收到", "[10:02] 甲: 明天开会"] });
-    const r = readSource(app, a.id);
-    expect(r.text.split("\n")).toHaveLength(3);
-    expect(r.source.meta.appendedFrom).toBe(2);
+    const b = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["[10:01] 乙: 收到", "[10:02] 甲: 明天开会"] });
+    expect(b.appendedFrom).toBe(2);
+    expect(readSource(app, a.id).text.split("\n")).toHaveLength(3);
+    // Nothing has read the first line yet: what is unread still begins there.
+    expect(readSource(app, a.id).source.meta.appendedFrom).toBe(1);
+    // Once a run was handed the chat this far, the next lines are where the unread part begins.
+    markIngestedTo(app, a.id);
+    appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["[10:03] 乙: 好"] });
+    expect(readSource(app, a.id).source.meta.appendedFrom).toBe(4);
   });
 });
 

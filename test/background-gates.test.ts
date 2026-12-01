@@ -83,6 +83,8 @@ describe("a few chat lines wait to be read with what follows", () => {
     const long = appendToSource(app, { ...chat, uri: "chat:long", lines: [`小王：${"退款口径按已发货的行算。".repeat(50)}`] });
     expect(dueOf(app, scheduleIngest(app, "personal", [long.id], "飞书群新消息")!.id)).toBeLessThanOrEqual(30_000);
 
+    // That run is under way; a short line after it waits on its own again.
+    run(app.db, "update runs set status = 'running' where kind = 'ingest'");
     const short = appendToSource(app, { ...chat, uri: "chat:short", lines: ["小林：好"] });
     const waiting = scheduleIngest(app, "personal", [short.id], "飞书新消息")!;
     expect(dueOf(app, waiting.id)).toBeGreaterThan(14 * 60_000);
