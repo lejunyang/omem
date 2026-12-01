@@ -22,7 +22,7 @@ type Message = {
   id: string; role: "user" | "assistant"; text: string; runId: string | null; createdAt: string;
   meta?: {
     autoFollowId?: string; attachments?: Attachment[]; runId?: unknown;
-    /** Said mid-turn (the `say` tool): the turn it belongs to is still running, or ended with its own answer below. */
+    /** Said mid-turn (the `say` tool): shown while its turn (`runId`) runs, gone once that turn's answer is here. */
     interim?: boolean;
     /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
     front?: boolean;
@@ -221,12 +221,12 @@ onBeforeUnmount(() => {
   offResync();
 });
 
+// What a turn said on the way is not its answer: the turn stays open below until that arrives.
+const answered = computed(() => new Set(messages.value.filter((m) => m.role === "assistant" && !m.meta?.interim).map((m) => m.runId)));
 /** Runs that belong to a user message but have no assistant reply yet. */
-const pending = computed(() => {
-  // What a turn said on the way is not its answer: the turn stays open below until that arrives.
-  const answered = new Set(messages.value.filter((m) => m.role === "assistant" && !m.meta?.interim).map((m) => m.runId));
-  return [...new Set(messages.value.filter((m) => m.role === "user" && m.runId && !answered.has(m.runId)).map((m) => m.runId!))];
-});
+const pending = computed(() => [...new Set(messages.value.filter((m) => m.role === "user" && m.runId && !answered.value.has(m.runId)).map((m) => m.runId!))]);
+/** The answer takes the place of what its turn said on the way (the same as the card in Feishu). */
+const replaced = (m: Message) => !!m.meta?.interim && typeof m.meta.runId === "string" && answered.value.has(m.meta.runId);
 
 // ---- attachments: paste, drop or pick files; each shows above the box and is referenced in the text as [图片1] / [文件1]
 const attachments = ref<Attachment[]>([]);
@@ -404,6 +404,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
                 <Markdown :source="folded(m)!.body" />
               </details>
             </div>
+            <template v-else-if="replaced(m)" />
             <div v-else-if="m.meta?.interim" class="msg bot interim">
               <span class="msg-tag muted small"><Icon name="clock" :size="13" />中途说的 · {{ relTime(m.createdAt) }}</span>
               <Markdown :source="m.text" />

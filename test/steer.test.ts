@@ -26,7 +26,7 @@ describe("messages sent while a turn runs", () => {
     expect(r.text).toContain("你工作期间收到的新消息");
     expect(r.text).toContain("顺便看看是不是只有安卓端");
     expect(r.text).toContain("问进度或现在就能答：立刻用 say");
-    expect(r.text).toContain("冲突时以新消息为准，最后一并回应");
+    expect(r.text).toContain("最后的回答要一并回应这些消息");
     expect(r.text).toContain("另一件事：用 say 说一声什么时候看");
 
     // The waiting turn had only that message: it is dropped, and says which turn took it.
