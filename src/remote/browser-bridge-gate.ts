@@ -13,9 +13,18 @@ import { OWNER } from "../core/users.ts";
 import { browserBridge, browserId, webUrl, writeMethods } from "./browser-bridge.ts";
 import { normalizeReplayResult, replayProgressSchema } from "./browser-replay.ts";
 
+/**
+ * 判定请求里的地址还接受扩展用固定协议表达的操作（登录态的 `omem-extension://<主机>/login-state/<动作>`），
+ * 下游按主机和路径匹配操作规则；页面本身的地址仍按 http(s) 校验（`page.url`）。
+ */
+const judgedUrl = z.string().max(8192).refine(value => {
+  const protocol = new URL(value).protocol;
+  return protocol === "http:" || protocol === "https:" || protocol === "omem-extension:";
+}, "判定地址不是 http(s) 或 omem-extension 地址");
+
 export const judgeSchema = z.object({
   browserId, requestId: z.string().min(1).max(128).optional(), runId: z.string().max(128).optional(), taskId: z.string().uuid().optional(), askId: z.string().max(128).optional(),
-  method: z.enum(["GET", "HEAD", ...writeMethods]), url: webUrl, presence: z.boolean(),
+  method: z.enum(["GET", "HEAD", ...writeMethods]), url: judgedUrl, presence: z.boolean(),
   body: z.string().max(65536).optional(), bodyTruncated: z.boolean().optional(), redactedBodyPaths: z.array(z.string().max(512)).max(256).optional(), contentType: z.string().max(256).optional(),
   progress: z.union([replayProgressSchema, z.object({ stoppedAt: z.string().max(128), steps: z.array(z.object({
     id: z.string().max(128), ok: z.boolean(), data: z.unknown().optional(),
