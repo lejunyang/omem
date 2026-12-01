@@ -29,8 +29,11 @@ export function accessUserStateStorage(request: UserStateStorageRequest, origin:
 
   if (request.type === "apply") {
     const { clear, localStorage: local, sessionStorage: session } = request.plan;
-    for (const [storage, values] of [[localStorage, local], [sessionStorage, session]] as const) {
-      if (clear) storage.clear();
+    for (const [area, storage, values] of [["localStorage", localStorage, local], ["sessionStorage", sessionStorage, session]] as const) {
+      if (clear) {
+        if (request.plan.clearKeys) for (const key of request.plan.clearKeys[area]) storage.removeItem(key);
+        else storage.clear();
+      }
       for (const [key, value] of Object.entries(values)) storage.setItem(key, value);
     }
   }

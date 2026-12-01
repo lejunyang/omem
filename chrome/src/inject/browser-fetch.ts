@@ -1,8 +1,11 @@
+import { userStateIdentityLabel } from "../shared/user-state-identity.ts";
+import type { LoginIdentity } from "../shared/user-state-settings.ts";
 /** MAIN world：只由后台 executeScript 调用；不接受页面事件中的请求指令。 */
 export interface PageFetchInput { url: string; method: string; headers?: Record<string, string>; body?: string; expiresAt: number; id: string }
 export interface PageFetchResult { status: number; text: string; contentType: string; truncated?: boolean }
 const target = globalThis as typeof globalThis & {
   __omemBrowserFetch?: (input: PageFetchInput) => Promise<PageFetchResult>;
+  __omemBrowserIdentityFetch?: (input: PageFetchInput, identity: LoginIdentity) => Promise<{ label: string } | undefined>;
   __omemBrowserFetchCancel?: (id: string) => void;
 };
 if (!target.__omemBrowserFetch) {
@@ -28,3 +31,12 @@ if (!target.__omemBrowserFetch) {
     } finally { clearTimeout(timer); controllers.delete(input.id); }
   };
 }
+
+/** 完整响应留在页面环境；executeScript 只收到本人指定的一个字段。 */
+target.__omemBrowserIdentityFetch = async (input, identity) => {
+  try {
+    const response = await target.__omemBrowserFetch!({ ...input, method: "GET", body: undefined, headers: undefined });
+    if (response.truncated || response.status < 200 || response.status >= 300) return undefined;
+    return userStateIdentityLabel(JSON.parse(response.text), identity);
+  } catch { return undefined; }
+};
