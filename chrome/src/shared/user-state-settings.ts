@@ -1,8 +1,7 @@
 import { loginKeepSchema, loginIdentitySchema, loginSettingsSchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
 import { matchesAnyHost } from "./host-patterns.ts";
 import { normalizeMatchPatterns, type UserStateProfile } from "./user-state-profiles.ts";
-export { loginKeepSchema, loginIdentitySchema };
-export type { LoginKeep, LoginIdentity, LoginSettings, LoginStateResult, LoginSwitchResult } from "../../../src/remote/browser-login-contract.ts";
+export type { LoginIdentity, LoginSettings, LoginStateResult, LoginSwitchResult } from "../../../src/remote/browser-login-contract.ts";
 
 /** 设定来自助手或扩展编辑页；两条入口使用同一校验，存储值不会成为设定字段。 */
 export function validateUserStateSettings(raw: unknown, sites: string[]) {
