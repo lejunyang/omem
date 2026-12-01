@@ -239,7 +239,7 @@
 
 ## 2026-12-02 登录态后台与通道收尾
 
-截图超时是脚本问题：结束任务卡保留 30 秒，旧脚本点第一个“停下”会点旧卡。按 taskId 等到当前任务第 4 步再点“停下”，等它交回结果后才排下一项。假服务明确处理领取确认、重发和完成后的待批清理。
+截图超时出在脚本。结束任务卡保留 30 秒，旧脚本点第一个“停下”会点旧卡。按 taskId 等到当前任务第 4 步再点“停下”，等它交回结果后才排下一项。假服务明确处理领取确认、重发和完成后的待批清理。
 
 ### 接口与行为
 
@@ -275,3 +275,70 @@
 | `pnpm --filter omem-chrome run shots <目录>` | 完整流程通过，165 张浅色截图，溢出检查通过；涵盖 shots.mjs、shots-act.mjs、shots-mock.mjs |
 | `pnpm --filter omem-chrome run shots <目录> --dark` | 完整流程通过，深色截图和溢出检查通过；当前任务等到第 4 步后停下，待批、登录接管均走完 |
 | `pnpm --filter omem-chrome run shots:store <目录>` | shots-store.mjs 完整通过，5 张功能合成图及宣传图、打包产物生成 |
+
+
+### 三次完整 e2e
+
+三次串行使用 `node chrome/scripts/run-e2e.mjs --reporter=default --reporter=json --outputFile=node_modules/.cache/login-followups/e2e-round-<轮次>.json`，输出记录到对应的日志。浏览器是无头 Chromium 156，使用隔离资料目录。
+
+| 轮次 | 整套结果 | bridge.e2e | bridge-xhr.e2e | 耗时 |
+| --- | --- | --- | --- | --- |
+| 1 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 702.30 秒 |
+| 2 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 717.11 秒 |
+| 3 | 38 文件、108 用例通过，0 失败、0 跳过 | 2 项通过 | 4 项通过 | 686.72 秒 |
+
+旧的两次整套失败在本轮基线复跑时通过。查到的确定问题是测试夹具和等待：poll 返回即移除任务，会让被取消的回包丢任务；重启用例用之前任务留下的写记录提前继续；XHR 的 100 ms 超时包含了判定和发送握手。修订后等待领取确认和原任务事件，三次整套都通过。
+
+只改身份的单元用例同时保留 Cookie、localStorage 和 sessionStorage 中已存的清单外值；再次显式提交清单时才裁掉这些值。
+
+
+### 修改文件
+
+**设计、状态、验收和使用说明**
+
+- `.repo-review/wiki/reference/changes-since-2026-10-13.md`
+- `chrome/docs/changes/bootstrap-devtools-panel/validation.md`
+- `chrome/docs/changes/bridge/validation.md`
+- `chrome/docs/changes/user-state-profiles/design.md`
+- `chrome/docs/changes/user-state-profiles/tasks.md`
+- `chrome/docs/changes/user-state-profiles/validation.md`
+- `docs/v2/acceptance.md`
+- `docs/v2/browser-extension.md`
+- `docs/v2/status.md`
+- `site/chrome-privacy.md`
+- `skills/omem/references/browser.md`
+
+**浏览器用例和夹具**
+
+- `chrome/e2e/bridge-browser-commands.ts`
+- `chrome/e2e/bridge-extra-scenarios.ts`
+- `chrome/e2e/bridge-fixture.ts`
+- `chrome/e2e/bridge-xhr-command.ts`
+- `chrome/e2e/user-state-browser-commands.ts`
+
+**截图脚本和命令**
+
+- `chrome/package.json`
+- `chrome/scripts/shots-act.mjs`
+
+**扩展后台**
+
+- `chrome/src/background/login-state-task.test.ts`
+- `chrome/src/background/login-state-task.ts`
+- `chrome/src/background/user-state-assistant.test.ts`
+- `chrome/src/background/user-state-inspect.ts`
+- `chrome/src/background/user-state-service.ts`
+
+**扩展共享层**
+
+- `chrome/src/shared/use-user-state-context.test.ts`
+- `chrome/src/shared/use-user-state-context.ts`
+- `chrome/src/shared/user-state-messages.ts`
+- `chrome/src/shared/user-state-settings.ts`
+
+**omem 判定和单元用例**
+
+- `src/remote/browser-bridge-gate.ts`
+- `test/browser-bridge-fixture.test.ts`
+- `test/browser-bridge-login.test.ts`
+- `test/browser-shots-act.test.ts`
