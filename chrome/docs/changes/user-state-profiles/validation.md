@@ -223,3 +223,15 @@
 | `pnpm --filter omem-chrome run test:e2e`（整套） | 通过；36 个文件、106 个用例，Chromium 156（无头） |
 | `npm run typecheck`（omem 根目录） | 通过 |
 | `npx vitest run test/browser-bridge-login.test.ts test/browser-bridge-tools.test.ts test/browser-bridge-gate.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/peer-tools.test.ts test/esm.test.ts test/config-merge.test.ts` | 通过；登录态工具 6 例，浏览器工具原有 4 例保持通过 |
+
+## 2026-12-02 DevTools 登录态页的两样设定和“现在是谁”
+
+`user-state-panel-settings.e2e.test.ts`（`runLoginScenario("panel")`）在本地登录站上，把 DevTools 面板以扩展页打开、被检查的是登录站的真实标签页（`panel-page.ts` 的替身可以传 `{ tabId, url }`，刷新会真的刷新那一页）：勾三个键保存，`keep` 就是这三项；Cookie 一组回车加 `variant`；把站点从助手名单里拿掉再改选，退回档案里已有的键并说明原因；身份探针填别的主机时在表单旁说要同源，填同源接口和 `account` 后「试一下」显示“取到了：A”，存下的路径是 `$.account`；存下的 Cookie 只有清单里的两个名字；换成 B 登录后在面板上应用，列表上方出“已切到「测试账号 A」”、列表写“在用 · 现在是 A”，页面上仍是 B，点「刷新当前页」后是 A、提示收起。
+
+| 检查 | 结果 |
+| --- | --- |
+| `npx vue-tsc --noEmit`、`npx vitest run`（`chrome/`） | 通过；95 个文件、703 例，新增 `login-settings-view.test.ts` 15 例、`login-pending.test.ts` 4 例 |
+| `node chrome/scripts/run-e2e.mjs`（整套） | 38 个文件、108 例里 `bridge.e2e`（等浏览器条件超时）和 `bridge-xhr.e2e`（XHR timeout 事件）各挂一次；这两个文件连同 `panel-user-state`、`user-state-login` 单独再跑一遍，4 个文件 12 例都过。两处都在通道和执行器，这次没改 |
+| `scripts/shots.mjs`（登录态 6 张、「操作」页登录态 2 张，浅色和深色） | 溢出检查通过 |
+
+已知：`shots-act.mjs` 里“不在场：点「批量通过」等批准”（`side-act-*-away`）在 HEAD 上同样超时（停下前一个任务后拿不到结果），这次把登录态那两张放到它前面截；没有查原因。

@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { pendingReason, type BridgePendingView } from "../shared/bridge-view";
+import { getStorageItems } from "../shared/extension-storage";
+import { normalizeUserStateProfiles, USER_STATE_PROFILE_STORAGE_KEY } from "../shared/user-state-profiles";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
+import { loginPendingView } from "./login-pending";
 
 /**
  * 「等你批准」的一条（设计稿 side-act 的审批卡）：左边暖色竖线；“方法 主机 路径”（长路径默认一行省略，点一下展开）；
@@ -13,10 +16,35 @@ const props = defineProps<{ item: BridgePendingView; busy?: boolean }>();
 const emit = defineEmits<{ answer: [approved: boolean, choice?: 0 | 1] }>();
 const wide = ref(false);
 const bodyOpen = ref(false);
+
+// 登录态的两种待批（提议设定、存切停用）换成“字段：内容”的样子（login-pending.ts）；档案 id 换成扩展里存的名字
+const profileNames = ref<Record<string, string>>({});
+const login = computed(() => loginPendingView(props.item, profileNames.value));
+onMounted(async () => {
+  if (!login.value) return;
+  const items = await getStorageItems(chrome.storage.local, [USER_STATE_PROFILE_STORAGE_KEY]).catch(() => ({}) as Record<string, unknown>);
+  profileNames.value = Object.fromEntries(normalizeUserStateProfiles(items[USER_STATE_PROFILE_STORAGE_KEY]).map((profile) => [profile.id, profile.name]));
+});
 </script>
 
 <template>
-  <li class="act-pending" data-testid="act-pending" :data-ask="props.item.askId">
+  <li v-if="login" class="act-pending is-login" data-testid="act-pending" :data-ask="props.item.askId" :data-login="login.kind">
+    <strong class="act-pending-title" data-testid="act-pending-login-title">{{ login.title }}</strong>
+    <dl class="act-pending-fields" data-testid="act-pending-login-fields">
+      <template v-for="row in login.rows" :key="row.label">
+        <dt>{{ row.label }}</dt>
+        <dd :class="{ 'is-mono': row.mono }">{{ row.value }}</dd>
+      </template>
+    </dl>
+    <p class="act-pending-reason">{{ login.reason }}</p>
+    <div class="act-pending-acts">
+      <UiButton size="sm" variant="primary" :busy="props.busy" data-testid="act-approve" @click="emit('answer', true, 0)">{{ login.approveText }}</UiButton>
+      <UiButton size="sm" :disabled="props.busy" data-testid="act-deny" @click="emit('answer', false)">{{ login.kind === "propose" ? "不用" : "拒绝" }}</UiButton>
+      <span class="ui-grow" />
+      <button v-if="login.kind === 'switch' && props.item.remember !== false" type="button" class="act-link" :disabled="props.busy" data-testid="act-approve-always" @click="emit('answer', true, 1)">批准，以后不再问</button>
+    </div>
+  </li>
+  <li v-else class="act-pending" data-testid="act-pending" :data-ask="props.item.askId">
     <button type="button" class="act-pending-line" :class="{ 'is-wide': wide }" :aria-expanded="wide" :title="wide ? '收起' : `${props.item.method} ${props.item.host}${props.item.path}`" data-testid="act-pending-line" @click="wide = !wide">
       <b class="act-method" :class="{ 'is-delete': props.item.method === 'DELETE' }">{{ props.item.method }}</b>
       <span class="act-pending-host">{{ props.item.host }}</span>
@@ -93,6 +121,31 @@ const bodyOpen = ref(false);
 .is-wide .act-pending-path {
   flex: 0 1 auto;
   overflow-wrap: anywhere;
+}
+.act-pending-title {
+  font-size: 13px;
+  font-weight: 650;
+}
+.act-pending-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.act-pending-fields dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.act-pending-fields dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.act-pending-fields dd.is-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
 }
 .act-pending-reason {
   color: var(--ink-2);
