@@ -519,7 +519,7 @@ try {
     const elsewhereAt = new Date();
     elsewhereAt.setHours(9, 15, 0, 0);
     const elsewhereRow = {
-      id: "elsewhere-1", url: refundUrl, label: "批量通过按钮", locator: { css: "#trigger" }, condition: "「批量通过」按钮变成不能点时提醒我，交给助手查一下原因",
+      id: "elsewhere-1", url: refundUrl, label: "批量通过按钮", locator: { css: "#cancel" }, condition: "「批量通过」按钮变成不能点时提醒我，交给助手查一下原因",
       intervalMinutes: 60, whenClosed: "open_background", baselineText: "", space: "refund", ruleId: "rule-elsewhere-1", paused: false, state: "ok",
       lastCheckedAt: new Date(Date.now() - 8 * 60_000).toISOString(), lastChangedAt: elsewhereAt.toISOString(),
       lastResult: { eventId: "event-demo-9", changedAt: elsewhereAt.toISOString(), at: new Date(elsewhereAt.getTime() + 30_000).toISOString(), status: "processed",
@@ -531,9 +531,9 @@ try {
     }
     watches.rows.set(elsewhereRow.id, elsewhereRow);
     context.groups.push({ id: "watches", total: 3, items: [
-      ...ids.slice(0, 2).map((id) => ({ type: "watch", id, title: watches.rows.get(id)?.label ?? "", label: watches.rows.get(id)?.label ?? "", url: refundUrl,
+      ...ids.slice(0, 2).map((id) => ({ type: "watch", id, title: watches.rows.get(id)?.label ?? "", label: watches.rows.get(id)?.label ?? "", url: refundUrl, locator: watches.rows.get(id)?.locator,
         condition: watches.rows.get(id)?.condition ?? "", intervalMinutes: 20, state: "ok", paused: false, lastChangedAt: null, spaceId: "refund", ruleId: `rule-${id}` })),
-      { type: "watch", id: elsewhereRow.id, title: elsewhereRow.label, label: elsewhereRow.label, url: refundUrl, condition: elsewhereRow.condition, intervalMinutes: 60,
+      { type: "watch", id: elsewhereRow.id, title: elsewhereRow.label, label: elsewhereRow.label, url: refundUrl, locator: elsewhereRow.locator, condition: elsewhereRow.condition, intervalMinutes: 60,
         state: "ok", paused: false, lastChangedAt: elsewhereRow.lastChangedAt, spaceId: "refund", ruleId: elsewhereRow.ruleId }
     ] });
     await side.evaluate(async ([first, , third, fourth, changed]) => {
@@ -567,6 +567,13 @@ try {
       const toggle = side.getByTestId("watch-diff-toggle").first();
       if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     });
+    // 别的浏览器建的那条：当前页就是它登记的那一页，可以按 omem 给的定位「在页面上标出来」；页面上闪的虚线框也截一张
+    await sideShots("watch-{w}-elsewhere", () => side.locator('[data-watch-id="elsewhere-1"]').scrollIntoViewIfNeeded().catch(() => undefined));
+    await here.bringToFront();
+    await side.locator('[data-watch-id="elsewhere-1"]').getByTestId("watch-mark").click().catch(() => console.log("盯住页：没有「在页面上标出来」"));
+    await here.waitForTimeout(300);
+    await shoot(here, "watch-elsewhere-marked");
+    await side.bringToFront();
     await sideShots("here-watch-{w}", async () => {
       if (!(await side.getByTestId("here-sheet").count())) await side.getByTestId("here-row").click();
       await side.getByTestId("here-sheet").waitFor();

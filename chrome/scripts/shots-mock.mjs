@@ -106,7 +106,9 @@ PROPOSAL.result = (() => {
 
 /** 假 omem 上 Mock 的几个接口；处理了返回 true。state 控制提议有没有、保存要不要冲突。 */
 export function createMockApi() {
-  const state = { proposal: false, conflict: false, events: new Set() };
+  // messages：「和助手说」的对话（assist 写进去，GET …/conversation 读）；conversationDown 让读对话失败（截“离线”）；
+  // browserIgnored：assist 回一句 omem 不认这台浏览器
+  const state = { proposal: false, conflict: false, events: new Set(), messages: [], conversationDown: false, browserIgnored: false };
   function send(res, status, body) {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -129,8 +131,25 @@ export function createMockApi() {
       send(res, 200, { matches: host === "shop.example.test" ? [{ space: "refund", repo: "refund-web", host, source: "settings", environment: "staging" }] : [] });
       return true;
     }
+    if (path === `/api/mocks/${DEMO_SET.id}/conversation`) {
+      if (state.conversationDown) send(res, 503, { error: "暂时读不了对话" });
+      else send(res, 200, { conversationId: state.messages.length ? "c-mock" : null, messages: state.messages,
+        proposals: state.proposal ? [(({ changes, result, space, ...summary }) => summary)(PROPOSAL)] : [] });
+      return true;
+    }
     if (path === "/api/mocks/assist" && req.method === "POST") {
-      send(res, 200, { conversationId: "c-mock", runId: "run-assist" });
+      let raw = "";
+      req.on("data", (chunk) => (raw += chunk));
+      req.on("end", () => {
+        const text = (() => { try { return JSON.parse(raw).text; } catch { return ""; } })();
+        if (text) state.messages.push({ role: "user", text, at: new Date().toISOString() });
+        setTimeout(() => {
+          state.messages.push({ role: "assistant", runId: "run-assist", at: new Date().toISOString(),
+            text: "看了退款列表的接口代码（src/refund-api 第 12–40 行）和这一页 10:41 的真实响应：失败的退款在 status 里写 failed，原因放在 failReason。\n\n我给「多条」换成三条：两条审核中，一条失败、原因写余额不足。其余接口不动。\n\n改动在下面，先在这个标签页试试，没问题再存下来。" });
+          emit({ type: "conversation", conversationId: "c-mock" });
+        }, 200);
+      });
+      send(res, 200, { conversationId: "c-mock", runId: "run-assist", ...(state.browserIgnored ? { browserIgnored: "浏览器未连接或不属于当前用户，已忽略" } : {}) });
       // 助手“写好了”：过一会儿交回提议（和 omem 发的是同一种事件）
       setTimeout(() => {
         state.proposal = true;
@@ -268,6 +287,25 @@ export async function shootMock({ browser, extUrl, shoot, wanted, omemUrl, api, 
   await side.getByTestId("mock-assist-fresh").waitFor({ timeout: 5000 }).catch(() => log("侧边栏 Mock：没有“下一句会开一个新对话”"));
   await sideShots("-fresh", () => side.getByTestId("mock-assist-fresh").scrollIntoViewIfNeeded());
   await side.getByTestId("mock-assist-fresh-undo").click().catch(() => undefined);
+  // 对话从 omem 读：重开侧边栏，本人说的和助手的回答都在（长的先收起）
+  await side.reload();
+  await side.getByTestId("mock-assist-reply").waitFor({ timeout: 10_000 }).catch(() => log("侧边栏 Mock：没有读回助手的回答"));
+  await sideShots("-history", () => side.getByTestId("mock-assist").scrollIntoViewIfNeeded());
+  // 读不了 omem 的对话：显示上次的记录，顶上标一句
+  api.state.conversationDown = true;
+  await side.reload();
+  await side.getByTestId("mock-assist-offline").waitFor({ timeout: 10_000 }).catch(() => log("侧边栏 Mock：没有“离线，显示的是上次的记录”"));
+  await sideShots("-offline", () => side.getByTestId("mock-assist").scrollIntoViewIfNeeded());
+  api.state.conversationDown = false;
+  // omem 不认这台浏览器：照常发问，对话里轻轻说一句
+  api.state.browserIgnored = true;
+  await side.reload();
+  await side.getByTestId("mock-assist-reply").waitFor({ timeout: 10_000 }).catch(() => undefined);
+  await side.getByTestId("mock-assist-text").fill("再加一条部分退款的");
+  await side.getByTestId("mock-assist-send").click();
+  await side.getByTestId("mock-assist-browser").waitFor({ timeout: 10_000 }).catch(() => log("侧边栏 Mock：没有“助手这次用不了这台浏览器”"));
+  await sideShots("-browser", () => side.getByTestId("mock-assist-browser").scrollIntoViewIfNeeded());
+  api.state.browserIgnored = false;
   // 登录态档案只给侧边栏这几张用：popup 那一张不带登录态一行
   await side.evaluate(() => chrome.storage.local.remove("omem.userStateProfiles"));
 

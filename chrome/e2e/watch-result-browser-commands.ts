@@ -21,6 +21,12 @@ export interface WatchResultScenario {
   adoptedBaseline: string;
   adoptedState: string;
   elsewhereAfterAdopt: number;
+  sheetLocalFlash: boolean;
+  sheetRemoteFlash: boolean;
+  markFlash: boolean;
+  markShown: boolean;
+  missingError: string;
+  badShapeError: string;
 }
 
 const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (commandContext) => {
@@ -38,6 +44,17 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
   await side.goto(extUrl("sidepanel.html"));
   const before = await side.evaluate((list) => chrome.storage.local.get(list), keys);
   const text = async (selector: ReturnType<Page["locator"]>) => ((await selector.textContent()) ?? "").replace(/\s+/g, " ").trim();
+  /** 页面上这一块闪了没有（inject/watch.ts 的 highlight 用 Web Animations）：等它出现，再等它结束，免得下一次读到上一次的 */
+  const flashed = async (selector: string) => {
+    const running = () => page.evaluate((target) => (document.querySelector(target)?.getAnimations().length ?? 0) > 0, selector);
+    let seen = false;
+    for (let i = 0; i < 30 && !seen; i++) {
+      seen = await running();
+      if (!seen) await page.waitForTimeout(100);
+    }
+    for (let i = 0; i < 40 && seen && (await running()); i++) await page.waitForTimeout(100);
+    return seen;
+  };
   try {
     await side.setViewportSize({ width: 400, height: 760 });
     // 这台浏览器早先建的一条（omem 上也登记了），和另一台浏览器建的一条（同一页上的另一块）
@@ -48,8 +65,8 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
       baselineText: "¥ 12,486.50", ruleId: "rule-remote-1", lastCheckedAt: at, lastChangedAt: at,
       lastResult: { eventId: "event-r", changedAt: at, at, status: "processed", matched: false, reason: "金额没超过两万", notified: false, handedToAssistant: false } });
     fake.setContext([{ id: "watches", total: 2, items: [
-      { type: "watch", id: "local-1", title: "待处理", label: "待处理", url, condition: "待处理变成 0 就叫我", intervalMinutes: 20, state: "ok", paused: false, lastChangedAt: null, spaceId: "project-a", ruleId: "rule-local-1" },
-      { type: "watch", id: "remote-1", title: "今日退款", label: "今日退款", url, condition: "今日退款超过两万就叫我", intervalMinutes: 30, state: "ok", paused: false, lastChangedAt: at, spaceId: "project-a", ruleId: "rule-remote-1" }
+      { type: "watch", id: "local-1", title: "待处理", label: "待处理", url, locator: { css: "#status" }, condition: "待处理变成 0 就叫我", intervalMinutes: 20, state: "ok", paused: false, lastChangedAt: null, spaceId: "project-a", ruleId: "rule-local-1" },
+      { type: "watch", id: "remote-1", title: "今日退款", label: "今日退款", url, locator: { css: "#other > p" }, condition: "今日退款超过两万就叫我", intervalMinutes: 30, state: "ok", paused: false, lastChangedAt: at, spaceId: "project-a", ruleId: "rule-remote-1" }
     ] }]);
     await side.evaluate(async ({ origin, target }) => {
       await chrome.storage.local.remove(["omem.watch.overlay"]);
@@ -85,7 +102,22 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
     await side.getByTestId("here-row").click();
     await side.getByTestId("here-watch-elsewhere").waitFor({ timeout: 10_000 });
     const sheetElsewhere = await text(side.getByTestId("here-watch-elsewhere"));
+    // 单子里点「在页面上看」：本地的、别处建的（定位来自 omem）都在页面上滚过去闪一下
+    await side.getByTestId("here-watch").getByTestId("here-watch-locate").click();
+    const sheetLocalFlash = await flashed("#status");
+    await side.getByTestId("here-watch-elsewhere").getByTestId("here-watch-locate").click();
+    const sheetRemoteFlash = await flashed("#other > p");
     await side.keyboard.press("Escape");
+
+    // 「盯住」页：别处建的那条在当前页上，可以「在页面上标出来」
+    const markShown = await remote.getByTestId("watch-mark").isVisible();
+    await remote.getByTestId("watch-mark").click();
+    const markFlash = await flashed("#other > p");
+    // 定位不到、形状不对：如实说，不做别的
+    const tabId = await side.evaluate(async (target) => (await chrome.tabs.query({})).find((tab) => tab.url === target)?.id ?? -1, url);
+    const locate = (locator: unknown) => side.evaluate(([id, target, where]) => chrome.runtime.sendMessage({ type: "omem-watch:locate", tabId: id, url: target, locator: where }), [tabId, url, locator] as const);
+    const missingError = String(((await locate({ css: "#nope" })) as { error?: string }).error ?? "");
+    const badShapeError = String(((await locate({ css: 5 })) as { error?: string }).error ?? "");
 
     // 页面变了：先看一次记下基线，再变、再看：“还在判断”
     const local = side.locator('[data-testid=watch-item][data-watch-id="local-1"]');
@@ -141,7 +173,8 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
       adoptedLocal: stored.some((task) => task.id === "remote-1"),
       adoptedBaseline: String(adoptedRow.baselineText ?? ""),
       adoptedState: String(adoptedRow.state),
-      elsewhereAfterAdopt: await side.getByTestId("watch-elsewhere").count()
+      elsewhereAfterAdopt: await side.getByTestId("watch-elsewhere").count(),
+      sheetLocalFlash, sheetRemoteFlash, markFlash, markShown, missingError, badShapeError
     };
   } finally {
     const restore = await context.newPage();

@@ -6,7 +6,7 @@ import UiButton from "../shared/ui/UiButton.vue";
 import UiDot from "../shared/ui/UiDot.vue";
 import UiIcon from "../shared/ui/UiIcon.vue";
 import UiSheet from "../shared/ui/UiSheet.vue";
-import type { WatchTask } from "../shared/watch-task";
+import type { WatchLocator, WatchTask } from "../shared/watch-task";
 import { WATCH_STATE_LABELS, watchShownState, watchStateTone } from "../shared/watch-view";
 import type { HereWatches } from "./use-here-watches";
 
@@ -14,7 +14,7 @@ import type { HereWatches } from "./use-here-watches";
  * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的原件、Wiki、相近的页面和记忆、技能，
  * 每项链到 omem 网页上对应的地方（webUrl 由连接算；经配对设备转的连接没有网页地址，就只列不链）。
  * 盯着这一页的任务放在最后，每条写条件那句话（长了省略）：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；
- * 别的浏览器建的标出来，链到规则页（「盯住」页里可以接手）。
+ * 别的浏览器建的标出来，链到规则页（「盯住」页里可以接手）。有定位的每条后面一个「在页面上看」：滚到并闪一下那一块。
  * 技能后面的「在这一页上用」要等后面的功能，这一版不放按钮。
  */
 const props = defineProps<{ open: boolean; result: PageContextResult | null; webUrl: (hash: string) => string | null; watches?: HereWatches }>();
@@ -28,6 +28,11 @@ async function togglePause(task: WatchTask): Promise<void> {
   watchBusy.value = task.id;
   watchError.value = (await props.watches.setPaused(task.id, !task.paused)) ?? "";
   watchBusy.value = null;
+}
+/** 在页面上滚到并闪一下这一块：找不到等失败写在这一组下面（和暂停的失败同一处） */
+async function locate(item: { url?: string; locator?: WatchLocator }): Promise<void> {
+  if (!props.watches) return;
+  watchError.value = (await props.watches.locate(item)) ?? "";
 }
 const localWatches = computed(() => props.watches?.local.value ?? []);
 const remoteWatches = computed(() => props.watches?.remote.value ?? []);
@@ -106,6 +111,7 @@ const groups = computed(() =>
           <span :title="task.condition">{{ task.condition }}</span>
           <small>{{ task.label }} · {{ WATCH_STATE_LABELS[watchShownState(task)] }}</small>
         </button>
+        <UiButton size="xs" variant="ghost" icon="select" label="在页面上看" data-testid="here-watch-locate" @click="locate(task)" />
         <UiButton
           v-if="task.state !== 'invalid'"
           size="xs"
@@ -114,19 +120,19 @@ const groups = computed(() =>
           @click="togglePause(task)"
         >{{ task.paused ? "继续" : "暂停" }}</UiButton>
       </div>
-      <component
-        :is="props.webUrl(pageContextHash(item)) ? 'a' : 'div'"
-        v-for="item in remoteWatches"
-        :key="item.id"
-        class="here-item"
-        :href="props.webUrl(pageContextHash(item)) ?? undefined"
-        target="_blank"
-        rel="noreferrer"
-        data-testid="here-watch-elsewhere"
-      >
+      <div v-for="item in remoteWatches" :key="item.id" class="here-item here-watch" data-testid="here-watch-elsewhere">
         <UiIcon name="watch" size="sm" />
-        <span class="here-item-main"><span :title="item.condition ?? item.title">{{ item.condition ?? item.title }}</span><small>{{ sub(item) }}</small></span>
-      </component>
+        <component
+          :is="props.webUrl(pageContextHash(item)) ? 'a' : 'span'"
+          class="here-item-main here-watch-link"
+          :href="props.webUrl(pageContextHash(item)) ?? undefined"
+          :target="props.webUrl(pageContextHash(item)) ? '_blank' : undefined"
+          :rel="props.webUrl(pageContextHash(item)) ? 'noreferrer' : undefined"
+          :title="props.webUrl(pageContextHash(item)) ? '在 omem 的规则页上看' : undefined"
+        ><span :title="item.condition ?? item.title">{{ item.condition ?? item.title }}</span><small>{{ sub(item) }}</small></component>
+        <!-- 定位来自 omem（登记时的那一块）：有才给，点了在这一页上滚过去闪一下 -->
+        <UiButton v-if="item.locator && item.url" size="xs" variant="ghost" icon="select" label="在页面上看" data-testid="here-watch-locate" @click="locate(item)" />
+      </div>
       <p v-if="watchError" class="here-hint" role="alert">{{ watchError }}</p>
     </section>
   </UiSheet>
@@ -208,6 +214,15 @@ a.here-item:hover {
   cursor: pointer;
 }
 .here-watch-open:hover span {
+  color: var(--accent);
+}
+a.here-watch-link {
+  color: inherit;
+}
+a.here-watch-link:hover {
+  text-decoration: none;
+}
+a.here-watch-link:hover span {
   color: var(--accent);
 }
 a.here-item:hover .here-item-ext,
