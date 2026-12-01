@@ -1,8 +1,12 @@
+import type { LoginSettings, LoginStateResult } from "./user-state-settings.ts";
 import type { UserStateProfile } from "./user-state-profiles.ts";
 
 export interface UserStateMessageResponse {
   ok: boolean;
   error?: string;
+  state?: LoginStateResult;
+  identity?: { label: string };
+  profile?: { id: string; name: string };
   matchedTabs?: number;
 }
 
@@ -17,6 +21,9 @@ export type UserStateStorageChange = {
 );
 
 export type UserStateMessage =
+  | { type: "omem-user-state:configure"; settings: LoginSettings }
+  | { type: "omem-user-state:inspect"; tabId: number }
+  | { type: "omem-user-state:identity"; profileId: string; tabId: number }
   | { type: "omem-user-state:apply-profile"; profile: UserStateProfile }
   | { type: "omem-user-state:disable-profile" }
   | { type: "omem-user-state:capture"; profile: UserStateProfile }
@@ -45,6 +52,6 @@ function isUserStateStorageChange(value: unknown): value is UserStateStorageChan
 export function isUserStateMessage(value: unknown): value is UserStateMessage {
   if (!value || typeof value !== "object") return false;
   const type = (value as { type?: unknown }).type;
-  return type === "omem-user-state:apply-profile" || type === "omem-user-state:disable-profile"
+  return type === "omem-user-state:configure" || type === "omem-user-state:inspect" || type === "omem-user-state:identity" || type === "omem-user-state:apply-profile" || type === "omem-user-state:disable-profile"
     || type === "omem-user-state:capture" || isUserStateStorageChange(value);
 }
