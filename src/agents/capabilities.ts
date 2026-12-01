@@ -1,4 +1,6 @@
-import type { AgentProfile } from "../core/config.ts";
+import type { App } from "../core/app.ts";
+import { allProfiles, type AgentProfile } from "../core/config.ts";
+import { one } from "../core/db.ts";
 import { doubaoFeatures } from "./doubao-cli.ts";
 
 export type BackendCapabilities = {
@@ -6,23 +8,61 @@ export type BackendCapabilities = {
   cloudHttp?: false | "header" | "url";
   credentialChannel?: boolean;
   localTools: boolean;
+  /**
+   * Its terminal runs the protected commands plugins declare (`security.protectedCommands`), through
+   * the command gate with the run's token. The Doubao CLI's shells run in its shared background
+   * service without one (`withoutRunToken`), and the cloud Doubao has no terminal here.
+   */
+  protectedCommands: boolean;
   where: "local" | "cloud";
 };
 
-const local = { omemAccess: "mcp", localTools: true, where: "local" } as const;
+const local = { omemAccess: "mcp", localTools: true, protectedCommands: true, where: "local" } as const;
 const transports = {
   acp: local,
   "codex-cli": local,
   "claude-cli": local,
-  "doubao-cli": { ...local, omemAccess: "shell-bridge" },
-  doubao: { omemAccess: "none", cloudHttp: false, localTools: false, where: "cloud" },
+  "doubao-cli": { ...local, omemAccess: "shell-bridge", protectedCommands: false },
+  doubao: { omemAccess: "none", cloudHttp: false, localTools: false, protectedCommands: false, where: "cloud" },
 } satisfies Record<AgentProfile["transport"], BackendCapabilities>;
 
 /** The Doubao CLI has omem's tools over MCP once it speaks ACP (`doubao acp serve`); older ones through the shell. */
 export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & Partial<Pick<AgentProfile, "command" | "args" | "peer">>): BackendCapabilities {
-  if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return local;
+  if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };
   return transports[profile.transport];
 }
 
 /** Whether the backend can use the workspace and commands of this host. */
 export const hasHostTools = (profile: AgentProfile) => !profile.peer && backendCapabilities(profile).localTools;
+
+/** Whether the backend can run this host's protected commands (another device's AI runs on that device's). */
+export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> & Partial<Pick<AgentProfile, "command" | "args" | "peer">>) =>
+  !profile.peer && backendCapabilities(profile).protectedCommands;
+
+/**
+ * Whether a run should go to a backend that can run the protected commands first, when this host
+ * declares any: watching and triage (class `watch`) and a follow-up's turns check live state with
+ * them, and work a backend that cannot run them handed on (run_agent / ask_agent) was handed on for
+ * them. A preference only: the others stay in the chain after the ones that can.
+ */
+export function prefersProtectedCommands(app: App, o: { classId?: string; situation?: boolean; parentRunId?: string | null }) {
+  if (!app.config.security.protectedCommands.length) return false;
+  if (o.classId === "watch" || o.situation) return true;
+  if (!o.parentRunId) return false;
+  const parent = one<{ profile_id: string | null }>(app.db, "select profile_id from runs where id = ?", o.parentRunId);
+  const profile = parent?.profile_id ? allProfiles(app.config).find(p => p.id === parent.profile_id) : undefined;
+  return !!profile && !runsProtectedCommands(profile);
+}
+
+/** The backends that can run the protected commands first, each part in its own order. */
+export function protectedFirst<T extends AgentProfile>(list: T[]): T[] {
+  return [...list.filter(p => runsProtectedCommands(p)), ...list.filter(p => !runsProtectedCommands(p))];
+}
+
+/** The status line for a run that needs the protected commands and ends up on a backend that cannot run them. */
+export function protectedCommandsMissing(profile: AgentProfile, named = false) {
+  const who = `${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}`;
+  return named
+    ? `本次需要内部命令行，这次定了用 ${who}，它执行不了，内部命令行查不了`
+    : `本次需要内部命令行，可用的后端都执行不了，改用 ${who}，内部命令行查不了`;
+}

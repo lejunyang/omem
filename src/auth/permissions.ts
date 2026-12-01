@@ -119,7 +119,7 @@ function who(app: App, userId: string): Who | null {
 }
 const grants = (app: App, roleId: string) => new Set(findRole(app, roleId)?.permissions ?? []);
 /** Someone else's personal space: `@*` grants never reach it. */
-const othersPersonal = (app: App, spaceId: string, userId: string) => {
+export const othersPersonal = (app: App, spaceId: string, userId: string) => {
   const s = one<{ kind: string; owner_id: string }>(app.db, "select kind, owner_id from spaces where id = ?", spaceId);
   return !!s && s.kind === "personal" && s.owner_id !== userId;
 };

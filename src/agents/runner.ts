@@ -36,7 +36,7 @@ import { quotaAvoid, quotaPressure } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
 import { cloudAccess } from "./cloud-probe.ts";
 import { cloudToolGuide } from "./cloud-tools.ts";
-import { backendCapabilities, hasHostTools, type BackendCapabilities } from "./capabilities.ts";
+import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands, type BackendCapabilities } from "./capabilities.ts";
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "./doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, revokeToolToken, toolList } from "./tools.ts";
 import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
@@ -567,6 +567,19 @@ export function turnHeader(prep: PreparedRun) {
 const boardReads = new Set([...DEFAULT_SPEC_TOOLS, "read_item", "lark_read", "lark_doc_fetch", "connect_list", "connect_request", "attach_artifact"]);
 const boardWrites = new Set(["remember", "write_page", "upsert_item"]);
 
+/**
+ * For a backend whose terminal cannot run the protected commands (capabilities.ts): what to do when
+ * the work needs them, so it neither tries the internal platforms in a browser nor reads the chat and
+ * calls that checked.
+ */
+export function protectedCommandsNote(names: string[], tools: ReadonlySet<string>) {
+  const handOn = ["run_agent", "ask_agent"].filter(t => tools.has(t));
+  const how = handOn.length
+    ? `需要用它们查的，用 ${handOn.join(" 或 ")} 交给别的 Agent 去查（omem 会交给能执行它们的后端），写清要查什么、用哪条命令；交办时不要指定执行不了它们的后端`
+    : "这一轮交不了别的 Agent：需要用它们查的，在结果里写明哪一步没查、该用哪条命令查什么";
+  return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。${how}。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
+}
+
 export function prepareRun(
   app: App,
   input: { actor: Actor; browser?: import("../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: WorktreeRef[]; reviewTrees?: WorktreeRef[]; worktreeAccess?: "read" | "commit"; inbox?: string },
@@ -738,7 +751,9 @@ export function prepareRun(
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
   const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
   const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
-  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}\n` : ""}${capabilities.localTools ? commandLoginNote(app, userId) : ""}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
+  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? [...new Set(app.config.security.protectedCommands.map(c => c.name))] : [];
+  const commandNote = !capabilities.localTools ? "" : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId);
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
   const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
     if (isolation.box) return isolation.box.plan.work;
@@ -988,7 +1003,7 @@ export function fallbackProfiles(
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
   await refreshForRun(app);
-  const row = input.runId ? one<{ kind: RunKind; input: string }>(app.db, "select kind, input from runs where id = ?", input.runId) : undefined;
+  const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
   const runKind = row?.kind;
   const needsHost = !!(input.requiresLocal || input.cwd || input.spec?.cwd || input.spec?.writes || input.worktrees ||
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
@@ -1065,6 +1080,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     !login && !execution && !specified && scope?.classId !== "coding" && scope?.classId !== "review" && !input.profileId && !input.model && !input.effort && !input.resumeSessionId &&
     !input.spec?.agent && !input.spec?.model && !input.spec?.effort && !runInput.ownAccountOnly;
   const memberOrder = useMemberOrder ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
+  // Watching and the like check live state with the protected commands (capabilities.ts): unless the
+  // AI was named for this run, the backends that can run them go first and the others after them.
+  const needsCommands = !internal && prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id });
+  const steerCommands = needsCommands && !login && !execution && !specified && !memberOrder && !input.resumeSessionId && !input.profileId && !input.model && !input.effort;
   const say = (text: string) => {
     const event = { type: "status" as const, text };
     if (input.onEvent) input.onEvent(event);
@@ -1092,7 +1111,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
   else {
     const current = resolveRunProfile(app, { actor });
-    chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice });
+    chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands });
     const pick = chosen?.pick;
     if (pick) {
       own = current;
@@ -1186,6 +1205,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
+  if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain));
   // The strongest tier first among what is kept aside (the order they came in within a tier; in no tier, last).
   spare = spare.filter(supports);
   if (recovery) spare.sort((a, b) => recovery.codingTierRank(b, tierMembers) - recovery.codingTierRank(a, tierMembers));
@@ -1229,7 +1249,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     if (ordered || chain.length - from < 2) return;
     ordered = true;
     const r = await fallbackOrder(app, { scene, scope, who: input.spec?.name ?? input.role, from: chain[0], why, options: chain.slice(from), userId: member, signal: input.signal });
-    chain.splice(from, chain.length - from, ...r.order);
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
   };
@@ -1291,6 +1311,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
   const restarted = input.runId && !input.shadow && !input.replay ? takeRestart(app, input.runId) : null;
+  let commandsMissingSaid = false;
   try {
     for (let i = 0; i < chain.length; i++) {
       const retry = retrySame?.index === i ? retrySame : undefined;
@@ -1330,6 +1351,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       const moved = slot.index > 0;
       i += slot.index;
       const profile = chain[i];
+      if (needsCommands && !commandsMissingSaid && !runsProtectedCommands(profile)) {
+        commandsMissingSaid = true;
+        say(protectedCommandsMissing(profile, !steerCommands));
+      }
       const prep = i === 0 && !retry ? base : prepare(profile);
       // A check may fall back inside the code run: its AI belongs on the review, not over the coder's.
       if (i > 0 && !input.shadow) recordRunAI(app, input.runId, prep.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));

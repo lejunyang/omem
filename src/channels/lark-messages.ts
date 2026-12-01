@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
+import { noteCapturedMessages } from "../situations/watch.ts";
 import { basename, extname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
@@ -291,6 +292,8 @@ export function storeMessages(
         if (line !== null) run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?) on conflict(source_id,message_id) do update set line = excluded.line", opts.sourceId!, m.message_id, line);
       });
   });
+  // A round of 持续跟进 watching a name these messages mention gets them (situations/watch.ts; nothing is read while none watches).
+  noteCapturedMessages(app, () => messages.map((m) => ({ id: m.message_id, text: messageText(m) })));
 }
 
 /** The message's place in its chat, when lark-cli gave one. */

@@ -100,9 +100,11 @@
 持续跟进是一种规则：命中后开一次跟进（建一件事项，处理者在窗口内自己复查，结束时写小结），各次共用说明和经验。本人在规则页（`#/rules`）改它的触发、条件和设置；和本人说话时叫它“持续跟进的规则”，每次开的叫“这一次跟进”。
 
 - `save_situation(name, note, recognize, id?, space?, spec?, owner_requested?)`：仅本人对话的主助手。`recognize` 是一句话描述什么时候开始，宿主编成触发条件；本人在规则页手改过条件的，改这句话不会覆盖条件（工具结果会说明）。说明写本人要的，不编步骤；修改带 id，回复对照原说明和新说明。只有本轮明确要求建或改才传 `owner_requested=true`，其余等宿主卡片。
+- 规则开了新的一回（并入已有的一回不算）时，宿主私聊本人一句：哪条持续跟进、因为哪条消息、这一回在盯什么；同一条持续跟进 10 分钟内只说一次。处理者不必再为“开始了”另发 `notify`。
 - 打开“帮你回复”时，手工开始也会先跑所选预查，再私聊第一条；不管它的结论如何，处理者都会接着跟这一次。
 - `start_situation(name, about)`：本人明确开始一次；`name` 是现有持续跟进规则的名字或 id，`about` 是这次的范围。
-- `update_situation(current?, mode?, extend_minutes?, summary?)`：仅这一次的处理会话；更新现状、延长窗口或用小结结束。复查用窗口内的 `wake`，异常用 `notify` 私下说。
+- `update_situation(current?, mode?, extend_minutes?, summary?, title?, watch?)`：仅这一次的处理会话；更新现状、延长窗口或用小结结束。复查用窗口内的 `wake`，异常用 `notify` 私下说。
+- `update_situation` 的 `title` 和 `watch`：开始时查清范围后，`title` 改成看得出是哪一次的标题（事项和会话一起改，前面保留规则名）；`watch` 登记这一回要盯的标识（服务名、发布单名或单号、项目名，最多 12 个，整组替换，`[]` 清空，少于 3 个字符或纯数字的忽略）。登记后，本人能看到的任何飞书会话里新采集到的消息（包括机器人卡片、本人私聊）只要按整词出现其中一个（不分大小写），就会作为信号送进这一回，同一条只送一次，短时间里的多条合成一次；所在会话加进事项材料。登记时也会补看这一回开始以来已采集的消息。这一回结束即失效。
 - `escalate_situation(escalation, note)`：仅持续跟进处理运行。`escalation` 选规则名单的 id；`note` 写给接手的人，讲清卡点、已查结果和要他做什么。宿主依次发固定群指令、用机器人邀请名单中的人或 @ 人，每步等 `waitMinutes`，没有接手就下一步，全部失败私下告诉本人。成功后转协助，不主动下结论，只在被 @ 或查到对方要的东西时回。`update_situation(mode="lead")` 可恢复主导。
 - `mark_situation(kind, evidence, …)`：仅本次处理运行。`business` 填 `belongs` 和非本业务时的 `guide`；`outcome` 填 answered（自己答完）、guided（引导走）、escalated-resolved（升级后解决）、inconclusive（没有结论）；`shadow-verdict` 填本次影子编号 `shadow`、correct / wrong / should-not-answer 的 `verdict`。影子复查材料在收尾时给出首批，余下用 `read_situation_review` 分页读全，再逐条判定。每项判断都带依据。
 - `propose_situation(item_id, name, note, recognize, steps, until, gist)`：仅事项收尾的教学轮；依据本人逐步指挥的至少三轮，给出步骤及下次自主做到哪一步。`gist` 用十来个字概括这几步在干什么。本人在早上的卡片上只看到一句“上次「某事」里你带着我做了：（gist）。以后再有这类事（recognize），我先照做到「until」再找你，行吗？”，所以这三处写成不看上下文也懂的大白话，不带 id 和内部代号。只在那件事结束后的第一张卡片上问一次，之后留在工作页，一周没答就收起；不自动启用。

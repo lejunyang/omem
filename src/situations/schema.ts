@@ -38,6 +38,9 @@ export const SITUATIONS_MIGRATION = `
 
 export const SITUATION_CHAT_MIGRATION = `alter table situation_instances add column chat_id text;`;
 
+/** What the handler registered to watch for this round (service names, release names…): a JSON array of short strings (watch.ts). */
+export const SITUATION_WATCH_MIGRATION = `alter table situation_instances add column watch text not null default '[]';`;
+
 /** 持续跟进 rules are named like any rule: drop the old “情境：” prefix the host used to add. */
 export const SITUATION_RULE_NAME_MIGRATION = `update rules set name = substr(name, 4) where json_extract(origin,'$.kind') = 'situation' and name like '情境：%' and length(name) > 3;`;
 
