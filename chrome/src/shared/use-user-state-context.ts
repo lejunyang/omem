@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, type ComputedRef, type Ref } from "vue";
 import { getStorageItems, setStorageItemsAndVerify } from "./extension-storage";
 import type { UserStateMessage, UserStateMessageResponse } from "./user-state-messages";
+import type { LoginSettings, LoginStateResult } from "./user-state-settings";
 import {
   ACTIVE_USER_STATE_PROFILE_STORAGE_KEY,
   createUserStateProfile,
@@ -17,6 +18,12 @@ export interface UserStateContext {
   addProfileDraftPattern: () => void;
   applyProfile: (profileId: string) => Promise<void>;
   captureProfile: (profileId: string) => Promise<void>;
+  /** 保存“只存这几项”和身份探针（后台 omem-user-state:configure，和助手保存的是同一条路） */
+  configureProfile: (settings: LoginSettings) => Promise<{ ok: boolean; error?: string }>;
+  /** 这个标签页现在有哪些 cookie 和存储键（只有键名和长度，omem-user-state:inspect） */
+  inspectTab: (tabId: number) => Promise<{ ok: true; state: LoginStateResult } | { ok: false; error: string }>;
+  /** 按档案存下的身份探针现取一次账号名（omem-user-state:identity） */
+  probeIdentity: (profileId: string, tabId: number) => Promise<{ ok: boolean; label?: string; error?: string }>;
   deleteProfile: (profileId: string) => Promise<void>;
   disableProfile: () => Promise<void>;
   profileDraftPattern: Ref<string>;
@@ -29,7 +36,9 @@ export interface UserStateContext {
   userStateMessage: Ref<string>;
 }
 
-export type UserStateProfilePatch = Partial<Pick<UserStateProfile, "name" | "matchPatterns" | "applyMode">> & {
+// keep、identity 只在两处走这条本地写入：“改回存整份”（configure 要求必须给 keep，表达不了“没有设定”），
+// 和还没有 keep 的档案单独设身份探针（同理；写之前界面先用 validateUserStateSettings 做同一份校验）。其余一律走 configureProfile。
+export type UserStateProfilePatch = Partial<Pick<UserStateProfile, "name" | "matchPatterns" | "applyMode" | "keep" | "identity">> & {
   controls?: Partial<UserStateControls>;
 };
 
@@ -181,6 +190,24 @@ export function useUserStateContext(): UserStateContext {
     await loadProfiles();
   }
 
+  async function configureProfile(settings: LoginSettings): Promise<{ ok: boolean; error?: string }> {
+    // 先让界面上没写完的改动（名字、站点）落盘：后台按存储里的档案合并设定，不能读到旧的
+    await profileWriteQueue;
+    const result = await sendUserStateMessage({ type: "omem-user-state:configure", settings });
+    await loadProfiles();
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  async function inspectTab(tabId: number): Promise<{ ok: true; state: LoginStateResult } | { ok: false; error: string }> {
+    const result = await sendUserStateMessage({ type: "omem-user-state:inspect", tabId });
+    return result.ok && result.state ? { ok: true, state: result.state } : { ok: false, error: result.error ?? "读不到这个标签页" };
+  }
+
+  async function probeIdentity(profileId: string, tabId: number): Promise<{ ok: boolean; label?: string; error?: string }> {
+    const result = await sendUserStateMessage({ type: "omem-user-state:identity", profileId, tabId });
+    return result.ok ? { ok: true, ...(result.identity ? { label: result.identity.label } : {}) } : { ok: false, error: result.error };
+  }
+
   async function authorizeProfile(profile: UserStateProfile, deniedMessage: string): Promise<boolean> {
     const origins = originsFromMatchPatterns(profile.matchPatterns, profile.controls.cookie);
     if (!origins.length) {
@@ -222,7 +249,12 @@ export function useUserStateContext(): UserStateContext {
   }
 
   async function sendUserStateMessage(message: UserStateMessage): Promise<UserStateMessageResponse> {
-    return chrome.runtime.sendMessage(message);
+    // 后台没起来或没有接收方时 sendMessage 会抛错；界面上当成一次失败显示，不让按钮卡在忙
+    try {
+      return (await chrome.runtime.sendMessage(message)) ?? { ok: false, error: "后台没有回应" };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   function handleStorageChanged(
@@ -245,8 +277,11 @@ export function useUserStateContext(): UserStateContext {
     addProfileDraftPattern,
     applyProfile,
     captureProfile,
+    configureProfile,
     deleteProfile,
     disableProfile,
+    inspectTab,
+    probeIdentity,
     profileDraftPattern,
     profileDraftPatterns,
     profiles,
