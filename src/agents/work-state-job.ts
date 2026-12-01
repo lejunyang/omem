@@ -10,6 +10,16 @@ import { chatName } from "./owner-now.ts";
 import { registerHandler } from "./runs.ts";
 import { runRole } from "./runner.ts";
 import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
+import { personKey, profileFacts } from "../sources/profiles.ts";
+
+/**
+ * What 整理 has on record about a person (shared profile facts, sources/profiles.ts), as lines for their
+ * card: the card cites them by id and adds what only the owner should see. At most `limit`.
+ */
+export function sharedFactLines(app: App, openId: string, limit = 8): string[] {
+  return profileFacts(app, OWNER, `person:${personKey(app, openId)}`).slice(0, limit)
+    .map((f) => `  - ${f.id} [${f.aspect}${f.topic ? `：${truncate(f.topic, 30)}` : ""}] ${truncate(f.text, 120)} ${f.refs.slice(0, 2).join(" ")}`);
+}
 
 /**
  * The nightly write-up of the owner's work state (docs/v2/work-state.md): the facts the host
@@ -230,7 +240,10 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[])
     "",
     people.length
       ? `# 人物卡（今晚轮到 ${people.length} 人：他们有新消息；每晚最多 ${app.config.workState.people} 人）\n\n${people
-          .map((p) => `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}`)
+          .map((p) => {
+            const shared = sharedFactLines(app, p.id);
+            return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（open_id ${p.id}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}${shared.length ? `\n共享画像（整理记下的，各运行都能看到）：\n${shared.join("\n")}` : ""}`;
+          })
           .join("\n\n")}`
       : "",
   ].filter((x) => x !== "").join("\n");

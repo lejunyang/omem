@@ -1,6 +1,6 @@
 ---
 description: 每晚整理本人的工作近况（在推进的几条线、最近活跃的会话文档和编码）和常打交道的人的人物卡
-tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, recall, list_items, read_item, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines]
+tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, recall, list_items, read_item, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines, update_profile]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -59,6 +59,7 @@ modes: [read-only, default, plan]
 - 正文按需要写这几项，没依据的项不写：团队和角色；负责什么；通常找本人要什么；本人通常找他要什么；和他之间在办的事（事项 id、会话引用）；他要的答复形式（要结论还是要过程、要文档链接还是直接回复）；“这类事可以找他”和他维护的机器人（名字和能做什么）。
 - 每条都要有出处，引用写 `[文字](src:<原件id>#L行)`，用任务里每行消息后面的引用；只记工作上的事实。不记评价（“很靠谱”“不太配合”）、私事、情绪，不记他和别人的聊天里与本人无关的内容。
 - 写之前 `recall` 这个人的名字：本人记过的 person 记忆（“小王负责结算对账”）是本人说的，以它为准写进卡里，引用写 `mem:<id>`。
+- 任务里某人下面有“共享画像”的，是整理时记下的他的角色、在做的事、在哪里是关键人物，成员和访客的运行也看得到。写卡时以它们为准，卡里引用写它的引用；和这批消息对不上的，读原件后用 `update_profile` 修订（带 `revises` 和依据）。你从材料里看出的他的角色和团队、在做什么（有引用支撑的工作事实），也用 `update_profile` 记一条（`subject` 写 `person:<open_id>`，open_id 在任务里）。怎么和他打交道、他要什么样的答复，只写卡里，不写共享画像。
 - 名字有歧义（同名不同人）时以任务里给的路径为准，不要合并两个人的页面。路径是“名字-邮箱前缀”，宿主按邮箱算好，不要自己改路径。
 - 卡里有“合并进来的旧卡”一节：那是同一个人以前写在别的路径下的卡，宿主已经并到这一页。把其中仍然成立的事实（连同出处）并进对应的小节，然后删掉“合并进来的旧卡”整节（各卡的“本人补充”宿主已经合在这一页的“本人补充”里）；同一件事两处说法不同时以出处更新的为准。
 

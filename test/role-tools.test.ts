@@ -110,3 +110,15 @@ describe("picking tools by group", () => {
     expect(skillHeld(app, "weekly-note")).toBe(false);
   });
 });
+
+describe("the roles that hand in findings and profiles", () => {
+  it("name tools that exist: 整理 hands in findings instead of propose_item_update, work-state may write a shared profile fact", async () => {
+    const app = testApp();
+    const { toolList } = await import("../src/agents/tools.ts");
+    const known = new Set(toolList().map((t) => t.name));
+    for (const role of ["ingest", "work-state"] as const) expect(loadRole(role, app).tools.filter((t) => !known.has(t)), role).toEqual([]);
+    expect(loadRole("ingest", app).tools).toEqual(expect.arrayContaining(["record_findings", "update_profile", "read_profile", "read_findings"]));
+    expect(loadRole("ingest", app).tools).not.toContain("propose_item_update");
+    expect(loadRole("work-state", app).tools).toContain("update_profile");
+  });
+});

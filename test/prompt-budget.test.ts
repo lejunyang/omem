@@ -34,7 +34,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "assistant": ["agent", 20736, 19474, 1679, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
-  "ingest": ["ingest", 10954, 10863, 5136, 5136],
+  // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
+  "ingest": ["ingest", 11590, 11499, 5750, 5750],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   "archivist": ["archive", 4873, 4873, 2685, 2685],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
@@ -81,7 +82,8 @@ const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground:
   "business-analyst": ["code", 5341, 5341, 2767, 2767],
   "designer": ["design", 5890, 5890, 3200, 3200],
   "mention-triage": ["mention", 3669, 3669, 2654, 2654],
-  "work-state": ["work-state", 6809, 6809, 4235, 4235],
+  // 实测 2026-12-02：人物卡以共享画像为准、可用 update_profile 记角色和在做的事之后。
+  "work-state": ["work-state", 7092, 7092, 4496, 4496],
   "listen-coach": ["listen-coach", 6101, 6206, 3044, 3044],
   // 实测 2026-11-28：夜里复查改成回扫（分件、两种新标注、类型、查数记录），再加分几次做完的事怎么判之后。
   "outcome-reviewer": ["outcome-review", 6010, 6010, 3822, 3822],

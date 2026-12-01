@@ -165,13 +165,13 @@ export function workStateStamp(app: App): string | null {
 }
 
 /** A person's card: by their captured id (lark-cli open_id), else by name. */
-export function personCard(app: App, who: { id?: string | null; name?: string | null }): { slug: string; title: string; summary: string } | null {
+export function personCard(app: App, who: { id?: string | null; name?: string | null }): { slug: string; title: string; summary: string; body: string } | null {
   const known = who.id ? one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where cli_open_id = ?", who.id) : undefined;
   const name = known?.name || who.name?.trim();
   if (!name) return null;
   for (const slug of new Set([personSlug(app, { id: who.id, name, email: known?.email }), personSlug(app, { name }), checkSlug(`${PEOPLE_DIR}/${nameSlug(name)}`)])) {
     const p = pageOrNull(app, slug);
-    if (p) return { slug: p.slug, title: p.meta.title, summary: String(p.meta.summary ?? "") };
+    if (p) return { slug: p.slug, title: p.meta.title, summary: String(p.meta.summary ?? ""), body: p.body };
   }
   return null;
 }
@@ -182,8 +182,12 @@ export function personLine(app: App, who: { id?: string | null; name?: string | 
   return c ? `${c.summary ? truncate(c.summary, 120) : c.title}（人物卡 personal:${c.slug}）` : "";
 }
 
-/** People with cards who wrote in a chat lately, one line each (for a conversation in that chat). */
-export function peopleInChat(app: App, chatId: string, limit = 5): string[] {
+/**
+ * People who wrote in a chat lately and have something on record, one line each (for a conversation in
+ * that chat). `describe`: what is said of each, by default their card (the owner's runs); a member's or
+ * a guest's run passes what it may see of their shared profile (sources/profiles.ts personBrief).
+ */
+export function peopleInChat(app: App, chatId: string, limit = 5, describe: (who: { id: string; name: string }) => string = (who) => personLine(app, who)): string[] {
   const rows = all<{ sender_id: string; sender_name: string }>(
     app.db,
     "select sender_id, max(sender_name) sender_name from lark_messages where chat_id = ? and sender_kind = 'user' and sender_id is not null and create_ms > ? group by sender_id order by count(*) desc limit 30",
@@ -192,7 +196,7 @@ export function peopleInChat(app: App, chatId: string, limit = 5): string[] {
   const out: string[] = [];
   for (const r of rows) {
     if (out.length >= limit) break;
-    const line = personLine(app, { id: r.sender_id, name: r.sender_name });
+    const line = describe({ id: r.sender_id, name: r.sender_name });
     if (line) out.push(`- ${r.sender_name}：${line}`);
   }
   return out;

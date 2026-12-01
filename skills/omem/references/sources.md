@@ -58,10 +58,11 @@
 
 - **读整理结果**：`read_findings(item_id | source | chat_id, since?, before?, limit?, include_revised?)`，新的在前。只给你能看到全部引用原件、没作废的；`include_revised` 附上之前的版本和修订依据。
 - **读画像**：`read_profile(subject, include_stale?)`，`subject` 写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人），没有邮箱按 open_id。最近在谈的事（`topic`）两周没有新引用算过期，默认不给。
-- **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。这个工具只给整理角色，不随分组授出。
+- **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people?, whole_chat? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。整个群都在谈这件事（为它拉的临时群、它的项目群）时带 `whole_chat: true`：宿主把这个群挂进事项材料（备注“整理关联”）并从当前末尾开始跟进；本人移除过、从关注里拿掉过的群不挂回，本人自己加进关注列表的不重复挂。助手挂上的群之后连续 5 批整理都没有这件事的整理结果，就不再跟进（材料保留）。这个工具只给整理角色，不随分组授出。
 - **改整理结果**：`revise_source_finding(finding_id, reason, kind? / item_id? / summary? / refs? / topic?, wrong?)`。先用 `read_source` 读这条引用的行（新给的引用也要读过），再改；没读过会被拒。`item_id: null` 去掉事项关联，`wrong: true` 标整条误判。旧的留在修订链里。
 - **写画像**：`update_profile(subject, aspect, text, refs, topic?, revises?, reason?, retract?)`。群的 aspect：`purpose` 用途、`kind` 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、`topic` 最近在谈的事、`driver` 某话题谁在推；人的 aspect：`role` 角色和团队、`works_on` 在做什么、`key_in` 在哪个群或话题里是关键人物。`topic` / `driver` / `key_in` 要写 `topic`。同一条事实再交一次只会补引用、算作最近又提到。修订带 `revises` 和 `reason`，新引用要先 `read_source` 读过；`retract: true` 加 `revises` 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。
-- **看得到什么**：一条整理结果或画像事实，引用的原件你全都看得到才给你。成员和访客的运行同样只拿到他们能看到的那部分。
+- **看得到什么**：一条整理结果或画像事实，引用的原件你全都看得到才给你。成员和访客的运行同样只拿到他们能看到的那部分；对话里提到某人时，本人的运行给人物卡（加上卡里还没有的共享事实），成员和访客的运行只给共享事实。
+- **整理任务里附的背景**：聊天原件的整理任务会列出群画像、这批发言人的画像、这个群已关联的开着的事项和这个群最近的整理结果（各有条数上限，没有的部分不出现）。
 - **没有运行的调用**：`omem mcp` 在同一个会话里先读后改可以；一次性的 `omem tool` 没法证明读过，改不了，本人在网页上标“有误”。
 
 ## 原件归档
