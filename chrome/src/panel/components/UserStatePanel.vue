@@ -11,17 +11,28 @@ import UiInput from "../../shared/ui/UiInput.vue";
 import UiNotice from "../../shared/ui/UiNotice.vue";
 import UiSegmented from "../../shared/ui/UiSegmented.vue";
 import type { UserStateContext } from "../../shared/use-user-state-context";
-import { normalizeMatchPatterns, type UserStateApplyMode, type UserStateProfile } from "../../shared/user-state-profiles";
+import { normalizeMatchPatterns, userStateProfileMatchesUrl, type UserStateApplyMode, type UserStateProfile } from "../../shared/user-state-profiles";
 import { groupProfilesBySite, savedOn, sitePatternFor, storedKeyRows } from "../login-state-view";
+import { whoTargets, whoWatchKey } from "../login-settings-view";
+import LoginIdentityEditor from "./LoginIdentityEditor.vue";
+import LoginKeepEditor from "./LoginKeepEditor.vue";
 
 // DevTools 的「登录态」页（设计说明第 4 节、稿子 panel-login）：左边按站点分组列档案，右边编辑选中的那份。
 // 档案的数据和动作都在 shared/use-user-state-context.ts（popup 的切换也用它），这里只管怎么摆。
-// 稿子里“助手的建议”“现在是谁”“勾选存哪些键”要等第九期（助手认出哪些数据算登录），这次不放。
-const props = defineProps<{ context: UserStateContext; inspectedUrl: string; reloadTab: () => void }>();
+// 第九期加了两样设定（只存这几项、怎么看出现在是谁，组件 LoginKeepEditor / LoginIdentityEditor）和“现在是谁”：
+// 设定可以由助手提议、本人确认后保存，也可以在这里看和改；值任何时候不显示，只显示键名和长度。
+const props = defineProps<{ context: UserStateContext; inspectedUrl: string; tabId: number; reloadTab: () => void }>();
 const ctx = props.context;
 
-/** 刚做完的动作：出对应的提示（docs/v2/browser-extension.md 第九节验证时留给界面的两句话） */
-const done = ref<"applied" | "disabled" | null>(null);
+/**
+ * 刚做完的动作：出对应的提示（docs/v2/browser-extension.md 第九节验证时留给界面的两句话）。
+ * 只管本人在这一页点的切换：助手经通道切换时后台自己刷新被操作的标签页，不出这条。
+ */
+const done = ref<{ kind: "applied"; name: string } | { kind: "disabled" } | null>(null);
+/** 现在是谁：档案 id → 这个标签页里身份探针取到的账号名。取不到就没有这一项，界面上不显示 */
+const who = ref<Record<string, string>>({});
+const whoBusy = ref(false);
+let whoSeq = 0;
 const newPattern = ref("");
 const patternError = ref("");
 const busy = ref(false);
@@ -34,18 +45,52 @@ const applyModes: Array<{ value: UserStateApplyMode; label: string }> = [
   { value: "clear-then-apply", label: "先清空再覆盖" }
 ];
 
-// 换了一份档案，上一份的提示和没加完的站点就不留了
+// 换了一份档案，上一份没加完的站点就不留了（“已切到”的提示在列表上方，跟着整页，不随选中的档案清掉）
 watch(
   () => selected.value?.id,
   () => {
-    done.value = null;
     newPattern.value = "";
     patternError.value = "";
   }
 );
 
+const activeProfile = computed(() => ctx.profiles.value.find((profile) => profile.enabled) ?? null);
+
+/**
+ * 取一次“现在是谁”：在用的那份和选中的那份（有身份探针、DevTools 检查的页面在档案的站点里）各问一次后台。
+ * 取不到（没登录、接口变了、页面不在助手站点名单里）就不显示，不当成报错；后发起的一次盖掉先发起的。
+ */
+async function refreshWho(): Promise<void> {
+  const seq = ++whoSeq;
+  const targets = whoTargets(activeProfile.value, selected.value, props.inspectedUrl, userStateProfileMatchesUrl);
+  if (props.tabId < 0 || !targets.length) {
+    who.value = {};
+    return;
+  }
+  whoBusy.value = true;
+  const next: Record<string, string> = {};
+  try {
+    for (const profile of targets) {
+      const reply = await ctx.probeIdentity(profile.id, props.tabId);
+      if (reply.ok && reply.label) next[profile.id] = reply.label;
+    }
+  } finally {
+    if (seq === whoSeq) {
+      who.value = next;
+      whoBusy.value = false;
+    }
+  }
+}
+
+// 打开页面、换选中的档案、在用的档案变了、探针改了、被检查的页面跳走了，都重取一次
+watch(
+  () => whoWatchKey(activeProfile.value, selected.value, props.inspectedUrl, props.tabId),
+  () => void refreshWho(),
+  { immediate: true }
+);
+
 function rowSub(profile: UserStateProfile): string {
-  if (profile.enabled) return "在用";
+  if (profile.enabled) return who.value[profile.id] ? `在用 · 现在是 ${who.value[profile.id]}` : "在用";
   const keys = storedKeyRows(profile).length;
   return keys ? `${keys} 项 · ${savedOn(profile.updatedAt)}` : "还没存登录";
 }
@@ -87,24 +132,33 @@ async function apply(): Promise<void> {
   try {
     await ctx.applyProfile(id);
     // 后台应用成功后才把档案标成启用，按启用标记判断成没成
-    if (ctx.profiles.value.find((profile) => profile.id === id)?.enabled) done.value = "applied";
+    const applied = ctx.profiles.value.find((profile) => profile.id === id);
+    if (applied?.enabled) done.value = { kind: "applied", name: applied.name };
   } finally {
     busy.value = false;
   }
+  void refreshWho();
 }
 
 async function disable(): Promise<void> {
   busy.value = true;
+  done.value = null;
   try {
     await ctx.disableProfile();
-    if (!ctx.profiles.value.some((profile) => profile.enabled)) done.value = "disabled";
+    if (!ctx.profiles.value.some((profile) => profile.enabled)) done.value = { kind: "disabled" };
   } finally {
     busy.value = false;
   }
+  void refreshWho();
 }
 
 async function capture(): Promise<void> {
   if (selected.value) await ctx.captureProfile(selected.value.id);
+}
+
+function reload(): void {
+  props.reloadTab();
+  done.value = null;
 }
 
 async function remove(): Promise<void> {
@@ -131,7 +185,21 @@ async function remove(): Promise<void> {
       <p v-if="ctx.userStateMessage.value" class="pn-msg">{{ ctx.userStateMessage.value }}</p>
     </div>
 
-    <div v-else class="pn-cols login-cols">
+    <div v-if="ctx.profiles.value.length && done" class="login-done">
+      <UiNotice v-if="done.kind === 'applied'" tone="accent" data-testid="user-state-applied">
+        已切到「{{ done.name }}」，已打开的页面刷新后生效。
+        <template #actions>
+          <UiButton size="xs" icon="refresh" data-testid="user-state-reload" @click="reload">刷新当前页</UiButton>
+          <UiButton size="xs" variant="ghost" @click="done = null">知道了</UiButton>
+        </template>
+      </UiNotice>
+      <UiNotice v-else data-testid="user-state-disabled">
+        已停用。浏览器里留着现在的登录，不会自动换回原来的账号；要换，就应用另一份档案。
+        <template #actions><UiButton size="xs" variant="ghost" @click="done = null">知道了</UiButton></template>
+      </UiNotice>
+    </div>
+
+    <div v-if="ctx.profiles.value.length" class="pn-cols login-cols">
       <aside class="pn-pane login-list" aria-label="档案">
         <template v-for="group in groups" :key="group.site">
           <div class="pn-grp ui-ellipsis" :title="group.site">{{ group.site }}</div>
@@ -170,18 +238,27 @@ async function remove(): Promise<void> {
           <UiBadge v-if="selected.enabled" tone="ok">在用</UiBadge>
           <span class="ui-grow" />
           <UiButton size="sm" data-testid="user-state-capture" title="把匹配的标签页里现在的 cookie 和存储存进这份档案" @click="capture">用现在的登录更新</UiButton>
-          <UiButton v-if="selected.enabled" size="sm" :busy="busy" data-testid="user-state-disable" @click="disable">停用</UiButton>
+          <UiButton
+            v-if="selected.enabled"
+            size="sm"
+            :busy="busy"
+            title="不再接管这些站点；浏览器里留着现在的登录"
+            data-testid="user-state-disable"
+            @click="disable"
+          >停用</UiButton>
           <UiButton v-else size="sm" variant="accent" :busy="busy" data-testid="user-state-apply" @click="apply">应用到这个标签页</UiButton>
           <UiButton size="sm" variant="ghost" class="is-danger" data-testid="user-state-delete-profile" @click="remove">删除</UiButton>
         </div>
+        <p v-if="selected.enabled" class="pn-help login-disable-help" data-testid="user-state-disable-help">
+          停用只是不再接管：浏览器里留着现在的登录，不会自动换回原来的账号。
+        </p>
 
-        <UiNotice v-if="done === 'applied'" tone="accent" data-testid="user-state-applied">
-          已应用。已经打开的页面要刷新才会显示这个账号。
-          <template #actions><UiButton size="xs" icon="refresh" data-testid="user-state-reload" @click="reloadTab">刷新这个标签页</UiButton></template>
-        </UiNotice>
-        <UiNotice v-else-if="done === 'disabled'" data-testid="user-state-disabled">
-          已停用。浏览器里留着现在的登录，不会自动换回原来的账号；要换，就应用另一份档案。
-        </UiNotice>
+        <div v-if="who[selected.id]" class="pn-row login-who" data-testid="login-who">
+          <UiIcon name="user" />
+          <span class="ui-ellipsis">这个标签页现在登录的是 <b :title="who[selected.id]">{{ who[selected.id] }}</b></span>
+          <UiButton size="xs" variant="ghost" icon="refresh" label="再取一次现在是谁" :busy="whoBusy" data-testid="login-who-refresh" @click="refreshWho" />
+        </div>
+
         <p v-if="ctx.userStateMessage.value && !done" class="pn-msg" data-testid="user-state-message">{{ ctx.userStateMessage.value }}</p>
 
         <div class="login-two">
@@ -248,6 +325,11 @@ async function remove(): Promise<void> {
             </table>
             <p v-else class="pn-help">还没存东西。在这个标签页登录好以后点“用现在的登录更新”。</p>
           </div>
+        </div>
+
+        <div class="login-two login-settings">
+          <LoginKeepEditor :profile="selected" :context="ctx" :tab-id="props.tabId" :inspected-url="props.inspectedUrl" />
+          <LoginIdentityEditor :profile="selected" :context="ctx" :tab-id="props.tabId" @saved="refreshWho" />
         </div>
       </main>
     </div>
