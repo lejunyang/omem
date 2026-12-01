@@ -3,7 +3,8 @@ import { all, one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { json, localStamp, truncate } from "../core/util.ts";
 import { OWNER_WORDS } from "../situations/awareness.ts";
-import { personLine, workStateBrief } from "./work-state.ts";
+import { workStateBrief } from "./work-state.ts";
+import { personBrief } from "../sources/profiles.ts";
 
 /**
  * What the owner is doing, as far as omem can see, for the runs that decide whether to tell them
@@ -204,10 +205,11 @@ export function ownerInChat(app: App, chatId: string, at = Date.now()): string {
  * The owner's context for a run that decides on its own what to tell them, in one place: this moment
  * (ownerNow), the work state of the last weeks (the summary of personal/state/work, agents/work-state.ts),
  * what they were already told about the items at hand (toldOwner), how the owner uses the chat at
- * hand (ownerInChat) and who the person at hand is (their card).
+ * hand (ownerInChat) and who the person at hand is (their card; for a run that is not the owner's own,
+ * `reader`, only what that reader may see of their shared profile, never the owner's card).
  * Named parts; each run takes the ones it needs and words its own heading around them.
  */
-export function ownerContextParts(app: App, opts: { now?: boolean; state?: boolean; chatId?: string; person?: { id?: string | null; name?: string | null }; told?: string[] } = {}): Record<string, string> {
+export function ownerContextParts(app: App, opts: { now?: boolean; state?: boolean; chatId?: string; person?: { id?: string | null; name?: string | null }; reader?: { userId: string; guest?: boolean; scope?: string[] | null }; told?: string[] } = {}): Record<string, string> {
   const out: Record<string, string> = {};
   if (opts.chatId) {
     const here = ownerInChat(app, opts.chatId);
@@ -226,8 +228,9 @@ export function ownerContextParts(app: App, opts: { now?: boolean; state?: boole
     if (brief) out["本人近况"] = brief;
   }
   if (opts.person) {
-    const line = personLine(app, opts.person);
-    if (line) out["对方的人物卡"] = line;
+    const reader = opts.reader ?? { userId: OWNER };
+    const line = personBrief(app, opts.person, reader);
+    if (line) out[reader.userId === OWNER && !reader.guest ? "对方的人物卡" : "对方的画像"] = line;
   }
   return out;
 }

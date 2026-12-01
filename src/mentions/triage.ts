@@ -11,7 +11,7 @@ import { loadRole, toolSections } from "../agents/runner.ts";
 import { listAgentSpecs } from "../agents/specs.ts";
 import { ownerContextParts } from "../agents/owner-now.ts";
 import { rulesNaming } from "../rules/store.ts";
-import { personLine } from "../agents/work-state.ts";
+import { personBrief } from "../sources/profiles.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
 import { casesText, nearCases, playbookOf } from "../channels/listen-cases.ts";
@@ -137,7 +137,7 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
   const owner = ownerContextParts(app, { now: true, state: true, ...(input.chatKind === "group" ? { chatId: input.chatId } : {}) });
   // Who sent it, with their card when there is one (one line; the card itself via read_page).
   const senders = [...new Map(input.messages.map((m) => [m.senderId ?? m.sender, m])).values()].map((m) => {
-    const card = personLine(app, { id: m.senderId, name: m.sender });
+    const card = personBrief(app, { id: m.senderId, name: m.sender }, { userId: OWNER });
     return `${channel.senderLine(app, m)}${card ? `；${card}` : ""}`;
   });
   // What the owner did with this person's and this chat's earlier messages (reply-learn.ts).

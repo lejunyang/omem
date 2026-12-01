@@ -1131,7 +1131,8 @@ export const configSchema = z.object({
           firstlook: z.number().min(0.5).max(0.99).default(DECISION_SCENES.firstlook.default),
           "notify-known": z.number().min(0.5).max(0.99).default(DECISION_SCENES["notify-known"].default),
           "flow-blocker": z.number().min(0.5).max(0.99).default(DECISION_SCENES["flow-blocker"].default),
-          "item-place": z.number().min(0.5).max(0.99).default(DECISION_SCENES["item-place"].default),
+          // An older config may still carry "item-place" (the host's own search for an item's chats, now 整理's
+          // call): unknown keys are dropped here, so it loads; its old rows in `decisions` stay as they are.
         }).optional(),
         /** The guest gatekeeper (lark-guest.ts) asks the decision model first. */
         gatekeeper: z.boolean().default(true),

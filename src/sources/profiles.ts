@@ -1,12 +1,13 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { HttpError, json, newId, now } from "../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { canWrite, normalEmail, OWNER } from "../core/users.ts";
 import { isOwner } from "../auth/permissions.ts";
 import { chatName } from "../agents/run-scope.ts";
-import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../agents/work-state.ts";
+import { PEOPLE_DIR, personCard, personEmail, personSlug, WORK_STATE_SPACE } from "../agents/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
 import { itemAccess } from "../items/access.ts";
+import { chatFollowChoices } from "../items/chat-follow-state.ts";
 import { checkLineRefs, listFindings, refsVisible, type Finding, type Writer } from "./findings.ts";
 
 /**
@@ -275,7 +276,8 @@ export function speakersOf(app: App, sourceId: string, from = 1): string[] {
 
 /**
  * The open items of this person a chat is tied to: the chat's sources are among an item's materials,
- * or some current finding of the chat points at it.
+ * or some current finding of the chat points at it. Not an item the owner took the chat out of
+ * (removed from its materials, or dropped from its 关注's list): that chat is not to be tied to it again.
  */
 export function chatOpenItems(app: App, chatId: string, userId: string = OWNER): { id: string; title: string }[] {
   const sources = all<{ id: string }>(app.db, "select id from sources where kind = 'chat' and deleted_at is null and (uri = ?1 or uri like ?2)", `lark:${chatId}`, `lark:${chatId}@%`).map((r) => r.id);
@@ -286,7 +288,9 @@ export function chatOpenItems(app: App, chatId: string, userId: string = OWNER):
   const out: { id: string; title: string }[] = [];
   for (const id of ids) {
     const item = findItem(app, id);
-    if (item && !isClosed(item.status) && (item.userId ?? OWNER) === userId && itemAccess(app, userId, item, "read")) out.push({ id: item.id, title: item.title });
+    if (!item || isClosed(item.status) || (item.userId ?? OWNER) !== userId || !itemAccess(app, userId, item, "read")) continue;
+    if (one(app.db, "select 1 from item_chat_follow where item_id = ? and chat_id = ? and state = 'removed'", item.id, chatId) || chatFollowChoices(app, item.id).dropped.has(chatId)) continue;
+    out.push({ id: item.id, title: item.title });
   }
   return out;
 }
@@ -294,4 +298,25 @@ export function chatOpenItems(app: App, chatId: string, userId: string = OWNER):
 /** The latest findings of a chat (or of one source), for the next batch to go on from. */
 export function lastFindings(app: App, where: { chat?: string; source?: string }, userId: string = OWNER, limit = 20, scope: string[] | null = null): Finding[] {
   return listFindings(app, userId, { ...where, limit, scope });
+}
+
+// ------------------------------------------------------------------ the person at hand, for a run
+
+const ASPECT_WORDS: Record<string, string> = { role: "角色", works_on: "在做", key_in: "关键人物" };
+const factWords = (f: ProfileFact) => `${ASPECT_WORDS[f.aspect] ?? f.aspect}${f.topic ? `（${f.topic}）` : ""}：${f.text}`;
+
+/**
+ * What a run is told about a person it is dealing with, in one line. The owner's own runs: their card
+ * (agents/work-state.ts personLine), plus the shared facts the card does not mention yet. Anyone else's
+ * run (a member's, one answering a guest) never gets the owner's card: only the shared facts this reader
+ * may see in the run's spaces (`scope`). Empty when there is nothing.
+ */
+export function personBrief(app: App, who: { id?: string | null; name?: string | null }, reader: { userId: string; guest?: boolean; scope?: string[] | null }, limit = 3): string {
+  const id = who.id?.trim();
+  const facts = id ? profileFacts(app, reader.userId, `person:${personKey(app, id)}`, { scope: reader.scope ?? null }) : [];
+  if (reader.userId !== OWNER || reader.guest) return facts.slice(0, limit).map(factWords).join("；");
+  const card = personCard(app, who);
+  const line = card ? `${card.summary ? truncate(card.summary, 120) : card.title}（人物卡 personal:${card.slug}）` : "";
+  const extra = facts.filter((f) => !card || (!card.body.includes(f.id) && !card.body.includes(f.text))).slice(0, limit);
+  return [line, extra.length ? `${card ? "卡片之外，" : ""}整理记下的：${extra.map(factWords).join("；")}` : ""].filter(Boolean).join("；");
 }

@@ -122,13 +122,15 @@ describe("item evidence and notification scope", () => {
       expect((await callTool(bg, "read_item", { item_id: target.id })).isError).toBe(false);
       expect((await callTool(bg, "upsert_item", { id: target.id, note: "越权" })).isError).toBe(true);
       expect((await callTool(bg, "notify", { entity_id: target.id, title: "越权", body: "x" })).isError).toBe(true);
-      const args = { item_id: target.id, note: "接口有更新", source_refs: [fresh] };
-      const proposed = await callTool(bg, "propose_item_update", args);
-      expect(proposed.isError).toBe(false);
+      // 整理 hands progress in as a finding (record_findings), no longer with propose_item_update.
+      expect((await callTool(bg, "propose_item_update", { item_id: target.id, note: "接口有更新", source_refs: [fresh] })).isError).toBe(true);
+      const args = { findings: [{ kind: "progress", summary: "接口有更新", refs: [fresh], item_id: target.id }] };
+      const proposed = await callTool(bg, "record_findings", args);
+      expect(proposed.isError, proposed.text).toBe(false);
       // The owner's own item: the host puts the progress on its timeline at once, the item itself untouched, and nothing waits for a look.
       const id = /（(ip\w+)）/.exec(proposed.text)![1];
-      expect(proposed.text).toContain("时间线上");
-      expect((await callTool(bg, "propose_item_update", args)).text).toContain(id);
+      expect(proposed.text).toContain("的时间线");
+      expect((await callTool(bg, "record_findings", args)).text).toContain(id);
       expect(getItem(app, target.id)).toMatchObject({ sourceRefs: [fresh], status: "open" });
       expect(itemEvents(app, target.id).filter((e) => e.text.startsWith("接口有更新\n（「"))).toHaveLength(1);
       expect(one(app.db, "select status,resolved_by from item_update_proposals where id=?", id)).toEqual({ status: "apply", resolved_by: "host" });

@@ -43,14 +43,16 @@ export function chatMaterials(app: App, itemIds: string[], userId: string) {
     });
 }
 
-export type ChatFollowState = {
-  chat_id: string; state: "active" | "idle" | "removed"; empty_batches: number; last_batch: string | null;
-  after_ms: number; checked_at: number | null; clues: string | null; evidence: string | null;
-};
-export type ChatEvidence = { id: string; source: string; anchor: string; lines: number[] };
+/**
+ * Whether an item follows one of its chats (flows/follow-places.ts): `idle` after batches of 整理 said
+ * nothing about it, `removed` when the owner took it out. `empty_batches` counts those batches in a
+ * row, `last_batch` is the ingest run counted last. (The table's after_ms, checked_at, clues and
+ * evidence columns were for the host's own search for chats and are no longer written.)
+ */
+export type ChatFollowState = { chat_id: string; state: "active" | "idle" | "removed"; empty_batches: number; last_batch: string | null };
 
 export function chatFollowStates(app: App, itemId: string) {
-  return new Map(all<ChatFollowState>(app.db, "select * from item_chat_follow where item_id=?", itemId).map(state => [state.chat_id, state]));
+  return new Map(all<ChatFollowState>(app.db, "select chat_id,state,empty_batches,last_batch from item_chat_follow where item_id=?", itemId).map(state => [state.chat_id, state]));
 }
 
 export function chatFollowChoices(app: App, itemId: string) {
@@ -61,7 +63,7 @@ export function chatFollowChoices(app: App, itemId: string) {
 export function setMaterialChatFollow(app: App, itemId: string, chat: string, state: "active" | "removed") {
   run(app.db, `insert into item_chat_follow(item_id,chat_id,state,updated_at) values(?,?,?,?)
     on conflict(item_id,chat_id) do update set state=excluded.state,updated_at=excluded.updated_at,
-      empty_batches=0,last_batch=null,after_ms=0,checked_at=null,clues=null,evidence=null`, itemId, chat, state, now());
+      empty_batches=0,last_batch=null`, itemId, chat, state, now());
   // Turning a place on again starts at the end, even if the next patrol has not removed its old cursor.
   run(app.db, `delete from item_follow_cursors where item_id=? and exists (
     select 1 from sources s where s.id=item_follow_cursors.source_id and (s.uri=? or s.uri glob ? or

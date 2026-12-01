@@ -40,8 +40,12 @@ type Row = {
   revises: string | null; superseded_at: string | null; superseded_by: string | null; created_at: string; updated_at: string;
 };
 
-/** Who wrote it: the run's profile or role, or `user:<id>` for a person (the owner, a member). */
-export type Writer = { userId: string; runId: string | null; by: string; scope?: string[] | null };
+/**
+ * Who wrote it: the run's profile or role, or `user:<id>` for a person (the owner, a member). `scope`:
+ * the spaces its references may cite; `itemScope`: the spaces it may find items in, when wider (整理
+ * finds the owner's items in every space they may read, agents/runner.ts itemDiscoverySpaces).
+ */
+export type Writer = { userId: string; runId: string | null; by: string; scope?: string[] | null; itemScope?: string[] | null };
 
 // ------------------------------------------------------------------ references
 
@@ -149,10 +153,11 @@ export type FindingInput = {
   people?: { id: string; name?: string; role: PersonRole }[];
 };
 
-/** An item a finding may point at: one the writer may read, in the run's scope. */
+/** An item a finding may point at: one the writer may read, in the spaces the run may find items in. */
 function checkItem(app: App, itemId: string, w: Writer) {
   const item = findItem(app, itemId);
-  if (!item || !itemAccess(app, w.userId, item, "read") || (w.scope && !w.scope.includes(item.spaceId))) throw new HttpError(404, `事项不存在或这次不能读：${itemId}`);
+  const spaces = w.itemScope !== undefined ? w.itemScope : w.scope;
+  if (!item || !itemAccess(app, w.userId, item, "read") || (spaces && !spaces.includes(item.spaceId))) throw new HttpError(404, `事项不存在或这次不能读：${itemId}`);
   return item;
 }
 
