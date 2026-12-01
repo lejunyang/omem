@@ -170,13 +170,17 @@ export const replyOf = (r: { text: string; reply?: string }) => (r.reply && r.re
 /**
  * Agents narrate between tool calls ("我先核对…", "已查到…") and then write the answer. The
  * narration has been shown as live progress; the reply is the text after the last tool call.
- * A very short closing line after a final tool call ("已记下") keeps the segment before it.
+ * A closing line after a final tool call ("已记下", or a sentence after attaching next-step
+ * buttons) keeps the segment before it: very short, or one line far shorter than the answer it
+ * follows (an English closing sentence runs past 80 characters).
  */
 export function replyFromSegments(segments: string[]): string | undefined {
   const parts = segments.map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2) return undefined;
   const last = parts[parts.length - 1];
-  return last.length < 80 ? `${parts[parts.length - 2]}\n\n${last}` : last;
+  const prev = parts[parts.length - 2];
+  const closing = last.length < 80 || (!last.includes("\n") && last.length < 240 && prev.length >= last.length * 4);
+  return closing ? `${prev}\n\n${last}` : last;
 }
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
 export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {
