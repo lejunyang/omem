@@ -532,6 +532,20 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
   } finally { revokeToolToken(borrowed); }
 });
 
+it("回答不是 omem 用户的同事：执行器只在本人批准过这一次后才用本人的登录运行插件命令", async () => {
+  const { executionPermit } = await import("../src/agents/command-executor.ts");
+  const guest = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: null, role: "assistant", runId, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    const boxed = { app, actor: "agent", userId: "owner", commandHomeUser: null, role: "assistant", runId, spaceId: "personal", spaces: [], tools: new Set<string>(),
+      commandSandbox: { profile: {}, workspace: { ro: [], rw: [] } } } as unknown as Parameters<typeof executionPermit>[0];
+    const call = { command: name, args, cwd: app.home } as Parameters<typeof executionPermit>[2];
+    expect(() => executionPermit(boxed, guest, call)).toThrow("这一轮在回答不是 omem 用户的同事");
+    expect(executionPermit(boxed, guest, call, true)).toEqual(expect.any(String));
+    // Commands no credential plugin declares stay refused, approved or not.
+    expect(() => executionPermit(boxed, guest, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2], true)).toThrow("gh 不能用本人的登录运行");
+  } finally { revokeToolToken(guest); }
+});
+
 it("兜底时本人的登录也没有权限：把申请链接发给发起人，并说明要先登录自己的账号", async () => {
   login = waitingLogin;
   app.config.credentials.ownerFallback = true;
