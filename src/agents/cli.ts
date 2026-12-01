@@ -2,7 +2,7 @@ import { keyedModelInfo } from "../core/config.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf } from "./sandbox.ts";
-import { replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
+import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { keyEnv } from "../core/ai-keys.ts";
 import { registerRelayClient } from "../core/ai-relay-addr.ts";
@@ -79,7 +79,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
   let text = "";
   // Text between tool calls; the last segment is the reply proper (see replyFromSegments).
   const segments: string[] = [""];
-  const cut = () => { if (segments[segments.length - 1].trim()) segments.push(""); };
+  const cut = (title?: string) => cutSegment(segments, title);
   let stderr = "";
   let failure = "";
   let buffer = "";
@@ -118,7 +118,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
               segments[segments.length - 1] += part.text;
               emit({ type: "text", text: part.text });
             } else if (part.type === "tool_use") {
-              cut();
+              cut(part.name);
               toolNames.set(part.id, part.name);
               emit({ type: "tool", id: part.id, title: part.name, status: "in_progress", input: part.input });
             }
@@ -138,14 +138,15 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
         const it = item.item ?? item.msg;
         if (item.type === "item.completed" && it?.type === "agent_message") {
           text += (text ? "\n\n" : "") + it.text;
-          segments[segments.length - 1] += (segments[segments.length - 1] ? "\n\n" : "") + it.text;
+          const seg = segments[segments.length - 1];
+          segments[segments.length - 1] += (seg && !seg.endsWith("\n\n") ? "\n\n" : "") + it.text;
           emit({ type: "text", text: it.text });
         } else if (it?.type === "reasoning") {
           // Its reasoning summary, when the model gives one.
           if (item.type === "item.completed" && it.text) emit({ type: "thought", text: String(it.text) });
         } else if ((item.type === "item.started" || item.type === "item.completed") && it?.type) {
-          if (item.type === "item.started") cut();
           const title = it.command ?? (it.type === "mcp_tool_call" && it.tool ? `${it.server ? `${it.server}.` : ""}${it.tool}` : it.type === "file_change" && Array.isArray(it.changes) ? `改文件：${it.changes.map((c: { path?: string }) => c.path).filter(Boolean).join("、")}` : it.type);
+          if (item.type === "item.started") cut(title);
           const failed = it.status === "failed" || (typeof it.exit_code === "number" && it.exit_code !== 0);
           emit({ type: "tool", id: it.id ?? String(Math.random()), title, status: item.type === "item.started" ? "in_progress" : failed ? "failed" : "completed" });
         }
