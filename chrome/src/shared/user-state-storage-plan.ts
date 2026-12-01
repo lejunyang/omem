@@ -1,3 +1,4 @@
+import { keptStorage } from "./user-state-settings.ts";
 import {
   storageScopeKey, tabStorageKey, type StoredWebStorage, type UserStateProfile
 } from "./user-state-profiles.ts";
@@ -21,9 +22,10 @@ export function planUserStateStorage(profile: UserStateProfile, origin: string, 
   const tabKey = tabStorageKey(tabId);
   return {
     clear: profile.applyMode === "clear-then-apply",
-    localStorage: scopes[0]?.localStorage ?? {},
-    sessionStorage: scopes.find((entry) => Object.hasOwn(entry.sessionStorageByTab, tabKey))
-      ?.sessionStorageByTab[tabKey] ?? {}
+    clearKeys: profile.keep ? { localStorage: profile.keep.localStorage, sessionStorage: profile.keep.sessionStorage } : undefined,
+    localStorage: keptStorage(profile, "localStorage", scopes[0]?.localStorage ?? {}),
+    sessionStorage: keptStorage(profile, "sessionStorage", scopes.find((entry) => Object.hasOwn(entry.sessionStorageByTab, tabKey))
+      ?.sessionStorageByTab[tabKey] ?? {})
   };
 }
 

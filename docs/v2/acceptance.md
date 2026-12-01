@@ -3152,13 +3152,15 @@ TraeX 与其他 ACP 的清理补验：
 
 ### 用户状态（2026-11-29）
 
-运行 `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/panel-user-state.e2e.test.ts e2e/popup.e2e.test.ts`（档案的编辑在 DevTools 的「登录态」页，popup 只切换）。
+运行 `pnpm --filter omem-chrome run test:e2e e2e/user-state-login.e2e.test.ts e2e/user-state-assistant.e2e.test.ts e2e/panel-user-state.e2e.test.ts e2e/popup.e2e.test.ts`（档案的编辑在 DevTools 的「登录态」页，popup 只切换。`user-state-login.e2e.test.ts` 里的 `runLoginScenario("assistant")` 在本地登录站连一个假 omem：派任务看键名、保存设定、存下 A 的登录，换成 B 后切回 A，刷新后身份探针读到 A；`test/browser-bridge-login.test.ts` 用假扩展覆盖三个工具的能力检查、提议的批准与拒绝、存切的在场/规则判定与审计）。
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 14m | 登录 A，捕获到停用档案；退出并登录 B，再捕获。往返应用两份档案，每次刷新 | 页面与服务端的账号一致；令牌和标签页标记跟着切换。清空模式删掉多余 Cookie 和键，只覆盖模式保留它们 | Chromium 本地登录 e2e 通过 |
 | 14n | 再开一个匹配标签页、不同主机的标签页、同主机不同端口的标签页，应用档案 | 两个匹配页各还原自己的会话标记，同源 iframe 读取相同的值；其他主机不受影响。同主机不同端口共享 Cookie，Web Storage 保持隔离 | Chromium 本地登录 e2e 通过 |
 | 14o | 停用档案后登录另一账号，再启用并关闭、重开浏览器 | 停用时保留应用后的数据且不回写档案。重开后仍显示已启用，新开匹配页加载后继续监听 Storage | Chromium 本地登录 e2e 通过 |
+| 14o-1 | 假 omem 派 `login-state` 的 inspect 任务；再派 configure（本人已确认过）、capture；换成 B 登录后派 apply；最后再 inspect 一次 | 看只返回档案、Cookie 和存储的键名与长度、探针的账号名，不含任何值；保存后档案只存列出的键；切换后被操作的页自己刷新成 A，别的匹配页不动；探针交回 A | `user-state-login.e2e.test.ts`（`assistant` 场景，Chromium 148）、`test/browser-bridge-login.test.ts` |
+| 14o-2 | 用过期能力声明的扩展调三个工具；提议的卡不批准、超时；不在场存和切；给该站点写一条匹配 `^/login-state/(capture|apply|disable)$` 的拒绝规则 | 旧扩展得到“不支持登录态通道”且不派任务；提议拒绝或超时返回“本人没同意”，不保存；不在场出审批卡、批准后按原摘要重判并带回结果；规则拒绝时不执行；每次任务与判定有审计，审计里没有值 | `test/browser-bridge-login.test.ts` |
 
 ### 盯住页面上的一块：omem 登记与规则（2026-11-29）
 

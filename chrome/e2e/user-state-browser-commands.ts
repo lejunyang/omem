@@ -14,9 +14,12 @@ import {
   type UserStateProfile
 } from "../src/shared/user-state-profiles.ts";
 import { loginHost, startLoginSite } from "./fixtures/user-state-login.ts";
+import { startBridgeFixture } from "./bridge-fixture.ts";
+import { waitCondition as until } from "./wait-condition.ts";
+import type { LoginStateResult, LoginSwitchResult } from "../src/shared/user-state-settings.ts";
 import { installDevtoolsStub, showPanelPage } from "./panel-page.ts";
 
-type Scenario = "switch" | "tabs" | "restart";
+type Scenario = "switch" | "tabs" | "restart" | "assistant";
 
 export const userStateBrowserCommands = {
   runLoginScenario: (async (command, scenario: Scenario) => {
@@ -25,6 +28,7 @@ export const userStateBrowserCommands = {
     const other = await startLoginSite("127.0.0.1");
     try {
       if (scenario === "restart") return await verifyRestart(site.origin);
+      if (scenario === "assistant") return await verifyAssistant(context, site.origin);
       const pages: Page[] = [];
       const open = async () => {
         const page = await context.newPage();
@@ -263,6 +267,79 @@ async function verifyRestart(origin: string) {
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 假 omem 派登录态任务：先只看键名，再保存一份设定、存下 A 的登录；换成 B 后切回 A，
+ * 刷新后身份探针读到原来的账号。值从头到尾不离开浏览器。
+ */
+async function verifyAssistant(context: BrowserContext, origin: string) {
+  const omem = await startBridgeFixture();
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
+  const extension = await context.newPage();
+  await openExtension(context, extension);
+  await extension.evaluate(async (endpoint) => {
+    await chrome.storage.local.set({
+      "omem.connections": [{ id: "login-e2e", name: "测试连接", url: endpoint, token: "om_login_fixture", kind: "local", createdAt: 1 }],
+      "omem.connection.active": "login-e2e",
+      "omem.assistant.sites": ["app.accounts.localhost"],
+      "omem.cdpMode": "off"
+    });
+  }, omem.origin);
+  const page = await context.newPage();
+  await page.goto(origin + "/account");
+  await login(page, "A");
+  await until(() => omem.hellos.length > 0);
+  const tabId = await extension.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)?.id, page.url());
+  if (tabId === undefined) throw new Error("找不到登录站标签页");
+  const result = async function <T>(task: { taskId: string }): Promise<T> {
+    await until(() => omem.results.has(task.taskId)).catch(error => {
+      throw new Error(String(error) + JSON.stringify({ hellos: omem.hellos.length, results: [...omem.results] }));
+    });
+    const value = omem.results.get(task.taskId)!;
+    assert.equal(value.ok, true, value.error);
+    return value.result as T;
+  };
+  try {
+    const inspect = omem.task("login-state", tabId, { action: "inspect", origin });
+    const state = await result<LoginStateResult>(inspect);
+    assert.ok(state.cookies.some(cookie => cookie.name === "__Host-session"), "看得到登录 Cookie 的名字");
+    assert.ok(state.localStorage.some(key => key.key === "token"));
+    assert.ok(state.sessionStorage.some(key => key.key === "marker"));
+    assert.ok(!JSON.stringify(state).includes("token-A"), "只看键名和长度，不带值");
+    assert.ok(state.cookies.some(cookie => cookie.valueLength > 0));
+
+    // 提议已经在 omem 那边让本人确认过，通道里的保存只做事先确认过的设定。
+    const settings = { name: "测试账号 A", sites: [origin + "/*"],
+      keep: { cookies: ["__Host-session", "variant"], localStorage: ["token"], sessionStorage: ["marker"] },
+      identity: { url: origin + "/whoami", path: "$.account" } };
+    const configure = omem.task("login-state", tabId, { action: "configure", origin, settings });
+    const saved = await result<{ profile: { id: string; name: string } }>(configure);
+    assert.equal(saved.profile.name, "测试账号 A");
+
+    const capture = omem.task("login-state", tabId, { action: "capture", profileId: saved.profile.id, origin });
+    const captured = await result<LoginSwitchResult>(capture);
+    assert.ok(captured.changed.cookies > 0, "存下了 Cookie");
+    const stored = await savedProfile(extension, saved.profile.id);
+    assert.ok(stored.cookieJar.every(cookie => cookie.name !== "keep"), "只存列出的键");
+    assert.ok(stored.cookieJar.some(cookie => cookie.name === "__Host-session" && cookie.value === "A"));
+    assert.equal(Object.values(stored.storageByScope)[0]?.localStorage.token, "token-A");
+
+    await login(page, "B");
+    const apply = omem.task("login-state", tabId, { action: "apply", profileId: saved.profile.id, origin });
+    const switched = await result<LoginSwitchResult>(apply);
+    assert.equal(switched.needsReload, true);
+    // 扩展自己刷新被操作的那一页，刷新后是原来的账号。
+    await page.locator("#account").getByText("A", { exact: true }).waitFor();
+    assert.equal(await whoami(page), "A");
+
+    const again = omem.task("login-state", tabId, { action: "inspect", origin });
+    const after = await result<LoginStateResult>(again);
+    assert.deepEqual(after.identity, { label: "A" }, "身份探针只交回档案指定的那个字段");
+    return await browserVersion(page);
+  } finally {
+    await omem.close();
   }
 }
 
