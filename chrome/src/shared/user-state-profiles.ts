@@ -1,4 +1,5 @@
-import { normalizeStoredList } from "./stored-list";
+import { loginKeepSchema, loginIdentitySchema, type LoginKeep, type LoginIdentity } from "../../../src/remote/browser-login-contract.ts";
+import { normalizeStoredList } from "./stored-list.ts";
 
 export const USER_STATE_PROFILE_STORAGE_KEY = "omem.userStateProfiles";
 export const ACTIVE_USER_STATE_PROFILE_STORAGE_KEY = "omem.activeUserStateProfileId";
@@ -36,6 +37,8 @@ export interface StoredWebStorage {
 }
 
 export interface UserStateProfile {
+  keep?: LoginKeep;
+  identity?: LoginIdentity;
   id: string;
   name: string;
   enabled: boolean;
@@ -90,6 +93,8 @@ export function normalizeUserStateProfiles(value: unknown): UserStateProfile[] {
     const now = Date.now();
     return [
       {
+        keep: loginKeepSchema.safeParse(item.keep).data,
+        identity: loginIdentitySchema.safeParse(item.identity).data,
         id: item.id,
         name: item.name,
         enabled: typeof item.enabled === "boolean" ? item.enabled : false,
@@ -371,6 +376,8 @@ function stableStringify(value: unknown): string {
 function isProfileLike(value: unknown): value is {
   id: string;
   name: string;
+  keep?: unknown;
+  identity?: unknown;
   enabled?: unknown;
   matchPatterns?: unknown;
   controls?: unknown;
