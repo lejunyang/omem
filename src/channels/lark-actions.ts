@@ -3,11 +3,11 @@ import { addMessage, findThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
 import { OWNER, canWrite } from "../core/users.ts";
-import { markReadIds } from "../core/notify.ts";
+import { markReadIds, notifyRecurring } from "../core/notify.ts";
 import { currentBot } from "../core/bot-context.ts";
 import { larkUser } from "./lark-bots.ts";
 import { larkCardMarkdown } from "./lark-markdown.ts";
-import { bindInteraction, buildCard, closeInteraction, decidedBlocks, deliverLark, describeAction, getInteraction, interactionForMessage, sendLark, updateEphemeralCard, updateLarkCard, withPersonAt, type Content, type Delivery, type Target } from "./lark-send.ts";
+import { bindInteraction, buildCard, type Interaction, closeInteraction, decidedBlocks, deliverLark, describeAction, getInteraction, interactionForMessage, sendLark, updateEphemeralCard, updateLarkCard, withPersonAt, type Content, type Delivery, type Target } from "./lark-send.ts";
 
 /**
  * A button press, select or form submit on one of the bot's cards
@@ -82,6 +82,48 @@ function personLabel(app: App, id: string): string | null {
   return p ? (p.email ? `${p.name}（${p.email}）` : p.name) : null;
 }
 
+/** The option a click on an ask's card picked (`opt_<n>` or a value `ask:<n>`), as its label. */
+/** A clicker's name only, from the people omem has seen. */
+function personName(app: App, openId: string, userId?: string): string | null {
+  return one<{ name: string }>(app.db, "select name from lark_people where (cli_open_id = ? or bot_open_id = ? or user_id = ?) and name != '' limit 1", openId, openId, userId ?? openId)?.name ?? null;
+}
+
+async function askChoice(app: App, inter: Interaction, name: string | undefined, value: any) {
+  const askId = (inter.payload as { askId?: unknown }).askId;
+  if (inter.purpose !== "ask" || typeof askId !== "string") return null;
+  try {
+    const { getAsk } = await import("../agents/asks.ts");
+    const ask = getAsk(app, askId);
+    const n = /^opt_(\d+)/.exec(name ?? "")?.[1] ?? /^ask:(\d+)$/.exec(String(value?.action ?? ""))?.[1];
+    return (n !== undefined ? ask.options[Number(n)]?.label : null) ?? (ask.question || null);
+  } catch { return null; }
+}
+
+/**
+ * Someone the card does not wait on clicked it (a colleague on the owner's suggested step): the people
+ * it waits on whom omem knows hear who wanted what, so the click is not lost on a toast. Clicks on the
+ * same card fold into one notice. Whether anyone was told.
+ */
+function tellDeciders(app: App, inter: Interaction, clicker: { id: string; user: string | null; name: string }, what: string | null) {
+  const users = [...new Set(inter.allowed.map((id) => larkUser(app, { open_id: id }) ?? larkUser(app, { user_id: id })))]
+    .filter((u): u is string => !!u && u !== clicker.user);
+  let told = false;
+  for (const userId of users) {
+    try {
+      notifyRecurring(app, `card-click:${inter.id}`, {
+        userId, runId: inter.runId,
+        title: `${clicker.name} 想点你的卡片`,
+        body: `${clicker.name}点了${what ? `「${what}」` : "卡片上的按钮"}，这张卡片只有你能点，没有执行。要照做就去卡片上点，不做也可以在会话里回他。`,
+        link: inter.chatId ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(inter.chatId)}` : null,
+      }, { hours: 6, again: ({ times }) => ({ title: `${clicker.name} 想点你的卡片（${times} 次）` }) });
+      told = true;
+    } catch (e) {
+      console.warn(`[omem] 提醒卡片的处理人失败：${(e as Error).message}`);
+    }
+  }
+  return told;
+}
+
 async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promise<string>): Promise<CardActionResult> {
   const operator: string = data.operator?.open_id ?? data.open_id ?? "";
   // Who clicked, as this bot sees them (open_ids are per app; the other bots also know user_id).
@@ -105,7 +147,10 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   if (earlyId && earlyId !== inter.id) return { toast: { type: "warning", content: "卡片与交互记录不匹配" } };
   if (inter.allowed.length && !mayAct(app, inter.allowed, operator, data.operator?.user_id)) {
     const who = (await Promise.all(inter.allowed.slice(0, 3).map((id) => personLabel(app, id) ?? quickName(nameOf, id)))).join("、") + (inter.allowed.length > 3 ? ` 等 ${inter.allowed.length} 人` : "");
-    return { toast: { type: "error", content: `只有 ${who} 可以处理` } };
+    const told = inter.status === "open" && tellDeciders(app, inter,
+      { id: operator, user: operatorUser(), name: personName(app, operator, data.operator?.user_id) ?? await quickName(nameOf, operator) },
+      await askChoice(app, inter, named?.[1] ?? action.name, value));
+    return { toast: { type: "error", content: `只有 ${who} 可以处理${told ? "，已提醒" : ""}` } };
   }
   if (inter.status !== "open") return { toast: { type: "info", content: "已经处理过了" } };
   // A button on a notification's card (an item's 已处理 / 忽略, the digest): the notification has been read.
