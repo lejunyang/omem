@@ -118,6 +118,15 @@ describe("answers in groups and where thinking bubbles go", async () => {
     expect(content).not.toContain("@小王");
   }, 60_000);
 
+  it("the owner's own name written as @ becomes the one @ to them (their omem name is “本人”)", async () => {
+    run(app.db, "insert or replace into kv(key, value) values('owner_lark_name', '小林')");
+    await send(event({ id: "om_owner_named", chat: "oc_team", text: "回复时写上 @小林 已改好", sender: "ou_owner" }));
+    const content = answerTo("om_owner_named")!.content;
+    expect(content.split("<at id=ou_owner></at>")).toHaveLength(2);
+    expect(content).not.toContain("@小林");
+    expect(content).not.toMatch(/<\/at>\s*小林/);
+  }, 60_000);
+
   it("keeps who a message @-s by name in the chat's record, not the event's placeholder", async () => {
     // The owner turns a question over to a colleague: the next turn's context has to show it went to 小李.
     const toLi = event({ id: "om_to_li", chat: "oc_team", text: "@_user_2 你要的是只看那几个账号吗", sender: "ou_owner", atBot: false });
