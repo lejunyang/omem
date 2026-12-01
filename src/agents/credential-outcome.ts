@@ -127,8 +127,11 @@ export function classifyFailure(command: CredentialCommand, output: string) {
   if (json && command.outcomes) {
     for (const reason of Object.keys(command.outcomes) as (keyof typeof command.outcomes)[]) {
       if (reason === "applyUrl" || !command.outcomes[reason]?.some(p => field(json,p.json) === p.equals)) continue;
-      const path = command.outcomes.applyUrl;
-      return { reason, applyUrl: path ? applicationUrl(field(json,path)) : null };
+      // Several places where the tool may put the link (one per kind of failure): the first that holds one.
+      const paths = [command.outcomes.applyUrl ?? []].flat();
+      let applyUrl: string | null = null;
+      for (const path of paths) if ((applyUrl = applicationUrl(field(json, path)))) break;
+      return { reason, applyUrl };
     }
   }
   return { reason: "failed" as const, applyUrl: null };

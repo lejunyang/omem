@@ -116,3 +116,12 @@ it("shows a call by its subcommand words, without option values", () => {
   expect(commandWords(["--profile", "work"])).toEqual(["work"]);
   expect(commandWords(["run", "--", "--site", "x"])).toEqual(["run"]);
 });
+
+it("takes the apply link from the first of several declared places that holds one", () => {
+  const several = { ...command, outcomes: { ...command.outcomes, applyUrl: ["$.links[0]", "$.body.data.apply_url"] } };
+  const denied = (extra: object) => JSON.stringify({ status: 403, ...extra });
+  expect(classifyFailure(several, denied({ links: ["https://apply.example.com/a"] })).applyUrl).toBe("https://apply.example.com/a");
+  expect(classifyFailure(several, denied({ body: { data: { apply_url: "https://apply.example.com/b" } } })).applyUrl).toBe("https://apply.example.com/b");
+  expect(classifyFailure(several, denied({ links: ["not a link"], body: { data: { apply_url: "https://apply.example.com/c" } } })).applyUrl).toBe("https://apply.example.com/c");
+  expect(classifyFailure(several, denied({})).applyUrl).toBeNull();
+});

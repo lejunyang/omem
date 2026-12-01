@@ -89,7 +89,7 @@ export type CredentialCommand = {
    */
   readOnlyCall?(call: CommandJudgeCall, ctx: CredentialContext): Promise<boolean> | boolean;
   resource?: { match: CommandMatch; key: string }[];
-  outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string };
+  outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string | string[] };
 };
 export type CredentialDef = {
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */

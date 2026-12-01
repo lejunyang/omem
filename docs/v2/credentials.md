@@ -67,7 +67,7 @@ api.credential({
         unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" }],
         expired: [{ json: "$.details.status", equals: "refresh_failed" }],
         denied: [{ json: "$.status_code", equals: 403 }],
-        applyUrl: "$.details.apply_urls[0]",
+        applyUrl: "$.details.apply_urls[0]",   // 申请链接在哪个字段；不同报错放在不同字段时写成数组，取第一个有链接的（最多 8 个）
       },
     }],
   },
