@@ -3,7 +3,8 @@ import { hostMatches } from "../agents/operation-policy.ts";
 import type { ToolContext } from "../agents/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";
-import { cancelAsk, createAsk, getAsk, registerAskHandler } from "../agents/asks.ts";
+import { cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";
+import { signalDecision, waitDecision } from "../agents/command-gate.ts";
 import {
   LOGIN_STATE_CAPABILITY, loginIdentitySchema, loginKeepSchema, loginOriginMatches, loginSitesSchema,
   loginStateResultSchema, loginSettingsSchema, loginSwitchResultSchema, type LoginSettings,
@@ -145,20 +146,18 @@ function withinAllowedSites(allowed: string[], settings: LoginSettings) {
 }
 
 /**
- * 等本人点确认。这条提问有自己的处理入口（只记审计），不会被工具审批那一套接手，
- * 等回答的人只能自己看状态，所以每隔不到一秒看一次数据库；超时就撤掉，免得卡片一直挂着却被当没提过。
+ * 等本人点确认。这条提问有自己的处理入口（只记审计并按下面的方式唤醒等待方），
+ * 不走工具审批那一套；超时就撤掉，免得卡片一直挂着却被当没提过。
  */
 async function waitApproval(ctx: ToolContext, askId: string, deadline: number) {
-  while (Date.now() < deadline) {
-    const ask = getAsk(ctx.app, askId);
-    if (ask.status !== "pending") return ask;
-    await new Promise(resolve => setTimeout(resolve, 800));
-  }
+  const ask = await waitDecision(askId, Math.max(1, deadline - Date.now()));
+  if (ask) return ask;
   cancelAsk(ctx.app, askId, "登录态设定没等到确认");
   return null;
 }
 
 registerAskHandler("browser-login-propose", async (app, ask, context) => {
+  signalDecision(ask);
   const browser = (context.browser ?? {}) as { browserId?: string; host?: string; path?: string };
   audit(app, ask.answeredBy ?? OWNER, "browser.login.propose", String(browser.host ?? ""), {
     browserId: browser.browserId, runId: ask.runId, path: browser.path, askId: ask.id, approved: ask.approved, reason: "approval",
