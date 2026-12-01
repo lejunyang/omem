@@ -399,14 +399,31 @@ async function verifyPanelSettings(context: BrowserContext, origin: string) {
     await panel.getByTestId("login-keep-cancel").click();
     await setSites(["app.accounts.localhost"]);
 
-    // 身份探针：不同源的先在界面上拦下，同源的“试一下”取到 A（字段路径补上 $.）
+    // 身份探针：不同源的先在界面上拦下；同源的“试一下”只试草稿、取到 A，不保存，结果旁提示还没保存
     await panel.getByTestId("login-identity-url").fill("http://127.0.0.1:9/whoami");
     await panel.getByTestId("login-identity-path").fill("account");
-    await panel.getByTestId("login-identity-save").click();
+    await panel.getByTestId("login-identity-try").click();
     await panel.getByTestId("login-identity-problem").getByText("同源", { exact: false }).waitFor();
     await panel.getByTestId("login-identity-url").fill(origin + "/whoami");
+    assert.equal(await panel.getByTestId("login-identity-try").innerText(), "试一下");
     await panel.getByTestId("login-identity-try").click();
     await panel.getByTestId("login-identity-result").getByText("取到了：A").waitFor();
+    await panel.getByTestId("login-identity-unsaved").waitFor();
+    assert.equal((await savedProfile(extension, id)).identity, undefined, "试一下不保存");
+    // 保存才存下（字段路径补上 $.）
+    await panel.getByTestId("login-identity-save").click();
+    await until(async () => (await savedProfile(extension, id)).identity?.path === "$.account");
+    assert.deepEqual((await savedProfile(extension, id)).identity, { url: origin + "/whoami", path: "$.account" });
+
+    // 改了字段路径不保存，试一下照样取到 A；刷新面板后档案里的探针还是旧的
+    await panel.getByTestId("login-identity-path").fill('$["account"]');
+    await panel.getByTestId("login-identity-try").click();
+    await panel.getByTestId("login-identity-result").getByText("取到了：A").waitFor();
+    await panel.getByTestId("login-identity-unsaved").waitFor();
+    await panel.reload();
+    await showPanelPage(panel, "user-state");
+    await panel.getByTestId("login-identity-path").waitFor();
+    assert.equal(await panel.getByTestId("login-identity-path").inputValue(), "$.account", "刷新后表单回到存下的探针");
     assert.deepEqual((await savedProfile(extension, id)).identity, { url: origin + "/whoami", path: "$.account" });
 
     // 存一份：只存清单里的键

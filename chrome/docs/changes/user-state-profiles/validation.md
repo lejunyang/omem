@@ -256,9 +256,9 @@
 
 `omem-user-state:identity` 参数是 `{ profileId, tabId, identity?: { url, path, label? } }`。带 identity 用草稿，否则用已存探针；返回 `{ ok, identity?: { label }, error? }`，不保存、不交出其他响应字段。
 
-### 组件待接
+### 组件接线（2026-12-02 已接）
 
-`LoginIdentityEditor.vue` 的 `tryIt` 仍先保存。应先用 identityProblem 检查草稿，再调用 `probeIdentity(profile.id, tabId, draftIdentity())`，显示试取结果，不触发保存或 saved 事件；按钮文案统一“试一下”。其 write 函数也应统一调用 configure，只改探针时省略 keep，清除时显式传 identity:null。
+`LoginIdentityEditor.vue` 的「试一下」先用 identityProblem 检查草稿，再调用 `probeIdentity(profile.id, tabId, 草稿)`，显示试取结果，不触发保存或 saved 事件；按钮文案统一“试一下”，有没保存的修改时结果后跟“· 还没保存”。有清单的档案清除探针时显式传 identity:null；没有清单的档案仍经共享层的 `updateProfile({ identity })` 转成 configure。`user-state-panel-settings.e2e.test.ts` 覆盖：试草稿后档案里仍没有探针；保存后改路径不存再试，刷新面板后探针还是旧的。
 
 两处旧本地保存调用已在 `shared/use-user-state-context.ts` 转到 configure。`LoginKeepEditor.vue` 可进一步直接用 configureProfile 传 keep:null，并显示后台保存错误；当前仍经共享兼容入口保存。
 
