@@ -241,7 +241,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let failed = new Promise<never>((_, reject) => (fail = reject));
   failed.catch(() => {});
   // Killed by a signal (no exit code): possibly a restart of omem stopping its children first (runs.ts graceForInterrupt).
-  const exitError = (code: number | null) => Object.assign(new Error(`Agent 进程退出（${code}）${/auth|login|登录|unauthori/i.test(stderr) ? "：需要登录对应 Agent CLI" : ""}\n${stderr.slice(-800)}`), code === null ? { interrupted: true } : {});
+  const exitError = (code: number | null) => Object.assign(new Error(`Agent 进程退出（${code}）${/auth|login|登录|unauthori/i.test(stderr) ? "：需要登录对应 Agent CLI" : ""}\n${stderr.slice(-800)}`.trimEnd()), code === null ? { interrupted: true } : {});
   child.once("error", (e) => {
     dead = true;
     fail(e);
