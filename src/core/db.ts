@@ -2880,6 +2880,9 @@ export const migrations: readonly string[] = [
    create index profile_facts_revises on profile_facts(revises) where revises is not null;`,
   // 事项收尾 judges the 整理结果 about an item once each (src/items/expiry.ts): the ids already looked at.
   `alter table item_checks add column findings text not null default '[]';`,
+  // A member reads the groups they speak in beyond the space each is filed in (auth/chat-readers.ts): their messages by sender.
+  `create index lark_messages_sender on lark_messages(sender_id, chat_id, create_ms);
+   create index if not exists lark_doc_links_chat on lark_doc_links(chat_id);`,
 ];
 
 export type Db = DatabaseSync;

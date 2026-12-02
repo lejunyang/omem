@@ -129,6 +129,12 @@ async function askFeishu(app: App, userId: string, r: Row) {
   return allowed;
 }
 
+/** Ask Feishu, as the person, whether they may view this document (auth/chat-readers.ts: one linked in their group). */
+export async function askFeishuAbout(app: App, userId: string, sourceId: string) {
+  const r = rowOf(app, sourceId);
+  return !!r && !!docToken(r) && askFeishu(app, userId, r);
+}
+
 /** Whether this person may read the source now, asking Feishu when that is what decides. */
 export async function sourceReadable(app: App, userId: string, sourceId: string): Promise<boolean> {
   const v = sourceVisible(app, userId, sourceId);

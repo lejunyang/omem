@@ -8,6 +8,7 @@ import { HttpError } from "../core/util.ts";
 import { aliasTarget } from "../sources/duplicates.ts";
 import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
+import { readerAccessNow } from "./chat-readers.ts";
 
 /**
  * What each API route needs (docs/v2/multi-user.md, “在哪里检查”), checked in one place after the
@@ -761,6 +762,11 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
   }
   // A detail lookup must give the same response for an unknown ID and a hidden one.
   if (req.method === "GET" && "cap" in rule && rule.at.includes(":")) {
+    // A source of one of their groups filed in a space they cannot read (auth/chat-readers.ts): its text only, cut by the handler.
+    if ((routeKey(req) === "GET /api/sources/:id" || routeKey(req) === "GET /api/sources/:id/messages") && space && !can(app, userId, rule.cap, space)) {
+      const id = (req.params as { id: string }).id;
+      if (await readerAccessNow(app, userId, aliasTarget(app, id) ?? id)) return;
+    }
     if (!space || !can(app, userId, rule.cap, space)) throw new HttpError(404, "要找的内容不存在");
     if (rule.at.startsWith("src:")) {
       const id = (req.params as { id: string }).id;

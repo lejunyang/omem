@@ -69,6 +69,8 @@ export type SearchOptions = {
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
   under?: { space: string; node: string };
+  /** Only these sources (pages and memories left out), like `under`: what a member reads of their groups (auth/chat-readers.ts). */
+  sourceIds?: string[];
   /** false: keep the fused order even when reranking is on (settings → 检索). */
   rerank?: boolean;
   /**
@@ -294,7 +296,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
 
   const route = { fts: true, vector: true, symbol: true, ...opts.routes };
   // A folder of the catalog: its sources only.
-  const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : null;
+  const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
   const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
   const inUnder = underIds ? new Set(underIds) : null;

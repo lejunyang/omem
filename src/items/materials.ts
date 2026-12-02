@@ -7,6 +7,8 @@ import { all, one, run, withinTx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { HttpError, json, now } from "../core/util.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
+import { readerConversation } from "../auth/chat-readers.ts";
+import { inAnsweredChat, runConversation } from "./evidence.ts";
 import { reqBrief, findReq, pathText, reqPath } from "./requirements.ts";
 import { addItemEvent, getItem } from "./store.ts";
 import { objectMaterialBrief } from "../flows/plugin-objects.ts";
@@ -115,9 +117,11 @@ function persistMaterials(app: App, itemId: string, list: MaterialInput[], userI
     const ref = normalize(m);
     if (!ref || ref === "#") throw new HttpError(400, "材料缺少 ref");
     const r = resolve(app, m.kind, ref);
-    if (allowed && r.spaceId && !allowed.includes(r.spaceId)) throw new HttpError(403, `不能访问空间 ${r.spaceId}`);
+    // The group chat a run is answering (items/evidence.ts inAnsweredChat): its asker is in it, though it is filed elsewhere.
+    const answered = m.kind === "conversation" && (inAnsweredChat(app, runConversation(app, runId), ref) || readerConversation(app, userId, ref));
+    if (!answered && allowed && r.spaceId && !allowed.includes(r.spaceId)) throw new HttpError(403, `不能访问空间 ${r.spaceId}`);
     if (m.kind === "source" && sourceVisible(app, userId, ref) !== true) throw new HttpError(403, "不能访问这份原件");
-    if (r.userId && r.userId !== userId) throw new HttpError(403, "只能加自己的会话和运行");
+    if (!answered && r.userId && r.userId !== userId) throw new HttpError(403, "只能加自己的会话和运行");
     const meta: Material["meta"] = {
       ...(m.kind === "repo" ? { space: ref.split("#")[0], branch: ref.split("#")[1] || undefined, base: m.base?.trim() || undefined } : {}),
       ...(r.hash ? { hash: r.hash } : {}),
@@ -170,8 +174,10 @@ export async function materialViews(app: App, itemId: string, userId: string): P
     try {
       const r = resolve(app, m.kind, m.ref);
       if (m.kind === "object") r.spaceId = item.spaceId;
-      const readable = (!allowed || !r.spaceId || allowed.includes(r.spaceId))
-        && (m.kind !== "conversation" || userId === OWNER || one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", m.ref)?.user_id === userId)
+      // A conversation held in one of their groups reads as theirs (auth/chat-readers.ts).
+      const groupTalk = m.kind === "conversation" && readerConversation(app, userId, m.ref);
+      const readable = (groupTalk || !allowed || !r.spaceId || allowed.includes(r.spaceId))
+        && (m.kind !== "conversation" || groupTalk || userId === OWNER || one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", m.ref)?.user_id === userId)
         && (m.kind !== "source" || (can(app, userId, "sources.view", r.spaceId) && await sourceReadable(app, userId, m.ref)))
         && (m.kind !== "req" || can(app, userId, "requirements.view", r.spaceId))
         && (m.kind !== "run" || canReadRun(app, userId, m.ref));
