@@ -59,7 +59,7 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
   confirmProbe(app, "cloud", probe.id);
   const runId = createRun(app, { kind: "ask", title: "复核事项" }).id;
   const events: AgentEvent[] = [];
-  const r = await runRole(app, { role: "item-keeper", spaceId: "personal", runId, task: "复核事项", onEvent: e => events.push(e) });
+  const r = await runRole(app, { role: "item-follow", spaceId: "personal", runId, task: "复核事项", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("local");
   expect(events).toContainEqual(expect.objectContaining({ type: "status", text: expect.stringMatching(/跳过后端 cloud.*settle_items/) }));
   app.db.close();
@@ -86,7 +86,7 @@ it("checks explicit hand-in tools against the final role permissions", async () 
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [{ id: "local", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 }];
-  await expect(runRole(app, { role: "item-keeper", profileId: "local", requiredTools: ["settle_items"], denyTools: ["settle_items"], runId: null, spaceId: "personal", task: "复核" })).rejects.toThrow("缺少必需工具：settle_items");
+  await expect(runRole(app, { role: "item-follow", profileId: "local", requiredTools: ["settle_items"], denyTools: ["settle_items"], runId: null, spaceId: "personal", task: "复核" })).rejects.toThrow("缺少必需工具：settle_items");
   app.db.close();
 });
 

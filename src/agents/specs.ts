@@ -9,7 +9,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { commitLibrary, fileAt, fileHistory, git } from "../core/git.ts";
-import { roleNames } from "../core/config.ts";
+import { RETIRED_ROLES, roleNames } from "../core/config.ts";
 import { HttpError, json } from "../core/util.ts";
 import { all } from "../core/db.ts";
 import { categoryStatus } from "../core/ai-keys.ts";
@@ -101,7 +101,7 @@ function checkName(name: string) {
 /** A new spec may not take a built-in role's name: memories and skills of a profile are keyed by name. */
 function checkSpecName(name: string) {
   checkName(name);
-  if ((roleNames as readonly string[]).includes(name)) throw new HttpError(400, `${name} 是内置角色的名字，换一个；要调整内置角色，在 Agent 页打开它自定义`);
+  if ((roleNames as readonly string[]).includes(name) || name in RETIRED_ROLES) throw new HttpError(400, `${name} 是内置角色的名字，换一个；要调整内置角色，在 Agent 页打开它自定义`);
   return name;
 }
 

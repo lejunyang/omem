@@ -19,7 +19,7 @@ import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { mentionChannel } from "../src/mentions/channel.ts";
-import { triageMaterial } from "../src/mentions/triage.ts";
+import { PEOPLE_CHATS, triageMaterial } from "../src/mentions/triage.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { readPage, writePage } from "../src/wiki/store.ts";
 import { boot } from "../src/main.ts";
@@ -135,7 +135,8 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
       messages: [{ id: m.message_id, sender: "小李", senderId: "ou_li", atMs: base + 20 * 60_000, text: "@本人 周四评审退款改造方案", topicId: null, quoted: null, sourceId: m.source_id, ref: `src:${m.source_id}#L${m.line}` }],
     });
     expect(material.本人近况).toContain("退款改造：接口联调中");
-    expect(material.发送人).toContain("项目 A 后端，常找本人确认退款字段（人物卡 personal:people/小李-li）");
+    // The sender's card is in the shared part on the chat and the people (sources/run-context.ts), not on the sender line.
+    expect(material[PEOPLE_CHATS]).toContain("项目 A 后端，常找本人确认退款字段（人物卡 personal:people/小李-li）");
     expect(material.本人在这个会话里).toContain("发了 1 条消息");
     expect(material.本人给这个会话设的规则).toBeUndefined();
     // A rule naming the chat, and an earlier handling there, go in as well.

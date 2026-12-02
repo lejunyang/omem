@@ -7,7 +7,7 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../src/core/users.ts";
-import { personBrief } from "../src/sources/profiles.ts";
+import { personBrief } from "../src/sources/run-context.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { testApp } from "./helpers.ts";

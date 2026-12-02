@@ -75,7 +75,7 @@ describe("choosing the AI before a run", () => {
     app.config.agents.routing.choose.tasks = "decision";
     app.config.agents.routing.candidates = ["candidate-a", "candidate-b"].map(profile => ({ profile, when: "整理任务" }));
     const bodies = withDecision(app, () => ({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [] }] }));
-    const result = await runRole(app, { role: "item-keeper", spaceId: "personal", runId: null, task: "复核事项" });
+    const result = await runRole(app, { role: "item-follow", spaceId: "personal", runId: null, task: "复核事项" });
     expect(result.profileId).toBe("candidate-a");
     expect(bodies[0].questions[0].choices.map((c: { value: string }) => c.value)).toEqual(["c1", "c2"]);
     app.db.close();

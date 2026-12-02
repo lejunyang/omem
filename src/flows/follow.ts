@@ -709,7 +709,13 @@ registerHandler("item-follow", async (ctx) => {
   }
   const { runRole } = await import("../agents/runner.ts");
   try {
-    const result = await runRole(ctx.app, { role: "item-follow", spaceId: item.spaceId, spaces: ctx.run.input.spaces as string[], task: String(ctx.run.input.task), runId: ctx.run.id, userId: item.userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    const { ITEM_ROLE, itemRoleTools, itemRunContext } = await import("../items/item-role.ts");
+    // The chats and people of the item and of this batch, as on record (sources/run-context.ts), read as the item's person.
+    const { speakersOfLines, sendersOfFindings } = await import("../sources/run-context.ts");
+    const spaces = ctx.run.input.spaces as string[];
+    const known = await itemRunContext(ctx.app, [id], item.userId, spaces, [...batch.parts.flatMap((p) => speakersOfLines(ctx.app, p.source, p.from, p.to, 4)), ...sendersOfFindings(ctx.app, batch.findings?.ids ?? [])]);
+    const task = known ? `${String(ctx.run.input.task)}\n\n${known}` : String(ctx.run.input.task);
+    const result = await runRole(ctx.app, { role: ITEM_ROLE, ...itemRoleTools("item-follow"), spaceId: item.spaceId, spaces, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
     await finishFollow(ctx.app, ctx.run);
     return { quiet: true, text: result.text };
   } catch (e) {

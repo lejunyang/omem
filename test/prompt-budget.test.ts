@@ -9,6 +9,7 @@ import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
 import { seedBuiltinSkills } from "../src/agents/specs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { agentSpecSchema } from "../src/agents/specs.ts";
+import { itemRoleTools } from "../src/items/item-role.ts";
 import { testApp } from "./helpers.ts";
 
 // 实测 2026-12-02：对话场景（和能给别人发消息的运行）的“环境”多一行“本人”对外怎么称呼（53 字）；前台另加 use_owner_login 一节。
@@ -22,7 +23,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "commit-claim": ["commit-claim", 4527, 4579, 2125, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
   // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读原件再修订之后。
-"item-follow": ["item-follow", 6272, 6324, 3870, 3817],
+  // 实测 2026-12-03：item-keeper 并进来以后（共同的“怎么读材料”、对着本人和团队在做的事判断），item-follow 场景。
+"item-follow": ["item-follow", 4630, 6583, 2228, 4076],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
 "flow-reconcile": ["flow-reconcile", 6349, 6296, 3669, 3616],
   // Mid-round branch sync: the assistant passes `sync` and waits on the round, the coder calls sync_branch.
@@ -59,7 +61,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "wiki-organizer": ["wiki-organize", 4646, 4698, 2765, 2712],
 "wiki-checker": ["wiki-write", 6430, 6377, 4126, 4073],
   // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
-"heartbeat": ["heartbeat", 8428, 8284, 3973, 3920],
+  // 实测 2026-12-03：加“对着本人和团队在做的事判断、聊天只读标出的新行”一段之后。
+"heartbeat": ["heartbeat", 8565, 8421, 4166, 4113],
 "dreamer": ["dream", 11099, 10850, 5226, 5173],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
 "coder": ["code", 7452, 7399, 2968, 2915],
@@ -74,8 +77,6 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "note-reviewer": ["note-review", 4991, 4938, 2803, 2750],
 "memory-organizer": ["memory-organize", 4632, 4684, 2365, 2312],
 "skill-organizer": ["skill-organize", 3861, 3913, 2632, 2579],
-  // 实测 2026-12-02：事项收尾改按整理结果判断（依据是引用的原件行，整理有误时修订）之后。
-"item-keeper": ["item-settle", 6620, 6476, 2991, 2938],
 "coach": ["profile-review", 6552, 6664, 1757, 1704],
 "front-desk": ["front", 1593, 1593, 994, 994],
 "gatekeeper": ["guest", 3381, 3328, 2366, 2313],
@@ -107,6 +108,10 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "first-look": ["first-look", 5512, 5459, 2916, 2863],
 };
 
+// The item role's other kind of run (收尾 and 到期前看一眼; items/item-role.ts gives it settle_items, not note_item_change).
+// 实测 2026-12-03：item-keeper 并进 item-follow 之后，item-settle 场景只带“怎么读材料”“收尾”“到期前看一眼”三节。
+const itemSettle: [mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number] = [0, 6918, 0, 3381];
+
 function checkBudget(prep: PreparedRun, measuredSize: number, role: RoleName) {
   const largest = Object.entries(prep.parts).filter(([name]) => name !== "lessonCount").sort((a, b) => b[1] - a[1]).slice(0, 3);
   const target = measuredSize + 64;
@@ -126,11 +131,20 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const [kind, mcpChat, mcpBackground, noneChat, noneBackground] = measured[role];
       for (const chat of [true, false]) {
         const scene = { chat, kind: chat && kind !== "front" ? "ask" as const : kind, awareness: chat };
-        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}) });
+        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
         revokeToolToken(prep.token);
         const mcp = chat ? mcpChat : mcpBackground;
         const none = chat ? noneChat : noneBackground;
         checkBudget(prep, transport === "doubao" ? none : mcp + (transport === "doubao-cli" ? 39 : 0), role);
+        if (role === "item-follow" && !chat) {
+          const settle = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "item-settle" }, ...itemRoleTools("item-settle") });
+          revokeToolToken(settle.token);
+          checkBudget(settle, transport === "doubao" ? itemSettle[3] : itemSettle[1] + (transport === "doubao-cli" ? 39 : 0), role);
+          expect(settle.system).toContain("## 收尾：这件事办完没有");
+          expect(settle.system).not.toContain("## 有新动静");
+          expect(prep.system).toContain("## 有新动静");
+          expect(prep.system).not.toContain("## 到期前看一眼");
+        }
         if (transport === "doubao") {
           expect(prep.system).toContain("## 引用");
           expect(prep.system).not.toContain('omem_help("');

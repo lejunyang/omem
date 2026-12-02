@@ -9,7 +9,7 @@ import type { App } from "./app.ts";
 import { all, one } from "./db.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "./scheduler.ts";
-import { REPLAY_AXES, roleNames } from "./config.ts";
+import { currentRoleName, REPLAY_AXES, roleNames } from "./config.ts";
 import { desktopControl } from "./tools.ts";
 import { HttpError } from "./util.ts";
 import { memoryHistory, memoryNow } from "./memory-watch.ts";
@@ -697,7 +697,7 @@ export const peerCommands: Record<string, Command> = {
   },
   prompt: {
     description: "只读：预览一次运行会收到的常驻说明（共同约定、角色或档案、环境、偏好与经验、技能目录）；给 task 时偏好与经验按任务取最接近的；不含工具令牌，system 最多 30000 字",
-    schema: z.object({ role: z.enum(roleNames).optional(), agent: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/).optional(), space: z.string().min(1).max(200), task: z.string().max(4000).optional() }),
+    schema: z.object({ role: z.preprocess((v) => (typeof v === "string" ? currentRoleName(v) : v), z.enum(roleNames)).optional(), agent: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/).optional(), space: z.string().min(1).max(200), task: z.string().max(4000).optional() }),
     run: async (app, a) => (await import("./peer-inspect.ts")).promptPreview(app, a),
   },
   ide: {

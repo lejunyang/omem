@@ -185,7 +185,7 @@ export function personLine(app: App, who: { id?: string | null; name?: string | 
 /**
  * People who wrote in a chat lately and have something on record, one line each (for a conversation in
  * that chat). `describe`: what is said of each, by default their card (the owner's runs); a member's or
- * a guest's run passes what it may see of their shared profile (sources/profiles.ts personBrief).
+ * a guest's run passes what it may see of their shared profile (sources/run-context.ts personBrief).
  */
 export function peopleInChat(app: App, chatId: string, limit = 5, describe: (who: { id: string; name: string }) => string = (who) => personLine(app, who)): string[] {
   const rows = all<{ sender_id: string; sender_name: string }>(

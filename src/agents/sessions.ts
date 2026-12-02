@@ -43,8 +43,8 @@ import { aiLoginWait } from "./credential-wait.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
 import { afterTurn, noteRateLimit, quotaPressure } from "./quota.ts";
-import { peopleInChat, workStateBrief, workStateStamp } from "./work-state.ts";
-import { personBrief } from "../sources/profiles.ts";
+import { workStateBrief, workStateStamp } from "./work-state.ts";
+import { peopleChatsContext, speakersOfChat } from "../sources/run-context.ts";
 import { awarenessNote } from "./awareness.ts";
 import { attachmentText } from "./attachments.ts";
 import type { Execution } from "./execution.ts";
@@ -650,8 +650,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const chatId = t.channel === "lark" && t.settings.group && t.key ? t.key.split("#")[0] : "";
   const reader = guestTurn || (personalTurn && userId !== "owner")
     ? { userId, guest: guestTurn, scope: toolContextForToken(app, prep.token)?.spaces ?? [space] } : null;
-  const people = !chatId ? [] : ownerTurn ? peopleInChat(app, chatId) : reader ? peopleInChat(app, chatId, 5, (who) => personBrief(app, who, reader)) : [];
-  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(people.length ? [ownerTurn ? `## 这个群里常和本人打交道的人\n\n${people.join("\n")}` : `## 这个群里常发言的人（整理记下的画像）\n\n${people.join("\n")}`] : [])];
+  // The group and the people who write there, as on record (sources/run-context.ts): with the owner's cards for the owner's own turns.
+  const groupReader = ownerTurn ? { userId: "owner" } : reader;
+  const known = chatId && groupReader ? peopleChatsContext(app, { chats: [chatId], people: speakersOfChat(app, chatId, { limit: 5 }) }, groupReader,
+    { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : "";
+  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(known ? [known] : [])];
   const continuing = canResume || !!liveFor(threadId, person);
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
