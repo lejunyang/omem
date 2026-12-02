@@ -1,4 +1,5 @@
 import { cancelBrowserRun } from "../remote/browser-bridge.ts";
+import { noteRunEvent } from "./run-trouble.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { runPredicate, type RunAudience } from "../auth/run-scope.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "./work-board.ts";
@@ -385,7 +386,9 @@ export function addRunEvent(app: App, runId: string, type: string, data: unknown
   }
   flushText(app, runId);
   // A turn's texts go to the prompt log; the event keeps where they are.
-  return writeEvent(app, runId, type, type === "prompt" ? keepPromptTexts(app, data) : data);
+  const seq = writeEvent(app, runId, type, type === "prompt" ? keepPromptTexts(app, data) : data);
+  try { noteRunEvent(app, runId, type, data); } catch (e) { console.warn("[omem] 检查运行问题失败", e); }
+  return seq;
 }
 
 export function runEvents(app: App, runId: string, afterSeq = 0) {
