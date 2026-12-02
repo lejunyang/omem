@@ -11,7 +11,7 @@ import type { App } from "../core/app.ts";
 import { enqueuePluginEvent } from "../plugins/event-store.ts";
 import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../core/util.ts";
-import { scopeFor } from "../core/users.ts";
+import { scopeFor, userName } from "../core/users.ts";
 import { triggerFor, withFollowUp, type RunTrigger } from "../core/run-trigger.ts";
 import { offerReviewPublish } from "./review-sync.ts";
 import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
@@ -62,6 +62,7 @@ type Row = {
   not_before: string | null;
   quiet: number;
   trigger: string | null;
+  user_id?: string | null;
 };
 /** A run on an endpoint ID (`ep-…`) also says which model that is, for showing. */
 function withModelName<T extends { model?: string } | null>(ai: T): T {
@@ -436,8 +437,20 @@ const BULK = new Set<string>(["digest", "triage", "wiki-sweep"]);
 export const bulkSlots = (app: App) => Math.max(1, Math.floor(app.config.concurrency / 3));
 type Cls = "interactive" | "background" | "bulk";
 const classOf = (kind: string): Cls => (INTERACTIVE.has(kind) ? "interactive" : BULK.has(kind) ? "bulk" : "background");
-const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
+/**
+ * `interactiveConcurrency` is each person's: one person's long conversations never hold up another's.
+ * All of them together stop at a few people's worth, which only protects the machine (each backend
+ * and model has its own limits, capacity.ts).
+ */
+const INTERACTIVE_TOTAL_PEOPLE = 3;
+const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
 const inList = (s: Set<string>) => [...s].map((k) => `'${k}'`).join(",");
+/** Conversations of this person running now (a run without a user is the owner's), for showing why one waits. */
+const runningFor = (app: App, userId: string) => one<{ n: number }>(app.db,
+  `select count(*) n from runs where status = 'running' and kind in (${inList(INTERACTIVE)}) and coalesce(user_id, 'owner') = ?`, userId)!.n;
+/** Conversations this worker runs, by person: like `active`, what decides whether one more may start. */
+const activeBy = new Map<string, number>();
+const personOf = (row: { user_id?: string | null }) => row.user_id ?? "owner";
 const classSql = (cls: Cls, col = "kind") => (cls === "interactive" ? `${col} in (${inList(INTERACTIVE)})` : cls === "bulk" ? `${col} in (${inList(BULK)})` : `${col} not in (${inList(INTERACTIVE)},${inList(BULK)})`);
 const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0 };
 let started = false;
@@ -558,11 +571,15 @@ export function queueReason(app: App, r: Run): string | null {
     if (busy || older) return `等同一会话里前面的运行${busy ? `（${busy.id} 进行中）` : ""}${older ? `，前面还有 ${older} 个` : ""}`;
   }
   const cls = classOf(row.kind);
+  if (cls === "interactive") {
+    const user = row.user_id ?? "owner", mine = runningFor(app, user), each = app.config.interactiveConcurrency;
+    if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
+  }
   const limit = limitOf(app, cls);
   const same = classSql(cls);
   const running = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`)!.n;
   const ahead = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and created_at < ? and (not_before is null or not_before <= ?)`, row.created_at, now())!.n;
-  return `等${cls === "interactive" ? "对话" : cls === "bulk" ? "存量整理" : "后台任务"}空位：同时最多 ${limit} 个，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
+  return `等${cls === "interactive" ? "对话总" : cls === "bulk" ? "存量整理" : "后台任务"}空位：同时最多 ${limit} 个${cls === "interactive" ? `（每人 ${app.config.interactiveConcurrency} 个）` : ""}，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
 }
 
 // Count physical attempts, including a cancelled worker that is still releasing its slot.
@@ -600,11 +617,13 @@ function nextRunnable(app: App): Row | undefined {
          or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))
        and ${boardSlot}
        and (${open.map((c) => classSql(c, "q.kind")).join(" or ")})
+       and (q.kind not in (${inList(INTERACTIVE)}) or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
          and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))
      order by q.created_at limit 100`,
     now(), now(), app.config.agents.workBoard.concurrency, now(),
+    JSON.stringify([...activeBy].filter(([, n]) => n >= app.config.interactiveConcurrency).map(([user]) => user)),
   );
   const seenLanes = new Set<string>();
   for (const c of candidates) {
@@ -616,7 +635,9 @@ function nextRunnable(app: App): Row | undefined {
       if (older?.n) continue;
     }
     const cls = classOf(c.kind);
-    if (active[cls] < limitOf(app, cls)) return c;
+    if (active[cls] >= limitOf(app, cls)) continue;
+    if (cls === "interactive" && (activeBy.get(personOf(c)) ?? 0) >= app.config.interactiveConcurrency) continue;
+    return c;
   }
   return undefined;
 }
@@ -661,6 +682,8 @@ function kick(app: App) {
     // What it works on (the chat, conversation, messages and items its input names), for the runs beside it.
     recordRunStart(app, next.id);
     active[cls]++;
+    const person = personOf(next);
+    if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
     heartbeats.set(next.id, Date.now());
     const controller = new AbortController();
     controllers.set(next.id, controller);
@@ -727,6 +750,10 @@ function kick(app: App) {
       })
       .finally(() => {
         active[cls]--;
+        if (cls === "interactive") {
+          const left = (activeBy.get(person) ?? 1) - 1;
+          if (left > 0) activeBy.set(person, left); else activeBy.delete(person);
+        }
         releaseRun(r.id);
         controllers.delete(r.id);
         heartbeats.delete(r.id);

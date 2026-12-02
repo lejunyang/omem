@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 对话按人排队；成员的一轮能读群和发图；本人的话不并进成员的一轮；超过 TPM 的请求不再空等（2026-12-02）
+
+- **对话按人排队**：`interactiveConcurrency` 改成每人的。原来所有人的对话共用一个总数（常驻服务器上是 5），本人开着几个长对话时，同事找机器人要等空位。现在每人各有这么多个，合计最多三个人的量，只为保护机器（`runs.ts` 的 `runningFor`、`nextRunnable` 的候选 SQL、`queueReason` 分“自己的对话空位”和“对话总空位”）。设置里那一项改叫“每人的对话同时最多”。测试 `test/run-queue-per-person.test.ts`。
+- **成员的一轮能读群和发图**：`lark_chat_history`、`lark_message_file`、`lark_send_file` 原来随 `lark-msg` 分组只给本人，成员在群里找机器人时读不到更早的消息和图片（只能走 `lark_read`，要成员先授权飞书），画好的图也发不出去，回答里的图片成了打不开的本机路径。现在这三个按 `ask.send` 授出（`auth/tools.ts`），处理函数本来就把成员限在这一轮所在的会话。测试 `test/permissions.test.ts`。
+- **本人的话不并进成员的一轮**：`mayJoinTurn` 在发送人是本人、这一轮是成员的时返回 false。原来本人在群里补的话会并进成员正在做的一轮，按成员的权限做，“发群里”这种只有本人能做的事就做不了。现在另起一轮。`test/steer.test.ts` 相应改写。
+- **超过 TPM 的请求**：单个请求估算已经超过模型的 TPM（例如上下文 127K、接入点 TPM 100K）时，上游第一次拒绝后不再按分钟等三轮（`ai-request.ts` 的 `oversized`），转发处的错误和运行活动写明请求多大、上限多少，以限流结束让对话换后端。测试 `test/ai-relay.test.ts`。
+
 ## HOME 挂不了层时，只读的工作目录单独挂一层（2026-12-02）
 
 - **现象**：HOME 下有别的挂载点（远程桌面的驱动器目录）时 HOME 只读挂载。基于 Codex 的后端每条命令前要在工作目录里建 `.git`、`.codex` 挂载点，工作目录也只读，于是每条命令都报 `bwrap: Can't mkdir …/.git: Read-only file system`，成员的一轮只能靠 omem 工具做事。

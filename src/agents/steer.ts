@@ -123,7 +123,9 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
 /**
  * Whether words from `sender` may join a turn running (or waiting) for `turnUser`. The turn keeps its
  * own user's permissions, so another person may add to it only when they can see at least everything
- * that user can (the owner always can): their words never reach further than their own access.
+ * that user can: their words never reach further than their own access. The owner's words never join
+ * a member's turn: there they would lose the owner's own tools (sending files, the owner's logins) and
+ * run on the member's; they get a turn of their own after it.
  * A colleague who is not a user (asker, a watched chat's speaker) never joins someone else's turn.
  */
 export function mayJoinTurn(app: App, turnUser: string, sender: string, msgs: { meta: Record<string, unknown> }[], initialIds: unknown) {
@@ -136,6 +138,7 @@ export function mayJoinTurn(app: App, turnUser: string, sender: string, msgs: { 
     if (before === null || before !== after) return false;
   }
   if (sender === turnUser) return true;
+  if (sender === OWNER) return false;
   if (msgs.some((m) => typeof m.meta.asker === "string" || typeof m.meta.speaker === "string")) return false;
   const theirs = accessibleSpaces(app, sender);
   if (theirs === null) return true;
