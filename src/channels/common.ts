@@ -36,7 +36,8 @@ export async function answerFromChannel(
   }
   await hooks.onStart?.(r.runId);
   const done = await waitForAnswerRun(app, r.runId, hooks.onStart);
-  if (done.output.movedTo || done.output.channelDelivered) return null;
+  // A front run that had nothing to say (front-desk.ts) posts nothing.
+  if (done.output.movedTo || done.output.channelDelivered || done.kind === "front" && done.status === "done" && done.output.silent) return null;
   // A late front handoff can join a waiting ask that already owns the channel reply.
   if (started.kind === "front" && done.kind === "ask" && ((done.input.messageIds as string[] | undefined)?.[0] ?? done.input.messageId) !== r.messageId) {
     await hooks.onMerged?.();

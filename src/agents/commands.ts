@@ -1,3 +1,4 @@
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
 import { parseAiSpec } from "./ai-spec.ts";
 import { effortsFor, userProbe, type ProbeInfo } from "./probe.ts";
@@ -249,7 +250,7 @@ const commands: Record<string, Command> = {
         const profile = resolveRunProfile(app, { actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
         const probe = cachedProbeSync(app, profile.id, userId);
         if (!text) return [
-          `当前后端：${profile.id} · ${local.model ?? thread.settings.model ?? profile.model ?? "默认模型"}`,
+          `当前后端：${profile.id} · ${modelDisplayName(local.model ?? thread.settings.model ?? profile.model) || "默认模型"}`,
           probe?.models.length ? `可选模型：${probe.models.join("、")}` : "",
           "用 /model 模型名 指定你在本会话的模型，用 /model save 模型名 保存为个人默认。",
         ].filter(Boolean).join("\n");

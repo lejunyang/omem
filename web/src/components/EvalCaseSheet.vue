@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { del, get, patch } from "../api";
 import { confirmDialog } from "../lib/dialog";
 import { HEALTH, HOW, STANDING, origin, type CaseDetail } from "../lib/evals";
+import { modelLabel } from "../lib/model-names";
 import { fmtTime, toast } from "../store";
 import Markdown from "./Markdown.vue";
 import SideSheet from "./SideSheet.vue";
@@ -138,7 +139,7 @@ const tone = computed(() => (detail.value?.health.health === "drifted" ? "warn" 
       </label>
 
       <section>
-        <button type="button" class="fold" :aria-expanded="answerOpen" @click="answerOpen = !answerOpen">原来的回答<template v-if="detail.case.original.ai?.profile"> · {{ [detail.case.original.ai.profile, detail.case.original.ai.model].filter(Boolean).join(" · ") }}</template><span class="muted small">{{ answerOpen ? "收起" : "展开" }}</span></button>
+        <button type="button" class="fold" :aria-expanded="answerOpen" @click="answerOpen = !answerOpen">原来的回答<template v-if="detail.case.original.ai?.profile"> · {{ [detail.case.original.ai.profile, modelLabel(detail.case.original.ai.model)].filter(Boolean).join(" · ") }}</template><span class="muted small">{{ answerOpen ? "收起" : "展开" }}</span></button>
         <template v-if="answerOpen">
           <Markdown :source="detail.case.original.answer || '（没有回答）'" :space="detail.case.spaceId" compact />
           <p v-if="detail.case.original.said" class="muted small">本人随后说：{{ detail.case.original.said }}</p>
