@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { HttpError, json, newId, now } from "../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { canWrite, normalEmail, OWNER } from "../core/users.ts";
 import { isOwner } from "../auth/permissions.ts";
 import { chatName } from "../agents/run-scope.ts";
@@ -8,7 +8,8 @@ import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../agents
 import { findItem, isClosed } from "../items/store.ts";
 import { itemAccess } from "../items/access.ts";
 import { chatFollowChoices } from "../items/chat-follow-state.ts";
-import { checkLineRefs, listFindings, refsVisible, type Finding, type Writer } from "./findings.ts";
+import { checkLineRefs, listFindings, refsVisible, type Finding, type LineRef, type Writer } from "./findings.ts";
+import { sourceText } from "./store.ts";
 
 /**
  * Profiles of chats and people (docs/v2/source-findings.md, 画像): one table of facts, each citing the
@@ -23,40 +24,100 @@ export const PERSON_ASPECTS = ["role", "works_on", "key_in"] as const;
 export type ProfileAspect = (typeof CHAT_ASPECTS)[number] | (typeof PERSON_ASPECTS)[number];
 /** Facts about a topic: they name it. */
 export const TOPIC_ASPECTS: ReadonlySet<string> = new Set(["topic", "driver", "key_in"]);
+/** One of these at a time per chat or person: a different word on it revises the one there. */
+const SINGLE_ASPECTS: ReadonlySet<string> = new Set(["purpose", "kind", "role"]);
 /** What a chat is talking about lately goes stale when nothing new cites it for this long. */
 export const STALE_DAYS = 14;
-const STALE_ASPECTS: ReadonlySet<string> = new Set(["topic"]);
+/**
+ * How long a fact of each aspect stands without anything new citing it: what a chat talks about two
+ * weeks, what a person works on three, who drives or is key in a topic a month. A person's role and a
+ * chat's purpose and kind do not go stale by time. What a person works on is also over once the item
+ * or line it points at is closed.
+ */
+export const STALE_AFTER_DAYS: Readonly<Record<string, number>> = { topic: STALE_DAYS, works_on: 21, key_in: 30, driver: 30 };
+const DAY = 86400_000;
 
 /** As the HTTP API and the tools give it (field names fixed by the API). */
-export type ProfileFact = { id: string; aspect: ProfileAspect; topic: string | null; text: string; refs: string[]; updatedAt: string; stale: boolean; by: string };
+export type ProfileFact = { id: string; aspect: ProfileAspect; topic: string | null; text: string; refs: string[]; itemId: string | null; updatedAt: string; stale: boolean; by: string };
 export type Profile = { subject: string; name: string | null; facts: ProfileFact[] };
 
 type Row = {
   id: string; subject: string; aspect: string; topic: string | null; text: string; refs: string; run_id: string | null; by: string;
   reason: string | null; retracted: number; revises: string | null; superseded_at: string | null; superseded_by: string | null;
-  stale_at: string | null; created_at: string; updated_at: string;
+  stale_at: string | null; item_id: string | null; created_at: string; updated_at: string;
 };
 
 // ------------------------------------------------------------------ who a subject is
 
 const CHAT_ID = /^oc_[\w-]+$/;
+const ID_FORM = /^[\w-]+$/;
+
+type PersonRow = { email: string | null; name: string; cli_open_id: string | null; bot_open_id: string | null; user_id: string | null };
 
 /** The Feishu row of a person by any of their ids. */
 function larkPerson(app: App, id: string) {
-  return one<{ email: string | null; name: string }>(app.db, "select email, name from lark_people where cli_open_id = ?1 or bot_open_id = ?1 or user_id = ?1 order by email is null limit 1", id);
+  return one<PersonRow>(app.db, "select email, name, cli_open_id, bot_open_id, user_id from lark_people where cli_open_id = ?1 or bot_open_id = ?1 or user_id = ?1 order by email is null limit 1", id);
 }
+
+const senderName = (app: App, id: string) => one<{ name: string | null }>(app.db, "select max(sender_name) name from lark_messages where sender_id = ? and sender_name != ''", id)?.name ?? null;
 
 /**
  * A person's key from a Feishu id (open_id of lark-cli or the bot, user_id): their email when it is
- * known, found the way their card's path is (personEmail), else the id itself.
+ * known, found the way their card's path is (personEmail), else one id of theirs: the address book's
+ * lark-cli id when it has them (one row may carry the bot's id and user_id too), else the id itself.
  */
 export function personKey(app: App, openId: string): string {
   const id = openId.trim();
   const p = larkPerson(app, id);
   if (p?.email) return normalEmail(p.email)!;
-  const name = p?.name || one<{ name: string }>(app.db, "select max(sender_name) name from lark_messages where sender_id = ? and sender_name != ''", id)?.name;
+  const name = p?.name || senderName(app, id);
   const email = name ? personEmail(app, { id, name }).email : null;
-  return normalEmail(email) ?? id;
+  return normalEmail(email) ?? (p ? (p.cli_open_id ?? p.user_id ?? p.bot_open_id ?? id) : id);
+}
+
+/** Whether an id is someone the captured Feishu data knows: in the address book, or a person who wrote. */
+function knownPersonId(app: App, id: string) {
+  return !!larkPerson(app, id) || !!one(app.db, "select 1 from lark_messages where sender_id = ? and sender_kind in ('user','owner') limit 1", id);
+}
+
+/** A person by their name, when the address book has exactly one person of that name (else null). */
+function personByName(app: App, name: string): string | null {
+  const n = name.trim();
+  if (!n) return null;
+  const { email, namesakes } = personEmail(app, { name: n });
+  if (email && !namesakes) return normalEmail(email);
+  const rows = all<PersonRow>(app.db, "select email, name, cli_open_id, bot_open_id, user_id from lark_people where name = ?", n);
+  const id = rows.length === 1 ? rows[0].cli_open_id ?? rows[0].user_id ?? rows[0].bot_open_id : null;
+  return id && !namesakes ? personKey(app, id) : null;
+}
+
+/**
+ * Every Feishu id a person's key stands for: the ids of the address-book rows with that email, and of
+ * rows without an email that come out as the same person (seen by the bot under another app's id).
+ * Facts written while an id had no email yet are stored under that id; reading goes by all of them.
+ */
+export function personIds(app: App, key: string): string[] {
+  const ids = new Set<string>();
+  const byEmail = key.includes("@");
+  const rows = byEmail
+    ? all<PersonRow>(app.db, "select email, name, cli_open_id, bot_open_id, user_id from lark_people where lower(email) = ?", key)
+    : all<PersonRow>(app.db, "select email, name, cli_open_id, bot_open_id, user_id from lark_people where cli_open_id = ?1 or bot_open_id = ?1 or user_id = ?1", key);
+  if (!byEmail) ids.add(key);
+  const add = (r: PersonRow) => { for (const id of [r.cli_open_id, r.bot_open_id, r.user_id]) if (id) ids.add(id); };
+  rows.forEach(add);
+  if (byEmail)
+    for (const name of new Set(rows.map((r) => r.name).filter(Boolean)))
+      for (const r of all<PersonRow>(app.db, "select email, name, cli_open_id, bot_open_id, user_id from lark_people where name = ? and email is null", name)) {
+        const id = r.cli_open_id ?? r.user_id ?? r.bot_open_id;
+        if (id && personKey(app, id) === key) add(r);
+      }
+  return [...ids];
+}
+
+/** The subjects a person's facts may be stored under (their key, and each id of theirs); a chat's is itself. */
+export function subjectsOf(app: App, subject: string): string[] {
+  if (!subject.startsWith("person:")) return [subject];
+  return [...new Set([subject, ...personIds(app, subject.slice(7)).map((id) => `person:${id}`)])];
 }
 
 const nameSlugOf = (name: string) => name.trim().replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "未命名";
@@ -96,10 +157,11 @@ export function personOfPage(app: App, page: string): string | null {
 }
 
 /**
- * The stored form of a subject: `chat:<chat_id>`, or `person:<key>` from an email, a Feishu id or a
- * card's page (`person:people/<…>`).
+ * The stored form of a subject: `chat:<chat_id>`, or `person:<key>` from an email, a Feishu id, a
+ * card's page (`person:people/<…>`) or a name nobody else in the address book has. `known`: the person
+ * must be one the captured Feishu data knows (writing a fact; an id the model made up is refused).
  */
-export function canonicalSubject(app: App, raw: string): { subject: string; kind: "chat" | "person" } {
+export function canonicalSubject(app: App, raw: string, opts: { known?: boolean } = {}): { subject: string; kind: "chat" | "person" } {
   const m = /^(chat|person):(.+)$/.exec(raw.trim());
   if (!m) throw new HttpError(400, `subject 写成 chat:<群 id> 或 person:<open_id / 邮箱>：${raw}`);
   const v = m[2].trim();
@@ -107,14 +169,21 @@ export function canonicalSubject(app: App, raw: string): { subject: string; kind
     if (!CHAT_ID.test(v)) throw new HttpError(400, `群 id 要是 oc_ 开头的飞书会话 id：${v}`);
     return { subject: `chat:${v}`, kind: "chat" };
   }
-  if (v.includes("@")) return { subject: `person:${normalEmail(v)}`, kind: "person" };
+  const unknown = () => new HttpError(400, `认不出这个人：${v}。用任务或 read_profile 里给的 person:<…>（open_id 或邮箱），同名不止一个时不能只写名字`);
+  if (v.includes("@")) {
+    const email = normalEmail(v)!;
+    if (opts.known && !one(app.db, "select 1 from lark_people where lower(email) = ? limit 1", email)) throw unknown();
+    return { subject: `person:${email}`, kind: "person" };
+  }
   if (v.startsWith(`${PEOPLE_DIR}/`) || v.startsWith(`personal:${PEOPLE_DIR}/`)) {
     const s = personOfPage(app, v);
     if (!s) throw new HttpError(404, `认不出人物卡 ${v} 是谁；用他的 open_id`);
     return { subject: s, kind: "person" };
   }
-  if (!/^[\w-]+$/.test(v)) throw new HttpError(400, `认不出这个人：${v}`);
-  return { subject: `person:${personKey(app, v)}`, kind: "person" };
+  if (ID_FORM.test(v) && (!opts.known || knownPersonId(app, v))) return { subject: `person:${personKey(app, v)}`, kind: "person" };
+  const byName = personByName(app, v);
+  if (!byName) throw unknown();
+  return { subject: `person:${byName}`, kind: "person" };
 }
 
 /** A chat's name or a person's, when known (a chat's only to one who may see some of it). */
@@ -129,20 +198,99 @@ export function subjectName(app: App, subject: string, userId: string = OWNER): 
     return n && n !== key ? n : null;
   }
   const row = key.includes("@")
-    ? one<{ name: string }>(app.db, "select name from lark_people where email = ? and name != ''", key)
+    ? one<{ name: string }>(app.db, "select name from lark_people where lower(email) = ? and name != ''", key)
     : larkPerson(app, key);
   return row?.name || one<{ name: string }>(app.db, "select max(sender_name) name from lark_messages where sender_id = ? and sender_name != ''", key)?.name || null;
 }
 
 // ------------------------------------------------------------------ writing
 
-export type ProfileFactInput = { subject: string; aspect: string; topic?: string | null; text: string; refs: string[]; revises?: string | null; reason?: string | null };
+export type ProfileFactInput = {
+  subject: string; aspect: string; topic?: string | null; text: string; refs: string[]; revises?: string | null; reason?: string | null;
+  /** What a person works on: the item or work line it is (undefined on a revision: the old one's). */
+  itemId?: string | null;
+};
+
+const ASPECT_WORDS: Record<string, string> = { role: "角色", works_on: "在做", key_in: "关键人物", purpose: "用途", kind: "类型", topic: "在谈", driver: "在推" };
 
 function checkAspect(kind: "chat" | "person", aspect: string, topic: string | null) {
   const allowed: readonly string[] = kind === "chat" ? CHAT_ASPECTS : PERSON_ASPECTS;
   if (aspect === "style") throw new HttpError(400, "怎么和一个人打交道（style）只写在本人的人物卡里，不进共享画像");
   if (!allowed.includes(aspect)) throw new HttpError(400, `${kind === "chat" ? "群" : "人"}的画像 aspect 只能是 ${allowed.join(" / ")}：${aspect}`);
   if (TOPIC_ASPECTS.has(aspect) && !topic) throw new HttpError(400, `aspect=${aspect} 要写 topic（在谈的话题，短语）`);
+}
+
+/** The item a person's work points at: one the writer may read, in the spaces the run may find items in, still open. */
+function checkFactItem(app: App, itemId: string, w: Writer) {
+  const item = findItem(app, itemId);
+  const spaces = w.itemScope !== undefined ? w.itemScope : w.scope;
+  if (!item || !itemAccess(app, w.userId, item, "read") || (spaces && !spaces.includes(item.spaceId))) throw new HttpError(404, `事项不存在或这次不能读：${itemId}`);
+  if (isClosed(item.status)) throw new HttpError(400, `事项 ${itemId} 已经结束（${item.status}），不算在做的事`);
+}
+
+/** The cited lines' captured messages (empty for a source that is not a chat). */
+const linesOf = (app: App, r: LineRef) => all<{ chat_id: string; sender_id: string | null; sender_kind: string; mentions: string; content: string }>(app.db,
+  "select chat_id, sender_id, sender_kind, mentions, content from lark_messages where source_id = ? and line between ? and ?", r.sourceId, r.from, r.to);
+
+/** Whether the cited lines are this chat's. */
+function refInChat(app: App, r: LineRef, chatId: string) {
+  if (one(app.db, "select 1 from lark_messages where source_id = ? and line between ? and ? and chat_id = ? limit 1", r.sourceId, r.from, r.to, chatId)) return true;
+  if (one(app.db, "select 1 from lark_messages where source_id = ? and line between ? and ? limit 1", r.sourceId, r.from, r.to)) return false;
+  const s = one<{ uri: string }>(app.db, "select uri from sources where id = ?", r.sourceId);
+  return !!s && (s.uri === `lark:${chatId}` || s.uri.startsWith(`lark:${chatId}@`));
+}
+
+/**
+ * Whether the cited lines show this person: a message of theirs, one that @-s them or names them, or
+ * any line of their private chat with the owner; in a document, lines that name them.
+ */
+function refShowsPerson(app: App, r: LineRef, key: string, names: string[], same: (id: string | null) => boolean) {
+  const rows = linesOf(app, r);
+  if (rows.length) {
+    for (const m of rows) {
+      if (m.sender_kind !== "app" && same(m.sender_id)) return true;
+      if (json<{ id?: string }[]>(m.mentions, []).some((x) => same(x.id ?? null))) return true;
+      if (names.some((n) => m.content.includes(n))) return true;
+    }
+    const chat = rows[0].chat_id;
+    if (!one(app.db, "select 1 from lark_cursors where chat_id = ? and kind = 'p2p'", chat)) return false;
+    return all<{ sender_id: string }>(app.db, "select distinct sender_id from lark_messages where chat_id = ? and sender_kind = 'user' and sender_id is not null limit 5", chat).some((x) => same(x.sender_id));
+  }
+  const text = sourceText(app, r.sourceId).split("\n").slice(r.from - 1, r.to).join("\n");
+  return names.some((n) => text.includes(n)) || (key.includes("@") && text.includes(key.split("@")[0]));
+}
+
+/**
+ * The host's check of what a fact cites (roles/ingest.md 第 4 步): some cited line must be the chat's,
+ * or show the person. What the fact says is the agent's call; only a citation of the wrong place is refused.
+ */
+function checkRefsShowSubject(app: App, subject: string, refs: LineRef[]) {
+  if (subject.startsWith("chat:")) {
+    const chat = subject.slice(5);
+    if (!refs.some((r) => refInChat(app, r, chat))) throw new HttpError(400, `引用的行不在这个群（${chat}）里：群画像要引用这个群自己的消息`);
+    return;
+  }
+  const key = subject.slice(7);
+  const ids = personIds(app, key);
+  const names = [...new Set([subjectName(app, subject), ...ids.map((id) => larkPerson(app, id)?.name)].filter((n): n is string => !!n && n.trim().length >= 2))];
+  const cache = new Map<string, boolean>(ids.map((id) => [id, true]));
+  const same = (id: string | null) => {
+    if (!id) return false;
+    let v = cache.get(id);
+    if (v === undefined) cache.set(id, (v = personKey(app, id) === key));
+    return v;
+  };
+  if (!refs.some((r) => refShowsPerson(app, r, key, names, same)))
+    throw new HttpError(400, `引用的行里没有${names[0] ? `「${names[0]}」` : "这个人"}：人物画像要引用他自己说的话、@ 他或点到他名字的行（和他的私聊也算）`);
+}
+
+/** Facts of the same slot the writer may see: the one fact of a single aspect, or the one on the same topic or item. */
+function rivals(app: App, subjects: string[], aspect: string, topic: string | null, itemId: string | null, w: Writer): Row[] {
+  const norm = (t: string | null) => (t ?? "").trim().toLowerCase();
+  const cache = new Map<string, boolean>();
+  return all<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and aspect = ? and superseded_at is null and retracted = 0", JSON.stringify(subjects), aspect)
+    .filter((r) => SINGLE_ASPECTS.has(aspect) || (!!topic && norm(r.topic) === norm(topic)) || (!!itemId && r.item_id === itemId))
+    .filter((r) => refsVisible(app, w.userId, json<string[]>(r.refs, []), w.scope ?? null, cache));
 }
 
 const rowOf = (app: App, id: string) => one<Row>(app.db, "select * from profile_facts where id = ?", id);
@@ -159,37 +307,50 @@ export function currentFact(app: App, id: string, userId: string, scope: string[
 /**
  * Add or revise a fact. The same fact said again (same subject, aspect, topic and text) is not a new
  * one: its references grow and it counts as fresh again. `revises`: a new row, the old one superseded.
+ * A different word on what is already there (a chat's purpose or kind, a person's role, the same topic
+ * or item) is refused with the fact there, to be revised instead of standing beside it.
  */
 export async function writeProfileFact(app: App, input: ProfileFactInput, w: Writer): Promise<{ id: string; subject: string; action: "added" | "merged" | "revised" }> {
-  const { subject, kind } = canonicalSubject(app, input.subject);
+  const { subject, kind } = canonicalSubject(app, input.subject, { known: true });
   const topic = input.topic?.trim() || null;
   const text = input.text.trim();
   if (!text) throw new HttpError(400, "text 不能为空");
   checkAspect(kind, input.aspect, topic);
-  const refs = (await checkLineRefs(app, input.refs, w)).map((r) => r.ref);
+  if (input.itemId && input.aspect !== "works_on") throw new HttpError(400, "item_id 只用在 works_on（他在做的是哪件事项或哪条线）");
+  const lines = await checkLineRefs(app, input.refs, w);
+  checkRefsShowSubject(app, subject, lines);
+  const refs = lines.map((r) => r.ref);
+  const subjects = subjectsOf(app, subject);
   const at = now();
   if (input.revises) {
     const old = currentFact(app, input.revises, w.userId, w.scope ?? null);
-    if (old.subject !== subject) throw new HttpError(400, `要修订的 ${old.id} 是 ${old.subject} 的，不是 ${subject} 的`);
+    if (!subjects.includes(old.subject)) throw new HttpError(400, `要修订的 ${old.id} 是 ${old.subject} 的，不是 ${subject} 的`);
+    const itemId = input.itemId === undefined ? old.item_id : input.itemId;
+    if (input.itemId) checkFactItem(app, input.itemId, w);
     return tx(app.db, () => {
       const id = newId("pf");
-      run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,revises,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
-        id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, input.reason?.trim() || null, old.id, at, at);
+      run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,revises,item_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, input.reason?.trim() || null, old.id, itemId ?? null, at, at);
       const done = run(app.db, "update profile_facts set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, id, at, old.id);
       if (!Number(done.changes)) throw new HttpError(409, `画像事实 ${old.id} 刚被修订过，重读后再改`);
       return { id, subject, action: "revised" as const };
     });
   }
-  const same = one<Row>(app.db, "select * from profile_facts where subject = ? and aspect = ? and coalesce(topic,'') = ? and text = ? and superseded_at is null and retracted = 0",
-    subject, input.aspect, topic ?? "", text);
+  const itemId = input.itemId ?? null;
+  if (itemId) checkFactItem(app, itemId, w);
+  const same = one<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and aspect = ? and coalesce(topic,'') = ? and text = ? and superseded_at is null and retracted = 0",
+    JSON.stringify(subjects), input.aspect, topic ?? "", text);
   if (same) {
     const merged = [...new Set([...json<string[]>(same.refs, []), ...refs])];
-    run(app.db, "update profile_facts set refs = ?, updated_at = ?, stale_at = null where id = ?", JSON.stringify(merged), at, same.id);
+    run(app.db, "update profile_facts set refs = ?, item_id = coalesce(?, item_id), updated_at = ?, stale_at = null where id = ?", JSON.stringify(merged), itemId, at, same.id);
     return { id: same.id, subject, action: "merged" };
   }
+  const there = rivals(app, subjects, input.aspect, topic, itemId, w)[0];
+  if (there)
+    throw new HttpError(409, `${subject} 已有一条${ASPECT_WORDS[input.aspect] ?? input.aspect}：${there.id}「${truncate(there.text, 80)}」。说法变了就带 revises=${there.id} 和 reason 修订；只是又看到同一件事，照抄原文再交一次（补上引用）`);
   const id = newId("pf");
-  run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)`,
-    id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, at, at);
+  run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",item_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?)`,
+    id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, itemId, at, at);
   return { id, subject, action: "added" };
 }
 
@@ -200,8 +361,8 @@ export function retractProfileFact(app: App, id: string, reason: string, w: Writ
   return tx(app.db, () => {
     const fresh = newId("pf");
     const at = now();
-    run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,retracted,revises,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,1,?,?,?)`,
-      fresh, old.subject, old.aspect, old.topic, old.text, old.refs, w.runId, w.by, reason.trim(), old.id, at, at);
+    run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,retracted,revises,item_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
+      fresh, old.subject, old.aspect, old.topic, old.text, old.refs, w.runId, w.by, reason.trim(), old.id, old.item_id, at, at);
     const done = run(app.db, "update profile_facts set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, fresh, at, old.id);
     if (!Number(done.changes)) throw new HttpError(409, `画像事实 ${id} 刚被修订过，重读后再改`);
     return fresh;
@@ -218,27 +379,66 @@ export function retractProfileFactAs(app: App, id: string, userId: string, reaso
 
 // ------------------------------------------------------------------ reading
 
-const staleBefore = () => new Date(Date.now() - STALE_DAYS * 86400_000).toISOString();
+/**
+ * Whether a fact is no longer the current state: marked so, nothing new has cited it for its aspect's
+ * time (STALE_AFTER_DAYS), or the item it points at is closed or gone.
+ */
+function isStale(app: App, r: Row, at = Date.now()) {
+  if (r.stale_at) return true;
+  const days = STALE_AFTER_DAYS[r.aspect];
+  if (days !== undefined && Date.parse(r.updated_at) < at - days * DAY) return true;
+  if (!r.item_id) return false;
+  const item = findItem(app, r.item_id);
+  return !item || isClosed(item.status);
+}
 
-function toFact(r: Row, cut: string): ProfileFact {
+function toFact(app: App, r: Row, userId: string): ProfileFact {
+  const item = r.item_id ? findItem(app, r.item_id) : undefined;
   return {
-    id: r.id, aspect: r.aspect as ProfileAspect, topic: r.topic, text: r.text, refs: json<string[]>(r.refs, []), updatedAt: r.updated_at,
-    stale: !!r.stale_at || (STALE_ASPECTS.has(r.aspect) && r.updated_at < cut), by: r.by,
+    id: r.id, aspect: r.aspect as ProfileAspect, topic: r.topic, text: r.text, refs: json<string[]>(r.refs, []),
+    itemId: item && itemAccess(app, userId, item, "read") ? item.id : null, updatedAt: r.updated_at, stale: isStale(app, r), by: r.by,
   };
 }
 
 /**
- * A subject's current facts as a reader may see them. Stale ones are left out unless asked for
- * (the web page shows them marked; a run is not given them).
+ * A subject's current facts as a reader may see them (a person's under any id of theirs). Stale ones
+ * are left out unless asked for (the web page shows them marked; a run is not given them).
  */
 export function profileFacts(app: App, userId: string, subject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): ProfileFact[] {
-  const cut = staleBefore();
   const cache = new Map<string, boolean>();
-  return all<Row>(app.db, "select * from profile_facts where subject = ? and superseded_at is null and retracted = 0 order by aspect, updated_at desc", subject)
+  return all<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and superseded_at is null and retracted = 0 order by aspect, updated_at desc", JSON.stringify(subjectsOf(app, subject)))
     .filter((r) => refsVisible(app, userId, json<string[]>(r.refs, []), opts.scope ?? null, cache))
-    .map((r) => toFact(r, cut))
+    .map((r) => toFact(app, r, userId))
     .filter((f) => opts.includeStale || !f.stale);
 }
+
+export type ProfileMistake = { subject: string; aspect: string; topic: string | null; was: string; now: string | null; reason: string; by: string; at: string };
+
+/**
+ * What was once written wrong about these chats or people, newest first, as the reader may see it:
+ * facts marked wrong (by a person on the web, or by a run that read the source again), and facts a
+ * person revised. Handed to the next 整理 and the nightly write-up so the same mistake is not made again.
+ */
+export function profileMistakes(app: App, subjects: string[], userId: string = OWNER, scope: string[] | null = null, limit = 3): ProfileMistake[] {
+  if (!subjects.length || limit <= 0) return [];
+  const all_ = [...new Set(subjects.flatMap((s) => subjectsOf(app, s)))];
+  const cache = new Map<string, boolean>();
+  const rows = all<Row & { old_text: string; old_refs: string }>(app.db,
+    `select n.*, o.text old_text, o.refs old_refs from profile_facts n join profile_facts o on o.id = n.revises
+      where n.subject in (select value from json_each(?)) and n.reason is not null and (n.retracted = 1 or n."by" like 'user:%')
+      order by n.created_at desc limit 40`, JSON.stringify(all_));
+  const out: ProfileMistake[] = [];
+  for (const r of rows) {
+    if (out.length >= limit) break;
+    if (!refsVisible(app, userId, json<string[]>(r.old_refs, []), scope, cache) || !refsVisible(app, userId, json<string[]>(r.refs, []), scope, cache)) continue;
+    out.push({ subject: r.subject, aspect: r.aspect, topic: r.topic, was: r.old_text, now: r.retracted ? null : r.text, reason: r.reason!, by: r.by, at: r.created_at });
+  }
+  return out;
+}
+
+/** One line for a task: what was written, what it is now or that it was wrong, and why. */
+export const mistakeLine = (m: ProfileMistake, name?: string | null) =>
+  `${name ? `${name} ` : ""}${m.subject} [${m.aspect}${m.topic ? `：${truncate(m.topic, 30)}` : ""}] 曾记成「${truncate(m.was, 80)}」→ ${m.now ? `改成「${truncate(m.now, 80)}」` : "标为有误"}：${truncate(m.reason, 80)}`;
 
 /** A chat's or person's profile (the subject in any form canonicalSubject takes). */
 export function readProfile(app: App, userId: string, rawSubject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): Profile {
@@ -272,6 +472,44 @@ export function speakersOf(app: App, sourceId: string, from = 1): string[] {
   return all<{ sender_id: string }>(app.db,
     "select sender_id from lark_messages where source_id = ? and line >= ? and sender_kind in ('user','owner') and sender_id is not null group by sender_id order by count(*) desc limit 30",
     sourceId, from).map((r) => r.sender_id);
+}
+
+/** A person in a batch of 整理: how to write about them (`subject`), how much they took part, what is on record. */
+export type BatchPerson = { id: string; subject: string; name: string | null; said: number; mentioned: number; facts: ProfileFact[] };
+
+/**
+ * The people of a batch (a source's lines from `from` on): who wrote and who was @-ed, each once
+ * however many ids they appear under, with what the reader may see of their profile, those with none
+ * too, so 整理 has the subject to write their first fact under. The owner is left out (their own
+ * work is the nightly write-up's), and so are apps and ids nobody knows. Most involved first (a
+ * message counts one, being @-ed two), at most `limit`.
+ */
+export function batchPeople(app: App, sourceId: string, from: number, reader: { userId?: string; scope?: string[] | null } = {}, limit = 8): BatchPerson[] {
+  const userId = reader.userId ?? OWNER;
+  const said = all<{ id: string; n: number }>(app.db,
+    "select sender_id id, count(*) n from lark_messages where source_id = ? and line >= ? and sender_kind = 'user' and sender_id is not null group by sender_id order by n desc limit 40", sourceId, from);
+  const mentioned = all<{ id: string; n: number }>(app.db,
+    `select json_extract(j.value, '$.id') id, count(*) n from lark_messages m, json_each(m.mentions) j
+      where m.source_id = ? and m.line >= ? and m.mentions != '[]' and json_extract(j.value, '$.id') is not null group by 1 order by n desc limit 40`, sourceId, from);
+  const ownerIds = [app.config.lark?.ownerOpenId, ...all<{ id: string }>(app.db, "select distinct sender_id id from lark_messages where source_id = ? and line >= ? and sender_kind = 'owner' and sender_id is not null", sourceId, from).map((r) => r.id)].filter((x): x is string => !!x);
+  const owners = new Set(ownerIds.map((id) => personKey(app, id)));
+  const byKey = new Map<string, { id: string; said: number; mentioned: number }>();
+  const add = (id: string, k: "said" | "mentioned", n: number) => {
+    const key = personKey(app, id);
+    if (owners.has(key)) return;
+    const p = byKey.get(key) ?? { id, said: 0, mentioned: 0 };
+    p[k] += n;
+    byKey.set(key, p);
+  };
+  for (const r of said) add(r.id, "said", r.n);
+  for (const r of mentioned) if (knownPersonId(app, r.id)) add(r.id, "mentioned", r.n);
+  return [...byKey.entries()]
+    .sort((a, b) => b[1].said + 2 * b[1].mentioned - (a[1].said + 2 * a[1].mentioned))
+    .slice(0, limit)
+    .map(([key, p]) => {
+      const subject = `person:${key}`;
+      return { id: p.id, subject, name: subjectName(app, subject, userId), said: p.said, mentioned: p.mentioned, facts: profileFacts(app, userId, subject, { scope: reader.scope ?? null }) };
+    });
 }
 
 /**

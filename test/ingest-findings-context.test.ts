@@ -9,6 +9,7 @@ import { addMaterials } from "../src/items/materials.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
 import { ingestChatContext } from "../src/sources/ingest-context.ts";
+import { profileFacts, retractProfileFactAs } from "../src/sources/profiles.ts";
 import { ingestReadRanges, upsertSource } from "../src/sources/store.ts";
 
 /** What 整理 is told about a chat before it reads the new lines (docs/v2/source-findings.md), on the real ACP path. */
@@ -36,8 +37,20 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
   const closed = upsertItem(app, undefined, { spaceId: "personal", title: "旧的退款需求" }, "user");
   upsertItem(app, closed.id, { status: "done" }, "user");
 
-  it("lists only what is on record, each part capped, and nothing for a chat with nothing", async () => {
-    expect(ingestChatContext(app, [team.id, quiet.id], {}, { scope: ["personal"] })).toBe("");
+  it("lists the people of the batch with their subject even before anything is on record, and what the chat lacks", () => {
+    // The owner and the bot wrote too, and the owner @-ed someone who did not speak: the owner is left out, the bot is no person.
+    run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,sender_id,sender_kind,sender_name,content,mentions,create_ms) values('om_o','oc_refund',?,4,'ou_owner','owner','本人','x',?,?)",
+      team.id, JSON.stringify([{ id: "ou_zhao", name: "小赵" }, { id: "ou_ghost", name: "谁" }]), Date.now());
+    run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,sender_id,sender_kind,sender_name,content,create_ms) values('om_b','oc_refund',?,5,'cli_bot','app','机器人','x',?)", team.id, Date.now());
+    run(app.db, "insert into lark_people(email,name,cli_open_id,updated_at) values('zhao@example.com','小赵','ou_zhao',?)", new Date().toISOString());
+    const text = ingestChatContext(app, [team.id], { [team.id]: 1 }, { scope: ["personal"] });
+    expect(text).toContain("这个群还没有用途（purpose）和类型（kind）：这批看得出就用 update_profile 补上（subject chat:oc_refund）");
+    // Being @-ed counts twice a message: 小赵 (one @) comes before 小林 (one message).
+    expect(text).toContain("这批里的人（update_profile 的 subject 照抄，record_findings 的 people 用 open_id；还没有画像的也列出）：\n- 小王 person:wang@example.com（open_id ou_wang，发言 2 条）：还没有画像\n- 小赵 person:zhao@example.com（open_id ou_zhao，发言 0 条，被 @ 1 次）：还没有画像\n- 小林 person:ou_lin（发言 1 条）：还没有画像");
+    expect(text).not.toMatch(/本人 person|ou_owner|ou_ghost|cli_bot/);
+  });
+
+  it("lists what is on record, each part capped", async () => {
     for (const [tool, args] of [
       ["update_profile", { subject: "chat:oc_refund", aspect: "kind", text: "退款改造的项目群", refs: [`src:${team.id}#L1-L3`] }],
       ["update_profile", { subject: "person:ou_wang", aspect: "role", text: "退款接口的后端", refs: [`src:${team.id}#L1-L1`] }],
@@ -49,13 +62,22 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     const text = ingestChatContext(app, [team.id, quiet.id], { [team.id]: 1 }, { scope: ["personal"] });
     expect(text).toContain(`### 原件 ${team.id}「退款改造群」`);
     expect(text).toMatch(/群画像：\n- pf\w+ \[kind\] 退款改造的项目群/);
-    expect(text).toMatch(/这批发言人的画像：\n- 小王（ou_wang）\n {2}- pf\w+ \[role\] 退款接口的后端/);
+    expect(text).toContain("这个群还没有用途（purpose）：");
+    expect(text).toMatch(/- 小王 person:wang@example.com（open_id ou_wang，发言 2 条）\n {2}- pf\w+ \[role\] 退款接口的后端/);
     expect(text).toContain(`这个群已关联的开着的事项：\n- ${item.id}「退款改造上线」`);
     expect(text).not.toContain(closed.id + "「");
     expect(text).toMatch(/这个群最近的整理结果（新的在前）：\n(- sf.*\n)?- sf\w+ \[deadline\] 退款接口定在周五联调（事项 /);
-    // The quiet chat has nothing on record: no heading for it. Another space's run is not given this space's profile.
-    expect(text).not.toContain(quiet.id);
+    // The quiet chat has nothing on record but its one speaker. Another space's run is not given this space's profile.
+    expect(text).toContain(`### 原件 ${quiet.id}「茶水间」\n这个群还没有用途（purpose）和类型（kind）`);
     expect(ingestChatContext(app, [team.id], {}, { scope: ["elsewhere"] })).not.toContain("群画像");
+  });
+
+  it("tells the next batch what was once written wrong about the chat or its people", async () => {
+    const [role] = profileFacts(app, "owner", "person:wang@example.com");
+    retractProfileFactAs(app, role.id, "owner", "小王是前端，不是后端");
+    const text = ingestChatContext(app, [team.id], { [team.id]: 1 }, { scope: ["personal"] });
+    expect(text).toContain("以前记错过的（别再这样记）：\n- 小王 person:wang@example.com [role] 曾记成「退款接口的后端」→ 标为有误：小王是前端，不是后端");
+    expect(text).toContain("- 小王 person:wang@example.com（open_id ou_wang，发言 2 条）：还没有画像");
   });
 
   it("goes into the ingest run's task, and the run counts as a batch of the chat when it ends", async () => {

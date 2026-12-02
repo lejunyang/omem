@@ -3745,7 +3745,7 @@ def({
 });
 def({
   name: "update_profile",
-  description: "新增或修订一条群或人的画像事实。subject：chat:<群 id> 或 person:<open_id / 邮箱>。aspect：群 purpose 用途、kind 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、topic 最近在谈的事、driver 某话题谁在推；人 role 角色和团队、works_on 在做什么、key_in 在哪个群或话题里是关键人物。topic / driver / key_in 要写 topic（话题短语）。text 一句话，refs 至少一条引用。同一条事实再说一遍只会补上引用。修订时带 revises（旧事实 id）和 reason，引用的行要在本次运行里先 read_source 读过；retract 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。",
+  description: "新增或修订一条群或人的画像事实。subject：chat:<群 id> 或 person:<open_id / 邮箱>（任务里列出的 person:<…> 照抄；宿主认不出的人会拒绝）。aspect：群 purpose 用途、kind 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、topic 最近在谈的事、driver 某话题谁在推；人 role 角色和团队、works_on 在做什么、key_in 在哪个群或话题里是关键人物。topic / driver / key_in 要写 topic（话题短语）；works_on 对得上本人的事项或工作线时带 item_id，事项结束后这条就算过去的事。text 一句话，refs 至少一条引用：群的要引这个群的消息，人的要引他说的话、@ 他或点到他名字的行。同一条事实再说一遍只会补上引用；同一方面已经有一条（群的用途和类型、人的角色、同一话题或同一事项）时说法变了要带 revises（旧事实 id）和 reason 修订，宿主不收并排的第二条。修订时引用的行要在本次运行里先 read_source 读过；retract 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。",
   write: true,
   schema: z.object({
     subject: z.string().trim().min(1),
@@ -3753,6 +3753,7 @@ def({
     topic: z.string().trim().max(60).optional(),
     text: z.string().trim().min(1).max(300),
     refs: lineRefs,
+    item_id: z.string().trim().min(1).nullable().optional().describe("works_on：他在做的是本人的哪件事项或哪条工作线（id）；修订时传 null 去掉"),
     revises: z.string().optional(),
     retract: z.boolean().optional().describe("和 revises 一起用：那条事实有误，不再给别的运行"),
     reason: z.string().trim().max(500).optional(),
@@ -3768,19 +3769,19 @@ def({
       return `已把 ${old.id} 标为有误（${retractProfileFact(ctx.app, old.id, a.reason!, w)}）`;
     }
     if (a.revises) requireReadBefore(ctx.app, ctx.runId, w.userId, [], a.refs);
-    const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, topic: a.topic ?? null, text: a.text, refs: a.refs, revises: a.revises ?? null, reason: a.reason ?? null }, w);
+    const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, topic: a.topic ?? null, text: a.text, refs: a.refs, itemId: a.item_id, revises: a.revises ?? null, reason: a.reason ?? null }, w);
     return r.action === "merged" ? `这条事实已有（${r.id}，${r.subject}），补上了引用` : r.action === "revised" ? `已修订 ${a.revises} → ${r.id}（${r.subject}）` : `已记下 ${r.id}（${r.subject}）`;
   },
 });
 def({
   name: "read_profile",
-  description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用原件的事实；最近在谈的事（topic）两周没有新引用算过期，默认不给，include_stale 时带上并标出。",
+  description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用原件的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
   schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
   handler: (ctx, a) => {
     const p = readProfile(ctx.app, ctx.userId ?? OWNER, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
     const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
     if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
-    return `${head}\n${p.facts.map((f) => `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`).join("\n")}`;
+    return `${head}\n${p.facts.map((f) => `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`).join("\n")}`;
   },
 });
 

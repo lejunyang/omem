@@ -10,15 +10,17 @@ import { chatName } from "./owner-now.ts";
 import { registerHandler } from "./runs.ts";
 import { runRole } from "./runner.ts";
 import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
-import { personKey, profileFacts } from "../sources/profiles.ts";
+import { chatProfile, mistakeLine, personKey, profileFacts, profileMistakes, type ProfileFact } from "../sources/profiles.ts";
+import { noteOwnerId } from "../sources/people-work.ts";
+
+const factLine = (f: ProfileFact) => `  - ${f.id} [${f.aspect}${f.topic ? `：${truncate(f.topic, 30)}` : ""}] ${truncate(f.text, 120)}${f.itemId ? `（事项 ${f.itemId}）` : ""} ${f.refs.slice(0, 2).join(" ")}`;
 
 /**
  * What 整理 has on record about a person (shared profile facts, sources/profiles.ts), as lines for their
  * card: the card cites them by id and adds what only the owner should see. At most `limit`.
  */
 export function sharedFactLines(app: App, openId: string, limit = 8): string[] {
-  return profileFacts(app, OWNER, `person:${personKey(app, openId)}`).slice(0, limit)
-    .map((f) => `  - ${f.id} [${f.aspect}${f.topic ? `：${truncate(f.topic, 30)}` : ""}] ${truncate(f.text, 120)} ${f.refs.slice(0, 2).join(" ")}`);
+  return profileFacts(app, OWNER, `person:${personKey(app, openId)}`).slice(0, limit).map(factLine);
 }
 
 /**
@@ -223,9 +225,41 @@ export function linesText(app: App): string {
   }).join("\n")}`;
 }
 
-export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[]): string {
+/** Chats the nightly write-up fills in, at most this many a night (roles/work-state.md 群画像补缺). */
+const CHATS_TO_PROFILE = 6;
+
+/**
+ * Active group chats still without a purpose or a kind: those the owner spoke in during the window
+ * first, then those 整理 wrote most about lately (a chat with new messages gets it from its next
+ * 整理; one that went quiet only from here). Each with the last findings to judge by.
+ */
+export function chatsToProfile(app: App, facts: WorkFacts, limit = CHATS_TO_PROFILE) {
+  const since = new Date(Date.now() - 30 * DAY).toISOString();
+  const busy = all<{ chat_id: string }>(app.db,
+    "select chat_id from source_findings where chat_id is not null and superseded_at is null and retracted = 0 and created_at > ? group by chat_id order by count(*) desc limit 60", since).map((r) => r.chat_id);
+  const out: { chatId: string; name: string; source: string | null; missing: string[]; findings: string[] }[] = [];
+  for (const chatId of new Set([...facts.chats.filter((c) => c.kind !== "p2p" && c.kind !== "bot" && c.kind !== "own-bot").map((c) => c.chatId), ...busy])) {
+    if (out.length >= limit) break;
+    if (/^(p2p|bot|own-bot)$/.test(chatKind(app, chatId))) continue;
+    const have = new Set<string>(chatProfile(app, chatId).facts.map((f) => f.aspect));
+    const missing = ["purpose", "kind"].filter((a) => !have.has(a));
+    if (!missing.length) continue;
+    const findings = all<{ kind: string; summary: string; refs: string }>(app.db,
+      "select kind, summary, refs from source_findings where chat_id = ? and superseded_at is null and retracted = 0 order by created_at desc limit 4", chatId)
+      .map((f) => `  - [${f.kind}] ${truncate(f.summary, 100)} ${(JSON.parse(f.refs) as string[]).slice(0, 1).join(" ")}`);
+    out.push({ chatId, name: chatName(app, chatId), source: chatSource(app, chatId), missing, findings });
+  }
+  return out;
+}
+
+const MISSING_WORDS: Record<string, string> = { purpose: "用途", kind: "类型" };
+
+export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[], owner: { id: string | null } = { id: null }): string {
   const page = pageOrNull(app, WORK_STATE_PAGE);
   const mine = page ? sectionOf(page.body, OWNER_SECTION) : null;
+  const ownerSubject = owner.id ? `person:${personKey(app, owner.id)}` : null;
+  const ownerFacts = ownerSubject ? profileFacts(app, OWNER, ownerSubject).map(factLine) : [];
+  const chats = chatsToProfile(app, facts);
   return [
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
     "",
@@ -238,11 +272,19 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[])
     "",
     linesText(app),
     "",
+    ownerSubject ? `# 本人的共享画像（subject ${ownerSubject}）\n${ownerFacts.length ? ownerFacts.join("\n") : "（还没有）"}` : "",
+    "",
+    chats.length
+      ? `# 缺画像的群（${chats.length}）\n${chats.map((c) => `- 「${truncate(c.name, 40)}」 chat:${c.chatId}${c.source ? ` src:${c.source}` : ""}：还没有${c.missing.map((m) => MISSING_WORDS[m]).join("和")}\n${c.findings.join("\n")}`).join("\n")}`
+      : "",
+    "",
     people.length
       ? `# 人物卡（今晚轮到 ${people.length} 人：他们有新消息；每晚最多 ${app.config.workState.people} 人）\n\n${people
           .map((p) => {
+            const subject = `person:${personKey(app, p.id)}`;
             const shared = sharedFactLines(app, p.id);
-            return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（open_id ${p.id}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}${shared.length ? `\n共享画像（整理记下的，各运行都能看到）：\n${shared.join("\n")}` : ""}`;
+            const wrong = profileMistakes(app, [subject], OWNER, null, 2).map((m) => `  - ${mistakeLine(m)}`);
+            return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（subject ${subject}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}\n共享画像：${shared.length ? `\n${shared.join("\n")}` : "还没有"}${wrong.length ? `\n以前记错过的（别再这样记）：\n${wrong.join("\n")}` : ""}`;
           })
           .join("\n\n")}`
       : "",
@@ -265,7 +307,10 @@ registerHandler("work-state", async (ctx) => {
   const fresh = !last || workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE);
   if (!fresh && !people.length) return { quiet: true, summary: "上次整理以来没有新的工作材料" };
   const facts = workFacts(app, { since });
-  const r = await runRole(app, { role: "work-state", spaceId: WORK_STATE_SPACE, spaces: null, task: workStateTask(app, facts, people), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId: OWNER });
+  // The owner is a person too: their shared profile is written here, and readers find them by this id (people-work.ts ownerSubject).
+  const ownerId = ownerSenderId(app);
+  if (ownerId) noteOwnerId(app, ownerId);
+  const r = await runRole(app, { role: "work-state", spaceId: WORK_STATE_SPACE, spaces: null, task: workStateTask(app, facts, people, { id: ownerId }), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId: OWNER });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", lastKey, at);
   markPeopleSeen(app, people);
