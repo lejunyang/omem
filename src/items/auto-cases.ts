@@ -91,12 +91,15 @@ export function noteAutoOutcome(app: App, old: { id: string; title: string; spac
 export type ItemCase = { id: string; ask: string; decision: string; reason: CaseReason | null; creator: string; at: string; itemId: string };
 
 /** The latest cases, newest first; `creator` puts that creator's own first. */
-export function itemCases(app: App, opts: { creator?: string; limit?: number; days?: number } = {}): ItemCase[] {
+/** A case about one person's items (an item no longer there counts as the owner's, as items did before they had people). */
+export const ITEM_OF = "and coalesce((select user_id from items where items.id = reply_samples.final), 'owner') = ?";
+
+export function itemCases(app: App, opts: { creator?: string; limit?: number; days?: number; userId?: string } = {}): ItemCase[] {
   const since = new Date(Date.now() - (opts.days ?? 60) * 86400_000).toISOString();
   const rows = all<{ id: string; ask: string; decision: string; reason: string | null; asker_name: string; decided_at: string; final: string }>(
     app.db,
-    "select id, ask, decision, reason, asker_name, decided_at, final from reply_samples where source = 'item' and decided_at > ? order by decided_at desc limit 200",
-    since,
+    `select id, ask, decision, reason, asker_name, decided_at, final from reply_samples where source = 'item' and decided_at > ? ${opts.userId ? ITEM_OF : ""} order by decided_at desc limit 200`,
+    since, ...(opts.userId ? [opts.userId] : []),
   );
   const cases = rows.map((r) => ({ id: r.id, ask: r.ask, decision: r.decision, reason: (r.reason as CaseReason) ?? null, creator: r.asker_name, at: r.decided_at, itemId: r.final }));
   const limit = opts.limit ?? 8;

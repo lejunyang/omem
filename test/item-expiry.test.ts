@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../src/agents/jobs.ts";
-import { createRun, listRuns } from "../src/agents/runs.ts";
+import { createRun, getRun, listRuns, runUser } from "../src/agents/runs.ts";
+import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/items/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/items/store.ts";
@@ -173,6 +174,34 @@ describe("items close themselves", () => {
     expect(getItem(app, drop.id).status).toBe("expired");
     expect(getItem(app, fresh.id).status).toBe("open");
     expect(all(app.db, "select 1 from asks")).toHaveLength(0);
+  });
+
+  it("a member's items are wrapped up in a run of their own, from their own copy of the chat; reactions stay the owner's", async () => {
+    const app = testApp();
+    createUser(app, { id: "ann", name: "小安" });
+    let cliCalls = 0;
+    setLarkCliForTests(async () => { cliCalls++; return { data: { messages: [] } }; });
+    const t = Date.now() - 3 * 3600_000;
+    // The same group captured by the owner and by ann: each copy marks its own capturer “（本人）”.
+    const mine = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_z", title: "项目 A 群", text: [line(t, "小王", "@小安 帮忙看下退款单", "om_1"), line(t + 60_000, "小安", "已经处理好了", "om_2")].join("\n") });
+    const hers = upsertSource(app, { spaceId: personalSpaceId("ann"), kind: "chat", uri: "lark:oc_z", title: "项目 A 群", text: [line(t, "小王", "@小安（本人） 帮忙看下退款单", "om_1"), line(t + 60_000, "小安（本人）", "已经处理好了", "om_2")].join("\n") });
+    expect(mine.id).not.toBe(hers.id);
+    const item = upsertItem(app, undefined, { title: "看退款单", userId: "ann", spaceId: personalSpaceId("ann"), sourceRefs: [`src:${hers.id}#L1`] });
+    run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
+    applyBacklog(app);
+    const cs = await handledCandidates(app, { userId: "ann" });
+    expect(cs.map((c) => c.item.id)).toEqual([item.id]);
+    expect(cs[0].lines[0].ref).toContain(hers.id);
+    expect(cliCalls).toBe(0);
+    // The owner's own sweep has nothing of hers; hers runs for her, in her space.
+    expect(await handledCandidates(app, { userId: "owner" })).toEqual([]);
+    const r = await sweepItems(app);
+    expect(r.settle).toBeNull();
+    const settle = getRun(app, r.members!.ann);
+    expect(settle).toMatchObject({ kind: "item-settle", spaceId: personalSpaceId("ann") });
+    expect(runUser(app, settle.id)).toBe("ann");
+    // One at a time per person.
+    expect((await sweepItems(app)).members).toBeUndefined();
   });
 });
 

@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answerAsk, getAsk } from "../src/agents/asks.ts";
-import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createRun, runUser, setRunOutput } from "../src/agents/runs.ts";
 import { addScope } from "../src/agents/run-scope.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
@@ -9,6 +9,7 @@ import { offerDeadlineChecks, queueDeadlineCheck } from "../src/items/deadline-c
 import { deliverDueReminders } from "../src/items/reminders.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem, type ItemInput } from "../src/items/store.ts";
 import { pendingActions } from "../src/items/pending.ts";
+import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
 const HOUR = 3600_000;
@@ -140,5 +141,32 @@ describe("临期预查", () => {
     offerDeadlineChecks(app, now);
     expect(getAsk(app, card.id).status).not.toBe("pending");
     expect(getItem(app, item.id).status).toBe("open");
+  });
+  it("成员的事项也预查：运行归成员；成员默认不推，卡片只在网页待处理，到点提醒照常", async () => {
+    createUser(app, { id: "ann", name: "小安" });
+    const item = make({ userId: "ann", spaceId: personalSpaceId("ann") });
+    const job = queueDeadlineCheck(app, now)!;
+    expect(job.spaceId).toBe(personalSpaceId("ann"));
+    expect(runUser(app, job.id)).toBe("ann");
+    finish(job.id);
+    offerDeadlineChecks(app, now);
+    const [card] = cards();
+    expect(card.userId).toBe("ann");
+    expect(one(app.db, "select 1 from asks where id=? and json_extract(context,'$.notificationOnly')=1", card.id)).toBeTruthy();
+    expect((await pendingActions(app, "ann")).some(a => a.askId === card.id)).toBe(true);
+    const notice = listNotifications(app, 50, "ann").find(n => n.entityId === item.id)!;
+    expect(notice.quiet).toContain("只记在这里");
+    // Only she may continue from it.
+    await expect(answerAsk(app, card.id, { by: "owner", choice: 0 })).rejects.toThrow();
+    // The owner turns her on: the next card goes out as usual.
+    app.config.notify.itemPush.people.ann = true;
+    const other = make({ userId: "ann", spaceId: personalSpaceId("ann"), title: "核对项目 B 的材料" });
+    run(app.db, "update runs set status='done' where id=?", job.id);
+    const second = queueDeadlineCheck(app, now)!;
+    expect(second.input).toMatchObject({ itemId: other.id });
+    finish(second.id);
+    offerDeadlineChecks(app, now);
+    const pushed = cards().find(c => c.id !== card.id)!;
+    expect(one(app.db, "select 1 from asks where id=? and json_extract(context,'$.notificationOnly') is null", pushed.id)).toBeTruthy();
   });
 });

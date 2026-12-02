@@ -59,7 +59,7 @@ import { nameIds, notify } from "../core/notify.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
-import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
+import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, nameForOthers, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
@@ -3251,9 +3251,37 @@ async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
     if (!chat) return;
     chats.add(chat);
   }
+  // Whose item it would be: the owner's, or a member's (their own 整理, or for_user from a group read once for everyone).
+  const who = ctx.userId ?? OWNER;
+  if (who !== OWNER) {
+    const { readerChats } = await import("../auth/chat-readers.ts");
+    const mine = readerChats(ctx.app, who);
+    for (const chat of chats)
+      if (mine.has(chat) || one(ctx.app.db, "select 1 from sources where space_id = ? and origin_key = ? and deleted_at is null", personalSpaceId(who), `lark:chat:${chat}`)) return;
+    throw new HttpError(403, `这些消息所在的群${nameForOthers(ctx.app, who)}不在里面：别人的事不建成${nameForOthers(ctx.app, who)}的事项。有值得留下的结论写进记忆或页面`);
+  }
   const { ownerInChatKnown } = await import("../channels/lark-guest.ts");
   for (const chat of chats) if ((await ownerInChatKnown(ctx.app, chat)) !== false) return;
   throw new HttpError(403, "这些消息所在的群本人不在里面：别人的事不建成本人的事项（真有人找本人，“有人找你”会单独处理）。有值得留下的结论写进记忆或页面");
+}
+
+/**
+ * upsert_item for_user: a group several people here are in is read once for all of them (agents/jobs.ts
+ * readOnce); what is theirs in it is made in their name, in their personal space. Only by that 整理, only
+ * for someone in that group, citing only that group's lines, which they must be able to read themselves.
+ */
+function forGroupMember(ctx: ToolContext, target: string, refs: string[]) {
+  const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+  const groups = (r?.kind === "ingest" ? r.input.groupUsers : undefined) as Record<string, string[]> | undefined;
+  if (!groups) throw new HttpError(403, "for_user 只在整理一个有多位 omem 用户的群时可用");
+  const people = new Set(Object.values(groups).flat());
+  const user = people.has(target) ? target : [...people].find((p) => userName(ctx.app, p) === target || nameForOthers(ctx.app, p) === target);
+  if (!user) throw new HttpError(400, `${target} 不在这次整理的群里：for_user 只能填任务里列出的人`);
+  if (user === (ctx.userId ?? OWNER)) return null;
+  const cited = refs.filter((x) => x.startsWith("src:")).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]);
+  if (!cited.length || cited.some((id) => !id || !groups[id]?.includes(user)))
+    throw new HttpError(400, `给${nameForOthers(ctx.app, user)}建的事项，source_refs 只能引用他所在的那个群（任务里列出的原件）的消息`);
+  return user;
 }
 
 /** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */
@@ -3313,8 +3341,19 @@ def({
       note: z.string().max(300).optional().describe("这份材料是什么、怎么用（如“只作参考，实际接口在前端 BFF”）"),
     })).optional(),
     materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
+    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群时：建在这位用户名下（任务里列出的 id），事项进他的个人空间。来源只能引用那个群的消息"),
   }),
   handler: async (ctx, a) => {
+    if (a.for_user !== undefined) {
+      if (a.id) throw new HttpError(400, "for_user 只用于新建；改别人的事项不行");
+      const target = forGroupMember(ctx, a.for_user, a.source_refs ?? []);
+      if (target) {
+        // In their name and space, with what they may read: the refs, the gate and the checks below are theirs.
+        ctx = { ...ctx, userId: target, spaces: scopeFor(ctx.app, target, null), writable: [personalSpaceId(target)] };
+        a = { ...a, space: personalSpaceId(target), parent: a.parent ?? null };
+      }
+      a = { ...a, for_user: undefined };
+    }
     const onItsOwn = !ownTurn(ctx);
     const noteOnly = a.note?.trim() && Object.keys(a).every(k => ["note", "change_type", "source_refs", "space"].includes(k));
     const line = !a.id && !onItsOwn && a.parent === undefined && a.kind !== "line"

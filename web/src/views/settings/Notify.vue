@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { state } from "../../store";
 import { useSettings } from "./ctx";
 import NotificationSettings from "../../components/NotificationSettings.vue";
+import ItemPushSettings from "../../components/ItemPushSettings.vue";
 import NotifyOutlets from "../../components/NotifyOutlets.vue";
 import SetCard from "../../components/SetCard.vue";
 import SetRow from "../../components/SetRow.vue";
@@ -27,6 +28,7 @@ async function saveProgress(patch: { messages?: string; thinking?: string }) {
   <Skeleton v-if="!config" :rows="5" />
   <div v-else class="stack">
     <NotificationSettings v-if="config.notify" :keys="['notify']" :config="config" :save="saveConfig" />
+    <ItemPushSettings v-if="owner && config.notify" :config="config" :save="saveConfig" />
     <NotifyOutlets />
     <SetCard id="set-progress" title="过程消息" :keys="['agents.progress']">
       <template #help>Agent 干活时飞书里能看到多少过程。过程都留在网页的运行页和工作会话里，这里只决定发不发到飞书。</template>

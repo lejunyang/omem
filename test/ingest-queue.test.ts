@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { scheduleIngest } from "../src/agents/jobs.ts";
-import { cancelRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { foldQueuedIngest, INGEST_BATCH, scheduleIngest } from "../src/agents/jobs.ts";
+import * as runner from "../src/agents/runner.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns } from "../src/agents/runs.ts";
+import { createUser } from "../src/core/users.ts";
 import { run, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../src/sources/store.ts";
@@ -9,7 +11,24 @@ import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const setup = () => { const app = testApp(); apps.push(app); return app; };
-afterEach(() => apps.splice(0).forEach(app => app.db.close()));
+afterEach(() => { vi.restoreAllMocks(); apps.splice(0).forEach(app => app.db.close()); });
+
+const notes = (app: ReturnType<typeof testApp>, space: string, n: number, from = 0) =>
+  Array.from({ length: n }, (_, i) => upsertSource(app, { spaceId: space, kind: "note", uri: `note:${space}:${from + i}`, title: "材料", text: `内容 ${from + i}` }).id);
+const queued = (app: ReturnType<typeof testApp>, space = "personal") => listRuns(app, { kind: "ingest", status: "queued" }).filter(r => r.spaceId === space);
+/** The run starts as the queue would start it, with an Agent that only says what it read. */
+async function start(app: ReturnType<typeof testApp>, id: string) {
+  const read: string[] = [];
+  vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+    read.push(...[...input.task.matchAll(/原件 (s\w+)：/g)].map(m => m[1]));
+    return { text: "没有要改的", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
+  });
+  run(app.db, "update runs set status = 'running' where id = ?", id);
+  await __testHandlers.get("ingest")!({ app, run: getRun(app, id), signal: new AbortController().signal, event() {}, output() {} } as never);
+  run(app.db, "update runs set status = 'done' where id = ?", id);
+  vi.restoreAllMocks();
+  return read;
+}
 
 describe("ingest batching", () => {
   it("merges duplicate sources and preserves the earliest appended line without extending the wait", () => {
@@ -50,14 +69,14 @@ describe("ingest batching", () => {
     expect(next.input.sourceStarts).toEqual({ [a.id]: 2 });
   });
 
-  it("bounds batches, isolates spaces, and leaves running/cancelled inputs intact", () => {
+  it("keeps one waiting run however much comes, isolates spaces, and leaves running/cancelled inputs intact", () => {
     const app = setup();
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const ids = Array.from({ length: 85 }, (_, i) => upsertSource(app, { spaceId: "personal", kind: "note", uri: `note:${i}`, title: "材料", text: `内容 ${i}` }).id);
     for (const id of ids) scheduleIngest(app, "personal", [id], "历史材料");
     const batches = listRuns(app, { kind: "ingest" });
-    expect(batches.map(r => (r.input.sourceIds as string[]).length).sort((a, b) => a - b)).toEqual([5, 40, 40]);
-    expect(new Set(batches.flatMap(r => r.input.sourceIds as string[])).size).toBe(85);
+    expect(batches.map(r => (r.input.sourceIds as string[]).length)).toEqual([85]);
+    expect(batches[0].title).toBe("整理新材料（85）");
     expect(new Set(batches.map(r => r.lane))).toEqual(new Set(["ingest:personal"]));
     const old = scheduleIngest(app, "personal", [ids[0]], "历史材料")!;
     run(app.db, "update runs set status='running' where id=?", old.id);
@@ -110,5 +129,67 @@ describe("ingest batching", () => {
     save(msg("om_5", "历史订单不动。"));
     expect(getSource(app, id).meta.appendedFrom).toBe(4);
     expect(scheduleIngest(app, "personal", [id], "飞书新消息、日程或妙记")!.input.sourceStarts).toEqual({ [id]: 4 });
+  });
+
+  it("a busy space has one waiting run: it takes a batch when it starts and leaves the rest to the next, nothing dropped", async () => {
+    const app = setup();
+    const ids = notes(app, "personal", 100);
+    for (const id of ids) scheduleIngest(app, "personal", [id], "飞书新消息");
+    const [waiting] = queued(app);
+    expect(queued(app)).toHaveLength(1);
+    expect(waiting.title).toBe("整理新材料（100）");
+    // It starts: it reads the first batch; the rest waits in one run of its own.
+    const read = await start(app, waiting.id);
+    expect(read).toEqual(ids.slice(0, INGEST_BATCH));
+    expect(getRun(app, waiting.id)).toMatchObject({ title: `整理新材料（${INGEST_BATCH}）`, input: { sourceIds: ids.slice(0, INGEST_BATCH) } });
+    const [next] = queued(app);
+    expect(queued(app)).toHaveLength(1);
+    expect(next.input.sourceIds).toEqual(ids.slice(INGEST_BATCH));
+    expect(next.title).toBe(`整理新材料（${100 - INGEST_BATCH}）`);
+    // More while that one waits: still the one run, after what was left over.
+    const more = notes(app, "personal", 5, 100);
+    for (const id of more) expect(scheduleIngest(app, "personal", [id], "飞书群新消息")!.id).toBe(next.id);
+    expect(queued(app)).toHaveLength(1);
+    expect(getRun(app, next.id).input.sourceIds).toEqual([...ids.slice(INGEST_BATCH), ...more]);
+    expect(getRun(app, next.id).input.sourceNotes).toMatchObject({ [ids[INGEST_BATCH]]: "飞书新消息", [more[0]]: "飞书群新消息" });
+    // Each start takes a batch until nothing is left; every source is read once.
+    const seen = [...read];
+    for (let r = queued(app)[0]; r; r = queued(app)[0]) seen.push(...await start(app, r.id));
+    expect(seen).toEqual([...ids, ...more]);
+  });
+
+  it("material that comes while a batch runs goes to the run waiting with its leftovers, not to a second one", async () => {
+    const app = setup();
+    const ids = notes(app, "personal", INGEST_BATCH + 3);
+    scheduleIngest(app, "personal", ids, "历史材料");
+    const first = queued(app)[0];
+    // Something came between its claim and its start: a run already waits.
+    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    const late = notes(app, "personal", 1, 500);
+    const waiting = scheduleIngest(app, "personal", late)!;
+    run(app.db, "update runs set status = 'queued' where id = ?", first.id);
+    await start(app, first.id);
+    expect(queued(app).map(r => r.id)).toEqual([waiting.id]);
+    // The leftovers come first, then what came later.
+    expect(getRun(app, waiting.id).input.sourceIds).toEqual([...ids.slice(INGEST_BATCH), ...late]);
+  });
+
+  it("after a restart, a space whose cut-off run went back to the queue beside a waiting one keeps one", () => {
+    const app = setup();
+    createUser(app, { id: "ann", name: "小安" });
+    const [a, b] = notes(app, "personal", 2);
+    const [c, d] = notes(app, "personal-ann", 2);
+    // Each space: the cut-off run (older) and the one that took what came while it ran.
+    const cut = createRun(app, { kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [a], sourceStarts: { [a]: 1 }, note: "飞书新消息", restarted: { at: "x", writes: 3 } } });
+    const later = createRun(app, { kind: "ingest", spaceId: "personal", lane: "ingest:personal", title: "整理新材料（1）", input: { sourceIds: [b], sourceStarts: { [b]: 1 }, note: "飞书群新消息" } });
+    const annCut = createRun(app, { kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", userId: "ann", title: "整理新材料（1）", input: { sourceIds: [c], sourceStarts: { [c]: 1 }, note: "" } });
+    createRun(app, { kind: "ingest", spaceId: "personal-ann", lane: "ingest:personal-ann", userId: "ann", title: "整理新材料（1）", input: { sourceIds: [d], sourceStarts: { [d]: 1 }, note: "" } });
+    foldQueuedIngest(app);
+    expect(queued(app).map(r => r.id)).toEqual([cut.id]);
+    expect(getRun(app, cut.id)).toMatchObject({ title: "整理新材料（2）", input: { sourceIds: [a, b], sourceNotes: { [a]: "飞书新消息", [b]: "飞书群新消息" }, restarted: { writes: 3 } } });
+    expect(getRun(app, later.id)).toMatchObject({ status: "cancelled", quiet: true, output: { mergedInto: cut.id } });
+    // The member's space folds into the member's run, apart from the owner's.
+    expect(queued(app, "personal-ann").map(r => r.id)).toEqual([annCut.id]);
+    expect(getRun(app, annCut.id).input.sourceIds).toEqual([c, d]);
   });
 });

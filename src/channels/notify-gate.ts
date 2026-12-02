@@ -1,5 +1,6 @@
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
+import { OWNER, personalSpaceId } from "../core/users.ts";
 import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "../core/notify.ts";
 import { readMessageIds } from "./lark-read.ts";
 import { larkCli } from "./lark-cli.ts";
@@ -184,7 +185,7 @@ export type OwnerFollowUp = {
  * What the owner did after the chat messages an item cites: their later lines in the same
  * chat/topic. Used to tell whether an item has been dealt with (src/items/expiry.ts).
  */
-export function ownerFollowUp(app: App, refs: string[], limit = 6): OwnerFollowUp {
+export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string = OWNER): OwnerFollowUp {
   // A cited range can include the owner's own reply; that is the follow-up, not the trigger.
   const cited = refs.flatMap((r) => refChatLines(app, r));
   const triggers = cited.some((t) => !t.self) ? cited.filter((t) => !t.self) : cited;
@@ -194,7 +195,10 @@ export function ownerFollowUp(app: App, refs: string[], limit = 6): OwnerFollowU
     if (seen.has(`${t.chatId}#${t.topicId ?? ""}`)) continue;
     seen.add(`${t.chatId}#${t.topicId ?? ""}`);
     const after = Math.max(...triggers.filter((x) => x.chatId === t.chatId).map((x) => x.atMs));
-    const row = one<{ id: string; text: string }>(app.db, "select id, text from sources where uri = ? and deleted_at is null", `lark:${t.chatId}`);
+    // Several people may capture the same chat, each copy marking its own capturer “（本人）”: read this
+    // person's own copy, else the cited one.
+    const row = one<{ id: string; text: string }>(app.db, "select id, text from sources where space_id = ? and uri = ? and deleted_at is null", personalSpaceId(userId), `lark:${t.chatId}`)
+      ?? one<{ id: string; text: string }>(app.db, "select id, text from sources where id = ? and deleted_at is null", t.sourceId);
     if (!row) continue;
     row.text.split("\n").forEach((line, i) => {
       const p = parseChatLine(row.id, t.chatId, line);

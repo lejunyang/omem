@@ -3,6 +3,7 @@ import { all, one, run } from "./db.ts";
 import { addItemEvent, getItem, itemEvents } from "../items/store.ts";
 import { validateItemRefs } from "../items/evidence.ts";
 import { canWrite, OWNER } from "./users.ts";
+import { itemPushMuted } from "./item-push.ts";
 import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "./util.ts";
 
 
@@ -275,7 +276,9 @@ export function notify(
   // straight to the channels, which edit that card without a ping; the newer state of one that never
   // went out as its own message — still waiting, or a line in a list — waits in its place.)
   const noCard = !!replaced && (replaced.held === 1 || replaced.channel === "bundle");
-  const held = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
+  // An item notice the assistant started for someone who does not get those pushed (core/item-push.ts): only the list.
+  const muted = itemPushMuted(app, n);
+  const held = !muted && deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
   if (held) n.held = true;
   run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
@@ -286,8 +289,9 @@ export function notify(
     try { addItemEvent(app, n.entityId, "note", truncate(`${n.title}${n.body.trim() ? `\n${n.body.trim()}` : ""}`, 1200), "agent", n.sourceRefs ?? [], n.runId ?? undefined); }
     catch (e) { console.warn(`[omem] 知会没有记到事项时间线：${(e as Error).message}`); }
   }
+  if (muted) markQuiet(app, n.id, (n.quiet = muted));
   app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
-  if (!held && push) deliver(app, n);
+  if (!held && push && !muted) deliver(app, n);
   return n;
 }
 

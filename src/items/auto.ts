@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { decideScene, describeScene } from "../core/decision-log.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, localStamp, newId, truncate } from "../core/util.ts";
-import { AUTO_EVENT, CASE_REASONS, creatorLabel, FOLLOW_PREFIX, itemCases, WHY_PREFIX, type ItemCase } from "./auto-cases.ts";
+import { AUTO_EVENT, CASE_REASONS, creatorLabel, FOLLOW_PREFIX, ITEM_OF, itemCases, WHY_PREFIX, type ItemCase } from "./auto-cases.ts";
 import { addItemEvent, getItem, upsertItem, type Item, type ItemKind } from "./store.ts";
 import { choiceOn, fingerprint, mayPropose, recordChoice } from "./choices.ts";
 
@@ -237,13 +237,14 @@ export function sweepCandidates(app: App, at = Date.now()) {
 
 /**
  * For the roles that make items on their own (ingest, heartbeat, dream, brief, 有人找你): what the
- * owner kept and dropped of what they made lately, this creator's own first. Empty when nothing yet.
+ * owner kept and dropped of what they made lately, this creator's own first; `userId`: only that
+ * person's items (a member's 整理 is not taught by the owner's choices). Empty when nothing yet.
  */
-export function itemLessons(app: App, creator: string, limit = 8): string {
-  const cases = itemCases(app, { creator, limit });
+export function itemLessons(app: App, creator: string, limit = 8, userId?: string): string {
+  const cases = itemCases(app, { creator, limit, userId });
   if (!cases.length) return "";
   const since = new Date(Date.now() - 30 * DAY).toISOString();
-  const n = one<{ kept: number; dropped: number }>(app.db, "select coalesce(sum(decision = 'sent'), 0) kept, coalesce(sum(decision = 'dropped'), 0) dropped from reply_samples where source = 'item' and decided_at > ?", since)!;
+  const n = one<{ kept: number; dropped: number }>(app.db, `select coalesce(sum(decision = 'sent'), 0) kept, coalesce(sum(decision = 'dropped'), 0) dropped from reply_samples where source = 'item' and decided_at > ? ${userId ? ITEM_OF : ""}`, since, ...(userId ? [userId] : []))!;
   return [
     "## 本人最近对你自动建的事项的取舍",
     "",

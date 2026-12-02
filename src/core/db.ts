@@ -2904,6 +2904,16 @@ export const migrations: readonly string[] = [
      ok integer not null,
      error text
    );`,
+  // A group several people capture is kept once per space; its messages are read by one 整理 (sources/chat-copies.ts): which run read each.
+  `create table chat_reads (
+     chat_id text not null,
+     message_id text not null,
+     source_id text not null,                   -- the copy that reads it
+     run_id text,                               -- the run that read it; null: that copy's 整理 has not yet
+     at text not null,
+     primary key (chat_id, message_id)
+   );
+   create index chat_reads_run on chat_reads(run_id);`,
 ];
 
 export type Db = DatabaseSync;

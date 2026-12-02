@@ -1501,8 +1501,14 @@ export const configSchema = z.object({
        * on their own, at their own times. `at` is HH:mm in `timezone`.
        */
       today: z.object({ enabled: z.boolean().default(true), at: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).default("09:30") }).default({ enabled: true, at: "09:30" }),
+      /**
+       * Item notices the assistant starts by itself (整理, the patrol, an item's follow-up and wrap-up,
+       * flows, the item digest; core/item-push.ts): pushed to whose Feishu. The owner's own switch, the
+       * members' default and one per member (`people`, by user id). Off: kept on the web list only. Owner only.
+       */
+      itemPush: z.object({ owner: z.boolean().default(true), members: z.boolean().default(false), people: z.record(z.string(), z.boolean()).default(() => ({})) }).default(() => ({ owner: true, members: false, people: {} })),
     })
-    .default({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" } }),
+    .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" }, itemPush: { owner: true, members: false, people: {} } })),
   /**
    * MCP servers the owner set up for agents (Agent 页 → MCP, agents/mcp-servers.ts): a command to
    * start (stdio) or a URL (HTTP). An Agent 档案 names the ones it uses (`mcpServers`), a built-in
