@@ -32,6 +32,8 @@ type Detail = {
   text: string;
   outline: { symbols: { name: string; qname: string; kind: string; line_start: number; line_end: number; exported: number }[]; sections: { title: string; path: string; line_start: number; line_end: number; kind: string }[] };
   citedBy: { page_id: string; title: string }[];
+  /** A group chat (or a document linked there) of theirs filed in a space they cannot open: earlier lines blanked. */
+  asReader?: boolean;
   notes: SourceNote[];
 };
 
@@ -210,7 +212,8 @@ async function loadDetail(full = wantAll.value) {
     if (detail.value?.source.id !== d.source.id) structured.value = "struct";
     detail.value = d;
     moveTarget.value = d.source.spaceId;
-    const history = await get<typeof archive.value>(`/api/sources/${d.source.id}/archive`);
+    // Read as one of their groups filed in a space they cannot open: the text only, no filing history.
+    const history = d.asReader ? null : await get<typeof archive.value>(`/api/sources/${d.source.id}/archive`);
     if (seq !== detailSeq || d.source.id !== id.value) return;
     archive.value = history;
     moveReason.value = "";

@@ -59,7 +59,7 @@ import { nameIds, notify } from "../core/notify.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
-import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, scopeFor, userName } from "../core/users.ts";
+import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
@@ -78,6 +78,7 @@ import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
 import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
+import { readerAccess, readerAccessNow, readerChats, readerConversation, readerSeesLines, readerSources } from "../auth/chat-readers.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
 import { CHAT_ASPECTS, currentFact, PERSON_ASPECTS, readProfile, retractProfileFact, writeProfileFact } from "../sources/profiles.ts";
 import { CHANGE_TYPES, addChange } from "../items/changes.ts";
@@ -94,6 +95,7 @@ import { embeddingSpaces } from "../search/embeddings.ts";
 import { recordReadMessages } from "../core/message-origins.ts";
 import { readWatchOrigins } from "../search/read-process.ts";
 import { search, shadowedFiles, withOverlays, type HitType } from "../search/search.ts";
+import { terms } from "../search/tokenize.ts";
 import { codeVersion, codeVersions } from "../sources/code-index.ts";
 import { branchIndexes, indexBranch, overlayRepo, runOverlaySpaces } from "./worktree-index.ts";
 import {
@@ -263,6 +265,15 @@ function space(ctx: ToolContext, requested?: string | null) {
   if (!canRead(ctx, id)) throw new HttpError(403, `本次任务不能访问空间 ${id}`);
   return id;
 }
+/**
+ * The member this run reads for, when their groups' chats and documents filed elsewhere count too
+ * (auth/chat-readers.ts): a member's own run over their usual spaces, not the owner, a guest or a replay.
+ */
+function readerOf(ctx: ToolContext) {
+  const user = ctx.userId;
+  if (!user || user === OWNER || ctx.view || ctx.role === "guest") return null;
+  return !ctx.spaces || ctx.spaces.includes(personalSpaceId(user)) ? user : null;
+}
 /** In this run's read scope; a branch or delegation index goes with the repository it is over. */
 function canRead(ctx: ToolContext, id: string) {
   if (!ctx.spaces || ctx.spaces.includes(id)) return true;
@@ -360,6 +371,17 @@ async function larkMessageSource(ctx: ToolContext, messageId: string, requested?
       and (? is null or s.space_id=?) and (? is null or s.space_id in (select value from json_each(?)))
     order by s.space_id=? desc, s.updated_at desc, s.id limit 32`, messageId, messageId, target, target, scope, scope, ctx.spaceId);
   for (const row of rows) if (await sourceReadable(ctx.app, ctx.userId ?? OWNER, row.id)) return row;
+  // A group of theirs filed where they cannot read (auth/chat-readers.ts): the line, if it is one they may see.
+  const reader = !target ? readerOf(ctx) : null;
+  if (reader) {
+    const theirs = all<{ id: string; line: number }>(ctx.app.db, `
+      select source_id id, line from lark_message_lines where message_id=? and line > 0
+      union select source_id, line from lark_messages where message_id=? and source_id is not null and line > 0`, messageId, messageId);
+    for (const row of theirs) {
+      const access = readerAccess(ctx.app, reader, row.id);
+      if (access && readerSeesLines(access, row.line)) return row;
+    }
+  }
   throw new HttpError(404, "没找到这条飞书消息的可读聊天原件。确认消息已采集，或用 search 搜已采集的聊天正文。");
 }
 
@@ -384,8 +406,9 @@ function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
     const row = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string }>(ctx.app.db, "select * from messages where id = ?", id);
     if (!row) throw new HttpError(404, `找不到消息 ${id}；它可能还没被采集。用 read_conversation 读它所在的会话，或检查 id 是否写对`);
     const c = one<{ space_id: string; user_id: string }>(ctx.app.db, "select space_id,user_id from conversations where id = ?", row.conversation_id);
-    if (ctx.userId && ctx.userId !== OWNER && (c?.user_id !== ctx.userId || !can(ctx.app, ctx.userId, "conversations.view"))) throw new HttpError(404, "消息不存在");
-    if (scope && c && !scope.includes(c.space_id)) throw new HttpError(403, `本次运行不能访问该消息所在空间 ${c.space_id}`);
+    const answering = inAnsweredChat(ctx.app, runThread(ctx), row.conversation_id);
+    if (!answering && ctx.userId && ctx.userId !== OWNER && (c?.user_id !== ctx.userId || !can(ctx.app, ctx.userId, "conversations.view"))) throw new HttpError(404, "消息不存在");
+    if (!answering && scope && c && !scope.includes(c.space_id)) throw new HttpError(403, `本次运行不能访问该消息所在空间 ${c.space_id}`);
     return `__msg__:${id}`;
   }
   if (/^mem:?/.test(clean)) {
@@ -397,6 +420,8 @@ function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
   }
   const byId = one<{ id: string; space_id: string }>(ctx.app.db, "select id, space_id from sources where id = ?", canonicalSourceId(ctx.app, clean));
   if (byId && canRead(ctx, byId.space_id)) return byId.id;
+  const reader = readerOf(ctx);
+  if (byId && reader && readerAccess(ctx.app, reader, byId.id)) return byId.id;
   const sid = spaceId ? space(ctx, spaceId) : null;
   const rows = all<{ id: string; space_id: string; uri: string }>(
     ctx.app.db,
@@ -625,6 +650,30 @@ def({
       ...(underSpace ? { under: { space: underSpace, node: a.under! } } : {}),
       ...(onBranch ? {} : { overlays: runOverlays(ctx) }),
     });
+    // Their groups' chats and the documents linked there, filed in spaces they cannot read (auth/chat-readers.ts).
+    const reader = !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
+    if (reader) {
+      const extra = readerSources(ctx.app, reader);
+      if (extra.ids.length) {
+        const more = (await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }))
+          .flatMap((h) => {
+            const access = h.sourceId ? readerAccess(ctx.app, reader, h.sourceId) : null;
+            if (!access || (access.kind === "doc" && access.allowed === false)) return [];
+            if (access.kind === "doc" && access.allowed === "check") return [{ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" }];
+            if (access.kind === "chat" && h.lineStart !== undefined) {
+              // A piece that also holds earlier talk: shown by the lines they may see only.
+              const shown = sourceText(ctx.app, h.sourceId!).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && access.lines.has(x.n));
+              const snippet = shown.map((x) => x.l).join("\n");
+              // With earlier lines left out, the hit stays only if what they may see matches too: that the hidden part matched is not theirs to learn.
+              const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1;
+              const seen = new Set(terms(snippet));
+              return shown.length && (whole || terms(a.query).some((t) => seen.has(t))) ? [{ ...h, lineStart: shown[0]!.n, lineEnd: shown.at(-1)!.n, snippet }] : [];
+            }
+            return [h];
+          });
+        if (more.length) hits.splice(0, hits.length, ...[...hits, ...more].sort((x, y) => y.score - x.score).slice(0, a.limit ?? 12));
+      }
+    }
     const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : "";
     if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
     // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
@@ -691,7 +740,10 @@ def({
         throw new HttpError(404, `宿主找不到这条原件路径。如果它是你那边沙箱里的文件，宿主读不到。${["trial_report", "stage_report", "record_finding"].some(name => ctx.tools?.has(name)) ? "把要交的正文放进交结果工具的 evidence_text 参数。" : "用 search 找已收录的材料，再把原件 id 填入 source。"}`);
       throw e;
     }
-    if (!location && !id.startsWith("__")) await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+    // Read as one of their groups (auth/chat-readers.ts) when their spaces do not reach it: a chat from their first message on.
+    const reader = readerOf(ctx);
+    const asReader = reader && !id.startsWith("__") && !canRead(ctx, getSource(ctx.app, id).spaceId) ? await readerAccessNow(ctx.app, reader, id) : null;
+    if (!location && !id.startsWith("__") && !asReader) await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const from = a.from ?? location?.line ?? 1;
     const to = Math.min(a.to ?? (location && a.from === undefined ? location.line : from + 399), from + 399);
     const view = ctx.view;
@@ -713,6 +765,13 @@ def({
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
+    if (asReader?.kind === "chat") {
+      const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => asReader.lines.has(x.n));
+      const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
+      if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行是你在这个群第一次发言之前的消息，不提供；能看的从第 ${Math.min(...asReader.lines)} 行起。`;
+      const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
+      return `原件 ${s.id} · ${s.uri} · chat（你所在的群，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行早于你在这个群第一次发言，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
+    }
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
     if (view?.asOf && TIME_CUT_KINDS.has(s.kind)) {
@@ -1138,10 +1197,14 @@ def({
     const t = findThread(ctx.app, a.conversation.replace(/^conv:/, ""));
     if (!t) throw new HttpError(404, `会话不存在：${a.conversation}`);
     // The chat this run is answering (and its other topics) reads like the caller's own: they are in it.
-    const answering = inAnsweredChat(ctx.app, runThread(ctx), t.id);
+    const reader = readerOf(ctx);
+    const answering = inAnsweredChat(ctx.app, runThread(ctx), t.id) || (!!reader && readerConversation(ctx.app, reader, t.id));
     if (!answering && ctx.spaces && !ctx.spaces.includes(t.spaceId)) throw new HttpError(403, `本次任务不能访问空间 ${t.spaceId} 的会话`);
     if (!answering && t.userId !== (ctx.userId ?? "owner") && (ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "不能读别人的会话");
-    const msgs = threadMessages(ctx.app, t.id, { limit: a.limit ?? 30, before: a.before });
+    let msgs = threadMessages(ctx.app, t.id, { limit: a.limit ?? 30, before: a.before });
+    // Someone else's talk in a group of theirs: from their first message in the group on (auth/chat-readers.ts).
+    const since = answering && reader && t.userId !== reader && t.key ? readerChats(ctx.app, reader).get(t.key.split("#")[0]!) : undefined;
+    if (since !== undefined) msgs = msgs.filter((m) => Date.parse(m.createdAt) >= since);
     recordReadMessages(ctx.app, ctx.runId, t.spaceId, msgs, t);
     const head = describeThread(t, ctx.app.config.timezone);
     const who = (m: (typeof msgs)[number]) => m.role === "user" ? "本人" : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : "助理";
@@ -3330,7 +3393,7 @@ def({
       parentLine = implicit ? `\n已挂到《${implicit.title}》下，不属于它的话用 parent: null 移出。` : parent ? `\n归到 ${parent}「${getItem(ctx.app, parent).title}」下面。` : "\n已从上层移出。";
     }
     const { addMaterials, removeMaterials } = await import("../items/materials.ts");
-    const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor) : [];
+    const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
     const removed = materialsRemove?.length ? removeMaterials(ctx.app, item.id, materialsRemove, ctx.userId ?? OWNER, ctx.actor) : 0;
     const materialsLine = added.length || removed ? `\n材料：${added.length ? `加入 ${added.map((m) => `#${m.id} ${m.label}`).join("、")}` : ""}${added.length && removed ? "；" : ""}${removed ? `移除 ${removed} 项` : ""}` : "";
     // A problem worked through over several steps is worth keeping as a case (see roles/_common.md).

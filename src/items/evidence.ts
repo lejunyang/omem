@@ -1,7 +1,8 @@
 import { can } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
-import { accessibleSpaces } from "../core/users.ts";
+import { readerAccess, readerSeesLines } from "../auth/chat-readers.ts";
+import { accessibleSpaces, OWNER, personalSpaceId } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 
 /**
@@ -17,9 +18,17 @@ export function inAnsweredChat(app: App, answering: string | null | undefined, c
   return !!a?.external_id && !!b?.external_id && a.channel === b.channel && a.external_id.split("#")[0] === b.external_id.split("#")[0];
 }
 
+/** The conversation a run answers (its delivery thread), if any. */
+export function runConversation(app: App, runId: string | null | undefined) {
+  if (!runId) return null;
+  return one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c ?? null;
+}
+
 /**
- * References may cross spaces only when both the caller and the item's owner can read them. A run
- * answering a chat (`answering`, its conversation id) may also cite that chat's messages.
+ * References may cross spaces only when both the caller and the item's owner can read them. Passing
+ * `answering` (the run's conversation id, or null) says the caller is `userId` itself: it may then also
+ * cite the chat it is answering and, over its usual spaces, the groups it reads beyond them
+ * (auth/chat-readers.ts; a chat only on lines it may see).
  */
 export function validateItemRefs(app: App, refs: string[], userId: string, scope: string[] | null = null, answering?: string | null) {
   const allowed = accessibleSpaces(app, userId);
@@ -33,6 +42,11 @@ export function validateItemRefs(app: App, refs: string[], userId: string, scope
         : one<{ space_id: string; conversation_id: string }>(app.db, "select c.space_id, m.conversation_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
     if (!row) throw new HttpError(400, `来源不存在或已删除：${ref}`);
     if ("conversation_id" in row && inAnsweredChat(app, answering, String(row.conversation_id))) continue;
+    if (m[1] === "src" && answering !== undefined && userId !== OWNER && (!scope || scope.includes(personalSpaceId(userId)))
+      && !(allowed && allowed.includes(row.space_id))) {
+      const access = readerAccess(app, userId, m[2]);
+      if (access && readerSeesLines(access, m[3] ? Number(m[3]) : undefined, m[3] ? Number(m[4] ?? m[3]) : undefined)) continue;
+    }
     if ((scope && !scope.includes(row.space_id)) || (allowed && !allowed.includes(row.space_id))) throw new HttpError(403, `无权引用空间 ${row.space_id} 的来源`);
     if (m[3] && (Number(m[4] ?? m[3]) < Number(m[3]) || Number(m[4] ?? m[3]) > ("lines" in row ? Number(row.lines) : 0))) throw new HttpError(400, `来源行号越界：${ref}`);
   }

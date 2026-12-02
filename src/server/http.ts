@@ -109,6 +109,7 @@ import { registerFederationRoutes } from "../core/federation-http.ts";
 import { registerWorkHoursRoutes } from "../core/work-hours-http.ts";
 import { registerCodeIndexRoutes } from "../sources/code-index-http.ts";
 import { audit, can, canAccessRun, runAudience, canReadRun, globalPerms, isOwner, requirePerm, runReadableSpaces, spacesWith } from "../auth/permissions.ts";
+import { readerAccessNow } from "../auth/chat-readers.ts";
 import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp.ts";
 import { listShares, readShare, revokeShare } from "../core/shares.ts";
 import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName } from "../core/users.ts";
@@ -1026,6 +1027,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const r = o.window ? readSource(app, id, 1, chat ? undefined : o.window, chat ? o.window : undefined) : readSource(app, id, o.from, o.to);
     // An old id of a merged duplicate opens the copy that was kept.
     const sid = r.source.id;
+    // Read as one of their groups (auth/routes.ts let it through): the text from their first message on, nothing of the space's own.
+    const user = who(req);
+    if (user !== OWNER && !can(app, user, "sources.view", r.source.spaceId)) {
+      const access = await readerAccessNow(app, user, sid);
+      if (!access) throw new HttpError(404, "要找的内容不存在");
+      const text = access.kind === "chat" ? r.text.split("\n").map((l, i) => (access.lines.has(r.lineStart + i) ? l : "（你在这个群第一次发言之前的消息，不显示）")).join("\n") : r.text;
+      return { ...r, text, outline: access.kind === "chat" ? { sections: [], symbols: [] } : sourceOutline(app, sid), citedBy: [], notes: [], asReader: true };
+    }
     const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
     return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid) };
   });
@@ -1077,7 +1086,16 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/sources/:id/messages", async (req) => {
     const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional() }), req.query);
     const { sourceMessages } = await import("../channels/lark-messages.ts");
-    return sourceMessages(app, (req.params as { id: string }).id, o.from, o.to);
+    const id = (req.params as { id: string }).id;
+    const user = who(req);
+    // One of their groups filed elsewhere (auth/chat-readers.ts): their messages from their first one on, no earlier quotes.
+    if (user !== OWNER && !can(app, user, "sources.view", getSource(app, id).spaceId)) {
+      const access = await readerAccessNow(app, user, id);
+      if (access?.kind !== "chat") throw new HttpError(404, "要找的内容不存在");
+      const r = sourceMessages(app, id, o.from, o.to);
+      return { messages: r.messages.filter((m) => m.line != null && access.lines.has(m.line)), quoted: {} };
+    }
+    return sourceMessages(app, id, o.from, o.to);
   });
   // A chat image or file that was not downloaded at capture time: fetched once, then served as a stored file.
   server.get("/api/lark/messages/:mid/resources/:key", async (req, reply) => {
