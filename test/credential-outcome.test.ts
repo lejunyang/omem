@@ -3,13 +3,15 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expect, it } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../src/agents/command-gate.ts";
-import { credentialHold, registerCredential } from "../src/agents/credentials.ts";
+import { credentialHold, inviteCredential, registerCredential } from "../src/agents/credentials.ts";
+import { requireCredential } from "../src/agents/credential-registry.ts";
 import { classifyFailure, commandResource, commandWords } from "../src/agents/credential-outcome.ts";
 import { whoCan } from "../src/agents/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { COMMAND_OUTPUT_LIMIT } from "../src/core/util.ts";
 import { all } from "../src/core/db.ts";
+import { createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
@@ -34,6 +36,11 @@ it("认出夹在一行文字里的 JSON，present 只要字段有值就命中", 
   expect(classifyFailure(texty, output)).toEqual({ reason: "denied", applyUrl: "https://apply.example.com/role_x" });
   expect(classifyFailure(texty, '错误: {"app_id":"1","permission_url":""} (errno=500)').reason).toBe("failed");
   expect(classifyFailure(texty, "错误: 超时 (errno=504)").reason).toBe("failed");
+  // A message whose wording carries the call's own details: matched by a fixed part of it.
+  const worded = { name, outcomes: { denied: [{ json: "$.error.message", contains: "缺少调用权限" }] } };
+  expect(classifyFailure(worded, '{"error":{"message":"账号 a 缺少调用权限，服务 demo.svc"}}')).toEqual({ reason: "denied", applyUrl: null });
+  expect(classifyFailure(worded, '{"error":{"message":"超时"}}').reason).toBe("failed");
+  expect(classifyFailure(worded, '{"error":{"message":{"text":"缺少调用权限"}}}').reason).toBe("failed");
   // A whole JSON line still wins over text that wraps another object.
   expect(classifyFailure(command, 'note {"status":403}\n{"code":"OLD"}').reason).toBe("expired");
 });
@@ -134,4 +141,23 @@ it("takes the apply link from the first of several declared places that holds on
   expect(classifyFailure(several, denied({ body: { data: { apply_url: "https://apply.example.com/b" } } })).applyUrl).toBe("https://apply.example.com/b");
   expect(classifyFailure(several, denied({ links: ["not a link"], body: { data: { apply_url: "https://apply.example.com/c" } } })).applyUrl).toBe("https://apply.example.com/c");
   expect(classifyFailure(several, denied({})).applyUrl).toBeNull();
+});
+
+it("没权限的申请提醒：本人的登录已经查到时同一种凭据一天只发一条，没查到的仍按资源各发一条", () => {
+  const app = testApp();
+  createUser(app, { id: "reader", name: "读者" });
+  const drop = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name }] } });
+  const sent = () => all<{ body: string }>(app.db, "select body from notifications where user_id='reader' order by at");
+  try {
+    const method = requireCredential(kind);
+    for (const svc of ["a", "b", "c"])
+      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}`, covered: true });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]!.body).toContain("不再逐条提醒");
+    expect(sent()[0]!.body).toContain("https://apply.example.com/a");
+    // Nobody's login answered: each resource's link is still sent once.
+    for (const svc of ["a", "b", "b"])
+      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}`, covered: false });
+    expect(sent()).toHaveLength(3);
+  } finally { drop(); app.db.close(); }
 });

@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 只读命令少打扰：替同事跑的不再逐条问本人，申请提醒一天一条，报错文案也能认成没权限（2026-12-02）
+
+- **起因**：一个成员一轮排查里连着收到三条“去申请权限”的提醒（三个服务各一条），其实每次都已经用本人的登录查到了；同一轮里另一种“没权限”的报错文案带着本次调用的参数，`outcomes` 只能整字段相等，认不出来，于是既没换本人的登录也没提醒。另一轮替不是 omem 用户的同事查资料，每条只读查询都发卡片问本人，卡片只有“只这一次”。
+- **替同事跑的只读调用**：`gateOperation`（`src/agents/command-gate.ts`）在 `credentials.ownerFallback` 打开且出借为 `auto` 时，对 `guestCredential` 的调用先问是不是只读（`readOnly` 声明或插件的 `readOnlyCall`，`guestReadOnly`），是就不再套“替同事运行”的审批规则，按原判定放行，写运行事件和 `credentials.command` 审计（`asker` 是提问人）。规则或插件判定为 approve / deny 的不变。
+- **卡片多一个选项**：替同事运行的卡片加“这次运行里的同类操作”（`runChoice`，只有本人能点，只在这次运行里有效；这条规则是宿主临时合成的，没有“以后按这条规则放行”）。
+- **申请提醒合并**：`inviteCredential` 在本人的登录已经查到（`covered`）时按凭据记一天一次（`denied:covered`），正文写明这次已用本人的登录查了；没人查到的仍按申请链接各发一次。
+- **`outcomes` 的 `contains`**：`{ json, contains }` 在字段是字符串且含这段文字时命中（4–200 字），`packages/plugin-sdk/credential.ts`、`credential-registry.ts`、`credential-outcome.ts`。
+- **测试**：`test/command-judge.test.ts`（替同事的只读放行、开关关闭、运行内放行）、`test/credential-outcome.test.ts`（`contains`、提醒合并）。
+
 ## 改文件工具可以动本轮自己的临时目录；拒绝说明带路径（2026-12-02）
 
 - **起因**：成员的对话轮不能改工作区，后端自带的改文件工具因此一律被拒，哪怕目标在本轮的 `/tmp` 里（同一个文件用命令写是允许的）。拒绝说明只有“Editing files”，看不出是哪个文件；`upsert_item` 被拒时提示“写工作文件（write_file）”，模型拿后端自带的改文件工具去写，又被拒一次。

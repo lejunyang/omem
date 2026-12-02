@@ -138,6 +138,7 @@ function embeddedObject(line: string) {
 }
 const matches = (json: object, p: CredentialOutcome) => {
   const value = field(json, p.json);
+  if ("contains" in p) return typeof value === "string" && value.includes(p.contains);
   return "present" in p ? value !== undefined && value !== null && value !== "" : value === p.equals;
 };
 export function classifyFailure(command: CredentialCommand, output: string) {
