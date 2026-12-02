@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { all, run } from "../src/core/db.ts";
-import { loopStats, mark, resetLoopStats, startLoopMonitor, stopLoopMonitor, syncSpan } from "../src/core/loop-monitor.ts";
+import { loopStats, mark, resetLoopStats, startLoopMonitor, stopLoopMonitor, syncSpan, takeLoopWindow, timed } from "../src/core/loop-monitor.ts";
 import { closeReadProcess, readProcess } from "../src/search/read-process.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
@@ -71,3 +71,22 @@ it("loads vectors in the search process while the main thread keeps running", as
     expect(maxGap).toBeLessThan(150);
   } finally { closeReadProcess(app); app.db.close(); }
 }, 120_000);
+
+it("counts stalls per window under their source, and starts a new window when taken", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  startLoopMonitor({ thresholdMs: 150 });
+  await sleep(150);
+  takeLoopWindow();
+  timed("定时：示例", () => busy(350));
+  await sleep(200);
+  mark("GET /api/example");
+  busy(350);
+  await sleep(200);
+  const w = takeLoopWindow();
+  expect(w.stalls).toBe(2);
+  expect(w.stallMs).toBeGreaterThanOrEqual(400);
+  expect(w.maxMs).toBeGreaterThanOrEqual(200);
+  expect(w.sources.map((s) => s.name)).toEqual(expect.arrayContaining(["定时：示例", "没有计时的同步步骤（期间开始：GET /api/example）"]));
+  expect(w.p99Ms).toBeGreaterThanOrEqual(150);
+  expect(takeLoopWindow()).toMatchObject({ stalls: 0, stallMs: 0, sources: [] });
+});

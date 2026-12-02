@@ -134,7 +134,7 @@ async function save() {
         <template v-if="showTuning">
           <SetRow label="重排条数" hint="5–100"><input class="input set-num" type="number" inputmode="numeric" min="5" max="100" aria-label="重排条数" :value="config.rerank.top" @change="saveRerank({ top: numberIn($event, 5, 100, config.rerank.top) })" /></SetRow>
           <SetRow label="每条 token" hint="128–1024"><input class="input set-num" type="number" inputmode="numeric" min="128" max="1024" step="64" aria-label="每条 token" :value="config.rerank.maxTokens" @change="saveRerank({ maxTokens: numberIn($event, 128, 1024, config.rerank.maxTokens) })" /></SetRow>
-          <SetRow label="线程数" hint="0 用全部核；和别的任务抢 CPU 时调小"><input class="input set-num" type="number" inputmode="numeric" min="0" max="256" aria-label="线程数" :value="config.rerank.threads" @change="saveRerank({ threads: numberIn($event, 0, 256, config.rerank.threads) })" /></SetRow>
+          <SetRow label="线程数" hint="0 自动：一半的核，最多 16 个；和别的任务抢 CPU 时调小"><input class="input set-num" type="number" inputmode="numeric" min="0" max="256" aria-label="线程数" :value="config.rerank.threads" @change="saveRerank({ threads: numberIn($event, 0, 256, config.rerank.threads) })" /></SetRow>
           <SetRow label="超时（秒）" hint="超时就保持原来的顺序"><input class="input set-num" type="number" inputmode="numeric" min="1" max="120" aria-label="超时秒数" :value="config.rerank.timeoutMs / 1000" @change="saveRerank({ timeoutMs: numberIn($event, 1, 120, config.rerank.timeoutMs / 1000) * 1000 })" /></SetRow>
         </template>
       </template>

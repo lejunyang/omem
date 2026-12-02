@@ -3770,6 +3770,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Diagnostics and a fixed set of commands for other devices (owner only), a consistent
   // snapshot for `omem peer pull`, and forwarding to peers this instance can reach.
   server.get("/api/diag", async () => (await import("../core/peer-exec.ts")).diag(app));
+  // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
+  server.get("/api/health", async (req) => {
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");
+    return (await import("../core/health.ts")).healthReport(app);
+  });
   // Desktop and browser control (ai-auto-desktop's `aad`): is it installed, which version; install or update it through osdk.
   server.get("/api/desktop", async () => {
     const { desktopControl } = await import("../core/tools.ts");
@@ -3895,7 +3900,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     let parts;
     try { parts = parseParts(q.parts); } catch (e) { throw new HttpError(400, (e as Error).message); }
     reply.type("application/x-tar");
-    return reply.send(await snapshotStream(app, q.parts === undefined && q.strip === undefined && q.files === undefined ? undefined : { parts, strip: q.strip === "1", ...(q.since && !Number.isNaN(Date.parse(q.since)) ? { since: q.since } : {}), separateFiles: q.files === "separate" }));
+    // The whole database is copied before the first byte goes out (minutes for a large one): a caller
+    // that hangs up meanwhile stops the copy instead of leaving it to run for nobody.
+    const gone = new AbortController();
+    reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
+    return reply.send(await snapshotStream(app, q.parts === undefined && q.strip === undefined && q.files === undefined ? undefined : { parts, strip: q.strip === "1", ...(q.since && !Number.isNaN(Date.parse(q.since)) ? { since: q.since } : {}), separateFiles: q.files === "separate" }, gone.signal));
   });
   // The same snapshot kept on disk for a while (core/pull-held.ts): asked for, waited for, taken in
   // pieces with `Range` (a piece that breaks is asked again from where it stopped), then dropped.

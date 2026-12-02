@@ -6,6 +6,7 @@ import { cancelBoard, maintainBoards, settleBoardRun } from "./work-board.ts";
 import { releaseRun } from "./capacity.ts";
 import { withBot } from "../core/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
+import { timed } from "../core/loop-monitor.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../core/app.ts";
 import { RETIRED_ROLES } from "../core/config.ts";
@@ -425,6 +426,8 @@ const handlers = new Map<string, Handler>();
 const controllers = new Map<string, AbortController>();
 /** Conversations get their own slots so a long background job never delays a reply. */
 const INTERACTIVE = new Set<string>(["ask", "front", "agent", "first-look"]);
+/** Kinds that run in the conversation slots (a person waits on them); the rest is background work. */
+export const isInteractiveKind = (kind: string) => INTERACTIVE.has(kind);
 /**
  * The bulk digest of stored material (digest.ts: grading and distilling batch after batch) gets
  * slots of its own: new material (ingest), the heartbeat and other background work keep theirs and
@@ -550,7 +553,7 @@ export function startWorker(app: App) {
   const sweepHosts = () => void import("./hosted.ts").then(m => m.sweepAgentHosts(app)).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
   setInterval(() => { if (!stopping) sweepHosts(); }, 60_000).unref();
-  setInterval(() => { if (!stopping) maintainBoards(app); kick(app); }, 2000).unref();
+  setInterval(() => timed("定时：运行队列", () => { if (!stopping) maintainBoards(app); kick(app); }), 2000).unref();
   setInterval(() => {
     if (!stopping) void import("./inbox.ts").then(m => m.flushRecoveredReplies(app)).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
   }, 30_000).unref();

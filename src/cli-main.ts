@@ -235,6 +235,10 @@ program
     if (!["start", "stop", "restart", "status"].includes(a)) throw new Error("用法：omem service start | stop | restart | status | logs | enable | disable");
     const s = await manageService(home(), a as "start");
     console.log(formatService(s));
+    if (a === "status") {
+      try { for (const l of (await import("./core/health.ts")).healthLines(open())) console.log(l); }
+      catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
+    }
     if ((a === "start" || a === "restart") && !s.healthy) process.exitCode = 1;
   });
 

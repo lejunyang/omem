@@ -8,7 +8,7 @@ import { pack, toFloats } from "./vector-codec.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { readProcess } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
-import { modelSource, osdkModelDir, prepareLocalModel } from "./local-models.ts";
+import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "./local-models.ts";
 import { embedders } from "../plugins/process-hooks.ts";
 import { notify } from "../core/notify.ts";
 import type { Config } from "../core/config.ts";
@@ -85,7 +85,7 @@ async function getEmbedder(app: App, inProcess = false, checkModel = true, confi
   try {
     // onnxruntime keeps its CPU arena at the largest batch it has seen; turning it off gives memory
     // back after each batch at some speed cost (embeddings.memArena).
-    const extractor = await loadLocalModel<any>(cfg.model, (mod, id) => mod.pipeline("feature-extraction", id, { dtype: "q8", ...(cfg.memArena === false ? { session_options: { enableCpuMemArena: false } } : {}) }));
+    const extractor = await loadLocalModel<any>(cfg.model, (mod, id) => mod.pipeline("feature-extraction", id, { dtype: "q8", session_options: { intraOpNumThreads: onnxThreads(), ...(cfg.memArena === false ? { enableCpuMemArena: false } : {}) } }));
     // osdk paths do not name the model, so setup records its family.
     const family = cfg.family ?? (/bge-m3/i.test(cfg.model) ? "bge-m3" : /bge.*zh/i.test(cfg.model) ? "bge-zh" : /bge/i.test(cfg.model) ? "bge" : "other");
     const isBge = family.startsWith("bge");
