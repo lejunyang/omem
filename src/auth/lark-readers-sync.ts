@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
-import { forgetReaders } from "./chat-readers.ts";
+import { forgetReaders, openIdsOf } from "./chat-readers.ts";
 import { docObjType } from "./visibility.ts";
 
 /**
@@ -30,12 +30,25 @@ export function setChatMemberListerForTests(fn: Lister | null) {
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-/** The omem account behind a Feishu open_id (lark-cli's or the bot's id space). */
-function userOfOpenId(app: App, openId: string) {
-  const viaIdentity = one<{ user_id: string }>(app.db, "select user_id from identities where channel = 'lark' and external_id = ?", openId)?.user_id;
-  if (viaIdentity) return viaIdentity;
-  const p = one<{ user_id: string | null; email: string | null }>(app.db, "select user_id, email from lark_people where cli_open_id = ? or bot_open_id = ?", openId, openId);
-  return p?.user_id ?? (p?.email ? one<{ id: string }>(app.db, "select id from users where email = ?", p.email)?.id ?? null : null);
+/**
+ * The omem account behind a Feishu open_id (lark-cli's or the bot's id space): an id the bot knows
+ * them by, or the person `lark_people` records under it, by email or by their other id. (Its `user_id`
+ * is Feishu's tenant-wide id, not an account here.)
+ */
+function userOfOpenId(app: App, openId: string): string | null {
+  const viaIdentity = (id: string | null) => (id ? one<{ user_id: string }>(app.db, "select user_id from identities where channel = 'lark' and external_id = ?", id)?.user_id ?? null : null);
+  const direct = viaIdentity(openId);
+  if (direct) return direct;
+  const p = one<{ email: string | null; cli: string | null; bot: string | null }>(app.db, "select email, cli_open_id cli, bot_open_id bot from lark_people where cli_open_id = ? or bot_open_id = ?", openId, openId);
+  if (!p) return null;
+  const byEmail = p.email ? one<{ id: string }>(app.db, "select id from users where lower(email) = lower(?)", p.email)?.id : undefined;
+  return byEmail ?? viaIdentity(p.cli === openId ? p.bot : p.cli);
+}
+
+/** The Feishu ids of everyone here but the owner, active or not (only to put the chats they spoke in first). */
+function memberOpenIds(app: App) {
+  const users = all<{ id: string; email: string | null }>(app.db, "select id, email from users where id != ?", OWNER);
+  return [...new Set(users.flatMap((u) => openIdsOf(app, u.id, u.email)))];
 }
 
 async function listMembers(app: App, chatId: string) {
@@ -77,8 +90,7 @@ async function historyStart(app: App, userId: string, chatId: string): Promise<n
 
 /** Groups (and topic groups) captured here, the ones never listed and those members spoke in first. */
 function dueChats(app: App, limit: number) {
-  const memberIds = all<{ id: string }>(app.db, `select external_id id from identities where channel = 'lark' and user_id != 'owner'
-    union select cli_open_id from lark_people where cli_open_id is not null and coalesce(user_id, '') != 'owner'`).map((r) => r.id);
+  const memberIds = memberOpenIds(app);
   // Each part is one indexed pass: asking per chat whether a member spoke there took seconds on a large library.
   return all<{ chat_id: string }>(app.db,
     `with chats as (select distinct substr(origin_key, 11) chat_id from sources where origin_key >= 'lark:chat:' and origin_key < 'lark:chat;' and deleted_at is null),

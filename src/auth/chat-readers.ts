@@ -28,10 +28,15 @@ type Chats = Map<string, number | null>;
 type Entry = { at: number; chats: Chats; feishu: boolean; chatSources?: Map<string, number | null>; docs?: { readable: Set<string>; linked: Set<string> } };
 const cache = new WeakMap<App, Map<string, Entry>>();
 
-/** The person's Feishu open_ids: the bot's aliases and the ids lark-cli captured them under. */
+/**
+ * The person's Feishu open_ids: the bot's aliases and the ids lark-cli captured them under (`lark_people`
+ * by email, or the row holding one of the bot's aliases; its `user_id` is Feishu's id, not an account here).
+ */
 export function openIdsOf(app: App, userId: string, email?: string | null) {
   const ids = all<{ id: string }>(app.db, "select external_id id from identities where user_id = ? and channel = 'lark' and external_id like 'ou\\_%' escape '\\'", userId).map((r) => r.id);
-  for (const p of all<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli, bot_open_id bot from lark_people where user_id = ? or (email is not null and email = ?)", userId, email ?? null))
+  for (const p of all<{ cli: string | null; bot: string | null }>(app.db,
+    "select cli_open_id cli, bot_open_id bot from lark_people where (email is not null and lower(email) = lower(?)) or bot_open_id in (select value from json_each(?)) or cli_open_id in (select value from json_each(?))",
+    email ?? null, JSON.stringify(ids), JSON.stringify(ids)))
     for (const id of [p.cli, p.bot]) if (id) ids.push(id);
   return [...new Set(ids)];
 }
