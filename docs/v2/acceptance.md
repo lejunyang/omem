@@ -4581,3 +4581,5 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/health.test.ts` |
 | hl-08 | 服务忙时 `curl /api/diag`；让其中一部分出错 | 几秒内返回；出错的部分写“没拿到”，其余照常 | `test/health.test.ts` |
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/pull-snapshot-abort.test.ts` |
+| hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/node-levels-pass.test.ts` |
+| hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/node-levels-pass.test.ts` |
