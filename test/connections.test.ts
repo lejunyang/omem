@@ -294,14 +294,15 @@ describe("connections", async () => {
     createUser(app, { name: "观察者", id: "observer", role: "observer" });
     const limited = ctx("observer");
     const limitedDirectory = contextToolNames(limited);
-    for (const name of ["lark_read", "lark_doc_fetch", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy"]) {
+    // lark_write too: on the member's own connection, his own files directly and the rest after he approves.
+    for (const name of ["lark_read", "lark_write", "lark_doc_fetch", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy"]) {
       expect(directory.has(name)).toBe(true);
       expect(limitedDirectory.has(name)).toBe(false);
       expect(await callTool(limited, name, {})).toMatchObject({ deniedCapability: "connector.use" });
     }
     // A member may ask for people to be added (the owner approves on a card): test/lark-invite.test.ts.
     expect(directory.has("lark_invite")).toBe(true);
-    for (const name of ["lark_write", "lark_doc_authorize"]) {
+    for (const name of ["lark_doc_authorize"]) {
       expect(directory.has(name)).toBe(false);
       expect(await callTool(member, name, {})).toMatchObject({ isError: true, deniedCapability: "owner" });
     }

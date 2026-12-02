@@ -113,3 +113,34 @@ it("checks the work owner before moving a topic and queues specialists with the 
   expect(runUser(app, next)).toBe(userId);
   expect(getRun(app, next).input.assistantScope).toMatchObject({ spaces: [spaceId], readScope: [spaceId], userId });
 }, 60000);
+
+it("成员在飞书里的一轮和它交办出去的助手任务交付手段一致：能把文件发回这个会话，能用他自己的飞书登录写", async () => {
+  const userId = createUser(app, { id: "deliverer", name: "小王" }).id;
+  addMember(app, spaceId, userId, "contributor");
+  const t = createThread(app, { channel: "web", spaceId });
+  const parent = createRun(app, { kind: "ask", title: "导出表格", spaceId, userId, input: { conversationId: t.id } }).id;
+  const prepared = prepareRun(app, { actor: { role: "assistant" }, userId, spaceId, spaces: [spaceId], runId: parent, profile, lark: { chats: ["oc_example"] }, scene: { chat: true } });
+  try {
+    for (const name of ["lark_send_file", "lark_write"]) expect(prepared.tools).toContain(name);
+    const ctx = toolContextForToken(app, prepared.token)!;
+    // His own login only: without a Feishu connection the tool tells him to connect, it does not fall back to the owner's.
+    const write = await callTool(ctx, "lark_write", { command: ["sheets", "+create", "--title", "示例"], summary: "新建表格" });
+    expect(write.isError).toBe(true);
+    expect(write.text).toContain("飞书");
+    expect(write.text).not.toContain("没有这个工具");
+    const handed = await callTool(ctx, "run_agent", { name: "assistant", task: "导出表格并发回这个会话" });
+    expect(handed.isError, handed.text).toBe(false);
+    const child = getRun(app, (app.db.prepare("select id from runs where parent_id = ?").get(parent) as { id: string }).id);
+    const scope = child.input.assistantScope as { spaces: string[] | null; readScope?: string[]; denyTools: string[]; userId: string; lark: { chats: string[] } };
+    expect(scope.userId).toBe(userId);
+    expect(scope.lark.chats).toEqual(["oc_example"]);
+    for (const name of ["lark_send_file", "lark_write"]) expect(scope.denyTools).not.toContain(name);
+    const sub = prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: child.id, profile, scene: { kind: "agent", chat: false }, ...scope });
+    try {
+      for (const name of ["lark_send_file", "lark_write"]) expect(sub.tools).toContain(name);
+      // It is told to send what it made itself: the turn that handed it out cannot see its /tmp.
+      expect(sub.system).toContain("交办你的那一轮看不到你的 `/tmp`");
+      expect(prepared.system).not.toContain("交办你的那一轮看不到你的 `/tmp`");
+    } finally { revokeToolToken(sub.token); }
+  } finally { revokeToolToken(prepared.token); }
+});

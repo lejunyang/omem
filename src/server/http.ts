@@ -457,7 +457,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
             rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
         };
         try {
-          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream);
+          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return loan;
           // His own login in the run's executor: the wrapper reports the outcome, which counts as his.

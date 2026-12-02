@@ -119,6 +119,32 @@ it("lets a run that may not change the workspace write files in its own folders"
   expect(await ask({ toolCallId: "g", kind: "edit", title: "Editing files", locations: at("/tmp/a.ts") }, [])).toMatchObject({ optionId: "no" });
 });
 
+it("judges a file change asked for by id alone with the paths its tool call reported", async () => {
+  const { acpPermission, withKnownCall } = await import("../src/agents/acp-permission.ts");
+  const options = [{ kind: "allow_once" as const, optionId: "yes", name: "yes" }, { kind: "reject_once" as const, optionId: "no", name: "no" }];
+  const ask = (toolCall: RequestPermissionRequest["toolCall"]) =>
+    acpPermission({ sessionId: "s", toolCall, options }, { backend: "fake", cwd: "/work", writable: false, scratch: ["/tmp"] });
+  const bare = { toolCallId: "p", title: "Editing files" };
+  const reported = (path: string) => ({ kind: "edit" as const, title: "Editing files", content: [{ type: "diff" as const, path, oldText: null, newText: "{}" }] });
+  expect(await ask(withKnownCall(bare, reported("/tmp/out.json")))).toMatchObject({ optionId: "yes" });
+  expect(await ask(withKnownCall(bare, reported("/work/src/a.ts")))).toEqual({ optionId: "no", message: "拒绝操作：Editing files（/work/src/a.ts）" });
+  // What the request itself names wins over what was reported earlier.
+  expect(await ask(withKnownCall({ ...bare, kind: "edit", locations: [{ path: "/work/a.ts" }] }, reported("/tmp/out.json")))).toMatchObject({ optionId: "no" });
+  expect(await ask(withKnownCall({ ...bare, kind: "edit" }))).toMatchObject({ optionId: "no" });
+});
+
+it("lets an adapter ask for a change to the run's /tmp by the tool call's id alone", async () => {
+  const app = testApp();
+  const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "permission" } });
+  const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home, workspace: { ro: [], rw: [], privateTmp: join(app.home, "tmp") } });
+  cleanup.push(() => { handle.close(); app.db.close(); });
+  const options = [{ kind: "allow_once", optionId: "yes", name: "yes" }, { kind: "reject_once", optionId: "no", name: "no" }];
+  const ask = async (path: string) => JSON.parse((await handle.prompt(JSON.stringify({
+    announce: { toolCallId: path, kind: "edit", title: "Editing files", locations: [{ path }] }, toolCall: { toolCallId: path, title: "Editing files" }, options }), () => {})).text);
+  expect(await ask("/tmp/out.json")).toMatchObject({ optionId: "yes" });
+  expect(await ask("/srv/project/a.ts")).toMatchObject({ optionId: "no" });
+});
+
 it("sends the turn on in the same session when the agent ends it over a refused operation", async () => {
   const app = testApp();
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],

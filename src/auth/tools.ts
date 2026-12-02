@@ -15,7 +15,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
   // file into it. The handlers keep a member to the chat of the turn (lark_chat_history's chat_id, larkGuard, messageFile's chat).
   lark_chat_history: "ask.send", lark_message_file: "ask.send", lark_send_file: "ask.send",
-  lark_read: "connector.use", lark_doc_authorize: "owner",
+  // lark-cli as whoever the run works for, on their own Feishu connection (lark-auth.ts): a member writes only as himself,
+  // his own files directly and the rest after he approves (tools.ts ownerDocGate), never with the owner's login.
+  lark_read: "connector.use", lark_write: "connector.use", lark_doc_authorize: "owner",
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "owner",
   create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
   digest_sources: "agents.manage", lark_wiki_crawl: "settings.manage",

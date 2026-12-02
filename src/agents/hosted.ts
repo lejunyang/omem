@@ -356,13 +356,10 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   // The token the agent holds acts as this turn's (tools, spaces, run), revoked with it.
   if (hello.token && token && pick.token_hash === sha(hello.token)) aliasToolToken(hello.token, token);
   // The agent's sandbox keeps the /tmp it started with; the protected commands omem runs for it use the same one.
+  // The folder this turn acquired is one kept across turns (sandbox-tmp.ts), released and pruned there.
   if (pick.private_tmp && token) {
     const box = toolContextForToken(app, token)?.commandSandbox as { workspace?: { privateTmp?: string } } | undefined;
-    if (box?.workspace && box.workspace.privateTmp !== pick.private_tmp) {
-      const fresh = box.workspace.privateTmp;
-      box.workspace.privateTmp = pick.private_tmp;
-      if (fresh) rmSync(fresh, { recursive: true, force: true });
-    }
+    if (box?.workspace && box.workspace.privateTmp !== pick.private_tmp) box.workspace.privateTmp = pick.private_tmp;
   }
   run(app.db, "update agent_hosts set host_pid = ?, agent_pid = ? where id = ?", hello.hostPid ?? pick.host_pid, hello.agentPid ?? pick.agent_pid, pick.id);
   child.once("exit", () => forgetHost(app, pick.id));

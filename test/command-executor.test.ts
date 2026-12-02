@@ -395,3 +395,40 @@ read line; printf "%s" "$line"
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
+
+it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保护命令在本轮 /tmp 的子目录里运行，写出的文件 Agent 读得到；不在共享目录时在隔离目录运行并说明", async kind => {
+  const app = testApp();
+  const root = mkdtempSync(join(tmpdir(), "executor-tmp-"));
+  const home = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
+  for (const dir of [home, cwd, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(bin, "samplecli"), '#!/bin/sh -e\npwd\nprintf done > made\n', { mode: 0o755 });
+  vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+  app.config.security.protectedCommands = [{ name: "samplecli", state: [], loginEnv: [] }];
+  app.config.agents.ownSandbox.mode = "require";
+  const member = kind === "成员自有账号";
+  const user = member ? createUser(app, { id: "member", name: "示例成员", role: "member" }).id : OWNER;
+  if (member) ensureAccountHome(app, user);
+  const { localAccount } = await import("../src/agents/accounts.ts");
+  const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const account = member ? localAccount(app, user, base.id) : undefined;
+  const profile = { ...base, ownAccount: account };
+  const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
+  const runId = createRun(app, { kind: "ask", spaceId: personalSpaceId(user), title: "示例", input: {} }).id;
+  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId, profile, cwd });
+  try {
+    const child = launch("/bin/sh", ["-ec", [
+      "mkdir -p /tmp/w1/sub", "cd /tmp/w1/sub",
+      'test "$(samplecli)" = /tmp/w1/sub', 'test "$(cat made)" = done',
+      "cd /", "samplecli 2> /tmp/err > /tmp/out", 'test "$(cat /tmp/out)" = /tmp/.omem-executor-tmp', "grep -q 隔离目录 /tmp/err", "test ! -e /tmp/.omem-executor-tmp/made",
+    ].join("\n")], { cwd, ownSandbox: prep.isolation.box, sandbox: account, workspace: prep.workspace, env: prep.mcp.env });
+    child.stdin.end();
+    let stderr = "";
+    child.stderr.on("data", chunk => stderr += chunk);
+    expect((await once(child, "close"))[0], stderr).toBe(0);
+    const tmp = (prep.isolation.box?.plan.privateTmp ?? prep.workspace?.privateTmp)!;
+    expect(readFileSync(join(tmp, "w1", "sub", "made"), "utf8")).toBe("done");
+  } finally {
+    revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
+    app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);

@@ -4492,3 +4492,15 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | 截止时间 | 跟进把截止时间改晚。只在通知列表里，不推。改早到 6 小时后，推一张“要你做”的卡片（decide 的卡片写“要你定”）。 |
 | 旧卡片 | 已经发出去的带“已处理 / 忽略”的卡片照常能点，事项变成 done / cancelled。 |
 | 持续跟进开始 | 规则开了新的一回。通知列表里有“持续跟进「…」开始了一回”，飞书不响，标题和正文没有 `@_user_1`。 |
+
+## 沙箱与成员运行的权限（2026-12-03）
+
+| 编号 | 操作 | 预期 | 自动化 |
+|---|---|---|---|
+| sb-01 | 沙箱里的运行，Agent 在 /tmp/w1 下跑受保护命令；再从 / 跑一次 | 前者 cwd 是 /tmp/w1，写出的文件 Agent 之后读得到；后者在执行器临时目录跑，stderr 有“隔离目录”一行 | `test/command-executor.test.ts`、`test/sandbox-tmp.test.ts` |
+| sb-02 | 成员自己的登录跑只读凭据命令，输出 300000 字节；命令自己把文件写到 /tmp/w1 | Agent 拿到完整输出；超过上限时 stderr 末尾有“输出超过 N MB”；写出的文件在本轮 /tmp 里 | `test/credential-execution.test.ts` |
+| sb-03 | 本人登录兜底跑的只读命令 | 输出完整，stderr 有“一次性的隔离目录”一行 | `test/credential-execution.test.ts` |
+| sb-04 | 成员在飞书里让助手交办子任务导出 Excel | 子任务有 `lark_send_file` 和 `lark_write`，把 /tmp 里的文件发回原会话；成员没连飞书时 `lark_write` 返回授权提示 | `test/member-agent-tools.test.ts`；真实 Agent 待验 |
+| sb-05 | 沙箱运行 `lark_send_file("/tmp/x.xlsx")`；再给 /etc/hostname、本人 HOME 下的文件、/tmp 里指向外面的链接 | 发的是本轮临时目录里的文件；其余三种都被拒 | `test/lark-send-file-path.test.ts` |
+| sb-06 | 只在 tool_call 里报路径的后端，在不能写工作区的运行里用改文件工具写 /tmp；再写工作区 | 前者放行；后者仍拒绝，拒绝说明带路径 | `test/acp-permission.test.ts`；真实后端待验 |
+| sb-07 | 成员只读命令返回报错 JSON（错误说明写着 Permission Denied）、退出码 1 | 用本人的登录兜底，本人不收“插件没认出没权限”的通知 | `test/credential-outcome.test.ts` |

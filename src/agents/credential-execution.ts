@@ -7,10 +7,12 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
-import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC } from "../core/util.ts";
+import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC } from "../core/util.ts";
 import { catalogProfile } from "./catalog.ts";
 import { localAccount } from "./accounts.ts";
 import { commandLine, gatePaths } from "./command-gate.ts";
+import { collectedExecution, ISOLATED_CWD_NOTICE } from "./command-executor.ts";
+import { actingAs } from "../rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, sharedHolders } from "./credential-access.ts";
 import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite } from "./credential-outcome.ts";
@@ -28,29 +30,45 @@ import type { ToolContext } from "./tools.ts";
 type Execution = { code: number; stdout: string; stderr: string };
 type Entry = NonNullable<ReturnType<typeof credentialCommand>>;
 
-// Binary streams stay separate on the wire. Keep only a bounded tail of each, including
-// when the program writes a single large chunk.
-async function collect(child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">, signal: AbortSignal) {
-  let output = "";
-  function tail(stream: NodeJS.ReadableStream) {
-    let bytes: Buffer = Buffer.alloc(0);
+/**
+ * Binary streams stay separate on the wire. The agent gets each stream whole up to `limit` (beyond it
+ * the end, with a line saying so); `output`, what judging the outcome reads, is a short tail of both.
+ */
+export async function collect(child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">, signal: AbortSignal, limit = COMMAND_FULL_OUTPUT_LIMIT) {
+  let output = "", cut = false;
+  function keep(stream: NodeJS.ReadableStream) {
+    const chunks: Buffer[] = [];
+    let size = 0;
     const decoder = new StringDecoder("utf8");
     stream.on("data", (chunk: Buffer) => {
-      bytes = Buffer.concat([bytes, chunk.subarray(-COMMAND_OUTPUT_LIMIT)]).subarray(-COMMAND_OUTPUT_LIMIT);
+      chunks.push(chunk);
+      size += chunk.length;
+      while (size > limit) {
+        const over = size - limit, first = chunks[0];
+        cut = true;
+        if (first.length <= over) { chunks.shift(); size -= first.length; }
+        else { chunks[0] = first.subarray(over); size -= over; }
+      }
       output = (output + decoder.write(chunk)).slice(-COMMAND_OUTPUT_LIMIT);
     });
     stream.once("end", () => { output = (output + decoder.end()).slice(-COMMAND_OUTPUT_LIMIT); });
-    return () => bytes.toString("base64");
+    return () => Buffer.concat(chunks);
   }
-  const stdout = tail(child.stdout), stderr = tail(child.stderr);
+  const stdout = keep(child.stdout), stderr = keep(child.stderr);
   const abort = () => stop(child);
   signal.addEventListener("abort", abort, { once: true });
   try {
     if (signal.aborted) abort();
     const [code] = await once(child, "close");
-    const execution: Execution = { code: signal.aborted ? 1 : code ?? 1, stdout: stdout(), stderr: stderr() };
+    const err = cut ? Buffer.concat([stderr(), Buffer.from(`\n[omem] 输出超过 ${Math.round(limit / 1024 / 1024)} MB，前面的部分没有保留；把结果写进文件再读\n`)]) : stderr();
+    const execution: Execution = { code: signal.aborted ? 1 : code ?? 1, stdout: stdout().toString("base64"), stderr: err.toString("base64") };
     return { execution, output };
   } finally { signal.removeEventListener("abort", abort); }
+}
+
+/** A line at the end of what the agent sees of a command (its stderr). */
+function withNotice(execution: Execution, notice: string): Execution {
+  return { ...execution, stderr: Buffer.concat([Buffer.from(execution.stderr, "base64"), Buffer.from(notice)]).toString("base64") };
 }
 
 const realDir = (p: string) => { try { return realpathSync(p); } catch { return p; } };
@@ -73,16 +91,55 @@ function commandEnv(owner: boolean, guarded: string) {
 }
 
 type Ran = { execution: Execution; output: string; aborted: boolean };
+const THROWAWAY_NOTICE = "[omem] 这条命令在一次性的隔离目录里运行，看不到本轮的 /tmp 和你所在的目录，命令自己写出的文件拿不到；要保存输出请用重定向（> 文件）\n";
+/** `commandCwd`: the directory the agent ran the command from, as its sandbox names it. */
+type Caller = ToolContext & { runId: string; commandCwd?: string };
+
+/**
+ * The requester's own login in a sandboxed run: the command runs in the run's executor, as it would
+ * when streamed (command-executor.ts), so it sees this turn's /tmp and workspace and runs where the
+ * agent is. Never for someone else's login: a folder the agent can write is no place to run another
+ * person's login from (a tool may read its settings from there), so those keep a throwaway directory.
+ */
+function inRunExecutor(ctx: Caller, holder: string) {
+  return holder === (ctx.userId ?? OWNER) && !!ctx.commandSandbox && ctx.actor === "agent" && !ctx.shadow && !ctx.view && !ctx.boardAccess &&
+    ctx.role !== "guest" && !actingAs(ctx.runId) && !!sandboxSupport().bwrap;
+}
 
 /**
  * Run one declared command with `holder`'s login (the owner's machine login, or a member's
- * account directory) in a throwaway directory. "unavailable": this machine cannot run it as that
+ * account directory): the requester's own in the run's executor when it has one (inRunExecutor),
+ * otherwise in a throwaway directory. "unavailable": this machine cannot run it as that
  * holder (no sandbox); undefined: starting it failed.
  */
-async function runWith(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], holder: string, eligible: () => boolean,
+async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean,
   runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean }): Promise<Ran | "unavailable" | undefined> {
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
+  const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
+  const start = (cwd: string) => {
+    if (!eligible()) throw new Error("出借设置或运行已变化");
+    const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...operationWho(ctx), member: holder });
+    // The requester's own login: the command gate already decided this command for him, an approval included.
+    // Or the owner approved this very call on his own login (ownerWriteExecution).
+    const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved);
+    if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
+    if (event) {
+      const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
+      if (event.audited) audit(app, ctx.userId ?? OWNER, event.audited, method.kind, detail);
+      addRunEvent(app, runId, "status", { ...detail, text: event.text });
+    }
+  };
+  if (inRunExecutor(ctx, holder)) {
+    try {
+      const call = { command: command.name, args, cwd: ctx.commandCwd ?? "" };
+      const { child, shared } = await collectedExecution(ctx, call, command, method, signal, start);
+      const { execution, output } = await collect(child, signal);
+      return { execution: shared ? execution : withNotice(execution, ISOLATED_CWD_NOTICE), output, aborted: signal.aborted };
+    } catch {
+      return;
+    }
+  }
   const cwd = mkdtempSync(join(tmpdir(), "omem-credential-"));
   try {
     const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: credentialMemberEnv(app, holder, method),
@@ -90,24 +147,12 @@ async function runWith(ctx: ToolContext & { runId: string }, entry: Entry, args:
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
     const ownBox = owner && app.config.agents.ownSandbox.mode !== "off" ? ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command.state }).box : undefined;
     if (owner && app.config.agents.ownSandbox.mode !== "off" && !ownBox) return "unavailable";
-    const op = { kind: "command" as const, executable: command.name, argv: args, cwd };
-    const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
     const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
-      if (!eligible()) throw new Error("出借设置或运行已变化");
-      const rule = decide(app, op, { ...operationWho(ctx), member: holder });
-      // The requester's own login: the command gate already decided this command for him, an approval included.
-      // Or the owner approved this very call on his own login (ownerWriteExecution).
-      const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved);
-      if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
-      if (event) {
-        const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
-        if (event.audited) audit(app, ctx.userId ?? OWNER, event.audited, method.kind, detail);
-        addRunEvent(app, runId, "status", { ...detail, text: event.text });
-      }
+      start(cwd);
       return launch(command.name, args, { cwd, sandbox, ownSandbox, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
     });
     const { execution, output } = await collect(child, signal);
-    return { execution, output, aborted: signal.aborted };
+    return { execution: withNotice(execution, THROWAWAY_NOTICE), output, aborted: signal.aborted };
   } catch {
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -127,7 +172,7 @@ export function ownerFallback(app: App, ctx: ToolContext) {
 
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
 
-async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
+async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
   // In a run that borrows the owner's HOME the command would otherwise just run with the owner's login.
   // A sandboxed run cannot: its wrapper only runs credential commands through the executor, which
@@ -186,7 +231,7 @@ async function fallbackExecution(ctx: ToolContext & { runId: string }, entry: En
  * a card whether it runs on his login this once (credential-confirm.ts confirmOwnerWrite). Read-only
  * commands go through fallbackExecution instead; nothing here is remembered beyond the one call.
  */
-async function ownerWriteExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
+async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
   const name = userName(app, requester), owner = nameForOthers(app, OWNER);
   const isolated = ctx.commandHomeUser === requester || executor;
@@ -215,7 +260,7 @@ async function ownerWriteExecution(ctx: ToolContext & { runId: string }, entry: 
 const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" };
 
 /** A borrowed-AI run (borrowedAiLogin) without an executor whose requester has a usable login: the command runs with it, nothing else. */
-async function requesterExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal) {
+async function requesterExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, name = userName(app, requester);
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && borrowedAiLogin(ctx) &&
     usableCredential(app, requester, method.kind);
@@ -236,7 +281,7 @@ async function requesterExecution(ctx: ToolContext & { runId: string }, entry: E
  * logged in" (credential-outcome.ts), omem starts his login and the conversation goes on once it works;
  * a run without a conversation only reminds him (once a day). The command does not run.
  */
-function askForLogin(ctx: ToolContext & { runId: string }, entry: Entry, display: string) {
+function askForLogin(ctx: Caller, entry: Entry, display: string) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method } = entry, name = userName(app, requester);
   if (credentialRefreshPending(requester, method, credentialHold(app, requester, method.kind)))
     return `${name}的${method.name}正在自动续签，这条命令没有执行；不要让对方重新登录，稍后原样重试`;
@@ -257,7 +302,7 @@ function askForLogin(ctx: ToolContext & { runId: string }, entry: Entry, display
  * their identity. Never falls back to the owner's login: without theirs it is refused and they are asked
  * to log in (the run goes on once they do, credential-wait.ts).
  */
-export async function memberExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], member: string, ruleId: string,
+export async function memberExecution(ctx: Caller, entry: Entry, args: string[], member: string, ruleId: string,
   live: () => boolean, runSignal: AbortSignal, stillConsented: () => boolean) {
   const { app, runId } = ctx, { method, command } = entry, name = userName(app, member);
   const display = [command.name, ...commandWords(args)].join(" ");
@@ -287,10 +332,11 @@ export async function memberExecution(ctx: ToolContext & { runId: string }, entr
  * executor runs it as the requester) or `ownerHome` (the owner fallback lets the command run in the owner's
  * environment the run already has); never leaves the command to run on whatever login the agent's environment holds.
  */
-export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false) {
+export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false, cwd = "") {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
   const { method, command } = entry, { kind } = method;
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
+  const caller: Caller = { ...ctx, runId, commandCwd: cwd };
   const parsed = credentialArgs(args);
   const words = commandWords(args);
   // A declared match, or the plugin's call-time decision for calls a declaration cannot list (shown by its first
@@ -299,25 +345,25 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
     { command: command.name, argv: [...args], cwd: "", member: requester, runId }) ? { subcommand: words } : undefined);
   const borrowed = borrowedAiLogin(ctx);
   if (!readOnly && requester !== OWNER && deniedWrite(requester, kind, args) && ownerFallback(app, ctx))
-    return ownerWriteExecution({ ...ctx, runId }, entry, args, [command.name, ...words].join(" "), live, runSignal, executor);
+    return ownerWriteExecution(caller, entry, args, [command.name, ...words].join(" "), live, runSignal, executor);
   if (!readOnly && !borrowed) return;
   const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : words)].join(" ");
-  if (readOnly && ownerFallback(app, ctx)) return fallbackExecution({ ...ctx, runId }, entry, args, display, live, runSignal, executor);
+  if (readOnly && ownerFallback(app, ctx)) return fallbackExecution(caller, entry, args, display, live, runSignal, executor);
   if (borrowed && usableCredential(app, requester, kind)) {
     // A sandboxed run streams it through the run's executor as the requester (command-executor.ts):
     // his login, the run's workspace and stdin. Elsewhere omem runs it on his login in a throwaway directory.
     if (executor && ctx.commandSandbox) return { executor: true as const };
-    return requesterExecution({ ...ctx, runId }, entry, args, display, live, runSignal);
+    return requesterExecution(caller, entry, args, display, live, runSignal);
   }
   const lent = readOnly && (ctx.commandHomeUser === requester || borrowed) && !usableCredential(app, requester, kind)
-    ? await lendExecution({ ...ctx, runId }, entry, args, parsed, display, live, runSignal) : undefined;
+    ? await lendExecution(caller, entry, args, parsed, display, live, runSignal) : undefined;
   if (!borrowed || !live() || lent && ("decision" in lent || "execution" in lent && lent.execution)) return lent;
   const notice = lent && "notice" in lent ? lent.notice : undefined;
-  return { decision: "deny" as const, message: [notice, askForLogin({ ...ctx, runId }, entry, display)].filter(Boolean).join("；") };
+  return { decision: "deny" as const, message: [notice, askForLogin(caller, entry, display)].filter(Boolean).join("；") };
 }
 
 /** A read-only command of a requester without a usable login, on another holder's login (credentials.lending). */
-async function lendExecution(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], parsed: ReturnType<typeof credentialArgs>,
+async function lendExecution(ctx: Caller, entry: Entry, args: string[], parsed: ReturnType<typeof credentialArgs>,
   display: string, live: () => boolean, runSignal: AbortSignal) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
   const { method, command } = entry, { kind } = method;
