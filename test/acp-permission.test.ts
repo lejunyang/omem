@@ -100,3 +100,22 @@ it("keeps the read-only write restriction and the omem MCP session option", asyn
   expect(await request({ toolCallId: "edit", kind: "edit", rawInput: { path: "a" } })).toBe("no");
   expect(await request({ toolCallId: "mcp", title: "MCP tool call approval" })).toBe("allow_session");
 });
+
+it("sends the turn on in the same session when the agent ends it over a refused operation", async () => {
+  const app = testApp();
+  const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
+    env: { FAKE_MODE: "permission", FAKE_ABORT_ON_REJECT: "1" } });
+  const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home });
+  cleanup.push(() => { handle.close(); app.db.close(); });
+  const options = [{ kind: "allow_once", optionId: "yes", name: "yes" }, { kind: "reject_once", optionId: "no", name: "no" }];
+  const seen: string[] = [];
+  const edit = await handle.prompt(JSON.stringify({ toolCall: { toolCallId: "edit", kind: "edit", title: "改文件" }, options }), e => { if (e.type === "status") seen.push(e.text); });
+  // The refusal ended the agent's turn; omem said why and the same session answered.
+  const { continued } = JSON.parse(edit.text) as { continued: string };
+  expect(continued).toContain("拒绝操作：改文件");
+  expect(continued).toContain("不能用改文件的工具");
+  expect(continued).toContain("这不是让你停下");
+  expect(seen.some(t => t.includes("让它换个办法接着做"))).toBe(true);
+  // An allowed step is not touched.
+  expect(JSON.parse((await handle.prompt(JSON.stringify({ toolCall: { toolCallId: "read", kind: "read", title: "读文件" }, options }), () => {})).text)).toMatchObject({ optionId: "yes" });
+});

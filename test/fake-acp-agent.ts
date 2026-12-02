@@ -212,7 +212,13 @@ new AgentSideConnection(
         return { stopReason: "end_turn" };
       }
       if (process.env.FAKE_MODE === "permission") {
+        // FAKE_ABORT_ON_REJECT: like codex, a refused operation ends the turn as cancelled; what omem sends next is answered.
+        if (process.env.FAKE_ABORT_ON_REJECT && prompt.startsWith("[omem]")) {
+          await say(JSON.stringify({ continued: prompt }));
+          return { stopReason: "end_turn" };
+        }
         const response = await conn.requestPermission({ ...JSON.parse(prompt), sessionId: p.sessionId });
+        if (process.env.FAKE_ABORT_ON_REJECT && !(response.outcome.outcome === "selected" && response.outcome.optionId !== "no")) return { stopReason: "cancelled" };
         if (process.env.FAKE_EXEC_ACME && response.outcome.outcome === "selected" && response.outcome.optionId === "yes") {
           const output = runAcme();
           await say(JSON.stringify({ ...response.outcome, output }));
@@ -292,6 +298,12 @@ new AgentSideConnection(
       if (process.env.FAKE_TLS_DISCONNECT === "1") {
         await say("我先看一下……");
         throw RequestError.internalError({ message: "Client network socket disconnected before secure TLS connection was established" });
+      }
+      // FAKE_DIE=signal: killed by a signal, as when a restart of the service stops its children first.
+      if (process.env.FAKE_DIE === "signal") {
+        await say("我先看一下……");
+        setTimeout(() => process.kill(process.pid, "SIGKILL"), 20);
+        await new Promise(() => {});
       }
       if (process.env.FAKE_DIE === "1") {
         await say("我先看一下……");

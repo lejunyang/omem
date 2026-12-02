@@ -188,7 +188,7 @@ export async function passToTurn(app: App, front: Run, id?: string): Promise<str
   const taken = one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.frontHandled')=?", messages[0].id, working.id);
   if (taken) return "正在处理的那一轮已接到这几条消息。";
   if (active(getRun(app, working.id))) return "已转给正在处理的那一轮，等它接走；没接到的话会另起一轮处理。";
-  return "工作轮已结束，已把这几条消息排成后续一轮。";
+  return "刚才那一轮已经结束，这条消息接着处理。";
 }
 
 export function stopWorkingTurn(app: App, front: Run, reason: string, id?: string) {
@@ -268,7 +268,9 @@ export async function runFrontDesk(ctx: RunContext) {
     if (!answer && !outcome().handedTo) {
       const { stoppedTurn, passedTo } = outcome();
       if (typeof stoppedTurn === "string") answer = stoppedTurn;
-      else if (passedTo || !over.signal.aborted && work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
+      // The work is over: a message already passed on has become the next turn, which answers it itself.
+      else if (over.signal.aborted) return { silent: true };
+      else if (passedTo || work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
       // Nothing to say: no stock line. The person is waiting for the work's own answer either way.
       else return { silent: true };
     }
