@@ -5,6 +5,8 @@ import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { browserPending, judgeBrowser, judgeSchema } from "../src/remote/browser-bridge-gate.ts";
+import { startServer } from "../src/server/http.ts";
+import { createApiToken } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
 const origin = "https://shop.example.test";
@@ -140,4 +142,17 @@ it("不在场时为存和切创建审批卡，批准后按原摘要重判并带�
     changed: { cookies: 1, storageKeys: 0 }, needsReload: true, otherMatchedTabs: 0 } });
   // 第一轮带回的是“在等批准”，最终结果用 browser_wait 领取。
   expect((await invoke("browser_wait", { taskId: task.taskId })).text).toContain("测试账号 A");
+});
+
+it("登录态判定的地址不合法时返回 400", async () => {
+  const app = testApp();
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    for (const url of ["not a URL", "omem-extension://[invalid/login-state/apply"]) {
+      const response = await server.inject({ method: "POST", url: "/api/browser/bridge/judge",
+        headers: { authorization: "Bearer " + createApiToken(app, "owner") },
+        payload: { browserId: "desk", method: "POST", url, presence: true } });
+      expect(response.statusCode).toBe(400);
+    }
+  } finally { await server.close(); }
 });

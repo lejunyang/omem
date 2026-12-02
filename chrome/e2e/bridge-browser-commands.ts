@@ -18,8 +18,7 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
   const keys = ["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.cdpMode"];
   const before = await ext.evaluate(keys => chrome.storage.local.get(keys), keys);
   async function result(task: { taskId: string }): Promise<BrowserResult> {
-    await until(() => fixture.results.has(task.taskId)).catch(async error => { throw new Error(String(error) + JSON.stringify({ hello: fixture.hellos.length, queued: fixture.queue, states: await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" })), results: [...fixture.results] })); });
-    return fixture.results.get(task.taskId)!;
+    return await fixture.waitResult(task).catch(async error => { throw new Error(String(error) + JSON.stringify({ hello: fixture.hellos.length, queued: fixture.queue, states: await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" })), results: [...fixture.results] })); });
   }
   const step = (id: string, action: ActuatorStep["action"], extra: Partial<ActuatorStep> = {}): ActuatorStep => ({ id, description: id, action, ...extra });
   try {
@@ -101,8 +100,8 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
       assert.equal(fixture.writes.length, prior + (["allow", "xhr"].includes(mode) ? 1 : 0));
     }
     const pendingTask = fixture.task("act", tabId, { steps: [step("pending", "click", { locator: { css: "#pending" } })] });
-    await until(() => fixture.asks.size > 0);
-    const askId = [...fixture.asks.keys()][0]!;
+    await fixture.waitApproval(pendingTask.taskId);
+    const askId = [...fixture.asks].find(([, ask]) => ask.input.taskId === pendingTask.taskId)![0];
     const answer = await ext.evaluate(askId => chrome.runtime.sendMessage({ type: "omem-bridge:answer", askId, approved: true, choice: 0 }), askId);
     assert.equal(answer.ok, true, JSON.stringify(answer)); assert.equal((await result(pendingTask)).ok, true);
     const prior = fixture.writes.length;

@@ -1,11 +1,18 @@
+import { z } from "zod";
 import { loginKeepSchema, loginIdentitySchema, loginSettingsSchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
 import { matchesAnyHost } from "./host-patterns.ts";
 import { normalizeMatchPatterns, type UserStateProfile } from "./user-state-profiles.ts";
 export type { LoginIdentity, LoginSettings, LoginStateResult, LoginSwitchResult } from "../../../src/remote/browser-login-contract.ts";
 
-/** 设定来自助手或扩展编辑页；两条入口使用同一校验，存储值不会成为设定字段。 */
+// 扩展编辑页可只改一个字段或清回整份；助手提议仍使用原有必带 keep 的契约。
+export const userStateSettingsSchema = z.object({ ...loginSettingsSchema.shape,
+  keep: loginKeepSchema.nullable().optional(), identity: loginIdentitySchema.nullable().optional(),
+}).strict().refine(value => !!value.profile || !!value.name, "新档案需要名字");
+export type UserStateSettings = z.infer<typeof userStateSettingsSchema>;
+
+/** 编辑页与助手共用字段校验和站点边界，扩展消息允许部分更新。 */
 export function validateUserStateSettings(raw: unknown, sites: string[]) {
-  const settings = loginSettingsSchema.parse(raw);
+  const settings = userStateSettingsSchema.parse(raw);
   if (normalizeMatchPatterns(settings.sites).length !== settings.sites.length) throw new Error("登录态站点规则无效");
   if (settings.identity && (!loginOriginMatches(settings.sites, settings.identity.url) || !matchesAnyHost(sites, settings.identity.url)))
     throw new Error("身份探针须在档案的同源站点和助手站点名单里");
