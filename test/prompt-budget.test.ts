@@ -74,7 +74,7 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "triager": ["triage", 5529, 5581, 3127, 3074],
 "distiller": ["digest", 8361, 8413, 3654, 3601],
 "summarizer": ["thread-summary", 2919, 2866, 1904, 1851],
-"memory-reviewer": ["memory-review", 5165, 5112, 2591, 2538],
+"memory-reviewer": ["memory-review", 5243, 5190, 2591, 2538],
 "note-reviewer": ["note-review", 4991, 4938, 2803, 2750],
 "memory-organizer": ["memory-organize", 4632, 4684, 2365, 2312],
 "skill-organizer": ["skill-organize", 3861, 3913, 2632, 2579],
@@ -103,7 +103,7 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "work-state": ["work-state", 7432, 7379, 4836, 4783],
 "listen-coach": ["listen-coach", 6154, 6206, 3097, 3044],
   // 实测 2026-11-28：夜里复查改成回扫（分件、两种新标注、类型、查数记录），再加分几次做完的事怎么判之后。
-"outcome-reviewer": ["outcome-review", 6063, 6010, 3875, 3822],
+"outcome-reviewer": ["outcome-review", 6454, 6401, 4266, 4213],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
   // 实测 2026-12-02：answered 的 text 怎么写（短、不带内部编号、不替本人做主）之后。

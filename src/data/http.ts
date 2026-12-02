@@ -12,6 +12,7 @@ import { metricProviders } from "../plugins/process-hooks.ts";
 import { getItem } from "../items/store.ts";
 import { visibleBranchIds } from "../items/member-work.ts";
 import { rootOf } from "../items/tree.ts";
+import { listDefinitions } from "./definitions.ts";
 import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTable, metricViewSchema, nextTake, readMetric, requireMetric, tileSeries } from "./metrics.ts";
 
 /**
@@ -87,11 +88,54 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
       `select id, title, uri, space_id, meta, updated_at, instr(text, '\`\`\`chart') > 0 charts from sources
        where kind = 'work' and deleted_at is null and ${filter.sql} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (uri like 'work/数据/%' or uri like 'work/观测/%' or instr(text, '\`\`\`chart') > 0) order by updated_at desc limit 300`, ...filter.params, ...(allowed ? [JSON.stringify(allowed)] : []),
     );
+    // Data definitions (one per object, data/definitions.ts): which system, last confirmed, how often cited.
+    const defs = new Map(listDefinitions(app, allowed ?? null).map((d) => [d.id, d]));
     return rows.map((r) => {
       const path = r.uri.replace(/^work\//, "");
-      const kind = /数据源目录/.test(path) ? "catalog" : /^观测\//.test(path) ? "plan" : /^数据\/报表\//.test(path) || r.charts ? "report" : "note";
-      return { id: r.id, title: r.title, path, kind, charts: !!r.charts, spaceId: r.space_id, itemId: json<{ links?: { item?: string } }>(r.meta, {}).links?.item ?? null, updatedAt: r.updated_at };
+      const def = defs.get(r.id);
+      const kind = def ? "definition" : /数据源目录/.test(path) ? "catalog" : /^观测\//.test(path) ? "plan" : /^数据\/报表\//.test(path) || r.charts ? "report" : "note";
+      const meta = json<{ links?: { item?: string }; process?: boolean }>(r.meta, {});
+      return {
+        id: r.id, title: def?.object ?? r.title, path, kind, charts: !!r.charts, spaceId: r.space_id, itemId: meta.links?.item ?? null, updatedAt: r.updated_at, process: !!meta.process,
+        ...(def ? { system: def.system || "其他", lastConfirmed: def.lastConfirmed, uses: def.uses } : {}),
+      };
     }).filter((f) => !under || (f.itemId !== null && under.has(f.itemId)));
+  });
+
+  // Work files filed once as results or process records (sources/work.ts): what it would do, do it, put it back.
+  server.get("/api/work-files/records", async () => (await import("../sources/work.ts")).fileWorkRecords(app));
+  server.post("/api/work-files/records", async (req) => {
+    const b = z.object({ action: z.enum(["apply", "undo"]) }).parse(req.body ?? {});
+    const work = await import("../sources/work.ts");
+    return b.action === "apply" ? work.fileWorkRecords(app, { apply: true }) : work.undoWorkRecords(app);
+  });
+
+  // What the sweep and settled items nominated to keep (wiki/distill.ts): the owner's to look at, and to
+  // send on (back to writing, into another space) or turn down.
+  server.get("/api/distill/nominations", async (req) => {
+    const q = z.object({ status: z.enum(["pending", "written", "merged", "rejected", "owner"]).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query ?? {});
+    const { backfillProgress } = await import("../wiki/distill.ts");
+    const rows = all(app.db, `select * from distill_nominations ${q.status ? "where status = ?" : ""} order by updated_at desc limit ?`, ...(q.status ? [q.status] : []), q.limit ?? 100);
+    return { nominations: rows, backfill: backfillProgress(app) };
+  });
+  // What was there before nominating existed (old lookups, judged tasks, work files): what it comes to, and the owner's go.
+  server.get("/api/distill/backlog", async () => (await import("../wiki/distill.ts")).backlogEstimate(app));
+  server.post("/api/distill/backlog", async (req) => {
+    const { BACKLOG_PARTS, startBacklog, backlogEstimate } = await import("../wiki/distill.ts");
+    const b = z.object({ start: z.array(z.enum(BACKLOG_PARTS)).min(1) }).parse(req.body ?? {});
+    startBacklog(app, b.start);
+    return backlogEstimate(app);
+  });
+  server.post("/api/distill/nominations/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = z.object({ status: z.enum(["pending", "rejected"]), space: z.string().min(1).optional(), note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    const n = one<{ status: string; space_id: string }>(app.db, "select status, space_id from distill_nominations where id = ?", id);
+    if (!n) throw new HttpError(404, "没有这条提名");
+    if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
+    if (b.space && !one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
+    tx(app.db, () => all(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ? returning id",
+      b.status, b.space ?? n.space_id, b.note ?? (b.status === "pending" ? "本人让写" : "本人否了"), new Date().toISOString(), id));
+    return one(app.db, "select * from distill_nominations where id = ?", id);
   });
 
   server.get("/api/metrics/:id", async (req) => {

@@ -1,6 +1,7 @@
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
+import "./wiki/distill.ts";
 import "./evals/run.ts";
 import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./agents/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./agents/runs.ts";

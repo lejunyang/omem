@@ -798,6 +798,8 @@ function settleWorkRound(app: App, r: Run) {
 /** A Wiki page's writing ended: its generation retries what was not written, or reports (wiki/verify.ts). */
 function settleWikiWrite(app: App, r: Run) {
   if (r.kind !== "wiki-write" && r.kind !== "wiki-resolve") return;
+  // A page written for nominations of what to keep: they now point at it (wiki/distill.ts).
+  if (Array.isArray(r.input.distill)) import("../wiki/distill.ts").then(({ settleWriteRun }) => settleWriteRun(app, getRun(app, r.id))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
   import("../wiki/verify.ts")
     .then(({ settleWikiRun }) => settleWikiRun(app, getRun(app, r.id)))
     .catch((e) => console.warn(`[omem] Wiki 生成收尾失败：${(e as Error).message}`));

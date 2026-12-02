@@ -12,10 +12,12 @@ export const ITEM_ROLE = "item-follow" as const;
 
 export type ItemRoleTools = { denyTools: string[]; addTools?: string[]; requiredTools?: string[] };
 
-export function itemRoleTools(kind: string, input: { situationTeaching?: unknown } = {}): ItemRoleTools {
+export function itemRoleTools(kind: string, input: { situationTeaching?: unknown; checks?: unknown } = {}): ItemRoleTools {
   if (kind === "item-follow") return { denyTools: ["settle_items", "list_items"] };
   // 从这件事学习: a proposal from a finished item, nothing to settle.
   if (typeof input.situationTeaching === "string") return { denyTools: ["note_item_change", "req_read", "settle_items"], addTools: ["propose_situation"], requiredTools: ["propose_situation"] };
+  // Settling: what a finished item leaves worth keeping is nominated for the Wiki writers (wiki/distill.ts).
+  if (Array.isArray(input.checks)) return { denyTools: ["note_item_change", "req_read"], requiredTools: ["settle_items"], addTools: ["nominate_distill"] };
   return { denyTools: ["note_item_change", "req_read"], requiredTools: ["settle_items"] };
 }
 
