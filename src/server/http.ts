@@ -3014,8 +3014,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const v = one<{ id: string; run_id: string | null; conversation_id: string | null; user_id: string; title: string; components: string; created_at: string }>(app.db, "select * from ui_views where id = ?", id);
     if (v) {
-      // A view only shows: the owner sees one drawn for a member (as with their runs); an ask stays theirs to answer.
-      if (v.user_id !== who(req) && who(req) !== OWNER) throw new HttpError(404, "没有这个内容");
+      // A view only shows: whoever may read the run it came from sees it too (the owner, a member who
+      // asked in the group the card went to); an ask stays theirs to answer.
+      const me = who(req);
+      if (v.user_id !== me && me !== OWNER && !(v.run_id && canReadRun(app, me, v.run_id)))
+        throw new HttpError(404, "看不了这组内容：它属于别人的对话，你没有查看那次对话的权限。需要的话请发起对话的人转给你。");
       return { type: "view", view: { id: v.id, runId: v.run_id, conversationId: v.conversation_id, title: v.title, components: JSON.parse(v.components), createdAt: v.created_at } };
     }
     const { getAsk, draftOf } = await import("../agents/asks.ts");

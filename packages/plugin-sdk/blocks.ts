@@ -41,7 +41,7 @@ export type ViewComponent =
   | { type: "fields"; items: { label: string; value: string }[] }
   /** Detail behind a title, closed unless `open`. */
   | { type: "fold"; title: string; text: string; open?: boolean }
-  /** A picture by its https address; `caption` under it. */
+  /** A picture by its https address, or a file omem stored for it (`/api/files/…`); `caption` under it. */
   | { type: "image"; url: string; alt?: string; caption?: string }
   /** An interactive page (`ui_page`): drawn by omem's own pages only; elsewhere a line that says where to open it. */
   | { type: "page"; id: string; version?: number; height?: number; title?: string };
@@ -242,13 +242,26 @@ function component(doc: Document, c: ViewComponent, opts: RenderOptions, owner: 
     }
     case "image":
       return h(doc, "figure", { class: "ob-figure" },
-        safeUrl(c.url) ? h(doc, "img", { src: c.url, alt: c.alt ?? c.caption ?? "", loading: "lazy", referrerpolicy: "no-referrer" }) : h(doc, "p", { class: "ob-muted" }, "（图片地址不可用）"),
+        localOnly(c.url) ? h(doc, "p", { class: "ob-muted" }, "（图片地址只有生成它的那台机器能打开）")
+          : safeUrl(c.url) || storedFile(c.url) ? h(doc, "img", { src: c.url, alt: c.alt ?? c.caption ?? "", loading: "lazy", referrerpolicy: "no-referrer" })
+          : h(doc, "p", { class: "ob-muted" }, "（图片地址不可用）"),
         c.caption ? h(doc, "figcaption", { class: "ob-muted" }, c.caption) : null);
   }
 }
 
 /** Only web addresses open from a block: an agent's text never becomes a `javascript:` link. */
 const safeUrl = (url: string | undefined) => !!url && /^https?:\/\//i.test(url);
+/** A picture the host stored for a view (an agent's file handed in by `path`), served by omem itself. */
+const storedFile = (url: string | undefined) => !!url && /^\/api\/files\/[a-f0-9]{16}\.[a-z0-9]+$/.test(url);
+/** This machine's own addresses (a server an agent started in its sandbox): nobody else can open them. */
+const localOnly = (url: string | undefined) => {
+  if (!url || !safeUrl(url)) return false;
+  try {
+    return /^(localhost|.*\.localhost|0\.0\.0\.0|127\.\d+\.\d+\.\d+|\[::1?\])$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
 /** Badge colours of omem's tokens by tone (web/src/styles.css `.badge`). */
 const BADGE: Record<Tone, string> = { info: "accent", success: "ok", warning: "warn", danger: "danger", neutral: "" };
 
