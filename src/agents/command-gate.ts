@@ -22,9 +22,9 @@ import type { App } from "../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC, HttpError, now, truncate, webLink } from "../core/util.ts";
-import { activeUser, findUser, listUsers, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, listUsers, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { audit } from "../auth/permissions.ts";
-import { addRunEvent } from "./runs.ts";
+import { addRunEvent, getRun } from "./runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, markAskSent, registerAskHandler, type Ask } from "./asks.ts";
 import type { ToolContext } from "./tools.ts";
 import { buildCard, cardText, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../channels/lark-send.ts";
@@ -661,11 +661,14 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   // fallback on (credentials.ownerFallback), a call that only reads runs without asking, as a member's does.
   const guest = op.kind === "command" && !egress ? guestCredential(ctx, op.executable, op.argv) : undefined;
   const guestRead = !!guest && await guestReadOnly(app, guest, op.kind === "command" ? op.argv ?? [] : [], ctx.runId);
+  // The owner said in this conversation that the turn may use their login (front-desk.ts useOwnerLogin).
+  // Read once per call: a command already waiting on its card is released by that card instead.
+  const ownerSaid = !!guest && !!ctx.runId && !!getRun(app, ctx.runId).output.ownerLogin;
   const forGuest = (d: PolicyDecision): PolicyDecision => {
     if (!guest || d.action === "deny") return d;
     if (d.rule && d.action === "approve")
       return d.rule.approval?.approver === "caller" ? { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner" } } } : d;
-    if (guestRead && guestReadsAllowed(app)) return d;
+    if (ownerSaid || guestRead && guestReadsAllowed(app)) return d;
     return { action: "approve", rule: { id: `guest/${guest.method.kind}/${guest.command.name}`, enabled: true, revision: 1,
       match: { kind: "command", executable: guest.command.name }, action: "approve", title: `替不是 omem 用户的同事运行 ${guest.command.name}`, approval: { approver: "owner" } } };
   };
@@ -682,11 +685,13 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   if (policy?.approval?.approver === "caller" && (ctx.role === "guest" || ctx.commandHomeUser === null))
     return { decision: "deny", message: "访客运行没有调用者审批权限" };
   auditOperation(app, op, who, policy, decision.action, "策略判定");
-  if (guest && guestRead && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
+  if (guest && (guestRead || ownerSaid) && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
     const asker = ctx.runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", ctx.runId)?.name : undefined;
-    const detail = { runId: ctx.runId, holder: OWNER, command: guest.command.name, argsHash: digest(op.argv), reason: "替不是 omem 用户的同事运行只读命令，用本人的登录" };
+    const what = guestRead ? "只读命令" : "命令";
+    const detail = { runId: ctx.runId, holder: OWNER, command: guest.command.name, argsHash: digest(op.argv),
+      reason: `替不是 omem 用户的同事运行${what}，用本人的登录${guestRead ? "" : "（本人在会话里说了这一轮用自己的登录）"}` };
     audit(app, OWNER, "credentials.command", guest.method.kind, { ...detail, asker: asker ?? null });
-    if (ctx.runId) addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行只读命令 ${guest.command.name}，用的是${userName(app, OWNER)}的${guest.method.name}。` });
+    if (ctx.runId) addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行${what} ${guest.command.name}，用的是${nameForOthers(app, OWNER)}的${guest.method.name}。` });
   }
   if (decision.action === "deny") return { decision: "deny", message: `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
   if (!policy || decision.action !== "approve") return { decision: "allow" };
@@ -755,6 +760,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       notify(app, { title: `运行提名 ${approver.name} 审批命令`, body: truncate(commandLine(command, args), 300), link: runId ? `#/runs/${runId}` : "#/", urgency: "silent" });
     }
   } else approverName = (safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)?.context) as GateContext).approverName;
+  // What the agent reads may end up in an answer to other people: the owner by name there.
+  const told = approverName === "本人" ? nameForOthers(app, OWNER) : approverName;
   const current = getAsk(app, ask.id);
   const answered = current.status === "pending" ? await waitDecision(ask.id, rule.waitSeconds * 1000, egress?.signal) : current;
   if (answered?.status === "answered" && answered.approved) {
@@ -773,11 +780,11 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     return { decision: "deny", message: "出网审批超时，请求已拒绝" };
   }
   if (answered?.status === "answered" && !answered.approved) {
-    return { decision: "deny", message: `${approverName} 拒绝了这${op.kind === "http" ? "个请求" : "条命令"}${answered.answer ? `，理由：${answered.answer}` : ""}。不要改用其他路径或方式绕过；按理由调整做法，或告诉本人。` };
+    return { decision: "deny", message: `${told} 拒绝了这${op.kind === "http" ? "个请求" : "条命令"}${answered.answer ? `，理由：${answered.answer}` : ""}。不要改用其他路径或方式绕过；按理由调整做法，或把情况告诉提问的人。` };
   }
   record(app, runId, actor, "command.pending", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approverName, result: `${rule.waitSeconds} 秒内没有批准，先返回`, rule: index, askId: ask.id });
-  if (op.kind === "http") return { decision: "pending", askId: ask.id, message: `这个请求（${command}）需要 ${approverName} 批准，审批卡片已发出；这次没有发出去。批准后原样重做这一步，不要换别的页面、接口或方式绕过。` };
-  return { decision: "pending", askId: ask.id, message: `这条命令需要 ${approverName} 批准，审批卡片已发出；批准后会唤醒你，届时原样重新执行这条命令。不要改用其他路径或方式绕过。` };
+  if (op.kind === "http") return { decision: "pending", askId: ask.id, message: `这个请求（${command}）需要 ${told} 批准，审批卡片已发出；这次没有发出去。批准后原样重做这一步，不要换别的页面、接口或方式绕过。` };
+  return { decision: "pending", askId: ask.id, message: `这条命令需要 ${told} 批准，审批卡片已发出；批准后会唤醒你，届时原样重新执行这条命令。不要改用其他路径或方式绕过。` };
 }
 
 /** Reserve a one-shot for this prompt or consume it at the final check. */
@@ -1101,6 +1108,23 @@ registerAskHandler("command-gate", async (app, ask, context) => {
     if (answer.choice === 1 && !one(app.db, "select 1 from runs where id=? and status='running'", ask.runId)) throw new Error("运行已结束");
   }
 });
+
+/**
+ * The owner told the conversation that this turn may use their login: the cards it is waiting on for calls made
+ * for a colleague are approved as the owner, for the rest of the run where the card offers that. Cards for
+ * calls a rule or the plugin holds (writes) stay.
+ */
+export async function releaseGuestCards(app: App, runId: string) {
+  const { answerAsk } = await import("./asks.ts");
+  const waiting = all<{ id: string; context: string }>(app.db, `select id, context from asks where status='pending' and run_id=?
+    and json_extract(context,'$.handler')='command-gate' and json_extract(context,'$.ruleId') like 'guest/%'`, runId);
+  let released = 0;
+  for (const row of waiting) {
+    const c = safeJson(row.context) as GateContext;
+    await answerAsk(app, row.id, { approved: true, by: OWNER, choice: c.runChoice ? 1 : 0 }).then(() => { released++; }, () => { /* Expired or answered meanwhile. */ });
+  }
+  return released;
+}
 
 /** Who can be picked as an approver on the settings page. */
 export function approverChoices(app: App) {

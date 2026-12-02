@@ -282,7 +282,7 @@ describe("front desk during a live ask", async () => {
       addRunEvent(app, id, "tool", { id: "omem-secret", title: "私有工具标题", status: "in_progress" });
       addRunEvent(app, id, "text", { text: "私有草稿" });
       addMessage(app, work.thread.id, "assistant", "已经公开的一步", null, { interim: true, runId: id });
-      for (const [script, answer] of [["read", "拒绝"], ["work", "拒绝"], ["stop", "只有这轮的发起人或本人"]]) {
+      for (const [script, answer] of [["read", "拒绝"], ["work", "拒绝"], ["stop", "只有这轮的发起人或主人"]]) {
         const follow = await byMember(`小王问进展 @front-${script}`);
         const done = await waitForRun(app, follow.runId!);
         expect(done).toMatchObject({ kind: "front", lane: `front:${work.thread.id}`, status: "done" });
@@ -298,7 +298,7 @@ describe("front desk during a live ask", async () => {
       expect(await answerFromChannel(app, { ...channel("public"), spaceId: space.id, text: "小王又问进展 @front-fail", userId: member.id })).toBeNull();
       expect(frontReplies(work.thread.id).some(m => /请再问一次/.test(m.text) || m.replyTo.includes(asked.messageId!))).toBe(false);
       const slashStop = await receive(app, { ...channel("public"), text: "/stop", userId: member.id });
-      expect(slashStop.reply).toContain("只有这轮的发起人或本人");
+      expect(slashStop.reply).toContain("只有这轮的发起人或主人");
       const joined = await first("发起人继续补充");
       expect(getRun(app, joined.runId!).kind).toBe("ask");
       expect((await waitForRun(app, joined.runId!)).output.steeredInto).toBe(id);
@@ -365,12 +365,31 @@ describe("front desk during a live ask", async () => {
     try {
       const r = await receive(app, { ...channel("asker"), asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague", text: "问眼下进展 @front-stop" });
       const done = await waitForRun(app, r.runId!);
-      expect(done).toMatchObject({ kind: "front", output: { answer: expect.stringContaining("只有这轮的发起人或本人") } });
+      expect(done).toMatchObject({ kind: "front", output: { answer: expect.stringContaining("只有这轮的发起人或主人") } });
       const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
       expect(called.tools).toContain("start_separate");
+      expect(called.tools).not.toContain("use_owner_login");
       for (const privateTool of ["list_runs", "read_run", "work_status", "recall", "read_conversation"]) expect(called.tools).not.toContain(privateTool);
       expect(getRun(app, work.id).status).toBe("running");
     } finally { work.unlock(); await waitForRun(app, work.id); }
+  });
+
+  it("lends the owner's login to a colleague's turn on the owner's own message, and offers the tool to nobody else", async () => {
+    const colleague = { asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague" };
+    const first = await receive(app, { ...channel("lend"), ...colleague, text: "查清项目 A 的退款差异 @hold lend" });
+    await ready("lend");
+    age(first.runId!);
+    const lastCall = () => JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!) as { name: string; answer: string; tools: string[] };
+    try {
+      const theirs = await receive(app, { ...channel("lend"), ...colleague, text: "用他的权限查吧 @front-login" });
+      await waitForRun(app, theirs.runId!);
+      expect(lastCall().tools).not.toContain("use_owner_login");
+      expect(getRun(app, first.runId!).output.ownerLogin).toBeUndefined();
+      const mine = await receive(app, { ...channel("lend"), text: "换我的权限，别一条条申请了 @front-login" });
+      expect((await waitForRun(app, mine.runId!)).output.answer).toContain("已放行");
+      expect(lastCall()).toMatchObject({ name: "use_owner_login", tools: expect.arrayContaining(["use_owner_login"]) });
+      expect(getRun(app, first.runId!).output.ownerLogin).toMatchObject({ frontRunId: mine.runId });
+    } finally { release("lend"); await waitForRun(app, first.runId!); }
   });
 
   it("uses the global setting unless there is a personal override, editable only as oneself", async () => {
@@ -575,7 +594,7 @@ describe("front desk during a live ask", async () => {
     try {
       const denied = await receive(app, { ...inb, text: "停规则 @front-stop", userId: member.id });
       const deniedResult = await waitForRun(app, denied.runId!);
-      expect(deniedResult.output.answer).toContain("只有本人可以停止规则");
+      expect(deniedResult.output.answer).toContain("只有主人可以停止规则");
       expect(controller.signal.aborted).toBe(false);
       const memberPrompt = prompts().findLast(p => p.includes(`msg:${denied.messageId}`))!;
       expect(memberPrompt).toContain("群里公开的差异");
