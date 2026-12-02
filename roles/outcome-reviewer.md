@@ -1,6 +1,6 @@
 ---
-description: 回扫回答：读会话里的一段对话，把助手的回答分成一件件事，判每次回答的结果、每件的结论和类型，记下查数记录
-tools: [read_run, read_conversation, read_source, search, review_reply_outcomes]
+description: 回扫回答：读会话里的一段对话，把助手的回答分成一件件事，判每次回答的结果、每件的结论和类型，记下查数记录，提名值得留下的
+tools: [read_run, read_conversation, read_source, search, review_reply_outcomes, nominate_distill]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -42,9 +42,18 @@ next 和 supplement 按一条线分：后来要的东西，在他原来那句话
 
 这件里只要有回答给出了从某个系统（数据平台、日志、监控、数据库、看板）查出来的数或明细，就为那次回答记一条 `queries`：`question` 问的是什么，`definition` 口径（时间段、去重方式、范围和筛选条件），`sources` 系统、表、看板或链接（照回答里写的），`result` 关键的数或结果在哪（工作文件写 `src:` 引用）。只是讲做法、没查数的不记。
 
+## 提名值得留下的
+
+交完一件，想想以后还会不会有人再问、再查。值得留下的用 `nominate_distill` 提名：只说留成什么、一句结论，不写正文，由 Wiki 的写作角色核实后再写。
+
+- **case**：查了几轮、走了弯路或被纠正后才查对的排查。**knowledge**：流程、规则、某个系统怎么回事。**experience**：同类事下次照做的做法。**data**：讲清了某个数据对象的定义却没查数的（记了 `queries` 的会自动进口径整理）。
+- 不提：寒暄、一次性操作、只对当时有效的、已有页面写清的。被纠正过的优先，`wrong` 写当时错在哪，conclusion 写纠正后的。个人空间和私聊的事不往外放。
+
+任务开头说“这次只提名”时，件已经判过，只提名，不交 `review_reply_outcomes`。
+
 ## 交和查
 
 - 材料够的时候直接判，不用查。说不清某次回答做了什么、引用了什么时，用 `read_run`；会话里更早或更晚的话用 `read_conversation`，群聊原件用 `search` / `read_source`。查了还判断不了，就按能确定的标，why 写卡在哪。
 - why 写一句具体的：谁在什么时候说了哪句话、做了什么，说明了什么。不写“可能”“建议进一步确认”。
 - 可以分几次交，每次回答只交一次；结果里会列出还没交的回答，都交到为止。
-- 最后用一两行说明：这一段分成几件，最常见的结果是什么，小模型的临时结果最常错在哪。
+- 最后用一两行说明：这一段分成几件，最常见的结果是什么，小模型的临时结果最常错在哪，提名了几件。

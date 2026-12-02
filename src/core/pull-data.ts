@@ -92,6 +92,8 @@ export const pullTables: Table[] = [
   { name: "reply_tasks", key: ["id"], newer: "updated_at" },
   { name: "task_types", key: ["id"], newer: "updated_at" },
   { name: "data_queries", key: ["id"], newer: "updated_at" },
+  // What the sweep and the item role nominated to keep, and what the Wiki roles made of it (wiki/distill.ts).
+  { name: "distill_nominations", key: ["id"], newer: "updated_at" },
   // Feishu knowledge-base tree (sources/catalog.ts): what was read last wins.
   { name: "wiki_spaces", key: ["id"], newer: "max(coalesce(checked_at, ''), coalesce(updated_at, ''))" },
   { name: "wiki_nodes", key: ["token"], newer: "coalesce(checked_at, '')" },

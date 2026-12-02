@@ -51,6 +51,12 @@ modes: [read-only, default, plan]
 
 做完后用两三行说明改了什么；什么都不需要改就调用 `stay_quiet`（写一句原因）。
 
+## 数据口径
+<!-- when: data -->
+<!-- tools: record_findings -->
+
+这里有人查数。材料讲清了某个事件、表、数据集、看板或指标是什么、怎么算（字段含义、筛选、去重、和相近对象的区别）时，记一条 `kind: definition`，`topic` 写对象的叫法。它会进口径条目的整理，不进事项时间线。只是贴了一次查数结果的不记。
+
 ## 归属待判断的原件
 <!-- tools: classify_source -->
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * The work files behind the metrics (GET /api/metrics/files) as one line of small links — 数据源目录 ·
- * 观测计划 5 · 采集记录 5 · 报表 1 — each opening a drawer that lists them; a report opens in the
- * drawer, its ```chart blocks drawn. `item`: the files of that item and those under it.
+ * 口径条目 12 · 观测计划 5 · 采集记录 5 · 报表 1 — each opening a drawer that lists them; data definitions
+ * grouped by system, with the day each was last confirmed and how often it was cited; a report opens in
+ * the drawer, its ```chart blocks drawn. `item`: the files of that item and those under it.
  * Esc (or the backdrop) closes the report first, then the drawer; the focus goes back to the link.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -27,11 +28,17 @@ async function load() {
 onMounted(load);
 watch(() => props.item, load);
 
-type Kind = "plan" | "note" | "report";
+type Kind = "definition" | "plan" | "note" | "report";
 const catalog = computed(() => (props.item ? null : files.value.find((f) => f.kind === "catalog") ?? null));
 const of = (k: Kind) => files.value.filter((f) => f.kind === k);
-const KIND: Record<Kind, string> = { plan: "观测计划", note: "采集记录", report: "报表" };
-const links = computed(() => (["plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
+const KIND: Record<Kind, string> = { definition: "口径条目", plan: "观测计划", note: "采集记录", report: "报表" };
+const links = computed(() => (["definition", "plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
+/** Data definitions by system, systems by name, entries by name. */
+const bySystem = computed(() => {
+  const groups = new Map<string, DataFile[]>();
+  for (const f of of("definition")) groups.set(f.system || "其他", [...(groups.get(f.system || "其他") ?? []), f]);
+  return [...groups].sort((a, b) => a[0].localeCompare(b[0], "zh")).map(([system, list]) => ({ system, list: list.sort((a, b) => a.title.localeCompare(b.title, "zh")) }));
+});
 const day = (iso: string) => fmt(iso, { month: "numeric", day: "numeric" });
 
 const open = ref<Kind | null>(null);
@@ -97,6 +104,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
             <Skeleton v-if="reportText === null" variant="text" :rows="6" />
             <Markdown v-else class="prose" :source="reportText" :space="report.spaceId" />
           </template>
+          <template v-else-if="open === 'definition'">
+            <section v-for="g in bySystem" :key="g.system" class="group">
+              <h3>{{ g.system }} <span class="n">{{ g.list.length }}</span></h3>
+              <ul class="list">
+                <li v-for="f in g.list" :key="f.id">
+                  <a class="name" :href="`#/sources/${f.id}`" @click="close">{{ f.title }}</a>
+                  <span class="muted small path" :title="f.path">{{ f.path }}</span>
+                  <span class="muted small meta">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.uses"> · 引用 {{ f.uses }} 次</template></span>
+                </li>
+              </ul>
+            </section>
+          </template>
           <ul v-else class="list">
             <li v-for="f in of(open)" :key="f.id">
               <button v-if="open === 'report'" type="button" class="name link" @click="openReport(f)">{{ f.title }}</button>
@@ -135,5 +154,7 @@ header .btn { gap: 4px; }
 .list a.name { text-decoration: none; }
 .list .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .list .path { grid-column: 1; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list time { grid-column: 2; grid-row: 1; }
+.list time, .list .meta { grid-column: 2; grid-row: 1; white-space: nowrap; }
+.group { display: grid; gap: 4px; min-width: 0; }
+.group h3 { margin: 0; font-size: 13px; font-weight: 650; color: var(--ink-2); }
 </style>
