@@ -38,7 +38,7 @@ describe("an agent that ends its turn as cancelled by itself", async () => {
     const { t, r } = turn();
     await vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%改了一半%'").get(r.id)).toBeTruthy(), { timeout: 30_000 });
     stopWorker();
-    await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS * 2));
+    await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS + 3000));
     expect(getRun(app, r.id).status).toBe("running");
     expect(threadMessages(app, t.id).filter((m) => m.role === "assistant")).toHaveLength(0);
   }, 60_000);

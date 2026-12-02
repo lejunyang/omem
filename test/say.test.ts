@@ -219,13 +219,14 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
   }
 }, 25_000);
 
-it("answers a Feishu message on the card the turn spoke on: one message for the whole turn", async () => {
+it.each([["answers a Feishu message on the card the turn spoke on: one message for the whole turn", false],
+  ["posts a failure as a reply of its own and closes the card the turn spoke on", true]] as const)("%s", async (_name, fails) => {
   const home = mkdtempSync(join(tmpdir(), "omem-say-card-"));
   const text = "规则核对完了，接下来核对记录。";
   writeFileSync(join(home, "config.json"), JSON.stringify({
     lark: { ownerOpenId: "ou_owner", appId: "cli_bot" },
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{ id: "fake", transport: "acp", command: process.execPath,
-      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_SAY: text } }] },
+      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_SAY: text, FAKE_FRONT_GATE: home } }] },
     sessions: { mergeMs: 0, contentWaitMs: 0 },
   }));
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
@@ -248,13 +249,26 @@ it("answers a Feishu message on the card the turn spoke on: one message for the 
     const bot = await setupLarkBot(app, "main", client(""));
     await bot.message({
       sender: { sender_type: "user", sender_id: { open_id: "ou_owner" } },
-      message: { message_id: "om_ask", chat_id: "oc_dm", chat_type: "p2p", message_type: "text", create_time: String(Date.now()), content: JSON.stringify({ text: "核对退款规则" }), mentions: [] },
+      message: { message_id: "om_ask", chat_id: "oc_dm", chat_type: "p2p", message_type: "text", create_time: String(Date.now()), content: JSON.stringify({ text: fails ? "核对退款规则 @ask-fail" : "核对退款规则" }), mentions: [] },
     });
     await bot.settled();
-    expect(replies).toHaveLength(1);
     expect(replies[0].to).toBe("om_ask");
     expect(replies[0].content).toContain("规则核对完了");
     expect(replies[0].content).toContain("处理中");
+    if (fails) {
+      // The card keeps what was said and stops saying it is under way; the notice is a new reply to the question.
+      const closed = patches.at(-1)!;
+      expect(closed.id).toBe("om_reply_1");
+      expect(closed.content).toContain("规则核对完了");
+      expect(closed.content).toContain("没做完");
+      expect(closed.content).not.toContain("处理中");
+      expect(replies).toHaveLength(2);
+      expect(replies[1].to).toBe("om_ask");
+      expect(replies[1].content).toContain("假工作轮失败");
+      expect(getRun(app, one<{ id: string }>(app.db, "select id from runs where kind = 'ask'")!.id).output.larkTurnCard).toBeNull();
+      return;
+    }
+    expect(replies).toHaveLength(1);
     const answer = patches.at(-1)!;
     expect(answer.id).toBe("om_reply_1");
     expect(answer.content).toContain("核对退款规则");

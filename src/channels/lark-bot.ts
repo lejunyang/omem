@@ -78,6 +78,22 @@ const sdkLogger = {
   trace: () => {},
 };
 
+/**
+ * A turn that failed or was stopped has no answer to put on the card it spoke on: the card stops
+ * saying "处理中" and keeps what was said, and the notice goes out as a message people are told about.
+ */
+async function endTurnCard(app: App, runId: string, chatId: string) {
+  const card = turnCard(app, runId);
+  if (!card) return;
+  setTurnCard(app, runId, null);
+  const said = all<{ text: string; created_at: string }>(app.db, `select text, created_at from messages
+    where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') = 1 and json_extract(meta, '$.runId') = ?
+    order by created_at, rowid`, getRun(app, runId).lane, runId);
+  if (!said.length) return;
+  const lines = await Promise.all(said.map(async (m) => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, { runId, chatId }) })));
+  await updateLarkCard(card, sayCard(lines, app.config.timezone, true)).catch(() => {});
+}
+
 function answerNote(app: App, runId: string | null) {
   if (!runId) return undefined;
   const r = getRun(app, runId);
@@ -585,6 +601,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
     // The turn's own answer (it answers its messages; a failure notice or a note on the way is not
     // one) takes the place of the card it spoke on.
+    if (runId && meta.failed === true) await endTurnCard(app, runId, chatId);
     const spoken = runId && meta.failed !== true && Array.isArray(meta.replyTo) ? turnCard(app, runId) : null;
     if (spoken && runId) {
       setTurnCard(app, runId, null);
@@ -1033,6 +1050,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // Read the recorded AI after completion so fallbacks show the backend that answered.
       const note = answerNote(app, runId);
       // What it said on the way sits on a card: the answer replaces that card, nothing else is posted.
+      // A failure or a stop is not the turn's answer: it goes out as a reply of its own.
+      if (!p && runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, m.chatId);
       const spoken = !p && runId ? turnCard(app, runId) : null;
       if (spoken && runId) setTurnCard(app, runId, null);
       const sentId = p ? (await p.finish(shown, note), p.messageId)

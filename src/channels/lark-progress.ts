@@ -23,15 +23,16 @@ export function setTurnCard(app: App, runId: string, messageId: string | null) {
 }
 
 /** What a turn said so far, oldest first; when it outgrows one card the oldest lines go. */
-export function sayCard(lines: { at: string; markdown: string }[], timeZone?: string) {
+export function sayCard(lines: { at: string; markdown: string }[], timeZone?: string, ended = false) {
   const clock = (at: string) => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
   const shown = lines.map((l) => `**${clock(l.at)}** ${l.markdown.trim()}`);
   let dropped = 0;
   while (shown.length > 1 && shown.reduce((n, t) => n + t.length, 0) > CARD_TEXT_MAX) { shown.shift(); dropped++; }
-  return buildCard({ title: "处理中", color: "wathet", blocks: [
+  // A turn that ended without its own answer keeps what it said; the notice about it is a message of its own.
+  return buildCard({ title: ended ? "没做完" : "处理中", color: ended ? "grey" : "wathet", blocks: [
     ...(dropped ? [{ note: `更早的 ${dropped} 条已省略` }] : []),
     ...shown.map((markdown) => ({ markdown: markdown.slice(0, CARD_TEXT_MAX) })),
-    { note: "还在处理，做完后这里换成最终回答" },
+    { note: ended ? "这一轮没做完，说明见下面的回复" : "还在处理，做完后这里换成最终回答" },
   ] });
 }
 
