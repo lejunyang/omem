@@ -782,6 +782,10 @@ export function prepareRun(
       const dir = canonical(cwd);
       workspace = { ...(workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] }), privateTmp: tmp.path };
     }
+    // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
+    // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own
+    // scratch (TMPDIR) below it, hidden from both.
+    commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
   }
   const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
   if (tmp) {

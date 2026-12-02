@@ -41,6 +41,17 @@ it("认出夹在一行文字里的 JSON，present 只要字段有值就命中", 
   expect(classifyFailure(worded, '{"error":{"message":"账号 a 缺少调用权限，服务 demo.svc"}}')).toEqual({ reason: "denied", applyUrl: null });
   expect(classifyFailure(worded, '{"error":{"message":"超时"}}').reason).toBe("failed");
   expect(classifyFailure(worded, '{"error":{"message":{"text":"缺少调用权限"}}}').reason).toBe("failed");
+  // A refusal the plugin did not declare, in the error's own message: recognized when the command failed.
+  const bare = { name, outcomes: { denied: [{ json: "$.code", equals: "DENIED" }] } };
+  const refusal = '{"status":"error","data":null,"error":{"message":"Sample API error: Permission Denied","code":-1}}';
+  expect(classifyFailure(bare, refusal, true)).toEqual({ reason: "denied", applyUrl: null });
+  expect(classifyFailure(bare, refusal).reason).toBe("failed");
+  expect(classifyFailure(bare, '{"success":false,"message":"无访问权限：项目 A"}', true).reason).toBe("denied");
+  expect(classifyFailure(bare, '{"error":"access denied for role x"}', true).reason).toBe("denied");
+  // Not a refusal: data that holds the words, a message beside no failure, a missing login.
+  expect(classifyFailure(bare, '{"logs":[{"message":"open /x: permission denied"}]}', true).reason).toBe("failed");
+  expect(classifyFailure(bare, '{"message":"permission denied 的处理办法"}', true).reason).toBe("failed");
+  expect(classifyFailure(bare, '{"error":{"message":"Unauthorized: token expired"}}', true).reason).toBe("failed");
   // A whole JSON line still wins over text that wraps another object.
   expect(classifyFailure(command, 'note {"status":403}\n{"code":"OLD"}').reason).toBe("expired");
 });

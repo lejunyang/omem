@@ -1,7 +1,7 @@
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { keyedModelEnv } from "../core/config.ts";
 import { packageVersion } from "../core/version.ts";
-import { ClientSideConnection, ndJsonStream, type McpServer, type SessionConfigOption } from "@agentclientprotocol/sdk";
+import { ClientSideConnection, ndJsonStream, type McpServer, type RequestPermissionRequest, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
@@ -272,6 +272,18 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // The active prompt registers queue handling here so sessionUpdate can switch watchdogs.
   let promptQueue: { enter: (position?: number, message?: string) => void; exit: () => void } | null = null;
   const tools = new Map<string, { title: string; kind?: string; status?: string; startedAt?: number }>();
+  // What each tool call said it touches, for a permission request that names the call by id only (withKnownCall).
+  const callShapes = new Map<string, Partial<RequestPermissionRequest["toolCall"]>>();
+  const rememberShape = (u: RequestPermissionRequest["toolCall"]) => {
+    const prev = callShapes.get(u.toolCallId) ?? {};
+    const next = { ...prev, ...(u.kind ? { kind: u.kind } : {}), ...(u.title ? { title: u.title } : {}),
+      ...(u.locations?.length ? { locations: u.locations } : {}), ...(u.content?.length ? { content: u.content } : {}), ...(u.rawInput != null ? { rawInput: u.rawInput } : {}) };
+    if (!next.locations && !next.content && next.rawInput === undefined) return;
+    callShapes.delete(u.toolCallId);
+    callShapes.set(u.toolCallId, next);
+    // Calls that never report an end are forgotten oldest first.
+    if (callShapes.size > 200) callShapes.delete(callShapes.keys().next().value!);
+  };
   const output = new WritableStream<Uint8Array>({
     write: (chunk) => new Promise((resolve, reject) => child.stdin.write(chunk, (e) => (e ? reject(e) : resolve()))),
   });
@@ -316,7 +328,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     () => ({
       async requestPermission(request) {
         touch();
-        const { acpPermission } = await import("./acp-permission.ts");
+        const { acpPermission, withKnownCall } = await import("./acp-permission.ts");
+        request = { ...request, toolCall: withKnownCall(request.toolCall, callShapes.get(request.toolCall.toolCallId)) };
         const { optionId, message } = await acpPermission(request, {
           app: opts.app, token: opts.mcp?.token, runId: opts.runId, backend: profile.id, cwd: opts.cwd,
           guardedDir: guardedToken ? env.OMEM_COMMAND_GATE : undefined,
@@ -394,6 +407,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             cutSegment(segments, update.title);
             const t = { title: update.title, kind: update.kind ?? undefined, status: update.status ?? "pending", startedAt: Date.now() };
             tools.set(update.toolCallId, t);
+            rememberShape(update);
             emit({ type: "tool", id: update.toolCallId, title: t.title, kind: t.kind, status: t.status, input: update.rawInput });
             break;
           }
@@ -401,6 +415,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const prev = tools.get(update.toolCallId) ?? { title: update.title ?? "tool" };
             const t = { ...prev, title: update.title ?? prev.title, status: update.status ?? prev.status };
             tools.set(update.toolCallId, t);
+            if (update.status === "completed" || update.status === "failed") callShapes.delete(update.toolCallId);
+            else rememberShape(update);
             // How long the call took (diag reports the p90; slow omem tools show up there).
             const { startedAt, ...shown } = t;
             if (update.status === "completed" || update.status === "failed") {

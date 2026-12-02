@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -75,9 +75,16 @@ if (process.env.REQUESTER_ONLY) {
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied"))) {
     console.error(JSON.stringify({code:"DENIED"})); process.exit(7);
   }
+  if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-text"))) {
+    // A refusal the plugin did not declare, in the shape many tools print.
+    console.log(JSON.stringify({status:"error",data:null,error:{message:"Sample API error: Permission Denied",code:-1}})); process.exit(1);
+  }
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-url"))) {
     console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"})); process.exit(7);
   }
+  const argv = process.argv.slice(2);
+  if (argv.includes("--big")) { process.stdout.write("a".repeat(Number(argv[argv.indexOf("--big") + 1])) + "end"); return; }
+  if (argv.includes("--write")) fs.writeFileSync(argv[argv.indexOf("--write") + 1], "written");
   console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), files:fs.readdirSync("."), token:!!process.env.OMEM_TOKEN,
     login:fs.existsSync(login) ? fs.readFileSync(login,"utf8") : null, privateVisible:fs.existsSync(path.join(process.env.HOME, "unshared-fixture", "private")) }));
   process.stderr.write(Buffer.from([0xff,0x0a]));
@@ -113,7 +120,9 @@ it("缺登录且服务确认发起人有权时由出借人执行，垫片保留�
   const out = JSON.parse(result.stdout);
   expect(out).toMatchObject({ args, files: [], token: false });
   expect(existsSync(out.cwd)).toBe(false);
-  expect(result.stderr).toEqual(Buffer.from([0xff, 0x0a]));
+  expect(result.stderr.subarray(0, 2)).toEqual(Buffer.from([0xff, 0x0a]));
+  // Someone else's login runs in a throwaway directory, and the agent is told how to keep what it prints.
+  expect(result.stderr.subarray(2).toString()).toContain("一次性的隔离目录");
   expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), { resource, user: "reader", command: { name, args } });
   expect(knownAccess(app, kind, resource, "owner")?.allowed).toBe(1);
   expect(all(app.db, "select action from audit_events where action in ('credentials.command','credentials.precheck')")).toHaveLength(2);
@@ -579,6 +588,21 @@ it.skipIf(!linuxSandbox)("兜底时先用成员自己的登录；他没权限就
   expect(result.notice).toContain("没有这个资源的权限");
 });
 
+it.skipIf(!linuxSandbox)("插件没声明的拒绝（报错 JSON 的 message 写着 Permission Denied）也认成没权限：只读命令用本人的登录兜底", async () => {
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+  const home = accountHome(app, "reader");
+  mkdirSync(join(home, ".sample"), { recursive: true });
+  writeFileSync(join(home, ".sample", "fixture-denied-text"), "");
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  const result = await gate();
+  expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+  expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
+  expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+  expect(result.notice).toContain("没有这个资源的权限");
+});
+
 it("成员的运行说明里写明这些命令用谁的登录由 omem 决定，主人的运行里不写", async () => {
   const { commandLoginNote } = await import("../src/agents/credential-execution.ts");
   expect(commandLoginNote(app, "owner")).toBe("");
@@ -641,4 +665,58 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   await report(7);
   app.config.credentials.ownerFallback = false;
   expect((await gate(write)).execution).toBeUndefined();
+});
+
+it("交回 Agent 的输出是完整的：超过两万字节照样全给，超过上限时只留末尾并在 stderr 说明", async () => {
+  login = waitingLogin;
+  app.config.credentials.ownerFallback = true;
+  const result = await gate(["show", "--project", "sample", "--big", "300000"]);
+  expect(result.execution?.code, JSON.stringify(result).slice(0, 500)).toBe(0);
+  const stdout = Buffer.from(result.execution.stdout, "base64").toString();
+  expect(stdout).toBe("a".repeat(300000) + "end");
+  const { collect } = await import("../src/agents/credential-execution.ts");
+  const child = spawn(process.execPath, ["-e", 'process.stdout.write("b".repeat(5000) + "tail"); process.stderr.write("warn\\n")']);
+  const { execution, output } = await collect(child, new AbortController().signal, 1000);
+  expect(Buffer.from(execution.stdout, "base64").toString()).toBe("b".repeat(996) + "tail");
+  const stderr = Buffer.from(execution.stderr, "base64").toString();
+  expect(stderr.startsWith("warn\n")).toBe(true);
+  expect(stderr).toContain("前面的部分没有保留；把结果写进文件再读");
+  expect(output).toContain("tail");
+});
+
+it.skipIf(!linuxSandbox)("沙箱运行里用发起人自己的登录代跑：和执行器一样用本轮的 /tmp 和 Agent 所在的目录，命令写出的文件留在那里；兜底用别人的登录时仍在一次性目录", async () => {
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+  const home = accountHome(app, "reader");
+  mkdirSync(join(home, ".sample"), { recursive: true });
+  writeFileSync(join(home, ".sample", "fixture-account"), "sample-reader");
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  const privateTmp = mkdtempSync(join(tmpdir(), "credential-tmp-"));
+  mkdirSync(join(privateTmp, "w1"));
+  writeFileSync(join(privateTmp, "w1", "seen"), "");
+  const { agentProfileSchema } = await import("../src/core/config.ts");
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const boxed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set(),
+    commandSandbox: { profile, workspace: { ro: [], rw: [], privateTmp } } });
+  try {
+    const result = await gate([...args, "--write", "saved.json"], { stream: true, cwd: "/tmp/w1" }, boxed);
+    expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+    expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toMatchObject({ cwd: "/tmp/w1", files: ["saved.json", "seen"], login: "sample-reader" });
+    expect(Buffer.from(result.execution.stderr, "base64").toString()).not.toContain("[omem]");
+    expect(readFileSync(join(privateTmp, "w1", "saved.json"), "utf8")).toBe("written");
+    // A directory the executor does not show: its own scratch, and the agent is told.
+    const elsewhere = await gate(args, { stream: true, cwd: "/data" }, boxed);
+    expect(JSON.parse(Buffer.from(elsewhere.execution.stdout, "base64").toString()).cwd).toBe("/tmp/.omem-executor-tmp");
+    expect(Buffer.from(elsewhere.execution.stderr, "base64").toString()).toContain("隔离目录");
+    // His login has no access: the owner's login answers, in a throwaway directory outside this turn's /tmp.
+    writeFileSync(join(home, ".sample", "fixture-denied"), "");
+    const fallback = await gate([...args, "--write", "owner.json"], { stream: true, cwd: "/tmp/w1" }, boxed);
+    expect(fallback.execution?.code, JSON.stringify(fallback)).toBe(0);
+    const out = JSON.parse(Buffer.from(fallback.execution.stdout, "base64").toString());
+    expect(out).toMatchObject({ login: "sample-owner", files: ["owner.json"] });
+    expect(out.cwd).not.toBe("/tmp/w1");
+    expect(existsSync(join(privateTmp, "w1", "owner.json"))).toBe(false);
+    expect(Buffer.from(fallback.execution.stderr, "base64").toString()).toContain("一次性的隔离目录");
+  } finally { revokeToolToken(boxed); rmSync(privateTmp, { recursive: true, force: true }); }
 });

@@ -303,6 +303,16 @@ describe("command rules", () => {
     const down = await acmectl(["status"], envWith({ OMEM_URL: "http://127.0.0.1:1" }));
     expect(down.code).toBe(GATE_EXIT);
     expect(down.err).toContain("连不上 omem");
+    expect(down.err).not.toContain("不让联网");
+    // A command sandbox without network refuses the connection itself: the agent is told to retry with network.
+    const preload = join(realDir, "no-network.cjs");
+    writeFileSync(preload, `const net = require("node:net");
+net.Socket.prototype.connect = function () { process.nextTick(() => this.destroy(Object.assign(new Error("connect EPERM 127.0.0.1"), { code: "EPERM" }))); return this; };`);
+    const sandboxed = await acmectl(["status"], envWith({ NODE_OPTIONS: `--require ${preload}` }));
+    expect(sandboxed.code).toBe(GATE_EXIT);
+    expect(sandboxed.err).toContain("connect EPERM");
+    expect(sandboxed.err).toContain("申请联网权限");
+    expect(sandboxed.out).not.toContain("REAL");
   });
 
   it("only the owner reads or changes the rules; the general settings route leaves them alone", async () => {

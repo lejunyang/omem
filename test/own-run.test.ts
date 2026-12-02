@@ -253,7 +253,7 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
   for (const path of [cwd, bin, repo, hidden, state]) mkdirSync(path, { recursive: true });
   for (const path of [hidden, state]) writeFileSync(join(path, "private"), "fixture");
   writeFileSync(join(repo, "marker"), "work");
-  writeFileSync(join(bin, "git"), '#!/bin/sh\nif test "$1" = -C; then cd "$2" || exit 2; fi\ntest ! -e /tmp/shared-marker && test -f marker && test ! -e ../hidden/private && test ! -e ../state/private && echo approved >> result\n', { mode: 0o755 });
+  writeFileSync(join(bin, "git"), '#!/bin/sh\nif test "$1" = -C; then cd "$2" || exit 2; fi\ntest -f /tmp/shared-marker && test -f marker && test ! -e ../hidden/private && test ! -e ../state/private && echo approved >> result\n', { mode: 0o755 });
   vi.stubEnv("HOME", home);
   vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   vi.stubEnv("CODEX_HOME", state);
@@ -262,6 +262,7 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
+    // The executor that runs the approved command sees this turn's /tmp, as the agent does.
     const child = launch("/bin/sh", ["-ec", 'touch /tmp/shared-marker; (cd "$1" && git fetch); git -C "$1" fetch', "sh", repo],
       { cwd, ownSandbox: prep.isolation.box, env: prep.mcp.env });
     let err = "";
