@@ -14,7 +14,7 @@ import { contextsOfChat } from "./listen.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
 const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId).some((c) => c.knobs.reply !== "none");
-import { draftMentionReply, replyHow, sendMentionReply } from "./mention-reply.ts";
+import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "./mention-reply.ts";
 
 /**
  * 有人找你 on Feishu (docs/v2/mentions.md; the flow is src/mentions/mentions.ts): which captured
@@ -43,6 +43,8 @@ function looksForOwner(app: App, chat: MentionChat, m: LarkMessage, owner: strin
  */
 export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined, opts: { ahead?: boolean } = {}) {
   if (!app.config.mentions.enabled || !owner) return null;
+  // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
+  if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // A group in a 关注 that may reply has its own handler, which sees these messages already.
   if (repliedByContext(app, chat.id)) return null;
   const picked = messages.filter((m) => looksForOwner(app, chat, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));

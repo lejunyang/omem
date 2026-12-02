@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 有人找你：自己回了就不用点，不发的原因改成下拉，连续没用上先停拟（2026-12-03）
+
+- **自己回了就不用点**：处理结束、发提醒之前再读一次原会话（`reply-learn.ts ownerAnswered`，经 `MentionChannel.ownerSaid`）：本人在对方那条之后已经在那里说过话，草稿作废，样本记 `preempted`，查到的提醒按 `later` 进汇总、不带草稿，没查到就安静结束；帮你回复（`settleMentionLook`）同样处理。卡片发出以后，采集读到本人在这个会话的消息（`queueMention` 入口），`mention-reply.ts settleAnsweredDrafts` 关掉还开着的草稿交互（`handled_by = owner-answered`），卡片改成灰色、标“你已经自己回了”，留本人那句开头，样本记 `dropped / self` 带原话；改不动卡片不另发消息。
+- **不发的原因**：草稿卡改成一个表单（可改的回复、原因下拉、一句哪里不对），提交按钮“发送”“不发”（`lark-send.ts` 表单的 `also`）。原因是不用回、我自己回、结论不对、内容不合适、没有结论、其他，下拉不选算不用回；那句存 `reply_samples.note`。旧卡片的 `drop:<原因>` 照旧，旧值 `verbose` 照旧认。`reason` 里的 `wrong`、`useless` 另有来源：关注试运行（`source='watch'`）。
+- **点了起作用、看得到**：卡片点完写一句“记下了：……”。草稿档下同一类会话（群 / 私聊）连续 5 次没用上（不用回、我自己回、草稿到之前就自己回了），这一类 7 天不拟回复（`reply-ladder.ts` 的 `REST_AFTER`、`REST_DAYS`，kv `reply_rest:*`，审计 `mention-reply.rest`），处理任务写“这次不拟回复”；开始停的卡片带“还是继续拟”（`mention-reply-rest` 交互），设置页那一行也显示并可撤回（`POST /api/mentions/reply-rest/end`，审计 `mention-reply.rest-end`）。结论不对不停拟，这一类之后 30 天的处理任务最前面列最近 3 条（本人那句和实际回的话，`wrongDrafts`）。
+- **分诊材料**：“本人在这个会话里”一天内的带“N 分钟前”，私聊也给；`mention-triage` 写明一小时内在这里说过话的不选 handle。
+- **草稿写法**：`roles/_common.md` 新增“有人找你：替本人拟的回复”（只给有 `reply_to_asker` 的运行）：短、像聊天，不带路径、提交号和各种编号，修不修、排期不替本人说，结论只是推测时不拟；`first-look.md` 同步。
+- **测试**：`test/reply-learn.test.ts`、`test/reply-ladder.test.ts`、`test/lark-mentions.test.ts`（表单回调和旧按钮、卡片等着时本人回了并连续 5 次停拟和撤回、处理结束前本人回了）。
+
 ## 提问被撤回时回答留在原群；show 的图片收本机文件、拒绝本机地址（2026-12-02）
 
 - **撤回不再改发私聊**：成员 @ 机器人后撤回了那条消息，回答引用回复失败（230011），线程发送器把它当成群没了，整条回答改发到本人私聊。现在 `sendLark` 统一处理“只是被回复的消息没了”（`replyTargetGone`）：在原话题里回复另一条还在的消息（根消息优先），不行就直接发到群，开头 @ 提问的人，运行上记“原消息已撤回，改为直接发在群里”。位置由 `lark-bot.ts` 的 `goneReplyPlace` 从 `lark_messages` / `lark_sent` / 会话查。只有群本身进不去（`CHAT_GONE`：230002、机器人被移出、群解散）才改发本人私聊。`openLarkTopic` 和编码进度卡用 `onReplyGone: "fail"` 保留原来的失败。测试 `test/lark-reply-gone.test.ts`、`test/work-home.test.ts`。

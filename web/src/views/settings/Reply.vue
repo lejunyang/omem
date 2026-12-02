@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { get } from "../../api";
-import { state } from "../../store";
+import { get, post } from "../../api";
+import { state, toast } from "../../store";
 import { intIn, useSettings } from "./ctx";
 import DoubaoSendStatus from "../../components/DoubaoSendStatus.vue";
 import HelpText from "../../components/HelpText.vue";
@@ -20,9 +20,28 @@ import { FIRST_TO_EFFECT, firstLookOptions, type FirstLookOptions, type FirstTo 
 const { config, load, saveConfig } = useSettings();
 
 // What became of the drafted replies to people who looked for the owner, and what the owner wrote themselves.
-type ReplyStats = { samples: number; drafts: number; sent: number; edited: number; dropped: number; ownReplies: number; noReply: number; reasons: Record<string, number>; typicalLength: number };
+// `rests`: kinds of chat whose drafts rest for now (the owner kept answering those themselves; src/mentions/reply-ladder.ts).
+type ReplyRest = { since: string; until: string; why: string };
+type ReplyStats = { samples: number; drafts: number; sent: number; edited: number; dropped: number; preempted?: number; ownReplies: number; noReply: number; reasons: Record<string, number>; typicalLength: number; rests?: { group?: ReplyRest; p2p?: ReplyRest } };
 const replyStats = ref<ReplyStats | null>(null);
-const REASON: Record<string, string> = { "no-need": "不用回", verbose: "太啰嗦", "no-conclusion": "没有结论", self: "我自己回" };
+const REASON: Record<string, string> = { "no-need": "不用回", self: "我自己回", wrong: "结论不对", unfit: "内容不合适", "no-conclusion": "没有结论", other: "其他", verbose: "太啰嗦" };
+/** “草稿” with drafting resting there: why, and the day it tries again. */
+function restHint(kind: "group" | "p2p") {
+  const r = replyStats.value?.rests?.[kind];
+  if (!r || config.value?.mentions?.reply?.lark?.[kind] !== "draft") return undefined;
+  const d = new Date(r.until);
+  return `先不拟：${r.why}，${d.getMonth() + 1} 月 ${d.getDate()} 日再试；这期间只提醒你`;
+}
+/** 还是继续拟: drafts again for that kind of chat now. */
+async function endRest(kind: "group" | "p2p") {
+  try {
+    await post("/api/mentions/reply-rest/end", { kind });
+    if (replyStats.value?.rests) delete replyStats.value.rests[kind];
+    toast(`${kind === "p2p" ? "私聊" : "群"}里找你的消息照常拟回复`, "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
 const reasonText = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${REASON[k] ?? k} ${n}`).join("、");
 onMounted(() => void get<{ replies: ReplyStats | null }>("/api/mentions").then((r) => (replyStats.value = r.replies)).catch(() => {}));
 
@@ -164,13 +183,15 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
 
       <SetRow label="替你回复对方">
         <template #hint>
-          <HelpText>草稿：提醒旁边多一张卡片，你改了再点发送。自动：分诊也认为不用你拍板时直接回，回了什么写在提醒里，每次都记进审计；拿不准时仍是草稿。飞书群里由机器人在对方那条消息的话题里回（机器人不在群里时用你的身份把它拉进来）。草稿连续照发到设定次数后会问你一次要不要改成自动，你点了才改；自动回复被你回了不满意的表情，这一类立刻改回草稿。</HelpText>
+          <HelpText>草稿：拟好的回复附在提醒下面，你改了再点发送，不发时选个原因；你已经在那里自己回了，卡片自己变灰，不用再点。自动：分诊也认为不用你拍板时直接回，回了什么写在提醒里，每次都记进审计；拿不准时仍是草稿。飞书群里由机器人在对方那条消息的话题里回（机器人不在群里时用你的身份把它拉进来）。草稿连续照发到设定次数后会问你一次要不要改成自动，你点了才改；自动回复被你回了不满意的表情，这一类立刻改回草稿；一类会话的草稿连续 5 次被你自己回掉或说不用回，这一类先停 7 天不拟，只提醒你。</HelpText>
         </template>
       </SetRow>
       <SetRow :keys="['mentions.reply']" label="飞书群里" :off="off">
+        <template v-if="restHint('group')" #hint>{{ restHint('group') }} <button type="button" class="btn ghost sm" @click="endRest('group')">还是继续拟</button></template>
         <UiSegmented size="sm" aria-label="群里回复对方" :model-value="config.mentions?.reply?.lark?.group ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ group: v })" />
       </SetRow>
       <SetRow :keys="['mentions.reply']" label="飞书私聊" :off="off">
+        <template v-if="restHint('p2p')" #hint>{{ restHint('p2p') }} <button type="button" class="btn ghost sm" @click="endRest('p2p')">还是继续拟</button></template>
         <UiSegmented size="sm" aria-label="私聊回复对方" :model-value="config.mentions?.reply?.lark?.p2p ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ p2p: v })" />
       </SetRow>
       <SetRow v-if="p2pReply" :keys="['mentions.reply']" label="私聊怎么回" :off="off">
@@ -187,7 +208,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         <input class="input set-num" type="number" inputmode="numeric" min="0" max="100" aria-label="连续照发多少次草稿后问要不要改成自动" :value="config.mentions?.reply?.promoteAfter ?? 10" @change="saveMentions({ reply: { ...(config.mentions?.reply ?? {}), promoteAfter: Math.max(0, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
       </SetRow>
       <div v-if="replyStats?.samples" class="set-pad small muted">
-        <p>近 60 天 {{ replyStats.samples }} 条找你的消息：<template v-if="replyStats.drafts">拟了 {{ replyStats.drafts }} 条回复，照发 {{ replyStats.sent }}、改后发 {{ replyStats.edited }}、没发 {{ replyStats.dropped }}<template v-if="reasonText(replyStats.reasons)">（{{ reasonText(replyStats.reasons) }}）</template>；</template>你自己回了 {{ replyStats.ownReplies }} 条<template v-if="replyStats.typicalLength">，通常 {{ replyStats.typicalLength }} 字左右</template>，没回 {{ replyStats.noReply }} 条。之后的分诊和草稿会参照这些。</p>
+        <p>近 60 天 {{ replyStats.samples }} 条找你的消息：<template v-if="replyStats.drafts">拟了 {{ replyStats.drafts }} 条回复，照发 {{ replyStats.sent }}、改后发 {{ replyStats.edited }}、没发 {{ replyStats.dropped }}<template v-if="reasonText(replyStats.reasons)">（{{ reasonText(replyStats.reasons) }}）</template><template v-if="replyStats.preempted">，草稿还没到你就自己回了 {{ replyStats.preempted }} 条</template>；</template>你自己回了 {{ replyStats.ownReplies }} 条<template v-if="replyStats.typicalLength">，通常 {{ replyStats.typicalLength }} 字左右</template>，没回 {{ replyStats.noReply }} 条。之后的分诊和草稿会参照这些。</p>
       </div>
       <SetRow :keys="['mentions.firstLook']" label="先帮你回复" :off="off">
         <template #hint><HelpText>值得查的先交给快模型（Agent 页的“帮你回复”角色）在 {{ fl?.budgetSec ?? 90 }} 秒内看一眼：答得了就马上提醒你结论，拟好给对方的回复附在下面（“替你回复对方”是自动也只拟草稿，你点了才发；关着时写在提醒里）；要你拍板的提醒你定；不用回的不打扰你；答不了才交给主助手接着查，带上它看到的。比直接交给主助手快、省，但它答完的不会顺手记事项、跟进问题。</HelpText></template>

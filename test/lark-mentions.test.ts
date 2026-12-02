@@ -17,6 +17,10 @@ import { queueMention } from "../src/channels/lark-mentions.ts";
 import { handedToMentions, MENTION_DENY, mentionTools, mentionUsage, replyToAsker, type MentionInfo } from "../src/mentions/mentions.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { decideMentionReply, draftMentionReply } from "../src/channels/mention-reply.ts";
+import { handleCardAction } from "../src/channels/lark-actions.ts";
+import { mentionChannel } from "../src/mentions/channel.ts";
+import { noteAsk, noteDraft, noteHandling, wrongDrafts } from "../src/mentions/reply-learn.ts";
+import { replyRest } from "../src/mentions/reply-ladder.ts";
 import { mentionLinks } from "../src/channels/mention-card.ts";
 import { attachRuleReturns, returnFromRule } from "../src/mentions/rule-return.ts";
 import { notificationCard } from "../src/channels/item-notification.ts";
@@ -125,6 +129,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     setLarkClient({ im: { message: {
       create: async ({ data }: any) => { sent.push({ to: data.receive_id, content: data.content }); return { code: 0, data: { message_id: `om_bot${sent.length}`, chat_id: data.receive_id } }; },
       reply: async ({ path, data }: any) => { sent.push({ to: `reply:${path.message_id}`, content: data.content, inThread: data.reply_in_thread }); return { code: 0, data: { message_id: `om_bot${sent.length}`, thread_id: "omt_new" } }; },
+      patch: async ({ path, data }: any) => { sent.push({ to: `patch:${path.message_id}`, content: data.content }); return { code: 0, data: {} }; },
     } } } as never);
   });
 
@@ -550,6 +555,131 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(JSON.stringify(card)).toContain("决定不发");
     expect(sent).toHaveLength(3);
   });
+
+  /** A draft card for a handling that never runs, with its sample (reply-learn.ts) as a real handling leaves it. */
+  const draftOnCard = async (text: string, chat: Partial<MentionInfo> = {}) => {
+    const id = handling({ reply: "draft", ...chat });
+    const m = getRun(app, id).input.mention as MentionInfo;
+    const lark = mentionChannel("lark");
+    noteAsk(app, `ma_${id}`, lark, { chatId: m.chatId, chatName: m.chatName, chatKind: m.chatKind, topicId: null }, lark.messages(app, m.messageIds));
+    noteHandling(app, `ma_${id}`, id, "问上线时间");
+    noteDraft(app, id, text);
+    const r = await draftMentionReply(app, id, m, text, { title: "小王问上线时间：周四可以", markdown: "查了排期，周四下午能上。" }, { chatId: "oc_owner" });
+    return { id, m, r, payload: JSON.parse(one<{ payload: string }>(app.db, "select payload from card_interactions where id = ?", r.id)!.payload) };
+  };
+  /** The reply ladder as new: no rest, no count (reply-ladder.ts). */
+  const freshLadder = () => {
+    run(app.db, "delete from kv where key like 'reply_rest:%' or key like 'reply_streak_reset:%'");
+    run(app.db, "update reply_samples set decided_at = '2000-01-01' where decided_at is not null");
+  };
+  const sample = (id: string) => one<{ decision: string | null; reason: string | null; note: string | null; owner_reply: string | null }>(app.db, "select decision, reason, note, owner_reply from reply_samples where handle_run = ?", id)!;
+
+  it("draft card: 不发 says why in a dropdown with a sentence, says what it does from now on; old drop:<reason> buttons still work", async () => {
+    app.config.lark.enabled = true;
+    app.config.mentions.reply.lark.group = "draft";
+    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    freshLadder();
+    const a = await draftOnCard("周四可以上线。");
+    // One form: the text, the dropdown of reasons and a sentence; 发送 and 不发.
+    const shown = sent[sent.length - 1].content;
+    for (const label of ["不用回", "我自己回", "结论不对", "内容不合适", "没有结论", "其他"]) expect(shown).toContain(label);
+    expect(shown).toContain("select_static");
+    expect(shown).not.toContain("drop:");
+    // 不发 with 结论不对 and what was wrong, through the card callback as Feishu sends a form.
+    const click = (messageId: string, action: Record<string, unknown>) => handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: messageId }, action });
+    const done = await click(a.r.messageId, { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "wrong", why: "排期改到下周了" } });
+    const card = JSON.stringify(done);
+    expect(card).toContain("决定不发（结论不对）");
+    expect(card).toContain("记下了");
+    expect(card).toContain("排期改到下周了");
+    expect(sample(a.id)).toMatchObject({ decision: "dropped", reason: "wrong", note: "排期改到下周了" });
+    expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply.drop' and json_extract(detail, '$.note') = '排期改到下周了'")).toBeTruthy();
+    // Read first by the next handling of this kind of chat.
+    expect(wrongDrafts(app, { channel: "lark", chatKind: "group" })).toContain("排期改到下周了");
+    // 不发 with nothing picked: 不用回, and the card says how far that is from resting drafts.
+    const b = await draftOnCard("周四可以。");
+    const none = JSON.stringify(await click(b.r.messageId, { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以。", reason: "", why: "" } }));
+    expect(none).toContain("决定不发（不用回）");
+    expect(none).toContain("再有 4 次就先停 7 天不拟");
+    // A card from before: its own 不发：太啰嗦 button.
+    const c = await draftOnCard("周四可以上线，已经确认过排期。");
+    const old = JSON.stringify(await click(c.r.messageId, { tag: "button", value: { action: "drop:verbose" } }));
+    expect(old).toContain("决定不发（太啰嗦）");
+    expect(sample(c.id)).toMatchObject({ decision: "dropped", reason: "verbose" });
+    app.config.mentions.reply.lark.group = "off";
+    freshLadder();
+  });
+
+  it("the owner answered there themselves while the draft card waited: the card turns grey by itself, nothing to click; five in a row rest drafts, 还是继续拟 undoes it", async () => {
+    app.config.lark.enabled = true;
+    app.config.mentions.reply.lark.group = "draft";
+    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    freshLadder();
+    const ownerWrites = async (text: string) => {
+      // Strictly after the message it answers, and before the next one asked.
+      await new Promise((r) => setTimeout(r, 5));
+      const mine = msg(text, { sender: { id: "ou_owner", name: "勒", sender_type: "user" }, mentions: [] });
+      store([mine]);
+      queueMention(app, group, [mine], "ou_owner");
+    };
+    let last: Awaited<ReturnType<typeof draftOnCard>> | null = null;
+    for (let i = 1; i <= 5; i++) {
+      last = await draftOnCard(`第 ${i} 次：周四可以上线。`);
+      const before = sent.length;
+      await ownerWrites(`周四吧 ${i}`);
+      await vi.waitFor(() => expect(one<{ status: string }>(app.db, "select status from card_interactions where id = ?", last!.r.id)!.status).toBe("done"));
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThan(before));
+      const patched = sent[sent.length - 1];
+      expect(patched.to).toBe(`patch:${last.r.messageId}`);
+      expect(patched.content).toContain("你已经自己回了");
+      expect(patched.content).toContain(`周四吧 ${i}`);
+      expect(patched.content).toContain("拟好的回复没有发");
+      expect(sample(last.id)).toMatchObject({ decision: "dropped", reason: "self", owner_reply: `周四吧 ${i}` });
+      if (i < 5) expect(patched.content).not.toContain("还是继续拟");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // The fifth in a row: drafts rest for group chats, said once on that card with a way back.
+    expect(sent[sent.length - 1].content).toContain("还是继续拟");
+    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where purpose = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
+    const back = JSON.stringify(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: undo.message_id }, action: { tag: "button", value: { action: "keep-drafting" } } }));
+    expect(back).toContain("照常拟回复");
+    expect(back).not.toContain("keep-drafting");
+    expect(replyRest(app, "lark", "group")).toBeNull();
+    expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
+    app.config.mentions.reply.lark.group = "off";
+    freshLadder();
+  });
+
+  it("the owner answered there before the handling ended: no draft card, what it found waits for the day's summary", async () => {
+    app.config.lark.enabled = true;
+    botIn = true;
+    forgetChatBots("oc_team");
+    useDecision(true);
+    decision.action = "handle";
+    decision.progress = 0.1;
+    app.config.mentions.reply.lark.group = "draft";
+    freshLadder();
+    app.config.agents.default = "handle-reply";
+    // The owner answers in the topic after the triage looked (an answer before it is skipWhen.replied's, off here).
+    const skip = app.config.mentions.skipWhen;
+    app.config.mentions.skipWhen = { ...skip, replied: false };
+    const m = msg("@勒 退款口径定了吗？", { thread_id: "omt_self1" });
+    store([m, msg("按行算", { sender: { id: "ou_owner", name: "勒", sender_type: "user" }, mentions: [], thread_id: "omt_self1", create_time: String(Date.now() + 1000) })]);
+    const looked = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    app.config.mentions.skipWhen = skip;
+    const h = handlingOf(looked.id);
+    await waitForRun(app, h.id);
+    expect(getRun(app, h.id).output.mentionReply).toMatchObject({ dropped: "按未发货的行算，已发货的不退。", why: "本人已经自己回了" });
+    const n = notifiedBy(h.id)!;
+    expect(JSON.parse(n.context).replyDraft).toBeUndefined();
+    expect(JSON.parse(n.context).urgency).toMatch(/later|silent/);
+    expect(one(app.db, "select 1 from card_interactions where purpose = 'mention-reply' and run_id = ?", h.id)).toBeUndefined();
+    expect(sample(h.id)).toMatchObject({ decision: "preempted", owner_reply: "按行算" });
+    app.config.mentions.reply.lark.group = "off";
+    freshLadder();
+    app.config.agents.default = "handle";
+  }, 90000);
 
   it("a drafted reply rides on the reminder; staying quiet drops it", async () => {
     app.config.lark.enabled = true;

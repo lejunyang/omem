@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import "../src/channels/lark-mentions.ts";
-import { run } from "../src/core/db.ts";
+import { one as getOne, run } from "../src/core/db.ts";
 import { mentionChannel, type MentionMessage } from "../src/mentions/channel.ts";
-import { habitLine, noteAsk, noteDecision, noteDraft, noteHandling, replyHabits, replyStats, settleSamples, typicalReplyLength } from "../src/mentions/reply-learn.ts";
+import { DROP_REASONS, habitLine, noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered, ownerAnswered, replyHabits, replyStats, settleSamples, typicalReplyLength, wrongDrafts } from "../src/mentions/reply-learn.ts";
 import { testApp } from "./helpers.ts";
 
 const HOUR = 3600_000;
+const one = (app: ReturnType<typeof testApp>, handleRun: string) => getOne<Record<string, unknown>>(app.db, "select * from reply_samples where handle_run = ?", handleRun);
 const msg = (id: string, sender: string, senderId: string, text: string, atMs: number): MentionMessage => ({ id, sender, senderId, atMs, text, topicId: null, quoted: null, sourceId: null, ref: null });
 const chat = (id: string, name: string, kind: "p2p" | "group") => ({ chatId: id, chatName: name, chatKind: kind, topicId: null });
 /** The owner's own message in a chat, as capture stores it. */
@@ -50,6 +51,44 @@ describe("learning how the owner answers people who look for them", () => {
     expect(habits).toMatch(/小李（项目 A 群）.*本人没回/);
     // Too few of the owner's own replies to say how long they usually are.
     expect(typicalReplyLength(app)).toBe(0);
+  });
+
+  it("why a draft was not sent: six reasons that do not overlap, the owner's sentence with it; what the owner answered first; 结论不对 read first", () => {
+    const app = testApp();
+    const lark = mentionChannel("lark");
+    const t0 = Date.now() - 3 * HOUR;
+    expect(Object.values(DROP_REASONS)).toEqual(["不用回", "我自己回", "结论不对", "内容不合适", "没有结论", "其他"]);
+    noteAsk(app, "m1", lark, chat("oc_group", "项目 A 群", "group"), [msg("om_1", "小王", "ou_wang", "@本人 退款口径是按行还是整单？", t0)]);
+    noteHandling(app, "m1", "h1", "问退款口径");
+    noteDraft(app, "h1", "按整单退。");
+    noteDecision(app, "h1", "dropped", null, "wrong", "  上周已经改成按行了  ");
+    // A reason it does not know is not kept; the sentence is.
+    noteAsk(app, "m2", lark, chat("oc_group", "项目 A 群", "group"), [msg("om_2", "小王", "ou_wang", "@本人 灰度呢？", t0 + 60_000)]);
+    noteHandling(app, "m2", "h2", "问灰度");
+    noteDraft(app, "h2", "灰度 12-08 开始。");
+    noteDecision(app, "h2", "dropped", null, "made-up", "随便");
+    expect(one(app, "h1")).toMatchObject({ reason: "wrong", note: "上周已经改成按行了" });
+    expect(one(app, "h2")).toMatchObject({ reason: null, note: "随便" });
+    // 结论不对 for this kind of chat: with what the owner wrote, read first by the next handling.
+    ownerSays(app, "oc_group", "om_r1", "按行", t0 + 120_000);
+    settleSamples(app);
+    const wrong = wrongDrafts(app, { channel: "lark", chatKind: "group" });
+    expect(wrong).toContain("本人说结论不对：「上周已经改成按行了」");
+    expect(wrongDrafts(app, { channel: "lark", chatKind: "p2p" })).toBe("");
+    // The owner answered before the draft reached them: what they wrote, from the chat itself.
+    noteAsk(app, "m3", lark, chat("oc_wang", "小王", "p2p"), [msg("om_3", "小王", "ou_wang", "在吗", t0 + HOUR)]);
+    noteHandling(app, "m3", "h3", "");
+    noteDraft(app, "h3", "在，什么事？");
+    const m3 = { channel: "lark", chatId: "oc_wang", chatKind: "p2p" as const, topicId: null, messageIds: ["om_3"] };
+    run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms) values(?,?,?,?,?,?,?,?)", "om_3", "oc_wang", "ou_wang", "小王", "user", "text", "在吗", t0 + HOUR);
+    expect(ownerAnswered(app, m3)).toBeNull();
+    ownerSays(app, "oc_wang", "om_r3", "在", t0 + HOUR + 60_000);
+    const said = ownerAnswered(app, m3)!;
+    expect(said.text).toBe("在");
+    noteOwnerAnswered(app, "h3", said, true);
+    expect(one(app, "h3")).toMatchObject({ decision: "preempted", reason: null, owner_reply: "在" });
+    expect(replyStats(app)).toMatchObject({ preempted: 1 });
+    expect(replyHabits(app, { askerId: "ou_wang", chatId: "oc_wang" })).toContain("你还在拟「在，什么事？」时本人自己回：「在」");
   });
 
   it("does not take what omem sent for the owner as the owner's own words, and waits a day before saying they did not reply", () => {

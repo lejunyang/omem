@@ -516,6 +516,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/agents": cap("agents.view"),
   "GET /api/skills": cap("agents.view"),
   "GET /api/mentions": cap("settings.assistant.view"),
+  "POST /api/mentions/reply-rest/end": "owner",
   "GET /api/schedules": cap("settings.assistant.view"),
   "GET /api/replays": cap("settings.assistant.view"),
   "PUT /api/schedules/:id": cap("settings.assistant.edit"),

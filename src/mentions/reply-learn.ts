@@ -3,7 +3,7 @@ import { defaultContext } from "../channels/listen.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { now, truncate } from "../core/util.ts";
-import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
+import { mentionChannel, type MentionChannel, type MentionInfo, type MentionMessage } from "./channel.ts";
 
 /**
  * What the owner does when someone looks for them (docs/v2/mentions.md “学本人怎么回”). Each message
@@ -13,9 +13,20 @@ import { mentionChannel, type MentionChannel, type MentionMessage } from "./chan
  * nearest ones to the triage and the handler; how to answer stays the model's call.
  */
 
-/** Why the owner did not send a draft (the buttons on the draft card). */
-export const DROP_REASONS = { "no-need": "不用回", verbose: "太啰嗦", "no-conclusion": "没有结论", self: "我自己回" } as const;
+/**
+ * Why the owner did not send a draft (the dropdown on the draft card), each its own thing: no reply was
+ * needed; the owner answers this themselves; what the handler found was wrong; the finding was right but
+ * the wording was not (tone, length, not what the owner would say); nothing in it the asker could use; else.
+ * With 结论不对, 内容不合适 and 其他 the owner may add a sentence (`note`).
+ */
+export const DROP_REASONS = { "no-need": "不用回", self: "我自己回", wrong: "结论不对", unfit: "内容不合适", "no-conclusion": "没有结论", other: "其他" } as const;
 export type DropReason = keyof typeof DROP_REASONS;
+/** Reasons cards sent before the dropdown still carry (`drop:<reason>` buttons) and old samples keep. */
+const OLD_REASONS: Record<string, string> = { verbose: "太啰嗦" };
+/** A reason as the owner reads it; unknown ones as they are. */
+export const reasonLabel = (r: string) => (DROP_REASONS as Record<string, string>)[r] ?? OLD_REASONS[r] ?? r;
+/** The reasons that say no reply was wanted from the assistant here (what a rest of the drafts counts, reply-ladder.ts). */
+export const REFUSALS: readonly string[] = ["no-need", "self"];
 
 /** How long the owner's own reply is looked for after the message; after that the sample says they did not reply. */
 const WATCH_MS = 24 * 3600_000;
@@ -26,7 +37,7 @@ type Row = {
   id: string; handle_run: string | null; channel: string; chat_id: string; chat_kind: string; chat_name: string; topic_id: string | null;
   asker_id: string | null; asker_name: string; ask: string; what: string; message_ids: string; last_ms: number;
   draft: string | null; decision: string | null; final: string | null; reason: string | null;
-  owner_reply: string | null; settled_at: string | null; created_at: string;
+  owner_reply: string | null; settled_at: string | null; created_at: string; note?: string | null;
 };
 
 const flat = (s: string, n: number) => truncate(s.replace(/\s+/g, " ").trim(), n);
@@ -51,9 +62,39 @@ export function noteHandling(app: App, mentionRun: string, handleRun: string, wh
 export function noteDraft(app: App, handleRun: string, draft: string, sent = false) {
   run(app.db, "update reply_samples set draft = ?, decision = ?, final = ?, decided_at = ? where handle_run = ?", draft, sent ? "auto" : null, sent ? draft : null, sent ? now() : null, handleRun);
 }
-/** What the owner did with the draft. */
-export function noteDecision(app: App, handleRun: string, decision: "sent" | "edited" | "dropped", final: string | null, reason: string | null) {
-  run(app.db, "update reply_samples set decision = ?, final = ?, reason = ?, decided_at = ? where handle_run = ?", decision, final, reason && reason in DROP_REASONS ? reason : null, now(), handleRun);
+/** What the owner did with the draft; `note`: their sentence on why it was not sent (可不填). */
+export function noteDecision(app: App, handleRun: string, decision: "sent" | "edited" | "dropped", final: string | null, reason: string | null, note: string | null = null) {
+  const known = reason && (reason in DROP_REASONS || reason in OLD_REASONS) ? reason : null;
+  run(app.db, "update reply_samples set decision = ?, final = ?, reason = ?, note = ?, decided_at = ? where handle_run = ?", decision, final, known, note?.trim() ? truncate(note.trim(), 300) : null, now(), handleRun);
+}
+/**
+ * The owner answered there themselves: before the draft reached them (`preempted`: the draft never went
+ * out), or while its card waited (dropped, 我自己回). Their words are kept as their own reply.
+ */
+export function noteOwnerAnswered(app: App, handleRun: string, said: { text: string; atMs: number }, before: boolean) {
+  run(app.db,
+    `update reply_samples set decision = ?, reason = ?, decided_at = ?, owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?)
+      where handle_run = ? and (decision is null or decision = 'preempted')`,
+    before ? "preempted" : "dropped", before ? null : "self", now(), truncate(said.text, 800), new Date(said.atMs).toISOString(), handleRun);
+}
+
+/**
+ * What the owner wrote where they were looked for, after the asker's last message and before now (the
+ * channel's `ownerSaid`: the topic, a reply to the message, the private chat): their own answer, if any.
+ */
+export function ownerAnswered(app: App, m: Pick<MentionInfo, "channel" | "chatId" | "chatKind" | "topicId" | "messageIds">): { text: string; atMs: number } | null {
+  let channel: MentionChannel;
+  try {
+    channel = mentionChannel(m.channel);
+  } catch {
+    return null;
+  }
+  if (!channel.ownerSaid) return null;
+  const asked = channel.messages(app, m.messageIds);
+  if (!asked.length) return null;
+  const after = Math.max(...asked.map((x) => x.atMs));
+  // Up to a minute ahead: the chat's clock and this one's do not quite agree.
+  return channel.ownerSaid(app, { chatId: m.chatId, chatKind: m.chatKind, topicId: m.topicId, messageIds: m.messageIds }, after, Date.now() + 60_000)[0] ?? null;
 }
 
 /**
@@ -95,7 +136,8 @@ function outcome(s: Row) {
   const own = s.owner_reply ? `本人自己回：「${flat(s.owner_reply, 140)}」` : "";
   if (s.decision === "sent") return `${ask} → 你拟的「${flat(s.final ?? s.draft ?? "", 140)}」本人照发了`;
   if (s.decision === "edited") return `${ask} → 你拟的「${flat(s.draft ?? "", 100)}」本人改成「${flat(s.final ?? "", 140)}」才发`;
-  if (s.decision === "dropped") return `${ask} → 你拟的「${flat(s.draft ?? "", 100)}」本人没发${s.reason ? `（${DROP_REASONS[s.reason as DropReason]}）` : ""}${own ? `，${own}` : ""}`;
+  if (s.decision === "dropped") return `${ask} → 你拟的「${flat(s.draft ?? "", 100)}」本人没发${s.reason ? `（${reasonLabel(s.reason)}${s.note ? `：${flat(s.note, 120)}` : ""}）` : ""}${own ? `，${own}` : ""}`;
+  if (s.decision === "preempted") return `${ask} → 你还在拟「${flat(s.draft ?? "", 100)}」时${own || "本人已经自己回了"}`;
   if (own) return `${ask} → ${own}`;
   return s.settled_at ? `${ask} → 本人没回` : "";
 }
@@ -115,23 +157,39 @@ function nearest(app: App, to: { askerId: string | null; chatId: string; text?: 
   if (to.askerId) add(pick("asker_id = ?", 3, to.askerId));
   add(pick("chat_id = ?", 2, to.chatId));
   // The rest: what teaches most first — drafts the owner changed or refused, then their own replies.
-  add(pick("decision in ('edited', 'dropped')", 3));
+  add(pick("decision in ('edited', 'dropped', 'preempted')", 3));
   add(pick("owner_reply is not null", 3));
   // And what they left unanswered: when not to reply at all.
   add(pick("owner_reply is null and decision is null and settled_at is not null", 2));
   return out;
 }
 
+/** How long a draft the owner called wrong (结论不对) stays in front of the handlings of its kind of chat. */
+const WRONG_MS = 30 * 86400_000;
+
+/**
+ * Drafts the owner lately called wrong for this kind of chat (结论不对): what was asked, what was drafted,
+ * the owner's sentence on what was wrong and what they replied themselves — counter-examples the handler
+ * reads first. Empty when there are none.
+ */
+export function wrongDrafts(app: App, to: { channel: string; chatKind: string }, limit = 3) {
+  const rows = all<Row>(app.db,
+    `select * from reply_samples where channel = ? and chat_kind = ? and decision = 'dropped' and reason = 'wrong' and decided_at > ? and ${MESSAGES} order by decided_at desc limit ?`,
+    to.channel, to.chatKind, new Date(Date.now() - WRONG_MS).toISOString(), limit);
+  return rows.map((s) => `- ${s.asker_name || "对方"}${s.chat_kind === "p2p" ? "（私聊）" : `（${s.chat_name}）`}问「${flat(s.ask, 110)}」→ 你拟的「${flat(s.draft ?? "", 140)}」，本人说结论不对${s.note ? `：「${flat(s.note, 140)}」` : ""}${s.owner_reply ? `；本人自己回的是「${flat(s.owner_reply, 160)}」` : ""}`).join("\n");
+}
+
 /** For the triage: what the owner did with this person's and this chat's earlier messages, in a line or two. */
 export function habitLine(app: App, to: { askerId: string | null; askerName: string; chatId: string; chatKind: string }) {
   settleSamples(app);
   const since = new Date(Date.now() - RECENT_MS).toISOString();
-  const count = (where: string, ...p: string[]) => one<{ n: number; own: number; silent: number; sent: number; dropped: number; no_need: number }>(app.db,
+  const count = (where: string, ...p: string[]) => one<{ n: number; own: number; silent: number; sent: number; dropped: number; no_need: number; self: number }>(app.db,
     `select count(*) n, sum(owner_reply is not null) own, sum(owner_reply is null and settled_at is not null and coalesce(decision, '') not in ('sent', 'edited', 'auto')) silent,
-            sum(decision in ('sent', 'edited', 'auto')) sent, sum(decision = 'dropped') dropped, sum(reason = 'no-need') no_need
+            sum(decision in ('sent', 'edited', 'auto')) sent, sum(decision in ('dropped', 'preempted')) dropped, sum(reason = 'no-need') no_need, sum(reason = 'self' or decision = 'preempted') self
        from reply_samples where created_at > ? and ${MESSAGES} and ${where}`, since, ...p)!;
+  const why = (c: ReturnType<typeof count>) => [c.no_need ? `${c.no_need} 次本人说不用回` : "", c.self ? `${c.self} 次本人自己回了` : ""].filter(Boolean).join("、");
   const line = (label: string, c: ReturnType<typeof count>) =>
-    c.n ? `${label}近 60 天找过本人 ${c.n} 次：本人自己回了 ${c.own ?? 0} 次，没回 ${c.silent ?? 0} 次${(c.sent ?? 0) + (c.dropped ?? 0) ? `；拟好的回复发了 ${c.sent ?? 0} 次、没发 ${c.dropped ?? 0} 次${c.no_need ? `（其中 ${c.no_need} 次本人说不用回）` : ""}` : ""}。` : "";
+    c.n ? `${label}近 60 天找过本人 ${c.n} 次：本人自己回了 ${c.own ?? 0} 次，没回 ${c.silent ?? 0} 次${(c.sent ?? 0) + (c.dropped ?? 0) ? `；拟好的回复发了 ${c.sent ?? 0} 次、没发 ${c.dropped ?? 0} 次${why(c) ? `（其中 ${why(c)}）` : ""}` : ""}。` : "";
   return [to.askerId ? line(`${to.askerName} `, count("asker_id = ?", to.askerId)) : "", to.chatKind === "group" ? line("这个群里", count("chat_id = ?", to.chatId)) : ""].filter(Boolean).join("\n");
 }
 
@@ -141,14 +199,15 @@ export function replyHabits(app: App, to: { askerId: string | null; chatId: stri
   const lines = nearest(app, to, 10).map(outcome).filter(Boolean);
   if (!lines.length) return "";
   const since = new Date(Date.now() - RECENT_MS).toISOString();
-  const d = one<{ n: number; sent: number; edited: number; dropped: number }>(app.db,
-    `select count(*) n, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped from reply_samples where created_at > ? and ${MESSAGES} and decision in ('sent', 'edited', 'dropped')`, since)!;
+  const d = one<{ n: number; sent: number; edited: number; dropped: number; preempted: number }>(app.db,
+    `select count(*) n, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped, sum(decision = 'preempted') preempted
+       from reply_samples where created_at > ? and ${MESSAGES} and decision in ('sent', 'edited', 'dropped', 'preempted')`, since)!;
   const why = all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason order by n desc`, since)
-    .map((r) => `${DROP_REASONS[r.reason as DropReason] ?? r.reason} ${r.n}`).join("、");
+    .map((r) => `${reasonLabel(r.reason)} ${r.n}`).join("、");
   const len = typicalReplyLength(app);
   return [
     ...(len ? [`本人自己的回复通常 ${len} 字左右。`] : []),
-    ...(d.n ? [`近 60 天你拟的回复 ${d.n} 条：照发 ${d.sent ?? 0}、改后发 ${d.edited ?? 0}、没发 ${d.dropped ?? 0}${why ? `（${why}）` : ""}。`] : []),
+    ...(d.n ? [`近 60 天你拟的回复 ${d.n} 条：照发 ${d.sent ?? 0}、改后发 ${d.edited ?? 0}、没发 ${d.dropped ?? 0}${why ? `（${why}）` : ""}${d.preempted ? `，还有 ${d.preempted} 条没等草稿到本人就自己回了` : ""}。`] : []),
     ...lines.map((l) => `- ${l}`),
   ].join("\n");
 }
@@ -157,10 +216,10 @@ export function replyHabits(app: App, to: { askerId: string | null; chatId: stri
 export function replyStats(app: App) {
   settleSamples(app);
   const since = new Date(Date.now() - RECENT_MS).toISOString();
-  const d = one<{ n: number; drafts: number; sent: number; edited: number; dropped: number; own: number; silent: number }>(app.db,
-    `select count(*) n, sum(draft is not null) drafts, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped,
+  const d = one<{ n: number; drafts: number; sent: number; edited: number; dropped: number; preempted: number; own: number; silent: number }>(app.db,
+    `select count(*) n, sum(draft is not null) drafts, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped, sum(decision = 'preempted') preempted,
             sum(owner_reply is not null) own, sum(owner_reply is null and settled_at is not null and coalesce(decision, '') not in ('sent', 'edited', 'auto')) silent
        from reply_samples where created_at > ? and ${MESSAGES}`, since)!;
   const reasons = Object.fromEntries(all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason`, since).map((r) => [r.reason, r.n]));
-  return { days: 60, samples: d.n, drafts: d.drafts ?? 0, sent: d.sent ?? 0, edited: d.edited ?? 0, dropped: d.dropped ?? 0, ownReplies: d.own ?? 0, noReply: d.silent ?? 0, reasons, typicalLength: typicalReplyLength(app) };
+  return { days: 60, samples: d.n, drafts: d.drafts ?? 0, sent: d.sent ?? 0, edited: d.edited ?? 0, dropped: d.dropped ?? 0, preempted: d.preempted ?? 0, ownReplies: d.own ?? 0, noReply: d.silent ?? 0, reasons, typicalLength: typicalReplyLength(app) };
 }

@@ -3194,8 +3194,15 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { mentionUsage } = await import("../mentions/mentions.ts");
     const c = app.config.mentions;
     // What became of the drafted replies lately, and what the owner did themselves (mentions/reply-learn.ts).
-    const replies = who(req) === OWNER ? (await import("../mentions/reply-learn.ts")).replyStats(app) : null;
+    // With the kinds of chat whose drafts rest for now, the owner having answered those themselves (mentions/reply-ladder.ts).
+    const replies = who(req) === OWNER ? { ...(await import("../mentions/reply-learn.ts")).replyStats(app), rests: (await import("../mentions/reply-ladder.ts")).replyRests(app) } : null;
     return { enabled: c.enabled, p2p: c.p2p, delayMinutes: c.delayMinutes, perDay: c.perDay, today: mentionUsage(app), replies };
+  });
+  // 还是继续拟 from the settings page: drafts again for a kind of chat whose drafts rest (mentions/reply-ladder.ts). Owner only (auth/routes.ts).
+  server.post("/api/mentions/reply-rest/end", async (req) => {
+    const kind = (req.body as { kind?: string } | undefined)?.kind;
+    if (kind !== "group" && kind !== "p2p") throw new HttpError(400, "kind 只能是 group 或 p2p");
+    return { ended: (await import("../mentions/reply-ladder.ts")).endReplyRest(app, "lark", kind) };
   });
   // Wake-ups agents set for themselves: timed (queued runs) and on a message (temporary rules).
   server.get("/api/wakes", async () => (await import("../agents/wakes.ts")).pendingWakes(app));

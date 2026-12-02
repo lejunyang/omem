@@ -58,6 +58,8 @@ const LABELS: Record<string, string> = {
   "lark.identity.claim": "认出了成员的飞书身份",
   "mention-reply.promote": "“有人找你”改成自动回复",
   "mention-reply.demote": "“有人找你”退回草稿",
+  "mention-reply.rest": "“有人找你”先停拟回复",
+  "mention-reply.rest-end": "“有人找你”照常拟回复",
   "user.create": "添加成员", "user.email": "改成员的邮箱", "user.role": "改成员的角色", "user.approve": "批准成员加入",
   "user.disable": "停用成员", "user.enable": "恢复成员", "user.login-any": "成员的登录方式", "user.sign-out": "让成员退出登录",
   "space.member": "空间成员", "space.remove": "移出空间",
@@ -149,7 +151,7 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
     case "lark.mention-reply":
       return { ...base, text: d.by === "owner" ? "你点了发送：回复找你的人" : "自动回复了找你的人", result: str(d.text) ? truncate(String(d.text), 120) : null };
     case "lark.mention-reply.drop":
-      return { ...base, tone: "warn", result: str(d.reason) };
+      return { ...base, tone: "warn", result: [str(d.reason), str(d.note)].filter(Boolean).join("：") || null };
     case "lark.command-reply":
       return { ...base, tone: d.ok === false ? "danger" : null, result: str(d.problem) ?? (str(d.text) ? truncate(String(d.text), 120) : null) };
     case "lark.watch.reply":

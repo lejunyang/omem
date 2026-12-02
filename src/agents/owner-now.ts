@@ -195,8 +195,10 @@ export function ownerInChat(app: App, chatId: string, at = Date.now()): string {
       order by r.created_at desc limit 4`,
     chatId, `${chatId}#%`, new Date(since).toISOString(),
   );
+  // How long ago, when it was today-ish: “just now in this very chat” is what says the owner is here and will answer.
+  const ago = wrote?.last && at - wrote.last < 24 * 3600_000 ? `（${Math.max(1, Math.round((at - wrote.last) / 60_000))} 分钟前）` : "";
   return [
-    wrote?.n ? `- 近 14 天本人在这里发了 ${wrote.n} 条消息，最近一次 ${new Date(wrote.last!).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}。` : "- 近 14 天本人没有在这里发过言。",
+    wrote?.n ? `- 近 14 天本人在这里发了 ${wrote.n} 条消息，最近一次 ${new Date(wrote.last!).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}${ago}。` : "- 近 14 天本人没有在这里发过言。",
     asks.length ? `- 这里有人 @ 过助手（最近 ${asks.length} 次）：${asks.map((a) => `“${truncate(a.title.replace(/\s+/g, " "), 40)}”`).join("、")}。` : "",
   ].filter(Boolean).join("\n");
 }

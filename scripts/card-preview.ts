@@ -150,7 +150,7 @@ async function samples(): Promise<Record<string, Card>> {
       const { createRun } = await import("../src/agents/runs.ts");
       const { notify } = await import("../src/core/notify.ts");
       const { notificationCard } = await import("../src/channels/item-notification.ts");
-      const { draftCard } = await import("../src/channels/mention-reply.ts");
+      const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
       const { askDecision } = await import("../src/mentions/decide.ts");
       const { cardLinks } = await import("../src/mentions/mentions.ts");
       const { mentionTitle } = await import("../src/mentions/wording.ts");
@@ -171,7 +171,12 @@ async function samples(): Promise<Record<string, Card>> {
       cards["mention"] = notificationCard(app, notify(app, { title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
 
       const drafted = handling();
-      cards["mention-draft"] = await draftCard(app, drafted, mention, "好的，今天下午加回去，加完在群里说一声。", { title: mentionTitle(mention, "请你把测试账号加回白名单，回复拟好了"), markdown: resolveCitationsSync(app, `${story}\n\n加回去要你在管理后台操作；先替你回一句，发不发你定。`) });
+      const draftHead = { title: mentionTitle(mention, "请你把测试账号加回白名单，回复拟好了"), markdown: resolveCitationsSync(app, `${story}\n\n加回去要你在管理后台操作；先替你回一句，发不发你定。`) };
+      cards["mention-draft"] = await draftCard(app, drafted, mention, "好的，今天下午加回去，加完在群里说一声。", draftHead);
+      // The same card once decided: 不发 with 结论不对 and a sentence; or settled because the owner answered there first.
+      const draftPayload = { runId: drafted, text: "好的，今天下午加回去，加完在群里说一声。", head: draftHead };
+      cards["mention-dropped"] = await decideMentionReply(app, draftPayload, false, null, "小林", "wrong", undefined, "名单上周改过，先核对最新的");
+      cards["mention-answered"] = (await import("../src/channels/lark-send.ts")).buildCard(await answeredSpec(app, drafted, mention, draftPayload, { text: "好，下午加回去" }, { line: "给群里找你的消息拟的回复这次没用上，再有 4 次就先停 7 天不拟，只提醒你" }));
 
       const decide = handling();
       const decideTitle = mentionTitle(mention, "测试账号要不要现在加回白名单", true);
