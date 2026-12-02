@@ -1,6 +1,6 @@
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
-import { getItem, itemEvents } from "../items/store.ts";
+import { addItemEvent, getItem, itemEvents } from "../items/store.ts";
 import { validateItemRefs } from "../items/evidence.ts";
 import { canWrite, OWNER } from "./users.ts";
 import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "./util.ts";
@@ -16,6 +16,24 @@ import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts 
 export type NotifyUrgency = "normal" | "urgent" | "silent" | "later";
 
 export type NotifyTone = "warning" | "done";
+
+/**
+ * What a notification about an item asks of the owner (docs/v2/item-maintenance.md “事项通知”): the
+ * agent hands in facts and its judgement, the host decides whether to ping and how the card reads.
+ * `decide`: only the owner can choose (a sign-off, an approval) — pushed, with the choices as buttons;
+ * `act`: only the owner can do it (be there, answer in person, use a permission only they have) — pushed;
+ * `result`: the assistant finished something for them — the day's summary, not a ping of its own;
+ * `fyi`: only for them to know — not pushed at all: the web list and the item's timeline.
+ */
+export type NotifyNeed = "decide" | "act" | "result" | "fyi";
+/** A next step on a decide / act card: the button's words (the action itself), and what the assistant does once it is pressed. */
+export type NotifyOption = { label: string; then?: string };
+export const NOTIFY_NEEDS: NotifyNeed[] = ["decide", "act", "result", "fyi"];
+/** The owner's answer from a card's feedback list (notice-actions.ts). The last two settle the item, the others are lessons. */
+export type NoticeFeedback = "useful" | "known" | "mute" | "wrong" | "done" | "drop";
+
+/** `later` when the owner has set times of day for such news, else in-app only (it would otherwise go out at once). */
+export const laterOrSilent = (app: App): NotifyUrgency => (app.config.notify.laterTimes.length ? "later" : "silent");
 
 /**
  * Channel delivery policy, registered per channel. Returning false keeps the
@@ -113,6 +131,16 @@ export type Notification = {
   replyDraft?: string;
   /** Screenshots a run handed in (agents/artifacts.ts ids): shown on the card under the text. */
   images?: string[];
+  /** What it asks of the owner (NotifyNeed); none on notifications from before, and from callers that tell the owner the old way. */
+  need?: NotifyNeed;
+  /** decide / act: what the owner is to do, in a sentence. */
+  ask?: string;
+  /** What the assistant already looked up and did about it. */
+  did?: string;
+  /** decide / act: the next steps the owner can press; one with `then` sets the assistant going (items/notice-actions.ts). */
+  options?: NotifyOption[];
+  /** The owner's answer on the card (notice-actions.ts), and what was started for it. */
+  feedback?: { choice: NoticeFeedback | "option" | "text"; at: string; label?: string; runId?: string | null };
 };
 
 type Sink = (n: Notification, app: App, originalUrgency: NotifyUrgency) => Promise<void> | void;
@@ -153,10 +181,23 @@ export function notify(
     /** The `later` notifications this one stands for (releaseLater). */
     bundle?: string[];
     /** Set by notifyRecurring. */
-    cause?: string; times?: number; since?: string },
+    cause?: string; times?: number; since?: string;
+    /** What it asks of the owner, and the parts of a card built from it (NotifyNeed). */
+    need?: NotifyNeed; ask?: string; did?: string; options?: NotifyOption[] },
   { push = true } = {},
 ) {
   const userId = input.userId ?? "owner";
+  // What it asks of the owner decides whether it pings: only for the owner to know, never; a finished
+  // job, with the day's other news; a choice or a step that is theirs alone, as any notification.
+  if (input.need === "fyi") input = { ...input, urgency: "silent" };
+  else if (input.need === "result" && (!input.urgency || input.urgency === "later")) input = { ...input, urgency: laterOrSilent(app) };
+  // One live card per matter: a background run's newer word on an item the owner has not answered yet
+  // becomes the newer state of that card (edited in place, no second ping) — a result of it always, a
+  // choice or step only when it asks the same thing. Something new to decide is a card of its own.
+  if (input.agentInitiated && input.need && input.entityId && !input.replaces && !input.scheduled && !input.view && !input.askId && input.need !== "fyi") {
+    const live = liveItemCard(app, userId, input.entityId);
+    if (live && (input.need === "result" || (live.need !== "result" && sameAsk(live.ask, input.ask)))) input = { ...input, replaces: live.id };
+  }
   const replaced = input.replaces ? one<{ id: string; user_id: string; dedup: string | null; held: number | null; channel: string | null }>(app.db, "select id, user_id, json_extract(context,'$.dedupKey') dedup, json_extract(context,'$.held') held, json_extract(context,'$.pushed.channel') channel from notifications where id = ?", input.replaces) : undefined;
   if (input.replaces && (!replaced || replaced.user_id !== userId)) throw new HttpError(404, `没有可以更新的通知 ${input.replaces}`);
   let sourceRefs = input.sourceRefs ?? [];
@@ -225,6 +266,10 @@ export function notify(
     ...(input.view ? { view: input.view } : {}),
     ...(input.bundle?.length ? { bundle: input.bundle } : {}),
     ...(input.cause ? { cause: input.cause, times: input.times ?? 1, since: input.since ?? now() } : {}),
+    ...(input.need ? { need: input.need } : {}),
+    ...(input.ask?.trim() ? { ask: input.ask.trim() } : {}),
+    ...(input.did?.trim() ? { did: input.did.trim() } : {}),
+    ...(input.options?.length ? { options: input.options.slice(0, 4).map((o) => ({ label: truncate(o.label.trim(), 20), ...(o.then?.trim() ? { then: o.then.trim() } : {}) })) } : {}),
   };
   // Not for now: it waits for the next set time of day. (The newer state of a card already sent goes
   // straight to the channels, which edit that card without a ping; the newer state of one that never
@@ -232,9 +277,15 @@ export function notify(
   const noCard = !!replaced && (replaced.held === 1 || replaced.channel === "bundle");
   const held = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since }));
+  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
+  // Only for the owner to know: it is on the item's timeline too, where they look when they want it —
+  // unless the run that told it already wrote this down there.
+  if (n.need === "fyi" && n.entityId && !(n.runId && one(app.db, "select 1 from item_events where item_id = ? and run_id = ?", n.entityId, n.runId))) {
+    try { addItemEvent(app, n.entityId, "note", truncate(`${n.title}${n.body.trim() ? `\n${n.body.trim()}` : ""}`, 1200), "agent", n.sourceRefs ?? [], n.runId ?? undefined); }
+    catch (e) { console.warn(`[omem] 知会没有记到事项时间线：${(e as Error).message}`); }
+  }
   app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
   if (!held && push) deliver(app, n);
   return n;
@@ -467,6 +518,32 @@ function repeatOf(app: App, userId: string, refs: string[]) {
     if (ids.every((id) => told.has(id))) return n;
   }
   return null;
+}
+
+/** How long a card about an item stays the one a background run's newer word on it updates. */
+export const LIVE_HOURS = 12;
+
+/**
+ * The card about this item still waiting on the owner: the latest one about it within LIVE_HOURS that
+ * went (or waits to go) out as a card of its own, nothing newer replaced, and the owner has not answered
+ * or reacted. Flow and long-task cards, scheduled reminders and question cards keep their own threads.
+ */
+export function liveItemCard(app: App, userId: string, itemId: string): { id: string; need: NotifyNeed | null; ask: string | null } | null {
+  return one<{ id: string; need: NotifyNeed | null; ask: string | null }>(app.db,
+    `select id, json_extract(context,'$.need') need, json_extract(context,'$.ask') ask from notifications
+      where user_id = ? and json_extract(context,'$.entityId') = ? and at > ? and outcome is null
+        and json_extract(context,'$.replacedBy') is null and json_extract(context,'$.view') is null and json_extract(context,'$.askId') is null
+        and json_extract(context,'$.scheduled') is null and json_extract(context,'$.feedback') is null and json_extract(context,'$.digest') is null
+        and coalesce(json_extract(context,'$.urgency'), 'normal') != 'silent'
+      order by at desc limit 1`,
+    userId, itemId, new Date(Date.now() - LIVE_HOURS * 3600_000).toISOString()) ?? null;
+}
+
+/** Two `ask` sentences say the same thing (one may be the other with more words). */
+export function sameAsk(a: string | null | undefined, b: string | null | undefined) {
+  const n = (s: string | null | undefined) => (s ?? "").replace(/[\s\p{P}\p{S}]/gu, "");
+  const x = n(a), y = n(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
 }
 
 /** One person's notifications, newest first (the owner's by default). */

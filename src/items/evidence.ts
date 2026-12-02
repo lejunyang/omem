@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { readerAccess, readerSeesLines } from "../auth/chat-readers.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../core/users.ts";
-import { HttpError } from "../core/util.ts";
+import { HttpError, truncate } from "../core/util.ts";
 
 /**
  * Whether a conversation belongs to the same chat as the one a run is answering (the conversation
@@ -86,4 +86,20 @@ export function refExcerpt(app: App, ref: string, max = 60, userId = "owner"): {
       : l,
   );
   return { title: s.title, text: clip(picked.join(" ")), spaceId: s.space_id };
+}
+
+/** Who said it where, which document, what record: the words a citation of `ref` is shown with. */
+export function refName(app: App, ref: string): string {
+  const ex = refExcerpt(app, ref, 200);
+  if (!ex) return "原文";
+  if (ref.startsWith("mem:")) return "记下的记忆";
+  if (ref.startsWith("msg:")) return ex.title === "本人说" ? "你之前说的" : "助手之前说的";
+  const kind = one<{ kind: string; text: string }>(app.db, "select kind, text from sources where id = ?", /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? "");
+  const title = truncate(ex.title.replace(/[[\]]/g, " ").trim(), 24);
+  if (kind?.kind !== "chat") return `《${title}》`;
+  // A chat line reads `[time · topic] 小王: …` (the owner as `名字（本人）`).
+  const m = /#L(\d+)(?:-L?(\d+))?$/.exec(ref);
+  const lines = m ? kind.text.split("\n").slice(Number(m[1]) - 1, Number(m[2] ?? m[1])) : [];
+  const who = [...new Set(lines.map((l) => /^\[[^\]]*\]\s*([^:：\n]{1,30}?)\s*[:：]/.exec(l.trim())?.[1]?.trim()).filter((x): x is string => !!x).map((x) => (/（本人）$/.test(x) ? "你" : x)))];
+  return who.length ? `${who.slice(0, 2).join("、")}${who.length > 2 ? "等" : ""}在「${title}」说的` : `「${title}」里的消息`;
 }

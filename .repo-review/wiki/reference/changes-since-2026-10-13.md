@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 事项通知只推要你定、要你做的（2026-12-03）
+
+- **现象**：一天 17 条事项通知，没有一条被处理或反馈。整理把群消息转述一遍就推，“截止时间变了”“持续跟进开始了一回”也推；同一件事“有人找你”在处理，巡检又推一张；卡片只有“已处理 / 忽略”，引用是 (1)(2) 和“原话：”。
+- **改法**：
+  - `notify` 加 `need`（decide / act / result / fyi）、`ask`、`did`、`options`，后台角色必须交。宿主按它决定：decide / act 推卡片，result 进汇总，fyi 只记在事项时间线和通知列表。
+  - 同一件事 12 小时内还有没处理的卡片，就改那张，不另发。“有人找你”或持续跟进在处理时，后台的提醒被拒绝，改记到事项上。
+  - 整理的 decide / act 交给“有人找你”，先分诊、查清再发卡片。
+  - 截止时间改早而且一天内到期才推；持续跟进开始只记在通知列表。
+  - 卡片改成：结论 + 要你做（按钮是动作，点了助手接着做，结果推回来）+ 助手已经做了 + 具名引用 + 一行链接 + 反馈下拉（有用 / 已经知道 / 这类不用提醒 / 结论不对 / 办完了 / 不用再跟）。反馈当场记成通知的结果，整理和巡检会参考。旧卡片的已处理 / 忽略照常可用。
+- **位置**：`src/core/notify.ts`、`src/items/notice.ts`、`src/items/notice-actions.ts`、`src/channels/item-notification.ts`、`src/mentions/mentions.ts`（`handFound`）、`src/agents/tools.ts`（`notify`）、`src/items/change-deadline.ts`、`src/situations/instances.ts`；说明在 `docs/v2/item-maintenance.md`“事项通知”。
+
 ## 有人找你：自己回了就不用点，不发的原因改成下拉，连续没用上先停拟（2026-12-03）
 
 - **自己回了就不用点**：处理结束、发提醒之前再读一次原会话（`reply-learn.ts ownerAnswered`，经 `MentionChannel.ownerSaid`）：本人在对方那条之后已经在那里说过话，草稿作废，样本记 `preempted`，查到的提醒按 `later` 进汇总、不带草稿，没查到就安静结束；帮你回复（`settleMentionLook`）同样处理。卡片发出以后，采集读到本人在这个会话的消息（`queueMention` 入口），`mention-reply.ts settleAnsweredDrafts` 关掉还开着的草稿交互（`handled_by = owner-answered`），卡片改成灰色、标“你已经自己回了”，留本人那句开头，样本记 `dropped / self` 带原话；改不动卡片不另发消息。

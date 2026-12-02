@@ -30,6 +30,11 @@ export type CiteOptions = {
   runId?: string | null;
   /** The chat the message goes to, recorded on the share (飞书 · 群名). */
   chatId?: string;
+  /**
+   * A citation after its sentence keeps its words as the link instead of becoming a number: on a card
+   * that tells the owner something (an item notice), a row of (1) (2) says nothing about what is cited.
+   */
+  named?: boolean;
 };
 
 const CITE =
@@ -252,7 +257,7 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
   for (const e of flat) if (e.shareable && share) e.url = share.link(e.ref);
   // Numbers for the trailing ones that open something, in reading order; the same target keeps its number.
   const marks = new Map<string, number>();
-  for (const e of flat) if (e.trailing && e.url && !marks.has(e.ref)) marks.set(e.ref, marks.size + 1);
+  for (const e of flat) if (e.trailing && e.url && !(opts.named && e.label) && !marks.has(e.ref)) marks.set(e.ref, marks.size + 1);
   // Pass 2: write it out.
   const out = pieces.map((segs, pi) =>
     segs
@@ -263,7 +268,10 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
         for (const e of perPiece[pi][si]) {
           out += seg.text.slice(at, e.start);
           at = e.end;
-          if (e.trailing) {
+          if (e.trailing && opts.named && e.label) {
+            if (e.url) out += `[${e.label}](${e.url})`;
+            else out = out.replace(/[ \t]+$/, "");
+          } else if (e.trailing) {
             if (e.url) out += `[${citationMark(marks.get(e.ref)!)}](${e.url})`;
             else out = out.replace(/[ \t]+$/, "");
           } else out += e.url ? `[${e.label}](${e.url})` : (e.label ?? "");

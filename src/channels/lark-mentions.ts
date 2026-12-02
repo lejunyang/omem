@@ -112,6 +112,17 @@ const lark: MentionChannel = {
   messages: storedMessages,
   spaceOf: (app, chatId, messageId) =>
     one<{ space_id: string }>(app.db, "select s.space_id from lark_messages m join sources s on s.id = m.source_id where m.message_id = ? and s.deleted_at is null", messageId)?.space_id ?? captureSpace(app, chatId),
+  chatOf: (app, messageId) => {
+    const m = one<{ chat_id: string; source_id: string | null }>(app.db, "select chat_id, source_id from lark_messages where message_id = ?", messageId);
+    if (!m) return null;
+    const c = one<{ name: string; kind: string; chat_mode: string }>(app.db, "select name, kind, chat_mode from lark_cursors where chat_id = ?", m.chat_id);
+    const s = one<{ title: string; meta: string }>(app.db, "select title, meta from sources where (id = ? or uri = ?) and deleted_at is null order by (id = ?) desc limit 1", m.source_id ?? "", `lark:${m.chat_id}`, m.source_id ?? "");
+    let kind = c?.kind || c?.chat_mode || "";
+    if (!kind && s) try { kind = (JSON.parse(s.meta || "{}") as { chatKind?: string }).chatKind ?? ""; } catch { /* no kind on record */ }
+    // A chat with an app (its notifications) is nobody looking for the owner.
+    if (kind === "bot" || kind === "own-bot") return null;
+    return { id: m.chat_id, name: c?.name || s?.title || m.chat_id, kind: kind === "p2p" ? "p2p" : "group" };
+  },
   ownerSeen: async (app, m, skipWhen) => !!m.ref && (await ownerAlreadyHandled(app, { sourceRefs: [m.ref] }, skipWhen)),
   // Recalled since it was collected: Feishu still returns the message, marked deleted. Unknown (no CLI, no access) counts as there.
   gone: async (_app, messages) => {

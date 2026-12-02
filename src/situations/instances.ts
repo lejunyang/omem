@@ -186,18 +186,21 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
 }
 
 /**
- * A round a rule began (not one the owner started, not a signal merged in): one plain line to the owner
- * — which 持续跟进, set off by what, watching what. Once per 持续跟进 in ten minutes.
+ * A round a rule began (not one the owner started, not a signal merged in): one plain line on the
+ * owner's notice list — which 持续跟进, set off by what, watching what. Not pushed: what the round finds
+ * that is the owner's to decide or do comes as its own card (docs/v2/item-maintenance.md “事项通知”).
+ * Once per 持续跟进 in ten minutes.
  */
 const START_NOTICE_HOURS = 10 / 60;
 function tellStart(app: App, i: SituationInstance, c: ListenContext, e: RuleEvent, summary: string) {
   const cause = `situation-start:${c.id}`;
   if (recurringOf(app, cause, i.userId, START_NOTICE_HOURS)) return;
-  const what = (e.message?.cardTitle || e.message?.text || e.object?.title || e.doc?.title || e.omem?.title || summary).replace(/\s+/g, " ").trim();
+  // A message's @ marks (`@_user_1`) are placeholders nobody can read.
+  const what = (e.message?.cardTitle || e.message?.text || e.object?.title || e.doc?.title || e.omem?.title || summary).replace(/@_user_\d+\s*/g, "").replace(/\s+/g, " ").trim();
   const where = e.chat ? `（${e.chat.kind === "p2p" ? "私聊" : "群"}「${truncate(e.chat.name, 40)}」${e.sender?.name ? ` ${truncate(e.sender.name, 30)}` : ""}）` : "";
   try {
     notify(app, { userId: i.userId, title: `持续跟进「${c.name}」开始了一回`, body: `因为：${truncate(what, 160)}${where}\n这一回在盯：${i.title}`,
-      link: `#/items/${i.itemId}`, urgency: "normal", plain: true, cause });
+      link: `#/items/${i.itemId}`, urgency: "silent", plain: true, cause });
   } catch (err) {
     console.warn(`[omem] 持续跟进开始的通知没有发出：${(err as Error).message}`);
   }

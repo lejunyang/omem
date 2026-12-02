@@ -69,6 +69,8 @@ export type MentionChannel = {
   messages(app: App, ids: string[]): MentionMessage[];
   /** The space the chat's messages are kept in. */
   spaceOf(app: App, chatId: string, messageId: string): string;
+  /** The chat a stored message is in (for what another path found there, mentions.ts handFound); null when unknown. */
+  chatOf?(app: App, messageId: string): MentionChat | null;
   /** The owner read the message, reacted to it or answered after it (only the signals `skipWhen` counts). */
   ownerSeen(app: App, m: MentionMessage, skipWhen?: { read?: boolean; reacted?: boolean; replied?: boolean }): Promise<boolean>;
   /**

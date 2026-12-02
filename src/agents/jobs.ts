@@ -801,7 +801,7 @@ registerHandler("ingest", async (ctx) => {
   const known = await knownNearMaterial(ctx.app, ctx.run.spaceId!, sourceIds, sourceStarts);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
   const handed = handedToMentions(ctx.app, sourceIds);
-  const mentions = handed.length ? `\n\n有人找本人的这几条消息另有“有人找你”的运行分诊、需要时查背景后提醒本人，不要为它们 notify（记忆、事项照常处理）：${handed.join("、")}` : "";
+  const mentions = handed.length ? `\n\n有人找本人的这几条消息另有“有人找你”的运行分诊、需要时查背景后提醒本人，不要为它们 notify（记忆、事项照常处理）：${handed.join("、")}。别的消息里读到要本人定或做的，照角色说明第 6 步用 notify 交出（need=decide/act），宿主交给同一个处理先查清再问本人。` : "";
   // Groups the owner is not in (the bot's member list): other people's business, no items or notices for the owner.
   const outside: string[] = [];
   const { ownerInChatKnown } = await import("../channels/lark-guest.ts");

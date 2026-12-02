@@ -2,6 +2,7 @@ import { receive } from "../agents/inbox.ts";
 import { addMessage, findThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
+import { json } from "../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../core/users.ts";
 import { markReadIds, notifyRecurring } from "../core/notify.ts";
 import { currentBot } from "../core/bot-context.ts";
@@ -425,6 +426,31 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       const { longTaskCardAction } = await import("./long-task-card.ts");
       const r = await longTaskCardAction(app, { taskId: longTask[2], op: longTask[1] as "pause" | "resume" | "end" | "detach" | "ai", itemId, userId: operatorUser() ?? null });
       return { toast: r.toast, ...(r.card ? { card: rawCard(r.card) } : {}) };
+    }
+    // An item notice's own answers (items/notice-actions.ts): a next step from its buttons, or the
+    // feedback form (a choice from the list, or words for the assistant to go on with).
+    const opt = /^item:opt:(\d+)$/.exec(act);
+    const form = action.name === "submit" || action.form_value ? (typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value) as Record<string, unknown> | null : null;
+    if (itemId && typeof notificationId === "string" && (opt || form)) {
+      const current = interactionForMessage(app, messageId);
+      if (!current || current.id !== inter.id || current.status !== "open") return { toast: { type: "warning", content: "卡片已变化或失效，请使用更新后的卡片" } };
+      const text = typeof form?.text === "string" ? form.text.trim() : "";
+      const feedback = typeof form?.feedback === "string" ? form.feedback : "";
+      if (!opt && !text && !feedback) return { toast: { type: "info", content: "先选一项，或写一句要助手做的" } };
+      try {
+        const { answerNotice } = await import("../items/notice-actions.ts");
+        const answer = opt ? { option: Number(opt[1]) } : text ? { text } : { feedback: feedback as import("../core/notify.ts").NoticeFeedback };
+        const r = await answerNotice(app, notificationId, itemId, answer, operatorUser() ?? null, opName === "本人" ? "你" : opName);
+        // Words beside a choice from the list: the choice is recorded too, on top of starting the step.
+        if (!opt && text && feedback) run(app.db, "update notifications set context = json_set(context, '$.feedback.also', ?) where id = ?", feedback, notificationId);
+        run(app.db, "update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?", operator, inter.id);
+        const row = one<{ title: string; body: string; context: string | null }>(app.db, "select title, body, context from notifications where id = ?", notificationId)!;
+        const n = { ...json<Record<string, unknown>>(row.context, {}), id: notificationId, title: row.title, body: row.body } as unknown as import("../core/notify.ts").Notification;
+        const { itemNotificationCard } = await import("./item-notification.ts");
+        return { toast: { type: "success", content: r.toast }, card: rawCard(itemNotificationCard(app, n, [], { said: r.said })) };
+      } catch (e) {
+        return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
+      }
     }
     // A nudge to finish an item (a reminder, a deadline): 已处理 closes it, 忽略 drops it and is a lesson.
     const m = /^item:(done|cancel):([^:]+)$/.exec(act);

@@ -3,7 +3,7 @@ import { defaultContext } from "../channels/listen.ts";
 import type { App } from "../core/app.ts";
 import { CODE_STARTERS } from "../agents/tool-help.ts";
 import { one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { chatMessagesOf, notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, truncate, webLink } from "../core/util.ts";
 import { createRun, getRun, queuedInLane, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "../agents/runs.ts";
@@ -75,7 +75,11 @@ export type MentionRunInput = { channel?: string; chatId: string; chatName: stri
   /** Some of the messages were found ahead of the rules (queueMentions `ahead`): the run waits for the chat's own read to hand them over. */
   ahead?: boolean;
   /** A rule took these and its run failed or was cancelled (rule-return.ts): they are handled here after all, whatever the rule's records say. */
-  returned?: { rule: string; why: string } };
+  returned?: { rule: string; why: string };
+  /** Another path (整理) read these and found something for the owner in them (handFound): what it found, and the item it is about. */
+  found?: Found };
+/** What another path handed over: what it found the owner is wanted for, the item, the run that found it. */
+export type Found = { what: string; itemId?: string; by: string };
 /** A message the channel picked: someone (not the owner, not a bot) looking for the owner, fresh. */
 export type PickedMessage = { id: string; topicId: string | null; sender: string; atMs: number };
 
@@ -99,7 +103,7 @@ function noteWithRules(channel: MentionChannel, ids: string[]) {
  * `ahead`: found by a path the rules do not get; the channel's read of the chat itself will call this
  * again with them, and hand them to the rules — the run waits for that (a few minutes at most).
  */
-export function queueMentions(app: App, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean } = {}) {
+export function queueMentions(app: App, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean; found?: Found } = {}) {
   const cfg = app.config.mentions;
   if (!opts.ahead) noteWithRules(channel, messages.map((m) => m.id));
   if (!cfg.enabled || (chat.kind === "p2p" && !cfg.p2p)) return null;
@@ -115,7 +119,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     const waiting = queuedInLane(app, lane, "mention");
     if (waiting) {
       const input = waiting.input as MentionRunInput;
-      updateQueuedRun(app, waiting.id, { input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}) } });
+      updateQueuedRun(app, waiting.id, { input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) } });
       last = getRun(app, waiting.id);
       continue;
     }
@@ -129,10 +133,45 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
       notBefore: new Date(startAt).toISOString(),
       title: chat.kind === "p2p" ? `${who} 私聊找你` : `${who} 在「${chat.name}」找你`,
       trigger: { via: "mention", by: larkBy(channel.messages(app, [ids[0]])[0]?.senderId, who), where: chat.kind === "p2p" ? "私聊" : chat.name },
-      input: { channel: channel.id, chatId: chat.id, chatName: chat.name, chatKind: chat.kind, topicId, messageIds: ids, ...(opts.ahead ? { ahead: true } : {}) } satisfies MentionRunInput,
+      input: { channel: channel.id, chatId: chat.id, chatName: chat.name, chatKind: chat.kind, topicId, messageIds: ids, ...(opts.ahead ? { ahead: true } : {}), ...(opts.found ? { found: opts.found } : {}) } satisfies MentionRunInput,
     });
   }
   return last;
+}
+
+/**
+ * What 整理 (ingest) found in a chat that wants the owner — someone asking them to do or decide
+ * something, a matter stuck on them — goes the way someone looking for them goes (docs/v2/mentions.md
+ * “整理发现的”): the same free checks (rules first, read or answered meanwhile, taken by a watch or the
+ * bot), the same triage and daily limits, the same handling that looks into it first, settles what it
+ * can and puts to the owner only what is theirs, on the same card. Each message once: messages this
+ * flow already has (someone @-ed the owner in them) are already being handled.
+ *
+ * Returns the run it went to; `already` when this flow has every message already; null when it cannot
+ * go this way (no chat messages cited, the flow switched off, a private chat while those are off) — the
+ * caller then tells the owner itself, so nothing is dropped. (Chats the owner is not in are the caller's
+ * to refuse, as it does for items: agents/tools.ts notOwnersBusiness.)
+ */
+export async function handFound(app: App, f: { refs: string[]; what: string; itemId?: string; by: string }): Promise<{ run: string } | { already: string } | null> {
+  const cfg = app.config.mentions;
+  if (!cfg.enabled) return null;
+  const ids = chatMessagesOf(app, f.refs);
+  if (!ids.length) return null;
+  for (const channel of mentionChannels()) {
+    const stored = channel.messages(app, ids);
+    const newest = stored.at(-1);
+    const chat = newest && channel.chatOf?.(app, newest.id);
+    if (!newest || !chat) continue;
+    if (chat.kind === "p2p" && !cfg.p2p) return null;
+    // Only the messages of that chat.
+    const mine = stored.filter((m) => channel.chatOf?.(app, m.id)?.id === chat.id);
+    const picked = mine.map((m) => ({ id: m.id, topicId: m.topicId, sender: m.sender, atMs: m.atMs }));
+    const before = new Set(picked.filter((m) => one(app.db, "select 1 from handled_messages where channel = ? and message_id = ?", handledKey(channel), m.id)).map((m) => m.id));
+    if (before.size === picked.length) return { already: `这几条消息“有人找你”已经在处理（${chat.kind === "p2p" ? "私聊" : `「${chat.name}」`}）` };
+    const r = queueMentions(app, channel, chat, picked, { found: { what: truncate(f.what.trim(), 200), ...(f.itemId ? { itemId: f.itemId } : {}), by: f.by } });
+    return r ? { run: r.id } : { already: "这几条消息“有人找你”已经在处理" };
+  }
+  return null;
 }
 
 /** A rule took the message (rules come first: this is for what no rule handles). */
@@ -327,6 +366,8 @@ registerHandler("mention", async (ctx: RunContext) => {
   }
   const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
   const material = await triageMaterial(app, channel, tInput);
+  // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
+  if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
   const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id });
   ctx.event("status", { text: triageText(t), triage: t });
   setRunOutput(app, ctx.run.id, { triage: t, material });
@@ -358,6 +399,12 @@ registerHandler("mention", async (ctx: RunContext) => {
 });
 
 // ---- handling -------------------------------------------------------------------------------
+
+/** What 整理 found, with the item's title when it named one. */
+function foundLine(app: App, f: Found) {
+  const item = f.itemId ? one<{ title: string }>(app.db, "select title from items where id = ?", f.itemId)?.title : undefined;
+  return `${f.what}${item ? `（事项「${truncate(item, 60)}」）` : ""}`;
+}
 
 /** The owner's setting for answering the asker here; off where the channel cannot answer. */
 export const replyMode = (app: App, channel: MentionChannel, kind: "p2p" | "group"): ReplyMode => channel.reply?.mode(app, kind) ?? "off";
@@ -451,6 +498,7 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
         ? `${channel.label}上${where}里你之前帮着处理、还没结的问题，${follow.why}。不要把新消息逐条重查一遍：对照你上次记下的状态，看等的人有没有回、有没有新的信息或卡点、是不是已经可以确认收尾，只做因此要做的事。`
         : `${channel.label}上${where}里 ${who} 找本人，本人还没看。${t.what ? `分诊看来：${t.what}。` : ""}${continues ? "" : `（${t.reason}）`}`,
     ...(input.returned && !decided ? ["", `规则「${input.returned.rule}」接手过这条消息，但它的运行${input.returned.why}，没有结果：照常处理，不要当成已经有人在办。`] : []),
+    ...(input.found && !decided ? ["", `整理读这几条消息时判断：${foundLine(app, input.found)}。消息不一定点名了本人：先核实这确实要本人做或定、现在还没人办；是的话照下面的步骤先查清、能办的办掉，只把只有本人能做的交给他；不是就 stay_quiet。`] : []),
     ...(wrong ? ["", "## 本人最近说你查得不对的（先看这几条：同类的事先核对这些地方再下结论）", "", wrong] : []),
     ...(problem ? ["", "## 你上次记下的这个问题", "", problemLine(app, problem)] : []),
     "",

@@ -42,9 +42,10 @@ it("keeps item actions and avoids repeating a link already in the item body", ()
   const link = "https://example.com/plan";
   const n = notify(app, { title: item.title, body: "方案待确认", link, entityId: item.id });
   const card = JSON.stringify(notificationCard(app, n));
-  expect(card).toContain(`item:done:${item.id}`);
-  expect(card).toContain(`item:cancel:${item.id}`);
-  expect(card).toContain('"default_url":"https://example.com/plan"');
+  // The feedback list settles the item (这件事办完了 / 不用再跟这件事) in place of 已处理 / 忽略.
+  expect(card).toContain('"value":"done"');
+  expect(card).toContain('"value":"drop"');
+  expect(card).toContain(`(${link})`);
   const repeated = JSON.stringify(notificationCard(app, { ...n, body: `[方案](${link})` }));
   expect(repeated.split(link)).toHaveLength(2);
   expect(repeated).not.toContain("open_url");
