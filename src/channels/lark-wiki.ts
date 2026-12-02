@@ -75,16 +75,27 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
     source_id = coalesce(excluded.source_id, wiki_nodes.source_id)`);
   // Reading a document's place again mostly finds it where it was: the trees are rebuilt (and folder
   // levels passed down again, a second per space on the main thread) only when a node is new or moved.
+  // A node seen for the first time moves a source only when something already hangs under it (a chain that
+  // was broken is now whole) or it comes with its copy (`sourceId`, below): a crawl listing pages nobody
+  // has a copy of only changes what the trees show.
   const was = app.db.prepare("select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
-  let moved = false, renamed = false;
+  const hasChild = app.db.prepare("select 1 from wiki_nodes where parent_token = ? limit 1");
+  let moved = false, renamed = false, added = false;
+  // Judged against what was there before this call: the chain being written is its own nodes' parents.
   for (const n of nodes) {
     if (!n.nodeToken) continue;
     const old = was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
-    if (!old || old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) moved = true;
+    if (!old) { if (hasChild.get(n.nodeToken)) moved = true; else added = true; }
+    else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) moved = true;
     else if ((n.title && n.title !== old.title) || old.error) renamed = true;
+  }
+  for (const n of nodes) {
+    if (!n.nodeToken) continue;
     up.run(n.nodeToken, n.spaceId || null, n.parentNodeToken ?? null, n.title, n.objToken || null, n.objType || null, n.nodeType || null, n.hasChild ? 1 : 0, null, at);
   }
-  if (opts.sourceId && nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes)) moved = true;
+  // The copy of a page and its chain, known together now: the space that holds the copy gets its levels again.
+  const linked = !!opts.sourceId && !!nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes) > 0;
+  const linkedSpace = (linked || (added && opts.sourceId)) ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", opts.sourceId!)?.space_id : undefined;
   const top = nodes.at(-1);
   if (opts.error && top?.parentNodeToken) { run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken); renamed = true; }
   const space = nodes[0]?.spaceId;
@@ -94,7 +105,10 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   if (space && !Number(spaceNamed?.changes)) run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
   if (space && Number(spaceNamed?.changes)) renamed = true;
   if (moved) catalogChanged(app);
-  else if (renamed) catalogRenamed(app);
+  else {
+    if (renamed || added) catalogRenamed(app, { added: added && !linkedSpace });
+    if (linkedSpace) catalogChanged(app, linkedSpace);
+  }
 }
 const locationCaches = new WeakMap<App, Map<string, { until: number; value: Promise<unknown> }>>();
 export function clearWikiLocationCache(app: App) { locationCaches.delete(app); }

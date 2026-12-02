@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, type Level } from "./attention.ts";
+import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, type Level } from "./attention.ts";
 
 /**
  * Where each original sits: a chain of nodes per kind, so every space can be browsed as a tree and
@@ -93,9 +93,13 @@ export function catalogChanged(app: App, spaceId?: string, sourceId?: string) {
   else c?.clear();
   scheduleNodeLevels(app, spaceId, sourceId);
 }
-/** Titles in the trees changed, nothing moved: only the cached trees go. */
-export function catalogRenamed(app: App) {
+/**
+ * What the trees show changed without moving any source that is there (a title; a node nobody has a
+ * copy of seen for the first time): the cached trees go, and folder levels are only made sure of later.
+ */
+export function catalogRenamed(app: App, opts: { added?: boolean } = {}) {
   caches.get(app)?.clear();
+  if (opts.added) scheduleNodeLevelsLater(app);
 }
 
 /** Follow source changes (once per app): cached trees are dropped, folder levels reach new sources. */
