@@ -7,7 +7,7 @@ import { relayActivity, relayTokenOk } from "./ai-relay-addr.ts";
 import { markDown, markOutOfQuota, outOfQuotaList, quotaResetAt } from "../agents/capacity.ts";
 import { agentRunError } from "../agents/types.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, streamWithAiUsage } from "./ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, oversizedText, requestWithAiLimit, streamWithAiUsage } from "./ai-request.ts";
 import { notify } from "./notify.ts";
 
 /**
@@ -206,7 +206,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       if (gone.signal.aborted) return reply;
       return reply.code(502).send({ error: { code: "omem_relay_unreachable", message: `omem 转发：连不上 ${new URL(url).host}：${(e as Error).message}` } });
     }
-    const { response: r, errorText, settle, minuteRetriesExhausted } = result;
+    const { response: r, errorText, settle, minuteRetriesExhausted, oversized } = result;
     if (r.ok) {
       reply.code(r.status);
       for (const h of ["content-type", "cache-control", "x-request-id", "openai-model"]) {
@@ -220,7 +220,11 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
     const c = classifyError(p.kind, r.status, text);
     // A short limit: wait it out here (the provider's Retry-After when it gives one), then try again.
     const after = Number(r.headers.get("retry-after"));
-    if (minuteRetriesExhausted) {
+    if (oversized) {
+      const why = oversizedText(fields!.model, oversized);
+      activity?.(why);
+      c.message = [c.message, why].filter(Boolean).join(" ");
+    } else if (minuteRetriesExhausted) {
       activity?.(MINUTE_LIMIT_EXHAUSTED);
       c.message = [c.message, MINUTE_LIMIT_EXHAUSTED].filter(Boolean).join(" ");
     } else if (c.kind === "rate" && attempt < RATE_WAITS.length && (!after || after <= 15)) {

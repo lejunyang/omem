@@ -100,7 +100,7 @@ describe("messages sent while a turn runs", () => {
     app.db.close();
   });
 
-  it("from someone who can see at least as much join another person's turn; narrower people and guests wait for their own", async () => {
+  it("from the owner, narrower people and guests wait for a turn of their own", async () => {
     const app = testApp();
     createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
     createSpace(app, { id: "hr", name: "人事", kind: "project" });
@@ -109,12 +109,11 @@ describe("messages sent while a turn runs", () => {
     const chat = { channel: "lark", chatId: "oc_join", isGroup: true, spaceId: "personal", mergeMs: 0 };
     const first = await receive(app, { ...chat, userId: wang.id, text: "查一下首页访问" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
-    // The owner adds a note: it reaches 小王's turn, which keeps 小王's permissions.
-    const owner = await receive(app, { ...chat, text: "也看下移动端" });
-    const taken = takeSteering(app, first.runId!);
-    expect(taken).toContain("也看下移动端");
-    expect(taken).toContain("按小王的权限进行");
-    expect(getRun(app, owner.runId!).output.steeredInto).toBe(first.runId);
+    // The owner's note would lose the owner's own tools inside 小王's turn: it gets a turn of its own.
+    const owner = await receive(app, { ...chat, text: "把图发群里" });
+    expect(takeSteering(app, first.runId!)).toBeNull();
+    expect(getRun(app, owner.runId!).status).toBe("queued");
+    run(app.db, "update runs set status = 'cancelled' where id = ?", owner.runId);
     // 小李 sees less than 小王: his words get a turn of his own.
     const li1 = await receive(app, { ...chat, userId: li.id, text: "人事那边也查下" });
     expect(takeSteering(app, first.runId!)).toBeNull();
@@ -129,8 +128,11 @@ describe("messages sent while a turn runs", () => {
     addMember(app, "shop", wang.id);
     const chat = { channel: "lark", chatId: "oc_wait", isGroup: true, spaceId: "personal", mergeMs: 60_000 };
     const first = await receive(app, { ...chat, userId: wang.id, text: "查一下首页访问" });
-    const owner = await receive(app, { ...chat, text: "也看下移动端" });
-    expect(owner).toMatchObject({ merged: true, runId: first.runId });
+    const more = await receive(app, { ...chat, userId: wang.id, text: "也看下移动端" });
+    expect(more).toMatchObject({ merged: true, runId: first.runId });
+    // The owner's words keep the owner's permissions: a turn of their own.
+    const owner = await receive(app, { ...chat, text: "把图发群里" });
+    expect(owner.merged).toBe(false);
     // A colleague who is not a user, asking through the owner's turn, never joins someone else's.
     const guest = await receive(app, { ...chat, asker: "访客小张", text: "我也想问" });
     expect(guest.merged).toBe(false);

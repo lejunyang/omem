@@ -263,6 +263,16 @@ describe("the API-key relay", () => {
     expect(stats().waits.count).toBe(1);
   });
 
+  it("does not wait on a request larger than the model's whole TPM", async () => {
+    const { app, call } = await setupLimited({ tpm: 1000 });
+    const fetchUpstream = vi.fn(async () => Response.json({ error: { code: "RateLimitExceeded.EndpointTPMExceeded" } }, { status: 429 }));
+    setRelayFetchForTests(fetchUpstream);
+    const r = await call("responses", { input: "长".repeat(6000), max_tokens: 10 });
+    expect(r.statusCode).toBe(429);
+    expect(fetchUpstream).toHaveBeenCalledTimes(1);
+    expect(relayStats(app, "ark")?.last.message).toMatch(/超过 ep-example 每分钟 1K tokens 的上限，等多久都发不出去/);
+  });
+
   it("uses the previous fallback after three refused minute retries and never waits on a daily error", async () => {
     const { app, call, stats } = await setupLimited({ rpm: 10 });
     const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
