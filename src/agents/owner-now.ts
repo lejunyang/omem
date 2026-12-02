@@ -122,7 +122,7 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
   const out: Told[] = [];
   for (const n of rows) {
     if (out.length >= TOLD_MAX) break;
-    const c = json<{ entityId?: string; quiet?: string; held?: boolean | number; pushed?: { channel?: string; messageId?: string | null }; larkMessageId?: string }>(n.context, {});
+    const c = json<{ entityId?: string; quiet?: string; held?: boolean | number; pushed?: { channel?: string; messageId?: string | null }; larkMessageId?: string; feedback?: { label?: string } }>(n.context, {});
     const itemId = c.entityId!;
     if (c.held && n.read_at) continue;
     if ((perItem.get(itemId) ?? 0) >= TOLD_PER_ITEM) continue;
@@ -142,6 +142,7 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
       c.quiet ? `没有推给本人（${truncate(c.quiet, 40)}）` : c.held ? "还没发出，在等固定时点的汇总" : c.pushed?.channel === "bundle" ? "随汇总发出" : message || c.pushed ? "已推到飞书" : "只在网页通知里",
       c.quiet || c.held ? "" : n.read_at ? "本人已读" : "本人还没看",
       felt.includes("negative") ? "本人回了反感的表情" : felt.some((x) => x === "positive" || x === "ack") ? "本人回了表情表示知道了" : "",
+      c.feedback?.label ? `本人在卡片上选了“${truncate(c.feedback.label, 30)}”` : "",
       did ? `之后本人在这件事上：${truncate(did.text.replace(/\s+/g, " "), 40)}` : "",
       said ? `之后本人在这件事的会话里说：“${truncate(said.text.replace(/\s+/g, " "), 50)}”` : "",
     ].filter(Boolean).join("；");

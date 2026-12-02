@@ -310,7 +310,8 @@ describe("item evidence and notification scope", () => {
     let patched = "";
     setLarkClient({ im: { message: { patch: async (p: any) => { patched = p.data.content; return { code: 0 }; } } } });
     expect((await callTool(ctx, "refresh_item_notification", { interaction_id: interaction, reason: "重试修复卡片" })).isError).toBe(false);
-    expect(patched).toContain(`item:done:${to.id}`);
+    // The refreshed card answers through its feedback form (这件事办完了 settles the item it now belongs to).
+    expect(patched).toContain('"value":"done"');
     expect(patched).not.toContain(from.id);
     expect(patched).not.toContain("example.com/plan");
     expect(getInteraction(app, interaction)).toMatchObject({ status: "open", payload: { itemId: to.id } });
@@ -336,7 +337,8 @@ describe("item evidence and notification scope", () => {
     expect((await oldRefresh).isError).toBe(true);
     expect(getInteraction(app, interaction)).toMatchObject({ status: "expired", payload: { itemId: finalItem.id } });
     expect((await callTool(ctx, "refresh_item_notification", { interaction_id: interaction, reason: "冲突后重试" })).isError).toBe(false);
-    expect(patched).toContain(`item:done:${finalItem.id}`);
+    expect(patched).toContain("最终交付");
+    expect(patched).toContain('"value":"done"');
 
   });
 });
