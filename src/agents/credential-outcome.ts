@@ -6,6 +6,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
+import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
 
 import type { ToolContext } from "./tools.ts";
@@ -188,6 +189,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     return {};
   }
   const result = classifyFailure(command, req.output);
+  if (result.reason === "failed") {
+    const trouble = undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
+    if (trouble) reportTrouble(app, runId, trouble);
+  }
   let notice: string | undefined;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)

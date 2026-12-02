@@ -10,6 +10,7 @@ import { spacesWithCapability } from "../auth/capabilities.ts";
 import { lentByOthers, localOnly, meshNote } from "../core/mesh.ts";
 import { REVIEW_TOOLS } from "./review.ts";
 import { acquireSandboxTmp } from "./sandbox-tmp.ts";
+import { markSandboxedRun, unmarkSandboxedRun } from "./run-trouble.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -785,6 +786,11 @@ export function prepareRun(
       off();
       tmp.release();
     });
+  }
+  if (commandSandbox && input.runId) {
+    const runId = input.runId;
+    markSandboxedRun(runId);
+    const off = onToolTokenRevoked(token, () => { off(); unmarkSandboxedRun(runId); });
   }
   return {
     isolation,
