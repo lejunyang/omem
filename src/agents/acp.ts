@@ -10,7 +10,7 @@ import { resolveModelChoice, resolveModelOption } from "./models.ts";
 import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
-import { accountOf } from "./sandbox.ts";
+import { accountOf, privateTmpAlias } from "./sandbox.ts";
 import { isQuotaMessage, noteQueueAbandoned, queuePolicyOf, queueUnavailableReason, type QueuePolicy } from "./capacity.ts";
 import { claudeRateLimitEvent } from "./quota.ts";
 import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentProbe, type AgentRequest, type AgentResult, type SessionCleanup } from "./types.ts";
@@ -309,6 +309,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (q.queued) promptQueue?.enter(q.position, q.message);
     else promptQueue?.exit();
   }
+  // In a sandbox /tmp is the run's own folder, next to its scratch folder: the agent's file tool may write there.
+  const ownTmp = opts.ownSandbox?.plan.privateTmp ?? opts.workspace?.privateTmp;
+  const scratch = [(opts.ownSandbox || ownTmp) && "/tmp", privateTmpAlias(ownTmp), opts.ownSandbox?.runDir].filter((p): p is string => !!p);
   const connection = new ClientSideConnection(
     () => ({
       async requestPermission(request) {
@@ -317,7 +320,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const { optionId, message } = await acpPermission(request, {
           app: opts.app, token: opts.mcp?.token, runId: opts.runId, backend: profile.id, cwd: opts.cwd,
           guardedDir: guardedToken ? env.OMEM_COMMAND_GATE : undefined,
-          writable: opts.acpWritable ?? !!opts.allowWrites,
+          writable: opts.acpWritable ?? !!opts.allowWrites, scratch,
         });
         emit({ type: "status", text: message });
         if (!optionId || request.options.find(o => o.optionId === optionId)?.kind.startsWith("reject")) {
@@ -855,7 +858,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const { message, files } = last;
             refused = null;
             emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
-            const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? "这一轮不能用改文件的工具，要落临时文件就用命令写到本轮的临时目录或 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
+            const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
             result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw promptError(e); });
           }
           if (signal?.aborted) throw new Error("CANCELLED");
