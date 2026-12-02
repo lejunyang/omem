@@ -141,7 +141,9 @@ describe("component blocks", () => {
       const as = (u: string) => ({ authorization: `Bearer ${createApiToken(web.app, u, "test")}` });
       expect((await server.inject({ url: "/api/ui/uv-m1", headers: as("m1") })).statusCode).toBe(200);
       expect((await server.inject({ url: "/api/ui/uv-m1" })).json()).toMatchObject({ type: "view", view: { title: "小王的表" } });
-      expect((await server.inject({ url: "/api/ui/uv-m1", headers: as("m2") })).statusCode).toBe(404);
+      const denied = await server.inject({ url: "/api/ui/uv-m1", headers: as("m2") });
+      expect(denied.statusCode).toBe(404);
+      expect(denied.json().error ?? denied.body).toMatch(/没有查看那次对话的权限/);
     } finally {
       await server.close();
     }
@@ -182,7 +184,8 @@ describe("component blocks", () => {
     expect(tile.background_style).toBe("grey-50");
     expect(tile.elements.map((e: { content: string }) => e.content)).toEqual(["<font color='grey'>退款单</font>", "**482**"]);
     expect(card.config).toMatchObject({ summary: { content: "退款：退款单 482" } });
-    expect(JSON.stringify(els)).toContain("https://omem.example.test/#/ui/uv1");
+    // Everything is drawn on the card: no link to a web page that shows nothing more.
+    expect(JSON.stringify(els)).not.toContain("https://omem.example.test/#/ui/uv1");
   });
 
   it("a card's chart has the web's colours and shapes: hairline grid on the value axis, thin marks, a dashed goal", () => {
@@ -273,8 +276,9 @@ describe("component blocks", () => {
     expect(json).toContain("<font color='grey'>先改对账脚本</font>");
     expect(json).toContain("**[验收录屏](https://example.com/v.mp4)**");
     expect(els.find((e) => e.tag === "collapsible_panel")).toMatchObject({ expanded: false });
-    // Not uploaded (no img_key): the picture is a link, never a broken image.
+    // Not uploaded (no img_key): says so, and a web address others can open stays a link; never a broken image.
     expect(json).not.toContain("\"tag\":\"img\"");
+    expect(json).toContain("图片没传上来");
     expect(json).toContain("[预发页面](https://example.com/shot.png)");
     const text = viewText(view);
     expect(text).toContain("分支：feat/line-refund");
@@ -303,7 +307,9 @@ describe("component blocks", () => {
     globalThis.fetch = (async (u: URL) => { fetched.push(String(u)); return new Response("x", { headers: { "content-type": "text/plain" } }); }) as typeof fetch;
     try {
       const keys = await cardImages([{ type: "image", url: "http://127.0.0.1:4317/api/me" }, { type: "image", url: "http://localhost/x.png" }, { type: "image", url: "http://[::1]/x.png" }, { type: "image", url: "https://example.com/x.png" }]);
-      expect(keys.size).toBe(0);
+      expect([...keys.values()].some((k) => "key" in k)).toBe(false);
+      expect(keys.get("http://127.0.0.1:4317/api/me")).toEqual({ error: "地址只有生成它的那台机器能打开" });
+      expect(keys.get("https://example.com/x.png")).toEqual({ error: "地址打开的不是图片" });
       expect(fetched).toEqual(["https://example.com/x.png"]);
     } finally {
       globalThis.fetch = real;

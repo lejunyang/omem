@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scheduleIngest } from "../agents/jobs.ts";
 import { isFollowOptOut, registerThreadSender, retryChannelReply } from "../agents/inbox.ts";
-import { getRun, setRunOutput } from "../agents/runs.ts";
+import { addRunEvent, getRun, setRunOutput } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { addNotificationSink, setPushChannel, deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../core/notify.ts";
@@ -46,7 +46,7 @@ import { larkSenderNames } from "./lark-sender.ts";
 import { markLarkSent, onLarkReaction, recordLarkSent } from "./lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "./lark-doc-events.ts";
 import { realMentions } from "./lark-people.ts";
-import { setMentionResolver } from "./lark-send.ts";
+import { CHAT_GONE, larkErrorText, larkPrivateChat, setMentionResolver, setReplyFallback, type GoneReplyPlace } from "./lark-send.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
 const QUIET_EVENTS = [
@@ -238,6 +238,39 @@ const FOLLOW_ASK_MS = 2 * 60_000;
 
 export function firstDelivery(app: App, messageId: string, channel = "lark-bot") {
   return run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,'',?)", channel, messageId, new Date().toISOString()).changes > 0;
+}
+
+/**
+ * Where a reply goes when the message it replied to was recalled (lark-send.ts postBesideGone): that
+ * message's chat and topic as recorded (the message itself, else what was sent there, else the
+ * conversation), other messages of the topic to reply under (its root first, then the latest, the
+ * bot's own included), and who wrote the gone message as the posting bot knows them.
+ */
+export function goneReplyPlace(app: App, replyTo: string, to: Target): GoneReplyPlace | null {
+  const m = one<{ chat_id: string; thread_id: string | null; sender_id: string | null; sender_kind: string }>(app.db,
+    "select chat_id, thread_id, sender_id, sender_kind from lark_messages where message_id = ?", replyTo);
+  const s = one<{ chat_id: string | null; conversation_id: string | null }>(app.db, "select chat_id, conversation_id from lark_sent where message_id = ?", replyTo);
+  const convId = to.conversationId ?? s?.conversation_id ?? null;
+  const conv = convId ? one<{ external_id: string | null; topic: string | null; last: string | null }>(app.db,
+    "select external_id, json_extract(settings, '$.lastTopicId') topic, json_extract(settings, '$.lastMessageId') last from conversations where id = ?", convId) : null;
+  const [convChat, convTopic] = (conv?.external_id ?? "").split("#");
+  const chatId = to.chatId ?? m?.chat_id ?? s?.chat_id ?? (convChat || null);
+  if (!chatId) return null;
+  const topic = m?.thread_id ?? (to.inThread ? (conv?.topic ?? convTopic ?? null) : null);
+  const others: string[] = [];
+  if (topic) {
+    others.push(...all<{ message_id: string }>(app.db, `select message_id from lark_messages where chat_id = ? and thread_id = ? and message_id != ?
+      order by (parent_id is null or parent_id = '') desc, create_ms desc limit 4`, chatId, topic, replyTo).map((r) => r.message_id));
+    if (convId) others.push(...all<{ message_id: string }>(app.db, "select message_id from lark_sent where conversation_id = ? and message_id != ? order by at desc limit 2", convId, replyTo).map((r) => r.message_id));
+    if (conv?.last && conv.last !== replyTo) others.push(conv.last);
+  }
+  // The asker, in the ids of the bot that posts (main: its open_id; another bot: the tenant user_id); not in a private chat, nor a bot.
+  let asker: string | null = null;
+  if (m?.sender_id && m.sender_kind !== "app" && !larkPrivateChat(app, chatId)) {
+    const p = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where bot_open_id = ? or cli_open_id = ? limit 1", m.sender_id, m.sender_id);
+    asker = (!to.bot || to.bot === "main" ? p?.bot_open_id : p?.user_id) ?? null;
+  }
+  return { chatId, topic, others: [...new Set(others)], asker };
 }
 
 function kv(app: App, key: string, value?: string) {
@@ -474,6 +507,21 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const chatId = where.chatId ?? (where.replyTo ? one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ? union all select chat_id from lark_sent where message_id = ? limit 1", where.replyTo, where.replyTo)?.chat_id : undefined);
       return realMentions(app, markdown, chatId ?? null);
     });
+  // A reply whose message was recalled goes to the same chat or topic (lark-send.ts postBesideGone).
+  if (!extra)
+    setReplyFallback({
+      locate: (replyTo, to) => goneReplyPlace(app, replyTo, to),
+      moved: (to, info) => {
+        const runId = to.runId ?? null;
+        if (!runId) return;
+        const where = info.where === "topic" ? "改为回复在话题里另一条消息下" : larkPrivateChat(app, info.chatId) ? "改为直接发在私聊里" : "改为直接发在群里";
+        try {
+          addRunEvent(app, runId, "status", { text: `原消息已撤回，${where}`, replyTo: to.replyTo, messageId: info.messageId });
+        } catch (e) {
+          console.warn(`[omem] 记录改发位置失败：${(e as Error).message}`);
+        }
+      },
+    });
   // What every bot posts is recorded, so reactions on it find their run.
   onLarkSent((sent) => {
     recordLarkSent(app, sent);
@@ -493,7 +541,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   /** `rec`: the run and conversation the message answers for (lark-feedback.ts). */
   type Rec = { runId?: string | null; conversationId?: string | null; uuid?: string };
   const reply = (chatId: string, markdown: string, replyTo?: string, inThread = false, note?: string, rec: Rec = {}) =>
-    sendLark(replyTo ? { replyTo, inThread, ...rec } : { chatId, ...rec }, { markdown, ...(note ? { note } : {}) });
+    sendLark(replyTo ? { replyTo, inThread, chatId, ...rec } : { chatId, ...rec }, { markdown, ...(note ? { note } : {}) });
 
   /**
    * Group names for shared group cards: the bot can only read groups it is in, so fall back to
@@ -536,7 +584,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       await postToThread(thread, chatId, keyTopic, raw, meta, omemId, runId);
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
-      if (meta.interim === true || !GONE.test(errorText(e)) || ownerPrivateChat(chatId)) throw e;
+      if (meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
       const to = kv(app, "lark_owner_chat") ? { chatId: kv(app, "lark_owner_chat")! } : cfg.ownerOpenId ? { userId: cfg.ownerOpenId } : null;
       if (!to) throw e;
       const line = homeOf(app, runId);
@@ -547,9 +595,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
   }));
 
-  /** Feishu errors meaning the place itself is gone for the bot, not a passing failure. */
-  const GONE = /230002|230011|not (a )?member|bot is not in|chat (does )?not exist|chat_not_found|been (deleted|recalled|withdrawn)|thread.{0,20}(not (found|exist)|deleted)/i;
-  const errorText = (e: unknown) => `${(e as Error)?.message ?? ""} ${String((e as any)?.response?.data?.code ?? (e as any)?.code ?? "")} ${String((e as any)?.response?.data?.msg ?? "")}`;
+  // Only the chat or topic itself being gone (CHAT_GONE) moves a result to the owner's private chat: a
+  // recalled message it replied to is handled by sendLark, which posts in the same chat instead.
   const ownerPrivateChat = (chatId: string) => chatId === kv(app, "lark_owner_chat");
   const truncateTitle = (t: string) => (t.length > 40 ? `${t.slice(0, 40)}…` : t);
 
@@ -583,7 +630,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const card = sayCard([...lines, { at: said.find((m) => m.id === omemId)?.created_at ?? new Date().toISOString(), markdown }], app.config.timezone);
       const open = runId ? turnCard(app, runId) : null;
       if (open && await updateLarkCard(open, card).then(() => true, () => false)) return sent(open);
-      const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true } : { chatId };
+      const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true, chatId } : { chatId };
       const posted = await sendLark({ ...to, purpose: "progress", conversationId: thread.id }, { card });
       if (runId) setTurnCard(app, runId, posted.messageId);
       return sent(posted.messageId);
@@ -618,7 +665,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (typeof meta.autoFollowId === "string") {
       const { recordInteraction } = await import("./lark-send.ts");
       const card = buildCard({ blocks: [{ markdown }, { buttons: [{ text: "不用跟进", value: "detach" }] }] });
-      const to = quote ? { replyTo: quote, inThread: !!topic } : { chatId };
+      const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}` }, { card });
       recordInteraction(app, { messageId: result.messageId, chatId, conversationId: thread.id, runId: null,
         purpose: "supervisor", allowed: [], payload: { longTaskId: meta.autoFollowId } });
@@ -655,7 +702,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (details) {
       const { buildCard } = await import("./lark-send.ts");
       const card = buildCard({ wide: true, blocks: [{ markdown }, { fold: { title: String(meta.detailsTitle ?? "完整记录"), markdown: await resolveCitations(app, details, cite) } }, ...(note ? [{ note }] : [])] });
-      const to = quote ? { replyTo: quote, inThread: !!topic } : { chatId };
+      const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       await sent((await sendLark({ ...to, purpose: "answer", runId: cite.runId, conversationId: thread.id }, { card })).messageId);
       return;
     }

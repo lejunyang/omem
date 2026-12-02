@@ -1,7 +1,7 @@
 import { askUrgency } from "../agents/ask-urgency.ts";
 import { briefParts } from "../agents/brief.ts";
 import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, markAskSent, uiLink, type Ask } from "../agents/asks.ts";
-import { cardImages, viewCardBlocks, viewColor, viewSummary, viewTarget } from "./lark-ui.ts";
+import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, viewTarget, type CardImage } from "./lark-ui.ts";
 import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../agents/ui-blocks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
@@ -123,7 +123,7 @@ function header(ask: Ask, title?: string): Pick<CardSpec, "title" | "subtitle" |
  * `mention`: the person who has to answer, in the posting bot's ids; @-ed at the top of a card posted
  * in a group (only while it waits for them). `images`: the uploaded images of its view (`cardImages`).
  */
-export function askCard(app: App, ask: Ask, opts: { mention?: string | null; note?: string; title?: string; images?: Map<string, string> } = {}): Record<string, unknown> {
+export function askCard(app: App, ask: Ask, opts: { mention?: string | null; note?: string; title?: string; images?: Map<string, CardImage> } = {}): Record<string, unknown> {
   if (ask.status !== "pending") return answeredCard(app, ask);
   const blocks: CardBlock[] = ask.handler === "credential-confirm" ? [{ markdown: cardText(ask.question) }] : questionBlocks(app, ask);
   // The asking turn's answer, when it only said again what the card says (foldIntoAsk): kept, folded.
@@ -256,7 +256,7 @@ function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { targe
       // The card goes through the bot of the conversation (lark.bots), whose ids it then uses.
       const bot = botOfChannel(t.channel);
       const [chatId, topic] = t.external_id.split("#");
-      return { target: (t.topic ?? topic) && t.last ? { replyTo: t.last, inThread: true, bot } : { chatId, bot }, chatId, bot };
+      return { target: (t.topic ?? topic) && t.last ? { replyTo: t.last, inThread: true, bot, chatId, conversationId: ask.conversationId } : { chatId, bot }, chatId, bot };
     }
   }
   // No Feishu conversation: the person's private chat with the bot (suggestions only live under a reply).
@@ -271,10 +271,13 @@ function larkUserIdOf(app: App, userId: string) {
   return openId ? one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ?", openId)?.user_id ?? undefined : undefined;
 }
 
-/** A view shown under a reply (`show`), as a card of its own after the reply. */
-export function viewCard(app: App, view: { id: string; title: string; components: Parameters<typeof viewCardBlocks>[1] }, images?: Map<string, string>) {
+/**
+ * A view shown under a reply (`show`), as a card of its own after the reply. The web page is linked only
+ * when it shows more than the card (an interactive page, what a card cuts or could not upload).
+ */
+export function viewCard(app: App, view: { id: string; title: string; components: Parameters<typeof viewCardBlocks>[1] }, images?: Map<string, CardImage>) {
   const link = uiLink(app, view.id);
-  const web = /^https?:/.test(link);
+  const web = /^https?:/.test(link) && !viewFullyDrawn(view.components, images);
   const page = view.components.some((c) => c.type === "page");
   const summary = viewSummary(view.title, view.components);
   return buildCard({ ...(view.title ? { title: view.title } : {}), color: viewColor(view.components), ...(summary ? { summary } : {}), blocks: [...viewCardBlocks(app, view.components, { linked: web, images }), ...(web ? [{ buttons: [page ? { text: "打开交互页", url: link, style: "primary" as const } : { text: "在网页上查看", url: link }] }] : [])] });
@@ -365,7 +368,7 @@ export async function postNotificationAsk(app: App, askId: string, target: Targe
 async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof targetFor>>, ephemeralTo?: string, title?: string) {
   const who = ephemeralTo ?? answererId(app, ask, to.bot);
   const id = recordInteraction(app, { messageId: null, chatId: to.chatId, conversationId: ask.conversationId, runId: ask.runId, purpose: "ask", allowed: who ? [who] : [], payload: { askId: ask.id, ...(ephemeralTo ? { ephemeral: true } : {}) }, bot: to.bot });
-  const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot) : undefined;
+  const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot, app) : undefined;
   const card = bindCard(askCard(app, ask, { mention: ephemeralTo || title ? null : groupMention(app, to.chatId, who), title, images }), id);
   try {
     const sent = ephemeralTo ? await sendEphemeral(to.chatId!, ephemeralTo, card, to.bot) : await sendLark(to.target, { card });
@@ -408,7 +411,7 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
   addViewSink(async (app, view) => {
     const to = viewTarget(app, view.conversationId);
     if (!to) return false;
-    await sendLark(to, { card: viewCard(app, view, await cardImages(view.components, to.bot)) });
+    await sendLark(to, { card: viewCard(app, view, await cardImages(view.components, to.bot, app)) });
     return true;
   });
   addAskSink({
