@@ -2308,6 +2308,7 @@ TraeX 与其他 ACP 的清理补验：
 - osdk 的 shims 在 PATH 上但没选用 aad 时（直接运行 `aad` 报 “no backend provides aad”），omem 启动的 Agent 里 `aad --version` 仍能运行（PATH 前面是 osdk 的安装目录）。
 - 新增的内置技能到已有的数据目录：升级后重启，技能页出现 `desktop-control` 且带 `references/aad.md`；你改过或自己建的同名技能不被覆盖，别的内置技能不受影响。
 - 让助理“看一下现在有哪些窗口”：它读技能后运行 `aad apps`，不点击不输入；让它“在浏览器里填表并点提交”：它先说明要点哪个元素，等你确认再动手，密码框不填。
+- 扩展没连上（或只是要打开网页看看、不需要本人的登录）时让主助手“打开 example.com 看看标题”：`browser_tabs` 返回里带着改用 desktop-control 的提示（只在本机装了 aad 时），助手读技能后用 `aad omem-browser open` 或 `browser.mjs open` 打开并回答标题，不停下来让本人去连扩展。回归：`test/browser-bridge-tools.test.ts`（装了 / 没装 aad 的离线提示）。
 - 回归：`test/desktop-control.test.ts`（技能播种与不覆盖、Linux 资产模板、假 osdk 的安装与按目录查找、失败垫片、PATH 注入）。2026-10-30 在 Windows 本机用 aad 0.0.2 + 无界面 Chrome（临时 profile，本地假页面）验证：`AAD_CDP_PORT` 下 `aad apps` 列出页面，`describe`、`do fill`、`do click`、`find`、`capture` 结果与技能里的写法一致。macOS、Linux 的安装路径（Linux 的 musl 模板、`osdk install` 的选项键）和桌面窗口的真实操作待在那两台上验证。
 
 ## 任务选型看时段、升级适配器（2026-10-30）

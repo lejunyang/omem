@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 扩展没连上时助手改用 aad 开浏览器（2026-12-02）
+
+- **起因**：让主助手在浏览器里做事，它总是先调扩展的 `browser_*`，扩展不在线就回一句“浏览器没连上”停下，哪怕事情用不着本人的登录、本机也装着 aad。角色说明的“使用本人的浏览器”只讲扩展，离线返回又写着“请本人打开 Chrome”，模型照着停了。
+- **角色说明**：`roles/assistant.md` 那一节先写两条路怎么选：要用本人开着的页面或 Chrome 里的登录走扩展；用不着、或扩展没连上时按 desktop-control 技能用 aad 自己开浏览器。`skills/omem/references/browser.md` 同步一句。
+- **离线返回**：`src/remote/browser-tools.ts` 的 `offline()`，本机装了 aad（`toolCommand("aad")`）时在“没连上”后面加上改用 desktop-control 的提示；HTTP 接口的 409 文案不变。
+- **测试**：`test/browser-bridge-tools.test.ts`（装了 / 没装 aad），`test/prompt-budget.test.ts` 的主助手对话基线改为 20940。
+
 ## 本人在会话里说“用我的权限”真的生效；对外不再写“本人”（2026-12-02）
 
 - **起因**：助手在群里替不是 omem 用户的同事查事情，命令一条条等批准。本人在群里说“换我的权限，别一条条申请了”，前台回了“已改用你的权限”，实际什么都没变：前台没有任何能放行的工具。回复里还把“本人”原样写给了群里的人。
