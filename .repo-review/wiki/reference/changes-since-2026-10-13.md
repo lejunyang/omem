@@ -15,6 +15,7 @@ updated: 2026-12-03
 - **诊断**：`/api/diag` 各部分并行、各有时限，拿不到的写“没拿到”，工具耗时缓存 10 分钟；`/api/peer/snapshot`（整库快照）在调用方断开时停掉复制。
 - **本地模型线程**：重排和本地向量模型的 onnx 线程数默认取一半的逻辑核、最多 16（`onnxThreads`）。64 核机器上三个检索进程同时重排 20 段，每次从 5.5–11.7 秒降到 1.6–1.8 秒；不超过 32 核的机器不变。
 - **目录定级的整棵重建**（上线后对着采样又找到的两处）：有目录定级的空间里，每条原件变化、每次读到知识库节点都会让这个空间重建整棵目录树再下发定级，几千份原件的空间一次约一秒。现在只在原件在树里的位置变了（新来的、换了群或节点、换了空间）或知识库节点是新的、挪了位置时才做（`src/sources/attention.ts` `scheduleNodeLevels` 的 `sourceId`、`src/channels/lark-wiki.ts` `recordWikiNodes`）；节点只改了标题、或第一次见到一个没有副本也没有下级的节点时只丢缓存，后者十分钟后统一补一遍。一次要过几个空间时一个空间一拍，不再连着占住主线程。
+- **自动压缩只看新存的文件**：`media.auto` 每分钟的检查原来只要有新文件就把 `files/` 整个目录和 `file_variants` 整张表读一遍（十几万个文件时半秒多）。现在存文件时记下名字（`src/core/stored-files.ts`），检查只看这些；启动后第一次和名字太多时才读整个目录。
 - **读写页面不再跑 git log**：`pageContext` 的版本历史只有页面详情接口要（`{ history: true }`），`read_page` / `write_page` 不再每次同步查一遍。
 - 测试：`test/lark-code-progress-poll.test.ts`、`test/health.test.ts`、`test/pull-snapshot-abort.test.ts`、`test/loop-monitor.test.ts`、`test/node-levels-pass.test.ts`。
 
