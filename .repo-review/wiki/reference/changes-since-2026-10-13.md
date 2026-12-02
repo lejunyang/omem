@@ -12,6 +12,13 @@ updated: 2026-12-02
 - **快照写明读不到**：给非发起人的快照多一行，说明那一轮的运行记录和会话读不到、进展只有快照里写的；`roles/front-desk.md` 的“问进度”同步改成快照里有的直接答、不用工具去试。
 - **模型名**：经密钥接入、只收推理点 ID（`ep-…`）的后端，下面这些地方原来直接显示 ID，现在都经 `modelDisplayName` 显示它背后的模型：飞书回答的脚注（`answerNote`）、运行里的“使用 AI”状态行、`/model` 的当前后端、排队超时和额度用完的提示、内部命令行不可用的提示、Wiki 核对用的 AI、前台快照、`switch_run_ai` 的结果，以及评测集两个侧栏。运行记录里存的仍是 ID。
 
+## 群里的同事读得到记在本人空间的群（2026-12-02）
+
+- 新的 `src/auth/chat-readers.ts`：成员最近 30 天在某个群里发过言（`lark_messages` 按发送人查，新索引 `lark_messages_sender`），就能读这个群记在别处空间的副本，从他第一次发言起（`lark_message_lines` 对上消息时间，对不上的行不给）。群里在那之后贴过的飞书文档按他自己的飞书连接核对（`askFeishuAbout`，结果在 `source_access` 留一天）。只认群：采集游标或原件标成 group/topic 的，没标过的要有三个以上的人说过话。受限原件、停用账号、本人、访客、回放、读取范围不含他个人空间的运行都不放开。
+- 接入：`search` 工具在平常范围之外按 `SearchOptions.sourceIds` 另查这些原件后按分数合并，命中块夹着更早的行时只显示能看的行，且能看的部分也要对得上查询词；`read_source`（含 `msg:om_…`）按行截；`read_conversation` 和会话类材料认同一个群的会话（`readerConversation`），别人的会话只给他第一次发言之后的消息；`validateItemRefs` 在带上调用者时允许引用能看的行；网页 `GET /api/sources/:id`、`/messages` 经 `auth/routes.ts` 放行后按行截，不带标注、引用页和归档记录，原件页不再取归档记录。
+- `addMaterials` 从 `upsert_item` 收到运行 id（之前没传），会话类材料据此认出正在回答的群。
+- 设计见 `docs/v2/multi-user.md` “按飞书权限放开”；测试 `test/chat-readers.test.ts`。
+
 ## 修复：成员在群里问助理时读不到、引用不了这个群的会话（2026-12-02）
 
 - 群会话按群的采集空间归档（多半是本人的空间），成员那一轮只能读自己的空间，所以 `read_conversation` 报“不能访问空间 … 的会话”，`upsert_item` 等引用群里的 `msg:` 报“无权引用空间 … 的来源”。
