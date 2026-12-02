@@ -28,6 +28,16 @@ it("按声明顺序识别整段或最后一行 JSON 对象，缺参数时不产�
   expect(commandResource(command, ["edit", "--project", "a"])).toBeUndefined();
 });
 
+it("认出夹在一行文字里的 JSON，present 只要字段有值就命中", () => {
+  const texty = { name, outcomes: { denied: [{ json: "$.permission_url", present: true as const }], applyUrl: "$.permission_url" } };
+  const output = '正在获取可筛选字段...\n错误: {"app_id":"1","role_key":"role_x","permission_url":"https://apply.example.com/role_x"} (errno=401, logid=abc)';
+  expect(classifyFailure(texty, output)).toEqual({ reason: "denied", applyUrl: "https://apply.example.com/role_x" });
+  expect(classifyFailure(texty, '错误: {"app_id":"1","permission_url":""} (errno=500)').reason).toBe("failed");
+  expect(classifyFailure(texty, "错误: 超时 (errno=504)").reason).toBe("failed");
+  // A whole JSON line still wins over text that wraps another object.
+  expect(classifyFailure(command, 'note {"status":403}\n{"code":"OLD"}').reason).toBe("expired");
+});
+
 it("通过运行令牌上报本机命令，保留输出和退出码，离线只放行未受规则保护的凭据调用", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });

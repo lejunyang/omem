@@ -68,7 +68,7 @@ api.credential({
       outcomes: {                   // 失败时怎么认原因；按顺序匹配，都不中算普通失败
         unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" }],
         expired: [{ json: "$.details.status", equals: "refresh_failed" }],
-        denied: [{ json: "$.status_code", equals: 403 }],
+        denied: [{ json: "$.status_code", equals: 403 }, { json: "$.permission_url", present: true }],  // present：字段有非空值就算命中
         applyUrl: "$.details.apply_urls[0]",   // 申请链接在哪个字段；不同报错放在不同字段时写成数组，取第一个有链接的（最多 8 个）
       },
     }],
@@ -155,7 +155,7 @@ R 缺少有效持有时，宿主先按运行身份检查操作规则，再匹配
 
 ## 第二期已接入的命令结果
 
-运行令牌绑定的发起人和命令所在账号相同时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象，再按插件的 outcomes 声明顺序读取 JSON 字段。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期，并按第一期的通知设置每天提醒一次。普通失败保留调用方看到的原始结果。
+运行令牌绑定的发起人和命令所在账号相同时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象；没有整行 JSON 时，再取最后一行里夹在文字中的对象（`错误: {…} (errno=401)`）。之后按插件的 outcomes 声明顺序读取 JSON 字段。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期，并按第一期的通知设置每天提醒一次。普通失败保留调用方看到的原始结果。
 
 ## 接口和设置
 
