@@ -256,6 +256,12 @@ describe("front desk during a live ask", async () => {
 
   const frontReplies = (thread: string) => conversationMessages(app, thread).map(m => ({ text: m.text, ...(m.meta as { front?: boolean; replyTo?: string[] }) }))
     .filter(m => m.front).map(m => ({ text: m.text, replyTo: m.replyTo ?? [] }));
+  // The turn under way was started by someone else: only then can a new message be split off as another matter.
+  let others = 0;
+  const startedByOther = (runId: string) => {
+    const other = createUser(app, { id: `starter-${++others}`, name: "小林" });
+    run(app.db, "update runs set input=json_set(input,'$.userId',?) where id=?", other.id, runId);
+  };
   function shared(key: string) {
     const space = createSpace(app, { id: `front-${key}`, name: "项目 A" });
     const member = createUser(app, { id: `member-${key}`, name: "小王" });
@@ -341,6 +347,17 @@ describe("front desk during a live ask", async () => {
         expect(conversationMessages(app, work.thread.id).find(m => m.id === extra.messageId)?.meta).toMatchObject({ frontHandled: work.runId });
       }
     } finally { updateUser(app, "owner", { settings: { sessionOthers: null } }); release(mode); await waitForRun(app, work.runId!); }
+  });
+
+  it("gives no way to split off a follow-up to one's own turn", async () => {
+    const work = await held("own-follow");
+    try {
+      const r = await receive(app, { ...channel("own-follow"), text: "你看看最近的需求呢 @front-pass" });
+      expect((await waitForRun(app, r.runId!)).output.passedTarget).toBe(work.id);
+      const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
+      expect(called.tools).toContain("pass_to_turn");
+      expect(called.tools).not.toContain("start_separate");
+    } finally { work.unlock(); await waitForRun(app, work.id); }
   });
 
   it("keeps askers distinct and gives them the restricted front tools", async () => {
@@ -447,6 +464,7 @@ describe("front desk during a live ask", async () => {
     const first = await receive(app, { ...address, externalMessageId: `om_work_${key}`, text: `原来的工作 @hold ${key}` });
     await ready(key);
     age(first.runId!);
+    startedByOther(first.runId!);
     const before = [] as string[];
     const movedKey = `${key}-other`;
     try {
@@ -485,6 +503,7 @@ describe("front desk during a live ask", async () => {
 
   it("records a web or CLI move and its own answer in the new conversation", async () => {
     const work = await held("web-split");
+    startedByOther(work.id);
     try {
       const r = await ask(app, { conversationId: work.thread, text: "新账单相关 @front-split" });
       const outcome = await waitForAnswerRun(app, r.runId!);

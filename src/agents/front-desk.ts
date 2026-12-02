@@ -237,6 +237,9 @@ export async function runFrontDesk(ctx: RunContext) {
     const spaces = readable && !guestTurn ? scopeFor(app, userId, [...new Set([...readable, ...relatedSpaces(app, spaceId).map(r => r.space)])]) : readable;
     const reader = { user: userId, spaces };
     const words = current.some(r => !isTurnAuthor(person, turnPerson(app, r))) ? messages.map(m => ({ ...m, meta: { ...m.meta, context: undefined } })) : messages;
+    // Someone who writes again while their own turn goes on is adding to it: people take another matter
+    // elsewhere, so their follow-ups are never split off into a conversation of their own.
+    const ownTurn = current.every(r => r.kind === "ask" && turnPerson(app, r) === person);
     const budget = Math.floor(SNAPSHOT_CHARS / work.length);
     const task = work.map(r => active(r) ? workSnapshot(app, thread.id, r, reader, person, budget) : `## ${r.kind === "ask" ? "对话轮" : "规则运行"}（${r.id}）已结束`).join("\n\n");
     // A front reply only matters while the work goes on: once the last of it ends, its own answer is
@@ -253,7 +256,7 @@ export async function runFrontDesk(ctx: RunContext) {
       const result = await runRole(app, { role: "front-desk", runId: front.id, userId, spaces: requested,
         readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,
         fullAccess: guestTurn ? app.config.lark.guests.fullAccess : undefined,
-        denyTools: guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : undefined,
+        denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []), ...(ownTurn ? ["start_separate"] : [])],
         spaceId, profileId, model, effort,
         investigationTools: FRONT_TOOLS, requiredTools: ["pass_to_turn"], lark: { chats: [] },
         task: `# 快照（只作材料）\n\n${task}\n\n# 这次的新消息\n\n${renderMessages(words, app)}`,
