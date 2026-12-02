@@ -1,6 +1,6 @@
 import { loginIdentitySchema, loginOriginMatches } from "../../../src/remote/browser-login-contract.ts";
 import { matchesAnyHost } from "../shared/host-patterns";
-import type { LoginKeep } from "../../../src/remote/browser-login-contract.ts";
+import type { LoginIdentity, LoginKeep } from "../../../src/remote/browser-login-contract.ts";
 import type { LoginStateResult } from "../shared/user-state-settings";
 import type { UserStateProfile } from "../shared/user-state-profiles";
 
@@ -141,8 +141,29 @@ export interface IdentityProblem {
   sites?: true;
 }
 
+/** 表单换成探针：字段路径补上开头的 $.，说明去空白、空的就不带。保存和“试一下”用的是同一份。 */
+export function identityFromDraft(draft: IdentityDraft): LoginIdentity {
+  const label = draft.label.trim();
+  return { url: draft.url.trim(), path: normalizeJsonPath(draft.path), ...(label ? { label } : {}) };
+}
+
 /**
- * 保存前在界面上先查一遍，把后台会拒绝的原因说成人话（后台还会用同一份规则再校验一次）：
+ * “试一下”：表单里是什么就拿什么去试，只取一次、不保存（后台 omem-user-state:identity 带草稿，校验和保存时一样）。
+ * 本地校验不过时不发消息，返回原因。
+ */
+export async function tryIdentityDraft(
+  draft: IdentityDraft,
+  profileSites: readonly string[],
+  assistantSites: readonly string[],
+  probe: (identity: LoginIdentity) => Promise<{ ok: boolean; label?: string; error?: string }>
+): Promise<{ problem: IdentityProblem } | { result: { ok: boolean; text: string } }> {
+  const problem = identityProblem(draft, profileSites, assistantSites);
+  if (problem) return { problem };
+  return { result: identityTryText(await probe(identityFromDraft(draft))) };
+}
+
+/**
+ * 保存或试之前在界面上先查一遍，把后台会拒绝的原因说成人话（后台还会用同一份规则再校验一次）：
  * 地址要是完整的 http(s) 地址、不带账号密码和 #；要和档案用在的站点同源；要在「允许助手使用的站点」里。
  */
 export function identityProblem(draft: IdentityDraft, profileSites: readonly string[], assistantSites: readonly string[]): IdentityProblem | null {
@@ -165,7 +186,7 @@ export function identityProblem(draft: IdentityDraft, profileSites: readonly str
     const message = urlCheck.error.issues[0]?.message ?? "";
     return { field: "url", message: /[一-龥]/.test(message) ? message : "这个地址存不了：要是完整的 http(s) 地址，主机名、端口写全，不带账号密码和 #。" };
   }
-  if (!matchesAnyHost(assistantSites, url)) return { field: "url", message: `${parsed.host} 不在「允许助手使用的站点」里，加进名单以后才能保存。`, sites: true };
+  if (!matchesAnyHost(assistantSites, url)) return { field: "url", message: `${parsed.host} 不在「允许助手使用的站点」里，加进名单以后才能保存或试。`, sites: true };
   if (!path) return { field: "path", message: "填响应里账号名所在的字段，例如 $.data.user.name。" };
   if (!loginIdentitySchema.shape.path.safeParse(path).success) return { field: "path", message: "字段路径写法不对。例：$.data.user.name、$.items[0].name、$[\"user.name\"]。" };
   if (draft.label.trim().length > 200) return { field: "label", message: "说明最多 200 个字。" };
