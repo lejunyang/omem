@@ -5177,7 +5177,7 @@ def({
 def({
   name: "suggest_next",
   description:
-    "给这次回答附上本人可以一键推进的下一步（按钮）：你的回答以一个建议、待本人拍板的选择或可以接着做的事结尾时用，本人点一下就等于说了那句话，不用再复述。1–3 个，推荐的放第一个；message 写成本人的口吻、具体到你能直接照做（“按方案 A 改，改完跑测试”）。先把回答正文写完（写成给本人看的文字，不要只留在思考里），最后再调用；调用之后不再补收尾或说明这一轮做了什么。没有值得推进的下一步就不用。",
+    "给这次回答附上本人可以一键推进的下一步（按钮）：你的回答以一个建议、待本人拍板的选择或可以接着做的事结尾时用，本人点一下就等于说了那句话，不用再复述。1–3 个，推荐的放第一个；message 写成本人的口吻、具体到你能直接照做（“按方案 A 改，改完跑测试”）。在写回答正文之前调用（按钮总显示在回答下面，和调用先后无关），调用之后把回答正文完整写出来，作为这一轮最后的输出；思考里打的草稿本人看不到，不算写过。正文不再列这些选项。没有值得推进的下一步就不用。",
   schema: z.object({ options: z.array(askOption).min(1).max(3), question: z.string().optional().describe("一句话说明要本人选什么（可省）") }),
   handler: async (ctx, a) => {
     if (ctx.shadow) return "（对比运行）不附建议按钮。";
@@ -5186,7 +5186,7 @@ def({
     if (one(ctx.app.db, "select 1 from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') = 'rule-enable'", ctx.runId))
       return "本轮规则已有宿主的启用确认卡片，不再附建议按钮。其他后续建议写在回答正文里即可。";
     const ask = createAsk(ctx.app, { runId: ctx.runId, userId: ctx.userId ?? OWNER, kind: "suggestion", question: a.question ?? "", options: toOptions(a.options) });
-    return `已附上 ${ask.options.length} 个下一步按钮，会显示在这次回答下面。回答正文已经写完的话，这一轮到此结束，不要再补收尾或说明；还没写就接着写正文，不用再列这些选项。`;
+    return `已附上 ${ask.options.length} 个下一步按钮，会显示在这次回答下面。现在写回答正文：用和本人对话的语言把结论完整写出来，作为这一轮最后的输出，不用再列这些选项；思考里的草稿本人看不到，不能写“详见上文”。调用前已经在回答里写完正文的，这一轮到此结束。`;
   },
 });
 
