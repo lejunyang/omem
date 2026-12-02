@@ -62,6 +62,8 @@ registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: 
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
 registerScheduleKind("weekly-report", (app) => void import("./agents/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => console.warn(`[omem] 周报排队失败：${(e as Error).message}`)));
 registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate", spaceId: "personal", title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } }));
+// Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
+registerScheduleKind("lark-readers", (app) => void import("./auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message)));
 registerScheduleKind("lark-poll", (app) => {
   import("./channels/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => console.warn("[omem] 飞书消息采集失败：", e.message));
   // Then the people who connected their own Feishu (src/auth/connections.ts), and connections nobody used lately kept alive.

@@ -82,7 +82,9 @@ describe("complete portable pulls", () => {
       // Decision material and the source-to-sweep links remain private to this device.
       "decisions", "decision_sweeps",
       // Which messages link which document (sources/doc-links.ts): rebuilt from lark_messages.
-      "lark_doc_links"]);
+      "lark_doc_links",
+      // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.
+      "lark_chat_members", "lark_chat_member_sync", "lark_doc_public"]);
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);

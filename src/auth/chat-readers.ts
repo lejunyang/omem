@@ -1,111 +1,117 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
-import { can } from "./permissions.ts";
+import { spacesWithCapability } from "./capabilities.ts";
 import { askFeishuAbout } from "./visibility.ts";
 
 /**
- * Feishu material read beyond the space it is filed in (docs/v2/multi-user.md “按飞书权限放开”).
+ * Feishu material read beyond the space it is filed in (docs/v2/multi-user.md “按飞书权限放开”): what
+ * someone can see in Feishu they can find in omem, though it is stored once, in one space.
  *
- * A group chat is filed in one space, often the owner's own, yet everyone in the group sees it in
- * Feishu. A member who spoke in a group within the last READER_DAYS days (their own messages in
- * `lark_messages` are the evidence) may read its captured copies from their first message there on:
- * whether the group showed them what came before is not known, so that stays hidden. Documents
- * linked in the group after that point are readable when Feishu says they may view them (asked with
- * their own connection, kept a day, as for `lark-access` documents).
+ * - A chat: they are in it. A group's members as Feishu last listed them (`lark_chat_members`, kept up
+ *   by auth/lark-readers-sync.ts; leaving the group drops them at the next listing). A private chat, or
+ *   a group not listed yet or that could not be listed: they spoke in it. All of it, unless their own
+ *   connection told where their history starts (`since_ms`).
+ * - A document: Feishu lets the whole company read it by link (`lark_doc_public.open`, for anyone with
+ *   a Feishu identity here), or answered “may view” when asked as them (`source_access`). An answer
+ *   stays until the next check replaces it. A document linked in one of their chats and never asked
+ *   about is shown by title until it is (read asks).
  *
- * Only groups: a private chat stays with the space it is in. Never a source the owner restricted,
- * never for the owner (who reads everything) or a disabled or pending account.
+ * Never a source the owner restricted, never for the owner (who reads everything) or a disabled or
+ * pending account. Derived material (Wiki, memories, notes) follows its own space as before.
  */
-export const READER_DAYS = 30;
 const CACHE_MS = 30_000;
 const DAY_MS = 86400_000;
 
-type Chats = Map<string, number>;
-type Entry = { at: number; chats: Chats; chatSources?: Map<string, number>; docSources?: Set<string> };
+/** chat id → the time their history there starts (null: all of it). */
+type Chats = Map<string, number | null>;
+type Entry = { at: number; chats: Chats; feishu: boolean; chatSources?: Map<string, number | null>; docs?: { readable: Set<string>; linked: Set<string> } };
 const cache = new WeakMap<App, Map<string, Entry>>();
-const entry = (app: App, userId: string) => (readerChats(app, userId), cache.get(app)!.get(userId)!);
 
 /** The person's Feishu open_ids: the bot's aliases and the ids lark-cli captured them under. */
-function openIds(app: App, userId: string, email: string | null) {
+export function openIdsOf(app: App, userId: string, email?: string | null) {
   const ids = all<{ id: string }>(app.db, "select external_id id from identities where user_id = ? and channel = 'lark' and external_id like 'ou\\_%' escape '\\'", userId).map((r) => r.id);
-  if (email) {
-    const p = one<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli, bot_open_id bot from lark_people where email = ?", email);
-    for (const id of [p?.cli, p?.bot]) if (id) ids.push(id);
-  }
+  for (const p of all<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli, bot_open_id bot from lark_people where user_id = ? or (email is not null and email = ?)", userId, email ?? null))
+    for (const id of [p.cli, p.bot]) if (id) ids.push(id);
   return [...new Set(ids)];
 }
 
-/** A group (or topic group): so marked by a capture, or, never marked either way, three or more people spoke in it. */
-export function isGroupChat(app: App, chatId: string) {
-  const modes = new Set([
-    ...all<{ m: string }>(app.db, "select chat_mode m from lark_cursors where chat_id = ? and chat_mode != ''", chatId).map((r) => r.m),
-    ...all<{ m: string | null }>(app.db, "select distinct json_extract(meta, '$.chatMode') m from sources where origin_key = ?", `lark:chat:${chatId}`).flatMap((r) => (r.m ? [r.m] : [])),
-  ]);
-  if (modes.size) return [...modes].every((m) => m === "group" || m === "topic");
-  return (one<{ n: number }>(app.db, "select count(distinct sender_id) n from lark_messages where chat_id = ? and sender_kind in ('user', 'owner')", chatId)?.n ?? 0) >= 3;
-}
-
-/** The groups this person is in, each with the time of their first message there (what they may read from). */
-export function readerChats(app: App, userId: string): Chats {
-  if (userId === OWNER) return new Map();
+function entry(app: App, userId: string): Entry | null {
+  if (userId === OWNER) return null;
   let byUser = cache.get(app);
   if (!byUser) cache.set(app, (byUser = new Map()));
   const hit = byUser.get(userId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.chats;
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit;
   const u = findUser(app, userId);
   const chats: Chats = new Map();
-  const ids = u && !u.disabledAt && u.status === "active" ? openIds(app, userId, u.email) : [];
+  const ids = u && !u.disabledAt && u.status === "active" ? openIdsOf(app, userId, u.email) : [];
   if (ids.length) {
-    const rows = all<{ chat_id: string; since: number; seen: number }>(app.db,
-      "select chat_id, min(create_ms) since, max(create_ms) seen from lark_messages where sender_id in (select value from json_each(?)) group by chat_id",
-      JSON.stringify(ids));
-    const fresh = Date.now() - READER_DAYS * DAY_MS;
-    for (const r of rows) if (r.seen >= fresh && isGroupChat(app, r.chat_id)) chats.set(r.chat_id, r.since);
+    for (const r of all<{ chat_id: string; since_ms: number | null }>(app.db, "select chat_id, since_ms from lark_chat_members where user_id = ?", userId)) chats.set(r.chat_id, r.since_ms);
+    // Where Feishu gave no member list (private chats, groups not listed yet or not listable): having spoken there.
+    const spoke = all<{ chat_id: string }>(app.db,
+      `select distinct m.chat_id from lark_messages m where m.sender_id in (select value from json_each(?))
+         and not exists(select 1 from lark_chat_member_sync y where y.chat_id = m.chat_id and y.ok = 1)`, JSON.stringify(ids));
+    for (const r of spoke) if (!chats.has(r.chat_id)) chats.set(r.chat_id, null);
   }
-  byUser.set(userId, { at: Date.now(), chats });
-  return chats;
+  const e: Entry = { at: Date.now(), chats, feishu: ids.length > 0 };
+  byUser.set(userId, e);
+  return e;
 }
 
-/** Forget what was worked out (tests; a new message changes it within the cache time anyway). */
+/** The chats this person is in, each with where their history starts (null: all of it). */
+export function readerChats(app: App, userId: string): Chats {
+  return entry(app, userId)?.chats ?? new Map();
+}
+
+/** Forget what was worked out (tests; a sync or a new message changes it within the cache time anyway). */
 export function forgetReaders(app: App) {
   cache.delete(app);
 }
 
-type Row = { id: string; space_id: string; kind: string; origin_key: string | null };
+const readableSpaces = (app: App, userId: string) => new Set(spacesWithCapability(app, userId, "sources.view") ?? []);
 
-/** Copies of their groups' chats in spaces they cannot read, each with the time they may read from. */
-function readerChatSources(app: App, userId: string): Map<string, number> {
+/** Copies of their chats in spaces they cannot read, each with where their history starts. */
+function readerChatSources(app: App, userId: string): Map<string, number | null> {
   const e = entry(app, userId);
-  return (e.chatSources ??= chatSourcesOf(app, userId, e.chats));
-}
-function chatSourcesOf(app: App, userId: string, chats: Chats): Map<string, number> {
-  if (!chats.size) return new Map();
-  const rows = all<Row>(app.db,
-    `select id, space_id, kind, origin_key from sources where origin_key in (select value from json_each(?))
-       and kind = 'chat' and deleted_at is null and visibility != 'restricted'`,
-    JSON.stringify([...chats.keys()].map((c) => `lark:chat:${c}`)));
-  const out = new Map<string, number>();
-  for (const r of rows) if (!can(app, userId, "sources.view", r.space_id)) out.set(r.id, chats.get(r.origin_key!.slice("lark:chat:".length))!);
-  return out;
+  if (!e) return new Map();
+  if (e.chatSources) return e.chatSources;
+  const out = new Map<string, number | null>();
+  if (e.chats.size) {
+    const readable = readableSpaces(app, userId);
+    const rows = all<{ id: string; space_id: string; origin_key: string }>(app.db,
+      `select id, space_id, origin_key from sources where origin_key in (select value from json_each(?))
+         and kind = 'chat' and deleted_at is null and visibility != 'restricted'`,
+      JSON.stringify([...e.chats.keys()].map((c) => `lark:chat:${c}`)));
+    for (const r of rows) if (!readable.has(r.space_id)) out.set(r.id, e.chats.get(r.origin_key.slice("lark:chat:".length)) ?? null);
+  }
+  return (e.chatSources = out);
 }
 
-/** Documents linked in their groups after they could read there, filed in spaces they cannot read. */
-function readerDocSources(app: App, userId: string): Set<string> {
+/** Documents filed where they cannot read that Feishu lets them read, and those linked in their chats not asked about yet. */
+function readerDocs(app: App, userId: string) {
   const e = entry(app, userId);
-  return (e.docSources ??= docSourcesOf(app, userId, e.chats));
-}
-function docSourcesOf(app: App, userId: string, chats: Chats): Set<string> {
-  if (!chats.size) return new Set();
-  const rows = all<{ id: string; space_id: string }>(app.db,
-    `select distinct s.id, s.space_id from json_each(?) c
-       join lark_doc_links k on k.chat_id = json_extract(c.value, '$[0]')
-       join lark_messages m on m.message_id = k.message_id and m.create_ms >= json_extract(c.value, '$[1]')
-       join sources s on s.origin_key = 'lark:doc:' || k.token
-     where s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted'
-       and coalesce(json_extract(s.meta, '$.documentId'), '') != ''`,
-    JSON.stringify([...chats.entries()]));
-  return new Set(rows.filter((r) => !can(app, userId, "sources.view", r.space_id)).map((r) => r.id));
+  if (!e) return { readable: new Set<string>(), linked: new Set<string>() };
+  if (e.docs) return e.docs;
+  const readable = readableSpaces(app, userId);
+  const outside = (rows: { id: string; space_id: string }[]) => new Set(rows.filter((r) => !readable.has(r.space_id)).map((r) => r.id));
+  const docs = e.feishu
+    ? outside(all<{ id: string; space_id: string }>(app.db,
+      `select s.id, s.space_id from sources s
+         where s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted' and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
+           and (exists(select 1 from lark_doc_public p where p.token = json_extract(s.meta, '$.documentId') and p.open = 1)
+             or exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ? and a.allowed = 1))`, userId))
+    : new Set<string>();
+  const linked = e.chats.size
+    ? outside(all<{ id: string; space_id: string }>(app.db,
+      `select distinct s.id, s.space_id from lark_doc_links k
+         join sources s on s.origin_key = 'lark:doc:' || k.token
+       where k.chat_id in (select value from json_each(?)) and s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted'
+         and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
+         and not exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ?)`,
+      JSON.stringify([...e.chats.keys()]), userId))
+    : new Set<string>();
+  for (const id of docs) linked.delete(id);
+  return (e.docs = { readable: docs, linked });
 }
 
 /** The lines of a chat copy from this time on (its messages; a line no message is known for stays hidden). */
@@ -117,47 +123,61 @@ export function chatLinesSince(app: App, sourceId: string, sinceMs: number): Set
 }
 
 /**
- * What this person may read of a source filed where they cannot read, as one of their groups:
- * a chat's visible lines, or a document's Feishu answer ("check": not asked yet, or a day old).
- * Null when nothing (including every source they read through their spaces: this is only the extra).
+ * What this person may read of a source filed where they cannot read: a chat (`lines` null: all of
+ * it), or a document (`allowed` "check": linked in one of their chats, Feishu not asked yet). Null when
+ * nothing — including every source they read through their spaces: this is only the extra.
  */
-export type ReaderAccess = { kind: "chat"; lines: Set<number> } | { kind: "doc"; allowed: boolean | "check" };
+export type ReaderAccess = { kind: "chat"; lines: Set<number> | null } | { kind: "doc"; allowed: true | "check" };
 export function readerAccess(app: App, userId: string, sourceId: string): ReaderAccess | null {
   if (userId === OWNER) return null;
-  const since = readerChatSources(app, userId).get(sourceId);
-  if (since !== undefined) {
+  const chats = readerChatSources(app, userId);
+  if (chats.has(sourceId)) {
+    const since = chats.get(sourceId);
+    if (since == null) return { kind: "chat", lines: null };
     const lines = chatLinesSince(app, sourceId, since);
     return lines.size ? { kind: "chat", lines } : null;
   }
-  if (!readerDocSources(app, userId).has(sourceId)) return null;
-  const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
-  return { kind: "doc", allowed: c && Date.now() - Date.parse(c.checked_at) < DAY_MS ? !!c.allowed : "check" };
+  const docs = readerDocs(app, userId);
+  if (docs.readable.has(sourceId)) return { kind: "doc", allowed: true };
+  return docs.linked.has(sourceId) ? { kind: "doc", allowed: "check" } : null;
 }
 
-/** The same, asking Feishu about a document when that is what decides. */
+/**
+ * The same when it is about to be read: a document Feishu was not asked about yet, or whose answer is
+ * over a day old (and not open to all), is asked about now; when Feishu gives no answer, the last one holds.
+ */
 export async function readerAccessNow(app: App, userId: string, sourceId: string): Promise<ReaderAccess | null> {
   const a = readerAccess(app, userId, sourceId);
-  if (a?.kind !== "doc" || a.allowed !== "check") return a?.kind === "doc" && !a.allowed ? null : a;
-  return (await askFeishuAbout(app, userId, sourceId)) ? { kind: "doc", allowed: true } : null;
+  if (a?.kind !== "doc") return a;
+  const last = one<{ checked_at: string }>(app.db, "select checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId)?.checked_at;
+  const open = !!one(app.db, "select 1 from sources s join lark_doc_public p on p.token = json_extract(s.meta, '$.documentId') and p.open = 1 where s.id = ?", sourceId);
+  if (a.allowed === true && (open || (last && Date.now() - Date.parse(last) < DAY_MS))) return a;
+  const asked = Date.now();
+  const allowed = await askFeishuAbout(app, userId, sourceId);
+  forgetReaders(app);
+  if (allowed) return { kind: "doc", allowed: true };
+  const answered = one<{ checked_at: string }>(app.db, "select checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId)?.checked_at;
+  return !answered || Date.parse(answered) < asked - 1000 ? (a.allowed === true ? a : null) : null;
 }
 
-/** Every source this person may read this way (for search), by space. */
+/** Every source this person may read this way (for search), and their spaces. */
 export function readerSources(app: App, userId: string): { ids: string[]; spaces: string[] } {
   if (userId === OWNER) return { ids: [], spaces: [] };
-  const ids = [...readerChatSources(app, userId).keys(), ...readerDocSources(app, userId)];
+  const docs = readerDocs(app, userId);
+  const ids = [...readerChatSources(app, userId).keys(), ...docs.readable, ...docs.linked];
   const spaces = ids.length ? all<{ s: string }>(app.db, "select distinct space_id s from sources where id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.s) : [];
   return { ids, spaces };
 }
 
-/** A chat hit (lines `from`-`to`) wholly inside what they may read. */
+/** Lines `from`-`to` all inside what they may read (a document they may read: always). */
 export function readerSeesLines(a: ReaderAccess, from?: number, to?: number) {
   if (a.kind !== "chat") return a.allowed === true;
-  if (from === undefined) return true;
+  if (!a.lines || from === undefined) return true;
   for (let n = from; n <= (to ?? from); n++) if (!a.lines.has(n)) return false;
   return true;
 }
 
-/** A conversation with the assistant held in one of their groups (its chat id before any `#topic`). */
+/** A conversation with the assistant held in one of their chats (its chat id before any `#topic`). */
 export function readerConversation(app: App, userId: string, conversationId: string) {
   if (userId === OWNER) return false;
   const c = one<{ channel: string; external_id: string | null }>(app.db, "select channel, external_id from conversations where id = ?", conversationId);
