@@ -2883,6 +2883,27 @@ export const migrations: readonly string[] = [
   // A member reads the groups they speak in beyond the space each is filed in (auth/chat-readers.ts): their messages by sender.
   `create index lark_messages_sender on lark_messages(sender_id, chat_id, create_ms);
    create index if not exists lark_doc_links_chat on lark_doc_links(chat_id);`,
+  // Who can see what in Feishu, kept up in the background (auth/lark-readers-sync.ts): a group's members as last
+  // listed, whether each group could be listed, and whether a document is open to the whole company by link.
+  `create table lark_chat_members (
+     chat_id text not null,
+     user_id text not null,
+     since_ms integer,                          -- where their history starts, when their own connection told; null: all of it
+     since_checked integer not null default 0,
+     listed_at text not null,
+     primary key (chat_id, user_id)
+   );
+   create index lark_chat_members_user on lark_chat_members(user_id);
+   create table lark_chat_member_sync (chat_id text primary key, checked_at text not null, ok integer not null, error text);
+   create table lark_doc_public (
+     token text primary key,
+     obj_type text not null,
+     link_share text,
+     open integer not null default 0,           -- readable by the whole company by link
+     checked_at text not null,
+     ok integer not null,
+     error text
+   );`,
 ];
 
 export type Db = DatabaseSync;
