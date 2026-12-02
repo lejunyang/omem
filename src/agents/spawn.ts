@@ -115,7 +115,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
       }
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
-        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
+        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Read-only config pipes start at fd 3. Pinned mount descriptors follow them.
     const configs = (boxed?.configs ?? []).map(path => path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));

@@ -57,7 +57,7 @@ export async function startTelegram(app: App) {
           const chatId = String(m.chat.id);
           const isGroup = m.chat.type !== "private";
           if (!cfg.ownerChatId) {
-            if (!isGroup) await send(chatId, `还没有绑定本人。请在 omem 配置中设置 telegram.ownerChatId 为 ${chatId}，然后重启服务。`);
+            if (!isGroup) await send(chatId, `这个机器人还没有绑定主人。请在 omem 配置中设置 telegram.ownerChatId 为 ${chatId}，然后重启服务。`);
             continue;
           }
           // The owner's user id equals their private chat id; in groups only their messages that address the bot count.

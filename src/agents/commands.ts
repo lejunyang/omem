@@ -483,7 +483,7 @@ const commands: Record<string, Command> = {
     usage: "/watch <档案|off> [all|mention|keyword:<正则>] [none|draft|auto]",
     help: "（在群里或带 oc_ 群 id）把这个群的消息交给某个 Agent 档案处理",
     run: async ({ app, thread, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return "只有本人可以设置群监听。";
+      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以设置群监听。`;
       const parts = args.trim().split(/\s+/).filter(Boolean);
       const chatId = parts[0]?.startsWith("oc_") ? parts.shift()! : thread.channel === "lark" ? chatKey(thread) : "";
       if (!chatId) return "在飞书群里发这个命令，或写上群 id：/watch oc_xxx 档案名 …";
@@ -535,7 +535,7 @@ const commands: Record<string, Command> = {
     usage: "/演示 <要教什么>",
     help: "开始一次演示：之后在 Chrome 扩展里选中页面上的内容、录制，和你在飞书里发的消息都记进这次演示，/演示结束 后交给助手整理（在关注的群里发会连上那个关注）；不带内容看现在的演示",
     run: async ({ app, thread, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return "只有本人可以演示。";
+      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
       const demos = await import("../remote/demos.ts");
       const goal = args.trim();
       if (!goal || goal === "结束") {
@@ -558,7 +558,7 @@ const commands: Record<string, Command> = {
     usage: "/演示结束 [技能|经验|不整理]",
     help: "结束现在的演示，交给助手整理成技能或经验（不整理：只结束）",
     run: async ({ app, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return "只有本人可以演示。";
+      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
       const demos = await import("../remote/demos.ts");
       const d = demos.currentDemo(app);
       if (!d) return "现在没有在演示。";

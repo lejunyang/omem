@@ -9,7 +9,7 @@ import { gzip } from "node:zlib";
 import type { App } from "../core/app.ts";
 import { resolveCommand } from "../agents/spawn.ts";
 import { findProcesses, freePort, killPid, reachable } from "../core/procs.ts";
-import { OWNER, userForToken } from "../core/users.ts";
+import { nameForOthers, OWNER, userForToken } from "../core/users.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
 import { truncate } from "../core/util.ts";
 import { sameOrigin, trustedLocal } from "./origin.ts";
@@ -435,7 +435,7 @@ const deny = (res: { writeHead: (s: number, h: Record<string, string>) => void; 
 /** An HTTP request under /ide (the raw request; its body not read yet). */
 export async function proxyIde(app: App, req: IncomingMessage, res: import("node:http").ServerResponse) {
   if (!ideAllowed(app, req)) {
-    const text = "网页版 VS Code 只对本人开放：在 omem 网页的运行页点“网页版 VS Code”打开。";
+    const text = `网页版 VS Code 只对${nameForOthers(app, OWNER)}开放：在 omem 网页的运行页点“网页版 VS Code”打开。`;
     // The page itself, opened in a browser that is not logged in here: a way to log in first.
     if (req.method === "GET" && /text\/html/.test(String(req.headers.accept ?? "")) && app.config.auth.enabled) {
       res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });

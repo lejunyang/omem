@@ -63,7 +63,7 @@ it.each([
     if (group && !bot) await vi.waitFor(() => expect(one(app.db,
       "select 1 from run_events where run_id=? and data like '%机器人拉持有人进群失败%'", run.id)).toBeTruthy());
     await vi.waitFor(() => expect(one(app.db, "select text from messages where conversation_id=? limit 1", thread.id))
-      .toEqual({ text: "已请 持有人甲 确认，等他答复。" }));
+      .toEqual({ text: "已请 持有人甲 确认，等对方答复。" }));
     expect(members).toHaveBeenCalledTimes(+group);
     expect(invite).toHaveBeenCalledTimes(+(group && !member));
     const asOwner = group && !member && !bot && owner;

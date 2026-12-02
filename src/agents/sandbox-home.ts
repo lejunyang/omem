@@ -66,6 +66,26 @@ export function overlaySupport(store: HomeStore) {
   return result;
 }
 
+/**
+ * Whether a layer can be mounted on this machine at all (the same probe, kept), whatever sits below HOME:
+ * a read-only workspace still gets a throwaway one when HOME itself cannot be layered (own-run.ts).
+ */
+export function layersWork(store: HomeStore) {
+  const box = sandboxSupport();
+  if (!box.ok || !box.bwrap) return false;
+  const key = box.bwrap + ":" + store.root;
+  let known = support.get(key);
+  if (!known) {
+    try {
+      if (store.root.startsWith(store.home + "/")) throw new Error("身份层目录位于 HOME 内");
+      call(store.root, "probe", { bwrap: box.bwrap });
+      known = { ok: true };
+    } catch (error) { known = { ok: false, reason: (error as Error).message }; }
+    support.set(key, known);
+  }
+  return known.ok;
+}
+
 export function homeLayers(store: HomeStore) {
   return existsSync(store.root) ? call<{ identity: string; bytes: number }[]>(store.root, "list") : [];
 }

@@ -105,7 +105,7 @@ export async function startOneBot(app: App) {
       return;
     }
     if (e.message_type === "private") {
-      if (!cfg.ownerUserId) return sendPrivate(e.user_id!, `还没有绑定本人。请在 omem 配置中设置 onebot.ownerUserId 为 ${e.user_id}，然后重启服务。`);
+      if (!cfg.ownerUserId) return sendPrivate(e.user_id!, `这个机器人还没有绑定主人。请在 omem 配置中设置 onebot.ownerUserId 为 ${e.user_id}，然后重启服务。`);
       if (!fromOwner) return;
       const answer = await answerFromChannel(app, { channel: "onebot", chatId: `private:${e.user_id}`, text, spaceId: userId === "owner" ? cfg.defaultSpace : undefined, userId: userId! });
       if (answer !== null) sendPrivate(e.user_id!, answer);
