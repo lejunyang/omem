@@ -1,0 +1,138 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
+import { notifyRecurring } from "../core/notify.ts";
+import { userName } from "../core/users.ts";
+import { truncate } from "../core/util.ts";
+
+/**
+ * Problems that keep a run's commands from working although the agent did nothing wrong, told to the
+ * owner as they happen: the sandbox omem put the run in, the backend's own sandbox, and a refusal the
+ * credential plugin did not declare (so no apply link and no fallback to the owner's login). Checked
+ * on each failed tool call and status as it is written; nothing scans the event table.
+ */
+export type TroubleArea = "sandbox" | "backend-sandbox" | "access";
+export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string };
+
+/** Runs whose commands omem itself put in a sandbox (runner.ts), until their tool token is revoked. */
+const boxed = new Set<string>();
+export function markSandboxedRun(runId: string) { boxed.add(runId); }
+export function unmarkSandboxedRun(runId: string) { boxed.delete(runId); }
+
+const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|Read-only file system|\bEROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/;
+const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
+
+/** The same problem in other runs reads the same: ids, hashes, numbers and the home folder are blanked out. */
+export function troubleSignature(line: string, home = homedir()) {
+  let real = home;
+  try { real = realpathSync(home); } catch { /* a home that is gone reads as given */ }
+  return truncate(line.split(real).join("~").split(home).join("~")
+    .replace(/\br0m[a-z0-9]{10,}\b/g, "<run>")
+    .replace(/\bturn-[A-Za-z0-9]{6}\b/g, "turn-*")
+    .replace(/\b[0-9a-f]{8,}\b/gi, "<id>")
+    .replace(/\d+/g, "N")
+    .replace(/\s+/g, " ").trim(), 200);
+}
+
+function textOf(type: string, data: unknown): { text: string; command?: string } | null {
+  const d = (data ?? {}) as { status?: string; output?: unknown; text?: unknown; title?: unknown };
+  if (type === "tool") {
+    if (d.status !== "failed") return null;
+    const text = typeof d.output === "string" ? d.output : d.output === undefined ? "" : JSON.stringify(d.output);
+    return { text, command: typeof d.title === "string" ? d.title : undefined };
+  }
+  if (type === "status" && typeof d.text === "string") return { text: d.text };
+  return null;
+}
+
+/** What a written run event says about the sandbox, if anything. */
+export function sandboxTrouble(runId: string, type: string, data: unknown): Trouble | null {
+  const got = textOf(type, data);
+  if (!got?.text) return null;
+  const found = got.text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l));
+  if (!found) return null;
+  // A status that quotes the error after its own words (an AI switch “不可用（后端报错：bwrap: …”) keeps the error.
+  const at = found.indexOf("bwrap: ");
+  // …and drops what the status says after it (which AI it switched to), so the same error reads the same.
+  const line = at >= 0 ? found.slice(at).split(/）[，,]|）$/)[0]! : found;
+  const area: TroubleArea = boxed.has(runId) ? "sandbox" : "backend-sandbox";
+  return { area, signature: `${area}:${troubleSignature(line)}`, line: truncate(line, 300), command: got.command && truncate(got.command, 160) };
+}
+
+/** A credential command failed with what reads as a refusal, but the plugin's outcomes did not call it one. */
+export function undeclaredDenial(commandName: string, words: string[], output: string): Trouble | null {
+  const line = output.split("\n").map(l => l.trim()).find(l => DENIAL.test(l));
+  if (!line) return null;
+  const command = [commandName, ...words].join(" ");
+  return { area: "access", signature: `access:${command}`, line: truncate(line, 300), command };
+}
+
+const TITLES: Record<TroubleArea, string> = {
+  sandbox: "omem 沙箱里的命令出错",
+  "backend-sandbox": "后端自己的沙箱挡住了命令",
+  access: "凭据插件没认出这是“没权限”",
+};
+const HINTS: Record<TroubleArea, string> = {
+  sandbox: "这一轮的命令在 omem 的沙箱里运行，报错来自沙箱的挂载或权限，多半要改 omem 的沙箱设置或代码。",
+  "backend-sandbox": "这一轮不在 omem 的沙箱里，报错来自后端自己的沙箱（通常只让写工作目录）。需要时给这个角色开完全访问，或让它把缓存和临时文件放进工作目录。",
+  access: "插件的 outcomes 没把这个报错声明成没权限：发起人收不到申请链接，成员的只读命令也不会用你的登录兜底。在插件里给这个命令补上声明。",
+};
+
+type Pending = { trouble: Trouble; runs: string[]; users: Set<string>; times: number; timer?: NodeJS.Timeout; sentAt: number };
+const pending = new Map<App, Map<string, Pending>>();
+/** A first occurrence is told after a short wait (other runs failing the same way join it); updates at most this often. */
+const FIRST_MS = 60_000, UPDATE_MS = 10 * 60_000;
+
+function flush(app: App, p: Pending) {
+  p.timer = undefined;
+  if (!p.times) return;
+  const { trouble } = p;
+  const users = [...p.users].map(u => u === "-" ? "后台" : userName(app, u));
+  const body = [
+    HINTS[trouble.area],
+    `报错：${trouble.line}`,
+    trouble.command ? `命令：${trouble.command}` : "",
+    `涉及：${users.join("、")}；最近的运行：${p.runs.slice(-5).map(r => `#/runs/${r}`).join("  ")}`,
+  ].filter(Boolean).join("\n");
+  const title = TITLES[trouble.area];
+  notifyRecurring(app, "run-trouble:" + trouble.signature,
+    { title, body, link: `#/runs/${p.runs.at(-1)}`, urgency: trouble.area === "backend-sandbox" ? "later" : "normal", tone: "warning" },
+    { hours: 24, again: ({ times, since }) => ({ title: `${title}（${since.slice(5, 16).replace("T", " ")} 起第 ${times} 次通知）` }) });
+  p.times = 0;
+  p.sentAt = Date.now();
+}
+
+/** Tell the owner, folding the same problem across runs: once per run, the first within a minute, then at most every ten. */
+export function reportTrouble(app: App, runId: string, trouble: Trouble) {
+  let byKey = pending.get(app);
+  if (!byKey) pending.set(app, (byKey = new Map()));
+  let p = byKey.get(trouble.signature);
+  if (!p) byKey.set(trouble.signature, (p = { trouble, runs: [], users: new Set(), times: 0, sentAt: 0 }));
+  if (p.runs.includes(runId)) return;
+  p.trouble = trouble;
+  p.runs.push(runId);
+  if (p.runs.length > 20) p.runs.shift();
+  p.users.add(one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? "-");
+  p.times++;
+  if (p.timer) return;
+  const wait = Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now());
+  const entry = p;
+  p.timer = setTimeout(() => { try { flush(app, entry); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }, wait);
+  p.timer.unref();
+}
+
+/** Called for every run event written (runs.ts addRunEvent); cheap unless a line matches. */
+export function noteRunEvent(app: App, runId: string, type: string, data: unknown) {
+  if (type !== "tool" && type !== "status") return;
+  const trouble = sandboxTrouble(runId, type, data);
+  if (trouble) reportTrouble(app, runId, trouble);
+}
+
+/** Send what is waiting now (tests, shutdown). */
+export function flushTroubles(app: App) {
+  for (const p of pending.get(app)?.values() ?? []) {
+    if (p.timer) clearTimeout(p.timer);
+    flush(app, p);
+  }
+}
