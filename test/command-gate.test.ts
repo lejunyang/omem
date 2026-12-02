@@ -207,7 +207,7 @@ describe("command rules", () => {
     app.config.security.commandRules = [rule({ command: "acmectl", args: "^migrate", waitSeconds: 5, reuse: "once" })];
     const r = await acmectl(["migrate", "--all"]);
     expect(r.code).toBe(GATE_EXIT);
-    expect(r.err).toContain("需要 本人 批准");
+    expect(r.err).toContain("需要 主人 批准");
     expect(r.err).toContain("不要改用其他路径或方式绕过");
     const a = await pendingAsk("acmectl migrate --all");
     await answerAsk(app, a.id, { approved: true, by: "owner" });
@@ -220,7 +220,7 @@ describe("command rules", () => {
     expect(again.out).toContain("REAL migrate --all");
     const third = await acmectl(["migrate", "--all"]);
     expect(third.code).toBe(GATE_EXIT);
-    expect(third.err).toContain("需要 本人 批准");
+    expect(third.err).toContain("需要 主人 批准");
   }, 60_000);
 
   it("window reuse lets the same command through until it expires", async () => {

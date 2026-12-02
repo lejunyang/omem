@@ -2353,6 +2353,16 @@ def({
 });
 
 def({
+  name: "use_owner_login", write: true,
+  description: "本人在这条消息里要这一轮用自己的权限或登录、别再一条条批（工作轮在替同事回答）：放行这一轮之后的命令并批准等着的卡片。只在本人明说时用；多个工作轮时填快照的 run_id。",
+  schema: z.object({ run_id: z.string().optional() }),
+  handler: async (ctx, a) => {
+    const { frontToolRun, useOwnerLogin } = await import("./front-desk.ts");
+    return useOwnerLogin(ctx.app, frontToolRun(ctx), a.run_id);
+  },
+});
+
+def({
   name: "hand_to_assistant", write: true,
   description: "这条消息和规则无关，且本会话没有对话轮在运行：让主助手在这里答。转交后直接结束。",
   schema: z.object({}),

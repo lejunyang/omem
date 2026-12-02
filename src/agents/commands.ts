@@ -15,7 +15,7 @@ import { findSpace, listSpaces, relatedIds } from "../core/spaces.ts";
 import { truncate } from "../core/util.ts";
 import { upsertItem } from "../items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../learn/cards.ts";
-import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
+import { accessibleSpaces, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { remember } from "../memory/store.ts";
 import { search } from "../search/search.ts";
 import type { Inbound } from "./inbox.ts";
@@ -142,7 +142,7 @@ const commands: Record<string, Command> = {
       const lane = runsInLane(app, thread.id);
       const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
         .map(r => cancelRun(app, r.id)).length;
-      if (!count && lane.length) return "只有这轮的发起人或本人可以停止它。";
+      if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
       return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
     },
   },

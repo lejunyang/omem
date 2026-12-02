@@ -34,8 +34,8 @@ export const ROLE_TOOLS = ["name_work_branch", "claim_commits", "note_item_chang
 for (const t of ROLE_TOOLS) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("supervise_report", "record_follow_trial");
 CORE_TOOLS.add("supervise_report");
-ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant");
-for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"]) CORE_TOOLS.add(t);
+ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login");
+for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");
 CORE_TOOLS.add("sync_branch");
 // 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
@@ -68,7 +68,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_level_check", "settle_wiki_question", "answer_wiki_question"] },
   { id: "supervise", capability: "items.edit", label: "长任务跟进", doc: "supervise", tools: ["start_long_task", "message_supervisor", "long_task_status", "supervise_report", "record_follow_trial"] },
   { id: "delegate", capability: "owner", label: "交给别的 Agent 与查看运行", doc: "agents", tools: ["list_agents", "run_agent", ...WORK_BOARD_TOOLS, "ask_agent", "list_ai_backends", "propose_ai_policy", "switch_run_ai", "list_runs", "read_run", "take_over_run", "revise_reply_outcome", "review_reply_outcomes"] },
-  { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant"] },
+  { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] },
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "mock", capability: "sources.view", label: "浏览器 Mock 集与站点归属", doc: "mock", tools: ["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch"] },
