@@ -167,5 +167,14 @@ describe("media compression", () => {
     expect(existsSync(join(app.filesDir, "eeeeeeeeeeeeeee7.bmp"))).toBe(true);
     // Nothing new stored: the next tick does nothing.
     expect(tickAutoCompress(app)).toBeNull();
+    // A file stored by name: only it is looked at (the folder is not read again), and it is compressed.
+    make("eeeeeeeeeeeeeee9.bmp", ["-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1"]);
+    make("eeeeeeeeeeeeeeea.bmp", ["-f", "lavfi", "-i", "testsrc2=size=320x240", "-frames:v", "1"]);
+    markStoredFileAdded("eeeeeeeeeeeeeee9.bmp");
+    expect(tickAutoCompress(app)?.total).toBe(1);
+    for (let i = 0; i < 600 && !mediaJobState(app)?.finishedAt; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(storedName(app, "eeeeeeeeeeeeeee9.bmp")).toMatch(/\.webp$/);
+    expect(storedName(app, "eeeeeeeeeeeeeeea.bmp")).toBe("eeeeeeeeeeeeeeea.bmp");
+    expect(tickAutoCompress(app)).toBeNull();
   }, 180_000);
 });

@@ -25,11 +25,23 @@ export function storedPath(app: App, name: string): string | null {
 
 export const hasStoredFile = (app: App, name: string) => storedName(app, name) !== null;
 
-/** Set when a new file lands in files/ (keepOriginal); media.ts's auto compression looks only then. */
-let added = true;
-export const markStoredFileAdded = () => { added = true; };
-export function takeStoredFileAdded() {
-  const was = added;
-  added = false;
-  return was;
+/**
+ * What landed in files/ (keepOriginal) since media.ts's auto compression last looked: it looks only
+ * then, and only at these names. `all`: which files is not known (a start, or too many to hold), so
+ * the whole folder is read once; with a hundred thousand files that is most of a second of the
+ * main thread, which is why the names are kept.
+ */
+const MAX_NAMES = 5000;
+let everything = true;
+const names = new Set<string>();
+export function markStoredFileAdded(name?: string) {
+  if (!name || names.size >= MAX_NAMES) { everything = true; names.clear(); }
+  else if (!everything) names.add(name);
+}
+export function takeStoredFileAdded(): { all: boolean; names: string[] } | null {
+  if (!everything && !names.size) return null;
+  const out = { all: everything, names: [...names] };
+  everything = false;
+  names.clear();
+  return out;
 }
