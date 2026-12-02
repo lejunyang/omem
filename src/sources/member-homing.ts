@@ -73,7 +73,7 @@ export async function sweepMemberHoming(app: App, limit = app.config.archive.nig
       if (!promotable({ kind: "doc", meta: json<Record<string, unknown>>(r.meta, {}) })) continue;
       run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, pending) values(?, ?, 'fallback', ?, 1)
         on conflict(source_id) do update set mode = 'fallback', reason = excluded.reason, pending = 1`, r.id, m.id, MEMBER_PENDING);
-      queueArchive(app, r.id);
+      queueArchive(app, r.id, { soon: true });
       queued++;
     }
   }

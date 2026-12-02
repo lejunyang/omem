@@ -294,4 +294,35 @@ describe("task rule context", () => {
     expect(compactArchiveQueue(app)).toBe(3);
     expect(sizes()).toEqual([5, 40]);
   });
+  it("lets a new judgement run wait for a batch, unless someone waits on it", () => {
+    const app = setup();
+    const ids = Array.from({ length: 42 }, (_, i) => upsertSource(app, { ...material, uri: `wait-${i}`, title: `材料 ${i}` }).id);
+    for (const r of listRuns(app, { kind: "archive" })) run(app.db, "delete from runs where id = ?", r.id);
+    const waits = () => all<{ id: string; not_before: string | null; n: number }>(app.db, "select id, not_before, json_array_length(input, '$.sourceIds') n from runs where kind = 'archive' and status = 'queued' order by created_at, rowid");
+    const later = (t: string | null) => !!t && Date.parse(t) > Date.now() + 60_000;
+    // Material nothing waits on: one run that holds off for more to join it.
+    queueArchive(app, ids[0]);
+    queueArchive(app, ids[1]);
+    expect(waits()).toHaveLength(1);
+    expect(waits()[0].n).toBe(2);
+    expect(later(waits()[0].not_before)).toBe(true);
+    // Full: it starts now, and the next source opens another waiting run.
+    for (const id of ids.slice(2, 40)) queueArchive(app, id);
+    expect(waits()[0].n).toBe(40);
+    expect(later(waits()[0].not_before)).toBe(false);
+    queueArchive(app, ids[40]);
+    expect(waits()).toHaveLength(2);
+    expect(later(waits()[1].not_before)).toBe(true);
+    // The owner asked for one already waiting there: that run starts now.
+    queueArchive(app, ids[40], { soon: true });
+    expect(later(waits()[1].not_before)).toBe(false);
+    // Lines a 整理 handed back, or material a 整理 reads once judged: no waiting.
+    for (const r of waits()) run(app.db, "delete from runs where id = ?", r.id);
+    queueArchive(app, ids[41], { start: 3 });
+    expect(later(waits()[0].not_before)).toBe(false);
+    for (const r of waits()) run(app.db, "delete from runs where id = ?", r.id);
+    run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,pending,ingest) values(?,?,'fallback','',1,1) on conflict(source_id) do update set pending=1, ingest=1", ids[5], "personal");
+    queueArchive(app, ids[5]);
+    expect(later(waits()[0].not_before)).toBe(false);
+  });
 });
