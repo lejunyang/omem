@@ -658,11 +658,12 @@ def({
         const more = (await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }))
           .flatMap((h) => {
             const access = h.sourceId ? readerAccess(ctx.app, reader, h.sourceId) : null;
-            if (!access || (access.kind === "doc" && access.allowed === false)) return [];
+            if (!access) return [];
             if (access.kind === "doc" && access.allowed === "check") return [{ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" }];
-            if (access.kind === "chat" && h.lineStart !== undefined) {
+            if (access.kind === "chat" && access.lines && h.lineStart !== undefined) {
+              const visible = access.lines;
               // A piece that also holds earlier talk: shown by the lines they may see only.
-              const shown = sourceText(ctx.app, h.sourceId!).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && access.lines.has(x.n));
+              const shown = sourceText(ctx.app, h.sourceId!).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && visible.has(x.n));
               const snippet = shown.map((x) => x.l).join("\n");
               // With earlier lines left out, the hit stays only if what they may see matches too: that the hidden part matched is not theirs to learn.
               const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1;
@@ -765,12 +766,13 @@ def({
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
-    if (asReader?.kind === "chat") {
-      const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => asReader.lines.has(x.n));
+    if (asReader?.kind === "chat" && asReader.lines) {
+      const visible = asReader.lines;
+      const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => visible.has(x.n));
       const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
-      if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行是你在这个群第一次发言之前的消息，不提供；能看的从第 ${Math.min(...asReader.lines)} 行起。`;
+      if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-      return `原件 ${s.id} · ${s.uri} · chat（你所在的群，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行早于你在这个群第一次发言，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
+      return `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
@@ -1202,9 +1204,9 @@ def({
     if (!answering && ctx.spaces && !ctx.spaces.includes(t.spaceId)) throw new HttpError(403, `本次任务不能访问空间 ${t.spaceId} 的会话`);
     if (!answering && t.userId !== (ctx.userId ?? "owner") && (ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "不能读别人的会话");
     let msgs = threadMessages(ctx.app, t.id, { limit: a.limit ?? 30, before: a.before });
-    // Someone else's talk in a group of theirs: from their first message in the group on (auth/chat-readers.ts).
+    // Someone else's talk in a chat of theirs: from where their Feishu history starts, when that is known (auth/chat-readers.ts).
     const since = answering && reader && t.userId !== reader && t.key ? readerChats(ctx.app, reader).get(t.key.split("#")[0]!) : undefined;
-    if (since !== undefined) msgs = msgs.filter((m) => Date.parse(m.createdAt) >= since);
+    if (since != null) msgs = msgs.filter((m) => Date.parse(m.createdAt) >= since);
     recordReadMessages(ctx.app, ctx.runId, t.spaceId, msgs, t);
     const head = describeThread(t, ctx.app.config.timezone);
     const who = (m: (typeof msgs)[number]) => m.role === "user" ? "本人" : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : "助理";

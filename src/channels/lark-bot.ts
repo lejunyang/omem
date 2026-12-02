@@ -1256,6 +1256,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (!data.chat_id) return {};
       const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "" })).filter((p: { id: string }) => p.id);
       (await import("../situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
+      // Who may read the group's captured talk changed (auth/chat-readers.ts): list it again at the next batch.
+      (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
       return {};
     },
     chatEvent: async (data: any, event: "updated" | "disbanded") => {

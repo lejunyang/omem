@@ -1,107 +1,130 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { forgetReaders, readerAccess, readerChats } from "../src/auth/chat-readers.ts";
+import { setChatMemberListerForTests, setDocPublicityForTests, syncChatMembers, syncDocPublic } from "../src/auth/lark-readers-sync.ts";
+import { storeConnection } from "../src/auth/vault.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
+import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
-import { createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";
+import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { validateItemRefs } from "../src/items/evidence.ts";
+import { boot } from "../src/main.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const HOUR = 3_600_000;
-const text = (t: string) => JSON.stringify({ text: t });
-const msg = (id: string, at: number, who: [string, string], t: string) => ({ message_id: id, create_time: String(at), msg_type: "text", content: text(t), sender: { id: who[0], name: who[1] } });
+const msg = (id: string, at: number, who: [string, string], t: string) => ({ message_id: id, create_time: String(at), msg_type: "text", content: JSON.stringify({ text: t }), sender: { id: who[0], name: who[1] } });
 const OWNER_ID: [string, string] = ["ou_owner", "本人"];
 const WANG: [string, string] = ["ou_wang", "小王"];
 const LIN: [string, string] = ["ou_lin", "小林"];
+const t0 = Date.now() - 200 * 24 * HOUR;
 
-describe("a member reads the groups they speak in, though the group is filed in the owner's space", () => {
+/** A group with talk long before anyone here joined, filed in the owner's space. */
+function seed(app: App) {
+  persistChatMessages(app, { chatId: "oc_team", spaceId: "personal", name: "项目群", messages: [
+    msg("om_1", t0, OWNER_ID, "早先的讨论：预算方案"),
+    msg("om_2", t0 + HOUR, LIN, "旧报价发给本人了"),
+    msg("om_3", t0 + 2 * HOUR, LIN, "新进展：上线时间定在周五"),
+  ] });
+  return one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_team'")!.id;
+}
+
+describe("a member reads what they can see in Feishu, though it is filed in the owner's space", () => {
   let app: App;
-  let team: string, pair: string, old: string, doc: string;
+  let team: string, pair: string, closed: string, open: string, linked: string;
   const mine = personalSpaceId("u2");
-  const t0 = Date.now() - 5 * 24 * HOUR;
   let ctx: ToolContext;
+  let members: string[] = ["ou_owner", "ou_wang"];
 
   beforeAll(() => {
     app = testApp();
+    app.config.lark.appId = "cli_test";
     createUser(app, { id: "u2", name: "小王" });
+    createUser(app, { id: "u3", name: "小周" });
     linkIdentity(app, "u2", "lark", "ou_wang");
-    // A group: talk before 小王's first message there stays hidden, what follows is theirs to read.
-    persistChatMessages(app, { chatId: "oc_team", spaceId: "personal", name: "项目群", messages: [
-      msg("om_1", t0, OWNER_ID, "早先的讨论：预算方案先不公开"),
-      msg("om_2", t0 + HOUR, LIN, "我把旧报价发给本人了"),
-      msg("om_3", t0 + 2 * HOUR, WANG, "我进群了，看看进度"),
-      msg("om_4", t0 + 3 * HOUR, LIN, "新进展：上线时间定在周五 https://tenant.larkoffice.com/docx/doxTeam"),
-    ] });
-    // A private chat between the owner and 小王 stays the owner's.
+    team = seed(app);
+    // 小王 and the owner in private: 小王 is in it.
     persistChatMessages(app, { chatId: "oc_pair", spaceId: "personal", name: "小王", messages: [msg("om_p1", t0, WANG, "私聊里说的上线时间"), msg("om_p2", t0 + HOUR, OWNER_ID, "好的")] });
     run(app.db, "insert into lark_cursors(chat_id, chat_mode) values('oc_pair', 'p2p')");
-    // A group 小王 has not spoken in for months.
-    const longAgo = Date.now() - 90 * 24 * HOUR;
-    persistChatMessages(app, { chatId: "oc_old", spaceId: "personal", name: "旧群", messages: [msg("om_o1", longAgo, WANG, "旧群里的上线时间"), msg("om_o2", longAgo, LIN, "嗯"), msg("om_o3", longAgo, OWNER_ID, "好")] });
-    team = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_team'")!.id;
     pair = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_pair'")!.id;
-    old = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_old'")!.id;
-    // A document linked in the group after 小王 arrived, filed in the owner's space.
-    doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doxTeam", title: "上线计划", text: "上线计划\n周五上线，先灰度一成", meta: { documentId: "doxTeam" } }).id;
-    run(app.db, "insert or ignore into lark_doc_links(token, message_id, chat_id) values('doxTeam', 'om_4', 'oc_team')");
+    const doc = (token: string, title: string, text: string) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/docx/${token}`, title, text, meta: { documentId: token } }).id;
+    open = doc("doxOpen", "上线手册", "上线手册\n全公司可读：灰度流程");
+    closed = doc("doxClosed", "薪酬方案", "薪酬方案\n只给少数人");
+    linked = doc("doxLinked", "群里贴的计划", "群里贴的计划\n周五上线");
+    run(app.db, "insert or ignore into lark_doc_links(token, message_id, chat_id) values('doxLinked', 'om_3', 'oc_team')");
+    setChatMemberListerForTests(async (chat) => (chat === "oc_team" ? { ids: members, complete: true, via: "cli" } : null));
+    setDocPublicityForTests(async (token) => (token === "doxOpen" ? "tenant_readable" : "closed"));
     ctx = { app, runId: null, spaceId: mine, spaces: [mine], tools: null, actor: "agent", userId: "u2" };
   });
-  afterAll(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
-
-  it("knows the groups from their own messages, recently, and never a private chat", () => {
-    const chats = readerChats(app, "u2");
-    expect([...chats.keys()]).toEqual(["oc_team"]);
-    expect(chats.get("oc_team")).toBe(t0 + 2 * HOUR);
-    expect(readerAccess(app, "u2", pair)).toBeNull();
-    expect(readerAccess(app, "u2", old)).toBeNull();
-    expect(readerChats(app, "owner").size).toBe(0);
+  afterAll(() => {
+    setChatMemberListerForTests(null);
+    setDocPublicityForTests(null);
+    app.db.close();
+    rmSync(app.home, { recursive: true, force: true });
   });
 
-  it("reads the chat from their first message on, and searches only that part", async () => {
+  it("a group they are in, whether or not they ever spoke there, all of its history", async () => {
+    expect(readerAccess(app, "u2", team)).toBeNull();
+    await syncChatMembers(app);
+    expect(readerChats(app, "u2").get("oc_team")).toBeNull();
     const read = await callTool(ctx, "read_source", { source: team });
-    expect(read.isError).toBeFalsy();
+    expect(read.text).toContain("预算方案");
     expect(read.text).toContain("上线时间定在周五");
-    expect(read.text).not.toContain("预算方案");
-    expect(read.text).toMatch(/2 行早于你在这个群第一次发言/);
-    expect((await callTool(ctx, "read_source", { source: team, from: 1, to: 2 })).text).toMatch(/不提供/);
-    expect((await callTool(ctx, "read_source", { source: "msg:om_4" })).text).toContain("上线时间定在周五");
-    expect((await callTool(ctx, "read_source", { source: "msg:om_1" })).isError).toBe(true);
-    expect((await callTool(ctx, "read_source", { source: pair })).isError).toBe(true);
-
-    const found = (await callTool(ctx, "search", { query: "上线时间" })).text
-    expect(found).toContain(team);
-    expect(found).not.toContain(pair);
-    expect(found).not.toContain(old);
-    expect((await callTool(ctx, "search", { query: "预算方案" })).text).not.toContain(team);
+    expect((await callTool(ctx, "search", { query: "预算方案" })).text).toContain(team);
+    expect(() => validateItemRefs(app, [`src:${team}#L1`], "u2", [mine], null)).not.toThrow();
+    // Someone not in the group: nothing.
+    expect(readerAccess(app, "u3", team)).toBeNull();
   });
 
-  it("cites only the lines they may see", () => {
-    const line = one<{ line: number }>(app.db, "select line from lark_message_lines where message_id = 'om_4'")!.line;
-    expect(() => validateItemRefs(app, [`src:${team}`, `src:${team}#L${line}`], "u2", [mine], null)).not.toThrow();
-    expect(() => validateItemRefs(app, [`src:${team}#L1`], "u2", [mine], null)).toThrow(/无权引用/);
-    // Not for someone else's item (no caller given), nor for a private chat.
-    expect(() => validateItemRefs(app, [`src:${team}`], "u2", [mine])).toThrow(/无权引用/);
-    expect(() => validateItemRefs(app, [`src:${pair}`], "u2", [mine], null)).toThrow(/无权引用/);
+  it("a private chat they are in, from their own words", async () => {
+    expect((await callTool(ctx, "read_source", { source: pair })).text).toContain("私聊里说的上线时间");
   });
 
-  it("a document linked there is read when Feishu says they may view it", async () => {
-    expect(readerAccess(app, "u2", doc)).toEqual({ kind: "doc", allowed: "check" });
-    // No connection to ask with: kept out.
-    expect((await callTool(ctx, "read_source", { source: doc })).isError).toBe(true);
-    run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?, 'u2', 1, ?)", doc, new Date().toISOString());
-    expect((await callTool(ctx, "read_source", { source: doc })).text).toContain("先灰度一成");
-    expect((await callTool(ctx, "search", { query: "灰度" })).text).toContain(doc);
+  it("leaving the group ends it at the next listing; a listing that failed changes nothing", async () => {
+    members = ["ou_owner"];
+    run(app.db, "update lark_chat_member_sync set checked_at = ''");
+    await syncChatMembers(app);
+    expect(readerAccess(app, "u2", team)).toBeNull();
+    members = ["ou_owner", "ou_wang"];
+    run(app.db, "update lark_chat_member_sync set checked_at = ''");
+    await syncChatMembers(app);
+    expect(readerAccess(app, "u2", team)?.kind).toBe("chat");
+    setChatMemberListerForTests(async () => null);
+    run(app.db, "update lark_chat_member_sync set checked_at = ''");
+    await syncChatMembers(app);
+    expect(readerAccess(app, "u2", team)?.kind).toBe("chat");
+    setChatMemberListerForTests(async (chat) => (chat === "oc_team" ? { ids: members, complete: true, via: "cli" } : null));
   });
 
-  it("not what the owner restricted, nor for a disabled account or a run kept to one space", async () => {
+  it("documents: open to the whole company, or Feishu said they may view it; an answer stays until a newer one", async () => {
+    await syncDocPublic(app);
+    forgetReaders(app);
+    expect(one(app.db, "select open from lark_doc_public where token = 'doxOpen'")).toEqual({ open: 1 });
+    expect(readerAccess(app, "u2", open)).toEqual({ kind: "doc", allowed: true });
+    expect((await callTool(ctx, "search", { query: "灰度流程" })).text).toContain(open);
+    // Someone with no Feishu identity here does not get documents open to the company.
+    expect(readerAccess(app, "u3", open)).toBeNull();
+    // Not open, never asked: not theirs; linked in their group: shown by title until asked.
+    expect(readerAccess(app, "u2", closed)).toBeNull();
+    expect(readerAccess(app, "u2", linked)).toEqual({ kind: "doc", allowed: "check" });
+    // Asked three days ago and allowed: still readable.
+    run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?, 'u2', 1, ?)", closed, new Date(Date.now() - 3 * 24 * HOUR).toISOString());
+    forgetReaders(app);
+    expect((await callTool(ctx, "read_source", { source: closed })).text).toContain("只给少数人");
+  });
+
+  it("not what the owner restricted, nor for a disabled account or a run kept to other spaces", async () => {
     run(app.db, "update sources set visibility = 'restricted' where id = ?", team);
     forgetReaders(app);
     expect(readerAccess(app, "u2", team)).toBeNull();
     run(app.db, "update sources set visibility = 'space' where id = ?", team);
+    forgetReaders(app);
     expect((await callTool({ ...ctx, spaces: ["personal-other"] }, "read_source", { source: team })).isError).toBe(true);
+    expect(() => validateItemRefs(app, [`src:${team}`], "u2", [mine])).toThrow(/无权引用/);
     updateUser(app, "u2", { disabled: true });
     forgetReaders(app);
     expect(readerAccess(app, "u2", team)).toBeNull();
@@ -111,38 +134,101 @@ describe("a member reads the groups they speak in, though the group is filed in 
   });
 });
 
-describe("the web page of a group's chat, for a member in it", async () => {
-  const { mkdtempSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { boot } = await import("../src/main.ts");
-  const { createApiToken } = await import("../src/core/users.ts");
+describe("where someone's history starts, when their own Feishu says", () => {
+  it("a newcomer whose Feishu shows them only later talk reads from there, and searches only that", async () => {
+    const app = testApp();
+    app.config.lark.appId = "cli_test";
+    try {
+      createUser(app, { id: "u2", name: "小王" });
+      linkIdentity(app, "u2", "lark", "ou_wang");
+      storeConnection(app, { userId: "u2", provider: "lark", accountId: "on_wang", accountName: "小王", scopes: [], accessToken: "at_wang", expiresIn: 7200 });
+      const team = seed(app);
+      setChatMemberListerForTests(async () => ({ ids: ["ou_owner", "ou_wang"], complete: true, via: "cli" }));
+      // Asked as 小王, Feishu's first visible message is om_3.
+      setLarkCliForTests(async (args, _cwd, actor) => {
+        if (args.includes("+chat-messages-list") && actor === "u2") return { ok: true, data: { messages: [{ message_id: "om_3" }] } };
+        throw new Error(`unexpected ${args.join(" ")}`);
+      });
+      await syncChatMembers(app);
+      expect(readerChats(app, "u2").get("oc_team")).toBe(t0 + 2 * HOUR);
+      const mine = personalSpaceId("u2");
+      const ctx: ToolContext = { app, runId: null, spaceId: mine, spaces: [mine], tools: null, actor: "agent", userId: "u2" };
+      const read = (await callTool(ctx, "read_source", { source: team })).text;
+      expect(read).toContain("上线时间定在周五");
+      expect(read).not.toContain("预算方案");
+      expect((await callTool(ctx, "search", { query: "上线时间" })).text).toContain(team);
+      expect((await callTool(ctx, "search", { query: "预算方案" })).text).not.toContain(team);
+      expect(() => validateItemRefs(app, [`src:${team}#L1`], "u2", [mine], null)).toThrow(/无权引用/);
+    } finally {
+      setChatMemberListerForTests(null);
+      setLarkCliForTests(null);
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the web page of a chat, for a member in it", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-readers-"));
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
-  afterAll(() => { server.close(); });
-  const t0 = Date.now() - 2 * 24 * HOUR;
+  afterAll(() => {
+    setChatMemberListerForTests(null);
+    server.close();
+  });
   for (const id of ["u2", "u3"]) createUser(app, { id, name: id });
   linkIdentity(app, "u2", "lark", "ou_wang");
-  persistChatMessages(app, { chatId: "oc_web", spaceId: "personal", name: "项目群", messages: [
-    msg("om_w1", t0, OWNER_ID, "早先的预算方案"), msg("om_w2", t0 + HOUR, LIN, "旧报价"),
-    msg("om_w3", t0 + 2 * HOUR, WANG, "我来了"), msg("om_w4", t0 + 3 * HOUR, LIN, "周五上线"),
-  ] });
-  const id = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_web'")!.id;
-  const get = (u: string) => fetch(`${app.baseUrl}/api/sources/${id}`, { headers: { authorization: `Bearer ${createApiToken(app, u, "t")}` } });
+  const id = seed(app);
+  const get = (u: string, path = "") => fetch(`${app.baseUrl}/api/sources/${id}${path}`, { headers: { authorization: `Bearer ${createApiToken(app, u, "t")}` } });
 
-  it("shows their part only, and nothing to someone not in the group", async () => {
+  it("shows it to someone in the group, its text only, and nothing to someone not in it", async () => {
+    setChatMemberListerForTests(async () => ({ ids: ["ou_owner", "ou_wang"], complete: true, via: "cli" }));
+    await syncChatMembers(app);
     const res = await get("u2");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { text: string; notes: unknown[]; asReader?: boolean };
-    expect(body.text).toContain("周五上线");
-    expect(body.text).not.toContain("预算方案");
-    expect(body.text).toContain("第一次发言之前的消息");
+    expect(body.text).toContain("预算方案");
     expect(body.asReader).toBe(true);
-    expect((await get("u3")).status).toBe(404);
-    const chat = await fetch(`${app.baseUrl}/api/sources/${id}/messages`, { headers: { authorization: `Bearer ${createApiToken(app, "u2", "t")}` } });
+    expect(body.notes).toEqual([]);
+    const chat = await get("u2", "/messages");
     expect(chat.status).toBe(200);
-    const shown = ((await chat.json()) as { messages: { content: string }[] }).messages.map((m) => m.content).join("\n");
-    expect(shown).toContain("周五上线");
-    expect(shown).not.toContain("预算方案");
+    expect(((await chat.json()) as { messages: unknown[] }).messages).toHaveLength(3);
+    expect((await get("u3")).status).toBe(404);
+  });
+});
+
+describe("documents not open to all, asked as each person with their own Feishu", () => {
+  it("records each answer, and stops for someone whose Feishu does not answer", async () => {
+    const { setAuthFetchForTests } = await import("../src/auth/providers.ts");
+    const { syncMemberDocAccess } = await import("../src/auth/lark-readers-sync.ts");
+    const app = testApp();
+    try {
+      for (const [id, token] of [["u2", "at_wang"], ["u3", "at_zhou"]] as const) {
+        createUser(app, { id, name: id });
+        storeConnection(app, { userId: id, provider: "lark", accountId: `on_${id}`, accountName: id, scopes: [], accessToken: token, expiresIn: 7200 });
+      }
+      linkIdentity(app, "u2", "lark", "ou_wang");
+      const doc = (token: string) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/sheets/${token}`, title: token, text: `${token}\n内容`, meta: { documentId: token } }).id;
+      const yes = doc("shtYes"), no = doc("shtNo");
+      const asked: string[] = [];
+      setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get("authorization") ?? "";
+        asked.push(String(url));
+        if (auth === "Bearer at_zhou") return new Response(JSON.stringify({ code: 99991679, msg: "no scope" }));
+        return new Response(JSON.stringify({ code: 0, data: { auth_result: String(url).includes("/shtYes/") } }));
+      }) as typeof fetch);
+      await syncMemberDocAccess(app, 10);
+      expect(asked.every((u) => u.includes("type=sheet"))).toBe(true);
+      expect(one(app.db, "select allowed from source_access where source_id = ? and user_id = 'u2'", yes)).toEqual({ allowed: 1 });
+      expect(one(app.db, "select allowed from source_access where source_id = ? and user_id = 'u2'", no)).toEqual({ allowed: 0 });
+      expect(one(app.db, "select count(*) n from source_access where user_id = 'u3'")).toEqual({ n: 0 });
+      expect(asked.filter((u) => u.includes("shtNo")).length + asked.filter((u) => u.includes("shtYes")).length).toBeLessThanOrEqual(3);
+      forgetReaders(app);
+      expect(readerAccess(app, "u2", yes)).toEqual({ kind: "doc", allowed: true });
+      expect(readerAccess(app, "u2", no)).toBeNull();
+    } finally {
+      setAuthFetchForTests(null);
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true });
+    }
   });
 });

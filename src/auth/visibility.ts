@@ -25,8 +25,25 @@ import { authFetch } from "./providers.ts";
  */
 const DAY_MS = 86400_000;
 
-type Row = { id: string; space_id: string; kind: string; visibility: string; meta: string };
-const rowOf = (app: App, id: string) => one<Row>(app.db, "select id, space_id, kind, visibility, meta from sources where id = ?", id);
+type Row = { id: string; space_id: string; kind: string; visibility: string; meta: string; uri: string };
+const rowOf = (app: App, id: string) => one<Row>(app.db, "select id, space_id, kind, visibility, meta, uri from sources where id = ?", id);
+
+/** The open platform's address for this tenant's brand (Feishu or Lark). */
+export const feishuBase = (app: App) => (readLarkSecrets(app.home)[app.config.lark.appId ?? ""]?.brand === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn");
+
+/** What Feishu's permission calls want as `type` for a document: the wiki node's object type, else read off its link. */
+export function docObjType(app: App, token: string, uri: string) {
+  const known = one<{ t: string | null }>(app.db, "select obj_type t from wiki_nodes where obj_token = ? and obj_type is not null limit 1", token)?.t;
+  if (known) return known;
+  const path = /\/(docx|docs|doc|sheets|base|bitable|mindnotes|slides|file)\//.exec(uri)?.[1];
+  return ({ docs: "doc", sheets: "sheet", base: "bitable", mindnotes: "mindnote" } as Record<string, string>)[path ?? ""] ?? path ?? "docx";
+}
+
+/** Someone with a Feishu identity here (bot alias, or seen by lark-cli under their email). */
+export function hasFeishuIdentity(app: App, userId: string) {
+  return !!one(app.db, `select 1 from identities where user_id = ? and channel = 'lark'
+    union select 1 from lark_people p where p.user_id = ? or (p.email is not null and p.email = (select email from users where id = ?))`, userId, userId, userId);
+}
 const larkAccessSpace = (app: App, spaceId: string) => !!findSpace(app, spaceId)?.settings.larkAccess;
 const docToken = (r: Row) => (r.kind === "doc" ? (json<{ documentId?: string }>(r.meta, {}).documentId ?? null) : null);
 /** Read in full only by those Feishu lets view it: the space's setting, or the document's own. */
@@ -61,8 +78,9 @@ export function readableSourceIds(app: App, userId: string, ids: string[], space
     ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
     and ((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
       or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
-      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`,
-    JSON.stringify(ids), ...restricted.params, ...(spaceId ? [spaceId] : []), userId, new Date(Date.now()-DAY_MS).toISOString()).map(r => r.id));
+      or exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1)
+      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1))`,
+    JSON.stringify(ids), ...restricted.params, ...(spaceId ? [spaceId] : []), userId).map(r => r.id));
 }
 
 /** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
@@ -90,6 +108,8 @@ export function sourceVisible(app: App, userId: string, sourceId: string): boole
   if (!r || !can(app, userId, "sources.view", r.space_id)) return false;
   if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", sourceId, userId)) return false;
   if (feishuDecides(app, r)) {
+    // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
+    if (one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", docToken(r)) && hasFeishuIdentity(app, userId)) return true;
     const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
     if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
     return "check";
@@ -112,8 +132,7 @@ async function askFeishu(app: App, userId: string, r: Row) {
   try {
     const token = await accessToken(app, userId, "lark");
     if (token) {
-      const brand = readLarkSecrets(app.home)[app.config.lark.appId ?? ""]?.brand === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
-      const res = await authFetch(`${brand}/open-apis/drive/v1/permissions/${encodeURIComponent(docToken(r)!)}/members/auth?type=docx&action=view`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      const res = await authFetch(`${feishuBase(app)}/open-apis/drive/v1/permissions/${encodeURIComponent(docToken(r)!)}/members/auth?type=${docObjType(app, docToken(r)!, r.uri)}&action=view`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
       const v = (await res.json()) as { code?: number; data?: { auth_result?: boolean } };
       if (v.code === 0) allowed = !!v.data?.auth_result;
     }
