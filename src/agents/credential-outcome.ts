@@ -9,7 +9,7 @@ import { waitForCredential } from "./credential-wait.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
 
 import type { ToolContext } from "./tools.ts";
-import { OWNER, userName } from "../core/users.ts";
+import { nameForOthers, OWNER, userName } from "../core/users.ts";
 
 export function reportable(ctx: ToolContext) {
   return ctx.actor === "agent" && !!ctx.runId && !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest" && ctx.commandHomeUser !== null &&
@@ -200,7 +200,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       !command.readOnly?.find(credentialArgs(req.args).matches)) {
     for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
     deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
-    notice = (notice ? notice + " " : "") + `这是写操作。可以先让${userName(app, user)}自己申请权限；要请本人用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请本人批准（只对这一次有效）。`;
+    notice = (notice ? notice + " " : "") + `这是写操作。可以先让${userName(app, user)}自己申请权限；要请${nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
   }
   return notice ? { ...result, notice } : result;
 }

@@ -146,6 +146,13 @@ export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointer
  * (omem's data folder inside its checkout) stays hidden; at the same path writable wins. /tmp is
  * always private.
  */
+/** Where the private /tmp's folder also shows up in the sandbox, unless it lives under /tmp itself. */
+export function privateTmpAlias(privateTmp?: string) {
+  if (!privateTmp) return undefined;
+  const p = posix.normalize(privateTmp).replace(/\/+$/, "");
+  return p.startsWith("/") && !inside(p, "/tmp") ? p : undefined;
+}
+
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
   const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, rw: 4 } as const;
@@ -172,6 +179,10 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   }
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
+  // /proc/self/mountinfo names the folder behind the private /tmp. Codex-based backends (traex, codex)
+  // also mask their daemon folder at that name before running a command, so it has to exist there too.
+  const tmpAlias = privateTmpAlias(plan.privateTmp);
+  if (tmpAlias) add(tmpAlias, "rw");
   // Project the existing names in a read-only parent. Newly created host logins stay
   // outside the run, and no mountpoint has to be created in the real HOME.
   // Real paths only: a login reached through a linked HOME would otherwise snapshot a parent whose

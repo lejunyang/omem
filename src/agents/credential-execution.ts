@@ -192,13 +192,13 @@ async function ownerWriteExecution(ctx: ToolContext & { runId: string }, entry: 
   const isolated = ctx.commandHomeUser === requester || executor;
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
   if (!availableLogin(app, OWNER, kind) || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed")
-    return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，本人的${method.name}在这里也用不了；请${name}自己申请权限` };
+    return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，${owner}的${method.name}在这里也用不了；请${name}自己申请权限` };
   const yes = await confirmOwnerWrite(app, runId, requester, method.name, commandLine(command.name, args), AbortSignal.any([runSignal, method.signal]));
   if (!eligible()) return { decision: "deny" as const, message: "运行或设置已变化，这条命令没有执行" };
-  if (!yes) return { decision: "deny" as const, message: `本人没有批准用他的${method.name}执行，这条命令没有执行；请${name}自己申请权限，之后再用他自己的登录执行` };
+  if (!yes) return { decision: "deny" as const, message: `${owner}没有批准用他的${method.name}执行，这条命令没有执行；请${name}自己申请权限，之后再用他自己的登录执行` };
   clearDeniedWrite(requester, kind, args);
   const reason = "发起人没有权限，本人批准用他的登录执行这一次写操作";
-  const text = `${name}没有权限；本人批准，这次用${owner}的${method.name}运行 ${display}。`;
+  const text = `${name}没有权限；${owner}批准，这次用他的${method.name}运行 ${display}。`;
   const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason };
   if (!isolated) {
     // The command runs right after this answer, in the owner's environment this run already has.

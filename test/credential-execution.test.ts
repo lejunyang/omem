@@ -616,6 +616,7 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   const refused = await report(0);
   expect(refused.reason).toBe("denied");
   expect(refused.notice).toContain("原样再运行同一条命令");
+  expect(refused.notice).not.toContain("本人");
   const pending = gate(write);
   const card = await ownerCard();
   expect(card.question).toContain("读者要执行一条写操作");
@@ -626,7 +627,8 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   const ran = await pending;
   expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
   expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
-  expect(ran.notice).toContain("本人批准");
+  expect(ran.notice).toContain("主人批准");
+  expect(ran.notice).not.toContain("本人");
   expect(all(app.db, "select 1 from audit_events where action = 'credentials.owner-write'")).toHaveLength(1);
   // Once: the same command afterwards is the member's own again.
   expect((await gate(write)).execution).toBeUndefined();

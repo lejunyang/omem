@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 修复：traex / codex 在沙箱里跑命令报“Read-only file system”（2026-12-02）
+
+- 11-28 起沙箱的 `/tmp` 改为绑定挂载 `~/.omem/sandbox/tmp/<范围>/files`（跨轮保留）。绑定挂载在 `/proc/self/mountinfo` 里露出宿主路径，traex、codex 这类后端执行命令前要把 `/tmp/codex-daemon-<uid>` 在这个宿主路径上也遮住，而该路径在沙箱里被数据目录遮罩盖着、建不出来，于是它们自己的每条命令都报 `bwrap: Can't mkdir parents for …/files/codex-daemon-<uid>: Read-only file system`（成员、本人、回放都中招）。
+- 现在 `bwrapArgs` 把同一个目录也挂在它自己的路径上（`privateTmpAlias`，目录本身在 `/tmp` 下时不挂），数据只读视图为它留挂载点；`test/own-sandbox.test.ts` 检查两处挂载。
+
+## 修正：成员看到的借用确认文案不再说“本人”（2026-12-02）
+
+- 成员的写命令请主人用自己的登录执行时，发到成员会话的“已请…确认”、运行事件和给 Agent 的提示（`credential-confirm.ts`、`credential-execution.ts`、`credential-outcome.ts`）改用 `nameForOthers` 给出的主人名字。
+
 ## 修复：同一个群在两个关注里时，收集本人回复的步骤整段失败（2026-12-02）
 
 - `collectOwnerReplies`（`src/channels/listen-coach.ts`）给本人的回复建案例时用 `rs_own_<消息>` 作 id，存在检查却按关注查：同一个群在两个开着的关注里，第二个关注插入同一 id 就报 `UNIQUE constraint failed: reply_samples.id`。这一步在心跳的同一个 try 里排在 `coachDue`、`problemsDue` 前面，于是三步一起停：游标不前进，关注不再整理经验，跟进中的问题不再按时回看。
