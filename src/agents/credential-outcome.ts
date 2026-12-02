@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
 import { COMMAND_OUTPUT_LIMIT, now } from "../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
-import { credentialMethods, type CredentialCommand } from "./credential-registry.ts";
+import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
@@ -130,14 +130,25 @@ function parseObject(s: string): object | undefined {
     if (data && typeof data === "object" && !Array.isArray(data)) return data;
   } catch { /* The command may also print human-readable diagnostics. */ }
 }
+// A line that wraps the JSON in text, as some tools print errors: `错误: {...} (errno=401)`.
+function embeddedObject(line: string) {
+  const start = line.indexOf("{"), end = line.lastIndexOf("}");
+  return start >= 0 && end > start ? parseObject(line.slice(start, end + 1)) : undefined;
+}
+const matches = (json: object, p: CredentialOutcome) => {
+  const value = field(json, p.json);
+  return "present" in p ? value !== undefined && value !== null && value !== "" : value === p.equals;
+};
 export function classifyFailure(command: CredentialCommand, output: string) {
   let json = parseObject(output);
   if (!json) {
-    for (const line of output.split("\n").reverse()) if ((json = parseObject(line))) break;
+    const lines = output.split("\n").reverse();
+    for (const line of lines) if ((json = parseObject(line))) break;
+    if (!json) for (const line of lines) if ((json = embeddedObject(line))) break;
   }
   if (json && command.outcomes) {
     for (const reason of Object.keys(command.outcomes) as (keyof typeof command.outcomes)[]) {
-      if (reason === "applyUrl" || !command.outcomes[reason]?.some(p => field(json,p.json) === p.equals)) continue;
+      if (reason === "applyUrl" || !command.outcomes[reason]?.some(p => matches(json!, p))) continue;
       // Several places where the tool may put the link (one per kind of failure): the first that holds one.
       const paths = [command.outcomes.applyUrl ?? []].flat();
       let applyUrl: string | null = null;
