@@ -3230,7 +3230,7 @@ async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
   if (!run) return;
   const by = run.trigger?.by;
   if (run.kind === "ask" && by && by.key !== "user:owner" && (run.trigger?.via === "chat" || run.trigger?.via === "guest"))
-    throw new HttpError(403, `这是${by.name}请助手做的事，不是本人的事项，不要建：要接着跟进就写工作文件（write_file），用 wake 回来看`);
+    throw new HttpError(403, `这是${by.name}请助手做的事，不是本人的事项，不要建：要接着跟进就用 omem 的 write_file 工具写工作文件（不是后端自带的改文件工具），用 wake 回来看`);
   if (run.kind !== "ingest" || !refs.length) return;
   const chats = new Set<string>();
   for (const ref of refs) {
