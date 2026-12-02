@@ -2917,6 +2917,43 @@ export const migrations: readonly string[] = [
   // What a person works on points at the item or work line it is (sources/profiles.ts): over once that item is.
   `alter table profile_facts add column item_id text;
    create index profile_facts_item on profile_facts(item_id) where item_id is not null;`,
+  // What is worth keeping from an answered task, a settled item, a data lookup or a document that defines
+  // a data object (wiki/distill.ts): nominated by the sweep or the item role, written by the Wiki roles.
+  `create table distill_nominations (
+     id text primary key,
+     kind text not null,                        -- case / knowledge / experience / data
+     conclusion text not null,
+     why text not null default '',
+     space_id text not null,                    -- where it is to be written
+     origin_space text,                         -- where the material is
+     task_id text, item_id text, finding_id text, query_id text,
+     topic text not null default '',            -- what batches go by: the task's kind or topic, a data object
+     object text,                               -- data: the object as named
+     corrected integer not null default 0,
+     wrong text,                                -- corrected: what was wrong at the time
+     refs text not null default '[]',
+     existing text not null default '{}',       -- what the runs wrote then: {memories, pages, files}
+     status text not null default 'pending',    -- pending / written / merged / rejected / owner
+     note text not null default '',
+     result text not null default '[]',         -- page:<space>/<slug>, mem:<id>, src:<id>
+     batch_run text, write_run text, tries integer not null default 0,
+     origin text not null default 'sweep',      -- sweep / backfill / item / queries / ingest
+     "by" text, run_id text,
+     created_at text not null, updated_at text not null, written_at text
+   );
+   create index distill_nominations_status on distill_nominations(status, space_id, kind);
+   create index distill_nominations_task on distill_nominations(task_id) where task_id is not null;
+   create unique index distill_nominations_query on distill_nominations(query_id) where query_id is not null;
+   create unique index distill_nominations_finding on distill_nominations(finding_id) where finding_id is not null;
+   alter table reply_tasks add column nominated_at text;
+   -- What a run behind a later corrected task had written, sent back once to its reviewer: mem:<id> / page:<space>/<slug>.
+   create table distill_rechecks (target text primary key, task_id text not null, run_id text, at text not null);
+   -- Work files filed as process records (sources/work.ts): what each change was, so it can be undone.
+   create table work_record_changes (
+     id integer primary key autoincrement, source_id text not null, at text not null,
+     before text not null, after text not null, undone_at text
+   );
+   create index work_record_changes_source on work_record_changes(source_id);`,
 ];
 
 export type Db = DatabaseSync;

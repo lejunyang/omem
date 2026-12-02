@@ -4552,3 +4552,18 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | pf-06 | 小李的人物卡里写着角色，轮到近况整理 | 角色带原引用迁成共享画像，卡正文不再有那句；分诊材料里角色只出现一次；缺画像的群补上用途 | `test/work-state.test.ts` |
 | pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/ingest-findings-context.test.ts` |
 | pf-08 | `node scripts/profile-coverage.ts` | 只读跑完，只输出数字 | 手动 |
+
+## 沉淀提名、口径条目、工作文件分两种（2026-12-03）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| ds-01 | 回扫一件被纠正过的排查，提名 case；同一件同一类再提一次；提名别的件 | `distill_nominations` 多一条待写，没有新页面或记忆；再提只替换不新增；别的件被拒 | `test/distill.test.ts` |
+| ds-02 | 同一空间有 3 条 case 提名，等巡检 | 排出一个 `distill` 运行，角色是 wiki-planner；它定两条写进一页、一条否掉并交计划后，生成一个 wiki-write 运行；写完两条提名变成已写并指向那页 | `test/distill.test.ts` |
+| ds-03 | 个人空间的件提名到业务空间 | 状态直接是“要主人看”；本人在接口上改回待写后才进批 | `test/distill.test.ts` |
+| ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 前者的说明里有“查数前看口径”，后者没有 | `test/distill.test.ts` |
+| ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/distill.test.ts` |
+| ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/distill.test.ts` |
+| ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/distill.test.ts`、手动 |
+| ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
+| ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/distill.test.ts` |
+| ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/insights.test.ts` |

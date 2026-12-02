@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 回扫只提名、写作交给 Wiki 角色；口径条目；工作文件分成果和过程记录（2026-12-03）
+
+- **提名**：回扫（outcome-reviewer）判完一件、事项收尾关掉一件时，用 `nominate_distill` 提名值得留下的：case 排查案例 / knowledge 知识点 / experience 经验 / data 数据口径，只写一句结论和依据，不写正文。查数记录（`data_queries`）和整理的 `definition` 类结果自动成为数据提名。提名在 `distill_nominations`，状态是待写、已写、并进已有、否了、要主人看。个人空间或私聊的材料要放到会让更多人读到的空间时，直接留给本人看。
+- **写作**：新运行类型 `distill`（`src/wiki/distill.ts`）。同一空间同一类的提名攒成一批（满 3 条或等了两天，每天最多 8 批，wiki-writer 的 AI 不可用时不排）。页面由 `wiki-planner` 用 `settle_nominations` 和 `submit_plan` 决定写进哪页，再走常规的 wiki-write 和核对；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写口径条目。没给结论的再等一次，第二次仍没有就交给本人。
+- **被纠正过的件**：当时答题运行写的记忆退回 memory-reviewer，页面安排一次带核对的重写，各只一次（`distill_rechecks`）。
+- **口径条目**：`数据/口径/<系统>/<对象>.md`（`src/data/definitions.ts`），一个对象一份，大小写、库名前缀、别名都算同一个；条目和数据源目录不能追加。场景词 `data`（空间里有查数记录、目录或条目时才为真）控制 `_common.md` 的“查数前看口径”和 `ingest.md` 的“数据口径”。内置技能 data-sources 重写。工作数据页按系统列出条目，带最近确认日期和引用次数。
+- **工作文件**：`write_file` 加 `process`；不传时 `数据/查数/`、`数据/采集/` 和按日期命名的大文件算过程记录，写入时定为 ignore（设置者是 rule，本人或成员定的不动）。过程记录能按 id 和路径打开、能被引用，不进检索，最后一次写入 30 天后过期，被引用或挂在开着的事项上的不过期。
+- **存量等本人点头**（`startBacklog`，`GET|POST /api/distill/backlog`）：上线前就有的查数记录（`lookups`）、以前回扫过的件（`tasks`，回扫空闲时补提名，每批 15 件、每天 6 批）、已有工作文件的归类（`files`，改动记在 `work_record_changes`，`POST /api/work-files/records {action:"undo"}` 整批退回）三部分各自开始；没开始前只处理上线之后新产生的。`GET` 给出每部分的数量。
+- **数据页**：“知识”一章加“留下了什么”：提名、写成（按类别）、否了、要主人看、复核后改了的、写成后被用的次数、补提名进度。
+- **接口**：`GET /api/distill/nominations`、`POST /api/distill/nominations/:id`、`GET|POST /api/distill/backlog`、`GET|POST /api/work-files/records`（都只给本人）。
+- 测试：`test/distill.test.ts`。
+
 ## 归属判断运行攒批再开始（2026-12-03）
 
 - 整理不读的材料（仅检索、忽略、关了自动整理的空间）原来每采到一份就排一个“判断材料归属”运行并立刻开始，一天四十来个。现在新开的运行等 10 分钟（`src/sources/archive.ts` `ARCHIVE_WAIT_MS`），期间同一空间来的都并进去，满 40 份立刻开始。
@@ -309,18 +321,6 @@ updated: 2026-12-03
 - **盯住定位**：新消息 `omem-watch:locate`（`background/watch-marks.ts`）按 omem 给的定位在当前页闪一下那一块，形状和限长在 `normalizeWatchLocate` 校验，页面里只用 `locateWatchElement`；「这一页」单子的盯住项和「盯住」页别的浏览器建的任务用它。
 - **从这里读起**：`chrome/src/sidepanel/use-mock-assist.ts`、`chrome/src/shared/mock-history.ts`、`mock-conversations.ts`、`chrome/src/background/mock-tab-service.ts` 的 `history`、`watch-marks.ts`、`watch-page.ts` 的 `highlightLocator`；测试 `mock-history.test.ts`、`mock-conversations.test.ts`、`watch-locate.test.ts`，e2e `mock-history.e2e.test.ts`、`watch-result.e2e.test.ts`。
 
-## 助手帮着认、存和切登录态；值不出浏览器（2026-12-01）
-
-- **现象**：扩展的“登录态”只会照档案整份存整份切，本人不容易判断一个站点上哪些 Cookie 和存储键算登录、哪个接口能看出“现在是谁”；助手也碰不到这套档案。
-- **改动**：
-  - **档案可以只存指定的键**：`UserStateProfile` 加可选 `keep`（Cookie / `localStorage` / `sessionStorage` 三组键名）和 `identity`（同源 GET 的地址和字段路径）。显式给出后捕获、切换、自动回写和清空都只碰列出的键，空列表表示这一类不存；没有这两项的老档案行为不变。字段路径和操作规则共用 `src/core/json-path.ts`。
-  - **身份探针**：扩展在页面环境用页面自己的登录取完整响应，只取出指定路径上的一个标量、限长 200 并遮盖，其余不出浏览器；对象、数组、缺字段、失败响应都不返回。
-  - **三个工具**（`browser` 分组）：`browser_login_state` 看档案、键名和长度、探针的账号名；`browser_login_propose` 提议一份设定，omem 建审批卡、总要本人确认，同意后才交扩展保存；`browser_login_switch` 存、切、停用，算写操作。
-  - **通道**：任务类型 `login-state` 和能力 `bridge-v1:login-state`；任务带 `title` 给「操作」页，待批项的 `body` 是键名摘要。存切执行前对 `POST omem-extension://<站点主机>/login-state/<动作>` 走同一个判定入口（在场放行、不在场要批准、操作规则可拒绝），任务和判定都记审计。
-  - **Mock**：场景和维度上的 `loginProfile` 只是提示和「切过去」，本人点了才切；助手没有切场景的工具，所以没有经 Mock 带起切换的路径。
-- **位置**：`chrome/src/shared/user-state-profiles.ts`、`user-state-settings.ts`、`user-state-identity.ts`、`chrome/src/background/user-state-service.ts`、`user-state-inspect.ts`、`login-state-task.ts`、`chrome/src/inject/browser-fetch.ts`、`src/remote/browser-login-contract.ts`、`browser-login-tools.ts`、`src/core/json-path.ts`、`skills/omem/references/browser.md`、`docs/v2/browser-extension.md` 第九节。
-- **测试**：`chrome` 单元测试（键名清单、`keep` 的存切和清空、探针只取一个字段、各出口不含值）与 `user-state-login.e2e.test.ts` 的 `assistant` 场景（看键名 → 保存设定 → 存 A → 换 B → 切回 → 探针读到 A）；omem 侧 `test/browser-bridge-login.test.ts` 用假扩展覆盖能力检查、提议的批准与拒绝、存切的在场/规则判定和审计。
-
 ## 中途的话记在一张卡片上，回答原地替换它（2026-12-02）
 
 - **现象**：`say` 每说一句就在飞书里多一条消息、多一次提醒，内容又常是“正在改哪一处”这类动作，打扰人。
@@ -341,43 +341,6 @@ updated: 2026-12-03
 - **发送**：登记基线和变化前后文字先遮盖，再用 `clipWatchText` 截到 8000 字符。短密钥值遮盖后扩长也能登记和补发。
 - **比对**：本地原文、指纹和待发变化保留原样；仅密钥值变化仍上报，相同原文不重复报。
 - **从这里读起**：`chrome/src/background/watch-omem.ts`、`chrome/src/shared/watch-text.ts`；回归用例在 `chrome/src/background/watch-omem.test.ts`。
-
-## 盯住文字只在上报边界遮盖（2026-12-01）
-
-- **上报**：登记基线、变化前后文字和旧任务补登记复用 `shared/page-redaction.ts`；遮盖地址密钥、Bearer 和敏感键值，完整 JSON 的凭据值也遮盖。
-- **比对**：本地基线、指纹和待发记录保留原文。仅密钥值变化也能检测到，发送副本遮盖，恢复补发不改变本地比较口径。
-- **从这里读起**：`chrome/src/background/watch-omem.ts`、`watch-checks.ts`、`chrome/src/shared/page-redaction.ts`；测试 `watch-omem.test.ts`、`watch-service.test.ts` 与 `chrome/e2e/watch.e2e.test.ts`。隐私政策的 Watch 行和未遮盖说明同步。
-
-
-## 选择内容随附的来源地址先遮盖（2026-12-01）
-
-- **发送**：选择发给 omem 的 `pageUrl`、记录里的来源地址和当前浏览器上下文地址统一经 `redactUrl`；移除用户名密码、遮盖密钥查询，保留路径和业务参数。选择的元素内容保持原样。
-- **出处**：omem 沿用遮盖后的地址存来源元数据与链接；测试核对路径仍可定位原页面。
-- **从这里读起**：`chrome/src/sidepanel/use-clip-send.ts`、`chrome/src/shared/pick-clip.ts`；测试 `use-clip-send.test.ts`、`omem-send.test.ts`、`chrome/e2e/omem-send.e2e.test.ts`。隐私政策的生效日期保留，发送说明与 Changes 同步。
-
-
-## 只读 Mock 集当前用户的进行中对话（2026-12-01）
-
-- **接口**：`GET /api/mocks/:id/conversation` 返回当前对话、最近 50 条有界正文和最多 100 条本段待处理提议。无集时用 `/api/mocks/conversation?conversationId=`，id 来自 assist；无对话返回 null 和空数组。
-- **隔离**：与 assist 同档权限；查用户、个人空间、渠道与进行中状态，集另查空间读权限；提议在 SQL 中按空间过滤。内部记录、唤醒和过程消息不返回。
-- **当前对话**：创建与读取共用同一个认法，fresh 后读新对话。新消息保存原话供读取，历史消息沿用存量正文。消息在 SQL 截短，提议补 `(conversation_id,status,id)` 索引，迁移只追加。
-- **从这里读起**：`src/mocks/conversation.ts`、`assist.ts`、`proposals.ts`、`src/auth/routes.ts`；测试 `test/mocks-conversation.test.ts`。
-
-
-## 页面上下文的盯住项带登记定位（2026-12-01）
-
-- **接口**：`GET` / `POST /api/browser/context` 的 watches 项新增原样登记的 `locator`，沿用登记的字段上限和已有 `url`；只读查询不改变登记或检查状态。
-- **接线**：扩展共享 `ContextWatch` 和解析保留定位，界面可展示 CSS、角色、名称和标题；旧版未返回时省略。
-- **从这里读起**：`src/search/browser-context.ts`、`browser-context-query.ts`、`chrome/src/shared/page-context.ts`；测试 `test/browser-watches.test.ts` 与扩展 `page-context.test.ts`。
-
-
-## Mock 助手沿用当前浏览器上下文（2026-12-01）
-
-- **行为**：`POST /api/mocks/assist` 接受 `browser` id；本人的在线浏览器传入消息 `meta.browser`，工具默认选它。未知或成员传入的 id 忽略，响应 `browserIgnored` 说明。
-- **标签页**：浏览器上下文允许不带标签页号，助手先列这台浏览器的标签页再选；显式工具参数仍可换浏览器。
-- **从这里读起**：`src/mocks/assist.ts`、`src/remote/browser-tools.ts`；测试 `test/mocks-assist.test.ts`、`test/browser-bridge-tools.test.ts`。
-
-
 
 ## 长对话不干等：中途消息、前台回应、别人的补充三档（2026-12-02）
 

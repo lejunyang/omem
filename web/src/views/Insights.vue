@@ -167,7 +167,7 @@ const CHAPTERS: { id: string; title: string; sections: string[] }[] = [
   { id: "notify", title: "提醒", sections: ["shield"] },
   { id: "answers", title: "回答", sections: ["others", "quality"] },
   { id: "code", title: "编码与流程", sections: ["delivery", "flows", "study"] },
-  { id: "knowledge", title: "知识", sections: ["knowledge"] },
+  { id: "knowledge", title: "知识", sections: ["knowledge", "distill"] },
   { id: "time", title: "运行时长", sections: ["cost"] },
 ];
 const chapters = computed(() => {

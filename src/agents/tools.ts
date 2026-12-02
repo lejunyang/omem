@@ -2429,6 +2429,54 @@ def({
 });
 
 def({
+  name: "nominate_distill",
+  description:
+    "提名值得留下的（回扫和事项收尾用）：只说值不值得留、留成什么、一句结论和依据，不写正文；写作由 Wiki 的写作角色按批次接手，核实后写成页面、经验记忆或口径条目，或否掉。kind：case 排查案例（怎么查出来的、走过的弯路）/ knowledge 以后会再查的知识点（流程、规则、某个系统怎么回事）/ experience 同类事下次可以照做的做法 / data 数据对象的口径（只在没有查数记录时用：交了 queries 的已经自动提名）。task 是件 id（回扫）或 item 是事项 id（收尾），二选一；conclusion 一句结论（被纠正过的写纠正后的）；why 为什么值得留（以后谁会再问、这次花了多少功夫）；space 应该写进哪个空间（不传就是材料所在的空间；个人空间或私聊的材料写到别处会留给本人看）；refs 依据（src:<id>#L 起-L 止、run:<id>、item:<id>）；wrong 被纠正过时当时错在哪；object 数据对象的叫法。同一件同一种再提一次会替换上一次。",
+  write: true,
+  schema: z.object({
+    task: z.string().max(40).optional(),
+    item: z.string().max(40).optional(),
+    kind: z.enum(["case", "knowledge", "experience", "data"]),
+    conclusion: z.string().trim().min(4).max(240),
+    why: z.string().trim().max(300).optional(),
+    space: z.string().max(60).optional(),
+    refs: z.array(z.string().max(200)).max(20).optional(),
+    wrong: z.string().trim().max(240).optional(),
+    object: z.string().trim().max(120).optional(),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId) throw new HttpError(400, "nominate_distill 只在回扫和事项收尾的运行里用");
+    if (!!a.task === !!a.item) throw new HttpError(400, "task 和 item 填一个");
+    const { nominate, nominatorOf, STATUS_LABELS } = await import("../wiki/distill.ts");
+    const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
+    const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
+    const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId });
+    return `已提名 ${r.id}（${STATUS_LABELS[r.status]}）${r.note ? `：${r.note}` : ""}`;
+  },
+});
+
+def({
+  name: "settle_nominations",
+  description:
+    "给这一批沉淀提名下结论（沉淀运行里的 wiki-planner / wiki-writer 用）。每条：id；decision 是 page（规划：写进这一页，page 填页面路径，已有的页或新页，随后在 submit_plan 里列出这一页）/ written（写成了新的页、记忆或口径条目）/ merged（并进了已有的，或已有的已经写了）/ rejected（不值得写、站不住或不是数据对象）/ owner（要本人拍板，比如两种口径判断不了哪个对、材料不该放到这个空间）；result 写成的 page:<路径>、mem:<id> 或 src:<id>（written / merged 必填，要在这批的空间里）；note 一句话（rejected / owner 必填）。",
+  write: true,
+  schema: z.object({
+    items: z.array(z.object({
+      id: z.string().max(40),
+      decision: z.enum(["page", "written", "merged", "rejected", "owner"]),
+      page: z.string().max(200).optional(),
+      result: z.array(z.string().max(200)).max(6).optional(),
+      note: z.string().trim().max(300).default(""),
+    })).min(1).max(30),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId) throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
+    const { settleNominations } = await import("../wiki/distill.ts");
+    return settleNominations(ctx.app, ctx.runId, a.items);
+  },
+});
+
+def({
   name: "take_over_run",
   description:
     "接手一个正在后台办同一件事的运行（“同时在办的相关工作”里列出的：巡检、有人找你的处理、盯群、唤醒、规则触发的 Agent）：停下它，并拿到它已经查到的——最后写的文字、写过的工作文件、碰过的事项、已经发出的消息，接着做而不用重查。只在本人正在问你同一件事、由你来回答更合适时用；它已经结束的也可以用来取它的结果。编码交办和评审用 stop_code_run。",
@@ -3641,6 +3689,7 @@ const findingLine = (f: Finding, tz: string) => {
 /** Progress of a finding onto its item's timeline, as propose_item_update does it; what happened, in words. */
 async function findingToItem(ctx: ToolContext, itemId: string, kind: string, summary: string, refs: string[]) {
   if (kind === "info") return "背景信息不记到事项时间线";
+  if (kind === "definition") return "数据口径不记到事项时间线（进口径整理）";
   try {
     const r = await routeItemProgress(ctx, itemId, summary, refs);
     return r.outcome === "duplicate" ? `这条进展之前已记到 ${r.item.id}（${r.id}）` : r.outcome === "apply" ? `已记到 ${r.item.id} 的时间线（${r.id}）` : r.outcome === "reject" ? `${r.item.id} 已经结束，没有并入（${r.id}）` : `成员的事项，作为提案 ${r.id} 等复核`;
@@ -3664,7 +3713,7 @@ async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: stri
 }
 def({
   name: "record_findings",
-  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
+  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景、definition 数据口径：讲清了某个事件、表、数据集、指标是什么或怎么算，topic 写对象的叫法）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
   write: true,
   schema: z.object({
     findings: z.array(z.object({
@@ -5818,7 +5867,7 @@ def({
 def({
   name: "write_file",
   description:
-    "写工作文件（原件，可检索、可用 src:<id> 引用）：长任务的当前成果（扫过哪些、找到什么、下一步从哪接着做），或定时任务逐天累积的周报/季报素材。mode=append 在末尾追加，replace 整体替换。expires 设过期（30d、12h、2w、日期，never=永久；不传时新文件永久、旧文件不变），过期后删除只留墓碑。item / rule 把文件挂到事项或规则上：事项详情里能看到，规则下次触发时会把它列给处理的 Agent（规则触发的运行里默认挂到那条规则）。文件放在哪个空间：给了 space 就放那里；挂到事项时放在事项所在的空间；在个人空间里为某个业务空间的事项、会话、绑定的群或规则工作时，放在那个业务空间（结果里会说明）；要放个人空间就明确写 space。",
+    "写工作文件（原件，可用 src:<id> 引用）：长任务的当前成果（扫过哪些、找到什么、下一步从哪接着做），或定时任务逐天累积的周报/季报素材。process 说它是哪一种：false 成果（报告、计划、目录、口径条目这类别人会来查的结论），照常进检索；true 过程记录（一次查数的明细、扫过的清单、导出、逐日采集、排查中间稿），只留存、能按 id 和路径打开、能被引用，不进普通检索，默认最后一次写入 30 天后过期（被页面、记忆、口径条目或开着的事项引用的不过期）。不传时按路径判断：数据/查数/、数据/采集/ 和按日期命名的大文件算过程记录，其余算成果。mode=append 在末尾追加，replace 整体替换（口径条目和数据源目录只能整份替换）。expires 设过期（30d、12h、2w、日期，never=永久；不传时成果永久、旧文件不变），过期后删除只留墓碑。item / rule 把文件挂到事项或规则上：事项详情里能看到，规则下次触发时会把它列给处理的 Agent（规则触发的运行里默认挂到那条规则）。文件放在哪个空间：给了 space 就放那里；挂到事项时放在事项所在的空间；在个人空间里为某个业务空间的事项、会话、绑定的群或规则工作时，放在那个业务空间（结果里会说明）；要放个人空间就明确写 space。",
   write: true,
   schema: z.object({
     path: z.string().describe("文件路径，如 oncall/一年内的群、weekly/2026-W43、reports/2026-Q4"),
@@ -5826,6 +5875,7 @@ def({
     mode: z.enum(["replace", "append"]).optional().describe("默认 replace"),
     title: z.string().optional(),
     expires: z.string().optional(),
+    process: z.boolean().optional().describe("true：过程记录（明细、清单、导出、逐日采集），不进普通检索；false：成果；不传按路径判断"),
     item: z.string().optional().describe("挂到这个事项"),
     rule: z.string().optional().describe("挂到这条规则"),
     space: z.string().optional(),
@@ -5865,11 +5915,11 @@ def({
     const runRule = ctx.runId ? (getRun(ctx.app, ctx.runId).input as { rule?: { id: string } }).rule?.id : undefined;
     const rule = a.rule ?? runRule;
     if (a.rule) (await import("../rules/store.ts")).getRule(ctx.app, a.rule);
-    const r = writeWorkFile(ctx.app, { spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, expires: a.expires === undefined ? undefined : a.expires, links: { item: a.item, rule }, runId: ctx.runId });
+    const r = writeWorkFile(ctx.app, { spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, expires: a.expires === undefined ? undefined : a.expires, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
     const eventItem = r.created ? a.item ?? (ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined) : undefined;
     if (eventItem) (await import("../items/store.ts")).addItemEvent(ctx.app, eventItem, "note", `工作文件 ${r.uri}`, ctx.actor, [`src:${r.id}`], ctx.runId ?? undefined);
     if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "source", id: r.id }, at: now() } });
-    return `${r.created ? "已新建" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）`;
+    return `${r.created ? "已新建" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.process ? "，过程记录：不进普通检索" : ""}${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期${r.process ? "（被引用就不过期）" : ""}` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）`;
   },
 });
 

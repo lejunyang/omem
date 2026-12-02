@@ -16,10 +16,11 @@ import { canWrite } from "../core/users.ts";
  * wrong is a row with `retracted = 1`, so the chain keeps who said what and why.
  */
 
-export const FINDING_KINDS = ["progress", "decision", "deadline", "blocker", "result", "ask", "owner_reply", "info"] as const;
+/** `definition`: what a data object (an event, a table, a data set, a metric) is or how it is counted: it goes to the data definitions (wiki/distill.ts). */
+export const FINDING_KINDS = ["progress", "decision", "deadline", "blocker", "result", "ask", "owner_reply", "info", "definition"] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export const FINDING_KIND_LABELS: Record<FindingKind, string> = {
-  progress: "进展", decision: "决定", deadline: "改期", blocker: "阻塞", result: "结果", ask: "有人要本人做或答", owner_reply: "本人回复 / 办了", info: "背景",
+  progress: "进展", decision: "决定", deadline: "改期", blocker: "阻塞", result: "结果", ask: "有人要本人做或答", owner_reply: "本人回复 / 办了", info: "背景", definition: "数据口径",
 };
 export const PERSON_ROLES = ["driver", "asker", "decider", "helper"] as const;
 export type PersonRole = (typeof PERSON_ROLES)[number];

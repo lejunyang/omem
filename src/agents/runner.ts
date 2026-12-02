@@ -5,6 +5,7 @@ import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
 import { sceneWords, toolSections, UnknownScene, type InstructionScene } from "./instruction-sections.ts";
+import { dataActive } from "../data/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
 export { toolSections } from "./instruction-sections.ts";
 import { spacesWithCapability } from "../auth/capabilities.ts";
@@ -1162,7 +1163,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const { awarenessNote } = await import("./awareness.ts");
   const prepare = (profile: AgentProfile) => prepareRun(app, {
     ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
-    scene: { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext },
+    scene: { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]) },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
   if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);

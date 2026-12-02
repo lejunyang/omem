@@ -12,6 +12,7 @@ import { chatName } from "./run-scope.ts";
 import { resolveRunProfile } from "./runner.ts";
 import { createRun, registerHandler, type RunContext } from "./runs.ts";
 import { defineTaskType, resolveTaskType, taskTypesText } from "./task-types.ts";
+import { afterSweep, backfillRun, backfillTask } from "../wiki/distill.ts";
 
 /**
  * The sweep of answers (docs/v2/reply-sweep.md): every answer a day old is read once more, by the role
@@ -169,7 +170,14 @@ export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "")
   const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
   if (today >= Math.max(cfg.review.max, job?.perDay ?? 0)) return [];
   const picks = nextBatch(app, pendingAnswers(app, at), cfg.review.batch);
-  if (!picks.length) { run(app.db, "delete from kv where key = ?", BLOCKED_KEY); return []; }
+  if (!picks.length) {
+    run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
+    // Nothing waits to be swept: tasks swept before nominating existed are read for nominations, newest
+    // first, a few runs a day, under the same judge (wiki/distill.ts). Quietly skipped when it cannot run.
+    if (sweepJudge(app).blocked) return [];
+    const back = backfillRun(app, at);
+    return back ? [back] : [];
+  }
   const judge = sweepJudge(app);
   if (judge.blocked) { judgeBlocked(app, judge, pendingAnswers(app, at).length, at); return []; }
   run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
@@ -445,6 +453,20 @@ function recountTask(app: App, id: string) {
 
 registerHandler("outcome-review", async (ctx: RunContext) => {
   const app = ctx.app;
+  const backfill = (ctx.run.input as { nominate?: string[] }).nominate;
+  if (Array.isArray(backfill)) {
+    const ids = backfill.filter((id) => !!one(app.db, "select 1 from reply_tasks where id = ? and nominated_at is null", id));
+    if (!ids.length) return { quiet: true, summary: "这些件都已经看过了" };
+    const spaces = [...new Set(["personal", ...all<{ space_id: string | null }>(app.db, "select distinct r.space_id from reply_outcomes o join runs r on r.id = o.run_id where o.task_id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.space_id).filter((s): s is string => !!s)])];
+    const { runRole } = await import("./runner.ts");
+    const r = await runRole(app, { role: "outcome-reviewer", spaceId: "personal", spaces, ownAI: true, fixedAI: true, task: backfillTask(app, ids), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), denyTools: ["review_reply_outcomes"] });
+    run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+    // Read once whatever came of it: a task not nominated was not worth it.
+    const after = await afterSweep(app, ctx.run.id, ids);
+    const nominated = one<{ n: number }>(app.db, "select count(*) n from distill_nominations where run_id = ?", ctx.run.id)?.n ?? 0;
+    if (nominated || after.tasks) scheduleOutcomeReview(app, Date.now(), ctx.run.id);
+    return { quiet: true, tasks: ids.length, nominated, recheckMemories: after.memories, recheckPages: after.pages, summary: truncate(r.text.trim(), 1500) };
+  }
   const live = batchOf(ctx.run.input).filter((p) => !!one(app.db, "select 1 from reply_outcomes where run_id = ? and swept_at is null", p.runId));
   if (!live.length) return { quiet: true, summary: "这一段的回答都已经回扫过了" };
   const spaces = [...new Set(["personal", ...live.map((p) => one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id).filter((s): s is string => !!s)])];
@@ -457,10 +479,13 @@ registerHandler("outcome-review", async (ctx: RunContext) => {
   run(app.db, "update reply_outcomes set swept_at = ? where run_id in (select value from json_each(?)) and sweep_tries >= ?", now(), JSON.stringify(left), MAX_TRIES);
   const tasks = one<{ n: number }>(app.db, "select count(distinct task_id) n from reply_outcomes where run_id in (select value from json_each(?)) and task_id is not null", JSON.stringify(live.map((p) => p.runId)))?.n ?? 0;
   const done = live.length - left.length;
+  // Its tasks were read for nominations here; earlier writes of corrected ones go back to review.
+  const after = await afterSweep(app, ctx.run.id);
   // The next stretch starts right away instead of at the patrol's next tick: the sweep's hours are short.
   if (done > 0) scheduleOutcomeReview(app, Date.now(), ctx.run.id);
   return {
-    quiet: true, swept: done, tasks, left: left.length,
+    quiet: true, swept: done, tasks, left: left.length, nominated: one<{ n: number }>(app.db, "select count(*) n from distill_nominations where run_id = ?", ctx.run.id)?.n ?? 0,
+    ...(after.memories || after.pages ? { recheckMemories: after.memories, recheckPages: after.pages } : {}),
     summary: [`回扫了 ${done} 次回答，分成 ${tasks} 件${left.length ? `；${left.length} 次没交结论${left.some((id) => (one<{ sweep_tries: number }>(app.db, "select sweep_tries from reply_outcomes where run_id = ?", id)?.sweep_tries ?? 0) >= MAX_TRIES) ? "，其中交了两回都没交的按第一遍留着" : "，下一段再看"}` : ""}。`, truncate(r.text.trim(), 1500)].filter(Boolean).join("\n"),
   };
 });

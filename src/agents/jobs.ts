@@ -1183,7 +1183,7 @@ registerHandler("memory-review", async (ctx) => {
   const helped = helpedCounts(app, mems.map((m) => m.id));
   const replayNote = (id: string) => {
     const note = one<{ review_note: string | null }>(app.db, "select review_note from memories where id = ?", id)?.review_note;
-    return [note?.startsWith("复盘 ") ? `夜间复盘：${note}` : "", helped.get(id) ? `夜间复盘里帮上过忙 ${helped.get(id)} 次（去掉后答得更差）` : ""].filter(Boolean).join("；");
+    return [note?.startsWith("复盘 ") ? `夜间复盘：${note}` : note?.startsWith("回扫 ") ? note : "", helped.get(id) ? `夜间复盘里帮上过忙 ${helped.get(id)} 次（去掉后答得更差）` : ""].filter(Boolean).join("；");
   };
   const entries = [
     ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: m.sourceRefs, replaces: m.supersedes, replay: replayNote(m.id) })),
@@ -1698,6 +1698,10 @@ registerHandler("heartbeat", async (ctx) => {
   void labelReplies(app).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message));
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
   try { (await import("./outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
+  // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).
+  try { await (await import("../wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
+  // Work files written before results and process records were told apart: filed once (sources/work.ts).
+  try { (await import("../sources/work.ts")).fileWorkRecordsOnce(app, (await import("../wiki/distill.ts")).backlogStarted(app, "files")); } catch (e) { console.warn("[omem] 工作文件归类失败：", (e as Error).message); }
   // 2. Watches and waits only need attention when new material arrived.
   const last = one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
   const started = now();

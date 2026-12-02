@@ -21,7 +21,8 @@ export type Metric = {
 export const HOST_DROPPED = "助手自己收掉的：";
 export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
 export type MetricDetail = { kind: ViewKind; charts: import("@omem-ai/plugin-sdk/charts").ChartSpec[]; table: MetricTable; points: { at: string; value: number; dims: Record<string, string> }[] };
-export type DataFile = { id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report"; itemId: string | null; spaceId: string; updatedAt: string };
+/** `definition`: a data definition (数据/口径/<系统>/<对象>.md) with its system, last confirmed day and how often it was cited. */
+export type DataFile = { id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report" | "definition"; itemId: string | null; spaceId: string; updatedAt: string; process?: boolean; system?: string; lastConfirmed?: string | null; uses?: number };
 
 export const SCHEDULE: Record<string, string> = { none: "按需取", hourly: "每小时", daily: "每天", weekly: "每周" };
 export const SCHEDULES = [{ value: "none", label: "按需取（用到时才取）" }, { value: "hourly", label: "每小时" }, { value: "daily", label: "每天" }, { value: "weekly", label: "每周" }];
