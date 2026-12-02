@@ -149,7 +149,7 @@ describe("demonstrations", async () => {
     const group = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_ops", userId: "owner" });
     const inb = { text: "", channel: "lark", chatId: "oc_ops", userId: "owner" };
     expect(await runCommand(app, group, "/演示", inb)).toMatch(/现在没有在演示/);
-    expect(await runCommand(app, group, "/演示 退款", { ...inb, userId: "wang" })).toBe("只有本人可以演示。");
+    expect(await runCommand(app, group, "/演示 退款", { ...inb, userId: "wang" })).toBe("只有主人可以演示。");
     expect(await runCommand(app, group, "/演示 有人催退款进度时怎么回", inb)).toMatch(/开始演示「有人催退款进度时怎么回」[^]*关注「值班群」[^]*默认整理成这个关注的经验/);
     expect(currentDemo(app)).toMatchObject({ goal: "有人催退款进度时怎么回", context: { id: ctx.id } });
     expect(await runCommand(app, group, "/演示 另一件", inb)).toMatch(/命令失败：已经在演示「有人催退款进度时怎么回」/);

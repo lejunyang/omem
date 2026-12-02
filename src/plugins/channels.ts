@@ -46,7 +46,7 @@ export function registerPluginChannel(app: App, p: LoadedPlugin, def: PluginChan
       if (!state.running || !m.text || (m.isGroup && !m.addressed)) return;
       const userId = resolveIdentity(app, id, m.senderId);
       if (!userId) {
-        if (!m.isGroup && !owner()) await send({ chatId: m.chatId }, `还没有绑定本人。请在 设置 → 插件 → ${p.manifest.name} 填本人在这个平台上的 id：${m.senderId}`);
+        if (!m.isGroup && !owner()) await send({ chatId: m.chatId }, `这个机器人还没有绑定主人。请在 设置 → 插件 → ${p.manifest.name} 填主人在这个平台上的 id：${m.senderId}`);
         return;
       }
       try {

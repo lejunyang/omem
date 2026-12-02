@@ -53,6 +53,8 @@ export const defaultLoginPaths = [...new Set([
 export type OwnMountConfig = {
   dataView?: ReturnType<typeof import("./sandbox-data.ts").sandboxData>;
   homeStore?: import("./sandbox-home.ts").HomeStore; onSandboxStatus?: (message: string) => void;
+  /** The read-only workspace that gets a throwaway layer when HOME has none (sandbox.ts SandboxPlan.workLayer). */
+  workLayer?: string;
   data: string; home: string; state: string[]; stateFiles?: string[]; writable: string[]; hidden: string[];
   isolatedNetwork?: boolean; network?: SandboxNetwork; masked?: string[]; runtime: string[]; secretEnv: string[]; readOnly: boolean; snapshot?: string; runDir?: string; artifactDir?: string;
 };

@@ -120,6 +120,13 @@ export type SandboxPlan = {
   privateTmp?: string;
   dataView?: { source: string; path: string };
   overlay?: import("./sandbox-home.ts").HomeOverlay;
+  /**
+   * A read-only workspace mounted with a throwaway layer on top when HOME has no layer of its own: a
+   * backend that runs its commands in a sandbox of its own (Codex-based ones) creates mount points in the
+   * workspace (.git, .codex) before every command, and fails each one where it cannot. Nothing written
+   * there reaches the host or outlives the run.
+   */
+  workLayer?: string;
   minimalRoot?: boolean;
   commandMounts?: string[];
   masked?: string[];
@@ -155,7 +162,7 @@ export function privateTmpAlias(privateTmp?: string) {
 
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
-  const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, rw: 4 } as const;
+  const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
   const ops = new Map<string, { path: string; kind: keyof typeof rank }>();
   const add = (path: string, kind: keyof typeof rank) => {
     const p = posix.normalize(path).replace(/\/+$/, "") || "/";
@@ -179,6 +186,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   }
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
+  if (plan.workLayer && !plan.overlay) add(plan.workLayer, "layer");
   // /proc/self/mountinfo names the folder behind the private /tmp. Codex-based backends (traex, codex)
   // also mask their daemon folder at that name before running a command, so it has to exist there too.
   const tmpAlias = privateTmpAlias(plan.privateTmp);
@@ -219,6 +227,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
       const layer = plan.overlay!;
       return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
     }
+    if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
     if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];

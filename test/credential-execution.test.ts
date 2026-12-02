@@ -542,7 +542,7 @@ it("回答不是 omem 用户的同事：执行器只在本人批准过这一次�
     expect(() => executionPermit(boxed, guest, call)).toThrow("这一轮在回答不是 omem 用户的同事");
     expect(executionPermit(boxed, guest, call, true)).toEqual(expect.any(String));
     // Commands no credential plugin declares stay refused, approved or not.
-    expect(() => executionPermit(boxed, guest, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2], true)).toThrow("gh 不能用本人的登录运行");
+    expect(() => executionPermit(boxed, guest, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2], true)).toThrow("gh 不能用主人的登录运行");
   } finally { revokeToolToken(guest); }
 });
 

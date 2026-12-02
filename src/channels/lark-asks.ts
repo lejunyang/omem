@@ -209,7 +209,8 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
   // A host card's outcome is its tag on a plain header (a grey header would swallow a grey tag); others turn grey.
   const grey = head ? {} : { color: "grey" };
   // Someone omem does not know shows as a bare Feishu id: leave the name out then.
-  const name = ask.answeredBy ? userName(app, ask.answeredBy) : null;
+  // The card may sit in a group: the owner by name there.
+  const name = ask.answeredBy ? nameForOthers(app, ask.answeredBy) : null;
   const when = { by: name && !/^o[un]_/.test(name) ? name : null, at: ask.answeredAt, timeZone: app.config.timezone };
   // Lapsed without an answer (agents/ask-expiry.ts): why, and no buttons.
   const lapsedAs = ask.lapsedAs || "已失效";

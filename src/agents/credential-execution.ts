@@ -378,7 +378,7 @@ export function commandLoginNote(app: App, userId: string) {
   }
   const names = [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
   if (!names.length) return "";
-  const who = userName(app, userId), owner = userName(app, OWNER);
+  const who = userName(app, userId), owner = nameForOthers(app, OWNER);
   const fallback = app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
     ? `只读命令在${who}自己的登录查不到（没登录、过期、没权限）时，omem 会提醒他授权，并在同一条命令里改用${owner}的登录接着查`
     : `${who}自己没有可用登录时，只读命令由 omem 按出借设置决定能不能借别人的`;

@@ -268,7 +268,7 @@ it("shows a cancelled run as awaiting handling even if its review was already ap
   dispose = registerCodeProgress(app);
   await flushCodeProgress(app, ask.id);
   const card = reply.mock.calls[0][0].data.content;
-  expect(card).toContain("运行cancelled，等本人处理");
+  expect(card).toContain("运行cancelled，等你处理");
   expect(card).not.toContain("完成，评审通过");
   expect(getRun(app, ask.id).output.codeChain).toMatchObject({ awaitingUser: true, waitReason: "failed" });
   const message = app.db.prepare("select text from messages where run_id=?").get(code.id) as { text: string };
