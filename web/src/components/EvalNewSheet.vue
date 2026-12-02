@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { get, post } from "../api";
+import { modelLabel } from "../lib/model-names";
 import { toast } from "../store";
 import AiDefaults from "./AiDefaults.vue";
 import SideSheet from "./SideSheet.vue";
@@ -53,12 +54,12 @@ const roleOptions = computed(() => [
 const skillOptions = computed(() => (options.value?.skills ?? []).map((s) => ({ value: s.name, label: s.name, hint: s.status === "draft" ? "草稿" : s.status === "off" ? "已停用" : "" })));
 const now = computed(() => {
   const a = options.value?.assistant;
-  return a ? [a.profile, a.model, a.effort].filter(Boolean).join(" · ") : "";
+  return a ? [a.profile, modelLabel(a.model), a.effort].filter(Boolean).join(" · ") : "";
 });
 /** What a configuration changes, in a few words; “现在的设置” when nothing. */
 function summary(c: Draft) {
   const parts = [
-    c.ai.agent ? [c.ai.agent, c.ai.model, c.ai.effort].filter(Boolean).join(" · ") : "",
+    c.ai.agent ? [c.ai.agent, modelLabel(c.ai.model), c.ai.effort].filter(Boolean).join(" · ") : "",
     c.role === "source" ? "原版说明" : c.role ? "旧版说明" : "",
     ...c.add.map((s) => `多给技能 ${s}`),
     ...c.off.map((s) => `不带技能 ${s}`),

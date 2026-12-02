@@ -773,7 +773,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const abandonQueue = () => {
           queueW?.close();
           promptQueue = null;
-          const text = `${profile.name ?? profile.id} · ${profile.model ?? "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
+          const text = `${profile.name ?? profile.id} · ${modelDisplayName(profile.model) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
           if (opts.app) noteQueueAbandoned(opts.app, profile);
           emit({ type: "status", text });
           fail(agentRunError(text, "queue", true, profile.model));

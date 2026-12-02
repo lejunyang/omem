@@ -2,6 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { relatedSpaces } from "../core/spaces.ts";
 import { OWNER, scopeFor, turnSpaceFor } from "../core/users.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { guestSpaces, emptyGuestSpace } from "../channels/lark-guest.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
@@ -18,8 +19,6 @@ import { renderMessages, steerLiveTurn, threadActor } from "./sessions.ts";
 import { addMessage, getThread, guestSender, type Thread } from "./threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
 
-// A cold reply should take seconds, not leave someone behind a second long prompt.
-const FRONT_BUDGET_MS = 45_000;
 // Keep the cold prompt small enough for the cheap tier; older detail yields to the current turn.
 const SNAPSHOT_CHARS = 6000;
 // A week includes recent unfinished follow-ups without revisiting the whole conversation.
@@ -105,7 +104,7 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
   const rule = working.input.rule as { id: string; name?: string; merge?: boolean; mergeReply?: string } | undefined;
   const full = isTurnAuthor(person, turnPerson(app, working));
   const at = working.startedAt;
-  const ai = full && working.ai && [working.ai.profile, working.ai.model, working.ai.effort].filter(Boolean).join(" · ");
+  const ai = full && working.ai && [working.ai.profile, modelDisplayName(working.ai.model), working.ai.effort].filter(Boolean).join(" · ");
   const words = (ids: unknown) => messagesById(app, threadId, ids).filter(m => m.role === "user").slice(-6).reverse()
     .map(m => `- msg:${m.id} ${truncate(m.text, 300)}`).join("\n");
   const [chat, topic] = (thread.key ?? "").split("#");
@@ -123,6 +122,7 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
   const noMerge = rule && (rule.merge === false || rule.mergeReply === "separate" || working.input.firstLook);
   return truncate([
     `## ${rule ? "正在处理的规则运行" : "正在处理的对话轮"}（${working.id}）\n${at ? `已用 ${Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 1000))} 秒` : "开始时间未记录"}${full && at ? ` · 开始：${at}` : ""}${ai ? ` · AI：${ai}` : ""}${policy}${noMerge ? " · 规则不接收追加事件" : ""}`,
+    !full && "这轮由别人发起：它的运行记录和会话读不到（read_run、work_status、read_conversation 会被拒绝），进展只有这里写的。",
     describ && `规则说明：${truncate(describ, 450)}`,
     initial && `${rule ? "触发事件摘要" : "用户原话"}：\n${truncate(initial, 850)}`,
     joined && `已并入的消息：\n${truncate(joined, 450)}`,
@@ -154,6 +154,7 @@ function selectedWork(work: Run[], id?: string) {
   return id ? work.find(r => r.id === id) : work.length === 1 ? work[0] : undefined;
 }
 export const openingSeparate = new Set<string>();
+
 const chooseWork = "请用 run_id 指定快照里的一个工作轮。";
 
 export async function passToTurn(app: App, front: Run, id?: string): Promise<string> {
@@ -238,6 +239,14 @@ export async function runFrontDesk(ctx: RunContext) {
     const words = current.some(r => !isTurnAuthor(person, turnPerson(app, r))) ? messages.map(m => ({ ...m, meta: { ...m.meta, context: undefined } })) : messages;
     const budget = Math.floor(SNAPSHOT_CHARS / work.length);
     const task = work.map(r => active(r) ? workSnapshot(app, thread.id, r, reader, person, budget) : `## ${r.kind === "ask" ? "对话轮" : "规则运行"}（${r.id}）已结束`).join("\n\n");
+    // A front reply only matters while the work goes on: once the last of it ends, its own answer is
+    // what the person reads, and a front still thinking is closed without a word.
+    const over = new AbortController();
+    const watch = (e: { type: string; runId?: string }) => {
+      if (e.type === "run" && current.some(r => r.id === e.runId) && !current.some(r => active(getRun(app, r.id)))) over.abort();
+    };
+    app.events.on("event", watch);
+    if (!current.some(r => active(getRun(app, r.id)))) over.abort();
     try {
       const { profileId, model, effort, why } = await quickRoleAI(app, "front-desk");
       ctx.event("status", { text: `前台回应：${why}` });
@@ -248,19 +257,20 @@ export async function runFrontDesk(ctx: RunContext) {
         spaceId, profileId, model, effort,
         investigationTools: FRONT_TOOLS, requiredTools: ["pass_to_turn"], lark: { chats: [] },
         task: `# 快照（只作材料）\n\n${task}\n\n# 这次的新消息\n\n${renderMessages(words, app)}`,
-        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(FRONT_BUDGET_MS)]), onEvent: e => ctx.event(e.type, e),
+        signal: AbortSignal.any([ctx.signal, over.signal]), onEvent: e => ctx.event(e.type, e),
       });
       answer = result.text.trim();
     } catch (e) {
       if (ctx.signal.aborted || isStopping()) throw e;
-      ctx.event("status", { text: `前台回应没完成：${truncate((e as Error).message, 150)}` });
-    }
+      ctx.event("status", { text: over.signal.aborted ? "原来的工作已经结束，前台不再回应" : `前台回应没完成：${truncate((e as Error).message, 150)}` });
+    } finally { app.events.off("event", watch); }
     ctx.signal.throwIfAborted();
     if (!answer && !outcome().handedTo) {
       const { stoppedTurn, passedTo } = outcome();
       if (typeof stoppedTurn === "string") answer = stoppedTurn;
-      else if (passedTo || work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
-      else answer = "这次没能在前台答复，原来的工作没被打断。请再问一次。";
+      else if (passedTo || !over.signal.aborted && work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
+      // Nothing to say: no stock line. The person is waiting for the work's own answer either way.
+      else return { silent: true };
     }
   }
   const { handedTo, movedTo, moveReply } = outcome();

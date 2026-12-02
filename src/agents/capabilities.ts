@@ -1,3 +1,4 @@
+import { modelDisplayName } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { one } from "../core/db.ts";
@@ -61,7 +62,7 @@ export function protectedFirst<T extends AgentProfile>(list: T[]): T[] {
 
 /** The status line for a run that needs the protected commands and ends up on a backend that cannot run them. */
 export function protectedCommandsMissing(profile: AgentProfile, named = false) {
-  const who = `${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}`;
+  const who = `${profile.name ?? profile.id}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}`;
   return named
     ? `本次需要内部命令行，这次定了用 ${who}，它执行不了，内部命令行查不了`
     : `本次需要内部命令行，可用的后端都执行不了，改用 ${who}，内部命令行查不了`;
