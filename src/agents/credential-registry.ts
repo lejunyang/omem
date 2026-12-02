@@ -23,7 +23,10 @@ export type CredentialMethod = Omit<CredentialDef, "provides"> & {
 };
 const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(),
   args: z.array(z.string()).optional(), options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional() }).strict();
-const outcome = z.object({ json: z.string().startsWith("$."), equals: z.union([z.string(), z.number(), z.boolean(), z.null()]) }).strict();
+const outcome = z.union([
+  z.object({ json: z.string().startsWith("$."), equals: z.union([z.string(), z.number(), z.boolean(), z.null()]) }).strict(),
+  z.object({ json: z.string().startsWith("$."), present: z.literal(true) }).strict(),
+]);
 const providesSchema = z.object({
   backends: z.array(z.string().min(1).max(100)).max(32).default([]),
   commands: z.array(z.object({

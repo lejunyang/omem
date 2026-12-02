@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 修复：命令把报错 JSON 夹在文字里时认不出“没权限”，成员的只读命令没有用本人的登录兜底（2026-12-02）
+
+- 成员的只读命令先用他自己的登录跑，宿主按插件的 `outcomes` 认出“没权限”才发申请链接并改用本人的登录。有的命令行报错是 `错误: {"permission_url": …} (errno=401)` 这种文字里夹 JSON，宿主只认整段或整行 JSON，于是当成普通失败交回，没有兜底。
+- 宿主现在也读一行文字里夹着的 JSON 对象；`outcomes` 多了 `{ json, present: true }`（字段有非空值就算命中，SDK 的 `CredentialOutcome` 同步）。具体命令的声明在私有插件里补。
+
 ## 修复：traex / codex 在沙箱里跑命令报“Read-only file system”（2026-12-02）
 
 - 11-28 起沙箱的 `/tmp` 改为绑定挂载 `~/.omem/sandbox/tmp/<范围>/files`（跨轮保留）。绑定挂载在 `/proc/self/mountinfo` 里露出宿主路径，traex、codex 这类后端执行命令前要把 `/tmp/codex-daemon-<uid>` 在这个宿主路径上也遮住，而该路径在沙箱里被数据目录遮罩盖着、建不出来，于是它们自己的每条命令都报 `bwrap: Can't mkdir parents for …/files/codex-daemon-<uid>: Read-only file system`（成员、本人、回放都中招）。
