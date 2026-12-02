@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 事项收尾并进事项跟进；所有运行用同一份“涉及的群和人”；巡检只读新行（2026-12-03）
+
+- 内置角色 `item-keeper` 并进 `item-follow`（`roles/item-follow.md`），runs.kind 不变：`item-follow` 运行只带“有新动静”一节和 `note_item_change`，`item-settle` 运行只带“收尾”“到期前看一眼”和 `settle_items`（`src/items/item-role.ts`）。旧名的配置（`agents.roles` / `roleModels` / `roleGroups`、操作规则的角色范围）加载时搬到新名，库里的旧 overlay 并进新角色，本人改过的旧副本移到 `_roles/.retired/`（`builtin-roles.ts` `retireRoles`）；按旧名找角色、按 `role:item-follow` 筛运行都兼容。Agent 页少一行。
+- `src/sources/run-context.ts` `peopleChatsContext`：一次运行涉及的群（画像、关联的未结事项）、人（本人的运行带人物卡和 omem 同事在推的线，其他读者只给可见的共享画像）、读者这几周在推的线和这件事属于哪条线，带引用、有上限、按读者过滤（访客不读个人空间，成员看不到本人的线、事项和人物卡，过期和撤回的事实不给）。事项跟进、收尾、到期前看一眼、到期前查一查、巡检、快速通道、会话摘要、有人找你的分诊和处理都带上；群对话、写 Wiki 改用同一写法；整理的详细版经 `ingestContext` 调原来的 `ingestChatContext`。
+- 巡检的任务给每个聊天写明新内容在哪几行、整理读过其中哪几行，并附这些群上次巡检以来的整理结果（`src/agents/heartbeat-material.ts`）；`roles/heartbeat.md` 要它只读这些行。原来不带 `from` 的 `read_source` 从第 1 行读，一天里巡检读的聊天行九成以上是旧行。
+- 事项角色和巡检的说明加了“对着本人和团队在做的事判断”。
+
 ## 新材料的归属由整理在读它时一起判断（2026-12-03）
 
 - **现象**：规则定不了空间的新材料先排“判断材料归属”（archivist 读一遍），判完再交给整理（ingest 再读一遍）。一天一百多个这样的运行，判完八成留在原处。

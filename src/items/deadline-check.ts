@@ -84,11 +84,13 @@ registerHandler(KIND, async (ctx) => {
     if (plan.when === "later" && plan.at) throw new ResumeRunAt(Date.parse(plan.at));
   }
   const who = item.userId === OWNER ? "本人" : nameForOthers(app, item.userId);
+  // The chats and people of the item and the line it is under, as on record (sources/run-context.ts).
+  const known = await (await import("./item-role.ts")).itemRunContext(app, [item.id], item.userId, [item.spaceId]);
   const result = await runRole(app, {
     role: "assistant", userId: item.userId, spaceId: item.spaceId, spaces: [item.spaceId], runId: job.id,
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), requiredTools: ["read_item"],
     investigationTools: ["read_item", "list_items", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "read_page", "list_pages", "recall", "list_skills", "read_skill", "read_conversation", "read_run", "lark_read", "connect_list", "connect_request"],
-    task: `预查事项 ${item.id}，截止 ${localStamp(due, app.config.timezone)}。先用 read_item 读事项及其材料，再用已有的只读查法核对原链接。查清要改什么、涉及哪里、还缺什么。只读，不做外部操作，不发消息；最后写给${who}的待处理正文：现状、已查到的（带链接或引用）、谁下一步做什么、需要${who}先定的事。没查到的直说。`,
+    task: `预查事项 ${item.id}，截止 ${localStamp(due, app.config.timezone)}。先用 read_item 读事项及其材料，再用已有的只读查法核对原链接。查清要改什么、涉及哪里、还缺什么。只读，不做外部操作，不发消息；最后写给${who}的待处理正文：现状、已查到的（带链接或引用）、谁下一步做什么、需要${who}先定的事。没查到的直说。${known ? `\n\n${known}` : ""}`,
   });
   return { summary: truncate(replyOf(result).trim(), 3600) };
 });

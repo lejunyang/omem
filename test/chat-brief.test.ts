@@ -65,7 +65,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
   it("gives the profile and the findings that make a page, with the lines they cite, and says which lines are left to the original", () => {
     const brief = chatBrief(app, [team.id, quiet.id, fresh.id, doc.id], { userId: "owner", scope: ["proj"] });
     expect(brief).toContain(`### 原件 ${team.id}「退款改造群」（群 oc_refund）`);
-    expect(brief).toMatch(/群画像：\n- \[kind\] 退款改造的项目群 src:\w+#L31-L33/);
+    expect(brief).toMatch(/群画像：\n- 用途：.*\n- 类型：退款改造的项目群 src:\w+#L31-L33/);
     expect(brief).toMatch(new RegExp(`- sf\\w+ \\[decision\\] 退款超过 30 天走人工审核（话题「退款审核」） src:${team.id}#L31-L32`));
     expect(brief).toContain("[info] 人工审核由客服组处理");
     // The owner's to-do is no Wiki material; the chatter is not given at all, only where it is.
@@ -148,6 +148,6 @@ describe("downstream runs read the chat's findings and profile", async () => {
     await waitForRun(app, goal.runId!);
     const prompt = promptLog().find((p) => p.includes("只留退款相关的群"))!;
     expect(prompt).toContain("整理读过后定的档：重点关注（本人参与的项目群）");
-    expect(prompt).toMatch(/群画像：.*\[kind\] 退款改造的项目群/);
+    expect(prompt).toMatch(/群画像：.*类型：退款改造的项目群/);
   }, 60_000);
 });

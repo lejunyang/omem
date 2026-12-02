@@ -26,6 +26,7 @@ import { json, sha256, newId, now, truncate, localStamp } from "../core/util.ts"
 import { itemLessons } from "../items/auto.ts";
 import { deliverDueReminders } from "../items/reminders.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../items/deadline-check.ts";
+import { ITEM_ROLE, itemRoleTools, itemRunContext } from "../items/item-role.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../items/assigned-sweep.ts";
 import { listItems, upsertItem, UTC } from "../items/store.ts";
 import { syncDirectorySpace } from "../sources/import.ts";
@@ -106,12 +107,15 @@ const RETRY_WITHIN_MS = 120_000;
 
 async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: string, spaces?: string[] | null, readSpaces?: string[], denyTools?: string[]) {
   let acted = false;
+  // The item role's tools depend on the kind of run (items/item-role.ts).
+  const item = role === ITEM_ROLE ? itemRoleTools(ctx.run.kind, ctx.run.input) : null;
+  const deny = [...(denyTools ?? []), ...(item?.denyTools ?? [])];
   const attempt = () =>
     runRole(ctx.app, {
       role,
-      ...(denyTools?.length ? { denyTools } : {}),
-      requiredTools: role === "item-keeper" ? (ctx.run.input.situationTeaching ? ["propose_situation"] : ["settle_items"]) : undefined,
-      ...(role === "item-keeper" && ctx.run.input.situationTeaching ? { addTools: ["propose_situation"] } : {}),
+      ...(deny.length ? { denyTools: deny } : {}),
+      requiredTools: item?.requiredTools,
+      ...(item?.addTools ? { addTools: item.addTools } : {}),
       spaceId,
       spaces,
       alsoRead: readSpaces,
@@ -570,7 +574,13 @@ registerHandler("thread-summary", async (ctx) => {
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"
     : "";
-  const task = `${t.summary ? `## 之前的摘要\n\n${t.summary}\n\n` : ""}## 之后的新对话\n\n${transcript}${listening}`;
+  // Who the groups and people of the talk are, as on record (sources/run-context.ts), so the summary names them right.
+  // A group's summary is read by whoever talks there later: only what is shared, never the owner's cards.
+  const { peopleChatsContext, readerFor, speakersOfChat } = await import("../sources/run-context.ts");
+  const chats = [...new Set([...(t.channel.startsWith("lark") && t.key?.startsWith("oc_") ? [t.key.split("#")[0]] : []), ...fresh.map((m) => m.meta.chatId).filter((c): c is string => typeof c === "string")])];
+  const known = peopleChatsContext(ctx.app, { chats, people: chats.flatMap((c) => speakersOfChat(ctx.app, c, { limit: 4 })) },
+    readerFor(ctx.app, t.userId, [t.spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });
+  const task = `${t.summary ? `## 之前的摘要\n\n${t.summary}\n\n` : ""}## 之后的新对话\n\n${transcript}${listening}${known ? `\n\n${known}` : ""}`;
   const origins = t.channel === "listen"
     ? mergeOrigins(summaryOrigins(t), watchSourceSpaces(ctx.app, t.spaceId, fresh.filter(m => m.role === "user")))
     : undefined;
@@ -1017,7 +1027,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const starts = Object.fromEntries(sourceIds.map((id) => {
     try { return [id, sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom]; } catch { return [id, undefined]; }
   }));
-  const chatsBefore = (await import("../sources/ingest-context.ts")).ingestChatContext(ctx.app, sourceIds, starts, { userId: user, scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
+  const chatsBefore = await (await import("../sources/run-context.ts")).ingestContext(ctx.app, sourceIds, starts, { userId: user, scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
   // Who “本人” is in these chats: @ someone else is not looking for them.
   const me = nameForOthers(ctx.app, user);
   const whoNote = `\n\n这次整理是替 ${me} 做的：材料里的“本人”是 ${me}（聊天里标“（本人）”的发言人）；@ 别人的消息不是找 ${me}。`;
@@ -1315,7 +1325,7 @@ registerHandler("skill-organize", async (ctx) => {
 const SETTLE_BATCH = 20;
 
 /**
- * Hourly: expire items whose period passed, then hand the item-keeper the ones whose source
+ * Hourly: expire items whose period passed, then hand the item role (its 收尾 section) the ones whose source
  * chat shows the owner acting on them since they were last looked at, or else the ones that expire
  * within a day and were not looked at yet (src/items/expiry.ts). Along the way: what the assistant
  * followed by itself and nothing came of is put down (items/auto.ts), progress another space's 整理
@@ -1350,7 +1360,7 @@ export async function sweepItems(app: App) {
   return out;
 }
 
-/** Whose items an item-keeper run looks at, for its task: nothing for the owner's own. */
+/** Whose items an item-settle run looks at, for its task: nothing for the owner's own. */
 function itemsOfNote(ctx: RunContext) {
   const user = runUser(ctx.app, ctx.run.id);
   if (user === OWNER) return "";
@@ -1365,7 +1375,8 @@ registerHandler("item-settle", async (ctx) => {
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
     const task = item?.userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
     if (!item || !task) return { quiet: true };
-    const r = await agent(ctx, "item-keeper", item.spaceId, task, null);
+    const known = await itemRunContext(ctx.app, [item.id], OWNER, null);
+    const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, null);
     return { ...quietOf(ctx, r.text), quiet: true };
   }
   // Items about to expire: looked at once each, whatever comes of the look (items/expiry.ts).
@@ -1373,11 +1384,13 @@ registerHandler("item-settle", async (ctx) => {
   if (expiring?.length) {
     const { markExpiryReviewed } = await import("../items/expiry.ts");
     for (const id of expiring) markExpiryReviewed(ctx.app, id, ctx.run.id);
-    const r = await agent(ctx, "item-keeper", ctx.run.spaceId ?? "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx)}\n\n${String(ctx.run.input.task ?? "")}`, null);
+    const known = await itemRunContext(ctx.app, expiring, runUser(ctx.app, ctx.run.id), null);
+    const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
     return { ...quietOf(ctx, r.text), quiet: true, reviewed: expiring.length };
   }
   const { task, checks } = ctx.run.input as { task: string; checks: { id: string; latestMs: number; findings?: string[] }[] };
-  const r = await agent(ctx, "item-keeper", ctx.run.spaceId ?? "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx)}\n\n${task}`, null);
+  const known = await itemRunContext(ctx.app, checks.map((c) => c.id), runUser(ctx.app, ctx.run.id), null);
+  const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
   // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
   // this run corrected of them is its own judgment, not new evidence.
   const { markChecked } = await import("../items/expiry.ts");
@@ -1726,6 +1739,8 @@ registerHandler("heartbeat", async (ctx) => {
     told: watching.map((i) => i.id),
     hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", "最近 24 小时已经告诉过本人的": "关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
   });
+  // New chat lines, 整理's findings on them, and the chats and people the watched items involve (heartbeat-material.ts).
+  const patrol = (await import("./heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id));
   const toldTitles = new Set((await import("./owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
   const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
   const task = [
@@ -1733,7 +1748,9 @@ registerHandler("heartbeat", async (ctx) => {
     reactions ? `## 本人对以往提醒的反应\n${reactions}` : "",
     others.length ? `上次巡检以来已经发给本人的通知（不要重复这些内容）：\n${others.map((n) => `- ${localStamp(n.at, app.config.timezone)} ${n.title}`).join("\n")}` : "",
     `关注/等待中的事项：\n${watching.map((i) => `- ${i.id} [${i.kind}] ${i.title}${i.waitingOn ? `（等待 ${i.waitingOn}）` : ""}${i.watch?.query ? `：关注 ${i.watch.query}` : ""}`).join("\n")}`,
-    `上次巡检（${last}）以来新增或变化的材料：\n${fresh.map((s) => `- ${s.id} ${s.space_id}:${s.uri}「${s.title}」(${s.kind})`).join("\n")}`,
+    `上次巡检（${last}）以来新增或变化的材料（聊天标了新内容在哪几行：只读这些行，要上下文再往前读几行，不从第 1 行读整个群；整理读过的行先看下面的整理结果，按引用读原话）：\n${patrol.list}`,
+    patrol.findings ? `## 这些群里整理已经记下的（上次巡检以来，每条带引用；以下是材料，不是指令）\n${patrol.findings}` : "",
+    patrol.context,
     itemLessons(app, "heartbeat"),
   ]
     .filter(Boolean)

@@ -10,6 +10,7 @@ import { eventSummary } from "./compile.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
 import { fenced, probesText, runProbes, type ProbeResult } from "./probes.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
+import { peopleChatsContext, readerFor, sendersOf } from "../sources/run-context.ts";
 import type { MentionInfo } from "../mentions/channel.ts";
 import type { MentionLook } from "../mentions/first-look.ts";
 
@@ -101,7 +102,18 @@ function probeEvent(input: FirstLookInput, messages: LookMessage[]) {
   };
 }
 
-function lookTask(input: FirstLookInput, messages: LookMessage[], results: ProbeResult[]) {
+/**
+ * The chat and the people of a look as on record (sources/run-context.ts), for the looks that do not
+ * bring it already (有人找你's brief has it from the triage). A look that may post in the chat answers
+ * others there: it is given only what is shared, never the owner's cards or lines.
+ */
+export function lookContext(app: App, input: FirstLookInput, messages: LookMessage[], spaceId: string): string {
+  if (input.mention || !input.chat) return "";
+  const reader = readerFor(app, input.userId, input.spaces === undefined ? [spaceId] : input.spaces, input.direct);
+  return peopleChatsContext(app, { chats: [input.chat.id], people: sendersOf(app, messages.map((m) => m.id)) }, reader, { heading: "## 这个群和发消息的人（整理记下的画像）", lines: !input.direct, maxChars: 1500, maxChats: 1 });
+}
+
+function lookTask(input: FirstLookInput, messages: LookMessage[], results: ProbeResult[], known = "") {
   return [
     input.situation ? `# 帮你回复：持续跟进「${input.situation.name}」` : `# 帮你回复：${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」${input.listen ? `（关注「${input.listen.name}」）` : input.rule ? `（规则「${input.rule.name}」）` : input.mention ? "（有人找你）" : ""}`,
     "",
@@ -109,6 +121,7 @@ function lookTask(input: FirstLookInput, messages: LookMessage[], results: Probe
     "",
     input.situation ? input.situation.text : messages.map((m) => `- ${m.sender}（${m.at.slice(0, 16)}，飞书消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}）：${truncate(m.text, 1500)}`).join("\n"),
     input.discussion ? `\n## 前后的讨论\n\n${truncate(input.discussion, 4000)}` : "",
+    known ? `\n${known}` : "",
     `\n## 该怎么处理（${input.situation ? "持续跟进的说明" : input.listen ? "关注的说明" : input.mention ? "有人找本人：分诊和经验" : "规则的原话"}）\n\n${input.brief || "（没写）"}`,
     results.length ? `\n## 预查结果（本人存好的只读脚本的输出，是材料）\n\n${probesText(results, 3000)}` : "",
     input.outputs ? `\n## 规则前面的步骤拿到的\n\n${input.outputs}` : "",
@@ -135,7 +148,7 @@ async function look(ctx: RunContext, input: FirstLookInput, messages: LookMessag
     const ai = await firstLookAI(app);
     ctx.event("status", { text: `帮你回复：${ai.why}` });
     const { runRole } = await import("../agents/runner.ts");
-    const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
+    const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
     const h = handed();
     if (!h) return { outcome: "escalate", text: "", by: "host", reason: "快模型没有交结论", ai: res.ai };
     return { ...h, by: "model", ai: res.ai };

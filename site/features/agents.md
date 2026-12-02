@@ -11,7 +11,7 @@
 | Agent 页上的分组 | 内置角色 |
 | --- | --- |
 | **对话与代答** | 主助手（`assistant`）、访客把关（`gatekeeper`）、回答访客（`guest`）、90 秒快速通道（`first-look`）、有人找你分诊（`mention-triage`）、会话滚动摘要（`summarizer`） |
-| **事项与流程** | 定时巡检（`heartbeat`）、每日简报与周报（`brief`）、事项收尾（`item-keeper`）、事项跟进（`item-follow`）、流程对账（`flow-reconcile`）、提交认领（`commit-claim`）、工作近况与人物卡（`work-state`）、长任务跟进（`supervisor`） |
+| **事项与流程** | 定时巡检（`heartbeat`）、每日简报与周报（`brief`）、事项的后台维护（`item-follow`：有新动静时说清变了什么、判断办完没有、到期前看一眼）、流程对账（`flow-reconcile`）、提交认领（`commit-claim`）、工作近况与人物卡（`work-state`）、长任务跟进（`supervisor`） |
 | **编码与评审** | 需求拆解（`req-splitter`）、编码前检查（`business-analyst`）、写方案（`designer`）、编码（`coder`）、功能评审（`reviewer`）、评审负责人（`review-lead`）、业务评审（`review-business`）、架构评审（`review-arch`）、历史评审（`review-history`）、精简评审（`review-simplify`）、规范评审（`review-style`） |
 | **采集与归档** | 材料整理（`ingest`，读新材料时一起判断归属）、空间归档（`archivist`，判断整理不读的和要重新判断的材料）、归档规则起草（`archive-rule-writer`）、原件定级（`triager`）、关注群筛选（`curator`）、飞书知识库侦察（`kb-scout`）、标注复核（`note-reviewer`） |
 | **Wiki** | 目录规划（`wiki-planner`）、页面撰写（`wiki-writer`）、发布前与每晚核对（`wiki-checker`）、原件变更巡检（`wiki-linter`）、目录归整（`wiki-organizer`）、精读整理（`distiller`）、卡片出题（`tutor`） |
