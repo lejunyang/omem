@@ -232,3 +232,27 @@ describe("documents not open to all, asked as each person with their own Feishu"
     }
   });
 });
+
+describe("who a listed member is", () => {
+  it("knows them by lark-cli's id through the people Feishu told about, by email or the bot's id for them", async () => {
+    const app = testApp();
+    app.config.lark.appId = "cli_test";
+    try {
+      createUser(app, { id: "u2", name: "小王", email: "wang@example.com" });
+      createUser(app, { id: "u3", name: "小林" });
+      // Feishu's tenant-wide id sits in lark_people.user_id; it is not an account here.
+      run(app.db, "insert into lark_people(email, name, cli_open_id, bot_open_id, user_id, updated_at) values('wang@example.com', '小王', 'ou_cli_wang', 'ou_bot_wang', 'e1f2', ?)", new Date().toISOString());
+      run(app.db, "insert into lark_people(email, name, cli_open_id, bot_open_id, user_id, updated_at) values(null, '小林', 'ou_cli_lin', 'ou_bot_lin', 'u3', ?)", new Date().toISOString());
+      linkIdentity(app, "u3", "lark", "ou_bot_lin");
+      const team = seed(app);
+      setChatMemberListerForTests(async () => ({ ids: ["ou_owner", "ou_cli_wang", "ou_cli_lin"], complete: true, via: "cli" }));
+      await syncChatMembers(app);
+      expect(readerAccess(app, "u2", team)?.kind).toBe("chat");
+      expect(readerAccess(app, "u3", team)?.kind).toBe("chat");
+    } finally {
+      setChatMemberListerForTests(null);
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true });
+    }
+  });
+});
