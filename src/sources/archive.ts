@@ -7,7 +7,7 @@ import { OWNER } from "../core/users.ts";
 import { roleTools } from "../agents/builtin-roles.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../core/util.ts";
-import { createRun } from "../agents/runs.ts";
+import { createRun, updateQueuedRun } from "../agents/runs.ts";
 import { leafMatches } from "../rules/conditions.ts";
 import { OPS } from "../rules/types.ts";
 import { getSource, purgeSource, sourceText, type UpsertInput } from "./store.ts";
@@ -246,7 +246,8 @@ export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
         and not exists (select 1 from runs x, json_each(x.input, '$.sourceIds') j
           where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id)
       order by s.updated_at limit 500`, before).map((r) => r.id);
-  for (const id of ids) queueArchive(app, id);
+  // Already a batch, and overdue: it does not wait for more.
+  for (const id of ids) queueArchive(app, id, { soon: true });
   return ids.length;
 }
 
@@ -261,24 +262,40 @@ function queuedArchives(app: App, spaceId: string) {
     });
 }
 /**
- * Queue a source for the 归属判断 run. `start`: a chat line a 整理 handed it back from without reading
- * it (sources/ingest-homing.ts); once judged, 整理 reads it from there (the run's `starts`).
+ * How long a new 归属判断 run waits for more material to join it. What reaches it now is mostly what
+ * no 整理 reads (“only searchable”, “ignore”, a space with automatic 整理 off): nothing waits on the
+ * judgement, and a run per document as each arrives was most of a day's runs. A full run, one the
+ * owner asked for, one a 整理 waits on (it handed the lines back, or reads them once judged) and what
+ * is queued as a batch already (the nightly check, a member's earlier documents, adoptPending) start now.
  */
-export function queueArchive(app: App, id: string, opts: { start?: number } = {}) {
+export const ARCHIVE_WAIT_MS = 10 * 60_000;
+/**
+ * Queue a source for the 归属判断 run. `start`: a chat line a 整理 handed it back from without reading
+ * it (sources/ingest-homing.ts); once judged, 整理 reads it from there (the run's `starts`). `soon`:
+ * someone asked for this judgement, so the run does not wait for a batch.
+ */
+export function queueArchive(app: App, id: string, opts: { start?: number; soon?: boolean } = {}) {
   const s = getSource(app, id);
   const queued = queuedArchives(app, s.spaceId);
   const withStart = (input: { ids: string[]; starts: Record<string, number> }): ArchiveInput => {
     const starts = opts.start === undefined ? input.starts : { ...input.starts, [id]: Math.min(input.starts[id] ?? opts.start, opts.start) };
     return { sourceIds: input.ids.includes(id) ? input.ids : [...input.ids, id], ...(Object.keys(starts).length ? { starts } : {}) };
   };
+  const now = () => new Date().toISOString();
+  const urgent = !!opts.soon || opts.start !== undefined || !!sourceRoute(app, id)?.ingest;
   const there = queued.find(r => r.ids.includes(id));
   if (there) {
-    if (opts.start !== undefined) run(app.db, "update runs set input=? where id=?", JSON.stringify(withStart(there)), there.id);
+    if (opts.start !== undefined || urgent) updateQueuedRun(app, there.id, { ...(opts.start !== undefined ? { input: withStart(there) as unknown as Record<string, unknown> } : {}), ...(urgent ? { notBefore: now() } : {}) });
     return;
   }
   const open = queued.find(r => r.ids.length < ARCHIVE_BATCH);
-  if (open) run(app.db, "update runs set input=? where id=?", JSON.stringify(withStart(open)), open.id);
-  else createRun(app, { kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: withStart({ ids: [], starts: {} }), lane: `archive:${s.spaceId}`, userId: "owner" });
+  if (open) {
+    const input = withStart(open);
+    updateQueuedRun(app, open.id, { input: input as unknown as Record<string, unknown>, ...(urgent || input.sourceIds.length >= ARCHIVE_BATCH ? { notBefore: now() } : {}) });
+  } else createRun(app, {
+    kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: withStart({ ids: [], starts: {} }), lane: `archive:${s.spaceId}`, userId: "owner",
+    ...(urgent ? {} : { notBefore: new Date(Date.now() + ARCHIVE_WAIT_MS).toISOString() }),
+  });
 }
 /**
  * Repack waiting archive runs: one source once, at most ARCHIVE_BATCH per run, sources no longer

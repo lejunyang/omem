@@ -194,7 +194,7 @@
 
 | 情况 | 入口 |
 | --- | --- |
-| 仅检索 / 忽略、空间关了自动整理、仓库空间 | `finishArchive` 当场排；`scheduleIngest` 跳过它时也排 |
+| 仅检索 / 忽略、空间关了自动整理、仓库空间 | `finishArchive` 排进这个空间等着的那个运行；`scheduleIngest` 跳过它时也排。新开的运行等 10 分钟攒批（`ARCHIVE_WAIT_MS`），满 40 份立刻开始 |
 | 几人共采的群，这一份的新消息由别的副本读 | `readOnce` 丢下它时排 |
 | 留在个人空间、出现新旁证的重新判断；本人“交给 AI 判断”；成员以前的文档 | `homing.ts` 每晚检查、`/api/archive/classify`、`sweepMemberHoming`，不变 |
 | 整理没判断（失败、取消、没调用） | `finishJudging` |
