@@ -285,7 +285,8 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean }) {
   if (!member(app, id) || m.signal.aborted || (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
-  const key = reason === "denied" ? `denied:${detail.applyUrl!.slice(0, 300)}` : "invite";
+  // The owner's login already answered this call: one reminder a day for the credential, not one per resource.
+  const key = reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
   if (hold.notified[key] === today) return;
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
@@ -298,7 +299,9 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   }
   if (reason === "denied") {
     notify(app, { userId: id, title: `${m.name}：你没有这个资源的权限`,
-      body: `运行 ${detail.command} 时资源服务说你没有权限。${covered}需要以后用你自己的账号查，可前往 ${detail.applyUrl} 申请。`, link: "#/account" });
+      body: `运行 ${detail.command} 时资源服务说你没有权限。${covered}` + (detail.covered
+        ? `不影响这次的结果，今天别的资源再遇到也一样先用${nameForOthers(app, OWNER)}的登录查，不再逐条提醒。想以后用自己的账号查，可前往 ${detail.applyUrl} 申请。`
+        : `需要以后用你自己的账号查，可前往 ${detail.applyUrl} 申请。`), link: "#/account" });
     return;
   }
   const state = reason === "none" ? `你还没有在 omem 里授权${m.name}` : `你的${m.name}登录${reason === "expired" ? "过期了" : "失效了"}`;

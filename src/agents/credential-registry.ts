@@ -26,6 +26,7 @@ const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(
 const outcome = z.union([
   z.object({ json: z.string().startsWith("$."), equals: z.union([z.string(), z.number(), z.boolean(), z.null()]) }).strict(),
   z.object({ json: z.string().startsWith("$."), present: z.literal(true) }).strict(),
+  z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200) }).strict(),
 ]);
 const providesSchema = z.object({
   backends: z.array(z.string().min(1).max(100)).max(32).default([]),
