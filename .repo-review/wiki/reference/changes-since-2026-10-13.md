@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 修复：同一个群在两个关注里时，收集本人回复的步骤整段失败（2026-12-02）
+
+- `collectOwnerReplies`（`src/channels/listen-coach.ts`）给本人的回复建案例时用 `rs_own_<消息>` 作 id，存在检查却按关注查：同一个群在两个开着的关注里，第二个关注插入同一 id 就报 `UNIQUE constraint failed: reply_samples.id`。这一步在心跳的同一个 try 里排在 `coachDue`、`problemsDue` 前面，于是三步一起停：游标不前进，关注不再整理经验，跟进中的问题不再按时回看。
+- 现在第二个关注的案例 id 带上关注 id（`ownCaseId`，`learnFromHistory` 同样），插入遇到已有 id 跳过；`test/listen.test.ts` 加了两个关注共用一个群的情形。
+
 ## 下游改读整理结果：事项跟进、事项收尾、写 Wiki、归空间、定关注（2026-12-02）
 
 同一批群消息原来被整理、事项跟进、事项收尾、写 Wiki 各读一遍。第二期让下游按整理结果工作，只按引用读那几行；设计见 `docs/v2/source-findings.md` 第二期。

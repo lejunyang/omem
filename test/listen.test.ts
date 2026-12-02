@@ -183,6 +183,16 @@ describe("「关注」", () => {
     expect(collectOwnerReplies(app)).toBe(1);
     expect(one(app.db, "select owner_reply, asker_name from reply_samples where id = 'rs_own_om_mine'")).toMatchObject({ owner_reply: "是 POI 被过滤了，找地点值班", asker_name: "小李" });
 
+    // The same group in a second 关注: the owner's reply is a case of each, and the pass goes on (it once stopped at the clash).
+    const other = saveContext(app, { kind: "item", name: "事项 B", itemId: "i_b", chats: ["oc_ops"], knobs: { reply: "none" } });
+    run(app.db, "insert into lark_messages(message_id,chat_id,parent_id,sender_name,sender_kind,content,create_ms) values('om_mine2','oc_ops','om_ask','本人','owner','补一句：先清缓存',?)", ms + 10);
+    run(app.db, "update kv set value = ? where key = 'listen_owner_replies_ms'", String(ms - 5000));
+    expect(collectOwnerReplies(app)).toBe(1);
+    expect(one(app.db, "select context_id from reply_samples where id = ?", `rs_own_om_mine_${other.id}`)).toMatchObject({ context_id: other.id });
+    expect(one<{ value: string }>(app.db, "select value from kv where key = 'listen_owner_replies_ms'")!.value).toBe(String(ms + 10));
+    saveContext(app, { id: other.id, kind: "item", status: "paused" });
+    run(app.db, "delete from reply_samples where context_id = ?", other.id);
+
     // Enough cases the owner had a say in: listen-coach is queued, and its hand-in becomes the lessons.
     for (let i = 0; i < 4; i++) run(app.db, `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,created_at,context_id,decision,draft,decided_at) values(?,'lark','oc_ops','group','值班群','小王',?,0,?,?,'sent','查了日志',?)`, `rs_s${i}`, `UID ${i} 打不开`, new Date().toISOString(), c.id, new Date().toISOString());
     expect(coachDue(app)).toBe(1);
