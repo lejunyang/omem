@@ -5,6 +5,7 @@ import type { App } from "../core/app.ts";
 import { credentialCommand } from "./credential-outcome.ts";
 import { gateOperation } from "./command-gate.ts";
 import { auditOperation, decide, digest, operationWho, type Operation } from "./operation-policy.ts";
+import { under } from "./own-sandbox.ts";
 import { toolContextForToken, type ToolContext } from "./tools.ts";
 
 type ToolCall = RequestPermissionRequest["toolCall"];
@@ -36,12 +37,19 @@ function operations(call: ToolCall, cwd: string): Operation[] {
 
 export async function acpPermission(request: RequestPermissionRequest, opts: {
   app?: App; token?: string; runId?: string | null; backend: string; cwd: string; writable: boolean; guardedDir?: string;
+  /** Folders of the run's own (its private /tmp, its scratch folder) as the agent sees them. */
+  scratch?: string[];
 }) {
   const { toolCall: call, options } = request;
   const kind = call.kind ?? "other";
-  let allowed = opts.writable || !["edit", "delete", "move"].includes(kind);
+  const changes = ["edit", "delete", "move"].includes(kind);
   let message: string | undefined;
   const ops = operations(call, opts.cwd);
+  // A run that may not change the workspace still keeps files of its own: a change whose every
+  // path lies in the run's folders goes ahead, as the same write by a command already does.
+  const own = changes && ops.length > 0 && ops.every(op => op.kind === "file" && !!opts.scratch?.some(root => under(op.path, root)));
+  let allowed = opts.writable || !changes || own;
+  const targets = changes && !allowed ? ops.flatMap(op => op.kind === "file" ? [op.path] : []) : [];
   if (opts.app && ops.length) {
     const ctx: ToolContext | null = opts.token ? toolContextForToken(opts.app, opts.token) : {
       app: opts.app, runId: opts.runId ?? null, spaceId: "", spaces: [], tools: new Set(), agentProfile: opts.backend, actor: "agent",
@@ -75,5 +83,6 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
   const session = !ops.length && allowed && call.title === "MCP tool call approval" && options.find(o => o.optionId === "allow_session");
   const option = session || options.find(o => o.kind === (allowed ? "allow_once" : "reject_once"))
     || (!ops.length ? options.find(o => o.kind.startsWith(allowed ? "allow" : "reject")) : undefined);
-  return { optionId: option?.optionId, message: message ?? `${allowed && option ? "允许" : "拒绝"}操作：${call.title ?? kind}` };
+  const where = targets.length ? `（${targets.slice(0, 3).join("、")}${targets.length > 3 ? ` 等 ${targets.length} 个` : ""}）` : "";
+  return { optionId: option?.optionId, message: message ?? `${allowed && option ? "允许" : "拒绝"}操作：${call.title ?? kind}${where}` };
 }

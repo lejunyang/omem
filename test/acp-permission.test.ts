@@ -101,6 +101,24 @@ it("keeps the read-only write restriction and the omem MCP session option", asyn
   expect(await request({ toolCallId: "mcp", title: "MCP tool call approval" })).toBe("allow_session");
 });
 
+it("lets a run that may not change the workspace write files in its own folders", async () => {
+  const { acpPermission } = await import("../src/agents/acp-permission.ts");
+  const options = [{ kind: "allow_once" as const, optionId: "yes", name: "yes" }, { kind: "reject_once" as const, optionId: "no", name: "no" }];
+  const ask = (toolCall: RequestPermissionRequest["toolCall"], scratch: string[] = ["/tmp", "/data/runs/r1/scratch"]) =>
+    acpPermission({ sessionId: "s", toolCall, options }, { backend: "fake", cwd: "/work", writable: false, scratch });
+  const at = (...paths: string[]) => paths.map(path => ({ path }));
+  expect(await ask({ toolCallId: "a", kind: "edit", title: "Editing files", locations: at("/tmp/t/a.test.ts", "/data/runs/r1/scratch/notes.md") })).toMatchObject({ optionId: "yes" });
+  expect(await ask({ toolCallId: "b", kind: "delete", title: "Delete", rawInput: { path: "/tmp/t/a.test.ts" } })).toMatchObject({ optionId: "yes" });
+  // One path outside is enough to refuse, and the refusal names what it was about.
+  const mixed = await ask({ toolCallId: "c", kind: "edit", title: "Editing files", locations: at("/tmp/t/a.ts", "src/a.ts") });
+  expect(mixed).toEqual({ optionId: "no", message: "拒绝操作：Editing files（/tmp/t/a.ts、/work/src/a.ts）" });
+  expect(await ask({ toolCallId: "d", kind: "edit", title: "Editing files", locations: at("/tmp/../work/a.ts") })).toMatchObject({ optionId: "no" });
+  expect(await ask({ toolCallId: "e", kind: "edit", title: "Editing files", locations: at("/tmpx/a.ts") })).toMatchObject({ optionId: "no" });
+  // No path reported, or no folders of its own (not in a sandbox): as before.
+  expect(await ask({ toolCallId: "f", kind: "edit", title: "Editing files" })).toEqual({ optionId: "no", message: "拒绝操作：Editing files" });
+  expect(await ask({ toolCallId: "g", kind: "edit", title: "Editing files", locations: at("/tmp/a.ts") }, [])).toMatchObject({ optionId: "no" });
+});
+
 it("sends the turn on in the same session when the agent ends it over a refused operation", async () => {
   const app = testApp();
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
