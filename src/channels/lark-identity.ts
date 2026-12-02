@@ -67,7 +67,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
 }
 
 /** The tenant-wide user_id for each email, by the bot (`contact:user.id:readonly`); what it cannot read is left out. */
-async function userIdsOf(app: App, client: any, emails: string[]): Promise<Map<string, string>> {
+export async function userIdsOf(app: App, client: any, emails: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const todo: string[] = [];
   for (const e of emails) {

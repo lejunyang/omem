@@ -17,7 +17,7 @@ import { FEATURES } from "../auth/features.ts";
  * keeps only the App ID. The env var named by `lark.appSecretEnv` still wins.
  */
 
-/** What the bot needs. Messaging, cards, documents, calendar, tasks and meetings; no chat administration or ACL changes. */
+/** What the bot needs. Messaging, cards, documents, calendar, tasks and meetings, and making a group (lark_chat_create); no other chat administration or ACL changes. */
 export const LARK_BOT_ADDONS = {
   preset: false,
   scopes: {
@@ -38,6 +38,8 @@ export const LARK_BOT_ADDONS = {
       "im:resource",
       "im:chat:read",
       "im:chat.members:read",
+      // A new group for whoever asks, with the people in it from the start (lark_chat_create); still no member writes in existing groups.
+      "im:chat:create",
       "contact:user.base:readonly",
       "contact:contact.base:readonly",
       // To @ people seen in captured messages: user_id (tenant-wide, unlike open_id), email, and email → user_id.

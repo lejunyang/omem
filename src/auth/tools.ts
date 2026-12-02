@@ -12,6 +12,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   add_users: "owner", attention_rules: "owner", save_flow: "owner",
   // Members may ask for people to be added: the owner approves on a card (or the bot adds them to the group they are talking in).
   lark_invite: "ask.send",
+  // A new group made by omem's bot, owned by whoever asks (members too): their own words this turn, or their OK on a card.
+  lark_chat_create: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
   // file into it. The handlers keep a member to the chat of the turn (lark_chat_history's chat_id, larkGuard, messageFile's chat).
   lark_chat_history: "ask.send", lark_message_file: "ask.send", lark_send_file: "ask.send",

@@ -69,7 +69,7 @@ const HANDED_MS = 6 * 3600_000;
  * as the owner. What it tells the owner is its hand-in (`mention_result`); a `notify` it calls all the
  * same (an Agent 档案 written before the hand-in existed) is taken as that hand-in (notifyAsResult).
  */
-export const MENTION_DENY = [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite","lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
+export const MENTION_DENY = [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create","lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
 
 export type MentionRunInput = { channel?: string; chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[]; waited?: number; ingestBy?: string;
   /** Some of the messages were found ahead of the rules (queueMentions `ahead`): the run waits for the chat's own read to hand them over. */
