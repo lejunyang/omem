@@ -326,7 +326,8 @@ describe("流程上下文跟进", () => {
     for (const due of [undefined, "明天", "2026-02-30", "2026-12-02T09:00:00"]) expect(() => noteItemChange(t.app, r.id, { ...a, due })).toThrow("due");
     noteItemChange(t.app, r.id, { ...a, due: "2026-12-02" }); noteItemChange(t.app, r.id, { ...a, due: "2026-12-02" });
     expect(getItem(t.app, t.item.id).dueAt).toBe("2026-12-02");
-    const notices = all<{ body: string }>(t.app.db, "select body from notifications where json_extract(context,'$.runId')=? and json_extract(context,'$.urgency')='later'", r.id);
+    // Moved later: only on the notice list and the timeline, no push (an earlier one due within a day is put to the owner).
+    const notices = all<{ body: string }>(t.app.db, "select body from notifications where json_extract(context,'$.runId')=? and json_extract(context,'$.urgency')='silent'", r.id);
     expect(notices).toHaveLength(1);
     expect(notices[0].body).toContain("2026-12-01 → 2026-12-02");
     expect(notices[0].body).toContain(ref);
@@ -342,7 +343,7 @@ describe("流程上下文跟进", () => {
     expect(noteItemChange(t.app, retry.id, { ...a, due: "2026-12-02" }).id).toBe(first);
     await finishFollow(t.app, getRun(t.app, retry.id));
     expect(recentChanges(t.app, t.item.id)).toHaveLength(1);
-    expect(all(t.app.db, "select id from notifications where json_extract(context,'$.urgency')='later' and title like '%截止时间变了' ")).toHaveLength(1);
+    expect(all(t.app.db, "select id from notifications where json_extract(context,'$.urgency')='silent' and title like '%截止时间变了' ")).toHaveLength(1);
   });
   function oldDeadlineCard(t: Awaited<ReturnType<typeof setup>>, r: ReturnType<typeof getRun>, ref: string) {
     const due = "2026-12-05";

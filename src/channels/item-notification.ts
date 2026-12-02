@@ -1,8 +1,12 @@
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
-import type { Notification } from "../core/notify.ts";
-import { notificationOrigins, resolveCitationsSync } from "./common.ts";
-import { buildCard, uploadLark, type CardButton } from "./lark-send.ts";
+import type { Notification, NotifyNeed } from "../core/notify.ts";
+import { resolveCitationsSync } from "./common.ts";
+import { citationUrl } from "./citations.ts";
+import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "./lark-send.ts";
+import { refName } from "../items/evidence.ts";
+import { FEEDBACK } from "../items/notice.ts";
+import { truncate } from "../core/util.ts";
 import { mentionNotificationCard } from "./mention-card.ts";
 import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
 import { currentBot } from "../core/bot-context.ts";
@@ -156,35 +160,141 @@ export function flowProgressCard(app: App, n: Notification, images: CardImage[] 
   });
 }
 
-export function itemNotificationCard(app: App, n: Notification, images: CardImage[] = []) {
+export { refName } from "../items/evidence.ts";
+
+const CITED = /\[([^\]\n]*)\]\(((?:src|mem|msg):[^)\s]+)\)|(?<![\w/:.#(\[-])((?:src|mem|msg):[A-Za-z0-9_-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
+/** A label that says nothing about what is cited: empty, a number, a footnote mark. */
+const BARE_LABEL = /^\s*[(（[]?\s*\d{0,3}\s*[)）\]]?\s*$/;
+
+/**
+ * A notice's text with its citations named for the reader: numbers (`[1](src:…)`) and bare references
+ * become who said it where or which document (refName); the long quote an older notice pasted after
+ * one (`原话：[1](src:…) 「…」`) goes, since the link opens the original. Citations outside the
+ * notice's own evidence keep their words without a link (they may be old history of the item).
+ */
+export function namedCitations(app: App, n: Pick<Notification, "sourceRefs">, text: string): string {
+  const own = new Set(n.sourceRefs ?? []);
+  return text
+    .replace(/原话[:：]\s*/g, "")
+    .replace(CITED, (all, label: string | undefined, ref: string | undefined, bare: string | undefined) => {
+      const r = (ref ?? bare)!;
+      if (own.size && !own.has(r) && !own.has(r.replace(/#.*$/, ""))) return label && !BARE_LABEL.test(label) ? label : "";
+      const words = label && !BARE_LABEL.test(label) ? label : refName(app, r);
+      return `[${words.replace(/[[\]]/g, " ")}](${r})`;
+    })
+    .replace(/(\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]{30,}」/g, "$1");
+}
+
+const NEED_TAG: Record<NotifyNeed, { text: string; tone: "warning" | "success" | "neutral" | "info" }> = {
+  decide: { text: "要你定", tone: "warning" },
+  act: { text: "要你做", tone: "warning" },
+  result: { text: "办好了", tone: "success" },
+  fyi: { text: "知会", tone: "neutral" },
+};
+
+/** Shown open on a notice card (about a phone screen with the rest); what is past it goes into a fold. */
+const NOTICE_OPEN = 420;
+/** What the assistant did, open up to this long; longer is folded. */
+const DID_OPEN = 160;
+
+/** A light grey block with an icon and a bold heading: what is asked of the owner (as lark-ui.ts draws a callout). */
+function askBlock(text: string, tone: "warning" | "info", head = "要你做"): CardBlock {
+  return {
+    element: {
+      tag: "interactive_container", behaviors: [], width: "fill", height: "auto", corner_radius: "8px", has_border: false,
+      background_style: "grey-50", padding: "10px 12px 10px 12px", vertical_spacing: "4px", margin: "4px 0px 0px 0px",
+      elements: [
+        { tag: "markdown", content: `**${head}**`, icon: { tag: "standard_icon", token: tone === "warning" ? "warning_filled" : "info_filled", color: tone === "warning" ? "orange" : "blue" } },
+        { tag: "markdown", content: text },
+      ],
+    },
+  };
+}
+
+/** The message the notice is about, opened in its chat (the first chat line it cites). */
+function originUrl(app: App, n: Notification): string | null {
+  for (const ref of n.sourceRefs ?? []) {
+    if (!/^src:/.test(ref) || !/#L\d+/.test(ref)) continue;
+    const url = citationUrl(app, ref);
+    if (url && /applink\.feishu\.cn\/client\/chat\/open/.test(url)) return url;
+  }
+  return null;
+}
+
+/** Notice cards answered on Feishu: what was chosen, shown in place of the buttons. */
+export type NoticeAnswered = { by?: string; said: string };
+
+/**
+ * An item notice (docs/v2/item-maintenance.md “事项通知”), in sections: the conclusion as the title and
+ * its state as a tag; 要你做 with the next steps as buttons (decide / act); the text with its citations
+ * named after the sentences they support; what the assistant already did (short, or folded); a line
+ * of links (the message itself, the item, what the assistant looked up); and a feedback list instead of
+ * 已处理 / 忽略. A notice from before (no `need`) is drawn the same way, its numbered citations named.
+ */
+export function itemNotificationCard(app: App, n: Notification, images: CardImage[] = [], answered?: NoticeAnswered) {
   if (n.view === "flow") return flowProgressCard(app, n, images);
   if (n.view === "long-task") return longTaskCard(app, n);
-  // Details can contain older citations too; only this notification's evidence becomes links.
-  const scopedBody = n.body.replace(/\[([^\]]*)\]\(((?:src|mem|msg):[^)]+)\)/g, (all, label: string, ref: string) => (n.sourceRefs ?? []).includes(ref) ? all : label);
-  // Share the final URL set across the body and origin block; keep repeated labels as text.
+  // A URL is a link once on the card: repeated, it keeps its words without the link.
   const urls = new Set<string>();
   const uniqueLinks = (markdown: string) => markdown.replace(/\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g, (link, label: string, url: string) => {
     if (urls.has(url)) return label;
     urls.add(url);
     return link;
   });
-  const body = uniqueLinks(resolveCitationsSync(app, scopedBody, cite(n)));
-  const links = uniqueLinks(notificationOrigins(app, n.sourceRefs ?? []));
-  const origin = links ? `**来源**\n${links}` : "";
+  const resolve = (md: string) => uniqueLinks(resolveCitationsSync(app, namedCitations(app, n, md), { ...cite(n), named: true }));
+  const need = n.need;
+  const blocks: CardBlock[] = [];
+  // 要你做, and the steps that answer it.
+  if ((need === "decide" || need === "act") && n.ask) {
+    blocks.push(askBlock(cardText(n.ask), "warning", need === "decide" ? "要你定" : "要你做"));
+    if (!answered && n.options?.length) blocks.push({ buttons: n.options.map((o, i) => ({ text: o.label, value: `item:opt:${i}`, style: i === 0 ? "primary" as const : "default" as const })) });
+  }
+  // The text: what fits a phone screen open, the rest folded, never cut.
+  const ps = paragraphs(resolve(n.body));
+  const open: string[] = [], folded: string[] = [];
+  for (const p of ps) (!folded.length && (open.length === 0 || open.join("\n\n").length + p.length <= NOTICE_OPEN) ? open : folded).push(p);
+  if (open.length) blocks.push({ markdown: open.join("\n\n") });
+  if (folded.length) blocks.push({ fold: { title: "更多情况", markdown: folded.join("\n\n") } });
+  if (n.did) {
+    const did = resolve(n.did);
+    blocks.push(did.length <= DID_OPEN ? { markdown: `**助手已经做了**　${did}` } : { fold: { title: "助手已经做了", markdown: did } });
+  }
+  blocks.push(...imageBlocks(images));
+  // Where to look: the message itself, the item, what the assistant looked up; and evidence the text
+  // did not cite where it says so (an older notice kept it apart), by name. Each URL once.
+  const links: { text: string; url: string }[] = [];
+  const add = (text: string, url: string | null | undefined) => {
+    if (!url || urls.has(url) || links.length >= 6) return;
+    urls.add(url);
+    links.push({ text, url });
+  };
+  add("打开原消息", originUrl(app, n));
+  const opened = [...urls].map((u) => u.replace(/&position=\d+$/, ""));
+  for (const ref of n.sourceRefs ?? []) {
+    if (!/^(src|msg):/.test(ref)) continue;
+    const url = citationUrl(app, ref);
+    if (url && !opened.includes(url.replace(/&position=\d+$/, ""))) add(refName(app, ref), url);
+  }
+  // The notice's own link first (a flow page, a document) unless it is the item or the run, added below.
+  for (const b of linkButton(app, n.link)) if (!/^#\/(?:items|work)\/[^/?#]+$|^#\/runs\//.test(n.link ?? "")) add(b.text, b.url);
+  for (const b of linkButton(app, `#/items/${n.entityId}`)) add("打开事项", b.url);
+  if (n.runId) for (const b of linkButton(app, `#/runs/${n.runId}`)) add("看助手查到的", b.url);
+  if (links.length) blocks.push({ element: { tag: "markdown", content: links.map((l) => `[${cardText(l.text).replace(/[[\]]/g, " ")} →](${l.url})`).join("　　"), text_size: "notation" } });
+  if (answered) blocks.push({ note: cardText(`${answered.by ? `${answered.by}　` : ""}${answered.said}`) });
+  else {
+    // Feedback on the notice; settling the item only where the notice is a nudge to finish it.
+    const settles = !n.plain && need !== "fyi";
+    const options = FEEDBACK.filter((f) => f.plain || settles).map((f) => ({ text: f.text, value: f.value }));
+    const own = need === "decide" || need === "act";
+    blocks.push({ form: { name: "notice", fields: [
+      { type: "select", name: "feedback", placeholder: "这条提醒怎么样", options },
+      ...(own ? [{ type: "input" as const, name: "text", placeholder: "也可以写你要助手接着做的" }] : []),
+    ], submit: "提交" } });
+  }
   return buildCard({
     title: n.title,
-    color: "blue",
-    blocks: [
-      { markdown: body || " " },
-      ...imageBlocks(images),
-      ...(origin ? [{ markdown: origin }] : []),
-      {
-        buttons: [
-          // Closing or cancelling the item fits a nudge to finish it, not a suggestion or an update about it.
-          ...(n.plain ? [] : [{ text: "已处理", value: `item:done:${n.entityId}`, style: "primary" as const }, { text: "忽略", value: `item:cancel:${n.entityId}` }]),
-          ...linkButton(app, n.link).filter((b) => !urls.has(b.url!)),
-        ],
-      },
-    ],
+    ...(need ? { tag: answered ? { text: "已处理", tone: "neutral" as const } : NEED_TAG[need] } : { color: "blue" }),
+    summary: truncate(need === "decide" || need === "act" ? `${NEED_TAG[need].text}：${n.ask ?? n.title}` : n.title, 60),
+    blocks,
   });
 }

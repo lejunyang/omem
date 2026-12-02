@@ -44,6 +44,8 @@ import { checkParent, descendantIds, rootOf } from "./tree.ts";
  */
 export { lineStateSchema, NEXT_KINDS, proposeSchema };
 export type NextKind = (typeof NEXT_KINDS)[number];
+/** A step the owner set going from a notice card (items/notice-actions.ts): which notification, the option pressed (empty: their own words), what the card said. */
+export type NoticeStep = { id: string; label: string; title: string; chats?: string[] };
 export type NextStatus = "open" | "doing" | "done" | "declined" | "expired";
 export type NextLite = {
   id: string; itemId: string; text: string; why: string; refs: string[]; kind: NextKind; status: NextStatus; runId: string | null; createdAt: string; updatedAt: string; decidedAt: string | null;
@@ -213,7 +215,7 @@ export function lineNextDue(app: App, at = new Date(), userId = OWNER) {
 /** Tools a next step's run may not use: it does not post, invite, make rules or watches; it codes only when the step is coding. */
 export const nextDenied = (kind: NextKind) => ["lark_send", "lark_card", "lark_write", "lark_invite", "save_rule", "set_chat_watch", "notify", ...(kind === "code" ? [] : CODE_STARTERS)];
 
-function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor: "user" | "agent" = "user") {
+function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor: "user" | "agent" = "user", notice?: NoticeStep) {
   const others = nextOf(app, line.id).filter((x) => x.id !== n.id);
   const how: Record<NextKind, string> = {
     read: "读相关的原件和会话，把要弄清的弄清，结论写清楚，带引用。",
@@ -225,7 +227,9 @@ function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor
   return [
     `# ${line.kind === "line" ? "工作线" : "事项"}「${line.title}」（${line.id}）的一步：${n.text}`,
     "",
-    actor === "user"
+    notice
+      ? `本人在一张提醒卡片上${notice.label ? `选了「${notice.label}」` : "写了要你做的"}，要你接着做这一步。卡片当时说的是：${truncate(notice.title, 80)}。`
+      : actor === "user"
       ? "本人点了“就这么做”。"
       : "这一步不用本人拍板，你自己直接做：只读、可撤回，不推送、不对外发消息、不追加预算、不改线上。做着发现有要本人定的，停在那里，把要他定什么用一句话写清。",
     n.why ? `为什么：${n.why}` : "",
@@ -235,7 +239,7 @@ function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor
     "",
     "# 要你做的",
     "",
-    how[n.kind],
+    notice ? "照这一步去做：能查的查清、能办的办掉。要用的工具照常走权限和审批：本人点了这个选项不等于批准了具体操作，要审批的会单独问他，不要绕开。做不了的（没有权限、缺信息、要别人动手）停下来，写清卡在哪、要本人做什么。要回复群里的人时用 lark_send 发到这件事所在的群：它先变成给本人确认的草稿，本人点发送才发出。" : how[n.kind],
     "先 read_item 读这件事和它下面的工作项。不在群里发消息、不拉人、不建规则；要改事项的只记进展（upsert_item 的 note），不改它的状态。",
     `最后写一段结论：做了什么、看到了什么、还剩什么要本人定。它会记在这件事的时间线和会话里${actor === "user" ? "，并告诉本人" : "；不另外通知本人，明早的卡片上会有一句"}。`,
   ].filter((x) => x !== "").join("\n");
@@ -249,7 +253,7 @@ function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor
  * becomes a real one when the owner takes up its step, and a line the assistant put together is theirs
  * from then on. An answer the card still waits for is settled there too.
  */
-export function decideNext(app: App, id: string, status: "doing" | "declined" | "done", by: string, actor: "user" | "agent" = "user") {
+export function decideNext(app: App, id: string, status: "doing" | "declined" | "done", by: string, actor: "user" | "agent" = "user", notice?: NoticeStep) {
   const n = getNext(app, id);
   let line = getItem(app, n.itemId);
   if (by !== line.userId) throw new HttpError(403, "只有这条线本人能定它的下一步");
@@ -266,10 +270,11 @@ export function decideNext(app: App, id: string, status: "doing" | "declined" | 
       kind: "agent", spaceId: line.spaceId, lane: `line-next:${line.id}`, userId: line.userId,
       title: `下一步「${truncate(n.text, 40)}」`,
       input: {
-        spec: "assistant", task: nextTask(app, n, line, actor), lineNext: n.id, ...(actor === "agent" ? { lineNextAuto: true } : {}),
+        spec: "assistant", task: nextTask(app, n, line, actor, notice), lineNext: n.id, ...(actor === "agent" ? { lineNextAuto: true } : {}), ...(notice ? { fromNotice: notice } : {}),
         // What a member's assistant starts by itself runs on their own AI account (items/member-routine.ts).
         ...(actor === "agent" && line.userId !== OWNER ? { ownAccountOnly: true } : {}),
-        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId: line.userId, denyTools: nextDenied(n.kind), lark: { chats: [], draft: true } },
+        // Set going from a notice card: it may answer in the chats the notice is about, as drafts the owner confirms first.
+        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId: line.userId, denyTools: notice?.chats?.length ? nextDenied(n.kind).filter((t) => t !== "lark_send" && t !== "lark_card") : nextDenied(n.kind), lark: { chats: notice?.chats ?? [], draft: true } },
       },
     });
     runId = r.id;
@@ -316,8 +321,14 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
     const { addMessage } = await import("../agents/threads.ts");
     addMessage(app, c.conversationId, "user", `（下一步做完：${n.text}）\n\n${truncate(answer, 4000)}`, null, { command: true, lineNext: nextId, runId });
   }
-  if ((getRun(app, runId).input as { lineNextAuto?: boolean }).lineNextAuto) return;
+  const input = getRun(app, runId).input as { lineNextAuto?: boolean; fromNotice?: NoticeStep };
+  if (input.lineNextAuto) return;
   const { notify } = await import("../core/notify.ts");
+  // Pressed on a notice card (items/notice-actions.ts): the owner is waiting for it, so it is told now, as the result of that card.
+  if (input.fromNotice) {
+    notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」：${truncate(input.fromNotice.label || n.text, 30)}，做完了`, body: truncate(answer, 1500), urgency: "normal", need: "result", entity: "item", entityId: line.id, sourceRefs: [], graceDone: true, link: `#/runs/${runId}`, runId });
+    return;
+  }
   notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」的下一步做完了`, body: `**${n.text}**\n\n${truncate(answer, 1500)}`, urgency: "later", link: `#/work/${line.id}`, runId });
 }
 

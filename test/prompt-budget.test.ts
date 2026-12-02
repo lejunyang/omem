@@ -53,7 +53,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "wiki-linter": ["wiki-lint", 5145, 5197, 2627, 2574],
 "wiki-organizer": ["wiki-organize", 4646, 4698, 2765, 2712],
 "wiki-checker": ["wiki-write", 6430, 6377, 4126, 4073],
-"heartbeat": ["heartbeat", 8351, 8207, 3973, 3920],
+  // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
+"heartbeat": ["heartbeat", 8428, 8284, 3973, 3920],
 "dreamer": ["dream", 11099, 10850, 5226, 5173],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
 "coder": ["code", 7452, 7399, 2968, 2915],

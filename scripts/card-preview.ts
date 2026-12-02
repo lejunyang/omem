@@ -49,7 +49,7 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention" };
+const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item" };
 
 let render: (dsl: Card) => string;
 let css: string;
@@ -187,6 +187,22 @@ async function samples(): Promise<Record<string, Card>> {
         options: [{ label: "现在加", then: "按上次的名单提交加白申请，提交后在群里回小王一句" }, { label: "等复测报告再加", then: "回小王：等复测报告出来再加，请他发一下报告" }, { label: "先不加" }],
         links: await cardLinks(app, decide),
       }), { title: decideTitle });
+
+      // 事项通知 (docs/v2/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
+      const { itemNotificationCard } = await import("../src/channels/item-notification.ts");
+      const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
+      const looked = createRun(app, { kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
+      const said = `小王说修复周一已经上线、两端都复测过，请你把测试账号加回白名单 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`;
+      const did = `核对了上周退出白名单的那批账号 [当时的决定](${ref("om_demo1")})，名单没变；查了上线记录，修复周一已全量。`;
+      // Drawn from the notification as stored, not sent (the samples cite the same messages, which a real notify would refuse as a repeat).
+      const item0 = (over: Record<string, unknown>) => itemNotificationCard(app, { id: `n_${Object.keys(cards).length}`, at: new Date().toISOString(), readAt: null, userId: "owner", entity: "item", entityId: item.id, sourceRefs: [ref("om_demo1"), ref("om_demo2")], runId: looked, link: `#/runs/${looked}`, ...over } as never);
+      cards["item-decide"] = item0({ need: "decide", title: "测试账号要不要现在加回白名单", body: said, ask: "现在把这批测试账号加回白名单吗？", did,
+        options: [{ label: "现在加", then: "按上次的名单提交加白申请，提交后在群里回小王一句" }, { label: "等复测报告再加", then: "回小王：等复测报告出来再加" }, { label: "先不加" }] });
+      cards["item-act"] = item0({ need: "act", title: "加白名单要你在管理后台点一下", body: `${said}\n\n加白要管理员在后台操作，助手没有这个权限。`, ask: "在管理后台把这批账号加回白名单", did,
+        options: [{ label: "我加好了，告诉小王", then: "在群里回小王：已经加回白名单" }] });
+      cards["item-result"] = item0({ need: "result", title: "测试账号已加回白名单", body: `已按上次的名单提交加白，管理员 10 分钟前通过了 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`, did: "提交了加白申请，在群里回了小王一句。" });
+      cards["item-fyi"] = item0({ need: "fyi", title: "小王说下周还要再退一批账号", body: `下周压测前还要再退一批，到时候他会先说 [小王在项目 A 讨论群说的](${ref("om_demo2")})。` });
+      cards["item-legacy"] = item0({ title: "「退款改造」截止时间变了", body: `小王说改到周五\n截止时间：2026-12-03 → 2026-12-05\n原话：[1](${ref("om_demo2")}) 「修复周一上线了，两端都复测过，辛苦把这批账号加回白名单」`, plain: true, runId: undefined, link: `#/items/${item.id}` });
     }
 
     cards["form"] = askCard(app, createAsk(app, { runId: null, question: "上线安排还差几件事要你定。", allowText: true, ui: { fields: [
