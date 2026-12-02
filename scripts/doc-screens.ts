@@ -1501,6 +1501,37 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   defineMetric(app, { name: "退款类工单分对的比例", unit: "%", source: "工单系统", query: "工单系统：退款类工单里自动分类和人工复核一致的比例，按天", itemId: ticketLine.id, spaceId: "shop", schedule: "daily", direction: "up-good", why: "自动分类上线后，退款类工单有没有分到对的人手里" }, proposed);
   defineMetric(app, { name: "转人工的工单数", unit: "单", source: "工单系统", query: "工单系统：当天从自动分类转人工处理的工单数", itemId: ticketLine.id, spaceId: "shop", schedule: "daily", direction: "down-good", why: "分不清的工单有多少还要人来分" }, proposed);
   snapshotOmemUsage(app, { maxDays: 30 });
+  // 服务状态 (core/health.ts): two weeks of hours, a quiet service with a busier stretch in the afternoons.
+  const { addPoints, ensureHealthMetrics } = await import("../src/core/health.ts");
+  ensureHealthMetrics(app);
+  const hourNow = Math.floor(Date.now() / 3600_000) * 3600_000;
+  for (let i = 14 * 24; i >= 1; i--) {
+    const at = hourNow - i * 3600_000;
+    const h = new Date(at).getHours();
+    const busy = h >= 14 && h <= 17 ? 3 : h >= 9 && h <= 20 ? 1.5 : 0.4;
+    const stalls = Math.round(busy * (3 + (i % 5)));
+    addPoints(app, at, [
+      { metric: "omem.health.loop", dims: { m: "stalls" }, value: stalls },
+      { metric: "omem.health.loop", dims: { m: "stall_ms" }, value: stalls * 720 },
+      { metric: "omem.health.loop", dims: { m: "p99_ms" }, value: 40 + stalls * 6 },
+      { metric: "omem.health.loop_source", dims: { source: "sql select * from sources where space_id in (select value from json_each(?))", m: "n" }, value: Math.ceil(stalls / 2) },
+      { metric: "omem.health.loop_source", dims: { source: "sql select * from sources where space_id in (select value from json_each(?))", m: "ms" }, value: Math.ceil(stalls / 2) * 900 },
+      { metric: "omem.health.loop_source", dims: { source: "没有计时的同步步骤（期间开始：POST /mcp）", m: "n" }, value: Math.floor(stalls / 3) },
+      { metric: "omem.health.loop_source", dims: { source: "没有计时的同步步骤（期间开始：POST /mcp）", m: "ms" }, value: Math.floor(stalls / 3) * 600 },
+      { metric: "omem.health.loop_source", dims: { source: "定时：运行队列", m: "n" }, value: stalls - Math.ceil(stalls / 2) - Math.floor(stalls / 3) },
+      { metric: "omem.health.loop_source", dims: { source: "定时：运行队列", m: "ms" }, value: (stalls - Math.ceil(stalls / 2) - Math.floor(stalls / 3)) * 550 },
+      { metric: "omem.health.search", dims: { m: "n" }, value: Math.round(busy * 30) },
+      { metric: "omem.health.search", dims: { m: "slow" }, value: Math.round(busy * 2) },
+      { metric: "omem.health.search", dims: { stage: "rerank.score", m: "stage_n" }, value: Math.round(busy * 2) },
+      { metric: "omem.health.search", dims: { stage: "rerank.score", m: "stage_ms" }, value: Math.round(busy * 2) * 2400 },
+      { metric: "omem.health.search", dims: { stage: "fts", m: "stage_n" }, value: Math.round(busy * 2) },
+      { metric: "omem.health.search", dims: { stage: "fts", m: "stage_ms" }, value: Math.round(busy * 2) * 1300 },
+      { metric: "omem.health.memory", dims: { process: "main", m: "rss_mb" }, value: 900 + (i % 7) * 20 },
+      { metric: "omem.health.memory", dims: { process: "search", m: "rss_mb" }, value: 2100 },
+      { metric: "omem.health.runs", dims: { class: "chat", m: "started" }, value: Math.round(busy * 4) },
+      { metric: "omem.health.runs", dims: { class: "chat", m: "wait_s" }, value: Math.round(busy * 4) * 2 },
+    ]);
+  }
 }
 
 // ---- a work board: three parts done side by side, one sent back once (the run page, shot run-board)

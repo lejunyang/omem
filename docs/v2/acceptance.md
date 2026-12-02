@@ -4567,3 +4567,17 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/distill.test.ts` |
 | ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/insights.test.ts` |
+
+## 主线程卡顿与服务状态（2026-12-03）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| hl-01 | 库里有一百条各种终态的旧编码交办，轮询十次 | git 调用、卡片构建和写库都是 0 | `test/lark-code-progress-poll.test.ts` |
+| hl-02 | 发起一个飞书编码交办，停在等你确认方案 | 进行中卡片照常更新；停下后卡片显示在等你，此后不再重算；点重试会重发；重启后没发完的补发，同一张卡不重复 | `test/lark-code-progress*.test.ts`、手动 |
+| hl-03 | 上线后看服务日志里的“事件循环卡了” | 每小时从几百上千次降到几十次以内，夜里接近 0；剩下的带来源名字 | 手动 |
+| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/health.test.ts` |
+| hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
+| hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/health.test.ts` |
+| hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/health.test.ts` |
+| hl-08 | 服务忙时 `curl /api/diag`；让其中一部分出错 | 几秒内返回；出错的部分写“没拿到”，其余照常 | `test/health.test.ts` |
+| hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/pull-snapshot-abort.test.ts` |

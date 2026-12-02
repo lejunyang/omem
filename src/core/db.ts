@@ -2999,10 +2999,16 @@ export function withinTx<T>(db: Db, fn: () => T): T {
 }
 
 export function tx<T>(db: Db, fn: () => T): T {
+  // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
+  // 5 s), and the commit's sync to disk. Timed so a stall names them.
+  let start = performance.now();
   db.exec("begin immediate");
+  noteSync("sql begin immediate（等写锁）", start);
   try {
     const result = fn();
+    start = performance.now();
     db.exec("commit");
+    noteSync("sql commit", start);
     return result;
   } catch (error) {
     db.exec("rollback");

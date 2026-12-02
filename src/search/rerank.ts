@@ -6,7 +6,7 @@ import { pluginScores, selectedReranker, pluginHitFilter, type RerankCandidate, 
 import { OWNER } from "../core/users.ts";
 import { readProcess } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
-import { modelSource, prepareLocalModel } from "./local-models.ts";
+import { modelSource, onnxThreads, prepareLocalModel } from "./local-models.ts";
 import { rerankers } from "../plugins/process-hooks.ts";
 
 /**
@@ -46,7 +46,7 @@ async function getScorer(app: App): Promise<Scorer | null> {
   loaded = entry;
   stats.state = "loading";
   entry.scorer = loadLocalModel(cfg.model, async (mod, id) => {
-    const opts = { dtype: "q8", ...(cfg.threads ? { session_options: { intraOpNumThreads: cfg.threads } } : {}) };
+    const opts = { dtype: "q8", session_options: { intraOpNumThreads: onnxThreads(cfg.threads) } };
     const [tok, model] = await Promise.all([mod.AutoTokenizer.from_pretrained(id), mod.AutoModelForSequenceClassification.from_pretrained(id, opts)]);
     stats.state = "ready";
     stats.error = "";

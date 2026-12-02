@@ -15,6 +15,7 @@ import BarChart from "../components/charts/BarChart.vue";
 import TrendChart from "../components/charts/TrendChart.vue";
 import MetricsBoard from "../components/MetricsBoard.vue";
 import NotifyEffect from "../components/NotifyEffect.vue";
+import ServiceHealth from "../components/ServiceHealth.vue";
 import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import type { ChartSpec, MetricItem } from "@omem-ai/plugin-sdk/charts";
@@ -381,6 +382,8 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
             <NotifyEffect />
           </div>
         </section>
+
+        <ServiceHealth class="chapter" />
 
         <section id="chapter-long" class="chapter" aria-labelledby="h-long">
           <h2 id="h-long" class="eyebrow">长期走势</h2>

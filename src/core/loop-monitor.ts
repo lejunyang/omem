@@ -27,6 +27,18 @@ const spans: Span[] = [];
 const marks: Mark[] = [];
 const stalls: Stall[] = [];
 const byName = new Map<string, { n: number; totalMs: number; maxMs: number; lastAt: string }>();
+/**
+ * Stalls since the last `takeLoopWindow` (core/health.ts writes them away every few minutes): how
+ * many, how long, and under which name. A stall is named by its slowest timed step, else by what
+ * started just before it, else it is "没有计时的同步步骤".
+ */
+type Window = { stalls: number; stallMs: number; maxMs: number; long: number; sources: Map<string, { n: number; ms: number }> };
+const freshWindow = (): Window => ({ stalls: 0, stallMs: 0, maxMs: 0, long: 0, sources: new Map() });
+let window = freshWindow();
+let windowSince = "";
+/** A stall this long counts as a long one: the owner notices it as the page or the bot not answering. */
+export const LONG_STALL_MS = 3000;
+export const UNTIMED = "没有计时的同步步骤";
 let histogram: IntervalHistogram | null = null;
 let timer: NodeJS.Timeout | null = null;
 let startedAt = "";
@@ -94,6 +106,19 @@ function tick(expected: number) {
     const started = [...new Set(marks.filter((m) => m.t > from).map((m) => m.label))].slice(-5);
     const stall: Stall = { at: new Date().toISOString(), ms: Math.round(lag), spans: during, started };
     push(stalls, stall, 30);
+    const source = during[0]?.name ?? (started.length ? `${UNTIMED}（期间开始：${started[0]}）` : UNTIMED);
+    window.stalls++;
+    window.stallMs += stall.ms;
+    window.maxMs = Math.max(window.maxMs, stall.ms);
+    if (stall.ms >= LONG_STALL_MS) window.long++;
+    const src = window.sources.get(source) ?? { n: 0, ms: 0 };
+    src.n++;
+    src.ms += stall.ms;
+    window.sources.set(source, src);
+    if (window.sources.size > 200) {
+      const keep = [...window.sources].sort((a, b) => b[1].ms - a[1].ms).slice(0, 100);
+      window.sources = new Map(keep);
+    }
     const who = during.length ? during.map((s) => `${s.name}（${s.ms} ms）`).join("；") : "没有计时的同步步骤";
     console.warn(`[omem] 事件循环卡了 ${stall.ms} ms：${who}${started.length ? `；期间开始的：${started.join("、")}` : ""}`);
   }
@@ -124,7 +149,8 @@ export function loopStats() {
   return {
     since: startedAt || null,
     thresholdMs: stallMs,
-    delay: h ? { p50Ms: ms(h.percentile(50)), p99Ms: ms(h.percentile(99)), maxMs: ms(h.max) } : null,
+    // Since the last health window (core/health.ts starts it over every few minutes), else since start.
+    delay: h ? { since: windowSince || startedAt, p50Ms: ms(h.percentile(50)), p99Ms: ms(h.percentile(99)), maxMs: ms(h.max) } : null,
     maxLagMs: Math.round(maxLagMs),
     stalls: [...stalls].reverse(),
     slowestSync: [...byName].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.maxMs - a.maxMs).slice(0, 15),
@@ -132,8 +158,32 @@ export function loopStats() {
   };
 }
 
+/**
+ * The stalls since the last call and the loop's delay over the same time (p99 of the histogram, which
+ * starts over), then a new window. For core/health.ts.
+ */
+export function takeLoopWindow() {
+  const w = window;
+  window = freshWindow();
+  windowSince = new Date().toISOString();
+  const h = histogram;
+  const p99Ms = h && h.count ? Math.round(h.percentile(99) / 1e6) : null;
+  h?.reset();
+  return {
+    stalls: w.stalls, stallMs: w.stallMs, maxMs: w.maxMs, long: w.long, p99Ms,
+    sources: [...w.sources].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.ms - a.ms).slice(0, 20),
+  };
+}
+
+/** Run a step started by a timer or an event under a name: marked as started, and timed when slow. */
+export function timed<T>(name: string, fn: () => T): T {
+  mark(name);
+  return syncSpan(name, fn);
+}
+
 /** Tests. */
 export function resetLoopStats() {
+  window = freshWindow();
   spans.length = 0;
   marks.length = 0;
   stalls.length = 0;

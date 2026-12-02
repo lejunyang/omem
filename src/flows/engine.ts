@@ -1,3 +1,4 @@
+import { mark } from "../core/loop-monitor.ts";
 import type { LongTask } from "../agents/long-tasks.ts";
 import { autoFollowFor } from "../agents/auto-follow.ts";
 import { askStudyNextRound, checkStudyGate, followStudy, followStudyRound, studyFollowView, studyGate } from "../studies/auto-follow.ts";
@@ -1604,6 +1605,7 @@ export function attachFlows(app: App) {
   const deadlines = setInterval(async () => {
     if (sweeping) return;
     sweeping = true;
+    mark("定时：流程期限");
     try {
       const due = all<{item_id:string}>(app.db, `select s.item_id from item_stages s join item_flows f on f.item_id=s.item_id where state='doing' and f.ended_at is null
         and json_extract(control,'$.runnerDeadline') <= ? and json_extract(control,'$.reported') is not 1

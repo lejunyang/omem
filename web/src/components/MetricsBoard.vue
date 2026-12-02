@@ -54,7 +54,8 @@ async function load() {
   try {
     const all = await get<Metric[]>(`/api/metrics?dropped=1${props.item ? `&item=${encodeURIComponent(props.item)}` : ""}`);
     if (n !== seq) return;
-    const mine = all.filter((m) => (props.scope === "omem") === (m.source === "omem"));
+    // omem.health.* are drawn by the 服务状态 section (components/ServiceHealth), hourly, not as tiles here.
+    const mine = all.filter((m) => (props.scope === "omem") === (m.source === "omem") && !m.id.startsWith("omem.health."));
     metrics.value = mine.filter((m) => m.status !== "dropped");
     // Proposals the assistant cleared by itself (src/data/metrics.ts sweepMetricProposals): listed so they can be taken back.
     cleared.value = mine.filter((m) => m.status === "dropped" && m.ownerNote?.startsWith(HOST_DROPPED)).slice(0, 50);
