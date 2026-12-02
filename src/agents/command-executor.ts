@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
 import { toolCommand } from "../core/tools.ts";
 import { audit } from "../auth/permissions.ts";
-import { activeUser, findUser, OWNER, userName } from "../core/users.ts";
+import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../core/util.ts";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
@@ -211,14 +211,14 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
   const forGuest = ownerApproved && !!entry && !!guestCredential(ctx, call.command, call.args);
   if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester && !forGuest)
     throw new Error(commandActor(ctx) && ctx.commandHomeUser === null
-      ? `这一轮在回答不是 omem 用户的同事，${call.command} 不能用本人的登录运行`
+      ? `这一轮在回答不是 omem 用户的同事，${call.command} 不能用${nameForOthers(app, OWNER)}的登录运行`
       : commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
       // A member's run on a backend that cannot keep his own login borrows the owner's AI login only. Commands
       // a credential plugin declares never get here (the command gate runs them on his own login); these do.
       ? (entry
-        ? "这一轮的 AI 借用的是本人的登录；凭据插件登记的命令只用发起人自己的登录，他现在没有可用的登录"
-        : `这一轮的 AI 借用的是本人的登录。凭据插件登记的命令会改用发起人自己的登录运行，${call.command} 不是这类命令，` +
-          "在这一轮里没有可用的登录；要用就请发起人接入自己的 AI 账号（账号 → 我的 AI 账号），让运行在他自己的账号环境里进行")
+        ? `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录；凭据插件登记的命令只用发起人自己的登录，发起人现在没有可用的登录`
+        : `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录。凭据插件登记的命令会改用发起人自己的登录运行，${call.command} 不是这类命令，` +
+          "在这一轮里没有可用的登录；要用就请发起人接入自己的 AI 账号（账号 → 我的 AI 账号），让运行在自己的账号环境里进行")
       : "本轮没有使用这份命令凭据的权限");
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
   const turn = ctx.commandTurn;
@@ -246,7 +246,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
       audit(app, user, "command.execute", call.command, { runId, argv: call.args, cwd: call.cwd, ...(asRequester && { holder: user }) });
       if (asRequester && runId) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
-        text: `这一轮的 AI 借用${userName(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
+        text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {
           const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw,

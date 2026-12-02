@@ -241,7 +241,7 @@ describe("asking the owner", () => {
       expect(card.header).toMatchObject({ title: { content: "已批准并执行" }, template: "green" });
       const els = card.body.elements;
       expect(els.map((e: any) => e.tag)).toEqual(["markdown", "markdown", "markdown", "collapsible_panel"]);
-      expect(els[1]).toMatchObject({ text_size: "notation", content: "<font color='grey'>本人 · 11-10 10&#58;49　批准</font>" });
+      expect(els[1]).toMatchObject({ text_size: "notation", content: "<font color='grey'>主人 · 11-10 10&#58;49　批准</font>" });
       expect(els[2].content).toBe("<font color='green'>完成</font>　已执行（sheets +cells-set，别人的表格《项目 A 排期》）");
       // The output for the agent stays out of sight: folded, closed, in a code block.
       expect(els[3]).toMatchObject({ expanded: false, header: { title: { content: "完整输出" } } });
@@ -259,7 +259,7 @@ describe("asking the owner", () => {
       run(app.db, "update asks set status = 'answered', approved = 0, answer = '先别动', answered_by = 'owner', answered_at = '2026-11-10T02:49:46.768Z' where id = ?", refused.id);
       const r = askCard(app, getAsk(app, refused.id)) as any;
       expect(r.header).toMatchObject({ title: { content: "已拒绝" }, template: "grey" });
-      expect(r.body.elements.at(-1).content).toBe("<font color='grey'>本人 · 11-10 10&#58;49　拒绝：先别动</font>");
+      expect(r.body.elements.at(-1).content).toBe("<font color='grey'>主人 · 11-10 10&#58;49　拒绝：先别动</font>");
     } finally { app.db.close(); }
   });
 

@@ -134,7 +134,7 @@ export default function register(api) {
   });
 
   it("外部成员调用插件工具仍然由入口拒绝", async () => {
-    expect((await callTool(ctx("ann"),"probe2_me",{n:1})).text).toContain("仅限本人");
+    expect((await callTool(ctx("ann"),"probe2_me",{n:1})).text).toContain("仅限主人");
   });
 
   it("asks omem for the person's records, connection and sources, as the person of the call", async () => {

@@ -979,7 +979,7 @@ async function closeCard(app: App, ask: Ask, c: GateContext) {
 }
 
 function settled(app: App, ask: Ask) {
-  const by = ask.answeredBy ? (findUser(app, ask.answeredBy) ? userName(app, ask.answeredBy) : ask.answeredBy) : undefined;
+  const by = ask.answeredBy ? (findUser(app, ask.answeredBy) ? nameForOthers(app, ask.answeredBy) : ask.answeredBy) : undefined;
   return ask.status === "cancelled" ? { kind: "expired" as const } : { kind: ask.approved ? ("approved" as const) : ("declined" as const), by, text: ask.answer };
 }
 
@@ -1006,7 +1006,7 @@ export async function expireCommandAsks(app: App) {
     const c = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", r.id)?.context) as GateContext;
     record(app, ask.runId, "omem", "command.expire", { command: c.command, args: c.args, cwd: c.cwd, approver: c.approverName, result: "审批过期，没有放行", rule: c.rule, askId: r.id });
     await closeCard(app, ask, c).catch(() => {});
-    if (!c.browser) await tellRun(app, ask, c, `命令 \`${truncate(commandLine(c.command, c.args), 300)}\` 的审批过期了（${c.approverName} 没有批准）。没有执行；还需要的话告诉本人。`);
+    if (!c.browser) await tellRun(app, ask, c, `命令 \`${truncate(commandLine(c.command, c.args), 300)}\` 的审批过期了（${c.approverName === "本人" ? nameForOthers(app, OWNER) : c.approverName} 没有批准）。没有执行；还需要的话再提一次。`);
   }
   return due.length;
 }
@@ -1081,7 +1081,7 @@ registerAskHandler("command-gate", async (app, ask, context) => {
     c,
     ask.approved
       ? `${by} 已批准命令 ${line}（目录 ${c.cwd || "未知"}）。请在同一目录原样重新执行这条命令${ask.choice == null && ask.answeredBy === OWNER && c.reuse === "window" ? `；${c.expireHours} 小时内同样的命令不用再批` : ""}。`
-      : `${by} 拒绝了命令 ${line}${ask.answer ? `，理由：${ask.answer}` : ""}。没有执行；不要换方式绕过，按理由调整做法或告诉本人。`,
+      : `${by} 拒绝了命令 ${line}${ask.answer ? `，理由：${ask.answer}` : ""}。没有执行；不要换方式绕过，按理由调整做法，或把情况告诉提问的人。`,
   );
 }, (app, ask, context, by, answer) => {
   const c = context as GateContext;

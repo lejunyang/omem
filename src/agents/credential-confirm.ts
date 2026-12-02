@@ -77,7 +77,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     remindHolderInGroup(app, ask, thread, runId)).catch((error: Error) =>
     addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
   if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
-    deliverToThread(app, thread.id, `已请 ${userName(app, holder)} 确认，等他答复。`)).catch(() => {});
+    deliverToThread(app, thread.id, `已请 ${nameForOthers(app, holder)} 确认，等对方答复。`)).catch(() => {});
   const answer = await pending;
   if (!answer) cancelAsk(app, ask.id, "持有人没同意");
   addRunEvent(app, root, "status", { text: `凭据确认：${userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, askId: ask.id, runId, requester, holder, kind, resource });

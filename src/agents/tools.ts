@@ -59,7 +59,7 @@ import { nameIds, notify } from "../core/notify.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
-import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, personalSpaceId, scopeFor, userName } from "../core/users.ts";
+import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
@@ -8770,11 +8770,21 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
-  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) return callToolNow(ctx, name, args);
+  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) return forReader(ctx, await callToolNow(ctx, name, args));
   const started = Date.now();
-  const out = await callToolNow(ctx, name, args);
+  const out = forReader(ctx, await callToolNow(ctx, name, args));
   recordTool(ctx.app, ctx.runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
   return out;
+}
+
+/**
+ * A refusal read in a turn answering a colleague is passed on to that person: the host's “本人” there is
+ * the owner, by name. Not in a member's own turn, where the word also stands for the member being served
+ * (“to 是本人自己”): refusals about the owner name them where they are written (auth/tools.ts).
+ */
+function forReader<T extends { text: string; isError: boolean }>(ctx: ToolContext, out: T): T {
+  if (!out.isError || ctx.actor !== "agent" || (ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser !== null) return out;
+  return { ...out, text: wordingForOthers(ctx.app, out.text) };
 }
 
 async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {

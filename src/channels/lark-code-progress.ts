@@ -113,7 +113,7 @@ function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>)
   if (owner) return `等你决定 ${owner} 项（卡片在下面）${mine ? `，${mine} 项助手在处理` : ""}，其余照常推进`;
   if (mine) return `${mine} 项助手在处理（没有要你决定的）`;
   if (latest.output.verdict === "approved") return "完成，等你确认推送";
-  return latest.status !== "done" ? `运行${latest.status}，等本人处理` : "已停下";
+  return latest.status !== "done" ? `运行${latest.status}，等你处理` : "已停下";
 }
 
 export function snapshot(app: App, chain: CodeChain) {
@@ -151,9 +151,9 @@ export function snapshot(app: App, chain: CodeChain) {
     : terminal && stop && !approved ? `停下来等你决定：${STOP_LABEL[stop]}`
     : terminal
     ? approved ? latest.output.acceptedByOwner ? "完成，你已接受现在的改动" : "完成，评审通过"
-      : latest.status !== "done" ? `运行${latest.status}，等本人处理`
-      : latest.output.verdict === "no-changes" ? "未产生改动，等本人处理"
-      : `评审要求修改${chain.round >= maxCodeRounds(app, chain) ? "，已到自动推进上限" : ""}，等本人处理`
+      : latest.status !== "done" ? `运行${latest.status}，等你处理`
+      : latest.output.verdict === "no-changes" ? "未产生改动，等你处理"
+      : `评审要求修改${chain.round >= maxCodeRounds(app, chain) ? "，已到自动推进上限" : ""}，等你处理`
     : latest.status === "queued" ? quotaWaitText(app, latest) || "已安排下一轮（复用原工作区和编码会话）" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
   blocks.unshift({ markdown: `第 ${chain.round} 轮 · ${status}\n运行：${latest.id}` });

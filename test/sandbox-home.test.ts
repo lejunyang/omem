@@ -1,11 +1,11 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { ownRun } from "../src/agents/own-run.ts";
-import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, overlaySupport } from "../src/agents/sandbox-home.ts";
+import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, layersWork, overlaySupport } from "../src/agents/sandbox-home.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
@@ -30,6 +30,34 @@ it("HOME 下的挂载点按相对路径列出（内核拒绝把带锁定子挂�
     expect(homeSubmounts(home, join(dir, "missing"))).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层用完即丢的：后端自己的沙箱能在里面建挂载点，宿主目录不变 " + (support.reason ?? ""), async ctx => {
+  const app = testApp();
+  const home = mkdtempSync(join(tmpdir(), "work-layer-home-"));
+  const cwd = join(home, "project");
+  vi.stubEnv("HOME", home);
+  try {
+    ctx.skip(!layersWork(homeStore(app.home, home, "owner")), "这台机器不能挂载层");
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "note"), "host");
+    app.config.agents.ownSandbox.mode = "require";
+    const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    // A restricted run never gets the HOME layer, as when a mount point sits below HOME.
+    const { box, note } = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
+    expect(box!.workLayer).toBe(realpathSync(cwd));
+    expect(note).toContain("工作目录只读：本轮在里面写的东西不落盘");
+    const child = launch("/bin/sh", ["-ec", "mkdir .git; echo changed > note; cat note"], { cwd, ownSandbox: box });
+    let out = "", err = "";
+    child.stdout.on("data", d => out += d);
+    child.stderr.on("data", d => err += d);
+    expect((await once(child, "close"))[0], err).toBe(0);
+    expect(out.trim()).toBe("changed");
+    expect(existsSync(join(cwd, ".git"))).toBe(false);
+    expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
+    // A writable workspace is written for real: no layer.
+    expect(ownRun(app, profile, cwd, false, undefined, { userId: "owner", restricted: true }).box!.workLayer).toBeUndefined();
+  } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
+});
+
 it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持生效，宿主程序保持原样 " + (support.reason ?? ""), async ctx => {
   const app = testApp();
   const home = mkdtempSync(join(tmpdir(), "overlay-home-"));

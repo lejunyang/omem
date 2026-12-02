@@ -112,7 +112,7 @@ import { audit, can, canAccessRun, runAudience, canReadRun, globalPerms, isOwner
 import { readerAccessNow } from "../auth/chat-readers.ts";
 import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp.ts";
 import { listShares, readShare, revokeShare } from "../core/shares.ts";
-import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName } from "../core/users.ts";
+import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName, wordingForOthers } from "../core/users.ts";
 import { browserContext, browserContextSchema } from "../search/browser-context.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../agents/run-writes.ts";
@@ -200,10 +200,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   await server.register(fastifyMultipart, { limits: { fileSize: MAX_INPUT } });
 
-  server.setErrorHandler((error: Error & { statusCode?: number; status?: number }, _req, reply) => {
+  server.setErrorHandler((error: Error & { statusCode?: number; status?: number }, req, reply) => {
     const status = error instanceof HttpError ? error.status : (error.statusCode ?? 500);
     if (status >= 500) console.error(error);
-    reply.status(status).send({ error: error.message, ...(error instanceof MockConflict ? { revision: error.revision } : {}) });
+    // A member reading a refusal: “本人” there is the owner, by name.
+    const message = error instanceof HttpError && (req as { userId?: string }).userId !== OWNER ? wordingForOthers(app, error.message) : error.message;
+    reply.status(status).send({ error: message, ...(error instanceof MockConflict ? { revision: error.revision } : {}) });
   });
 
   // API auth (src/auth/http.ts): a token, a login session, or this machine (the owner, unless a
@@ -436,7 +438,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       } finally { s.off("close", cancel); unsubscribe(); }
     }
     if (registered && (member || (!entry && !sameCommandIdentity(ctx))))
-      return { decision: "deny", message: "本人登记的命令只能在发起人自己的账号环境中执行" };
+      return { decision: "deny", message: `${nameForOthers(app, OWNER)}登记的命令只能在发起人自己的账号环境中执行` };
     const reports = reportable(ctx);
     // A member's run on the owner's AI login: a declared command still runs on his own login (or not at all).
     const borrowed = borrowedAiLogin(ctx);
@@ -463,12 +465,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
           const execution = loan && "execution" in loan ? loan.execution : undefined;
           // Nothing ran on his login and the owner fallback did not take it: the agent's environment holds the owner's login.
           if (borrowed && !execution && !(loan && "ownerHome" in loan && loan.ownerHome))
-            return { decision: "deny", message: (loan && "notice" in loan && loan.notice) || "这一轮的 AI 借用的是本人的登录，这条命令要用发起人自己的登录，没有执行" };
+            return { decision: "deny", message: (loan && "notice" in loan && loan.notice) || `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录，这条命令要用发起人自己的登录，没有执行` };
           // Outcomes are reported only for the requester's own environment (the owner's HOME is not theirs).
           return { ...decision, report: reports, ...loan, permit: execution ? undefined : allowed() };
         } finally { s.off("close", cancel); unsubscribe(); }
       }
-      if (entry) return borrowed ? { decision: "deny", message: "这一轮的 AI 借用的是本人的登录，这条命令要经 omem 用发起人自己的登录运行" } : { ...decision, report: reports, permit: allowed() };
+      if (entry) return borrowed ? { decision: "deny", message: `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录，这条命令要经 omem 用发起人自己的登录运行` } : { ...decision, report: reports, permit: allowed() };
     }
     return { ...decision, permit: allowed() };
   };

@@ -18,7 +18,7 @@ import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type Worksp
 import { resolveCommand } from "./spawn.ts";
 import { doubaoExecutable } from "./doubao-cli.ts";
 import { sandboxData } from "./sandbox-data.ts";
-import { homeStore, homeLayers, overlaySupport } from "./sandbox-home.ts";
+import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport } from "./sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "./own-sandbox.ts";
 
@@ -84,7 +84,14 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   if (overlay.ok) {
     box.homeStore = store;
   }
-  return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。" };
+  // HOME without a layer leaves a read-only workspace truly read-only, and a backend with a sandbox of its
+  // own then fails every command creating its mount points there: a throwaway layer on the workspace alone.
+  const dir = canonical(cwd), covers = (p: string) => dir === p || under(dir, p);
+  const layered = !overlay.ok && box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
+    && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
+  if (layered) box.workLayer = dir;
+  return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
+    + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "") };
 }
 
 function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readOnly: boolean, runId: string | null | undefined, context: MountContext, settings: App["config"]["agents"]["ownSandbox"], stateLayout = backendState(profile, app.config.agents.profiles)): OwnSandbox {

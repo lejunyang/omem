@@ -348,6 +348,14 @@ export function nameForOthers(app: App, userId: string | null | undefined) {
   if (n && n !== "本人") return n;
   return one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'")?.value || "主人";
 }
+/**
+ * Host wording as someone other than the owner reads it. The host's own texts call the owner “本人”;
+ * only for texts the host wrote (a refusal, a status line), never for what a person or a model wrote,
+ * where the word may mean anyone.
+ */
+export function wordingForOthers(app: App, text: string) {
+  return text.includes("本人") ? text.replaceAll("本人", nameForOthers(app, OWNER)) : text;
+}
 /** The owner's name as their lark-cli login knows it (channels/lark-auth.ts, at start): `nameForOthers` falls back to it. */
 export function noteOwnerLarkName(app: App, name: string | null | undefined) {
   const n = name?.trim();

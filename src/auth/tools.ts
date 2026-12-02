@@ -1,5 +1,5 @@
 import { capabilityAccess, globalCapability, isCapability } from "./capabilities.ts";
-import { OWNER, scopeFor } from "../core/users.ts";
+import { nameForOthers, OWNER, scopeFor } from "../core/users.ts";
 import type { App } from "../core/app.ts";
 import { TOOL_GROUPS, type ToolCapability } from "../agents/tool-help.ts";
 import { can, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.ts";
@@ -83,9 +83,9 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     const denied = { deniedCapability: cap, reason: "在本次范围内没有这项权限" };
     if (!access.active) return { ...denied, reason: "成员账号未启用" };
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
-      return { ...denied, reason: "这项操作需要本人在不限空间的会话中发起" };
+      return { ...denied, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
-      ? scope : { ...denied, reason: "这项操作仅限本人" };
+      ? scope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return scope;
     if (cap === "memory.write" || cap === "wiki.write") {
       if (!legacy.has(cap)) legacy.set(cap, writableInRun(spacesWith(app, userId, cap) ?? []));
