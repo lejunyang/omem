@@ -4,6 +4,7 @@ import { loadRole } from "../src/agents/runner.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { setToolResolverForTests } from "../src/core/tools.ts";
 import { testApp } from "./helpers.ts";
 
 const info = { browserId: "desk", name: "Chrome", version: "1", sites: ["*.example.test"],
@@ -52,6 +53,15 @@ it("四个工具经真实工具入口交给扩展，默认对准提问的标签�
   expect(req).toMatchObject({ kind: "fetch", tabId: 42, args: { method: "POST", path: "/query" } });
   bridge.result(req.taskId, { ok: true, result: { status: 200, text: "响应正文" } });
   expect((await fetch).text).toContain("响应正文");
+});
+it("扩展离线时，装了 aad 就指向 desktop-control，没装不提", async () => {
+  const { invoke } = fixture();
+  try {
+    setToolResolverForTests(name => name === "aad" ? ["aad"] : null);
+    for (const name of ["browser_tabs", "browser_read"]) expect((await invoke(name)).text).toContain("desktop-control");
+    setToolResolverForTests(() => null);
+    expect((await invoke("browser_tabs")).text).not.toContain("desktop-control");
+  } finally { setToolResolverForTests(null); }
 });
 it("离线、旧扩展、越站和跨源的调用都有可操作的反馈", async () => {
   const { bridge, invoke } = fixture();

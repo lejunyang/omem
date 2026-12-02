@@ -33,7 +33,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-12-01：自动建事项要写 follow / my_step（共同说明），简报对着变短的“今天”卡写，item-keeper 加“到期前看一眼”，work-state 自己归线之后。
   // 实测 2026-12-01：助手自己提炼的技能保存就生效（共同说明一句，dreamer 的第 6、6a 条）之后：assistant、heartbeat、dreamer、listen-coach。
   // 实测：合入 say 和按任务形状分头做的说明后，MCP 对话为 20736 字符。
-"assistant": ["agent", 20789, 19527, 1732, 1581],
+  // 实测 2026-12-02：浏览器一节写明扩展没连上或用不着本人登录时改用 desktop-control（aad）之后，MCP 对话为 20940。
+"assistant": ["agent", 20940, 19527, 1732, 1581],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
