@@ -60,8 +60,12 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     recordWikiNodes(app, [{ ...node, title: "《差旅报销制度（新）》" } as never], { spaceName: "制度库" });
     const second = catalogModule.catalog(app, "proj");
     expect(second).not.toBe(first);
+    // A page nobody has a copy of, seen for the first time: the tree shows it, levels are made sure of later.
+    recordWikiNodes(app, [{ ...node, nodeToken: "wikB", title: "《请假制度》", objToken: "docB" } as never], { spaceName: "制度库" });
+    const third = catalogModule.catalog(app, "proj");
+    expect(third).not.toBe(second);
     // Moved under another node: the trees are rebuilt.
     recordWikiNodes(app, [{ ...node, title: "《差旅报销制度（新）》", parentNodeToken: "wikP" } as never], { spaceName: "制度库" });
-    expect(catalogModule.catalog(app, "proj")).not.toBe(second);
+    expect(catalogModule.catalog(app, "proj")).not.toBe(third);
   });
 });
