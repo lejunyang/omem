@@ -6,7 +6,7 @@ import { notify } from "../core/notify.ts";
 import { HttpError, json, newId } from "../core/util.ts";
 import { asOwner } from "./lark-auth.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
-import { catalogChanged } from "../sources/catalog.ts";
+import { catalogChanged, catalogRenamed } from "../sources/catalog.ts";
 
 /**
  * Feishu knowledge bases (wiki) read as the owner: a node's place in the tree and its children.
@@ -73,17 +73,28 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
     title = case when excluded.title != '' then excluded.title else wiki_nodes.title end, obj_token = excluded.obj_token, obj_type = excluded.obj_type,
     node_type = excluded.node_type, has_child = excluded.has_child, checked_at = excluded.checked_at, error = null,
     source_id = coalesce(excluded.source_id, wiki_nodes.source_id)`);
+  // Reading a document's place again mostly finds it where it was: the trees are rebuilt (and folder
+  // levels passed down again, a second per space on the main thread) only when a node is new or moved.
+  const was = app.db.prepare("select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
+  let moved = false, renamed = false;
   for (const n of nodes) {
     if (!n.nodeToken) continue;
+    const old = was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
+    if (!old || old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) moved = true;
+    else if ((n.title && n.title !== old.title) || old.error) renamed = true;
     up.run(n.nodeToken, n.spaceId || null, n.parentNodeToken ?? null, n.title, n.objToken || null, n.objType || null, n.nodeType || null, n.hasChild ? 1 : 0, null, at);
   }
-  if (opts.sourceId && nodes[0]?.nodeToken) run(app.db, "update wiki_nodes set source_id = ? where token = ?", opts.sourceId, nodes[0].nodeToken);
+  if (opts.sourceId && nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes)) moved = true;
   const top = nodes.at(-1);
-  if (opts.error && top?.parentNodeToken) run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken);
+  if (opts.error && top?.parentNodeToken) { run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken); renamed = true; }
   const space = nodes[0]?.spaceId;
-  if (space) run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
-    name = case when excluded.name != '' then excluded.name else wiki_spaces.name end, checked_at = excluded.checked_at`, space, opts.spaceName ?? "", at);
-  if (nodes.length) catalogChanged(app);
+  // A knowledge base seen for the first time, or its name learned: the trees show it.
+  const spaceNamed = space ? run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
+    name = excluded.name, checked_at = excluded.checked_at where excluded.name != '' and excluded.name != wiki_spaces.name`, space, opts.spaceName ?? "", at) : null;
+  if (space && !Number(spaceNamed?.changes)) run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
+  if (space && Number(spaceNamed?.changes)) renamed = true;
+  if (moved) catalogChanged(app);
+  else if (renamed) catalogRenamed(app);
 }
 const locationCaches = new WeakMap<App, Map<string, { until: number; value: Promise<unknown> }>>();
 export function clearWikiLocationCache(app: App) { locationCaches.delete(app); }

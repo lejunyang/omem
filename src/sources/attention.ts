@@ -4,7 +4,8 @@ import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "./anchor.ts";
-import { catalog, nodePath, sourcesUnder } from "./catalog.ts";
+import { catalog, nodePath, ROW_SQL, sourcesUnder, type CatalogRow } from "./catalog.ts";
+import { timed } from "../core/loop-monitor.ts";
 import type { UpsertInput } from "./store.ts";
 
 /**
@@ -130,10 +131,24 @@ export function reviewNodeLevel(app: App, spaceId: string, key: string, decision
   app.emit({ type: "changed", entity: "source", id: key, spaceId });
 }
 
+/**
+ * What places a source in the tree (catalog.ts buildCatalog reads exactly these of a row), as of the last
+ * pass over its space. A pass builds the whole tree of the space (a second on a few thousand sources, on
+ * the main thread), and most changes of a source are new lines in a chat or new text in a document, which
+ * move nothing: `scheduleNodeLevels` skips a source whose place is what the last pass saw.
+ */
+type Placed = Pick<CatalogRow, "kind" | "uri" | "chat_id" | "chat_kind" | "month" | "wiki_node" | "wiki_space" | "parent_url" | "token" | "url" | "date" | "captured_at">;
+const placeOf = (spaceId: string, r: Placed) =>
+  JSON.stringify([spaceId, r.kind, r.uri, r.chat_id, r.chat_kind, r.month, r.wiki_node, r.wiki_space, r.parent_url, r.token, r.url, (r.date ?? "").slice(0, 7), (r.captured_at ?? "").slice(0, 7)]);
+const placed = new WeakMap<App, Map<string, string>>();
+
 /** Write each source's nearest folder level (`sources.node_level`) for a space. */
 export function applyNodeLevels(app: App, spaceId: string) {
   const levels = new Map(nodeLevels(app, spaceId).map((l) => [l.key, l]));
   const cat = catalog(app, spaceId);
+  let seen = placed.get(app);
+  if (!seen) placed.set(app, (seen = new Map()));
+  for (const r of cat.rows.values()) seen.set(r.id, placeOf(spaceId, r));
   let changed = 0;
   tx(app.db, () => {
     const up = app.db.prepare("update sources set node_level = ?, node_level_by = ? where id = ?");
@@ -154,8 +169,19 @@ export function applyNodeLevels(app: App, spaceId: string) {
 }
 
 const pending = new WeakMap<App, Set<string>>();
-/** Sources arrived or moved in a space with folder levels: give them theirs shortly (several changes, one pass). */
-export function scheduleNodeLevels(app: App, spaceId?: string) {
+/**
+ * Sources arrived or moved in a space with folder levels: give them theirs shortly (several changes, one
+ * pass). `sourceId`: the one source that changed; when it sits where the last pass saw it (or is gone),
+ * nothing moved and there is no pass.
+ */
+export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string) {
+  if (sourceId) {
+    const r = one<Placed & { space_id: string; deleted_at: string | null }>(app.db, `${ROW_SQL.replace("select id,", "select space_id, deleted_at, id,")} where id = ?`, sourceId);
+    if (r) {
+      if (r.deleted_at || placed.get(app)?.get(sourceId) === placeOf(r.space_id, r)) return;
+      spaceId = r.space_id;
+    }
+  }
   const spaces = spaceId ? [spaceId] : all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels").map((r) => r.space_id);
   const todo = pending.get(app);
   const fresh = spaces.filter((s) => !todo?.has(s) && one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s));
@@ -165,13 +191,15 @@ export function scheduleNodeLevels(app: App, spaceId?: string) {
   pending.set(app, set);
   setTimeout(() => {
     pending.delete(app);
-    for (const s of set) {
-      try {
-        applyNodeLevels(app, s);
-      } catch (e) {
-        console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
+    timed("定时：目录关注程度", () => {
+      for (const s of set) {
+        try {
+          applyNodeLevels(app, s);
+        } catch (e) {
+          console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
+        }
       }
-    }
+    });
   }, 3000).unref?.();
 }
 
