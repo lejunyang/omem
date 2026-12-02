@@ -32,6 +32,33 @@ export function searchPhases(phases: Record<string, Stage>) {
   if (trace) Object.assign(trace.stages, phases);
 }
 
+/** A search this long (or one with a lane that did not finish) is slow: logged, and counted apart. */
+export const SLOW_SEARCH_MS = 3000;
+
+/** Searches since the last `takeSearchWindow` (core/health.ts): all of them, the slow ones, and where the slow ones spent their time. */
+type Window = { n: number; slow: number; partial: number; ms: number; maxMs: number; stages: Map<string, { n: number; ms: number }> };
+const freshWindow = (): Window => ({ n: 0, slow: 0, partial: 0, ms: 0, maxMs: 0, stages: new Map() });
+let window = freshWindow();
+function count(trace: Trace) {
+  window.n++;
+  window.ms += trace.totalMs;
+  window.maxMs = Math.max(window.maxMs, trace.totalMs);
+  if (trace.partial) window.partial++;
+  if (trace.totalMs <= SLOW_SEARCH_MS && !trace.partial) return;
+  window.slow++;
+  for (const [name, stage] of Object.entries(trace.stages)) {
+    const s = window.stages.get(name) ?? { n: 0, ms: 0 };
+    s.n++;
+    s.ms += stage.ms;
+    window.stages.set(name, s);
+  }
+}
+export function takeSearchWindow() {
+  const w = window;
+  window = freshWindow();
+  return { n: w.n, slow: w.slow, partial: w.partial, ms: w.ms, maxMs: w.maxMs, stages: [...w.stages].map(([name, v]) => ({ name, ...v })) };
+}
+
 export async function traceSearch<T>(app: App, query: string, spaces: string[] | undefined, fn: () => Promise<T>): Promise<T> {
   const trace: Trace = { id: randomUUID(), query: query.slice(0, 160), queryHash: createHash("sha256").update(query).digest("hex").slice(0, 16), spaces: spaces?.length ?? "all", totalMs: 0, stages: {}, partial: false };
   const started = performance.now();
@@ -44,7 +71,8 @@ export async function traceSearch<T>(app: App, query: string, spaces: string[] |
     recent.set(app, list);
     const runId = searchRun.getStore();
     if (runId) addRunEvent(app, runId, "search", trace);
-    if (trace.totalMs > 3000 || trace.partial) console.warn(`[omem] 检索 ${trace.queryHash} 用了 ${trace.totalMs} ms${trace.partial ? "（部分通道未完成）" : ""}：${JSON.stringify(trace.stages)}`);
+    count(trace);
+    if (trace.totalMs > SLOW_SEARCH_MS || trace.partial) console.warn(`[omem] 检索 ${trace.queryHash} 用了 ${trace.totalMs} ms${trace.partial ? "（部分通道未完成）" : ""}：${JSON.stringify(trace.stages)}`);
   }
 }
 

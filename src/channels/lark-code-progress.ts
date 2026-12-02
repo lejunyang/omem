@@ -5,9 +5,10 @@ import { all, one, run } from "../core/db.ts";
 import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../agents/code-chain.ts";
 import { getThread } from "../agents/threads.ts";
 import { getRun } from "../agents/runs.ts";
-import { isLater, isTaskWork, listTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../agents/code-tasks.ts";
+import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../agents/code-tasks.ts";
 import { findSpace } from "../core/spaces.ts";
 import { localStamp } from "../core/util.ts";
+import { mark, syncSpan } from "../core/loop-monitor.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../agents/review.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "./lark-send.ts";
 
@@ -28,7 +29,7 @@ type Delivery = {
   cardGeneration?: number;
 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
-const workers = new WeakMap<App, Map<string, Promise<void>>>();
+const workers = new WeakMap<App, Map<string, Promise<Outcome>>>();
 const registered = new WeakSet<App>();
 const MAX_ATTEMPTS = 5;
 
@@ -86,8 +87,7 @@ function checkLines(app: App, repos: RepoCheck[] | undefined): string {
 /** A delegation driven by tasks (docs/v2/coding-loop.md): how far its tasks are and what waits for the owner. */
 const TASK_MARK: Record<string, string> = TASK_STATE_LABEL;
 const PAUSED: Record<string, string> = { budget: "暂停：自动推进的轮数用完了，说“继续”再推进", owner: "你暂停了", "not-converging": "暂停：修改没有收敛", paused: "已暂停", polishing: "暂停：需求早已做完，评审还在一轮轮提问题" };
-function taskLines(app: App, rootId: string) {
-  const tasks = listTasks(app, rootId);
+function taskLines(tasks: CodeTask[]) {
   if (!tasks.length) return "";
   const done = tasks.filter((t) => t.state === "done").length;
   const open = tasks.filter((t) => !["done", "wontdo", "reverted"].includes(t.state));
@@ -102,10 +102,10 @@ function quotaWaitText(app: App, latest: ReturnType<typeof getRun>) {
   const until = (latest.output.quotaWait as { until?: string } | undefined)?.until;
   return latest.status === "queued" && until && Date.parse(until) > Date.now() ? `AI 额度用完，${localStamp(until, app.config.timezone, { short: true })} 恢复后自己接着做` : "";
 }
-function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>) {
+function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>, tasks: CodeTask[]) {
   const w = workState(app, rootId);
-  const owner = listTasks(app, rootId).filter((t) => t.state === "owner").length;
-  const mine = listTasks(app, rootId).filter((t) => t.state === "assistant").length;
+  const owner = tasks.filter((t) => t.state === "owner").length;
+  const mine = tasks.filter((t) => t.state === "assistant").length;
   const stage = String(latest.output.reviewStage ?? "");
   if (["queued", "running"].includes(latest.status)) return latest.status === "queued" ? quotaWaitText(app, latest) || "排队中" : stage === "verify" ? "逐项验证中" : stage === "arbitrate" ? "评审负责人裁决异议中" : stage === "plan" ? "评审负责人在定这次评审看什么" : ["checks", "lead"].includes(stage) ? "阶段评审中" : "编码中";
   if (latest.output.verdict === "awaiting-design") return (latest.output.designWait as { by?: string } | undefined)?.by === "assistant" ? "方案写好了，助手在确认" : "方案写好了，等你确认（卡片在下面）";
@@ -123,10 +123,15 @@ export function snapshot(app: App, chain: CodeChain) {
     const live = ["queued", "running"].includes(latest.status);
     const approved = latest.status === "done" && latest.output.verdict === "approved";
     const w = workState(app, rootId);
+    // The card shows states and titles only, never commits: the stored tasks, read once, without
+    // the Git lookups `listTasks` makes to filter commits (that ran a dozen `spawnSync` per card).
+    const tasks = recordedTasks(app, rootId);
+    const lines = taskLines(tasks);
+    const review = reviewLines(app, latest.id);
     const blocks: CardBlock[] = [
-      { markdown: `第 ${chain.round} 轮 · ${taskStatus(app, rootId, latest)}\n运行：${latest.id} · 最多自动推进到第 ${w.until} 轮` },
-      ...(taskLines(app, rootId) ? [{ markdown: taskLines(app, rootId) }] : []),
-      ...(reviewLines(app, latest.id) ? [{ markdown: reviewLines(app, latest.id) }] : []),
+      { markdown: `第 ${chain.round} 轮 · ${taskStatus(app, rootId, latest, tasks)}\n运行：${latest.id} · 最多自动推进到第 ${w.until} 轮` },
+      ...(lines ? [{ markdown: lines }] : []),
+      ...(review ? [{ markdown: review }] : []),
       { note: `交办标识：${chain.askRunId}` },
     ];
     const repos = latest.output.repos as RepoCheck[] | undefined;
@@ -184,9 +189,20 @@ async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
 }
 
 /** A review after the coding run (confirmed plan) keeps the card live until it has a verdict. */
-function checkpointOf(latest: ReturnType<typeof getRun>) {
-  const reviewing = ["queued", "checks", "lead", "verify", "plan"].includes(String(latest.output.reviewStage ?? ""));
-  return `${latest.id}:${["done", "failed", "cancelled"].includes(latest.status) && !reviewing ? `${latest.status}:${latest.output.verdict ?? ""}` : "active"}`;
+const REVIEWING = ["queued", "checks", "lead", "verify", "plan"];
+function checkpointOf(id: string, status: string, verdict: unknown, stage: unknown) {
+  const reviewing = REVIEWING.includes(String(stage ?? ""));
+  return `${id}:${["done", "failed", "cancelled"].includes(status) && !reviewing ? `${status}:${verdict ?? ""}` : "active"}`;
+}
+/**
+ * The latest round's state without loading it: a coding run's output holds its reviews and can be a
+ * megabyte, and this is read on every event of a running round.
+ */
+function latestHead(app: App, id: string) {
+  const r = one<{ status: string; verdict: string | null; stage: string | null }>(app.db,
+    "select status, json_extract(output,'$.verdict') verdict, json_extract(output,'$.reviewStage') stage from runs where id = ?", id);
+  if (!r) throw new Error(`运行记录不存在：${id}`);
+  return r;
 }
 
 /** The card goes through the bot of the conversation the coding was asked in (lark.bots). */
@@ -196,21 +212,29 @@ function deliver(app: App, askId: string) {
   return withBot(botOfChannel(channel), () => deliverAs(app, askId));
 }
 
-async function deliverAs(app: App, askId: string) {
+/** What one delivery attempt came to; `recover` stops polling a waiting chain whose card is `unchanged`. */
+type Outcome = "none" | "held" | "throttled" | "unchanged" | "sent" | "failed";
+
+async function deliverAs(app: App, askId: string): Promise<Outcome> {
   let chain = chainAt(app, askId);
-  if (!chain?.larkKey) return;
+  if (!chain?.larkKey) return "none";
   const larkKey = chain.larkKey;
   let d = deliveryAt(app, askId);
-  const latest = getRun(app, chain.lastCodeRunId!);
-  const checkpoint = checkpointOf(latest);
+  const latest = latestHead(app, chain.lastCodeRunId!);
+  const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage);
   if (d.checkpoint !== checkpoint) d = { ...d, checkpoint, attempts: 0, nextAttemptAt: undefined };
-  if (checkpoint.endsWith(":active") && d.sentAt && Date.now() - d.sentAt < 3000) return;
+  // Whether to send at all comes before the card: building it reads the run, tasks and reviews.
+  if (d.attempts >= MAX_ATTEMPTS || (d.nextAttemptAt ?? 0) > Date.now() || (d.leaseUntil ?? 0) > Date.now()) return "held";
+  if (checkpoint.endsWith(":active") && d.sentAt && Date.now() - d.sentAt < 3000) {
+    trailing(app, askId, d.sentAt + 3000 - Date.now());
+    return "throttled";
+  }
   const card = snapshot(app, chain);
   const fingerprint = hash(JSON.stringify(card));
-  if (d.delivered === fingerprint || d.attempts >= MAX_ATTEMPTS || (d.nextAttemptAt ?? 0) > Date.now()) return;
+  if (d.delivered === fingerprint) return "unchanged";
   // Atomic lease shared by server/CLI, survives process death. Network calls are bounded by SDK.
   const claimed = run(app.db, `update runs set output=json_set(output,'$.codeProgress.leaseUntil',?) where id=? and coalesce(json_extract(output,'$.codeProgress.leaseUntil'),0) <= ?`, Date.now() + 120000, askId, Date.now()).changes;
-  if (!claimed) return;
+  if (!claimed) return "held";
   d = { ...d, status: "pending", attempts: d.attempts + 1, leaseUntil: Date.now() + 120000 };
   saveDelivery(app, askId, d);
   try {
@@ -260,6 +284,7 @@ async function deliverAs(app: App, askId: string) {
       await updateLarkCard(chain.larkMessageId, card);
     }
     saveDelivery(app, askId, { ...d, status: "sent", sentAt: Date.now(), attempts: 0, delivered: fingerprint, error: undefined, leaseUntil: 0, nextAttemptAt: undefined });
+    return "sent";
   } catch (e) {
     const apiCode = String((e as any)?.response?.data?.code ?? (e as any)?.code ?? String((e as Error)?.message).match(/（(\d+)）/)?.[1] ?? "");
     if (d.operation === "create" && apiCode && larkKey.includes("#")) d.anchor = undefined;
@@ -276,22 +301,48 @@ async function deliverAs(app: App, askId: string) {
       }
     }
     saveDelivery(app, askId, { ...d, status: "failed", error: safeError(e), leaseUntil: 0, nextAttemptAt: Date.now() + Math.min(60000, 3000 * 2 ** (d.attempts - 1)) });
+    return "failed";
   }
 }
 
-/** Explicit start is also the recovery entry point; no states.has barrier. */
-export function startCodeProgress(app: App, chain: CodeChain) {
-  if (!chain.larkKey) return;
-  void flushCodeProgress(app, chain.askRunId).catch((e) => console.warn("[omem] 编码进度恢复失败", (e as Error).name));
+/**
+ * An update that came within 3 seconds of the last one is held back; without this it waited for
+ * the next poll, which no longer looks at a chain nothing runs for (a review in progress, an ask).
+ */
+const trailers = new WeakMap<App, Map<string, NodeJS.Timeout>>();
+function trailing(app: App, askId: string, ms: number) {
+  let map = trailers.get(app);
+  if (!map) trailers.set(app, map = new Map());
+  if (map.has(askId)) return;
+  const t = setTimeout(() => {
+    map!.delete(askId);
+    void flushCodeProgress(app, askId).catch(() => {});
+  }, Math.max(50, ms));
+  t.unref();
+  map.set(askId, t);
 }
-export async function flushCodeProgress(app: App, askId: string) {
+
+/** Explicit start is also the recovery entry point; no states.has barrier. */
+export function startCodeProgress(app: App, chain: CodeChain): Promise<Outcome> | undefined {
+  if (!chain.larkKey) return;
+  const task = flushCodeProgress(app, chain.askRunId);
+  void task.catch((e) => console.warn("[omem] 编码进度恢复失败", (e as Error).name));
+  return task;
+}
+export async function flushCodeProgress(app: App, askId: string): Promise<Outcome> {
   let map = workers.get(app);
   if (!map) workers.set(app, map = new Map());
   const active = map.get(askId);
   if (active) return active;
-  const task = deliver(app, askId).finally(() => map!.delete(askId));
+  const task = deliver(app, askId).finally(() => { map!.delete(askId); touch(app, askId); });
   map.set(askId, task);
   return task;
+}
+
+/** Delegations something happened to since the last poll: it reads them again (registerCodeProgress). */
+const touched = new WeakMap<App, Set<string>>();
+function touch(app: App, askId: string) {
+  touched.get(app)?.add(askId);
 }
 
 /** Retry an exhausted outbox on explicit request, without starting another coding round. */
@@ -302,49 +353,164 @@ export async function retryCodeProgress(app: App, askId: string) {
   return deliveryAt(app, askId);
 }
 
+/**
+ * One row per delegation, read in one query: what the poll decides on without loading the runs.
+ * The key built from it changes whenever anything the card or the handoff depends on changes.
+ */
+type ChainRow = {
+  id: string; chain: string; progress: string | null; last: string | null; status: string | null; verdict: string | null; stage: string | null;
+  result: string | null; handed: number | null; stopped: number | null; size: number | null; root_size: number | null; tasks: string | null;
+};
+const ROWS = `select a.id, json_extract(a.output,'$.codeChain') chain, json_extract(a.output,'$.codeProgress') progress,
+  l.id last, l.status, json_extract(l.output,'$.verdict') verdict, json_extract(l.output,'$.reviewStage') stage,
+  json_extract(l.output,'$.codeResultMessageId') result, json_extract(l.output,'$.codeResultHandedOff') handed,
+  json_extract(l.output,'$.stoppedByOwner') stopped, length(l.output) size,
+  (select length(output) from runs w where w.id = coalesce(json_extract(l.input,'$.continueFrom'), l.id)) root_size,
+  (select group_concat(seq || ':' || state || ':' || attempts, ',') from code_tasks where work_id = coalesce(json_extract(l.input,'$.continueFrom'), l.id)) tasks
+  from runs a left join runs l on l.id = json_extract(a.output,'$.codeChain.lastCodeRunId')
+  where a.kind='ask' and json_extract(a.output,'$.codeChain.askRunId')=a.id`;
+const TERMINAL = ["done", "failed", "cancelled"];
+/**
+ * Every delegation is read again this often (about 50 ms with 127 delegations and 3,700 asks): what
+ * changed without an event in this process (the command line sharing the library) is caught here.
+ */
+const FULL_SCAN_MS = 5 * 60_000;
+/** Handoff bookkeeping that made no progress is tried again after 3 s, 6 s, … at most every 10 minutes, 12 times per state. */
+const SETTLE_TRIES = 12;
+const settleDelay = (tries: number) => Math.min(600_000, 3000 * 2 ** Math.max(0, tries - 1));
+
+/** The handoff (code-chain.ts settleCodeChain, then waking the assistant) still has something to do. */
+function settlePending(row: ChainRow, chain: CodeChain) {
+  if (!row.status || !TERMINAL.includes(row.status)) return false;
+  if (row.status === "done" && row.verdict === "awaiting-design") return false;
+  if (row.status === "done" && row.verdict === "awaiting-plan") return chain.waitReason !== "plan" || !chain.awaitingUser;
+  if (!row.result) return true;
+  return !row.handed && !row.stopped;
+}
+
+/**
+ * Per delegation, what the poll last saw: the state's key, whether its card was found current at
+ * it (`quiet`), and the handoff's retry clock. All reset when the key changes.
+ */
+type Seen = { key: string; quiet: boolean; settleTries: number; settleAt: number };
+
+/**
+ * The timer only does what nothing else will: deliveries due for another try, a lease that ran
+ * out, a running round's card (also refreshed by its events), handoffs to retry, and everything
+ * once after a restart. A delegation with nothing to do (card delivered or out of attempts, waiting
+ * for the owner with nothing running, asked on the web page) costs nothing until an event about it
+ * (its runs, its tasks) or the periodic full read.
+ */
 export function registerCodeProgress(app: App) {
   if (registered.has(app)) return;
   registered.add(app);
+  const seen = new Map<string, Seen>();
+  // Delegations to read on the next poll: those still with something to do, and those touched since.
+  const watch = new Set<string>();
+  const dirty = new Set<string>();
+  touched.set(app, dirty);
+  let lastFull = 0;
+
+  /** Handle one delegation; true when it needs the next poll too. */
+  const step = (row: ChainRow, now: number, initial: boolean): boolean => {
+    const chain = JSON.parse(row.chain) as CodeChain;
+    if (!row.status) {
+      if (initial) console.warn(`[omem] 编码进度链恢复失败 ${row.id}：最近一轮的运行不存在`);
+      return false;
+    }
+    const key = JSON.stringify([row.last, row.status, row.verdict, row.stage, row.result, row.handed, row.stopped, row.size, row.root_size, row.tasks,
+      chain.larkKey, chain.larkMessageId, chain.awaitingUser, chain.waitReason, row.progress]);
+    let st = seen.get(row.id);
+    if (!st || st.key !== key) seen.set(row.id, st = { key, quiet: false, settleTries: 0, settleAt: 0 });
+    // Existing successful historical cards need no replay. Unresolved delegations
+    // and outbox records (including terminal update failures) must recover.
+    if (!row.progress && row.status === "done" && row.verdict === "approved") return false;
+    let d: Delivery = row.progress ? JSON.parse(row.progress) : { status: "pending", attempts: 0 };
+    // Give a never-created card one finite budget on startup, not on every poll.
+    if (initial && chain.larkKey && !chain.larkMessageId && d.operation === "create" && d.attempts >= MAX_ATTEMPTS) {
+      d = { ...d, attempts: 0, nextAttemptAt: undefined };
+      saveDelivery(app, row.id, d);
+    }
+    let again = false;
+    // Retry failed handoff bookkeeping even if the final card was delivered; once it is done,
+    // or keeps doing nothing, it is not run again until the state changes.
+    if (settlePending(row, chain) && st.settleTries < SETTLE_TRIES) {
+      if (now >= st.settleAt) {
+        st.settleTries++;
+        st.settleAt = now + settleDelay(st.settleTries);
+        trySettleCodeChain(app, row.last!);
+      }
+      again = true;
+    }
+    if (!chain.larkKey) return again;
+    const running = ["queued", "running"].includes(row.status);
+    const checkpoint = checkpointOf(row.last!, row.status, row.verdict, row.stage);
+    if (d.checkpoint === checkpoint) {
+      // Delivered for good, or out of attempts (until the state changes or the owner says retry).
+      if ((d.status === "sent" && !checkpoint.endsWith(":active")) || d.attempts >= MAX_ATTEMPTS) return again || running;
+      // Not due yet, or another process is sending it.
+      if ((d.nextAttemptAt ?? 0) > now || (d.leaseUntil ?? 0) > now) return true;
+    }
+    // Nothing runs for it (a review plan waiting for the owner, a review whose own runs report
+    // through events): its card was found current at this state, so it waits for a change.
+    if (st.quiet && !running) return again;
+    const task = startCodeProgress(app, chain);
+    const at = st;
+    if (task && !running) void task.then((outcome) => { if (outcome === "unchanged" && seen.get(row.id) === at) at.quiet = true; }, () => {});
+    return true;
+  };
+
   const recover = (initial = false) => {
-    try {
-      for (const row of all<{ id: string }>(app.db, "select id from runs where kind='ask' and json_extract(output,'$.codeChain.askRunId')=id")) {
+    const now = Date.now();
+    const full = initial || now - lastFull >= FULL_SCAN_MS;
+    if (!full && !watch.size && !dirty.size) return;
+    syncSpan(full ? "定时：编码进度卡片（全部交办）" : "定时：编码进度卡片", () => {
+      mark("定时：编码进度卡片");
+      const ids = [...new Set([...watch, ...dirty])];
+      dirty.clear();
+      let rows: ChainRow[];
+      try {
+        rows = full ? all<ChainRow>(app.db, ROWS) : all<ChainRow>(app.db, `${ROWS} and a.id in (select value from json_each(?))`, JSON.stringify(ids));
+      } catch (error) {
+        console.warn(`[omem] 编码进度恢复扫描失败：${error instanceof Error ? error.name : "Error"}`);
+        return;
+      }
+      if (full) {
+        lastFull = now;
+        const live = new Set(rows.map((r) => r.id));
+        for (const id of seen.keys()) if (!live.has(id)) seen.delete(id);
+      }
+      watch.clear();
+      for (const row of rows) {
         try {
-          const chain = chainAt(app, row.id);
-          if (!chain) continue;
-          const latest = getRun(app, chain.lastCodeRunId!);
-          // Existing successful historical cards need no replay. Unresolved delegations
-          // and outbox records (including terminal update failures) must recover.
-          if (!getRun(app, row.id).output.codeProgress && latest.status === "done" && latest.output.verdict === "approved") continue;
-          const d = deliveryAt(app, row.id);
-          // Give a never-created card one finite budget on startup, not on every poll.
-          if (initial && !chain.larkMessageId && d.operation === "create" && d.attempts >= MAX_ATTEMPTS)
-            saveDelivery(app, row.id, { ...d, attempts: 0, nextAttemptAt: undefined });
-          const deliveredFinal = d.status === "sent" && d.checkpoint === checkpointOf(latest) && !d.checkpoint.endsWith(":active");
-          // Retry failed handoff bookkeeping even if the final card was delivered.
-          if (deliveredFinal && latest.output.codeResultMessageId) continue;
-          trySettleCodeChain(app, chain.lastCodeRunId!);
-          if (deliveredFinal) continue;
-          startCodeProgress(app, chain);
+          if (step(row, now, initial)) watch.add(row.id);
         } catch (error) {
           console.warn(`[omem] 编码进度链恢复失败 ${row.id}：${error instanceof Error ? error.name : "Error"}`);
         }
       }
-    } catch (error) {
-      console.warn(`[omem] 编码进度恢复扫描失败：${error instanceof Error ? error.name : "Error"}`);
-    }
+    });
   };
   const listener = (e: any) => {
+    if (e.type === "changed" && e.entity === "code-task" && typeof e.id === "string") {
+      // A task changed (the owner decided one, the assistant settled one): its delegation's card may show it.
+      const ask = one<{ ask: string | null }>(app.db, "select json_extract(output,'$.codeChain.askRunId') ask from runs where id = ?", e.id)?.ask;
+      if (ask) dirty.add(ask);
+      return;
+    }
     if (!["run", "run-event"].includes(e.type) || !e.runId) return;
     try {
-      let r = getRun(app, e.runId);
+      // Every event of every run passes here: the kind first, from one indexed row, before loading anything.
+      const head = one<{ kind: string; status: string; codeRunId: string | null }>(app.db, "select kind, status, json_extract(input,'$.codeRunId') codeRunId from runs where id = ?", e.runId);
+      if (!head || (head.kind !== "code" && !(head.kind === "review" && head.codeRunId))) return;
+      mark("事件：编码进度卡片");
       // A review run works on a coding run: the card belongs to that one.
-      if (r.kind === "review" && typeof r.input.codeRunId === "string") {
-        if (["done", "failed", "cancelled"].includes(r.status)) trySettleCodeChain(app, r.input.codeRunId);
-        r = getRun(app, r.input.codeRunId);
-      } else if (r.kind !== "code") return;
-      else if (["done", "failed", "cancelled"].includes(r.status)) trySettleCodeChain(app, r.id);
-      const chain = r.output.codeChain as CodeChain | undefined;
-      if (chain) startCodeProgress(app, chain);
+      const codeRunId = head.kind === "review" ? head.codeRunId! : e.runId;
+      if (TERMINAL.includes(head.status)) trySettleCodeChain(app, codeRunId);
+      const saved = one<{ chain: string | null }>(app.db, "select json_extract(output,'$.codeChain') chain from runs where id = ?", codeRunId)?.chain;
+      if (!saved) return;
+      const chain = JSON.parse(saved) as CodeChain;
+      dirty.add(chain.askRunId);
+      startCodeProgress(app, chain);
     } catch (error) {
       console.warn(`[omem] 编码进度事件处理失败 ${e.runId}：${error instanceof Error ? error.name : "Error"}`);
     }
@@ -353,7 +519,14 @@ export function registerCodeProgress(app: App) {
   recover(true);
   const timer = setInterval(recover, 3000);
   timer.unref();
-  return () => { clearInterval(timer); app.events.off("event", listener); registered.delete(app); };
+  return () => {
+    clearInterval(timer);
+    app.events.off("event", listener);
+    registered.delete(app);
+    touched.delete(app);
+    for (const t of trailers.get(app)?.values() ?? []) clearTimeout(t);
+    trailers.delete(app);
+  };
 }
 
 export { settleCodeChain } from "../agents/code-chain.ts";

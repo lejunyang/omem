@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +16,17 @@ import { fileURLToPath } from "node:url";
  */
 type Known = { alias: string; source: string; files: string[]; kind: string; family: string; derivedFrom?: string; size: string };
 const COMMON = ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "onnx/model_quantized.onnx"];
+/**
+ * onnxruntime threads for a local model when none is set. Its own default is one per physical core, and
+ * each search process (query vectors, passage vectors, rerank) has its own session: on a 64-core machine
+ * that is 32 spinning threads each. Measured with bge-reranker-v2-m3 q8, 20 passages: one at a time,
+ * 32 threads 1.0 s and 33 CPU-seconds, 16 threads 1.0 s and 16; three at once, 32 threads 5.5–11.7 s
+ * each, 16 threads 1.7 s. Half the logical cores, at most 16, is the same as the default up to 32 cores.
+ */
+export function onnxThreads(set = 0) {
+  return set > 0 ? set : Math.max(1, Math.min(16, Math.floor(availableParallelism() / 2)));
+}
+
 /** Hub ids omem can hand to osdk: the same aliases, sources and files as osdk.toml and `omem setup`. */
 export const OSDK_MODELS: Record<string, Known> = {
   "onnx-community/bge-reranker-v2-m3-ONNX": {

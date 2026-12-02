@@ -1049,7 +1049,7 @@ export const configSchema = z.object({
       top: z.number().int().min(5).max(100).default(20),
       /** Tokens of question + passage the model reads; longer passages are cut. */
       maxTokens: z.number().int().min(128).max(1024).default(512),
-      /** onnxruntime threads; 0 = its default (all cores). */
+      /** onnxruntime threads; 0 = half the logical cores, at most 16 (search/local-models.ts onnxThreads). */
       threads: z.number().int().min(0).max(256).default(0),
       /** Past this the hits keep the fused order (the work stops at the next batch). */
       timeoutMs: z.number().int().min(500).max(120_000).default(10_000),

@@ -305,6 +305,8 @@ async function pollPeer(app: App, p: Poll) {
 
 // Claim a bounded due batch before any network I/O. A crashed process loses its lease.
 export async function pollBoardPeers(app: App) {
+  // Checked before taking the write lock: this runs every 2 seconds and is nearly always empty.
+  if (!one(app.db, "select 1 from board_peer_polls where next_at<=? limit 1", now())) return;
   const { PEER_LOST_MS } = await import("../studies/remote.ts");
   const batch = tx(app.db, () => {
     const due = all<Poll>(app.db,"select * from board_peer_polls where next_at<=? order by next_at limit 4",now());

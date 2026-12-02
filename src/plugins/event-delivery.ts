@@ -1,3 +1,4 @@
+import { mark } from "../core/loop-monitor.ts";
 import { DELIVERY_LEASE_MS, DELIVERY_TIMEOUT_MS, retryFailure } from "./delivery-policy.ts";
 import { drainOutlets } from "./notifier.ts";
 import type { App } from "../core/app.ts";
@@ -54,6 +55,7 @@ export function startPluginDelivery(app: App, eventsEnabled = true) {
   const timer = setInterval(async () => {
     if (busy) return;
     busy = true;
+    mark("定时：插件投递");
     try {
       const results = await Promise.allSettled([drainOutlets(app), eventsEnabled && deliverPluginEvents(app)]);
       for (const result of results) if (result.status === "rejected") console.warn("[omem] 插件投递失败", result.reason);

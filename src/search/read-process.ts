@@ -48,8 +48,10 @@ export class ReadProcess {
     const child = fork(fileURLToPath(file), [this.path, String(this.idleMs)], { serialization: "advanced", execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
     this.child = child;
     child.on("error", () => { if (this.child === child) this.active?.reject(new Error("检索进程无法启动")); });
-    child.on("exit", () => {
+    child.on("exit", (code, signal) => {
       if (this.child !== child) return;
+      // Not stopped by us (stop() lets go of the child first) and not its own idle exit: it died.
+      if (code !== 0) readCrashes.push({ at: Date.now(), why: signal ?? `exit ${code}` });
       this.active?.reject(new Error("检索进程已退出"));
       this.child = null;
       this.unlisten?.(); this.unlisten = null;
@@ -110,6 +112,9 @@ export class ReadProcess {
     finally { clearTimeout(timer!); }
   }
 
+  /** The process id while it runs (core/health.ts reads its memory). */
+  get pid() { return this.child?.connected ? this.child.pid ?? null : null; }
+
   stop() {
     this.generation++;
     this.active?.reject(new Error("检索进程已停止"));
@@ -135,6 +140,12 @@ export function readProcess(app: App, lane: Lane = "sql") {
   return reader;
 }
 export function closeReadProcess(app: App) { for (const reader of readers.get(app)?.values() ?? []) reader.stop(); readers.delete(app); }
+/** Search processes that died on their own (a crash, the OOM killer), for core/health.ts; it takes them. */
+export const readCrashes: { at: number; why: string }[] = [];
+/** The search processes running now, by lane. */
+export function readProcessPids(app: App): { lane: string; pid: number }[] {
+  return [...(readers.get(app) ?? [])].flatMap(([lane, reader]) => (reader.pid ? [{ lane, pid: reader.pid }] : []));
+}
 export function readProcessStats(app: App) { return Object.fromEntries([...(readers.get(app) ?? [])].map(([lane, reader]) => [lane, reader.stats])); }
 
 /** Without a grant filter the caller gets all known input spaces, to persist with derived material. */

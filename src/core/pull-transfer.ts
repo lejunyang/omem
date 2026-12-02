@@ -197,12 +197,12 @@ export type SnapshotSelection = PullSelection & { separateFiles?: boolean };
  * archives after `-cf <where>`: that directory, then the library and attachments straight from the
  * data directory. The caller removes `dir`.
  */
-export async function buildSnapshot(app: App, selection?: SnapshotSelection, into = tmpdir()): Promise<{ dir: string; members: string[] }> {
+export async function buildSnapshot(app: App, selection?: SnapshotSelection, into = tmpdir(), signal?: AbortSignal): Promise<{ dir: string; members: string[] }> {
   const dir = mkdtempSync(join(into, "omem-snap-"));
   const parts = selection?.parts ?? [...PULL_PARTS];
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}) })], { stdio: ["ignore", "ignore", "pipe"] });
+      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}) })], { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
       let error = "";
       child.stderr.on("data", (b: Buffer) => { error = (error + b.toString()).slice(-1000); });
       child.on("error", reject);
@@ -214,8 +214,8 @@ export async function buildSnapshot(app: App, selection?: SnapshotSelection, int
 }
 
 /** The snapshot as a tar stream. No selection: everything, attachments included (older pullers). */
-export async function snapshotStream(app: App, selection?: SnapshotSelection): Promise<Readable> {
-  const { dir, members } = await buildSnapshot(app, selection);
+export async function snapshotStream(app: App, selection?: SnapshotSelection, signal?: AbortSignal): Promise<Readable> {
+  const { dir, members } = await buildSnapshot(app, selection, tmpdir(), signal);
   return tarStream(["-cf", "-", ...members], () => rmSync(dir, { recursive: true, force: true }));
 }
 

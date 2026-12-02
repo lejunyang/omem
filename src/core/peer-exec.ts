@@ -13,7 +13,7 @@ import { currentRoleName, REPLAY_AXES, roleNames } from "./config.ts";
 import { desktopControl } from "./tools.ts";
 import { HttpError } from "./util.ts";
 import { memoryHistory, memoryNow } from "./memory-watch.ts";
-import { loopStats } from "./loop-monitor.ts";
+import { loopStats, timed } from "./loop-monitor.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { searchLatency } from "../search/trace.ts";
 import { readProcessStats } from "../search/read-process.ts";
@@ -36,6 +36,17 @@ export const SLOW_TOOL_MS = 30_000;
  * How long agents' tool calls took (the `ms` on completed tool events, acp.ts) in runs of the last
  * `hours`: count, p50, p90, max overall and the slowest tools by p90 (at least 5 calls each).
  */
+/** toolLatency reads a day of tool events (47,000 rows, 0.3 to 1.7 s on the main thread): diag reuses it for a while. */
+const TOOL_LATENCY_REUSE_MS = 10 * 60_000;
+const toolLatencyCache = new WeakMap<App, { at: number; hours: number; value: ReturnType<typeof toolLatency> }>();
+function toolLatencyCached(app: App) {
+  const hit = toolLatencyCache.get(app);
+  if (hit && Date.now() - hit.at < TOOL_LATENCY_REUSE_MS) return { ...hit.value, cachedAt: new Date(hit.at).toISOString() };
+  const value = toolLatency(app);
+  toolLatencyCache.set(app, { at: Date.now(), hours: 24, value });
+  return value;
+}
+
 export function toolLatency(app: App, hours = 24) {
   const since = new Date(Date.now() - hours * 3600_000).toISOString();
   const name = (t: string | null) => (t ?? "?").replace(/^omem_call\s*→\s*/, "").replace(/^omem\s*·\s*/, "").replace(/^Tool:\s*omem\//, "").replace(/^mcp[._]omem[._]/, "").replace(/^mcp__\w+__/, "").split(/[\s(:：]/)[0].slice(0, 60) || "?";
@@ -52,7 +63,11 @@ export function toolLatency(app: App, hours = 24) {
   const all_ = rows.map((r) => r.ms).sort((a, b) => a - b);
   const byTool = new Map<string, number[]>();
   // omem tools show as "omem · <name>" or "mcp__omem__<name>"; others by their title's first words.
-  for (const r of rows) byTool.set(name(r.title), [...(byTool.get(name(r.title)) ?? []), r.ms]);
+  for (const r of rows) {
+    const key = name(r.title);
+    const list = byTool.get(key);
+    if (list) list.push(r.ms); else byTool.set(key, [r.ms]);
+  }
   const slowest = [...byTool]
     .filter(([, xs]) => xs.length >= 5)
     .map(([tool, xs]) => {
@@ -73,25 +88,40 @@ export function toolLatency(app: App, hours = 24) {
   };
 }
 
-/** Health and state in one call. */
+/** What diag says for a part it could not get: the part's name and why, never the whole answer lost. */
+export type Missing = { 没拿到: string };
+const PART_MS = 5000;
+
+/**
+ * One part of diag on its own: a part that throws, or (async) takes longer than `ms`, is "没拿到" with
+ * the reason, and the others still come back. Each is timed by name (core/loop-monitor.ts), so a slow
+ * one is named in the stall log. A synchronous part cannot be cut short; those are kept cheap.
+ */
+async function part<T>(name: string, fn: () => T | Promise<T>, ms = PART_MS): Promise<T | Missing> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const value = timed(`诊断：${name}`, fn);
+    if (!(value instanceof Promise)) return value;
+    return await Promise.race([value, new Promise<Missing>((resolve) => { timer = setTimeout(() => resolve({ 没拿到: `${Math.round(ms / 1000)} 秒内没有结果` }), ms); timer.unref(); })]);
+  } catch (e) {
+    return { 没拿到: (e as Error).message.slice(0, 300) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Health and state in one call. Each part on its own (`part`): what could not be had says so. */
 export async function diag(app: App) {
-  const root = await packageRoot();
+  const root = packageRoot();
   const count = (sql: string) => one<{ n: number }>(app.db, sql)?.n ?? 0;
-  const next = nextRuns(app);
   const kv = (k: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
-  return {
-    node: nodeId(app),
-    version: codeVersion(root),
-    runtime: { node: process.version, platform: `${process.platform}-${process.arch}`, pid: process.pid, uptimeSec: Math.round(process.uptime()), rssMb: Math.round(process.memoryUsage().rss / 1024 / 1024) },
+  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health] = await Promise.all([
+    part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
-    memory: { now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), history: memoryHistory() },
-    searchLatency: searchLatency(app),
+    part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), history: memoryHistory() })),
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
-    eventLoop: loopStats(),
-    now: new Date().toISOString(),
-    home: app.home,
-    baseUrl: app.baseUrl,
-    counts: {
+    part("事件循环", () => loopStats()),
+    part("计数", () => ({
       sources: count("select count(*) n from sources where deleted_at is null"),
       chatMessages: count("select count(*) n from lark_messages"),
       memories: count("select count(*) n from memories where status = 'active'"),
@@ -99,14 +129,14 @@ export async function diag(app: App) {
       items: count("select count(*) n from items where status in ('open','waiting','snoozed')"),
       runsQueued: count("select count(*) n from runs where status = 'queued'"),
       runsRunning: count("select count(*) n from runs where status = 'running'"),
-    },
-    toolLatency: toolLatency(app),
-    schedules: listSchedules(app).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })),
-    recentFailures: all<{ id: string; kind: string; title: string; error: string | null; finished_at: string | null }>(
+    })),
+    part("工具耗时", () => toolLatencyCached(app)),
+    part("定时任务", () => { const next = nextRuns(app); return listSchedules(app).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })); }),
+    part("最近失败", () => all<{ id: string; kind: string; title: string; error: string | null; finished_at: string | null }>(
       app.db,
       "select id, kind, title, error, finished_at from runs where status = 'failed' order by created_at desc limit 10",
-    ),
-    lark: {
+    )),
+    part("飞书", async () => ({
       enabled: app.config.lark.enabled,
       capture: { mode: app.config.lark.capture.mode, policies: app.config.lark.capture.policies, backfill: app.config.lark.capture.backfill },
       chats: count("select count(*) n from lark_cursors where chat_id not like 'thread:%'"),
@@ -115,14 +145,36 @@ export async function diag(app: App) {
       lastHeartbeat: kv("heartbeat_at"),
       // Reaction feedback (lark-feedback.ts): whether the events arrive at all; samples in kv lark_reaction_samples.
       reactions: (await import("../channels/lark-feedback.ts")).reactionEventsQuiet(app),
-    },
-    // Optional local tools; aad is desktop and browser control (skill desktop-control).
-    tools: { aad: desktopControl.status() },
+    })),
     // Members' own AI accounts need bubblewrap on Linux (agents/sandbox.ts); without it they borrow the owner's.
-    agentAccounts: await import("../agents/accounts.ts").then((m) => m.isolationStatus(app)),
-    agents: { default: app.config.agents.default ?? null, roles: app.config.agents.roles, review: app.config.memory.review, compare: app.config.memory.compare },
+    part("成员账号隔离", () => import("../agents/accounts.ts").then((m) => m.isolationStatus(app))),
     // Nightly replay (agents/replay.ts): on or off, the judge, the last night; details with `replays`.
-    replay: await import("../agents/replay.ts").then((m) => { const s = m.replayStatus(app); return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects }; }).catch((e) => ({ error: (e as Error).message })),
+    part("夜间重放", () => import("../agents/replay.ts").then((m) => { const s = m.replayStatus(app); return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects }; })),
+    // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
+    part("服务状态", () => import("./health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
+  ]);
+  return {
+    node: nodeId(app),
+    // Devices compare versions as text (server/http.ts): a version that could not be read is null.
+    version: typeof version === "string" ? version : null,
+    runtime: { node: process.version, platform: `${process.platform}-${process.arch}`, pid: process.pid, uptimeSec: Math.round(process.uptime()), rssMb: Math.round(process.memoryUsage().rss / 1024 / 1024) },
+    memory,
+    searchLatency: searchLatency(app),
+    eventLoop,
+    health,
+    now: new Date().toISOString(),
+    home: app.home,
+    baseUrl: app.baseUrl,
+    counts,
+    toolLatency: tools,
+    schedules,
+    recentFailures,
+    lark,
+    // Optional local tools; aad is desktop and browser control (skill desktop-control).
+    tools: await part("本机工具", () => ({ aad: desktopControl.status() })),
+    agentAccounts: accounts,
+    agents: { default: app.config.agents.default ?? null, roles: app.config.agents.roles, review: app.config.memory.review, compare: app.config.memory.compare },
+    replay,
     peers: listPeers(app).map((p) => ({ id: p.id, url: p.url, via: p.via ?? null })),
   };
 }

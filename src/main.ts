@@ -15,7 +15,7 @@ import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { embedPending, embedPendingMemories } from "./search/embeddings.ts";
 import { readProcess } from "./search/read-process.ts";
 import { startMemoryWatch } from "./core/memory-watch.ts";
-import { startLoopMonitor } from "./core/loop-monitor.ts";
+import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
 import { startServer } from "./server/http.ts";
 import { syncWiki } from "./wiki/store.ts";
 
@@ -236,6 +236,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (opts.background !== false) {
     startMemoryWatch();
     startLoopMonitor();
+    // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
+    void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
     void import("./plugins/links.ts").then((m) => m.watchLinkedPlugins(app));
     restartScheduler(app);
@@ -287,6 +289,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       import("./rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
     }, 60_000).unref();
     setInterval(() => {
+      mark("定时：持续跟进");
       import("./situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
     // Documents rules watch that the bot cannot subscribe to: checked on the rule's schedule instead.
@@ -295,6 +298,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     }, 60_000).unref();
     // The owner's meetings, for meeting rules and 「关注」 (nothing runs while neither wants them).
     setInterval(() => {
+      mark("定时：会议");
       import("./channels/lark-meetings.ts").then((m) => m.tickMeetings(app)).catch((e) => console.warn("[omem] 跟进会议失败：", e.message));
     }, 15_000).unref();
     import("./channels/lark-messages.ts")
