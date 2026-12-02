@@ -47,7 +47,7 @@ import { designBodySchema } from "../designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
 /** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
 const PAGE_MAX_CHARS = 300_000;
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -1356,7 +1356,7 @@ function assistantTaskScope(ctx: ToolContext, agent = "assistant") {
  * handing work on again, and a role's own hand-in tools.
  */
 const LEND_DENIED = new Set([
-  "lark_write", "lark_invite", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
+  "lark_write", "lark_invite", "lark_chat_create", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
   "lark_send", "lark_react", "lark_card", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
   "run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS,
   "stay_quiet", "report_rule_failure", "act_as", ...ROLE_TOOLS,
@@ -4830,6 +4830,68 @@ async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
   if (r.isError) throw new HttpError(403, `${prefix}${r.text}`);
   return `${prefix}${r.text}\n（卡片已发给本人；告诉对方在等本人批准，不用让对方自己去找本人。）`;
 }
+
+def({
+  name: "lark_chat_create",
+  description:
+    "用 omem 的机器人新建一个飞书群，把指定的人（和机器人）拉进来：要拉的人还没有共同的群、或这件事该单开一个群讨论时用；已有合适的群就用 lark_invite 往里拉。" +
+    "群由机器人建，群主是要建群的人（本人或提出的成员），机器人留在群里当管理员，之后可以用 lark_send 在群里发消息、再用 lark_invite 拉人。" +
+    "people 每项是 open_id（ou_…）、邮箱或姓名，重名时会列出候选，用 open_id 或邮箱指明，不要猜；不用写要建群的人自己。bots 同 lark_invite（不用写 self）。" +
+    "要建群的人这一轮亲口要你建的直接建，否则（规则、唤醒、后台）先发卡片给 ta 批准。message 是建好后机器人在群里发的第一条（为什么拉这个群、要大家做什么），建议写上。" +
+    "同一轮重复调用同样的参数不会建第二个群。",
+  write: true,
+  schema: z.object({
+    name: z.string().trim().min(1).max(60).describe("群名，60 字以内"),
+    people: z.array(z.string().trim().min(1)).min(1).max(49),
+    bots: z.array(z.string().trim().min(1)).max(4).optional(),
+    description: z.string().trim().max(100).optional().describe("群描述，100 字以内"),
+    message: z.string().trim().min(1).max(4000).optional().describe("建好后机器人在群里发的第一条（Markdown）"),
+    reason: z.string().trim().min(1).max(300).describe("一句话：为什么建这个群（卡片和审计里看得到）"),
+  }),
+  handler: async (ctx, a) => {
+    // Like the other lark_* tools: omem's own runs (an outside agent over `omem mcp` has no Feishu scope), or the person themself.
+    if (ctx.actor === "agent" && ctx.larkChats === undefined) throw new HttpError(403, "建群只在 omem 自己的运行里可用");
+    if (!ctx.app.config.lark.enabled || !ctx.app.config.lark.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人（lark.appId），没法建群");
+    const requester = ctx.userId ?? OWNER;
+    const bot = ctx.larkBot || "main";
+    const inv = await import("../channels/lark-invite.ts");
+    // People are looked up in the owner's directory, as for lark_invite; the group itself is the bot's.
+    const resolved = await asLarkUser(ctx.app, OWNER, () => inv.resolveNewChat(ctx.app, { name: a.name, description: a.description, people: a.people, bots: a.bots }, requester, bot), ctx.runId);
+    const normalized = {
+      name: resolved.name,
+      ...(resolved.description && { description: resolved.description }),
+      people: resolved.people.map((p) => p.openId),
+      ...(resolved.bots.length && { bots: resolved.bots.map((b) => b.appId) }),
+      ...(a.message && { message: a.message }),
+      reason: a.reason,
+    };
+    if (!ownTurn(ctx)) {
+      const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_chat_create' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
+      if (pending) return `同样的建群请求正在等批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
+      const question = inv.newChatQuestion(resolved, a.reason, a.message);
+      if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "名单太长，审批卡片放不下：减少人数");
+      const r = await held(ctx, "lark_chat_create", normalized, question);
+      if (r.isError) throw new HttpError(403, r.text);
+      return r.text;
+    }
+    // One group per run for the same request: a retried call gets the same group back from Feishu.
+    const uuid = createHash("sha256").update(`${ctx.runId ?? "direct"}:${requester}:${JSON.stringify(normalized)}`).digest("hex").slice(0, 32);
+    const o = await inv.createChatAsBot(ctx.app, resolved, { bot, uuid, runId: ctx.runId, approved: !!ctx.approved, requestedBy: requester });
+    // This run may now post in the group it made (lark_send, lark_card).
+    if (Array.isArray(ctx.larkChats) && !ctx.larkChats.includes(o.chatId)) ctx.larkChats.push(o.chatId);
+    let note = "";
+    if (a.message) {
+      try {
+        const { sendLark } = await import("../channels/lark-send.ts");
+        await sendLark({ chatId: o.chatId, bot }, { markdown: a.message });
+        note = "\n已在群里发了 message。";
+      } catch (e) {
+        note = `\n群建好了，但第一条消息没发出去（${(e as Error).message}）：用 lark_send(chat_id="${o.chatId}") 再发。`;
+      }
+    }
+    return `${inv.describeNewChat(o)}${note}\n（在回复里告诉${requester === OWNER ? "本人" : "对方"}建了什么群、拉了谁。）`;
+  },
+});
 
 def({
   name: "ask_member_progress",
@@ -8852,7 +8914,7 @@ export const LARK_TOOL_IDENTITIES: Readonly<Partial<Record<string, "user" | "bot
   // Posting uses the bot. Resolving a citation may read a missing Feishu message position.
   lark_send: "bot-with-user-read", lark_card: "bot-with-user-read",
   lark_send_file: "bot-with-user-read", lark_react: "bot",
-  lark_chat_history: "bot", meeting_suggest: "bot",
+  lark_chat_history: "bot", meeting_suggest: "bot", lark_chat_create: "bot",
   lark_invite: "owner", reply_to_asker: "owner", update_situation: "owner",
   set_lark_subscription: "owner", set_lark_capture_policy: "owner", set_lark_backfill: "owner",
   propose_knowledge_mapping: "owner", save_rule: "owner",

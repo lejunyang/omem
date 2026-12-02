@@ -164,9 +164,9 @@ modes: [read-only, default, plan]
 读写飞书文档或采集知识库时，先读 `omem_help("lark-docs")` 的「飞书：文档和知识库」。
 
 ## 飞书：盯群和拉人
-<!-- tools: set_chat_watch lark_invite -->
+<!-- tools: set_chat_watch lark_invite lark_chat_create -->
 
-设置关注、调整回复或拉人进群时，先读 `omem_help("lark-capture")` 的「飞书：盯群和拉人」。
+设置关注、调整回复、拉人进群或新建群时，先读 `omem_help("lark-capture")` 的「飞书：盯群和拉人」。
 
 ## Wiki 页面上没查清的点
 <!-- tools: answer_wiki_question -->

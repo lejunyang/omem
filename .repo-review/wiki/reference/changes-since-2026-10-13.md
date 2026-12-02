@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 助手可以新建飞书群拉人，成员也能用（2026-12-03）
+
+- 新工具 `lark_chat_create(name, people, reason, bots?, description?, message?)`（`lark-msg` 分组，`src/channels/lark-invite.ts` 的 `resolveNewChat` / `createChatAsBot`）：用 omem 的机器人建私有群，人在建群那一次调用里带上，群主是提出的人（本人或成员），机器人设为管理员；建好后读成员列表报告谁没进，`message` 由机器人发第一条，新群加进本次运行可发的会话。以前只能用 `lark_invite` 往本人已在的群里拉人。
+- 不用本人身份，所以成员也能用（`src/auth/tools.ts` 能力 `ask.send`）；成员建的群里没有本人。提出的人这一轮亲口要的直接建，规则、唤醒、后台任务里先发卡片给提出的人自己批准（审批卡发到私聊，同 `lark_invite`）。同一轮同样的参数带同一个 `uuid`，重试不会建第二个群。每次写 `audit_events`（`lark.chat-create`）。
+- 机器人权限加 `im:chat:create`（`LARK_BOT_ADDONS`），仍不要成员写权限；已有的应用要在 设置 → 渠道 → 飞书机器人 扫码补权限。不让借出（`LEND_DENIED`）、外部设备不给（`PEER_DENY`），“有人找你”、线的下一步、关注协助、指标代办这些后台场景照 `lark_invite` 一样禁用。
+- 测试：`test/lark-invite.test.ts`。
+
 ## 事项提醒推不推飞书按人设；成员事项也收尾和预查；几人共采的群只整理一遍（2026-12-03）
 
 - 设置 → 通知与打扰 → 事项提醒推到飞书（`notify.itemPush`，`src/core/item-push.ts`，只有本人能改）：本人默认推、成员默认不推、可按人设。不推的照样进网页通知列表和事项时间线，不算未读；临期预查卡只留在网页待处理。

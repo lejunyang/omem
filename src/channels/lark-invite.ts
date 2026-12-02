@@ -13,6 +13,8 @@ import { rememberPerson } from "./lark-people.ts";
  * ask through the same card), except that someone may have the bot add people to the very group they
  * are talking to it in; bots omem can name join directly unless `lark.invite.botApproval`.
  * Rules bring omem's own bot in through `inviteOwnBot`, which uses the same call.
+ * A new group (`lark_chat_create`) is made by omem's bot instead, owned by whoever asked (the owner or a
+ * member): it needs no one's identity but the bot's, so members may ask for one too.
  *
  * Ids are lark-cli's own (user identity): open_ids of people (`ou_…`, the ones capture sees, not the
  * bot app's) and app_ids of bots (`cli_…`).
@@ -361,6 +363,173 @@ export function inviteQuestion(resolved: ResolvedInvite[], reason: string, reque
   const n = resolved.reduce((s, r) => s + r.people.length + r.bots.length, 0);
   const who = requester ? `${requester} 请助手把下面 ${n} 个成员拉进 ${resolved.length} 个群。机器人在群里时由机器人拉，拉不进的用你的身份拉，可以吗？` : `以你的身份把下面 ${n} 个成员拉进 ${resolved.length} 个群？机器人在群里时由机器人拉。`;
   return `${who}\n\n原因：${reason}\n\n${groups.join("\n\n")}\n\n批准后一次全部执行；只想拉其中一部分就拒绝并说明。`;
+}
+
+// ---- a new group, made by omem's bot -------------------------------------------------------
+
+export type NewChatSpec = { name: string; description?: string; people: string[]; bots?: string[] };
+/** A person as one bot knows them: the tenant-wide user_id, and for the main bot its own open_id. */
+type BotIds = { userId?: string; openId?: string };
+export type ResolvedNewChat = { name: string; description: string; people: (Invitee & { ids: BotIds })[]; bots: BotInvitee[]; owner: BotIds & { name: string } };
+export type NewChatOutcome = { chatId: string; name: string; owner: string; added: string[]; failed: string[]; bots: string[] };
+
+function botIdsOf(app: App, bot: string, cliOpenId: string): BotIds {
+  const row = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", cliOpenId);
+  return { ...(row?.user_id && { userId: row.user_id }), ...(bot === "main" && row?.bot_open_id && { openId: row.bot_open_id }) };
+}
+
+/**
+ * Who asked, as `bot` knows them: they own the new group. The owner by the open_id the bot was set up
+ * with, a member by the open_id the main bot saw them under; and the tenant-wide user_id when known.
+ */
+async function requesterIds(app: App, bot: string, userId: string): Promise<BotIds> {
+  const { larkOwnerOpenId, larkClientFor } = await import("./lark-send.ts");
+  const { larkOpenIdOf, findUser } = await import("../core/users.ts");
+  const own = userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? larkOpenIdOf(app, userId) : undefined;
+  const mainOpenId = userId === OWNER ? app.config.lark.ownerOpenId : larkOpenIdOf(app, userId);
+  let uid = mainOpenId ? one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", mainOpenId)?.user_id : null;
+  const email = findUser(app, userId)?.email?.trim().toLowerCase();
+  if (!uid && email) {
+    const { userIdsOf } = await import("./lark-identity.ts");
+    uid = (await userIdsOf(app, larkClientFor(bot), [email]).catch(() => new Map<string, string>())).get(email) ?? null;
+  }
+  return { ...(uid && { userId: uid }), ...(own && { openId: own }) };
+}
+
+/**
+ * Tool arguments → people and bots with names, and who will own the group. Like `resolveInvites`, every
+ * problem is thrown at once. People are looked up in the owner's directory (lark-cli); whoever the bot
+ * has no id for yet is looked up by email with the bot, so nobody turns out missing after the group exists.
+ */
+export async function resolveNewChat(app: App, spec: NewChatSpec, requester: string, bot = "main"): Promise<ResolvedNewChat> {
+  const problems: string[] = [];
+  const { userName } = await import("../core/users.ts");
+  const ownerName = requester === OWNER ? "本人" : userName(app, requester);
+  const owner = await requesterIds(app, bot, requester).catch((): BotIds => ({}));
+  if (!owner.userId && !owner.openId) problems.push(`${ownerName}在 omem 的机器人那边还没有飞书身份（没私聊过机器人，账号也没有查得到的邮箱），定不了群主：先私聊一次 omem 的机器人`);
+  const found: Invitee[] = [];
+  for (const w of spec.people) {
+    try {
+      const p = await resolvePerson(app, w);
+      if (!found.some((x) => x.openId === p.openId)) found.push(p);
+    } catch (e) {
+      problems.push((e as Error).message);
+    }
+  }
+  const seen = knownBots(app);
+  const bots: BotInvitee[] = [];
+  const self = bot === "main" ? app.config.lark.appId : app.config.lark.bots.find((b) => b.id === bot)?.appId;
+  for (const w of spec.bots ?? []) {
+    try {
+      const b = resolveBot(app, w, seen);
+      // The bot making the group is in it already.
+      if (b.appId !== self && !bots.some((x) => x.appId === b.appId)) bots.push(b);
+    } catch (e) {
+      problems.push((e as Error).message);
+    }
+  }
+  if (bots.length > BOTS_PER_CALL - 1) problems.push(`新群里最多再拉 ${BOTS_PER_CALL - 1} 个机器人（omem 的机器人自己占一个）`);
+  // The bot names people by the tenant-wide user_id: by email for whoever it has not seen yet.
+  const noId = found.filter((p) => !botIdsOf(app, bot, p.openId).userId && p.email);
+  if (noId.length) {
+    const { larkClientFor } = await import("./lark-send.ts");
+    const { userIdsOf } = await import("./lark-identity.ts");
+    const ids = await userIdsOf(app, larkClientFor(bot), noId.map((p) => p.email!.trim().toLowerCase())).catch(() => new Map<string, string>());
+    for (const p of noId) {
+      const id = ids.get(p.email!.trim().toLowerCase());
+      if (id) rememberPerson(app, { cliOpenId: p.openId, userId: id, email: p.email, name: p.name });
+    }
+  }
+  const people = found.map((p) => ({ ...p, ids: botIdsOf(app, bot, p.openId) }));
+  for (const p of people)
+    if (!p.ids.userId && !p.ids.openId) problems.push(`${p.name}${p.email ? `（${p.email}）` : ""}：omem 的机器人查不到这个人（通讯录里没有邮箱，或机器人没有 contact:user.id:readonly 权限），拉不进新群`);
+  if (problems.length) throw new HttpError(400, `有 ${problems.length} 处要改，改好后整个重新调用：\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}`);
+  // Whoever asks owns the group already: naming themself again adds nothing.
+  const rest = people.filter((p) => !((p.ids.userId && p.ids.userId === owner.userId) || (p.ids.openId && p.ids.openId === owner.openId)));
+  return { name: spec.name.trim(), description: spec.description?.trim() ?? "", people: rest, bots, owner: { ...owner, name: ownerName } };
+}
+
+/**
+ * Make the group as omem's bot (`bot`) in one call, the people in it from the start: whoever asked owns
+ * it and the bot stays as an administrator (it posts there and can be asked to add people later). The
+ * member list is read back to tell who is in. `uuid` makes a retried call return the same group instead
+ * of a second one (Feishu keeps it 10 hours).
+ */
+export async function createChatAsBot(app: App, r: ResolvedNewChat, opts: { bot?: string | null; uuid: string; runId?: string | null; approved?: boolean; requestedBy: string }): Promise<NewChatOutcome> {
+  const bot = opts.bot || "main";
+  const { larkClientFor } = await import("./lark-send.ts");
+  const client = larkClientFor(bot);
+  // One kind of id per call: the tenant-wide user_id when the owner and everyone have one, else the bot's open_ids.
+  const all = [r.owner, ...r.people.map((p) => p.ids)];
+  const type: "user_id" | "open_id" = all.every((x) => x.userId) ? "user_id" : all.every((x) => x.openId) ? "open_id" : r.owner.userId ? "user_id" : "open_id";
+  const idOf = (x: BotIds) => (type === "user_id" ? x.userId : x.openId);
+  const inCall = r.people.filter((p) => idOf(p.ids));
+  const label = (p: Invitee) => (p.email ? `${p.name}（${p.email}）` : p.name);
+  const auditIt = (target: string, extra: Record<string, unknown>) =>
+    audit(app, OWNER, "lark.chat-create", target, { runId: opts.runId ?? null, approved: !!opts.approved, ...(opts.requestedBy !== OWNER && { requestedBy: opts.requestedBy }), name: r.name, people: r.people.map(({ ids: _ids, ...p }) => p), bots: r.bots, ...extra });
+  let res: { code?: number; msg?: string; data?: { chat_id?: string } };
+  try {
+    res = (await client.im.chat.create({
+      params: { user_id_type: type, set_bot_manager: true, uuid: opts.uuid },
+      data: {
+        name: r.name,
+        ...(r.description && { description: r.description }),
+        owner_id: idOf(r.owner),
+        user_id_list: inCall.map((p) => idOf(p.ids)!),
+        ...(r.bots.length && { bot_id_list: r.bots.map((b) => b.appId) }),
+        chat_mode: "group",
+        chat_type: "private",
+      },
+    } as never)) as typeof res;
+  } catch (e) {
+    res = { code: -1, msg: (e as Error).message };
+  }
+  const chatId = res?.data?.chat_id;
+  if (res?.code || !chatId) {
+    const why = `${res?.code ?? ""} ${res?.msg ?? ""}`.trim();
+    auditIt(r.name, { error: why });
+    const scope = /99991672|99991679|permission|scope|权限/i.test(why) ? "。omem 的机器人缺建群的权限（im:chat:create）：在 omem setup → 渠道 → 飞书 更新机器人的权限，发布新版本后再试" : "";
+    throw new HttpError(502, `建群失败（飞书：${why.slice(0, 200) || "没有返回群 id"}）${scope}`);
+  }
+  // Who is in now (the call itself does not say who it could not add); unreadable: take the call at its word.
+  let members: Set<string> | null = new Set();
+  try {
+    let page: string | undefined;
+    do {
+      const m = (await client.im.chatMembers.get({ path: { chat_id: chatId }, params: { member_id_type: type, page_size: 100, ...(page && { page_token: page }) } } as never)) as { code?: number; data?: { items?: { member_id?: string }[]; has_more?: boolean; page_token?: string } };
+      if (m?.code) throw new Error(String(m.code));
+      for (const it of m?.data?.items ?? []) if (it.member_id) members.add(it.member_id);
+      page = m?.data?.has_more ? m.data.page_token : undefined;
+    } while (page);
+  } catch {
+    members = null;
+  }
+  const isIn = (p: (typeof r.people)[number]) => !!idOf(p.ids) && (!members || members.has(idOf(p.ids)!));
+  const out: NewChatOutcome = {
+    chatId,
+    name: r.name,
+    owner: r.owner.name,
+    added: r.people.filter(isIn).map(label),
+    failed: r.people.filter((p) => !isIn(p)).map(label),
+    bots: r.bots.map((b) => b.name),
+  };
+  (await import("../rules/engine.ts")).forgetChatBots(chatId);
+  auditIt(chatId, { result: { added: out.added, failed: out.failed } });
+  return out;
+}
+
+/** What the requester approves when the call was not their own words this turn. */
+export function newChatQuestion(r: ResolvedNewChat, reason: string, message?: string) {
+  const who = [...r.people.map((p) => `- ${p.name}${p.email ? `（${p.email}）` : ""}`), ...r.bots.map((b) => `- 机器人 ${b.name}`)];
+  return `用 omem 的机器人新建群「${r.name}」，你当群主，拉进下面 ${who.length} 个成员？\n\n原因：${reason}\n\n${who.join("\n")}${message ? `\n\n建好后机器人在群里先说：\n${message}` : ""}\n\n批准后一次全部执行；名单要改就拒绝并说明。`;
+}
+
+export function describeNewChat(o: NewChatOutcome) {
+  const lines = [`已用 omem 的机器人建群「${o.name}」（${o.chatId}），群主是${o.owner}，机器人是管理员`];
+  if (o.added.length) lines.push(`  拉进了：${o.added.join("、")}`);
+  if (o.bots.length) lines.push(`  机器人：${o.bots.join("、")}`);
+  if (o.failed.length) lines.push(`  没拉进（离职、不可见、外部联系人，或机器人只认得 ta 的另一种 id）：${o.failed.join("、")}；要的话用 lark_invite 再拉`);
+  return lines.join("\n");
 }
 
 /**
