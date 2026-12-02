@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { OWNER, userName } from "../core/users.ts";
+import { nameForOthers, OWNER, userName } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler } from "./asks.ts";
 import { signalDecision, waitDecision } from "./command-gate.ts";
@@ -49,10 +49,12 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
     context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt } });
   const pending = waitDecision(ask.id, timeout, signal);
   if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
-    deliverToThread(app, thread.id, "已请本人确认用他的账号执行这一条，等他答复（10 分钟内）。")).catch(() => {});
+    deliverToThread(app, thread.id, `已请${nameForOthers(app, OWNER)}确认用他的账号执行这一条，等他答复（10 分钟内）。`)).catch(() => {});
   const answer = await pending;
   if (!answer) cancelAsk(app, ask.id, "本人没批准");
-  addRunEvent(app, runId, "status", { text: `用本人的${methodName}执行写操作：${answer?.answer ?? "本人 10 分钟内没批准"}`, askId: ask.id, requester });
+  // The requester reads his run's events: the owner goes by name there.
+  const owner = nameForOthers(app, OWNER);
+  addRunEvent(app, runId, "status", { text: `用${owner}的${methodName}执行写操作：${answer?.answer ?? owner + " 10 分钟内没批准"}`, askId: ask.id, requester });
   return !signal.aborted && answer?.choice === 0;
 }
 

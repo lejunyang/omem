@@ -45,3 +45,17 @@ it("lists where the command wrappers are mounted, so a read-only data view can g
     .toEqual(["/data/node_modules/sample", "/data/tools/sample", "/tmp/.omem-programs/node"]);
   expect(mountTargets([])).toEqual([]);
 });
+
+it.skipIf(process.platform === "win32")("also mounts the private /tmp's folder at its own path, where mountinfo names it", () => {
+  const box = { data: "/data", home: "/home/me", state: [], writable: [], hidden: [], runtime: [], secretEnv: [], readOnly: true };
+  const plan = ownMounts(box, "/work", { ro: ["/work"], rw: [] });
+  const pairs = (args: string[]) => args.flatMap((a, i) => a === "--bind" ? [[args[i + 1], args[i + 2]].join(" -> ")] : []);
+  const tmp = "/data/sandbox/tmp/abc/files";
+  const { args } = bwrapArgs({ ...plan, privateTmp: tmp, cwd: "/work", command: "node", args: [] });
+  expect(pairs(args)).toEqual(expect.arrayContaining([`${tmp} -> /tmp`, `${tmp} -> ${tmp}`]));
+  // The alias goes on top of the hidden data folder.
+  expect(args.lastIndexOf(tmp)).toBeGreaterThan(args.indexOf("/data"));
+  const under = bwrapArgs({ ...plan, privateTmp: "/tmp/omem-test/files", cwd: "/work", command: "node", args: [] }).args;
+  expect(pairs(under)).toEqual(expect.arrayContaining(["/tmp/omem-test/files -> /tmp"]));
+  expect(pairs(under)).not.toContain("/tmp/omem-test/files -> /tmp/omem-test/files");
+});

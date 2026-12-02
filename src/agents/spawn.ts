@@ -10,7 +10,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "./own-sandbox.ts";
-import { bwrapArgs, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "./sandbox.ts";
+import { bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "./sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
 
 /**
@@ -111,7 +111,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH);
       if (box.dataView) {
         // A guarded command installed under the data directory is covered by its wrapper: the view needs a mount point there.
-        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands)], plan.links, resources && join(resources.dir, "data-view")); }
+        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...(box.masked ?? []).filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands), ...[privateTmpAlias(plan.privateTmp)].filter(p => p !== undefined)], plan.links, resources && join(resources.dir, "data-view")); }
         catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
       }
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
