@@ -485,7 +485,7 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
       run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, pending) values(?,?,'fallback',?,1)
         on conflict(source_id) do update set pending = 1, decision_hash = null, mode = 'fallback', reason = excluded.reason`, c.id, c.space, `${REJUDGE}：${c.reason}`);
       run(app.db, "delete from archive_recheck where source_id = ?", c.id);
-      queueArchive(app, c.id);
+      queueArchive(app, c.id, { soon: true });
     }
   });
   const queued = chosen.length;

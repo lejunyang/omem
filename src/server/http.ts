@@ -3119,7 +3119,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     for (const id of b.ids) {
       run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,pending) values(?,?,'fallback',?,1) on conflict(source_id) do update set pending=1,decision_hash=null,mode='fallback',reason=excluded.reason", id, b.space, RECHECK);
-      queueArchive(app, id);
+      queueArchive(app, id, { soon: true });
     }
     return { queued: b.ids.length };
   });
