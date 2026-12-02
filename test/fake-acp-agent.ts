@@ -1218,7 +1218,7 @@ ${JSON.stringify({ check, tools })}`);
         const front = frontGate && prompt.includes("# 这次的新消息");
         if (front) {
           const words = prompt.slice(prompt.lastIndexOf("# 这次的新消息"));
-          const script = /@front-(pass|stop|empty|fail|read|work|split|hand|wait)/.exec(words)?.[1];
+          const script = /@front-(pass|stop|empty|fail|read|work|split|hand|wait|login)/.exec(words)?.[1];
           if (script === "fail") throw Error("假前台启动失败");
           // Still thinking until the host closes this session.
           if (script === "wait") { writeFileSync(join(frontGate, "front-wait.ready"), ""); await new Promise(() => {}); }
@@ -1229,9 +1229,9 @@ ${JSON.stringify({ check, tools })}`);
             try {
               const id = /正在处理的(?:对话轮|规则运行)（([^）]+)）/.exec(prompt)?.[1];
               const target = /@target (\w+)/.exec(words)?.[1];
-              const name = { pass: "pass_to_turn", stop: "stop_turn", read: "read_run", work: "work_status", split: "start_separate", hand: "hand_to_assistant" }[script as "pass" | "stop" | "read" | "work" | "split" | "hand"];
+              const name = { pass: "pass_to_turn", stop: "stop_turn", read: "read_run", work: "work_status", split: "start_separate", hand: "hand_to_assistant", login: "use_owner_login" }[script as "pass" | "stop" | "read" | "work" | "split" | "hand" | "login"];
               const args = script === "pass" ? { run_id: target } : script === "stop" ? { reason: "发送人明确要求停止", run_id: target }
-                : script === "split" ? { title: "核对账单" } : script === "hand" ? {} : { run_id: id };
+                : script === "split" ? { title: "核对账单" } : script === "hand" || script === "login" ? {} : { run_id: id };
               const tools = (await client.listTools()).tools.map(t => t.name);
               const call = async () => {
                 const res = await client.callTool({ name, arguments: args });
