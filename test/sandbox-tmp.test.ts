@@ -92,7 +92,7 @@ it.skipIf(process.platform !== "linux")("按最近使用清理过期和超量目
   expect(existsSync(recent)).toBe(false);
 });
 
-it.skipIf(!sandboxSupport().ok)("本人和成员自有账号在真实沙箱里按会话续用，执行器单独挂载 /tmp", async () => {
+it.skipIf(!sandboxSupport().ok)("本人和成员自有账号在真实沙箱里按会话续用，执行器用同一个 /tmp", async () => {
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
   const member = createUser(app, { id: "member", name: "示例成员" }).id;
   ensureAccountHome(app, member);
@@ -107,7 +107,8 @@ it.skipIf(!sandboxSupport().ok)("本人和成员自有账号在真实沙箱里�
     const prep = prepareRun(app, { actor: { role: "assistant" }, userId: user, spaceId: personalSpaceId(user), cwd: account ? "/tmp" : cwd, runId, profile: account ? memberProfile : profile });
     try {
       const executor = toolContextForToken(app, prep.token)!.commandSandbox!;
-      expect(executor.workspace.privateTmp).toBeUndefined();
+      // The protected commands omem runs for it (command-executor.ts) see the same /tmp.
+      expect(executor.workspace.privateTmp).toBe(prep.isolation.box?.plan.privateTmp ?? prep.workspace?.privateTmp);
       const child = launch("/bin/sh", ["-ec", script, "sh", join("/tmp", basename(app.home) + "-marker")], { cwd: prep.cwd, ownSandbox: prep.isolation.box, sandbox: account ? memberProfile.ownAccount : undefined, workspace: prep.workspace });
       let err = "";
       child.stderr.on("data", chunk => err += chunk);

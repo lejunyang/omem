@@ -284,7 +284,13 @@ async function ask() {
     res = await request("/api/command-gate", { command: name, args, cwd: process.cwd(), credentialExecution: true, stream: isolated,
       ...(name === "aad" && process.env.AAD_CDP_PORT && { desktopPort: Number(process.env.AAD_CDP_PORT) }),
       approver: process.env.OMEM_APPROVER, reason: process.env.OMEM_REASON }, credentialRules.get(win ? name.toLowerCase() : name)?.length === 0 ? 5000 : 310_000);
-  } catch (e) { return offline("连不上 omem：" + e.message + "。命令 " + name + " 受命令规则保护，连不上时不执行。"); }
+  } catch (e) {
+    // EPERM / EACCES on connecting: the place the command runs in may not open connections (a backend's own
+    // command sandbox without network), which is not a refusal; the same command with network goes through.
+    const blocked = e.code === "EPERM" || e.code === "EACCES";
+    return offline("连不上 omem：" + e.message + "。命令 " + name + " 受命令规则保护，连不上时不执行。"
+      + (blocked ? "这是运行命令的环境不让联网（多半是命令沙箱），不是没有权限：这条命令要连本机的 omem，按你那边的办法申请联网权限（或在沙箱外运行）后原样重试。" : ""));
+  }
   if (res.status !== 200 || typeof res.value?.decision !== "string") fail("omem 没有放行命令 " + name + "：" + (res.value?.error || "HTTP " + res.status));
   return res.value;
 }

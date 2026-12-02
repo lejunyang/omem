@@ -4298,17 +4298,57 @@ def({
   },
 });
 
+/**
+ * The host file lark_send_file's `path` names, as this run sees it. A run in a sandbox, or one for someone
+ * other than the owner, reaches only what it can see: its work's folders and $OMEM_ARTIFACTS
+ * (artifactRoots), its workspace, its private /tmp (a sandboxed /tmp/... is a folder of this run on the
+ * host, agents/sandbox-tmp.ts) and stored files (/api/files/...) its user may read. Links are resolved
+ * before the check. The owner's own runs outside a sandbox read this machine as before.
+ */
+export async function runSendFile(ctx: ToolContext, path: string): Promise<string> {
+  const box = ctx.commandSandbox;
+  const user = ctx.userId ?? OWNER;
+  if (!box && user === OWNER) return path;
+  const { realpathSync, statSync } = await import("node:fs");
+  const { posix, relative, resolve: resolvePath } = await import("node:path");
+  const { under } = await import("./own-sandbox.ts");
+  const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
+  const places = "本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件，或 /api/files/ 下你能读的文件";
+  const stored = /^\/api\/files\/([a-f0-9]{16}\.[a-z0-9]+)$/.exec(path.trim());
+  if (stored) {
+    const { storedFileReadable } = await import("../auth/stored-files.ts");
+    const { storedName } = await import("../core/stored-files.ts");
+    const actual = (await storedFileReadable(ctx.app, user, stored[1])) ? storedName(ctx.app, stored[1]) : null;
+    if (!actual) throw new HttpError(404, `找不到文件 ${path}`);
+    return join(ctx.app.filesDir, actual);
+  }
+  const tmp = box?.workspace?.privateTmp ?? box?.own?.plan.privateTmp;
+  const roots = [...(ctx.runId ? await artifactRoots(ctx) : []), ...(box?.workspace?.rw ?? []), ...(box?.workspace?.ro ?? [])];
+  const at = (p: string) => roots.filter(root => under(p, root));
+  // A relative path is read against the first folder that has it.
+  const named = isAbsolute(path) ? posix.normalize(path) : roots.map(root => resolvePath(root, path)).find(p => real(p)) ?? "";
+  const inRoots = !!named && at(named).length > 0;
+  const inTmp = !inRoots && !!tmp && !!named && under(named, "/tmp");
+  if (!inRoots && !inTmp) throw new HttpError(403, `${path} 不在这次运行能发的位置：只能发${places}`);
+  const file = real(inTmp ? join(tmp!, relative("/tmp", named)) : named);
+  if (!file || !statSync(file).isFile()) throw new HttpError(400, `找不到文件 ${path}`);
+  const bases = (inTmp ? [tmp!] : at(named)).map(real);
+  if (!bases.some(base => !!base && under(file, base))) throw new HttpError(403, `${path} 是指向这次运行能发的位置以外的链接，不能发：只能发${places}`);
+  return file;
+}
+
 def({
   name: "lark_send_file",
-  description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。路径必须是你能读到的本机文件。",
+  description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。path 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件），也可以是 /api/files/ 下的文件。",
   write: true,
   schema: larkTarget.extend({ path: z.string() }),
   handler: async (ctx, a) => {
     const { uploadLark } = await import("../channels/lark-send.ts");
     await larkGuard(ctx, a);
     if (a.only_to?.length) throw new HttpError(400, "图片和文件不能只给部分人看：先发一张只给他们看的卡片说明，再把文件发给需要的人");
+    const file = await runSendFile(ctx, a.path);
     if (ctx.larkDraft) return larkPost(ctx, a, { text: `（文件 ${a.path}）` });
-    return larkPost(ctx, a, await uploadLark(a.path, ctx.larkBot));
+    return larkPost(ctx, a, await uploadLark(file, ctx.larkBot));
   },
 });
 

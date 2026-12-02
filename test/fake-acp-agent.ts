@@ -217,7 +217,10 @@ new AgentSideConnection(
           await say(JSON.stringify({ continued: prompt }));
           return { stopReason: "end_turn" };
         }
-        const response = await conn.requestPermission({ ...JSON.parse(prompt), sessionId: p.sessionId });
+        // `announce`: report the tool call first, then ask by its id alone, as Codex-based adapters do for a file change.
+        const { announce, ...asked } = JSON.parse(prompt);
+        if (announce) await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", ...announce } });
+        const response = await conn.requestPermission({ ...asked, sessionId: p.sessionId });
         if (process.env.FAKE_ABORT_ON_REJECT && !(response.outcome.outcome === "selected" && response.outcome.optionId !== "no")) return { stopReason: "cancelled" };
         if (process.env.FAKE_EXEC_ACME && response.outcome.outcome === "selected" && response.outcome.optionId === "yes") {
           const output = runAcme();

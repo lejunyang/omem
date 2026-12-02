@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 沙箱与成员运行的权限：执行器共用本轮 /tmp、代跑命令完整输出、成员交付工具、几处误判（2026-12-03）
+
+- 执行器重新和 Agent 共用本轮 /tmp（906bf2acf 起丢了）：受保护命令从 /tmp/<目录> 启动就在那里跑，写出的文件 Agent 读得到；cwd 不在本轮 /tmp 或工作区时退回执行器自己的临时目录并在 stderr 说明（command-executor.ts executorCwd）。
+- 宿主代跑的凭据命令（credential-execution.ts runWith）交回完整输出，每路最多 32 MB（COMMAND_FULL_OUTPUT_LIMIT），超过时丢前面、stderr 写一行 [omem]；发起人自己的登录在本轮执行器里跑（inRunExecutor / collectedExecution），/tmp 和 cwd 与执行器那条路一致；本人兜底和出借仍在一次性目录，stderr 说明要用重定向。
+- 成员可用 lark_write（connector.use，只用他自己的飞书连接，别人的文件由他自己批准）；assistant 后台任务（when: agent）说明里写明做出的文件自己用 lark_send_file 发。
+- lark_send_file 的 path 按“这次运行看得到的文件”解析（tools.ts runSendFile）：沙箱里或成员的运行只能发本轮 /tmp（映射到 privateTmp）、工作区、$OMEM_ARTIFACTS 和能读的 /api/files 文件，先 realpath；本人不在沙箱里的运行照旧。
+- ACP 权限请求只带 id 时，用这个 tool call 先前报过的路径补全再判断（acp-permission.ts withKnownCall），改本轮 /tmp 的请求不再被拒。
+- 垫片连 omem 遇到 EPERM / EACCES 时说明是命令沙箱不让联网，让 Agent 申请联网后重试。
+- 凭据结局识别：退出码非 0、报错 JSON 的错误说明写着 permission denied 等时认成没权限（credential-outcome.ts genericDenial），只读命令用本人的登录兜底。
+- sandbox-home 测试同时覆盖 .git 和 .codex 挂载点。
+
 ## 事项通知只推要你定、要你做的（2026-12-03）
 
 - **现象**：一天 17 条事项通知，没有一条被处理或反馈。整理把群消息转述一遍就推，“截止时间变了”“持续跟进开始了一回”也推；同一件事“有人找你”在处理，巡检又推一张；卡片只有“已处理 / 忽略”，引用是 (1)(2) 和“原话：”。

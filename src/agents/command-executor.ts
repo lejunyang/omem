@@ -7,7 +7,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
 import { toolCommand } from "../core/tools.ts";
 import { audit } from "../auth/permissions.ts";
@@ -177,6 +177,65 @@ function executorMounts(app: App, user: string, scope: CommandSandbox, call: Cal
   return { home, ro, rw, file: executable.path, env, masked, links };
 }
 
+/** The executor's own scratch (its TMPDIR): a private folder below the shared /tmp, hidden from the agent. */
+export const EXECUTOR_SCRATCH = "/tmp/.omem-executor-tmp";
+export const ISOLATED_CWD_NOTICE = "[omem] 这条命令在隔离目录里运行，看不到你所在的目录；要保存输出请用重定向（> 文件），或先 cd 到本轮的 /tmp 或工作区再运行\n";
+
+/**
+ * Where a call runs inside the executor: the agent's directory when the executor shows it too (this
+ * turn's /tmp or a workspace folder, on the same path), otherwise its own scratch. Only a directory that
+ * exists in both counts; the path is interpreted inside the namespace and never adds a mount.
+ */
+export function executorCwd(scope: CommandSandbox, cwd: string): { cwd: string; shared: boolean } {
+  const dir = isAbsolute(cwd) ? posix.normalize(cwd).replace(/(.)\/+$/, "$1") : "";
+  const tmp = scope.workspace.privateTmp;
+  if (dir && [...scope.workspace.rw, ...scope.workspace.ro].some(root => under(dir, root)) && existsSync(dir)) return { cwd: dir, shared: true };
+  if (dir && tmp && under(dir, "/tmp") && !under(dir, EXECUTOR_SCRATCH) && existsSync(join(tmp, relative("/tmp", dir)))) return { cwd: dir, shared: true };
+  return { cwd: EXECUTOR_SCRATCH, shared: false };
+}
+
+type Mounts = ReturnType<typeof executorMounts>;
+
+function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
+  const { app, runId } = ctx;
+  const support = sandboxSupport();
+  if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
+  const { home, ro, rw, file, env, masked, links } = mounts;
+  return launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, (account, own) => {
+    signal.throwIfAborted();
+    check?.();
+    const network = own?.network ?? account?.network;
+    if (network) ro.push(realpathSync(egressRelayPath));
+    const pointers = [...(scope.workspace.pointers ?? [])];
+    if (network && git && user === OWNER && !account) {
+      const proxy = new URL(import.meta.url.endsWith(".ts") ? "./git-ssh-proxy.ts" : "./git-ssh-proxy.js", import.meta.url);
+      pointers.push({ source: realpathSync(fileURLToPath(proxy)), path: "/tmp/.omem-ssh-proxy.mjs" });
+      env.GIT_SSH_COMMAND = "ssh -o 'ProxyCommand=node /tmp/.omem-ssh-proxy.mjs %h %p'";
+    }
+    const { args: argv } = bwrapArgs({ ...scope.workspace, pointers, links, minimalRoot: true, network, privateDirs: [home], hide: [canonical(app.home), EXECUTOR_SCRATCH],
+      masked, ro, rw, cwd: call.cwd, command: file, args: call.args });
+    return withPinnedBinds(argv, undefined, (args, fds) => spawn(support.bwrap!, args,
+      { env, cwd: "/", stdio: ["pipe", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
+  });
+}
+
+/**
+ * A declared command on the requester's own login that omem runs and collects (credential-execution.ts
+ * runWith), in the same executor as the calls it streams: this turn's /tmp, the workspace, the same
+ * working-directory rule. `check` runs right before the process starts.
+ */
+export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => void) {
+  const scope = ctx.commandSandbox;
+  if (!scope) throw new Error("本轮没有命令执行器");
+  const user = ctx.userId ?? OWNER;
+  const place = executorCwd(scope, call.cwd);
+  const run = { ...call, cwd: place.cwd };
+  const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
+  const mounts = executorMounts(ctx.app, user, scope, run, command, git, npm, user === OWNER ? undefined : method);
+  const child = await launchExecutor(ctx, scope, mounts, run, user, git, signal, () => check(place.cwd));
+  return { child, shared: place.shared };
+}
+
 type Pending = { token: string; start(input: IncomingMessage, output: ServerResponse): Promise<void> };
 const pending = new Map<string, Pending>();
 
@@ -234,7 +293,10 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
         registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
         (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
-    const { home, ro, rw, file, env, masked, links } = executorMounts(app, user, scope, call, command, git, npm, asRequester ? entry!.method : undefined);
+    const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(scope, call.cwd);
+    const run = { ...call, cwd: place.cwd };
+    const mounts = executorMounts(app, user, scope, run, command, git, npm, asRequester ? entry!.method : undefined);
+    const { home, ro, rw, file, env, masked, links } = mounts;
     // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -257,21 +319,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         }, input, output, signal);
         return;
       }
-      const child = await launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, (account, own) => {
-        signal.throwIfAborted();
-        const network = own?.network ?? account?.network;
-        if (network) ro.push(realpathSync(egressRelayPath));
-        const pointers = [...(scope.workspace.pointers ?? [])];
-        if (network && git && user === OWNER && !account) {
-          const proxy = new URL(import.meta.url.endsWith(".ts") ? "./git-ssh-proxy.ts" : "./git-ssh-proxy.js", import.meta.url);
-          pointers.push({ source: realpathSync(fileURLToPath(proxy)), path: "/tmp/.omem-ssh-proxy.mjs" });
-          env.GIT_SSH_COMMAND = "ssh -o 'ProxyCommand=node /tmp/.omem-ssh-proxy.mjs %h %p'";
-        }
-        const { args: argv } = bwrapArgs({ ...scope.workspace, pointers, links, minimalRoot: true, network, privateDirs: [home], hide: [canonical(app.home), "/tmp/.omem-executor-tmp"],
-          masked, ro, rw, cwd: call.cwd, command: file, args: call.args });
-        return withPinnedBinds(argv, undefined, (args, fds) => spawn(support.bwrap!, args,
-          { env, cwd: "/", stdio: ["pipe", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
-      });
+      const child = await launchExecutor(ctx, scope, mounts, run, user, git, signal);
       const abort = () => stop(child);
       signal.addEventListener("abort", abort, { once: true });
       try {
@@ -288,6 +336,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
           }
         }
         const [[code]] = await Promise.all([exited, forward(child.stdout, 1), forward(child.stderr, 2)]);
+        if (!place.shared) output.write(JSON.stringify([2, Buffer.from(ISOLATED_CWD_NOTICE).toString("base64")]) + "\n");
         output.end(JSON.stringify([0, code ?? 1]) + "\n");
         if (runId) addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd });
       } finally { abort(); signal.removeEventListener("abort", abort); input.unpipe(child.stdin); }

@@ -2,6 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const COMMAND_TIMEOUT_SEC = 3600;
 export const COMMAND_OUTPUT_LIMIT = 20_000;
+/** What omem hands back of each output stream of a command it ran for an agent (beyond it, the end is kept and the agent is told). */
+export const COMMAND_FULL_OUTPUT_LIMIT = 32 * 1024 * 1024;
 export const now = () => new Date().toISOString();
 
 /** Short sortable id: time prefix + randomness. */

@@ -39,6 +39,8 @@ omem 给一个团队用以后，Agent 跑的命令行工具（公司内部的命
 - **沙箱里的运行**：垫片照常经这一轮的执行器流式执行，执行器以发起人的身份起命令（`executionPermit` 的 `asRequester`）：HOME 是他的账号目录，登录变量取他那份（`credentialMemberEnv`，不取这一轮 AI 账号的），工作区挂载和标准输入与别的命令一样，所以能读补丁文件、从 stdin 收请求体。垫片回报的结果记到他名下（`/api/credentials/outcome` 接受这类运行）。
 - **没隔离的运行**：没有执行器，宿主经 `runWith` 在他的账号沙箱里跑，工作目录是一次性的空目录、没有标准输入，输出交回运行。
 
+宿主代跑（`runWith`）的命令交回完整的 stdout / stderr，每路最多 32 MB（`COMMAND_FULL_OUTPUT_LIMIT`），超过时丢掉前面的部分并在 stderr 末尾写一行 `[omem] 输出超过 32 MB，前面的部分没有保留；把结果写进文件再读`；判断结局（`credentialOutcome`）、运行事件仍只看末尾的 `COMMAND_OUTPUT_LIMIT`。用的是发起人自己的登录、这一轮有执行器沙箱时（`inRunExecutor`），命令在这一轮的执行器里跑（`collectedExecution`）：和 Agent 共用本轮 `/tmp`，cwd 是 Agent 发起命令时的目录（在本轮 `/tmp` 或工作区里时；其余退回执行器自己的临时目录，stderr 加一行 `[omem]` 说明），和执行器那条路一样。用别人的登录（本人兜底、出借）时仍在一次性的空目录里跑，stderr 加一行 `[omem]` 说明看不到本轮 `/tmp`、要保存输出用重定向：别人的登录不在 Agent 能写的目录里跑，免得命令从 cwd 读到 Agent 放的配置文件。
+
 他没有可用登录时，这条命令不执行：只读命令先按出借方式和兜底处理，和他用自己的 AI 时一样；其余情况宿主替他发起登录，对话等他登录完接着做（没有对话的运行只每天提醒一次）。写命令不会自动用本人的登录（他自己的登录跑出“没权限”后可请本人逐条批准，见上）。git、npm / pnpm、gh 这类标准登录和本人登记的受保护命令不在此列，这样的运行里仍然拒绝，说明要他接入自己的 AI 账号。这台机器没有沙箱时他的登录用不上：写命令不执行，只读命令按兜底处理。每次用他的登录执行都写运行事件和审计（执行器是 `command.execute`，`runWith` 是 `credentials.command`，`holder` 都是他）。
 
 成员运行的常驻说明里会写明：这些命令用谁的登录由 omem 决定，直接运行，不要自己换 profile、配置文件或令牌，也不要自己发起登录。
@@ -69,7 +71,7 @@ api.credential({
       readOnly: [{ subcommand: ["db", "query"] }, { subcommand: ["log"] }],   // 算只读的调用（每条命令最多 256 条）：子命令按前缀匹配（["log"] 覆盖 log 下的全部子命令），前面的全局选项和它的值（--site cn）跳过
       readOnlyCall?(call, ctx): boolean,       // 列不完的只读调用（按方法名判断的通用 RPC、一条 SQL、上千个查询子命令）由插件在调用时判定；返回 true 等同命中 readOnly，只用于出借和本人的登录兜底，不参与资源预检；ctx 是本人的（借出去的是本人的登录），不是调用者的；出错、超时（3 秒）或不是 true 都算否
       resource: [{ match: { subcommand: ["db", "query"] }, key: "db:{option.instance}" }], // 这次调用碰的是哪个资源
-      outcomes: {                   // 失败时怎么认原因；按顺序匹配，都不中算普通失败
+      outcomes: {                   // 失败时怎么认原因；按顺序匹配，都不中时：退出码非 0、报错 JSON 的错误说明（error / error.message、带失败标记的 message 等）写着 permission denied、access denied、forbidden、无权限之类的，宿主也认成 denied（不看命令输出的数据，401 / unauthorized 不算），其余算普通失败
         unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" }],
         expired: [{ json: "$.details.status", equals: "refresh_failed" }],
         denied: [{ json: "$.status_code", equals: 403 }, { json: "$.permission_url", present: true }],  // present：字段有非空值就算命中；{ json, contains: "…" }：字符串字段里含这段文字就算（报错文案带变化内容时用）

@@ -45,13 +45,15 @@ it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层
     const { box, note } = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
     expect(box!.workLayer).toBe(realpathSync(cwd));
     expect(note).toContain("工作目录只读：本轮在里面写的东西不落盘");
-    const child = launch("/bin/sh", ["-ec", "mkdir .git; echo changed > note; cat note"], { cwd, ownSandbox: box });
+    // Codex-based backends create both before each command: .git, and .codex for their own state.
+    const child = launch("/bin/sh", ["-ec", "mkdir .git .codex; echo changed > note; cat note"], { cwd, ownSandbox: box });
     let out = "", err = "";
     child.stdout.on("data", d => out += d);
     child.stderr.on("data", d => err += d);
     expect((await once(child, "close"))[0], err).toBe(0);
     expect(out.trim()).toBe("changed");
     expect(existsSync(join(cwd, ".git"))).toBe(false);
+    expect(existsSync(join(cwd, ".codex"))).toBe(false);
     expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
     // A writable workspace is written for real: no layer.
     expect(ownRun(app, profile, cwd, false, undefined, { userId: "owner", restricted: true }).box!.workLayer).toBeUndefined();

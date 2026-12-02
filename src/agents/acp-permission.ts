@@ -35,6 +35,25 @@ function operations(call: ToolCall, cwd: string): Operation[] {
   return [...new Set(targets)].map(path => ({ kind: "file", operation: fileKinds[kind], path }));
 }
 
+/**
+ * A permission request's tool call with what the agent already reported for it. In ACP the request carries a
+ * tool call update, where a field left out is unchanged: Codex-based adapters ask for a file change by its
+ * id and title only ("Editing files"), the paths having come with the earlier tool_call. Without them a change
+ * to the run's own /tmp could not be told from one to the workspace.
+ */
+export function withKnownCall(call: ToolCall, known?: Partial<ToolCall>): ToolCall {
+  if (!known) return call;
+  const given = <T>(value: T | null | undefined) => value != null && !(Array.isArray(value) && !value.length) ? value : undefined;
+  return {
+    ...call,
+    kind: call.kind ?? known.kind,
+    title: call.title ?? known.title,
+    locations: given(call.locations) ?? known.locations,
+    content: given(call.content) ?? known.content,
+    rawInput: given(call.rawInput) ?? known.rawInput,
+  };
+}
+
 export async function acpPermission(request: RequestPermissionRequest, opts: {
   app?: App; token?: string; runId?: string | null; backend: string; cwd: string; writable: boolean; guardedDir?: string;
   /** Folders of the run's own (its private /tmp, its scratch folder) as the agent sees them. */

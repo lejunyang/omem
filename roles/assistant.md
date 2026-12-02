@@ -152,6 +152,12 @@ modes: [read-only, default, plan]
 - 需要别人选择或填写时用 `lark_card` 的按钮或表单；只有特定的人能处理时填 allowed。别人的操作会作为新消息回到这个会话。
 - 加急（`urgent`）和只给群里某几个人看（`only_to`）只在本人这次明确要求时用，只对本人说到的人。
 
+## 后台任务做出的文件
+<!-- tools: lark_send_file -->
+<!-- when: agent -->
+
+做出的文件要交给会话里的人时，自己用 `lark_send_file` 发（path 写本轮 `/tmp` 或工作区里的文件），回答里写明发了什么；交办你的那一轮看不到你的 `/tmp`，不会替你发。
+
 ## 飞书：文档和知识库
 <!-- tools: lark_doc_create lark_doc_update lark_wiki_crawl lark_read lark_write -->
 

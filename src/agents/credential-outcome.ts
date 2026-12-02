@@ -141,7 +141,27 @@ const matches = (json: object, p: CredentialOutcome) => {
   if ("contains" in p) return typeof value === "string" && value.includes(p.contains);
   return "present" in p ? value !== undefined && value !== null && value !== "" : value === p.equals;
 };
-export function classifyFailure(command: CredentialCommand, output: string) {
+/**
+ * A refusal any tool may print in its error JSON, read when the plugin declared nothing that matched: the
+ * error's own message field says "permission denied" or the like (`{"error":{"message":"X API error:
+ * Permission Denied"}}`). Only the fields that name the failure, never data the command printed (log lines
+ * holding those words), and never a missing login (401 / unauthorized goes to the plugin's declarations).
+ */
+const GENERIC_DENIAL = /permission[ _-]?denied|access[ _-]?denied|\bforbidden\b|no[ _-]permission|not[ _-]authori[sz]ed|insufficient[ _-]permission|没有权限|无权限|权限不足|无访问权限|没有访问权限/i;
+const ERROR_TEXT = ["message", "msg", "errmsg", "err_msg", "error_msg", "errorMessage", "error_message"];
+function genericDenial(json: Record<string, unknown>) {
+  const texts: unknown[] = [];
+  const error = json.error ?? json.err;
+  if (typeof error === "string") texts.push(error);
+  else if (error && typeof error === "object") for (const key of ERROR_TEXT) texts.push((error as Record<string, unknown>)[key]);
+  // A top-level message only with a failure beside it: success JSON may carry a message too.
+  const failed = error != null || json.success === false || json.ok === false || /^(error|fail(ed|ure)?)$/i.test(String(json.status ?? ""));
+  if (failed) for (const key of ERROR_TEXT) texts.push(json[key]);
+  return texts.some(t => typeof t === "string" && t.length <= 2000 && GENERIC_DENIAL.test(t));
+}
+
+/** `failed`: the command exited non-zero, so a refusal shaped like any tool's also counts (genericDenial). */
+export function classifyFailure(command: CredentialCommand, output: string, failed = false) {
   let json = parseObject(output);
   if (!json) {
     const lines = output.split("\n").reverse();
@@ -158,6 +178,7 @@ export function classifyFailure(command: CredentialCommand, output: string) {
       return { reason, applyUrl };
     }
   }
+  if (failed && json && genericDenial(json as Record<string, unknown>)) return { reason: "denied" as const, applyUrl: null };
   return { reason: "failed" as const, applyUrl: null };
 }
 
@@ -189,7 +210,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     return {};
   }
-  const result = classifyFailure(command, req.output);
+  const result = classifyFailure(command, req.output, true);
   if (result.reason === "failed") {
     const trouble = undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
