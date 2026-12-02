@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { mediaType, type MediaType } from "./storage-scan.ts";
-import { markStoredFileAdded, takeStoredFileAdded } from "./stored-files.ts";
+import { takeStoredFileAdded } from "./stored-files.ts";
 import { forgetTool, installArgs, installSpec, toolCommand, toolStatus } from "./tools.ts";
 
 /**
@@ -148,14 +148,20 @@ function eligible(name: string, type: MediaKind, mode: CompressOptions["mode"]) 
   return mode === "lossless" ? LOSSLESS[type].test(ext) : !LOSSY_SKIP[type].test(ext);
 }
 
-/** Stored media files that compressing with these settings would try, largest first. */
-export function candidates(app: App, o: Pick<CompressOptions, "types" | "mode" | "quality" | "minBytes" | "retryFailed">, since = 0): Candidate[] {
-  const variants = all<Variant>(app.db, "select original, status, file, mode, quality from file_variants");
-  const outputs = new Set(variants.filter((v) => v.file && v.file !== v.original).map((v) => v.file));
+/**
+ * Stored media files that compressing with these settings would try, largest first. `only`: look at
+ * these names alone (files just stored: never a compressed copy), without reading the folder and
+ * every variant.
+ */
+export function candidates(app: App, o: Pick<CompressOptions, "types" | "mode" | "quality" | "minBytes" | "retryFailed">, since = 0, only?: string[]): Candidate[] {
+  const variants = only
+    ? all<Variant>(app.db, "select original, status, file, mode, quality from file_variants where original in (select value from json_each(?))", JSON.stringify(only))
+    : all<Variant>(app.db, "select original, status, file, mode, quality from file_variants");
+  const outputs = new Set(only ? [] : variants.filter((v) => v.file && v.file !== v.original).map((v) => v.file));
   const tried = new Map(variants.map((v) => [v.original, v]));
   const out: Candidate[] = [];
-  let names: string[] = [];
-  try { names = readdirSync(app.filesDir); } catch { /* no files yet */ }
+  let names: string[] = only ?? [];
+  if (!only) try { names = readdirSync(app.filesDir); } catch { /* no files yet */ }
   for (const name of names) {
     const type = mediaType(name);
     if (!o.types.includes(type as MediaKind) || outputs.has(name) || !eligible(name, type as MediaKind, o.mode)) continue;
@@ -434,8 +440,7 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
     state.finishedAt = new Date().toISOString();
     save(app, state);
     job = null;
-    // What was stored meanwhile is looked at on the next auto tick.
-    markStoredFileAdded();
+    // What was stored meanwhile is looked at on the next auto tick: the names were kept (stored-files.ts).
   };
   const work = async (c: Candidate) => {
     const slot = { ...c, progress: 0 };
@@ -486,10 +491,12 @@ export function tickAutoCompress(app: App) {
     since = Date.now();
     run(app.db, "insert or replace into kv(key, value) values(?, ?)", AUTO_SINCE, String(since));
   }
-  if ((job && !job.finishedAt) || !ffmpegStatus().ffmpeg.installed || !takeStoredFileAdded()) return null;
+  if ((job && !job.finishedAt) || !ffmpegStatus().ffmpeg.installed) return null;
+  const added = takeStoredFileAdded();
+  if (!added) return null;
   const o: CompressOptions = { types: a.types, mode: a.mode, quality: a.quality, maxSide: a.maxSide, minBytes: a.minBytes, deleteOriginals: a.deleteOriginals, limit: 0 };
   cleanPending(app);
-  const list = candidates(app, o, since);
+  const list = candidates(app, o, since, added.all ? undefined : added.names);
   return list.length ? runJob(app, o, list, undefined, true) : null;
 }
 

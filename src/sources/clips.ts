@@ -58,7 +58,7 @@ function storeImage(app: App, buf: Buffer, name: string) {
   mkdirSync(app.filesDir, { recursive: true });
   if (!hasStoredFile(app, name)) {
     writeFileSync(join(app.filesDir, name), buf);
-    markStoredFileAdded();
+    markStoredFileAdded(name);
   }
 }
 

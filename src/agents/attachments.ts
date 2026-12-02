@@ -27,7 +27,7 @@ export function saveAttachment(app: App, buf: Buffer, filename: string, mime = "
   mkdirSync(app.filesDir, { recursive: true });
   if (!hasStoredFile(app, name)) {
     writeFileSync(join(app.filesDir, name), buf);
-    markStoredFileAdded();
+    markStoredFileAdded(name);
   }
   if (userId !== OWNER) run(app.db, "insert or ignore into stored_file_uploads(name,user_id) values(?,?)", name, userId);
   return { name, filename: filename.replace(/[\r\n]/g, " ").slice(0, 200) || name, kind: IMAGE.test(ext) || mime.startsWith("image/") ? "image" : "file", size: buf.length };
