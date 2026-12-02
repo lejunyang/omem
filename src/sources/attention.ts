@@ -191,16 +191,41 @@ export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string
   pending.set(app, set);
   setTimeout(() => {
     pending.delete(app);
-    timed("定时：目录关注程度", () => {
-      for (const s of set) {
+    // One space per turn of the loop: a pass builds the space's whole tree (up to half a second on a
+    // few thousand sources), and nine spaces in a row froze the service for seconds.
+    const queue = [...set];
+    const next = () => {
+      const s = queue.shift();
+      if (s === undefined) return;
+      timed("定时：目录关注程度", () => {
         try {
           applyNodeLevels(app, s);
         } catch (e) {
           console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
         }
-      }
-    });
+      });
+      if (queue.length) setTimeout(next, 200).unref?.();
+    };
+    next();
   }, 3000).unref?.();
+}
+
+const later = new WeakMap<App, NodeJS.Timeout>();
+/** How long a pass that only makes sure (see `scheduleNodeLevelsLater`) may wait. */
+export const LEVELS_LATER_MS = 10 * 60_000;
+/**
+ * Something changed that almost never moves a source (a knowledge-base node nobody has a copy of was
+ * seen for the first time): every space with folder levels is passed over once, later, however many
+ * such changes come in the meantime. A crawl sees thousands of these.
+ */
+export function scheduleNodeLevelsLater(app: App) {
+  if (later.has(app)) return;
+  const t = setTimeout(() => {
+    later.delete(app);
+    scheduleNodeLevels(app);
+  }, LEVELS_LATER_MS);
+  t.unref?.();
+  later.set(app, t);
 }
 
 // ---- selecting many at once --------------------------------------------------------------------
