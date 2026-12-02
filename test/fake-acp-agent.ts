@@ -1206,8 +1206,10 @@ ${JSON.stringify({ check, tools })}`);
         const front = frontGate && prompt.includes("# 这次的新消息");
         if (front) {
           const words = prompt.slice(prompt.lastIndexOf("# 这次的新消息"));
-          const script = /@front-(pass|stop|empty|fail|read|work|split|hand)/.exec(words)?.[1];
+          const script = /@front-(pass|stop|empty|fail|read|work|split|hand|wait)/.exec(words)?.[1];
           if (script === "fail") throw Error("假前台启动失败");
+          // Still thinking until the host closes this session.
+          if (script === "wait") { writeFileSync(join(frontGate, "front-wait.ready"), ""); await new Promise(() => {}); }
           if (script && script !== "empty") {
             const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
             const client = new Client({ name: "fake-front", version: "1" });

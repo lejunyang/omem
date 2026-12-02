@@ -7101,7 +7101,7 @@ def({
         if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null } });
         if (r.status !== "failed" && (alreadyRunning || alreadyTried || (alreadySet && !r.ai))) {
           const selected = [target.id, target.model, target.effort].filter(Boolean).join(" · ");
-          const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${[r.ai.profile, r.ai.model, r.ai.effort].filter(Boolean).join(" · ")}` : "";
+          const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${[r.ai.profile, modelDisplayName(r.ai.model), r.ai.effort].filter(Boolean).join(" · ")}` : "";
           unchanged.push(`${r.id} 的会话已设为 ${selected}，本轮无需重开${actual}`);
           continue;
         }

@@ -254,6 +254,8 @@ describe("front desk during a live ask", async () => {
     }
   });
 
+  const frontReplies = (thread: string) => conversationMessages(app, thread).map(m => ({ text: m.text, ...(m.meta as { front?: boolean; replyTo?: string[] }) }))
+    .filter(m => m.front).map(m => ({ text: m.text, replyTo: m.replyTo ?? [] }));
   function shared(key: string) {
     const space = createSpace(app, { id: `front-${key}`, name: "项目 A" });
     const member = createUser(app, { id: `member-${key}`, name: "小王" });
@@ -264,7 +266,7 @@ describe("front desk during a live ask", async () => {
   }
 
   it("routes another member immediately with a public snapshot and denies foreign run details and stopping", async () => {
-    const { first, byMember, member } = shared("public");
+    const { first, byMember, member, space } = shared("public");
     const work = await first("公开问题 @hold public");
     const id = work.runId!;
     await ready("public");
@@ -283,6 +285,12 @@ describe("front desk during a live ask", async () => {
         for (const allowed of ["公开问题", "已经公开的一步", "1 块（queued 1 块）"]) expect(prompt).toContain(allowed);
         for (const hidden of ["私有计划", "私有工具标题", "私有草稿", "私有任务标题", child.id]) expect(prompt).not.toContain(hidden);
       }
+      expect(prompts().findLast(p => p.includes("小王问进展 @front-read"))).toContain("这轮由别人发起：它的运行记录和会话读不到");
+      // The front model gives nothing (or fails): no stock line, the person waits for the work's own answer.
+      const asked = await byMember("小王再问进展 @front-empty");
+      expect((await waitForRun(app, asked.runId!)).output).toEqual({ silent: true });
+      expect(await answerFromChannel(app, { ...channel("public"), spaceId: space.id, text: "小王又问进展 @front-fail", userId: member.id })).toBeNull();
+      expect(frontReplies(work.thread.id).some(m => /请再问一次/.test(m.text) || m.replyTo.includes(asked.messageId!))).toBe(false);
       const slashStop = await receive(app, { ...channel("public"), text: "/stop", userId: member.id });
       expect(slashStop.reply).toContain("只有这轮的发起人或本人");
       const joined = await first("发起人继续补充");
@@ -290,6 +298,22 @@ describe("front desk during a live ask", async () => {
       expect((await waitForRun(app, joined.runId!)).output.steeredInto).toBe(id);
       expect(getRun(app, id).status).toBe("running");
     } finally { cancelRun(app, child.id); release("public"); await waitForRun(app, id); }
+  });
+
+  it("closes a front that is still thinking when the work ends, without a reply", async () => {
+    const { first, byMember } = shared("over");
+    const work = await first("核对退款 @hold over");
+    await ready("over");
+    const asked = await byMember("小王问进展 @front-wait");
+    try {
+      await ready("front-wait");
+      expect(getRun(app, asked.runId!).status).toBe("running");
+    } finally { release("over"); }
+    expect((await waitForRun(app, work.runId!)).status).toBe("done");
+    const closed = await waitForRun(app, asked.runId!);
+    expect(closed).toMatchObject({ kind: "front", status: "done", output: { silent: true } });
+    expect(runEvents(app, closed.id).some(e => e.type === "status" && String((e.data as { text?: string }).text).includes("原来的工作已经结束"))).toBe(true);
+    expect(frontReplies(work.thread.id).some(m => m.replyTo.includes(asked.messageId!))).toBe(false);
   });
 
   it.each(["follow", "material", "separate"] as const)("uses the turn author's others setting (%s)", async mode => {

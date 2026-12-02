@@ -15,6 +15,7 @@
  * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
  */
 import { kindBrief } from "../plugins/formats.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
@@ -188,7 +189,7 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
     error = "";
     try {
       const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true });
-      ai = [r.ai.profile, r.ai.model].filter(Boolean).join(" · ");
+      ai = [r.ai.profile, modelDisplayName(r.ai.model)].filter(Boolean).join(" · ");
     } catch (e) {
       if (ctx.signal.aborted) throw e;
       error = truncate((e as Error).message, 120);

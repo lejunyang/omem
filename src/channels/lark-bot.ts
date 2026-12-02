@@ -1,3 +1,4 @@
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";
 import { commandNames, parseCommand } from "../agents/commands.ts";
 import { updateThread, type Thread } from "../agents/threads.ts";
@@ -82,7 +83,7 @@ function answerNote(app: App, runId: string | null) {
   const r = getRun(app, runId);
   const provider = r.ai?.profile ?? r.profileId;
   return [`id ${r.id}`, ...(provider ? [
-    provider, r.ai?.model || "默认模型", r.ai?.effort || "默认强度",
+    provider, modelDisplayName(r.ai?.model) || "默认模型", r.ai?.effort || "默认强度",
   ] : [])].join(" · ");
 }
 
