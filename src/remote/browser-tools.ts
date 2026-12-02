@@ -10,6 +10,7 @@ import { replayArguments, replayInputs } from "./browser-replay.ts";
 import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../agents/specs.ts";
 import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
 import { HttpError } from "../core/util.ts";
+import { toolCommand } from "../core/tools.ts";
 export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";
 
 const tabId = z.number().int().nonnegative();
@@ -37,6 +38,13 @@ export async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number
 
 export interface BrowserTarget { browser: BrowserInfo; tabId?: number; url: string; page: URL; deadline: number }
 
+/** 扩展不在线时给 Agent 的说明：装了 aad 就指出另一条路，免得它停下来等本人连扩展。 */
+function offline() {
+  return offlineMessage + (toolCommand("aad")
+    ? "。用不着本人 Chrome 里的标签页和登录时（打开网页查看、截图、操作），读 desktop-control 技能，用 aad 打开 omem 管的浏览器去做，不用等扩展"
+    : "");
+}
+
 /**
  * 工具调用的目标浏览器和标签页：没指定就用问这一轮的那个页面；只有 browser_fetch 允许只给地址。
  * 站点名单之外的标签页一律当成看不见。
@@ -44,11 +52,11 @@ export interface BrowserTarget { browser: BrowserInfo; tabId?: number; url: stri
 export async function browserTarget(ctx: ToolContext, args: { browserId?: string; tabId?: number; url?: string },
   options: { urlOnly?: boolean; extraTabs?: number[]; site?: string; sameUrl?: boolean } = {}): Promise<BrowserTarget | string> {
   const browsers = browserBridge(ctx.app).list();
-  if (!browsers.length) return offlineMessage;
+  if (!browsers.length) return offline();
   const id = args.browserId ?? ctx.browser?.id ?? (browsers.length === 1 ? browsers[0]!.browserId : undefined);
   if (!id) return "请用 browser_tabs 选择在线浏览器，调用时带 browserId";
   const b = browsers.find(item => item.browserId === id);
-  if (!b) return offlineMessage;
+  if (!b) return offline();
   const same = ctx.browser?.id === id ? ctx.browser : undefined;
   const tabId = args.tabId ?? (options.urlOnly && args.url ? undefined : same?.tabId);
   // 默认不沿用提问时记住的地址：页面可能已经跳转，标签页清单里才有现在的地址。
@@ -91,7 +99,7 @@ export const tabsTool = {
   async handler(ctx: ToolContext, a: { browserId?: string }) {
     const id = a.browserId ?? ctx.browser?.id;
     const browsers = browserBridge(ctx.app).list().filter(b => !id || b.browserId === id);
-    if (!browsers.length) return offlineMessage;
+    if (!browsers.length) return offline();
     const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
     const results = await Promise.all(browsers.map(async b => ({ ...b, ...await getTabs(ctx, b, deadline) })));
     return material(ctx, { ok: true, result: { browsers: results } }, deadline);
