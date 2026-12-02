@@ -44,8 +44,9 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
   // 实测 2026-12-03：整理时一起判断归属（classify_source、list_spaces，共同说明“判断材料归哪个空间”和角色的“归属待判断的原件”）之后，
-  // 这里按全部工具量，为 12995 / 12851；一批里没有待判断的原件时这两个工具不给，两节不出现，仍是 11643 / 11499（下面单独量）。
-"ingest": ["ingest", 12995, 12851, 5803, 5750],
+  // 这里按全部工具量；一批里没有待判断的原件时这两个工具不给，两节不出现（下面单独量）。
+  // 同日：画像一节改成照抄任务里的 subject、works_on 带事项、同一方面修订不并排、记错过的别再犯之后再量。
+"ingest": ["ingest", 13040, 12896, 5849, 5796],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
   // 实测 2026-12-03：判断标准移进共同说明（和整理共用一段），角色只写交到这里的是哪几种之后。
@@ -98,7 +99,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-12-02：本人刚在这个会话里说过话（“N 分钟前”）不选 handle、草稿多半没用上的同类不选 handle 之后。
 "mention-triage": ["mention", 3833, 3780, 2818, 2765],
   // 实测 2026-12-02：人物卡以共享画像为准、可用 update_profile 记角色和在做的事之后。
-"work-state": ["work-state", 7145, 7092, 4549, 4496],
+  // 实测 2026-12-03：一个人只有一份画像（卡里的角色迁成共享画像）、本人的共享画像、补缺画像的群，多了 read_profile / read_findings 之后。
+"work-state": ["work-state", 7432, 7379, 4836, 4783],
 "listen-coach": ["listen-coach", 6154, 6206, 3097, 3044],
   // 实测 2026-11-28：夜里复查改成回扫（分件、两种新标注、类型、查数记录），再加分几次做完的事怎么判之后。
 "outcome-reviewer": ["outcome-review", 6063, 6010, 3875, 3822],
@@ -156,7 +158,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
       revokeToolToken(prep.token);
       expect(prep.system).not.toContain("判断材料归哪个空间");
-      checkBudget(prep, 11499 + (transport === "doubao-cli" ? 39 : 0), "ingest");
+      checkBudget(prep, 11544 + (transport === "doubao-cli" ? 39 : 0), "ingest");
       // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
       const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
       revokeToolToken(judging.token);

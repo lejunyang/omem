@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 画像写准：人物画像写得出来，一个人一份，过时的退下来（2026-12-03）
+
+- 整理任务列出这批里的人（`batchPeople`：发言的和被 @ 的，同一个人归并，带写画像用的 `subject` 和 open_id，没画像的也列，不列本人和机器人，最多 8 人），群缺用途或类型时点明，附这个群和这些人以前被记错过的（最多 3 条）。之前只列已有画像的人，聊天行里又不带 open_id，人物画像一条都写不出来。
+- `update_profile` 写入检查：人要是采集到的飞书数据认得的（id、邮箱、通讯录里唯一的名字）；引用至少一行有这个人（他说的、@ 他、点到他名字、和他的私聊、文档里点到他名字），群的事实至少一行是这个群的；同一方面已有一条（群的用途和类型、人的角色、同一话题、同一事项）时不收并排的第二条，报出那条让它修订。`works_on` 可带 `item_id`（本人开着的事项或工作线）。
+- 一个人只有一份画像：没有邮箱时按通讯录那一行的 lark-cli id 认；读的时候把同一个人各个 id 下的事实一起读。
+- 过时：`works_on` 三周、`key_in` / `driver` 一个月没有新引用，或 `works_on` 指向的事项结束，就不再给运行（网页上标过期）。`profile_facts` 加 `item_id` 列。
+- 每晚的近况整理写同一套事实：任务里每人带 `subject`、共享画像和记错过的；卡里以前写的角色、在做的事照原句带原引用迁成共享画像，卡里只留本人私有的部分；记本人自己的 role 和每条线的 works_on（本人的 id 记在 kv `profile_owner_id`）；每晚补最多 6 个最近活跃、缺用途或类型的群。work-state 多了 `read_profile`、`read_findings`。
+- 给读的一方的函数在 `src/sources/people-work.ts`：`personWork`、`peopleOnItem`、`personItems`、`ownerSubject`。
+- 自查：`node scripts/profile-coverage.ts [omem.db]`，只读、只输出数字。
+- 文件：`src/sources/profiles.ts`、`src/sources/ingest-context.ts`、`src/sources/people-work.ts`（新）、`src/sources/profile-coverage.ts`（新）、`scripts/profile-coverage.ts`（新）、`src/agents/work-state-job.ts`、`src/agents/tools.ts`、`src/core/db.ts`、`roles/ingest.md`（第 4 步）、`roles/work-state.md`；测试 `test/profile-quality.test.ts`（新）、`test/ingest-findings-context.test.ts`、`test/source-findings.test.ts`、`test/work-state.test.ts`、`test/prompt-budget.test.ts`、`test/fake-acp-agent.ts`（work-state 模式会迁卡、补群）。
+
 ## 事项收尾并进事项跟进；所有运行用同一份“涉及的群和人”；巡检只读新行（2026-12-03）
 
 - 内置角色 `item-keeper` 并进 `item-follow`（`roles/item-follow.md`），runs.kind 不变：`item-follow` 运行只带“有新动静”一节和 `note_item_change`，`item-settle` 运行只带“收尾”“到期前看一眼”和 `settle_items`（`src/items/item-role.ts`）。旧名的配置（`agents.roles` / `roleModels` / `roleGroups`、操作规则的角色范围）加载时搬到新名，库里的旧 overlay 并进新角色，本人改过的旧副本移到 `_roles/.retired/`（`builtin-roles.ts` `retireRoles`）；按旧名找角色、按 `role:item-follow` 筛运行都兼容。Agent 页少一行。

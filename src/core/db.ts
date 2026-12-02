@@ -2914,6 +2914,9 @@ export const migrations: readonly string[] = [
      primary key (chat_id, message_id)
    );
    create index chat_reads_run on chat_reads(run_id);`,
+  // What a person works on points at the item or work line it is (sources/profiles.ts): over once that item is.
+  `alter table profile_facts add column item_id text;
+   create index profile_facts_item on profile_facts(item_id) where item_id is not null;`,
 ];
 
 export type Db = DatabaseSync;

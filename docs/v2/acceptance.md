@@ -4538,3 +4538,16 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | ctx-04 | 成员小林的运行、访客的运行读同一个群 | 小林看到群画像和自己可见的共享画像，看不到本人的人物卡、线和事项；访客看不到个人空间里的任何画像；没有画像的群和人不出空标题 | `test/run-context.test.ts` |
 | ctx-05 | 一个上千行的群上次巡检后来了几条，整理读过其中一部分 | 巡检任务写着新内容在哪几行、整理读过哪几行，附整理结果；巡检的 `source-read` 不从第 1 行读 | `test/run-context.test.ts`（任务文字）；读的范围要看线上运行 |
 | ctx-06 | 有人在群里 @ 本人，分诊后交给助手处理 | 分诊材料和处理任务都有“这个群和发消息的人”，处理任务里不重复 | `test/lark-mentions.test.ts` |
+
+## 画像写准（2026-12-03，docs/v2/source-findings.md）
+
+| 编号 | 操作 | 预期 | 自动化 |
+|---|---|---|---|
+| pf-01 | 没有任何画像的群来一批消息 | 整理任务的“群的背景”里写着这个群还没有用途和类型；“这批里的人”列出每个发言人和被 @ 的人，带 `person:<邮箱或 id>` 和 open_id，没有画像的写“还没有画像”，不列本人和机器人 | `test/ingest-findings-context.test.ts` |
+| pf-02 | `update_profile` 写一个编出来的 id 或通讯录里没有的邮箱；引用的行里没有这个人；群的事实引用别的群；已有角色时再写一条不同的角色 | 前三种被拒；第四种被拒并报出旧事实的 id，带 `revises` 修订可以 | `test/profile-quality.test.ts` |
+| pf-03 | 同一个人先后以 lark-cli 的 id 和机器人看到的 id 出现；通讯录后来补上邮箱 | 写进同一份画像；之前记在 id 下的事实按邮箱读得到 | `test/profile-quality.test.ts` |
+| pf-04 | 成员小林读不到本人和小王的私聊，画像里有一条引用那个私聊的事实 | 小林的运行和网页上都看不到这条 | `test/profile-quality.test.ts` |
+| pf-05 | 给小王记一条带事项的 `works_on`，之后把事项完成；再给已结束的事项挂 `works_on` | 完成后这条不再出现在运行拿到的画像里，`personWork(includePast)` 标为过去；后者被拒 | `test/profile-quality.test.ts` |
+| pf-06 | 小李的人物卡里写着角色，轮到近况整理 | 角色带原引用迁成共享画像，卡正文不再有那句；分诊材料里角色只出现一次；缺画像的群补上用途 | `test/work-state.test.ts` |
+| pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/ingest-findings-context.test.ts` |
+| pf-08 | `node scripts/profile-coverage.ts` | 只读跑完，只输出数字 | 手动 |

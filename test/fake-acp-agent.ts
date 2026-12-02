@@ -957,12 +957,30 @@ ${JSON.stringify({ check, tools })}`);
             body: `## 摘要\n\n- 退款改造：接口联调中，下一步对账${chat ? `（[群](src:${chat})）` : ""}\n\n## 在推进的事\n\n### 退款改造\n\n- 目标：上线部分退款\n\n## 本人补充\n\n（整理时写的，应被替换）`,
           });
           const cards = [];
-          for (const m of prompt.matchAll(/→ (people\/\S+?)（/g)) {
+          const moved: string[] = [];
+          for (const m of prompt.matchAll(/→ (people\/\S+?)（(已有|新建)[^\n]*（subject (person:[^）\s]+)）/g)) {
             const ref = /src:[A-Za-z0-9_-]+#L\d+/.exec(prompt.slice(m.index))?.[0];
+            // A card that still says his role (the old way): the role goes to the shared profile with the card's citation, and leaves the card.
+            const old = m[2] === "已有" ? text(await call("read_page", { space: "personal", page: m[1] })) : "";
+            const said = /## 团队和角色\n\n(.+?)（\[消息\]\((src:[A-Za-z0-9_-]+#L\d+(?:-L\d+)?)\)）/.exec(old);
+            if (said) {
+              const r = await call("update_profile", { subject: m[3], aspect: "role", text: said[1], refs: [said[2]] });
+              moved.push(r.isError ? text(r) : m[3]);
+              if (!r.isError) {
+                await call("write_page", { space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: "## 通常找本人要什么\n\n确认退款字段的口径" });
+                cards.push(m[1]);
+                continue;
+              }
+            }
             const r = await call("write_page", { space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: `## 团队和角色\n\n项目 A 后端${ref ? `（[消息](${ref})）` : ""}` });
             cards.push(r.isError ? text(r) : m[1]);
           }
-          await say(`近况已更新 ${JSON.stringify({ state: state.isError ? text(state) : "ok", cards, hasOwner: prompt.includes("## 本人补充（本人手写") })}`);
+          const filled: string[] = [];
+          for (const c of (prompt.split("\n# 缺画像的群")[1] ?? "").split("\n# ")[0].matchAll(/chat:(oc_\w+)[^\n]*\n\s+- \[\w+\] [^\n]*?(src:[A-Za-z0-9_-]+#L\d+(?:-L\d+)?)/g)) {
+            const r = await call("update_profile", { subject: `chat:${c[1]}`, aspect: "purpose", text: "项目 A 的讨论群", refs: [c[2]] });
+            filled.push(r.isError ? text(r) : c[1]);
+          }
+          await say(`近况已更新 ${JSON.stringify({ state: state.isError ? text(state) : "ok", cards, moved, filled, hasOwner: prompt.includes("## 本人补充（本人手写"), ownerProfile: /# 本人的共享画像（subject person:\S+）/.test(prompt) })}`);
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }
