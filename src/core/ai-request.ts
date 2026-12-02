@@ -6,9 +6,12 @@ import { inlineImages } from "./image-tokens.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
-type Result = { response: Response; errorText?: string; settle?: Settle; minuteRetriesExhausted?: boolean };
+type Result = { response: Response; errorText?: string; settle?: Settle; minuteRetriesExhausted?: boolean; oversized?: { tokens: number; tpm: number } };
 const MINUTE_RETRIES = 3;
 export const MINUTE_LIMIT_EXHAUSTED = "按 API key 的分钟限额等了 3 轮，上游仍然拒绝。请核对 RPM / TPM 设置和同一账号的其他流量。";
+/** One request larger than the model's whole minute allowance: no wait lets it through. */
+export const oversizedText = (model: string, o: { tokens: number; tpm: number }) =>
+  `这一次请求约 ${Math.round(o.tokens / 1000)}K tokens，超过 ${model} 每分钟 ${Math.round(o.tpm / 1000)}K tokens 的上限，等多久都发不出去：换每分钟上限更大的模型，或换新会话让上下文变小。`;
 
 /** Admit every upstream attempt, including retries, through the same key/model queue. */
 export async function requestWithAiLimit(
@@ -31,6 +34,12 @@ export async function requestWithAiLimit(
     const errorText = await response.text().catch(() => "");
     wait.signal.throwIfAborted();
     if (!isMinuteRateLimit(classifyError(provider.kind, response.status, errorText))) return { response, errorText };
+    // Larger than the whole minute: waiting for the window to clear cannot help.
+    const tpm = queue.limits.tpm;
+    if (tpm && tokens > tpm) {
+      settle(0);
+      return { response, errorText, oversized: { tokens, tpm } };
+    }
     if (retry === MINUTE_RETRIES) {
       settle(0);
       return { response, errorText, minuteRetriesExhausted: true };

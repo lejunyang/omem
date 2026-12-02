@@ -29,10 +29,10 @@ function save() {
 <template>
   <div class="card pad stack">
     <div class="section-title">并行</div>
-    <HelpText>后台任务（整理、Wiki、评审、存量整理的每一批）和对话各有总数；每个模型另有上限，满了的任务换到这个角色配置过的其他模型和兜底，都满了就排队。对话不排队，但算在模型的占用里。各后端自己的上限在上面各后端的“用量”里。</HelpText>
+    <HelpText>后台任务（整理、Wiki、评审、存量整理的每一批）有总数；对话按人算，每个人各有这么多个，一个人的长对话不占别人的位置，所有人合起来最多三个人的量。每个模型另有上限，满了的任务换到这个角色配置过的其他模型和兜底，都满了就排队。各后端自己的上限在上面各后端的“用量”里。</HelpText>
     <div class="grid">
       <label class="field"><span>后台任务同时最多（1–32）</span><input v-model.number="draft.concurrency" class="input" type="number" inputmode="numeric" min="1" max="32" /></label>
-      <label class="field"><span>对话同时最多（1–16）</span><input v-model.number="draft.interactiveConcurrency" class="input" type="number" inputmode="numeric" min="1" max="16" /></label>
+      <label class="field"><span>每人的对话同时最多（1–16）</span><input v-model.number="draft.interactiveConcurrency" class="input" type="number" inputmode="numeric" min="1" max="16" /></label>
       <label class="field"><span>每个模型默认最多（1–32）</span><input v-model.number="draft.perModel" class="input" type="number" inputmode="numeric" min="1" max="32" /></label>
     </div>
     <div class="section-title">额度快用完时（默认）</div>

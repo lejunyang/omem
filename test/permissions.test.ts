@@ -386,6 +386,10 @@ describe("roles and permissions", async () => {
     const names = new Set(["search", "read_item", "list_items", "upsert_item", "remember", "write_page", "delegate_code", "lark_send", "lark_write"]);
     trimTools(app, id, names);
     expect([...names]).toEqual(["search", "read_item", "list_items"]);
+    // In their own Feishu turn the bot reads that chat and sends a file into it (the handlers keep it to that chat).
+    const chatTools = new Set(["lark_chat_history", "lark_message_file", "lark_send_file", "lark_send", "lark_card"]);
+    trimTools(app, id, chatTools);
+    expect([...chatTools]).toEqual(["lark_chat_history", "lark_message_file", "lark_send_file"]);
     const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "team", spaces: ["team"], tools: names, actor: "agent", userId: id }))!;
     expect((await callTool(ctx, "list_items", {})).isError).toBe(false);
     expect((await callTool(ctx, "remember", {})).isError).toBe(true);
