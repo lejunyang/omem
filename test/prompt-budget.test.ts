@@ -88,7 +88,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "req-splitter": ["req-split", 6056, 6003, 3482, 3429],
 "business-analyst": ["code", 5394, 5341, 2820, 2767],
 "designer": ["design", 5943, 5890, 3253, 3200],
-"mention-triage": ["mention", 3722, 3669, 2707, 2654],
+  // 实测 2026-12-02：本人刚在这个会话里说过话（“N 分钟前”）不选 handle、草稿多半没用上的同类不选 handle 之后。
+"mention-triage": ["mention", 3833, 3780, 2818, 2765],
   // 实测 2026-12-02：人物卡以共享画像为准、可用 update_profile 记角色和在做的事之后。
 "work-state": ["work-state", 7145, 7092, 4549, 4496],
 "listen-coach": ["listen-coach", 6154, 6206, 3097, 3044],
@@ -96,7 +97,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "outcome-reviewer": ["outcome-review", 6063, 6010, 3875, 3822],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
-"first-look": ["first-look", 5361, 5308, 2787, 2734],
+  // 实测 2026-12-02：answered 的 text 怎么写（短、不带内部编号、不替本人做主）之后。
+"first-look": ["first-look", 5512, 5459, 2916, 2863],
 };
 
 function checkBudget(prep: PreparedRun, measuredSize: number, role: RoleName) {

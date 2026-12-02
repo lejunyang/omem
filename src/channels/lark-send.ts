@@ -88,7 +88,8 @@ export type CardBlock =
   | { markdown: string }
   | { fields: { label: string; value: string }[] }
   | { buttons: CardButton[] }
-  | { form: { name?: string; fields: CardField[]; submit?: string; cancel?: string } }
+  /** `also`: more submit buttons after the main one; the callback's `action.name` says which was clicked. */
+  | { form: { name?: string; fields: CardField[]; submit?: string; cancel?: string; also?: { text: string; name: string }[] } }
   | { image: string; alt?: string }
   | { note: string }
   | { hr: true }
@@ -285,6 +286,7 @@ export function buildCard(spec: CardSpec): Record<string, unknown> {
             margin: "12px 0px 0px 0px",
             columns: [
               { tag: "column", width: "auto", elements: [{ ...button({ text: f.submit ?? "提交", style: "primary" }, n++, true), name: "submit" }] },
+              ...(f.also ?? []).map((b) => ({ tag: "column", width: "auto", elements: [{ ...button({ text: b.text }, n++, true), name: b.name }] })),
               ...(f.cancel ? [{ tag: "column", width: "auto", elements: [{ ...button({ text: f.cancel }, n++, true), form_action_type: "reset", name: "reset" }] }] : []),
             ],
           },
@@ -709,7 +711,7 @@ export type Interaction = {
   chatId: string | null;
   conversationId: string | null;
   runId: string | null;
-  purpose: "supervisor" | "agent" | "draft" | "model" | "ask" | "guest-approval" | "meeting-join" | "rule-script" | "command-gate" | "mention-reply" | "meeting-answer" | "watch-brief" | "watch-draft" | "watch-promote" | "listen-meeting" | "probe-proposal" | "first-look";
+  purpose: "supervisor" | "agent" | "draft" | "model" | "ask" | "guest-approval" | "meeting-join" | "rule-script" | "command-gate" | "mention-reply" | "meeting-answer" | "watch-brief" | "watch-draft" | "watch-promote" | "listen-meeting" | "probe-proposal" | "first-look" | "mention-reply-rest";
   allowed: string[];
   payload: Record<string, unknown>;
   status: "open" | "done" | "expired";

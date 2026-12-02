@@ -11,8 +11,8 @@ import { listNotifications, notify, setNotificationCard } from "../src/core/noti
 import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
 import { listIgnoreRules } from "../src/core/notify-lessons.ts";
 import { mentionChannel, type MentionMessage } from "../src/mentions/channel.ts";
-import { noteAsk, noteDecision, noteDraft, noteHandling } from "../src/mentions/reply-learn.ts";
-import { draftStreak, suggestReplyPromotion } from "../src/mentions/reply-ladder.ts";
+import { noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered } from "../src/mentions/reply-learn.ts";
+import { afterRefusal, draftStreak, endReplyRest, refusalStreak, REST_AFTER, REST_DAYS, replyRest, replyRests, suggestReplyPromotion } from "../src/mentions/reply-ladder.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/oneshot.ts", async (original) => ({ ...await original<typeof import("../src/agents/oneshot.ts")>(), askModel: vi.fn() }));
@@ -134,4 +134,69 @@ it("treats a disliked reminder as before when the reply was the owner's own clic
   await handleNegativeNotification(app, n.id);
   expect(mode("p2p")).toBe("auto");
   expect(listIgnoreRules(app)).toHaveLength(1);
+});
+
+/** A draft for this kind of chat turned down: on its card with a reason, or answered by the owner before it reached them. */
+function refused(kind: "p2p" | "group", how: "no-need" | "self" | "wrong" | "preempted", minutesAgo: number) {
+  const n = ++seq;
+  const chat = kind === "p2p" ? { chatId: "oc_wang", chatName: "小王", chatKind: kind, topicId: null } : { chatId: "oc_a", chatName: "项目 A 群", chatKind: kind, topicId: null };
+  noteAsk(app, `m${n}`, mentionChannel("lark"), chat, [msg(`om_${n}`, "灰度什么时候开始？")]);
+  noteHandling(app, `m${n}`, `h${n}`, "问灰度时间");
+  noteDraft(app, `h${n}`, "12-08 开始，先 5%");
+  if (how === "preempted") noteOwnerAnswered(app, `h${n}`, { text: "下周", atMs: Date.now() }, true);
+  else noteDecision(app, `h${n}`, "dropped", null, how, how === "wrong" ? "日期查错了" : null);
+  run(app.db, "update reply_samples set decided_at = ? where handle_run = ?", new Date(Date.now() - minutesAgo * 60_000).toISOString(), `h${n}`);
+}
+
+it("rests drafts for a kind of chat after five in a row answered by the owner or not needed; 结论不对 or a sent one breaks the count", () => {
+  app.config.mentions.reply.lark.group = "draft";
+  refused("group", "self", 90);
+  refused("group", "preempted", 80);
+  drafted("group", "sent", 70);
+  refused("group", "no-need", 60);
+  refused("group", "preempted", 50);
+  // Another kind of chat counts apart.
+  refused("p2p", "self", 45);
+  refused("group", "wrong", 40);
+  expect(refusalStreak(app, "lark", "group")).toBe(0);
+  refused("group", "self", 30);
+  refused("group", "preempted", 20);
+  expect(refusalStreak(app, "lark", "group")).toBe(2);
+  // What the card says: how far from resting.
+  expect(afterRefusal(app, "lark", "group")).toMatchObject({ rested: null, left: REST_AFTER - 2 });
+  expect(afterRefusal(app, "lark", "group").line).toContain("已经连续 2 次没用上，再有 3 次就先停 7 天不拟");
+  refused("group", "no-need", 15);
+  refused("group", "self", 10);
+  refused("group", "preempted", 5);
+  const r = afterRefusal(app, "lark", "group");
+  expect(r.rested).toBeTruthy();
+  expect(r.line).toContain(`${REST_DAYS} 天内群里找你的消息不再拟回复，只提醒你`);
+  expect(replyRest(app, "lark", "group")).toMatchObject({ why: expect.stringContaining("最近 5 条") });
+  expect(replyRests(app)).toHaveProperty("group");
+  expect(replyRests(app)).not.toHaveProperty("p2p");
+  expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest'")).toBeTruthy();
+  // Said once: the next refusal only says it already rests.
+  expect(afterRefusal(app, "lark", "group")).toMatchObject({ rested: null });
+  expect(afterRefusal(app, "lark", "group").line).toContain("已经先不拟回复了");
+  // Only on drafts: off or auto do not rest.
+  expect(afterRefusal(app, "lark", "p2p")).toMatchObject({ line: "", rested: null });
+});
+
+it("a rest ends by itself after its days, or at once on 还是继续拟; either way the count starts again", () => {
+  app.config.mentions.reply.lark.group = "draft";
+  for (let i = 0; i < 5; i++) refused("group", "self", 50 - i);
+  expect(afterRefusal(app, "lark", "group").rested).toBeTruthy();
+  expect(endReplyRest(app, "lark", "group")).toBe(true);
+  expect(replyRest(app, "lark", "group")).toBeNull();
+  expect(refusalStreak(app, "lark", "group")).toBe(0);
+  expect(endReplyRest(app, "lark", "group")).toBe(false);
+  expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
+  // Past its days: gone, and only refusals after its end count.
+  // (Turned down after 还是继续拟: a moment later.)
+  for (let i = 0; i < 5; i++) refused("group", "self", -(i + 1) / 60);
+  expect(afterRefusal(app, "lark", "group").rested).toBeTruthy();
+  const until = new Date(Date.now() - 60_000).toISOString();
+  run(app.db, "update kv set value = json_set(value, '$.until', ?) where key = 'reply_rest:lark:group'", until);
+  expect(replyRest(app, "lark", "group")).toBeNull();
+  expect(one<{ value: string }>(app.db, "select value from kv where key = 'reply_streak_reset:lark:group'")?.value).toBe(until);
 });

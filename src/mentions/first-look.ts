@@ -9,7 +9,8 @@ import { probesText, type ProbeResult } from "../rules/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
-import { noteHandling as noteSample } from "./reply-learn.ts";
+import { afterPreempted } from "./reply-ladder.ts";
+import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered } from "./reply-learn.ts";
 import { localTime, type Triage } from "./triage.ts";
 
 /**
@@ -108,7 +109,15 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     return { to: "none", why: ["答不完：交给处理者接着查，查完再提醒"], deep: { runId: h.id, detail: `交给${handlerName(ml.triage)}接着查（${h.id}）` } };
   }
   // answered / owner: the reminder; an answer with the reply drafted under it, a decision with its choices as buttons.
-  const draft = o.outcome === "answered" && m.reply !== "off" ? o.text.trim() : "";
+  // The owner answered there themselves while it looked: no draft to click, and the answer is not a ping (the day's summary).
+  const self = o.outcome === "answered" ? ownerAnswered(app, m) : null;
+  const proposed = o.outcome === "answered" && m.reply !== "off" ? o.text.trim() : "";
+  // The sample keeps what was drafted (reply-learn.ts), whatever becomes of it.
+  if (proposed) noteDraft(app, r.id, proposed);
+  if (self && proposed) noteOwnerAnswered(app, r.id, self, true);
+  const rested = self && proposed ? afterPreempted(app, m.channel, m.chatKind) : "";
+  if (self) for (const x of messages) noteYield(app, { event: x.id, actor: "mention", to: "本人", reason: "本人已经自己回复", runId: r.id });
+  const draft = self ? "" : proposed;
   const lines = o.text.trim().split("\n");
   const question = pointText(lines[0], 120);
   const options = o.outcome === "owner" ? (o.options ?? []).filter((x) => x.label?.trim()) : [];
@@ -117,9 +126,10 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   const body = [
     messages.map((x) => `**${x.sender}**（${localTime(app, Date.parse(x.at))}）：${truncate(x.text.replace(/\s+/g, " "), 200)}`).join("\n"),
     // With buttons the choices are on the card: only the question is said here (decide.ts adds what each choice sets off).
-    o.outcome === "owner" ? `**要你定**：${decide ? question : ownerText(app, o.text)}` : draft ? "" : `**可以这样回**：\n${o.text}`,
+    o.outcome === "owner" ? `**要你定**：${decide ? question : ownerText(app, o.text)}` : draft ? "" : self ? `**你已经自己回了**：${truncate(self.text.replace(/\s+/g, " "), 80)}\n\n**帮你回复查到的**：${o.text}` : `**可以这样回**：\n${o.text}`,
     // The grounds as the look wrote them (a short account, citations where they belong): not cut into a list.
     o.evidence ? truncate(ownerText(app, o.evidence), 1500) : "",
+    rested ? `（${rested}。）` : "",
   ].filter(Boolean).join("\n\n");
   let ask: { id: string } | null = null;
   try {
@@ -130,7 +140,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
       sourceRefs: m.refs,
       runId: r.id,
       link: ask ? `#/ui/${ask.id}` : `#/runs/${r.id}`,
-      urgency: m.urgency,
+      urgency: self && !decide && m.urgency !== "urgent" ? (app.config.notify.laterTimes.length ? "later" : "silent") : m.urgency,
       agentInitiated: true,
       ...(draft ? { replyDraft: draft } : {}),
       ...(ask ? { askId: ask.id } : {}),
@@ -139,6 +149,6 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     if (ask) (await import("../agents/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
     return { to: "none", why: [`提醒没有发出：${truncate((e as Error).message, 120)}`] };
   }
-  for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
-  return { to: "dm", why: draft || o.outcome === "owner" ? [] : ["本人没开回复对方，回复写在提醒里"] };
+  if (!self) for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
+  return { to: "dm", why: self ? ["你已经在那里自己回了：不附回复草稿，结论放进汇总"] : draft || o.outcome === "owner" ? [] : ["本人没开回复对方，回复写在提醒里"] };
 }
