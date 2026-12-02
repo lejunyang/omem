@@ -57,7 +57,7 @@ import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
 import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
-import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
+import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { addRunEvent, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
@@ -557,7 +557,8 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const reason = unisolatedReason(app, userId, profile);
   if (!reason) return;
   if (app.config.agents.accountIsolation === "require") throw new Error(`这台机器不能隔离成员的运行：${reason}`);
-  if (runId) void remindOwnAiLogin(app, userId, profile).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
+  // Background work on their material is not a reason to ask them to log in.
+  if (runId && !QUIET_MEMBER_KINDS.has(one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId)?.kind ?? "")) void remindOwnAiLogin(app, userId, profile).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
   if (runId) addRunEvent(app, runId, "status", { text: app.config.agents.ownSandbox.mode === "off" ? `这次运行没有隔离：${reason}` : `这次运行没有成员账号隔离：${reason}`, profile: profile.id });
 }
 
@@ -1141,7 +1142,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const borrowed = input.borrow;
   const raw = member ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
-  const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal, order: memberOrder };
+  const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal, order: memberOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
   const primary = borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,

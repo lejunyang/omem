@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { accessibleSpaces } from "../core/users.ts";
+import { accessibleSpaces, OWNER } from "../core/users.ts";
 import { json, now, truncate, localStamp } from "../core/util.ts";
 import { chatOfLines, FINDING_KIND_LABELS, parseLineRef, refsVisible, type FindingKind, type LineRef } from "../sources/findings.ts";
 import { ingestReadRanges } from "../sources/store.ts";
@@ -325,12 +325,13 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
     // A line is not closed by one reply in its chat: its lifecycle ends it (items/lifecycle.ts).
     if (lineLike(app, item)) continue;
     const chatRefs = item.sourceRefs.filter((r) => r.startsWith("src:"));
-    const f = chatRefs.length ? ownerFollowUp(app, chatRefs, 1000) : null;
+    const f = chatRefs.length ? ownerFollowUp(app, chatRefs, 1000, item.userId) : null;
     const check = one<{ evidence_ms: number; reactions_at: string | null; findings: string }>(app.db, "select evidence_ms, reactions_at, findings from item_checks where item_id = ?", item.id);
     let reactions: string[] = [];
     if (f?.triggers.length) {
       const ids = f.triggers.map((t) => t.messageId).filter((x): x is string => !!x);
-      const reactionsDue = ids.length && reactionChecks > 0 && Date.now() - Date.parse(item.createdAt) > 3600_000 && (!check?.reactions_at || Date.now() - Date.parse(check.reactions_at) > DAY);
+      // Reactions are read with the owner's lark-cli: the owner's own items only.
+      const reactionsDue = item.userId === OWNER && ids.length && reactionChecks > 0 && Date.now() - Date.parse(item.createdAt) > 3600_000 && (!check?.reactions_at || Date.now() - Date.parse(check.reactions_at) > DAY);
       if (reactionsDue) {
         reactionChecks--;
         for (const id of ids.slice(0, 3)) reactions.push(...((await ownerReactions(app, id)) ?? []));

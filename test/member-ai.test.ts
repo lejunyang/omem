@@ -382,6 +382,35 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     }));
   }, 30_000);
 
+  it("成员的整理和事项收尾：先用他自己的登录，没有就借本人的，不等登录也不提醒他登录", async () => {
+    const codex = allProfiles(app.config).find(p => p.id === "codex")!;
+    const quiet = (userId: string, runId: string | null) => selectMemberRunAccount(app, codex, { userId, runId, quiet: true, alternatives: [allProfiles(app.config).find(p => p.id === "alternate")!] });
+    used(12);
+    // ann has her own login: used even though the owner's quota is plenty (a conversation would borrow the owner's).
+    ensureAccountHome(app, "ann", accountEntry(app, "codex")!);
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex','{\"state\":\"logged-in\",\"user\":\"ann@example.test\"}') on conflict(key) do update set value = excluded.value");
+    expect(selectedMemberAccount(await quiet("ann", null))?.holder).toBe("ann");
+    // bob has none: the owner's, with the members' setting to wait for a login (beforeEach) and no card, no wait, no reminder.
+    const ingest = createRun(app, { kind: "ingest", spaceId: personalSpaceId("bob"), userId: "bob", title: "整理新材料（1）" });
+    const picked = await quiet("bob", ingest.id);
+    expect(selectedMemberAccount(picked)?.holder).toBe("owner");
+    expect(aiLoginWait(app, ingest.id)).toBeUndefined();
+    const { recordIsolation } = await import("../src/agents/runner.ts");
+    recordIsolation(app, ingest.id, "bob", picked);
+    await new Promise(r => setTimeout(r, 50));
+    expect(card).not.toHaveBeenCalled();
+    expect(all(app.db, "select key from kv where key like 'ai-login-reminded:bob:%'")).toEqual([]);
+    // A conversation of his on the owner's login still points him at his own account once a day.
+    const turn = createRun(app, { kind: "ask", spaceId: personalSpaceId("bob"), userId: "bob", title: "对话" });
+    recordIsolation(app, turn.id, "bob", picked);
+    await vi.waitFor(() => expect(all(app.db, "select key from kv where key like 'ai-login-reminded:bob:%'")).toHaveLength(1));
+    // The owner's quota spent: a shared backend if there is one, else nothing to run on, said in the run; still no login card.
+    used(99);
+    expect((await quiet("bob", ingest.id)).id).toBe("alternate");
+    await expect(selectMemberRunAccount(app, codex, { userId: "bob", runId: ingest.id, quiet: true })).rejects.toThrow(/用不了/);
+    expect(card).not.toHaveBeenCalled();
+  });
+
   it("仅自己和缺登录换后端的规则，在本人额度充足时也禁止借本人", () => {
     const p = allProfiles(app.config).find(p => p.id === "codex")!;
     used(20);

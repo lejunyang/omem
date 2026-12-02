@@ -6,8 +6,9 @@ import { createThread } from "../agents/threads.ts";
 import { replyOf } from "../agents/types.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { deliveryPlan, inQuietHours } from "../core/notify.ts";
-import { canWrite, OWNER } from "../core/users.ts";
+import { itemPushOn } from "../core/item-push.ts";
+import { deliveryPlan, inQuietHours, notify } from "../core/notify.ts";
+import { activeUser, canWrite, findUser, nameForOthers, OWNER } from "../core/users.ts";
 import { HttpError, localStamp, truncate, webLink } from "../core/util.ts";
 import { addLocalMaterials } from "./materials.ts";
 import { findItem, UTC, type Item } from "./store.ts";
@@ -39,8 +40,14 @@ function activity(app: App, item: Item, since: string, except = "") {
     item.id, since, item.id, item.id, item.id, item.id, item.id, except, since);
 }
 
+/** The owner's items and active members' (each checked in a run of their own, member-run-ai.ts QUIET_MEMBER_KINDS). */
+const person = (app: App, userId: string) => {
+  const u = userId === OWNER ? null : findUser(app, userId);
+  return userId === OWNER || (activeUser(u) && u.kind === "person");
+};
+
 function valid(app: App, item: Item | undefined, due: string | null) {
-  return !!item && item.userId === OWNER && active(item) && due !== null && dueKey(item) === due && canWrite(app, OWNER, item.spaceId) && !hasFlow(app, item.id);
+  return !!item && person(app, item.userId) && active(item) && due !== null && dueKey(item) === due && canWrite(app, item.userId, item.spaceId) && !hasFlow(app, item.id);
 }
 
 export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
@@ -48,9 +55,9 @@ export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
   return withinTx(app.db, () => {
     // Do not turn a backlog into a long queue. The normal worker still enforces its background slots and model daily limits.
     if (one(app.db, "select 1 from runs where kind=? and status in ('queued','running')", KIND)) return null;
-    const ids = all<{ id: string }>(app.db, `select id from items where user_id=? and status in ('open','waiting','snoozed') and due_at is not null
+    const ids = all<{ id: string }>(app.db, `select id from items where status in ('open','waiting','snoozed') and due_at is not null
       and ${UTC("due_at")} > ? and ${UTC("due_at")} < ? and created_at < ?
-      order by ${UTC("due_at")}, priority, id`, OWNER, at.toISOString(), new Date(at.getTime() + DEADLINE_WINDOW_MS).toISOString(), new Date(at.getTime() - IDLE_MS).toISOString());
+      order by ${UTC("due_at")}, priority, id`, at.toISOString(), new Date(at.getTime() + DEADLINE_WINDOW_MS).toISOString(), new Date(at.getTime() - IDLE_MS).toISOString());
     for (const { id } of ids) {
       const item = findItem(app, id)!;
       const due = dueKey(item);
@@ -58,7 +65,7 @@ export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
       const previous = checkOf(app, item);
       if (previous && previous.due >= due) continue;
       return createRun(app, {
-        kind: KIND, userId: OWNER, spaceId: item.spaceId, lane: `item-deadline:${item.id}`,
+        kind: KIND, userId: item.userId, spaceId: item.spaceId, lane: `item-deadline:${item.id}`,
         title: `临期预查：${truncate(item.title, 60)}`, input: { itemId: item.id, deadline: due, spaces: [item.spaceId] },
       });
     }
@@ -76,11 +83,12 @@ registerHandler(KIND, async (ctx) => {
     const plan = deliveryPlan(app, { outlet: "lark" });
     if (plan.when === "later" && plan.at) throw new ResumeRunAt(Date.parse(plan.at));
   }
+  const who = item.userId === OWNER ? "本人" : nameForOthers(app, item.userId);
   const result = await runRole(app, {
-    role: "assistant", userId: OWNER, spaceId: item.spaceId, spaces: [item.spaceId], runId: job.id,
+    role: "assistant", userId: item.userId, spaceId: item.spaceId, spaces: [item.spaceId], runId: job.id,
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), requiredTools: ["read_item"],
     investigationTools: ["read_item", "list_items", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "read_page", "list_pages", "recall", "list_skills", "read_skill", "read_conversation", "read_run", "lark_read", "connect_list", "connect_request"],
-    task: `预查事项 ${item.id}，截止 ${localStamp(due, app.config.timezone)}。先用 read_item 读事项及其材料，再用已有的只读查法核对原链接。查清要改什么、涉及哪里、还缺什么。只读，不做外部操作，不发消息；最后写给本人的待处理正文：现状、已查到的（带链接或引用）、谁下一步做什么、需要本人先定的事。没查到的直说。`,
+    task: `预查事项 ${item.id}，截止 ${localStamp(due, app.config.timezone)}。先用 read_item 读事项及其材料，再用已有的只读查法核对原链接。查清要改什么、涉及哪里、还缺什么。只读，不做外部操作，不发消息；最后写给${who}的待处理正文：现状、已查到的（带链接或引用）、谁下一步做什么、需要${who}先定的事。没查到的直说。`,
   });
   return { summary: truncate(replyOf(result).trim(), 3600) };
 });
@@ -93,12 +101,17 @@ function cardOf(app: App, runId: string) {
 function offer(app: App, item: Item, check: NonNullable<ReturnType<typeof checkOf>>, scheduledReminder = false) {
   if (cardOf(app, check.id)) return true;
   if (check.status !== "done" || !check.summary || !valid(app, item, check.due) || activity(app, item, check.created_at, check.id)) return false;
+  // Not pushed to this person's Feishu (notify.itemPush, core/item-push.ts): the card waits under 待处理 on the
+  // web and a quiet notice records it; a reminder they set themselves still comes at its time.
+  const quiet = !scheduledReminder && !itemPushOn(app, item.userId);
   createAsk(app, {
     runId: check.id, userId: item.userId, conversationId: null, allowText: false,
     question: `**临期预查：${truncate(item.title.replace(/\s+/g, " "), 100)}**\n\n截止：${localStamp(check.due, app.config.timezone)} · [看事项](${webLink(app, `#/items/${item.id}`)})\n\n${check.summary}`,
     options: [{ label: "按这个开始" }, { label: "先不用" }],
-    context: { handler: KIND, itemId: item.id, deadline: check.due, spaceId: item.spaceId, ...(scheduledReminder && { scheduledReminder: true }) },
+    context: { handler: KIND, itemId: item.id, deadline: check.due, spaceId: item.spaceId, ...(scheduledReminder && { scheduledReminder: true }), ...(quiet && { notificationOnly: true }) },
   });
+  if (quiet) notify(app, { userId: item.userId, title: `临期预查：${truncate(item.title, 60)}`, body: truncate(check.summary, 300),
+    link: `#/items/${item.id}`, entity: "item", entityId: item.id, runId: check.id });
   return true;
 }
 
@@ -151,6 +164,6 @@ registerAskHandler(KIND, async (app, ask, ctx) => {
     text: `我在临期预查卡片上点了“按这个开始”。接着处理事项 ${item.id}：核对预查结论和当前状态，建议是同一件事的多个步骤时，用 flow_start 的内联阶段清单直接开始，不等我逐步交代；需要确认的外部动作照常确认。只有一步的，能直接做就做；待定的事先问我。` });
   run(app.db, "update asks set result=? where id=?", `已在事项会话开始`, ask.id);
 }, (app, ask, ctx, by, answer) => {
-  if (by !== OWNER || by !== ask.userId) throw new HttpError(403, "只有本人能处理临期预查");
+  if (by !== ask.userId) throw new HttpError(403, "只有事项的主人能处理临期预查");
   if (answer.choice === 0 && !valid(app, findItem(app, String(ctx.itemId)), String(ctx.deadline))) throw new HttpError(409, "事项已改期、结束或已有流程，请先打开事项核对");
 });

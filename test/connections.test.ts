@@ -677,6 +677,32 @@ describe("connections", async () => {
     expect(one(app.db, "select 1 from kv where key = 'lark_minutes_seen'")).toBeFalsy();
   });
 
+  it("marks whom a space is read for as “本人”: the member in their own space, the owner in a team space", async () => {
+    const { captureForMember } = await import("../src/channels/lark-member-capture.ts");
+    const { setChatCapture } = await import("../src/auth/connections.ts");
+    app.config.lark.ownerOpenId = "ou_owner";
+    createSpace(app, { id: "proj-b", name: "项目 B" });
+    addMember(app, "proj-b", "ann", "editor");
+    run(app.db, "insert into kv(key, value) values('lark_subscriptions', ?) on conflict(key) do update set value = excluded.value", JSON.stringify([{ chatId: "oc_proj", spaceId: "proj-b" }]));
+    run(app.db, "insert or ignore into identities(channel, external_id, user_id, kind, created_at) values('lark', 'ou_ann', 'ann', 'alias', ?)", new Date().toISOString());
+    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    setChatCapture(app, "ann", { group: true, p2p: true });
+    const t = Date.now() - 3600_000;
+    const msg = (id: string, chat: string, who: "ann" | "owner", i: number) => ({ message_id: id, chat_id: chat, msg_type: "text", content: `第 ${i} 条`, create_time: String(t + i * 1000), sender: { id: `ou_${who}`, name: who === "ann" ? "小安" : "老板" } });
+    setLarkCliForTests(async (args) => {
+      if (args.includes("+chat-list")) return { ok: true, data: { chats: [{ chat_id: "oc_proj", name: "项目 B 群", chat_mode: "group" }, { chat_id: "oc_own", name: "小安的群", chat_mode: "group" }] } };
+      const chat = args[args.indexOf("--chat-id") + 1];
+      return { ok: true, data: { has_more: false, messages: [msg(`${chat}_1`, chat, "ann", 0), msg(`${chat}_2`, chat, "owner", 1)] } };
+    });
+    await captureForMember(app, "ann");
+    const text = (space: string, uri: string) => one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ?", space, uri)!.text;
+    // The team space is read for the owner: ann's own line is not “本人” there.
+    expect(text("proj-b", "lark:oc_proj")).toContain("小安:");
+    expect(text("proj-b", "lark:oc_proj")).toContain("老板（本人）:");
+    expect(text("personal-ann", "lark:oc_own")).toContain("小安（本人）:");
+    expect(text("personal-ann", "lark:oc_own")).not.toContain("老板（本人）");
+  });
+
   it("captures someone's chat into a space they may capture into, else their own", () => {
     createSpace(app, { id: "proj", name: "项目" });
     // The owner captured this private chat first, into the owner's personal space.

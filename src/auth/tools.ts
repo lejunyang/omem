@@ -18,6 +18,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // lark-cli as whoever the run works for, on their own Feishu connection (lark-auth.ts): a member writes only as himself,
   // his own files directly and the rest after he approves (tools.ts ownerDocGate), never with the owner's login.
   lark_read: "connector.use", lark_write: "connector.use", lark_doc_authorize: "owner",
+  // A run for a member (their personal space's 整理, the follow-up of their item) tells that member: the handler only
+  // notifies the person the run is for, about their own items; staying quiet only hides that run's answer.
+  notify: "ask.send", stay_quiet: "ask.send",
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "owner",
   create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
   digest_sources: "agents.manage", lark_wiki_crawl: "settings.manage",

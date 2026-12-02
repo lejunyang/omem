@@ -76,7 +76,9 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chat_id, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5 }), prev);
       if (fresh.length) {
         const spaceId = captureSpace(app, chat.chat_id, userId);
-        const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner: me, userId });
+        // “（本人）” marks whom the space is read for: them in their own space, the owner in a team space.
+        const self = spaceId === personalSpaceId(userId) ? me : app.config.lark.ownerOpenId || undefined;
+        const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner: self, userId });
         if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
         kept += fresh.length;
       }

@@ -170,6 +170,7 @@ export const ownerControls: Record<string, string[]> = {
   "ide": [],
   "notify.outlets": [],
   "notify.outletAskGrants": [],
+  "notify.itemPush": [],
   "documents.converter": [],
   "embeddings": ["POST /api/search/embeddings/test"],
   "rerank": ["POST /api/search/rerank/test"],
