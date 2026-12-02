@@ -10,7 +10,7 @@
 
 目标：业务材料不在个人空间里沉积；留在个人空间的是确实个人的或确实判断不了的；本人不用逐份处理。
 
-分工不变：宿主只查事实（旁证）、排队和执行移动，判断交给 archivist。代码里不按空间名、群名或项目名特判；“个人空间”指本人自己的、`kind = personal` 的空间（`homeSpaces`）；成员的个人空间只有飞书文档会被判断，规则见文末“成员的文档归入团队空间”。
+分工不变：宿主只查事实（旁证）、排队和执行移动，判断交给 Agent：新材料由读它的整理在同一次阅读里判断（见“整理时一起判断归属”），整理不读的和要重新判断的交给 archivist。代码里不按空间名、群名或项目名特判；“个人空间”指本人自己的、`kind = personal` 的空间（`homeSpaces`）；成员的个人空间只有飞书文档会被判断，规则见文末“成员的文档归入团队空间”。
 
 实现在 `src/sources/homing.ts`（旁证、重判队列、每晚检查、工作文件、本人的操作）和 `src/sources/reach.ts`（引用可达性），挂接在 `src/agents/jobs.ts` 的 `archive` 运行、`src/agents/tools.ts` 的 `classify_source` / `write_file`、`src/main.ts` 的定时任务。
 
@@ -174,6 +174,34 @@
 | 只进成员能写的空间 | 目标要在 `teamSpacesFor` 里，只读的空间选不上 |
 
 没做的：成员看不到自己哪些文档被移走的清单（移动记录在 `source_moves`，本人和管理员能在原件的归档历史里看到并移回）；`archive.autoMove` 关着时不出“等确认”的建议，整个不生效；按飞书权限显示的文档写出的 Wiki 页仍是空间里的人都能看（和空间那个设置一样，派生内容跟空间走）。
+
+## 整理时一起判断归属（2026-12-03）
+
+以前规则和设置定不了的新材料先排一个 `archive` 运行（archivist 读一遍判断归属），判完才进整理（`ingest` 再从头读一遍）。一天两百多份这样的原件里八成判断后留在原处，等于读了两遍。现在日常新材料只读一遍：整理在读它的同一次里判断归属，用的还是 `classify_source`，宿主的校验不变。实现在 `src/sources/ingest-homing.ts`，挂接在 `src/agents/jobs.ts` 的 `scheduleIngest` 和 `ingest` 处理器、`src/agents/tools.ts` 的 `classify_source` 和写入前的检查。
+
+**流程**：
+
+1. 采集时 `finishArchive` 照旧记 `source_routes.pending`。整理会读它（`ingestReads`：不是仅检索 / 忽略，空间开着自动整理，不是仓库）且这个空间的整理能判断（`ingestJudges`：在用的 ingest 角色有 `classify_source`，运行的人能用它）时，不排 `archive` 运行，原件和其他材料一起进空间的整理批次。
+2. 整理开始时（`startJudging`）对批次里待判断的原件：先按设置和规则再算一次（`prepareArchive`，可能已经变了），规则定得了的直接移走并交给目标空间的整理；已经在 `archive` 运行里的留给它；其余列为“归属待判断”，任务里带上每份的 hash、`again`、成员文档的 `member` / `stay` / `allowed`，和旁证（`archiveEvidenceFor`，去掉群画像，因为任务里已有群资料；每类最多 3 条，整段超过 6000 字时后面的不带旁证）。名单写进运行输入的 `judge`，记下判断时用的旁证指纹（`noteJudged`）。
+3. 有待判断的原件时运行才带 `classify_source` 和 `list_spaces`，共同说明“判断材料归哪个空间”和角色的“归属待判断的原件”两节随之出现；没有时这两个工具不给，常驻说明和以前一样长。
+4. 写入前的检查（`judgingGate`，在 `callToolNow` 里，影子运行除外）：整理的写入工具（`classify_source`、`stay_quiet` 除外）的参数里提到 `judge` 里的原件时——`src:` 引用、原件 id、聊天原件的 `chat_id` / `chat:<id>`——这份还待判断就拒绝（“先用 classify_source 判断”），已被这次运行判到别的空间也拒绝。
+5. `classify_source` 在整理里只认 `judge` 里的原件；目标空间按运行的人能不能往那里放材料核对（`scopeFor` 和 `sources.edit`），成员文档仍只能进 `allowed`，“personal” 当作留在原处；私聊不搬。判到别的空间：`source_moves.detail` 记 `judgedIn: "ingest"` 和运行 id，宿主把原件交给目标空间的整理（`scheduleIngest` 带 `from`，从这次运行原本开始读的那一行读；群副本台账 `chat_reads` 里记在这次运行名下的行还给那边），note 写“从 X 归到这里（整理读它时的判断）：<reason>”。留下的接着整理。
+6. 运行结束（`finishJudging`，成功、失败、取消都走）：没判断的仍待判断，交给 `archive` 运行（输入带 `starts`），`ingest=1`；判断完由 `archive` 运行按那一行交回整理。判走的和没判断的不记进“整理读过哪些行”（`ingest_read`）。重启时运行带着原批次回到队列，没判断的再判；这次运行已经判走的（`detail.run` 是它）不再读，仍在 `judge` 里挡写入。
+
+**不重复**：一份原件在 `archive` 运行里时，整理排它时照旧等（`ingest=1`），整理开始时也让给它；`archive` 运行开始时跳过正被运行中的整理判断的（`judge` 里有它）；`classify_source` 只接受仍待判断的。
+
+**整理不读的仍有归属判断**，走精简后的 `archive` 运行（仍用 archivist，说明只写交到它这里的是哪几种）：
+
+| 情况 | 入口 |
+| --- | --- |
+| 仅检索 / 忽略、空间关了自动整理、仓库空间 | `finishArchive` 当场排；`scheduleIngest` 跳过它时也排 |
+| 几人共采的群，这一份的新消息由别的副本读 | `readOnce` 丢下它时排 |
+| 留在个人空间、出现新旁证的重新判断；本人“交给 AI 判断”；成员以前的文档 | `homing.ts` 每晚检查、`/api/archive/classify`、`sweepMemberHoming`，不变 |
+| 整理没判断（失败、取消、没调用） | `finishJudging` |
+| 采集了却没有任何整理排它 | `adoptPending`：待判断、15 分钟没变、不在任何排队或进行中的整理 / 归属判断运行里的，交给 `archive` 运行；启动时、每晚检查后、有材料待判断后约 16 分钟各查一次 |
+| 本人自定义过的 ingest 角色没有 `classify_source` | `scheduleIngest` 和整理开始时都退回旧路：先 `archive` 运行，再整理 |
+
+**界面**：归档规则 → 从个人空间归位的“自动移走”列表里，整理时判的标“AI 判断（整理时）”（`source_moves.detail.judgedIn`）。
 
 ## 部署后
 

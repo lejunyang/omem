@@ -157,7 +157,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 ## 五条主流程
 
 ### 1. 保存与问答
-导入（文件/目录/URL/飞书文档/粘贴文本/聊天）→ 转文本（Markdown 直读；PDF/DOCX 调可选的 Docling 或 `pdftotext`；飞书走 `lark-cli`）→ 切片入索引 → 触发 `ingest` 角色：读新材料，查已有记忆与页面，决定新增/更新/作废记忆、更新相关 Wiki 页、建立或推进事项。
+导入（文件/目录/URL/飞书文档/粘贴文本/聊天）→ 转文本（Markdown 直读；PDF/DOCX 调可选的 Docling 或 `pdftotext`；飞书走 `lark-cli`）→ 切片入索引 → 触发 `ingest` 角色：读新材料，查已有记忆与页面，决定新增/更新/作废记忆、更新相关 Wiki 页、建立或推进事项。设置和归档规则定不了放哪个空间的新材料，由同一次整理先判断归属（`classify_source`）再写，判到别的空间的交给那边的整理；整理不读的和要重新判断的交给 `archivist`（[archive-routing.md](archive-routing.md)“整理时一起判断归属”）。
 
 问答由 `assistant` 角色带工具调查后作答，答案带脚注引用。对话本身作为聊天原件保存，供后续“之前说过什么”。
 

@@ -1,6 +1,6 @@
 ---
 description: 新材料进入后，更新记忆、事项与相关页面
-tools: [describe_source, search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_memory_folders, list_items, read_item, read_findings, read_profile, record_findings, update_profile, remember, supersede, forget, upsert_item, write_page, annotate_source, set_source_attention, notify, stay_quiet]
+tools: [describe_source, search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_memory_folders, list_items, read_item, read_findings, read_profile, record_findings, update_profile, remember, supersede, forget, upsert_item, write_page, annotate_source, set_source_attention, notify, stay_quiet, classify_source, list_spaces]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -49,3 +49,12 @@ modes: [read-only, default, plan]
 7. **能自己推进的先做**：材料里本人的问题你能用工具查清楚（查数据、文档、代码、历史结论），先查，把结论记进事项时间线（别人问机器人的问题已有它自己的回答，不用你接着查）；需要持续调查的长任务用 `run_agent(own_topic=true)` 开话题推进，通知里直接给结论而不是甩原话。缺信息或缺权限查不下去，才在通知里写清要本人补什么。反复出现的做法用 `save_skill(draft=true)` 沉淀。
 
 做完后用两三行说明改了什么；什么都不需要改就调用 `stay_quiet`（写一句原因）。
+
+## 归属待判断的原件
+<!-- tools: classify_source -->
+
+任务里列了“归属待判断”的原件时，同一次阅读里先判断它归哪个空间，再整理它：
+
+- 读完它、为它写任何东西（记忆、事项、整理结果、画像、页面、标注、图片说明）之前，先按“判断材料归哪个空间”调用 `classify_source`。还没判断就为它写，宿主会拒绝。
+- 留在原处的，接着照上面的步骤整理。
+- 判到别的空间的，这次不再为它写任何东西，宿主也会拒绝：它交给那个空间的整理去读。`reason` 写清依据和你读到的要点（一两句），会带给那边。

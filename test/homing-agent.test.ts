@@ -1,14 +1,15 @@
 import { resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
-import { listRuns, startWorker, waitForRun, type Run } from "../src/agents/runs.ts";
+import { getRun, listRuns, startWorker, waitForRun, type Run } from "../src/agents/runs.ts";
+import { scheduleIngest } from "../src/agents/jobs.ts";
 import { setChatSettings } from "../src/agents/threads.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { now } from "../src/core/util.ts";
 import { startServer } from "../src/server/http.ts";
-import { REJUDGE, sourceRoute } from "../src/sources/archive.ts";
+import { adoptPending, REJUDGE, sourceRoute } from "../src/sources/archive.ts";
 import { collectRecheck, sweepHoming } from "../src/sources/homing.ts";
 import { noteDocLinks } from "../src/sources/doc-links.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
@@ -52,6 +53,9 @@ it("hands the archivist the evidence and files by it; contradictions and no evid
   // What storeMessages does when it captures a message (src/sources/doc-links.ts).
   noteDocLinks(app, 'm1', 'oc_b', '接口说明见 https://tenant.larkoffice.com/docx/LINKED000001');
 
+  // Nothing asked for 整理 here (which would judge them as it reads them): the 归属判断 run takes them.
+  expect(listRuns(app, { kind: "archive" })).toHaveLength(0);
+  adoptPending(app, 0);
   const archive = listRuns(app, { kind: "archive" });
   expect(archive).toHaveLength(1);
   startWorker(app);
@@ -95,4 +99,38 @@ it("judges a kept source again when new evidence appears, within the nightly bud
   expect(await sweepHoming(app, { budget: 5 })).toMatchObject({ queued: 0 });
   expect(listRuns(app, { kind: "archive" })).toHaveLength(runs);
   expect(runs).toBe(before + 1);
+});
+
+it("整理 judges where new material belongs in the same reading: first the judgement, then the writes, none about what went elsewhere", async () => {
+  // A folder whose other page is in project A, and a personal note with no evidence.
+  doc("https://tenant.larkoffice.com/wiki/SIBLING00002", "排期 9 月", { wikiSpaceId: "kb1", wikiParentNodeToken: "P2" }, "project-a", false);
+  const filed = doc("https://tenant.larkoffice.com/wiki/PLAN00000002", "排期 10 月", { wikiSpaceId: "kb1", wikiSpaceName: "项目 A 知识库", wikiPath: "项目 A / 排期", wikiParentTitle: "排期", wikiParentNodeToken: "P2" });
+  const mine = doc("note/diary", "周末安排");
+  const archives = listRuns(app, { kind: "archive" }).length;
+  const r = scheduleIngest(app, "personal", [filed.id, mine.id], "飞书知识库《项目 A 知识库》")!;
+  // No 归属判断 run: the 整理 that reads them judges them.
+  expect(listRuns(app, { kind: "archive" })).toHaveLength(archives);
+  run(app.db, "update runs set not_before = null where id = ?", r.id);
+  const done = await waitForRun(app, r.id);
+  expect(done.status, done.error ?? "").toBe("done");
+  const out = JSON.parse(String(done.output.summary)) as { early: string; results: { id: string; space: string; evidence: string[]; error: unknown; after: string }[] };
+  // Writing about a source before judging it is refused at the tool.
+  expect(out.early).toContain("还没判断归属");
+  const byId = Object.fromEntries(out.results.map((x) => [x.id, x]));
+  expect(byId[filed.id]).toMatchObject({ space: "project-a", error: null });
+  expect(byId[filed.id].evidence).toContain("siblings");
+  expect(byId[mine.id]).toMatchObject({ space: "personal", error: null, after: "ok" });
+  // Filed elsewhere: nothing more written about it here; project A's 整理 reads it, told why.
+  expect(byId[filed.id].after).toContain("已归到空间 project-a");
+  expect(getSource(app, filed.id).spaceId).toBe("project-a");
+  expect(JSON.parse(one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ? order by id desc limit 1", filed.id)!.detail)).toMatchObject({ judgedIn: "ingest", run: r.id });
+  const there = listRuns(app, { kind: "ingest", status: "queued" }).find((x) => x.spaceId === "project-a")!;
+  expect(there.input.sourceIds).toEqual([filed.id]);
+  expect(JSON.stringify(there.input)).toContain("从 personal 归到这里（整理读它时的判断）：旁证都指向这个空间");
+  expect(sourceRoute(app, mine.id)).toMatchObject({ pending: 0, verdict: "personal" });
+  // What this run read is the kept note only; the filed one is read in project A.
+  expect(one(app.db, "select 1 from kv where key = ?", `ingest_read:owner:${mine.id}`)).toBeTruthy();
+  expect(one(app.db, "select 1 from kv where key = ?", `ingest_read:owner:${filed.id}`)).toBeFalsy();
+  expect(getRun(app, r.id).input.judge).toEqual([filed.id, mine.id]);
+  expect(listRuns(app, { kind: "archive" })).toHaveLength(archives);
 });
