@@ -5072,6 +5072,7 @@ def({
     if (a.view) {
       checkView(a.view);
       await fillPages(ctx, a.view);
+      await fillImages(ctx, a.view);
       if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
     }
     const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("./asks.ts");
@@ -5193,7 +5194,7 @@ def({
 def({
   name: "show",
   description:
-    "把组件块放在这一轮回答的下面给本人看（只展示，不用回答）：结论色块（callout）、指标（metric，带变化和走势）、表格（可排序）、柱状 / 横向条形 / 折线 / 面积 / 饼图、方案对比、时间线、Markdown。数据、对比、进度用文字说不清时用；数据要来自工具查到的记录，不要估计。报告先放 callout 写结论，再放 metric 和图表，明细在后。网页、插件页和飞书卡片里直接画出来，别的渠道收到文字版和网页链接。交出后回答正文里不要再把内容写一遍，一两句说明看什么即可。要本人选择或填写时用 ask_user 的 fields / view。",
+    "把组件块放在这一轮回答的下面给本人看（只展示，不用回答）：结论色块（callout）、指标（metric，带变化和走势）、表格（可排序）、柱状 / 横向条形 / 折线 / 面积 / 饼图、方案对比、时间线、Markdown。数据、对比、进度用文字说不清时用；数据要来自工具查到的记录，不要估计。报告先放 callout 写结论，再放 metric 和图表，明细在后。网页、插件页和飞书卡片里直接画出来，别的渠道收到文字版和网页链接。交出后回答正文里不要再把内容写一遍，一两句说明看什么即可。图片（image）：网上的图给 url；本机生成的图（截图、画出来的图）给 path，宿主存下来，网页和飞书卡片里都能看，不要自己起 HTTP 服务（127.0.0.1、localhost 的地址别人打不开）。要本人选择或填写时用 ask_user 的 fields / view。",
   schema: z.object({
     title: z.string().max(80).optional().describe("这组内容的标题"),
     components: viewSchema.describe("要展示的组件，按顺序"),
@@ -5202,6 +5203,7 @@ def({
     if (ctx.shadow) return "（对比运行）不展示。";
     checkView(a.components);
     await fillPages(ctx, a.components);
+    await fillImages(ctx, a.components);
     const { conversationOfRun, nudgePlugin } = await import("./asks.ts");
     const conversationId = conversationOfRun(ctx.app, ctx.runId);
     if (!conversationId) return "这次运行不在对话里，没有地方展示；把内容写在回答里即可。";
@@ -5217,6 +5219,60 @@ def({
 async function fillPages(ctx: ToolContext, view: import("./ui-blocks.ts").ViewComponent[]) {
   const { getPage } = await import("./ui-pages.ts");
   for (const c of view) if (c.type === "page") c.title = getPage(ctx.app, c.id, ctx.userId ?? OWNER, c.version).title;
+}
+
+const VIEW_IMAGE_MAX = 10 * 1024 * 1024;
+/** What a picture file is by its first bytes (never by its name): the kinds both the web and Feishu show. */
+function imageKind(head: Buffer): string | null {
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "jpg";
+  if (head.subarray(0, 4).toString("latin1") === "GIF8") return "gif";
+  if (head.subarray(0, 4).toString("latin1") === "RIFF" && head.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
+  return null;
+}
+
+/**
+ * The file an image block's `path` names, as this run sees it: the work's folders and $OMEM_ARTIFACTS
+ * (artifactRoots), the folders it may write, and its private /tmp (a sandboxed command's /tmp is a folder
+ * of this run on the host, agents/sandbox-tmp.ts). Links are resolved first; nothing outside those.
+ */
+async function runImageFile(ctx: ToolContext, path: string): Promise<string> {
+  const { realpathSync, statSync } = await import("node:fs");
+  const { posix, relative, resolve: resolvePath, sep } = await import("node:path");
+  const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
+  const box = ctx.commandSandbox;
+  const tmp = box?.workspace?.privateTmp ?? box?.own?.plan.privateTmp;
+  const roots = [...(ctx.runId ? await artifactRoots(ctx) : []), ...(box?.workspace?.rw ?? []), ...(tmp ? [tmp] : [])];
+  const bases = roots.map(real).filter((r): r is string => !!r);
+  const inTmp = isAbsolute(path) && (posix.normalize(path) === "/tmp" || posix.normalize(path).startsWith("/tmp/"));
+  const candidates = inTmp ? (tmp ? [join(tmp, relative("/tmp", posix.normalize(path)))] : []) : isAbsolute(path) ? [path] : roots.map((r) => resolvePath(r, path));
+  const found = candidates.map(real).find((p): p is string => !!p && bases.some((b) => p.startsWith(b + sep)));
+  if (!found || !statSync(found).isFile())
+    throw new HttpError(400, `找不到图片 ${path}：给工作区里的相对路径，或 $OMEM_ARTIFACTS、/tmp 下的文件${inTmp && !tmp ? "（这一轮没有沙箱里的 /tmp：把图放进 $OMEM_ARTIFACTS）" : ""}`);
+  if (statSync(found).size > VIEW_IMAGE_MAX) throw new HttpError(400, `${path} 超过 10MB：压缩或缩小后再给`);
+  return found;
+}
+
+/**
+ * Images a view shows from a file on this machine (`path`): kept with the stored files like
+ * generate_image's (files/<hash>.<ext>), recorded on the run so whoever may read the run may open it,
+ * and shown by omem's own address (/api/files/…); a Feishu card uploads the file itself (lark-ui.ts).
+ */
+async function fillImages(ctx: ToolContext, view: import("./ui-blocks.ts").ViewComponent[]) {
+  for (const c of view) {
+    if (c.type !== "image" || !c.path) continue;
+    if (!ctx.runId) throw new HttpError(400, "图片的 path 只在运行里可用");
+    const file = await runImageFile(ctx, c.path);
+    const buf = readFileSync(file);
+    const kind = imageKind(buf.subarray(0, 12));
+    if (!kind) throw new HttpError(400, `${c.path} 不是 png / jpg / gif / webp 图片`);
+    const { saveAttachment } = await import("./attachments.ts");
+    const saved = saveAttachment(ctx.app, buf, `${basename(file).replace(/\.[^.]*$/, "")}.${kind}`, `image/${kind === "jpg" ? "jpeg" : kind}`, ctx.userId ?? OWNER);
+    const url = `/api/files/${saved.name}`;
+    addRunEvent(ctx.app, ctx.runId, "image", { name: saved.name, url, via: "show", ...(c.caption ? { caption: c.caption } : {}) });
+    c.url = url;
+    delete c.path;
+  }
 }
 
 def({

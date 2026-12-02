@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { truncate } from "../core/util.ts";
-import { changeText, metricTone, viewText, type Tone, type ViewComponent } from "../agents/ui-blocks.ts";
+import { readFileSync } from "node:fs";
+import { changeText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../agents/ui-blocks.ts";
 import { resolveCitationsSync } from "./common.ts";
 import { botOfChannel } from "../core/bot-context.ts";
 import { cardText, larkClientFor, type CardBlock, type Target } from "./lark-send.ts";
@@ -272,43 +273,83 @@ function list(app: App, c: Extract<ViewComponent, { type: "list" }>): CardBlock[
   return out;
 }
 
-/**
- * Never fetched for a card: this machine itself (whose API trusts local requests) and link-local
- * addresses. Other hosts, intranet ones included, are fetched like a browser would.
- */
-const LOCAL_HOST = /^(localhost|.*\.localhost|0\.0\.0\.0|127\.\d+\.\d+\.\d+|\[?::1?\]?|169\.254\.\d+\.\d+|\[?fe80:.*)$/i;
 const IMAGE_MAX = 10 * 1024 * 1024;
+/** A view's image in a card: its `img_key`, or why it could not be uploaded. */
+export type CardImage = { key: string } | { error: string };
+/** A file the host stored for a view (agents/tools.ts `show` with `path`), served on omem's own pages. */
+export const STORED_IMAGE = /^\/api\/files\/([a-f0-9]{16}\.[a-z0-9]+)$/;
 
-/** The `img_key` of each image a view shows, uploaded with the bot that will post the card; failures are left out. */
-export async function cardImages(view: ViewComponent[], bot?: string | null): Promise<Map<string, string>> {
-  const keys = new Map<string, string>();
+/**
+ * Each image a view shows, uploaded with the bot that will post the card: a web address is fetched
+ * (never this machine's own addresses, whose API trusts local requests), a file the host stored is read
+ * from disk (`app`). A failure keeps its reason, which the card says in place of the picture.
+ */
+export async function cardImages(view: ViewComponent[], bot?: string | null, app?: App): Promise<Map<string, CardImage>> {
+  const out = new Map<string, CardImage>();
   for (const c of view) {
-    if (c.type !== "image" || keys.has(c.url)) continue;
-    const key = await uploadImageUrl(c.url, bot).catch(() => null);
-    if (key) keys.set(c.url, key);
+    if (c.type !== "image" || !c.url || out.has(c.url)) continue;
+    try {
+      out.set(c.url, { key: await uploadImage(c.url, bot, app) });
+    } catch (e) {
+      out.set(c.url, { error: truncate((e as Error).message || "上传失败", 80) });
+    }
   }
-  return keys;
+  return out;
 }
 
-async function uploadImageUrl(url: string, bot?: string | null): Promise<string | null> {
-  const u = new URL(url);
-  if (!/^https?:$/.test(u.protocol) || LOCAL_HOST.test(u.hostname)) return null;
-  const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15_000) });
-  if (!res.ok || !/^image\//.test(res.headers.get("content-type") ?? "") || Number(res.headers.get("content-length") ?? 0) > IMAGE_MAX) return null;
-  const image = Buffer.from(await res.arrayBuffer());
-  if (image.length > IMAGE_MAX) return null;
-  const d = await larkClientFor(bot).im.image.create({ data: { image_type: "message", image } });
-  return (d?.image_key ?? d?.data?.image_key ?? null) as string | null;
+async function uploadImage(url: string, bot?: string | null, app?: App): Promise<string> {
+  let image: Buffer;
+  const stored = STORED_IMAGE.exec(url);
+  if (stored) {
+    const { storedPath } = await import("../core/stored-files.ts");
+    const file = app ? storedPath(app, stored[1]) : null;
+    if (!file) throw new Error("图片文件不见了");
+    image = readFileSync(file);
+  } else {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new Error("地址不对");
+    }
+    if (!/^https?:$/.test(u.protocol)) throw new Error("地址不是 http(s)");
+    if (LOCAL_HOST.test(u.hostname)) throw new Error("地址只有生成它的那台机器能打开");
+    const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15_000) }).catch((e: Error) => {
+      throw new Error(e.name === "TimeoutError" ? "下载超时" : `下载失败：${e.message}`);
+    });
+    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+    if (!/^image\//.test(res.headers.get("content-type") ?? "")) throw new Error("地址打开的不是图片");
+    if (Number(res.headers.get("content-length") ?? 0) > IMAGE_MAX) throw new Error("图片超过 10MB");
+    image = Buffer.from(await res.arrayBuffer());
+  }
+  if (image.length > IMAGE_MAX) throw new Error("图片超过 10MB");
+  let d: any;
+  try {
+    d = await larkClientFor(bot).im.image.create({ data: { image_type: "message", image } });
+  } catch (e) {
+    throw new Error(`上传到飞书失败：${(e as Error).message}`);
+  }
+  const key = (d?.image_key ?? d?.data?.image_key ?? null) as string | null;
+  if (!key) throw new Error(`上传到飞书失败${d?.msg ? `：${d.msg}` : ""}`);
+  return key;
 }
 
 /**
  * Images are uploaded before the card is built (`cardImages`), since a card shows only `img_key`s;
- * one that could not be uploaded is a link.
+ * one that could not be uploaded says so and why, without an address nobody can open.
  */
-function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, string>): CardBlock[] {
-  const key = keys?.get(c.url);
-  if (!key) return [{ markdown: `[${cardText(c.caption ?? c.alt ?? "看图片")}](${c.url})` }];
-  return [{ image: key, alt: c.alt ?? c.caption }, ...(c.caption ? [{ note: cardText(c.caption) }] : [])];
+function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, CardImage>): CardBlock[] {
+  const got = c.url ? keys?.get(c.url) : undefined;
+  if (got && "key" in got) return [{ image: got.key, alt: c.alt ?? c.caption }, ...(c.caption ? [{ note: cardText(c.caption) }] : [])];
+  const error = got && "error" in got ? got.error : null;
+  const what = c.caption ?? c.alt;
+  // A web address others can open stays a link, unless it could not even be downloaded.
+  let open = false;
+  try {
+    open = !!c.url && /^https?:$/.test(new URL(c.url).protocol) && !LOCAL_HOST.test(new URL(c.url).hostname) && !error?.startsWith("下载");
+  } catch { /* not an address */ }
+  const label = open ? `[${cardText(what ?? "看图片")}](${c.url})` : what ? cardText(what) : "";
+  return [{ markdown: `${grey(`图片没传上来${error ? `（${cardText(error)}）` : ""}`)}${label ? `\n${label}` : ""}` }];
 }
 
 /**
@@ -316,7 +357,7 @@ function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, 
  * (`linked`, the caller adds the button) the page is left out, otherwise it is named in a line.
  * `images`: the `img_key` of each image's address (`cardImages`).
  */
-export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, string> } = {}): CardBlock[] {
+export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage> } = {}): CardBlock[] {
   const out: CardBlock[] = [];
   let tables = 0, charts = 0;
   for (const c of view) {
@@ -347,6 +388,23 @@ export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?:
   return out;
 }
 
+/**
+ * Whether a card shows all of a view as the web would (`images`: from `cardImages`): no interactive page,
+ * no tables or charts beyond what a card takes, no long Markdown cut short, every image uploaded. Then a
+ * link to the web page has nothing more to show.
+ */
+export function viewFullyDrawn(view: ViewComponent[], images?: Map<string, CardImage>): boolean {
+  let tables = 0, charts = 0;
+  for (const c of view) {
+    if (c.type === "page") return false;
+    if (c.type === "table" && ++tables > MAX_PER_CARD) return false;
+    if (c.type === "chart" && ++charts > MAX_PER_CARD) return false;
+    if (c.type === "markdown" && c.text.length > 3000) return false;
+    if (c.type === "image" && !(c.url && images?.get(c.url) && "key" in images.get(c.url)!)) return false;
+  }
+  return true;
+}
+
 /** The header colour of a view's card: orange or red when its first callout asks for attention, plain otherwise. */
 export function viewColor(view: ViewComponent[]): string {
   const first = view.find((c) => c.type === "callout");
@@ -367,5 +425,6 @@ export function viewTarget(app: App, conversationId: string): Target | null {
   if (!t?.external_id || !(t.channel === "lark" || t.channel.startsWith("lark:"))) return null;
   const bot = botOfChannel(t.channel);
   const [chatId, topic] = t.external_id.split("#");
-  return (t.topic ?? topic) && t.last ? { replyTo: t.last, inThread: true, bot } : { chatId, bot };
+  // chatId and the conversation: where it still goes if the message replied to was recalled (lark-send.ts).
+  return (t.topic ?? topic) && t.last ? { replyTo: t.last, inThread: true, bot, chatId, conversationId } : { chatId, bot };
 }

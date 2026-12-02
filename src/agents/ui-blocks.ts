@@ -92,9 +92,25 @@ const fold = z.object({
   text: text(6000).describe("Markdown"),
   open: z.boolean().optional().describe("默认收起"),
 }).describe("收起的细节：依据、完整记录、长日志，先看结论的人不用读");
+/**
+ * This machine and addresses only it can reach (loopback, a server started in the agent's sandbox): nobody
+ * else opens them, and a card never fetches them (channels/lark-ui.ts).
+ */
+export const LOCAL_HOST = /^(localhost|.*\.localhost|0\.0\.0\.0|127\.\d+\.\d+\.\d+|\[?::1?\]?|\[?::ffff:(127\.[\d.]+|7f[0-9a-f]{2}:[0-9a-f]{1,4})\]?|169\.254\.\d+\.\d+|\[?fe80:.*)$/i;
+export const localOnlyUrl = (url: string) => {
+  try {
+    return LOCAL_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
 const image = z.object({
   type: z.literal("image"),
-  url: webUrl.describe("图片的 http(s) 地址（截图、示意图）；飞书里由宿主上传后显示"),
+  url: webUrl
+    .refine((u) => !localOnlyUrl(u), "这是只有这台机器能打开的地址（127.0.0.1、localhost 之类），看的人打不开：本机生成的图改用 path 给文件路径，不要自己起 HTTP 服务")
+    .optional()
+    .describe("网上的图片地址（http/https，看的人能打开的）；本机生成的图用 path"),
+  path: z.string().min(1).max(1000).optional().describe("本机图片文件（png / jpg / gif / webp，≤10MB）：工作区里的相对路径、$OMEM_ARTIFACTS 或 /tmp 下的文件。宿主存下来，网页和飞书卡片里都能看。url 和 path 给一个"),
   alt: z.string().max(120).optional(),
   caption: z.string().max(200).optional().describe("图下的一句说明"),
 });
@@ -204,6 +220,7 @@ export function checkView(view: ViewComponent[]) {
     if (c.type === "chart" && c.kind === "pie" && c.labels.length > 8) throw new HttpError(400, `饼图“${c.title}”有 ${c.labels.length} 块，最多 8 块：小的并成“其他”，或改用 hbar`);
     if (c.type === "chart" && c.kind === "pie" && c.series[0].values.some((v) => v < 0)) throw new HttpError(400, `饼图“${c.title}”有负数，构成不能是负的：改用 bar`);
     if (c.type === "chart" && c.highlight !== undefined && !c.labels.includes(c.highlight)) throw new HttpError(400, `图表“${c.title}”的 highlight “${c.highlight}”不在 labels 里：写成其中一项`);
+    if (c.type === "image" && !c.url === !c.path) throw new HttpError(400, "图片的 url 和 path 给一个：网上的图给 url，本机生成的图给 path（文件路径）");
     if (c.type === "compare") {
       const ids = new Set(c.items.map((i) => i.id));
       if (ids.size !== c.items.length) throw new HttpError(400, "方案对比里有重复的 id");
@@ -440,9 +457,12 @@ export function viewText(view: ViewComponent[]): string {
       case "fold":
         out.push(`**${c.title}**\n${c.text}`);
         break;
-      case "image":
-        out.push(`[图片${c.caption ? `：${c.caption}` : c.alt ? `：${c.alt}` : ""}](${c.url})`);
+      case "image": {
+        const what = `图片${c.caption ? `：${c.caption}` : c.alt ? `：${c.alt}` : ""}`;
+        // A stored file (/api/files/…) opens only on omem's own pages.
+        out.push(c.url && /^https?:\/\//i.test(c.url) ? `[${what}](${c.url})` : `（${what}，在网页上看）`);
         break;
+      }
       case "page":
         out.push(`交互页“${c.title || c.id}”：在网页上打开才能操作`);
         break;

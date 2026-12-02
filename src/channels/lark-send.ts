@@ -399,6 +399,12 @@ export type Target = {
   /** The run that wrote it, when known. */
   runId?: string | null;
   conversationId?: string | null;
+  /**
+   * The message replied to was recalled or deleted (the chat is still there): `chat` (default) posts it
+   * in the same chat or topic without quoting (`setReplyFallback`); `fail` throws, for callers that
+   * need the reply itself (opening a topic under that message) or recover on their own.
+   */
+  onReplyGone?: "chat" | "fail";
 };
 
 /**
@@ -490,20 +496,97 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
   }
   if ("card" in content && (to.chatId || to.replyTo)) content = { ...content, card: (await cardWithMentions(content.card, where)) as Record<string, unknown> };
   const p = payload(content);
-  let r;
-  if (to.replyTo) r = await c.im.message.reply({ path: { message_id: to.replyTo }, data: { ...p, reply_in_thread: !!to.inThread, ...(to.uuid ? { uuid: to.uuid } : {}) } });
-  else if (to.chatId) r = await c.im.message.create({ params: { receive_id_type: "chat_id" }, data: { receive_id: to.chatId, ...p, ...(to.uuid ? { uuid: to.uuid } : {}) } });
-  else if (to.userId) r = await c.im.message.create({ params: { receive_id_type: to.userIdType ?? "open_id" }, data: { receive_id: to.userId, ...p } });
+  let d;
+  if (to.replyTo) {
+    try {
+      d = check(await c.im.message.reply({ path: { message_id: to.replyTo }, data: { ...p, reply_in_thread: !!to.inThread, ...(to.uuid ? { uuid: to.uuid } : {}) } }), "发送飞书消息");
+    } catch (e) {
+      if (to.onReplyGone === "fail" || !replyTargetGone(e)) throw e;
+      return postBesideGone(to, content, e);
+    }
+  } else if (to.chatId) d = check(await c.im.message.create({ params: { receive_id_type: "chat_id" }, data: { receive_id: to.chatId, ...p, ...(to.uuid ? { uuid: to.uuid } : {}) } }), "发送飞书消息");
+  else if (to.userId) d = check(await c.im.message.create({ params: { receive_id_type: to.userIdType ?? "open_id" }, data: { receive_id: to.userId, ...p } }), "发送飞书消息");
   else throw new HttpError(400, "需要 chatId、userId 或 replyTo");
-  const d = check(r, "发送飞书消息");
   remember(d?.message_id);
   reportSent(to, content, d);
   return { messageId: d?.message_id, threadId: d?.thread_id };
 }
 
+// ---- the message replied to is gone ----------------------------------------------
+
+/** What an error from Feishu says, wherever the SDK or `check` put it. */
+export const larkErrorText = (e: unknown) =>
+  `${(e as Error)?.message ?? ""} ${String((e as any)?.response?.data?.code ?? (e as any)?.code ?? "")} ${String((e as any)?.response?.data?.msg ?? "")}`;
+/** The chat or topic itself is gone for the bot (removed from it, disbanded): nothing to post there. */
+export const CHAT_GONE = /230002|not (a )?member|bot is not in|chat (does )?not exist|chat_not_found|chat.{0,30}(disbanded|dissolved|deleted)|thread.{0,20}(not (found|exist)|deleted)/i;
+/** Only the message replied to is gone (230011: recalled or deleted); its chat is still there. */
+const TARGET_GONE = /230011|recalled|withdrawn|message.{0,40}(been deleted|not (found|exist))/i;
+export const replyTargetGone = (e: unknown) => {
+  const t = larkErrorText(e);
+  return TARGET_GONE.test(t) && !CHAT_GONE.test(t);
+};
+
+/**
+ * Where a reply goes when the message it replied to is gone: its chat, its topic (if it was in one),
+ * other messages of that topic still there (the root first), and who wrote the gone message, in the
+ * posting bot's ids (null when not a person or not known). Set by the bot channel (lark-bot.ts).
+ */
+export type GoneReplyPlace = { chatId: string; topic?: string | null; others: string[]; asker?: string | null };
+type ReplyFallback = {
+  locate: (replyTo: string, to: Target) => GoneReplyPlace | null;
+  /** Posted elsewhere: `where` is the chat itself or a topic message. */
+  moved?: (to: Target, info: { chatId: string; where: "chat" | "topic"; messageId: string }) => void;
+};
+let replyFallback: ReplyFallback | null = null;
+export function setReplyFallback(f: ReplyFallback | null) {
+  replyFallback = f;
+}
+
+/** The content with the asker @-ed first (text, Markdown and cards; images and files cannot carry one). */
+function withAsker(content: Content, asker: string | null | undefined): Content {
+  if (!asker) return content;
+  const tag = `<at id=${asker}></at>`;
+  if ("markdown" in content) return content.markdown.includes(tag) ? content : { ...content, markdown: `${tag} ${content.markdown}` };
+  if ("card" in content) return { card: mentionInCard(content.card, [asker]) };
+  if ("text" in content) return content.text.includes(`user_id="${asker}"`) ? content : { text: `<at user_id="${asker}"></at> ${content.text}` };
+  if ("post" in content) return content.post.mentions.includes(asker) ? content : { post: { ...content.post, mentions: [asker, ...content.post.mentions] } };
+  return content;
+}
+
+/**
+ * The message replied to was recalled or deleted: the same chat (inside its topic, under another
+ * message still there) without quoting, the asker @-ed so they know it answers them. When the chat is
+ * not known it fails as before (the caller's own fallback, e.g. the owner's private chat).
+ */
+async function postBesideGone(to: Target, content: Content, error: unknown): Promise<{ messageId: string; threadId?: string }> {
+  let place: GoneReplyPlace | null = null;
+  try {
+    place = replyFallback?.locate(to.replyTo!, to) ?? null;
+  } catch (e) {
+    console.warn(`[omem] 查找被撤回消息所在的会话失败：${(e as Error).message}`);
+  }
+  const chatId = to.chatId ?? place?.chatId;
+  if (!chatId) throw error;
+  const body = withAsker(content, place?.asker);
+  const rest: Target = { ...to, replyTo: undefined, inThread: undefined, chatId };
+  if (place?.topic || to.inThread)
+    for (const other of (place?.others ?? []).filter((id) => id !== to.replyTo).slice(0, 3)) {
+      try {
+        const sent = await sendLark({ ...rest, replyTo: other, inThread: true, onReplyGone: "fail" }, body);
+        replyFallback?.moved?.(to, { chatId, where: "topic", messageId: sent.messageId });
+        return sent;
+      } catch (e) {
+        if (!replyTargetGone(e)) throw e;
+      }
+    }
+  const sent = await sendLark(rest, body);
+  replyFallback?.moved?.(to, { chatId, where: "chat", messageId: sent.messageId });
+  return sent;
+}
+
 /** Bind /topic to the real Feishu topic before allowing its AI task to start. */
 export async function openLarkTopic(messageId: string, text = "这项任务在本话题中开始，使用独立上下文。"): Promise<{ topicId: string; messageId: string }> {
-  const sent = await sendLark({ replyTo: messageId, inThread: true, uuid: `topic-${messageId}` }, { text });
+  const sent = await sendLark({ replyTo: messageId, inThread: true, uuid: `topic-${messageId}`, onReplyGone: "fail" }, { text });
   if (!sent.threadId || !sent.messageId) throw new Error("飞书未返回话题 ID，任务尚未启动。请在支持话题回复的聊天中重试。");
   return { topicId: sent.threadId, messageId: sent.messageId };
 }

@@ -11,18 +11,23 @@ import { testApp } from "./helpers.ts";
 
 type Post = { to: string; inThread: boolean; text: string; id: string };
 
-/** A bot client: records where each post went; replies under a message listed in `gone` fail as Feishu does for a deleted one. */
-function fakeClient(posts: Post[], gone = new Set<string>()) {
+/**
+ * A bot client: records where each post went; replies under a message listed in `gone` fail as Feishu
+ * does for a recalled one, posts into or under anything in `removed` as for a chat the bot was removed from.
+ */
+function fakeClient(posts: Post[], gone = new Set<string>(), removed = new Set<string>()) {
   const text = (data: any) => String(data.content ?? "");
   const overrides: Record<string, (...a: any[]) => Promise<unknown>> = {
     request: async (o: { url: string }) => (o.url.includes("/bot/v3/info") ? { bot: { open_id: "ou_bot", app_name: "小助手" } } : { code: 0, data: {} }),
     "im.message.reply": async ({ path, data }: any) => {
+      if (removed.has(path.message_id)) return { code: 230002, msg: "Bot/User can NOT be out of the chat." };
       if (gone.has(path.message_id)) return { code: 230011, msg: "The message was withdrawn." };
       const id = `om_bot_${posts.length + 1}`;
       posts.push({ to: path.message_id, inThread: !!data.reply_in_thread, text: text(data), id });
       return { code: 0, data: { message_id: id, ...(data.reply_in_thread ? { thread_id: "omt_x" } : {}) } };
     },
     "im.message.create": async ({ data }: any) => {
+      if (removed.has(data.receive_id)) return { code: 230002, msg: "Bot/User can NOT be out of the chat." };
       const id = `om_bot_${posts.length + 1}`;
       posts.push({ to: data.receive_id, inThread: false, text: text(data), id });
       return { code: 0, data: { message_id: id, chat_id: data.receive_id } };
@@ -41,12 +46,12 @@ afterEach(() => {
   setLarkBotClient("main", null);
 });
 
-async function setup(gone?: Set<string>) {
+async function setup(gone?: Set<string>, removed?: Set<string>) {
   const app = testApp();
   app.config.lark.ownerOpenId = "ou_owner";
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   const posts: Post[] = [];
-  await setupLarkBot(app, "main", fakeClient(posts, gone));
+  await setupLarkBot(app, "main", fakeClient(posts, gone, removed));
   return { app, posts };
 }
 
@@ -140,11 +145,26 @@ describe("a piece of work is followed where it was last talked about", () => {
     expect(posts.at(-1)).toMatchObject({ to: "oc_dm3", inThread: false });
   });
 
-  it("the topic is gone: the follow-up goes to the owner's private chat and says what it follows up", async () => {
+  it("the message it replied to was recalled: the follow-up goes into the same chat, never the owner's private chat", async () => {
     const { app, posts } = await setup(new Set(["om_deleted"]));
     const topic = createThread(app, { channel: "lark", key: "oc_team#omt_gone", spaceId: "personal", userId: "owner" });
     updateThread(app, topic.id, { settings: { lastMessageId: "om_deleted", lastTopicId: "omt_gone" } });
     const root = ask(app, topic.id, "核对一下回滚影响范围", "om_deleted");
+    await deliverToThread(app, topic.id, "核对完了：只影响两个页面", { runId: root });
+    expect(posts.at(-1)).toMatchObject({ to: "oc_team", inThread: false });
+    expect(posts.at(-1)!.text).toContain("只影响两个页面");
+    expect(posts.some((p) => p.to === "oc_dm")).toBe(false);
+    const said = one<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 1", topic.id)!;
+    expect(JSON.parse(said.meta).fallback).toBeUndefined();
+    const event = one<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status' order by seq desc limit 1", root);
+    expect(JSON.parse(event!.data).text).toBe("原消息已撤回，改为直接发在群里");
+  });
+
+  it("the chat itself is gone for the bot: the follow-up goes to the owner's private chat and says what it follows up", async () => {
+    const { app, posts } = await setup(undefined, new Set(["om_req_removed", "oc_left"]));
+    const topic = createThread(app, { channel: "lark", key: "oc_left#omt_left", spaceId: "personal", userId: "owner" });
+    updateThread(app, topic.id, { settings: { lastMessageId: "om_req_removed", lastTopicId: "omt_left" } });
+    const root = ask(app, topic.id, "核对一下回滚影响范围", "om_req_removed");
     await deliverToThread(app, topic.id, "核对完了：只影响两个页面", { runId: root });
     expect(posts.at(-1)).toMatchObject({ to: "oc_dm", inThread: false });
     expect(posts.at(-1)!.text).toContain("「核对一下回滚影响范围」的后续");
