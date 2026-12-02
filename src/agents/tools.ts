@@ -77,7 +77,7 @@ import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
-import { validateItemRefs } from "../items/evidence.ts";
+import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
 import { CHAT_ASPECTS, currentFact, PERSON_ASPECTS, readProfile, retractProfileFact, writeProfileFact } from "../sources/profiles.ts";
 import { CHANGE_TYPES, addChange } from "../items/changes.ts";
@@ -1137,8 +1137,10 @@ def({
   handler: (ctx, a) => {
     const t = findThread(ctx.app, a.conversation.replace(/^conv:/, ""));
     if (!t) throw new HttpError(404, `会话不存在：${a.conversation}`);
-    if (ctx.spaces && !ctx.spaces.includes(t.spaceId)) throw new HttpError(403, `本次任务不能访问空间 ${t.spaceId} 的会话`);
-    if (t.userId !== (ctx.userId ?? "owner") && (ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "不能读别人的会话");
+    // The chat this run is answering (and its other topics) reads like the caller's own: they are in it.
+    const answering = inAnsweredChat(ctx.app, runThread(ctx), t.id);
+    if (!answering && ctx.spaces && !ctx.spaces.includes(t.spaceId)) throw new HttpError(403, `本次任务不能访问空间 ${t.spaceId} 的会话`);
+    if (!answering && t.userId !== (ctx.userId ?? "owner") && (ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "不能读别人的会话");
     const msgs = threadMessages(ctx.app, t.id, { limit: a.limit ?? 30, before: a.before });
     recordReadMessages(ctx.app, ctx.runId, t.spaceId, msgs, t);
     const head = describeThread(t, ctx.app.config.timezone);
@@ -2992,7 +2994,7 @@ async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
       continue;
     }
     if (ref.startsWith("src:")) {
-      validateItemRefs(ctx.app, [ref], ctx.userId ?? OWNER, ctx.spaces);
+      validateItemRefs(ctx.app, [ref], ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
       await requireReadable(ctx.app, ctx.userId ?? OWNER, ref.slice(4).split("#")[0]);
       continue;
     }
@@ -3066,7 +3068,7 @@ def({
   description: "会议结束后的整理交这场会对一件事项的结果：决定（谁定的、定了什么）、待办（谁、做什么、什么时候之前）、没定下来的问题，每条引用会议记录原件的行；事项本身的截止时间变了才填 deadline。宿主记成这件事项的变化（同一场会再交不重复记）；事项和这场会的关联还没确认时先问本人。只给会后整理的运行。",
   write: true, schema: outcomesSchema,
   handler: (ctx, a) => {
-    validateItemRefs(ctx.app, [...(a.decisions ?? []), ...(a.todos ?? []), ...(a.open_questions ?? []), ...(a.deadline ? [a.deadline] : [])].flatMap((e) => e.refs), ctx.userId ?? OWNER, ctx.spaces);
+    validateItemRefs(ctx.app, [...(a.decisions ?? []), ...(a.todos ?? []), ...(a.open_questions ?? []), ...(a.deadline ? [a.deadline] : [])].flatMap((e) => e.refs), ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
     return submitOutcomes(ctx.app, ctx.runId, ctx.spaces, a);
   },
 });
@@ -3257,7 +3259,7 @@ def({
     if (!existing) inScope(ctx, spaceId, "事项", "items.edit");
     if (!existing && !itemAccess(ctx.app, userId, { spaceId, userId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
     // Removal may revoke stale/deleted refs, but must match this item's exact old set.
-    if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces);
+    if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
     if (!existing) await notOwnersBusiness(ctx, a.source_refs ?? []);
     // Not the owner's own turn: a new item has to say why the owner would want it, and may start as a candidate (items/auto.ts).
     // A work line is the owner's to make (or to take from the nightly proposal card): never on its own.
@@ -3279,7 +3281,7 @@ def({
       const auto = await import("../items/auto.ts");
       if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」或规则、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
       if (!a.follow) throw new HttpError(400, "还要用 follow 写清要跟的是什么：盯什么结果、出现什么信号算这件事完了。只写得出“留意一下”的不要建，有价值的结论写进记忆或页面。");
-      validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId ?? OWNER, ctx.spaces);
+      validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
       const same = auto.sameAutoItem(ctx.app, ctx.userId ?? OWNER, a.title ?? "");
       if (same?.candidate) return `同样的事助手已经自己跟着了：${same.id}「${same.title}」，不用再建。有新进展用 upsert_item(id) 记上。`;
       if (same) throw new HttpError(409, `本人最近不要过同样的事项（${same.id}「${same.title}」），不再建。真有新情况，写进记忆或在给本人的话里说`);
@@ -3367,7 +3369,7 @@ def({
           continue;
         }
         const evidence = (v.evidence ?? []).filter((r) => r.startsWith("src:") || r.startsWith("msg:"));
-        validateItemRefs(ctx.app, evidence, ctx.userId ?? OWNER, ctx.spaces);
+        validateItemRefs(ctx.app, evidence, ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
         const reason = v.reason.trim().replace(/[。.!！\s]+$/, "");
         if (v.verdict === "keep") {
           // New evidence is progress: its period starts again. Without any, nothing changes (it expires as scheduled).
@@ -3489,7 +3491,7 @@ async function routeItemProgress(ctx: ToolContext, itemId: string, note: string,
   const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
   if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
   writeSpace(ctx);
-  validateItemRefs(ctx.app, refs, ctx.userId ?? OWNER, ctx.spaces);
+  validateItemRefs(ctx.app, refs, ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
   const { submitItemUpdate } = await import("../items/update-proposals.ts");
   return { item, ...submitItemUpdate(ctx.app, { itemId: item.id, userId: ctx.userId ?? OWNER, fromSpace: ctx.spaceId, runId: ctx.runId, note, refs }) };
 }

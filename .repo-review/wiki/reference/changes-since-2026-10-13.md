@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-02
 ---
 
+## 修复：成员在群里问助理时读不到、引用不了这个群的会话（2026-12-02）
+
+- 群会话按群的采集空间归档（多半是本人的空间），成员那一轮只能读自己的空间，所以 `read_conversation` 报“不能访问空间 … 的会话”，`upsert_item` 等引用群里的 `msg:` 报“无权引用空间 … 的来源”。
+- `src/items/evidence.ts` 新增 `inAnsweredChat`：这一轮正在回答的会话，以及同一个飞书群或私聊里的其他话题（`external_id` 的 `#` 前相同），算作调用者看得到的内容。`read_conversation` 和以调用者自己为准的 `validateItemRefs` 调用（带上 `runThread(ctx)`）放行这些；别的会话和给别人写的引用不变。
+- 测试：`test/answered-chat.test.ts`。
+
 ## 运行里沙箱和权限出问题时通知本人（2026-12-02）
 
 - 新的 `src/agents/run-trouble.ts`：`addRunEvent` 写下失败的工具调用和状态时顺手检查（不扫表）。`bwrap:` 报错、只读文件系统、`EROFS`、沙箱起不来、资料视图不可用算沙箱问题；runner 给这一轮套了 omem 沙箱（`markSandboxedRun`，令牌撤销时移除）就报“omem 沙箱里的命令出错”，否则报“后端自己的沙箱挡住了命令”（`later`，进稍后汇总）。
