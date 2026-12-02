@@ -91,7 +91,7 @@ const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
  */
 const CARDS: Record<string, Tab> = {
   mentions: "reply", "first-look": "reply", others: "reply", guests: "reply", commands: "reply", invite: "reply", "reply-check": "reply", "reply-outcome": "reply",
-  "notify-times": "notify", "notify-outlets": "notify", progress: "notify",
+  "notify-times": "notify", "notify-outlets": "notify", "item-push": "notify", progress: "notify",
   "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
   audit: "review", replay: "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "ai-rules": "agents", "ai-groups": "agents",

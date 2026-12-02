@@ -522,6 +522,12 @@ export function markRestarted(app: App) {
   }
 }
 
+/** Kinds that keep one waiting run per place (agents/jobs.ts, 整理新材料): told once a restart has put its cut-off runs back in the queue. */
+const requeueHooks: ((app: App) => void)[] = [];
+export function registerRequeueHook(fn: (app: App) => void) {
+  requeueHooks.push(fn);
+}
+
 export function startWorker(app: App) {
   if (started) return;
   started = true;
@@ -535,6 +541,9 @@ export function startWorker(app: App) {
   maintainBoards(app, true);
   markRestarted(app);
   run(app.db, "update runs set status = 'queued', started_at = null where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
+  for (const hook of requeueHooks) {
+    try { hook(app); } catch (e) { console.warn(`[omem] 重启后合并排队的运行失败：${(e as Error).message}`); }
+  }
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
   const sweepHosts = () => void import("./hosted.ts").then(m => m.sweepAgentHosts(app)).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();

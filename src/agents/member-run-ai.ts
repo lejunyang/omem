@@ -72,8 +72,18 @@ function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
   })().catch(() => { remind(); });
 }
 
+/**
+ * Background work on a member's own material and items: 整理 of their personal space, an item's wrap-up
+ * and its deadline check. Nobody waits for it, so it never stops to wait for a login and never asks
+ * the member to log in; it runs on their own login when they have one that can take it, else on the
+ * owner's (or a shared backend) under the usual quota checks (quietMemberAccount).
+ */
+export const QUIET_MEMBER_KINDS = new Set(["ingest", "item-settle", "item-deadline-check"]);
+
 type Options = {
   userId: string;
+  /** A run of QUIET_MEMBER_KINDS: own login first, then the owner's; no login waits or reminders. */
+  quiet?: boolean;
   runId: string | null;
   threadId?: string;
   messages?: ThreadMessage[];
@@ -91,6 +101,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   const { userId, runId } = o;
   if (!isAiMember(app, userId)) return raw;
   o.signal?.throwIfAborted();
+  if (o.quiet) return quietMemberAccount(app, raw, o);
   const waiting = aiLoginWait(app, runId);
   const home = !o.messages ? homeOf(app, runId) : null;
   const threadId = waiting?.threadId ?? o.threadId ?? home?.conversationId;
@@ -199,4 +210,26 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if (plan.kind === "login" && !meanwhile && !thread) notify(app, { userId, title: "请登录 " + plan.entry.name, body: plan.reason, link: "#/account" });
   throw new Error(plan.reason);
+}
+
+/** See QUIET_MEMBER_KINDS: the member's own login on any backend this run may use, then the owner's; never a login card. */
+function quietMemberAccount(app: App, raw: AgentProfile, o: Options): AgentProfile {
+  const { userId, runId } = o;
+  const seen = new Set<string>();
+  const list = [...(o.order ?? []).map(i => ({ p: i.profile, use: i.use as MemberAccountUse | undefined })), ...[raw, ...(o.alternatives ?? [])].map(p => ({ p, use: undefined }))]
+    .filter(({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k) || !backendAvailable(p, app.home)) return false; seen.add(k); return true; });
+  const say = (text: string, p: AgentProfile) => { if (runId) addRunEvent(app, runId, "status", { text, account: { ...selectedMemberAccount(p), profile: p.id } }); };
+  for (const { p } of list) {
+    const plan = memberAccountPlan(app, userId, p, true, false);
+    if (plan.kind === "ready" && available(app, plan.profile)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
+  }
+  const skipped: string[] = [];
+  if (!o.ownOnly) for (const { p, use } of list) {
+    const plan = memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
+    if (plan.kind === "ready" && available(app, plan.profile)) { say(`成员没有能用的自己的登录，${plan.reason}`, plan.profile); return plan.profile; }
+    skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
+  }
+  const reason = `成员自己的登录和${o.ownOnly ? "" : "借用的登录都"}用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}`;
+  if (runId) addRunEvent(app, runId, "status", { text: reason });
+  throw new Error(reason);
 }

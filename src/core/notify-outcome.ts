@@ -59,8 +59,9 @@ export function labelOutcomes(app: App, { limit = 300 } = {}) {
   return rows.length;
 }
 
-function labelled(app: App, days: number) {
-  return all<Row>(app.db, "select id, at, context, outcome from notifications where user_id = 'owner' and outcome is not null and at >= ?", new Date(Date.now() - days * 86400_000).toISOString());
+/** `userId`: whose notifications (the owner's by default). */
+function labelled(app: App, days: number, userId = "owner") {
+  return all<Row>(app.db, "select id, at, context, outcome from notifications where user_id = ? and outcome is not null and at >= ?", userId, new Date(Date.now() - days * 86400_000).toISOString());
 }
 /** One sent as part of a list tells nothing about itself: it counts neither as sent nor as any reaction. */
 function count(s: OutcomeStats, outcome: Outcome) {
@@ -71,9 +72,9 @@ function count(s: OutcomeStats, outcome: Outcome) {
 function senderOf(app: App, c: Context) {
   return c.runId ? one<{ kind: string }>(app.db, "select kind from runs where id = ?", c.runId)?.kind ?? "host" : "host";
 }
-export function outcomeStats(app: App, { days = 30, sender, sourceId }: { days?: number; sender?: string; sourceId?: string } = {}): OutcomeStats {
+export function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: { days?: number; sender?: string; sourceId?: string; userId?: string } = {}): OutcomeStats {
   const stats = empty();
-  for (const n of labelled(app, days)) {
+  for (const n of labelled(app, days, userId)) {
     const c = json<Context>(n.context, {});
     if (sender && senderOf(app, c) !== sender) continue;
     if (sourceId && !chats(app, c.sourceRefs).some((s) => s.id === sourceId)) continue;
