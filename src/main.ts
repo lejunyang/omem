@@ -174,9 +174,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // Browsers others work in go through it (remote/browser-guard.ts); runs are given its address as they start.
   void import("./remote/browser-guard.ts").then((m) => m.startBrowserGuard());
   {
-    const { compactArchiveQueue } = await import("./sources/archive.ts");
+    const { adoptPending, compactArchiveQueue } = await import("./sources/archive.ts");
     const n = compactArchiveQueue(app);
     if (n) console.log(`[omem] 合并了排队中的归属判断，取消 ${n} 个重复或已无事可做的任务`);
+    // Waiting to be judged with no 整理 or 归属判断 run holding them (stored by a path that asked for no 整理, or before a restart).
+    const adopted = adoptPending(app, 0);
+    if (adopted) console.log(`[omem] ${adopted} 份待判断归属的材料没有整理会读，交给归属判断`);
   }
   {
     const { sweepRoundAsks } = await import("./agents/review-fix.ts");

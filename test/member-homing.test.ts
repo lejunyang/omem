@@ -5,7 +5,7 @@ import { docCaptureOf, setDocCapture } from "../src/channels/lark-doc-filter.ts"
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
+import { adoptPending, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
 import { sourceVisible } from "../src/auth/visibility.ts";
 import { memberHomingOn, sweepMemberHoming, teamSpacesFor } from "../src/sources/member-homing.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
@@ -43,6 +43,8 @@ const doc = (name: string, extra: Record<string, unknown> = {}, space = "persona
 const feishuSays = (app: ReturnType<typeof testApp>, sourceId: string, user: string, allowed: boolean) =>
   run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?,?,?,?)", sourceId, user, allowed ? 1 : 0, new Date().toISOString());
 const archivist = (app: ReturnType<typeof testApp>, sourceId: string): ToolContext => {
+  // Nothing asked for 整理 here: the 归属判断 run takes what waits (the member's 整理 judges it otherwise, test/ingest-homing.test.ts).
+  adoptPending(app, 0);
   const r = listRuns(app, { kind: "archive" }).find((x) => (x.input.sourceIds as string[]).includes(sourceId))!;
   return { app, runId: r.id, spaceId: r.spaceId!, spaces: null, tools: null, actor: "agent", role: "archivist" };
 };
@@ -59,6 +61,10 @@ describe("a member's documents becoming team knowledge", () => {
     const d = upsertSource(app, doc("对账口径"));
     expect(getSource(app, d.id).spaceId).toBe("personal-ann");
     expect(sourceRoute(app, d.id)).toMatchObject({ mode: "fallback", pending: 1 });
+    // The member's own 整理 judges it when it reads it; nothing to judge it starts now.
+    expect(listRuns(app, { kind: "archive" })).toHaveLength(0);
+    // Held by no 整理 for a while, the 归属判断 run takes it, in the member's space.
+    expect(adoptPending(app, 0)).toBe(1);
     const runs = listRuns(app, { kind: "archive" });
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ spaceId: "personal-ann" });
