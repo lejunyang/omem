@@ -112,7 +112,9 @@ describe("source findings and profiles", async () => {
     expect(listFindings(app, "owner", { source: secret.id }).map((f) => f.id)).toContain(budget);
 
     await callTool(owner, "update_profile", { subject: "chat:oc_refund", aspect: "purpose", text: "退款改造的项目群", refs: [`src:${chat.id}#L1-L2`] });
-    await callTool(owner, "update_profile", { subject: "chat:oc_refund", aspect: "topic", topic: "预算", text: "在谈退款改造的预算", refs: [`src:${secret.id}#L1-L1`] });
+    // A fact about the chat cites the chat; one that also cites what only the owner may see is the owner's alone.
+    expect((await callTool(owner, "update_profile", { subject: "chat:oc_refund", aspect: "topic", topic: "预算", text: "在谈退款改造的预算", refs: [`src:${secret.id}#L1-L1`] })).text).toMatch(/不在这个群/);
+    await callTool(owner, "update_profile", { subject: "chat:oc_refund", aspect: "topic", topic: "预算", text: "在谈退款改造的预算", refs: [`src:${chat.id}#L1-L1`, `src:${secret.id}#L1-L1`] });
     expect(profileFacts(app, "owner", "chat:oc_refund").map((f) => f.aspect).sort()).toEqual(["purpose", "topic"]);
     expect(profileFacts(app, "wang", "chat:oc_refund").map((f) => f.aspect)).toEqual(["purpose"]);
     expect((await callTool(member("wang"), "read_profile", { subject: "chat:oc_refund" })).text).not.toContain("预算");
@@ -191,7 +193,7 @@ describe("source findings and profiles", async () => {
 
     const profile = await (await as("wang", "/api/profiles?subject=chat:oc_refund")).json();
     expect(profile).toMatchObject({ subject: "chat:oc_refund", name: "退款改造群" });
-    expect(Object.keys(profile.facts[0]).sort()).toEqual(["aspect", "by", "canRetract", "id", "refs", "stale", "text", "topic", "updatedAt"]);
+    expect(Object.keys(profile.facts[0]).sort()).toEqual(["aspect", "by", "canRetract", "id", "itemId", "refs", "stale", "text", "topic", "updatedAt"]);
     expect(profile.facts.some((x: { text: string }) => x.text.includes("预算"))).toBe(false);
     // The web page shows stale facts, marked.
     expect((await (await as("owner", "/api/profiles?subject=chat:oc_refund")).json()).facts.some((x: { stale: boolean }) => x.stale)).toBe(true);

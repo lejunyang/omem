@@ -20,6 +20,8 @@ import { createSpace } from "../src/core/spaces.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { mentionChannel } from "../src/mentions/channel.ts";
 import { PEOPLE_CHATS, triageMaterial } from "../src/mentions/triage.ts";
+import { profileFacts } from "../src/sources/profiles.ts";
+import { personBrief } from "../src/sources/run-context.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { readPage, writePage } from "../src/wiki/store.ts";
 import { boot } from "../src/main.ts";
@@ -126,6 +128,22 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     // A new message from 小王: only his card is due.
     store("oc_wang", "小王", [msg("oc_wang", "wang", "对账报表也按这个改", 2 * 24 * 60 - 30)]);
     expect(peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 8 }).map((p) => [p.name, p.hasCard])).toEqual([["小王", true]]);
+  });
+
+  it("moves a card's word on someone's role into their shared profile, and fills in a chat's missing purpose", async () => {
+    // 整理 has written about the group, which still has no purpose or kind.
+    const team = one<{ source_id: string; line: number }>(app.db, "select source_id, min(line) line from lark_messages where chat_id = 'oc_team' and sender_id = 'ou_li'")!;
+    const ingest: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER, role: "ingest" };
+    expect((await callTool(ingest, "record_findings", { findings: [{ kind: "info", summary: "小李约周四评审退款改造方案", refs: [`src:${team.source_id}#L${team.line}-L${team.line}`] }] })).isError).toBe(false);
+    const r = await waitForRun(app, createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
+    const said = JSON.parse(String(r.output.summary).replace(/^近况已更新 /, ""));
+    expect(said).toMatchObject({ cards: ["people/小王-wang"], moved: ["person:wang@example.com"], filled: ["oc_team"], ownerProfile: true });
+    // The role is a shared fact now, with the card's citation; the card no longer says it.
+    expect(readPage(app, "personal", "people/小王-wang").body).not.toContain("项目 A 后端");
+    expect(profileFacts(app, OWNER, "person:wang@example.com").map((f) => [f.aspect, f.text, f.refs.length])).toEqual([["role", "项目 A 后端", 1]]);
+    expect(personBrief(app, { id: "ou_wang", name: "小王" }, { userId: OWNER }).match(/角色：项目 A 后端/g)).toHaveLength(1);
+    expect(profileFacts(app, OWNER, "chat:oc_team").map((f) => [f.aspect, f.text])).toEqual([["purpose", "项目 A 的讨论群"]]);
+    expect(one(app.db, "select value from kv where key = 'profile_owner_id'")).toEqual({ value: "ou_owner" });
   });
 
   it("goes into the triage of 有人找你: the summary and the sender's card", async () => {
