@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
 import type { BrowserContext } from "playwright";
+import { waitCondition } from "./wait-condition.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
 const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "abort"], void> = async (ctx, mode) => {
   const { context } = ctx as unknown as { context: BrowserContext };
-  const fixture = await startBridgeFixture({ writeDelayMs: 250 });
+  const fixture = await startBridgeFixture({ writeDelayMs: 250, holdWrites: mode === "timeout" });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
   await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
@@ -16,7 +17,10 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
       "omem.connections": [{ id: "bridge-xhr", name: "测试连接", url: origin, token: "om_fixture", kind: "local", createdAt: 1 }],
       "omem.connection.active": "bridge-xhr", "omem.assistant.sites": ["127.0.0.1"], "omem.cdpMode": "off",
     }), fixture.origin);
+    await waitCondition(() => fixture.hellos.length > 0);
     await page.goto(fixture.origin);
+    // XHR 实例必须在 MAIN world 的钩子安装之后创建。
+    await page.waitForFunction(() => !!(window as any).__omemPageHook);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
     const cases = mode === "responses" ? ["text", "json", "arraybuffer", "blob"]
       : mode === "unsupported" ? ["credentials", "upload", "mime", "document", "xml-body"] : [mode];
@@ -31,7 +35,7 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
         else x.open("POST", "/write/allow");
         x.withCredentials = true;
         document.cookie = "bridge_fixture=present; SameSite=Lax";
-        x.timeout = variant === "timeout" ? 100 : 0;
+        x.timeout = variant === "timeout" ? 2000 : 0;
         x.responseType = ["text", "json", "arraybuffer", "blob", "document"].includes(variant) ? variant as XMLHttpRequestResponseType : "text";
         x.setRequestHeader("content-type", "application/json"); x.setRequestHeader("x-fixture", variant);
         if (variant === "upload") x.upload.addEventListener("progress", () => undefined);
@@ -57,12 +61,8 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
         document.querySelector<HTMLButtonElement>("#xhr")!.onclick = () => x.send(variant === "xml-body" ? document.implementation.createDocument(null, "value") : '{"value":2}');
       }, variant);
       const task = fixture.task("act", tabId, { steps: [{ id: "save", description: "XHR 保存测试单据", action: "click", locator: { css: "#xhr" } }] });
-      const deadline = Date.now() + 15_000;
-      while (!fixture.results.has(task.taskId)) {
-        if (Date.now() > deadline) throw new Error(`等待 XHR ${variant} 超时`);
-        await new Promise(r => setTimeout(r, 25));
-      }
-      const result = fixture.results.get(task.taskId)!;
+      if (mode === "timeout") await fixture.waitWrite("/write/allow");
+      const result = await fixture.waitResult(task);
       if (mode === "responses") {
         assert.equal(result.ok, true, JSON.stringify(result));
         await page.waitForFunction(() => !!(window as any).xhrResult);
@@ -79,6 +79,7 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
         assert.equal(result.ok, false, JSON.stringify(result));
         if (mode === "unsupported") { assert.match(result.error!, /不支持.*请求未发送/); assert.deepEqual(fixture.writes, []); }
         else {
+          await page.waitForFunction(event => (window as any).xhrEvents.includes(event), mode);
           assert.ok((await page.evaluate(() => (window as any).xhrEvents)).includes(mode));
           assert.equal(fixture.writes.length, 1);
         }

@@ -5,7 +5,7 @@ import UiButton from "../../shared/ui/UiButton.vue";
 import UiInput from "../../shared/ui/UiInput.vue";
 import type { UserStateContext } from "../../shared/use-user-state-context";
 import type { UserStateProfile } from "../../shared/user-state-profiles";
-import { emptyKeep, configureErrorText, identityProblem, identityTryText, mentionsAssistantSites, normalizeJsonPath, type IdentityDraft, type IdentityProblem } from "../login-settings-view";
+import { emptyKeep, configureErrorText, identityFromDraft, identityProblem, mentionsAssistantSites, tryIdentityDraft, type IdentityDraft, type IdentityProblem } from "../login-settings-view";
 import { validateUserStateSettings, type LoginIdentity } from "../../shared/user-state-settings";
 import { openAssistantSites } from "../login-links";
 
@@ -13,7 +13,8 @@ import { openAssistantSites } from "../login-links";
  * 档案详情里的“怎么看出现在是谁”（档案的 identity）：一个同源的只读接口 + 响应里的一个字段路径 + 可选的说明。
  * 保存：有 keep 的档案走后台 configure（同一份校验）；还没有 keep 的档案 configure 表达不了（它必须带 keep），
  * 先用同一个 validateUserStateSettings 校验，再本地写进档案。
- * “试一下”发 omem-user-state:identity：后台按已经存下的探针取，所以改了没保存时先保存再取。
+ * 清掉探针时显式传 identity: null（configure 省略 identity 是保留原探针）。
+ * “试一下”只试不存：表单里的草稿过一遍本地校验后带在 omem-user-state:identity 里，后台用它取一次、不保存。
  */
 const props = defineProps<{ profile: UserStateProfile; context: UserStateContext; tabId: number }>();
 const emit = defineEmits<{ saved: [] }>();
@@ -33,11 +34,7 @@ function fromProfile(identity: LoginIdentity | undefined): void {
   draft.label = identity?.label ?? "";
 }
 
-/** 草稿换成要保存的探针：字段路径补上开头的 $.，说明去空白、空的就不带 */
-function draftIdentity(): LoginIdentity {
-  const label = draft.label.trim();
-  return { url: draft.url.trim(), path: normalizeJsonPath(draft.path), ...(label ? { label } : {}) };
-}
+const draftIdentity = (): LoginIdentity => identityFromDraft(draft);
 
 const saved = computed(() => props.profile.identity);
 const dirty = computed(() => {
@@ -78,7 +75,7 @@ async function write(identity: LoginIdentity | undefined): Promise<boolean> {
   serverError.value = "";
   serverSites.value = false;
   if (profile.keep) {
-    const result = await ctx.configureProfile({ profile: profile.id, sites: [...profile.matchPatterns], keep: profile.keep, ...(identity ? { identity } : {}) });
+    const result = await ctx.configureProfile({ profile: profile.id, sites: [...profile.matchPatterns], keep: profile.keep, identity: identity ?? null });
     if (!result.ok) {
       serverError.value = configureErrorText(result.error);
       serverSites.value = mentionsAssistantSites(serverError.value);
@@ -132,13 +129,18 @@ async function clear(): Promise<void> {
   }
 }
 
-/** 试一下：后台只认已经存下的探针，没保存的先保存 */
+/** 试一下：拿表单里的草稿去取一次，不保存；有没保存的修改时结果旁提示“还没保存” */
 async function tryIt(): Promise<void> {
-  if (dirty.value && !(await save())) return;
   trying.value = true;
   tryResult.value = null;
+  serverError.value = "";
+  problem.value = null;
   try {
-    tryResult.value = identityTryText(await ctx.probeIdentity(props.profile.id, props.tabId));
+    const outcome = await tryIdentityDraft(draft, props.profile.matchPatterns, await loadAssistantSites(chrome.storage.local), (identity) =>
+      ctx.probeIdentity(props.profile.id, props.tabId, identity)
+    );
+    if ("problem" in outcome) problem.value = outcome.problem;
+    else tryResult.value = outcome.result;
   } finally {
     trying.value = false;
   }
@@ -202,10 +204,13 @@ const fieldError = (field: IdentityProblem["field"]) => (problem.value?.field ==
 
     <div class="pn-row">
       <UiButton size="sm" variant="accent" :busy="busy" :disabled="!dirty || blank" data-testid="login-identity-save" @click="save">保存</UiButton>
-      <UiButton size="sm" icon="play" :busy="trying" :disabled="blank || busy" data-testid="login-identity-try" @click="tryIt">{{ dirty ? "保存并试一下" : "试一下" }}</UiButton>
+      <UiButton size="sm" icon="play" :busy="trying" :disabled="blank || busy" data-testid="login-identity-try" @click="tryIt">试一下</UiButton>
       <UiButton v-if="saved" size="sm" variant="ghost" :disabled="busy" data-testid="login-identity-clear" @click="clear">不用了</UiButton>
     </div>
-    <p v-if="tryResult" class="pn-msg" :class="{ 'is-error': !tryResult.ok, 'is-ok': tryResult.ok }" data-testid="login-identity-result">{{ tryResult.text }}</p>
+    <p v-if="tryResult" class="pn-msg" :class="{ 'is-error': !tryResult.ok, 'is-ok': tryResult.ok }" data-testid="login-identity-result">
+      {{ tryResult.text }}
+      <small v-if="dirty" class="ui-muted" data-testid="login-identity-unsaved">· 还没保存</small>
+    </p>
     <p v-if="serverError" class="pn-msg is-error" role="alert" data-testid="login-identity-error">
       {{ serverError }}
       <button v-if="serverSites" type="button" class="login-link" @click="openAssistantSites">去管理站点名单</button>

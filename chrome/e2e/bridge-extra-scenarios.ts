@@ -1,3 +1,4 @@
+import { waitCondition as until } from "./wait-condition.ts";
 import { restartWorker } from "./watch-browser-commands.ts";
 import assert from "node:assert/strict";
 import type { BrowserContext, Page } from "playwright";
@@ -63,9 +64,13 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "on" }));
   const cdp = await result(fixture.task("read", tabId)); assert.equal(cdp.ok, false); assert.match(cdp.error!, /CDP/);
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
+  const writesBeforeRestart = fixture.writes.length;
   const interrupted = fixture.task("act", tabId, { steps: [step("before-restart", "click", { locator: { css: "#allow" } }), step("during-restart", "wait_for", { locator: { css: "#never" } })] });
   await phase(interrupted.taskId, "running");
-  await page.waitForFunction(() => (window as unknown as { writes: unknown[] }).writes.length > 0);
+  // 前面任务也留下 writes；等本任务的原生请求和下一步状态，再停止 worker。
+  await until(() => fixture.writes.length === writesBeforeRestart + 1);
+  await until(() => ext.evaluate(async taskId => (await chrome.runtime.sendMessage({ type: "omem-bridge:state" })).state.tasks
+    .some((task: { taskId: string; index: number }) => task.taskId === taskId && task.index === 1), interrupted.taskId));
   const count = fixture.writes.length;
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js"))!;
   await restartWorker(context, ext, worker.url(), async () => { await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" })); });
