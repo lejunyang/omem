@@ -83,12 +83,19 @@ const desc = (s: string) => [...s].map((c) => String.fromCharCode(0xffff - c.cha
 const caches = new WeakMap<App, Map<string, Catalog>>();
 const listening = new WeakSet<App>();
 
-/** Forget cached trees (all spaces, or one); sources that moved in the tree get their folder level again. */
-export function catalogChanged(app: App, spaceId?: string) {
+/**
+ * Forget cached trees (all spaces, or one); sources that moved in the tree get their folder level again.
+ * `sourceId`: the one source the change is about, so a change that moved nothing costs no pass.
+ */
+export function catalogChanged(app: App, spaceId?: string, sourceId?: string) {
   const c = caches.get(app);
   if (spaceId) c?.delete(spaceId);
   else c?.clear();
-  scheduleNodeLevels(app, spaceId);
+  scheduleNodeLevels(app, spaceId, sourceId);
+}
+/** Titles in the trees changed, nothing moved: only the cached trees go. */
+export function catalogRenamed(app: App) {
+  caches.get(app)?.clear();
 }
 
 /** Follow source changes (once per app): cached trees are dropped, folder levels reach new sources. */
@@ -96,7 +103,7 @@ export function watchCatalog(app: App) {
   if (listening.has(app)) return;
   listening.add(app);
   app.events.on("event", (e) => {
-    if (e.type === "changed" && (e.entity === "source" || e.entity === "space")) catalogChanged(app, e.entity === "source" ? e.spaceId : undefined);
+    if (e.type === "changed" && (e.entity === "source" || e.entity === "space")) catalogChanged(app, e.entity === "source" ? e.spaceId : undefined, e.entity === "source" && typeof e.id === "string" ? e.id : undefined);
   });
 }
 

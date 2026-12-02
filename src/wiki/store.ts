@@ -210,7 +210,12 @@ export function pageExists(app: App, spaceId: string, slug: string) {
   return existsSync(pageFile(app, spaceId, slug));
 }
 
-export function pageContext(app: App, spaceId: string, slugInput: string) {
+/**
+ * What a page links to and stands on. `history` (the page's versions) is a synchronous `git log` on the
+ * library, a second or so on a large one: only the page view asks for it, not the tools that read and
+ * write pages all day.
+ */
+export function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean } = {}) {
   const slug = resolveSlug(app, spaceId, slugInput) ?? slugInput;
   const id = `${spaceId}/${slug}`;
   const backlinks = all<{ id: string; title: string; space_id: string; slug: string }>(
@@ -234,7 +239,7 @@ export function pageContext(app: App, spaceId: string, slugInput: string) {
     backlinks: backlinks.map((b) => ({ spaceId: b.space_id, slug: b.slug, title: b.title })),
     sources: [...sources.values()],
     missingLinks: missing,
-    history: fileHistory(app.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug)).split(sep).join("/"), 30),
+    history: opts.history ? fileHistory(app.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug)).split(sep).join("/"), 30) : [],
   };
 }
 

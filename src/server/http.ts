@@ -1609,7 +1609,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const writer = can(app, who(req), "wiki.write", space);
     const questions = writer ? (await import("../wiki/questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
     const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
-    return { ...page, context: pageContext(app, space, page.slug), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
+    return { ...page, context: pageContext(app, space, page.slug, { history: true }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
   });
   // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
