@@ -59,7 +59,7 @@ import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPla
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { addRunEvent, ResumeRunAt, runUser } from "./runs.ts";
+import { addRunEvent, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
@@ -1464,6 +1464,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {
         revokeToolToken(prep.token);
+        if (await stoppedMeanwhile(e, input.signal)) throw e;
         const spent = noteQuota(app, prep.profile, e, emit);
         // A backend that failed before doing anything (it could not start, prepare its environment, log
         // in) is left for the next one too: nothing was done, so nothing is done twice.

@@ -23,7 +23,7 @@ import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetrya
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
 import { contextForTurn, explicitItemFocus, type ResolvedTurn } from "./turn-context.ts";
-import { addRunEvent, createRun, runsInLane, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, runsInLane, stoppedMeanwhile, type RunContext } from "./runs.ts";
 import { findAgentSpec } from "./specs.ts";
 import { chatSettings, describeThread, findThread, getThread, guestSender, handedReportAgent, threadMessages, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
 import { retargetToolToken, revokeToolToken, toolContextForToken } from "./tools.ts";
@@ -853,6 +853,7 @@ ${WAKE_NOTE}`
       return { text: replyOf(r), agent: r.agent, profileId: prep.profile.id, mode };
     } catch (e) {
       if (prompted || ctx.signal?.aborted) throw e;
+      if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       if (canSwitchAccount(prep.profile) && (noteQuota(app, prep.profile, e, emit) || e instanceof MemberOwnerQuotaChanged)) {
         firstReplacement = await memberRetry(prep.profile);
       } else if (isAgentRunError(e) && e.kind === "queue") noteBreakdown(app, prep.profile, e, emit);
@@ -1065,6 +1066,7 @@ ${WAKE_NOTE}`
         answer = "";
         break;
       }
+      if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       const used = curPrep.profile;
       const spent = noteQuota(app, used, e, emit);
       if ((spent || e instanceof MemberOwnerQuotaChanged) && canSwitchAccount(used)) {

@@ -463,11 +463,13 @@ export function stopWorker() {
 export const isStopping = () => stopping;
 
 /**
- * How long a run whose agent ended the turn by itself as cancelled waits before it counts as failed.
- * A restart under pm2 signals the agent processes before omem: the agent's "cancelled" arrives before
- * omem knows it is stopping, and the run would end up failed instead of being resumed after the restart.
+ * How long a run whose agent ended the turn by itself as cancelled, or whose agent process was killed
+ * by a signal, waits before it counts as failed. A restart under pm2 signals the agent processes before
+ * omem, one after another through the whole process tree, which takes seconds on a busy service: the
+ * agent's end arrives before omem knows it is stopping, and the run would end up failed, or handed to
+ * another backend with this one marked as broken, instead of being resumed after the restart.
  */
-export const INTERRUPT_GRACE_MS = 3000;
+export const INTERRUPT_GRACE_MS = 8000;
 
 /** An agent that ended its turn as cancelled by itself: wait (once per error) to see whether omem is stopping. */
 export async function graceForInterrupt(error: unknown, signal?: AbortSignal) {
@@ -475,6 +477,12 @@ export async function graceForInterrupt(error: unknown, signal?: AbortSignal) {
   if (!e?.interrupted || e.graced || stopping || signal?.aborted) return;
   e.graced = true;
   await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS).unref());
+}
+
+/** Before a backend is blamed for a failure and another takes over: whether it was omem stopping (the run then stays for the next start). */
+export async function stoppedMeanwhile(error: unknown, signal?: AbortSignal) {
+  await graceForInterrupt(error, signal);
+  return stopping;
 }
 
 /** How long after it started an interrupted run still continues in its agent session. */

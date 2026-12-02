@@ -1,0 +1,49 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createRun, getRun, INTERRUPT_GRACE_MS, runEvents, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { releaseAll } from "../src/agents/sessions.ts";
+import { addMessage, createThread } from "../src/agents/threads.ts";
+import { boot } from "../src/main.ts";
+
+const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
+
+// A restart under a process manager kills the agents before omem hears it is stopping.
+describe("an agent process killed by a signal", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-kill-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    agents: { default: "killed", restartHold: { enabled: false }, profiles: [fake("killed", { FAKE_MODE: "thread", FAKE_DIE: "signal" })] },
+    sessions: { mergeMs: 0 },
+  }));
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  afterAll(() => {
+    releaseAll();
+    server.close();
+  });
+  const turn = () => {
+    const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const said = addMessage(app, t.id, "user", "核对退款规则", null, {});
+    return createRun(app, { kind: "ask", spaceId: "personal", title: "核对退款规则", input: { conversationId: t.id, messageIds: [said] }, lane: t.id });
+  };
+  const statuses = (id: string) => runEvents(app, id).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text));
+  const died = (id: string) => vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%我先看一下%'").get(id)).toBeTruthy(), { timeout: 30_000 });
+
+  it("not stopping: after the wait it counts against the backend as before", async () => {
+    const r = turn();
+    const done = await waitForRun(app, r.id);
+    expect(done.status).toBe("failed");
+    expect(done.error).toContain("Agent 进程退出（null）");
+    expect(statuses(r.id).some((t) => t.includes("刚出故障"))).toBe(true);
+  }, 60_000);
+
+  it("omem stops right after: the run stays for the next start, the backend is not blamed and nothing takes over", async () => {
+    const r = turn();
+    await died(r.id);
+    stopWorker();
+    await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS + 3000));
+    expect(getRun(app, r.id).status).toBe("running");
+    expect(getRun(app, r.id).ai?.profile).toBe("killed");
+    expect(statuses(r.id).some((t) => t.includes("刚出故障") || t.includes("重试"))).toBe(false);
+  }, 60_000);
+});

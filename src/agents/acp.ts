@@ -23,6 +23,10 @@ const QUEUE_TEXT = /(?:排队|队列|queue[d]?|waiting (?:in )?(?:the )?queue)[^
 const QUEUE_END_TEXT = /(?:已排到|轮到你|队列已结束|(?:no longer|out of) (?:in )?queue|开始处理你的请求)/i;
 // Housekeeping lines some CLIs print as message text before the model answers.
 // Also the agent's own warnings about its setup (a model its catalog has no metadata for, features under development).
+/** How many times one turn is sent on after the agent ended it over a refused operation. */
+const REFUSED_RETRIES = 2;
+/** An agent that ends its turn over a refusal does so within seconds of it. */
+const REFUSED_END_MS = 30_000;
 const AGENT_NOTICE = /^\s*(?:Skill descriptions were shortened|Disable unused skills or plugins|Warning: (?:Model metadata for\b|Under-development features enabled))/i;
 /**
  * Codex hands a provider's error back as the turn's last message instead of failing it: "exceeded
@@ -236,7 +240,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let fail: (e: Error) => void = () => {};
   let failed = new Promise<never>((_, reject) => (fail = reject));
   failed.catch(() => {});
-  const exitError = (code: number | null) => new Error(`Agent 进程退出（${code}）${/auth|login|登录|unauthori/i.test(stderr) ? "：需要登录对应 Agent CLI" : ""}\n${stderr.slice(-800)}`);
+  // Killed by a signal (no exit code): possibly a restart of omem stopping its children first (runs.ts graceForInterrupt).
+  const exitError = (code: number | null) => Object.assign(new Error(`Agent 进程退出（${code}）${/auth|login|登录|unauthori/i.test(stderr) ? "：需要登录对应 Agent CLI" : ""}\n${stderr.slice(-800)}`), code === null ? { interrupted: true } : {});
   child.once("error", (e) => {
     dead = true;
     fail(e);
@@ -260,6 +265,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let segments: string[] = [""];
   // Whether the model produced anything real (text, thought, tool call) in the current turn.
   let gotOutput = false;
+  // The last operation omem refused in the turn under way (codex-family agents end the turn on one).
+  let refused: { message: string; files: boolean; at: number } | null = null;
   // Remember unknown session update kinds once per process (for OMEM_DEBUG_ACP).
   const seenUnknown = new Set<string>();
   // The active prompt registers queue handling here so sessionUpdate can switch watchdogs.
@@ -313,6 +320,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           writable: opts.acpWritable ?? !!opts.allowWrites,
         });
         emit({ type: "status", text: message });
+        if (!optionId || request.options.find(o => o.optionId === optionId)?.kind.startsWith("reject")) {
+          refused = { message, files: ["edit", "delete", "move"].includes(request.toolCall.kind ?? ""), at: Date.now() };
+        }
         return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
       },
       async sessionUpdate({ sessionId: updatedSession, update }) {
@@ -828,7 +838,26 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           heldTurn = null;
           if (held) replayHeld(held);
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
-          const result = await Promise.race([asked, failed]).catch((e) => { throw promptError(e); });
+          refused = null;
+          // The stream can close a moment before the process reports its exit, and the exit says more:
+          // no exit code means it was killed, possibly by a restart of omem (runs.ts graceForInterrupt).
+          const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
+            ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
+          let result = await Promise.race([asked, failed]).catch(async (e) => { throw promptError(await whyClosed(e)); });
+          // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
+          // answers that one step, it does not stop the work: say why in the same session and let it go on.
+          // Only an end that follows the refusal closely is its doing; a later one is something else (a stop signal).
+          // (Set from the permission callback, which the compiler does not follow: read it through a function.)
+          const lastRefused = (): { message: string; files: boolean; at: number } | null => refused;
+          for (let again = 0; result.stopReason === "cancelled" && !signal?.aborted && again < REFUSED_RETRIES; again++) {
+            const last = lastRefused();
+            if (!last || Date.now() - last.at >= REFUSED_END_MS) break;
+            const { message, files } = last;
+            refused = null;
+            emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
+            const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? "这一轮不能用改文件的工具，要落临时文件就用命令写到本轮的临时目录或 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
+            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw promptError(e); });
+          }
           if (signal?.aborted) throw new Error("CANCELLED");
           // The agent ended the turn as cancelled without omem asking (it got a stop signal: a restart of omem
           // stops its children too): no answer. Failing keeps the run for the next omem while it stops (runs.ts).
