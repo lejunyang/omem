@@ -11,7 +11,7 @@ import { activeUser, canWrite, listUsers, nameForOthers, OWNER, personalSpaceId,
 import { firedBySchedule } from "../core/run-trigger.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../sources/attention.ts";
 import { can } from "../auth/permissions.ts";
-import { sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
+import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../sources/member-homing.ts";
 import { peopleInGroup, planCopyRead, type CopyPlan } from "../sources/chat-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../sources/homing.ts";
@@ -602,20 +602,33 @@ function chatBacklogSmall(app: App, id: string, start: number) {
 
 /**
  * Queue the understanding of new material. `soon`: read within half a minute even when it is a few
- * lines of a chat (someone asked for this chat now, as a rule's “capture”).
+ * lines of a chat (someone asked for this chat now, as a rule's “capture”). `from`: the line to read a
+ * chat from, whatever the cursor says (a 整理 or 归属判断 run handing over lines it did not read for
+ * this space, sources/ingest-homing.ts).
+ *
+ * Material still waiting to be judged (source_routes.pending) goes into the batch like any other: the
+ * 整理 judges it before writing about it (sources/ingest-homing.ts). Only what no 整理 will read here
+ * goes to the 归属判断 run, and what that run already holds waits for it.
  */
-export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean } = {}) {
+export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean; from?: Record<string, number> } = {}) {
   const groups = new Map<string, string[]>();
   const startOf = new Map<string, number>();
   // Chats whose few short new lines may wait `chatWaitMinutes` for more instead of starting a run each.
   const chats = new Set<string>();
   for (const id of new Set(sourceIds)) {
     const s = getSource(app, id);
+    // Not read here: still judged where it belongs, by the 归属判断 run (unless a 整理 holding it judges it).
+    const unread = () => {
+      if (s.deletedAt || !sourceRoute(app, id)?.pending || !canFile(app)) return;
+      if (one(app.db, "select 1 from runs where kind='ingest' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id)) return;
+      queueArchive(app, id);
+    };
     // Material marked “only searchable” or “ignore” is not digested.
     const appended = typeof s.meta.appendedFrom === "number";
     // Not digested now: what is there is not owed later either.
     if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore") {
       if (appended && !s.deletedAt) markIngestedTo(app, id);
+      unread();
       continue;
     }
     if (sourceRoute(app, id)?.pending && one(app.db, "select 1 from runs where kind='archive' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id)) {
@@ -625,14 +638,22 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
     const space = findSpace(app, s.spaceId);
     if (!space || space.settings.autoIngest === false || (space.kind === "repo" && space.settings.autoIngest !== true)) {
       if (appended) markIngestedTo(app, id);
+      unread();
+      continue;
+    }
+    // The 整理 role in use cannot judge (an owner's copy written before it could): the 归属判断 run first, as before.
+    if (sourceRoute(app, id)?.pending && canFile(app) && !ingestJudges(app, s.spaceId)) {
+      run(app.db, "update source_routes set ingest=1 where source_id=?", id);
+      queueArchive(app, id, opts.from?.[id] !== undefined ? { start: opts.from[id] } : {});
       continue;
     }
     if (appended) {
       const done = ingestedTo(app, id);
+      const forced = opts.from?.[id];
       // Nothing after what a run already read: the other capture path saw the same messages.
-      if (done && done >= sourceLineCount(app, id)) continue;
+      if (forced === undefined && done && done >= sourceLineCount(app, id)) { unread(); continue; }
       // From where the last run stopped, not from the last append: lines appended in between are not lost.
-      const start = done ? done + 1 : (s.meta.appendedFrom as number);
+      const start = forced ?? (done ? done + 1 : (s.meta.appendedFrom as number));
       startOf.set(id, start);
       if (s.kind === "chat" && !opts.soon) chats.add(id);
     } else startOf.set(id, 1);
@@ -642,6 +663,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       markIngestedTo(app, id);
       startOf.delete(id);
       chats.delete(id);
+      unread();
       continue;
     }
     groups.set(s.spaceId, [...(groups.get(s.spaceId) ?? []), id]);
@@ -809,6 +831,8 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
     if (!plan.read.length) {
       markIngestedTo(app, id);
       said.push(`原件 ${id} 的新消息已由${by}读过或会读，这一批不再读`);
+      // Where this copy belongs is still to be judged: not by another copy's 整理, by the 归属判断 run.
+      if (sourceRoute(app, id)?.pending && canFile(app)) queueArchive(app, id);
       continue;
     }
     keep.push(id);
@@ -855,6 +879,8 @@ registerHandler("archive", async ctx => {
           run(ctx.app.db, "update source_routes set pending=0,decision_hash=? where source_id=?", s.hash, id);
           continue;
         }
+        // A 整理 reading it is judging it now (sources/ingest-homing.ts): not twice.
+        if (one(ctx.app.db, "select 1 from runs where kind='ingest' and status='running' and exists(select 1 from json_each(runs.input,'$.judge') where value=?)", id)) continue;
         const again = previousJudgement(ctx.app, id);
         // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
         const member = memberOfSpace(ctx.app, s.spaceId);
@@ -886,7 +912,9 @@ registerHandler("archive", async ctx => {
         ready.push(id);
       }
     }
-    scheduleIngest(ctx.app, ctx.run.spaceId!, ready);
+    // Lines a 整理 handed back unread (sources/ingest-homing.ts) are read from where it left them.
+    const from = (getRun(ctx.app, ctx.run.id).input.starts ?? {}) as Record<string, number>;
+    scheduleIngest(ctx.app, ctx.run.spaceId!, ready, "", { from: Object.fromEntries(ready.filter((id) => id in from).map((id) => [id, from[id]])) });
   }
 });
 registerHandler("ai-policy-draft", async ctx => (await import("./ai-policy-proposal.ts")).runPolicyDraft(ctx));
@@ -896,9 +924,28 @@ registerHandler("archive-rule-draft", async ctx => {
 });
 
 registerHandler("ingest", async (ctx) => {
-  const { sourceIds, note, sourceStarts, sourceNotes, copySkips, groupUsers } = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
+  const batch = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
+  const { note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
   // Everything in it was read through another person's copy of the same group (readOnce).
-  if (!sourceIds.length) return { quiet: true, summary: "这批消息已由同一个群的其他副本读过" };
+  if (!batch.sourceIds.length) return { quiet: true, summary: "这批消息已由同一个群的其他副本读过" };
+  // Where the material that no setting or rule placed belongs is judged in this same reading (sources/ingest-homing.ts).
+  const firstLine = (id: string) => {
+    try { return sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom; } catch { return undefined; }
+  };
+  const lineOf = Object.fromEntries(batch.sourceIds.map((id) => [id, firstLine(id)]));
+  const homing = await import("../sources/ingest-homing.ts");
+  const judging = await homing.startJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, batch.sourceIds, lineOf);
+  const sourceIds = judging.keep;
+  if (!sourceIds.length) return { quiet: true, summary: "这批材料都交给了别的空间或“判断材料归属”" };
+  try {
+    return await readBatch(ctx, { ...batch, sourceIds }, judging);
+  } finally {
+    homing.finishJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, lineOf);
+  }
+});
+
+async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> }, judging: { candidates: { id: string }[]; section: string }) {
+  const { sourceIds, note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
   // Whom it reads for: the owner, or the member whose personal space this is (takeIngestBatch).
   const user = runUser(ctx.app, ctx.run.id);
   const owners = user === OWNER;
@@ -939,7 +986,8 @@ registerHandler("ingest", async (ctx) => {
       const placeNote = wiki.wikiPath ? `，在知识库${wiki.wikiSpaceName ? `《${wiki.wikiSpaceName}》` : ""}的目录：${wiki.wikiPath}` : "";
       const came = broughtBy(ctx.app, s.meta as Record<string, unknown>);
       const skips = copySkips?.[id] ? `，其中${copySkips[id]}已由这个群的其他副本读过，跳过` : "";
-      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${warn}${reactionNote}${replyNote}`;
+      const homeNote = judging.candidates.some((c) => c.id === id) ? "，归属待判断（见下）" : "";
+      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${homeNote}${warn}${reactionNote}${replyNote}`;
     } catch {
       return `- 原件 ${id}（已不存在）`;
     }
@@ -978,7 +1026,7 @@ registerHandler("ingest", async (ctx) => {
   const groupNote = others.length
     ? `\n\n这些群也有 omem 的其他用户在，这次整理替所有人读一遍，他们不会再读：${others.map(([id, people]) => `原件 ${id}：${people.map((p) => `${nameForOthers(ctx.app, p)}（${p}）`).join("、")}`).join("；")}。消息里点名找他们、指派给他们、或他们自己答应要做的事，用 upsert_item 加 for_user=<他们的 id> 建在他们名下（同样要 why 和 follow，来源只能引用这个群里的消息）；不要建成${me}的事项，也不要为他们 notify。`
     : "";
-  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${mentions}${outsideNote}${chatsBefore}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
@@ -988,12 +1036,17 @@ registerHandler("ingest", async (ctx) => {
       input: { task, profile: c.profile, model: c.model, effort: c.effort },
       parentId: ctx.run.id,
     });
-  const r = await agent(ctx, "ingest", ctx.run.spaceId!, task);
-  (await import("../flows/follow-findings.ts")).noteIngestRead(ctx.app, user, reading);
+  // Judging where material belongs needs these two; a batch with nothing to judge goes without them (and their instructions).
+  const r = await agent(ctx, "ingest", ctx.run.spaceId!, task, undefined, undefined, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
+  // Not what it filed elsewhere or left unjudged: that is read where it goes (sources/ingest-homing.ts).
+  const notHere = new Set(judging.candidates.map((c) => c.id).filter((id) => {
+    try { return getSource(ctx.app, id).spaceId !== ctx.run.spaceId || !!sourceRoute(ctx.app, id)?.pending; } catch { return true; }
+  }));
+  (await import("../flows/follow-findings.ts")).noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await import("../flows/follow-places.ts")).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   return quietOf(ctx, r.text);
-});
+}
 
 /**
  * Existing memories close to the new material, so ingest sees what is already known before it

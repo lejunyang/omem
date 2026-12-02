@@ -6,7 +6,7 @@ import { importFile } from "../src/sources/import.ts";
 import { testApp } from "./helpers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { compactArchiveQueue, queueArchive, listArchiveRules, orderArchiveRules, matchesArchive, applyArchivePreview, archiveHistory, moveSource, previewArchive, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
+import { adoptPending, compactArchiveQueue, queueArchive, listArchiveRules, orderArchiveRules, matchesArchive, applyArchivePreview, archiveHistory, moveSource, previewArchive, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
 import { getSource, sourceText, upsertSource } from "../src/sources/store.ts";
 import { vectorIndex } from "../src/search/vectors.ts";
 import { createRun, getRun, listRuns, __testHandlers } from "../src/agents/runs.ts";
@@ -49,21 +49,27 @@ describe("source archiving", () => {
     expect((await callTool(ctx, "propose_archive_rule", { ...invalid, conditions: { field: "kind", op: "in", value: ["doc", "note"] } })).isError).toBe(false);
     expect(getRun(app, r.id).output.rule).toMatchObject({ enabled: false, conditions: { value: ["doc", "note"] } });
   });
-  it("groups deferred ingestion by final space when rules resolve a queued batch", async () => {
+  it("groups waiting material by final space when rules resolve it as its 整理 starts", async () => {
     const app = setup();
     const a = upsertSource(app, material);
     const b = upsertSource(app, { ...material, uri: "second" });
     const c = upsertSource(app, { ...material, uri: "third", title: "项目 B 设计" });
+    // Waiting to be judged, they go into the space's 整理 like any other material: no 归属判断 run.
     scheduleIngest(app, "personal", [a.id, b.id, c.id]);
+    expect(listRuns(app, { kind: "archive" })).toHaveLength(0);
     saveArchiveRule(app, rule);
     saveArchiveRule(app, { ...rule, target: "project-b", conditions: { field: "title", op: "contains", value: "项目 B" } });
-    const archive = listRuns(app, { kind: "archive" })[0];
-    await __testHandlers.get("archive")!({ app, run: archive, signal: new AbortController().signal, event() {}, output() {} });
-    const ingests = listRuns(app, { kind: "ingest" });
+    const ingest = listRuns(app, { kind: "ingest" })[0];
+    run(app.db, "update runs set status='running' where id=?", ingest.id);
+    // Rules win when it starts: everything is filed, nothing is left to read here (no AI needed).
+    const out = await __testHandlers.get("ingest")!({ app, run: ingest, signal: new AbortController().signal, event() {}, output() {} });
+    expect(out).toMatchObject({ quiet: true });
+    const ingests = listRuns(app, { kind: "ingest", status: "queued" });
     expect(ingests).toHaveLength(2);
     expect(ingests.find(r => r.spaceId === "project-a")?.input.sourceIds).toEqual([a.id, b.id]);
     expect(ingests.find(r => r.spaceId === "project-b")?.input.sourceIds).toEqual([c.id]);
-    expect([a, b, c].map(s => sourceRoute(app, s.id)?.ingest)).toEqual([0, 0, 0]);
+    expect([a, b, c].map(s => sourceRoute(app, s.id)?.pending)).toEqual([0, 0, 0]);
+    expect(listRuns(app, { kind: "archive" })).toHaveLength(0);
   });
   it("routes automatically captured text attachments while preserving explicit imports", async () => {
     const app = setup();
@@ -145,6 +151,9 @@ describe("source archiving", () => {
     const app = setup();
     const a = upsertSource(app, material);
     const b = upsertSource(app, { ...material, uri: "b" });
+    // Nothing asked for 整理 (which judges what it reads): a while later the 归属判断 run takes them.
+    expect(listRuns(app, { kind: "archive" })).toHaveLength(0);
+    expect(adoptPending(app, 0)).toBe(2);
     const runs = listRuns(app, { kind: "archive" });
     expect(runs).toHaveLength(1);
     expect(runs[0].input.sourceIds).toEqual([a.id, b.id]);
@@ -185,6 +194,7 @@ describe("source archiving", () => {
   it("rechecks rules and permission scopes before the AI can move material", async () => {
     const app = setup();
     const a = upsertSource(app, material);
+    adoptPending(app, 0);
     const runId = listRuns(app, { kind: "archive" })[0].id;
     const args = { source_id: a.id, hash: getSource(app, a.id).hash, space: "project-a", reason: "相关" };
     const ctx: ToolContext = { app, runId, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: "archivist" };

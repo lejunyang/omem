@@ -9,7 +9,7 @@ import { now } from "../src/core/util.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { search } from "../src/search/search.ts";
 import { vectorIndex } from "../src/search/vectors.ts";
-import { moveSource, prepareArchive, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
+import { adoptPending, moveSource, prepareArchive, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
 import { archiveEvidence, assignSources, collectRecheck, startSweep, followWorkFiles, homingOverview, matterSpace, returnSource, sweepHoming } from "../src/sources/homing.ts";
 import { citationReach, queueUnreachable } from "../src/sources/reach.ts";
 import { getSource, readSource, sourceText, upsertSource } from "../src/sources/store.ts";
@@ -122,6 +122,8 @@ describe("the owner's say", async () => {
     const app = setup();
     app.config.archive.autoMove = false;
     const s = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc/off", title: "接口说明", text: "项目 A 的接口", archive: true });
+    // No 整理 holds it (nothing asked for one): the 归属判断 run takes it.
+    adoptPending(app, 0);
     const r = listRuns(app, { kind: "archive" })[0];
     const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", { source_id: s.id, hash: getSource(app, s.id).hash, space: "project-a", verdict: "business", reason: "讲项目 A 的接口" })).isError).toBe(false);

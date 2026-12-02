@@ -14,7 +14,7 @@ import { fmtTime, state, toast } from "../store";
  * moved back and then stays), what the archivist could not decide (filed here in batches), and which
  * citations of a space's pages its readers cannot open.
  */
-type Moved = { moveId: number; sourceId: string; title: string; kind: string; from: string; to: string; now: string; reason: string; mode: string | null; at: string; returnable: boolean };
+type Moved = { moveId: number; sourceId: string; title: string; kind: string; from: string; to: string; now: string; reason: string; mode: string | null; at: string; returnable: boolean; detail?: { judgedIn?: string } };
 type Undecided = { id: string; title: string; space: string; reason: string; verdict: string; suggested: string[] };
 type Report = { at: string; followed: number; byRule: number; queued: number; left: number; ms?: number; stopped?: boolean };
 type Progress = { running: boolean; phase: string; done: number; total: number; startedAt: string };
@@ -143,7 +143,7 @@ async function rejudge() {
       <div v-for="m in data.moved" :key="m.moveId" class="line">
         <div class="grow">
           <router-link :to="`/sources/${m.sourceId}`">{{ m.title }}</router-link>
-          <p class="small muted">{{ name(m.from) }} → {{ name(m.to) }} · {{ MODE[m.mode ?? ''] ?? m.mode }} · {{ when(m.at) }}</p>
+          <p class="small muted">{{ name(m.from) }} → {{ name(m.to) }} · {{ MODE[m.mode ?? ''] ?? m.mode }}{{ m.mode === 'ai' && m.detail?.judgedIn === 'ingest' ? '（整理时）' : '' }} · {{ when(m.at) }}</p>
           <RichText tag="p" class="small" :text="m.reason" />
         </div>
         <button v-if="m.returnable" class="btn sm" :disabled="busy" @click="moveBack(m)">移回</button>

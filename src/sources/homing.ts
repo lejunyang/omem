@@ -7,7 +7,7 @@ import { OWNER } from "../core/users.ts";
 import { HttpError, json, now, sha256 } from "../core/util.ts";
 import { lineRoot } from "../agents/home.ts";
 import { scopeOf } from "../agents/run-scope.ts";
-import { listArchiveRules, moveSource, prepareArchive, queueArchive, REJUDGE, sourceRoute } from "./archive.ts";
+import { adoptPending, listArchiveRules, moveSource, prepareArchive, queueArchive, REJUDGE, sourceRoute } from "./archive.ts";
 import { backfillDocLinks, chatsLinking, docLinksComplete, docTokens } from "./doc-links.ts";
 import { chatFacts } from "./chat-brief.ts";
 import { getSource, sourceText } from "./store.ts";
@@ -489,6 +489,8 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
     }
   });
   const queued = chosen.length;
+  // Waiting to be judged and held by no 整理 (sources/archive.ts adoptPending).
+  adoptPending(app);
   const left = one<{ n: number }>(app.db, "select count(*) n from archive_recheck")!.n;
   const report: SweepReport = { at: now(), followed, ...(kbHome ? { kbHome } : {}), found, byRule, queued, left, links: { read, complete: docLinksComplete(app) }, ms: Math.round(performance.now() - start), stopped: clock.over() };
   run(app.db, "insert into kv(key, value) values('archive_sweep_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));

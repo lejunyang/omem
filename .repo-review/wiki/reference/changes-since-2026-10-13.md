@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 新材料的归属由整理在读它时一起判断（2026-12-03）
+
+- **现象**：规则定不了空间的新材料先排“判断材料归属”（archivist 读一遍），判完再交给整理（ingest 再读一遍）。一天一百多个这样的运行，判完八成留在原处。
+- **改法**：整理会读、且这个空间的整理能判断（`ingestJudges`）的待判原件不再排 `archive` 运行，随批次进整理。整理开始时（`src/sources/ingest-homing.ts` `startJudging`）先按设置和规则再算一次，其余列为“归属待判断”，任务里带 hash 和旁证（`archiveEvidenceFor`，去掉群画像、每类最多 3 条），名单记在运行输入的 `judge`。有待判断的原件时运行才带 `classify_source`、`list_spaces`，共同说明“判断材料归哪个空间”和 ingest 的“归属待判断的原件”随之出现。
+- **宿主保证**：`judgingGate`（tools.ts `callToolNow`）拒绝整理为还没判断或已判走的原件写入（`src:` 引用、原件 id、`chat_id`）；判走的（`source_moves.detail.judgedIn = "ingest"`）交给目标空间的整理，从本次起始行读，note 带判断理由；没判断的在运行结束时（成功、失败、取消）交给 `archive` 运行，判完按同一行交回整理；判走的和没判的不记 `ingest_read`。`archive` 运行跳过正被整理判断的原件；没人排整理的待判原件由 `adoptPending` 兜底（启动、每晚检查后、采集后约 16 分钟）。
+- **archivist 收窄**：只处理整理不读的（仅检索、忽略、关了自动整理、仓库）、群副本由别人读的、重新判断、本人请求、成员以前的文档和整理交回来的。判断标准移进 `roles/_common.md`，两个角色共用。自定义过 ingest 角色且没有 `classify_source` 的退回旧路。
+- `classify_source` 能力改为 `sources.edit`（成员个人空间的整理以成员身份跑），运行仍限 archivist / ingest；成员文档仍只进 `teamSpacesFor`。
+- 界面：从个人空间归位的“自动移走”里，整理时判的标“AI 判断（整理时）”。
+- **测试**：`test/ingest-homing.test.ts`（不起归属判断运行、旁证、写入前检查、留下照常写、判走后拒写并交给目标空间从同一行读、规则在开始时生效、失败后只判一次再按同一行整理、成员只进允许的空间、整理不读的仍判）；`test/homing-agent.test.ts` 新增假 Agent 走真实 ACP + MCP 的整理时判断；`archive` / `homing` / `member-homing` 按新流程改；`prompt-budget` 重新实测。
+
 ## 助手可以新建飞书群拉人，成员也能用（2026-12-03）
 
 - 新工具 `lark_chat_create(name, people, reason, bots?, description?, message?)`（`lark-msg` 分组，`src/channels/lark-invite.ts` 的 `resolveNewChat` / `createChatAsBot`）：用 omem 的机器人建私有群，人在建群那一次调用里带上，群主是提出的人（本人或成员），机器人设为管理员；建好后读成员列表报告谁没进，`message` 由机器人发第一条，新群加进本次运行可发的会话。以前只能用 `lark_invite` 往本人已在的群里拉人。

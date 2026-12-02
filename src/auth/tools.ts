@@ -23,7 +23,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // A run for a member (their personal space's 整理, the follow-up of their item) tells that member: the handler only
   // notifies the person the run is for, about their own items; staying quiet only hides that run's answer.
   notify: "ask.send", stay_quiet: "ask.send",
-  track_problem: "owner", revise_reply_outcome: "owner", classify_source: "owner",
+  // Judging where material belongs: the archivist's runs (the owner's) and a 整理 run, a member's too over their own
+  // space; the handler keeps it to those roles and the run's sources, and checks where it files to (agents/tools.ts).
+  track_problem: "owner", revise_reply_outcome: "owner", classify_source: "sources.edit",
   create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
   digest_sources: "agents.manage", lark_wiki_crawl: "settings.manage",
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",

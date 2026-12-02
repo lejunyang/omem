@@ -4,6 +4,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema, roleNames, type RoleName } from "../src/core/config.ts";
 import type { RunKind } from "../src/agents/runs.ts";
 import { FRONT_TOOLS } from "../src/agents/front-desk.ts";
+import { DIRECT_ALL } from "../src/agents/tool-help.ts";
 import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
 import { seedBuiltinSkills } from "../src/agents/specs.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
@@ -40,10 +41,13 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
-"ingest": ["ingest", 11643, 11499, 5803, 5750],
+  // 实测 2026-12-03：整理时一起判断归属（classify_source、list_spaces，共同说明“判断材料归哪个空间”和角色的“归属待判断的原件”）之后，
+  // 这里按全部工具量，为 12995 / 12851；一批里没有待判断的原件时这两个工具不给，两节不出现，仍是 11643 / 11499（下面单独量）。
+"ingest": ["ingest", 12995, 12851, 5803, 5750],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
-"archivist": ["archive", 4995, 4942, 2807, 2754],
+  // 实测 2026-12-03：判断标准移进共同说明（和整理共用一段），角色只写交到这里的是哪几种之后。
+"archivist": ["archive", 5193, 5140, 2807, 2754],
   // 实测 2026-11-28：加了“优先是倾向、只用别用才写规则”之后。
 "ai-policy-writer": ["ai-policy-draft", 3026, 2973, 2011, 1958],
 "archive-rule-writer": ["archive-rule-draft", 3159, 3106, 2144, 2091],
@@ -132,6 +136,17 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
           expect(prep.system).not.toContain('omem_help("');
         }
       }
+    }
+    // A 整理 batch with nothing waiting to be judged runs without classify_source and list_spaces (agents/jobs.ts): the standing instructions stay as they were.
+    if (transport !== "doubao") {
+      const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
+      revokeToolToken(prep.token);
+      expect(prep.system).not.toContain("判断材料归哪个空间");
+      checkBudget(prep, 11499 + (transport === "doubao-cli" ? 39 : 0), "ingest");
+      // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
+      const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
+      revokeToolToken(judging.token);
+      expect(judging.tools.size).toBeLessThanOrEqual(DIRECT_ALL);
     }
   }
   app.db.close();

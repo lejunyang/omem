@@ -498,21 +498,41 @@ new AgentSideConnection(
         try {
           const direct = new Set((await client.listTools()).tools.map((t) => t.name));
           const call = (name: string, args: Record<string, unknown>) => client.callTool(direct.has(name) ? { name, arguments: args } : { name: "omem_call", arguments: { tool: name, args } });
-          const at = prompt.indexOf("判断这些原件的空间归属");
-          const start = prompt.indexOf("[", at);
-          const end = prompt.indexOf("\n", start);
           type Cand = { id: string; hash: string; evidence?: { wiki?: { kbSpace?: string }; siblings?: { space: string }[]; citedBy?: { space: string }[]; linkedIn?: { space: string | null }[] }; again?: string };
-          const cands = JSON.parse(prompt.slice(start, end < 0 ? undefined : end)) as Cand[];
-          const results: Record<string, unknown>[] = [];
-          for (const c of cands) {
+          const judge = async (c: Cand) => {
             const e = c.evidence ?? {};
             const spaces = new Set([e.wiki?.kbSpace, ...(e.siblings ?? []).map((s) => s.space), ...(e.citedBy ?? []).map((s) => s.space), ...(e.linkedIn ?? []).map((s) => s.space)].filter((s): s is string => !!s && !s.startsWith("personal")));
             const args = spaces.size === 1
               ? { space: [...spaces][0], verdict: "business", reason: "旁证都指向这个空间" }
               : spaces.size ? { space: "personal", verdict: "unsure", candidates: [...spaces], reason: "旁证指向不同空间" } : { space: "personal", verdict: "personal", reason: "没有旁证，正文是个人内容" };
             const r = await call("classify_source", { source_id: c.id, hash: c.hash, ...args });
-            results.push({ id: c.id, again: c.again ?? null, evidence: Object.keys(e), ...args, error: r.isError ? r.content : null });
+            return { id: c.id, again: c.again ?? null, evidence: Object.keys(e), ...args, error: r.isError ? r.content : null };
+          };
+          // A 整理 run with material to judge (src/sources/ingest-homing.ts): it tries to write about the
+          // first before judging, judges each, then writes about each (refused for what went elsewhere).
+          const home = prompt.search(/归属待判断（\d+ 份）/);
+          if (home >= 0) {
+            const lines = prompt.slice(home).split("\n").slice(1);
+            const stop = lines.findIndex((l) => !l.startsWith("{"));
+            const cands = lines.slice(0, stop < 0 ? undefined : stop).map((l) => JSON.parse(l) as Cand);
+            const text = (r: Awaited<ReturnType<typeof call>>) => ((r.content as { text?: string }[]) ?? []).map((c) => c.text ?? "").join("");
+            const mark = (id: string) => call("set_source_attention", { level: "focus", reason: "本人的工作依据", ids: [id] });
+            const early = cands.length ? await mark(cands[0].id) : null;
+            const results: Record<string, unknown>[] = [];
+            for (const c of cands) results.push(await judge(c));
+            for (const r of results) {
+              const after = await mark(String(r.id));
+              r.after = after.isError ? text(after) : "ok";
+            }
+            await say(JSON.stringify({ early: early ? (early.isError ? text(early) : "ok") : null, results }));
+            return { stopReason: "end_turn" as const };
           }
+          const at = prompt.indexOf("判断这些原件的空间归属");
+          const start = prompt.indexOf("[", at);
+          const end = prompt.indexOf("\n", start);
+          const cands = JSON.parse(prompt.slice(start, end < 0 ? undefined : end)) as Cand[];
+          const results: Record<string, unknown>[] = [];
+          for (const c of cands) results.push(await judge(c));
           await say(JSON.stringify(results));
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };

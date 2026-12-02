@@ -2,7 +2,10 @@ import { chatBinding } from "../core/capture-space.ts";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { getSpace, listSpaces } from "../core/spaces.ts";
+import { findSpace, getSpace, listSpaces } from "../core/spaces.ts";
+import { OWNER } from "../core/users.ts";
+import { roleTools } from "../agents/builtin-roles.ts";
+import { toolAllowed } from "../auth/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../core/util.ts";
 import { createRun } from "../agents/runs.ts";
 import { leafMatches } from "../rules/conditions.ts";
@@ -184,21 +187,98 @@ export function finishArchive(app: App, id: string, prepared: NonNullable<Return
   run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,?)
     on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id=excluded.rule_id,decision_hash=excluded.decision_hash,pending=excluded.pending`, id, prepared.origin, prepared.mode, prepared.reason, prepared.ruleId ?? null, decision, pending);
   run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", prepared.origin, s.uri, id);
-  if (pending && listSpaces(app).some(s => s.id !== "personal" && s.kind !== "personal")) queueArchive(app, id);
+  if (pending && canFile(app)) awaitJudgement(app, id);
 }
+
+/** Somewhere to file material into besides personal spaces: without one nothing is judged. */
+export const canFile = (app: App) => listSpaces(app).some(s => s.id !== "personal" && s.kind !== "personal");
+
+/** Whether 整理 reads this source at all (as scheduleIngest decides): not “only searchable”, “ignore”, a space with automatic 整理 off, a repository. */
+export function ingestReads(app: App, s: { deletedAt?: string | null; spaceId: string; level?: { level: string } | null }) {
+  if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore") return false;
+  const space = findSpace(app, s.spaceId);
+  return !!space && space.settings.autoIngest !== false && (space.kind !== "repo" || space.settings.autoIngest === true);
+}
+
+/**
+ * Whether the 整理 of this space can judge where its material belongs (sources/ingest-homing.ts): the
+ * ingest role in use has classify_source (an owner's own copy of the role written before it did has
+ * not) and the person it reads for may use it.
+ */
+export function ingestJudges(app: App, spaceId: string) {
+  if (!roleTools(app, "ingest").tools.includes("classify_source")) return false;
+  return toolAllowed(app, memberOfSpace(app, spaceId) ?? OWNER, "classify_source");
+}
+
+/**
+ * A source waiting to be judged. The 整理 that reads it judges it in the same reading (agents/jobs.ts
+ * scheduleIngest, sources/ingest-homing.ts); what no 整理 will read goes to the 归属判断 run now.
+ * One that no capture path hands to 整理 is picked up a while later (adoptPending).
+ */
+function awaitJudgement(app: App, id: string) {
+  const s = getSource(app, id);
+  if (ingestReads(app, s) && ingestJudges(app, s.spaceId)) armPendingCheck(app);
+  else queueArchive(app, id);
+}
+
+/** How long a waiting source may go without a 整理 or 归属判断 run holding it before the 归属判断 run takes it. */
+export const PENDING_GRACE_MS = 15 * 60_000;
+const pendingChecks = new WeakMap<App, ReturnType<typeof setTimeout>>();
+function armPendingCheck(app: App) {
+  if (pendingChecks.has(app)) return;
+  pendingChecks.set(app, setTimeout(() => {
+    pendingChecks.delete(app);
+    try { adoptPending(app); } catch (e) { console.warn(`[omem] 检查待判断归属的材料失败：${(e as Error).message}`); }
+  }, PENDING_GRACE_MS + 60_000).unref());
+}
+/**
+ * Sources waiting to be judged that no queued or running 整理 or 归属判断 holds, unchanged for
+ * `olderThanMs`: a capture path that stored them without asking for 整理, a group copy whose lines
+ * another copy reads. They go to the 归属判断 run. At startup, after the nightly check and a while
+ * after material came in. Returns how many.
+ */
+export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
+  if (!canFile(app)) return 0;
+  const before = new Date(Date.now() - olderThanMs).toISOString();
+  const ids = all<{ id: string }>(app.db,
+    `select r.source_id id from source_routes r join sources s on s.id = r.source_id
+      where r.pending = 1 and s.deleted_at is null and s.updated_at <= ?
+        and not exists (select 1 from runs x, json_each(x.input, '$.sourceIds') j
+          where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id)
+      order by s.updated_at limit 500`, before).map((r) => r.id);
+  for (const id of ids) queueArchive(app, id);
+  return ids.length;
+}
+
 const ARCHIVE_BATCH = 40;
+type ArchiveInput = { sourceIds: string[]; starts?: Record<string, number> };
 /** Waiting archive runs of a space, oldest first. Running inputs are immutable. */
 function queuedArchives(app: App, spaceId: string) {
   return all<{ id: string; input: string }>(app.db, "select id,input from runs where kind='archive' and status='queued' and space_id=? order by created_at,rowid", spaceId)
-    .map(r => ({ id: r.id, ids: json<{ sourceIds: string[] }>(r.input, { sourceIds: [] }).sourceIds }));
+    .map(r => {
+      const input = json<ArchiveInput>(r.input, { sourceIds: [] });
+      return { id: r.id, ids: input.sourceIds, starts: input.starts ?? {} };
+    });
 }
-export function queueArchive(app: App, id: string) {
+/**
+ * Queue a source for the 归属判断 run. `start`: a chat line a 整理 handed it back from without reading
+ * it (sources/ingest-homing.ts); once judged, 整理 reads it from there (the run's `starts`).
+ */
+export function queueArchive(app: App, id: string, opts: { start?: number } = {}) {
   const s = getSource(app, id);
   const queued = queuedArchives(app, s.spaceId);
-  if (queued.some(r => r.ids.includes(id))) return;
+  const withStart = (input: { ids: string[]; starts: Record<string, number> }): ArchiveInput => {
+    const starts = opts.start === undefined ? input.starts : { ...input.starts, [id]: Math.min(input.starts[id] ?? opts.start, opts.start) };
+    return { sourceIds: input.ids.includes(id) ? input.ids : [...input.ids, id], ...(Object.keys(starts).length ? { starts } : {}) };
+  };
+  const there = queued.find(r => r.ids.includes(id));
+  if (there) {
+    if (opts.start !== undefined) run(app.db, "update runs set input=? where id=?", JSON.stringify(withStart(there)), there.id);
+    return;
+  }
   const open = queued.find(r => r.ids.length < ARCHIVE_BATCH);
-  if (open) run(app.db, "update runs set input=? where id=?", JSON.stringify({ sourceIds: [...open.ids, id] }), open.id);
-  else createRun(app, { kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: { sourceIds: [id] }, lane: `archive:${s.spaceId}`, userId: "owner" });
+  if (open) run(app.db, "update runs set input=? where id=?", JSON.stringify(withStart(open)), open.id);
+  else createRun(app, { kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: withStart({ ids: [], starts: {} }), lane: `archive:${s.spaceId}`, userId: "owner" });
 }
 /**
  * Repack waiting archive runs: one source once, at most ARCHIVE_BATCH per run, sources no longer
@@ -209,10 +289,13 @@ export function compactArchiveQueue(app: App) {
   tx(app.db, () => {
     for (const { space_id } of all<{ space_id: string }>(app.db, "select distinct space_id from runs where kind='archive' and status='queued' and space_id is not null")) {
       const queued = queuedArchives(app, space_id);
+      const starts: Record<string, number> = {};
+      for (const r of queued) for (const [id, n] of Object.entries(r.starts)) starts[id] = Math.min(starts[id] ?? n, n);
       const ids = [...new Set(queued.flatMap(r => r.ids))].filter(id => sourceRoute(app, id)?.pending);
       queued.forEach((r, i) => {
         const batch = ids.slice(i * ARCHIVE_BATCH, (i + 1) * ARCHIVE_BATCH);
-        if (batch.length) run(app.db, "update runs set input=? where id=?", JSON.stringify({ sourceIds: batch }), r.id);
+        const own = Object.fromEntries(batch.filter((id) => id in starts).map((id) => [id, starts[id]]));
+        if (batch.length) run(app.db, "update runs set input=? where id=?", JSON.stringify({ sourceIds: batch, ...(Object.keys(own).length ? { starts: own } : {}) }), r.id);
         else cancelled += run(app.db, "update runs set status='cancelled', finished_at=?, quiet=1 where id=? and status='queued'", now(), r.id).changes as number;
       });
     }
