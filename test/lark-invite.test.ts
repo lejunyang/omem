@@ -8,7 +8,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { inviteOwnBot, knownBots, resolveInvites } from "../src/channels/lark-invite.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { all, run } from "../src/core/db.ts";
-import { createUser } from "../src/core/users.ts";
+import { createUser, linkIdentity } from "../src/core/users.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import type { App } from "../src/core/app.ts";
 import { forgetChatBots } from "../src/rules/engine.ts";
@@ -334,5 +334,149 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
     await inviteOwnBot(app, "oc_a");
     expect(cli.creates()[0]).toEqual(expect.arrayContaining(["--member-id-type", "app_id", "--as", "user"]));
     expect(JSON.parse(cli.creates()[0][cli.creates()[0].indexOf("--data") + 1]).id_list).toEqual(["cli_omem"]);
+  });
+});
+
+/** omem's bot making groups: records each create, says who is in afterwards, and resolves emails. */
+function fakeGroupBot(opts: { members?: (type: string, data: any) => string[]; userIds?: Record<string, string>; createCode?: number } = {}) {
+  const made: { params: any; data: any }[] = [];
+  const sent: { chat: string; content: string }[] = [];
+  const lookups: string[][] = [];
+  let last: { type: string; data: any } | null = null;
+  setLarkClient({
+    im: {
+      chat: { create: async ({ params, data }: any) => {
+        made.push({ params, data });
+        if (opts.createCode) return { code: opts.createCode, msg: "app has no permission: im:chat:create" };
+        last = { type: params.user_id_type, data };
+        return { code: 0, data: { chat_id: "oc_new" } };
+      } },
+      chatMembers: { get: async ({ params }: any) => {
+        const ids = opts.members ? opts.members(params.member_id_type, last!.data) : [last!.data.owner_id, ...last!.data.user_id_list];
+        return { code: 0, data: { items: ids.map((member_id) => ({ member_id })), has_more: false } };
+      } },
+      message: { create: async ({ data }: any) => {
+        sent.push({ chat: data.receive_id, content: data.content });
+        return { code: 0, data: { message_id: "om_first" } };
+      } },
+    },
+    contact: { user: { batchGetId: async ({ data }: any) => {
+      lookups.push(data.emails);
+      return { code: 0, data: { user_list: data.emails.filter((e: string) => opts.userIds?.[e]).map((e: string) => ({ email: e, user_id: opts.userIds![e] })) } };
+    } } },
+  } as never);
+  return { made, sent, lookups };
+}
+
+const createAudits = (app: App) => all<{ target: string; detail: string }>(app.db, "select target, detail from audit_events where action = 'lark.chat-create' order by id");
+
+describe("lark_chat_create: a new group made by omem's bot, owned by whoever asks", () => {
+  beforeEach(() => resetLarkAuthForTests());
+  afterEach(() => {
+    setLarkCliForTests(null);
+    setLarkClient(null);
+  });
+
+  function groupApp() {
+    const app = setup();
+    app.config.lark.enabled = true;
+    app.config.lark.ownerOpenId = "ou_bot_owner";
+    rememberPerson(app, { botOpenId: "ou_bot_owner", userId: "u_owner", name: "本人" });
+    return app;
+  }
+
+  it("the owner's own words: one call with everyone in it, the owner owns it, the bot posts first and audits", async () => {
+    const app = groupApp();
+    fakeCli();
+    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    // The bot has not seen 小李 yet: found by email; 小赵 turns out not to be in the group afterwards.
+    const bot = fakeGroupBot({ userIds: { "li2@example.com": "u_li2", "zhao@example.com": "u_zhao" }, members: (_t, d) => [d.owner_id, "u_wang", "u_li2"] });
+    const ctx = turn(app, { ownerAsked: true });
+    const out = await callTool(ctx, "lark_chat_create", { name: "退款改造讨论", people: ["小王", "li2@example.com", ZHAO], message: "拉这个群聊一下退款改造的排期。", reason: "本人要和他们对齐退款改造" });
+    expect(out.isError).toBe(false);
+    expect(bot.made).toHaveLength(1);
+    expect(bot.made[0].params).toMatchObject({ user_id_type: "user_id", set_bot_manager: true });
+    expect(bot.made[0].data).toMatchObject({ name: "退款改造讨论", owner_id: "u_owner", user_id_list: ["u_wang", "u_li2", "u_zhao"], chat_mode: "group", chat_type: "private" });
+    expect(bot.lookups).toEqual([["li2@example.com", "zhao@example.com"]]);
+    expect(out.text).toContain("已用 omem 的机器人建群「退款改造讨论」（oc_new），群主是本人");
+    expect(out.text).toContain("拉进了：小王（wang@example.com）、小李（li2@example.com）");
+    expect(out.text).toContain("没拉进（离职、不可见、外部联系人，或机器人只认得 ta 的另一种 id）：小赵（zhao@example.com）");
+    expect(bot.sent).toEqual([{ chat: "oc_new", content: expect.stringContaining("退款改造的排期") }]);
+    expect(listAsks(app)).toHaveLength(0);
+    const [a] = createAudits(app);
+    expect(a.target).toBe("oc_new");
+    expect(JSON.parse(a.detail)).toMatchObject({ name: "退款改造讨论", result: { failed: ["小赵（zhao@example.com）"] } });
+    // The same call again in this run carries the same uuid: Feishu gives back the same group.
+    await callTool(ctx, "lark_chat_create", { name: "退款改造讨论", people: ["小王", "li2@example.com", ZHAO], message: "拉这个群聊一下退款改造的排期。", reason: "本人要和他们对齐退款改造" });
+    expect(bot.made[1].params.uuid).toBe(bot.made[0].params.uuid);
+  });
+
+  it("not the owner's own words: a card first; approved, the group is made", async () => {
+    const app = groupApp();
+    fakeCli();
+    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    const bot = fakeGroupBot();
+    const out = await callTool(turn(app, { ownerAsked: false }), "lark_chat_create", { name: "值班交接", people: ["小王"], reason: "规则要求交接" });
+    expect(out.text).toContain("需要本人批准");
+    expect(bot.made).toHaveLength(0);
+    const [ask] = listAsks(app, { status: "pending" });
+    expect(ask).toMatchObject({ userId: "owner", tool: "lark_chat_create", args: { name: "值班交接", people: [WANG], reason: "规则要求交接" } });
+    expect(ask.question).toContain("新建群「值班交接」，你当群主");
+    expect(ask.question).toContain("- 小王（wang@example.com）");
+    const answered = await answerAsk(app, ask.id, { approved: true, by: "owner" });
+    expect(answered.result).toContain("已用 omem 的机器人建群「值班交接」");
+    expect(bot.made[0].data).toMatchObject({ owner_id: "u_owner", user_id_list: ["u_wang"] });
+    expect(JSON.parse(createAudits(app)[0].detail)).toMatchObject({ approved: true });
+  });
+
+  it("a member's own words: the member owns the group, the owner is not in it, no card, and the run may post there", async () => {
+    const app = groupApp();
+    fakeCli();
+    createUser(app, { id: "zhou", name: "小周" });
+    linkIdentity(app, "zhou", "lark", "ou_bot_zhou", { kind: "alias" });
+    // Only the bot's open_id is known for 小王, and none of the user_ids: the bot's open_ids it is.
+    rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+    const bot = fakeGroupBot();
+    const ctx = groupTurn(app, "zhou");
+    const out = await callTool(ctx, "lark_chat_create", { name: "小周的排查群", people: ["小王"], reason: "小周要和小王排查" });
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain("群主是小周");
+    expect(bot.made[0].params.user_id_type).toBe("open_id");
+    expect(bot.made[0].data).toMatchObject({ owner_id: "ou_bot_zhou", user_id_list: ["ou_bot_wang"] });
+    expect(JSON.stringify(bot.made[0].data)).not.toContain("ou_bot_owner");
+    expect(listAsks(app)).toHaveLength(0);
+    expect(ctx.larkChats).toContain("oc_new");
+    expect(JSON.parse(createAudits(app)[0].detail)).toMatchObject({ requestedBy: "zhou" });
+  });
+
+  it("lists every problem at once, and makes nothing", async () => {
+    const app = groupApp();
+    fakeCli();
+    createUser(app, { id: "sun", name: "小孙" });
+    const bot = fakeGroupBot();
+    const ctx = groupTurn(app, "sun");
+    // 小孙 has never talked to the bot and has no email; 小钱's email the bot cannot resolve; nobody called 小张.
+    const out = await callTool(ctx, "lark_chat_create", { name: "x", people: ["小钱", "小张"], bots: ["unknown-bot"], reason: "x" });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain("小孙在 omem 的机器人那边还没有飞书身份");
+    expect(out.text).toContain("通讯录里没有叫“小张”的人");
+    expect(out.text).toContain("不认识机器人“unknown-bot”");
+    expect(out.text).toContain("小钱（qian@example.com）：omem 的机器人查不到这个人");
+    expect(bot.made).toHaveLength(0);
+  });
+
+  it("is not for outside agents; a missing scope says how to fix it", async () => {
+    const app = groupApp();
+    fakeCli();
+    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    const bot = fakeGroupBot({ createCode: 99991672 });
+    const ctx = turn(app, { ownerAsked: true });
+    const outside = await callTool({ ...ctx, larkChats: undefined }, "lark_chat_create", { name: "x", people: ["小王"], reason: "x" });
+    expect(outside.text).toContain("omem 自己的运行");
+    expect(bot.made).toHaveLength(0);
+    const out = await callTool(ctx, "lark_chat_create", { name: "x", people: ["小王"], reason: "x" });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain("im:chat:create");
+    expect(JSON.parse(createAudits(app)[0].detail).error).toContain("99991672");
   });
 });

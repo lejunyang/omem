@@ -242,7 +242,7 @@ function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { targe
     return openId ? { target: { userId: openId, bot: "main" }, chatId: null, bot: "main" } : null;
   }
   // Approvals naming shared files or invitees go to the approver's private chat.
-  if (ask.kind === "approval" && (ask.tool?.startsWith("lark_doc_") || ask.tool === "lark_write" || ask.tool === "lark_invite")) {
+  if (ask.kind === "approval" && (ask.tool?.startsWith("lark_doc_") || ask.tool === "lark_write" || ask.tool === "lark_invite" || ask.tool === "lark_chat_create")) {
     const openId = ask.userId === OWNER ? ownerOpenId : larkOpenIdOf(app, ask.userId);
     return openId ? { target: { userId: openId, bot: "main" }, chatId: null, bot: "main" } : null;
   }
