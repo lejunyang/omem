@@ -68,7 +68,7 @@ describe("which runs may end saying nothing", () => {
 
   it("comes with the roles that may use it, never with a tool group to the guest", () => {
     expect(expandTools(["group:ask"])).toContain("stay_quiet");
-    for (const role of ["heartbeat", "ingest", "distiller", "triager", "coach", "curator", "item-keeper", "memory-organizer", "wiki-linter", "wiki-organizer"]) expect(loadRole(role).tools).toContain("stay_quiet");
+    for (const role of ["heartbeat", "ingest", "distiller", "triager", "coach", "curator", "item-follow", "memory-organizer", "wiki-linter", "wiki-organizer"]) expect(loadRole(role).tools).toContain("stay_quiet");
     for (const role of ["guest", "gatekeeper", "summarizer"]) expect(loadRole(role).tools).not.toContain("stay_quiet");
   });
 });

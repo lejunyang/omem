@@ -5,6 +5,7 @@ import { truncate } from "../core/util.ts";
 import { LEVEL_LABELS, type Level } from "./attention.ts";
 import { listFindings, parseLineRef, refsVisible, type Finding, type FindingKind } from "./findings.ts";
 import { chatProfile, type ProfileFact } from "./profiles.ts";
+import { chatFactLines, factText } from "./run-context.ts";
 import { getSource, ingestReadRanges, sourceLineCount } from "./store.ts";
 
 /**
@@ -30,7 +31,8 @@ export function chatIdOf(s: { kind: string; uri: string; meta?: Record<string, u
   return fromMeta ?? /^lark:(oc_[\w-]+)/.exec(s.uri)?.[1] ?? null;
 }
 
-export const factLine = (f: ProfileFact) => `[${f.aspect}${f.topic ? `：${truncate(f.topic, 30)}` : ""}] ${truncate(f.text, 120)} ${f.refs.slice(0, 2).join(" ")}`;
+/** A chat fact in one line, worded as run-context.ts words it for every run. */
+export const factLine = (f: ProfileFact) => factText(f, 2);
 const findingLine = (f: Finding) => `${f.id} [${f.kind}] ${truncate(f.summary, 140)}${f.topic ? `（话题「${truncate(f.topic, 30)}」）` : ""} ${f.refs.slice(0, 3).join(" ")}`;
 
 /** The lines of one source the findings cite, lowest and highest. */
@@ -59,8 +61,9 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
   const parts: string[] = [];
   if (chat && !profiled.has(chat)) {
     profiled.add(chat);
-    const facts = chatProfile(app, chat, reader.userId, reader.scope).facts.slice(0, LIMITS.facts);
-    if (facts.length) parts.push(`群画像：\n${facts.map((f) => `- ${factLine(f)}`).join("\n")}`);
+    // Worded as every run is told about a chat (sources/run-context.ts).
+    const facts = chatFactLines(app, chat, reader, LIMITS.facts);
+    if (facts.length) parts.push(`群画像：\n${facts.join("\n")}`);
   } else if (chat) parts.push("群画像见上面同一个群的原件");
   const all_ = listFindings(app, reader.userId, { source: s.id, limit: 200, scope: reader.scope });
   const shown = (kinds ? all_.filter((f) => kinds.includes(f.kind)) : all_).slice(0, LIMITS.findings);

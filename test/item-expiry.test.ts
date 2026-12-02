@@ -115,7 +115,7 @@ describe("items close themselves", () => {
 
   it("settles through the tool and reports it in the daily digest", async () => {
     const app = testApp();
-    const ctx = toolContextForToken(app, issueToolToken({ runId: "r_t", spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "item-keeper" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ runId: "r_t", spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "item-follow" }))!;
     const a = upsertItem(app, undefined, { title: "回复小李的排期" });
     const b = upsertItem(app, undefined, { title: "看一下预览图问题" });
     const soon = upsertItem(app, undefined, { title: "关注报警复发", kind: "watch" });
@@ -154,7 +154,7 @@ describe("items close themselves", () => {
     expect(all(app.db, "select 1 from asks")).toHaveLength(0);
 
     const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_y", title: "项目 A 群", text: "[2026-11-20 10:00] 小王 (id:om_9): 测试账号周四给" });
-    const ctx = toolContextForToken(app, issueToolToken({ runId: settle.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "item-keeper" }))!;
+    const ctx = toolContextForToken(app, issueToolToken({ runId: settle.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "item-follow" }))!;
     const said = await callTool(ctx, "settle_items", { verdicts: [
       { item_id: drop.id, verdict: "keep", reason: "没有下文" },
       { item_id: later.id, verdict: "later", reason: "该做但现在没人推" },

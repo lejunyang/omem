@@ -16,13 +16,13 @@ import { descendantIds, lineLike } from "./tree.ts";
  *   new evidence on its timeline; agent notes without evidence do not hold it open. A due or
  *   reminder time still ahead holds it; a reminder expires a day after its time. New evidence
  *   reopens it (items/store.ts), and the owner can reopen it from the items page.
- * - Before it goes: a day ahead the item-keeper looks at each once (expiringForReview). One that still
+ * - Before it goes: a day ahead the item role looks at each once (expiringForReview). One that still
  *   has something coming is kept with the evidence for it; one worth keeping but not now is put aside
  *   (`snoozed`, 以后再说: no reminders, a much longer period, LATER_DAYS); the rest expire as scheduled.
  *   Nothing of this goes on a card: what expired is on the items page.
  * - Handled elsewhere: when 整理 found the owner replying, a result or a decision about it
  *   (owner_reply / result / decision findings), when the owner said something afterwards in its
- *   source chat that no 整理 read, or reacted to the message, the item-keeper role reads that and
+ *   source chat that no 整理 read, or reacted to the message, the item role (item-follow, 收尾) reads that and
  *   closes it as done with the reason (a DONE reaction closes it without a model). Each piece of
  *   evidence is judged once.
  *   What the assistant follows by itself (candidates, items/auto.ts) is looked at the same way.
@@ -35,7 +35,7 @@ import { descendantIds, lineLike } from "./tree.ts";
 const DAY = 86_400_000;
 /** An item put aside (以后再说) stays this long without progress before it expires. */
 export const LATER_DAYS = 90;
-/** The event that says the item-keeper looked at an item before it expired (once per stretch without progress). */
+/** The event that says the item role looked at an item before it expired (once per stretch without progress). */
 const REVIEWED = "expiry-review";
 export const kindLabel: Record<ItemKind, string> = { todo: "待办", decision: "待决定", watch: "关注", waiting: "等待回复", reminder: "提醒", line: "工作线" };
 
@@ -141,7 +141,7 @@ export function applyBacklog(app: App, keep: string[] = []) {
 
 /**
  * Items of a person that expire within a day and were not looked at since their last progress: the
- * item-keeper judges each once (jobs.ts sweepItems) — still alive, put aside for later, or let go.
+ * the item role judges each once (jobs.ts sweepItems) — still alive, put aside for later, or let go.
  */
 export function expiringForReview(app: App, opts: { at?: Date; userId?: string; limit?: number } = {}): DueItem[] {
   if (!app.config.items.expiry) return [];
@@ -158,7 +158,7 @@ export function markExpiryReviewed(app: App, itemId: string, runId?: string) {
 /**
  * What 整理 recorded lately that bears on an item about to expire, each with its references: findings
  * about it or an item under it, and findings tied to no item in its source chats (same topic when both
- * have one) since its last progress. Background (`info`) is left out. Empty → the item-keeper reads the
+ * have one) since its last progress. Background (`info`) is left out. Empty → the item role reads the
  * source as before.
  */
 export function recentFindings(app: App, item: Item, since: string, limit = 5): { own: SettleFinding[]; chat: SettleFinding[] } {
@@ -405,7 +405,7 @@ export function candidatesTask(app: App, cs: Candidate[]) {
 
 /**
  * What closed by itself since the last digest, for one person: a record they can undo, not a question.
- * What is about to expire is not announced (the item-keeper looked at it, expiringForReview). Nothing to
+ * What is about to expire is not announced (the item role looked at it, expiringForReview). Nothing to
  * say → null (no notification).
  */
 export function digestFor(app: App, userId: string, at = new Date()) {

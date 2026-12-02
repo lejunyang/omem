@@ -11,7 +11,7 @@ import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type Mentio
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered } from "./reply-learn.ts";
-import { localTime, type Triage } from "./triage.ts";
+import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
 
 /**
  * 帮你回复 for 有人找你 (setting `mentions.firstLook`, docs/v2/first-look.md “有人找你”): after the triage
@@ -32,7 +32,7 @@ import { localTime, type Triage } from "./triage.ts";
 export type MentionLook = { input: MentionRunInput; triage: Triage; from: { id: string; spaceId: string | null } };
 
 /** What of the triage's material the fast look reads with the brief (the talk around is its discussion). */
-const BRIEF_PARTS = ["发送人", "本人的分诊说明", "本人给这个会话设的规则", "可能相关的在办事项", "相关的记忆和页面", "本人以往回不回", "相近的案例", "有人找你的经验", "本人说过不用提醒的"];
+const BRIEF_PARTS = ["发送人", PEOPLE_CHATS, "本人的分诊说明", "本人给这个会话设的规则", "可能相关的在办事项", "相关的记忆和页面", "本人以往回不回", "相近的案例", "有人找你的经验", "本人说过不用提醒的"];
 
 const whereOf = (input: Pick<MentionRunInput, "chatKind" | "chatName">, sender: string) => (input.chatKind === "p2p" ? `和 ${sender} 的私聊` : `群「${input.chatName}」`);
 const handlerName = (t: Triage) => (t.handler === "assistant" ? "主助手" : t.handler);

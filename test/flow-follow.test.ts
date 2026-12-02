@@ -305,7 +305,7 @@ describe("流程上下文跟进", () => {
     expect((await callTool({ ...ctx, role: "assistant" }, "note_item_change", a)).isError).toBe(true);
     expect((await callTool({ ...ctx, writable: [] }, "note_item_change", a)).isError).toBe(true);
     expect((await callTool(ctx, "note_item_change", a)).isError).toBe(false);
-    expect(loadRole("item-follow", t.app)).toMatchObject({ writes: false, tools: ["read_item", "read_source", "req_read", "read_findings", "revise_source_finding", "note_item_change", "stay_quiet"] });
+    expect(loadRole("item-follow", t.app)).toMatchObject({ writes: false, tools: ["read_item", "read_source", "req_read", "read_findings", "revise_source_finding", "list_items", "note_item_change", "settle_items", "stay_quiet"] });
     expect(loadRole("assistant", t.app).tools).not.toContain("note_item_change");
   });
   it("info 只记，不通知、不提问；读事项和流程视图都带变化及订阅", async () => {

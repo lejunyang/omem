@@ -8,6 +8,7 @@ import { withBot } from "../core/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../core/app.ts";
+import { RETIRED_ROLES } from "../core/config.ts";
 import { enqueuePluginEvent } from "../plugins/event-store.ts";
 import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../core/util.ts";
@@ -244,7 +245,8 @@ function runWhere(opts: RunFilter) {
     const any: string[] = [];
     for (const k of kinds) {
       if (k.startsWith("agent:")) any.push("(kind = 'agent' and json_extract(input, '$.spec') = ?)"), params.push(k.slice(6));
-      else if (k.startsWith("role:")) any.push("instr(coalesce(roles, ''), ?) > 0"), params.push(`|${k.slice(5)}|`);
+      // A merged role also finds the runs recorded under the name it retired (core/config.ts RETIRED_ROLES).
+      else if (k.startsWith("role:")) for (const r of [k.slice(5), ...Object.keys(RETIRED_ROLES).filter((o) => RETIRED_ROLES[o] === k.slice(5))]) any.push("instr(coalesce(roles, ''), ?) > 0"), params.push(`|${r}|`);
       else any.push("kind = ?"), params.push(k);
     }
     where.push(`(${any.join(" or ")})`);

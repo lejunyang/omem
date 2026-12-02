@@ -265,7 +265,6 @@ export const roleNames = [
   "note-reviewer",
   "memory-organizer",
   "skill-organizer",
-  "item-keeper",
   "coach",
   "gatekeeper",
   "front-desk",
@@ -296,13 +295,25 @@ export type RoleName = (typeof roleNames)[number];
  */
 export const roleGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer"] },
-  { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-keeper", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
+  { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "tutor"] },
   { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "replay-judge", "eval-judge", "outcome-reviewer", "ai-policy-writer"] },
 ];
+/**
+ * Built-in roles that were folded into another (old name → the role that does its work now). Settings
+ * kept under the old name (the AI picked for it, an AI group, operation rules that name it, the owner's
+ * copy and overlay in library/_roles) move to the new one on load (moveOldSettings, builtin-roles.ts
+ * retireRoles); a flow stage or an older caller that names the old role gets the new one.
+ * `item-keeper` (事项收尾) became part of `item-follow` on 2026-12-03: one role for an item's
+ * background upkeep, its sections chosen by the run's kind.
+ */
+export const RETIRED_ROLES: Readonly<Record<string, RoleName>> = { "item-keeper": "item-follow" };
+/** A role name as saved somewhere, as the built-in role it means now (unchanged when it is not a retired one). */
+export const currentRoleName = (name: string): string => RETIRED_ROLES[name] ?? name;
+
 export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as readonly string[]).includes(name));
 
 /**
@@ -313,7 +324,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  */
 export const upkeepRoles: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
-  "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-keeper", "coach",
+  "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
   "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state",
 ]);
 
@@ -1635,7 +1646,7 @@ export const configSchema = z.object({
    * last activity: the owner touching it or new evidence) becomes "expired"; a reminder
    * expires `days.reminder` after its time. A due or reminder time still ahead holds it open.
    * `infer`: an item whose source chat shows the owner acting on it afterwards is checked by
-   * the item-keeper role and closed as done with its reason. Both are undone from the item.
+   * the item-follow role (its 收尾 section) and closed as done with its reason. Both are undone from the item.
    */
   items: z
     .object({
@@ -1792,12 +1803,37 @@ export function moveOldSettings(raw: Record<string, any>) {
   // The old tiers and routing candidates are not copied into `agents.groups`: an empty built-in group
   // (and a missing `candidates` group) reads them where they are (agents/ai-policy.ts groupItems), so
   // the settings page that still edits them keeps working. Saving groups (PUT /api/ai/groups) moves them.
+  moveRetiredRoles(raw);
   const old = raw?.lark?.mentions;
   if (!old || typeof old !== "object") return raw;
   delete raw.lark.mentions;
   if (raw.mentions === undefined) {
     const { reply, ...rest } = old;
     raw.mentions = { ...rest, ...(reply ? { reply: { lark: reply } } : {}) };
+  }
+  return raw;
+}
+
+/**
+ * Settings saved under a retired role's name (RETIRED_ROLES) go to the role that took its work: the AI
+ * picked for it (`agents.roles`), its per-backend models (`agents.roleModels`), the AI group it runs on
+ * (`agents.roleGroups`) and operation rules limited to it (`security.operationRules[].scope.roles`).
+ * What the owner set on the new role itself wins; the old entry is dropped either way. In place.
+ */
+export function moveRetiredRoles(raw: Record<string, any>) {
+  const agents = raw?.agents;
+  for (const [old, now] of Object.entries(RETIRED_ROLES)) {
+    for (const key of ["roles", "roleModels", "roleGroups"]) {
+      const map = agents?.[key];
+      if (!map || typeof map !== "object" || !(old in map)) continue;
+      if (map[now] === undefined) map[now] = map[old];
+      else if (key === "roleModels" && map[now] && typeof map[now] === "object" && map[old] && typeof map[old] === "object") map[now] = { ...map[old], ...map[now] };
+      delete map[old];
+    }
+    for (const rule of Array.isArray(raw?.security?.operationRules) ? raw.security.operationRules : []) {
+      const roles = rule?.scope?.roles;
+      if (Array.isArray(roles) && roles.includes(old)) rule.scope.roles = [...new Set(roles.map((r: string) => (r === old ? now : r)))];
+    }
   }
   return raw;
 }
