@@ -1830,9 +1830,9 @@ export const migrations: readonly string[] = [
      message_ids text not null default '[]',
      last_ms integer not null,
      draft text,
-     decision text,                       -- sent | edited | dropped | auto
+     decision text,                       -- sent | edited | dropped | auto | preempted (the owner answered before the draft reached them)
      final text,
-     reason text,                         -- why a draft was not sent: no-need | verbose | no-conclusion | self
+     reason text,                         -- why a draft was not sent: no-need | self | wrong | unfit | no-conclusion | other (earlier also verbose); the owner's sentence in note
      decided_at text,
      owner_reply text,                    -- what the owner wrote there themselves afterwards
      owner_reply_at text,

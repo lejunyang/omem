@@ -134,7 +134,8 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
     input.chatId, new Date(Date.now() - 7 * 86400_000).toISOString(),
   ).map((r) => `- ${localTime(app, Date.parse(r.created_at))}：${truncate(String((JSON.parse(r.output ?? "{}") as { answer?: string }).answer ?? "").replace(/\s+/g, " "), 300)}`).filter((l) => !l.endsWith("："));
   // This moment, the work state of the last weeks, and how the owner uses this chat (agents/owner-now.ts).
-  const owner = ownerContextParts(app, { now: true, state: true, ...(input.chatKind === "group" ? { chatId: input.chatId } : {}) });
+  // Private chats too: the owner just writing there means they are in it and will answer themselves.
+  const owner = ownerContextParts(app, { now: true, state: true, chatId: input.chatId });
   // Who sent it, with their card when there is one (one line; the card itself via read_page).
   const senders = [...new Map(input.messages.map((m) => [m.senderId ?? m.sender, m])).values()].map((m) => {
     const card = personBrief(app, { id: m.senderId, name: m.sender }, { userId: OWNER });

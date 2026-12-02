@@ -103,8 +103,8 @@ export function nearCases(app: App, to: { contextId?: string | null; askerId?: s
   return scored.sort((a, b) => b.s - a.s).slice(0, limit).map((x) => x.r);
 }
 
-const REASONS: Record<string, string> = { "no-need": "不用回", verbose: "太啰嗦", "no-conclusion": "没有结论", self: "本人自己回", "not-ours": "不该回", "owner-decides": "该本人来定", wrong: "结论不对或没依据", useless: "没帮上忙" };
-const DECIDED: Record<string, string> = { sent: "本人照发了", edited: "本人改了再发", dropped: "本人没发", auto: "自动发出", disliked: "自动发出后本人不满意", quiet: "助手没回" };
+const REASONS: Record<string, string> = { "no-need": "不用回", verbose: "太啰嗦", "no-conclusion": "没有结论", self: "本人自己回", "not-ours": "不该回", "owner-decides": "该本人来定", wrong: "结论不对或没依据", useless: "没帮上忙", unfit: "内容不合适", other: "其他" };
+const DECIDED: Record<string, string> = { sent: "本人照发了", edited: "本人改了再发", dropped: "本人没发", auto: "自动发出", disliked: "自动发出后本人不满意", quiet: "助手没回", preempted: "草稿还没到本人就自己回了" };
 const VERDICT: Record<string, string> = { "should-reply": "本人说该回", "should-not": "本人说不该回", wrong: "本人说回得不对" };
 
 /** Cases as lines for a prompt: who asked what where, what the assistant did, what the owner made of it. */
@@ -115,7 +115,9 @@ export function casesText(cases: CaseLite[]) {
       const parts = [`${c.asker_name || "有人"}${c.chat_kind === "p2p" ? "私聊" : `在「${truncate(c.chat_name || c.chat_id, 20)}」`}${c.scene ? `（${c.scene}）` : ""}：${truncate(c.ask.replace(/\s+/g, " "), 160)}`];
       if (c.checked) parts.push(`助手查了：${truncate(c.checked, 120)}`);
       if (c.draft) parts.push(`助手拟的：${truncate(c.draft.replace(/\s+/g, " "), 160)}`);
-      if (c.decision) parts.push(`${DECIDED[c.decision] ?? c.decision}${c.reason ? `（${REASONS[c.reason] ?? c.reason}）` : ""}${c.decision === "edited" && c.final ? `：${truncate(c.final.replace(/\s+/g, " "), 160)}` : ""}`);
+      // The owner's sentence on a draft they did not send (有人找你's card) when there is no correction from the web carrying it.
+      const said = c.decision === "dropped" && c.note && !c.verdict ? `：${truncate(c.note, 120)}` : "";
+      if (c.decision) parts.push(`${DECIDED[c.decision] ?? c.decision}${c.reason ? `（${REASONS[c.reason] ?? c.reason}${said}）` : ""}${c.decision === "edited" && c.final ? `：${truncate(c.final.replace(/\s+/g, " "), 160)}` : ""}`);
       if (c.owner_reply) parts.push(`本人自己回了：${truncate(c.owner_reply.replace(/\s+/g, " "), 200)}`);
       if (c.verdict) parts.push(`${VERDICT[c.verdict] ?? c.verdict}${c.note ? `：${truncate(c.note, 120)}` : ""}`);
       if (!c.decision && !c.owner_reply && !c.verdict && c.settled_at) parts.push("本人没回");

@@ -1,14 +1,15 @@
 import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { audit } from "../auth/permissions.ts";
 import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
-import { HttpError, truncate } from "../core/util.ts";
+import { HttpError, now, truncate } from "../core/util.ts";
 import { getRun, setRunOutput } from "../agents/runs.ts";
 import type { MentionInfo, Replied } from "../mentions/channel.ts";
 import { mentionOf } from "../mentions/mentions.ts";
-import { DROP_REASONS, noteDecision, type DropReason } from "../mentions/reply-learn.ts";
-import { suggestReplyPromotion } from "../mentions/reply-ladder.ts";
+import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "../mentions/reply-learn.ts";
+import { afterRefusal, endReplyRest, suggestReplyPromotion } from "../mentions/reply-ladder.ts";
+import type { CardBlock, CardSpec } from "./lark-send.ts";
 
 /**
  * Answering the person who looked for the owner on Feishu (docs/v2/mentions.md “回复对方”; the tool
@@ -50,15 +51,28 @@ function botIdOf(app: App, id: string | null) {
 /** What the reminder said, kept on a card that carries the draft too (the decided card keeps it). */
 export type DraftHead = { title: string; markdown: string };
 
-/** The draft as card blocks: the text in an editable box, 发送 and 不发. */
-function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean) {
+/**
+ * The draft as card blocks, one form: the text in an editable box; why not to send it, as a dropdown
+ * (none picked is 不用回) and a sentence on what was wrong (可不填); 发送 and 不发. What the owner picks is
+ * what the next drafts learn from (mentions/reply-learn.ts, reply-ladder.ts).
+ */
+function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean): CardBlock[] {
   const how = m.chatKind === "group" ? "机器人在对方那条消息的话题里回复" : replyHow(app, m, "你");
   return [
     { markdown: withHead ? `**拟好的回复**（${how}；发之前可以改）` : `${whereOf(m)}${m.what ? `：${m.what}` : ""}
 发送方式：${how}` },
-    { form: { name: "mention_reply", fields: [{ type: "input" as const, name: "reply", label: "回复内容（可以直接改）", multiline: true, default: text.slice(0, 2000) }], submit: "发送" } },
-    // Not sending says why: what the next drafts learn from (mentions/reply-learn.ts).
-    { buttons: Object.entries(DROP_REASONS).map(([reason, text]) => ({ text: reason === "no-need" || reason === "self" ? text : `不发：${text}`, value: `drop:${reason}` })) },
+    {
+      form: {
+        name: "mention_reply",
+        fields: [
+          { type: "input", name: "reply", label: "回复内容（可以直接改）", multiline: true, default: text.slice(0, 2000) },
+          { type: "select", name: "reason", placeholder: "不发的话选个原因（不选就是不用回）", options: Object.entries(DROP_REASONS).map(([value, label]) => ({ text: label, value })) },
+          { type: "input", name: "why", placeholder: "结论不对、内容不合适时可以写一句哪里不对" },
+        ],
+        submit: "发送",
+        also: [{ text: "不发", name: "drop" }],
+      },
+    },
   ];
 }
 
@@ -91,23 +105,84 @@ export async function draftMentionReply(app: App, runId: string, m: MentionInfo,
   return { id, messageId: sent.messageId };
 }
 
-/** The owner answered the draft card (lark-actions.ts). Returns the card to show instead. */
-export async function decideMentionReply(app: App, payload: { runId: string; text: string; head?: DraftHead }, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }) {
-  const { buildCard: build, decidedBlocks } = await import("./lark-send.ts");
+export type DraftPayload = { runId: string; text: string; head?: DraftHead };
+
+/** The draft card's decided look: the reminder it carried on top (when it did), then what became of the draft. */
+function withHead(payload: Pick<DraftPayload, "head">, spec: { title: string; color: string; blocks: CardBlock[] }): CardSpec {
   // A reminder carrying the draft keeps what it said; only the draft part becomes the decision.
   const head = payload.head;
-  const buildCard = (spec: Parameters<typeof build>[0]) => head ? build({ ...spec, title: head.title, blocks: [{ markdown: head.markdown || " " }, ...(spec.title ? [{ markdown: `**${spec.title}**` }] : []), ...spec.blocks] }) : build(spec);
+  return head ? { ...spec, title: head.title, blocks: [{ markdown: head.markdown || " " }, { markdown: `**${spec.title}**` }, ...spec.blocks] } : spec;
+}
+
+/**
+ * What a draft turned down does from now on, in a sentence for the card (“记下了：…”), and whether it
+ * started a rest from drafts for that kind of chat (reply-ladder.ts) — said once, with 还是继续拟.
+ */
+function dropEffect(app: App, m: MentionInfo, reason: string | null, note: string | null): { line: string; rested: boolean } {
+  const place = m.chatKind === "p2p" ? "私聊里找你的消息" : "群里找你的消息";
+  // The owner's own words, shown as written (card Markdown's special characters as entities, as lark-send.ts cardText).
+  const words = note?.trim() ? truncate(note.trim().replace(/\s+/g, " "), 60).replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`) : "";
+  if (!reason || REFUSALS.includes(reason)) {
+    try {
+      const r = afterRefusal(app, m.channel, m.chatKind);
+      return { line: r.line, rested: !!r.rested };
+    } catch (e) {
+      console.warn(`[omem] 回复阶梯：${(e as Error).message}`);
+      return { line: "", rested: false };
+    }
+  }
+  if (reason === "wrong") return { line: words ? `之后处理${place}时先核对“${words}”再下结论，这条放在材料最前面当反例` : `之后处理${place}时，这条放在材料最前面当反例，先核对再下结论`, rested: false };
+  if (reason === "unfit") return { line: `这条作为写法的反例，之后拟回复时照着改${words ? `（${words}）` : ""}`, rested: false };
+  if (reason === "no-conclusion") return { line: "这条作为例子：查不到能直接给对方的结论时，之后不拟回复，只在提醒里说清情况", rested: false };
+  return { line: `这条${words ? "和你写的话" : ""}作为例子，之后拟回复时参照${words ? `（${words}）` : ""}`, rested: false };
+}
+
+/** The card's line after a draft was turned down: what it does from now on. */
+function effectBlocks(effect: { line: string }): CardBlock[] {
+  return effect.line ? [{ markdown: `<font color='grey'>记下了：${effect.line}。</font>` }] : [];
+}
+
+/**
+ * The card as it ends after a turned-down draft; when that began a rest from drafts and the card can be
+ * changed later (`shown`), with 还是继续拟 — answered through a second interaction on the same card (the
+ * draft's own is done), which keeps the card without the button.
+ */
+async function withUndo(app: App, payload: DraftPayload, m: MentionInfo, shown: { messageId: string; bot?: string | null } | undefined, rested: boolean, card: CardSpec): Promise<CardSpec> {
+  if (!rested || !shown?.messageId) return card;
+  const { recordInteraction, larkOwnerOpenId } = await import("./lark-send.ts");
+  const owner = larkOwnerOpenId(app, "main");
+  recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "mention-reply-rest", allowed: owner ? [owner] : [], payload: { runId: payload.runId, channel: m.channel ?? "lark", kind: m.chatKind, card }, ...(shown.bot ? { bot: shown.bot } : {}) });
+  return { ...card, blocks: [...card.blocks, { buttons: [{ text: "还是继续拟", value: "keep-drafting" }] }] };
+}
+
+/** 还是继续拟 on the card that said drafting rests (lark-actions.ts): drafts again for that kind of chat. Returns the card to show. */
+export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: CardSpec }) {
+  const kind = payload.kind === "p2p" ? "p2p" : "group";
+  const ended = endReplyRest(app, payload.channel, kind);
+  const { buildCard } = await import("./lark-send.ts");
+  const base = payload.card ?? { title: "没有回复", color: "grey", blocks: [] };
+  return buildCard({ ...base, blocks: [...base.blocks, { note: ended ? `已改回：${kind === "p2p" ? "私聊" : "群"}里找你的消息照常拟回复` : "已经在照常拟回复" }] });
+}
+
+/** The owner answered the draft card (lark-actions.ts). Returns the card to show instead. `note`: their sentence on what was wrong. */
+export async function decideMentionReply(app: App, payload: DraftPayload, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }, note: string | null = null) {
+  const { buildCard: build, decidedBlocks } = await import("./lark-send.ts");
+  const buildCard = (spec: { title: string; color: string; blocks: CardBlock[] }) => build(withHead(payload, spec));
   const m = mentionOf(app, payload.runId);
   const text = (edited ?? payload.text).trim();
   const decided = { by, at: new Date().toISOString(), timeZone: app.config.timezone };
   if (!m) throw new HttpError(404, "找不到这次处理");
   if (!send || !text) {
-    audit(app, OWNER, "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason });
-    noteDecision(app, payload.runId, "dropped", null, reason);
+    const known = reason && reason in DROP_REASONS || reason === "verbose" ? reason : null;
+    const words = known && !REFUSALS.includes(known) && note?.trim() ? note.trim() : null;
+    audit(app, OWNER, "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
+    noteDecision(app, payload.runId, "dropped", null, known, words);
     // The owner keeps this one: what the handling would have followed after the reply is not followed.
-    (await import("./listen-problems.ts")).dropProblemOf(app, payload.runId, `本人没有发这条回复${reason ? `（${reason}）` : ""}，不再跟`);
-    const why = reason && reason in DROP_REASONS ? DROP_REASONS[reason as DropReason] : "";
-    return buildCard({ title: "没有回复", color: "grey", blocks: [{ markdown: `${whereOf(m)}：${truncate(payload.text, 600)}` }, ...decidedBlocks({ ...decided, verdict: why ? `决定不发（${why}）` : "决定不发" })] });
+    (await import("./listen-problems.ts")).dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
+    const why = known ? reasonLabel(known) : "";
+    const effect = dropEffect(app, m, known, words);
+    const spec = { title: "没有回复", color: "grey", blocks: [{ markdown: `${whereOf(m)}：${truncate(payload.text, 600)}` }, ...decidedBlocks({ ...decided, verdict: why ? `决定不发（${why}）` : "决定不发", words })] };
+    return build(await withUndo(app, payload, m, shown, effect.rested, withHead(payload, { ...spec, blocks: [...spec.blocks, ...effectBlocks(effect)] })));
   }
   const unchanged = text === payload.text.trim();
   noteDecision(app, payload.runId, unchanged ? "sent" : "edited", text, null);
@@ -147,6 +222,67 @@ export async function decideMentionReply(app: App, payload: { runId: string; tex
   }
   const r = await sendMentionReply(app, payload.runId, text, "owner", true);
   return buildCard({ title: "已回复", color: "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] });
+}
+
+/** How far back draft cards still waiting are looked at for the owner's own answer (the pending list counts two days). */
+const OPEN_DRAFT_MS = 2 * 86400_000;
+
+/**
+ * The owner answered there themselves while a draft card waited (capture read their message,
+ * lark-mentions.ts): the card is settled — grey, “你已经自己回了” with the start of what they wrote, what
+ * the assistant found folded, and the link to the message — and the sample says 我自己回 with their words.
+ * Nobody is asked to click anything. A card that cannot be changed stays as it is; nothing else is sent.
+ * `chatId`: only drafts about that chat. Returns how many were settled.
+ */
+export async function settleAnsweredDrafts(app: App, chatId?: string) {
+  const since = new Date(Date.now() - OPEN_DRAFT_MS).toISOString();
+  const open = all<{ id: string; message_id: string | null; run_id: string; payload: string; bot: string | null }>(app.db,
+    "select id, message_id, run_id, payload, bot from card_interactions where purpose = 'mention-reply' and status = 'open' and created_at > ? and run_id is not null order by created_at limit 50", since);
+  let settled = 0;
+  for (const c of open) {
+    let m: MentionInfo | null = null;
+    try {
+      m = mentionOf(app, c.run_id);
+    } catch { /* the run is gone */ }
+    if (!m || (chatId && m.chatId !== chatId)) continue;
+    const said = ownerAnswered(app, m);
+    if (!said) continue;
+    // The owner's click and this may meet: whichever closes the card first decides.
+    if (!run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = 'owner-answered' where id = ? and status = 'open'", now(), c.id).changes) continue;
+    settled++;
+    noteOwnerAnswered(app, c.run_id, said, false);
+    (await import("./listen-problems.ts")).dropProblemOf(app, c.run_id, "本人在那里自己回了，不再跟");
+    if (!c.message_id) continue;
+    const payload = JSON.parse(c.payload) as DraftPayload;
+    const effect = dropEffect(app, m, "self", null);
+    const { buildCard } = await import("./lark-send.ts");
+    const card = buildCard(await withUndo(app, payload, m, { messageId: c.message_id, bot: c.bot }, effect.rested, await answeredSpec(app, c.run_id, m, payload, said, effect)));
+    try {
+      await (await import("./lark-send.ts")).updateLarkCard(c.message_id, card, c.bot);
+    } catch (e) {
+      console.warn(`[omem] 你已经自己回了，但草稿卡片没能改：${(e as Error).message}`);
+    }
+  }
+  return settled;
+}
+
+/** The draft card once the owner answered there themselves: grey, what they wrote, what was found folded, the draft not sent, what it does from now on. */
+export async function answeredSpec(app: App, runId: string, m: MentionInfo, payload: DraftPayload, said: { text: string }, effect: { line: string }): Promise<CardSpec> {
+  const { mentionLinkBlock, mentionLinks } = await import("./mention-card.ts");
+  const { cardText } = await import("./lark-send.ts");
+  const cardQuote = (text: string) => `「${cardText(truncate(text.replace(/\s+/g, " ").trim(), 80))}」`;
+  return {
+    title: payload.head?.title || "你已经自己回了",
+    color: "grey",
+    ...(payload.head?.title ? { tag: { text: "你已经自己回了", tone: "neutral" as const } } : {}),
+    blocks: [
+      { markdown: `你在${whereOf(m)}回了：${cardQuote(said.text)}` },
+      ...(payload.head?.markdown?.trim() ? [{ fold: { title: "助手查到的", markdown: payload.head.markdown } }] : []),
+      { note: `拟好的回复没有发：${cardText(truncate(payload.text.replace(/\s+/g, " "), 120))}` },
+      ...effectBlocks(effect),
+      ...mentionLinkBlock(mentionLinks(app, runId)),
+    ],
+  };
 }
 
 /**
