@@ -20,6 +20,7 @@
 | 网页通知页：同一张卡的历次状态折叠在最新那条下面，可展开；`/api/notifications` 只列每条链最新的一条，带 `earlier` 和 `earlierCount`。 | 已实现（2026-12-01） | `src/core/notify.ts`（`listNotifications`、`notificationHistory`）、`web/src/views/Notifications.vue` |
 | 发出 omem 的消息里的运行引用：`[文字](run:<id>)` 和裸写的 `run:<运行 id>` 换成网页上那次运行的地址，没有网页地址时只留文字。 | 已实现（2026-12-01） | `src/channels/citations.ts`、`test/supervisor-notice.test.ts` |
 | 飞书补授权优先细粒度权限，只读操作不申请整域读写；成员补授权检查应用已开通的权限；旧评论请求可用只读权限续接 | 已实现（2026-11-27）；覆盖通用命令、旧评论等待续接、未登录时随登录补授权 | `src/channels/lark-auth.ts`、`src/auth/connect-wait.ts`、`test/connections.test.ts` |
+| 飞书登录的功能包含评论：「文档与知识库」申请 `docs:document.comment:read`，「让助手写文档」申请 `docs:document.comment:create`、`docs:document.comment:update`（`lark_write` 发评论、回复、解决）；新权限不进 `requiredScopes`，之前授权的连接仍算已授权，缺的那项照旧按需补；还没连飞书的人跑写评论命令时申请「让助手写文档」 | 已实现（2026-12-03） | `src/auth/features.ts`、`test/lark-comment-features.test.ts`、`test/connections.test.ts` |
 | 成员短令牌提前续签，临时故障分阶段记原因并重试，确认续签凭据失效才推重新授权 | 已实现（2026-11-27）；覆盖短令牌到期后继续重试、恢复与停止通知 | `src/agents/credentials.ts`、`test/credentials.test.ts` |
 | 普通本人阶段只发合并进展；新事实或到计划时间只读核实，带依据完成；跳过传递检查前提，收回旧规则提前打开且没人动过的阶段 | 已实现（2026-11-26）；`test/flows.test.ts`、`test/flow-blocker-review.test.ts` | `src/flows/owner-turn.ts`、`blocker-review.ts`、`reconcile.ts`、`prerequisites.ts`、`engine.ts` |
 | 新事实触发流程卡点复核，决策模型逐个判断；命中后只核对相关卡点，按结果退避，达到每日上限或模型不可用时沿用巡检 | 已实现（2026-11-25）；假决策和假对账覆盖批处理、回退及限额 | `src/flows/blocker-review.ts`、`blocker-facts.ts`、`reconcile.ts`；`test/flow-blocker-review.test.ts` |

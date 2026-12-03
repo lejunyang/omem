@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 飞书登录的“文档与知识库”含读评论，“让助手写文档”含写评论（2026-12-03）
+
+- **现象**：成员授权了「文档与知识库」，让助手“看一下评论”时仍被拦下，收到一个只申请 `docs:document.comment:read` 的授权链接；发评论、回复评论也要再补一次授权。
+- **改法**：`src/auth/features.ts` 的 `docs` 加 `docs:document.comment:read`，`doc-write` 加 `docs:document.comment:create` 和 `docs:document.comment:update`（lark-cli 的发评论、回复和解决评论各自认这两项；删除是高风险写，本来就不执行）。两项功能的 `requiredScopes` 固定为原来的权限，之前授权的连接仍算已授权，缺评论权限时照旧按需补。`larkCommandFeatures` 把除列出以外的评论命令算作写文档，还没连飞书的人跑这类命令时申请「让助手写文档」。应用后台已开通这几项用户权限（`/api/auth/lark/start` 的检查通过）。
+- **机器人**：应用的机器人身份本来就有读评论和发评论权限，但只用来读 @ 它的评论（文档变化规则）；没有以机器人身份写评论的工具，写评论只走 `lark_write` 的本人身份。
+
 ## 成员账号的沙箱看得到本轮收到的附件（2026-12-03）
 
 - **现象**：成员用自己的 TraeX 账号在群里 @ 机器人贴图提问，`lark_message_file` 把图片存成原件并复制到 `runs/<id>/scratch/files`，让 Agent 用图片工具打开；Agent 在沙箱里 `ls` 这个路径报不存在，只好用 `ask_user` 问图里写了什么。
