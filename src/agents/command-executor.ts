@@ -329,8 +329,11 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         output.flushHeaders();
         child.stdin.on("error", () => input.unpipe(child.stdin));
         input.pipe(child.stdin);
+        // The beginning of what it printed, kept with the run: what a pipe after it (`| jq`) choked on.
+        let head = "";
         async function forward(stream: NodeJS.ReadableStream, fd: number) {
           for await (const chunk of stream) {
+            if (fd === 1 && head.length < 200) head += Buffer.from(chunk).toString("utf8", 0, 200 - head.length);
             if (!output.write(JSON.stringify([fd, Buffer.from(chunk).toString("base64")]) + "\n"))
               await once(output, "drain", { signal });
           }
@@ -338,7 +341,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         const [[code]] = await Promise.all([exited, forward(child.stdout, 1), forward(child.stderr, 2)]);
         if (!place.shared) output.write(JSON.stringify([2, Buffer.from(ISOLATED_CWD_NOTICE).toString("base64")]) + "\n");
         output.end(JSON.stringify([0, code ?? 1]) + "\n");
-        if (runId) addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd });
+        if (runId) addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd, ...(head && { stdoutHead: head }) });
       } finally { abort(); signal.removeEventListener("abort", abort); input.unpipe(child.stdin); }
     } finally { revoke(); output.off("close", cancel); }
   } });

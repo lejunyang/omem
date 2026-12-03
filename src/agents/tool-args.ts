@@ -1,0 +1,93 @@
+import type { z } from "zod";
+
+/**
+ * What an agent gets back when a tool's arguments are wrong. A misspelt name (`from_line` for `from`,
+ * `conversation_id` for `conversation`) used to be dropped without a word: the call then read a whole
+ * file, or failed on the missing name with zod's English. Names a tool does not know are told, with the
+ * one it probably meant; zod's default messages are said in Chinese with the limit that was crossed.
+ */
+
+type Shape = Record<string, unknown>;
+
+/** The tool's argument names, or null when it takes any (no object schema, or a catch-all). */
+export function argNames(schema: z.ZodType): string[] | null {
+  const s = schema as unknown as { shape?: Shape; in?: { shape?: Shape; _zod?: { def?: { catchall?: unknown } } }; _zod?: { def?: { catchall?: unknown } } };
+  const object = s.shape ? s : s.in?.shape ? s.in : null;
+  if (!object?.shape || object._zod?.def?.catchall) return null;
+  return Object.keys(object.shape);
+}
+
+const norm = (k: string) => k.toLowerCase().replace(/[_-]/g, "").replace(/(ids?|lines?|no|number)$/, "");
+
+function distance(a: string, b: string) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cur = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+  }
+  return d[b.length];
+}
+
+/** The known name an unknown one most likely meant, if any. */
+export function meant(unknown: string, names: string[]): string | null {
+  const u = norm(unknown);
+  // A bare `id` is the one `…_id` the tool has.
+  if (!u) {
+    const ids = names.filter((n) => /_id$/.test(n));
+    return ids.length === 1 ? ids[0] : null;
+  }
+  const scored = names.map((n) => {
+    const k = norm(n);
+    // Close spelling counts only for longer names: `note` is two letters from `mode` and means another thing.
+    const shorter = Math.min(k.length, u.length);
+    const score = k === u ? 0 : k.length >= 3 && u.length >= 3 && (k.includes(u) || u.includes(k)) ? 1 : shorter >= 4 && distance(k, u) <= (shorter >= 7 ? 2 : 1) ? 2 : 9;
+    return { n, score };
+  }).filter((x) => x.score < 9).sort((a, b) => a.score - b.score);
+  return scored.length && (scored.length === 1 || scored[0].score < scored[1].score) ? scored[0].n : null;
+}
+
+export type ArgCheck = { unknown: string[]; guesses: Record<string, string>; names: string[] };
+
+export function checkArgNames(schema: z.ZodType, args: unknown): ArgCheck | null {
+  const names = argNames(schema);
+  if (!names || !args || typeof args !== "object" || Array.isArray(args)) return null;
+  const unknown = Object.keys(args).filter((k) => !names.includes(k));
+  if (!unknown.length) return null;
+  const guesses: Record<string, string> = {};
+  for (const k of unknown) {
+    const g = meant(k, names);
+    if (g && !(g in (args as Record<string, unknown>))) guesses[k] = g;
+  }
+  return { unknown, guesses, names };
+}
+
+/** One line about the names the tool does not know: which, what was meant, and what it takes. */
+export function argNamesText(tool: string, c: ArgCheck) {
+  const which = c.unknown.map((k) => (c.guesses[k] ? `${k}（应为 ${c.guesses[k]}）` : k)).join("、");
+  return `${tool} 没有参数 ${which}。它的参数：${c.names.join("、") || "无"}`;
+}
+
+/** zod's issues in Chinese where zod's own wording was left (a tool's own message stays as written). */
+export function issuesText(issues: z.core.$ZodIssue[]) {
+  return issues.map((i) => {
+    const at = i.path.join(".") || "参数";
+    const own = !/^(Invalid input|Too big|Too small|Invalid option|Unrecognized key)/.test(i.message);
+    if (own) return `${at}: ${i.message}`;
+    const x = i as z.core.$ZodIssue & { input?: unknown; origin?: string; maximum?: number | bigint; minimum?: number | bigint; expected?: string; values?: unknown[] };
+    if (i.code === "invalid_type" && x.input === undefined) return `缺少必填参数 ${at}`;
+    if (i.code === "invalid_type") return `${at} 的类型不对：要 ${x.expected}`;
+    if (i.code === "too_big" && x.origin === "string") return `${at} 太长：最多 ${x.maximum} 个字，请缩短后重交`;
+    if (i.code === "too_big" && x.origin === "array") return `${at} 太多：最多 ${x.maximum} 项`;
+    if (i.code === "too_big") return `${at} 太大：最大 ${x.maximum}`;
+    if (i.code === "too_small" && x.origin === "string") return Number(x.minimum) <= 1 ? `${at} 不能为空` : `${at} 太短：至少 ${x.minimum} 个字`;
+    if (i.code === "too_small" && x.origin === "array") return `${at} 至少要 ${x.minimum} 项`;
+    if (i.code === "too_small") return `${at} 太小：最小 ${x.minimum}`;
+    if (i.code === "invalid_value" && x.values) return `${at} 只能是 ${x.values.map((v) => JSON.stringify(v)).join(" / ")}`;
+    return `${at}: ${i.message}`;
+  }).join("; ");
+}

@@ -1,3 +1,5 @@
+import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
+import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
 import { checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
 import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { closeDesktopExecutor } from "./desktop-executor.ts";
@@ -3573,6 +3575,16 @@ def({
   },
 });
 
+/**
+ * The item's flow as read_item gives it: the running flow whole; with none running, only the names of the
+ * flows that would suit it (their definitions are list_flows', and were most of a read_item).
+ */
+function flowForAgent(v: ReturnType<typeof import("../flows/engine.ts").flowView>) {
+  if (!v.flow) return v.suits.length ? { running: null, suits: v.suits.map((d) => ({ id: d.id, name: d.name })), more: "没有进行中的流程；某个流程的阶段和说明用 list_flows(item) 看" } : null;
+  const { suits: _, ...running } = v;
+  return running;
+}
+
 def({
   name: "read_item",
   description: "读取一件事项的全貌：完整字段、当前来源、全部时间线、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
@@ -3595,7 +3607,7 @@ def({
     const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
     // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
     const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("./owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? (await import("../flows/engine.ts")).flowView(ctx.app, item.id) : null, events: itemEvents(ctx.app, item.id), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../flows/engine.ts")).flowView(ctx.app, item.id)) : null, events: itemEvents(ctx.app, item.id), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
   },
 });
 def({
@@ -9173,7 +9185,7 @@ function forReader<T extends { text: string; isError: boolean }>(ctx: ToolContex
 async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (name === "omem_help" || name === "omem_call") {
     const parsed = metaArgs[name].safeParse(args ?? {});
-    if (!parsed.success) return { text: `参数错误：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`, isError: true };
+    if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}`, isError: true };
     if (name === "omem_help") return { text: helpText(toolSchemas(contextToolNames(ctx)), (parsed.data as { topic?: string }).topic) + branchSyncSteering(ctx), isError: false };
     const call = parsed.data as { tool: string; args?: Record<string, unknown> };
     if (call.tool === "omem_help" || call.tool === "omem_call") return { text: "omem_call 不能调用它自己或 omem_help", isError: true };
@@ -9183,7 +9195,10 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (args && typeof args === "object" && JSON.stringify(args).includes("<RichMediaReference>")) args = plainAgentMarkupDeep(args);
   const tool = tools.find((t) => t.name === name);
   if (!tool && MERGED_TOOLS[name]) return { text: `工具 ${name} 已并入 ${MERGED_TOOLS[name].into}：${MERGED_TOOLS[name].how}`, isError: true };
-  if (!tool) return { text: `工具 ${name} 不可用`, isError: true };
+  if (!tool) {
+    const near = meant(name, [...contextToolNames(ctx)]);
+    return { text: `工具 ${name} 不可用：omem 没有这个工具${near ? `，是不是 ${near}？` : "。"}能用的工具和做法用 omem_help 看。`, isError: true };
+  }
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
     const { pluginSourceSpaces } = await import("../plugins/registry.ts");
     const selected = pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId ?? OWNER);
@@ -9226,8 +9241,12 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       : as.writable;
     ctx = { ...ctx, spaces, writable, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
   }
+  // A name the tool does not know: refused when it is plainly a misspelling of one it has (the call would
+  // otherwise run without it, e.g. read a whole file for from_line); otherwise said after the result.
+  const names = checkArgNames(tool.schema, args);
+  if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
   const parsed = tool.schema.safeParse(args ?? {});
-  if (!parsed.success) return { text: `参数错误：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`, isError: true };
+  if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}`, isError: true };
   if (ctx.itemStepOperation) {
     try {
       const { checkStepOperation } = await import("../flows/takeover.ts");
@@ -9267,6 +9286,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     if (there) return there;
   }
   const out = await runTool(ctx, tool, name, parsed.data);
+  if (names && !out.isError) out.text += `\n\n（忽略了不认识的参数。${argNamesText(name, names)}）`;
   // On the middle rung (approval-ladder.ts): done without asking, and the owner is told what was done.
   if (legacy && (ctx.app.config.approvals.report ?? []).includes(name))
     (await import("./approval-ladder.ts")).reportDone(ctx.app, { who: ctx.spec ?? ctx.role ?? "助理", userId: ctx.userId, runId: ctx.runId }, name, parsed.data as Record<string, unknown>, out);
@@ -9337,6 +9357,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
     const linked = await afterToolCall(ctx.app, ctx.runId, ctx.userId, name, parsed.data as Record<string, unknown>, String(text));
     return { text: text + moved + linked + (await steering(ctx)), isError: false, ...(typeof output !== "string" && { image: output.image }) };
   } catch (error) {
+    if (isHostBug(error)) noteToolBug(name, error, ctx.runId);
     return { text: (error as Error).message + (await steering(ctx)), isError: true };
   }
 }
