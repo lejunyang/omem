@@ -414,10 +414,15 @@ export type RunContext = {
   event(type: string, data: unknown): void;
   output(data: Record<string, unknown>): void;
 };
-/** Ask the worker to resume this same durable run at the next poll, without occupying a slot. */
+/** Ask the worker to put this same durable run back in the queue, without occupying a slot. */
 export class ResumeRunAt extends Error {
   at: string;
-  constructor(at: number) { super("等待下一次检查"); this.at = new Date(at).toISOString(); }
+  wait?: { input: Record<string, unknown>; ready: () => boolean };
+  constructor(at: number, wait?: ResumeRunAt["wait"]) {
+    super("等待下一次检查");
+    this.at = new Date(at).toISOString();
+    this.wait = wait;
+  }
 }
 /** The account login may succeed while this attempt is returning to the queue. */
 export class ResumeAfterAiLogin extends ResumeRunAt {}
@@ -527,7 +532,7 @@ export function markRestarted(app: App) {
   }
 }
 
-/** Kinds that keep one waiting run per place (agents/jobs.ts, 整理新材料): told once a restart has put its cut-off runs back in the queue. */
+/** Reconcile durable waits and batches after a restart has put its interrupted runs back in the queue. */
 const requeueHooks: ((app: App) => void)[] = [];
 export function registerRequeueHook(fn: (app: App) => void) {
   requeueHooks.push(fn);
@@ -746,9 +751,12 @@ function kick(app: App) {
         await graceForInterrupt(error, controller.signal);
         if (stopping && !controller.signal.aborted) return;
         if (error instanceof ResumeRunAt && !controller.signal.aborted) {
-          run(app.db, `update runs set status='queued',not_before=case
+          // A dependency may have finished before this run became visible as queued.
+          const { wait } = error;
+          run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
-            Number(error instanceof ResumeAfterAiLogin), error.at, r.id);
+            wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
+          if (wait) app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;
