@@ -137,11 +137,13 @@ export async function runProbes(app: App, o: { names: string[]; event: Record<st
   return Promise.all([...new Set(o.names)].map((n) => runOne(app, n, o)));
 }
 
+export const PROBE_NO_MATCH = "消息不匹配它的条件，没有执行";
+
 async function runOne(app: App, probeName: string, o: Parameters<typeof runProbes>[1]): Promise<ProbeResult> {
   const p = getProbe(app, probeName);
   if (!p) return { name: probeName, description: "", skipped: "预查库里没有这个名字（可能被删了）", ok: false, output: "", ms: 0, direct: false };
   const m = matchProbe(p, o.texts);
-  if (!m.matched) return { name: p.name, description: p.description, skipped: "消息不匹配它的条件，没有执行", ok: false, output: "", ms: 0, direct: p.direct };
+  if (!m.matched) return { name: p.name, description: p.description, skipped: PROBE_NO_MATCH, ok: false, output: "", ms: 0, direct: p.direct };
   const event = { ...o.event, captures: m.captures };
   const r = createRun(app, {
     kind: "probe",

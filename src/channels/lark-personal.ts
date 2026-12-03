@@ -284,26 +284,29 @@ type CaptureCtx = { endMs: number; touched: Map<string, Set<string>>; owner?: st
 /** Whether the ingest role should see this batch, given the chat's policy and whether the owner is in it. */
 const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
 
+export async function capturedRuleMessage(app: App, chat: NonNullable<RuleEvent["chat"]>, m: LarkMessage, owner?: string): Promise<RuleEvent> {
+  const senderId = m.sender?.id;
+  const byOwner = !!owner && senderId === owner;
+  const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
+  const text = messageText(m);
+  const botMention = chat.kind === "group" && m.mentions?.length
+    ? await (await import("./lark-bots.ts")).capturedBotMention(app, chat.id, m, byOwner) : { mentionsBot: false };
+  return {
+    key: `lark:${m.message_id}`,
+    kind: "message",
+    at: new Date(timeMs(m.create_time)).toISOString(),
+    chat,
+    sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind: isApp(m) ? "bot" : byOwner ? "owner" : "user" },
+    message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && mentionIds(m).includes(owner), ...botMention, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
+    via: "capture",
+  };
+}
+
 /** Rule events for a captured batch: the chat when it is read for the first time, then each message. */
-function ruleEvents(app: App, chat: LarkChat, messages: LarkMessage[], owner: string | undefined, first: boolean): RuleEvent[] {
+async function ruleEvents(app: App, chat: LarkChat, messages: LarkMessage[], owner: string | undefined, first: boolean) {
   const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const) };
-  const at = new Date().toISOString();
-  const out: RuleEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at, chat: where, via: "capture" }] : [];
-  for (const m of messages) {
-    if (m.msg_type === "system") continue;
-    const senderId = m.sender?.id;
-    const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
-    const text = messageText(m);
-    out.push({
-      key: `lark:${m.message_id}`,
-      kind: "message",
-      at: new Date(timeMs(m.create_time)).toISOString(),
-      chat: where,
-      sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind: owner && senderId === owner ? "owner" : isApp(m) ? "bot" : "user" },
-      message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && mentionIds(m).includes(owner), mentionsBot: false, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
-      via: "capture",
-    });
-  }
+  const out: RuleEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
+  for (const m of messages) if (m.msg_type !== "system") out.push(await capturedRuleMessage(app, where, m, owner));
   return out;
 }
 
@@ -411,7 +414,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // Someone looking for the owner: a small triage, then maybe a handling, before the owner is told (lark-mentions.ts).
     if (kind === "p2p" || kind === "group" || kind === "topic") queueMention(app, { id: chat.chatId, name: chat.name, kind: kind === "p2p" ? "p2p" : "group" }, messages, owner);
     // Rules see every captured chat. Judging may ask the model: it does not hold up the capture.
-    void import("../rules/engine.ts").then(({ dispatchRuleEvents }) => dispatchRuleEvents(app, ruleEvents(app, chat, messages, owner, !prev))).catch(() => {});
+    void import("../rules/engine.ts").then(async ({ dispatchRuleEvents }) => dispatchRuleEvents(app, await ruleEvents(app, chat, messages, owner, !prev))).catch(() => {});
     return messages.length;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });

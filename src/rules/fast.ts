@@ -3,7 +3,7 @@ import { messageSourceSpaces } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 import { notify } from "../core/notify.ts";
-import { isApp, mentionIds, messageText, timeMs, type LarkMessage } from "../channels/lark-messages.ts";
+import { mentionIds, messageText, timeMs, type LarkMessage } from "../channels/lark-messages.ts";
 import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
 
 /**
@@ -43,7 +43,7 @@ export async function pollFastRules(app: App) {
       for (const m of messages) {
         if (!candidate(m)) continue;
         seen.add(m.message_id);
-        if (addressed(m)) events.push({ ...eventOf(app, m, kind, owner), sourceSpaces: origins.get(m.message_id) });
+        if (addressed(m)) events.push({ ...await eventOf(app, m, kind, owner), sourceSpaces: origins.get(m.message_id) });
       }
     };
     for (const q of queries) {
@@ -70,20 +70,10 @@ export function textWords(c: Condition | null): string[] {
   return c.field === "message.text" && c.op === "contains" && typeof c.value === "string" && c.value.trim() ? [c.value.trim()] : [];
 }
 
-function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: string): RuleEvent {
+async function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: string) {
   const chatName = m.chat_name ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id!)?.name ?? m.sender?.name ?? m.chat_id!;
-  const senderId = m.sender?.id;
-  const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
-  const text = messageText(m);
-  return {
-    key: `lark:${m.message_id}`,
-    kind: "message",
-    at: new Date(timeMs(m.create_time)).toISOString(),
-    chat: { id: m.chat_id!, name: chatName, kind },
-    sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind: isApp(m) ? "bot" : "user" },
-    message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: mentionIds(m).includes(owner), mentionsBot: false, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
-    via: "capture",
-  };
+  const { capturedRuleMessage } = await import("../channels/lark-personal.ts");
+  return capturedRuleMessage(app, { id: m.chat_id!, name: chatName, kind }, m, owner);
 }
 
 type WaitAction = Extract<RuleAction, { type: "wait-message" }>;

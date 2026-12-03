@@ -63,7 +63,8 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   const ids = (next.input.messageIds as string[] | undefined) ?? [];
   // Wake notes (an approved command, a delegated report, a wake set earlier) join too: waiting behind
   // the turn that is still on the same work would only hand them over after it gave up on them.
-  const msgs = messagesById(app, conversationId, ids).filter((m) => (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
+  // Routine signals stay in the next turn, even when an urgent message shares its batch.
+  const msgs = messagesById(app, conversationId, ids).filter((m) => !m.meta.situationRoutine && (m.role === "user" ? !m.meta.answer : !!m.meta.wake));
   if (!msgs.length || msgs.some((message) => message.meta.firstLookRequested)) return null;
   const turnUser = input.userId ?? OWNER, sender = (next.input.userId as string | undefined) ?? OWNER;
   const work = getRun(app, runId);
