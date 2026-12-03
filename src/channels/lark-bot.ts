@@ -945,7 +945,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // takes this open_id now (lark-identity.ts), so the answer is a user's, not a guest's.
     if (!extra && !m.fromApp && (m.mentionsBot || m.chatType === "p2p") && !who(m)) {
       const { claimLarkSender } = await import("./lark-identity.ts");
-      await claimLarkSender(app, client, { openId: m.senderId, userId: m.senderUserId, name: m.senderName }).catch((e) => console.warn("[omem] 对应飞书身份失败", (e as Error).message));
+      await claimLarkSender(app, client, { openId: m.senderId, userId: m.senderUserId, name: m.senderName, message: { id: m.messageId, chatId: m.chatId } }).catch((e) => console.warn("[omem] 对应飞书身份失败", (e as Error).message));
     }
     if (m.chatType === "group" && !approved) {
       // The chat's records (capture, rules, watched chats) are kept once: by the main bot when it is
