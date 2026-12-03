@@ -3223,8 +3223,10 @@ def({
   },
 });
 def({
-  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（原件引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。",
+  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（原件引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。",
   write: true, schema: z.object({ item: z.string(), stage: z.string(), state: z.enum(["done", "blocked", "skip"]), note: z.string().trim().min(1).max(4000), evidence: z.array(z.string()).max(50).optional(), evidence_text: evidenceTextSchema, links: z.array(z.object({ label: z.string().trim().min(1).max(80).describe("一句话说是什么，如“埋点核对表”"), url: z.string().trim().max(2000).describe("http(s) 地址") })).max(10).optional().describe("要本人打开的产物：表格、文档、预览页。传了就替换这一段之前交的链接，传空数组清掉"), waiting_on: z.string().max(300).optional(), unsure: z.boolean().optional(),
+    choices: z.array(z.object({ label: z.string().trim().min(1).max(16).describe("按钮上的字，16 字以内，如“按推荐改并写表”"), detail: z.string().trim().max(200).optional().describe("一行说这个做法具体做什么"), recommended: z.boolean().optional().describe("推荐的那个标 true，最多一个") })).min(2).max(4).optional()
+      .describe("仅 blocked：要本人选的 2 到 4 个做法。本人点哪个，这一段就带着他的选择重新开始"),
     retry_at: z.string().min(1).max(40).optional().describe("仅 blocked：暂时等外部恢复时填带时区的 ISO 8601 最早重试时间；note 写已做的步骤和最后的错误，宿主最多自动重试三次，到上限才问本人。"),
     already_resolved: z.boolean().optional().describe("只供流程对账：确有依据说明卡住或等开始的助手阶段已在别处完成或被现实越过时，随 done / skip 补记，不再问要不要开始。note 写谁做了什么，evidence 附依据。不能替本人拍板或绕过宿主检查。") }), handler: async (ctx, a) => {
     checkBrief(a.note, "note ");

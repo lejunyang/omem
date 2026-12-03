@@ -25,7 +25,7 @@ import { itemFlowSpaces } from "./spaces.ts";
 import { observableOwnerTurn, OWNER_QUESTION_GRACE, ownerPlanAt, pendingPushConfirmation } from "./owner-turn.ts";
 import { deliveryFacts } from "./delivery.ts";
 import { currentBlockers, finishBlockerReview, type FocusedReconcile } from "./blocker-review.ts";
-import { flowEvidenceLinks, stageCardText } from "./stage-card.ts";
+import { flowEvidenceLinks, stageCardLabels, stageCardText } from "./stage-card.ts";
 import { canResumeStage } from "./stage-retry.ts";
 
 const INTERVAL = 6 * 3600_000;
@@ -298,7 +298,8 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
       }
       if (stage.askId) cancelAsk(app, stage.askId, "对账补齐了这一段的最新卡点");
       createAsk(app, { runId: r.id, userId: item.userId, allowText: true, question: stageCardText(card),
-        options: [...blockerOptions(definition, stage), ...(maySend ? [{ label: "把草稿发到群里" }] : [])],
+        // A card holds six buttons: with four of the carrier's options and the draft, "handled" makes way.
+        options: [...blockerOptions(definition, stage), ...(maySend ? [{ label: "把草稿发到群里" }] : [])].filter((o, _, all) => all.length <= 6 || o.label !== stageCardLabels.handled),
         context: { handler: HANDLER, itemId: item.id, stageId: stage.id, startedAt: f.startedAt, key, action: s.action, stageCard: card, ...(maySend ? { chat: target, draft: s.draft } : {}) } });
       app.emit({ type: "changed", entity: "item", id: item.id });
       next.push({ ...outcome, delivery: s.draft ? "草稿等本人处理" : "最小一步等本人处理" });

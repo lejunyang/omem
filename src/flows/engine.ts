@@ -42,7 +42,7 @@ import { attachFixQueue } from "../studies/fix-queue.ts";
 import { pushAuthorized, pushSummary } from "../studies/push.ts";
 import { isClosed } from "../items/store.ts";
 import { initFollow, followContexts, followLimit, followView, shownChanges, changesBrief } from "./follow.ts";
-import { atomic, changeStage, flushProgress, markProgress, getStage, itemFlow, itemStages, ownerWait, stageLog, roundHistory, type FlowActor, type ItemFlow, type StageRow, type StageControl, type StageLink } from "./store.ts";
+import { atomic, changeStage, flushProgress, markProgress, getStage, itemFlow, itemStages, ownerWait, stageLog, roundHistory, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "./store.ts";
 import { saveReview, storedReview, type FlowEnd } from "./review.ts";
 import { stopCodeWork } from "../agents/code-steer.ts";
 import { inlineDefinition, inlineId, inlineTemplate, type InlineStart } from "./inline.ts";
@@ -52,7 +52,7 @@ import { observableOwnerTurn, ownerTaskLine, ownerTimingAt, ownerTurnNote, pendi
 import { prematureStart, unmetNeed } from "./prerequisites.ts";
 import { attachBlockerReviews, queueDeliveryFallback, queueTimedOwnerReconcile } from "./blocker-review.ts";
 import { ownerActiveToday } from "./delivery.ts";
-import { appendCardEvidence, flowEvidenceLinks, stageCard, stageCardActions, stageCardLabels, stageCardText, type StageCard } from "./stage-card.ts";
+import { appendCardEvidence, choiceDecision, choiceLabel, choicesProblem, distinctLabels, flowEvidenceLinks, stageCard, stageCardActions, stageCardLabels, stageCardText, type StageCard } from "./stage-card.ts";
 import { canResumeStage, externalRetry } from "./stage-retry.ts";
 import { addChange } from "../items/changes.ts";
 
@@ -244,17 +244,36 @@ function stageLinks(stage: StageRow) {
 export function blockerCard(app: App, item: Item, d: FlowStage, s: StageRow, step?: { action: string; why?: string; evidence?: string[]; extra?: string }) {
   const wait = s.waitingOn && s.waitingOn !== "owner" ? `等${s.waitingOn.replace(/^等+/, "")}` : "";
   const refs = [...new Set([...s.evidence, ...step?.evidence ?? [], ...s.control.runId ? [s.control.runId] : []])];
+  const current = ROUTINE.has(s.note) ? "" : askNote(s.note);
+  const choices = blockerChoices(s);
+  // The stage definition's own instruction is what it was meant to do, not what to do now: once the
+  // carrier said where it stands, that plan is often already done or overtaken, so it is left out.
   const plan = s.control.waitUntil && s.control.externalRetry ? `到 ${timeLabel(s.control.waitUntil, app.config.timezone)} 后自动重试。`
-    : s.control.budgetExceeded ? "要继续，可以在事项流程页调整这一段的预算；不再做也可以在流程页结束这一段。" : d.note;
+    : s.control.budgetExceeded ? "要继续，可以在事项流程页调整这一段的预算；不再做也可以在流程页结束这一段。" : current ? "" : d.note;
   return stageCard(app, item, d, "blocked", {
-    current: ROUTINE.has(s.note) ? "" : askNote(s.note),
-    problem: step ? [step.action, step.why && `助手做不了：${step.why}`].filter(Boolean).join("\n\n") : s.control.budgetExceeded ? "阶段预算用完了，要决定是否继续。" : wait || "这一段尚未完成。",
+    current,
+    problem: step ? [step.action, step.why && `助手做不了：${step.why}`, choices.length ? choicesProblem(choices) : ""].filter(Boolean).join("\n\n") : s.control.budgetExceeded ? "阶段预算用完了，要决定是否继续。" : choices.length ? choicesProblem(choices) : wait || "这一段尚未完成。",
     plan: [plan, step?.extra].filter(Boolean).join("\n\n"),
     evidence: [flowEvidenceLinks(app, item.id, refs), stageLinks(s)].filter(Boolean).join("\n\n"),
+    choices,
   });
 }
 
+/** The carrier's options on a blocked stage, the recommended one first; none once the stage has moved on. */
+function blockerChoices(s: StageRow): StageChoice[] {
+  if (s.state !== "blocked" || s.control.budgetExceeded || s.control.gateReview) return [];
+  const choices = s.control.choices ?? [];
+  return [...choices.filter(c => c.recommended), ...choices.filter(c => !c.recommended)];
+}
+
+/**
+ * The blocked card's buttons. With the carrier's options they are the options, then "handled" and
+ * "hold": a bare "let the assistant go on" cannot pick one, and re-running the stage only brought the
+ * same question back.
+ */
 export function blockerOptions(d: FlowStage, s: StageRow) {
+  const choices = blockerChoices(s);
+  if (choices.length) return [...choices.map(choiceLabel), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
   return [...(s.state === "blocked" && canResumeStage(d, s) ? [stageCardLabels.resume] : []), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
 }
 
@@ -289,6 +308,18 @@ export async function answerBlockerNow(app: App, f: ItemFlow, d: FlowStage, s: S
   const by = { actor: "owner", userId: ask.userId };
   const canResume = s.state === "blocked" && canResumeStage(d, s);
   if (choice === stageCardLabels.hold) return;
+  // One of the carrier's options: the stage goes on with the owner's decision stated plainly.
+  const picked = choice ? (ask.stageCard?.choices ?? blockerChoices(s)).find(c => choiceLabel(c) === choice) : undefined;
+  if (picked) {
+    const decision = choiceDecision(picked, text);
+    resetStreak(app, f.itemId);
+    if (canResume) {
+      // What it waited for is the pick just made: not repeated to the carrier as still awaited.
+      await resumeBlockedNow(app, f, d, { ...s, waitingOn: "owner" }, decision, s.evidence, by);
+      await advanceNow(app, f.itemId, "本人选了做法");
+    } else await actionNow(app, f.itemId, s.id, "reopen", decision, by);
+    return;
+  }
   if (canResume && (ask.choice === null || choice === stageCardLabels.resume || choice === stageCardLabels.handled)) {
     const action = text || (choice === stageCardLabels.handled ? `本人已处理卡点，先核对再继续。${instruction}` : instruction);
     resetStreak(app, f.itemId);
@@ -417,7 +448,7 @@ function ownerResultNote(redo: boolean) {
   return [
     "给本人的结果怎么写（stage_report 的 note 会原样出现在这件事的流程卡片和时间线上）：开头一两句说结论——结果对本人意味着什么、要不要他做什么（如“评审意见已发到合并请求，其中 4 条挡上线，等对方改”）。细节、清单、过程放在后面，或者留在运行记录里。不写运行、事项、提问的内部 id 和工具名，不罗列一串编号；要指向一次运行、一个合并请求或一篇文档，用带文字的 Markdown 链接。",
     redo ? "这一段是因为上面的新情况重做的：给本人的结果先说因为什么新情况、原来的结论哪里变了，或者要他定什么；结论没变就说一句“结论不变”。" : "",
-    "这一段做完、不需要本人做什么时，不用另外调 notify：结果已经记在事项上，这件事的流程卡片会更新。这一段的说明里要求告诉本人一声的，用 notify 带 urgency=\"later\"，同样只写一两句结论。要本人拍板、或者卡住了，用 stage_report 报 blocked，宿主会单独发卡片问他。",
+    "这一段做完、不需要本人做什么时，不用另外调 notify：结果已经记在事项上，这件事的流程卡片会更新。这一段的说明里要求告诉本人一声的，用 notify 带 urgency=\"later\"，同样只写一两句结论。要本人拍板、或者卡住了，用 stage_report 报 blocked，宿主会单独发卡片问他；要他在几个做法里选一个时带 choices，做法就是卡片上的按钮，不再写进 note。",
   ].filter(Boolean).join("\n");
 }
 
@@ -1016,11 +1047,12 @@ function escalateStage(app: App, f: ItemFlow, d: FlowStage, s: StageRow, feedbac
   return true;
 }
 
-export type StageReport = { state: "done" | "blocked" | "skip"; evidence?: string[]; evidence_text?: string; pluginEvidence?: StageControl["pluginEvidence"]; links?: StageLink[]; note: string; waitingOn?: string; unsure?: boolean; already_resolved?: boolean; retry_at?: string };
+export type StageReport = { state: "done" | "blocked" | "skip"; evidence?: string[]; evidence_text?: string; pluginEvidence?: StageControl["pluginEvidence"]; links?: StageLink[]; note: string; waitingOn?: string; unsure?: boolean; already_resolved?: boolean; retry_at?: string; choices?: StageChoice[] };
 export function reportStage(app: App, itemId: string, stageId: string, report: StageReport, by: FlowActor) {
   return serial(app, itemId, async () => {
     const f = running(app, itemId), d = definition(f, stageId);
     if (d.tools?.includes("propose_directions") || isTrials(d) || isFixes(d)) throw new HttpError(403, "研究方向和试验由专门的工具交结果，不能用 stage_report 绕过本人选择或试验队列");
+    if (report.choices?.length) report = { ...report, ...checkChoices(report) };
     let s = getStage(app, itemId, stageId);
     const fromReconcile = assertReconcileStage(app, f, s, by, report.evidence ?? []);
     if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；对账请在 evidence 引用已有依据");
@@ -1089,6 +1121,7 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     if (report.pluginEvidence) s.control.pluginEvidence = report.pluginEvidence;
     // A later report without links keeps the earlier ones: the sheet the owner is asked to confirm stays on the stage.
     if (links) s.control.links = links.length ? links : undefined;
+    s.control.choices = report.state === "blocked" && report.choices?.length ? report.choices : undefined;
     if (report.retry_at) {
       scheduleStageRetry(app, f, d, { ...s, waitingOn: report.waitingOn!, note: report.note }, report.retry_at, "先重新核对外部状态和写入结果，只补还没完成的部分，不重复提交。", evidence, by);
     } else if (asksOwner) {
@@ -1111,6 +1144,21 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     await advanceNow(app, itemId, "承担者交结果");
     return flowView(app, itemId);
   });
+}
+/**
+ * A block's options, as buttons the owner picks from: only on a block that waits for the owner, at most
+ * one recommended, each label once and none that reads like one of the card's own buttons.
+ */
+function checkChoices(report: StageReport): Pick<StageReport, "choices" | "waitingOn"> {
+  const choices = report.choices!.map(c => ({ label: c.label.trim(), ...c.detail?.trim() ? { detail: c.detail.trim() } : {}, ...c.recommended ? { recommended: true } : {} }));
+  if (report.state !== "blocked") throw new HttpError(400, "choices 只用在 blocked：要本人在几个做法里选一个时");
+  if (report.retry_at) throw new HttpError(400, "等外部恢复的重试不用 choices；要本人选做法时不填 retry_at");
+  if (choices.length < 2 || choices.length > 4) throw new HttpError(400, "choices 给 2 到 4 个做法");
+  if (choices.filter(c => c.recommended).length > 1) throw new HttpError(400, "choices 里最多一个 recommended");
+  const fixed = new Set<string>(Object.values(stageCardLabels));
+  if (new Set(choices.map(c => c.label)).size < choices.length || choices.some(c => !c.label || fixed.has(c.label) || c.label.endsWith("（推荐）"))) throw new HttpError(400, "choices 的 label 各不相同，不用卡片自带的按钮名，推荐的用 recommended 标，不写在 label 里");
+  // The options are the owner's to pick: the block waits on the owner whatever waiting_on says.
+  return { choices: [...choices.filter(c => c.recommended), ...choices.filter(c => !c.recommended)], waitingOn: ownerWait(report.waitingOn) ? report.waitingOn : "本人选一个做法" };
 }
 const RECONCILED_DONE = "确认已做完";
 async function enrichReconcileAsk(app: App, s: StageRow, report: StageReport, startGate = false) {
@@ -1342,7 +1390,8 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
   await end(app, id, reconcile ? `对账收口：${reconcile.reason}` : "本人停止了流程", "stopped", reconcile);
 }
 
-const answerText = (ask: Ask) => (ask.answer ?? "").replace(new RegExp(`^${ask.options[ask.choice ?? -1]?.label ?? "(?!)"}[：:，,\\s]*`), "").trim();
+// A button's label is the carrier's own words now (stage_report choices): matched literally.
+const answerText = (ask: Ask) => (ask.answer ?? "").replace(new RegExp(`^${ask.options[ask.choice ?? -1]?.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") ?? "(?!)"}[：:，,\\s]*`), "").trim();
 registerAskHandler("flow-stage", async (app, ask, ctx) => {
   const itemId = String(ctx.itemId), stageId = String(ctx.stageId);
   const f = running(app, itemId), d = definition(f, stageId), s = getStage(app, itemId, stageId);
@@ -1526,7 +1575,7 @@ export function flowStageCards(app: App, itemId: string, userId: string) {
   if (item.userId !== userId || !f || f.endedAt) return cards;
   for (const s of itemStages(app, itemId)) {
     const ask = pendingReconcileAsk(app, f, s) ?? (s.askId ? getAsk(app, s.askId) : undefined);
-    if (ask?.stageCard && ask.status === "pending") cards.set(s.id, { ...ask.stageCard, ...stageCardActions(ask), askId: ask.id });
+    if (ask?.stageCard && ask.status === "pending") cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });
     else if (observableOwnerTurn(definition(f, s.id), s)) {
       const d = definition(f, s.id);
       cards.set(s.id, { ...questionCard(app, f, d, s, "owner-turn", { ask: ownerTaskLine(d), before: true }), options: [], askId: null });

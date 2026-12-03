@@ -93,6 +93,28 @@ async function samples(): Promise<Record<string, Card>> {
       },
     });
     cards["stage-blocked"] = askCard(app, stage);
+    // A block whose carrier offered options: they are the buttons, its note keeps its own headings.
+    const picked = createAsk(app, {
+      runId: null,
+      question: "**「建报警」卡住了**\n\n事项：退款改造：退款失败报警",
+      options: [{ label: "按推荐改并写表（推荐）" }, { label: "只改阈值" }, { label: "先不改" }, { label: "我已处理，继续" }, { label: "先不处理" }],
+      allowText: true,
+      context: {
+        stageCard: {
+          title: "「建报警」卡住了",
+          itemTitle: "退款改造：退款失败报警",
+          flowUrl: "https://omem.example.test/#/items/demo/flow",
+          discussUrl: "https://omem.example.test/#/ask",
+          textAction: "按这句话处理",
+          sections: [
+            { label: "", text: "三条报警已经建好，阈值和值班表对不上，要你定按哪个改。\n\n**现在**\n报警已建，阈值按旧文档填的 10 分钟。\n\n**问题**\n值班表写的是 5 分钟，两边不一致。\n\n**依据**\n[报警核对表](https://tenant.larkoffice.com/sheets/example)" },
+            { label: "卡点", text: "选一个做法：\n- **按推荐改并写表（推荐）**：改成 5 分钟，同时把核对结果写进表格\n- **只改阈值**：改成 5 分钟，不动表格\n- **先不改**：保持 10 分钟，等值班同学确认" },
+            { label: "原文与运行", text: "[看运行](https://omem.example.test/#/runs/demo)" },
+          ],
+        },
+      },
+    });
+    cards["stage-choices"] = askCard(app, picked);
     await answerAsk(app, stage.id, { by: "owner", choice: 0 });
     cards["stage-answered"] = askCard(app, getAsk(app, stage.id));
 
