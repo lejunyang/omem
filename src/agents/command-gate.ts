@@ -256,7 +256,9 @@ async function reportOutcome(code, output) {
     // Also on success: some tools exit 0 and say "no permission" in their JSON (credential-outcome.ts).
     const res = await request("/api/credentials/outcome", { command: name, args, code, output }, 5000);
     const reason = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" }[res.value?.reason];
-    if (res.status !== 200 || !reason) return {};
+    if (res.status !== 200) return {};
+    // Failed for a reason omem did not recognize: a line on how the agent may say why (report_command_trouble).
+    if (!reason) return typeof res.value?.notice === "string" ? { notice: res.value.notice } : {};
     let notice = res.value.notice;
     if (res.value.retryDenied) {
       // Go through the gate again; an outcome report itself never executes a command.

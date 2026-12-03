@@ -4,6 +4,7 @@ import { guardUrlNow } from "../remote/browser-guard.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
+import { credentialMethods } from "./credential-registry.ts";
 import { sceneWords, toolSections, UnknownScene, type InstructionScene } from "./instruction-sections.ts";
 import { dataActive } from "../data/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -634,6 +635,9 @@ export function prepareRun(
   if (input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
   // …and, for an agent working there, the host's approval card for a protected command it is about to run.
   if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
+  // A run that runs commands where a credential plugin declares some may say why one of them failed (credential-report.ts).
+  if (!guest && !input.guestTurn && !input.shadow && backendCapabilities(profile).localTools && credentialMethods().some(m => m.provides.commands.length))
+    tools.add("report_command_trouble");
   for (const t of input.denyTools ?? []) tools.delete(t);
   // Tools that need a model configured in settings → AI exist only once it is (generate_image).
   if (tools.has("generate_image") && !categoryStatus(app.config, "image", app.home).ready) tools.delete("generate_image");
