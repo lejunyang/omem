@@ -215,6 +215,22 @@ describe("watching a plugin being written", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("a bundled folder with hundreds of subfolders does not crowd the code out of the watch", async (ctx) => {
+    const dir = mkdtempSync(join(tmpdir(), "omem-tree-"));
+    try { watch(dir).close(); } catch { rmSync(dir, { recursive: true, force: true }); ctx.skip(); }
+    // Listed before src and deep enough to fill the cap on its own.
+    for (let i = 0; i < 450; i++) mkdirSync(join(dir, "bundled", `s${i}`, "references"), { recursive: true });
+    mkdirSync(join(dir, "src"));
+    const heard: string[] = [];
+    const w = watchTree(dir, (name) => heard.push(name.replace(/\\/g, "/")));
+    try {
+      writeFileSync(join(dir, "src", "a.ts"), "1");
+      await vi.waitFor(() => expect(heard).toContain("src/a.ts"), { timeout: 5000, interval: 50 });
+    } finally {
+      w.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("when the system gives no watcher, looks the tree over instead and still hears a change", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-tree-"));
     mkdirSync(join(dir, "src"));
