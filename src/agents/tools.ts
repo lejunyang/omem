@@ -6483,7 +6483,7 @@ def({
 def({
   name: "lark_message_file",
   description:
-    "读飞书消息里的附件（文件、图片、视频、音频）：给出 omem 保存的那一份。采集时已经存成原件的直接给原件 id；还没下载过的先下载，存进这个群所在的空间再给。message_id 填 om_ 开头的消息 id；一条消息有几个附件时用 file_key（file_ 或 img_ 开头）指定。拿到原件 id 后用 read_source 读正文；视频和音频只保存文件，读不到内容。lark-cli 的 im +messages-resources-download 会写本地文件，lark_read 里也会改走这里。",
+    "读飞书消息里的附件（文件、图片、视频、音频）：给出 omem 保存的那一份。采集时已经存成原件的直接给原件 id；还没下载过的先下载，存进这个群所在的空间再给（本次运行不能写那个空间时，存进它自己能写的空间，个人空间优先）。message_id 填 om_ 开头的消息 id；一条消息有几个附件时用 file_key（file_ 或 img_ 开头）指定。拿到原件 id 后用 read_source 读正文；视频和音频只保存文件，读不到内容。lark-cli 的 im +messages-resources-download 会写本地文件，lark_read 里也会改走这里。",
   schema: z.object({ message_id: z.string().regex(/^om_[\w-]+$/, "message_id 是 om_ 开头的飞书消息 id"), file_key: z.string().regex(/^(file|img)_[\w-]+$/).optional() }),
   handler: (ctx, a) => messageFileText(ctx, a.message_id, a.file_key),
 });

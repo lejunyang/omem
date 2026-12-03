@@ -125,3 +125,38 @@ it("an image known only by its key becomes an image source, copied where the run
     app.db.close();
   }
 });
+
+it("a member asking in a chat kept where they cannot write gets their own copy in their personal space", async () => {
+  const { app, ctx, downloads } = setup();
+  try {
+    const { createUser } = await import("../src/core/users.ts");
+    const { keepOriginal } = await import("../src/sources/import.ts");
+    const member = createUser(app, { id: "xiaowang", name: "小王" });
+    const own = `personal-${member.id}`;
+    // The member has no Feishu login here; the file is already kept (the bot fetches it in a chat it is in).
+    const local = join(app.home, "明细.txt");
+    writeFileSync(local, files.om_txt[2]);
+    app.db.prepare("update lark_messages set resources = ? where message_id = 'om_txt'").run(JSON.stringify({ file_txt: { type: "file", name: "明细.txt", file: keepOriginal(app, local) } }));
+    // Not in the chat: still refused.
+    const outside = await callTool({ ...ctx([own]), userId: member.id, writable: [own] }, "lark_message_file", { message_id: "om_txt" });
+    expect(outside.isError).toBe(true);
+    // In the chat: the copy goes to the member's personal space, the chat's record keeps only the file.
+    const asker = { ...ctx([own]), userId: member.id, writable: [own], larkChats: ["oc_proj"] };
+    const r = await callTool(asker, "lark_message_file", { message_id: "om_txt" });
+    expect(r.isError, r.text).toBe(false);
+    const id = /src:(s\w+)/.exec(r.text)![1];
+    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)!.space_id).toBe(own);
+    const refs = JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_txt'")!.resources);
+    expect(refs.file_txt.sourceId).toBeUndefined();
+    expect(refs.file_txt.file).toBeTruthy();
+    // Asked again: the same copy; the owner later saves it in the chat's space from the kept file.
+    const again = await callTool(asker, "lark_message_file", { message_id: "om_txt" });
+    expect(again.text).toContain(`src:${id}`);
+    const mine = await callTool(ctx(["proj"]), "lark_message_file", { message_id: "om_txt" });
+    const ownerId = /src:(s\w+)/.exec(mine.text)![1];
+    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", ownerId)!.space_id).toBe("proj");
+    expect(downloads).toEqual([]);
+  } finally {
+    app.db.close();
+  }
+});
