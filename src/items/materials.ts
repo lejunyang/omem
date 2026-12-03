@@ -12,7 +12,7 @@ import { inAnsweredChat, runConversation } from "./evidence.ts";
 import { reqBrief, findReq, pathText, reqPath } from "./requirements.ts";
 import { addItemEvent, getItem } from "./store.ts";
 import { objectMaterialBrief } from "../flows/plugin-objects.ts";
-import { materialChat, setMaterialChatFollow } from "./chat-follow-state.ts";
+import { dropFollowLines, materialChat, setMaterialChatFollow } from "./chat-follow-state.ts";
 
 /**
  * What an item is about, kept with it (docs/v2/review.md §5.1): originals (documents, chats),
@@ -155,7 +155,10 @@ export function removeMaterials(app: App, itemId: string, keys: (number | string
         : one<Row>(app.db, "select * from item_materials where item_id = ? and kind = ? and ref = ?", itemId, key.split(":")[0], key.split(":").slice(1).join(":"));
       if (!row) continue;
       const chat = materialChat(app, row);
-      if (chat) setMaterialChatFollow(app, itemId, chat, "removed");
+      if (chat) {
+        setMaterialChatFollow(app, itemId, chat, "removed");
+        dropFollowLines(app, itemId, chat);
+      }
       run(app.db, "delete from item_materials where id = ?", row.id);
       if (row.kind === "conversation") run(app.db, "update conversations set settings=json_remove(settings,'$.itemId') where id=? and json_extract(settings,'$.itemId')=?", row.ref, itemId);
       gone.push(row.label);

@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import YAML from "yaml";
 import type { App } from "../src/core/app.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { all, migrations, one, run } from "../src/core/db.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { createUser } from "../src/core/users.ts";
@@ -146,8 +146,12 @@ it("本人移掉或从关注里拿掉的群，整理再说也不挂回，也不�
   await ingest(t.app).record([{ kind: "decision", summary: "评审通过", refs: [r1.ref], item_id: t.item.id, whole_chat: true }]);
   expect(chatOpenItems(t.app, removed.chatId).map(i => i.id)).toEqual([t.item.id]);
   const [m] = itemMaterials(t.app, t.item.id);
+  expect(lineTimeline(t.app, t.item.id).filter(c => c.origin === "context")).toHaveLength(1);
   removeMaterials(t.app, t.item.id, [m.id], "owner", "user");
   expect(state(t.app, t.item.id, removed.chatId)?.state).toBe("removed");
+  // "开始跟进会话" leaves the timeline with the chat; the event log keeps both steps.
+  expect(lineTimeline(t.app, t.item.id).filter(c => c.origin === "context")).toEqual([]);
+  expect(itemEvents(t.app, t.item.id).map(e => e.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^开始跟进会话「月牙桥退款评审」/), expect.stringMatching(/^移除材料：/)]));
   const again = await ingest(t.app).record([{ kind: "progress", summary: "评审后补了用例", refs: [removed.say("补了用例", t.base - 1000).ref], item_id: t.item.id, whole_chat: true }]);
   expect(again).toContain("没有挂群：本人从这件事里移除过这个群，不再挂回");
   expect(itemMaterials(t.app, t.item.id)).toEqual([]);
@@ -265,3 +269,28 @@ it.each(["due", "stage"] as const)("临近 %s 只加一批额度，预筛无关�
   ]);
 });
 
+it("升级时清掉旧的找群留下的行：只是看过的群不再算在跟，已经不在事项上的群的“开始跟进会话”从时间线拿掉", async () => {
+  const t = setup();
+  const kept = chat(t.app, "oc_kept", "月牙桥退款小组"), out = chat(t.app, "oc_out", "值班工单一"), looked = chat(t.app, "oc_looked", "值班工单二");
+  const k1 = kept.say("月牙桥退款周五联调", t.base - 3000), o1 = out.say("工单：页面打不开", t.base - 2000);
+  looked.say("工单：导出失败", t.base - 1000);
+  await ingest(t.app).record([
+    { kind: "progress", summary: "约好周五联调", refs: [k1.ref], item_id: t.item.id, whole_chat: true },
+    { kind: "info", summary: "值班工单", refs: [o1.ref], item_id: t.item.id, whole_chat: true },
+  ]);
+  // As the old code left things: the owner took one chat out and its line stayed; a chat it only looked at has an active row.
+  run(t.app.db, "delete from item_materials where item_id = ? and ref = ?", t.item.id, o1.source);
+  run(t.app.db, "update item_chat_follow set state = 'removed' where item_id = ? and chat_id = ?", t.item.id, out.chatId);
+  run(t.app.db, "insert into item_chat_follow(item_id,chat_id,checked_at,clues,updated_at) values(?,?,?,?,?)", t.item.id, looked.chatId, "2026-11-30T00:00:00.000Z", "[]", "2026-11-30T00:00:00.000Z");
+  const lines = () => lineTimeline(t.app, t.item.id).filter(c => c.origin === "context").map(c => c.summary);
+  expect(lines()).toHaveLength(2);
+  expect(state(t.app, t.item.id, looked.chatId)?.state).toBe("active");
+
+  t.app.db.exec(migrations.at(-1)!);
+  expect(state(t.app, t.item.id, looked.chatId)).toBeUndefined();
+  expect(state(t.app, t.item.id, kept.chatId)?.state).toBe("active");
+  // Still remembered as taken out, so 整理 does not put it back.
+  expect(state(t.app, t.item.id, out.chatId)?.state).toBe("removed");
+  expect(lines()).toEqual([expect.stringContaining("月牙桥退款小组")]);
+  expect(itemMaterials(t.app, t.item.id).map(m => m.ref)).toEqual([k1.source]);
+});
