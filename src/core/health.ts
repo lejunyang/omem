@@ -10,6 +10,7 @@ import { defineMetric, getMetric } from "../data/metrics.ts";
 import { readCrashes, readProcessPids } from "../search/read-process.ts";
 import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
 import { isInteractiveKind } from "../agents/runs.ts";
+import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -172,6 +173,7 @@ function collect(app: App, from: number, to: number, mem: { mainRss: number; hea
   }
   for (const r of all<{ kind: string; n: number }>(app.db, "select kind, count(*) n from runs where status = 'failed' and finished_at >= ? and finished_at < ? group by kind", fromIso, toIso))
     add("omem.health.runs", { kind: r.kind, m: "failed" }, r.n);
+  for (const [tool, n] of takeToolBugWindow()) add("omem.health.tools", { tool, m: "bugs" }, n);
   return points;
 }
 
@@ -273,7 +275,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool";
 type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
@@ -359,6 +361,19 @@ export function judgeNow(app: App, mem: ReturnType<typeof memorySample>, crashes
   ];
 }
 
+/** The same fault in a tool, of omem's own, several times within the hour (core/tool-bugs.ts). */
+export function judgeTools(now = Date.now()): Verdict {
+  const groups = recentToolBugs(now);
+  const bad = groups.some((g) => g.n >= TOOL_BUGS_BAD);
+  return {
+    kind: "tool", bad, title: "omem 的工具在出错",
+    body: [
+      ...groups.slice(0, 3).map((g) => `${g.tool} 最近一小时出错 ${g.n} 次${g.runs > 1 ? `（${g.runs} 次运行）` : ""}：${g.message.slice(0, 160)}`),
+      "这是 omem 自己的问题：Agent 收到的是这句报错，只能绕开或放弃。服务的错误日志里有调用栈（搜“工具 … 出错”）。",
+    ].join("\n"),
+  };
+}
+
 const LINK = "#/insights?tab=omem&health=1";
 
 /**
@@ -433,7 +448,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
         applyVerdicts(app, judgeHours(app, t), GOOD_HOURS);
       }
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
-      applyVerdicts(app, judgeNow(app, mem, crashes + readCrashes.length), 30, { update: false });
+      applyVerdicts(app, [...judgeNow(app, mem, crashes + readCrashes.length), judgeTools(t)], 30, { update: false });
       failures = 0;
     } catch (e) {
       // The numbers themselves cannot be had: after a few minutes of that, the owner hears of it.

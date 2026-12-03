@@ -1,5 +1,13 @@
 # v2 验收清单
 
+## 工具出错的提醒、参数名写错的提示（2026-12-04）
+
+- 用 `omem tool read_source '{"source":"<原件>","from_line":1,"to_line":2}'`：返回“参数错误：read_source 没有参数 from_line（应为 from）、to_line（应为 to）”，不再读全文。`read_conversation` 传 `conversation_id`、`read_item` 传 `id` 同样给出正确的名字。
+- 传一个认不出的多余参数（如 `verbose`）：照常返回结果，末尾一行说明忽略了它、列出这个工具的参数。
+- 让一个工具在一小时里因同一个宿主异常失败 3 次：本人收到“omem 的工具在出错”，写着哪个工具、几次、几次运行和报错原文；服务的错误日志里有调用栈；一小时内不再出现后，30 分钟检查都正常就发“已恢复”。数据页“服务状态”里同时显示这条提醒。
+- 对没有进行中流程、但有适用流程的事项用 `read_item`：`flow` 只有 `running: null` 和适用流程的 id、名字。
+- 在运行里用 `lark_read` 读 `["sheets", "--help"]`：返回 lark-cli 的帮助文本，不报 `Unexpected token`。
+
 ## Agent 自带的记忆关掉（2026-12-04）
 
 - 让 omem 用 TraeX 跑一次对话，打开 `~/.trae/cli/sessions/` 里这次的会话记录：开头的说明里没有 `memories/MEMORY.md`；`~/.trae/cli/memories/` 不再更新。
