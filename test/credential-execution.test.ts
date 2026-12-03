@@ -388,6 +388,20 @@ it("兜底打开后：成员没登录时不预检，提醒他授权并用本人�
   expect(kept.notice).not.toContain("这次用");
 });
 
+it("本人在会话里说这一轮用他的登录：成员的只读命令不先试自己的登录，兜底关着也直接用本人的；写命令不受影响", async () => {
+  hold("reader", "self");
+  app.config.credentials.ownerFallback = false;
+  run(app.db, "update runs set output=json_set(output,'$.ownerLogin',json(?)) where id=?", JSON.stringify({ at: new Date().toISOString() }), runId);
+  const result = await gate();
+  expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+  expect(result.notice).toContain("说了这一轮用他的示例账号");
+  expect(verify).not.toHaveBeenCalled();
+  expect(credentialHold(app, "reader", kind).notified.invite).toBeUndefined();
+  expect(all(app.db, "select seq from run_events where run_id=? and data like '%本人在会话里说这一轮用他的登录%'", runId)).toHaveLength(1);
+  const write = await gate(["edit", "--project", "sample"]);
+  expect(JSON.stringify(write)).not.toContain("说了这一轮");
+});
+
 it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处理，兜底时不另起进程、不回报结果；写命令没有他的登录就不执行", async () => {
   login = waitingLogin;
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });

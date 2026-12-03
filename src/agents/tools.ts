@@ -2354,7 +2354,7 @@ def({
 
 def({
   name: "use_owner_login", write: true,
-  description: "本人在这条消息里要这一轮用自己的权限或登录、别再一条条批（工作轮在替同事回答）：放行这一轮之后的命令并批准等着的卡片。只在本人明说时用；多个工作轮时填快照的 run_id。",
+  description: "本人在这条消息里要这一轮用自己的权限或登录（工作轮在替同事回答，或是成员自己的一轮）：替同事回答的，放行之后的命令并批准等着的卡片；成员的，之后的只读命令直接用本人的登录。只在本人明说时用；多个工作轮时填快照的 run_id。",
   schema: z.object({ run_id: z.string().optional() }),
   handler: async (ctx, a) => {
     const { frontToolRun, useOwnerLogin } = await import("./front-desk.ts");
