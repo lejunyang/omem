@@ -8,7 +8,7 @@ import { askFeishuAbout } from "./visibility.ts";
  * Feishu material read beyond the space it is filed in (docs/v2/multi-user.md “按飞书权限放开”): what
  * someone can see in Feishu they can find in omem, though it is stored once, in one space.
  *
- * - A chat: they are in it. A group's members as Feishu last listed them (`lark_chat_members`, kept up
+ * - A chat: they are in it. Its images and files go with it (`chatAttachments`). A group's members as Feishu last listed them (`lark_chat_members`, kept up
  *   by auth/lark-readers-sync.ts; leaving the group drops them at the next listing). A private chat, or
  *   a group not listed yet or that could not be listed: they spoke in it. All of it, unless their own
  *   connection told where their history starts (`since_ms`).
@@ -88,8 +88,35 @@ function readerChatSources(app: App, userId: string): Map<string, number | null>
          and kind = 'chat' and deleted_at is null and visibility != 'restricted'`,
       JSON.stringify([...e.chats.keys()].map((c) => `lark:chat:${c}`)));
     for (const r of rows) if (!readable.has(r.space_id)) out.set(r.id, e.chats.get(r.origin_key.slice("lark:chat:".length)) ?? null);
+    for (const [id, since] of chatAttachments(app, e.chats, readable)) out.set(id, since);
   }
   return (e.chatSources = out);
+}
+
+/**
+ * Images and files sent in their chats, filed where they cannot read: read like the chat. Each is a
+ * source at `lark:<chat>/…` (lark-bot.ts saveResource, channels/lark-message-files.ts), wherever it
+ * was archived to since. Read whole (null) when they see the whole chat; otherwise only when its
+ * message (`om_…` in the address, or the message row naming it) is from their start on.
+ */
+function chatAttachments(app: App, chats: Chats, readable: Set<string>): Map<string, null> {
+  const out = new Map<string, null>();
+  // A range on the indexed address: every `lark:<chat>/…` ('0' sorts right after '/').
+  const files = app.db.prepare(`select id, space_id, uri from sources where uri > ? and uri < ? and kind != 'chat' and deleted_at is null and visibility != 'restricted'`);
+  const sent = app.db.prepare("select create_ms from lark_messages where message_id = ?");
+  const naming = app.db.prepare("select m.create_ms from lark_messages m, json_each(m.resources) r where m.chat_id = ? and json_extract(r.value, '$.sourceId') = ? limit 1");
+  for (const [chat, since] of chats) {
+    for (const r of files.all(`lark:${chat}/`, `lark:${chat}0`) as { id: string; space_id: string; uri: string }[]) {
+      if (readable.has(r.space_id)) continue;
+      if (since != null) {
+        const messageId = /^lark:[^/]+\/(om_[\w-]+)/.exec(r.uri)?.[1];
+        const at = ((messageId ? sent.get(messageId) : undefined) ?? naming.get(chat, r.id)) as { create_ms: number } | undefined;
+        if (!at || at.create_ms < since) continue;
+      }
+      out.set(r.id, null);
+    }
+  }
+  return out;
 }
 
 /** Documents filed where they cannot read that Feishu lets them read, and those linked in their chats not asked about yet. */

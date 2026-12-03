@@ -1164,24 +1164,29 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     } catch {}
   };
 
-  /** Images and files sent to the bot (or in its groups) become sources; the ingest role reads them. */
-  const saveResource = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound) => {
-    const c = JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string };
-    const key = c.file_key ?? c.image_key;
+  /**
+   * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them.
+   * `inline`: an image inside a rich-text message, saved under the address `lark_message_file` gives it
+   * (lark-message-files.ts), so reading it later finds this one.
+   */
+  const saveResource = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound, inline?: string) => {
+    const c = inline ? {} : (JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string });
+    const key = inline ?? c.file_key ?? c.image_key;
     if (!key) return;
     if (m.chatType === "group" && one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
     const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
     try {
-      const name = c.file_name ?? `${msg.message_id}.${msg.message_type === "media" ? "mp4" : msg.message_type === "audio" ? "ogg" : msg.message_type === "image" ? "png" : "bin"}`;
-      const file = join(dir, name.replace(/[\\/]/g, "_"));
-      const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: msg.message_type === "image" ? "image" : "file" } });
+      const type = inline ? "image" : msg.message_type;
+      const name = inline ?? c.file_name ?? `${msg.message_id}.${type === "media" ? "mp4" : type === "audio" ? "ogg" : type === "image" ? "png" : "bin"}`;
+      const file = join(dir, name.replace(/[\\/]/g, "_") + (inline ? ".png" : ""));
+      const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: type === "image" ? "image" : "file" } });
       await res.writeFile(file);
       const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace;
       const stored = keepOriginal(app, file);
       const deferred = m.chatType === "group" && needsDocumentConversion(file);
-      const r = deferred ? null : await importFile(app, spaceId, file, `lark:${m.chatId}/${name}`);
+      const r = deferred ? null : await importFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
       if (m.chatType === "group") {
-        persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type: msg.message_type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
+        persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
       }
       if (r && r.status !== "unchanged") scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
     } finally {
@@ -1245,6 +1250,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const keeps = m.chatType === "p2p" || (await keepsRecords(ref, m.chatId));
     if ((["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
       saveResource(msg, m).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+    // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
+    if (msg.message_type === "post" && m.chatType === "group" && keeps)
+      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, m, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
     // Feishu sends an image or file as a message of its own (it cannot carry an @): in a private chat it
     // is part of the conversation; in a group, when its sender asked the bot here moments ago, of that request.
     const attachment = msg.message_type === "image" || msg.message_type === "file";
