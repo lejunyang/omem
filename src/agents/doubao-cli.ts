@@ -433,7 +433,7 @@ export async function deleteDoubaoCliSession(profile: AgentProfile, sessionId: s
 
 /**
  * The CLI keeps each ACP session's conversation number in its login's `db_storage.json`
- * (`acp:session:<id>` → `{"conversationId": "…"}`), under the data folder of the account that ran it.
+ * (`acp:session:<id>` → `{"conversationId": "…"}`, written a few minutes after the turn), under the data folder of the account that ran it.
  * Not a documented interface: anything unexpected falls back to the slow lookup.
  */
 export function localConversationOf(profile: AgentProfile, sessionId: string, home = accountOf(profile)?.home): string | null {
@@ -444,8 +444,10 @@ export function localConversationOf(profile: AgentProfile, sessionId: string, ho
   for (const account of accounts) {
     try {
       const values = JSON.parse(readFileSync(join(logins, account, "db_storage.json"), "utf8"))?.values;
-      const raw = values?.[`acp:session:${sessionId}`];
-      const id = (typeof raw === "string" ? JSON.parse(raw) : raw)?.conversationId;
+      // Stored as JSON text, itself JSON-encoded again (2.38.2): unwrap until it is the record.
+      let record: unknown = values?.[`acp:session:${sessionId}`];
+      for (let i = 0; i < 3 && typeof record === "string"; i++) record = JSON.parse(record);
+      const id = (record as { conversationId?: unknown } | undefined)?.conversationId;
       if (typeof id === "string" && /^\d+$/.test(id)) return id;
     } catch {}
   }
