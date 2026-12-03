@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { relatedSpaces } from "../core/spaces.ts";
-import { nameForOthers, OWNER, scopeFor, turnSpaceFor } from "../core/users.ts";
+import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../core/users.ts";
 import { audit } from "../auth/permissions.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { HttpError, truncate } from "../core/util.ts";
@@ -41,7 +41,11 @@ export function frontWork(app: App, thread: Thread, inb: Inbound, person: string
       .map(r => getRun(app, r.id)).filter(r => active(r) && (!triggersOf(r).length || triggersOf(r).some(t => sameTopic(t.topicId, inb.topicId))))
     : [];
   const old = ask?.startedAt && Date.now() - Date.parse(ask.startedAt) >= FRONT_AFTER_MS;
-  return [...(ask && (ruleRuns.length || old || !isTurnAuthor(person, turnPerson(app, ask))) ? [ask] : []), ...ruleRuns];
+  // The owner may stop anyone's turn, but their words never join a member's or a colleague's turn
+  // (steer.ts mayJoinTurn): without the front desk they would only wait behind it.
+  const author = ask && turnPerson(app, ask);
+  const notTheirs = ask && (!isTurnAuthor(person, author!) || person === OWNER && author !== OWNER);
+  return [...(ask && (ruleRuns.length || old || notTheirs) ? [ask] : []), ...ruleRuns];
 }
 
 function otherWork(app: App, threadId: string, workingRunId: string, reader: Reader, ownPerson?: string) {
@@ -209,25 +213,32 @@ export function stopWorkingTurn(app: App, front: Run, reason: string, id?: strin
 
 /** A turn of the owner's assistant answering a colleague without an omem account: its declared commands wait for the owner (credential-outcome.ts guestCredential). */
 export const answersColleague = (app: App, r: Run) => r.kind === "ask" && runUser(app, r.id) === OWNER && !!turnPerson(app, r)?.startsWith("guest:");
+/** A member's own turn: its read-only commands may fall back to the owner's login (credential-execution.ts). */
+export const memberTurn = (app: App, r: Run) => r.kind === "ask" && runUser(app, r.id) !== OWNER;
 
 /**
  * The owner said, in the conversation where such a turn is working, that it may use their login. The host
- * knows the message is theirs; the front desk only reads what they meant. From here the turn's declared
- * commands run as in the owner's own turn (writes a rule or the plugin holds still ask), and the cards it
- * is waiting on are approved. Nothing lasts beyond this run.
+ * knows the message is theirs; the front desk only reads what they meant. A turn answering a colleague:
+ * its declared commands run as in the owner's own turn (writes a rule or the plugin holds still ask), and
+ * the cards it is waiting on are approved. A member's turn: its read-only commands go to the owner's login
+ * directly (credential-execution.ts ownerSaid); writes keep the member's own login. Nothing lasts beyond this run.
  */
 export async function useOwnerLogin(app: App, front: Run, id?: string) {
   const { person, messages, work } = frontInput(app, front);
   if (person !== OWNER || guestSender(messages) !== undefined) return `只有${nameForOthers(app, OWNER)}自己在这个会话里说了才算数；这条消息不是${nameForOthers(app, OWNER)}发的。`;
-  const turns = work.filter(r => answersColleague(app, r));
+  const turns = work.filter(r => answersColleague(app, r) || memberTurn(app, r));
   const working = selectedWork(turns, id);
-  if (!working) return turns.length ? chooseWork : "这里没有替同事回答的工作轮；自己的轮次本来就用自己的登录。";
+  if (!working) return turns.length ? chooseWork : "这里没有替同事或成员干活的工作轮；自己的轮次本来就用自己的登录。";
   if (!active(working)) return "那一轮已结束，不用再放行。";
+  const member = memberTurn(app, working) ? userName(app, runUser(app, working.id)) : null;
   if (!getRun(app, working.id).output.ownerLogin) {
     setRunOutput(app, working.id, { ownerLogin: { at: new Date().toISOString(), frontRunId: front.id, messageId: messages[0].id } });
     audit(app, OWNER, "credentials.owner-login", working.id, { runId: working.id, frontRunId: front.id, messageId: messages[0].id });
-    addRunEvent(app, working.id, "status", { text: `${nameForOthers(app, OWNER)}在会话里说这一轮用自己的登录：之后的命令不再逐条等批准，规则或插件拦下的写操作仍会问。` });
+    addRunEvent(app, working.id, "status", { text: member
+      ? `${nameForOthers(app, OWNER)}在会话里说这一轮用他的登录：之后的只读命令直接用他的登录跑，写操作仍用${member}自己的。`
+      : `${nameForOthers(app, OWNER)}在会话里说这一轮用自己的登录：之后的命令不再逐条等批准，规则或插件拦下的写操作仍会问。` });
   }
+  if (member) return `已放行：这一轮之后的只读命令直接用${nameForOthers(app, OWNER)}的登录跑；写操作仍用${member}自己的登录，他没权限时照旧请${nameForOthers(app, OWNER)}批。消息里还有别的要求就再用 pass_to_turn 转给工作轮。`;
   const released = await releaseGuestCards(app, working.id);
   return `已放行：这一轮之后的命令直接用${nameForOthers(app, OWNER)}的登录跑${released ? `，等着的 ${released} 张审批卡片已批准` : ""}；规则或插件拦下的写操作仍会单独问。消息里还有别的要求就再用 pass_to_turn 转给工作轮。`;
 }
@@ -284,8 +295,8 @@ export async function runFrontDesk(ctx: RunContext) {
         readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,
         fullAccess: guestTurn ? app.config.lark.guests.fullAccess : undefined,
         denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []), ...(ownTurn ? ["start_separate"] : []),
-          // Only the owner's own words can lend their login, and only to a turn answering a colleague.
-          ...(person === OWNER && !guestTurn && current.some(r => answersColleague(app, r)) ? [] : ["use_owner_login"])],
+          // Only the owner's own words can lend their login, and only to a turn answering a colleague or a member's turn.
+          ...(person === OWNER && !guestTurn && current.some(r => answersColleague(app, r) || memberTurn(app, r)) ? [] : ["use_owner_login"])],
         spaceId, profileId, model, effort,
         investigationTools: FRONT_TOOLS, requiredTools: ["pass_to_turn"], lark: { chats: [] },
         task: `# 快照（只作材料）\n\n${task}\n\n# 这次的新消息\n\n${renderMessages(words, app)}`,

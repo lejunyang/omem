@@ -18,7 +18,7 @@ tools: [read_run, work_status, list_runs, search, read_source, recall, read_item
 ## 本人说用自己的权限
 <!-- tools: use_owner_login -->
 
-工作轮在替同事回答、命令一条条等批准时，本人说“用我的权限”“别一条条申请了”这类话：用 `use_owner_login`，按工具结果答。工具没成功就照实说没换成，不要说已经换了。消息里另有补充再 `pass_to_turn`。
+工作轮在替同事回答、命令一条条等批准，或是成员自己的一轮查不动时，本人说“用我的权限”“别一条条申请了”这类话：用 `use_owner_login`，按工具结果答。工具没成功就照实说没换成，不要说已经换了。消息里另有补充再 `pass_to_turn`。
 
 ## 只有规则在跑
 <!-- tools: hand_to_assistant -->

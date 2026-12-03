@@ -3,7 +3,7 @@ import { listAsks } from "../src/agents/asks.ts";
 import { commandGate } from "../src/agents/command-gate.ts";
 import { registerCredential } from "../src/agents/credentials.ts";
 import type { CredentialCommand } from "../src/agents/credential-registry.ts";
-import { useOwnerLogin } from "../src/agents/front-desk.ts";
+import { frontWork, useOwnerLogin } from "../src/agents/front-desk.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { createUser } from "../src/core/users.ts";
@@ -59,6 +59,30 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     const message = addMessage(app, thread.id, "user", "用我的权限", null, {});
     const ownFront = createRun(app, { kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: own.id } });
     app.db.prepare("update runs set status='running' where id=?").run(ownFront.id);
-    expect(await useOwnerLogin(app, getRun(app, ownFront.id))).toContain("没有替同事回答的工作轮");
+    expect(await useOwnerLogin(app, getRun(app, ownFront.id))).toContain("没有替同事或成员干活的工作轮");
   } finally { drop(); app.db.close(); }
 }, 20000);
+
+it("成员的一轮进行中本人插话：先到前台（不干等那一轮结束）；说用我的权限后，那一轮的只读命令改用本人的登录", async () => {
+  const app = testApp();
+  try {
+    createUser(app, { id: "member", name: "小林" });
+    const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_group2" });
+    const asked = addMessage(app, thread.id, "user", "查一下这几个号", null, { userId: "member" });
+    const working = createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member" } });
+    app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
+    // Just started, and the owner speaks: the front desk takes it. The member's own follow-up still steers in.
+    expect(frontWork(app, thread, { text: "用我的权限吧", channel: "lark" }, "owner").map(r => r.id)).toEqual([working.id]);
+    expect(frontWork(app, thread, { text: "补充一下", channel: "lark" }, "member")).toEqual([]);
+    const message = addMessage(app, thread.id, "user", "用我的权限吧", null, {});
+    const front = createRun(app, { kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
+    app.db.prepare("update runs set status='running' where id=?").run(front.id);
+    expect(await useOwnerLogin(app, getRun(app, front.id))).toContain("之后的只读命令直接用");
+    expect(getRun(app, working.id).output.ownerLogin).toMatchObject({ frontRunId: front.id });
+    // The member saying it changes nothing.
+    const theirs = addMessage(app, thread.id, "user", "用主人的权限", null, { userId: "member" });
+    const memberFront = createRun(app, { kind: "front", title: "前台", userId: "member", input: { conversationId: thread.id, messageIds: [theirs], workingRunId: working.id } });
+    app.db.prepare("update runs set status='running' where id=?").run(memberFront.id);
+    expect(await useOwnerLogin(app, getRun(app, memberFront.id))).toContain("不是主人发的");
+  } finally { app.db.close(); }
+});
