@@ -88,7 +88,7 @@ updated: 2026-12-04
   - `src/channels/lark-message-files.ts`：附件一律存进群所在的空间（撤掉 12-03 的另存）。运行就在这个群里，或飞书成员名单里有它的用户（`reader`，按他能看的历史起点），就能补存；只读运行（`writable` 为空，跨设备任务板）仍只给已存的。`tools.ts` 的 `messageFileText` 读这份原件时认同一套条件，受限原件不放开。
   - `src/auth/chat-readers.ts` 的 `chatAttachments`：地址为 `lark:<群>/…` 的非聊天原件（归档到别处也算）和群聊记录一样按成员名单可读，只从某条消息起能看的人只给那之后消息里的。检索、`read_source`、网页原件页都经 `readerAccess` 生效。
   - `src/channels/lark-bot.ts` 的 `saveResource`：机器人收到保留记录的群里的富文本消息时，保存里面的图片，地址与 `lark_message_file` 相同（`lark:<群>/<消息>/<key>/<key>`），之后读时直接用这份。
-  - 12-03 另存到成员个人空间的 8 份已移回各自群所在的空间。
+  - 12-03 另存的 8 份里，6 份所在的群本来就归成员自己的空间，原地不动；另 2 份移回了群所在的空间（本人的个人空间）。
 - 测试：`test/lark-message-files.test.ts`、`test/lark-answers.test.ts`。
 
 ## TraeX 已归档的会话不再被当成清理失败（2026-12-03）
