@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## omem 启动的 TraeX、Claude Code 不再用它们自带的记忆（2026-12-04）
+
+- **现象**：TraeX 的 `memories` 默认开着，omem 交给它的运行在本人的 `~/.trae/cli/memories` 攒了几十组任务记忆（含成员个人空间和各个群的事），每轮先查它自己的 `MEMORY.md` 再用 omem 的工具；同一台机器上为不同的人、不同空间跑的运行读同一份。Claude Code 的自动记忆按工作目录各存一份，也不分人。
+- **改法**：目录条目新增 `ownMemoryOff`（`src/agents/catalog.ts`），启动时加上：TraeX `-c features.memories=false`，Claude Code `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`。ACP 的 `openAcpOnce`、`withAcpConnection` 和命令行兜底的 `codexArgs`、`runCli` 都经 `ownMemoryOff(profile)`，按 `entryForProfile` 找条目，所以 `traex-cli`、`claude-cli` 和成员账号的运行也关；档案自己的 env 能覆盖。Codex 默认关，不设。
+- **已有内容**：TraeX 记忆里本人纠正过、omem 还没有的几条偏好已写进 omem 记忆（带原话的 `msg:` 来源）；原文件不删。
+- 测试：`test/catalog.test.ts`、`test/cli-args.test.ts`。
+
 ## 命令失败的原因：扩到所有经 omem 运行的命令，凭据插件可以用代码判断（2026-12-04）
 
 - `report_command_trouble` 的 `kind` 增加 `sandbox`（`target` 写路径 / 网络地址 / 程序，路径带 `access`）和 `missing_tool`；`[omem]` 提示改成通用的一行，每轮每个程序一次（`command-record.ts` 的 `failureHint`）。

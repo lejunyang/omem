@@ -30,10 +30,13 @@ it("codex exec without omem MCP adds no approval override", () => {
   expect(overrides(args).some((s) => s.includes("approval"))).toBe(false);
 });
 
-it("sets only the Codex plugin discovery prefetch feature for CLI launches", () => {
+it("sets the Codex plugin discovery prefetch feature, and TraeX's own memory off, for CLI launches", () => {
   const req = { cwd: ".", prompt: "" };
   expect(overrides(codexArgs(profile, req))).toEqual(["features.plugin_discovery_prefetch=false"]);
-  expect(overrides(codexArgs({ ...profile, id: "traex-cli", command: "traex" }, req))).toEqual([]);
+  const traex = codexArgs({ ...profile, id: "traex-cli", command: "traex" }, req);
+  expect(overrides(traex)).toEqual(["features.memories=false"]);
+  // A top-level option: it goes before the subcommand.
+  expect(traex.indexOf("features.memories=false")).toBeLessThan(traex.indexOf("exec"));
 });
 
 it("passes the prefetch override to the adapter's bundled Codex or the explicitly selected executable", () => {
