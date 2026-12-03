@@ -38,7 +38,7 @@ const key = (id: string) => `listen_assist:${id}`;
  * steps are left, one trial's figure) is not a metric (data/metrics.ts METRIC_BAR). A metric comes from an
  * observation plan or from the owner asking for the data.
  */
-export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "lark_write", "lark_invite", "lark_chat_create", "run_agent", "notify", "metric_define", ...(mode === "suggest" ? ["metric_record"] : [])];
+export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "run_agent", "notify", "metric_define", ...(mode === "suggest" ? ["metric_record"] : [])];
 
 /** The latest change on the line or under it, as the item's own `updated_at` does not move when a work item does. */
 function lastMoved(app: App, item: Item) {

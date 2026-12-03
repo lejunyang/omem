@@ -87,7 +87,7 @@ import { protectedCommandsSchema } from "../core/protected-commands.ts";
 import { declaredPaths } from "../agents/credential-registry.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, legacyCommand, migrateCommands, operationRulesSchema, roleGroups, operationScopeSchema, commandRuleSchema, configSchema, egressSchema, ownSandboxSchema, fullAccessMode, networkPolicySchema, outletSettings, prepareConfigSave, saveConfig } from "../core/config.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../agents/command-executor.ts";
-import { credentialExecution, lendResource, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
+import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
 import { isTaped, recordCommand } from "../evals/tape.ts";
@@ -416,8 +416,21 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
       return { decision: "allow", execution: { stdout: b64(r.stdout), stderr: b64(r.stderr), code: r.code } };
     }
-    const decision = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    const { holder, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
+    // Approved on a card in the business chat by someone else who holds a login for it: it runs on his login here.
+    if (holder) {
+      const held = credentialCommand(b.command, b.args);
+      if (!held || !b.credentialExecution || !ctx.runId) return { decision: "deny", message: "这条命令要用批准人的登录执行，这里没法这样执行" };
+      reply.raw.writeProcessing?.();
+      const token = bearer(req), runId = ctx.runId, controller = new AbortController(), cancel = () => controller.abort();
+      const unsubscribe = onToolTokenRevoked(token, cancel);
+      s.once("close", cancel);
+      const live = () => !controller.signal.aborted && !s.destroyed && toolContextForToken(app, token)?.runId === runId;
+      try {
+        return await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd);
+      } finally { s.off("close", cancel); unsubscribe(); }
+    }
     // A turn answering a colleague: the gate allows a declared command only after the owner approved it.
     const allowed = () => b.stream ? executionPermit(ctx, bearer(req), b, !!guestCredential(ctx, b.command, b.args)) : undefined;
     // A rule's run switched to a member who agreed (rules/run-as.ts): declared commands run on their login.
