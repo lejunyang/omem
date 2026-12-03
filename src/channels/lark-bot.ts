@@ -41,7 +41,7 @@ import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "./lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "./lark-watch.ts";
 import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
-import { claimedByRule, markAddressed } from "../rules/store.ts";
+import { claimedByRule, endJudging, markAddressed, startJudging } from "../rules/store.ts";
 import { larkSenderNames } from "./lark-sender.ts";
 import { markLarkSent, onLarkReaction, recordLarkSent } from "./lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "./lark-doc-events.ts";
@@ -960,40 +960,51 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // The chat's records (capture, rules, watched chats) are kept once: by the main bot when it is
       // in the chat, otherwise by this one (lark-bots.ts).
       const keeps = await keepsRecords(ref, m.chatId);
-      if (keeps) captureGroup(m);
-      // A meeting started here: its message carries the meeting number (lark-meetings.ts).
-      if (keeps && m.type === "video_chat")
-        void import("./lark-meetings.ts")
-          .then((x) => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined }))
-          .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
-      // Another omem bot's post is material here; a hand-off to this bot comes through relayMentions.
-      if (postedByOmem(m.messageId)) return;
-      if (!m.fromApp) {
-        personSpoke(m.chatId, m.topicId);
-        const { endSituationSignal } = await import("../situations/instances.ts");
-        await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
-      }
-      if (asksBot && !m.fromApp) {
-        const { claimSituationQuestion } = await import("../situations/chat.ts");
-        if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
+      // Capture may wake a search-ahead mention before we finish routing the message to rules.
+      const key = `lark:${m.messageId}`;
+      const holdsMention = keeps && app.config.mentions.enabled && !m.fromApp && !m.mentionsBot && m.mentions.includes(ownerOpenId() ?? "");
+      if (holdsMention) startJudging(key);
+      try {
+        if (keeps) captureGroup(m);
+        // A meeting started here: its message carries the meeting number (lark-meetings.ts).
+        if (keeps && m.type === "video_chat")
+          void import("./lark-meetings.ts")
+            .then((x) => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined }))
+            .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
+        // Another omem bot's post is material here; a hand-off to this bot comes through relayMentions.
+        if (postedByOmem(m.messageId)) return;
+        if (!m.fromApp) {
+          personSpoke(m.chatId, m.topicId);
+          const { endSituationSignal } = await import("../situations/instances.ts");
+          await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
+        }
+        if (asksBot && !m.fromApp) {
+          const { claimSituationQuestion } = await import("../situations/chat.ts");
+          if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
+            markAddressed(app, `lark:${m.messageId}`);
+            if (keeps) answeredDirectly(app, m.chatId, m.messageId);
+            return;
+          }
+        }
+        supervisorThreadId = supervisorTopic(m);
+        const addressed = asksBot || !!supervisorThreadId;
+        // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):
+        // the rules (waits, silent checks) are for what nobody asked and step aside.
+        // The same goes for a watch on the chat: one answer, from the conversation the question was asked in.
+        if (addressed && !m.fromApp && answersHumanGroupAsk(app, who(m))) {
           markAddressed(app, `lark:${m.messageId}`);
           if (keeps) answeredDirectly(app, m.chatId, m.messageId);
-          return;
+        } else if (keeps) {
+          ruled = dispatchToRules(m).catch(() => {});
+          await routeWatchedMessages(app, m.chatId, groupName(m.chatId), [{ id: m.messageId, time: m.createTime, sender: m.senderName, senderId: m.senderId, text: m.text, topicId: m.topicId, mentions: m.mentions }], { botOpenId });
+        }
+        if (!addressed) return;
+      } finally {
+        if (holdsMention) {
+          if (ruled) void ruled.then(() => endJudging(app, key));
+          else endJudging(app, key);
         }
       }
-      supervisorThreadId = supervisorTopic(m);
-      const addressed = asksBot || !!supervisorThreadId;
-      // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):
-      // the rules (waits, silent checks) are for what nobody asked and step aside.
-      // The same goes for a watch on the chat: one answer, from the conversation the question was asked in.
-      if (addressed && !m.fromApp && answersHumanGroupAsk(app, who(m))) {
-        markAddressed(app, `lark:${m.messageId}`);
-        if (keeps) answeredDirectly(app, m.chatId, m.messageId);
-      } else if (keeps) {
-        ruled = dispatchToRules(m).catch(() => {});
-        await routeWatchedMessages(app, m.chatId, groupName(m.chatId), [{ id: m.messageId, time: m.createTime, sender: m.senderName, senderId: m.senderId, text: m.text, topicId: m.topicId, mentions: m.mentions }], { botOpenId });
-      }
-      if (!addressed) return;
     }
     if (!ownerOpenId()) {
       await reply(m.chatId, extra

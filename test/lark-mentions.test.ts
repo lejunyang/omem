@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/agents/runner.ts";
-import { cancelRun, createRun, getRun, waitForRun } from "../src/agents/runs.ts";
+import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../src/agents/runs.ts";
+import type { AppEvent } from "../src/core/app.ts";
 import { coldContext, releaseAll } from "../src/agents/sessions.ts";
 import { getThread } from "../src/agents/threads.ts";
 import { toolContextForToken } from "../src/agents/tools.ts";
@@ -147,6 +148,17 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   const store = (messages: LarkMessage[], chatId = "oc_team") => persistChatMessages(app, { chatId, spaceId: "personal", name: chatId === "oc_team" ? "项目 A 讨论群" : "小王", messages, owner: "ou_owner" });
   const group = { id: "oc_team", name: "项目 A 讨论群", kind: "group" as const };
   const handlingOf = (mentionRun: string) => getRun(app, String(getRun(app, mentionRun).output.handleRun));
+  const notBefore = (id: string) => Date.parse(one<{ not_before: string }>(app.db, "select not_before from runs where id = ?", id)!.not_before);
+  const waitingOn = (id: string, kind: string, minutes: number) => vi.waitFor(() => {
+    const r = getRun(app, id);
+    expect(r.status).toBe("queued");
+    expect(r.input.wait).toMatchObject({ kind });
+    expect(notBefore(id)).toBe(Number(r.input.waitStartedAt) + minutes * 60_000);
+    return notBefore(id);
+  }, { timeout: 5000 });
+  const mentionIdsFor = (messageId: string) => all<{ id: string }>(app.db, `select runs.id from runs, json_each(runs.input, '$.messageIds') m
+    where kind = 'mention' and m.value = ?`, messageId).map((row) => row.id);
+  const futureIngest = (source: string) => createRun(app, { kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
   const notifiedBy = (runId: string) => one<{ title: string; body: string; context: string }>(app.db, "select title, body, context from notifications where json_extract(context, '$.runId') = ?", runId);
   /** A handling that never starts, to try replies on. */
   const handling = (over: Partial<MentionInfo> = {}) => {
@@ -225,26 +237,95 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(told.body).not.toContain("发错了");
   }, 30000);
 
-  it("waits for the ingest run that was queued when it first looked, not for later ones on the same chat", async () => {
+  it("wakes the same mention when its pending ingest runs end, ignoring later batches on the same source", async () => {
     useDecision(true);
     decision.action = "ignore";
-    const m = msg("@勒 这个配置在哪改？", { thread_id: "omt_ingest" });
-    store([m]);
-    const source = one<{ source_id: string }>(app.db, "select source_id from lark_messages where message_id = ?", m.message_id)!.source_id;
-    const pending = createRun(app, { kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
-    const first = queueMention(app, group, [m], "ou_owner")!;
-    await waitForRun(app, first.id);
-    expect(getRun(app, first.id).output.summary).toBe("这几条消息的整理还没做完，一分钟后再看");
-    const next = one<{ id: string; input: string }>(app.db, "select id, input from runs where kind = 'mention' and status = 'queued' and json_extract(input, '$.waited') = 1 and input like ?", `%${m.message_id}%`)!;
-    expect(JSON.parse(next.input).ingestBy).toBeTruthy();
-    cancelRun(app, next.id);
-    // The same look, had the ingest run been queued after it: not waited for.
     const calls = decision.calls;
-    const again = createRun(app, { kind: "mention", title: "再看", input: { ...getRun(app, first.id).input, ingestBy: new Date(Date.parse(pending.createdAt) - 1000).toISOString() } });
-    await waitForRun(app, again.id);
+    const m = msg("@本人 这个配置在哪改？", { thread_id: "omt_ingest" });
+    const source = store([m]).id!;
+    const cancelled = futureIngest(source);
+    const done = futureIngest(source);
+    const unrelated = futureIngest("unrelated");
+    const first = queueMention(app, group, [m], "ou_owner")!;
+    const deadline = await waitingOn(first.id, "ingest", 3);
+    const newer = futureIngest(source);
+    expect(newer.createdAt > String(getRun(app, first.id).input.ingestBy)).toBe(true);
+
+    cancelRun(app, unrelated.id);
+    cancelRun(app, cancelled.id);
+    await Promise.resolve();
+    expect(notBefore(first.id)).toBe(deadline);
+    expect(decision.calls).toBe(calls);
+    expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+    const more = msg("@本人 我补一个截图说明", { thread_id: "omt_ingest" });
+    store([more]);
+    expect(queueMention(app, group, [more], "ou_owner")?.id).toBe(first.id);
+    expect(mentionIdsFor(more.message_id)).toEqual([first.id]);
+
+    run(app.db, "update runs set status = 'done' where id = ?", done.id);
+    app.emit({ type: "run", runId: done.id, status: "done" });
+    await vi.waitFor(() => expect(notBefore(first.id)).toBeLessThan(deadline));
+    expect((await waitForRun(app, first.id)).output.triage).toMatchObject({ action: "ignore" });
     expect(decision.calls).toBe(calls + 1);
-    cancelRun(app, pending.id);
-  }, 30000);
+    expect(getRun(app, newer.id).status).toBe("queued");
+    expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+    expect(JSON.parse(one<{ message_ids: string }>(app.db, "select message_ids from reply_samples where id = ?", first.id)!.message_ids))
+      .toEqual([m.message_id, more.message_id]);
+    cancelRun(app, newer.id);
+  });
+
+  it.each(["cancelled", "failed"])("does not miss an ingest %s before the mention is queued again", async (status) => {
+    useDecision(true);
+    decision.action = "ignore";
+    const m = msg("@本人 这个配置在哪改？", { thread_id: `omt_ingest_${status}` });
+    const pending = futureIngest(store([m]).id!);
+    const first = queueMention(app, group, [m], "ou_owner")!;
+    const listener = (e: AppEvent) => {
+      if (e.type === "run-event" && e.runId === first.id && e.event.type === "status" && (e.event.data as { text: string }).text === "等这几条消息的整理结束") {
+        stopRun(app, pending.id, status === "failed" ? "整理失败" : undefined);
+      }
+    };
+    app.events.on("event", listener);
+    try {
+      expect((await waitForRun(app, first.id)).output.triage).toMatchObject({ action: "ignore" });
+      expect(getRun(app, pending.id).status).toBe(status);
+      expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+    } finally {
+      app.events.off("event", listener);
+    }
+  }, 10000);
+
+  it("triages the original message after three minutes even if ingest is still queued", async () => {
+    useDecision(true);
+    decision.action = "ignore";
+    const calls = decision.calls;
+    const m = msg("@本人 怎么修改通知设置？", { thread_id: "omt_ingest_timeout" });
+    const pending = futureIngest(store([m]).id!);
+    const first = queueMention(app, group, [m], "ou_owner")!;
+    const deadline = await waitingOn(first.id, "ingest", 3);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(deadline - 60_000);
+      // Let the queue see the new time without waiting for the worker's periodic tick.
+      const unrelated = futureIngest("unrelated");
+      await Promise.resolve();
+      expect(getRun(app, first.id).status).toBe("queued");
+      expect(decision.calls).toBe(calls);
+      expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+
+      vi.setSystemTime(deadline);
+      cancelRun(app, unrelated.id);
+      const finished = await waitForRun(app, first.id);
+      expect(finished.output.triage).toMatchObject({ action: "ignore" });
+      expect(Object.values(finished.output.material as Record<string, string>).join("\n")).toContain("怎么修改通知设置");
+      expect(decision.calls).toBe(calls + 1);
+      expect(getRun(app, pending.id).status).toBe("queued");
+      expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+    } finally {
+      vi.useRealTimers();
+      cancelRun(app, pending.id);
+    }
+  }, 10000);
 
   it("the decision model triages: ignore, a short reminder, or a handling by the assistant; the triage is on the run", async () => {
     useDecision(true);
@@ -466,20 +547,27 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     deleteRule(app, other.id);
   }, 60000);
 
-  it("while the rules are still judging the message, it waits for them", async () => {
-    const m = msg("@勒 看下这个", { thread_id: "omt_judging" });
+  it("waits for the rules to finish judging the message, then wakes the same run", async () => {
+    useDecision(true);
+    decision.action = "ignore";
+    const calls = decision.calls;
+    const m = msg("@本人 看下这个", { thread_id: "omt_judging" });
     store([m]);
-    startJudging(`lark:${m.message_id}`);
+    const key = `lark:${m.message_id}`;
+    startJudging(key);
+    const first = queueMention(app, group, [m], "ou_owner")!;
+    let deadline: number;
     try {
-      const r = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
-      expect(r.output.summary).toContain("规则还在判断");
-      const again = one<{ id: string; input: string }>(app.db, "select id, input from runs where kind = 'mention' and status = 'queued' and json_extract(input, '$.topicId') = 'omt_judging'")!;
-      expect(JSON.parse(again.input).waited).toBe(1);
-      run(app.db, "update runs set status = 'cancelled' where id = ?", again.id);
+      deadline = await waitingOn(first.id, "rules", 8);
+      expect(decision.calls).toBe(calls);
+      expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
     } finally {
-      endJudging(`lark:${m.message_id}`);
+      endJudging(app, key);
     }
-  });
+    expect(notBefore(first.id)).toBeLessThan(deadline);
+    expect((await waitForRun(app, first.id)).output.triage).toMatchObject({ action: "ignore" });
+    expect(decision.calls).toBe(calls + 1);
+  }, 10000);
 
   it("answering the asker: off refuses; in a group the bot replies in the topic, brought in when missing; audited", async () => {
     app.config.lark.enabled = true;
@@ -1094,16 +1182,22 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     decision.action = "handle";
     const m = msg("@本人 这三个合并请求帮忙评审", { thread_id: "omt_ahead" });
     store([m]);
-    // The search found it first: the rules have not been handed it, the run waits and comes back.
-    const first = await waitForRun(app, queueMention(app, group, [m], "ou_owner", { ahead: true })!.id);
-    expect(first.quiet).toBe(true);
-    expect(String(first.output.summary)).toContain("规则还没看过");
-    const again = one<{ id: string }>(app.db, "select id from runs where kind = 'mention' and status = 'queued' and lane = ? order by created_at desc limit 1", first.lane)!;
-    expect(getRun(app, again.id).input).toMatchObject({ ahead: true, waited: 1 });
-    // The chat's read brings the same message (to the rules too): nothing new is queued, and the waiting run goes on.
-    expect(queueMention(app, group, [m], "ou_owner")).toBeNull();
-    run(app.db, "update runs set not_before = ? where id = ?", new Date().toISOString(), again.id);
-    const triaged = await waitForRun(app, again.id);
+    // The search found it first; the chat's read wakes it, but judging can still hold it.
+    const first = queueMention(app, group, [m], "ou_owner", { ahead: true })!;
+    const aheadDeadline = await waitingOn(first.id, "ahead", 4);
+    const key = `lark:${m.message_id}`;
+    const calls = decision.calls;
+    startJudging(key);
+    try {
+      expect(queueMention(app, group, [m], "ou_owner")).toBeNull();
+      expect(notBefore(first.id)).toBeLessThan(aheadDeadline);
+      expect(await waitingOn(first.id, "rules", 8)).toBe(aheadDeadline + 4 * 60_000);
+      expect(decision.calls).toBe(calls);
+      expect(mentionIdsFor(m.message_id)).toEqual([first.id]);
+    } finally {
+      endJudging(app, key);
+    }
+    const triaged = await waitForRun(app, first.id);
     const h = handlingOf(triaged.id);
     // A rule fires on the message before the handling ends: the handling tells the owner nothing.
     const rule = saveRule(app, { name: "请我评审就开始评审", description: "有人 @ 我评审就开始", enabled: true, conditions: { field: "message.mentionsOwner", op: "is", value: true }, judge: "code", actions: [{ type: "notify" }] });

@@ -411,10 +411,13 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
       mentions: mentionIds(m),
     }));
     await routeWatchedMessages(app, chat.chatId, chat.name, watched, { ownerId: c.owner });
-    // Someone looking for the owner: a small triage, then maybe a handling, before the owner is told (lark-mentions.ts).
+    // Mark the batch as judging before waking a mention found by search; do not wait for the rules.
+    // Building the events may read a message through the bot (an @ of it), so they are ready first.
+    const events = await ruleEvents(app, chat, messages, owner, !prev).catch(() => null);
+    if (events) await import("../rules/engine.ts").then(({ dispatchRuleEvents }) => {
+      void dispatchRuleEvents(app, events).catch(() => {});
+    }).catch(() => {});
     if (kind === "p2p" || kind === "group" || kind === "topic") queueMention(app, { id: chat.chatId, name: chat.name, kind: kind === "p2p" ? "p2p" : "group" }, messages, owner);
-    // Rules see every captured chat. Judging may ask the model: it does not hold up the capture.
-    void import("../rules/engine.ts").then(async ({ dispatchRuleEvents }) => dispatchRuleEvents(app, await ruleEvents(app, chat, messages, owner, !prev))).catch(() => {});
     return messages.length;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });
