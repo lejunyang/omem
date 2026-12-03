@@ -19,6 +19,8 @@ export type StageControl = {
   pluginEvidence?: import("../../packages/plugin-sdk/server.ts").FlowEvidence[];
   /** What the carrier handed the owner to open (a sheet to fill in, a doc to confirm, a preview), shown on the stage. */
   links?: StageLink[];
+  /** The options the carrier asked the owner to pick between when it blocked: the buttons of the blocked card. */
+  choices?: StageChoice[];
   objectAfter?: string;
   rework?: boolean;
   recorded?: boolean;
@@ -41,6 +43,7 @@ export type StageControl = {
   upstream?: { askId: string; stage: string; reason: string };
 };
 export type StageLink = { label: string; url: string };
+export type StageChoice = { label: string; detail?: string; recommended?: boolean };
 export type StageRow = {
   itemId: string; id: string; state: StageState; attempt: number; enteredAt: string | null; doneAt: string | null;
   by: string | null; waitingOn: string | null; evidence: string[]; note: string; askId: string | null;
@@ -88,7 +91,8 @@ export function changeStage(app: App, itemId: string, id: string, state: StageSt
   next.note = note;
   if (changed) {
     next.since = at;
-    next.control = { ...next.control, reminders: 0, reminderAt: at };
+    // The options of a block are answered by leaving it: a later block brings its own.
+    next.control = { ...next.control, reminders: 0, reminderAt: at, ...state !== "blocked" ? { choices: undefined } : {} };
     next.doneAt = state === "done" || state === "skipped" ? at : null;
   }
   const definition = f.definition.stages.find((s) => s.id === id);
