@@ -44,6 +44,12 @@ export type CatalogEntry = {
   /** Earlier default args: a saved profile still using one of them gets the current `args`. */
   previousArgs?: string[][];
   /**
+   * Turns off the agent's own memory across sessions, at every launch (ACP and the CLI fallback): omem's memory is the
+   * one place for it. The agent's own would sit outside spaces and users (one store for everyone a machine runs for),
+   * and its index is read before omem's tools on every turn. `args` go before a CLI subcommand.
+   */
+  ownMemoryOff?: { args?: string[]; env?: Record<string, string> };
+  /**
    * How the plan's usage limits of the logged-in account can be read (agents/quota.ts):
    * `codex-app-server` asks `codex app-server` (account/rateLimits/read), `claude-usage` runs the
    * local `/usage` command in an ACP session; `antigravity-usage` reads the CLI's structured /usage.
@@ -102,7 +108,7 @@ export const acpCatalog: CatalogEntry[] = [
   },
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
-    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     quota: { command: "traex", args: ["debug", "models", "--remote"], mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
@@ -111,7 +117,7 @@ export const acpCatalog: CatalogEntry[] = [
     account: { env: { TRAE_HOME: "{home}/.trae", XDG_RUNTIME_DIR: "{home}/.run", TMPDIR: "{home}/.tmp" }, dirs: [".trae", ".run", ".tmp"], owns: [".trae"], login: { args: ["login", "--sso-device"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|user:?|account:?)\\s+([^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   {
-    id: "claude", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
+    id: "claude", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
     // `claude setup-token` prints a long-lived token on the person's own machine; pasted here, it goes in the vault.
     account: { cli: "claude", env: { CLAUDE_CONFIG_DIR: "{home}/.claude" }, dirs: [".claude"], owns: [".claude", ".claude.json"], tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN", login: { args: ["auth", "login"], url: LOGIN_URL, input: "Paste code", timeoutMs: 900_000 }, status: { args: ["auth", "status"], user: "([^\\s\"]+@[^\\s\"]+)" } },
   },
@@ -281,6 +287,12 @@ export function catalogProfile(e: CatalogEntry): AgentProfile {
 export function entryForProfile(profile: Pick<AgentProfile, "source" | "id" | "command">, entries = [...acpCatalog, ...accountOnlyCatalog]) {
   return entries.find(e => e.id === (profile.source ?? profile.id))
     ?? entries.find(e => !e.plugin && (e.command === profile.command || e.account?.cli === profile.command));
+}
+
+/** What turns off this profile's agent's own memory at launch (`ownMemoryOff`); nothing for a backend without one. */
+export function ownMemoryOff(profile: Pick<AgentProfile, "source" | "id" | "command">): { args: string[]; env: Record<string, string> } {
+  const off = entryForProfile(profile)?.ownMemoryOff;
+  return { args: off?.args ?? [], env: off?.env ?? {} };
 }
 
 /** A saved profile with the catalog's current default args when it still has an earlier default. */

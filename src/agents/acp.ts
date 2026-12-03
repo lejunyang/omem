@@ -7,7 +7,7 @@ import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { archiveSession } from "./session-archive.ts";
 import { resolveModelChoice, resolveModelOption } from "./models.ts";
-import { entryForProfile, launchConfigEnv, requirePluginBackend } from "./catalog.ts";
+import { entryForProfile, launchConfigEnv, ownMemoryOff, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { accountOf, privateTmpAlias } from "./sandbox.ts";
@@ -223,8 +223,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const env = { ...profile.env, ...overrides };
   const child = taken ? taken.child as unknown as ReturnType<typeof launch> : await (await import("./egress-run.ts")).launchRun(profile, opts, (sandbox, ownSandbox) => {
     requirePluginBackend(profile);
-    const launchEnv = { ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
-    return launch(profile.command, profile.args, { cwd: opts.cwd, env: codexAcpEnv(profile, launchEnv), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
+    const memoryOff = ownMemoryOff(profile);
+    const launchEnv = { ...memoryOff.env, ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
+    return launch(profile.command, [...profile.args, ...memoryOff.args], { cwd: opts.cwd, env: codexAcpEnv(profile, launchEnv), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
   }).catch((error) => {
     relay?.close();
     throw error;
@@ -940,7 +941,8 @@ function explain(error: unknown, profile: AgentProfile) {
 async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>, timeoutMs = 30_000): Promise<T> {
   if (signal?.aborted) throw new Error("CANCELLED");
   requirePluginBackend(profile);
-  const child = launch(profile.command, profile.args, { cwd, env: codexAcpEnv(profile, { ...profile.env, ...keyEnv(profile), ...env }), sandbox: accountOf(profile) });
+  const memoryOff = ownMemoryOff(profile);
+  const child = launch(profile.command, [...profile.args, ...memoryOff.args], { cwd, env: codexAcpEnv(profile, { ...memoryOff.env, ...profile.env, ...keyEnv(profile), ...env }), sandbox: accountOf(profile) });
   const onAbort = () => stop(child);
   signal?.addEventListener("abort", onAbort, { once: true });
   let stderr = "";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openAcp, pickMode } from "../src/agents/acp.ts";
-import { accountOnlyCatalog, acpCatalog, npxProfile, platformKey, registryOptions, type RegistryAgent } from "../src/agents/catalog.ts";
+import { accountOnlyCatalog, acpCatalog, npxProfile, ownMemoryOff, platformKey, registryOptions, type RegistryAgent } from "../src/agents/catalog.ts";
 import { agentProfileSchema, builtinProfiles, allProfiles, configSchema } from "../src/core/config.ts";
 import { ownRun } from "../src/agents/own-run.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
@@ -24,6 +24,14 @@ describe("ACP agent catalog", () => {
       { agents: { profiles: [{ ...saved, env: { HOME: "/tmp/other" } }] } },
       { agents: { profiles: [{ ...saved, command: "/home/u/.omem/agents/antigravity-acp/1.0.0/agy" }] } },
     ]) expect(allProfiles(configSchema.parse(c)).map(p => p.id)).toEqual(expect.arrayContaining(["antigravity", "antigravity-acp"]));
+  });
+
+  it("turns off the agents' own memory for TraeX and Claude Code, whichever way they run", () => {
+    expect(ownMemoryOff({ id: "traex", command: "traex" }).args).toEqual(["-c", "features.memories=false"]);
+    expect(ownMemoryOff({ id: "traex-cli", source: "traex", command: "traex" }).args).toEqual(["-c", "features.memories=false"]);
+    expect(ownMemoryOff({ id: "claude", command: "claude-agent-acp" }).env).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(ownMemoryOff({ id: "claude-cli", source: "claude", command: "claude" }).env).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(ownMemoryOff({ id: "gemini", command: "gemini" })).toEqual({ args: [], env: {} });
   });
 
   it("builtin profiles are valid and unique", () => {
