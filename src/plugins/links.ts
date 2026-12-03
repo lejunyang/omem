@@ -81,7 +81,10 @@ export function unlinkPlugin(app: App, id: string) {
 /** Changes that do not need a reload: pages are read from the directory on every request. */
 const QUIET = /^(node_modules|\.git|web)(\/|$)/;
 
-/** At most this many directories of one plugin are watched; a tree larger than that is not source being written. */
+/**
+ * At most this many directories of one plugin are watched, the shallowest first: a plugin's code sits near
+ * the top, while bundled content (skills, fixtures) can hold thousands of folders that must not crowd it out.
+ */
 const MAX_DIRS = 400;
 
 /**
@@ -110,10 +113,7 @@ export function watchTree(dir: string, changed: (name: string) => void, opts: { 
 
 function watchDirs(dir: string, changed: (name: string) => void, quiet: (name: string) => boolean) {
   const watchers = new Map<string, FSWatcher>();
-  const add = (at: string) => {
-    if (watchers.has(at) || watchers.size >= MAX_DIRS) return;
-    const rel = relative(dir, at);
-    if (rel && quiet(rel)) return;
+  const watchOne = (at: string, rel: string) => {
     const w = watch(at, (_e, name) => {
       const inner = join(rel, String(name ?? ""));
       if (quiet(inner)) return;
@@ -124,9 +124,18 @@ function watchDirs(dir: string, changed: (name: string) => void, quiet: (name: s
     w.on("error", () => { w.close(); watchers.delete(at); });
     w.unref();
     watchers.set(at, w);
-    try {
-      for (const e of readdirSync(at, { withFileTypes: true })) if (e.isDirectory()) add(join(at, e.name));
-    } catch {}
+  };
+  // Level by level, so the cap leaves out the deepest folders rather than whole top-level ones.
+  const add = (root: string) => {
+    const queue = [root];
+    for (let i = 0; i < queue.length && watchers.size < MAX_DIRS; i++) {
+      const at = queue[i], rel = relative(dir, at);
+      if (watchers.has(at) || rel && quiet(rel)) continue;
+      watchOne(at, rel);
+      try {
+        for (const e of readdirSync(at, { withFileTypes: true })) if (e.isDirectory()) queue.push(join(at, e.name));
+      } catch {}
+    }
   };
   try {
     add(dir);
@@ -141,18 +150,19 @@ function watchDirs(dir: string, changed: (name: string) => void, quiet: (name: s
 /** The files' sizes and change times, outside QUIET: different when something was written, added or removed. */
 function treeStamp(dir: string, quiet: (name: string) => boolean, flat = false) {
   const parts: string[] = [];
-  const walk = (at: string) => {
+  // Level by level like watchDirs: the cap leaves out the deepest files, not the code near the top.
+  const queue = [dir];
+  for (let i = 0; i < queue.length && parts.length < 5000; i++) {
     let entries;
-    try { entries = readdirSync(at, { withFileTypes: true }); } catch { return; }
+    try { entries = readdirSync(queue[i], { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
-      if (parts.length >= 5000) return;
-      const full = join(at, e.name), rel = relative(dir, full);
+      if (parts.length >= 5000) break;
+      const full = join(queue[i], e.name), rel = relative(dir, full);
       if (quiet(rel)) continue;
-      if (e.isDirectory()) { if (!flat) walk(full); }
+      if (e.isDirectory()) { if (!flat) queue.push(full); }
       else try { const st = statSync(full); parts.push(`${rel}:${st.size}:${st.mtimeMs}`); } catch {}
     }
-  };
-  walk(dir);
+  }
   return parts.sort().join("\n");
 }
 
