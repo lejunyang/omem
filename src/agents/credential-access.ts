@@ -42,14 +42,22 @@ export function knownAccess(app: App, kind: string, resource: string, user: stri
     since, kind, resource, user, since);
 }
 
-export function sharedHolders(app: App, requester: string, kind: string, limit: number, resource?: string, includePrivate = false) {
-  return all<{ id: string; name: string; shared: number }>(app.db, `select u.id,u.name,${shares} as shared from credential_holds h
-    join users u on u.id=h.user_id
-    left join credential_access a on a.kind=h.kind and a.resource=? and a.user_id=u.id and a.observed_at>?
-    where coalesce(a.allowed,1)=1 and h.kind=? and (h.state='logged-in' or (h.user_id=? and h.state='none'))
-    and (h.expires_at is null or h.expires_at>?) and h.user_id<>? and (shared or (? and a.allowed=1))
+function sharedHolders(app: App, requester: string, kind: string, limit: number) {
+  return all<{ id: string }>(app.db, `select u.id from credential_holds h join users u on u.id=h.user_id
+    where ${shares} and h.kind=? and (h.state='logged-in' or (h.user_id=? and h.state='none'))
+    and (h.expires_at is null or h.expires_at>?) and h.user_id<>?
     and u.disabled_at is null and u.status='active' and u.kind='person'
-    order by shared desc,a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id limit ?`, requester, resource ?? null, cutoff(), kind, OWNER, Date.now(), requester, +includePrivate, OWNER, limit);
+    order by (u.id=?) desc,h.last_used_at desc,u.id limit ?`, requester, kind, OWNER, Date.now(), requester, OWNER, limit);
+}
+
+/** Includes private holders and known readers without a login; execution filters them by lending mode. */
+export function lendingHolders(app: App, requester: string, kind: string, resource: string) {
+  return all<{ id: string }>(app.db, `select u.id from users u
+    left join credential_holds h on h.user_id=u.id and h.kind=?
+    left join credential_access a on a.kind=? and a.resource=? and a.user_id=u.id and a.observed_at>?
+    where u.id<>? and u.disabled_at is null and u.status='active' and u.kind='person'
+      and coalesce(a.allowed,1)=1 and (h.kind is not null or a.allowed=1)
+    order by a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id`, kind, kind, resource, cutoff(), requester, OWNER);
 }
 
 export async function checkAccess(app: App, requester: string, runId: string | null, method: CredentialMethod,

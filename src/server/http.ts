@@ -87,7 +87,7 @@ import { protectedCommandsSchema } from "../core/protected-commands.ts";
 import { declaredPaths } from "../agents/credential-registry.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, legacyCommand, migrateCommands, operationRulesSchema, roleGroups, operationScopeSchema, commandRuleSchema, configSchema, egressSchema, ownSandboxSchema, fullAccessMode, networkPolicySchema, outletSettings, prepareConfigSave, saveConfig } from "../core/config.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../agents/command-executor.ts";
-import { credentialExecution, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
+import { credentialExecution, lendResource, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
 import { isTaped, recordCommand } from "../evals/tape.ts";
@@ -403,7 +403,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (viaProxy(req.raw) || !(loopbackIp(req.ip ?? "") || (!!s.remoteAddress && s.remoteAddress === s.localAddress))) throw new HttpError(403, "命令拦截只接受本机的请求");
     const ctx = toolContextForToken(app, bearer(req));
     if (!ctx) throw new HttpError(401, "无效的运行令牌（服务重启后，重启前开的 Agent 会话要重新开始）");
-    const b = q(z.object({ desktopPort: z.number().int().min(1).max(65535).optional(), stream: z.boolean().optional(), credentialExecution: z.boolean().optional(), command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""), approver: z.string().max(200).optional(), reason: z.string().max(2000).optional() }), req.body);
+    const b = q(z.object({ desktopPort: z.number().int().min(1).max(65535).optional(), stream: z.boolean().optional(), credentialExecution: z.boolean().optional(), retryDenied: z.boolean().optional(), command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""), approver: z.string().max(200).optional(), reason: z.string().max(2000).optional() }), req.body);
     const burst = gateBurst([ctx.runId ?? digest(bearer(req)), b.command, digest(b.args)].join("\n"));
     if (burst) {
       if (ctx.runId && burst === "first") addRunEvent(app, ctx.runId, "status", { text: `命令 ${b.command} 一分钟内以同样的参数请求了 60 次以上，疑似进程在循环启动自己，已拒绝。` });
@@ -425,6 +425,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const entry = credentialCommand(b.command, b.args);
     const runAs = ctx.runId && (b.credentialExecution || registered) ? await import("../rules/run-as.ts") : null;
     const member = runAs?.actingAs(ctx.runId);
+    if (b.retryDenied && (member || !entry || !b.credentialExecution || !(reportable(ctx) || borrowedAiLogin(ctx))))
+      return { decision: "deny", message: "这条命令不能借用别人的登录" };
     if (runAs && member && entry && b.credentialExecution && ctx.runId) {
       const runId = ctx.runId;
       const ruleId = (getRun(app, runId).input as { rule?: { id?: string } }).rule?.id ?? "";
@@ -457,17 +459,18 @@ export async function startServer(app: App, opts: { port?: number; host?: string
             rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
         };
         try {
-          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd);
+          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
-          if (loan && "decision" in loan && loan.decision === "deny") return loan;
+          if (loan && "decision" in loan && loan.decision === "deny") return { decision: loan.decision, message: loan.message };
+          const retryRead = (ctx.userId ?? OWNER) !== OWNER && app.config.credentials.lending !== "off" && !!lendResource(entry, b.args);
           // His own login in the run's executor: the wrapper reports the outcome, which counts as his.
-          if (loan && "executor" in loan) return { ...decision, report: true, permit: allowed() };
+          if (loan && "executor" in loan) return { ...decision, report: true, retryRead, permit: allowed() };
           const execution = loan && "execution" in loan ? loan.execution : undefined;
           // Nothing ran on his login and the owner fallback did not take it: the agent's environment holds the owner's login.
           if (borrowed && !execution && !(loan && "ownerHome" in loan && loan.ownerHome))
             return { decision: "deny", message: (loan && "notice" in loan && loan.notice) || `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录，这条命令要用发起人自己的登录，没有执行` };
           // Outcomes are reported only for the requester's own environment (the owner's HOME is not theirs).
-          return { ...decision, report: reports, ...loan, permit: execution ? undefined : allowed() };
+          return { ...decision, report: reports, retryRead: reports && retryRead, ...loan, permit: execution ? undefined : allowed() };
         } finally { s.off("close", cancel); unsubscribe(); }
       }
       if (entry) return borrowed ? { decision: "deny", message: `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录，这条命令要经 omem 用发起人自己的登录运行` } : { ...decision, report: reports, permit: allowed() };
@@ -499,7 +502,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const ctx = gateCaller(req);
     // A borrowed-AI run's sandbox ran the declared command on the requester's login (credential execution).
     if (!ctx.runId || !(reportable(ctx) || borrowedAiLogin(ctx) && ctx.commandSandbox)) throw new HttpError(403, "需要发起人自己账号的本机运行");
-    return credentialOutcome(app, ctx.userId ?? OWNER, ctx.runId, q(outcomeSchema, req.body));
+    const call = q(outcomeSchema, req.body), requester = ctx.userId ?? OWNER;
+    const result = await credentialOutcome(app, requester, ctx.runId, call);
+    if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../rules/run-as.ts")).actingAs(ctx.runId)) return result;
+    const entry = credentialCommand(call.command, call.args);
+    if (!entry || !lendResource(entry, call.args)) return result;
+    return requester === OWNER
+      ? { ...result, notice: "需要继续查时，可原样再运行一次；omem 会按设置尝试借用有权限的登录。" }
+      : { ...result, retryDenied: true };
   });
   server.post("/api/remote/agent-browser", async req => {
     const ctx = gateCaller(req);

@@ -37,8 +37,31 @@ export function credentialWaits(app: App, holder: string, kind: string) {
   return waiting(app, holder, kind);
 }
 
+// A command still waiting on its lender should finish in place, not enqueue a new conversation turn.
+const readyListeners = new WeakMap<App, Map<string, Set<() => void>>>();
+export function waitUntilCredentialReady(app: App, holder: string, kind: string, ready: () => boolean, signal: AbortSignal) {
+  if (signal.aborted || ready()) return Promise.resolve(!signal.aborted);
+  const listeners = readyListeners.get(app) ?? new Map<string, Set<() => void>>();
+  readyListeners.set(app, listeners);
+  const id = key(holder, kind), waiting = listeners.get(id) ?? new Set<() => void>();
+  listeners.set(id, waiting);
+  return new Promise<boolean>(resolve => {
+    const finish = (ok: boolean) => {
+      signal.removeEventListener("abort", abort);
+      waiting.delete(wake);
+      if (!waiting.size) listeners.delete(id);
+      resolve(ok);
+    };
+    const abort = () => finish(false);
+    const wake = () => { if (ready()) finish(true); };
+    waiting.add(wake);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
 /** The login works again: every conversation waiting on it goes on. */
 export function credentialReady(app: App, holder: string, kind: string, name: string) {
+  for (const wake of readyListeners.get(app)?.get(key(holder, kind)) ?? []) wake();
   const list = waiting(app, holder, kind);
   if (!list.length) return 0;
   save(app, holder, kind, []);
