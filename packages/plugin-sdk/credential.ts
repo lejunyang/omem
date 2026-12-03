@@ -130,6 +130,8 @@ export type CredentialDef = {
   provide?(ctx: CredentialContext): Promise<void>;
   provides: { backends?: string[]; commands?: CredentialCommand[] };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
+   * For command lending, req.user is the requester if only a login is missing, or the consenting
+   * holder if the requester lacks access and is borrowing the holder's read permission.
    * Only return verifiedRead for a command when the resource service confirms this subject can
    * read its entire result, and the complete argv is a read of exactly req.resource. Leave it
    * unset for advisory answers, ambiguous options, or a service that only checks the login in ctx.

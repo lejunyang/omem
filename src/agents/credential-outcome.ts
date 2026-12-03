@@ -198,7 +198,7 @@ export function deniedWrite(user: string, kind: string, args: string[]) {
 export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
 
 /** onBehalf: the run works as this person with their consent (rules/run-as.ts): their login is waited for like one's own. */
-export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false) {
+export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false): Promise<{ reason?: ReturnType<typeof classifyFailure>["reason"]; applyUrl?: string | null; notice?: string }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;

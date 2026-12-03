@@ -283,7 +283,8 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
  */
 export function inviteCredential(app: App, id: string, m: CredentialMethod, reason: "none" | "unauthenticated" | "expired" | "denied",
   detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean }) {
-  if (!member(app, id) || m.signal.aborted || (reason === "denied" && !detail.applyUrl)) return;
+  if (m.signal.aborted || (id === OWNER ? reason === "denied" || !canStartLogin(app, id, m) : !member(app, id)) ||
+      (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
   // The owner's login already answered this call: one reminder a day for the credential, not one per resource.
   const key = reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
