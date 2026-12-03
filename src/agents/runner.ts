@@ -824,6 +824,8 @@ export function prepareRun(
       ...agentToolEnv(app.home, toolBase, token, commandGateDir(app, !!commandSandbox)),
       ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
       ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),
+      // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
+      ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),
       ...(browserProfilesRoot ? { OMEM_BROWSER_PROFILES: browserProfilesRoot } : {}),
       // Someone else's run: the browsers it opens go through the guard that keeps them off this machine (remote/browser-guard.ts).
       ...(browserProfilesRoot && browserGuard ? { OMEM_BROWSER_PROXY: browserGuard } : {}),
