@@ -329,5 +329,40 @@ it("a live bubble whose turn ends quiet is recalled", async () => {
   cot.finishCot(app, "run_test", true, true);
   await vi.advanceTimersByTimeAsync(1000);
   expect(requests.at(-1)).toMatchObject({ method: "DELETE", url: "/open-apis/im/v1/messages/om_test" });
+  // Ended before the recall: Feishu showed a recalled, unfinished bubble as still working.
+  expect(requests.at(-2)).toMatchObject({ method: "POST", url: "/open-apis/im/v1/message_cot/complete/cot_test" });
   expect(types()).not.toContain("RUN_FINISHED");
+});
+
+it("a bubble a restart left open is ended on the next start", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  db.exec("create table kv (key text primary key, value text not null)");
+  const withDb = { db } as unknown as App;
+  expect(cot.startCot(withDb, "run_left", { chatId: "oc_test", title: "开始" })).toBe(true);
+  cot.cotEvent(withDb, "run_left", { type: "text-delta", data: { text: "查看中" } });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.parse(String((db.prepare("select value from kv where key = 'lark_cot_open'").get() as { value: string }).value))).toHaveProperty("run_left");
+  // A new process: the turn's state is gone, the record is not.
+  vi.resetModules();
+  const next = await import("../src/channels/lark-cot.ts");
+  next.setCotSdk({ request: async (r) => { requests.push(structuredClone(r)); return accepted(r); } });
+  requests = [];
+  await next.closeStaleBubbles(withDb);
+  expect(requests).toEqual([expect.objectContaining({ method: "POST", url: "/open-apis/im/v1/message_cot/complete/cot_test", params: { message_id: "om_test", reason: "error" } })]);
+  expect(db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
+  next.setCotSdk(null);
+});
+
+it("a bubble that ended normally leaves nothing for the next start", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  db.exec("create table kv (key text primary key, value text not null)");
+  const withDb = { db } as unknown as App;
+  expect(cot.startCot(withDb, "run_ok", { chatId: "oc_test", title: "开始" })).toBe(true);
+  cot.cotEvent(withDb, "run_ok", { type: "text-delta", data: { text: "查看中" } });
+  await vi.advanceTimersByTimeAsync(1000);
+  cot.finishCot(withDb, "run_ok", true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
 });

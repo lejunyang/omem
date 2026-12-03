@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { botOfChannel, withBot } from "../core/bot-context.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { truncate, webLink } from "../core/util.ts";
+import { truncate, webBase, webLink } from "../core/util.ts";
 import { getRun, type Run } from "../agents/runs.ts";
 import { findPeer, nodeId } from "../core/peers.ts";
 import { findThread } from "../agents/threads.ts";
@@ -53,38 +53,46 @@ export function workProgressView(app: App, work: AgentWork): { live: boolean; li
   let stepOf: string | undefined = active?.id ?? last?.runId;
   if (active?.kind === "agent") {
     const input = JSON.parse(active.input) as { spec?: string; task?: string };
-    status = `${input.spec ?? "Agent"} ${active.status === "running" ? "在做" : "排队中"}：${firstLine(input.task ?? "")}`;
+    status = `${!input.spec || input.spec === "assistant" ? "助手" : input.spec} ${active.status === "running" ? "在做" : "排队中"}：${firstLine(input.task ?? "")}`;
   } else if (active) {
     const input = JSON.parse(active.input) as { coordinate?: unknown; wake?: unknown };
     status = input.coordinate ? "主助手在看报告、决定下一步" : input.wake ? "主助手按之前设的唤醒接着做" : "主助手在回复你";
   } else {
     stepOf = undefined;
-    status = work.awaitingUser ? "停下了，等你回复" : last?.status === "failed" ? "最近一轮失败了，主助手的说明在下面" : "这一轮的结论或问题已发在下面；回复这个话题可以接着做";
+    const lastRun = last ? one<{ status: string; error: string | null }>(app.db, "select status, error from runs where id = ?", last.runId) : null;
+    status = work.awaitingUser ? "停下了，等你回复" : lastRun?.status === "failed" && !interrupted(lastRun.error) ? "最近一次失败了，主助手的说明在下面" : "结论或问题已发在下面；回复这个话题可以接着做";
   }
   const parallel = live.filter(r => r.kind === "agent").slice(0,6).map(r => {
     const input = JSON.parse(r.input) as { spec?: string; task?: string; boardDevice?: { device: string; mode: string } };
     const device = input.boardDevice;
     const name = device ? findPeer(app,device.device)?.back?.name ?? device.device : nodeId(app);
-    return `- ${firstLine(input.task ?? "")} · ${input.spec ?? "Agent"} · ${name}${device?.mode === "borrow" ? "（借后端）" : device?.mode === "remote" ? "（在对方跑）" : ""}`;
+    return `- ${firstLine(input.task ?? "")} · ${!input.spec || input.spec === "assistant" ? "助手" : input.spec} · ${name}${device?.mode === "borrow" ? "（借后端）" : device?.mode === "remote" ? "（在对方跑）" : ""}`;
   });
-  const history = work.rounds.slice(-5).map((r, i, list) => {
-    const n = rounds - list.length + i + 1;
-    const state = r.status === "queued" ? (live.some((x) => x.id === r.runId && x.status === "running") ? "进行中" : "排队中") : r.status === "done" ? "完成" : "失败";
-    return `- 第 ${n} 轮 ${r.agent}：${state}`;
+  // What each piece of work was, not “round 3 assistant”: parallel pieces are not rounds.
+  const history = work.rounds.slice(-6).flatMap((r) => {
+    if (live.some((x) => x.id === r.runId)) return [];
+    const row = one<{ status: string; error: string | null; input: string }>(app.db, "select status, error, input from runs where id = ?", r.runId);
+    const input = JSON.parse(row?.input ?? "{}") as { spec?: string; task?: string };
+    const state = row?.status === "done" ? "完成" : row?.status === "cancelled" ? "已停" : interrupted(row?.error) ? "被服务重启打断" : row?.status === "failed" ? "失败" : "排队中";
+    const who = r.agent && r.agent !== "assistant" ? `${r.agent}：` : "";
+    return [`- ${who}${firstLine(input.task ?? "") || "（没有说明）"} · ${state}`];
   });
   const step = stepOf ? lastStep(app, stepOf) : "";
   const link = active?.id ?? last?.runId ?? null;
   return {
     live: !!active,
     lines: [
-      `**第 ${rounds} 轮** · ${status}`,
+      `**${status}**${rounds > 1 ? ` · 共分出 ${rounds} 次` : ""}`,
       ...(step ? [`最近：${step}`] : []),
       ...parallel,
-      ...(history.length > 1 ? ["", ...history] : []),
+      ...(history.length ? ["", ...history] : []),
     ],
     link: link ? webLink(app, `#/runs/${link}`) : null,
   };
 }
+
+/** A run cut off by a restart (its work was picked up again), not one that failed at its task. */
+const interrupted = (error: string | null | undefined) => !!error && /服务重启/.test(error);
 
 function cardOf(app: App, work: AgentWork) {
   const v = workProgressView(app, work);
@@ -93,7 +101,7 @@ function cardOf(app: App, work: AgentWork) {
     color: v.live ? "wathet" : "green",
     blocks: [
       { markdown: v.lines.join("\n") },
-      { note: `${v.link ? `运行记录：${v.link} · ` : ""}各轮报告和过程在网页的运行页；这里只在做完、要你决定或卡住时发消息。工作标识：${work.askRunId}` },
+      { note: `${v.link && webBase(app) ? `[在网页看各次的报告和过程](${v.link}) · ` : ""}这里只在做完、要你决定或卡住时发消息` },
     ],
   });
 }

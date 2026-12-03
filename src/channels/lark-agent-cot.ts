@@ -49,7 +49,8 @@ function placeOf(app: App, r: Run): { conversationId: string; title: string } | 
     return conv ? { conversationId: conv, title: `**${input.spec}** 被 ${input.askedBy ?? "其他 Agent"} 请教：${task}` } : null;
   }
   if (r.kind === "ask" && input.coordinate && input.conversationId) return { conversationId: input.conversationId, title: "**主助手** 看报告、决定下一步" };
-  if (r.kind === "ask" && (input as { handoff?: unknown }).handoff && input.conversationId) return { conversationId: input.conversationId, title: "**主助手** 看编码交办的结果" };
+  if (r.kind === "ask" && (input as { handoff?: unknown }).handoff && input.conversationId)
+    return { conversationId: input.conversationId, title: r.title.includes("有提问") ? "**主助手** 回答编码 Agent 的提问" : r.title.includes("修改项") ? "**主助手** 处理编码交办里的修改项" : "**主助手** 看编码交办的结果" };
   return null;
 }
 
@@ -82,7 +83,9 @@ function start(app: App, r: Run) {
   const input = r.input as { replyAt?: { chatId: string; messageId: string; inThread?: boolean }; spec?: string; wake?: boolean; lark?: { bot?: string } };
   // A wake-up re-check: nobody waits on it, and most end with nothing new (stay_quiet). Its process is
   // shown only when it has something to say.
-  const defer = !!input.wake;
+  // The same for the assistant's turn on a coder's question or on tasks left to it (code-chain.ts
+  // `code-tasks`): nobody waits on it, and most end quiet. A round's result shows live: it reports.
+  const defer = !!input.wake || (r.input as { handoff?: { kind?: string } }).handoff?.kind === "code-tasks";
   const at = input.replyAt;
   if (r.kind === "agent" && at) return startCot(app, r.id, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread !== false, title: `**${input.spec}** ${defer ? "复查" : "处理这条消息"}`, defer, bot: input.lark?.bot ?? "main" });
   const place = placeOf(app, r);
