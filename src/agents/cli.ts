@@ -8,6 +8,7 @@ import { keyEnv } from "../core/ai-keys.ts";
 import { registerRelayClient } from "../core/ai-relay-addr.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
+import { ownMemoryOff } from "./catalog.ts";
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "mcp__omem"];
 
@@ -33,7 +34,7 @@ function tomlString(s: string) {
 
 export function codexArgs(profile: AgentProfile, req: AgentRequest) {
   const startupArgs = backendProgram(profile) === "codex" ? codexNoPluginPrefetch : [];
-  const args = [...startupArgs, ...profile.args, "exec", "--json", "--skip-git-repo-check", ...(req.fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["--sandbox", req.allowWrites ? "workspace-write" : "read-only"])];
+  const args = [...startupArgs, ...profile.args, ...ownMemoryOff(profile).args, "exec", "--json", "--skip-git-repo-check", ...(req.fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["--sandbox", req.allowWrites ? "workspace-write" : "read-only"])];
   if (!req.persistSession && !req.resumeSessionId) args.push("--ephemeral");
   if (profile.model) args.push("-m", profile.model);
   if (profile.effort) args.push("-c", `model_reasoning_effort=${tomlString(profile.effort)}`);
@@ -70,7 +71,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
     touch();
     emit({ type: "status", text });
   }) : undefined;
-  const child = await (await import("./egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
+  const child = await (await import("./egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...ownMemoryOff(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
     relay?.close();
     throw error;
   });
