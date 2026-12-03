@@ -76,7 +76,7 @@ const TITLES: Record<TroubleArea, string> = {
 const HINTS: Record<TroubleArea, string> = {
   sandbox: "这一轮的命令在 omem 的沙箱里运行，报错来自沙箱的挂载或权限，多半要改 omem 的沙箱设置或代码。",
   "backend-sandbox": "这一轮不在 omem 的沙箱里，报错来自后端自己的沙箱（通常只让写工作目录）。需要时给这个角色开完全访问，或让它把缓存和临时文件放进工作目录。",
-  access: "插件的 outcomes 没把这个报错声明成没权限：发起人收不到申请链接，成员的只读命令也不会用你的登录兜底。在插件里给这个命令补上声明。",
+  access: "插件的 outcomes 没把这个报错声明成没权限：要等助手读了输出报告（report_command_trouble），omem 才会发申请链接、用你的登录兜底，助手没报告就不会。经常出现的报错可以在插件里补上声明，直接认出。",
 };
 
 type Pending = { trouble: Trouble; runs: string[]; users: Set<string>; times: number; timer?: NodeJS.Timeout; sentAt: number };

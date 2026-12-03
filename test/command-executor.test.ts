@@ -73,7 +73,8 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
     expect(first.trimEnd()).toBe("ready");
     child.stdin.end("from stdin\n");
     expect((await closed)[0]).toBe(17);
-    expect(stderr).toBe("from stdin");
+    // A credential command that failed for a reason omem did not recognize gets one line on how to report it.
+    expect(stderr.replace(/\[omem\] [^\n]*report_command_trouble[^\n]*\n?$/, "")).toBe("from stdin");
     expect(readFileSync(join(home, ".backend/session"), "utf8")).toBe("active\n");
     const interrupted = await invoke('exec samplecli hold');
     const exit = once(interrupted, "close");
