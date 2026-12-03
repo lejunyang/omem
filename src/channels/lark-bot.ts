@@ -1250,7 +1250,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const attachment = msg.message_type === "image" || msg.message_type === "file";
     if (attachment && m.chatType === "group" && who(m) && (recentAsks.get(askKey(m)) ?? 0) > Date.now() - FOLLOW_ASK_MS) m.followsAsk = true;
     if (!attachment || (m.chatType === "p2p" ? !!who(m) : m.followsAsk)) {
-      if (who(m) === OWNER) m.quote = await fetchQuote(msg);
+      // What a reply points at ("看下这个问题" under someone's report): the owner's replies as before, and
+      // anyone's that ask the bot (a member or a colleague @-ing it). It is a message of this same chat.
+      if (who(m) === OWNER || m.mentionsBot || (m.chatType === "p2p" && who(m))) m.quote = await fetchQuote(msg);
       if (m.chatType === "group") {
         m.people = Object.fromEntries(
           ((msg.mentions ?? []) as { name?: string; id?: { open_id?: string } }[])

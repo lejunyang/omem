@@ -1,4 +1,5 @@
 import { checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
+import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { closeDesktopExecutor } from "./desktop-executor.ts";
 import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
@@ -6446,7 +6447,7 @@ async function messageFileText(ctx: ToolContext, messageId: string, key?: string
 def({
   name: "lark_chat_history",
   description:
-    "以机器人身份读这个会话里更早的飞书消息（群或其中一个话题），补上机器人进群前、或采集没看到的上下文；读到的消息记进这个群的原件，返回可引用的行号。有人只说“看下群里的问题”“看下这个”时，先用它读话题或群里前面的消息再回答。默认读本次会话所在的群；本人的运行可以指定别的群（机器人要在群里）。",
+    "以机器人身份读这个会话里更早的飞书消息（群或其中一个话题），补上机器人进群前、或采集没看到的上下文；读到的消息记进这个群的原件，返回可引用的行号。有人只说“看下群里的问题”“看下这个”时，先用它读话题或群里前面的消息再回答。默认读本次会话所在的群；本人的运行可以指定别的群（机器人要在群里）。群记录在本次运行读不到的空间时也能读这一轮所在的群，只是不带行号，引用时写谁在什么时候说的。",
   schema: z.object({
     topic_id: z.string().regex(/^omt_[0-9a-z]+$/).optional().describe("只读这个话题（上下文里 `话题 omt_…` 的 id）；不填读整个群"),
     cursor: z.string().max(500).optional().describe("上一次返回的 cursor：接着往前读"),
@@ -6456,15 +6457,20 @@ def({
   handler: async (ctx, a) => {
     const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
     const guest = r?.kind === "guest";
-    let chat = guest ? String(r!.input.chatId ?? "") : runLarkChat(ctx);
+    const own = guest ? String(r!.input.chatId ?? "") : runLarkChat(ctx);
+    let chat = own;
     if (a.chat_id && a.chat_id !== chat) {
       if (guest || (ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只能读本次会话所在的群");
       chat = a.chat_id;
     }
     if (!chat) throw new HttpError(400, "这次运行不在飞书群里；本人的运行可以用 chat_id 指定群");
     const { chatRecordSpace, readChatHistory } = await import("../channels/lark-bot-history.ts");
-    // The chat's record lives in a space this run must be able to read.
-    space(ctx, chatRecordSpace(ctx.app, chat));
+    // Another chat's record must be in a space this run reads. The run's own chat it reads anyway: a member
+    // asking in a group kept under the owner's (or another member's) personal space sees these messages in
+    // Feishu already. Those lines are given without `src:` references the run could not open.
+    const recordSpace = chatRecordSpace(ctx.app, chat);
+    const citable = canRead(ctx, recordSpace);
+    if (!citable && chat !== own) space(ctx, recordSpace);
     const { botOfChannel, withBot } = await import("../core/bot-context.ts");
     const conv = guest ? null : runThread(ctx);
     const channel = conv ? one<{ channel: string }>(ctx.app.db, "select channel from conversations where id = ?", conv)?.channel : undefined;
@@ -6473,8 +6479,9 @@ def({
     const page = await readChatHistory(ctx.app, larkClientFor(bot), { chatId: chat, topicId: a.topic_id, cursor: a.cursor, limit: a.limit });
     if (!page.lines.length) return page.note ?? "没有更早的消息";
     return [
-      `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进原件 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`,
-      ...page.lines.map((l) => `L${l.line} ${l.text}`),
+      citable ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进原件 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`
+        : `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}。这个群的记录在本次运行读不到的空间里，不能写 src 引用：引用时写谁在什么时候说的`,
+      ...page.lines.map((l) => citable ? `L${l.line} ${l.text}` : l.text),
       page.cursor ? `更早的还有：cursor=${page.cursor}` : "没有更早的了",
     ].join("\n");
   },
@@ -9106,6 +9113,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     if (call.tool === "omem_help" || call.tool === "omem_call") return { text: "omem_call 不能调用它自己或 omem_help", isError: true };
     return callTool(ctx, call.tool, call.args ?? {});
   }
+  // A backend's own citation markup reads as plain links before anything is sent or saved (core/agent-markup.ts).
+  if (args && typeof args === "object" && JSON.stringify(args).includes("<RichMediaReference>")) args = plainAgentMarkupDeep(args);
   const tool = tools.find((t) => t.name === name);
   if (!tool && MERGED_TOOLS[name]) return { text: `工具 ${name} 已并入 ${MERGED_TOOLS[name].into}：${MERGED_TOOLS[name].how}`, isError: true };
   if (!tool) return { text: `工具 ${name} 不可用`, isError: true };
