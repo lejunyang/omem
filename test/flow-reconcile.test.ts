@@ -354,7 +354,7 @@ it.each(["文字", "接着做", "在原阶段卡接着做"])("对账仅在需要
   expect(web.sections).toEqual([
     { label: "现在", text: "草稿已写。提交接口超时。" },
     { label: "卡点", text: `${decision}\n\n助手做不了：需要本人作对外承诺` },
-    { label: "建议的做法", text: "补写技术文档并核对字段" },
+    // The stage's own instruction is not offered as the plan once the carrier said where it stands.
     { label: "依据", text: expect.stringContaining(carrier) },
   ]);
   const lark = JSON.stringify(askCard(app, ask));

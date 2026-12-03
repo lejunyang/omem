@@ -138,8 +138,8 @@ async function answer(s: FlowStage, choice?: number) {
       <template v-if="s.card">
         <div class="turn-head"><Icon :name="s.state === 'blocked' ? 'alert' : 'check'" :size="16" /><strong>{{ s.card.title }}</strong></div>
         <router-link class="small" :to="s.card.flowUrl.slice(s.card.flowUrl.indexOf('#') + 1)">事项流程页：{{ s.card.itemTitle }}</router-link>
-        <div v-for="section in s.card.sections" :key="section.label" class="words">
-          <strong class="small">{{ section.label }}</strong>
+        <div v-for="(section, index) in s.card.sections" :key="`${index}-${section.label}`" class="words">
+          <strong v-if="section.label" class="small">{{ section.label }}</strong>
           <Markdown :source="section.text" :space="item.spaceId" compact />
         </div>
         <template v-if="may && s.card.askId">
