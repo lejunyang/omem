@@ -114,6 +114,21 @@ it.each(["appliedAt", "discardedAt"])("cleans separate reviews and second looks 
   expect(deleted()).toEqual(["coder", "legacy", "look", "review"]);
 });
 
+it("lets a delegation left open go after a week without a run in it", async () => {
+  const { app, keep, done, deleted, pending } = setup();
+  const old = (id: string, days: number) => run(app.db, "update runs set created_at=?, finished_at=? where id=?",
+    new Date(Date.now() - days * 86400_000).toISOString(), new Date(Date.now() - days * 86400_000).toISOString(), id);
+  const cancelled = createRun(app, { title: "会话清理验收", kind: "code" }); done(cancelled.id, "cancelled"); old(cancelled.id, 9);
+  const review = createRun(app, { title: "会话清理验收", kind: "review", input: { codeRunId: cancelled.id } }); done(review.id); old(review.id, 8);
+  const active = createRun(app, { title: "会话清理验收", kind: "code" }); done(active.id); old(active.id, 9);
+  const round = createRun(app, { title: "会话清理验收", kind: "code", input: { continueFrom: active.id } }); done(round.id, "failed"); old(round.id, 2);
+  const fresh = createRun(app, { title: "会话清理验收", kind: "code" }); done(fresh.id, "failed");
+  for (const [r, id] of [[cancelled, "cancelled"], [review, "review"], [active, "active"], [round, "round"], [fresh, "fresh"]] as const) await keep(r.id, id);
+  await recoverSessionCleanup(app, () => {});
+  expect(deleted()).toEqual(["cancelled", "review"]);
+  expect(pending().map(p => p.session_id)).toEqual(["active", "fresh", "round"]);
+});
+
 it("sweeps replaced chat sessions after restart while retaining current and archived conversations", async () => {
   const { app, keep, done, deleted } = setup();
   const thread = createThread(app, { spaceId: "personal", channel: "web" });

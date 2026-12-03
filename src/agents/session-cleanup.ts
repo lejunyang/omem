@@ -230,6 +230,16 @@ export function retryFailedSessionCleanup(app: App, backendKey: string, sessionI
     where backend_key = ? and session_id = ? and failed_at is not null`, now(), backendKey, sessionId).changes;
 }
 
+/** No run of this delegation (its rounds, reviews and second looks) is pending or started within a week. */
+function codingIdle(app: App, rootId: string) {
+  const since = new Date(Date.now() - UNCLAIMED_IDLE_MS).toISOString();
+  const root = one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", rootId);
+  if (!root || root.created_at >= since) return false;
+  return !one(app.db, `select 1 from runs where (id = ? or json_extract(input,'$.continueFrom') = ? or json_extract(input,'$.codeRunId') = ?
+      or json_extract(input,'$.workId') = ? or json_extract(input,'$.secondLookOf') = ?)
+    and (status in ('queued','running') or created_at >= ?) limit 1`, rootId, rootId, rootId, rootId, rootId, since);
+}
+
 /** Release retained sessions once their conversation, task or follow-up no longer needs them. */
 function releaseRetainedSessions(app: App) {
   // A session kept for a run a restart cut off (runs.ts markRestarted) goes back to what it was
@@ -285,6 +295,8 @@ function releaseRetainedSessions(app: App) {
   }
   // A delegation that was confirmed or discarded will not resume its coder's or its reviewers'
   // sessions: without this they stay in the backend's history for good (every check keeps one).
+  // One left open (cancelled, failed, or a result nobody confirmed) lets them go after a week without
+  // a run in it, like any other kept session; continuing it later starts a new session.
   const coding = all<Pending & { rid: string; kind: string; input: string }>(app.db,
     `select s.*, r.id rid, r.kind, r.input from session_cleanup s join runs r on r.id = s.run_id
      where s.ready = -1 and r.status not in ('queued','running')
@@ -300,7 +312,7 @@ function releaseRetainedSessions(app: App) {
     if (!over.has(rootId)) {
       const root = one<{ output: string }>(app.db, "select output from runs where id = ?", rootId);
       const o = json<{ appliedAt?: string; discardedAt?: string }>(root?.output ?? "{}", {});
-      over.set(rootId, !root || !!o.appliedAt || !!o.discardedAt);
+      over.set(rootId, !root || !!o.appliedAt || !!o.discardedAt || codingIdle(app, rootId));
     }
     if (over.get(rootId)) update(app, p, "ready = 1, retry_at = ?", now());
   }

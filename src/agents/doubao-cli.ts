@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, statSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AgentProfile } from "../core/config.ts";
@@ -416,12 +416,14 @@ export function modelList(out: string): { models: string[]; effortsByModel: Reco
 
 /**
  * Delete one of omem's conversations with the CLI (`doubao delete <会话编号> --yes`), under the account that
- * made it. `-p` reports the conversation number; an ACP session id is matched to it by the session's
- * folder, title and last update in `session/list` and `doubao --list` (ACP has no delete and no number).
+ * made it. `-p` reports the conversation number. ACP has no delete and no number: an ACP session id is
+ * looked up in the CLI's own record of its ACP sessions (`localConversationOf`), else matched by the
+ * session's folder, title and last update in `session/list` and `doubao --list`.
  * A conversation that is gone, or a session that never got one, is done.
  */
 export async function deleteDoubaoCliSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal) {
-  const conversation = /^\d+$/.test(sessionId) ? sessionId : /^conversation-(\d+)$/.exec(sessionId)?.[1] ?? await conversationOf(profile, sessionId, cwd, signal);
+  const conversation = /^\d+$/.test(sessionId) ? sessionId : /^conversation-(\d+)$/.exec(sessionId)?.[1]
+    ?? localConversationOf(profile, sessionId) ?? await conversationOf(profile, sessionId, cwd, signal);
   if (!conversation) return;
   if (signal?.aborted) throw new Error("CANCELLED");
   const r = await check(doubaoExecutable(profile), [...profile.args, "delete", conversation, "--yes"], accountOf(profile), 60_000, profile.env);
@@ -429,13 +431,37 @@ export async function deleteDoubaoCliSession(profile: AgentProfile, sessionId: s
   throw new Error(`豆包 CLI 删除会话失败：${errorText(r.out, "")}`);
 }
 
+/**
+ * The CLI keeps each ACP session's conversation number in its login's `db_storage.json`
+ * (`acp:session:<id>` → `{"conversationId": "…"}`), under the data folder of the account that ran it.
+ * Not a documented interface: anything unexpected falls back to the slow lookup.
+ */
+export function localConversationOf(profile: AgentProfile, sessionId: string, home = accountOf(profile)?.home): string | null {
+  const data = home ? join(home, ".local", "share") : process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  const logins = join(data, "doubao_cli", "doubao-cli-pc-login");
+  let accounts: string[];
+  try { accounts = readdirSync(logins); } catch { return null; }
+  for (const account of accounts) {
+    try {
+      const values = JSON.parse(readFileSync(join(logins, account, "db_storage.json"), "utf8"))?.values;
+      const raw = values?.[`acp:session:${sessionId}`];
+      const id = (typeof raw === "string" ? JSON.parse(raw) : raw)?.conversationId;
+      if (typeof id === "string" && /^\d+$/.test(id)) return id;
+    } catch {}
+  }
+  return null;
+}
+
+/** Starting `doubao acp serve` alone takes about half a minute; listing a few pages of sessions takes more. */
+const LOOKUP_TIMEOUT_MS = 150_000;
+
 async function conversationOf(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal): Promise<string | null> {
   const { findAcpSession } = await import("./acp.ts");
-  const session = await doubaoRetry(() => findAcpSession(doubaoAcpProfile(profile), sessionId, cwd, signal), signal);
+  const session = await doubaoRetry(() => findAcpSession(doubaoAcpProfile(profile), sessionId, cwd, signal, LOOKUP_TIMEOUT_MS), signal);
   if (!session) return null;
   const at = session.updatedAt ? Date.parse(session.updatedAt) : NaN;
   if (!session.title || Number.isNaN(at)) throw new Error("豆包没有给出这个会话的标题和更新时间，认不出它的会话编号");
-  const r = await check(doubaoExecutable(profile), [...profile.args, "--list", "--limit", "200", "--json"], accountOf(profile), 60_000, profile.env);
+  const r = await check(doubaoExecutable(profile), [...profile.args, "--list", "--limit", "200", "--json"], accountOf(profile), LOOKUP_TIMEOUT_MS, profile.env);
   const hits = listedSessions(r.out).filter(s => s.title === session.title && Date.parse(s.updated_at ?? "") === at && (!s.cwd || !session.cwd || s.cwd === session.cwd));
   if (hits.length === 1) return hits[0].session_id;
   throw new Error(hits.length ? "豆包会话列表里有几条同名同时间的会话，认不出是哪一条" : `豆包会话列表里还找不到这个会话${r.code === 0 ? "" : `：${errorText(r.out, "")}`}`);
