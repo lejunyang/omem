@@ -49,17 +49,27 @@ function toMessage(app: App, chatId: string, m: ApiMessage): LarkMessage | null 
 export async function readChatHistory(app: App, client: any, opts: { chatId: string; topicId?: string | null; cursor?: string | null; limit?: number; chatName?: string }): Promise<HistoryPage> {
   if (!client?.im?.message?.list) throw new HttpError(400, "机器人没有连上，读不了群消息");
   const limit = Math.max(1, Math.min(opts.limit ?? 30, 50));
-  const r = await client.im.message.list({
-    params: {
-      container_id_type: opts.topicId ? "thread" : "chat", container_id: opts.topicId ?? opts.chatId,
-      sort_type: "ByCreateTimeDesc", page_size: limit, ...(opts.cursor ? { page_token: opts.cursor } : {}),
-    },
-  });
+  let r: any;
+  try {
+    r = await client.im.message.list({
+      params: {
+        container_id_type: opts.topicId ? "thread" : "chat", container_id: opts.topicId ?? opts.chatId,
+        sort_type: "ByCreateTimeDesc", page_size: limit, ...(opts.cursor ? { page_token: opts.cursor } : {}),
+      },
+    });
+  } catch (e) {
+    // The SDK throws on an HTTP error; Feishu's own code and message are in the response body.
+    const body = (e as { response?: { data?: { code?: number; msg?: string } } }).response?.data;
+    if (!body?.code) throw new HttpError(502, `读取群消息失败：${(e as Error).message}`);
+    r = body;
+  }
   if (r?.code) {
     const msg = `${r.code} ${r.msg ?? ""}`.trim();
-    throw new HttpError(400, /230027|230002|not in chat|permission/i.test(msg)
-      ? `机器人读不了这个群的消息（${msg}）：机器人要在群里，并有读取群消息的权限（im:message.group_msg）`
-      : `读取群消息失败：${msg}`);
+    throw new HttpError(400, /230002|not in chat|out of the chat/i.test(msg)
+      ? `机器人不在这个群里，读不了这个群的消息（${msg}）。要读先把机器人拉进群；本人的运行也可以用 lark_read 以本人身份读（im +chat-messages-list）`
+      : /230027|permission/i.test(msg)
+        ? `机器人读不了这个群的消息（${msg}）：机器人要在群里，并有读取群消息的权限（im:message.group_msg）`
+        : `读取群消息失败：${msg}`);
   }
   const items = ((r?.data?.items ?? []) as ApiMessage[]).filter((m) => !m.chat_id || m.chat_id === opts.chatId || opts.topicId);
   const messages = items.map((m) => toMessage(app, opts.chatId, m)).filter((m): m is LarkMessage => !!m).reverse();

@@ -1,4 +1,5 @@
 import { captureSpace } from "../core/capture-space.ts";
+import { plainAgentMarkup } from "../core/agent-markup.ts";
 import { noteReply } from "./reply-outcomes.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
@@ -394,6 +395,7 @@ export function handedReportAgent(meta: Record<string, unknown>): string | null 
 }
 
 export function addMessage(app: App, conversationId: string, role: "user" | "assistant", text: string, runId?: string | null, meta: Record<string, unknown> = {}) {
+  if (role === "assistant") text = plainAgentMarkup(text);
   const id = newId("msg");
   run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), now());
   // Which sources answers cite (a light ranking boost, sources/cites.ts).

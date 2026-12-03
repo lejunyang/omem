@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/agents/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { contextLines } from "../src/channels/lark-bots.ts";
 import { readChatHistory } from "../src/channels/lark-bot-history.ts";
@@ -159,6 +160,30 @@ describe("context before a mention", () => {
 
 describe("the bot reads earlier messages itself", () => {
   const message = (id: string, text: string, thread?: string) => ({ message_id: id, msg_type: "text", create_time: String(Date.parse("2026-01-01T10:00:00Z") + Number(id.slice(3)) * 60000), thread_id: thread, sender: { id: BOT, sender_type: "user" }, body: { content: JSON.stringify({ text }) } });
+  it("a member's run reads its own chat kept under the owner's personal space, without src references", async () => {
+    const app = testApp();
+    createUser(app, { id: "xiaolin", name: "小林" });
+    const chat = "oc_" + "d".repeat(32);
+    upsertSource(app, { spaceId: "personal", uri: `lark:${chat}`, title: "示例群", kind: "chat", text: "" });
+    const thread = createThread(app, { spaceId: "personal", channel: "lark", key: chat, title: "示例群" });
+    const { client } = fakeBot({ messages: [message("om_1", "用户反馈挂不上组件，截图见上")] });
+    setLarkBotClient("main", client as never);
+    const r = createRun(app, { kind: "ask", spaceId: "personal-xiaolin", title: "成员", input: { conversationId: thread.id } });
+    const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal-xiaolin", spaces: ["personal-xiaolin"], tools: null, actor: "agent", userId: "xiaolin" }))!;
+    const out = await callTool(ctx, "lark_chat_history", {});
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toContain("用户反馈挂不上组件");
+    expect(out.text).not.toContain("src:");
+    expect((await callTool(ctx, "lark_chat_history", { chat_id: "oc_" + "e".repeat(32) })).isError).toBe(true);
+  });
+
+  it("says plainly that the bot is not in the chat when Feishu answers 400", async () => {
+    const app = testApp();
+    const err = Object.assign(new Error("Request failed with status code 400"), { response: { data: { code: 230002, msg: "Bot/User can NOT be out of the chat." } } });
+    const client = { im: { message: { list: async () => { throw err; } } } };
+    await expect(readChatHistory(app, client, { chatId: "oc_" + "f".repeat(32) })).rejects.toThrow(/机器人不在这个群里/);
+  });
+
   it("records them in the chat's source with citable lines", async () => {
     const app = testApp();
     rememberPerson(app, { botOpenId: BOT, name: "小王" });
