@@ -197,23 +197,62 @@ export function deniedWrite(user: string, kind: string, args: string[]) {
 }
 export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
 
-/** onBehalf: the run works as this person with their consent (rules/run-as.ts): their login is waited for like one's own. */
-export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false): Promise<{ reason?: ReturnType<typeof classifyFailure>["reason"]; applyUrl?: string | null; notice?: string }> {
+/** Why a credential command failed, as the plugin's outcomes or the agent's report (report_command_trouble) say. */
+export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null };
+
+/**
+ * The last few credential commands of a run: whose login ran them, how they ended and the tail of what they
+ * printed. The agent may say why one failed (report_command_trouble), and the host checks that against
+ * these. In memory: a report is about a command the run has just run, and a restart starts a new run.
+ */
+export type ExecutedCommand = { holder: string; command: string; args: string[]; key: string; code: number; output: string;
+  reason?: ReturnType<typeof classifyFailure>["reason"]; at: number; remind: boolean; onBehalf: boolean; reported?: boolean };
+const executed = new Map<string, ExecutedCommand[]>();
+const EXECUTED_KEEP = 8, EXECUTED_MS = 30 * 60_000, EXECUTED_RUNS = 1000;
+const baseName = (command: string) => executableName(command.split(/[\\/]/).pop() ?? command);
+function rememberExecuted(runId: string, e: ExecutedCommand) {
+  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS);
+  executed.delete(runId);
+  executed.set(runId, [...list, e].slice(-EXECUTED_KEEP));
+  // Oldest runs first (Map keeps insertion order, and a run moves to the end on each command).
+  for (const id of executed.keys()) { if (executed.size <= EXECUTED_RUNS) break; executed.delete(id); }
+}
+/** What this run recently ran, newest first; only `command` and `args` exactly as run when given. */
+export function executedCommands(runId: string, command?: string, args?: string[]) {
+  const key = args && digest(args);
+  return (executed.get(runId) ?? []).filter(e => Date.now() - e.at < EXECUTED_MS &&
+    (command === undefined || baseName(e.command) === baseName(command)) && (key === undefined || e.key === key)).reverse();
+}
+/** The hint under a credential command that failed for a reason omem did not recognize. */
+export const TROUBLE_HINT = "这条命令失败了，omem 没认出原因。输出如果说的是没登录、登录过期或没有权限（包括给了申请链接），调用 omem 工具 report_command_trouble 报告，命令和参数照抄刚才运行的；omem 会发登录或申请链接，按设置换有权限的登录重查。";
+
+/**
+ * onBehalf: the run works as this person with their consent (rules/run-as.ts): their login is waited for like one's own.
+ * `verdict`: the agent's reading of a failure omem did not recognize (credential-report.ts), acted on as if the
+ * plugin's outcomes had said so; the execution itself was recorded when it ended.
+ */
+export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
+  verdict?: CommandTrouble): Promise<{ reason?: ReturnType<typeof classifyFailure>["reason"]; applyUrl?: string | null; notice?: string }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
   const resource = commandResource(command, req.args);
+  const record = (reason?: ExecutedCommand["reason"]) => rememberExecuted(runId, { holder: user, command: req.command, args: [...req.args], key: digest(req.args),
+    code: req.code, output: req.output, reason, at: Date.now(), remind, onBehalf });
   // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
-  const refused = req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
-  if (req.code === 0 && !refused) {
+  const refused = !verdict && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
+  if (!verdict && req.code === 0 && !refused) {
+    record();
     if (resource) recordAccess(app, method.kind, resource, user, true, runId);
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     return {};
   }
-  const result = classifyFailure(command, req.output, true);
+  const result = verdict ?? classifyFailure(command, req.output, true);
+  if (!verdict) record(result.reason);
   if (result.reason === "failed") {
     const trouble = undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
+    return { ...result, notice: TROUBLE_HINT };
   }
   let notice: string | undefined;
   if (result.reason === "expired" || result.reason === "unauthenticated") {

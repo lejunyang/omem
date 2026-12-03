@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 命令失败的原因由 Agent 判断，插件认不出的没权限、没登录也能处理（2026-12-03）
+
+- 新工具 `report_command_trouble`（新分组 `commands`，说明页 `skills/omem/references/commands.md`）：凭据插件的命令失败、插件 outcomes 和通用拒绝检查都没认出原因时，交回的输出带一行 `[omem]` 提示，Agent 读输出后报告没登录 / 过期 / 没权限，可带输出里的申请链接。
+- 宿主只核对事实：`credentialOutcome` 每次结束时按运行在内存里记最近 8 条执行（持有人、参数哈希、退出码、输出末尾，半小时）；报告必须对上一条失败、未被插件认出、未报告过的执行，申请链接必须原样在输出里。
+- 之后复用原路径（`credential-execution.ts` `reportedFailure`）：`credentialOutcome` 新增 `verdict` 参数；成员只读命令按兜底（`fallbackExecution` 新增 `prior`，不再用他的登录重跑）或借用（`retryDenied`）马上重查，结果放进工具返回；写命令沿用“原样再跑请本人批准”；别人登录的输出只接受 `denied`。
+- 插件 outcomes 改为可选的快路径，`docs/v2/credentials.md` 的“命令结果识别”已改写；`run-trouble.ts` 给本人的“插件没认出这是没权限”提醒改了说明。
+- 测试：`test/credential-report.test.ts`。
+
 ## 飞书登录的“文档与知识库”含读评论，“让助手写文档”含写评论（2026-12-03）
 
 - **现象**：成员授权了「文档与知识库」，让助手“看一下评论”时仍被拦下，收到一个只申请 `docs:document.comment:read` 的授权链接；发评论、回复评论也要再补一次授权。

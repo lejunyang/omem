@@ -580,6 +580,19 @@ def({
 });
 
 def({
+  name: "report_command_trouble", write: true,
+  description: "凭据插件登记的命令（公司命令行等）刚失败、输出里 omem 带着“没认出原因”的提示，而输出说的是没登录、登录过期或没有这个资源的权限时，报告原因，omem 接着处理：发登录或申请链接，成员的只读命令按设置换本人或出借人的登录重查，并把重查的输出交回。command 和 args 照抄刚才运行的（不含 shell 引号）；kind：no_login 没登录 / expired 登录过期 / denied 没权限；apply_url 只在输出里给了申请权限的链接时照抄；why 一句话引用输出里说明原因的那一段。只能报告这一轮半小时内经 omem 运行过、失败了的那次执行，每次执行报告一次。",
+  schema: z.object({
+    command: z.string().trim().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000),
+    kind: z.enum(["no_login", "expired", "denied"]),
+    apply_url: z.string().trim().max(2000).optional(),
+    resource: z.string().trim().max(1024).optional().describe("没权限时碰的是哪个资源，照输出里的说法"),
+    why: z.string().trim().min(2).max(400),
+  }),
+  handler: async (ctx, a) => (await import("./credential-report.ts")).reportCommandTrouble(ctx, a),
+});
+
+def({
   name: "list_spaces",
   description: "列出可访问的知识空间（领域隔离：个人、项目、代码仓库、学习、通用），以及空间之间的关联。业务空间下的代码仓库缩进列在它下面：限定在业务空间时也包括这些仓库。交办工作区是进行中的交办改过的文件（临时，只读），工作区删除后消失。",
   schema: z.object({}),

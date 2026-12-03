@@ -32,6 +32,12 @@
 
 - 要群里的人批写操作时用 `request_command_approval`（几条一起列），不自己做卡片。
 
+## 命令报没登录或没权限
+<!-- tools: report_command_trouble -->
+<!-- needs: local -->
+
+- 命令失败、`[omem]` 那行说没认出原因，而输出说的是没登录、登录过期或没有权限时，用 `report_command_trouble` 报告（命令和参数照抄），按它的结果接着答，不自己去登录或换账号。
+
 ## 引用
 
 - 引用原件：`[显示文字](src:<原件id>#L起-L止)`。行号要落到真正支撑论断的几行。

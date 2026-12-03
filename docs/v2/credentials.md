@@ -75,7 +75,7 @@ api.credential({
       readOnly: [{ subcommand: ["db", "query"] }, { subcommand: ["log"] }],   // 算只读的调用（每条命令最多 256 条）：子命令按前缀匹配（["log"] 覆盖 log 下的全部子命令），前面的全局选项和它的值（--site cn）跳过
       readOnlyCall?(call, ctx): boolean,       // 列不完的只读调用（按方法名判断的通用 RPC、一条 SQL、上千个查询子命令）由插件在调用时判定；返回 true 等同命中 readOnly，只用于出借和本人的登录兜底，不参与资源预检；ctx 是本人的（借出去的是本人的登录），不是调用者的；出错、超时（3 秒）或不是 true 都算否
       resource: [{ match: { subcommand: ["db", "query"] }, key: "db:{option.instance}" }], // 这次调用碰的是哪个资源
-      outcomes: {                   // 失败时怎么认原因；按顺序匹配，都不中时：退出码非 0、报错 JSON 的错误说明（error / error.message、带失败标记的 message 等）写着 permission denied、access denied、forbidden、无权限之类的，宿主也认成 denied（不看命令输出的数据，401 / unauthorized 不算），其余算普通失败
+      outcomes: {                   // 可选，认失败原因的快路径；按顺序匹配，都不中时：退出码非 0、报错 JSON 的错误说明（error / error.message、带失败标记的 message 等）写着 permission denied、access denied、forbidden、无权限之类的，宿主也认成 denied（不看命令输出的数据，401 / unauthorized 不算），其余由 Agent 读输出后报告（见“命令结果识别”）
         unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" }],
         expired: [{ json: "$.details.status", equals: "refresh_failed" }],
         denied: [{ json: "$.status_code", equals: 403 }, { json: "$.permission_url", present: true }],  // present：字段有非空值就算命中；{ json, contains: "…" }：字符串字段里含这段文字就算（报错文案带变化内容时用）
@@ -171,9 +171,22 @@ api.credential({
 
 宿主通过插件的只读 `check` 检查本机登录，续签由本机登录工具负责。`check` 返回的 `expiresAt` 要写本机登录真正失效的时间（例如 refresh token 的到期），不要写一两个小时的短期令牌的到期，否则刚登录就提醒“三天内到期”，过了那个时间宿主还会当登录已过期，要等第二天的检查才恢复，这期间成员借不到。工具自己用刷新令牌续短期令牌、又不知道刷新令牌何时失效时，`login` / `refresh` 不写 `expiresAt`，`check` 返回 `expiresAt: null`（清掉之前记下的到期时间），刷新令牌真的失效时由命令的结果分类（`outcomes`）报出。
 
-## 第二期已接入的命令结果
+## 第二期已接入的命令结果（命令结果识别）
 
-发起人用自己的命令登录时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象；没有整行 JSON 时，再取最后一行里夹在文字中的对象（`错误: {…} (errno=401)`）。之后按插件的 outcomes 声明顺序读取 JSON 字段。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期，并按第一期的通知设置每天提醒一次。普通失败保留调用方看到的原始结果。
+发起人用自己的命令登录时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期，并按第一期的通知设置每天提醒一次。失败的原因有两条路认：
+
+- **插件的 outcomes（快路径，可选）**：失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象；没有整行 JSON 时，再取最后一行里夹在文字中的对象（`错误: {…} (errno=401)`）。之后按插件的 outcomes 声明顺序读取 JSON 字段，再看通用的拒绝说明。
+- **Agent 的报告（通用路径，2026-12-03）**：两样都没认出时，交回的输出末尾带一行 `[omem]`，说明输出若是没登录、过期或没权限，可以调 `report_command_trouble`（`commands` 组，`src/agents/credential-report.ts`）。参数是照抄的命令和参数、`kind`（`no_login` / `expired` / `denied`）、可选的 `apply_url` 和 `resource`、一句引用输出的 `why`。很多命令行不加 `--json` 时报的是纯文字，或把多行 JSON 夹在状态行下面，申请链接的字段名也各不相同，固定字段认不全，由读了输出的 Agent 判断。
+
+宿主核对事实，不看措辞：
+
+- **确实跑过、确实失败**：每次凭据命令结束时（`credentialOutcome`），宿主在内存里按运行记下最近 8 条（谁的登录、可执行文件和参数、退出码、输出末尾，半小时内有效）。报告的可执行文件名和参数哈希要对上这一轮最近的一条，它要失败（退出码非 0，或插件认成拒绝）。成功了的、插件已经认出原因的、报告过的都拒绝；每次执行只报告一次。
+- **申请链接**：必须原样出现在那次输出里，并且是 http(s)（`applicationUrl`），否则丢掉并在结果里说明。
+- **之后的做法和插件认出同样原因时一样**（`credential-execution.ts` 的 `reportedFailure`，用同一套函数）：带着 Agent 的结论再走一遍 `credentialOutcome`（标过期、发起登录或提醒、记没权限和申请链接、成员写操作被拒记下等本人批准）。成员用自己登录的只读命令（`readOnly` 或 `readOnlyCall`），打开本人兜底时马上走 `fallbackExecution`（不再用他的登录重跑），没开兜底而能借用时走 `retryDenied` 那条借用路径；重查的输出放在工具结果里，写明用了谁的登录。写命令不自动重跑，原样再跑时按“写操作请本人逐条批准”处理。本人自己的只读命令被拒时提示原样再跑。
+- **别人的登录给的输出**（兜底、借用）：只接受 `denied`，给那位持有人记没权限，并把申请链接发给发起人；不接受没登录、过期，借用的人不能让出借人的登录失效。
+- **范围**：访客、对比运行、回放和看板运行不能用；只给能跑本机命令、且有凭据插件登记了命令的运行（`runner.ts`），替同事回答的轮次不给。每次报告写一条运行事件。
+
+普通失败保留调用方看到的原始结果。
 
 ## 接口和设置
 
