@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { contextLines } from "../src/channels/lark-bots.ts";
 import { readChatHistory } from "../src/channels/lark-bot-history.ts";
 import { claimLarkSender } from "../src/channels/lark-identity.ts";
+import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { setLarkBotClient } from "../src/channels/lark-send.ts";
-import { all, one } from "../src/core/db.ts";
+import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, resolveIdentity } from "../src/core/users.ts";
 import { sourceText, upsertSource } from "../src/sources/store.ts";
@@ -35,7 +36,7 @@ function fakeBot(opts: { people?: Record<string, { name: string; email?: string;
   return { client, calls };
 }
 
-afterEach(() => setLarkBotClient("main", null));
+afterEach(() => { setLarkBotClient("main", null); setLarkCliForTests(null); vi.useRealTimers(); });
 
 describe("one person across the two Feishu apps", () => {
   it("merges lark-cli's row (email) and the bot's row (open_id, user_id) once a fact ties them", () => {
@@ -85,6 +86,40 @@ describe("an account added by email or name takes the bot's open_id on first use
     expect(resolveIdentity(app, "lark", OTHER)).toBeNull();
   });
 
+  it("by the same message read through the owner's Feishu, when the bot cannot read the person", async () => {
+    const app = testApp();
+    const u = createUser(app, { name: "小王", email: "wang@example.com" });
+    const chat = "oc_" + "a".repeat(32);
+    const cli: string[][] = [];
+    setLarkCliForTests(async (args) => {
+      cli.push(args);
+      if (args.includes("+messages-mget")) return { data: { messages: [{ message_id: "om_1", chat_id: chat, sender: { id: CLI, id_type: "open_id", sender_type: "user" } }] } };
+      if (args.includes("+search-user")) return { data: { users: [{ open_id: CLI, localized_name: "小王", enterprise_email: "wang@example.com" }] } };
+      return {};
+    });
+    // Outside the bot's contact range: the directory read fails and the email has no user_id for the bot.
+    const { client } = fakeBot({ people: {}, ids: {} });
+    expect(await claimLarkSender(app, client, { openId: BOT, userId: "u_wang", name: "小王", message: { id: "om_1", chatId: chat } })).toBe(u.id);
+    expect(all(app.db, "select email, cli_open_id, bot_open_id, user_id from lark_people")).toEqual([{ email: "wang@example.com", cli_open_id: CLI, bot_open_id: BOT, user_id: "u_wang" }]);
+    expect(one<{ detail: string }>(app.db, "select detail from audit_events where action = 'lark.identity.claim'")?.detail).toContain('"by":"message"');
+    expect(cli[0]).toContain("om_1");
+  });
+
+  it("not by a message from another chat or from a bot", async () => {
+    const app = testApp();
+    createUser(app, { name: "小王", email: "wang@example.com" });
+    const chat = "oc_" + "a".repeat(32);
+    for (const message of [
+      { message_id: "om_1", chat_id: "oc_" + "b".repeat(32), sender: { id: CLI, id_type: "open_id", sender_type: "user" } },
+      { message_id: "om_1", chat_id: chat, sender: { id: "cli_x", id_type: "app_id", sender_type: "app" } },
+    ]) {
+      setLarkCliForTests(async (args) => args.includes("+messages-mget") ? { data: { messages: [message] } } : { data: { users: [{ open_id: CLI, enterprise_email: "wang@example.com" }] } });
+      const { client } = fakeBot({ people: {} });
+      run(app.db, "delete from kv");
+      expect(await claimLarkSender(app, client, { openId: BOT, name: "小王", message: { id: "om_1", chatId: chat } })).toBeNull();
+    }
+  });
+
   it("a real guest is looked up once until the accounts change", async () => {
     const app = testApp();
     const calls: string[] = [];
@@ -94,6 +129,17 @@ describe("an account added by email or name takes the bot's open_id on first use
     expect(calls.filter((c) => c.startsWith("get"))).toHaveLength(1);
     const u = createUser(app, { name: "访客" });
     expect(await claimLarkSender(app, client, { openId: BOT })).toBe(u.id);
+  });
+
+  it("a miss is looked at again a day later even when no account changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const app = testApp();
+    const calls: string[] = [];
+    const { client } = fakeBot({ people: { [BOT]: { name: "访客" } }, calls });
+    expect(await claimLarkSender(app, client, { openId: BOT })).toBeNull();
+    vi.setSystemTime(Date.now() + 25 * 3600_000);
+    expect(await claimLarkSender(app, client, { openId: BOT })).toBeNull();
+    expect(calls.filter((c) => c.startsWith("get"))).toHaveLength(2);
   });
 });
 
