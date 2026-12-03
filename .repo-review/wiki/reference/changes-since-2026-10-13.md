@@ -19,7 +19,7 @@ updated: 2026-12-03
 ## 豆包 CLI 的临时会话又能删掉了，没收尾的交办一周后放掉会话（2026-12-03）
 
 - **现象**：豆包账号里 omem 留下的会话越积越多。清理记录里豆包 CLI 的待删会话几乎每次都失败在“会话清理超时”，重试 12 次后放弃。删除 ACP 会话要先把会话 ID 换成会话编号，这一步启动 `doubao acp serve`（光初始化约 25 秒）再翻 `session/list`，整体只有 30 秒。另有一批编码交办的会话一直标着保留：交办取消、失败或做完没人确认，会话就永远不放，各后端合计有几百个。
-- **改法**：`deleteDoubaoCliSession`（`src/agents/doubao-cli.ts`）先读豆包登录目录 `db_storage.json` 里它自己记的 `acp:session:<ID>` → 会话编号（`localConversationOf`，成员的账号读他账号目录下的），查到就直接 `doubao delete`；查不到再走原来的查法，时限放到 150 秒（`findAcpSession` 加了时限参数，`src/agents/acp.ts`）。`releaseRetainedSessions`（`src/agents/session-cleanup.ts`）对没确认也没丢弃的交办，整条交办（各轮、评审、复看）一周没有新运行就放掉会话，之后再续轮会开新会话。
+- **改法**：`deleteDoubaoCliSession`（`src/agents/doubao-cli.ts`）先读豆包登录目录 `db_storage.json` 里它自己记的 `acp:session:<ID>` → 会话编号（`localConversationOf`，成员的账号读他账号目录下的；2.38.2 写的值是 JSON 文本又编码了一层，要解两次，一轮结束几分钟后才写进去），查到就直接 `doubao delete`；查不到再走原来的查法，时限放到 150 秒（`findAcpSession` 加了时限参数，`src/agents/acp.ts`）。`releaseRetainedSessions`（`src/agents/session-cleanup.ts`）对没确认也没丢弃的交办，整条交办（各轮、评审、复看）一周没有新运行就放掉会话，之后再续轮会开新会话。
 
 ## 持续跟进的信号不再重复和刷屏，“有人找你”不再每分钟空等（2026-12-03）
 
