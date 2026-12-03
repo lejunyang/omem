@@ -146,7 +146,7 @@ describe("connections", async () => {
     const originalDocScopes = ["docx:document:readonly", "docs:document.content:read", "wiki:node:read", "wiki:wiki:readonly", "drive:file:download"];
     expect(docs.searchParams.get("scope")!.split(" ").sort()).toEqual([
       ...originalDocScopes, "search:docs:read", "wiki:node:retrieve", "wiki:space:retrieve", "wiki:space:read", "space:document:retrieve", "drive:drive.metadata:readonly",
-      "docs:document.media:download", "board:whiteboard:node:read", "docs:permission.member:auth", "offline_access", "contact:user.email:readonly",
+      "docs:document.media:download", "board:whiteboard:node:read", "docs:permission.member:auth", "docs:document.comment:read", "offline_access", "contact:user.email:readonly",
     ].sort());
     expect(grantedFeatures("lark", originalDocScopes)).not.toContain("docs");
     expect(grantedFeatures("lark", [...originalDocScopes, "search:docs:read"])).toContain("docs");
@@ -154,6 +154,7 @@ describe("connections", async () => {
     expect(write.searchParams.get("scope")!.split(" ").sort()).toEqual([
       "docx:document:readonly", "wiki:node:read", "wiki:node:retrieve", "wiki:space:read", "drive:drive.metadata:readonly",
       "docx:document:create", "docx:document:write_only", "docs:document.media:upload", "wiki:node:create", "wiki:node:move", "wiki:node:copy", "space:document:move",
+      "docs:document.comment:create", "docs:document.comment:update",
       "offline_access", "contact:user.email:readonly",
     ].sort());
     // The login page lists what can be ticked (background access comes along, not listed).
@@ -500,7 +501,8 @@ describe("connections", async () => {
     const other = createThread(app, { spaceId, channel: "lark", userId });
     const r = createRun(app, { kind: "agent", spaceId, title: "读评论", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_ning", accountName: "小宁", scopes, accessToken: "at_ning", refreshToken: "rt_ok", expiresIn: 7200 });
-    grant(scopesFor("lark", ["docs"]));
+    // Granted before comment reading joined the docs feature.
+    grant(scopesFor("lark", ["docs"]).filter((s) => s !== scope));
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
       throw new LarkScopeError(["drive:drive"], "缺少权限");
