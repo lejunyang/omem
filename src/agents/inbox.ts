@@ -237,7 +237,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     },
   });
   if (!queued) return { thread, messageId, runId: null, merged: false, reply: overDailyLimit(app, thread.channel), started };
-  steerSoon(app, thread.id);
+  if (!meta.situationRoutine) steerSoon(app, thread.id);
   return { thread, messageId, ...queued, reply: null, started };
 }
 
@@ -280,11 +280,11 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
       && !(fromFront && (waiting.input.handoff || waiting.input.coordinate || waiting.input.wake)) && compatibleTransfer
       && mayJoinTurn(app, waitingUser, userId, messages, waiting.input.messageIds ?? [waiting.input.messageId]))) {
     const due = opts.fixedWindow && one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id);
-    const later = !!due && !!due.not_before && due.not_before <= notBefore;
+    const advance = due ? due.not_before !== null && due.not_before > notBefore : mergeMs > 0;
     const previous = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
     if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...new Set([...previous, ...ids])],
       ...(input.fromAsk ? { fromAsk: true } : {}), ...(input.recoverReply ? { recoverReply: true } : {}) },
-      notBefore: mergeMs && !later ? notBefore : undefined, title: title(waiting.title + " / ") })) {
+      notBefore: advance ? notBefore : undefined, title: title(waiting.title + " / ") })) {
       bind(waiting.id);
       return { runId: waiting.id, merged: true };
     }

@@ -7,6 +7,8 @@ import { resolveThread, updateThread, type ThreadAddress } from "../agents/threa
 import { findSourceByUri, sourceText } from "../sources/store.ts";
 import { chatSpace } from "./lark-personal.ts";
 import { larkBotInfo, larkClientFor } from "./lark-send.ts";
+import { answersHumanGroupAsk } from "./lark-guest.ts";
+import { isApp, mentionIds, type LarkMessage } from "./lark-messages.ts";
 
 /**
  * Several Feishu bots (the main one, lark.appId, and lark.bots). Every bot runs the same code
@@ -131,6 +133,49 @@ export function larkUser(app: App, ids: { open_id?: string; user_id?: string }, 
   if (bot === "main") return resolveIdentity(app, "lark", ids.open_id);
   const b = app.config.lark.bots.find((x) => x.id === bot);
   return b ? botSender(app, b, ids) : null;
+}
+
+/** Capture and the bot may see different open_ids. Verify ambiguous mentions in the bot's own read of the same message. */
+export async function capturedBotMention(app: App, chatId: string, m: LarkMessage, owner: boolean) {
+  const ids = mentionIds(m);
+  if (!ids.length) return { mentionsBot: false };
+  const configured = [{ id: "main", appId: app.config.lark.appId }, ...app.config.lark.bots.filter(b => b.enabled)];
+  const human = !isApp(m);
+  const person = human && m.sender?.id ? one<{ bot_open_id: string | null; user_id: string | null }>(app.db,
+    "select bot_open_id,user_id from lark_people where cli_open_id=?", m.sender.id) : undefined;
+  let mentionsBot = false;
+  for (const b of configured) {
+    const bot = larkBotInfo(b.id);
+    if (!bot?.openId) continue;
+    let mentioned = ids.includes(bot.openId) || (!!b.appId && ids.includes(b.appId));
+    let user = human ? b.id === "main" && owner ? OWNER : larkUser(app, {
+      open_id: b.id === "main" ? person?.bot_open_id ?? m.sender?.id : undefined, user_id: person?.user_id ?? undefined,
+    }, b.id) : null;
+    const verifyMention = !mentioned && m.mentions?.some(x => !x.name || x.name === bot.name);
+    const resolveSender = mentioned && human && !answersHumanGroupAsk(app, user);
+    if (verifyMention || resolveSender) {
+      try {
+        const result = await bot.client.request({ method: "GET", url: `/open-apis/im/v1/messages/${encodeURIComponent(m.message_id)}`, params: { user_id_type: "open_id" }, timeout: 5_000 });
+        const read = (result.data?.items as LarkMessage[] | undefined)?.find(x => x.message_id === m.message_id && x.chat_id === chatId);
+        if (read && mentionIds(read).includes(bot.openId)) {
+          mentioned = true;
+          const openId = read.sender?.id;
+          if (human && openId?.startsWith("ou_") && !isApp(read)) {
+            user ??= larkUser(app, { open_id: openId, user_id: person?.user_id ?? undefined }, b.id);
+            if (!user && b.id === "main" && !answersHumanGroupAsk(app, user)) {
+              const { claimLarkSender } = await import("./lark-identity.ts");
+              user = await claimLarkSender(app, bot.client, { openId, userId: person?.user_id, name: m.sender?.name, message: { id: m.message_id, chatId } });
+            }
+          }
+        }
+      } catch {
+        // A bot outside the chat cannot verify a cross-app mention; a name alone is not enough.
+      }
+    }
+    mentionsBot ||= mentioned;
+    if (mentioned && human && answersHumanGroupAsk(app, user)) return { mentionsBot, botWillAnswer: true };
+  }
+  return { mentionsBot, botWillAnswer: false };
 }
 
 /** The conversation channel of a bot. */

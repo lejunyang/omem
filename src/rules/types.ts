@@ -378,7 +378,11 @@ export type RuleEvent = {
   at: string;
   chat?: { id: string; name: string; kind: "group" | "p2p"; event?: "updated" | "disbanded" | "member-added" };
   sender?: { id?: string; name: string; email?: string | null; kind: "owner" | "user" | "bot" };
-  message?: { id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null };
+  message?: {
+    id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null;
+    /** Capture checked whether an @ is eligible for the addressed bot's direct reply path. */
+    botWillAnswer?: boolean;
+  };
   /** Origin of incoming chat content, independent of the rule's execution space. */
   sourceSpaces?: string[];
   /** The meeting the owner joined. participantCount: null = unknown; omitted = count participants. invitedCount: null or omitted = unknown. */

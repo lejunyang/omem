@@ -78,6 +78,11 @@ export function guestsAllowed(app: App, chatType: "p2p" | "group") {
   return g.enabled && (chatType === "group" || g.p2p);
 }
 
+/** The direct group reply path owns the question, including its guest gate when enabled. */
+export function answersHumanGroupAsk(app: App, userId: string | null) {
+  return !!userId || guestsAllowed(app, "group");
+}
+
 /**
  * Spaces a guest's question may read: the group's (unless personal) and the ones opened to guests,
  * each a business space with its repositories (like members' grants, auth/permissions.ts).
