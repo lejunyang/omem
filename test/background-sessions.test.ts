@@ -176,6 +176,9 @@ describe("background sessions", () => {
     const persisted = await invoke({ persistSession: true });
     expect(deleted()).not.toContain(persisted.session);
     await expect(archiveSession(profile, "--all", app.home)).rejects.toThrow("无效的会话标识");
+    // Already archived (a retry after an attempt that went through) or never saved: done, not a failure.
+    await archiveSession({ ...profile, env: { ...profile.env, FAKE_ARCHIVE_GONE: "1" } }, "gone-1", app.home);
+    await expect(archiveSession({ ...profile, env: { ...profile.env, FAKE_ARCHIVE_FAIL: "1" } }, "bad-1", app.home)).rejects.toThrow("退出码 1");
     await runAcp(profile, { cwd: app.home, prompt: "", probe: true }, () => {});
     expect(deleted()).toHaveLength(2); // openAcp and runAcp both release a probe; archive only once.
   }, 60000);
