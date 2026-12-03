@@ -395,7 +395,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const taped = isTaped(app, ctx?.runId) ? { tape: true } : {};
     // Any other command of a run that may report why one failed: the wrapper says when it fails (command-trouble.ts).
     const watch = !out.report && !out.execution && ctx?.runId && ctx.actor === "agent" && !ctx.view && (!ctx.tools || ctx.tools.has("report_command_trouble")) ? { watch: true } : {};
-    return { ...out, ...taped, ...watch };
+    // …and also when it succeeds, when a report about this very command waits for proof (command-learning.ts).
+    const b = req.body as { command?: string; args?: string[] };
+    const watchOk = "watch" in watch && ctx && typeof b.command === "string" && Array.isArray(b.args) &&
+      (await import("../agents/command-trouble.ts")).watchSuccess(ctx, b.command, b.args) ? { watchOk: true } : {};
+    return { ...out, ...taped, ...watch, ...watchOk };
   });
   server.post("/api/command-gate/failed", async req => {
     const ctx = gateCaller(req);

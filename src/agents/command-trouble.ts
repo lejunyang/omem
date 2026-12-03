@@ -28,9 +28,10 @@ import { createAsk, registerAskHandler } from "./asks.ts";
 import { commandLine } from "./command-gate.ts";
 import { shownArgv } from "./command-args.ts";
 import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
-import { borrowedAiLogin, credentialCommand, reportable } from "./credential-outcome.ts";
+import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "./credential-outcome.ts";
+import { commandSucceeded, learnedTrouble, rememberReport } from "./command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "./credential-report.ts";
-import { currentRules, decide, operationWho, saveOperationRules } from "./operation-policy.ts";
+import { currentRules, decide, digest, operationWho, saveOperationRules } from "./operation-policy.ts";
 import { canonical, normalizeSandbox, shortPath, under } from "./own-sandbox.ts";
 import { reportTrouble, type TroubleArea } from "./run-trouble.ts";
 import { addRunEvent } from "./runs.ts";
@@ -56,16 +57,36 @@ const eligible = (ctx: ToolContext) => ctx.actor === "agent" && !!ctx.runId && c
 /**
  * A command the command gate's wrapper ran for this run ended with an exit code that is not 0 (POST
  * /api/command-gate/failed). Recorded for a report; the hint line under the output at most once per run and
- * program. A credential plugin's command is recorded where its outcome is judged instead.
+ * program. A credential plugin's command is recorded where its outcome is judged instead. An output omem learned
+ * from an earlier report (command-learning.ts) is handled as that report was, without one. Exit code 0 comes only
+ * when the gate asked for it (`watchOk`, a report waiting for proof): it may prove that report.
  */
-export function commandFailed(ctx: ToolContext, b: { command: string; args: string[]; cwd: string; code: number; output: string }) {
-  if (!eligible(ctx) || b.code === 0) return {};
+export async function commandFailed(ctx: ToolContext, b: { command: string; args: string[]; cwd: string; code: number; output: string }) {
+  if (!eligible(ctx)) return {};
   if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) return {};
-  rememberExecuted(ctx.runId!, { holder: ctx.commandHomeUser ?? OWNER, command: b.command, args: b.args, cwd: b.cwd, code: b.code, output: b.output,
+  const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
+  if (b.code === 0) {
+    commandSucceeded(ctx.app, seen, () => true);
+    return {};
+  }
+  const entry = rememberExecuted(ctx.runId!, { holder, command: b.command, args: b.args, cwd: b.cwd, code: b.code, output: b.output,
     plugin: null, sandbox: !!ctx.commandSandbox, remind: true, onBehalf: false });
+  const learned = learnedTrouble(ctx.app, { ...seen, code: b.code, output: b.output });
+  if (learned) {
+    const kind = (Object.keys(LOGIN_KINDS) as (keyof typeof LOGIN_KINDS)[]).find(k => LOGIN_KINDS[k] === learned.kind)!;
+    const text = await hostLogin(ctx, ctx.runId!, { command: b.command, args: b.args, kind, why: learned.why, ...(learned.applyUrl ? { apply_url: learned.applyUrl } : {}) }, entry, true);
+    return { notice: `${learned.notice}\n${text}` };
+  }
   if (ctx.tools && !ctx.tools.has("report_command_trouble")) return {};
   const notice = failureHint(ctx.runId!, b.command);
   return notice ? { notice } : {};
+}
+
+/** A command the gate lets run whose success would prove a report waiting for it (commandFailed with exit code 0). */
+export function watchSuccess(ctx: ToolContext, command: string, args: string[]) {
+  if (!eligible(ctx)) return false;
+  return !!one(ctx.app.db, "select 1 from command_trouble_reports where plugin='' and program=? and args_hash=? and holder=? limit 1",
+    baseName(command), digest(args), ctx.commandHomeUser ?? OWNER);
 }
 
 function notSeen(runId: string) {
@@ -103,14 +124,19 @@ function troubleFor(app: App, runId: string, area: TroubleArea, program: string,
   reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160) });
 }
 
-/** no_login / expired / denied on a command no credential plugin owns. */
-async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { kind: keyof typeof LOGIN_KINDS }, last: ExecutedCommand) {
+/** no_login / expired / denied on a command no credential plugin owns; `learned`: recognized from an earlier report, not reported now. */
+async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { kind: keyof typeof LOGIN_KINDS }, last: ExecutedCommand, learned = false) {
   const { app } = ctx;
   const reason = LOGIN_KINDS[a.kind], program = baseName(last.command), line = shown(last.command, last.args);
   const { applyUrl, dropped } = checkedApplyUrl(a, last.output, reason);
   last.reported = true;
-  addRunEvent(app, runId, "status", { text: `Agent 报告 ${truncate(line, 160)} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
-    commandTrouble: { program, holder: last.holder, reason, applyUrl, resource: a.resource ?? null } });
+  if (!learned) {
+    addRunEvent(app, runId, "status", { text: `Agent 报告 ${truncate(line, 160)} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
+      commandTrouble: { program, holder: last.holder, reason, applyUrl, resource: a.resource ?? null } });
+    // Only a login can be proved here (the same command succeeding later); a refusal has no other login to try.
+    if (reason !== "denied") rememberReport(app, { plugin: "", program, words: commandWords(last.args, 4).join(" "), kind: reason, argsHash: last.key,
+      holder: last.holder, runId, output: last.output, why: a.why });
+  }
   const out: string[] = [];
   if (reason !== "denied" && program === "lark-cli" && last.holder === OWNER) {
     // omem's own Feishu reads use the same login: ask for it again as they do (lark-auth.ts watchOwnerLogin).

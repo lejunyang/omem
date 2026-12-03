@@ -11,7 +11,8 @@ import { nameForOthers, OWNER, userName } from "../core/users.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
-import type { ExecutedCommand } from "./command-record.ts";
+import { baseName, type ExecutedCommand } from "./command-record.ts";
+import { rememberReport } from "./command-learning.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -63,6 +64,10 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}) };
   addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
     commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
+  // The plugin had no opinion: what happens next (the same command on another login, a renewed login) may prove the
+  // agent right, and then omem recognizes this output itself (command-learning.ts). Kept before going on, which may prove it.
+  if (!plugin) rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(a.args, 4).join(" "), kind: reason, argsHash: last.key,
+    holder: last.holder, runId, output: last.output, why: a.why, applyUrl: trouble.applyUrl });
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
   const live = () => !["done", "failed", "cancelled"].includes(getRun(app, runId).status);
   const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000));

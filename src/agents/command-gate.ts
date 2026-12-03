@@ -369,7 +369,8 @@ function emit(fd, bytes) {
   return destination(fd).write(bytes);
 }
 async function finishOutcome(code, output) {
-  const result = v.report ? await reportOutcome(code, output) : watch && code !== 0 ? await reportFailed(code, output) : {};
+  // A success too when omem asked (a report about this command waits for proof that it was right).
+  const result = v.report ? await reportOutcome(code, output) : watch && (code !== 0 || v.watchOk) ? await reportFailed(code, output) : {};
   if (result.execution) {
     if (!held) process.stderr.write("[omem] 前面的输出来自发起人的登录，下面是借用登录后重查的结果。\n");
     held = null;

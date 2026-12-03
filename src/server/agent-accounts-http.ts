@@ -26,6 +26,14 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return { ok: true };
   });
   server.get("/api/credentials/all", async () => allCredentials(app));
+  // What omem learned from the agent's reports about failed commands (agents/command-learning.ts): one plugin's, or `host=1` for other commands.
+  server.get("/api/command-troubles/learned", async req => {
+    const { plugin, host } = req.query as { plugin?: string; host?: string };
+    if (!host && !plugin) throw new HttpError(400, "要给 plugin 或 host=1");
+    return (await import("../agents/command-learning.ts")).learnedExamples(app, host ? null : plugin!);
+  });
+  server.delete("/api/command-troubles/learned/:id", async req =>
+    (await import("../agents/command-learning.ts")).deleteExample(app, (req.params as { id: string }).id));
   server.delete("/api/credentials/:user/:kind", async req => {
     const { user, kind } = req.params as { user: string; kind: string };
     if (!findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");
