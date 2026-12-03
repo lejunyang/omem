@@ -17,6 +17,12 @@ export const LARK_WIKI_NODE_READ = ["wiki:node:retrieve", "wiki:node:read", "wik
 export const LARK_WIKI_SPACE_READ = ["wiki:space:read", "wiki:wiki:readonly", LARK_LEGACY_WIKI_SCOPE];
 // Existing connections with the original docs permissions and search can still capture recent docs.
 const DOCS_REQUIRED_SCOPES = [LARK_DOC_READ_SCOPE, "docs:document.content:read", "wiki:node:read", "wiki:wiki:readonly", "drive:file:download", "search:docs:read"];
+// Writing documents as granted before comments joined it: connections with these still count as having the feature.
+const DOC_WRITE_REQUIRED_SCOPES = [
+  LARK_DOC_READ_SCOPE, "wiki:node:read", "wiki:node:retrieve", "wiki:space:read", "drive:drive.metadata:readonly",
+  "docx:document:create", "docx:document:write_only", "docs:document.media:upload",
+  "wiki:node:create", "wiki:node:move", LARK_WIKI_COPY_SCOPE, "space:document:move",
+];
 
 export const FEATURES: Record<string, Feature[]> = {
   lark: [
@@ -36,13 +42,15 @@ export const FEATURES: Record<string, Feature[]> = {
     },
     {
       id: "docs", label: "文档与知识库",
-      description: "搜索、读取你能看到的文档、附件和知识库。服务器开启最近文档采集时，最近打开的文档会收进你的个人空间",
+      description: "搜索、读取你能看到的文档、附件、评论和知识库。服务器开启最近文档采集时，最近打开的文档会收进你的个人空间",
       requiredScopes: DOCS_REQUIRED_SCOPES,
       scopes: [
         ...DOCS_REQUIRED_SCOPES,
         "wiki:node:retrieve", "wiki:space:retrieve", "wiki:space:read",
         "space:document:retrieve", "drive:drive.metadata:readonly",
         "docs:document.media:download", "board:whiteboard:node:read", "docs:permission.member:auth",
+        // Comments are part of reading a document; asked for here, not required, so earlier grants still count.
+        LARK_COMMENT_READ_SCOPE,
       ],
     },
     { id: "sheets", label: "表格与多维表格", description: "读你能看到的电子表格和多维表格", scopes: ["sheets:spreadsheet:read", "sheets:spreadsheet.meta:read", "base:app:read", "base:table:read", "base:field:read", "base:record:read", "base:view:read"] },
@@ -50,12 +58,10 @@ export const FEATURES: Record<string, Feature[]> = {
     { id: "minutes", label: "妙记与会议", description: "读你的妙记，知道你加入了哪个会议", scopes: ["minutes:minutes:readonly", "minutes:minutes.artifacts:read", "vc:meeting.meetingevent:read"] },
     {
       id: "doc-write", label: "让助手写文档",
-      description: "以你的身份新建、编辑、移动和复制文档，含定位知识库和读取待编辑文档所需的权限（别人的文件先经你批准）",
-      scopes: [
-        LARK_DOC_READ_SCOPE, "wiki:node:read", "wiki:node:retrieve", "wiki:space:read", "drive:drive.metadata:readonly",
-        "docx:document:create", "docx:document:write_only", "docs:document.media:upload",
-        "wiki:node:create", "wiki:node:move", LARK_WIKI_COPY_SCOPE, "space:document:move",
-      ],
+      description: "以你的身份新建、编辑、移动和复制文档，在文档里发评论、回复和解决评论，含定位知识库和读取待编辑文档所需的权限（别人的文件先经你批准）",
+      requiredScopes: DOC_WRITE_REQUIRED_SCOPES,
+      // Comments (lark_write drive +add-comment, replies, resolving): create, and update for resolving and editing.
+      scopes: [...DOC_WRITE_REQUIRED_SCOPES, "docs:document.comment:create", "docs:document.comment:update"],
     },
   ],
 };
@@ -70,7 +76,9 @@ export function larkDomainFeature(args: string[]) {
 export function larkCommandFeatures(args: string[]): string[] {
   const f = larkDomainFeature(args);
   if (!f) return [];
-  const write = f === "docs" && args.slice(1, 3).some((a) => /^\+?(?:node-)?(update|create|write|append|replace|insert|delete|move|copy|upload)/.test(a));
+  // Comments: adding, replying and resolving are writing; listing them is reading.
+  const comment = args[0] === "drive" && /comment/.test(args[1] ?? "") && args[1] !== "+list-comments" && !["list", "batch_query"].includes(args[2] ?? "");
+  const write = f === "docs" && (comment || args.slice(1, 3).some((a) => /^\+?(?:node-)?(update|create|write|append|replace|insert|delete|move|copy|upload)/.test(a)));
   return write ? ["doc-write"] : [f];
 }
 

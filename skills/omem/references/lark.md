@@ -63,7 +63,7 @@
 - 回复群里的某条消息并 @ 人：`lark_send(reply_to=<om_…>, in_thread=true, mentions=[名字、邮箱或机器人侧 open_id], text)`。消息 id 从那个群的聊天原件（`read_source`）或 `lark_read` 的 `im +chat-messages-list` 找；只能发到本次运行允许的会话。
 - 有 `connector.use` 权限的成员用自己的飞书连接调用 `lark_read`、`lark_write` 和文档的读取、新建、编辑、移动、复制工具：他自己的文件直接写，别人的文件和任务由他自己在卡片上批准，不会用本人的登录。`lark_doc_authorize` 和文档工具的 `identity: "bot"` 只给本人的运行；成员能调 `lark_invite`，但只是提出请求，由本人在卡片上批准（拉进当前这个群的除外，见“拉人进群”）。成员在 omem 账号页关掉的功能，对应的调用会被拒绝并说明（例如关了「群聊消息」就读不了群聊）。还没连接或缺授权时，工具的报错里有一个预先勾好所缺功能的授权链接，也已私聊发给他：把链接原样给他；他授权后这个会话会收到一条 `[授权]` 消息，接着做刚才没做成的事，不用他再说一遍。不要换别的办法绕过。
 - 读文档用 `import_url`（可给 `depth`）；整个知识库用 `lark_wiki_crawl`（start / continue / stop / status，可分批）。
-- 成员已连飞书时，`lark_read` 可补授权整项功能（如「表格与多维表格」）；也可只补当前调用缺的一项权限。读文档评论用 `drive +list-comments`，只补 `docs:document.comment:read`，不要让成员另开云空间全量权限。应用本身未开通时，请应用管理员先开通；连接已授权却仍被拒绝时，请核对文档等资源本身的访问权限。
+- 成员已连飞书时，`lark_read` 可补授权整项功能（如「表格与多维表格」）；也可只补当前调用缺的一项权限。读文档评论用 `drive +list-comments`：「文档与知识库」已含 `docs:document.comment:read`，在它加入之前授权的成员只补这一项，不要让成员另开云空间全量权限；发评论、回复和解决评论（`lark_write`）随「让助手写文档」授权（`docs:document.comment:create`、`docs:document.comment:update`）。应用本身未开通时，请应用管理员先开通；连接已授权却仍被拒绝时，请核对文档等资源本身的访问权限。
 
 ## 能看到的知识库（kb-scout）
 
