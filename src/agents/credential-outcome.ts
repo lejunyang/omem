@@ -5,7 +5,8 @@ import { COMMAND_OUTPUT_LIMIT, now } from "../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
-import { failureHint, rememberExecuted, type OutcomeReason } from "./command-record.ts";
+import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "./command-record.ts";
+import { commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "./command-learning.ts";
 import type { CommandOutcomeCall } from "../../packages/plugin-sdk/credential.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";
@@ -232,6 +233,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output });
+  const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
+  if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
+  // The plugin's code said nothing: an output the agent's reports taught omem before (command-learning.ts), never on exit 0.
+  const learned = verdict || hook ? null : learnedTrouble(app, { ...seen, code: req.code, output: req.output });
   // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
   const refused = !verdict && !hook && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
   const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !refused);
@@ -240,10 +245,15 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     record();
     if (resource) recordAccess(app, method.kind, resource, user, true, runId);
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
+    commandSucceeded(app, seen, (holder) => !["expired", "missing"].includes(credentialHold(app, holder, method.kind).state));
     return {};
   }
-  const result: { reason: OutcomeReason; applyUrl: string | null; why?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why } : classifyFailure(command, req.output, true));
-  if (!verdict) record(result.reason);
+  const result: { reason: OutcomeReason; applyUrl: string | null; why?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why }
+    : learned ? { reason: learned.kind, applyUrl: learned.applyUrl, why: learned.why } : classifyFailure(command, req.output, true));
+  if (!verdict) {
+    record(result.reason);
+    commandFailedElsewhere(app, seen, req.output);
+  }
   if (result.reason === "failed") {
     const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
@@ -275,5 +285,6 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
     notice = (notice ? notice + " " : "") + `这是写操作。可以先让${userName(app, user)}自己申请权限；要请${nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
   }
-  return notice ? { ...result, notice } : result;
+  const said = [learned?.notice, notice].filter(Boolean).join(" ");
+  return said ? { ...result, notice: said } : result;
 }

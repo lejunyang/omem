@@ -2971,6 +2971,26 @@ export const migrations: readonly string[] = [
        join sources s on s.id = substr(r.value, 5, case when instr(r.value, '#') > 0 then instr(r.value, '#') - 5 else length(r.value) end)
        join item_chat_follow f on f.item_id = item_changes.item_id and f.state != 'removed'
          and (s.uri = 'lark:' || f.chat_id or s.uri glob 'lark:' || f.chat_id || '@*'));`,
+  // Learning from the agent's reports about failed commands (agents/command-learning.ts): reports waiting for
+  // proof (a day), the examples proved by what happened next, and the owner's answer on changing a plugin's rules.
+  `create table command_trouble_reports(
+     id text primary key, plugin text not null, program text not null, words text not null default '', kind text not null,
+     pattern text not null, excerpt text not null, apply_prefix text, args_hash text not null, holder text not null,
+     run_id text, why text not null default '', created_at text not null
+   );
+   create index command_trouble_reports_command on command_trouble_reports(plugin, program, args_hash);
+   create table learned_command_troubles(
+     id text primary key, plugin text not null, program text not null, words text not null default '', kind text not null,
+     pattern text not null, excerpt text not null, apply_prefix text, run_id text, evidence text not null default '',
+     created_at text not null, confirmed_at text not null, hits integer not null default 0, last_hit_at text,
+     misses integer not null default 0, disabled integer not null default 0, disabled_at text, disabled_why text,
+     covered_at text, proposal_id text, unique(plugin, program, kind, pattern)
+   );
+   create table command_trouble_proposals(
+     id text primary key, plugin text not null, ask_id text, run_id text, examples text not null, repo text,
+     state text not null, created_at text not null, updated_at text not null
+   );
+   create index command_trouble_proposals_plugin on command_trouble_proposals(plugin, created_at);`,
 ];
 
 export type Db = DatabaseSync;

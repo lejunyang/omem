@@ -13,6 +13,7 @@ const EgressSettings = defineAsyncComponent(() => import("../components/EgressSe
 const CloudToolsSettings = defineAsyncComponent(() => import("../components/CloudToolsSettings.vue"));
 const SandboxSettings = defineAsyncComponent(() => import("../components/SandboxSettings.vue"));
 const CredentialLending = defineAsyncComponent(() => import("../components/CredentialLending.vue"));
+const LearnedTroubles = defineAsyncComponent(() => import("../components/LearnedTroubles.vue"));
 
 /**
  * The settings page: the categories on the left (by what the owner is thinking about), the open one in
@@ -99,7 +100,7 @@ const CARDS: Record<string, Tab> = {
   "agent-accounts": "members", "credential-holds": "members", desktop: "peers", "web-url": "peers", "accept-work": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
   timezone: "schedules",
-  "operation-rules": "security", "rule-packs": "security", sandbox: "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", trail: "security",
+  "operation-rules": "security", "rule-packs": "security", sandbox: "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
 /** Cards that were renamed: the old link lands on the new card. */
 const RENAMED: Record<string, string> = { "network-conditions": "backends", "command-rules": "operation-rules", tiers: "ai-groups" };
@@ -231,6 +232,7 @@ onBeforeUnmount(() => {
             <OperationRulesSettings />
             <SandboxSettings />
             <CredentialLending v-if="config" />
+            <LearnedTroubles />
             <ApprovalSettings v-if="config" :config="config" :save="saveConfig" />
             <EgressSettings />
             <CloudToolsSettings />
