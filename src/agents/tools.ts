@@ -1358,7 +1358,7 @@ function assistantTaskScope(ctx: ToolContext, agent = "assistant") {
  */
 const LEND_DENIED = new Set([
   "lark_write", "lark_invite", "lark_chat_create", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
-  "lark_send", "lark_react", "lark_card", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
+  "lark_send", "lark_react", "lark_card", "request_command_approval", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
   "run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS,
   "stay_quiet", "report_rule_failure", "act_as", ...ROLE_TOOLS,
 ]);
@@ -4387,6 +4387,48 @@ def({
     const allowed = [...new Set((a.allowed ?? []).map((x) => (x === "owner" ? (owner ?? x) : botId(x))))];
     const interactive = JSON.stringify(card).includes('"callback"') || JSON.stringify(card).includes('"form"');
     return larkPost(ctx, a, { card }, { allowed, waitForAction: interactive });
+  },
+});
+
+const approvalCall = z.object({
+  command: z.string().trim().min(1).max(200).describe("程序名，和执行时敲的一样（例如 sample-cli），不带路径"),
+  args: z.array(z.string().max(100_000)).max(10_000).describe("参数，逐个原样列出；执行时必须一字不差（JSON 参数连空格和键的顺序都要一样）"),
+  cwd: z.string().trim().max(4000).optional().describe("执行时所在的目录（pwd）；不写就不限目录。由脚本执行、或唤醒后可能换了目录时不写"),
+});
+
+def({
+  name: "request_command_approval",
+  description:
+    "要执行受命令规则保护、需要审批的命令（写操作）时，先请业务会话里的人批准：宿主按命令规则逐条核对，再在你指定的飞书群或话题里发一张它自己的审批卡片（说明、命令原文、批准 / 拒绝），只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
+    "一件事要执行几条写命令（例如脚本先后改两次状态）时，用 commands 一次列全（最多 5 条，按执行顺序），一张卡片一次批准；之后由你直接执行或由脚本执行都行，每条只放行一次，没列上的命令不算。先用脚本的预演模式打印出它会执行的确切参数，照抄进来。" +
+    "批准或拒绝后宿主会唤醒你。批准人就是这些命令要用的身份时直接执行；批准人是别的成员、他在 omem 里有这类命令的登录时，命令用他的登录执行，不再找本人；他没有登录时，每条命令执行时还要本人再批一次（卡片上会写他已经批准）。" +
+    "不需要审批的命令不上卡片（回执会说），都不需要就不发；规则不允许的会报错。",
+  write: true,
+  schema: z.object({
+    commands: z.array(approvalCall).min(1).max(5).optional().describe("要批准的命令，按执行顺序；只有一条时也可以改用 command / args / cwd"),
+    command: z.string().trim().min(1).max(200).optional().describe("只批一条时：程序名"),
+    args: z.array(z.string().max(100_000)).max(10_000).optional().describe("只批一条时：参数"),
+    cwd: z.string().trim().max(4000).optional().describe("只批一条时：执行目录，不写就不限"),
+    chat_id: z.string().optional().describe("发到哪个群（oc_…）；给了 reply_to 就不用填"),
+    reply_to: z.string().optional().describe("回复在哪条消息下（om_…），通常是这件事的那条消息；话题里的消息配 in_thread=true"),
+    in_thread: z.boolean().optional(),
+    approvers: z.array(z.string().trim().min(1).max(200)).min(1).max(20).describe("谁可以批准：omem 成员的名字、邮箱或 id（例如值班名单）；不是 omem 成员、或没有关联飞书的会报错"),
+    mentions: z.array(z.string().trim().min(1).max(200)).max(20).optional().describe("@ 谁：approvers 里的人（例如本周值班的那位）；不传就 @ 全部审批人"),
+    title: z.string().trim().min(1).max(60).describe("卡片标题，例如“改员工号审核状态”"),
+    summary: z.string().trim().min(1).max(1000).describe("给审批人看的一两句：这件事是什么、这些命令会改什么"),
+    expire_hours: z.number().min(0.1).max(72).optional().describe("卡片多久内有效，默认按规则（不超过规则的期限）"),
+  }),
+  handler: async (ctx, a) => {
+    if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
+    if (!a.chat_id && !a.reply_to) throw new HttpError(400, "要写 reply_to（这件事的那条消息）或 chat_id");
+    if (!!a.commands === !!a.command) throw new HttpError(400, "commands 和 command 二选一：几条命令用 commands，一条可以用 command + args");
+    const calls = a.commands ?? [{ command: a.command!, args: a.args ?? [], cwd: a.cwd }];
+    const chat = await larkGuard(ctx, { chat_id: a.chat_id, reply_to: a.reply_to, in_thread: a.in_thread });
+    if (!chat) throw new HttpError(400, "审批卡片要发在群里或私聊里");
+    const { requestCommandApproval } = await import("./command-gate.ts");
+    return requestCommandApproval(ctx, { calls, chatId: chat,
+      target: a.reply_to ? { replyTo: a.reply_to, inThread: a.in_thread } : { chatId: chat },
+      approvers: a.approvers, mentions: a.mentions, title: a.title, summary: a.summary, expireHours: a.expire_hours });
   },
 });
 
@@ -8991,7 +9033,7 @@ export const LARK_TOOL_IDENTITIES: Readonly<Partial<Record<string, "user" | "bot
   lark_wiki_crawl: "user", import_url: "user",
   lark_message_file: "user", list_lark_chats: "user",
   // Posting uses the bot. Resolving a citation may read a missing Feishu message position.
-  lark_send: "bot-with-user-read", lark_card: "bot-with-user-read",
+  lark_send: "bot-with-user-read", lark_card: "bot-with-user-read", request_command_approval: "bot-with-user-read",
   lark_send_file: "bot-with-user-read", lark_react: "bot",
   lark_chat_history: "bot", meeting_suggest: "bot", lark_chat_create: "bot",
   lark_invite: "owner", reply_to_asker: "owner", update_situation: "owner",

@@ -28,7 +28,7 @@ import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../ite
  */
 
 /** Tools that post where someone reads it. (A meeting's live answers are left alone: holding them back would make them late.) */
-const SENDS = new Set(["notify", "lark_send", "lark_card", "lark_send_file", "reply_to_asker", "mention_result"]);
+const SENDS = new Set(["notify", "lark_send", "lark_card", "request_command_approval", "lark_send_file", "reply_to_asker", "mention_result"]);
 /**
  * The background work this applies to: conversation turns and Agent runs nobody waits on (wake-ups,
  * watched groups, rules, handlings of someone looking for the owner), and the roles that tell the

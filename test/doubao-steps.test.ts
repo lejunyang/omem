@@ -15,7 +15,8 @@ it("on the Doubao CLI, the omem tools it calls through its shell show as the run
     const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
     const call = async (runId: string) => {
       const token = issueToolToken({ runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
-      await fetch(`${base}/api/tools/omem_help`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
+      // Read the answer: an unread body keeps the connection open and server.close() waits on it.
+      await (await fetch(`${base}/api/tools/omem_help`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" })).text();
     };
     const doubao = createRun(app, { kind: "ask", spaceId: "personal", title: "豆包", input: {} });
     shellToolRuns.add(doubao.id);

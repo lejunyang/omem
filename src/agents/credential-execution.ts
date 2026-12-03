@@ -113,7 +113,7 @@ function inRunExecutor(ctx: Caller, holder: string) {
  * holder (no sandbox); undefined: starting it failed.
  */
 async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean,
-  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean }): Promise<Ran | "unavailable" | undefined> {
+  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean; holderApproved?: boolean }): Promise<Ran | "unavailable" | undefined> {
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
@@ -121,8 +121,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     if (!eligible()) throw new Error("出借设置或运行已变化");
     const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
-    // Or the owner approved this very call on his own login (ownerWriteExecution).
-    const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved);
+    // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
+    const approved = rule.action === "approve" && (holder === (ctx.userId ?? OWNER) || owner && !!event?.ownerApproved || !!event?.holderApproved);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
     if (event) {
       const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
@@ -286,6 +286,30 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   if (!ran || ran === "unavailable") return { decision: "deny" as const, message: `无法在${owner}的环境中执行这条命令` };
   if (!ran.aborted) await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
   return { execution: ran.execution, notice: text };
+}
+
+/**
+ * A call someone approved on a card in the business chat (request_command_approval) and that runs on his
+ * own login: the gate has checked the approval, his login and the rules for him (command-gate.ts
+ * usePreRequest). His sharing setting does not matter here: his click on this exact call is his consent
+ * for this one call. Never falls back to another login.
+ */
+export async function approvedExecution(ctx: ToolContext, entry: Entry, args: string[], holder: string, live: () => boolean, runSignal: AbortSignal, cwd = "") {
+  const { app, runId } = ctx, { method, command } = entry, name = nameForOthers(app, holder);
+  if (!runId) return { decision: "deny" as const, message: "这条命令不在运行里，没有执行" };
+  const display = [command.name, ...commandWords(args)].join(" ");
+  const eligible = () => live() && !method.signal.aborted && (holder === OWNER || activeUser(findUser(app, holder))) &&
+    (holder === OWNER ? availableLogin(app, OWNER, method.kind) : usableCredential(app, holder, method.kind));
+  const reason = `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
+  const ran = await runWith({ ...ctx, runId, commandCwd: cwd }, entry, args, holder, eligible, runSignal,
+    { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
+  if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
+  if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
+  if (ran.aborted) return { decision: "allow" as const, execution: ran.execution, notice: reason };
+  const result: { reason?: string; applyUrl?: string | null; notice?: string } =
+    await credentialOutcome(app, holder, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
+  const failed = result.reason && OUTCOME_TEXT[result.reason];
+  return { decision: "allow" as const, execution: ran.execution, notice: reason + (failed ? `；${name}的登录${failed}${result.applyUrl ? "，可前往 " + result.applyUrl : ""}` : "") };
 }
 
 const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" };
