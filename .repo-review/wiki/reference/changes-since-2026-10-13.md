@@ -15,6 +15,12 @@ updated: 2026-12-04
 - 提议：同一插件三个以上没停用、插件代码还认不出、没被提议过的例子 → 一个 ask（`command-trouble-learned`）；插件目录在不是数据目录的 Git 仓库里时同意就 `queueCodeWork`（没有对应空间时建 `plugin-<id>` 仓库空间），否则回答里给例子的文字。
 - 测试：`test/command-learning.test.ts`，`test/command-trouble.test.ts` 加一例。
 
+## 持续跟进的一轮用 stay_quiet 不再报 SQLite 错（2026-12-04）
+
+- **现象**：11-21 到 12-03 有 73 次 `stay_quiet` 失败，报 “Provided value cannot be bound to SQLite parameter 1”，Agent 只好留一句话收尾，或者改报规则失败。
+- **原因**：`noteQuiet`（`src/channels/watch-trial.ts`）把这一轮的消息存成“看过不回”的样例时，持续跟进的会话没有绑群，唤醒消息又是宿主写的（speaker 为“持续跟进”，没有 chatId），群 id 是 undefined，查群名时传给 SQLite 就抛错。
+- **改法**：只把群里真人的消息（带 externalId）算作样例；找不到群就不记。测试：`test/watch-trial.test.ts`。
+
 ## omem 启动的 TraeX、Claude Code 不再用它们自带的记忆（2026-12-04）
 
 - **现象**：TraeX 的 `memories` 默认开着，omem 交给它的运行在本人的 `~/.trae/cli/memories` 攒了几十组任务记忆（含成员个人空间和各个群的事），每轮先查它自己的 `MEMORY.md` 再用 omem 的工具；同一台机器上为不同的人、不同空间跑的运行读同一份。Claude Code 的自动记忆按工作目录各存一份，也不分人。

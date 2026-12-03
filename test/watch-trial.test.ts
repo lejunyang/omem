@@ -8,7 +8,7 @@ import { onLarkReaction } from "../src/channels/lark-feedback.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { contextsOfChat, getContext } from "../src/channels/listen.ts";
-import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, shortenCheckedOnce } from "../src/channels/watch-trial.ts";
+import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../src/channels/watch-trial.ts";
 import { addRunEvent } from "../src/agents/runs.ts";
 import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
@@ -192,5 +192,18 @@ describe("“查了什么” of a case", () => {
     run(app.db, "update reply_samples set checked = ? where id = 'rs_c'", long);
     expect(shortenCheckedOnce(app)).toBe(0);
     app.db.close();
+  });
+});
+
+describe("a quiet turn kept as a case", () => {
+  it("skips the host's own wake in a follow-up with no group, instead of failing stay_quiet", () => {
+    const app = testApp();
+    const at = new Date().toISOString();
+    run(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at) values('c_sit','personal','listen','值班工单',?,?)", at, at);
+    run(app.db, "insert into messages(id,conversation_id,role,text,meta,created_at) values('m_wake','c_sit','user','到点复查',?,?)", JSON.stringify({ speaker: "持续跟进", situation: "sit_1" }), at);
+    const c = { id: "lc_sit", conversationId: "c_sit", chats: [] } as unknown as Parameters<typeof noteQuiet>[1];
+    expect(() => noteQuiet(app, c, "r_1", ["m_wake"], "没有新情况")).not.toThrow();
+    expect(noteQuiet(app, c, "r_1", ["m_wake"], "没有新情况")).toBeNull();
+    expect(one(app.db, "select count(*) n from reply_samples")).toEqual({ n: 0 });
   });
 });
