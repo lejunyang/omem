@@ -632,6 +632,8 @@ export function prepareRun(
   if (!guest) tools.add("wait_answer");
   // A thread that may post into specific Feishu chats (watched groups) gets the bot's voice and notify.
   if (input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
+  // …and, for an agent working there, the host's approval card for a protected command it is about to run.
+  if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
   for (const t of input.denyTools ?? []) tools.delete(t);
   // Tools that need a model configured in settings → AI exist only once it is (generate_image).
   if (tools.has("generate_image") && !categoryStatus(app.config, "image", app.home).ready) tools.delete("generate_image");
