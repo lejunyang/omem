@@ -236,6 +236,9 @@ export function attachmentNote(msg: { messageId: string; type: string | undefine
 /** How long after asking the bot in a group an image or file from the same person still belongs to that request. */
 const FOLLOW_ASK_MS = 2 * 60_000;
 
+/** A message event arriving this long after it was sent is logged (normally it takes a second or two). */
+const LATE_DELIVERY_MS = 60_000;
+
 export function firstDelivery(app: App, messageId: string, channel = "lark-bot") {
   return run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,'',?)", channel, messageId, new Date().toISOString()).changes > 0;
 }
@@ -476,7 +479,13 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     // capture): taken quietly, or the SDK warns for each one (hundreds per meeting).
     ...Object.fromEntries(QUIET_EVENTS.map((e) => [e, () => {}])),
   } as never);
-  const ws = new lark.WSClient({ appId, appSecret, domain: lark.Domain.Feishu, loggerLevel: lark.LoggerLevel.warn });
+  // The SDK logs its reconnects at debug level only: without these lines a gap in delivery leaves no trace.
+  const name = extra ? `飞书机器人 ${ref}` : "飞书机器人";
+  let droppedAt = 0;
+  const ws = new lark.WSClient({ appId, appSecret, domain: lark.Domain.Feishu, loggerLevel: lark.LoggerLevel.warn,
+    onReconnecting: () => { droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
+    onReconnected: () => { console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
+    onError: (e: Error) => console.warn(`[omem] ${name}的长连接出错：${e.message}`) });
   await ws.start({ eventDispatcher: dispatcher });
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
 }
@@ -1273,6 +1282,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // seconds, and a slow handler also holds back the messages sent right after it.
     message: async (data: any) => {
       if (!data?.message?.message_id || !firstDelivery(app, data.message.message_id, delivered)) return {};
+      // Feishu delivering late (a dropped connection, a backlog on its side) shows up only here.
+      const lateMs = Date.now() - Number(data.message.create_time);
+      if (lateMs > LATE_DELIVERY_MS) console.warn(`[omem] 飞书机器人 ${ref} 收到的消息晚了 ${Math.round(lateMs / 1000)} 秒（${data.message.message_id}）`);
       processing = withBot(ref, () => processEvent(data)).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
       return {};
     },
