@@ -31,7 +31,7 @@ import { registerCodeProgress } from "./lark-code-progress.ts";
 import { postNotificationAsk, registerLarkAsks } from "./lark-asks.ts";
 import { showSuggestions } from "../agents/asks.ts";
 import { answerOnCard, sayCard, setTurnCard, startReplyProgress, turnCard } from "./lark-progress.ts";
-import { finishCot } from "./lark-cot.ts";
+import { closeStaleBubbles, finishCot } from "./lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "./lark-agent-cot.ts";
 import { watchWorkProgress } from "./lark-work-progress.ts";
 import { handleCardAction } from "./lark-actions.ts";
@@ -543,6 +543,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     registerLarkAsks(app, () => cfg.ownerOpenId);
     watchAgentBubbles(app);
     watchWorkProgress(app);
+    // Thinking bubbles the previous process left spinning (a restart mid-turn) are ended once.
+    void closeStaleBubbles(app).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`));
   }
 
   const nameOf = larkSenderNames(app, client);

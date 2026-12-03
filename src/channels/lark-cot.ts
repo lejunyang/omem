@@ -2,6 +2,7 @@ import { currentBot } from "../core/bot-context.ts";
 import { larkClientFor } from "./lark-send.ts";
 import type { App } from "../core/app.ts";
 import { setRunOutput } from "../agents/runs.ts";
+import { one, run } from "../core/db.ts";
 
 /**
  * Native "thinking process" bubble for a turn in Feishu, via the `message_cot`
@@ -344,12 +345,20 @@ async function pump(app: App, runId: string, st: State) {
   st.pumping = true;
   try {
     if (st.discard) {
+      // Feishu keeps showing a recalled bubble that was never finished as still working (seen
+      // 2026-12-03): end it first, so what stays visible, if anything, is a finished one.
+      if (st.messageId && st.cotId) {
+        try { await api(st, "complete", "POST", `/open-apis/im/v1/message_cot/complete/${encodeURIComponent(st.cotId)}`, {}, { message_id: st.messageId, reason: "error" }); } catch {}
+      }
       if (st.messageId) await api(st, "recall", "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(st.messageId)}`, undefined);
       st.settled = true;
       cotLog(st, "discarded", { sent: !!st.messageId });
       return;
     }
-    if (!st.cotId) await createBubble(st);
+    if (!st.cotId) {
+      await createBubble(st);
+      rememberOpen(app, runId, st);
+    }
     // Input can change during any awaited batch. Drain it before deciding whether to finish.
     do {
       st.dirty = false;
@@ -392,8 +401,49 @@ async function pump(app: App, runId: string, st: State) {
     cotLog(st, "disabled", { ...error, cooldownMs }, true);
   } finally {
     st.pumping = false;
+    if ((st.settled || st.disabled) && st.cotId) forgetOpen(app, runId);
     if (st.settled || st.disabled) release(runId, st);
     else if (st.dirty) schedule(app, runId, st);
+  }
+}
+
+/**
+ * Bubbles sent and not yet ended, kept in the database: a restart loses the turn's state, and a
+ * bubble nobody finishes spins as “working” in the chat for good. The next start ends them.
+ */
+const OPEN_KEY = "lark_cot_open";
+type OpenBubble = { cotId: string; messageId: string; bot: string; chatId: string };
+function openBubbles(app: App): Record<string, OpenBubble> {
+  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", OPEN_KEY)?.value ?? "{}"); } catch { return {}; }
+}
+function saveOpen(app: App, list: Record<string, OpenBubble>) {
+  try {
+    if (Object.keys(list).length) run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", OPEN_KEY, JSON.stringify(list));
+    else run(app.db, "delete from kv where key = ?", OPEN_KEY);
+  } catch { /* The record only helps a later start; it must not break the bubble. */ }
+}
+function rememberOpen(app: App, runId: string, st: State) {
+  if (!st.cotId || !st.messageId) return;
+  saveOpen(app, { ...openBubbles(app), [runId]: { cotId: st.cotId, messageId: st.messageId, bot: st.bot, chatId: st.chatId } });
+}
+function forgetOpen(app: App, runId: string) {
+  const list = openBubbles(app);
+  if (!(runId in list)) return;
+  delete list[runId];
+  saveOpen(app, list);
+}
+
+/** At start: end the bubbles a previous process left open (marked as interrupted). */
+export async function closeStaleBubbles(app: App) {
+  const list = openBubbles(app);
+  for (const [runId, b] of Object.entries(list)) {
+    if (states.has(runId)) continue;
+    const st = { turnId: runId, cotId: b.cotId, messageId: b.messageId, requestSeq: 0, bot: b.bot } as State;
+    try {
+      await api(st, "complete", "POST", `/open-apis/im/v1/message_cot/complete/${encodeURIComponent(b.cotId)}`, {}, { message_id: b.messageId, reason: "error" });
+      cotLog(st, "closed-stale");
+    } catch { /* Gone or not ours any more: nothing else to do with it. */ }
+    forgetOpen(app, runId);
   }
 }
 

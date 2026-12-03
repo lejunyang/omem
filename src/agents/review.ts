@@ -2,6 +2,7 @@ import { bumpLessonRefs } from "./code-lessons.ts";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { reviewProfileAllowed } from "./models.ts";
+import { excluded } from "./capacity.ts";
 import { allProfiles, defaultReviewTiers, excludedReviewModelsSchema } from "../core/config.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
@@ -181,9 +182,12 @@ export function checkLabel(infos: Map<string, CheckInfo>, name: string) {
 }
 
 export function reviewPickAllowed(app: App, pick: { profile: string; model?: string }) {
-  if (!app.config.review.excludedModels?.length) return true;
   const profile = allProfiles(app.config).find(p => p.id === pick.profile);
-  return !!profile && reviewProfileAllowed({ ...profile, model: pick.model || profile.model }, app.config.review.excludedModels);
+  // A backend the owner turned off (or out of quota) is not picked for a rotation or a second look:
+  // one picked before it went off failed every second look with “model not found” (2026-12-03).
+  if (!profile || excluded(app, { ...profile, model: pick.model || profile.model })) return false;
+  if (!app.config.review.excludedModels?.length) return true;
+  return reviewProfileAllowed({ ...profile, model: pick.model || profile.model }, app.config.review.excludedModels);
 }
 
 /**

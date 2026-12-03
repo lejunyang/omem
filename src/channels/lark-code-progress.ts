@@ -7,7 +7,7 @@ import { getThread } from "../agents/threads.ts";
 import { getRun } from "../agents/runs.ts";
 import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../agents/code-tasks.ts";
 import { findSpace } from "../core/spaces.ts";
-import { localStamp } from "../core/util.ts";
+import { localStamp, truncate, webBase, webLink } from "../core/util.ts";
 import { mark, syncSpan } from "../core/loop-monitor.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../agents/review.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "./lark-send.ts";
@@ -71,17 +71,58 @@ function reviewLines(app: App, runId: string): string {
 
 type RepoCheck = { space: string; diffStat?: string; check: { command: string; code: number; ms?: number } | null };
 
-/** One line per repository: the check's result and the size of the change. Details stay in the run. */
+const seconds = (ms: number) => {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ""}`;
+};
+/** The last line of `git diff --stat` in words: "51 files changed, 810 insertions(+), 908 deletions(-)" → "51 个文件，+810 −908". */
+function sizeText(stat: string | undefined) {
+  const last = stat?.trim().split("\n").pop()?.trim() ?? "";
+  const files = /(\d+) files? changed/.exec(last)?.[1];
+  if (!files) return last;
+  const add = /(\d+) insertions?/.exec(last)?.[1];
+  const del = /(\d+) deletions?/.exec(last)?.[1];
+  return `改了 ${files} 个文件${add ? `，+${add}` : ""}${del ? ` −${del}` : ""}`;
+}
+
+/** One short line per repository: whether its check passed, how long it took, how big the change is. The command and its output stay in the run. */
 function checkLines(app: App, repos: RepoCheck[] | undefined): string {
   if (!repos?.length) return "";
   return repos.map((r) => {
     const name = repos.length > 1 ? `${findSpace(app, r.space)?.name ?? r.space}：` : "";
     const check = !r.check ? "没有配置检查命令"
-      : `检查 \`${r.check.command}\` ${r.check.code === 0 ? "通过" : `未通过（退出码 ${r.check.code}）`}${r.check.ms ? `，${Math.round(r.check.ms / 1000)} 秒` : ""}`;
-    // Last line of `git diff --stat`: "3 files changed, 10 insertions(+), 2 deletions(-)".
-    const size = r.diffStat?.trim().split("\n").pop()?.trim();
-    return `- ${name}${check}${size ? `；${size}` : ""}`;
+      : `检查${r.check.code === 0 ? "通过" : `<font color='red'>没通过</font>（退出码 ${r.check.code}）`}${r.check.ms ? `，用时 ${seconds(r.check.ms)}` : ""}`;
+    const size = sizeText(r.diffStat);
+    return `${repos.length > 1 ? "- " : ""}${name}${check}${size ? ` · ${size}` : ""}`;
   }).join("\n");
+}
+
+const VERDICT_WORD: Record<string, string> = { approved: "通过", "changes-requested": "要求修改", "no-changes": "没有改动", failed: "没有完成" };
+const RUN_WORD: Record<string, string> = { failed: "失败了", cancelled: "已取消", done: "已结束", queued: "排队中", running: "进行中" };
+
+/** What became of the change after the rounds: pushed, applied, given up. Null while it is still open. */
+function landedText(app: App, rootId: string, branchReview: boolean): string | null {
+  const out = getRun(app, rootId).output as { appliedAt?: string; discardedAt?: string; settled?: string; pushed?: { branch?: string; head?: string }[] };
+  if (out.settled === "pushed-outside") return "你在 omem 外推送了这条分支";
+  if (out.discardedAt) return branchReview ? "评审结束，工作区已清理" : "已放弃这次改动";
+  if (!out.appliedAt) return null;
+  const pushed = (out.pushed ?? []).filter((p) => p.branch);
+  return pushed.length ? `已推送到 ${pushed.map((p) => `\`${p.branch}\`${p.head ? `（${p.head.slice(0, 8)}）` : ""}`).join("、")}` : "已应用到本地分支";
+}
+/** A small sql read of the same, for the delivery checkpoint (the root's output can be large). */
+function landedKey(app: App, rootId: string) {
+  return one<{ k: string }>(app.db, "select coalesce(json_extract(output,'$.appliedAt'),'') || coalesce(json_extract(output,'$.discardedAt'),'') || coalesce(json_extract(output,'$.settled'),'') k from runs where id = ?", rootId)?.k ?? "";
+}
+
+/** The card's title: what the work is, not only that it is one. */
+function titleOf(root: ReturnType<typeof getRun>, branchReview: boolean) {
+  const name = root.title.replace(/^(交办第 \d+ 轮[：:]|编码交办[：:])\s*/, "").trim();
+  return truncate(`${branchReview ? "分支评审" : "编码"}${name ? ` · ${name}` : ""}`, 48);
+}
+/** The footer: where the process and the change are on the web, and the delegation's id (also how a lost card is found again). */
+function footerOf(app: App, chain: CodeChain, latestId: string): CardBlock {
+  const link = webBase(app) ? webLink(app, `#/code/${latestId}`) : null;
+  return { note: `${link ? `[在网页看过程和改动](${link}) · ` : ""}交办标识：${chain.askRunId}` };
 }
 
 /** A delegation driven by tasks (docs/v2/coding-loop.md): how far its tasks are and what waits for the owner. */
@@ -118,60 +159,70 @@ function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>,
 
 export function snapshot(app: App, chain: CodeChain) {
   const latest = getRun(app, chain.lastCodeRunId!);
+  const root = getRun(app, chain.rounds[0]);
+  const branchReview = !!root.input.branches;
+  const othersReview = branchReview && !!(root.input.othersWork ?? root.output.othersWork);
+  const title = titleOf(root, branchReview);
+  const landed = landedText(app, root.id, branchReview);
+  const round = branchReview ? "" : ` · 第 ${chain.round} 轮`;
   if (isTaskWork(app, latest.id)) {
     const rootId = workRootOf(app, latest.id);
     const live = ["queued", "running"].includes(latest.status);
     const approved = latest.status === "done" && latest.output.verdict === "approved";
-    const w = workState(app, rootId);
     // The card shows states and titles only, never commits: the stored tasks, read once, without
     // the Git lookups `listTasks` makes to filter commits (that ran a dozen `spawnSync` per card).
     const tasks = recordedTasks(app, rootId);
     const lines = taskLines(tasks);
     const review = reviewLines(app, latest.id);
-    const blocks: CardBlock[] = [
-      { markdown: `第 ${chain.round} 轮 · ${taskStatus(app, rootId, latest, tasks)}\n运行：${latest.id} · 最多自动推进到第 ${w.until} 轮` },
-      ...(lines ? [{ markdown: lines }] : []),
-      ...(review ? [{ markdown: review }] : []),
-      { note: `交办标识：${chain.askRunId}` },
-    ];
+    const status = !live && landed ? landed : taskStatus(app, rootId, latest, tasks);
     const repos = latest.output.repos as RepoCheck[] | undefined;
     const checks = live ? "" : checkLines(app, repos);
-    if (checks) blocks.push({ markdown: checks });
-    return buildCard({ title: "编码交办", color: live ? "wathet" : approved ? "green" : "orange", blocks });
-  }
-  const blocks: CardBlock[] = [{ note: `交办标识：${chain.askRunId}` }];
-  if (chain.rounds.length > 3) blocks.push({ note: `更早 ${chain.rounds.length - 3} 轮评审保存在运行记录中。` });
-  for (const id of chain.rounds.slice(-3)) {
-    const r = getRun(app, id);
-    if (r.output.review) blocks.push({ fold: { title: `第 ${r.input.round ?? 1} 轮独立评审 · ${r.output.verdict ?? ""}`, markdown: String(r.output.review).slice(0, 2000) } });
+    const blocks: CardBlock[] = [
+      { markdown: `**${status}**${round}` },
+      ...(lines ? [{ markdown: lines }] : []),
+      ...(review ? [{ markdown: review }] : []),
+      ...(checks ? [{ markdown: checks }] : []),
+      footerOf(app, chain, latest.id),
+    ];
+    return buildCard({ title, color: live ? "wathet" : approved || landed ? "green" : "orange", blocks });
   }
   // A confirmed plan reviews after the coding run ended: the review is still going on.
   const reviewing = latest.status === "done" && ["queued", "checks", "lead"].includes(String(latest.output.reviewStage ?? ""));
   const terminal = ["done", "failed", "cancelled"].includes(latest.status) && !reviewing;
   const approved = latest.status === "done" && latest.output.verdict === "approved";
   const stop = latest.output.reviewStop as StopReason | null | undefined;
-  const status = reviewing ? "评审中"
+  const status = terminal && landed ? landed
+    : reviewing ? "评审中"
     : latest.output.verdict === "awaiting-design" ? "方案写好了，等确认后编码"
     : latest.output.verdict === "awaiting-plan" ? "编码完成，评审计划等你确认"
+    // Someone else's branch: the review is for its author, nothing waits for the owner.
+    : terminal && othersReview && latest.status === "done" ? approved ? "评审完成：可以合" : "评审完成：意见给作者"
     : terminal && stop && !approved ? `停下来等你决定：${STOP_LABEL[stop]}`
     : terminal
-    ? approved ? latest.output.acceptedByOwner ? "完成，你已接受现在的改动" : "完成，评审通过"
-      : latest.status !== "done" ? `运行${latest.status}，等你处理`
+    ? approved ? latest.output.acceptedByOwner ? "完成，你已接受现在的改动" : branchReview ? "评审完成：可以合" : "完成，评审通过"
+      : latest.status !== "done" ? `运行${RUN_WORD[latest.status] ?? latest.status}，等你处理`
       : latest.output.verdict === "no-changes" ? "未产生改动，等你处理"
-      : `评审要求修改${chain.round >= maxCodeRounds(app, chain) ? "，已到自动推进上限" : ""}，等你处理`
-    : latest.status === "queued" ? quotaWaitText(app, latest) || "已安排下一轮（复用原工作区和编码会话）" : "进行中";
+      : branchReview ? "评审完成：要求修改" : `评审要求修改${chain.round >= maxCodeRounds(app, chain) ? "，已到自动推进上限" : ""}，等你处理`
+    : latest.status === "queued" ? quotaWaitText(app, latest) || (branchReview ? "排队中" : "已安排下一轮（复用原工作区和编码会话）") : branchReview ? "评审中" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
-  blocks.unshift({ markdown: `第 ${chain.round} 轮 · ${status}\n运行：${latest.id}` });
+  const blocks: CardBlock[] = [{ markdown: `**${status}**${round}` }];
   const estimate = getRun(app, chain.rounds[0]).output.reviewEstimate as { tierName: string; reason: string } | undefined;
   const review = reviewLines(app, latest.id);
-  if (review) blocks.splice(1, 0, { markdown: review });
-  else if (estimate && !terminal) blocks.splice(1, 0, { markdown: `评审负责人预估：「${estimate.tierName}」档（${estimate.reason}）` });
-  if (terminal && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: String(latest.output.coderSummary).slice(0, 2000) } });
+  if (review) blocks.push({ markdown: review });
+  else if (estimate && !terminal) blocks.push({ markdown: `评审负责人预估：「${estimate.tierName}」档（${estimate.reason}）` });
   // Runs from before multi-repository delegation only have `check`.
   const repos = (latest.output.repos as RepoCheck[] | undefined) ?? (latest.output.check ? [{ space: "", check: latest.output.check as RepoCheck["check"] }] : undefined);
   const checks = terminal ? checkLines(app, repos) : "";
   if (checks) blocks.push({ markdown: checks });
-  return buildCard({ title: "编码交办", color: terminal ? approved ? "green" : "orange" : "wathet", blocks });
+  for (const id of chain.rounds.slice(-3)) {
+    const r = getRun(app, id);
+    const verdict = String(r.output.verdict ?? "");
+    if (r.output.review) blocks.push({ fold: { title: `${branchReview ? "评审意见" : `第 ${r.input.round ?? 1} 轮评审意见`}${verdict ? ` · ${VERDICT_WORD[verdict] ?? verdict}` : ""}`, markdown: String(r.output.review).slice(0, 2000) } });
+  }
+  if (chain.rounds.length > 3) blocks.push({ note: `更早 ${chain.rounds.length - 3} 轮评审保存在运行记录中。` });
+  if (terminal && !branchReview && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: String(latest.output.coderSummary).slice(0, 2000) } });
+  blocks.push(footerOf(app, chain, latest.id));
+  return buildCard({ title, color: terminal ? approved || landed ? "green" : "orange" : "wathet", blocks });
 }
 
 async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
@@ -190,9 +241,10 @@ async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
 
 /** A review after the coding run (confirmed plan) keeps the card live until it has a verdict. */
 const REVIEWING = ["queued", "checks", "lead", "verify", "plan"];
-function checkpointOf(id: string, status: string, verdict: unknown, stage: unknown) {
+function checkpointOf(id: string, status: string, verdict: unknown, stage: unknown, landed = "") {
   const reviewing = REVIEWING.includes(String(stage ?? ""));
-  return `${id}:${["done", "failed", "cancelled"].includes(status) && !reviewing ? `${status}:${verdict ?? ""}` : "active"}`;
+  // `landed`: pushed, applied or given up after the last round; the card says so (it kept “等你确认推送” after a push).
+  return `${id}:${["done", "failed", "cancelled"].includes(status) && !reviewing ? `${status}:${verdict ?? ""}${landed ? `:${landed}` : ""}` : "active"}`;
 }
 /**
  * The latest round's state without loading it: a coding run's output holds its reviews and can be a
@@ -221,7 +273,7 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
   const larkKey = chain.larkKey;
   let d = deliveryAt(app, askId);
   const latest = latestHead(app, chain.lastCodeRunId!);
-  const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage);
+  const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage, landedKey(app, chain.rounds[0]));
   if (d.checkpoint !== checkpoint) d = { ...d, checkpoint, attempts: 0, nextAttemptAt: undefined };
   // Whether to send at all comes before the card: building it reads the run, tasks and reviews.
   if (d.attempts >= MAX_ATTEMPTS || (d.nextAttemptAt ?? 0) > Date.now() || (d.leaseUntil ?? 0) > Date.now()) return "held";
@@ -359,14 +411,15 @@ export async function retryCodeProgress(app: App, askId: string) {
  */
 type ChainRow = {
   id: string; chain: string; progress: string | null; last: string | null; status: string | null; verdict: string | null; stage: string | null;
-  result: string | null; handed: number | null; stopped: number | null; size: number | null; root_size: number | null; tasks: string | null;
+  result: string | null; handed: number | null; stopped: number | null; size: number | null; root_size: number | null; tasks: string | null; landed: string | null;
 };
 const ROWS = `select a.id, json_extract(a.output,'$.codeChain') chain, json_extract(a.output,'$.codeProgress') progress,
   l.id last, l.status, json_extract(l.output,'$.verdict') verdict, json_extract(l.output,'$.reviewStage') stage,
   json_extract(l.output,'$.codeResultMessageId') result, json_extract(l.output,'$.codeResultHandedOff') handed,
   json_extract(l.output,'$.stoppedByOwner') stopped, length(l.output) size,
   (select length(output) from runs w where w.id = coalesce(json_extract(l.input,'$.continueFrom'), l.id)) root_size,
-  (select group_concat(seq || ':' || state || ':' || attempts, ',') from code_tasks where work_id = coalesce(json_extract(l.input,'$.continueFrom'), l.id)) tasks
+  (select group_concat(seq || ':' || state || ':' || attempts, ',') from code_tasks where work_id = coalesce(json_extract(l.input,'$.continueFrom'), l.id)) tasks,
+  (select coalesce(json_extract(output,'$.appliedAt'),'') || coalesce(json_extract(output,'$.discardedAt'),'') || coalesce(json_extract(output,'$.settled'),'') from runs w where w.id = json_extract(a.output,'$.codeChain.rounds[0]')) landed
   from runs a left join runs l on l.id = json_extract(a.output,'$.codeChain.lastCodeRunId')
   where a.kind='ask' and json_extract(a.output,'$.codeChain.askRunId')=a.id`;
 const TERMINAL = ["done", "failed", "cancelled"];
@@ -418,7 +471,7 @@ export function registerCodeProgress(app: App) {
       if (initial) console.warn(`[omem] 编码进度链恢复失败 ${row.id}：最近一轮的运行不存在`);
       return false;
     }
-    const key = JSON.stringify([row.last, row.status, row.verdict, row.stage, row.result, row.handed, row.stopped, row.size, row.root_size, row.tasks,
+    const key = JSON.stringify([row.last, row.status, row.verdict, row.stage, row.result, row.handed, row.stopped, row.size, row.root_size, row.tasks, row.landed,
       chain.larkKey, chain.larkMessageId, chain.awaitingUser, chain.waitReason, row.progress]);
     let st = seen.get(row.id);
     if (!st || st.key !== key) seen.set(row.id, st = { key, quiet: false, settleTries: 0, settleAt: 0 });
@@ -444,7 +497,7 @@ export function registerCodeProgress(app: App) {
     }
     if (!chain.larkKey) return again;
     const running = ["queued", "running"].includes(row.status);
-    const checkpoint = checkpointOf(row.last!, row.status, row.verdict, row.stage);
+    const checkpoint = checkpointOf(row.last!, row.status, row.verdict, row.stage, row.landed ?? "");
     if (d.checkpoint === checkpoint) {
       // Delivered for good, or out of attempts (until the state changes or the owner says retry).
       if ((d.status === "sent" && !checkpoint.endsWith(":active")) || d.attempts >= MAX_ATTEMPTS) return again || running;

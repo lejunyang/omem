@@ -731,6 +731,13 @@ new AgentSideConnection(
             if (byDesign) await call("plan_tasks", { tasks: [{ title: "不存在的决定", decision: "D9" }] });
             const made = await call("plan_tasks", { tasks: [{ title: "退款只算未发货的行", done_when: "已发货的行不计入退款", ...(byDesign ? { decision: "D1" } : {}) }, { title: "补退款测试", done_when: "有覆盖已发货行的测试" }], rounds: 6 });
             seqs = [...String((made.content as { text: string }[])[0].text).matchAll(/T(\d+) /g)].map((m) => Number(m[1]));
+          } else if (prompt.includes("还没做完（没有 finish_task）")) {
+            // A helper told to go on after it stopped with its items open.
+            seqs = [...(prompt.split("还没做完")[0].matchAll(/T(\d+)/g))].map((m) => Number(m[1]));
+          } else if (process.env.FAKE_HELPER_ASKS && prompt.includes("# 你是编码助手")) {
+            // FAKE_HELPER_ASKS: a helper that plans and asks whether to go ahead, then ends its turn.
+            await say("规划已完成：先改运费，再补说明。是否按这个规划执行？");
+            return { stopReason: "end_turn" as const };
           } else seqs = [...prompt.matchAll(/^### T(\d+) /gm)].map((m) => Number(m[1]));
           // FAKE_ONE_PER_TURN: like a coder that does one task and ends its turn.
           if (process.env.FAKE_ONE_PER_TURN) seqs = seqs.slice(0, 1);

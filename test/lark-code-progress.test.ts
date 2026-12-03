@@ -268,7 +268,7 @@ it("shows a cancelled run as awaiting handling even if its review was already ap
   dispose = registerCodeProgress(app);
   await flushCodeProgress(app, ask.id);
   const card = reply.mock.calls[0][0].data.content;
-  expect(card).toContain("运行cancelled，等你处理");
+  expect(card).toContain("运行已取消，等你处理");
   expect(card).not.toContain("完成，评审通过");
   expect(getRun(app, ask.id).output.codeChain).toMatchObject({ awaitingUser: true, waitReason: "failed" });
   const message = app.db.prepare("select text from messages where run_id=?").get(code.id) as { text: string };
@@ -286,4 +286,37 @@ it("the card shows the state only; the coder's process stays out of it (that is 
   const card = JSON.stringify(reply.mock.calls.at(-1)![0]);
   expect(card).toContain("进行中");
   for (const t of ["已在工作区开始编码", "模型输出片段", "运行 pnpm test"]) expect(card).not.toContain(t);
+});
+
+it("a pushed delegation's card says so, and the check is one short line", async () => {
+  const { ask, code } = fixture();
+  setRunOutput(app, code.id, { verdict: "approved", review: "结论：通过", repos: [{ space: "personal", diffStat: " a.ts | 2 +-\n 51 files changed, 810 insertions(+), 908 deletions(-)", check: { command: "node .tools/pnpm --dir packages/very-long-name run build && pnpm test:ui", code: 0, ms: 393_000 } }] });
+  run(app.db, "update runs set status='done' where id=?", code.id);
+  await flushCodeProgress(app, ask.id);
+  const card = reply.mock.calls.at(-1)![0].data.content;
+  expect(card).toContain("编码 · 实现");
+  expect(card).toContain("检查通过，用时 6 分 33 秒 · 改了 51 个文件，+810 −908");
+  expect(card).not.toContain("test:ui");
+  expect(card).toContain(`交办标识：${ask.id}`);
+  // Pushed afterwards (apply_code_run): the card follows, it no longer waits for a push.
+  setRunOutput(app, code.id, { appliedAt: new Date().toISOString(), pushed: [{ space: "personal", branch: "feat/refund", head: "98fdaaec29ac32ad" }] });
+  await flushCodeProgress(app, ask.id);
+  const after = patch.mock.calls.at(-1)![0].data.content;
+  expect(after).toContain("已推送到 `feat/refund`（98fdaaec）");
+});
+
+it("a review of someone else's branch is titled as a review and leaves no decision to the owner", async () => {
+  const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_example", userId: "owner" });
+  updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: "om_original" } });
+  const ask = createRun(app, { kind: "ask", title: "评审", input: { conversationId: t.id } });
+  const code = createRun(app, { kind: "code", title: "只读评审：退款改造", parentId: ask.id, input: { task: "评审", round: 1, branches: { personal: { branch: "feat/refund" } }, othersWork: true } });
+  codeChainFor(app, getRun(app, code.id));
+  setRunOutput(app, code.id, { verdict: "changes-requested", review: "两处要改", reviewStop: "disagreement", coderSummary: "无" });
+  run(app.db, "update runs set status='done' where id=?", code.id);
+  await flushCodeProgress(app, ask.id);
+  const card = reply.mock.calls.at(-1)![0].data.content;
+  expect(card).toContain("分支评审 · 只读评审：退款改造");
+  expect(card).toContain("评审完成：意见给作者");
+  expect(card).toContain("评审意见 · 要求修改");
+  for (const s of ["编码交办", "编码说明", "停下来等你决定", "changes-requested"]) expect(card).not.toContain(s);
 });
