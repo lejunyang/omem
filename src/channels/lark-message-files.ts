@@ -6,7 +6,6 @@ import { captureSpace } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { HttpError, json } from "../core/util.ts";
-import { personalSpaceId } from "../core/users.ts";
 import { importFile } from "../sources/import.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
 import { messageResourceFile, type ResourceRef } from "./lark-messages.ts";
@@ -20,35 +19,40 @@ import { resourceKeys } from "./lark-resource-keys.ts";
  * the person's lark-cli, the bot for chats it is in) and imported into the chat's space. Video and
  * audio are kept as files only: omem neither transcribes them nor takes frames.
  *
- * `may`: the caller's read scope — the chat's space, or a chat the run itself is in.
+ * `may`: the caller's read scope — the chat's space, a chat the run itself is in, or a chat Feishu says
+ * the caller is in (`reader`, auth/chat-readers.ts). The file goes into the chat's space, where its
+ * messages are: completing the chat's capture, not the caller writing there, and those who read the
+ * chat read its attachments the same way. Only a read-only run (`writable` empty) gets what is saved already.
  */
 export type MessageFile = { key: string; name: string; chatId: string; sourceId?: string; path?: string; media?: boolean; unreadable?: string };
 
 const MEDIA = /\.(mp4|mov|avi|webm|mkv|m4v|mp3|wav|ogg|opus|m4a|aac|flac|amr)$/i;
 
-export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean; chat(id: string): boolean; writable?: string[] | null; archivedSpace?: string; user?: string }): Promise<MessageFile> {
-  const row = one<{ chat_id: string; content: string; raw_content: string | null; msg_type: string; resources: string; source_id: string | null }>(
+export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean; chat(id: string): boolean; reader?(chatId: string, createMs: number | null): boolean; writable?: string[] | null; archivedSpace?: string; user?: string }): Promise<MessageFile> {
+  const row = one<{ chat_id: string; content: string; raw_content: string | null; msg_type: string; resources: string; source_id: string | null; create_ms: number | null }>(
     app.db,
-    "select chat_id, content, raw_content, msg_type, resources, source_id from lark_messages where message_id = ?",
+    "select chat_id, content, raw_content, msg_type, resources, source_id, create_ms from lark_messages where message_id = ?",
     messageId,
   );
   let chatId = row?.chat_id;
   let content = row?.content ?? "";
   let type = row?.msg_type ?? "";
+  let createMs = row?.create_ms ?? null;
   if (!row) {
     // Not captured: Feishu says which chat it is in (a read).
     const v = await larkCli(["im", "+messages-mget", "--message-ids", messageId, "--as", "user", "--format", "json"]).catch((error) => {
       if (larkActing()?.ruleId) throw error;
       return null;
     });
-    const m = ((v?.data?.messages ?? v?.data?.items ?? []) as { chat_id?: string; content?: unknown; msg_type?: string; message_type?: string }[])[0];
+    const m = ((v?.data?.messages ?? v?.data?.items ?? []) as { chat_id?: string; content?: unknown; msg_type?: string; message_type?: string; create_time?: string }[])[0];
     if (!m?.chat_id) throw new HttpError(404, `读不到消息 ${messageId}：omem 没有采集到它，当前飞书身份也读不到`);
     chatId = m.chat_id;
     content = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
     type = m.msg_type ?? m.message_type ?? "";
+    createMs = Number(m.create_time) || null;
   }
   const spaceId = may.archivedSpace ?? (row?.source_id ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id)?.space_id : undefined) ?? captureSpace(app, chatId!);
-  if (!may.space(spaceId) && !may.chat(chatId!)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
+  if (!may.space(spaceId) && !may.chat(chatId!) && !may.reader?.(chatId!, createMs)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
 
   const refs = json<Record<string, ResourceRef>>(row?.resources, {});
   const keys = key ? [key] : [...new Set([...Object.keys(refs).filter((k) => !refs[k].optional), ...resourceKeys(content, row?.raw_content, type).required])];
@@ -59,16 +63,7 @@ export async function messageFile(app: App, messageId: string, key: string | und
   const name = ref?.name ?? new RegExp(`key="${k}"[^>]*name="([^"]+)"`).exec(content)?.[1] ?? k;
   if (ref?.sourceId && one(app.db, "select 1 from sources where id = ? and deleted_at is null", ref.sourceId)) return { key: k, name, chatId: chatId!, sourceId: ref.sourceId };
 
-  // The chat may be kept where this run cannot write: a member asking the bot in a group whose capture
-  // space is the owner's, or another member's personal space. A run that is in the chat itself keeps its
-  // own copy where it may write, its user's personal space first; the chat's record is left alone.
-  let target = spaceId;
-  if (may.writable && !may.writable.includes(spaceId)) {
-    const own = may.user ? personalSpaceId(may.user) : undefined;
-    const fallback = may.chat(chatId!) ? (own && may.writable.includes(own) ? own : may.writable[0]) : undefined;
-    if (!fallback) throw new HttpError(403, "附件尚未存为原件，本次运行不能在消息所在空间保存附件");
-    target = fallback;
-  }
+  if (may.writable && !may.writable.length) throw new HttpError(403, "附件尚未存为原件，本次运行只读，不能保存附件");
   const file = (ref?.file && storedPath(app, ref.file) ? ref.file : null) ?? (await messageResourceFile(app, messageId, k));
   const path = file ? storedPath(app, file) : null;
   if (!file || !path) throw new HttpError(404, "下载不到这个附件");
@@ -82,7 +77,7 @@ export async function messageFile(app: App, messageId: string, key: string | und
     // An image known only by its key (`img_v3_…`) has no extension: the stored copy's tells the importer it is an image.
     const named = join(dir, name.replace(/[\\/:*?"<>|]/g, "_") + (extname(name) ? "" : extname(file)));
     copyFileSync(path, named);
-    imported = await importFile(app, target, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
+    imported = await importFile(app, spaceId, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
   } catch (e) {
     // No converter for this format on this machine: the file itself is still there.
     unreadable = (e as Error).message;
@@ -90,10 +85,9 @@ export async function messageFile(app: App, messageId: string, key: string | und
     rmSync(dir, { recursive: true, force: true });
   }
   if (row) {
-    // A copy kept outside the chat's space records only the downloaded file: others in the chat need not read that space.
     const now = json<Record<string, ResourceRef>>(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId)?.resources, {});
     const base = { ...(now[k] ?? { type: k.startsWith("img_") ? "image" : "file" }), file, name };
-    now[k] = imported && target === spaceId ? { ...base, sourceId: imported.id, parse: { status: "done" } } : base;
+    now[k] = imported ? { ...base, sourceId: imported.id, parse: { status: "done" } } : base;
     run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(now), messageId);
   }
   if (!imported) return { key: k, name, chatId: chatId!, path, ...(unreadable ? { unreadable } : {}) };

@@ -126,36 +126,48 @@ it("an image known only by its key becomes an image source, copied where the run
   }
 });
 
-it("a member asking in a chat kept where they cannot write gets their own copy in their personal space", async () => {
-  const { app, ctx, downloads } = setup();
+it("a member's turn saves a chat's attachment where the chat is filed, and those in the chat read it there", async () => {
+  const { app, ctx } = setup();
   try {
-    const { createUser } = await import("../src/core/users.ts");
+    const { createUser, linkIdentity } = await import("../src/core/users.ts");
+    const { forgetReaders, readerAccess } = await import("../src/auth/chat-readers.ts");
     const { keepOriginal } = await import("../src/sources/import.ts");
-    const member = createUser(app, { id: "xiaowang", name: "小王" });
-    const own = `personal-${member.id}`;
-    // The member has no Feishu login here; the file is already kept (the bot fetches it in a chat it is in).
+    for (const [id, name, openId] of [["xiaowang", "小王", "ou_wang"], ["xiaolin", "小林", "ou_lin"], ["xiaozhou", "小周", "ou_zhou"]]) {
+      createUser(app, { id, name });
+      linkIdentity(app, id, "lark", openId);
+    }
+    // Feishu lists 小王 and 小林 in the group; 小林's history there starts after the message.
+    app.db.prepare("insert into lark_chat_members(chat_id, user_id, since_ms, listed_at) values('oc_proj', 'xiaowang', null, ?1), ('oc_proj', 'xiaolin', ?2, ?1)").run(new Date().toISOString(), Date.now());
+    app.db.prepare("insert into lark_chat_member_sync(chat_id, checked_at, ok) values('oc_proj', ?, 1)").run(new Date().toISOString());
+    // The members have no Feishu login here; the file is kept already (the bot fetches it in a chat it is in).
     const local = join(app.home, "明细.txt");
     writeFileSync(local, files.om_txt[2]);
     app.db.prepare("update lark_messages set resources = ? where message_id = 'om_txt'").run(JSON.stringify({ file_txt: { type: "file", name: "明细.txt", file: keepOriginal(app, local) } }));
-    // Not in the chat: still refused.
-    const outside = await callTool({ ...ctx([own]), userId: member.id, writable: [own] }, "lark_message_file", { message_id: "om_txt" });
-    expect(outside.isError).toBe(true);
-    // In the chat: the copy goes to the member's personal space, the chat's record keeps only the file.
-    const asker = { ...ctx([own]), userId: member.id, writable: [own], larkChats: ["oc_proj"] };
-    const r = await callTool(asker, "lark_message_file", { message_id: "om_txt" });
+    const as = (user: string, chats: string[] = []) => ({ ...ctx([`personal-${user}`]), userId: user, writable: [`personal-${user}`], larkChats: chats });
+
+    // Not in the group: refused. In it by Feishu's list (asking elsewhere): saved in the group's space, not theirs.
+    expect((await callTool(as("xiaozhou"), "lark_message_file", { message_id: "om_txt" })).isError).toBe(true);
+    const r = await callTool(as("xiaowang"), "lark_message_file", { message_id: "om_txt" });
     expect(r.isError, r.text).toBe(false);
     const id = /src:(s\w+)/.exec(r.text)![1];
-    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)!.space_id).toBe(own);
-    const refs = JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_txt'")!.resources);
-    expect(refs.file_txt.sourceId).toBeUndefined();
-    expect(refs.file_txt.file).toBeTruthy();
-    // Asked again: the same copy; the owner later saves it in the chat's space from the kept file.
-    const again = await callTool(asker, "lark_message_file", { message_id: "om_txt" });
-    expect(again.text).toContain(`src:${id}`);
-    const mine = await callTool(ctx(["proj"]), "lark_message_file", { message_id: "om_txt" });
-    const ownerId = /src:(s\w+)/.exec(mine.text)![1];
-    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", ownerId)!.space_id).toBe("proj");
-    expect(downloads).toEqual([]);
+    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)!.space_id).toBe("proj");
+    expect(JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_txt'")!.resources).file_txt.sourceId).toBe(id);
+    expect((await callTool(as("xiaowang"), "read_source", { source: id })).text).toContain("测试活动");
+
+    // The same original for the next one; a turn in the chat reads it even before Feishu's list has them.
+    forgetReaders(app);
+    expect(readerAccess(app, "xiaowang", id)).toEqual({ kind: "chat", lines: null });
+    expect(readerAccess(app, "xiaolin", id)).toBeNull();
+    expect(readerAccess(app, "xiaozhou", id)).toBeNull();
+    const inChat = await callTool(as("xiaozhou", ["oc_proj"]), "lark_message_file", { message_id: "om_txt" });
+    expect(inChat.text).toContain(`src:${id}`);
+    // Restricted by the owner: no longer read this way.
+    app.db.prepare("update sources set visibility = 'restricted' where id = ?").run(id);
+    forgetReaders(app);
+    expect(readerAccess(app, "xiaowang", id)).toBeNull();
+    expect((await callTool(as("xiaozhou", ["oc_proj"]), "lark_message_file", { message_id: "om_txt" })).isError).toBe(true);
+    // A read-only run gets only what is saved already.
+    expect((await callTool({ ...as("xiaowang"), writable: [] }, "lark_message_file", { message_id: "om_csv" })).text).toContain("只读");
   } finally {
     app.db.close();
   }
