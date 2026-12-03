@@ -150,12 +150,15 @@ describe("doubao cli", () => {
     mkdirSync(login, { recursive: true });
     writeFileSync(join(login, "db_storage.json"), JSON.stringify({ version: 1, values: {
       "acp:session:aaaa-1": JSON.stringify({ id: "aaaa-1", cwd: dir, conversationId: "77" }),
+      // What CLI 2.38.2 actually writes: the record's JSON text, encoded again.
+      "acp:session:bbbb-2": JSON.stringify(JSON.stringify({ id: "bbbb-2", cwd: dir, conversationId: "78" })),
       "acp:session:bad": JSON.stringify({ id: "bad", conversationId: "x; rm" }),
     } }));
     vi.stubEnv("FAKE_DELETE_LOG", log);
     vi.stubEnv("XDG_DATA_HOME", join(dir, "data"));
     try {
       expect(localConversationOf(fake, "aaaa-1")).toBe("77");
+      expect(localConversationOf(fake, "bbbb-2")).toBe("78");
       expect(localConversationOf(fake, "bad")).toBeNull();
       expect(localConversationOf(fake, "missing")).toBeNull();
       expect(localConversationOf(fake, "aaaa-1", join(dir, "nobody"))).toBeNull();
