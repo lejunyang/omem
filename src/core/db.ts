@@ -2954,6 +2954,23 @@ export const migrations: readonly string[] = [
      before text not null, after text not null, undone_at text
    );
    create index work_record_changes_source on work_record_changes(source_id);`,
+  // The host's own search for chats (removed 2026-12-02) kept a row for every chat it had looked at, in the
+  // same state as a chat the item follows, and wrote "开始跟进会话" on the timeline for the ones it linked.
+  // Rows for a chat that is not among the item's materials go, and so do those lines once their chat is
+  // no longer on the item (the owner took it out, or it was never more than looked at).
+  `delete from item_chat_follow where state = 'active'
+     and not exists (select 1 from item_materials m join sources s on s.id = m.ref and s.kind = 'chat'
+       where m.item_id = item_chat_follow.item_id and m.kind = 'source'
+         and (s.uri = 'lark:' || item_chat_follow.chat_id or s.uri glob 'lark:' || item_chat_follow.chat_id || '@*'))
+     and not exists (select 1 from item_materials m join conversations c on c.id = m.ref
+       where m.item_id = item_chat_follow.item_id and m.kind = 'conversation'
+         and (c.external_id = item_chat_follow.chat_id or c.external_id glob item_chat_follow.chat_id || '#*'));
+   delete from item_changes where origin = 'context' and json_array_length(refs) > 0
+     and (summary like '开始跟进会话「%' or summary like '重新跟进会话「%')
+     and not exists (select 1 from json_each(item_changes.refs) r
+       join sources s on s.id = substr(r.value, 5, case when instr(r.value, '#') > 0 then instr(r.value, '#') - 5 else length(r.value) end)
+       join item_chat_follow f on f.item_id = item_changes.item_id and f.state != 'removed'
+         and (s.uri = 'lark:' || f.chat_id or s.uri glob 'lark:' || f.chat_id || '@*'));`,
 ];
 
 export type Db = DatabaseSync;
