@@ -169,8 +169,12 @@ describe("preview of a delegation's workspace", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-ports-"));
     writeFileSync(join(dir, "server.mjs"), `import { createServer } from "node:net"; const s = createServer(() => {}); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`);
     writeFileSync(join(dir, "launch.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, ["server.mjs"], { stdio: "inherit" });`);
-    const root = spawn(process.execPath, ["launch.mjs"], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] });
-    closers.push(() => void spawn(process.platform === "win32" ? "taskkill" : "kill", process.platform === "win32" ? ["/pid", String(root.pid), "/T", "/F"] : [String(root.pid)]));
+    // Its own process group: stopping only the launcher would leave the server it started running.
+    const root = spawn(process.execPath, ["launch.mjs"], { cwd: dir, stdio: ["ignore", "pipe", "inherit"], detached: process.platform !== "win32" });
+    closers.push(() => {
+      if (process.platform === "win32") return void spawn("taskkill", ["/pid", String(root.pid), "/T", "/F"]);
+      try { process.kill(-root.pid!, "SIGKILL"); } catch { /* already gone */ }
+    });
     const port = Number(await new Promise<string>((ok) => root.stdout!.once("data", (d) => ok(String(d).trim()))));
     const scan = await until(async () => {
       const s = await scanPorts(root.pid!);

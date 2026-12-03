@@ -60,6 +60,19 @@ export function chatFollowChoices(app: App, itemId: string) {
   return { added: new Set(ctx?.added), dropped: new Set(ctx?.dropped) };
 }
 
+/**
+ * The host's "开始跟进会话「…」" lines on the item's timeline for this chat (flows/follow-places.ts writes
+ * one when it links a chat): the chat was taken out of the item, so they go with it. The item's event
+ * log keeps both the linking and the removal.
+ */
+export function dropFollowLines(app: App, itemId: string, chat: string) {
+  run(app.db, `delete from item_changes where item_id = ? and origin = 'context'
+      and (summary like '开始跟进会话「%' or summary like '重新跟进会话「%')
+      and exists (select 1 from json_each(item_changes.refs) r join sources s
+        on s.id = substr(r.value, 5, case when instr(r.value, '#') > 0 then instr(r.value, '#') - 5 else length(r.value) end)
+        where s.uri = ? or s.uri glob ?)`, itemId, `lark:${chat}`, `lark:${chat}@*`);
+}
+
 export function setMaterialChatFollow(app: App, itemId: string, chat: string, state: "active" | "removed") {
   run(app.db, `insert into item_chat_follow(item_id,chat_id,state,updated_at) values(?,?,?,?)
     on conflict(item_id,chat_id) do update set state=excluded.state,updated_at=excluded.updated_at,
