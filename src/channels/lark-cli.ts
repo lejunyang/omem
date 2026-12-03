@@ -203,6 +203,14 @@ function noticeLoginGone(value: any) {
 export function onOwnerLoginMissing(f: (() => string) | null) {
   ownerLoginMissing = f;
 }
+/**
+ * The owner's lark-cli login is gone by what something else saw (an agent's own lark-cli call, reported
+ * through report_command_trouble): ask again exactly as a call of omem's that finds no login does. What
+ * was done, for the agent; undefined when nothing asks (no Feishu set up).
+ */
+export function ownerLoginGone(): string | undefined {
+  return ownerLoginMissing?.();
+}
 
 /** lark-cli said which scopes the call needs (any one of `scopes`). */
 export class LarkScopeError extends Error {

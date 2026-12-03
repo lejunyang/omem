@@ -83,6 +83,10 @@ if (process.env.REQUESTER_ONLY) {
     // A refusal the plugin did not declare, in the shape many tools print.
     console.log(JSON.stringify({status:"error",data:null,error:{message:"Sample API error: Permission Denied",code:-1}})); process.exit(1);
   }
+  if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-plain"))) {
+    // Plain text no JSON pattern can read: only the plugin's own code (outcome) recognizes it.
+    console.error("你没有项目 sample 的访问权限，申请：https://example.test/apply-plain"); process.exit(1);
+  }
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-url"))) {
     console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"})); process.exit(7);
   }
@@ -779,6 +783,27 @@ it.skipIf(!linuxSandbox)("插件没声明的拒绝（报错 JSON 的 message 写
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
   expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+  expect(result.notice).toContain("没有这个资源的权限");
+});
+
+it.skipIf(!linuxSandbox)("插件的 outcome 认出纯文字的没权限：和声明认出的一样，成员的只读命令用本人的登录兜底，记下申请链接", async () => {
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), check, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], resource: [{ key: "project:{option.project}", match: {} }],
+      outcome: (call) => { const m = /没有项目 \S+ 的访问权限，申请：(\S+)/.exec(call.output); return m ? { reason: "denied", applyUrl: m[1] } : null; } }] },
+  }, () => ({}), app);
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+  const home = accountHome(app, "reader");
+  mkdirSync(join(home, ".sample"), { recursive: true });
+  writeFileSync(join(home, ".sample", "fixture-denied-plain"), "");
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  verify.mockResolvedValueOnce({ allowed: true, verifiedRead: true });
+  const result = await gate();
+  expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+  expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
+  expect(knownAccess(app, kind, resource, "reader")).toMatchObject({ allowed: 0, apply_url: "https://example.test/apply-plain" });
   expect(result.notice).toContain("没有这个资源的权限");
 });
 

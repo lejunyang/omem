@@ -2,8 +2,16 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-03
+updated: 2026-12-04
 ---
+
+## 命令失败的原因：扩到所有经 omem 运行的命令，凭据插件可以用代码判断（2026-12-04）
+
+- `report_command_trouble` 的 `kind` 增加 `sandbox`（`target` 写路径 / 网络地址 / 程序，路径带 `access`）和 `missing_tool`；`[omem]` 提示改成通用的一行，每轮每个程序一次（`command-record.ts` 的 `failureHint`）。
+- 执行记录移到 `src/agents/command-record.ts`，多记 cwd、是否在沙箱、归哪个插件；不归凭据插件、被垫片接管的命令失败时由垫片 `POST /api/command-gate/failed` 上报（门控决定里的 `watch`，只在这一轮有这个工具时接管输出）。omem 没看到的执行，报登录或权限问题时回答“omem 没看到这条命令的执行”。
+- 分流在 `src/agents/command-trouble.ts`：凭据命令照旧（`credential-report.ts`）；本人的 lark-cli 走 `ownerLoginGone()` 重发授权；其他登录、权限问题记成运行问题（`run-trouble.ts` 新增 `login` / `denied` / `missing-tool`）；沙箱按本轮计划回答（`src/agents/sandbox-access.ts` 的 `sandboxView` / `pathAccess`），本人沙箱里 HOME 内的只读路径和被默认出网策略拒绝的主机问本人（ask handler `command-trouble-setting`，写 `agents.ownSandbox.writable` 或追加一条 `egress-allow/<主机>` 规则）；`missing_tool` 查本轮 PATH。
+- 凭据命令新增可选 `outcome(call, ctx)`：每次执行结束和 Agent 报告（`call.reported`）时调用，3 秒、出错算没意见；和 `outcomes` 都有答案时以它为准，对报告说 `failed` / `ok` 时宿主不按报告处理。插件工具的 ctx 多 `credential(id)`。示例 acmeauth 改用 `outcome` 并带一个演示工具。
+- 工具只给 omem 看得到命令的运行：有凭据命令、启用的命令规则、受保护命令、账号沙箱或本人沙箱打开（`runner.ts`）。
 
 ## 命令失败的原因由 Agent 判断，插件认不出的没权限、没登录也能处理（2026-12-03）
 

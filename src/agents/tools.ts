@@ -581,15 +581,17 @@ def({
 
 def({
   name: "report_command_trouble", write: true,
-  description: "凭据插件登记的命令（公司命令行等）刚失败、输出里 omem 带着“没认出原因”的提示，而输出说的是没登录、登录过期或没有这个资源的权限时，报告原因，omem 接着处理：发登录或申请链接，成员的只读命令按设置换本人或出借人的登录重查，并把重查的输出交回。command 和 args 照抄刚才运行的（不含 shell 引号）；kind：no_login 没登录 / expired 登录过期 / denied 没权限；apply_url 只在输出里给了申请权限的链接时照抄；why 一句话引用输出里说明原因的那一段。只能报告这一轮半小时内经 omem 运行过、失败了的那次执行，每次执行报告一次。",
+  description: "刚经 omem 运行的命令失败了（输出末尾有 omem 的提示），而输出说的是没登录、登录过期、没有权限、被 omem 的沙箱挡住或找不到程序时，报告原因，omem 核对后接着处理：命令归凭据插件的交给插件判断并发登录或申请链接、按设置换有权限的登录重查；沙箱和找不到程序由 omem 按这一轮的沙箱设置和 PATH 查过再答复，能改设置的会问本人；omem 处理不了的记给本人。command 和 args 照抄刚才运行的（不含 shell 引号）；kind：no_login 没登录 / expired 登录过期 / denied 没权限 / sandbox 被沙箱挡住 / missing_tool 找不到程序；sandbox 和 missing_tool 要写 target（被挡住的路径、网络地址或程序名）；apply_url 只在输出里给了申请权限的链接时照抄；why 一句话引用输出里说明原因的那一段。没登录、过期、没权限只能报告这一轮半小时内经 omem 运行过、失败了的那次执行，每次执行报告一次。",
   schema: z.object({
     command: z.string().trim().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000),
-    kind: z.enum(["no_login", "expired", "denied"]),
+    kind: z.enum(["no_login", "expired", "denied", "sandbox", "missing_tool"]),
+    target: z.string().trim().min(1).max(1024).optional().describe("sandbox：被挡住的路径（绝对路径或 ~/ 开头）、网络地址或程序名；missing_tool：找不到的程序名，默认是 command"),
+    access: z.enum(["read", "write"]).optional().describe("sandbox 且 target 是路径时：要读还是要写，默认读"),
     apply_url: z.string().trim().max(2000).optional(),
     resource: z.string().trim().max(1024).optional().describe("没权限时碰的是哪个资源，照输出里的说法"),
     why: z.string().trim().min(2).max(400),
   }),
-  handler: async (ctx, a) => (await import("./credential-report.ts")).reportCommandTrouble(ctx, a),
+  handler: async (ctx, a) => (await import("./command-trouble.ts")).reportCommandTrouble(ctx, a),
 });
 
 def({

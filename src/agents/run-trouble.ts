@@ -10,9 +10,12 @@ import { truncate } from "../core/util.ts";
  * Problems that keep a run's commands from working although the agent did nothing wrong, told to the
  * owner as they happen: the sandbox omem put the run in, the backend's own sandbox, and a refusal the
  * credential plugin did not declare (so no apply link and no fallback to the owner's login). Checked
- * on each failed tool call and status as it is written; nothing scans the event table.
+ * on each failed tool call and status as it is written; nothing scans the event table. The agent's reports
+ * about a failed command (report_command_trouble, command-trouble.ts) land here when omem cannot act on
+ * them itself: a login omem cannot start, a refusal no plugin handles, a missing program, a sandbox setting
+ * that does not exist.
  */
-export type TroubleArea = "sandbox" | "backend-sandbox" | "access";
+export type TroubleArea = "sandbox" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
 export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string };
 
 /** Runs whose commands omem itself put in a sandbox (runner.ts), until their tool token is revoked. */
@@ -72,11 +75,17 @@ const TITLES: Record<TroubleArea, string> = {
   sandbox: "omem 沙箱里的命令出错",
   "backend-sandbox": "后端自己的沙箱挡住了命令",
   access: "凭据插件没认出这是“没权限”",
+  login: "命令的登录失效了",
+  denied: "命令没有权限",
+  "missing-tool": "命令要的程序没装",
 };
 const HINTS: Record<TroubleArea, string> = {
   sandbox: "这一轮的命令在 omem 的沙箱里运行，报错来自沙箱的挂载或权限，多半要改 omem 的沙箱设置或代码。",
   "backend-sandbox": "这一轮不在 omem 的沙箱里，报错来自后端自己的沙箱（通常只让写工作目录）。需要时给这个角色开完全访问，或让它把缓存和临时文件放进工作目录。",
-  access: "插件的 outcomes 没把这个报错声明成没权限：要等助手读了输出报告（report_command_trouble），omem 才会发申请链接、用你的登录兜底，助手没报告就不会。经常出现的报错可以在插件里补上声明，直接认出。",
+  access: "插件没把这个报错认成没权限：要等助手读了输出报告（report_command_trouble），omem 才会发申请链接、用你的登录兜底，助手没报告就不会。经常出现的报错可以在插件的 outcome 里认出来。",
+  login: "助手报告这条命令没登录或登录过期。omem 不能替这个命令发起登录：按下面的办法重新登录（成员的命令在他的账号环境里登录）。",
+  denied: "助手报告这条命令没有权限。它不归凭据插件管，omem 没法换登录重查或代为申请；需要的话按报错去申请权限。",
+  "missing-tool": "助手报告这一轮要用的程序找不到，omem 查过这一轮的 PATH 里确实没有。需要的话装上，或把它所在的目录加进 omem 服务的 PATH。",
 };
 
 type Pending = { trouble: Trouble; runs: string[]; users: Set<string>; times: number; timer?: NodeJS.Timeout; sentAt: number };

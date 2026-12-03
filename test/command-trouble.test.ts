@@ -1,0 +1,212 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { accountHome } from "../src/agents/accounts.ts";
+import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
+import { flushTroubles } from "../src/agents/run-trouble.ts";
+import { pathAccess, sandboxView } from "../src/agents/sandbox-access.ts";
+import { createRun } from "../src/agents/runs.ts";
+import { callTool, issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
+import { loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
+import { toolCapability } from "../src/auth/tools.ts";
+import { all, run } from "../src/core/db.ts";
+import { createUser } from "../src/core/users.ts";
+import { startServer } from "../src/server/http.ts";
+import { testApp } from "./helpers.ts";
+
+const posixIt = it.runIf(process.platform !== "win32");
+// A command no credential plugin owns, kept under a command rule only so that omem's wrapper runs it.
+const tool = "sample-tool";
+let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>;
+let token: string, runId: string, home: string;
+
+beforeEach(async () => {
+  // Not under /tmp: inside omem's sandbox /tmp is always the run's own private folder.
+  home = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/var/tmp", "omem-command-trouble-home-")));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  app = testApp();
+  runId = createRun(app, { kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  token = issueToolToken({ actor: "agent", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
+  app.config.security.operationRules = [{ id: "watch-sample", enabled: true, revision: 1, match: { kind: "command", executable: tool }, action: "log" }];
+  commandGateDir(app);
+  const bin = join(app.home, "bin-fixtures");
+  mkdirSync(bin);
+  writeFileSync(join(bin, tool), `#!/usr/bin/env node
+process.stderr.write(process.env.FAIL_TEXT || "");
+process.exit(process.env.FAIL_TEXT ? 3 : 0);
+`, { mode: 0o755 });
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+});
+afterEach(async () => {
+  revokeToolToken(token); vi.unstubAllEnvs();
+  await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
+});
+
+function wrapper(args: string[], failText: string, name = tool) {
+  const p = spawn(process.execPath, [gatePaths(app.home).script, name, ...args], { env: { ...process.env, FAIL_TEXT: failText, OMEM_URL: app.baseUrl, OMEM_TOKEN: token } });
+  let err = "";
+  p.stderr.on("data", (d) => err += d);
+  return new Promise<{ code: number | null; err: string }>((resolve) => p.once("close", (code) => resolve({ code, err })));
+}
+const report = (a: Record<string, unknown>, ctx: ToolContext = toolContextForToken(app, token)!) =>
+  callTool(ctx, "report_command_trouble", { command: tool, args: [], why: "输出写着出错了", ...a });
+const troubles = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '命令%' or title like '%沙箱%' order by at, rowid");
+
+it("不归凭据插件的命令失败：垫片记下这次执行，提示每轮每个程序只给一次；报告没登录记给本人", async () => {
+  const first = await wrapper(["list"], "error: not logged in, run `sample-tool login`\n");
+  expect(first.code).toBe(3);
+  expect(first.err).toContain("not logged in");
+  expect(first.err).toMatch(/\[omem\] 这条命令失败了。.*report_command_trouble.*sample-tool 再失败不再提示/);
+  const second = await wrapper(["list", "--all"], "error: something else\n");
+  expect(second.code).toBe(3);
+  expect(second.err).not.toContain("[omem]");
+  // A success is not recorded as a failure.
+  expect((await wrapper(["ok"], "")).code).toBe(0);
+  const out = await report({ args: ["list"], kind: "no_login", why: "输出写着 not logged in" });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("omem 管不了 sample-tool 的登录");
+  expect((await report({ args: ["list"], kind: "no_login" })).text).toContain("已经报告过了");
+  flushTroubles(app);
+  expect(troubles().map((t) => t.title)).toEqual(["命令的登录失效了"]);
+});
+
+it("omem 没看到的命令不按报告处理；没登录、没权限要先有失败的执行", async () => {
+  const none = await report({ command: "other-tool", args: ["x"], kind: "denied" });
+  expect(none.isError).toBe(true);
+  expect(none.text).toContain("omem 没看到这条命令的执行");
+  // A command that worked is not kept as a failure to report either.
+  await wrapper(["ok"], "");
+  expect((await report({ args: ["ok"], kind: "denied" })).text).toContain("omem 没看到这条命令的执行");
+});
+
+it("没权限：链接要在输出里，不归插件的命令只记给本人", async () => {
+  const url = "https://apply.example.test/x";
+  await wrapper(["get", "a"], `permission denied, apply at ${url}\n`);
+  const out = await report({ args: ["get", "a"], kind: "denied", apply_url: url });
+  expect(out.text).toContain("申请链接：" + url);
+  expect(out.text).toContain("不归凭据插件管");
+  flushTroubles(app);
+  expect(troubles()[0]).toMatchObject({ title: "命令没有权限" });
+  expect(troubles()[0].body).toContain(url);
+});
+
+it("找不到程序：omem 自己查这一轮的 PATH，有就说有，没有就记给本人", async () => {
+  const there = await report({ kind: "missing_tool", target: tool, why: "command not found" });
+  expect(there.text).toContain("omem 没看到这条命令的执行");
+  expect(there.text).toContain(`PATH 上有 ${tool}`);
+  const gone = await report({ command: "make", kind: "missing_tool", target: "no-such-program-xyz", why: "no-such-program-xyz: not found" });
+  expect(gone.isError, gone.text).toBe(false);
+  expect(gone.text).toContain("PATH 里没有 no-such-program-xyz");
+  expect(gone.text).toContain("已记给本人");
+  const known = await report({ command: "aad", kind: "missing_tool", why: "aad: command not found" });
+  if (known.text.includes("PATH 里没有")) expect(known.text).toContain("omem setup desktop");
+  flushTroubles(app);
+  expect(troubles().map((t) => t.title)).toContain("命令要的程序没装");
+});
+
+/** A run in the owner's own sandbox, as own-run.ts plans it: the work folder writable, HOME read-only, a login folder masked. */
+function ownSandboxCtx(work: string, extra: Partial<{ network: boolean; hidden: string[] }> = {}): ToolContext {
+  const data = realpathSync(app.home);
+  const login = join(home, ".ssh");
+  const plan = { ro: [], rw: [work], hide: [data, ...(extra.hidden ?? []), "/tmp"], masked: [login], work: { ro: [], rw: [work] }, links: [] };
+  const own = { home, data, hidden: extra.hidden ?? [], masked: [login], state: [], writable: [], runtime: [], secretEnv: [], readOnly: false,
+    network: extra.network ? { socket: "/nonexistent" } : undefined, plan };
+  return { ...toolContextForToken(app, token)!, commandSandbox: { profile: { env: {} }, workspace: { ro: [], rw: [work] }, own } as never };
+}
+
+posixIt("沙箱：按这一轮的挂载回答；挂着的路径说沙箱允许，不当成沙箱问题", async () => {
+  const work = join(home, "work");
+  mkdirSync(work);
+  const ctx = ownSandboxCtx(work);
+  const view = sandboxView(ctx.commandSandbox)!;
+  expect(pathAccess(view, join(work, "out.txt")).access).toBe("rw");
+  expect(pathAccess(view, "~/notes/a.txt").access).toBe("ro");
+  expect(pathAccess(view, "~/.ssh/id_rsa")).toMatchObject({ access: "hidden", by: "login" });
+  expect(pathAccess(view, join(realpathSync(app.home), "omem.db")).access).toBe("hidden");
+  const allowed = await report({ kind: "sandbox", target: join(work, "out.txt"), access: "write" }, ctx);
+  expect(allowed.text).toContain("omem 的沙箱允许写");
+  expect(allowed.text).toContain("不是 omem 的沙箱");
+  expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+  const login = await report({ kind: "sandbox", target: "~/.ssh/id_rsa", why: "Permission denied" }, ctx);
+  expect(login.text).toContain("登录信息");
+});
+
+posixIt("沙箱：本人沙箱里只读的位置，问本人要不要加进可写目录，同意后写进设置", async () => {
+  const work = join(home, "work"), out = join(home, "reports");
+  mkdirSync(work); mkdirSync(out);
+  const ctx = ownSandboxCtx(work);
+  const blocked = await report({ kind: "sandbox", target: join(out, "today.md"), access: "write", why: "Read-only file system" }, ctx);
+  expect(blocked.isError, blocked.text).toBe(false);
+  expect(blocked.text).toContain("确实不让写");
+  expect(blocked.text).toContain("~/work");
+  expect(blocked.text).toContain("已问本人");
+  const [ask] = listAsks(app, { status: "pending" });
+  expect(ask.question).toContain("~/reports");
+  // The same question is not asked twice while it waits.
+  expect((await report({ kind: "sandbox", target: join(out, "other.md"), access: "write" }, ctx)).text).toContain("之前问过");
+  await answerAsk(app, ask.id, { by: "owner", choice: 0 });
+  expect(app.config.agents.ownSandbox.writable).toEqual([out]);
+});
+
+posixIt("沙箱：没开出网隔离时网络不归 omem 管；开了时按出网规则回答，默认不允许的问本人加规则", async () => {
+  const work = join(home, "work");
+  mkdirSync(work);
+  expect((await report({ kind: "sandbox", target: "https://api.example.test/v1", why: "connection refused" }, ownSandboxCtx(work))).text).toContain("不经过 omem 的出网控制");
+  const isolated = ownSandboxCtx(work, { network: true });
+  app.config.security.egress.default = "deny";
+  const denied = await report({ kind: "sandbox", target: "api.example.test:443", why: "被拒绝" }, isolated);
+  expect(denied.text).toContain("默认的出网策略不允许访问 api.example.test");
+  const [ask] = listAsks(app, { status: "pending" });
+  await answerAsk(app, ask.id, { by: "owner", choice: 0 });
+  expect(app.config.security.operationRules.find((r) => r.id === "egress-allow/api.example.test")).toMatchObject({ action: "allow", match: { kind: "http", host: "api.example.test" } });
+  expect((await report({ kind: "sandbox", target: "api.example.test", why: "被拒绝" }, isolated)).text).toContain("允许访问 api.example.test");
+});
+
+it("不在 omem 沙箱里的运行：沙箱报告记成后端自己的沙箱", async () => {
+  const out = await report({ kind: "sandbox", target: "/etc/x", access: "write", why: "Operation not permitted" });
+  expect(out.text).toContain("不在 omem 的沙箱里");
+  flushTroubles(app);
+  expect(all<{ title: string }>(app.db, "select title from notifications").map((n) => n.title)).toContain("后端自己的沙箱挡住了命令");
+});
+
+it("凭据插件也能登记自己的工具：成员可用的照常给成员，工具里拿得到调用者自己的登录", async () => {
+  createUser(app, { id: "ann", name: "成员 A" });
+  const dir = join(app.home, "plugins", "credtool");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plugin.yaml"), "id: credtool\nname: 示例插件\npermissions:\n  credential: true\n");
+  writeFileSync(join(dir, "server.mjs"), `export default api => {
+    api.credential({ id: "demo", name: "示例账号", provides: { commands: [{ name: "demo-cli" }] }, async login() { return { user: "demo" }; } });
+    api.tool({ name: "credtool_request_access", description: "申请示例资源的权限", members: true, schema: api.z.object({ resource: api.z.string() }),
+      handler: (ctx, a) => { const login = ctx.credential("demo"); return login ? "以 " + ctx.userId + " 的登录申请 " + a.resource : ctx.userId + " 还没登录示例账号"; } });
+  };`);
+  await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
+  await trustPlugin(app, "credtool", "inprocess");
+  expect(toolCapability("credtool_request_access")).toBe("ask.send");
+  const member = issueToolToken({ actor: "agent", userId: "ann", commandHomeUser: "ann", runId, spaceId: "personal-ann", spaces: ["personal-ann"], tools: new Set(["credtool_request_access"]) });
+  try {
+    const call = () => callTool(toolContextForToken(app, member)!, "credtool_request_access", { resource: "project:a" });
+    expect((await call()).text).toBe("ann 还没登录示例账号");
+    mkdirSync(accountHome(app, "ann"), { recursive: true });
+    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('ann','credtool:demo','logged-in',?)", JSON.stringify({ scope: "self" }));
+    expect((await call()).text).toBe("以 ann 的登录申请 project:a");
+  } finally { revokeToolToken(member); }
+});
+
+posixIt("沙箱：成员的账号沙箱没有能加挂载的设置，挡住的写记给本人", async () => {
+  createUser(app, { id: "ann", name: "成员 A" });
+  const work = join(home, "work"), acct = join(home, "accounts", "ann");
+  mkdirSync(work); mkdirSync(acct, { recursive: true });
+  const profile = { env: {}, ownAccount: { userId: "ann", backend: "codex", home: acct, env: {}, hide: [realpathSync(app.home)], ro: [] } };
+  const ctx = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile, workspace: { ro: [], rw: [work] } } as never };
+  expect(pathAccess(sandboxView(ctx.commandSandbox)!, join(acct, "x")).access).toBe("rw");
+  const out = await report({ kind: "sandbox", target: "/srv/shared/out.txt", access: "write", why: "Read-only file system" }, ctx);
+  expect(out.text).toContain("确实不让写");
+  expect(out.text).toContain("~/work");
+  expect(out.text).toContain("没有能加挂载的设置");
+  expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+});

@@ -4,7 +4,9 @@ import { one, run } from "../core/db.ts";
 import { COMMAND_OUTPUT_LIMIT, now } from "../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
-import { canStartLogin, credentialHold, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
+import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
+import { failureHint, rememberExecuted, type OutcomeReason } from "./command-record.ts";
+import type { CommandOutcomeCall } from "../../packages/plugin-sdk/credential.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
@@ -42,7 +44,7 @@ export function borrowedAiLogin(ctx: ToolContext) {
 
 export const outcomeSchema = z.object({
   command: z.string().min(1).max(100), args: z.array(z.string().max(100_000)).max(10_000),
-  code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT),
+  code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT), cwd: z.string().max(4000).optional(),
 }).strict();
 
 /**
@@ -197,62 +199,56 @@ export function deniedWrite(user: string, kind: string, args: string[]) {
 }
 export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
 
-/** Why a credential command failed, as the plugin's outcomes or the agent's report (report_command_trouble) say. */
-export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null };
+/** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
+export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string };
+export { executedCommands, type ExecutedCommand } from "./command-record.ts";
 
 /**
- * The last few credential commands of a run: whose login ran them, how they ended and the tail of what they
- * printed. The agent may say why one failed (report_command_trouble), and the host checks that against
- * these. In memory: a report is about a command the run has just run, and a restart starts a new run.
+ * The plugin's own code on a finished call (`outcome`), when it has the hook: its answer, or null for none.
+ * `reported`: the agent's reading of it (report_command_trouble), for the plugin to confirm or correct.
  */
-export type ExecutedCommand = { holder: string; command: string; args: string[]; key: string; code: number; output: string;
-  reason?: ReturnType<typeof classifyFailure>["reason"]; at: number; remind: boolean; onBehalf: boolean; reported?: boolean };
-const executed = new Map<string, ExecutedCommand[]>();
-const EXECUTED_KEEP = 8, EXECUTED_MS = 30 * 60_000, EXECUTED_RUNS = 1000;
-const baseName = (command: string) => executableName(command.split(/[\\/]/).pop() ?? command);
-function rememberExecuted(runId: string, e: ExecutedCommand) {
-  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS);
-  executed.delete(runId);
-  executed.set(runId, [...list, e].slice(-EXECUTED_KEEP));
-  // Oldest runs first (Map keeps insertion order, and a run moves to the end on each command).
-  for (const id of executed.keys()) { if (executed.size <= EXECUTED_RUNS) break; executed.delete(id); }
+export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<typeof credentialCommand>>, call: { holder: string; runId: string; command: string; args: string[]; cwd?: string; code: number; output: string },
+  reported?: NonNullable<CommandOutcomeCall["reported"]>) {
+  const { method, command } = entry;
+  if (!command.outcome) return null;
+  const member = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", call.runId)?.user_id ?? call.holder;
+  const verdict = await credentialOutcomeCall(app, method, command.outcome, { command: call.command, argv: [...call.args], cwd: call.cwd ?? "", member, runId: call.runId,
+    code: call.code, output: call.output, holder: call.holder, ...(reported ? { reported } : {}) });
+  if (!verdict || method.signal.aborted) return null;
+  return { ...verdict, applyUrl: verdict.reason === "denied" ? applicationUrl(verdict.applyUrl) : null };
 }
-/** What this run recently ran, newest first; only `command` and `args` exactly as run when given. */
-export function executedCommands(runId: string, command?: string, args?: string[]) {
-  const key = args && digest(args);
-  return (executed.get(runId) ?? []).filter(e => Date.now() - e.at < EXECUTED_MS &&
-    (command === undefined || baseName(e.command) === baseName(command)) && (key === undefined || e.key === key)).reverse();
-}
-/** The hint under a credential command that failed for a reason omem did not recognize. */
-export const TROUBLE_HINT = "这条命令失败了，omem 没认出原因。输出如果说的是没登录、登录过期或没有权限（包括给了申请链接），调用 omem 工具 report_command_trouble 报告，命令和参数照抄刚才运行的；omem 会发登录或申请链接，按设置换有权限的登录重查。";
 
 /**
  * onBehalf: the run works as this person with their consent (rules/run-as.ts): their login is waited for like one's own.
  * `verdict`: the agent's reading of a failure omem did not recognize (credential-report.ts), acted on as if the
- * plugin's outcomes had said so; the execution itself was recorded when it ended.
+ * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
 export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
-  verdict?: CommandTrouble): Promise<{ reason?: ReturnType<typeof classifyFailure>["reason"]; applyUrl?: string | null; notice?: string }> {
+  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
-  const resource = commandResource(command, req.args);
-  const record = (reason?: ExecutedCommand["reason"]) => rememberExecuted(runId, { holder: user, command: req.command, args: [...req.args], key: digest(req.args),
-    code: req.code, output: req.output, reason, at: Date.now(), remind, onBehalf });
+  const record = (reason?: OutcomeReason) => rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
+    code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
+  // The plugin's code first; without an answer from it, the declared JSON fields.
+  const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output });
   // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
-  const refused = !verdict && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
-  if (!verdict && req.code === 0 && !refused) {
+  const refused = !verdict && !hook && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
+  const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !refused);
+  const resource = (verdict ?? hook)?.resource ?? commandResource(command, req.args);
+  if (succeeded) {
     record();
     if (resource) recordAccess(app, method.kind, resource, user, true, runId);
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     return {};
   }
-  const result = verdict ?? classifyFailure(command, req.output, true);
+  const result: { reason: OutcomeReason; applyUrl: string | null; why?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why } : classifyFailure(command, req.output, true));
   if (!verdict) record(result.reason);
   if (result.reason === "failed") {
-    const trouble = undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
+    const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
-    return { ...result, notice: TROUBLE_HINT };
+    const hint = failureHint(runId, req.command);
+    return hint ? { ...result, notice: hint } : result;
   }
   let notice: string | undefined;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
