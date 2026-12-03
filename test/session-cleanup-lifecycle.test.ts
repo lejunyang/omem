@@ -114,6 +114,26 @@ it.each(["appliedAt", "discardedAt"])("cleans separate reviews and second looks 
   expect(deleted()).toEqual(["coder", "legacy", "look", "review"]);
 });
 
+it("cleans each backend's queue side by side, so a slow one does not hold back the rest", async () => {
+  const { app, profile, done, deleted } = setup();
+  const slow = agentProfileSchema.parse({ ...profile, id: "slow", env: { ...profile.env, FAKE_DELETE_DELAY_MS: "4000" } });
+  app.config.agents.profiles = [profile, slow];
+  for (const [p, ids] of [[slow, ["slow-1", "slow-2"]], [profile, ["fast-1", "fast-2", "fast-3"]]] as const) {
+    for (const id of ids) {
+      const r = createRun(app, { title: "会话清理验收", kind: "agent" }); done(r.id);
+      (await sessionCleanup(app, p, { cwd: app.home, runId: r.id }, () => {})).created(id);
+    }
+  }
+  run(app.db, "update session_cleanup set ready = 1, owner_pid = 0");
+  const sweep = recoverSessionCleanup(app, () => {});
+  const t0 = Date.now();
+  while (deleted().filter(id => id.startsWith("fast")).length < 3 && Date.now() - t0 < 20_000) await new Promise(r => setTimeout(r, 100));
+  expect(deleted().filter(id => id.startsWith("fast"))).toHaveLength(3);
+  expect(deleted().filter(id => id.startsWith("slow")).length).toBeLessThan(2);
+  await sweep;
+  expect(deleted()).toEqual(["fast-1", "fast-2", "fast-3", "slow-1", "slow-2"]);
+}, 60_000);
+
 it("lets a delegation left open go after a week without a run in it", async () => {
   const { app, keep, done, deleted, pending } = setup();
   const old = (id: string, days: number) => run(app.db, "update runs set created_at=?, finished_at=? where id=?",

@@ -4157,6 +4157,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 旧版 CLI（帮助里没有 `acp serve`）照旧走 `-p`：本节之前的豆包 CLI 用例不变。
 - 按本地记录删除（2026-12-03）：假的数据目录里 `doubao_cli/doubao-cli-pc-login/<账号>/db_storage.json` 记着 `acp:session:<ID>` → `{"conversationId":"77"}`，删除这个 ACP 会话直接 `doubao delete 77`，不启动 `acp serve`；编号不是纯数字或没有记录时返回空、走慢的查法。真机：常驻服务器上积压的豆包 CLI 待清理会话在部署后一小时内清空，`doubao --list` 里对应的会话消失。覆盖见 `test/doubao-cli.test.ts`。
 - 归档命令说会话已不在（替身 `FAKE_ARCHIVE_GONE` 打出 “no rollout found for thread id …” 并以 1 退出）算归档完成，别的非零退出仍报“退出码 1”。真机：TraeX 对已在 `archived_sessions` 里的会话再跑 `traex archive`，清理记录随之删除，不再累计失败次数。覆盖见 `test/background-sessions.test.ts`。
+- 慢的后端不挡别的：两个替身后端，一个删除要等 4 秒、记了 2 个待删会话，另一个立刻删、记了 3 个；恢复清理开始后，快的 3 个在慢的第 2 个删完之前全部删掉，最后 5 个都删了。覆盖见 `test/session-cleanup-lifecycle.test.ts`。
 - 没收尾的交办：一个九天前取消、八天前评审过的交办，编码与评审会话被删；一个九天前开始、两天前还续过一轮的交办，和一个今天失败的交办，会话都留着。覆盖见 `test/session-cleanup-lifecycle.test.ts`。
 
 ### 插件在调用时判定只读，兜底照样借（2026-11-30）

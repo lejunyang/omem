@@ -372,14 +372,21 @@ function releaseRetainedSessions(app: App) {
 export async function recoverSessionCleanup(app: App, emit: (runId: string | null, e: AgentEvent) => void) {
   releaseRetainedSessions(app);
   const pending = all<Pending>(app.db, "select * from session_cleanup where ready >= 0 and failed_at is null and retry_at <= ? order by retry_at", now());
-  let attempts = 0;
+  // One queue per backend, side by side: a slow one (a Doubao CLI delete takes a minute or two) must not
+  // hold back the others' sub-second archives. Within a backend, one at a time and at most 20 per sweep.
+  const queues = new Map<string, Pending[]>();
   for (const p of pending) {
     if (!p.ready && alive(p.owner_pid)) continue;
-    if (attempts++ >= 20) break;
-    // A local cleanup record may outlive its run after a library is overwritten from another device.
-    const runId = p.run_id && one(app.db, "select id from runs where id = ?", p.run_id) ? p.run_id : null;
-    await clean(app, p, e => emit(runId, e), true);
+    const queue = queues.get(p.backend_key) ?? [];
+    if (queue.length < 20) queues.set(p.backend_key, [...queue, p]);
   }
+  await Promise.all([...queues.values()].map(async (queue) => {
+    for (const p of queue) {
+      // A local cleanup record may outlive its run after a library is overwritten from another device.
+      const runId = p.run_id && one(app.db, "select id from runs where id = ?", p.run_id) ? p.run_id : null;
+      await clean(app, p, e => emit(runId, e), true);
+    }
+  }));
   // Retained coding/chat sessions can also have disposable helpers after an interrupted turn.
   const retained = all<Pending>(app.db, `select s.* from session_cleanup s join runs r on r.id=s.run_id
     where s.ready=-1 and s.transport='acp' and r.status not in ('queued','running')`);
