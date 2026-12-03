@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
+import type { CredentialCommand, CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { accountHome } from "../src/agents/accounts.ts";
 import { commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
@@ -108,7 +108,7 @@ it("经命令垫片运行的命令以纯文本报错：垫片在输出末尾加�
   const code = await new Promise((resolve) => p.once("close", resolve));
   expect(code).toBe(1);
   expect(err).toContain(loginText);
-  expect(err).toMatch(/\[omem\] 这条命令失败了，omem 没认出原因.*report_command_trouble/);
+  expect(err).toMatch(/\[omem\] 这条命令失败了。.*report_command_trouble/);
   const out = await report(read, { kind: "no_login", why: "输出写着缺少 browser session" });
   expect(out.isError, out.text).toBe(false);
   expect(credentialHold(app, "reader", kind).state).toBe("expired");
@@ -135,6 +135,7 @@ it("输出里没有的链接不采用；没运行过、成功了、已被插件�
   // A command this run never ran with these arguments: the recent ones are listed so the agent can copy them.
   const none = await report(["show", "--project", "other"], { kind: "denied" });
   expect(none.isError).toBe(true);
+  expect(none.text).toContain("omem 没看到这条命令的执行");
   expect(none.text).toContain("最近运行过的");
   expect(none.text).toContain("show --project sample");
   await outcome(read, 0, "{\"ok\":true}");
@@ -191,4 +192,57 @@ it("写命令报告没权限：不自动重跑；原样再跑同一条命令时�
   await vi.waitFor(() => { card = listAsks(app, { userId: "owner", status: "pending" })[0]; expect(card?.handler).toBe("credential-owner-write"); });
   await answerAsk(app, card!.id, { by: "owner", choice: 1 });
   expect((await pending).json()).toMatchObject({ decision: "deny" });
+});
+
+/** The fixture again, its command also judged by the plugin's own code (`outcome`). */
+function withHook(hook: NonNullable<CredentialCommand["outcome"]>) {
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], outcome: hook,
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+  }, () => ({}), app);
+}
+
+it("插件的 outcome 认出纯文字的没权限：和声明认出的一样记下没权限和申请链接、按出借设置重查，不用 Agent 报告", async () => {
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call) =>
+    /no permission/.test(call.output) ? { reason: "denied", applyUrl: /"approval_url": "([^"]+)"/.exec(call.output)?.[1] } : null);
+  withHook(hook);
+  const args = ["show", "--project", "sample"];
+  const failed = await outcome(args, 1, deniedText);
+  expect(failed).toMatchObject({ reason: "denied", applyUrl: url });
+  expect(!!failed.retryDenied).toBe(app.config.credentials.lending !== "off");
+  expect(hook).toHaveBeenCalledWith(expect.objectContaining({ command: name, argv: args, code: 1, holder: "reader", member: "reader", output: deniedText }), expect.anything());
+  expect(knownAccess(app, kind, "project:sample", "reader")).toMatchObject({ allowed: 0, apply_url: url });
+  expect((await report(args, { kind: "denied" })).text).toContain("已经按插件的判断处理");
+});
+
+it("插件的 outcome 和声明的 outcomes 都有答案时听插件的；插件没意见时声明照旧", async () => {
+  withHook((call) => call.code === 7 ? { reason: "ok" } : null);
+  expect(await outcome(write, 7, JSON.stringify({ code: "DENIED", url }))).toEqual({});
+  expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+  // A hook that throws is no opinion.
+  withHook(() => { throw new Error("坏了"); });
+  expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+});
+
+it("Agent 报告后插件不同意：不按报告处理，把插件的判断告诉 Agent", async () => {
+  withHook((call) => call.reported ? { reason: "failed", why: "参数 --item 写错了" } : null);
+  expect((await outcome(read, 1, deniedText)).reason).toBe("failed");
+  const out = await report(read, { kind: "denied", apply_url: url });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("判断不是没登录、登录过期或没权限：参数 --item 写错了");
+  expect(out.text).toContain("没有按“没有权限”处理");
+  expect(notes()).toHaveLength(0);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect((await report(read, { kind: "denied" })).text).toContain("已经报告过了");
+});
+
+it("Agent 报告没权限、插件看了改判登录过期：按插件的判断处理", async () => {
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call) => call.reported ? { reason: "expired" } : null);
+  withHook(hook);
+  await outcome(read, 1, "✗ token invalid\n");
+  const out = await report(read, { kind: "denied", why: "输出写着 token invalid" });
+  expect(out.text).toContain("判断是登录过期（你报告的是没有权限）");
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+  expect(hook).toHaveBeenLastCalledWith(expect.objectContaining({ reported: { kind: "denied", why: "输出写着 token invalid" } }), expect.anything());
 });

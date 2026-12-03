@@ -90,6 +90,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/command-gate": "public",
   "POST /api/command-gate/stream/:permit": "public",
   "POST /api/command-gate/tape": "public",
+  "POST /api/command-gate/failed": "public",
   "POST /api/credentials/outcome": "public",
   "POST /api/remote/agent-browser": "public", // Local agent run token in the handler.
   "GET /api/operation-gate/http": "public",

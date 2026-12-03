@@ -1,0 +1,291 @@
+/**
+ * Why a command failed, for any command a run executed through omem (report_command_trouble). The host does
+ * not trust the agent's reading; it checks what it can check itself:
+ *
+ * - **no_login / expired / denied** need an execution omem saw end (command-record.ts): a credential plugin's
+ *   command (its outcome reported by the wrapper) or any other command the command gate's wrapper ran and saw
+ *   fail (`commandFailed`). A credential command goes to its plugin and the credential paths
+ *   (credential-report.ts); a login omem manages itself (the owner's lark-cli) is asked for again the way omem
+ *   already does; anything else is told to the owner as run trouble.
+ * - **sandbox** is answered from the run's sandbox plan (sandbox-access.ts) and, for a network address, from the
+ *   operation rules the egress proxy applies; where an existing setting would allow it, the owner is asked
+ *   whether to change exactly that setting.
+ * - **missing_tool** is answered from the run's PATH as the host sees it.
+ *
+ * Commands an agent backend's own shell runs outside any wrapper never reach omem: a login or permission
+ * report about one is refused with "omem 没看到这条命令的执行".
+ */
+import { accessSync, constants, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import type { App } from "../core/app.ts";
+import { saveConfig } from "../core/config.ts";
+import { one, run } from "../core/db.ts";
+import { withAgentPath } from "../core/tools.ts";
+import { OWNER } from "../core/users.ts";
+import { HttpError, truncate } from "../core/util.ts";
+import { createAsk, registerAskHandler } from "./asks.ts";
+import { commandLine } from "./command-gate.ts";
+import { shownArgv } from "./command-args.ts";
+import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
+import { borrowedAiLogin, credentialCommand, reportable } from "./credential-outcome.ts";
+import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "./credential-report.ts";
+import { currentRules, decide, operationWho, saveOperationRules } from "./operation-policy.ts";
+import { canonical, normalizeSandbox, shortPath, under } from "./own-sandbox.ts";
+import { reportTrouble, type TroubleArea } from "./run-trouble.ts";
+import { addRunEvent } from "./runs.ts";
+import { pathAccess, sandboxView, writableRoots, type SandboxView } from "./sandbox-access.ts";
+import type { ToolContext } from "./tools.ts";
+
+export const TROUBLE_KINDS = ["no_login", "expired", "denied", "sandbox", "missing_tool"] as const;
+export type TroubleReport = {
+  command: string; args: string[]; kind: typeof TROUBLE_KINDS[number];
+  /** sandbox: the path, network address or program that was blocked; missing_tool: the program not found (default: `command`). */
+  target?: string;
+  /** sandbox with a path: what was needed. */
+  access?: "read" | "write";
+  apply_url?: string; resource?: string; why: string;
+};
+
+const shown = (command: string, args: string[]) => commandLine(command, shownArgv(args));
+/** What omem sees run, for the agent when it reports a command omem did not see. */
+const COVERED = "omem 只看得到经它运行的命令：凭据插件登记的命令、命令规则管着的命令，以及在 omem 沙箱里运行的 git、aad 和常见的命令行登录工具（ssh、gh、glab、aws、az、gcloud、kubectl、docker、lark-cli）；Agent 自己的 shell 直接运行的其他命令它看不到";
+
+const eligible = (ctx: ToolContext) => ctx.actor === "agent" && !!ctx.runId && ctx.role !== "guest" && !ctx.shadow && !ctx.view && !ctx.boardAccess && ctx.commandHomeUser !== null;
+
+/**
+ * A command the command gate's wrapper ran for this run ended with an exit code that is not 0 (POST
+ * /api/command-gate/failed). Recorded for a report; the hint line under the output at most once per run and
+ * program. A credential plugin's command is recorded where its outcome is judged instead.
+ */
+export function commandFailed(ctx: ToolContext, b: { command: string; args: string[]; cwd: string; code: number; output: string }) {
+  if (!eligible(ctx) || b.code === 0) return {};
+  if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) return {};
+  rememberExecuted(ctx.runId!, { holder: ctx.commandHomeUser ?? OWNER, command: b.command, args: b.args, cwd: b.cwd, code: b.code, output: b.output,
+    plugin: null, sandbox: !!ctx.commandSandbox, remind: true, onBehalf: false });
+  if (ctx.tools && !ctx.tools.has("report_command_trouble")) return {};
+  const notice = failureHint(ctx.runId!, b.command);
+  return notice ? { notice } : {};
+}
+
+function notSeen(runId: string) {
+  const recent = executedCommands(runId).slice(0, 5).map(e => `- ${shown(e.command, e.args)}（退出码 ${e.code}）`);
+  return `omem 没看到这条命令的执行：这一轮半小时内没有经 omem 以这组参数运行过它又失败（成功了的不记），命令和参数要和运行时一字不差。${COVERED}，没法核对，不会按报告处理` +
+    (recent.length ? `。最近运行过的：\n${recent.join("\n")}` : "。");
+}
+
+export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
+  if (!eligible(ctx)) throw new HttpError(403, "只有 omem 自己的运行能报告它刚运行的命令为什么失败");
+  const runId = ctx.runId!;
+  const [last] = executedCommands(runId, a.command, a.args);
+  if (last?.reported) throw new HttpError(409, "这次执行已经报告过了；原样再运行一次，omem 会按现在的情况处理");
+  if (last && last.code === 0 && last.reason !== "denied") throw new HttpError(409, "这次执行成功了（退出码 0），不能报告成失败");
+  if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
+  if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
+  if (!last) throw new HttpError(404, notSeen(runId));
+  const report = { ...a, kind: a.kind };
+  if (last.plugin) {
+    const entry = credentialCommand(last.command, last.args);
+    if (!entry || entry.method.kind !== last.plugin) throw new HttpError(409, "登记这条命令的凭据插件已经停用，omem 处理不了它的登录");
+    return reportCredentialTrouble({ ...ctx, runId }, report, last, entry);
+  }
+  return hostLogin(ctx, runId, report, last);
+}
+
+/** How each common command-line tool logs in again, for the owner (none of these logins can be started by omem). */
+const LOGIN_COMMANDS: Record<string, string> = {
+  gh: "gh auth login", glab: "glab auth login", aws: "aws sso login 或 aws configure", az: "az login", gcloud: "gcloud auth login",
+  docker: "docker login", "lark-cli": "lark-cli auth login", git: "检查 git 远端用的 ssh 密钥或凭据（git credential）", ssh: "检查 ~/.ssh 里的密钥", scp: "检查 ~/.ssh 里的密钥", sftp: "检查 ~/.ssh 里的密钥",
+  kubectl: "按集群的方式更新 ~/.kube/config",
+};
+
+function troubleFor(app: App, runId: string, area: TroubleArea, program: string, line: string, command: string) {
+  reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160) });
+}
+
+/** no_login / expired / denied on a command no credential plugin owns. */
+async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { kind: keyof typeof LOGIN_KINDS }, last: ExecutedCommand) {
+  const { app } = ctx;
+  const reason = LOGIN_KINDS[a.kind], program = baseName(last.command), line = shown(last.command, last.args);
+  const { applyUrl, dropped } = checkedApplyUrl(a, last.output, reason);
+  last.reported = true;
+  addRunEvent(app, runId, "status", { text: `Agent 报告 ${truncate(line, 160)} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
+    commandTrouble: { program, holder: last.holder, reason, applyUrl, resource: a.resource ?? null } });
+  const out: string[] = [];
+  if (reason !== "denied" && program === "lark-cli" && last.holder === OWNER) {
+    // omem's own Feishu reads use the same login: ask for it again as they do (lark-auth.ts watchOwnerLogin).
+    const done = (await import("../channels/lark-cli.ts")).ownerLoginGone();
+    if (done) return [`已按 lark-cli ${KIND_TEXT[reason]}处理：${done}`, dropped].filter(Boolean).join("\n");
+  }
+  if (reason === "denied") {
+    troubleFor(app, runId, "denied", program, `${a.why}${applyUrl ? `（申请链接：${applyUrl}）` : ""}`, line);
+    out.push(`${program} 报没有权限。它不归凭据插件管，omem 没法换别人的登录重查或替他申请；已记给本人。`,
+      applyUrl ? `申请链接：${applyUrl}，告诉对方去申请。` : "把没查到的和输出里说的申请办法告诉对方。");
+  } else {
+    const how = LOGIN_COMMANDS[program];
+    troubleFor(app, runId, "login", program, `${KIND_TEXT[reason]}：${a.why}${how ? `；重新登录：${how}` : ""}`, line);
+    out.push(`omem 管不了 ${program} 的登录，没有替它发起登录；已记给本人${how ? `（重新登录：${how}，在${last.sandbox ? "这一轮所用账号的环境" : "运行 omem 的机器"}上做）` : ""}。`,
+      "不要自己发起登录；先把这次没做成的告诉对方。");
+  }
+  if (dropped) out.push(dropped);
+  return out.join("\n");
+}
+
+/** The run's PATH as the host starts its processes with (spawn.ts launch), without omem's command wrappers. */
+function runPath(ctx: ToolContext) {
+  const env = withAgentPath({ ...process.env, ...ctx.commandSandbox?.profile.env });
+  const key = Object.keys(env).find(k => k.toUpperCase() === "PATH") ?? "PATH";
+  return (env[key] ?? "").split(delimiter).filter(d => d && isAbsolute(d) && !/[\\/]bin[\\/]guarded$/.test(d));
+}
+function findProgram(dirs: string[], program: string) {
+  for (const dir of dirs) {
+    const file = join(dir, program);
+    try { if (statSync(file).isFile()) { accessSync(file, constants.X_OK); return file; } } catch { /* next directory */ }
+  }
+  return null;
+}
+/** How omem installs the programs it knows (core/tools.ts OSDK_TOOLS, `omem setup`). */
+const INSTALL: Record<string, string> = {
+  aad: "omem setup desktop", ffmpeg: "omem setup ffmpeg", ffprobe: "omem setup ffmpeg", uv: "omem setup documents", uvx: "omem setup documents",
+  "llama-server": "osdk install conda:llama.cpp",
+};
+
+function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
+  const { app } = ctx;
+  const program = (a.target ?? a.command).trim().split(/[\\/]/).pop() ?? "";
+  if (!/^[A-Za-z0-9][\w.+-]{0,99}$/.test(program)) throw new HttpError(400, "missing_tool 的 target 写找不到的那个程序名（不带路径）");
+  if (last) last.reported = true;
+  const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的 PATH 查的，不是按你的报告。\n";
+  const dirs = runPath(ctx), found = findProgram(dirs, program);
+  const view = sandboxView(ctx.commandSandbox);
+  if (found && view) {
+    const got = pathAccess(view, found);
+    if (got.access === "hidden" || got.access === "absent")
+      return seen + blockedPath(ctx, runId, view, { ...a, kind: "sandbox", target: found, access: "read" }, got, program);
+  }
+  addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
+  if (found) return seen + `PATH 上有 ${program}（${shortPath(found)}），这一轮能找到它。报“找不到”多半是命令名写错、用相对路径在别的目录里调用，或者是它自己要的另一个程序没装；照输出再看一遍。omem 没有按找不到程序处理。`;
+  const install = INSTALL[program];
+  troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
+  return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +
+    (install ? `omem 知道怎么装：在运行 omem 的机器上执行 \`${install}\`；已告诉本人。` : "omem 不知道怎么装它；已记给本人。") +
+    "这一轮先换别的办法，或告诉对方缺这个程序。";
+}
+
+/** A host name from what the agent wrote (`host`, `host:port`, or a URL). */
+function hostOf(target: string) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) { try { return new URL(target).hostname; } catch { return null; } }
+  const m = /^\[?([a-z0-9.-]+|[0-9a-f:]+)\]?(?::\d+)?$/i.exec(target);
+  return m && (m[1]!.includes(".") || m[1]!.includes(":") || m[1] === "localhost") ? m[1]!.toLowerCase() : null;
+}
+
+function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
+  const { app } = ctx;
+  const target = (a.target ?? "").trim();
+  if (!target) throw new HttpError(400, "kind 为 sandbox 时 target 写被挡住的路径、网络地址或程序");
+  if (last) last.reported = true;
+  const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的沙箱设置查的，不是按你的报告。\n";
+  const program = baseName(a.command);
+  const view = sandboxView(ctx.commandSandbox);
+  addRunEvent(app, runId, "status", { text: `Agent 报告 ${program} 被沙箱挡住：${target}；${a.why}`.slice(0, 600), commandTrouble: { program, reason: "sandbox", target } });
+  if (!view) {
+    troubleFor(app, runId, "backend-sandbox", program, `${target}：${a.why}`, last ? shown(last.command, last.args) : program);
+    return seen + "这一轮的命令不在 omem 的沙箱里，omem 没有挡它。挡住的多半是 Agent 后端自己的沙箱（通常只让写工作目录）：把要写的文件放进工作目录或 /tmp，或者先做别的；已记给本人。";
+  }
+  if (target.startsWith("/") || target.startsWith("~")) {
+    const got = pathAccess(view, target);
+    const need = a.access ?? "read";
+    const allowed = need === "write" ? ["rw", "tmp", "layer"].includes(got.access) : !["hidden", "absent"].includes(got.access);
+    if (allowed) return seen + `omem 的沙箱允许${need === "write" ? "写" : "读"} ${target}（${describe(got)}）。挡住它的不是 omem 的沙箱：看看路径存不存在、文件本身的权限，或者 Agent 后端自己的沙箱。omem 没有按沙箱问题处理。`;
+    return seen + blockedPath(ctx, runId, view, a, got, program);
+  }
+  const host = hostOf(target);
+  if (host) return seen + blockedHost(ctx, runId, view, host, program);
+  // A program name: whether the run's PATH has it and the sandbox shows it.
+  return missingTool(ctx, runId, { ...a, kind: "missing_tool", target }, undefined).replace(/^omem 没看到这条命令的执行[^\n]*\n/, seen);
+}
+
+function describe(got: ReturnType<typeof pathAccess>) {
+  return got.access === "rw" ? `可写，挂载在 ${shortPath(got.by)}` : got.access === "tmp" ? "这一轮私有的 /tmp，可写；看不到主机自己的 /tmp"
+    : got.access === "layer" ? "HOME 有本轮的写入层，写得进去但不落到真实目录" : got.access === "ro" ? `只读${got.by === "/" ? "" : `，挂载在 ${shortPath(got.by)}`}`
+    : got.access === "absent" ? "沙箱里没有挂这个位置" : "沙箱里是隐藏的（空目录）";
+}
+
+function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: TroubleReport, got: ReturnType<typeof pathAccess>, program: string) {
+  const { app } = ctx;
+  const target = a.target!, need = a.access ?? "read";
+  const head = `omem 的沙箱确实不让${need === "write" ? "写" : "读"} ${target}：${describe(got)}。这一轮可写的地方：${writableRoots(view)}。`;
+  if (got.access === "hidden" && got.by === "login")
+    return head + "这是登录信息所在的位置，omem 有意不让 Agent 看到；不要绕开。要用这份登录的命令经 omem 运行（凭据插件或命令规则管的命令）。";
+  const expanded = target.startsWith("~") ? join(view.home, target.slice(1)) : target;
+  if (got.access === "hidden" && view.hiddenBySetting.some(h => canonical(expanded).startsWith(canonical(h))))
+    return head + "这是本人在沙箱设置里隐藏的位置（设置 → 安全 → 沙箱），本人定的，不要绕开；需要的话告诉本人。";
+  // The one setting that opens a place to a run: the owner's own sandbox lists extra writable folders.
+  if (view.kind === "own" && (ctx.userId ?? OWNER) === OWNER) {
+    const dir = directoryOf(canonical(expanded));
+    let path: string | null = null;
+    try { path = normalizeSandbox({ mode: "off", writable: [dir], hidden: [] }, canonical(homedir()), canonical(app.home)).writable[0] ?? null; } catch { /* not a folder that may be opened */ }
+    // Only inside HOME: a system folder made writable for agents is not a change to offer in passing.
+    if (path && got.access !== "hidden" && under(path, canonical(homedir()))) {
+      const asked = offerChange(app, runId, { kind: "writable", path },
+        `运行里的 ${program} 要${need === "write" ? "写" : "读"} ${shortPath(path)}，本人沙箱${got.access === "absent" ? "没有挂这个位置" : "只让读"}。要把它加进沙箱的可写目录吗？从下一轮起生效（设置 → 安全 → 沙箱里可以再改）。`);
+      return head + `已问本人要不要把 ${shortPath(path)} 加进沙箱的可写目录${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后从下一轮起生效。这一轮先把文件写到可写的地方，或先做别的。`;
+    }
+  }
+  troubleFor(app, runId, "sandbox", program, `${need === "write" ? "写" : "读"} ${target} 被挡：${describe(got)}（${a.why}）`, program);
+  return head + (view.kind === "account"
+    ? "成员的账号沙箱只挂他的账号目录和工作区，没有能加挂载的设置；已记给本人。这一轮换个可写的地方，或告诉对方。"
+    : "没有现成的设置能放开它；已记给本人。这一轮换个可写的地方，或告诉对方。");
+}
+
+function directoryOf(path: string) {
+  try { return statSync(path).isDirectory() ? path : dirname(path); } catch { return dirname(path); }
+}
+
+function blockedHost(ctx: ToolContext, runId: string, view: SandboxView, host: string, program: string) {
+  const { app } = ctx;
+  if (!view.network) return `这一轮的网络不经过 omem 的出网控制（没开出网隔离），omem 的沙箱不挡任何地址。连不上 ${host} 多半是网络本身、代理或对方的问题；omem 没有按沙箱问题处理。`;
+  const d = decide(app, { kind: "http", source: "agent", method: "GET", url: `https://${host}/` }, operationWho(ctx));
+  const egress = app.config.security.egress;
+  const action = d.rule ? (d.action === "unavailable" ? egress.tunnelWhenUnsure : d.action) : egress.default;
+  const by = d.rule ? `本人的出网规则「${d.rule.title || d.rule.id}」` : "默认的出网策略";
+  if (action === "allow" || action === "log") return `${by}允许访问 ${host}。挡住它的不是 omem 的出网控制：看看地址、端口和网络本身；omem 没有按沙箱问题处理。`;
+  if (action === "approve") return `${by}要求访问 ${host} 先经批准：请求发出时会发审批卡片，批准后原样重试；不要换地址或方式绕开。`;
+  if (d.rule) return `${by}不允许访问 ${host}。这是本人定的，不要绕开；需要的话告诉本人。`;
+  const asked = offerChange(app, runId, { kind: "egress", host },
+    `运行里的 ${program} 要访问 ${host}，默认的出网策略不允许。要加一条出网规则允许访问 ${host}（包括往它发送数据的请求）吗？（设置 → 安全 → 操作规则里可以再改）`);
+  return `默认的出网策略不允许访问 ${host}。已问本人要不要加一条规则允许它${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后再试；这一轮先做别的，不要换地址或方式绕开。`;
+}
+
+type Change = { kind: "writable"; path: string } | { kind: "egress"; host: string };
+const HANDLER = "command-trouble-setting";
+
+/** Ask the owner once whether to make exactly this change; "again" when the same question is still open. */
+function offerChange(app: App, runId: string, change: Change, question: string): "asked" | "again" {
+  const key = change.kind === "writable" ? `writable:${change.path}` : `egress:${change.host}`;
+  if (one(app.db, "select 1 from asks where status = 'pending' and json_extract(context, '$.handler') = ? and json_extract(context, '$.key') = ? limit 1", HANDLER, key)) return "again";
+  createAsk(app, { runId, conversationId: null, userId: OWNER, question,
+    options: [{ label: change.kind === "writable" ? "加进可写目录" : "允许访问" }, { label: "不用" }], allowText: false,
+    context: { handler: HANDLER, key, change } });
+  return "asked";
+}
+
+registerAskHandler(HANDLER, async (app, ask, context) => {
+  const change = context.change as Change | undefined;
+  if (!change || ask.choice !== 0) return;
+  let result: string;
+  if (change.kind === "writable") {
+    const box = app.config.agents.ownSandbox;
+    const [path] = normalizeSandbox({ ...box, writable: [change.path], hidden: [] }, canonical(homedir()), canonical(app.home)).writable;
+    if (!path) return;
+    if (!box.writable.includes(path)) box.writable.push(path);
+    saveConfig(app.config, app.home);
+    result = `已把 ${shortPath(path)} 加进本人沙箱的可写目录，下一轮起生效；要改在 设置 → 安全 → 沙箱`;
+  } else {
+    const id = `egress-allow/${change.host}`;
+    if (!currentRules(app).some(r => r.id === id))
+      saveOperationRules(app, [...currentRules(app), { id, enabled: true, revision: 1, title: `允许访问 ${change.host}（运行里被默认出网策略挡住后本人同意）`, match: { kind: "http", host: change.host }, action: "allow" }]);
+    result = `已加出网规则允许访问 ${change.host}；要改在 设置 → 安全 → 操作规则`;
+  }
+  run(app.db, "update asks set result = ? where id = ?", result, ask.id);
+});

@@ -40,6 +40,7 @@ const providesSchema = z.object({
     readOnly: z.array(match).max(256).optional(),
     readOnlyCall: z.custom<NonNullable<CredentialCommand["readOnlyCall"]>>(v => typeof v === "function").optional(),
     resource: z.array(z.object({ match, key: z.string().min(1).max(1024) }).strict()).max(64).optional(),
+    outcome: z.custom<NonNullable<CredentialCommand["outcome"]>>(v => typeof v === "function").optional(),
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
       denied: z.array(outcome).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional() }).strict().optional(),
   }).strict()).max(128).default([]),

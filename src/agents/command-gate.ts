@@ -254,7 +254,7 @@ const writeExecution = (stream, data) => new Promise(done => stream.write(Buffer
 async function reportOutcome(code, output) {
   try {
     // Also on success: some tools exit 0 and say "no permission" in their JSON (credential-outcome.ts).
-    const res = await request("/api/credentials/outcome", { command: name, args, code, output }, 5000);
+    const res = await request("/api/credentials/outcome", { command: name, args, code, output, cwd: process.cwd() }, 5000);
     const reason = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" }[res.value?.reason];
     if (res.status !== 200) return {};
     // Failed for a reason omem did not recognize: a line on how the agent may say why (report_command_trouble).
@@ -269,6 +269,15 @@ async function reportOutcome(code, output) {
       } catch { notice = "没有拿到借用结果。"; }
     }
     return { notice: reason + (res.value.applyUrl ? "，可前往 " + res.value.applyUrl : "") + "。" + (notice || "") };
+  } catch { return {}; }
+}
+
+// Any other command of a run that may say why one failed (report_command_trouble): omem is told when it
+// fails, with the end of what it printed, and may answer with a line for the agent.
+async function reportFailed(code, output) {
+  try {
+    const res = await request("/api/command-gate/failed", { command: name, args, cwd: process.cwd(), code, output: output.slice(-${COMMAND_OUTPUT_LIMIT}) }, 5000);
+    return res.status === 200 && typeof res.value?.notice === "string" ? { notice: res.value.notice } : {};
   } catch { return {}; }
 }
 
@@ -325,6 +334,15 @@ const v = local ? { decision: "allow" } : await ask();
 if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执行 " + name + "。");
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
 const tape = v.tape ? taper() : null;
+const watch = !!v.watch && !v.report;
+// Told to omem before the wrapper gives up after omem allowed the command (not found, would not start, executor error).
+async function failSeen(code, message) {
+  if (watch) {
+    const seen = await reportFailed(code, "[omem] " + message + "\n");
+    if (seen.notice) process.stderr.write("[omem] " + seen.notice + "\n");
+  }
+  fail(message);
+}
 if (v.execution) {
   await Promise.all([writeExecution(process.stdout, v.execution.stdout), writeExecution(process.stderr, v.execution.stderr)]);
   if (tape) {
@@ -351,7 +369,7 @@ function emit(fd, bytes) {
   return destination(fd).write(bytes);
 }
 async function finishOutcome(code, output) {
-  const result = v.report ? await reportOutcome(code, output) : {};
+  const result = v.report ? await reportOutcome(code, output) : watch && code !== 0 ? await reportFailed(code, output) : {};
   if (result.execution) {
     if (!held) process.stderr.write("[omem] 前面的输出来自发起人的登录，下面是借用登录后重查的结果。\n");
     held = null;
@@ -370,7 +388,7 @@ async function finishOutcome(code, output) {
   if (tape) await tape.send(code);
   return code;
 }
-const stdio = v.report || tape ? ["inherit", "pipe", "pipe"] : "inherit";
+const stdio = v.report || tape || watch ? ["inherit", "pipe", "pipe"] : "inherit";
 if (v.permit) {
   const url = new URL("/api/command-gate/stream/" + encodeURIComponent(v.permit), process.env.OMEM_URL);
   const http = await import(url.protocol === "https:" ? "node:https" : "node:http");
@@ -393,17 +411,17 @@ if (v.permit) {
       if (fd === 0) { code = data; continue; }
       const stream = fd === 1 ? process.stdout : process.stderr;
       const bytes = Buffer.from(data, "base64");
-      if (v.report) tail = (tail + bytes.toString()).slice(-${COMMAND_OUTPUT_LIMIT});
+      if (v.report || watch) tail = (tail + bytes.toString()).slice(-${COMMAND_OUTPUT_LIMIT});
       if (tape) tape.add(fd, bytes);
       if (!emit(fd, bytes)) await once(stream, "drain");
     }
     if (!Number.isInteger(code)) throw new Error("执行器连接中断");
-  } catch (e) { flushHeld(); fail("执行器：" + e.message); }
+  } catch (e) { flushHeld(); await failSeen(DENIED, "执行器：" + e.message); }
   finally { process.stdin.unpipe(req); process.stdin.pause(); req.destroy(); }
   process.exitCode = await finishOutcome(code, tail);
 } else {
 const file = isolated ? (name === "git" && !remoteGit(args) ? "/tmp/.omem-programs/git" : null) : realCommand();
-if (!file) fail("omem 放行了 " + name + "，但 PATH 里（除拦截目录外）找不到这个命令。");
+if (!file) await failSeen(127, "omem 放行了 " + name + "，但 PATH 里（除拦截目录外）找不到这个命令。");
 let child;
 const env = { ...process.env, OMEM_GATE_DEPTH: String(depth + 1), OMEM_GATE_SPAWN: name + ":" + process.pid };
 if (win && /\.(cmd|bat)$/i.test(file)) {
@@ -411,18 +429,18 @@ if (win && /\.(cmd|bat)$/i.test(file)) {
   child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", '"' + [file, ...args].map(q).join(" ") + '"'], { stdio, env, windowsVerbatimArguments: true });
 } else child = spawn(file, args, { stdio, env });
 let output = "";
-if (v.report || tape) {
+if (v.report || tape || watch) {
   for (const [fd, stream, destination] of [[1, child.stdout, process.stdout], [2, child.stderr, process.stderr]]) {
     const decoder = new StringDecoder("utf8");
     stream.on("data", chunk => {
-      if (v.report) output = (output + decoder.write(chunk)).slice(-${COMMAND_OUTPUT_LIMIT});
+      if (v.report || watch) output = (output + decoder.write(chunk)).slice(-${COMMAND_OUTPUT_LIMIT});
       if (tape) tape.add(fd, chunk);
       if (v.retryRead && !emit(fd, chunk)) {
         stream.pause();
         destination.once("drain", () => stream.resume());
       }
     });
-    stream.on("end", () => { if (v.report) output = (output + decoder.end()).slice(-${COMMAND_OUTPUT_LIMIT}); });
+    stream.on("end", () => { if (v.report || watch) output = (output + decoder.end()).slice(-${COMMAND_OUTPUT_LIMIT}); });
     if (!v.retryRead) stream.pipe(destination, { end: false });
   }
 }
@@ -435,7 +453,7 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     });
   } catch {}
 }
-child.on("error", (e) => fail("启动 " + file + " 失败：" + e.message));
+child.on("error", (e) => failSeen(127, "启动 " + file + " 失败：" + e.message));
 child.on("close", async (code, signal) => {
   if (signal) {
     flushHeld();

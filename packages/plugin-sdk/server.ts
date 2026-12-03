@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-export type { CommandJudgeCall, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome } from "./credential.ts";
+export type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome } from "./credential.ts";
 import type { PluginConnection } from "./objects.ts";
 
 export type CallContext = {

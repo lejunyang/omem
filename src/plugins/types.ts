@@ -85,6 +85,13 @@ export type PluginContext = {
    * omem's process only (an isolated plugin has none).
    */
   needAccess?(need: AccessNeed): string;
+  /**
+   * A credential plugin's tool (`permissions.credential`): the caller's login of one of this plugin's own
+   * credentials (`id` as registered with api.credential), as its callbacks see it with a read-only secret,
+   * for a tool that acts with that login (an access request, say). Null when they have no usable login of
+   * it; the tool then says so instead of acting. Tool calls in omem's process only.
+   */
+  credential?(id: string): import("../../packages/plugin-sdk/credential.ts").CredentialContext | null;
 };
 
 /** What a reader makes of one thing on a platform: its text as a source. */

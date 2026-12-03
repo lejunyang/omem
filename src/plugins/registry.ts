@@ -3,6 +3,7 @@ import { authFetch, loginProvider, registerLoginProvider } from "../auth/provide
 import { registerAuthenticator } from "../auth/authenticators.ts";
 import { registerAgentLogin } from "../agents/agent-logins.ts";
 import { registerCredential } from "../agents/credential-registry.ts";
+import { toolCredentialContext } from "../agents/credentials.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../agents/catalog.ts";
 import { pluginBackendSchema } from "./backends.ts";
 import { replaceSubscriptions } from "./event-store.ts";
@@ -322,7 +323,11 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${manifest.id} 的工具 ${t.name}：rung 只能是 ask 或 report`);
       // A built-in plugin's write tools are audited by the host, once for all of them (objects.ts).
       const audited = p.source === "builtin" && !!t.write;
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(asPlugin(p.env, ctx), args), audited) }, { approval: t.approval });
+      // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
+      const withLogin = (ctx: ToolContext) => manifest.permissions.credential
+        ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId ?? OWNER, `${manifest.id}:${id}`) }
+        : asPlugin(p.env, ctx);
+      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     block(b: PluginBlock<any>) {

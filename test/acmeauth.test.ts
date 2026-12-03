@@ -13,9 +13,11 @@ import { openAcp } from "../src/agents/acp.ts";
 import { ownRun } from "../src/agents/own-run.ts";
 import { accountOf, sandboxCommand, sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
+import { credentialCommand } from "../src/agents/credential-outcome.ts";
+import { callTool } from "../src/agents/tools.ts";
 import { testApp } from "./helpers.ts";
 
-it("示例命令按虚构项目读取权限输出 JSON 与退出码", () => {
+it("示例命令按虚构项目读取权限：没登录和过期输出 JSON，没权限输出纯文字，退出码各不相同", () => {
   const app = testApp();
   const file = resolve("examples/plugins/acmeauth/bin/acme-demo");
   const show = (project: string) => spawnSync(process.execPath, [file, "show", "--project", project], {
@@ -29,7 +31,7 @@ it("示例命令按虚构项目读取权限输出 JSON 与退出码", () => {
     expect(show("sample").status).toBe(0);
     const denied = show("other");
     expect(denied.status).toBe(3);
-    expect(JSON.parse(denied.stderr)).toMatchObject({ code: "DENIED", details: { links: ["https://example.test/request"] } });
+    expect(denied.stderr).toContain("没有项目 other 的权限。申请：https://example.test/request");
     writeFileSync(account, JSON.stringify({ user: "member-a", expiresAt: 1 }));
     expect(JSON.parse(show("sample").stderr).code).toBe("EXPIRED");
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
@@ -85,6 +87,15 @@ it.skipIf(process.platform === "win32")("示例插件一次登录供给命令行
     await trustPlugin(app, "acmeauth", "inprocess");
     const kind = "acmeauth:demo";
     expect(await startCredentialLogin(app, "bob", kind)).toEqual({ done: true });
+    // The plugin's own code reads why a call failed, plain text included, and its tool acts with the caller's login.
+    const outcome = credentialCommand("acme-demo", ["show", "--project", "other"])!.command.outcome!;
+    const call = { command: "acme-demo", argv: ["show", "--project", "other"], cwd: "", member: "bob", runId: "r", holder: "bob", code: 3 };
+    expect(await outcome({ ...call, output: "acme-demo: 没有项目 other 的权限。申请：https://example.test/request\n" }, {} as never))
+      .toEqual({ reason: "denied", resource: "project:other", applyUrl: "https://example.test/request" });
+    expect(await outcome({ ...call, output: JSON.stringify({ code: "EXPIRED" }) }, {} as never)).toEqual({ reason: "expired" });
+    expect(await outcome({ ...call, output: "用法：…", reported: { kind: "denied", why: "?" } }, {} as never)).toMatchObject({ reason: "failed" });
+    const asked = await callTool({ app, runId: null, spaceId: "personal-bob", spaces: ["personal-bob"], tools: null, actor: "agent", userId: "bob" }, "acmeauth_request_access", { project: "other" });
+    expect(asked.text).toContain("已用 bob 的账号申请项目 other");
     setCredentialSharing(app, "owner", kind, { scope: "self" });
     setCredentialSharing(app, "bob", kind, { scope: "all" });
     const entry = accountEntry(app, kind)!;

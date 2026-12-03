@@ -127,6 +127,16 @@ const checks: PluginSlotBlock<Checks> = {
 
 成员用自己的 AI 账号时，插件可以给某个后端提供登录方式：`api.agentLogin(def)`，主入口导出 `AgentLoginDef / AgentLoginContext / AgentLoginResult / AgentLoginApi` 类型。`login(ctx)` 调 `ctx.show({ url, code })` 让 omem 把链接和验证码给这个人（网页上和飞书私聊里），把凭据写到 `ctx.env` 指的位置（他的账号目录里），需要时用 `ctx.secret.set()` 存一份按人保存的秘密，返回 `{ user, expiresAt }`；可选的 `refresh(ctx)` 在到期前 10 分钟被调用，返回新的 `{ expiresAt }` 或 `null`（要重新登录）；可选的 `logout(ctx)` 在他退出时清理。清单声明 `permissions.agentLogin: [<后端>]`，只在 omem 进程里运行。完整说明见 [plugins.md](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md) 的“AI 账号的登录方式”。
 
+## 凭据：一次登录供给命令行和 AI 后端
+
+`api.credential(def)` 登记一种凭据（`@omem-ai/plugin-sdk/server` 导出 `CredentialDef / CredentialContext / CredentialCommand / CommandOutcomeCall / CommandOutcomeVerdict` 等类型），清单声明 `permissions.credential: true`，只在 omem 进程里运行。`provides.commands` 列出它供给的命令行；每条命令可以带：
+
+- `judge(call, ctx)`：调用前判定放行、审批或拒绝；`readOnly` / `readOnlyCall`：哪些调用只读（借用和兜底只用于只读）；`resource`：调用碰的是哪个资源。
+- `outcome(call, ctx)`：每次执行结束后判断它为什么失败，返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }`，或 `null` 表示没意见。输出是纯文字、跨行 JSON 还是链接放在自定义字段里，都由你的代码读。助手报告这条命令为什么失败时会再调一次，`call.reported` 里是助手的说法：可以确认、改判、换链接，或返回 `failed` 说不是登录问题，omem 按你的答复办。
+- `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
+
+凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/credentials.md)。
+
 ## 场景包与聊天渠道
 
 插件清单支持 `rules: [名称]`（`rules/<名>.yaml`，首次导入且停用）、`flows: [id]`（`flows/<id>.yaml`，流程定义，启用时补进流程清单，本人已有同 id 的不覆盖，删掉的不再加回来）和 `mcp`（命令 / 网址、变量 / 请求头名字列表，密钥值由本人在 Agent 页填）。`omem plugin pack` 可导出现有档案、完整技能目录、规则、流程和 MCP；默认写到数据目录 `plugins-out/`，拒绝文本中的已存密钥和用户目录绝对路径。安装接受本地目录并复制，命令 MCP 要先信任插件。完整的场景包例子（流程 + 技能 + 对象状态变化规则）在仓库的 `examples/plugins/ghdelivery`。

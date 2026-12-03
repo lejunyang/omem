@@ -383,7 +383,9 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
     const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: {} });
     const token = issueToolToken({ runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     const live = await exec(["status", "--env", "prod"], token);
-    expect(live).toEqual({ code: 3, out: "REAL status --env prod\n", err: "warn\n" });
+    // The agent may see one [omem] line after a failure (command-trouble.ts); the recording keeps the command's own output.
+    expect(live).toMatchObject({ code: 3, out: "REAL status --env prod\n" });
+    expect(live.err).toMatch(/^warn\n(\[omem\] .*\n)?$/);
     expect(ran()).toBe(1);
     // The wrapper reports after the command ends.
     const until = Date.now() + 5000;

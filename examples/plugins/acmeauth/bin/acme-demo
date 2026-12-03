@@ -24,7 +24,7 @@ function main() {
       console.log(JSON.stringify({ project, title: "示例项目" }));
       return 0;
     }
-    console.error(JSON.stringify({ code: "DENIED", details: { links: ["https://example.test/request"] } }));
+    console.error(`acme-demo: 没有项目 ${project} 的权限。申请：https://example.test/request`);
     return 3;
   }
   console.error("用法：acme-demo whoami 或 acme-demo show --project sample");
