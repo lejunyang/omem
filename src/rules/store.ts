@@ -331,10 +331,10 @@ const judging = new Map<string, number>();
 export function startJudging(key: string) {
   judging.set(key, (judging.get(key) ?? 0) + 1);
 }
-export function endJudging(key: string) {
+export function endJudging(app: App, key: string) {
   const n = (judging.get(key) ?? 1) - 1;
   if (n > 0) judging.set(key, n);
-  else judging.delete(key);
+  else if (judging.delete(key)) app.events.emit("rules-judged", key);
 }
 export function rulesJudging(key: string) {
   return judging.has(key);

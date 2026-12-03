@@ -1,12 +1,12 @@
 import { playbookOf } from "../channels/listen-cases.ts";
 import { defaultContext } from "../channels/listen.ts";
-import type { App } from "../core/app.ts";
+import type { App, AppEvent } from "../core/app.ts";
 import { CODE_STARTERS } from "../agents/tool-help.ts";
-import { one, run } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { chatMessagesOf, notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, truncate, webLink } from "../core/util.ts";
-import { createRun, getRun, queuedInLane, registerHandler, setRunOutput, updateQueuedRun, type RunContext } from "../agents/runs.ts";
+import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../agents/runs.ts";
 import { quietReason } from "../agents/quiet.ts";
 import { larkBy } from "../core/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
@@ -59,10 +59,10 @@ import "./decide.ts";
  * src/channels/lark-mentions.ts.
  */
 
-/** How many times a run waits (a minute each) for the rules still judging its messages, or the ingest run reading their lines. */
-const WAITS = 8;
-/** How many times it waits for the chat's own read to hand the rules a message found ahead of it (a chat never read that way is not waited for longer). */
-const AHEAD_WAITS = 4;
+// All deadlines are measured from the first wait, so switching blockers does not reset the clock.
+const RULE_WAIT_MS = 8 * 60_000;
+const AHEAD_WAIT_MS = 4 * 60_000;
+const INGEST_WAIT_MS = 3 * 60_000;
 /** Messages handed here this long ago are no longer news to the ingest run (handedToMentions). */
 const HANDED_MS = 6 * 3600_000;
 /**
@@ -72,7 +72,8 @@ const HANDED_MS = 6 * 3600_000;
  */
 export const MENTION_DENY = [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create","lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
 
-export type MentionRunInput = { channel?: string; chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[]; waited?: number; ingestBy?: string;
+type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] };
+export type MentionRunInput = { channel?: string; chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[]; ingestBy?: string; waitStartedAt?: number; wait?: MentionWait;
   /** Some of the messages were found ahead of the rules (queueMentions `ahead`): the run waits for the chat's own read to hand them over. */
   ahead?: boolean;
   /** A rule took these and its run failed or was cancelled (rule-return.ts): they are handled here after all, whatever the rule's records say. */
@@ -106,7 +107,14 @@ function noteWithRules(channel: MentionChannel, ids: string[]) {
  */
 export function queueMentions(app: App, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean; found?: Found } = {}) {
   const cfg = app.config.mentions;
-  if (!opts.ahead) noteWithRules(channel, messages.map((m) => m.id));
+  if (!opts.ahead && messages.length) {
+    const ids = messages.map((m) => m.id);
+    noteWithRules(channel, ids);
+    if (!opts.found) {
+      const keys = new Set(ids.map((id) => `${channel.id}:${id}`));
+      wakeWaitingMentions(app, "ahead", (wait) => "keys" in wait && wait.keys.some((key) => keys.has(key)));
+    }
+  }
   if (!cfg.enabled || (chat.kind === "p2p" && !cfg.p2p)) return null;
   const picked = messages.filter((m) => run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,?,?)", handledKey(channel), m.id, chat.id, now()).changes > 0);
   let last = null;
@@ -211,6 +219,49 @@ function ingestPending(app: App, sourceIds: string[], by: string) {
     by, ...sourceIds);
 }
 
+function waitReady(app: App, wait: MentionWait, ingestBy: string) {
+  if (wait.kind === "ingest") return !ingestPending(app, wait.sources, ingestBy);
+  if (wait.kind === "ahead") return wait.keys.every((key) => withRules.has(key));
+  return !wait.keys.some(rulesJudging);
+}
+
+function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait: MentionWait) => boolean = () => true) {
+  const at = now();
+  const rows = all<{ id: string; input: string }>(app.db, `select id, input from runs
+    where kind = 'mention' and status = 'queued' and not_before > ? and json_extract(input, '$.wait.kind') = ?`, at, kind);
+  for (const row of rows) {
+    const { wait, ingestBy } = JSON.parse(row.input) as MentionRunInput;
+    if (wait && ingestBy && matches(wait) && waitReady(app, wait, ingestBy)) updateQueuedRun(app, row.id, { notBefore: at });
+  }
+}
+
+registerRequeueHook((app) => {
+  const wake = (kind: "ingest" | "rules", key?: string) => {
+    if (!app.db.isOpen) return;
+    try {
+      wakeWaitingMentions(app, kind, (wait) => !key || ("keys" in wait && wait.keys.includes(key)));
+    } catch (e) {
+      console.warn(`[omem] 唤醒“有人找你”的运行失败：${(e as Error).message}`);
+    }
+  };
+  const onRun = (e: AppEvent) => {
+    if (e.type !== "run" || !["done", "failed", "cancelled"].includes(e.status)) return;
+    if (!one(app.db, "select 1 from runs where id = ? and kind = 'ingest'", e.runId)) return;
+    // A cancelled batch can be folded into an older one in the same transaction.
+    queueMicrotask(() => wake("ingest"));
+  };
+  const onJudged = (key: string) => wake("rules", key);
+  app.events.on("event", onRun);
+  app.events.on("rules-judged", onJudged);
+  app.events.once("close", () => {
+    app.events.off("event", onRun);
+    app.events.off("rules-judged", onJudged);
+  });
+  // An ingest may have ended offline; in-process rule judgments do not survive a restart.
+  wake("ingest");
+  wake("rules");
+});
+
 // ---- daily limits -------------------------------------------------------------------------
 
 const today = (app: App) => new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone });
@@ -304,19 +355,31 @@ registerHandler("mention", async (ctx: RunContext) => {
   const input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
   const stored = channel.messages(app, input.messageIds);
-  const waited = input.waited ?? 0;
-  const ingestBy = input.ingestBy ?? new Date().toISOString();
-  const later = (summary: string) => {
-    createRun(app, { kind: "mention", spaceId: ctx.run.spaceId, lane: ctx.run.lane ?? laneOf(input.chatId, input.topicId), notBefore: new Date(Date.now() + 60_000).toISOString(), title: ctx.run.title, input: { ...input, waited: waited + 1, ingestBy }, trigger: ctx.run.trigger });
-    return { quiet: true, summary };
+  const ingestBy = input.ingestBy ?? now();
+  // Older queued retries have only the first look's timestamp.
+  const started = input.waitStartedAt ?? (input.ingestBy ? Date.parse(input.ingestBy) : undefined);
+  const canWait = (ms: number) => started === undefined || Date.now() < started + ms;
+  const later = (wait: MentionWait, ms: number, text: string): never => {
+    const waitStartedAt = started ?? Date.now();
+    ctx.event("status", { text });
+    throw new ResumeRunAt(waitStartedAt + ms, {
+      input: { ...input, wait, waitStartedAt, ingestBy },
+      ready: () => waitReady(app, wait, ingestBy),
+    });
   };
   // Rules first: found ahead of them, wait until the chat's own read hands them the messages;
   // while they are still judging these messages, wait for their answer.
   // Handed back by a rule whose run did not finish (rule-return.ts): the rules had their turn, no waiting or stepping aside for them.
   const returned = input.returned;
   if (returned) ctx.event("status", { text: `规则「${returned.rule}」接手过这条消息，但它的运行${returned.why}，交回这里照常处理` });
-  if (!returned && input.ahead && waited < AHEAD_WAITS && stored.some((m) => !withRules.has(`${channel.id}:${m.id}`))) return later("这几条是先搜到的，群里的消息还没读到这儿、规则还没看过，一分钟后再看");
-  if (!returned && waited < WAITS && stored.some((m) => rulesJudging(channel.ruleKey(m.id)))) return later("规则还在判断这几条消息，一分钟后再看");
+  if (!returned && input.ahead && canWait(AHEAD_WAIT_MS)) {
+    const keys = stored.map((m) => `${channel.id}:${m.id}`).filter((key) => !withRules.has(key));
+    if (keys.length) later({ kind: "ahead", keys }, AHEAD_WAIT_MS, "等群里读到这几条消息，交给规则");
+  }
+  if (!returned && canWait(RULE_WAIT_MS)) {
+    const keys = stored.map((m) => channel.ruleKey(m.id)).filter(rulesJudging);
+    if (keys.length) later({ kind: "rules", keys }, RULE_WAIT_MS, "规则还在判断这几条消息");
+  }
   // Still the owner's to answer: no rule took it, not read, reacted to or answered meanwhile, and nothing else took it.
   const open: MentionMessage[] = [];
   const taken: string[] = [];
@@ -338,14 +401,16 @@ registerHandler("mention", async (ctx: RunContext) => {
   }
   // Recalled meanwhile (sent by mistake, taken back): nothing is left to answer, and nothing to tell.
   const recalled = open.length ? await stillThere(app, channel, open) : 0;
-  // A sample of what the owner does with such messages (reply-learn.ts): also the ones they had already seen or answered.
+  // The ingest run on these lines first: its items are what the triage and the handler see, not duplicates.
+  if (open.length && canWait(INGEST_WAIT_MS)) {
+    const sources = [...new Set(open.map((m) => m.sourceId).filter((s): s is string => !!s))];
+    if (ingestPending(app, sources, ingestBy)) later({ kind: "ingest", sources }, INGEST_WAIT_MS, "等这几条消息的整理结束");
+  }
+  // Sample once, after waiting, so it includes messages merged into the queued run.
   settleSamples(app);
   noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !ruleOn(app, channel, input.chatId, m)));
   if (!open.length && recalled) return { quiet: true, summary: "对方已经撤回了消息，不用提醒" };
   if (!open.length) return { quiet: true, summary: taken.length ? `${[...new Set(taken)].join("；")}，这里不再处理` : "本人已经看过或回复了，或者已经有别的处理者在管，不用提醒" };
-  // The ingest run on these lines first: its items are what the triage and the handler see, not duplicates.
-  const sources = [...new Set(open.map((m) => m.sourceId).filter((s): s is string => !!s))];
-  if (waited < WAITS && ingestPending(app, sources, ingestBy)) return later("这几条消息的整理还没做完，一分钟后再看");
   // The same person in the same topic, a handling still around: the new messages go to it, no new triage.
   const earlier = recentHandling(app, input, [...new Set(open.map((m) => m.senderId).filter((s): s is string => !!s))]);
   if (earlier) {
