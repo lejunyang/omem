@@ -43,7 +43,7 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
       }
     }
   } finally {
-    endJudging(e.key);
+    endJudging(app, e.key);
   }
 }
 
@@ -91,10 +91,15 @@ export async function dispatchRuleEvents(app: App, events: RuleEvent[]) {
   // The whole batch is being judged from now: later events wait their turn behind the model calls of earlier ones.
   const keys = events.map((e) => e.key);
   keys.forEach(startJudging);
+  let next = 0;
   try {
-    for (const e of snapshotRuleEvents(app, events)) await dispatchRuleEvent(app, e);
+    for (const e of snapshotRuleEvents(app, events)) {
+      next++;
+      try { await dispatchRuleEvent(app, e); }
+      finally { endJudging(app, e.key); }
+    }
   } finally {
-    keys.forEach(endJudging);
+    for (const key of keys.slice(next)) endJudging(app, key);
   }
 }
 
