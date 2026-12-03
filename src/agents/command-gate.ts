@@ -21,7 +21,7 @@ import { delimiter, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
-import { COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC, HttpError, now, truncate, webLink } from "../core/util.ts";
+import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT_SEC, HttpError, now, truncate, webLink } from "../core/util.ts";
 import { activeUser, findUser, listUsers, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { audit } from "../auth/permissions.ts";
 import { addRunEvent, getRun } from "./runs.ts";
@@ -241,7 +241,7 @@ async function request(path, data, timeout) {
     req.on("information", ({ statusCode }) => {
       if (statusCode !== 102 || !data.credentialExecution) return;
       clearTimeout(timer);
-      timer = setTimeout(expire, ${((COMMAND_TIMEOUT_SEC + 600) * 2 + 60) * 1000});
+      timer = setTimeout(expire, ${((COMMAND_TIMEOUT_SEC + 600 + 20) * 2 + 60) * 1000});
     });
     req.once("close", () => clearTimeout(timer));
     req.on("error", reject);
@@ -249,13 +249,24 @@ async function request(path, data, timeout) {
   });
 }
 
+const writeExecution = (stream, data) => new Promise(done => stream.write(Buffer.from(data, "base64"), done));
 async function reportOutcome(code, output) {
   try {
     // Also on success: some tools exit 0 and say "no permission" in their JSON (credential-outcome.ts).
     const res = await request("/api/credentials/outcome", { command: name, args, code, output }, 5000);
     const reason = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" }[res.value?.reason];
-    if (res.status === 200 && reason) process.stderr.write("[omem] " + reason + (res.value.applyUrl ? "，可前往 " + res.value.applyUrl : "") + "。" + (res.value.notice ? res.value.notice : "") + "\n");
-  } catch {}
+    if (res.status !== 200 || !reason) return {};
+    let notice = res.value.notice;
+    if (res.value.retryDenied) {
+      // Go through the gate again; an outcome report itself never executes a command.
+      try {
+        const retry = await ask(true);
+        if (retry.execution) return { execution: retry.execution, notice: retry.notice };
+        notice = retry.message || retry.notice;
+      } catch { notice = "没有拿到借用结果。"; }
+    }
+    return { notice: reason + (res.value.applyUrl ? "，可前往 " + res.value.applyUrl : "") + "。" + (notice || "") };
+  } catch { return {}; }
 }
 
 // A recorded run (evals/tape.ts): what the command printed goes to omem when it ends, so a later
@@ -277,21 +288,26 @@ function taper() {
   };
 }
 
-async function ask() {
+async function ask(retryDenied = false) {
   if (!process.env.OMEM_URL || !process.env.OMEM_TOKEN) return offline("命令 " + name + " 受命令规则保护，这个环境里没有 omem 运行的令牌（OMEM_URL / OMEM_TOKEN），不执行。");
   let res;
   try {
-    res = await request("/api/command-gate", { command: name, args, cwd: process.cwd(), credentialExecution: true, stream: isolated,
+    res = await request("/api/command-gate", { command: name, args, cwd: process.cwd(), credentialExecution: true, stream: isolated, ...(retryDenied && { retryDenied }),
       ...(name === "aad" && process.env.AAD_CDP_PORT && { desktopPort: Number(process.env.AAD_CDP_PORT) }),
       approver: process.env.OMEM_APPROVER, reason: process.env.OMEM_REASON }, credentialRules.get(win ? name.toLowerCase() : name)?.length === 0 ? 5000 : 310_000);
   } catch (e) {
     // EPERM / EACCES on connecting: the place the command runs in may not open connections (a backend's own
     // command sandbox without network), which is not a refusal; the same command with network goes through.
     const blocked = e.code === "EPERM" || e.code === "EACCES";
+    if (retryDenied) throw e;
     return offline("连不上 omem：" + e.message + "。命令 " + name + " 受命令规则保护，连不上时不执行。"
       + (blocked ? "这是运行命令的环境不让联网（多半是命令沙箱），不是没有权限：这条命令要连本机的 omem，按你那边的办法申请联网权限（或在沙箱外运行）后原样重试。" : ""));
   }
-  if (res.status !== 200 || typeof res.value?.decision !== "string") fail("omem 没有放行命令 " + name + "：" + (res.value?.error || "HTTP " + res.status));
+  if (res.status !== 200 || typeof res.value?.decision !== "string") {
+    const message = "omem 没有放行命令 " + name + "：" + (res.value?.error || "HTTP " + res.status);
+    if (retryDenied) throw new Error(message);
+    fail(message);
+  }
   return res.value;
 }
 
@@ -307,14 +323,49 @@ if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执�
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
 const tape = v.tape ? taper() : null;
 if (v.execution) {
-  const write = (stream, data) => new Promise(done => stream.write(Buffer.from(data, "base64"), done));
-  await Promise.all([write(process.stdout, v.execution.stdout), write(process.stderr, v.execution.stderr)]);
+  await Promise.all([writeExecution(process.stdout, v.execution.stdout), writeExecution(process.stderr, v.execution.stderr)]);
   if (tape) {
     tape.add(1, Buffer.from(v.execution.stdout, "base64"));
     tape.add(2, Buffer.from(v.execution.stderr, "base64"));
     await tape.send(v.execution.code);
   }
   process.exit(v.execution.code);
+}
+// Only a read eligible for a denied retry holds its first result, so a successful loan can replace it.
+// Fall back to streaming very large results rather than retaining them in memory or truncating them.
+let held = v.retryRead ? [] : null, heldBytes = 0;
+const destination = fd => fd === 1 ? process.stdout : process.stderr;
+function flushHeld() {
+  for (const [fd, bytes] of held || []) destination(fd).write(bytes);
+  held = null;
+}
+function emit(fd, bytes) {
+  if (held) {
+    heldBytes += bytes.length;
+    if (heldBytes <= ${COMMAND_FULL_OUTPUT_LIMIT}) { held.push([fd, bytes]); return true; }
+    flushHeld();
+  }
+  return destination(fd).write(bytes);
+}
+async function finishOutcome(code, output) {
+  const result = v.report ? await reportOutcome(code, output) : {};
+  if (result.execution) {
+    if (!held) process.stderr.write("[omem] 前面的输出来自发起人的登录，下面是借用登录后重查的结果。\n");
+    held = null;
+    if (result.notice) process.stderr.write("[omem] " + result.notice + "\n");
+    const { stdout, stderr, code: finalCode } = result.execution;
+    await Promise.all([writeExecution(process.stdout, stdout), writeExecution(process.stderr, stderr)]);
+    if (tape) {
+      const finalTape = taper();
+      finalTape.add(1, Buffer.from(stdout, "base64")); finalTape.add(2, Buffer.from(stderr, "base64"));
+      await finalTape.send(finalCode);
+    }
+    return finalCode;
+  }
+  flushHeld();
+  if (result.notice) process.stderr.write("[omem] " + result.notice + "\n");
+  if (tape) await tape.send(code);
+  return code;
 }
 const stdio = v.report || tape ? ["inherit", "pipe", "pipe"] : "inherit";
 if (v.permit) {
@@ -341,14 +392,12 @@ if (v.permit) {
       const bytes = Buffer.from(data, "base64");
       if (v.report) tail = (tail + bytes.toString()).slice(-${COMMAND_OUTPUT_LIMIT});
       if (tape) tape.add(fd, bytes);
-      if (!stream.write(bytes)) await once(stream, "drain");
+      if (!emit(fd, bytes)) await once(stream, "drain");
     }
     if (!Number.isInteger(code)) throw new Error("执行器连接中断");
-  } catch (e) { fail("执行器：" + e.message); }
+  } catch (e) { flushHeld(); fail("执行器：" + e.message); }
   finally { process.stdin.unpipe(req); process.stdin.pause(); req.destroy(); }
-  if (tape) await tape.send(code);
-  if (v.report) await reportOutcome(code, tail);
-  process.exitCode = code;
+  process.exitCode = await finishOutcome(code, tail);
 } else {
 const file = isolated ? (name === "git" && !remoteGit(args) ? "/tmp/.omem-programs/git" : null) : realCommand();
 if (!file) fail("omem 放行了 " + name + "，但 PATH 里（除拦截目录外）找不到这个命令。");
@@ -365,9 +414,13 @@ if (v.report || tape) {
     stream.on("data", chunk => {
       if (v.report) output = (output + decoder.write(chunk)).slice(-${COMMAND_OUTPUT_LIMIT});
       if (tape) tape.add(fd, chunk);
+      if (v.retryRead && !emit(fd, chunk)) {
+        stream.pause();
+        destination.once("drain", () => stream.resume());
+      }
     });
     stream.on("end", () => { if (v.report) output = (output + decoder.end()).slice(-${COMMAND_OUTPUT_LIMIT}); });
-    stream.pipe(destination, { end: false });
+    if (!v.retryRead) stream.pipe(destination, { end: false });
   }
 }
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -382,14 +435,11 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 child.on("error", (e) => fail("启动 " + file + " 失败：" + e.message));
 child.on("close", async (code, signal) => {
   if (signal) {
+    flushHeld();
     process.removeAllListeners(signal);
     process.kill(process.pid, signal);
   } else {
-    if (tape) await tape.send(code ?? 1);
-    if (v.report) {
-      await reportOutcome(code ?? 1, output);
-    }
-    process.exitCode = code ?? 1;
+    process.exitCode = await finishOutcome(code ?? 1, output);
   }
 });
 }

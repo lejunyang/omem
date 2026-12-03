@@ -5,7 +5,11 @@ kind: reference
 updated: 2026-12-03
 ---
 
-## 流程卡住时本人能直接选做法，卡片不再重复标题（2026-12-03）
+## 只读命令没权限、没登录时也能借有权限的人的登录（2026-12-03）
+
+- **现象**：成员或本人自己的登录查某个资源被拒（没权限），只会拿到申请链接；逐命令借用只在发起人完全没有登录时才会发生，三十天内已知无权的资源也一直在本地跑。发起人没登录时，借用和发登录链接二选一；已知有权的持有人登录过期了，也不会被问到。
+- **改法**：`credential-execution.ts` 的 `lendExecution` 改成按 `denied` 和缺登录两种情形共用：候选由 `credential-access.ts` 的 `lendingHolders` 给出（已知有权、本人、最近使用，跳过发起人和已知无权的人，最多两位），缺权限时预检出借人、缺登录时预检发起人。成员的垫片在只读命令报 `denied` 时先扣住输出，`/api/credentials/outcome` 回 `retryDenied` 后经 `/api/command-gate` 带 `retryDenied` 重查一次，借到就换成借来的结果（`command-gate.ts`）；本人的输出照常交回并提示原样重跑，第二次命中无权记录直接借。缺登录时 `inviteMissingLogin` 与借用同时发起（本人也会收到登录链接）。`credential-confirm.ts` 的 `confirmCredential` 对登录不可用的持有人先发起他的登录，把官方链接放进确认卡，`credential-wait.ts` 的 `waitUntilCredentialReady` 等登录恢复，十分钟内两件都完成才执行；同一任务里拒绝过或正在等的不重复发卡。本人兜底的登录也被拒或登录失效时继续试下一位。
+，卡片不再重复标题（2026-12-03）
 
 - **现象**：一个流程阶段卡住，助手的 note 自带 **现在**、**做法**（三个选项）、**依据**，`waiting_on` 又写“你选一个做法：A / B / C”。卡片上“现在”“依据”各出现两次，“卡点”把三个选项又列一遍，“建议的做法”显示阶段定义里早已做完的原话；按钮只有固定的“让助手接着做 / 我已处理，继续 / 先不处理”，点“让助手接着做”重跑后助手又卡在同一个问题上，只有在文字框里写字才能把决定带过去。
 - **改法**：`stage_report` 加 `choices`（只随 blocked，2–4 个，`label` ≤16 字，`detail`、最多一个 `recommended`），存在阶段的 `control.choices`，离开 blocked 时清掉（`src/flows/store.ts` `changeStage`）。卡住卡片的按钮换成这些做法加“我已处理，继续”“先不处理”，不给“让助手接着做”；“卡点”只写“选一个做法”和每个做法的一行说明（`src/flows/engine.ts` `blockerCard`、`blockerOptions`）。点做法由 `answerBlockerNow` 带“本人选了「…」：…”续这一段，记成本人的回答。`src/flows/stage-card.ts` 的 `distinctLabels` 让每个标签只出现一次：正文自带小标题时不套“现在”，和正文小标题撞名的宿主标签换说法（依据→原文与运行），生成和显示（飞书、网页、文本）都用。阶段定义的说明只在助手没写现状时显示为“建议的做法”。`answerText` 按字面匹配按钮名。角色说明和 `skills/omem/references/flows.md` 让助手要本人选做法时用 `choices`，不在 note 里列。

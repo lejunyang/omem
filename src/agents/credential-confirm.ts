@@ -1,12 +1,16 @@
+import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { nameForOthers, OWNER, userName } from "../core/users.ts";
-import { HttpError, now } from "../core/util.ts";
+import { HttpError, now, untilAbort } from "../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler } from "./asks.ts";
 import { signalDecision, waitDecision } from "./command-gate.ts";
 import { rootRun } from "./progress-runs.ts";
 import { addRunEvent } from "./runs.ts";
 import { findThread } from "./threads.ts";
+import { availableLogin, canStartLogin, startCredentialLogin } from "./credentials.ts";
+import { waitUntilCredentialReady } from "./credential-wait.ts";
+import type { CredentialMethod } from "./credential-registry.ts";
 
 const handler = "credential-confirm";
 const timeout = 600_000;
@@ -58,31 +62,59 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   return !signal.aborted && answer?.choice === 0;
 }
 
+const pendingLoans = new WeakMap<App, Set<string>>();
+
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,
-  resource: string, line: string, signal: AbortSignal) {
+  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true) {
   const task = one<{root: string; title: string}>(app.db, `select root,title from credential_task_runs
     where id=? and status in ('queued','running')`, runId);
-  if (!task) return false;
+  if (!task || signal.aborted || !eligible()) return false;
   const { root, title } = task;
-  const scope = [root, requester, holder, kind, resource];
-  if (one(app.db, "select 1 from credential_run_grants where root=? and requester=? and holder=? and kind=? and resource=?", ...scope)) return true;
-  const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
-  const thread = conversation ? findThread(app, conversation) : null;
-  const expiresAt = new Date(Date.now() + timeout).toISOString();
-  const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
-    question: `${userName(app, requester)}想借用你的凭据读取 ${resource}。\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
-    context: { handler, askedBy: requester, fromRun: runId, expiresAt } });
-  const pending = waitDecision(ask.id, timeout, signal);
-  if (thread?.settings.group) void import("../channels/lark-credential-confirm.ts").then(({ remindHolderInGroup }) =>
-    remindHolderInGroup(app, ask, thread, runId)).catch((error: Error) =>
-    addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
-  if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
-    deliverToThread(app, thread.id, `已请 ${nameForOthers(app, holder)} 确认，等对方答复。`)).catch(() => {});
-  const answer = await pending;
-  if (!answer) cancelAsk(app, ask.id, "持有人没同意");
-  addRunEvent(app, root, "status", { text: `凭据确认：${userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, askId: ask.id, runId, requester, holder, kind, resource });
-  if (signal.aborted || !answer) return false;
-  if (answer.choice !== 1) return answer.choice === 0;
-  return !!run(app.db, `insert or replace into credential_run_grants
-    select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId).changes;
+  const scope = [root, requester, holder, kind, resource], lendingKey = JSON.stringify(scope);
+  const granted = one(app.db, "select 1 from credential_run_grants where root=? and requester=? and holder=? and kind=? and resource=?", ...scope);
+  if (granted && !login) return true;
+  const pending = pendingLoans.get(app) ?? new Set<string>();
+  pendingLoans.set(app, pending);
+  if (pending.has(lendingKey) || one(app.db, `select 1 from asks where user_id=? and json_extract(context,'$.handler')=?
+      and json_extract(context,'$.lendingKey')=? and (status='pending' or choice=2 or result='持有人没同意')`, holder, handler, lendingKey)) return false;
+  pending.add(lendingKey);
+  const deadline = Date.now() + timeout, expiresAt = new Date(deadline).toISOString();
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
+  const combined = AbortSignal.any([signal, controller.signal]);
+  try {
+    const ready = () => availableLogin(app, holder, kind);
+    const authorization = login && !ready()
+      ? await untilAbort(combined, () => canStartLogin(app, holder, login)
+        ? startCredentialLogin(app, holder, kind, undefined, !!granted) : Promise.resolve(undefined)).catch(() => undefined)
+      : undefined;
+    if (combined.aborted || !eligible() || login && !ready() && !authorization?.url) return false;
+    if (granted) return await waitUntilCredentialReady(app, holder, kind, ready, combined) && eligible();
+    const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
+    const thread = conversation ? findThread(app, conversation) : null;
+    const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
+    const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
+      question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${authorizationNote}\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
+      ...(authorization?.url ? { ui: { links: [{ text: "登录授权", url: authorization.url }] } } : {}),
+      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey } });
+    const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
+    if (thread?.settings.group) void import("../channels/lark-credential-confirm.ts").then(({ remindHolderInGroup }) =>
+      remindHolderInGroup(app, ask, thread, runId)).catch((error: Error) =>
+      addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
+    if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
+      deliverToThread(app, thread.id, `已请 ${nameForOthers(app, holder)} 确认，等对方答复。`)).catch(() => {});
+    const answer = await answerPending;
+    if (!answer) cancelAsk(app, ask.id, signal.aborted ? "请求已取消" : "持有人没同意");
+    const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };
+    audit(app, requester, "credentials.confirm", kind, detail);
+    addRunEvent(app, runId, "status", { text: `凭据确认：${userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
+    if (combined.aborted || !answer || answer.choice !== 0 && answer.choice !== 1 || !eligible()) return false;
+    // A task-wide grant still applies to the next command if this one times out waiting for login.
+    if (answer.choice === 1 && !run(app.db, `insert or replace into credential_run_grants
+      select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId).changes) return false;
+    if (login && !await waitUntilCredentialReady(app, holder, kind, ready, combined)) {
+      addRunEvent(app, runId, "status", { text: "持有人同意了，但没有在时限内完成登录。", ...detail });
+      return false;
+    }
+    return !combined.aborted && eligible();
+  } finally { clearTimeout(timer); pending.delete(lendingKey); }
 }
