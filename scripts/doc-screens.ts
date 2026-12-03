@@ -537,6 +537,19 @@ writeFileSync(join(home, "plugins", "helperkit", "plugin.yaml"), ["id: helperkit
 // is started in the demo, so nothing is actually sandboxed.
 cpSync(new URL("../examples/plugins/acmeauth", import.meta.url), join(home, "plugins", "acmeauth"), { recursive: true });
 setSandboxSupportForTests({ ok: true, bwrap: "bwrap" });
+// What omem learned from the agent's reports (agents/command-learning.ts): two outputs of acme-demo under its card
+// in 设置 → 插件, one of a command no plugin owns in 设置 → 安全.
+for (const [i, e] of [
+  ["acmeauth:demo", "acme-demo", "project show", "denied", "you are not a member of project 4471 (request 9f3a2b1c7d)", "you are not a member of project <n> (request <id>)", "https://acme.example.test/apply/", 6, 2],
+  ["acmeauth:demo", "acme-demo", "report export", "expired", "session ticket for workspace \"refund-demo\" is no longer valid, run acme-demo login again", "session ticket for workspace <q> is no longer valid, run acme-demo login again", null, 1, 30],
+  ["", "deploy-cli", "status", "unauthenticated", "error: no active session for profile default; run `deploy-cli login` first", "error: no active session for profile default; run `deploy-cli login` first", null, 0, null],
+].entries()) {
+  const [plugin, program, words, kind, excerpt, pattern, prefix, hits, last] = e as [string, string, string, string, string, string, string | null, number, number | null];
+  run(app.db, `insert into learned_command_troubles(id,plugin,program,words,kind,pattern,excerpt,apply_prefix,evidence,created_at,confirmed_at,hits,last_hit_at)
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, `lct_demo_${i}`, plugin, program, words, kind, pattern, excerpt, prefix,
+    kind === "denied" ? "助手：输出写着 you are not a member of project；小王的登录被拒后，同一条命令用主人的登录成功了" : "助手：输出说登录已经失效；重新登录后，同一条命令成功了",
+    new Date(Date.now() - (3 + i) * 86_400_000).toISOString(), new Date(Date.now() - (2 + i) * 86_400_000).toISOString(), hits, last === null ? null : new Date(Date.now() - last * 60_000).toISOString());
+}
 // 设置 → 插件: a linked plugin in development with two callbacks (one with a secret and a few deliveries, one
 // still without), and a hand-made one whose code waits for trust. Both are fictional.
 const eventhubDir = join(home, "dev", "eventhub");

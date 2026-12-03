@@ -286,7 +286,7 @@ it("升级时清掉旧的找群留下的行：只是看过的群不再算在跟�
   expect(lines()).toHaveLength(2);
   expect(state(t.app, t.item.id, looked.chatId)?.state).toBe("active");
 
-  t.app.db.exec(migrations.at(-1)!);
+  t.app.db.exec(migrations.find((m) => m.includes("delete from item_chat_follow where state = 'active'"))!);
   expect(state(t.app, t.item.id, looked.chatId)).toBeUndefined();
   expect(state(t.app, t.item.id, kept.chatId)?.state).toBe("active");
   // Still remembered as taken out, so 整理 does not put it back.

@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 命令失败的原因：从证实过的报告里学，攒够了提议改插件的规则（2026-12-04）
+
+- 新模块 `src/agents/command-learning.ts`，三张新表：`command_trouble_reports`（待证实，一天）、`learned_command_troubles`（例子，`unique(plugin, program, kind, pattern)`，带 hits / misses / disabled / covered_at / proposal_id）、`command_trouble_proposals`。
+- 记：`reportCredentialTrouble` 在插件没意见时、`hostLogin` 对没登录 / 过期，调 `rememberReport`；关键输出取 `why` 里原样出现在输出中的片段（`decisiveExcerpt`），`normalizeOutput` 把链接、数字、hex id、UUID、带数字或路径符号的引号值换成占位；去掉占位和通用词后不到 12 个字（汉字算 2）的不记。
+- 证实：`credentialOutcome` 成功时 `commandSucceeded`（没权限：另一份登录，或同一份登录十分钟后；没登录 / 过期：同一份登录可用、隔一分钟以上）；失败时 `commandFailedElsewhere` 作废别的登录同样失败的没权限报告。不归插件的命令由垫片在 `watchOk` 时连成功也上报（`/api/command-gate` 回 `watchOk`，`commandFailed` 改成 async，退出码 0 只用来证实）。访客的运行（`runs.kind = 'guest'`）不算。
+- 用：`credentialOutcome` 在插件 `outcome` 没意见后、声明的 outcomes 前 `learnedTrouble`（只看退出码非 0）；`commandFailed` 失败时也查，命中走 `hostLogin(..., learned)`。命中写运行事件“按学到的例子认出：…”，`[omem]` 一行告诉 Agent 不用报告，申请链接按 `apply_prefix` 取新输出里的。学到的没权限三十分钟内在别的登录上也认出两次 → 停用。
+- 本人：`GET /api/command-troubles/learned?plugin=|host=1`、`DELETE /api/command-troubles/learned/:id`（owner）；网页 `LearnedTroubles.vue` 放在插件卡片详情和 设置 → 安全（`?card=learned-troubles`）。删除是墓碑，一天后新证据才能重学。
+- 提议：同一插件三个以上没停用、插件代码还认不出、没被提议过的例子 → 一个 ask（`command-trouble-learned`）；插件目录在不是数据目录的 Git 仓库里时同意就 `queueCodeWork`（没有对应空间时建 `plugin-<id>` 仓库空间），否则回答里给例子的文字。
+- 测试：`test/command-learning.test.ts`，`test/command-trouble.test.ts` 加一例。
+
 ## omem 启动的 TraeX、Claude Code 不再用它们自带的记忆（2026-12-04）
 
 - **现象**：TraeX 的 `memories` 默认开着，omem 交给它的运行在本人的 `~/.trae/cli/memories` 攒了几十组任务记忆（含成员个人空间和各个群的事），每轮先查它自己的 `MEMORY.md` 再用 omem 的工具；同一台机器上为不同的人、不同空间跑的运行读同一份。Claude Code 的自动记忆按工作目录各存一份，也不分人。

@@ -56,6 +56,8 @@ describe("complete portable pulls", () => {
     // Browser registrations belong to the extension connection on this device.
     const device = new Set(["browser_watches", "mock_proposals", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
+      // What omem learned from failed commands (agents/command-learning.ts): this device's plugins, logins and repositories.
+      "command_trouble_reports", "learned_command_troubles", "command_trouble_proposals",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
       // Each person's backend session in a conversation (agents/person-sessions.ts): this device's backends.

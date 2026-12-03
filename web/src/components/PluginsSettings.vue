@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PluginPack from "./PluginPack.vue";
 import PluginSettings from "./PluginSettings.vue";
+import LearnedTroubles from "./LearnedTroubles.vue";
 import { useRoute } from "vue-router";
 import HelpText from "./HelpText.vue";
 import { nextTick, onMounted, ref, watch } from "vue";
@@ -613,6 +614,8 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
             </dd>
           </template>
         </dl>
+
+        <LearnedTroubles v-if="p.permissions.credential && p.source === 'data'" :plugin="p.id" />
 
         <section v-if="services[p.id]?.length" class="sub">
           <h4>服务</h4>

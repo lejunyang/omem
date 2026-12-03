@@ -75,6 +75,24 @@ it("不归凭据插件的命令失败：垫片记下这次执行，提示每轮�
   expect(troubles().map((t) => t.title)).toEqual(["命令的登录失效了"]);
 });
 
+it("不归凭据插件的命令：报告没登录后同一条命令过一会儿成功了，记成例子；下次同样的输出不用报告直接认出", async () => {
+  const failText = (n: number, code: string) => `error: session for account ${n} is not logged in (code ${code})\n`;
+  expect((await wrapper(["list"], failText(12, "7f3e9a2b1c"))).code).toBe(3);
+  const out = await report({ args: ["list"], kind: "no_login", why: "输出写着 \"session for account 12 is not logged in\"" });
+  expect(out.isError, out.text).toBe(false);
+  expect(all(app.db, "select 1 from command_trouble_reports where plugin = '' and kind = 'unauthenticated'")).toHaveLength(1);
+  // Logged in again a few minutes later: the wrapper says so when the same command succeeds (the gate asks it to).
+  run(app.db, "update command_trouble_reports set created_at = ?", new Date(Date.now() - 5 * 60_000).toISOString());
+  expect((await wrapper(["list"], "")).code).toBe(0);
+  expect(all<{ pattern: string }>(app.db, "select pattern from learned_command_troubles where plugin = ''")).toEqual([{ pattern: "session for account <n> is not logged in" }]);
+  const again = await wrapper(["list", "--all"], failText(99, "aaaa1111bb"));
+  expect(again.err).toContain("[omem] omem 按之前确认过的例子认出这是没登录");
+  expect(again.err).toContain("omem 管不了 sample-tool 的登录");
+  expect(again.err).not.toContain("report_command_trouble");
+  const shown = await server.inject({ method: "GET", url: "/api/command-troubles/learned?host=1" });
+  expect(shown.json().examples).toMatchObject([{ program: tool, kind: "unauthenticated", hits: 1 }]);
+});
+
 it("omem 没看到的命令不按报告处理；没登录、没权限要先有失败的执行", async () => {
   const none = await report({ command: "other-tool", args: ["x"], kind: "denied" });
   expect(none.isError).toBe(true);
