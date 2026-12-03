@@ -6,6 +6,7 @@ import { captureSpace } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { HttpError, json } from "../core/util.ts";
+import { personalSpaceId } from "../core/users.ts";
 import { importFile } from "../sources/import.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
 import { messageResourceFile, type ResourceRef } from "./lark-messages.ts";
@@ -58,7 +59,16 @@ export async function messageFile(app: App, messageId: string, key: string | und
   const name = ref?.name ?? new RegExp(`key="${k}"[^>]*name="([^"]+)"`).exec(content)?.[1] ?? k;
   if (ref?.sourceId && one(app.db, "select 1 from sources where id = ? and deleted_at is null", ref.sourceId)) return { key: k, name, chatId: chatId!, sourceId: ref.sourceId };
 
-  if (may.writable && !may.writable.includes(spaceId)) throw new HttpError(403, "附件尚未存为原件，本次运行不能在消息所在空间保存附件");
+  // The chat may be kept where this run cannot write: a member asking the bot in a group whose capture
+  // space is the owner's, or another member's personal space. A run that is in the chat itself keeps its
+  // own copy where it may write, its user's personal space first; the chat's record is left alone.
+  let target = spaceId;
+  if (may.writable && !may.writable.includes(spaceId)) {
+    const own = may.user ? personalSpaceId(may.user) : undefined;
+    const fallback = may.chat(chatId!) ? (own && may.writable.includes(own) ? own : may.writable[0]) : undefined;
+    if (!fallback) throw new HttpError(403, "附件尚未存为原件，本次运行不能在消息所在空间保存附件");
+    target = fallback;
+  }
   const file = (ref?.file && storedPath(app, ref.file) ? ref.file : null) ?? (await messageResourceFile(app, messageId, k));
   const path = file ? storedPath(app, file) : null;
   if (!file || !path) throw new HttpError(404, "下载不到这个附件");
@@ -72,19 +82,21 @@ export async function messageFile(app: App, messageId: string, key: string | und
     // An image known only by its key (`img_v3_…`) has no extension: the stored copy's tells the importer it is an image.
     const named = join(dir, name.replace(/[\\/:*?"<>|]/g, "_") + (extname(name) ? "" : extname(file)));
     copyFileSync(path, named);
-    imported = await importFile(app, spaceId, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
+    imported = await importFile(app, target, named, `lark:${chatId}/${messageId}/${k}/${name}`, undefined, true, { user: may.user });
   } catch (e) {
     // No converter for this format on this machine: the file itself is still there.
     unreadable = (e as Error).message;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  if (!imported) return { key: k, name, chatId: chatId!, path, ...(unreadable ? { unreadable } : {}) };
   if (row) {
+    // A copy kept outside the chat's space records only the downloaded file: others in the chat need not read that space.
     const now = json<Record<string, ResourceRef>>(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId)?.resources, {});
-    now[k] = { ...(now[k] ?? { type: k.startsWith("img_") ? "image" : "file" }), file, name, sourceId: imported.id, parse: { status: "done" } };
+    const base = { ...(now[k] ?? { type: k.startsWith("img_") ? "image" : "file" }), file, name };
+    now[k] = imported && target === spaceId ? { ...base, sourceId: imported.id, parse: { status: "done" } } : base;
     run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(now), messageId);
   }
+  if (!imported) return { key: k, name, chatId: chatId!, path, ...(unreadable ? { unreadable } : {}) };
   return { key: k, name, chatId: chatId!, sourceId: imported.id };
 }
 
