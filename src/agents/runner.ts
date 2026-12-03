@@ -70,6 +70,7 @@ import { workspaceMounts } from "./workspaces.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { runAccount } from "./run-account.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "./sandbox.ts";
+import { currentRules } from "./operation-policy.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -635,9 +636,11 @@ export function prepareRun(
   if (input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
   // …and, for an agent working there, the host's approval card for a protected command it is about to run.
   if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
-  // A run that runs commands where a credential plugin declares some may say why one of them failed (credential-report.ts).
-  if (!guest && !input.guestTurn && !input.shadow && backendCapabilities(profile).localTools && credentialMethods().some(m => m.provides.commands.length))
-    tools.add("report_command_trouble");
+  // A run whose commands omem sees (the command gate's wrappers: a credential plugin's commands, command rules,
+  // and the usual login tools in omem's sandbox) may say why one of them failed (command-trouble.ts).
+  const watched = credentialMethods().some(m => m.provides.commands.length) || currentRules(app).some(r => r.enabled && r.match.kind === "command") ||
+    app.config.security.protectedCommands.length > 0 || !!accountOf(profile) || app.config.agents.ownSandbox.mode !== "off";
+  if (!guest && !input.guestTurn && !input.shadow && backendCapabilities(profile).localTools && watched) tools.add("report_command_trouble");
   for (const t of input.denyTools ?? []) tools.delete(t);
   // Tools that need a model configured in settings → AI exist only once it is (generate_image).
   if (tools.has("generate_image") && !categoryStatus(app.config, "image", app.home).ready) tools.delete("generate_image");

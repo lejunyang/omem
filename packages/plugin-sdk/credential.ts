@@ -94,7 +94,39 @@ export type CredentialCommand = {
    */
   readOnlyCall?(call: CommandJudgeCall, ctx: CredentialContext): Promise<boolean> | boolean;
   resource?: { match: CommandMatch; key: string }[];
+  /**
+   * Optional: why a finished call of this command failed, judged by the plugin's own code (plain text,
+   * several lines of JSON, a link in a field of its own: whatever the tool prints). Called for every
+   * execution omem sees end, and again with `reported` when the agent says why it failed
+   * (report_command_trouble): confirm it, correct the link or resource, or say it is something else
+   * (`failed`), and omem goes by your answer instead of the agent's. null: no opinion (the declared
+   * `outcomes`, then the agent decide). Its context is the login that ran the call; within 3 seconds.
+   */
+  outcome?(call: CommandOutcomeCall, ctx: CredentialContext): Promise<CommandOutcomeVerdict | null> | CommandOutcomeVerdict | null;
+  /**
+   * The old declarative shortcut: JSON fields that mean no login, login expired or no permission (and where
+   * the apply link is). Still read when `outcome` is absent or has no opinion; `outcome` wins when both answer.
+   */
   outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string | string[] };
+};
+/** A finished call of a credential command. `holder`: whose login ran it (the requester, or a login lent to them). */
+export type CommandOutcomeCall = CommandJudgeCall & {
+  code: number;
+  /** The tail of what it printed, stdout and stderr together. */
+  output: string;
+  holder: string;
+  /** Set when the agent reported why it failed. `applyUrl` is in `output`, the host checked that. */
+  reported?: { kind: "unauthenticated" | "expired" | "denied"; applyUrl?: string; resource?: string; why: string };
+};
+export type CommandOutcomeVerdict = {
+  /** `ok`: it worked (an exit code that is not 0 can still mean so); `failed`: some other failure, not a login or a permission. */
+  reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok";
+  /** With `denied`: where to apply for access (http or https). */
+  applyUrl?: string;
+  /** With `denied`: the resource it was refused, when the command's `resource` declarations cannot tell. */
+  resource?: string;
+  /** One sentence for the agent and the run record, mainly with `failed` after a report. */
+  why?: string;
 };
 export type CredentialDef = {
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */

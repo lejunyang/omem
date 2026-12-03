@@ -95,7 +95,7 @@ import { listNotifications, markRead, notificationHistory } from "../core/notify
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
 import { listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
 import { businessOf, createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
-import { HttpError, slugify, useProcessZone, validZone } from "../core/util.ts";
+import { COMMAND_OUTPUT_LIMIT, HttpError, slugify, useProcessZone, validZone } from "../core/util.ts";
 import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
 import { listenSecure, type SecureListener } from "./secure.ts";
 import { AUTH_LIMITED, AUTH_PUBLIC, bearerToken, registerAuthRoutes, resolveAuth, type RequestAuth } from "../auth/http.ts";
@@ -389,8 +389,19 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // machine, only with a run's token; a long poll while the approver decides.
   server.post("/api/command-gate", async (req, reply) => {
     const out = await gateCommand(req, reply);
+    if (out.decision !== "allow") return out;
+    const ctx = toolContextForToken(app, bearer(req));
     // A recorded run (evals/tape.ts): its wrapper sends what the command printed when it ends.
-    return out.decision === "allow" && isTaped(app, toolContextForToken(app, bearer(req))?.runId) ? { ...out, tape: true } : out;
+    const taped = isTaped(app, ctx?.runId) ? { tape: true } : {};
+    // Any other command of a run that may report why one failed: the wrapper says when it fails (command-trouble.ts).
+    const watch = !out.report && !out.execution && ctx?.runId && ctx.actor === "agent" && !ctx.view && (!ctx.tools || ctx.tools.has("report_command_trouble")) ? { watch: true } : {};
+    return { ...out, ...taped, ...watch };
+  });
+  server.post("/api/command-gate/failed", async req => {
+    const ctx = gateCaller(req);
+    const b = q(z.object({ command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""),
+      code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT).default("") }), req.body);
+    return (await import("../agents/command-trouble.ts")).commandFailed(ctx, b);
   });
   server.post("/api/command-gate/tape", async req => {
     const ctx = gateCaller(req);

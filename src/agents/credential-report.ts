@@ -1,70 +1,73 @@
 /**
- * report_command_trouble: the agent read why a credential plugin's command failed (no login, login expired, no
- * permission on the resource) where the plugin's outcome patterns recognized nothing. The host checks facts, not
- * wording: this run really ran that exact command a moment ago and it failed (credential-outcome.ts keeps the last
- * few), the apply link is in what the command printed, one report per execution. Then it goes on exactly as when
- * the plugin's patterns give that reason (credential-execution.ts reportedFailure).
+ * report_command_trouble for a credential plugin's command (command-trouble.ts routes here): the agent read
+ * that the command failed for no login, an expired login or no permission on the resource, where the
+ * plugin recognized nothing when it ended. The host has checked the execution (this run ran exactly that a
+ * moment ago, it failed, not yet reported). The plugin's own code (`outcome` hook) reads the report first and
+ * may confirm, correct or reject it; then the host goes on exactly as when the plugin gives that reason at
+ * the end of the execution (credential-execution.ts reportedFailure).
  */
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../core/util.ts";
 import { nameForOthers, OWNER, userName } from "../core/users.ts";
 import { applicationUrl } from "./credential-access.ts";
-import { commandWords, credentialCommand, executedCommands, type CommandTrouble } from "./credential-outcome.ts";
+import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
-import { commandLine } from "./command-gate.ts";
-import { shownArgv } from "./command-args.ts";
+import type { ExecutedCommand } from "./command-record.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import type { ToolContext } from "./tools.ts";
 
-export const TROUBLE_KINDS = { no_login: "unauthenticated", expired: "expired", denied: "denied" } as const;
-const KIND_TEXT = { unauthenticated: "没登录", expired: "登录过期", denied: "没有权限" } as const;
+export const LOGIN_KINDS = { no_login: "unauthenticated", expired: "expired", denied: "denied" } as const;
+export const KIND_TEXT = { unauthenticated: "没登录", expired: "登录过期", denied: "没有权限" } as const;
 /** What the agent gets back of an output that answered: like a command's own output, but within a tool result. */
 const RESULT_LIMIT = 30_000;
 
-type Report = { command: string; args: string[]; kind: keyof typeof TROUBLE_KINDS; apply_url?: string; resource?: string; why: string };
+export type LoginReport = { command: string; args: string[]; kind: keyof typeof LOGIN_KINDS; apply_url?: string; resource?: string; why: string };
 
 const decode = (b64: string) => Buffer.from(b64, "base64").toString("utf8");
 const tail = (text: string, limit: number) => text.length <= limit ? text : `（前面省略 ${text.length - limit} 个字符）\n` + text.slice(-limit);
-const shown = (command: string, args: string[]) => commandLine(command, shownArgv(args));
 
-export async function reportCommandTrouble(ctx: ToolContext, a: Report) {
+/** The apply link the agent gave, only when it is an http(s) link the command printed. */
+export function checkedApplyUrl(a: { apply_url?: string }, output: string, reason: string) {
+  if (!a.apply_url) return { applyUrl: null, dropped: "" };
+  const url = applicationUrl(a.apply_url);
+  if (!url || !output.includes(a.apply_url)) return { applyUrl: null, dropped: "给的申请链接不在这次命令的输出里（或不是 http(s) 链接），没有采用。" };
+  if (reason !== "denied") return { applyUrl: null, dropped: "申请链接只在没有权限时采用。" };
+  return { applyUrl: url, dropped: "" };
+}
+
+export async function reportCredentialTrouble(ctx: ToolContext & { runId: string }, a: LoginReport, last: ExecutedCommand,
+  entry: NonNullable<ReturnType<typeof credentialCommand>>) {
   const { app, runId } = ctx;
-  if (ctx.actor !== "agent" || !runId || ctx.role === "guest" || ctx.shadow || ctx.view || ctx.boardAccess)
-    throw new HttpError(403, "只有 omem 自己的运行能报告它刚运行的命令为什么失败");
-  const entry = credentialCommand(a.command, a.args);
-  if (!entry) throw new HttpError(400, `${a.command} 不是凭据插件登记的命令；只有这类命令的登录和权限由 omem 管`);
-  const [last] = executedCommands(runId, a.command, a.args);
-  if (!last) {
-    const recent = executedCommands(runId).slice(0, 5).map(e => `- ${shown(e.command, e.args)}（退出码 ${e.code}）`);
-    throw new HttpError(404, "这一轮最近没有以这组参数运行过这条命令（omem 只认半小时内、经 omem 运行的凭据命令）。命令和参数要和运行时一字不差" +
-      (recent.length ? `；最近运行过的：\n${recent.join("\n")}` : "。"));
-  }
-  if (last.reported) throw new HttpError(409, "这次执行已经报告过了；原样再运行一次，omem 会按现在的情况处理");
-  if (last.code === 0 && last.reason !== "denied") throw new HttpError(409, "这次执行成功了（退出码 0），不能报告成失败");
   if (last.reason && last.reason !== "failed")
     throw new HttpError(409, `omem 已经按插件的判断处理了这次失败（${KIND_TEXT[last.reason]}），不用再报告`);
-  const reason = TROUBLE_KINDS[a.kind];
+  const said = LOGIN_KINDS[a.kind];
   const requester = ctx.userId ?? OWNER;
   // Someone else's login answered (a fallback or a loan): a borrower's run may say it was refused, not that the login is gone.
-  if (last.holder !== requester && !last.onBehalf && reason !== "denied")
+  const othersLogin = last.holder !== requester && !last.onBehalf;
+  if (othersLogin && said !== "denied")
     throw new HttpError(409, `这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录状态由 omem 自己检查，不用报告；把没查到的告诉对方`);
-  let applyUrl: string | null = null, dropped = "";
-  if (a.apply_url) {
-    applyUrl = applicationUrl(a.apply_url);
-    if (!applyUrl || !last.output.includes(a.apply_url)) {
-      applyUrl = null;
-      dropped = "给的申请链接不在这次命令的输出里（或不是 http(s) 链接），没有采用。";
-    }
-  }
-  if (reason !== "denied" && applyUrl) { applyUrl = null; dropped = "申请链接只在没有权限时采用。"; }
+  const { applyUrl, dropped } = checkedApplyUrl(a, last.output, said);
   last.reported = true;
-  const trouble: CommandTrouble = { reason, applyUrl };
   const words = [entry.command.name, ...commandWords(a.args, 4)].join(" ");
-  addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
-    commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl, resource: a.resource ?? null } });
+  // The plugin's own code reads the report first: its answer goes, the agent's only when it has none.
+  const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
+    { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why });
+  if (plugin && (plugin.reason === "failed" || plugin.reason === "ok")) {
+    addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
+      commandTrouble: { kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });
+    return `${entry.method.name}的插件看了这次输出，判断${plugin.reason === "ok" ? "这次执行没有失败" : "不是没登录、登录过期或没权限"}${plugin.why ? "：" + plugin.why : ""}。omem 没有按“${KIND_TEXT[said]}”处理，照常处理这次失败。`;
+  }
+  const judged = plugin?.reason === "failed" || plugin?.reason === "ok" ? undefined : plugin?.reason;
+  const reason: CommandTrouble["reason"] = judged ?? said;
+  if (othersLogin && reason !== "denied")
+    return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
+  const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}) };
+  addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
+    commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
   const live = () => !["done", "failed", "cancelled"].includes(getRun(app, runId).status);
   const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000));
   const lines = [`已按${KIND_TEXT[reason]}处理（${holder === requester ? "这次用的是" + userName(app, holder) + "自己的登录" : "这次用的是" + nameForOthers(app, holder) + "的登录"}）。`];
+  if (judged && reason !== said) lines.unshift(`${entry.method.name}的插件看了这次输出，判断是${KIND_TEXT[reason]}（你报告的是${KIND_TEXT[said]}），按插件的判断处理。`);
   if (dropped) lines.push(dropped);
   if (outcome.applyUrl) lines.push(`申请链接：${outcome.applyUrl}`);
   if (outcome.notice) lines.push(outcome.notice);

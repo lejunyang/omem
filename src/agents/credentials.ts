@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
-import type { CommandJudgeCall, CommandVerdict, CredentialCommand, CredentialContext } from "../../packages/plugin-sdk/credential.ts";
+import type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialCommand, CredentialContext } from "../../packages/plugin-sdk/credential.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
@@ -237,6 +237,35 @@ export async function readOnlyCredentialCall(app: App, method: CredentialMethod,
   } catch {
     return false;
   }
+}
+
+const outcomeVerdictSchema = z.object({
+  reason: z.enum(["denied", "expired", "unauthenticated", "failed", "ok"]),
+  applyUrl: z.string().max(2000).optional(), resource: z.string().min(1).max(1024).optional(), why: z.string().max(400).optional(),
+}).strip().nullable();
+
+/**
+ * A plugin's own judgement of a finished call (`outcome`), in the context of the login that ran it, run
+ * like `judge` and `readOnlyCall`. Anything that goes wrong (an exception, a timeout, an invalid answer) is
+ * no opinion: the declared outcomes and the agent's report still apply.
+ */
+export async function credentialOutcomeCall(app: App, method: CredentialMethod, hook: NonNullable<CredentialCommand["outcome"]>, call: CommandOutcomeCall): Promise<CommandOutcomeVerdict | null> {
+  try {
+    return await timed(method, 3000, async signal => outcomeVerdictSchema.parse(await hook(call, context(app, call.holder, method, signal, "check"))) ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The caller's login of one of a plugin's own credentials, for that plugin's tool (PluginContext.credential):
+ * the same read-only context its callbacks get (the secret cannot be written), or null when this person has
+ * no usable login of it.
+ */
+export function toolCredentialContext(app: App, userId: string, kind: string): CredentialContext | null {
+  const m = credentialMethod(kind);
+  if (!m || m.signal.aborted || !usableCredential(app, userId, kind)) return null;
+  return context(app, userId, m, m.signal, "check");
 }
 
 export function precheckCredential(app: App, holder: string, m: CredentialMethod, resource: string, user: string, command?: { name: string; args: readonly string[] }) {
