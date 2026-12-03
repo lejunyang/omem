@@ -4154,6 +4154,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 真机（CLI 2.38.2，`Doubao 2.1 Turbo / low`）：临时库里一个虚构空间，单次任务让它调用 `list_spaces`。运行事件有 `omem / list_spaces` 工具步骤、`prompt` 事件 `omemAccess=mcp`，结束后状态为“已清理后端会话”，`doubao --list` 里没有这次的会话。再开保留会话记一个暗号，续问能答出，`retireSession` 后同样从列表消失。
 - 升级前的会话：用 `doubao -p` 开一轮记暗号，拿到数字会话编号，再以它为 `resumeSessionId` 走新版：事件为“已恢复”、会话 ID 为 `conversation-<编号>`，能答出暗号；`retireSession` 后从 `doubao --list` 消失。
 - 旧版 CLI（帮助里没有 `acp serve`）照旧走 `-p`：本节之前的豆包 CLI 用例不变。
+- 按本地记录删除（2026-12-03）：假的数据目录里 `doubao_cli/doubao-cli-pc-login/<账号>/db_storage.json` 记着 `acp:session:<ID>` → `{"conversationId":"77"}`，删除这个 ACP 会话直接 `doubao delete 77`，不启动 `acp serve`；编号不是纯数字或没有记录时返回空、走慢的查法。真机：常驻服务器上积压的豆包 CLI 待清理会话在部署后一小时内清空，`doubao --list` 里对应的会话消失。覆盖见 `test/doubao-cli.test.ts`。
+- 没收尾的交办：一个九天前取消、八天前评审过的交办，编码与评审会话被删；一个九天前开始、两天前还续过一轮的交办，和一个今天失败的交办，会话都留着。覆盖见 `test/session-cleanup-lifecycle.test.ts`。
 
 ### 插件在调用时判定只读，兜底照样借（2026-11-30）
 

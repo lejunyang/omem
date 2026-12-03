@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
+import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, localConversationOf, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
 import { doubaoToolNames, runBackend } from "../src/agents/dispatch.ts";
@@ -141,6 +141,26 @@ describe("doubao cli", () => {
       await deleteDoubaoCliSession(fake, "404", dir);
       await expect(deleteDoubaoCliSession(fake, "500", dir)).rejects.toThrow(/删除会话失败/);
       expect(readFileSync(log, "utf8")).toBe("42\n404\n500\n");
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("ACP 会话按豆包本地记下的会话编号删除，记录里没有就当认不出", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "doubao-local-")), log = join(dir, "delete.log");
+    const login = join(dir, "data", "doubao_cli", "doubao-cli-pc-login", "1");
+    mkdirSync(login, { recursive: true });
+    writeFileSync(join(login, "db_storage.json"), JSON.stringify({ version: 1, values: {
+      "acp:session:aaaa-1": JSON.stringify({ id: "aaaa-1", cwd: dir, conversationId: "77" }),
+      "acp:session:bad": JSON.stringify({ id: "bad", conversationId: "x; rm" }),
+    } }));
+    vi.stubEnv("FAKE_DELETE_LOG", log);
+    vi.stubEnv("XDG_DATA_HOME", join(dir, "data"));
+    try {
+      expect(localConversationOf(fake, "aaaa-1")).toBe("77");
+      expect(localConversationOf(fake, "bad")).toBeNull();
+      expect(localConversationOf(fake, "missing")).toBeNull();
+      expect(localConversationOf(fake, "aaaa-1", join(dir, "nobody"))).toBeNull();
+      await deleteDoubaoCliSession(fake, "aaaa-1", dir);
+      expect(readFileSync(log, "utf8")).toBe("77\n");
     } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
   });
 
