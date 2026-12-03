@@ -388,6 +388,12 @@ export function sandboxCommand(resolved: { file: string; prefix: string[] }, arg
     }
   }
   if (runEnv.OMEM_ARTIFACTS) rw.push(real(runEnv.OMEM_ARTIFACTS));
+  // The run's scratch folder, where omem copies files it hands over during the run (message attachments,
+  // tools.ts runVisibleFile): omem's data folder is hidden here, so it is bound on its own.
+  if (runEnv.OMEM_RUN_DIR) {
+    mkdirSync(runEnv.OMEM_RUN_DIR, { recursive: true, mode: 0o700 });
+    rw.push(real(runEnv.OMEM_RUN_DIR));
+  }
   return {
     file: s.bwrap,
     ...bwrapArgs({ privateTmp: workspace?.privateTmp, commandMounts: commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH), masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...(workspace?.ro ?? [])], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles),

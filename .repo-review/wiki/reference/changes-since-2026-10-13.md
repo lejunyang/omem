@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-03
 ---
 
+## 成员账号的沙箱看得到本轮收到的附件（2026-12-03）
+
+- **现象**：成员用自己的 TraeX 账号在群里 @ 机器人贴图提问，`lark_message_file` 把图片存成原件并复制到 `runs/<id>/scratch/files`，让 Agent 用图片工具打开；Agent 在沙箱里 `ls` 这个路径报不存在，只好用 `ask_user` 问图里写了什么。
+- **原因**：本人的运行走 `own-sandbox.ts`，挂了本轮的 `runDir`；成员自己账号（含借用登录）的运行走 `sandbox.ts` 的 `sandboxCommand`，它遮住整个数据目录，只另挂 `OMEM_ARTIFACTS`，没有挂 scratch。
+- **改法**：`runner.ts` 给按账号跑的运行传 `OMEM_RUN_DIR`（`runs/<id>/scratch`），`sandboxCommand` 启动前建好它并可写挂进沙箱；别的运行的目录仍看不到。测试 `test/member-run-dir.test.ts`。
+
 ## 命令审批合成一张群里的卡片（2026-12-03）
 
 - **现象**：规则在群里处理“改员工号”这类申请时，助手自己发一张带批准按钮的卡片给值班的人，值班的人点了之后，执行写命令时命令拦截又给本人私聊发一张审批卡片。每条申请批两次，第一次批准宿主并不认：卡片和按钮是助手自己做的，点击没有绑定到具体命令。
