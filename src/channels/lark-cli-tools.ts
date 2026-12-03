@@ -59,7 +59,8 @@ function checkArgs(args: string[]) {
   }
 }
 
-const isGuide = (args: string[]) => (args[0] === "skills" && (args[1] === "read" || args[1] === "list")) || args[0] === "schema";
+// A command's own help is plain text, read like a guide (it is no JSON to parse).
+const isGuide = (args: string[]) => (args[0] === "skills" && (args[1] === "read" || args[1] === "list")) || args[0] === "schema" || args.includes("--help") || args.includes("-h");
 const COMMENT_READ_COMMANDS = new Set(["drive +list-comments", "drive file.comments list", "drive file.comments batch_query"]);
 
 /** Run in a scratch directory: files a command downloads go there and are removed after; their names are reported. */

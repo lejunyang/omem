@@ -15,6 +15,16 @@ updated: 2026-12-04
 - 提议：同一插件三个以上没停用、插件代码还认不出、没被提议过的例子 → 一个 ask（`command-trouble-learned`）；插件目录在不是数据目录的 Git 仓库里时同意就 `queueCodeWork`（没有对应空间时建 `plugin-<id>` 仓库空间），否则回答里给例子的文字。
 - 测试：`test/command-learning.test.ts`，`test/command-trouble.test.ts` 加一例。
 
+## 工具出错进服务状态提醒，参数名写错时给出正确名字（2026-12-04）
+
+- **来由**：TraeX 自己的记忆里攒了一批“omem 工具的坑”。查运行记录：`stay_quiet` 报 SQLite 错 73 次（已另修），`read_run` 同样的错 46 次（11-25 至 11-28，之后没再出现），`lark_read` 带 `--help` 报 `Unexpected token` 43 次。这些错都只回给了 Agent，本人一次也没收到。
+- **工具出错**：`runTool` 的 catch 用 `isHostBug`（`src/core/tool-bugs.ts`）认出宿主自己的异常（非 `HttpError` 的 TypeError、RangeError、ReferenceError、SyntaxError、SQLite 错误），按工具记 `omem.health.tools`，调用栈每种每小时写一次错误日志；`health.ts` 的 `judgeTools` 每分钟看最近一小时，同一种 3 次起发“omem 的工具在出错”（提醒类型 `tool`）。
+- **参数名**：`src/agents/tool-args.ts`。`callToolNow` 先比对工具 schema 的参数名：写错且认得出本意（规范化后相同、互相包含，或长名字拼写差一两个字母）就拒绝并给出正确名字；认不出的照常执行，结果末尾说明忽略了哪个。zod 默认的英文报错改成中文（缺少必填参数、太长最多几个字、只能是哪几个值）；工具自己写的报错不动。调用不存在的工具时给出名字相近的那个。
+- **read_item**：没有进行中的流程时，`flow` 原来带上所有适用流程的完整定义（一件事项 19KB 里占 6.7KB），现在只列 id 和名字，详情用 `list_flows(item)`。
+- **lark_read**：带 `--help` / `-h` 时按指南处理，原样返回帮助文本。它自己的报错本来就叫 Agent 用 `--help` 看命令，以前这一步必定失败。
+- **命令执行器**：“沙箱命令执行结束”事件加 `stdoutHead`（标准输出前 200 字节）。有一次成员登录下 `bytedcli … | jq` 失败，标准输出开头不是 JSON，但运行记录里没留下开头，看不到是什么。
+- 测试：`test/tool-args.test.ts`。
+
 ## 持续跟进的一轮用 stay_quiet 不再报 SQLite 错（2026-12-04）
 
 - **现象**：11-21 到 12-03 有 73 次 `stay_quiet` 失败，报 “Provided value cannot be bound to SQLite parameter 1”，Agent 只好留一句话收尾，或者改报规则失败。
