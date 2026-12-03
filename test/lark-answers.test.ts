@@ -25,6 +25,8 @@ function fakeClient(replies: Reply[]) {
       return { code: 0, data: { message_id: `om_reply_${replies.length}` } };
     },
     "im.messageReaction.create": async () => ({ code: 0, data: { reaction_id: "r1" } }),
+    // A PNG header: enough for the importer to take it as an image.
+    "im.messageResource.get": async () => ({ writeFile: async (file: string) => writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) }),
     "im.message.create": async ({ data }: any) => {
       replies.push({ to: data.receive_id, inThread: false, content: data.content });
       return { code: 0, data: { message_id: `om_new_${replies.length}` } };
@@ -156,6 +158,18 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await send(attachment({ id: "om_dm_csv", chat: "oc_dm", type: "p2p", sender: "ou_owner", file: true }));
     expect(answerTo("om_dm_csv")?.content).toContain("订单.csv");
     expect(said("om_dm_csv")).toContain("file_key=file_v3_csv");
+  }, 60_000);
+
+  it("an image pasted into a rich-text message is kept when it arrives, where reading it later finds it", async () => {
+    const e = event({ id: "om_post_pic", chat: "oc_team", text: "", sender: "ou_colleague", atBot: false });
+    Object.assign(e.message, { message_type: "post", content: JSON.stringify({ title: "", content: [[{ tag: "text", text: "参考这张图" }], [{ tag: "img", image_key: "img_v3_ref" }]] }) });
+    await send(e);
+    const uri = "lark:oc_team/om_post_pic/img_v3_ref/img_v3_ref";
+    await expect.poll(() => one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", uri), { timeout: 10_000 }).toBeTruthy();
+    const s = one<{ id: string; kind: string; space_id: string }>(app.db, "select id, kind, space_id from sources where uri = ?", uri)!;
+    expect(s.kind).toBe("image");
+    const refs = JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_post_pic'")!.resources);
+    expect(refs.img_v3_ref).toMatchObject({ type: "image", sourceId: s.id });
   }, 60_000);
 
   it("a message @-ing the bot in a watched chat is answered once, by the conversation it was asked in", async () => {
