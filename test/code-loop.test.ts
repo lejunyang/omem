@@ -1287,7 +1287,7 @@ describe("a delegation driven by tasks", () => {
 
   it.each([OWNER, "member-a"])("as %s lets the coder hand groups of tasks to helpers coding beside it, and merges what they commit", async (userId) => {
     const app = testApp();
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_PARALLEL: "1" }, idleTimeoutMs: 60000 });
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_PARALLEL: "1", ...(userId === OWNER ? { FAKE_HELPER_ASKS: "1" } : {}) }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     const dir = mkdtempSync(join(tmpdir(), "omem-parallel-"));
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" });
@@ -1345,6 +1345,11 @@ describe("a delegation driven by tasks", () => {
       const events = (app.db.prepare("select data from run_events where run_id = ? and type = 'status'").all(r1.id) as { data: string }[]).map((e) => JSON.parse(e.data).text as string);
       expect(events.some((e) => e.startsWith("已合并编码助手 1"))).toBe(true);
       expect(events.some((e) => e.startsWith("已合并编码助手 2"))).toBe(true);
+      // A helper that stopped at “shall I go ahead?” was told to go on in the same session.
+      if (userId === OWNER) for (const h of helpers) {
+        const said = (app.db.prepare("select data from run_events where run_id = ? and type = 'status'").all(h.id) as { data: string }[]).map((e) => JSON.parse(e.data).text as string);
+        expect(said.some((e) => e.includes("让它在同一会话里接着做"))).toBe(true);
+      }
     } finally {
       issued.mockRestore();
       await server.close();

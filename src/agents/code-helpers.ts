@@ -14,6 +14,7 @@ import { runRole } from "./runner.ts";
 import { addRunEvent, createRun, flushRunText, getRun, runUser, setRunOutput, type Run } from "./runs.ts";
 import { getSpace, type Space } from "../core/spaces.ts";
 import { replyOf } from "./types.ts";
+import { retireRecordedSession } from "./session-cleanup.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { listWorkspaces, releaseWorkspace, setupCommandFor, setupDone, setupKey } from "./workspaces.ts";
 
@@ -40,6 +41,8 @@ export type RoundContext = {
 type Refusal = { space: string; reason: string; tasks: number[]; unknown: boolean };
 type Helper = { runId: string; n: number; tasks: number[]; worktrees: WorktreeRef[]; done: Promise<void> };
 const rounds = new Map<string, RoundContext & { helpers: Helper[] }>();
+/** Extra turns a helper gets when it stops with its items open (each must get something done). */
+const HELPER_FOLLOW_UPS = 2;
 
 export function registerRound(runId: string, ctx: RoundContext) {
   rounds.set(runId, { ...ctx, helpers: [] });
@@ -135,6 +138,7 @@ const HELPER_BRIEF = [
   "- 只改这几项需要的地方，不要动别的项涉及的文件，不要改名或切分支，不要 push；",
   "- 每项做完提交（提交信息末尾单独一行 `Omem-Task: T<编号>`），再用 `finish_task` 说明做了什么、怎么验证的；提交不了就直接 `finish_task`，宿主替你提交；",
   "- 对评审问题拿不准用 `ask_reviewer` 问提出它的评审项；要本人定的用 `report_task` 交出去，接着做别的项。",
+  "- 没有人会回答“是否按这个计划执行”：仓库说明要求先出计划等确认的，这几项已经确认过，计划想好就直接改。",
   "做完后宿主把你的提交合进工作分支。",
 ].join("\n");
 
@@ -173,21 +177,40 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
     const cwd = h.worktrees.length > 1 ? base : h.worktrees[0].slot ?? h.worktrees[0].path;
     const tasks = h.tasks.map((s) => getTask(app, rootId, s));
     const where = h.worktrees.map((w) => round.where(w.slot ?? w.path, w)).join("\n");
-    const res = await runRole(app, {
+    const turn = (task: string, resumeSessionId?: string) => runRole(app, {
       role: "coder",
       addTools: ["finish_task", "report_task", "ask_reviewer", "attach_artifact", "report_tests"],
       artifacts: true,
       execution: round.execution,
       spaceId: getRun(app, roundRunId).spaceId!,
       spaces: round.spaces,
-      task: [HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${tasks.map((t) => taskText(app, t)).join("\n\n")}`, where].filter(Boolean).join("\n\n"),
+      task,
       runId: h.runId,
       cwd,
       worktrees: h.worktrees,
       worktreeAccess: "commit",
       signal: round.signal,
+      resumeSessionId,
+      persistSession: true,
       onEvent: (e) => addRunEvent(app, h.runId, e.type, e),
     });
+    let res = await turn([HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${tasks.map((t) => taskText(app, t)).join("\n\n")}`, where].filter(Boolean).join("\n\n"));
+    // A turn that ended with its items untouched (a plan and “shall I go ahead?”, seen 2026-12-03: the
+    // items then waited a whole round) goes on in the same session while each turn gets something done.
+    const progress = () => JSON.stringify([h.tasks.map((s) => getTask(app, rootId, s).state), h.worktrees.map((w) => git(w.slot ?? w.path, ["rev-parse", "HEAD"]).stdout + git(w.slot ?? w.path, ["status", "--porcelain"]).stdout)]);
+    let mark = progress();
+    let reply = replyOf(res).trim();
+    for (let i = 0; i < HELPER_FOLLOW_UPS && !round.signal.aborted && res.sessionId; i++) {
+      const open = h.tasks.filter((s) => getTask(app, rootId, s).state === "coding");
+      if (!open.length) break;
+      log(`编码助手停下时还有 ${open.map(taskLabel).join("、")} 没做完，让它在同一会话里接着做`);
+      res = await turn(`## 接着做\n\n你停下了，但 ${open.map(taskLabel).join("、")} 还没做完（没有 finish_task）。这里没有人回答确认，按你的计划直接改、验证、提交，再逐项 finish_task；做不了的用 report_task 说明原因。`, res.sessionId);
+      reply = `${reply}\n\n## 接着做\n\n${replyOf(res).trim()}`;
+      const now = progress();
+      if (now === mark) break;
+      mark = now;
+    }
+    if (res.sessionId) await retireRecordedSession(app, res.sessionId, (e) => addRunEvent(app, h.runId, e.type, e)).catch(() => {});
     flushRunText(app, h.runId);
     // Left uncommitted: one task still open takes it, else it is merged without a task.
     const open = h.tasks.filter((s) => getTask(app, rootId, s).state === "coding");
@@ -200,7 +223,7 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       }
     }
     if (refused.size) throw new Error([...refused].map(([space, reason]) => `${space}：${reason}`).join("；"));
-    setRunOutput(app, h.runId, { answer: replyOf(res).trim(), ai: res.ai });
+    setRunOutput(app, h.runId, { answer: reply, ai: res.ai });
     sql(app.db, "update runs set status = 'done', profile_id = ?, finished_at = ? where id = ?", res.profileId, now(), h.runId);
     app.emit({ type: "run", runId: h.runId, status: "done" });
     round.event("status", { text: `编码助手 ${h.n} 做完了：${h.tasks.map(taskLabel).join("、")}` });

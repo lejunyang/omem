@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 飞书里转个不停的思考气泡、编码卡片和进度卡片的写法（2026-12-04）
+
+- **来由**：一个群里出现几个一直显示“Working”的思考气泡；一次只读分支评审的卡片标题是“编码交办”，被当成直接改代码；多 Agent 工作话题里的“进度 ·”卡片写着“第 6 轮 assistant：失败”。
+- **撤回的气泡**：一轮以 `stay_quiet` 结束时 `lark-cot.ts` 只 DELETE 消息，飞书仍把没结束的气泡显示成进行中。现在先 `message_cot/complete`（reason error）再撤回。
+- **重启留下的气泡**：气泡状态只在内存里，重启后没人结束它（12-03 有 15 个）。已发出未结束的记在 `kv.lark_cot_open`（`rememberOpen` / `forgetOpen`），`lark-bot.ts` 启动时 `closeStaleBubbles` 逐个 complete。
+- **交办后的主助手一轮**：`lark-agent-cot.ts` 对 `handoff.kind = code-tasks` 的 ask（编码 Agent 有提问、修改项等助手处理）和唤醒一样 `defer`，结束有话说才整段发；气泡标题分别写“回答编码 Agent 的提问”“处理编码交办里的修改项”“看编码交办的结果”。
+- **编码卡片**（`lark-code-progress.ts` 的 `snapshot`）：标题 `编码 · <根运行标题>` / `分支评审 · …`；首行粗体状态，推送、应用、放弃后用 `landedText`（读根运行的 `appliedAt`、`pushed`、`discardedAt`、`settled`），`checkpointOf` 带上它，ROWS 多查 `landed`，推送后卡片会更新（以前停在“完成，等你确认推送”）；`checkLines` 改成一行“检查通过，用时… · 改了 N 个文件，+x −y”，命令不再贴出；运行 id 和“最多自动推进到第 N 轮”去掉，页脚是网页链接和交办标识（找回丢失卡片靠它）；别人分支的评审结束写“评审完成：意见给作者”，不出“编码说明”，评审结论译成中文。
+- **多 Agent 进度卡**（`lark-work-progress.ts`）：各次分派按任务首行列出（`assistant` 不再显示），状态分完成、已停、被服务重启打断、失败；最后一次因重启失败时不说“主助手的说明在下面”。
+- **编码助手停在“是否按这个规划执行”**：12-03 一个助手只写了计划就结束，0 个提交，T14、T20 拖到下一轮（多花约 40 分钟）。`code-helpers.ts` 的 `runHelper` 留住会话（`persistSession`），自己的项还在 `coding` 时在同一会话再给最多两轮（每轮要有进展），结束后清理会话；`HELPER_BRIEF` 写明没人回答确认。
+- **复看选到停用的后端**：`reviewPickAllowed` 现在排除 `excluded` 的后端（本人停用、额度用完等）。12-03 两次复看都因为记下的 codex（已停用）报“模型不在检测结果中”没做成。
+- 测试：`test/lark-cot.test.ts`、`test/lark-code-progress.test.ts`、`test/code-loop.test.ts`（`FAKE_HELPER_ASKS`）。
+
 ## 命令失败的原因：从证实过的报告里学，攒够了提议改插件的规则（2026-12-04）
 
 - 新模块 `src/agents/command-learning.ts`，三张新表：`command_trouble_reports`（待证实，一天）、`learned_command_troubles`（例子，`unique(plugin, program, kind, pattern)`，带 hits / misses / disabled / covered_at / proposal_id）、`command_trouble_proposals`。
