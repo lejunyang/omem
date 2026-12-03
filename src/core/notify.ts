@@ -1,4 +1,5 @@
 import type { App } from "./app.ts";
+import { plainAgentMarkup } from "./agent-markup.ts";
 import { all, one, run } from "./db.ts";
 import { addItemEvent, getItem, itemEvents } from "../items/store.ts";
 import { validateItemRefs } from "../items/evidence.ts";
@@ -188,6 +189,8 @@ export function notify(
   { push = true } = {},
 ) {
   const userId = input.userId ?? "owner";
+  if (input.body?.includes("<RichMediaReference>") || input.title.includes("<RichMediaReference>"))
+    input = { ...input, title: plainAgentMarkup(input.title), body: input.body && plainAgentMarkup(input.body) };
   // What it asks of the owner decides whether it pings: only for the owner to know, never; a finished
   // job, with the day's other news; a choice or a step that is theirs alone, as any notification.
   if (input.need === "fyi") input = { ...input, urgency: "silent" };
