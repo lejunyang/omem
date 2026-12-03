@@ -167,6 +167,7 @@ new AgentSideConnection(
     },
     async deleteSession(p: { sessionId: string }) {
       if (process.env.FAKE_EXIT_ON_DELETE) setTimeout(() => process.exit(0), 50).unref();
+      if (process.env.FAKE_DELETE_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.FAKE_DELETE_DELAY_MS)));
       if (process.env.FAKE_DELETE_FAIL_FILE && existsSync(process.env.FAKE_DELETE_FAIL_FILE))
         throw new RequestError(-32603, "Internal error", { details: "session still active" });
       if (process.env.FAKE_DELETE_LOG) appendFileSync(process.env.FAKE_DELETE_LOG, p.sessionId + "\n");
