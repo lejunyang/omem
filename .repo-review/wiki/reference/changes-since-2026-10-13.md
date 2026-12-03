@@ -14,6 +14,7 @@ updated: 2026-12-03
 
 - **现象**：TraeX 的清理记录有 77 条停在“会话归档命令退出码 1”，还有一批在重试。查下来一半已经在 `~/.trae/cli/archived_sessions` 里，另一半从没存下会话历史：第一次归档常因 5 秒时限被判超时、其实做完了，之后每次重试 `traex archive` 都说 “no rollout found for thread id …” 并以 1 退出；没跑过一轮的会话同样这么说。
 - **改法**（`src/agents/session-archive.ts`）：归档命令的输出里说会话已不在（“no rollout found” 等）就算清理完成；时限放到 30 秒。输出只用来判断，不写进运行记录。
+- **排队**：重新排队后 TraeX 的 88 条一直没动：恢复清理原来所有后端排成一队、一次一个，豆包 CLI 删一个要一两分钟，排在前面就把 TraeX 不到一秒的归档全挡住了。`recoverSessionCleanup`（`src/agents/session-cleanup.ts`）改成按后端各排一队、几队同时跑，每队仍一次一个、每轮最多 20 个。
 
 ## 豆包 CLI 的临时会话又能删掉了，没收尾的交办一周后放掉会话（2026-12-03）
 
