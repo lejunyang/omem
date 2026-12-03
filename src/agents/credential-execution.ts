@@ -22,7 +22,7 @@ import { waitForCredential } from "./credential-wait.ts";
 import { launchRun } from "./egress-run.ts";
 import { decide, digest, operationWho } from "./operation-policy.ts";
 import { ownRun } from "./own-run.ts";
-import { addRunEvent } from "./runs.ts";
+import { addRunEvent, getRun } from "./runs.ts";
 import { sandboxSupport } from "./sandbox.ts";
 import { launch, stop } from "./spawn.ts";
 import type { ToolContext } from "./tools.ts";
@@ -163,25 +163,33 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
  * when that gives nothing usable (no login, expired, no permission) the member is asked to authorize
  * and the owner's login answers this command now, without waiting for them.
  */
-export function ownerFallback(app: App, ctx: ToolContext) {
+export function ownerFallback(app: App, ctx: ToolContext, said = false) {
   const requester = ctx.userId ?? OWNER;
-  return app.config.credentials.ownerFallback && app.config.credentials.lending === "auto" && requester !== OWNER &&
+  return (said || app.config.credentials.ownerFallback && app.config.credentials.lending === "auto") && requester !== OWNER &&
     ctx.actor === "agent" && !!ctx.runId && !ctx.shadow && !ctx.boardAccess && !ctx.view && ctx.role !== "guest" &&
     (ctx.commandHomeUser === requester || ctx.commandHomeUser === OWNER);
 }
+
+/**
+ * The owner said in the conversation that a member's working turn may use their login (front-desk.ts
+ * useOwnerLogin): that turn's read-only commands go to the owner's login directly, whatever the fallback
+ * and lending settings say. Read on every call; nothing lasts beyond the run.
+ */
+export const ownerSaid = (app: App, runId: string, requester: string) => requester !== OWNER && !!getRun(app, runId).output.ownerLogin;
 
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
 
 async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
+  const said = ownerSaid(app, runId, requester);
   // In a run that borrows the owner's HOME the command would otherwise just run with the owner's login.
   // A sandboxed run cannot: its wrapper only runs credential commands through the executor, which
   // keeps the run's own identity, so the owner's login answers here as in an isolated run.
   const ownHome = ctx.commandHomeUser === requester, isolated = ownHome || executor;
-  const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
+  const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx, said && ownerSaid(app, runId, requester));
   const name = userName(app, requester);
   let last: Execution | undefined, reason: keyof typeof REASON_TEXT = "none", applyUrl: string | null = null;
-  if (usableCredential(app, requester, kind)) {
+  if (!said && usableCredential(app, requester, kind)) {
     const own = await runWith(ctx, entry, args, requester, eligible, runSignal,
       { reason: "发起人自己的登录", text: `使用${name}自己的${method.name}运行 ${display}。` });
     if (own && own !== "unavailable") {
@@ -197,8 +205,13 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   }
   const hold = credentialHold(app, OWNER, kind);
   const lends = hold.sharing.scope === "all" || hold.sharing.scope === "members" && hold.sharing.members.includes(requester);
-  const usable = lends && availableLogin(app, OWNER, kind, hold) &&
+  const usable = (lends || said) && availableLogin(app, OWNER, kind, hold) &&
     app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+  if (said) {
+    if (!usable || !eligible()) return { execution: last, notice: `${nameForOthers(app, OWNER)}说了这一轮用他的${method.name}，但他的登录在这里用不了。` };
+    const text = `${nameForOthers(app, OWNER)}在会话里说了这一轮用他的${method.name}；这次用他的登录运行 ${display}。`;
+    return ownerRun(ctx, entry, args, display, eligible, runSignal, isolated, last, reason, "本人在会话里说这一轮用他的登录", text);
+  }
   const refreshing = reason !== "denied" && credentialRefreshPending(requester, method, credentialHold(app, requester, kind));
   if (!refreshing) inviteCredential(app, requester, method, reason, { command: display, applyUrl, covered: usable });
   const asked = refreshing ? "omem 正在自动续签" : reason === "denied" ? (applyUrl ? "已把申请链接发给他" : "") : `已提醒他授权${method.name}`;
@@ -206,14 +219,21 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     return { execution: last, notice: `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}。` };
   }
   const text = `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
+  return ownerRun(ctx, entry, args, display, eligible, runSignal, isolated, last, reason, "发起人的登录查不到，用本人的登录兜底", text);
+}
+
+/** A member's read-only command on the owner's login: in the owner's environment the run has, or through omem. */
+async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: string, eligible: () => boolean, runSignal: AbortSignal,
+  isolated: boolean, last: Execution | undefined, reason: keyof typeof REASON_TEXT, why: string, text: string) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method, name = userName(app, requester);
   if (!isolated) {
     // The command runs right after this answer, in the owner's environment this run already has.
-    const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: "发起人的登录查不到，用本人的登录兜底" };
+    const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: why };
     audit(app, requester, "credentials.command", kind, detail);
     addRunEvent(app, runId, "status", { ...detail, text });
     return { notice: text, ownerHome: true };
   }
-  const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason: "发起人的登录查不到，用本人的登录兜底", text, audited: "credentials.command" });
+  const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason: why, text, audited: "credentials.command" });
   if (!ran || ran === "unavailable") return { execution: last, notice: `无法在${nameForOthers(app, OWNER)}的环境中执行此命令` };
   if (ran.aborted) return { execution: ran.execution, notice: text };
   const outcome: { reason?: string; applyUrl?: string | null } =
@@ -343,12 +363,13 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   // words). Only a member's call asks the plugin: the owner's own runs need it for nothing but rare lending.
   const readOnly = command.readOnly?.find(parsed.matches) ?? (requester !== OWNER && command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall,
     { command: command.name, argv: [...args], cwd: "", member: requester, runId }) ? { subcommand: words } : undefined);
+  const said = ownerSaid(app, runId, requester);
   const borrowed = borrowedAiLogin(ctx);
   if (!readOnly && requester !== OWNER && deniedWrite(requester, kind, args) && ownerFallback(app, ctx))
     return ownerWriteExecution(caller, entry, args, [command.name, ...words].join(" "), live, runSignal, executor);
   if (!readOnly && !borrowed) return;
   const display = [command.name, ...(readOnly ? readOnly.subcommand ?? [] : words)].join(" ");
-  if (readOnly && ownerFallback(app, ctx)) return fallbackExecution(caller, entry, args, display, live, runSignal, executor);
+  if (readOnly && ownerFallback(app, ctx, said)) return fallbackExecution(caller, entry, args, display, live, runSignal, executor);
   if (borrowed && usableCredential(app, requester, kind)) {
     // A sandboxed run streams it through the run's executor as the requester (command-executor.ts):
     // his login, the run's workspace and stdin. Elsewhere omem runs it on his login in a throwaway directory.
