@@ -937,7 +937,7 @@ function explain(error: unknown, profile: AgentProfile) {
 }
 
 /** A short connection of its own: start the agent, initialize, run `work`, stop it. */
-async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>): Promise<T> {
+async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>, timeoutMs = 30_000): Promise<T> {
   if (signal?.aborted) throw new Error("CANCELLED");
   requirePluginBackend(profile);
   const child = launch(profile.command, profile.args, { cwd, env: codexAcpEnv(profile, { ...profile.env, ...keyEnv(profile), ...env }), sandbox: accountOf(profile) });
@@ -964,7 +964,7 @@ async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Rec
         return work(connection, init.agentCapabilities as { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined);
       })(),
       exited,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("会话清理超时")), 30_000); }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("会话清理超时")), timeoutMs); }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -981,8 +981,11 @@ export async function deleteAcpSession(profile: AgentProfile, sessionId: string,
   });
 }
 
-/** Look one session up in the agent's `session/list` (in `cwd`, then anywhere); null when it is not listed. */
-export async function findAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal): Promise<{ sessionId: string; cwd?: string | null; title?: string | null; updatedAt?: string | null } | null> {
+/**
+ * Look one session up in the agent's `session/list` (in `cwd`, then anywhere); null when it is not listed.
+ * `timeoutMs` covers starting the agent too: a slow starter (the Doubao CLI takes about half a minute) needs more.
+ */
+export async function findAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, timeoutMs?: number): Promise<{ sessionId: string; cwd?: string | null; title?: string | null; updatedAt?: string | null } | null> {
   return withAcpConnection(profile, cwd, undefined, signal, async (connection, caps) => {
     if (!caps?.sessionCapabilities?.list) throw new Error("该后端没有 session/list");
     for (const scope of [{ cwd }, {}]) {
@@ -996,7 +999,7 @@ export async function findAcpSession(profile: AgentProfile, sessionId: string, c
       }
     }
     return null;
-  });
+  }, timeoutMs);
 }
 
 /** Negotiate protocol deletion first; an archive command is only a fallback for unsupported agents. */
