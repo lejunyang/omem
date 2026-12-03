@@ -40,7 +40,7 @@ import { bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRe
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "./lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "./lark-watch.ts";
-import { askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
+import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
 import { claimedByRule, markAddressed } from "../rules/store.ts";
 import { larkSenderNames } from "./lark-sender.ts";
 import { markLarkSent, onLarkReaction, recordLarkSent } from "./lark-feedback.ts";
@@ -821,7 +821,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           kind: "message",
           at: new Date(Number(m.createTime) || Date.now()).toISOString(),
           chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" },
-          sender: { id: m.senderId, name: m.senderName, email, kind: m.senderId === owner ? "owner" : m.fromApp ? "bot" : "user" },
+          sender: { id: m.senderId, name: m.senderName, email, kind: m.fromApp ? "bot" : m.senderId === owner ? "owner" : "user" },
           message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: !!owner && m.mentions.includes(owner), mentionsBot: m.mentionsBot, topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
           via: "bot",
           bot: ref,
@@ -986,7 +986,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):
       // the rules (waits, silent checks) are for what nobody asked and step aside.
       // The same goes for a watch on the chat: one answer, from the conversation the question was asked in.
-      if (addressed && !m.fromApp && (who(m) || guestsAllowed(app, "group"))) {
+      if (addressed && !m.fromApp && answersHumanGroupAsk(app, who(m))) {
         markAddressed(app, `lark:${m.messageId}`);
         if (keeps) answeredDirectly(app, m.chatId, m.messageId);
       } else if (keeps) {
