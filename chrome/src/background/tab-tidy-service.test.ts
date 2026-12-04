@@ -12,7 +12,7 @@ function setup() {
   const api = { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path, sendMessage: vi.fn(async () => {}), onMessage: { addListener: (fn: Function) => listeners.push(fn) }, onConnect: { addListener: (fn: Function) => ports.push(fn) } },
     storage: { local, session, onChanged: event }, windows: { getAll: vi.fn(async () => [{ id: 1, type: 'normal', incognito: false, tabs: [...tabs.values()] }]) }, permissions: { contains: vi.fn(async () => false) },
     tabs: { get: vi.fn(async (id: number) => { if (!tabs.has(id)) throw Error('gone'); return tabs.get(id); }), query: vi.fn(async () => [...tabs.values()]), remove: vi.fn(async (id: number) => { tabs.delete(id); }), group: vi.fn(async () => 1), create: vi.fn(async () => ({})), discard: vi.fn(async () => {}) },
-    action: { setBadgeText: vi.fn(async () => {}), getBadgeText: vi.fn(async () => '') }, alarms: { onAlarm: event, create: vi.fn(async () => {}), clear: vi.fn(async () => {}) } };
+    action: { setBadgeText: vi.fn(async () => {}), getBadgeText: vi.fn(async () => '') }, alarms: { onAlarm: event, get: vi.fn(async () => undefined), create: vi.fn(async () => {}), clear: vi.fn(async () => {}) } };
   vi.stubGlobal('chrome', api); const service = createTabTidyService(); return { service, api, local, session, tabs, listeners, ports };
 }
 const task = (kind: BrowserTask['kind'], args = {}, ms = 10000): BrowserTask => ({ kind, taskId: crypto.randomUUID(), runId: 'run', args, expiresAt: Date.now() + ms });

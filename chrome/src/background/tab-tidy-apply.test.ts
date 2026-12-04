@@ -22,7 +22,7 @@ function fixture(tabs = [makeTab(1), makeTab(2)], fail = false, permitted = true
       create: vi.fn(async (props: Record<string, unknown>) => { events.push('create'); const t = makeTab(next++, { ...props, windowId: props.windowId ?? 1 }); pages.set(t.id!, t); return t; }),
       group: vi.fn(async () => 7), discard: vi.fn(async () => {}) },
     tabGroups: { get: vi.fn(async () => ({ id: 7, title: '文档', color: 'blue' })), update: vi.fn(async () => {}) },
-    windows: { create: vi.fn(async () => ({ id: 3 })) }, alarms: { create: vi.fn(async () => {}), clear: vi.fn(async () => true) } };
+    windows: { create: vi.fn(async () => ({ id: 3 })) }, alarms: { get: vi.fn(async () => undefined), create: vi.fn(async () => {}), clear: vi.fn(async () => true) } };
   vi.stubGlobal('chrome', api);
   const record = buildTabSnapshot([{ id: 1, type: 'normal', tabs } as chrome.windows.Window], settings, [], now);
   const store = createTabTidyStore(local, session, {});
