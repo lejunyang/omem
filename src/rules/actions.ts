@@ -335,7 +335,7 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
 }
 
 /** The AI the owner picked for this rule's runs: the run's `execution`, as run_agent passes one. */
-function ruleAI(rule: Rule, a: Extract<RuleAction, { type: "agent" }>) {
+export function ruleAI(rule: Rule, a: Extract<RuleAction, { type: "agent" }>) {
   return { ...(a.ai ? { execution: { ...a.ai, source: "user" as const, reason: `规则「${rule.name}」指定` } } : {}), ...(a.fullAccess ? { fullAccess: true } : {}) };
 }
 
