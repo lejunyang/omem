@@ -19,10 +19,15 @@ import { addMember, createUser, linkIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 
 let refreshCalls = 0;
+let flakyCalls = 0;
+const notSent = () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
 setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
   if (u.endsWith("/open-apis/authen/v2/oauth/token")) {
     const b = JSON.parse(String(init?.body));
+    // The connection never got made: every time, or only the first time.
+    if (b.code === "c_down") throw notSent();
+    if (b.code === "c_flaky" && flakyCalls++ === 0) throw notSent();
     if (b.grant_type === "refresh_token") {
       refreshCalls++;
       // As Feishu answers (checked with a made-up token): OAuth's invalid_grant with its own code.
@@ -82,6 +87,15 @@ describe("connections", async () => {
     expect(asked).not.toContain("docx:document:write_only");
     const back = await remote(`/api/auth/lark/callback?code=c2&state=${to.searchParams.get("state")}`, { cookie: `omem_sid=${cookie}` });
     expect(decodeURIComponent(new URL(back.headers.get("location")!).hash)).toBe("#/account?connected=lark");
+    // A connection that could not be made once is tried again; one that stays down goes back to the
+    // account page (not the login page) and says which host and why.
+    const again = await remote("/api/auth/lark/start?purpose=connect&features=messages", { cookie: `omem_sid=${cookie}` });
+    const flaky = await remote(`/api/auth/lark/callback?code=c_flaky&state=${new URL(again.headers.get("location")!).searchParams.get("state")}`, { cookie: `omem_sid=${cookie}` });
+    expect(decodeURIComponent(new URL(flaky.headers.get("location")!).hash)).toBe("#/account?connected=lark");
+    expect(flakyCalls).toBe(2);
+    const down = await remote("/api/auth/lark/start?purpose=connect&features=messages", { cookie: `omem_sid=${cookie}` });
+    const failed = decodeURIComponent(new URL((await remote(`/api/auth/lark/callback?code=c_down&state=${new URL(down.headers.get("location")!).searchParams.get("state")}`, { cookie: `omem_sid=${cookie}` })).headers.get("location")!).hash);
+    expect(failed).toMatch(/^#\/account\?error=连不上 \S+（ECONNREFUSED/);
     const list = await (await remote("/api/auth/connections", { cookie: `omem_sid=${cookie}` })).json();
     const lark = list.connections.find((c: { provider: string }) => c.provider === "lark");
     expect(lark.background).toBe(true);

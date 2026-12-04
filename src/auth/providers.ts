@@ -136,4 +136,33 @@ let fetcher: typeof fetch = (...a) => fetch(...a);
 export function setAuthFetchForTests(fn: typeof fetch | null) {
   fetcher = fn ?? ((...a) => fetch(...a));
 }
-export const authFetch: typeof fetch = (...a) => fetcher(...a);
+/** Failures where the request never left this machine: safe to send again, even a POST. */
+const NOT_SENT = new Set(["UND_ERR_CONNECT_TIMEOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
+const causeOf = (e: unknown) => ((e as { cause?: { code?: string; message?: string } })?.cause ?? {});
+const resendable = (body: unknown) => body == null || typeof body === "string" || body instanceof URLSearchParams;
+
+/**
+ * Calls to a platform (token exchange, refresh, a connection's API): a connection that failed before anything
+ * was sent is tried once more after a short pause (a slow TLS handshake to github.com timed out a login once),
+ * and a network failure says which host and why instead of undici's bare "fetch failed".
+ */
+export const authFetch: typeof fetch = async (input, init) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetcher(input, init);
+    } catch (e) {
+      if (!(e instanceof TypeError) || init?.signal?.aborted) throw e;
+      const c = causeOf(e);
+      if (attempt === 0 && c.code && NOT_SENT.has(c.code) && resendable(init?.body)) {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      let host = "";
+      try {
+        host = new URL(typeof input === "string" || input instanceof URL ? input : input.url).host;
+      } catch { /* keep it empty */ }
+      const why = [c.code, c.message].filter(Boolean).join(" ") || e.message;
+      throw new Error(`连不上 ${host || "平台"}（${why}）。多半是这台机器到那边的网络不稳，稍后再试；一直不行就检查网络或代理。`, { cause: e });
+    }
+  }
+};

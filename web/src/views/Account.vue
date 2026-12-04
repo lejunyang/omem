@@ -15,6 +15,7 @@ import MonoLine from "../components/MonoLine.vue";
 import { fmtTime, state, toast } from "../store";
 import { confirmDialog } from "../lib/dialog";
 import { capAnywhere } from "../lib/caps";
+import Icon from "../components/Icon.vue";
 
 /**
  * One's own account (src/auth): who I am, the providers I can log in with (binding another one),
@@ -166,6 +167,26 @@ async function disconnectProvider(c: Conn) {
     toast((e as Error).message, "error");
   }
 }
+// Each platform's permissions, Feishu's capture choices and synced items stay folded until opened: a
+// platform with many features would otherwise push everything below it off the page.
+const openProv = ref<Record<string, boolean>>({});
+const provOpen = (id: string) => !!openProv.value[id] || (id === "lark" && !!askScopes.value);
+const toggleProv = (id: string) => (openProv.value[id] = !provOpen(id));
+/** The line next to a folded platform: how much of it is on. */
+function provSummary(p: Available) {
+  const c = connOf(p.id);
+  if (p.credentials) return c ? "用 key 连接" : "填一个 key 就能连接";
+  const fs = c?.features ?? p.features;
+  const on = c ? fs.filter((f) => f.on && !f.paused).length : 0;
+  const n = watchesOf(p.id).length;
+  return [c ? `已打开 ${on} / ${fs.length} 项权限` : `${fs.length} 项权限可选`, n ? `定时同步 ${n} 项` : ""].filter(Boolean).join(" · ");
+}
+/** Connecting from a folded card: with nothing chosen yet, open it to choose first. */
+function connectFolded(p: Available) {
+  const chosen = picked.value[p.id] ?? [];
+  if (p.credentials || !chosen.length) openProv.value[p.id] = true;
+  else connect(p.id, chosen);
+}
 const VIA: Record<string, string> = { lark: "飞书", link: "机器人登录链接", cli: "命令行（omem open）", invite: "邀请", local: "本机", token: "令牌" };
 
 /** API tokens of mine (omem login, omem user token): the command line and MCP on my own computers. */
@@ -315,19 +336,26 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <HelpText>连接后，助手和后台采集以你的身份读你在这个平台上能看到的内容；写入（文档、表格）不在你自己的文件里时先问你。令牌只存在运行 omem 的这台机器上。<template v-if="state.me?.role === 'owner'">你本人用 lark-cli 的登录读写飞书（设置 → 采集），不用在这里连接；可以连接的其他平台在 设置 → 采集 → 其他平台 里开放。</template></HelpText>
       <div v-if="conns && !conns.may" class="card pad muted small">你的角色不能连接第三方平台，需要的话请 omem 的主人调整。</div>
       <input v-if="offeredProviders.length > 6" v-model="connQuery" class="input" type="search" placeholder="搜平台" aria-label="搜可以连接的平台" />
-      <div v-for="p in shownProviders" :key="p.id" class="card pad stack">
-        <div class="row wrap">
-          <strong>{{ p.label }}</strong>
-          <template v-if="connOf(p.id)">
-            <span class="muted small">{{ connOf(p.id)!.accountName }}</span>
-            <span v-if="connOf(p.id)!.status !== 'active'" class="badge danger">需要重新授权</span>
-            <span v-else-if="!connOf(p.id)!.background" class="badge warn">只在你在线时可用</span>
-          </template>
+      <div v-for="p in shownProviders" :key="p.id" class="card pad stack prov" :class="{ open: provOpen(p.id) }">
+        <div class="row wrap prov-head">
+          <button type="button" class="prov-toggle" :aria-expanded="provOpen(p.id)" :aria-label="`${provOpen(p.id) ? '收起' : '展开'}${p.label}的权限`" @click="toggleProv(p.id)">
+            <Icon name="right" :size="14" class="chev" />
+            <strong>{{ p.label }}</strong>
+          </button>
+          <span v-if="!connOf(p.id)" class="badge">未连接</span>
+          <span v-else-if="connOf(p.id)!.status !== 'active'" class="badge danger">需要重新授权</span>
+          <span v-else class="badge ok">已连接</span>
+          <span v-if="connOf(p.id)?.accountName" class="muted small acct" :title="connOf(p.id)!.accountName">{{ connOf(p.id)!.accountName }}</span>
+          <span v-if="connOf(p.id)?.status === 'active' && !connOf(p.id)!.background" class="badge warn">只在你在线时可用</span>
           <span class="spacer" />
           <button v-if="connOf(p.id) && connOf(p.id)!.status !== 'active' && !p.credentials" class="btn sm primary" @click="connect(p.id, connOf(p.id)!.features.filter((f) => f.on).map((f) => f.id))">重新授权</button>
           <button v-if="connOf(p.id)" class="btn ghost sm danger" @click="disconnectProvider(connOf(p.id)!)">断开</button>
+          <button v-else-if="!provOpen(p.id)" class="btn sm" :disabled="!conns?.may || !!p.unavailable" @click="connectFolded(p)">连接</button>
         </div>
+        <button v-if="!provOpen(p.id)" type="button" class="lnk small muted prov-sum" @click="toggleProv(p.id)">{{ provSummary(p) }}</button>
         <p v-if="p.unavailable" class="small warn-text">暂时不能用：{{ p.unavailable }}</p>
+        <p v-if="!provOpen(p.id) && connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
+        <template v-if="provOpen(p.id)">
         <template v-if="p.credentials">
           <p v-if="!connOf(p.id)" class="muted small">在{{ p.label }}里生成一个 key 填在这里，omem 先用它试一次再保存。<a v-if="p.docs" :href="p.docs" target="_blank" rel="noopener noreferrer">怎么生成</a></p>
           <template v-if="!connOf(p.id) || connOf(p.id)!.status !== 'active'">
@@ -391,6 +419,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <button class="btn ghost sm danger" @click="dropWatch(w)">不再同步</button>
           </div>
         </div>
+        </template>
       </div>
       <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
 
@@ -527,6 +556,44 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 }
 .badge {
   margin-left: 6px;
+}
+.prov-head {
+  gap: 8px;
+  min-width: 0;
+}
+.prov-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+.prov-toggle .chev {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.prov.open .prov-toggle .chev {
+  transform: rotate(90deg);
+}
+.prov-head .badge {
+  margin-left: 0;
+}
+.acct {
+  min-width: 0;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prov-sum {
+  align-self: flex-start;
+  text-align: left;
 }
 .features {
   display: grid;
