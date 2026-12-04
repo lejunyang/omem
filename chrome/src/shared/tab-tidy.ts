@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { tabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabPlan, type TabSnapshot } from "../../../src/remote/browser-tabs-contract.ts";
-export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanSchema, tabPlanProblems, tabNeedsExplicitChoice } from "../../../src/remote/browser-tabs-contract.ts";
+import { tabPlanSchema as contractTabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabPlan, type TabSnapshot } from "../../../src/remote/browser-tabs-contract.ts";
+export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanProblems, tabNeedsExplicitChoice } from "../../../src/remote/browser-tabs-contract.ts";
 export type { TabInfo, TabSnapshot, TabPlan, TabApplyResult, TabGroupColor } from "../../../src/remote/browser-tabs-contract.ts";
 
 export const TAB_SETTINGS_KEY = "omem.tabs.settings";
@@ -15,6 +15,14 @@ export const STASH_LIMIT = 200;
 export const STASH_TAB_LIMIT = 300;
 export const CLOSED_LIMIT = 500;
 export const CLOSED_TTL = 7 * 24 * 60 * 60 * 1000;
+/** 共用核对按组名判断重叠；扩展还拦同名组内或同名组之间的重复 id。 */
+export const tabPlanSchema = contractTabPlanSchema.superRefine((plan, context) => {
+  const seen = new Set<number>();
+  for (const group of plan.groups) for (const id of group.tabIds) {
+    if (seen.has(id)) context.addIssue({ code: "custom", path: ["groups"], message: "标签页不能重复出现在分组里" });
+    seen.add(id);
+  }
+});
 export interface TabSettings { idleDays: number; autoStash: boolean; urls: "redacted" | "origin"; allowAssistant: boolean }
 export interface TabSelection {
   tabIds: number[];
@@ -66,6 +74,7 @@ export function normalizeClosedTabs(value: unknown, now = Date.now()): ClosedTab
 }
 export function normalizeTabProposal(value: unknown): TabProposal | null { const p = proposalSchema.safeParse(value); return p.success ? p.data : null; }
 export type TabRule = "duplicates" | "idle" | "site";
+export interface TabRuleSnapshot extends TabSnapshot { groupedIds?: number[] }
 const emptyPlan = (): TabPlan => ({ groups: [], close: [], stash: [] });
 /** 重复关系由遮盖前的地址建立；规则不根据遮盖后的地址重新猜重复。 */
 export function duplicateTabPlan(snapshot: TabSnapshot, _settings: TabSettings): TabPlan {
@@ -79,9 +88,10 @@ export function idleTabPlan(snapshot: TabSnapshot, settings: TabSettings): TabPl
   const tabIds = snapshot.tabs.filter(t => !tabNeedsExplicitChoice(t) && t.idleMinutes !== undefined && t.idleMinutes > settings.idleDays * 1440).map(t => t.tabId);
   return { ...emptyPlan(), stash: tabIds.length ? [{ name: tabStashName(snapshot.takenAt), tabIds }] : [] };
 }
-export function siteTabPlan(snapshot: TabSnapshot, _settings: TabSettings): TabPlan {
+export function siteTabPlan(snapshot: TabRuleSnapshot, _settings: TabSettings): TabPlan {
   const sites = new Map<string, number[]>();
-  for (const t of snapshot.tabs) if (!t.group) { const host = t.host.replace(/^www\./i, ""); const ids = sites.get(host) ?? []; ids.push(t.tabId); sites.set(host, ids); }
+  const grouped = new Set(snapshot.groupedIds);
+  for (const t of snapshot.tabs) if (!t.group && !grouped.has(t.tabId)) { const host = t.host.replace(/^www\./i, ""); const ids = sites.get(host) ?? []; ids.push(t.tabId); sites.set(host, ids); }
   // 主名用去掉 www 的主机；不猜公共后缀（co.uk 等）的注册域。
   return { ...emptyPlan(), groups: [...sites].filter(([, ids]) => ids.length > 1).slice(0, 40).map(([host, tabIds]) => ({ title: host.slice(0, 60), tabIds })) };
 }
