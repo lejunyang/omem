@@ -1,4 +1,5 @@
 import { telemetryGrant } from "../plugins/telemetry-schema.ts";
+import { markSecretsChanged } from "./secret-revision.ts";
 import { jsonPathPattern } from "./json-path.ts";
 import { emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -1913,6 +1914,7 @@ export function prepareConfigSave(config: Config, home: string) {
       for (const k of Object.keys(parsed) as (keyof Config)[]) if (!same(config[k], parsed[k])) (config as Record<string, unknown>)[k] = parsed[k];
     }
     loadedAs.set(resolve(home), structuredClone(config));
+    markSecretsChanged(home);
   }
   return { candidate, write };
 }

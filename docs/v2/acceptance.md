@@ -948,6 +948,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
 | 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
 | 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/plugin-telemetry-producers.test.ts` |
+| 密钥缓存 | 100 个连接、8 个文件，连续 500 条指标或内容事件各只调用一次 telemetrySecrets、读一次 secrets 目录；5 秒后重读文件与环境变量，命中不续期；连接保存、刷新、删除和配置成功写盘即失效；App 互不共用缓存，逐条清洗不复用事件对象，特殊字符与重叠密钥正确遮盖。 | `test/plugin-telemetry-cache.test.ts` |
 | 信任与接口 | 声明变宽要求确认；永久信任保持但关闭授权并只通知一次；成员不能改授权，内容授权缺确认返回 400；账号页只得名字、级别、类别。 | `test/plugin-telemetry.test.ts`、`test/plugin-permanent-trust.test.ts` |
 | 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/plugin-telemetry.test.ts`、`test/plugin-sandbox.test.ts` |
 | 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/incidents.test.ts` |

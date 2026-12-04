@@ -4,9 +4,17 @@ import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { troubleSignature } from "../core/incident-text.ts";
 import { REDACTED, sensitiveKey } from "../remote/redact.ts";
+import { secretRevision } from "../core/secret-revision.ts";
 
-/** One redactor per emitted fact, shared by its subscribers; never made for an unsubscribed fact. */
+type Redactor = (value: unknown, meta?: boolean, metrics?: boolean) => unknown;
+const cache = new WeakMap<App, { secrets: string[]; redactor: Redactor; at: number; revision: number }>();
+const CACHE_TTL = 5000;
+
+/** Cache only secret values and matchers; each call still cleans a fresh event object. */
 export function telemetryRedactor(app: App) {
+  const at = Date.now(), revision = secretRevision(app.home);
+  const cached = cache.get(app);
+  if (cached && at - cached.at < CACHE_TTL && cached.revision === revision) return cached.redactor;
   const values = new Set<string>();
   const add = (value: unknown) => {
     if (typeof value === "string" && value.length > 0) {
@@ -38,11 +46,14 @@ export function telemetryRedactor(app: App) {
   };
   collect(app.config);
   const secrets = [...values].sort((a, b) => b.length - a.length);
+  const knownSecrets = secrets.length ? new RegExp(secrets.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+  const tokenShape = /\b(?:Bearer\s+|sk-|gh[pousr]_|xox[baprs]-)[A-Za-z0-9._~+\/-]+/gi;
+  const jwtShape = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
+  const assignment = /([\w-]+)(["']?\s*[:=]\s*)(["']?)([^\s,"';&}\n]+)/g;
   const text = (value: string): string => {
-    for (const secret of secrets) value = value.split(secret).join(REDACTED);
-    value = value.replace(/\b(?:Bearer\s+|sk-|gh[pousr]_|xox[baprs]-)[A-Za-z0-9._~+\/-]+/gi, REDACTED)
-      .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, REDACTED);
-    return value.replace(/([\w-]+)(["']?\s*[:=]\s*)(["']?)([^\s,"';&}\n]+)/g,
+    if (knownSecrets) value = value.replace(knownSecrets, REDACTED);
+    value = value.replace(tokenShape, REDACTED).replace(jwtShape, REDACTED);
+    return value.replace(assignment,
       (whole, key: string, sep: string, quote: string, val: string) => sensitiveKey(key) ? key + sep + quote + REDACTED : whole);
   };
   const clean = (value: unknown, meta = false, metrics = false): unknown => {
@@ -60,5 +71,6 @@ export function telemetryRedactor(app: App) {
     }
     return result;
   };
+  cache.set(app, { secrets, redactor: clean, at, revision });
   return clean;
 }

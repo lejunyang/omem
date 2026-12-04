@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { App } from "../core/app.ts";
 import { newId, now } from "../core/util.ts";
+import { markSecretsChanged } from "../core/secret-revision.ts";
 
 /**
  * Connections and their tokens (docs/v2/multi-user.md, “令牌保管”): who connected which platform,
@@ -155,6 +156,7 @@ export function storeConnection(
          expires_at = excluded.expires_at, refresh_expires_at = excluded.refresh_expires_at, last_error = null, secret = excluded.secret, updated_at = excluded.updated_at`,
     )
     .run(old?.id ?? newId("cn"), input.userId, input.provider, input.accountId, input.accountName, JSON.stringify(scopes), at(input.expiresIn), refreshExpires, secret, old?.createdAt ?? t, t);
+  markSecretsChanged(app.home);
   return findConnection(app, input.userId, input.provider)!;
 }
 
@@ -166,6 +168,7 @@ export function replaceTokens(app: App, id: string, t: { accessToken: string; re
   db(app)
     .prepare("update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?")
     .run(seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
+  markSecretsChanged(app.home);
 }
 
 /** The access token was turned down before its time: the next use refreshes it (connections.ts). */
@@ -177,5 +180,7 @@ export function markConnection(app: App, id: string, status: ConnectionStatus, e
   db(app).prepare("update connections set status = ?, last_error = ?, updated_at = ? where id = ?").run(status, error?.slice(0, 500) ?? null, now(), id);
 }
 export function deleteConnection(app: App, id: string) {
-  return Number(db(app).prepare("delete from connections where id = ?").run(id).changes) > 0;
+  const deleted = Number(db(app).prepare("delete from connections where id = ?").run(id).changes) > 0;
+  if (deleted) markSecretsChanged(app.home);
+  return deleted;
 }
