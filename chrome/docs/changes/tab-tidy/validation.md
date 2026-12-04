@@ -36,3 +36,10 @@
 - **取消**：读取清单期间取消，在交回前再次检查；发问的网络阶段结束后，取消返回 false，方案继续通过串行队列提交。
 - **隔离修正前**：整套 e2e 39 文件，108 项通过、4 项失败、0 跳过。四项 Mock 试用的无写入断言收到 `/api/browser/bridge/hello`；用例共用了浏览器资料目录，继承了其他用例的通道授权。
 - **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts e2e/mock-trial.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/标签页和试用端到端.json"`：2 文件、8 项通过，0 失败、0 跳过。Mock 试用改用现有独立资料目录入口，保留原有无写入断言。
+
+## 2026-12-05 完整回归结果
+
+- **完整 e2e**：`node chrome/scripts/run-e2e.mjs --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/扩展完整端到端-最终.json" > "$OMEM_ARTIFACTS/T4/扩展完整端到端-最终.log" 2>&1`：39 文件、112 项通过，0 失败、0 跳过，695.51 秒。单独运行，没有与其他测试并发。
+- **标签页用例**：完整回归中四项均通过：重复关闭和找回、整组恢复名称和颜色、假 omem 方案核对后由 UI 消息应用、通道方案不执行且回 pending。
+- **发布权限**：测试结束后 manifest 已还原；必需权限保持原值，只有可选 `tabGroups`。
+- **范围**：按本项限定更新 `chrome/` 内的设计、任务和验收记录，以及指定隐私页；根状态表、验收和 Wiki 由合并后的整项整理同步。
