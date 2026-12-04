@@ -530,6 +530,70 @@ api.telemetry({
 
 插件列表的 `telemetry` 包含 `declared/grant/effective/stats/subscriptions`（`subscriptions` 是订阅的全名，查失败事件时用；成员也能读到这一段，其中授权的空间只留他自己读得到的），统计是最近 24 个小时桶的交出、失败、丢弃条数，重启清零。成员的 `GET /api/me` 返回的 `telemetry` 只显示适用插件的名字、级别与内容类别。服务错误通过 `GET /api/incidents?area=&since=&limit=` 读取，要求服务设置查看权，默认 100 条、最多 500 条。
 
+### 转成 OTLP/HTTP JSON
+
+SDK 的主入口和 `/server` 都导出 `toOtlp`、`OTLP_ATTRIBUTES`，无需安装 OpenTelemetry。转换只处理传入的事件批，不保存状态、不发请求。没有对应数据时，返回对象省略该出口。
+
+```ts
+import { toOtlp } from "@omem-ai/plugin-sdk/server";
+
+const payloads = toOtlp(events, {
+  serviceName: "project-a", // 默认 omem
+  resource: { "deployment.environment.name": "test" },
+});
+// payloads.traces / logs / metrics 分别是对应的 Export*ServiceRequest。
+// 插件自行用 api.fetch POST 到 OTLP 基址下的 /v1/traces、/v1/logs、/v1/metrics。
+```
+
+`resource` 是属性名到值的对象。它会覆盖同名的默认 `service.name`。字符串、布尔值、数值、数组和对象转为 OTLP AnyValue，空值省略；时间以纳秒十进制字符串表示。
+
+| 事件 | OTLP 出口与口径 |
+| --- | --- |
+| `run.started` | 暂不导出；结束事件可独立转换，不要求两条在同一批。 |
+| `run.finished` | 一个内部 span。当前宿主只给 `durationMs`，开始时间用 `at - durationMs`；将来带 `startedAt` 时优先使用它。 |
+| `tool.called` | 一个内部子 span，用 `at - ms` 作开始时间。 |
+| `error.*`、`health.alert.*`、`audit.recorded`、`ask.*`、`notify.sent`、`run.failover`、`run.queued`、`telemetry.dropped` | log，body 优先用 message、再用 title，否则保留 data 对象。 |
+| `content.*` | log，text/thought/message 的正文放 body；prompt 的 texts 和 tool 的 input/output 保留为结构化 AnyValue。 |
+| `usage.recorded` | `omem.usage.context_used`、`omem.usage.context_size` 两个 gauge，只输出已有的字段。上下文占用会下降，不按计费 token 累加。 |
+| `health.sample` | 每个 point 的名字为 `metric + "." + dims.m`，其余 dims 用 `omem.health.<键>` 属性保留。同名指标的点合到一个系列。 |
+| 新增的未知类型 | log，保持原事件类型，不抛错。 |
+
+- **链路 id**：对 traceId/spanId/parentId 的 UTF-8 字节做 FNV-1a 128 散列；traceId 用 32 位十六进制，spanId 与 parentSpanId 用前 16 位。相同 id 的折算始终一致，日志与 span 也能对上。缺少 trace 的运行或工具事件保留为 log。
+- **span 状态**：status 为 failed 或 success 为 false 时为 ERROR（2），其余为 OK（1）。
+- **日志级别**：data.severity 优先，trace/debug/info/warn/error/fatal 对应 1/5/9/13/17/21。没有时 error.* 为 ERROR，health.alert.opened、run.failover、telemetry.dropped 为 WARN，其他为 INFO。信封的 level 是数据可见级别，保留在属性中。
+- **服务采样**：次数和合计用量（stalls/stall_ms/long/n/slow/partial/ms/stage_n/stage_ms/crashes/started/wait_s/failed）用单调 delta sum，起止取 from/to。最大值、p99、内存及未知的 m 用 gauge。ms、秒和 MB 使用对应单位。
+
+属性常量以 `OTLP_ATTRIBUTES` 的键导出。表中 data 字段仅在对应事件上取值，缺失或 null 的不输出。
+
+| 常量键 | 属性名 | 事件字段 |
+| --- | --- | --- |
+| eventType / eventId / level / node / space | `omem.event.type` / `omem.event.id` / `omem.level` / `omem.node` / `omem.space` | type / id / level / node / spaceId |
+| entityKind / entityId / actorKind / actorId | `omem.entity.kind` / `omem.entity.id` / `omem.actor.kind` / `omem.actor.id` | entity.kind/id、actor.kind/id |
+| runKind / runRole / runStatus | `omem.run.kind` / `omem.run.role` / `omem.run.status` | run.* 的 data.kind/role/status；usage.recorded 的 kind/role |
+| runDurationMs / runQueueMs / runProviderQueueMs | `omem.run.duration_ms` / `omem.run.queue_ms` / `omem.run.provider_queue_ms` | run.* 的 durationMs/queueMs/providerQueueMs |
+| runTools / runFailedTools / runFailure | `omem.run.tools` / `omem.run.failed_tools` / `omem.run.failure` | run.* 的 tools/failedTools/failure |
+| backend / model | `omem.backend` / `omem.model` | data.backend/model |
+| toolName / toolKind / toolStatus | `omem.tool.name` / `omem.tool.kind` / `omem.tool.status` | tool.called、content.tool 的 name/kind/status |
+| toolMs / toolSuccess / toolError | `omem.tool.duration_ms` / `omem.tool.success` / `omem.tool.error` | tool.called、content.tool 的 ms/success/error |
+| errorArea / errorCode / errorSeverity | `omem.error.area` / `omem.error.code` / `omem.error.severity` | error.* 的 area/code/severity |
+| errorCount / errorFirstAt / errorLastAt | `omem.error.count` / `omem.error.first_at` / `omem.error.last_at` | error.* 的 count/firstAt/lastAt |
+| usageSamples / usageContextUsed / usageContextSize | `omem.usage.samples` / `omem.usage.context_used` / `omem.usage.context_size` | run.* 的 usage.samples/contextUsed/contextSize；usage.recorded 的 contextUsed/contextSize |
+| healthKind | `omem.health.kind` | health.alert.* 的 kind |
+| auditAction / auditTarget | `omem.audit.action` / `omem.audit.target` | audit.recorded 的 action/target |
+| notifyKind / notifyUrgency / notifyHeld / notifyMuted | `omem.notify.kind` / `omem.notify.urgency` / `omem.notify.held` / `omem.notify.muted` | notify.sent 的 kind/urgency/held/muted |
+| askKind / askApproved | `omem.ask.kind` / `omem.ask.approved` | ask.* 的 kind/approved |
+| droppedCount / droppedSince | `omem.telemetry.dropped_count` / `omem.telemetry.dropped_since` | telemetry.dropped 的 count/since |
+
+现有事件没有输入、输出或缓存的计费 token 字段，因此不导出 `omem.usage.input_tokens` 等属性。
+
+### telemetry-http 的实现前提
+
+`telemetry-http` 仍待实现，计划把概况事件写入本地 JSON Lines，并可发到设置里填的地址。现有加载器默认启用所有内置插件，只能由本人在 `plugins.disabled` 中停用；清单没有默认停用声明。按该插件必须默认停用的要求，先保留为待做。
+
+后续还需解决：清单 id 当前不允许连字符；普通 settings 没有密钥类型；内置代码直接在宿主运行，隔离运行只适用于数据目录的插件。隔离进程已有 `OMEM_PLUGIN_DATA` 和限于该目录的写权限，但读取 SDK 新文件需要宿主补充允许路径。
+
+`sendsTo` 当前只取静态清单，保存 url 设置后不会展示实际目的地。实现插件时应在说明中明确“发到设置里填的地址”，实际地址展示需网页与宿主配合。
+
 ## 把评审问题同步到平台
 
 事项挂上合并请求后，评审完成会有一张发布确认卡。一个目标时可以全发、选发或跳过，有多个目标时先选一个。只有本人能确认，平台请求使用本人的连接。没有关联事项的评审暂不支持发布。手工登记过链接、负责人剔除或本人否掉的问题会跳过。
