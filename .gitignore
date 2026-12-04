@@ -36,6 +36,9 @@ package-lock.json
 .remote/
 CLAUDE.local.md
 CLAUDE.local.archive.md
+# Claude Code：本机的辅助脚本、笔记和临时文件（.claude/local/ 等），只有技能进仓库
+.claude/*
+!.claude/skills/
 
 # Docs site (VitePress) build cache
 site/.vitepress/cache/
