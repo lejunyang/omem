@@ -88,7 +88,7 @@ describe("recall search accounting", () => {
     expect(logged.map(h => h.rank)).toEqual([1,2,3,4,5,6,7,8,9,10]);
     expect(expected.filter(h => text.includes(h.id))).toHaveLength(20);
     expect(JSON.parse(rows(app)[1].opened)).toEqual(logged.map(h => h.ref));
-    expect(rows(app)[1].opened_other).toBe(10);
+    expect(rows(app)[1].opened_other).toBe(0);
     expect(all(app.db, "select ref from search_seen")).toHaveLength(10);
   });
 
@@ -101,6 +101,7 @@ describe("recall search accounting", () => {
     expect(all(app.db, "select * from search_seen")).toEqual([]);
     await recall(ctx, { folder: "未归档" });
     await recall(ctx, { query: " *?% " });
+    expect(rows(app)[0]).toMatchObject({ opened: "[]", opened_other: 1 });
     const background = createRun(app, { kind: "agent", title: "整理", spaceId: "personal" });
     beginSearchLog(app, { id: background.id, kind: background.kind, input: {}, userId: "owner", spaceId: "personal" });
     await recall({ ...ctx, runId: background.id }, { query: "报销制度" });
