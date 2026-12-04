@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 成员运行里 aad 报“no backend provides”；read_item 太长读不进来（2026-12-04）
+
+- **来由**：成员用自己的 TraeX 账号让助手登测试账号复现，`aad probe` 和 `aad omem-browser open` 的远程登记都报 `osdk-shim: no backend provides aad`，助手回答“需要恢复桌面与浏览器控制”；本人追问时用的是本人自己的运行，所以显得又正常了。12-03 之前成员的 aad 能用。
+- **原因**：沙箱里的 aad 经桌面执行器运行，`command-executor.ts` 的 `program("aad")` 在 `toolCommand("aad")` 返回裸名 `aad` 时按服务的 PATH 找，先找到 `~/.local/share/osdk/shims/aad`（链到 osdk-shim）。shim 在宿主上能用（所以 `pathWorks` 为真），在执行器里看不到 osdk 的状态，只会报 no backend provides。
+- **改法**：`core/tools.ts` 新增 `isOsdkShim`、`toolFile`（裸名时沿 PATH 跳过 shim，找不到再用 osdk 安装目录）；`program()` 对 aad 用 `toolFile`，其他命令沿 PATH 找时同样跳过 shim。
+- **read_item**：一件事项有 118 条时间线、28 条流程日志，结果 9.6 万字，Claude Code 拒收（超出单次工具结果上限）。时间线只给最近 40 条，多的给 `earlierEvents: { count, before }`，用 `events_before` 往前翻；流程日志只给最近 15 条（`earlierLog` 是没列出的条数）。`skills/omem/references/items.md`、`flows.md` 同步。
+- 测试：`test/tool-file.test.ts`、`test/read-item-timeline.test.ts`。
+
 ## 多轮问答查得不好时：整段收题、复盘对话、查法进技能、命令录全（2026-12-04）
 
 - **来由**：一段四轮的排查（问某个功能按钮为什么不能点），第一轮把查询超时当成没有日志、回头要时间；第二轮查到权限过滤就建议转交；第三轮只说“被权限系统拒绝”；以前查同一机制的记忆放在个人空间、按另一个症状写，没被找到。本人在最后一轮点“收进评测集”只收了这一轮；第三轮真正查到封禁的命令一条也没录下（`bash -lc` 重读 `~/.profile`，osdk 把真实目录插到垫片前面）。
