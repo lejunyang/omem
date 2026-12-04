@@ -1,4 +1,5 @@
 import type { App } from "../core/app.ts";
+import type { RoleName } from "../core/config.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../core/users.ts";
@@ -6,21 +7,28 @@ import { can, canReadRun } from "../auth/permissions.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
 import { createRun, getRun, registerHandler, type Run, type RunContext } from "../agents/runs.ts";
 import { findSkill } from "../agents/specs.ts";
-import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../data/definitions.ts";
+import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, findDefinition, listDefinitions } from "../data/definitions.ts";
 import { listPages, pageExists } from "./store.ts";
 
 /**
  * What is worth keeping from the day's work, and who writes it.
  *
- * The sweep (agents/outcome-review.ts) reads every answered task with a model chosen to be cheap and
- * steady, not strong. It may say a task is worth keeping and as what — an investigation case, a piece of
- * knowledge for a page, an experience for next time, a data definition or a query method — with a one-line conclusion,
- * where it belongs and on what grounds (`nominate_distill`). The item role does the same when an item is
- * settled. It never writes the thing itself. Data lookups the sweep recorded (`data_queries`) and
- * documents 整理 found defining a data object (findings of kind `definition`) become data nominations
- * on their own.
+ * Whoever has the context nominates: the sweep (agents/outcome-review.ts) for the tasks it judged, the
+ * item role when an item is settled, and any everyday run (an answer, 整理) that used a page, an entry, a
+ * work file, a memory or a skill and found it missing something or out of date (`nominate_distill`). A
+ * nomination says what it is — an investigation case, a piece of knowledge, an experience, a data
+ * definition, a query method or a work file — which existing thing it changes (`target`: the host checks it
+ * exists, and refuses a "new" data entry for an object that has one) and the draft of the change
+ * (`detail`), with its evidence. The nominator never writes the thing itself.
  *
- * The writing is the Wiki roles' (whatever AI the owner gives them): the host gathers nominations of one
+ * Leads nobody with the context has looked into — data lookups the sweep recorded before nominations
+ * carried a draft, and definitions 整理 found in documents — are not nominated as they are: they queue
+ * for the lead check (`distill-scout`, an AI that may be cheaper than the writer's), which looks at what
+ * the entries already say, digs into the run or the document, and nominates with a draft or says the lead
+ * is covered or not a definition.
+ *
+ * The writing is the Wiki roles' (whatever AI the owner gives them; they check and edit the draft rather than
+ * investigate from scratch): the host gathers nominations of one
  * space and one sort into a batch and runs it (`distill`): pages are planned by `wiki-planner` (merge into
  * which page, a new case page, or not at all) and written by `wiki-writer` through the usual checked
  * writing run; experiences become memories, methods go into skills, and data definitions become entries
@@ -32,20 +40,21 @@ import { listPages, pageExists } from "./store.ts";
  * memory review, pages to a checked rewrite.
  */
 
-export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "method"] as const;
+export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "method", "file"] as const;
 export type NominationKind = (typeof NOMINATION_KINDS)[number];
-export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法" };
+export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法", file: "工作文件" };
 const METHOD_TOOLS = ["list_skills", "read_skill", "save_skill"];
 const NO_METHOD_TOOLS = ["list_skills", "save_skill"];
 export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner";
 export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "要主人看" };
-type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review";
+type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review" | "run" | "scout";
 type Existing = { memories?: string[]; pages?: string[]; files?: string[] };
 
 export type NominationRow = {
   id: string; kind: NominationKind; conclusion: string; why: string; space_id: string; origin_space: string | null;
   task_id: string | null; item_id: string | null; finding_id: string | null; query_id: string | null; topic: string; object: string | null;
   corrected: number; wrong: string | null; refs: string; existing: string; status: NominationStatus; note: string; result: string;
+  target: string | null; detail: string;
   batch_run: string | null; write_run: string | null; origin: Origin; by: string | null; run_id: string | null; tries: number;
   created_at: string; updated_at: string; written_at: string | null;
 };
@@ -65,6 +74,7 @@ const PAGES_PER_BATCH = 4;
 const MAX_TRIES = 2;
 
 const groupOf = (kind: NominationKind) => (kind === "case" || kind === "knowledge" ? "page" : kind);
+const DRAFT = "提名带草稿的，提名的一方已经查过有没有现成的、写了要改哪一份和打算怎么写：你复核，对照依据和要改的那一份现在的内容，对的照写并改顺，不对的改正或否掉，不用从头调查；没有草稿的旧提名才要自己从依据里提炼。";
 const runsOf = (app: App, taskId: string) => all<{ run_id: string }>(app.db, "select run_id from reply_outcomes indexed by reply_outcomes_task where task_id = ? order by at", taskId).map((r) => r.run_id);
 
 /** What the runs behind a task (or an item) wrote at the time: memories, pages, work files. */
@@ -101,22 +111,65 @@ function widens(app: App, origin: string, target: string, chatId: string | null)
 
 /**
  * Who may nominate what: a sweep run, the tasks it handed in; a backfill run, the tasks it was given; a
- * settling item run, the items it was given. Returns the origin to record.
+ * settling item run, the items it was given; the lead check, for its leads; any other run, what it found
+ * missing or out of date while working (origin `run`). Returns the origin to record.
  */
 export function nominatorOf(app: App, runId: string, o: { task?: string; item?: string }): Origin {
   const me = one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId);
   const input = json<{ nominate?: string[]; checks?: { id: string }[] }>(me?.input, {});
   if (!o.task && !o.item && reviewOrigin(app, runId)) return "review";
-  if (me?.kind === "outcome-review" && o.task) {
+  if (o.task) {
+    if (me?.kind !== "outcome-review") throw new HttpError(400, "task 只在回扫里填；别的运行不填 task，直接提名");
     if (input.nominate?.includes(o.task)) return "backfill";
     if (one(app.db, "select 1 from reply_tasks where id = ? and run_id = ?", o.task, runId)) return "sweep";
     throw new HttpError(403, `件 ${o.task} 不是这次回扫交的：先用 review_reply_outcomes 交这件，再提名`);
   }
-  if (me?.kind === "item-settle" && o.item) {
+  if (o.item) {
+    if (me?.kind !== "item-settle") throw new HttpError(400, "item 只在事项收尾里填；别的运行不填 item，直接提名");
     if ((input.checks ?? []).some((c) => c.id === o.item)) return "item";
     throw new HttpError(403, `事项 ${o.item} 不在这次收尾的事项里`);
   }
-  throw new HttpError(403, "nominate_distill 只在回扫（task）、事项收尾（item）或本人复盘的运行里用");
+  if (!me) throw new HttpError(404, `没有运行 ${runId}`);
+  return me.kind === "distill-scout" ? "scout" : "run";
+}
+
+/** Nominations one run may make: an everyday run mentions a few things it ran into; the lead check one per object. */
+const PER_RUN: Partial<Record<Origin, number>> = { run: 5, scout: 30 };
+
+/**
+ * What a nomination changes, checked: a work file (`src:`, for data and work files), a page (`page:`, for
+ * cases and knowledge), a memory (`mem:`, for experience) or a skill (`skill:`, for a method). Returns the
+ * reference as stored and the space it lives in (a skill has none).
+ */
+function checkTarget(app: App, kind: NominationKind, raw: string, space: string, scope: string[] | null): { ref: string; space: string | null } {
+  const ref = raw.trim().replace(/^\[\[|\]\]$/g, "").replace(/#.*$/, "");
+  const want: Record<NominationKind, string> = { data: "src", file: "src", case: "page", knowledge: "page", experience: "mem", method: "skill" };
+  const [scheme] = ref.split(":", 1);
+  const allowed = kind === "experience" ? ["mem", "page"] : [want[kind]];
+  if (!allowed.includes(scheme)) throw new HttpError(400, `${KIND_LABELS[kind]}的 target 写 ${allowed.map((x) => `${x}:<${x === "src" ? "工作文件 id" : x === "page" ? "页面路径" : x === "mem" ? "记忆 id" : "技能名"}>`).join(" 或 ")}；是新的就不填 target`);
+  const id = ref.slice(scheme.length + 1).trim();
+  const readable = (sp: string) => !scope || scope.includes(sp);
+  if (scheme === "src") {
+    const s = one<{ id: string; space_id: string; kind: string; uri: string }>(app.db, "select id, space_id, kind, uri from sources where id = ? and deleted_at is null", id);
+    if (!s || !readable(s.space_id)) throw new HttpError(404, `没有工作文件 ${ref}，或这次运行读不到它`);
+    if (s.kind !== "work") throw new HttpError(400, `${ref} 是采集来的原件，不能改；要改的是工作文件、页面、记忆或技能`);
+    return { ref: `src:${s.id}`, space: s.space_id };
+  }
+  if (scheme === "mem") {
+    const m = one<{ id: string; space_id: string }>(app.db, "select id, space_id from memories where id = ? and status = 'active'", id);
+    if (!m || !readable(m.space_id)) throw new HttpError(404, `没有有效的记忆 ${ref}，或这次运行读不到它`);
+    return { ref: `mem:${m.id}`, space: m.space_id };
+  }
+  if (scheme === "page") {
+    const slash = id.indexOf("/");
+    const named = slash > 0 && findSpace(app, id.slice(0, slash)) && pageExists(app, id.slice(0, slash), id.slice(slash + 1)) ? id.slice(0, slash) : null;
+    const sp = named ?? space;
+    const slug = named ? id.slice(slash + 1) : id;
+    if (!readable(sp) || !pageExists(app, sp, slug)) throw new HttpError(404, `空间 ${sp} 没有页面 ${slug}：先 list_pages 或 search 找到它；是新页就不填 target`);
+    return { ref: `page:${sp}/${slug}`, space: sp };
+  }
+  if (!findSkill(app, id)) throw new HttpError(404, `没有技能 ${id}：先 list_skills 找到它；是新技能就不填 target`);
+  return { ref: `skill:${id}`, space: null };
 }
 
 function reviewOrigin(app: App, runId: string | null | undefined) {
@@ -129,6 +182,12 @@ function reviewOrigin(app: App, runId: string | null | undefined) {
 
 export type NominateInput = {
   kind: NominationKind; conclusion: string; why?: string; space?: string; refs?: string[]; wrong?: string; object?: string; topic?: string;
+  /** What it changes (see checkTarget); none for something new. */
+  target?: string;
+  /** The draft of the change: what the writer checks and edits. */
+  detail?: string;
+  /** The lead check: the leads this nomination answers. */
+  leads?: string[];
   taskId?: string; itemId?: string; findingId?: string; queryId?: string; origin: Origin; by?: string; runId?: string | null; userId?: string; readScope?: string[] | null;
 };
 
@@ -155,6 +214,14 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (input.itemId && !item) throw new HttpError(404, `没有事项 ${input.itemId}`);
   const review = input.origin === "review" ? reviewOrigin(app, input.runId) : null;
   if (input.origin === "review" && !review) throw new HttpError(403, "没有本人的复盘会话");
+  // An everyday run or the lead check: the material is where the run was, the person is whom it worked for.
+  const self = (input.origin === "run" || input.origin === "scout") && input.runId
+    ? one<{ space_id: string | null; user_id: string | null }>(app.db, "select space_id, user_id from runs where id = ?", input.runId) : null;
+  if ((input.origin === "run" || input.origin === "scout") && !self) throw new HttpError(400, "提名要在一次运行里做");
+  const leads = [...new Set(input.leads ?? [])];
+  if (leads.length && input.origin !== "scout") throw new HttpError(400, "leads 只在核查线索的运行里填");
+  for (const l of leads) if (!one(app.db, "select 1 from distill_leads where id = ? and run_id = ? and outcome is null", l, input.runId ?? "")) throw new HttpError(404, `线索 ${l} 不在这次核查里，或已经有结论`);
+  if (input.origin === "scout" && !leads.length) throw new HttpError(400, "核查线索时 leads 写这条提名来自哪几条线索");
   const runs = task ? runsOf(app, task.id) : review?.review.runIds.slice(-20) ?? [];
   const explicit = [...new Set((input.refs ?? []).map((r) => r.trim()).filter(Boolean))];
   const explicitRuns = explicit.map(evidenceRunId).filter((id): id is string => id !== null);
@@ -173,14 +240,28 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
     for (const id of explicitRuns) if (!mayRead(id)) throw new HttpError(404, `运行不存在或本次任务不能读取：run:${id}`);
   }
   const citedRuns = runs.filter(mayRead);
-  const origin = review?.space ?? (input.origin === "queries" || input.origin === "ingest" ? input.space! : task ? taskSpace(app, runs) : item ? item.space_id : (input.space ?? "personal"));
+  const origin = review?.space ?? (input.origin === "queries" || input.origin === "ingest" ? input.space! : task ? taskSpace(app, runs) : item ? item.space_id : self ? (self.space_id ?? "personal") : (input.space ?? "personal"));
   // Whose material it is: a member's conversation or item stays in what they may read.
-  const person = task?.asker?.startsWith("user:") ? task.asker.slice(5) : item?.user_id ?? OWNER;
+  const person = task?.asker?.startsWith("user:") ? task.asker.slice(5) : item?.user_id ?? self?.user_id ?? OWNER;
   let space = input.space?.trim() || origin;
   let note = "";
   if (!findSpace(app, space)) { note = `没有空间 ${space}，留在原空间`; space = origin; }
   const readable = accessibleSpaces(app, person);
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
+  // What it changes is where it is written.
+  const target = input.target?.trim() ? checkTarget(app, input.kind, input.target, space, scope) : null;
+  if (target?.space && target.space !== space) {
+    if (readable && !readable.includes(target.space)) throw new HttpError(403, `${target.ref} 在这份材料的人读不到的空间 ${target.space}`);
+    space = target.space;
+    note = "";
+  }
+  // A data object that has an entry is changed there, not started again.
+  const object = input.object?.trim() || null;
+  if (input.kind === "data" && !target && (input.origin === "run" || input.origin === "scout") && !object) throw new HttpError(400, "数据口径要写 object（事件、表、指标……的名字）");
+  if (input.kind === "data" && !target && object && input.origin !== "queries" && input.origin !== "ingest") {
+    const had = findDefinition(app, [space], object);
+    if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
+  }
   // A method goes into a skill as entry points and signals, never the material itself (roles/wiki-writer.md
   // 查法写进技能), so where the conversation happened does not hold it back for the owner.
   const owner = input.kind !== "method" && (widens(app, origin, space, task?.chat_id ?? null)
@@ -190,21 +271,35 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const wrong = input.wrong?.trim() || (corrected && task ? all<{ missing: string | null }>(app.db, "select missing from reply_outcomes where task_id = ? and missing is not null", task.id).map((r) => r.missing).join("；") : "") || null;
   const typeName = task?.type_id ? one<{ name: string }>(app.db, "select name from task_types where id = ?", task.type_id)?.name : null;
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
-  const refs = [...new Set([...(review ? [`conv:${review.id}`] : []), ...explicit, ...citedRuns.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
+  const refs = [...new Set([...(review ? [`conv:${review.id}`] : []), ...(input.origin === "run" && input.runId ? [`run:${input.runId}`] : []), ...explicit, ...citedRuns.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
   const status: NominationStatus = owner ? "owner" : "pending";
   if (owner) note = [note, `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
   const at = now();
-  const same = input.queryId ? one<{ id: string }>(app.db, "select id from distill_nominations where query_id = ?", input.queryId)
-    : input.findingId ? one<{ id: string }>(app.db, "select id from distill_nominations where finding_id = ?", input.findingId)
-    : one<{ id: string }>(app.db, "select id from distill_nominations where status in ('pending','owner') and batch_run is null and kind = ? and ((? is not null and task_id = ?) or (? is not null and item_id = ?))", input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
+  // One waiting nomination per thing changed: a second from another run adds its draft and evidence to it.
+  type Same = { id: string; detail: string; refs: string; run_id: string | null; by: string | null };
+  const waiting = "select id, detail, refs, run_id, \"by\" from distill_nominations where status in ('pending','owner') and batch_run is null and kind = ?";
+  const same = input.queryId ? one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where query_id = ?", input.queryId)
+    : input.findingId ? one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where finding_id = ?", input.findingId)
+    : target ? one<Same>(app.db, `${waiting} and target = ?`, input.kind, target.ref)
+    : (input.kind === "data" && object && one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object))
+      || one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
+  const cap = PER_RUN[input.origin];
+  if (!same && cap && input.runId && (one<{ n: number }>(app.db, "select count(*) n from distill_nominations where run_id = ?", input.runId)?.n ?? 0) >= cap)
+    throw new HttpError(429, `这次运行已经提名了 ${cap} 条：只提最要紧的`);
+  const other = same && same.run_id !== (input.runId ?? null);
+  const draft = input.detail?.trim() ?? "";
+  const detail = truncate(other && same.detail ? `${draft}\n\n另一次提名${same.by ? `（${same.by}）` : ""}写的：${same.detail}` : draft, 2000);
+  const allRefs = other ? [...new Set([...refs, ...json<string[]>(same.refs, [])])].slice(0, 30) : refs;
   const id = same?.id ?? newId("dn");
-  run(app.db, `insert into distill_nominations(id, kind, conclusion, why, space_id, origin_space, task_id, item_id, finding_id, query_id, topic, object, corrected, wrong, refs, existing, status, note, origin, "by", run_id, created_at, updated_at)
-    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  run(app.db, `insert into distill_nominations(id, kind, conclusion, why, space_id, origin_space, task_id, item_id, finding_id, query_id, topic, object, corrected, wrong, refs, existing, status, note, origin, "by", run_id, target, detail, created_at, updated_at)
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     on conflict(id) do update set conclusion = excluded.conclusion, why = excluded.why, space_id = excluded.space_id, topic = excluded.topic, object = excluded.object, corrected = excluded.corrected,
-      wrong = excluded.wrong, refs = excluded.refs, existing = excluded.existing, status = excluded.status, note = excluded.note, "by" = excluded."by", run_id = excluded.run_id, updated_at = excluded.updated_at`,
+      wrong = excluded.wrong, refs = excluded.refs, existing = excluded.existing, status = excluded.status, note = excluded.note, "by" = excluded."by", run_id = excluded.run_id,
+      target = excluded.target, detail = excluded.detail, updated_at = excluded.updated_at`,
     id, input.kind, truncate(conclusion, 240), truncate(input.why?.trim() ?? "", 300), space, origin, task?.id ?? null, item?.id ?? null, input.findingId ?? null, input.queryId ?? null,
-    truncate(topic, 60), input.object?.trim() || null, corrected ? 1 : 0, wrong ? truncate(wrong, 240) : null, JSON.stringify(refs), JSON.stringify(existing), status, note,
-    input.origin, input.by ?? null, input.runId ?? null, at, at);
+    truncate(topic, 60), object, corrected ? 1 : 0, wrong ? truncate(wrong, 240) : null, JSON.stringify(allRefs), JSON.stringify(existing), status, note,
+    input.origin, input.by ?? null, input.runId ?? null, target?.ref ?? null, detail, at, at);
+  if (leads.length) run(app.db, "update distill_leads set outcome = 'nominated', nomination = ?, settled_at = ? where id in (select value from json_each(?))", id, at, JSON.stringify(leads));
   return { id, status, note };
 }
 
@@ -282,61 +377,152 @@ export function startBacklog(app: App, parts: BacklogPart[]) {
 export async function backlogEstimate(app: App) {
   const since = distillSince(app);
   const n = (sql: string, ...args: (string | number)[]) => one<{ n: number }>(app.db, sql, ...args)?.n ?? 0;
-  const lookups = n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since)
-    + n("select count(*) n from source_findings f where f.kind = 'definition' and f.created_at < ? and not exists(select 1 from distill_nominations d where d.finding_id = f.id)", since);
+  // Before the owner starts it: what would become leads; after: the leads still waiting for the check.
+  const lookups = backlogStarted(app, "lookups") ? n("select count(*) n from distill_leads where outcome is null")
+    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since)
+      + n("select count(*) n from source_findings f where f.kind = 'definition' and f.created_at < ? and not exists(select 1 from distill_nominations d where d.finding_id = f.id)", since);
   const tasks = n("select count(*) n from reply_tasks where nominated_at is null and rounds > 0");
   const { fileWorkRecords } = await import("../sources/work.ts");
   return {
     since, started: backlogParts(app),
-    lookups: { waiting: lookups, batches: Math.ceil(lookups / DATA_BATCH) },
+    lookups: { waiting: lookups, batches: Math.ceil(lookups / SCOUT_BATCH) },
     tasks: { waiting: tasks, runs: Math.ceil(tasks / BACKFILL_BATCH), days: Math.ceil(tasks / BACKFILL_BATCH / BACKFILL_RUNS_PER_DAY) },
     files: fileWorkRecords(app),
     writingRunsPerDay: RUNS_PER_DAY,
   };
 }
 
-// ---------------------------------------------------------------- nominations the host makes itself
+// ---------------------------------------------------------------- leads the lead check looks into
 
-/** Data lookups the sweep recorded become data nominations (one each: the writer merges them by object). */
-export function nominateQueries(app: App, limit = 500) {
-  const rows = all<{ id: string; task_id: string | null; run_id: string; space_id: string | null; question: string; definition: string; sources: string }>(app.db,
-    "select q.id, q.task_id, q.run_id, q.space_id, q.question, q.definition, q.sources from data_queries q where q.at >= ? and not exists(select 1 from distill_nominations n where n.query_id = q.id) order by q.at desc limit ?", backlogStarted(app, "lookups") ? "" : distillSince(app), limit);
-  for (const q of rows) {
-    const sources = json<string[]>(q.sources, []);
-    nominate(app, {
-      kind: "data", origin: "queries", queryId: q.id, space: q.space_id ?? "personal", taskId: undefined, object: truncate(sources[0] ?? "", 120) || undefined,
-      conclusion: truncate(`${q.question}${q.definition ? `；口径：${q.definition}` : ""}`, 240), why: `查数记录 ${q.id}`,
-      refs: [`dq:${q.id}`, `run:${q.run_id}`, ...(q.task_id ? [`task:${q.task_id}`] : [])], topic: truncate(sources[0] ?? "", 60),
+/** Leads one check takes, and checks a day. */
+export const SCOUT_BATCH = 12;
+export const SCOUT_RUNS_PER_DAY = 16;
+const CUTOVER_KEY = "distill_leads_since";
+
+/**
+ * Leads nobody with the context has looked into, queued for the lead check rather than nominated as they
+ * are: definitions 整理 found in documents (always), and data lookups the sweep recorded before
+ * nominations carried a draft (the sweep nominates what it found itself since). The first time, waiting
+ * nominations the host had made of them one each go back to leads.
+ */
+export function queueLeads(app: App) {
+  let cutover = kv(app, CUTOVER_KEY);
+  if (!cutover) {
+    cutover = now();
+    tx(app.db, () => {
+      run(app.db, "insert or ignore into kv(key, value) values(?, ?)", CUTOVER_KEY, cutover!);
+      run(app.db, "delete from distill_nominations where origin in ('queries', 'ingest') and status = 'pending' and batch_run is null and write_run is null");
     });
   }
-  return rows.length;
-}
-
-/** Findings of kind `definition` (a document or a message defining a data object, found by 整理) become data nominations. */
-export function nominateDefinitionFindings(app: App, limit = 200) {
-  const rows = all<{ id: string; source_id: string; summary: string; topic: string | null; refs: string }>(app.db,
-    `select f.id, f.source_id, f.summary, f.topic, f.refs from source_findings f where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
-       and not exists(select 1 from distill_nominations n where n.finding_id = f.id) order by f.created_at desc limit ?`, backlogStarted(app, "lookups") ? "" : distillSince(app), limit);
+  const from = backlogStarted(app, "lookups") ? "" : distillSince(app);
+  const at = now();
   let n = 0;
-  for (const f of rows) {
-    const space = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", f.source_id)?.space_id;
-    if (!space) continue;
-    nominate(app, { kind: "data", origin: "ingest", findingId: f.id, space, object: f.topic ?? undefined, topic: f.topic ?? "", conclusion: f.summary, why: `整理结果 ${f.id}`, refs: json<string[]>(f.refs, []) });
-    n++;
+  for (const q of all<{ id: string; space_id: string | null; sources: string; question: string }>(app.db,
+    `select q.id, q.space_id, q.sources, q.question from data_queries q where q.at >= ? and q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)
+       and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
+    n += Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)",
+      newId("dl"), "query", q.id, q.space_id ?? "personal", truncate(json<string[]>(q.sources, [])[0] ?? q.question, 120), at).changes);
+  }
+  for (const f of all<{ id: string; space_id: string; topic: string | null }>(app.db,
+    `select f.id, s.space_id, f.topic from source_findings f join sources s on s.id = f.source_id where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
+       and not exists(select 1 from distill_nominations d where d.finding_id = f.id) and not exists(select 1 from distill_leads l where l.kind = 'finding' and l.ref_id = f.id)`, from)) {
+    n += Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)",
+      newId("dl"), "finding", f.id, f.space_id, truncate(f.topic ?? "", 120), at).changes);
   }
   return n;
 }
 
+/** A check that ended (or is gone) with leads it said nothing about: they wait once more, then are dropped. */
+export function settleScouts(app: App) {
+  const stale = all<{ id: string; tries: number }>(app.db, `select id, tries from distill_leads where outcome is null and run_id is not null
+    and not exists(select 1 from runs r where r.id = run_id and r.status in ('queued','running'))`);
+  for (const l of stale) {
+    const tries = l.tries + 1;
+    run(app.db, "update distill_leads set run_id = null, tries = ?, outcome = ?, note = ?, settled_at = ? where id = ?", tries, tries >= MAX_TRIES ? "skipped" : null,
+      tries >= MAX_TRIES ? "核查两次都没有结论" : "", tries >= MAX_TRIES ? now() : null, l.id);
+  }
+}
+
+/** The next check: the space whose leads waited longest, its leads by object so one object's leads go together. */
+export async function scheduleScout(app: App, at = Date.now()): Promise<Run[]> {
+  settleScouts(app);
+  if (one(app.db, "select 1 from runs where kind = 'distill-scout' and status in ('queued','running') limit 1")) return [];
+  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill-scout' and created_at >= ?", new Date(at - DAY).toISOString())?.n ?? 0) >= SCOUT_RUNS_PER_DAY) return [];
+  const first = one<{ space_id: string }>(app.db, "select space_id from distill_leads indexed by distill_leads_open where outcome is null and run_id is null order by created_at limit 1");
+  if (!first) return [];
+  if (await roleBlocked(app, "distill-scout")) return [];
+  const ids = all<{ id: string }>(app.db, "select id from distill_leads where outcome is null and run_id is null and space_id = ? order by object, created_at limit ?", first.space_id, SCOUT_BATCH).map((r) => r.id);
+  const r = createRun(app, { kind: "distill-scout", spaceId: first.space_id, userId: OWNER, title: `核查口径线索（${ids.length} 条）`, input: { leads: ids } });
+  run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
+  return [r];
+}
+
+export type LeadSettlement = { id: string; outcome: "covered" | "not_definition" | "unclear"; note: string };
+export const LEAD_OUTCOMES: Record<string, string> = { nominated: "已提名", covered: "已有条目写清了", not_definition: "不是口径", unclear: "查不清", skipped: "两次没有结论" };
+
+/** The lead check's word on leads it does not nominate (`settle_leads`). */
+export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
+  const out: string[] = [];
+  for (const s of items) {
+    const note = s.note.trim();
+    if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份条目写了、为什么不是口径、卡在哪）`); continue; }
+    const done = run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
+    out.push(`${s.id}：${Number(done.changes) ? LEAD_OUTCOMES[s.outcome] : "不在这次核查里，或已经有结论"}`);
+  }
+  const left = all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", runId).map((r) => r.id);
+  out.push(left.length ? `还没有结论的线索：${left.join("、")}` : "这次的线索都有结论了");
+  return out.join("\n");
+}
+
+/** A lead as the check reads it. */
+function leadText(app: App, l: { id: string; kind: string; ref_id: string }) {
+  const tz = app.config.timezone;
+  if (l.kind === "query") {
+    const q = one<{ run_id: string; task_id: string | null; question: string; definition: string; sources: string; result: string; at: string; asker_name: string }>(app.db,
+      "select run_id, task_id, question, definition, sources, result, at, asker_name from data_queries where id = ?", l.ref_id);
+    if (!q) return `- ${l.id} 查数记录 ${l.ref_id}（已不在）`;
+    return [`- ${l.id} 查数记录（${localStamp(q.at, tz, { short: true })}${q.asker_name ? `，${q.asker_name} 问的` : ""}）：${q.question}`,
+      q.definition ? `  当时用的口径：${q.definition}` : "", `  查了：${json<string[]>(q.sources, []).join("、") || "（没记）"}`, q.result ? `  结果：${truncate(q.result, 200)}` : "",
+      `  那次回答：run:${q.run_id}${q.task_id ? `（件 ${q.task_id}）` : ""}`].filter(Boolean).join("\n");
+  }
+  const f = one<{ source_id: string; summary: string; topic: string | null; refs: string; created_at: string; title: string | null }>(app.db,
+    "select f.source_id, f.summary, f.topic, f.refs, f.created_at, s.title from source_findings f left join sources s on s.id = f.source_id where f.id = ?", l.ref_id);
+  if (!f) return `- ${l.id} 整理结果 ${l.ref_id}（已不在）`;
+  return [`- ${l.id} 整理读到的定义（${localStamp(f.created_at, tz, { short: true })}，「${truncate(f.title ?? "", 40)}」）${f.topic ? `【${f.topic}】` : ""}：${f.summary}`,
+    `  出处：${json<string[]>(f.refs, []).join(" ") || `src:${f.source_id}`}`].join("\n");
+}
+
+function scoutTask(app: App, space: string, leads: { id: string; kind: string; ref_id: string }[]) {
+  return [`空间 ${space} 有 ${leads.length} 条口径线索要核查：以前回答里查过的数，和整理材料时读到的数据定义。它们还不是提名。按角色说明逐条核查：已有条目写清了的、不是口径的、查不清的用 settle_leads 交；值得写的用 nominate_distill 提名（leads 写它来自哪几条，同一个对象的几条并成一条提名）。`,
+    "", definitionContext(app, space), "", "## 线索", ...leads.map((l) => leadText(app, l))].join("\n");
+}
+
+registerHandler("distill-scout", async (ctx: RunContext) => {
+  const app = ctx.app;
+  const space = ctx.run.spaceId!;
+  const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
+  const leads = all<{ id: string; kind: string; ref_id: string }>(app.db, "select id, kind, ref_id from distill_leads where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at", JSON.stringify(ids), ctx.run.id);
+  if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
+  const { runRole } = await import("../agents/runner.ts");
+  const r = await runRole(app, { role: "distill-scout", spaceId: space, spaces: [space], readScope: [space], task: scoutTask(app, space, leads), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const after = all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
+  const count = (o: string) => after.filter((l) => l.outcome === o).length;
+  return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
+});
+
 // ---------------------------------------------------------------- batches
 
 /** Whether the Wiki writer's AI can take a batch now (quota, breakdown, room): it is not swapped for another. */
-export async function writerBlocked(app: App): Promise<string | null> {
+export const writerBlocked = (app: App) => roleBlocked(app, "wiki-writer");
+
+/** Whether a role's AI can take a run now. */
+export async function roleBlocked(app: App, role: RoleName): Promise<string | null> {
   try {
     const { resolveRunProfile } = await import("../agents/runner.ts");
     const { accountFor } = await import("../agents/accounts.ts");
     const { quotaAvoid } = await import("../agents/quota.ts");
     const { downReason, excludedReason, hasRoom } = await import("../agents/capacity.ts");
-    const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role: "wiki-writer" } }));
+    const p = accountFor(app, OWNER, resolveRunProfile(app, { actor: { role } }));
     const quota = quotaAvoid(app, p);
     return excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
   } catch (e) {
@@ -371,24 +557,24 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
 }
 
 /**
- * Called on the patrol's tick: settle what writing runs finished, turn new data lookups and definition
- * findings into nominations, and queue the next batch when nothing of this is running, the day's share is
- * left and the Wiki writer's AI can take it.
+ * Called on the patrol's tick: settle what writing runs finished, queue new leads and the next lead check,
+ * and queue the next writing batch when nothing of this is running, the day's share is left and the Wiki
+ * writer's AI can take it.
  */
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
   settleWrites(app);
-  nominateQueries(app);
-  nominateDefinitionFindings(app);
-  if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return [];
+  queueLeads(app);
+  const scouts = await scheduleScout(app, at);
+  if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return scouts;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= RUNS_PER_DAY) return [];
+  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= RUNS_PER_DAY) return scouts;
   const next = nextBatch(app, at);
-  if (!next) return [];
-  if (await writerBlocked(app)) return [];
-  const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : "数据口径";
+  if (!next) return scouts;
+  if (await writerBlocked(app)) return scouts;
+  const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
   const r = createRun(app, { kind: "distill", spaceId: next.space, userId: OWNER, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
   run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
-  return [r];
+  return [...scouts, r];
 }
 
 /** For a batch's task: each nomination with where it came from and what was there already. */
@@ -411,6 +597,8 @@ export function nominationText(app: App, n: NominationRow) {
     ex.pages?.length ? `  当时已写的页面（已有，待复核）：${ex.pages.join("、")}` : "",
     ex.files?.length ? `  相关工作文件（过程记录也在这里，结论要从里面提炼）：${ex.files.map((f) => `src:${f}`).join(" ")}` : "",
     n.origin_space && n.origin_space !== n.space_id ? `  材料在空间 ${n.origin_space}` : "",
+    n.target ? `  要改的：${n.target}` : n.detail ? "  要改的：新的（提名的一方查过没有现成的）" : "",
+    n.detail ? `  提名的一方写的草稿：\n${n.detail.split("\n").map((l) => `    ${l}`).join("\n")}` : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -420,7 +608,7 @@ function pageTask(app: App, space: string, list: NominationRow[]) {
   const pages = listPages(app, space);
   const cases = pages.filter((p) => p.kind === "case" || p.slug.startsWith("cases/"));
   return [
-    `回扫和事项收尾提名了 ${list.length} 件值得留下的事（排查案例或知识点），都在空间 ${space}。提名的一方只判断了值不值得、大概是什么结论，没有写正文；它看的是对话，结论要你回到对话和原件核实。`,
+    `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
     "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读原件），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（最多 4 页，同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
     "",
     "## 提名",
@@ -433,7 +621,7 @@ function pageTask(app: App, space: string, list: NominationRow[]) {
 
 function experienceTask(app: App, space: string, list: NominationRow[]) {
   return [
-    `回扫和事项收尾提名了 ${list.length} 条以后同类事可以照做的经验，都在空间 ${space}。提名的一方只说了大概的结论，没有写；它看的是对话，你要回到对话和原件核实。`,
+    `有 ${list.length} 条以后同类事可以照做的经验被提名，都在空间 ${space}。${DRAFT}要改的是一条记忆时用 supersede 改那一条。`,
     "按角色说明的“沉淀提名”一节：读依据（read_run、read_source），站得住的按“怎么写记忆”记成 experience（remember；已有相近的用 supersede 改那一条），站不住、只对当时有效或已经有人记过的不记；用 settle_nominations 给每一件一个结论，written / merged 时 result 写记忆的 mem:<id>。",
     "",
     "## 提名",
@@ -442,7 +630,24 @@ function experienceTask(app: App, space: string, list: NominationRow[]) {
 }
 
 function methodTask(app: App, space: string, list: NominationRow[]) {
-  return [`空间 ${space} 有 ${list.length} 条查法提名。按角色说明的“查法写进技能”核实和处理。`, "", "## 提名", ...list.map((n) => nominationText(app, n))].join("\n");
+  return [`空间 ${space} 有 ${list.length} 条查法提名。按角色说明的“查法写进技能”核实和处理。${DRAFT}`, "", "## 提名", ...list.map((n) => nominationText(app, n))].join("\n");
+}
+
+function fileTask(app: App, space: string, list: NominationRow[]) {
+  return [`空间 ${space} 有 ${list.length} 条对工作文件（目录、计划、说明、报告）的改进提名。${DRAFT}`,
+    "要改的那一份用 read_source 读出全文，把改动放进对应的地方（不在末尾追加一节），用 write_file 按原路径 mode=replace 写回；新的按提名里说的路径写。用 settle_nominations 给每一条一个结论：written（新写）/ merged（改了已有的），result 写文件的 src:<id>；不对或不值得的 rejected，note 写一句。",
+    "", "## 提名", ...list.map((n) => nominationText(app, n))].join("\n");
+}
+
+/** The entries and the catalog of a space, for whoever writes or checks data definitions there. */
+function definitionContext(app: App, space: string) {
+  const defs = listDefinitions(app, [space]);
+  const catalog = catalogOf(app, space);
+  const dated = catalog ? datedSections(catalog.text) : [];
+  return [
+    defs.length ? `## 已有的口径条目\n${defs.map((d) => `- src:${d.id} ${d.path}「${d.object}」${d.system ? `（${d.system}）` : ""}${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}`).join("\n")}` : "这个空间还没有口径条目。",
+    catalog ? `\n数据源目录 src:${catalog.id}（${CATALOG_PATH}）：读它找系统怎么查；它是系统一级的总览，每个系统下列出这个系统的条目。${dated.length ? `目录里还有 ${dated.length} 节按日期追加的补充（${dated.slice(0, 6).map((h) => `「${truncate(h, 30)}」`).join("、")}${dated.length > 6 ? "等" : ""}）：内容并进对应的条目后，把这几节从目录里删掉，目录整份 replace 写回，不留两份。` : "条目建好后在目录对应系统下补上指向它的一行。"}` : `\n这个空间还没有数据源目录：条目建好后写一份 ${CATALOG_PATH}，按系统列出条目。`,
+  ].join("\n");
 }
 
 /** Keep writes to this space; only the evidence spaces are added for reads. */
@@ -460,18 +665,14 @@ function readSpacesFor(app: App, space: string, list: NominationRow[]) {
 }
 
 function dataTask(app: App, space: string, list: NominationRow[]) {
-  const defs = listDefinitions(app, [space]);
-  const catalog = catalogOf(app, space);
-  const dated = catalog ? datedSections(catalog.text) : [];
   return [
-    `空间 ${space} 这段时间助手查过的数（回扫从以前的回答里记下的查数记录）和整理读到的数据定义，共 ${list.length} 条；它们是线索，不是本人给的口径，能用 read_run、read_source 核实的先核实。按角色说明的“沉淀提名”和“口径条目”两节：把它们按数据对象（事件、表、数据集、看板、指标、接口）归并成口径条目 ${DEF_DIR}/<系统>/<对象>.md，一个对象一份；已有的条目读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。`,
-    "查日志、看构建记录、查某个用户某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，条目里只写站得住的，settle 成 owner 并写清两边各是什么。",
+    `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“沉淀提名”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。`,
+    "草稿和依据对不上、或说的是查日志、查某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，条目里只写站得住的，settle 成 owner 并写清两边各是什么。",
     "用 settle_nominations 给每一条一个结论：written（新建了条目）/ merged（改进了已有条目），result 写条目的 src:<id>。",
     "",
-    defs.length ? `## 已有的口径条目\n${defs.map((d) => `- src:${d.id} ${d.path}「${d.object}」${d.system ? `（${d.system}）` : ""}${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}`).join("\n")}` : "这个空间还没有口径条目。",
-    catalog ? `\n数据源目录 src:${catalog.id}（${CATALOG_PATH}）：读它找系统怎么查；它是系统一级的总览，每个系统下列出这个系统的条目。${dated.length ? `目录里还有 ${dated.length} 节按日期追加的补充（${dated.slice(0, 6).map((h) => `「${truncate(h, 30)}」`).join("、")}${dated.length > 6 ? "等" : ""}）：内容并进对应的条目后，把这几节从目录里删掉，目录整份 replace 写回，不留两份。` : "条目建好后在目录对应系统下补上指向它的一行。"}` : `\n这个空间还没有数据源目录：条目建好后写一份 ${CATALOG_PATH}，按系统列出条目。`,
+    definitionContext(app, space),
     "",
-    "## 查数记录和数据定义",
+    "## 提名",
     ...list.map((n) => nominationText(app, n)),
   ].join("\n");
 }
@@ -509,8 +710,9 @@ registerHandler("distill", async (ctx: RunContext) => {
     }
   } else {
     const method = group === "method";
-    const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : experienceTask(app, space, list);
-    const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : group === "data" ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
+    const files = group === "data" || group === "file";
+    const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : group === "file" ? fileTask(app, space, list) : experienceTask(app, space, list);
+    const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
     const r = await runRole(app, { role: "wiki-writer", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
     summary = r.text.trim();
@@ -607,7 +809,7 @@ export function settleNominations(app: App, runId: string, items: Settlement[]) 
       continue;
     }
     const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
-    if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
+    if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : group === "file" ? "工作文件 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
     run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
     out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
   }
