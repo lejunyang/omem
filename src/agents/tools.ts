@@ -1,3 +1,4 @@
+import { recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
 import { checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
@@ -775,7 +776,9 @@ def({
     }
     if (id.startsWith("__mem__:")) {
       if (view && !visibleMemories(ctx.app, view, [id.slice(8)]).size) throw new HttpError(404, `记忆不存在：${id.slice(8)}`);
-      return renderMemorySource(ctx, id.slice(8));
+      const text = renderMemorySource(ctx, id.slice(8));
+      if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `mem:${id.slice(8)}`);
+      return text;
     }
     if (view) {
       const row = sourceRows(ctx.app, [id]).get(id);
@@ -786,11 +789,13 @@ def({
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
+    if (!view && !ctx.shadow && !asReader) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
     if (asReader?.kind === "chat" && asReader.lines) {
       const visible = asReader.lines;
       const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => visible.has(x.n));
       const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
       if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
+      if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
       return `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
@@ -2129,6 +2134,7 @@ def({
     const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
     if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
     const c = pageContext(ctx.app, id, p.slug);
+    if (!ctx.view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `page:${id}/${p.slug}`, c.sources.map(s => `src:${s.sourceId}`));
     const stale = c.sources.filter((s) => s.stale || s.deleted);
     // What the page leaves open (wiki/questions.ts): whoever uses the page learns the point is not settled,
     // and a run that can hand an answer in is told how. Not in a replay (it sees the page as it was).
@@ -2198,6 +2204,7 @@ def({
       try {
         const { recordRecalls } = await import("../memory/recall-stats.ts");
         recordRecalls(ctx.app, mems.map((m) => m.id), { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
+        if (!ctx.shadow) for (const m of mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
       } catch {}
     return mems
       .map((m) => {

@@ -1,0 +1,129 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testApp } from "./helpers.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { upsertSource } from "../src/sources/store.ts";
+import { remember } from "../src/memory/store.ts";
+import { writePage } from "../src/wiki/store.ts";
+import { search, type Hit } from "../src/search/search.ts";
+import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, recordSearch, recordSearchOpen, type SearchResult } from "../src/search/search-log.ts";
+import { searchRun } from "../src/search/trace.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { addMessage, resolveThread } from "../src/agents/threads.ts";
+import { createRun, waitForRun } from "../src/agents/runs.ts";
+import { receive } from "../src/agents/inbox.ts";
+import { releaseAll } from "../src/agents/sessions.ts";
+import { boot } from "../src/main.ts";
+
+const apps: ReturnType<typeof testApp>[] = [];
+function setup() { const app = testApp(); apps.push(app); return app; }
+afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
+const hit = (type: Hit["type"], id: string, extra: Partial<Hit> = {}): Hit => ({ type, id, spaceId: "personal", title: id, path: id, snippet: "线索", score: 1, via: ["全文"], ...extra });
+function begin(app: ReturnType<typeof setup>, id = "turn", kind = "ask", input = {}) {
+  if (!one(app.db, "select id from runs where id = ?", id)) {
+    const r = createRun(app, { kind: "ask", title: "测试", spaceId: "personal" });
+    run(app.db, "update runs set id = ? where id = ?", id, r.id);
+  }
+  beginSearchLog(app, { id, kind, input, userId: "owner", spaceId: "personal" });
+}
+function log(app: ReturnType<typeof setup>) { return one<{ results: string; opened: string; cited: string; opened_other: number; query: string }>(app.db, "select * from search_log order by rowid desc")!; }
+
+describe("search log", () => {
+  it("records answering searches once, with top ten refs, ranks, scores and query length", async () => {
+    const app = setup(); begin(app);
+    const hits = [hit("page", "personal/guide", { path: "guide" }), hit("chunk", "c", { sourceId: "s" }), hit("memory", "m"), hit("requirement", "q"), ...Array.from({ length: 9 }, (_, i) => hit("memory", `m${i}`))];
+    searchRun.run("turn", () => recordSearch(app, "问".repeat(600), ["personal"], hits));
+    const results = JSON.parse(log(app).results) as SearchResult[];
+    expect(results).toHaveLength(10);
+    expect(results.map(h => h.rank)).toEqual([1,2,3,4,5,6,7,8,9,10]);
+    expect(results.slice(0,4).map(h => h.ref)).toEqual(["page:personal/guide", "src:s", "mem:m", "requirement:q"]);
+    expect(results[0]).toMatchObject({ space: "personal", score: 1, via: ["全文"] });
+    expect(log(app).query).toHaveLength(500);
+    upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "材料", text: "示例报销制度" });
+    const without = await search(app, "报销制度", { routes: { vector: false, plugins: false } });
+    const withLog = await searchRun.run("turn", () => search(app, "报销制度", { routes: { vector: false, plugins: false } }));
+    expect(withLog).toEqual(without);
+    expect(all(app.db, "select * from search_log")).toHaveLength(2);
+  });
+
+  it("leaves upkeep, background and searches without a run out", async () => {
+    const app = setup();
+    for (const kind of ["ingest", "dream", "wiki-write", "outcome-review", "mention", "code", "agent", "replay-arm"]) {
+      begin(app, kind, kind);
+      await searchRun.run(kind, () => search(app, "空查询"));
+    }
+    await search(app, "空查询");
+    expect(all(app.db, "select * from search_log")).toEqual([]);
+    for (const kind of ["ask", "front", "first-look", "guest", "lark-command"]) expect(isSearchAnswer(kind)).toBe(true);
+    expect(isSearchAnswer("agent", { mention: {} })).toBe(true);
+    expect(isSearchAnswer("ask", { wake: true })).toBe(false);
+    expect(isSearchAnswer("ask", { spec: "wiki-writer" })).toBe(false);
+  });
+
+  it("attributes opens to the most recent matching search, and outside reads to the latest search", () => {
+    const app = setup(); begin(app);
+    searchRun.run("turn", () => recordSearch(app, "一", [], [hit("memory", "m"), hit("chunk", "c", { sourceId: "s" })]));
+    searchRun.run("turn", () => recordSearch(app, "二", [], [hit("memory", "m")]));
+    recordSearchOpen(app, "turn", "mem:m"); recordSearchOpen(app, "turn", "mem:m");
+    recordSearchOpen(app, "turn", "page:personal/guide", ["src:s"]);
+    recordSearchOpen(app, "turn", "src:other");
+    const rows = all<{ opened: string; opened_other: number }>(app.db, "select opened, opened_other from search_log order by rowid");
+    expect(rows.map(r => JSON.parse(r.opened))).toEqual([["src:s"], ["mem:m"]]);
+    expect(rows.map(r => r.opened_other)).toEqual([0,1]);
+    recordSearchOpen(app, "another", "mem:m");
+    expect(log(app).opened_other).toBe(1);
+  });
+
+  it("hooks page, whole-source and memory reads, then fills citations from the answer and clears the turn", async () => {
+    const app = setup();
+    const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "policy", title: "制度", text: "差旅报销制度" });
+    const mem = remember(app, { spaceId: "personal", kind: "fact", content: "报销要留凭据", createdBy: "user" });
+    await writePage(app, "personal", "guide", { meta: { title: "报销", kind: "page" }, body: `[制度](src:${source.id}#L1-L1)` });
+    const r = createRun(app, { kind: "ask", title: "查报销", spaceId: "personal" }); begin(app, r.id);
+    searchRun.run(r.id, () => recordSearch(app, "报销", ["personal"], [hit("page", "personal/guide", { path: "guide" }), hit("memory", mem.id), hit("chunk", "c", { sourceId: source.id })]));
+    const ctx = { app, runId: r.id, spaceId: "personal", userId: "owner", actor: "agent" as const, spaces: null, tools: null };
+    await callTool(ctx, "read_page", { page: "guide" });
+    await callTool(ctx, "read_source", { source: source.id });
+    await callTool(ctx, "read_source", { source: `mem:${mem.id}` });
+    expect(new Set(JSON.parse(log(app).opened))).toEqual(new Set(["page:personal/guide", `mem:${mem.id}`, `src:${source.id}`]));
+    const thread = resolveThread(app, { channel: "web", chatId: "test", spaceId: "personal" });
+    addMessage(app, thread.thread.id, "assistant", `[[guide]] [制度](src:${source.id}#L1-L1) [记忆](mem:${mem.id})`, r.id);
+    finishSearchLog(app, r.id);
+    expect(new Set(JSON.parse(log(app).cited))).toEqual(new Set(["page:personal/guide", `mem:${mem.id}`, `src:${source.id}`]));
+    recordSearchOpen(app, r.id, "src:later");
+    expect(log(app).opened_other).toBe(0);
+  });
+
+  it("isolates recording failures from retrieval and deletes one retention batch while preserving first hits", async () => {
+    const app = setup(); begin(app);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    app.db.exec("create trigger fail_log before insert on search_log begin select raise(fail, 'fixture failure'); end");
+    expect(await searchRun.run("turn", () => search(app, "空查询"))).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+    app.db.exec("drop trigger fail_log");
+    searchRun.run("turn", () => recordSearch(app, "旧", [], [hit("memory", "m")]));
+    run(app.db, "update search_log set at = '2026-10-01T00:00:00.000Z'");
+    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(1);
+    expect(all(app.db, "select * from search_seen")).toHaveLength(1);
+    searchRun.run("turn", () => recordSearch(app, "新", [], []));
+    expect(pruneSearchLog(app)).toBe(0);
+  });
+
+  it("records and completes a real ACP/MCP turn using the fake agent", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-search-log-"));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "search-log", FAKE_SEARCH_STEPS: JSON.stringify([{ name: "search", arguments: { query: "报销制度", scope: "pages" } }, { name: "read_page", arguments: { page: "guide" } }]), FAKE_SEARCH_ANSWER: "按 [[guide]] 办理。" } }] }, sessions: { mergeMs: 0 } }));
+    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    try {
+      await writePage(app, "personal", "guide", { meta: { title: "报销制度", kind: "page" }, body: "报销制度：提交凭据。" });
+      const r = await receive(app, { channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
+      const done = await waitForRun(app, r.runId!);
+      expect(done.error).toBeNull();
+      // Completion bookkeeping is in the worker's finally, immediately after done is published.
+      await vi.waitFor(() => expect(JSON.parse(log(app).cited)).toEqual(["page:personal/guide"]));
+      expect(JSON.parse(log(app).opened)).toEqual(["page:personal/guide"]);
+      expect(all(app.db, "select * from search_log")).toHaveLength(1);
+    } finally { releaseAll(); await server.close(); app.db.close(); }
+  }, 60000);
+});

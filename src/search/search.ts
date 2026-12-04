@@ -9,6 +9,7 @@ import { citeBoost, citeCounts } from "../sources/cites.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
+import { recordSearch } from "./search-log.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -280,7 +281,11 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
 
 export async function search(app: App, query: string, opts: SearchOptions = {}): Promise<Hit[]> {
   if (opts.record === false) return searchInner(app, query, opts);
-  return traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts));
+  return traceSearch(app, query, opts.spaces, async () => {
+    const hits = await searchInner(app, query, opts);
+    recordSearch(app, query, opts.spaces, hits);
+    return hits;
+  });
 }
 
 async function searchInner(app: App, query: string, input: SearchOptions): Promise<Hit[]> {
