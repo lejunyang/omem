@@ -195,5 +195,7 @@ export function describeTelemetry(app: App, manifest: PluginManifest) {
   const declared = manifest.permissions.telemetry;
   if (!declared) return null;
   const grant = app.config.plugins.telemetry[manifest.id] ?? telemetryGrant.parse({});
-  return { declared, grant, effective: effectiveTelemetry(declared, grant), stats: telemetryStats(app, manifest.id) };
+  // 订阅的全名，本人照它查失败的事件：omem plugin failed-events <全名>
+  const subscriptions = [...telemetrySubscriptions.entries()].filter(([, e]) => e.plugin === manifest.id).map(([key]) => key);
+  return { declared, grant, effective: effectiveTelemetry(declared, grant), stats: telemetryStats(app, manifest.id), subscriptions };
 }
