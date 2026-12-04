@@ -1,11 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
-import type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialCommand, CredentialContext } from "../../packages/plugin-sdk/credential.ts";
+import type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialCommand, CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../packages/plugin-sdk/credential.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
-import { HttpError, now, untilAbort, zonedParts } from "../core/util.ts";
+import { HttpError, now, untilAbort, webBase, webLink, zonedParts } from "../core/util.ts";
 import { notify } from "../core/notify.ts";
 import { audit } from "../auth/permissions.ts";
 import { memberAccessProfile } from "../auth/capabilities.ts";
@@ -348,8 +349,22 @@ function remindHold(app: App, id: string, m: CredentialMethod) {
   if (s.state === "expired" || s.expiresAt !== undefined && s.expiresAt <= Date.now()) reminder(app, id, m, "expired");
   else if (s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt - Date.now() <= THREE_DAYS) reminder(app, id, m, "expiring");
 }
-type LoginReply = { url?: string; code?: string; done?: boolean };
-type Pending = { method: CredentialMethod; abort: AbortController; reply: Promise<LoginReply>; url?: string; code?: string; notice?: string };
+/** `page`: the login goes on on the account page (a step with text or a question): `url` is that page when known. */
+type LoginReply = { url?: string; code?: string; done?: boolean; page?: true };
+/** What a login asked the person, waiting for their answer (`answerCredentialInput`); `id` names this one question. */
+type Question = { id: string; prompt: CredentialPrompt; answer(value: string): void; fail(e: Error): void };
+type Pending = { method: CredentialMethod; abort: AbortController; signal?: AbortSignal; reply: Promise<LoginReply>; url?: string; code?: string; text?: string;
+  question?: Question; notice?: string; noticeLink?: string };
+const promptSchema = z.object({
+  label: z.string().trim().min(1).max(80), hint: z.string().max(500).optional(), placeholder: z.string().max(120).optional(),
+  secret: z.boolean().optional(),
+  choices: z.array(z.object({ value: z.string().min(1).max(64), label: z.string().trim().min(1).max(60), hint: z.string().max(200).optional() }).strict())
+    .min(1).max(8).refine(c => new Set(c.map(o => o.value)).size === c.length, "选项的值不能重复").optional(),
+});
+const stepSchema = z.object({ url: z.httpUrl().max(2000).optional(), code: z.string().max(64).optional(), text: z.string().max(4000).optional(),
+  input: promptSchema.optional() }).refine(s => s.url || s.text || s.input, "登录的一步至少要有链接、文字或输入");
+/** What a person may type into a login's question: one line, at most 8 KB. */
+const ANSWER_MAX = 8192;
 const logins = new Map<string, Pending>();
 /** When each hold last received a login through omem (expireCommandCredential). */
 const loggedInAt = new Map<string, number>();
@@ -373,18 +388,43 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
   const first = setTimeout(() => abort.abort(new Error("60 秒内没有给出登录链接")), 60_000);
   const timeout = AbortSignal.timeout(660_000);
   const signal = AbortSignal.any([abort.signal, m.signal, timeout]);
+  p.signal = signal;
+  // A question still open when the login ends (timed out, cancelled, logged out) is answered by no one.
+  signal.addEventListener("abort", () => p.question?.fail(new Error("登录已结束")), { once: true });
   void serial(key, async () => {
     try {
       const ctx = context(app, id, m, signal, owner ? "check" : "supply");
-      const show = (link: { url: string; code?: string }) => {
+      const show = ((step: CredentialStep) => {
         signal.throwIfAborted();
-        const l = z.object({ url: z.httpUrl().max(2000), code: z.string().max(64).optional() }).parse(link);
-        p.url = l.url; p.code = l.code;
-        // The card opens the official page itself: no stop at the account page on the way.
-        if (notifyPrivate) p.notice = notify(app, { userId: id, title: `omem 正在为你登录 ${m.name}`, tone: "warning",
-          body: `${why ? why + "\n" : ""}打开链接${l.code ? `，验证码 ${l.code}` : ""}，在官方页面确认。11 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`, link: l.url, urgency: "urgent" }).id;
-        answer(() => resolve(l));
-      };
+        const s = stepSchema.parse(step);
+        p.question?.fail(new Error("登录换到了下一步"));
+        p.url = s.url; p.code = s.code; p.text = s.text;
+        // Something to copy or to answer is done on the account page: Feishu gets a link to it, never the question.
+        const onPage = !!(s.text || s.input);
+        const link = onPage ? loginLink(kind) : s.url!;
+        const said = onPage ? link : `${link}\n${s.code ?? ""}`;
+        if (notifyPrivate && p.noticeLink !== said) {
+          // The card opens the official page itself: no stop at the account page on the way.
+          const body = onPage
+            ? `${why ? why + "\n" : ""}打开链接，在 omem 的账号页${s.input ? "按提示填写或选择" : "照页面上的说明操作"}。11 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`
+            : `${why ? why + "\n" : ""}打开链接${s.code ? `，验证码 ${s.code}` : ""}，在官方页面确认。11 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`;
+          p.notice = notify(app, { userId: id, title: `omem 正在为你登录 ${m.name}`, tone: "warning", body, link, urgency: "urgent",
+            ...(p.notice ? { replaces: p.notice } : {}) }).id;
+          p.noticeLink = said;
+        }
+        const page = webBase(app) ? webLink(app, link) : undefined;
+        answer(() => resolve(onPage ? { ...(page ? { url: page } : {}), page: true } : { url: s.url!, ...(s.code !== undefined ? { code: s.code } : {}) }));
+        if (!s.input) return;
+        let ok!: (v: string) => void, no!: (e: Error) => void;
+        const asked = new Promise<string>((yes, fail) => { ok = yes; no = fail; });
+        // A plugin that stops waiting for it must not leave an unhandled rejection behind.
+        asked.catch(() => {});
+        const q: Question = { id: randomUUID(), prompt: s.input,
+          answer: v => { if (p.question === q) p.question = undefined; ok(v); },
+          fail: e => { if (p.question === q) p.question = undefined; no(e); } };
+        p.question = q;
+        return asked;
+      }) as CredentialShow;
       const result = loginResult.parse(await untilAbort(signal, () => owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
       if (!owner && m.provide) await untilAbort(signal, () => m.provide!(ctx));
       signal.throwIfAborted();
@@ -407,9 +447,23 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
         else if (notifyPrivate && (!owner || hold.state !== "logged-in")) reminder(app, id, m, "failed");
       } else if (p.notice) settleLoginCard(app, id, m, p, "cancelled");
       answer(() => reject(new HttpError(502, signal.aborted ? "登录取消或超时，请重试" : "授权或供给失败，请重新登录")));
-    } finally { clearTimeout(first); abort.abort(); if (logins.get(key) === p) logins.delete(key); }
+    } finally { clearTimeout(first); abort.abort(); p.question?.fail(new Error("登录已结束")); if (logins.get(key) === p) logins.delete(key); }
   });
   return p.reply;
+}
+/**
+ * What the person entered for the question their login is waiting on (`show({ input })`), from their own web
+ * session (the route checks that). Taken once and handed only to the plugin's login: never stored, logged or
+ * echoed. `question` must be the one on the page now; a question the login moved past or that ended is refused.
+ */
+export function answerCredentialInput(app: App, id: string, kind: string, question: string, value: string) {
+  const p = logins.get(keyOf(app, id, kind)), q = p?.question;
+  if (!p || !q || q.id !== question || p.signal?.aborted) throw new HttpError(409, "这一步已经过去，或这次登录已经结束：看页面上现在要做什么");
+  const v = value.trim();
+  if (!v || v.length > ANSWER_MAX || /[\r\n\0]/.test(v)) throw new HttpError(400, `要填一行内容（不超过 ${ANSWER_MAX} 个字符）`);
+  if (q.prompt.choices && !q.prompt.choices.some(c => c.value === v)) throw new HttpError(400, "要选页面上给的一项");
+  q.answer(v);
+  return { ok: true };
 }
 /**
  * The login card says how this login ended, on the same card (green when done; otherwise its link is
@@ -648,7 +702,9 @@ function viewOf(app: App, id: string, m: CredentialMethod, s: Hold) {
   return { kind: m.kind, plugin: m.plugin, name: m.name, describe: m.describe ?? "", required: !!m.required, state,
     user: s.user, expiresAt: renewable ? undefined : s.expiresAt, checkedAt: s.checkedAt, error: s.error, sharing: s.sharing,
     backends: m.provides.backends, commands: m.provides.commands.map(c => c.name), supplied: s.provision !== undefined, login,
-    machine: id === OWNER, url: p?.url, code: p?.code,
+    machine: id === OWNER, url: p?.url, code: p?.code, text: p?.text,
+    input: p?.question && { id: p.question.id, label: p.question.prompt.label, hint: p.question.prompt.hint, placeholder: p.question.prompt.placeholder,
+      secret: !!p.question.prompt.secret, choices: p.question.prompt.choices },
     reason: id === OWNER ? (login ? undefined : "用的是这台机器上已有的登录") : !login ? "成员账号沙箱不可用" : undefined,
     missingInstall: missing.map(d => d.declared).filter(p => p.startsWith("~/")), missingInstallCount: missing.length };
 }
@@ -665,12 +721,12 @@ export function myCredentials(app: App, id: string) {
 export function allCredentials(app: App) {
   const rows = all<Row & { holder_name: string | null }>(app.db, `select h.*, u.name as holder_name from credential_holds h
     left join users u on u.id=h.user_id order by h.user_id,h.kind limit 2000`);
-  const people = new Map<string, { userId: string; name: string; credentials: Omit<ReturnType<typeof viewOf>, "url" | "code">[] }>();
+  const people = new Map<string, { userId: string; name: string; credentials: Omit<ReturnType<typeof viewOf>, "url" | "code" | "text" | "input">[] }>();
   for (const r of rows) {
     const m = credentialMethod(r.kind); if (!m) continue;
     let person = people.get(r.user_id);
     if (!person) { person = { userId: r.user_id, name: r.user_id === OWNER ? "本人" : r.holder_name ?? r.user_id, credentials: [] }; people.set(r.user_id, person); }
-    const { url, code, ...v } = viewOf(app, r.user_id, m, fromRow(r));
+    const { url, code, text, input, ...v } = viewOf(app, r.user_id, m, fromRow(r));
     person.credentials.push(v);
   }
   return { kinds: credentialMethods().map(m => ({ kind: m.kind, name: m.name })), people: [...people.values()], limit: 2000 };

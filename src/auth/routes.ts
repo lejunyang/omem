@@ -69,6 +69,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/members/:id/capabilities": { member: "manage", target: true },
   "GET /api/credentials": "self",
   "POST /api/credentials/:kind/login": "self",
+  "POST /api/credentials/:kind/login/input": "self",
   "PUT /api/credentials/:kind/sharing": "self",
   "DELETE /api/credentials/:kind": "self",
   "GET /api/me": "self",

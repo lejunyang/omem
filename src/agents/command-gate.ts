@@ -63,6 +63,17 @@ export function gatePaths(home: string) {
 /** A command name as rules and wrappers compare it (Windows does not tell case apart). */
 const norm = (name: string) => (win ? name.toLowerCase() : name);
 
+/** Git subcommands that only ever talk to a remote: what `remoteGit` counts, less the ones it decides by their options. */
+const REMOTE_GIT = new Set(["push", "fetch", "pull", "clone", "ls-remote"]);
+/**
+ * A declaration of `git` that covers only calls to a remote (a credential that logs git in to some host): local
+ * git (status, commit, diff) never needs a login, so the wrapper keeps running it on the spot without asking omem,
+ * as it does with no declaration. A declaration of all of git, or with a judge, still sends every call to omem.
+ */
+export function remoteOnlyGit(c: Pick<CredentialCommand, "subcommand" | "judge">) {
+  return !c.judge && !!c.subcommand && REMOTE_GIT.has(c.subcommand[0]!);
+}
+
 /**
  * The wrappers for the current rules and credential declarations under <home>/bin/guarded (stale ones removed); returns that
  * directory, or null when neither supplies a command.
@@ -82,7 +93,8 @@ export function syncCommandGate(home: string, rules: ({ command: string; args?: 
     const offline = [...new Set([...declared, ...(sandbox ? ["git"] : [])])].filter(name => !onlineOnly.has(name)).map(name => [name, rules.filter(r => norm(r.command) === name).map(r => ({
       action: r.action, subcommand: r.subcommand, argv: r.argv, argsRegex: r.argsRegex ?? r.args,
     }))]);
-    writeIfChanged(script, GATE_SCRIPT.replace("/*sandbox*/false", String(sandbox)).replace("/*local git*/false", String(sandbox && !declared.includes("git"))).replace("/*credential rules*/[]", () => JSON.stringify(offline)));
+    const localGit = offline.some(([name]) => name === "git") && !declarations.some(c => norm(c.name) === "git" && !remoteOnlyGit(c));
+    writeIfChanged(script, GATE_SCRIPT.replace("/*sandbox*/false", String(sandbox)).replace("/*local git*/false", String(localGit)).replace("/*credential rules*/[]", () => JSON.stringify(offline)));
     const node = process.execPath;
     if (sandbox && !win) {
       const dispatch = join(guarded, "..", "dispatch.mjs");

@@ -35,13 +35,19 @@ export type Credential = {
   machine: boolean;
   url?: string;
   code?: string;
+  /** A login going on: something to copy as it is (a public key), shown with the link. */
+  text?: string;
+  /** A login going on that waits for the person: a value to type (`secret`: a password field) or one of `choices`. */
+  input?: CredentialInput;
   reason?: string;
   missingInstall: string[];
   /** How the administrator lends (not sent by the first phase's server: then nothing is said about it). */
   lending?: Lending;
 };
+/** What a login asks the person on this page (`show({ input })` in the plugin); `id` is sent back with the answer. */
+export type CredentialInput = { id: string; label: string; hint?: string; placeholder?: string; secret: boolean; choices?: { value: string; label: string; hint?: string }[] };
 /** One person's holds as `GET /api/credentials/all` lists them (the owner's overview). */
-export type HolderRow = { userId: string; name: string; credentials: Omit<Credential, "url" | "code">[] };
+export type HolderRow = { userId: string; name: string; credentials: Omit<Credential, "url" | "code" | "text" | "input">[] };
 export type CredentialOverview = { kinds: { kind: string; name: string }[]; people: HolderRow[]; limit: number };
 
 export const STATE_LABEL: Record<CredentialState, string> = { unknown: "状态未知", none: "没登录", ok: "有效", expiring: "快到期", expired: "过期", "logging-in": "登录中" };
