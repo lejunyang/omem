@@ -51,6 +51,8 @@ omem items                                              # 列出当前事项
 omem todo "交报销单" --remind 2026-10-19T09:00+08:00     # 新建带提醒的待办事项
 omem memories stats|check|prune|rejections              # 按模型统计记忆质量、检查旧记忆、清理或查看被拒写入
 omem digest proj --mode triage --goal "…"               # 批量整理存量材料（triage 分级 / digest 精读）
+omem asks backfill --dry-run                # 查看下一批候选，不调用模型
+omem asks backfill --space personal          # 立即补一批，计入每日上限
 ```
 
 ### 4. 编码交办与分支评审

@@ -116,6 +116,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "distill-scout": ["distill-scout", 5247, 4857, 2715, 2662],
   // 实测 2026-12-05：新角色，核查以前写的工作文件。
 "file-scout": ["file-scout", 5652, 5262, 2717, 2664],
+  // 实测：补问法仅授予读取页面、原件和 add_asks。
+"asks-writer": ["asks-backfill", 3957, 3904, 1762, 1709],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
   // 实测 2026-12-02：answered 的 text 怎么写（短、不带内部编号、不替本人做主）之后。
