@@ -84,7 +84,7 @@ it.each(["pending", "applied", "edited", "dismissed"] as const)("提议 %s：期
   const reply = await call;
   if (decision === "pending") {
     expect(reply.text).toContain("方案已放在侧边栏，本人还没处理");
-    expect(reply.text).toContain("勿重复提交");
+    expect(reply.text).toContain("不要重复提交");
   } else {
     expect(reply.text).toContain("分组 2 个");
     expect(reply.text).toContain("跳过 1 个");
