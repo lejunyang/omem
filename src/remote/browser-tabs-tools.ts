@@ -66,7 +66,7 @@ export const tabsProposeTool = {
     const parsed = tabApplyResultSchema.safeParse(reply.result);
     if (!parsed.success) return "扩展返回的处理结果不完整，请在侧边栏核对方案状态";
     const result = parsed.data;
-    if (result.decision === "pending") return "方案已放在侧边栏，本人还没处理。方案交给你确认了，请勿重复提交。";
+    if (result.decision === "pending") return "方案已放在侧边栏，本人还没处理；它会一直留在那里等本人确认，不要重复提交。";
     const reasons = { gone: "标签页已关闭", navigated: "地址已变化", unchecked: "本人未勾选", protected: "受保护的标签页", failed: "执行失败" };
     const decision = { applied: "本人已应用方案", edited: "本人修改后应用方案", dismissed: "本人未采纳方案" };
     return `${decision[result.decision]}：分组 ${result.grouped} 个、关掉 ${result.closed} 个、收起 ${result.stashed} 个、跳过 ${result.skipped.length} 个。`
