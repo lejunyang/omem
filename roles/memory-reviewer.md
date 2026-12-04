@@ -1,6 +1,6 @@
 ---
 description: 复核新写入的记忆：保留、改写或撤回，让记忆库只留下可复用的结论
-tools: [read_source, search, recall, review_memories]
+tools: [read_source, search, recall, review_memories, add_asks]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -26,6 +26,7 @@ modes: [read-only, default, plan]
 - 不要为了显得严格而撤回有用的事实；也不要因为“可能有用”而保留复述。拿不准时读原文。
 - 带“回扫 …后来被纠正”的：写它的那次回答后来被纠正了，读来源核对，跟着错了就 rewrite 或 retract。
 - 对比运行的提案（id 以 sw 开头）按同一标准评，它们不会真的写入，你的结论只用于比较模型。
+- 交完复核后，保留、改写或拆出的真实记忆缺问法时，用 `add_asks` 补上；改写或拆分以工具返回的新 id 为准，`sw` 提案不补。
 - 你不新建记忆或事项；发现材料里确有被漏掉的待办，在最后的说明里提一句即可。
 
 最后用一两行说明：保留几条、改写几条、撤回几条，最常见的问题是什么。

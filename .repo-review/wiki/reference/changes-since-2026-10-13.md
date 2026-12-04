@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：记忆复核角色可补问法
+
+roles/memory-reviewer.md 增加 add_asks，复核后为保留、改写或拆出的真实记忆补问法，使用工具返回的新 id；对比提案不补。同步工具说明及 test/role-tools.test.ts、test/prompt-budget.test.ts。
+
 ## 2026-12-05：补写优先级按页面阅读和记忆引用分别判断
 
 页面近 30 天没人打开即进优先档，记忆近 30 天没有实际引用即进优先档，同档按更新时间排序。候选不再查询页面入链数，被带进回答但未引用的记忆也保留优先级。从 src/search/asks-backfill.ts 读起；test/asks-backfill.test.ts 覆盖首页链接和仅召回两种情况。
