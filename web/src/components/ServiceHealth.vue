@@ -7,6 +7,7 @@ import HelpText from "./HelpText.vue";
 import UiSegmented from "./UiSegmented.vue";
 import BarChart from "./charts/BarChart.vue";
 import RankBars from "./charts/RankBars.vue";
+import IncidentList from "./IncidentList.vue";
 
 /**
  * 服务状态 (GET /api/health, core/health.ts): whether the long-running service is fine. Fine reads as
@@ -35,6 +36,8 @@ const route = useRoute();
 const data = ref<Report | null>(null);
 const error = ref("");
 const hidden = ref(false);
+/** The error records answer to `settings.system.view`, not only the owner: each part hides on its own. */
+const incidentsHidden = ref(false);
 const open = ref(false);
 const span = ref<"hours" | "days">("hours");
 const root = ref<HTMLElement | null>(null);
@@ -100,9 +103,10 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
 </script>
 
 <template>
-  <section v-if="!hidden" id="chapter-health" ref="root" class="health" aria-labelledby="h-health">
+  <section v-if="!hidden || !incidentsHidden" id="chapter-health" ref="root" class="health" aria-labelledby="h-health">
     <h2 id="h-health" class="eyebrow">服务状态</h2>
-    <p v-if="error" role="alert" class="muted">服务状态没拿到：{{ error }} <button class="btn sm" @click="load">重试</button></p>
+    <template v-if="hidden" />
+    <p v-else-if="error" role="alert" class="muted">服务状态没拿到：{{ error }} <button class="btn sm" @click="load">重试</button></p>
     <Skeleton v-else-if="!data" :rows="2" />
     <template v-else>
       <div v-for="a in data.alerts" :key="a.kind" class="alert" role="status">
@@ -132,6 +136,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
         <p class="muted small">最近 24 小时：{{ waits }}</p>
       </div>
     </template>
+    <IncidentList v-if="!incidentsHidden" class="errors" @hidden="incidentsHidden = true" />
   </section>
 </template>
 
@@ -152,5 +157,6 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
 .detail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .row-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; min-width: 0; }
 .row-head > :first-child { flex: 1 1 280px; min-width: 0; }
+.errors { margin-top: 8px; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; min-width: 0; }
 </style>

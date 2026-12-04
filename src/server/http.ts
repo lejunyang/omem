@@ -281,7 +281,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const u = getUser(app, who(req));
     // What the page may offer: global permissions, and the spaces this person writes or manages.
     const { caps, spaceCaps, ownSpaceCaps } = memberCapabilities(app, u.id);
-    return { ...u, ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
+    const { memberTelemetry } = await import("../plugins/telemetry-members.ts");
+    return { ...u, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
   });
 
   server.route({ method: ["GET", "POST"], url: "/api/cloud-tools/challenge/:nonce", handler: async (req, reply) => {
@@ -3842,6 +3843,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // snapshot for `omem peer pull`, and forwarding to peers this instance can reach.
   server.get("/api/diag", async () => (await import("../core/peer-exec.ts")).diag(app));
   // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
+  server.get("/api/incidents", async (req) => {
+    const { incidentQuery, listIncidents } = await import("../core/incidents.ts");
+    return listIncidents(app, q(incidentQuery, req.query));
+  });
   server.get("/api/health", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");
     return (await import("../core/health.ts")).healthReport(app);
@@ -4280,6 +4285,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
     // Outlet preferences and delegated approval grants change through the per-member outlet route.
+    // Telemetry content grants require confirmation through the dedicated plugin route.
+    next.plugins.telemetry = app.config.plugins.telemetry;
     next.notify.outlets = app.config.notify.outlets;
     next.notify.outletAskGrants = app.config.notify.outletAskGrants;
     // Command rules change only through their own owner-only route (agents/command-gate.ts).

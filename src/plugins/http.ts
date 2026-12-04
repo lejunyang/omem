@@ -1,3 +1,7 @@
+import { telemetryGrant } from "./telemetry-schema.ts";
+import { saveConfig } from "../core/config.ts";
+import { audit } from "../auth/permissions.ts";
+import { describeTelemetry } from "./telemetry.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import { connect, type Socket } from "node:net";
@@ -6,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { OWNER, userForToken } from "../core/users.ts";
+import { accessibleSpaces, OWNER, userForToken } from "../core/users.ts";
 import { HttpError, webBase } from "../core/util.ts";
 import { sameOrigin, trustedLocal } from "../server/origin.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
@@ -54,9 +58,12 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   const pluginView = (p: ReturnType<typeof describePlugin>, req: FastifyRequest) => {
     if (who(req) === OWNER) return p;
     const { id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, channels, voice } = p;
+    // 别人也该看得到这个插件会收到什么；授权的空间只留他自己读得到的。
+    const mine = accessibleSpaces(app, who(req));
+    const telemetry = p.telemetry && { ...p.telemetry, grant: { ...p.telemetry.grant, spaces: p.telemetry.grant.spaces.filter(s => !mine || mine.includes(s)) } };
     const { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify } = p.permissions;
     return {
-      id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, voice,
+      id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, voice, telemetry,
       channels: channels.map(({ id, label, running }) => ({ id, label, running })),
       spaces: [], flows: [], rules: [], mcp: [], services: [], streams: [], hooks: [], connectors: [],
       permissions: { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify, services: [], space: null },
@@ -73,6 +80,19 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
   server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body)));
+  server.put("/api/plugins/:id/telemetry", async req => {
+    const p = plugin(req), id = p.manifest.id;
+    const declared = p.manifest.permissions.telemetry;
+    if (!declared) throw new HttpError(400, "插件没有声明上报能力");
+    const { confirmContent, ...grant } = parse(telemetryGrant.extend({ confirmContent: z.boolean().optional() }), req.body);
+    const before = app.config.plugins.telemetry[id];
+    if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
+      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
+    app.config.plugins.telemetry[id] = grant;
+    saveConfig(app.config, app.home);
+    audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
+    return describeTelemetry(app, p.manifest);
+  });
   server.get("/api/plugins/:id", async (req) => pluginView(describePlugin(plugin(req)), req));
   // A callback's secret (hooks.ts): made and shown once, or revoked, by the owner on the plugin's page.
   const hookOf = (req: FastifyRequest) => {

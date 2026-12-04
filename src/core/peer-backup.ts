@@ -1,3 +1,4 @@
+import { recordIncident } from "./incidents.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -128,6 +129,7 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
     try {
       await peerJson(app, peer, "/api/diag", undefined, opts.probeMs ?? 15_000);
     } catch (e) {
+      recordIncident(app, { area: "sync", code: "peer-unreachable", severity: "warn", message: (e as Error).message, detail: { peer } });
       const s: BackupState = { ...prev, triedAt: now(), away: true, problem: (e as Error).message.slice(0, 200), failingSince: prev.failingSince ?? now() };
       save(app, peer, tellIfFailing(app, b, s));
       return { ...s, ran: false };
@@ -137,9 +139,15 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       ? { okAt: now(), summary: summarize(r.output) || "没有新内容", ms: Date.now() - started, triedAt: now() }
       : { ...prev, triedAt: now(), away: false, problem: r.output.split("\n").filter(Boolean).slice(-3).join(" / ").slice(0, 400) || "拉取没有成功", failingSince: prev.failingSince ?? now(), fails: (prev.fails ?? 0) + 1 };
     if (r.ok) console.log(`[omem] 备份 ${peer} → ${b.to}：${s.summary}（${Math.round((s.ms ?? 0) / 1000)} 秒）`);
-    else console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
+    else {
+      recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: s.problem!, detail: { peer } });
+      console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
+    }
     save(app, peer, r.ok ? s : tellIfFailing(app, b, s));
     return { ...s, ran: true };
+  } catch (e) {
+    recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: String(e), detail: { peer } });
+    throw e;
   } finally {
     running.delete(peer);
   }
