@@ -4757,6 +4757,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/asks-store.test.ts、test/asks-tools.test.ts |
 | add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/asks-tools.test.ts |
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
+| 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/prompt-budget.test.ts；人工核对两份“写法”一致 |
 | 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成读者会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、roles/distill-scout.md、roles/file-scout.md 与 src/wiki/distill.ts |
 | 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/asks-search.test.ts |
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
