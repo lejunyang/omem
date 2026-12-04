@@ -655,10 +655,6 @@ export function prepareRun(
   if (guest || input.guestTurn) tools.delete("collect_eval_case");
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
     for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_tabs_overview", "browser_tabs_propose"]) tools.delete(t);
-  if (roleName === "tab-organizer") {
-    tools.clear();
-    tools.add("submit_tab_plan");
-  }
   // A replay arm reads and nothing else, whatever its role or profile may do elsewhere.
   if (input.replay) for (const t of [...tools]) if (!input.replay.tools.includes(t)) tools.delete(t);
   if (input.boardAccess) {

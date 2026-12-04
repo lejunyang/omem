@@ -6,8 +6,10 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { all, run } from "../src/core/db.ts";
 import { createRun, getRun, isInteractiveKind, startWorker, waitForRun } from "../src/agents/runs.ts";
-import { loadRole } from "../src/agents/runner.ts";
-import { callTool } from "../src/agents/tools.ts";
+import { loadRole, prepareRun } from "../src/agents/runner.ts";
+import { setRoleMcp } from "../src/agents/builtin-roles.ts";
+import { saveMcpServer } from "../src/agents/mcp-servers.ts";
+import { callTool, revokeToolToken } from "../src/agents/tools.ts";
 import { testApp } from "./helpers.ts";
 import type { TabSnapshot } from "../src/remote/browser-tabs-contract.ts";
 
@@ -66,6 +68,30 @@ it("整理角色只有交结果工具，其他角色不能借用", async () => {
   expect(loadRole("tab-organizer", app)).toMatchObject({ writes: false, tools: ["submit_tab_plan"] });
   expect(await callTool({ app, role: "assistant", runId: null, actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: null },
     "submit_tab_plan", { groups: [], close: [], stash: [] })).toMatchObject({ isError: true, text: expect.stringContaining("只有标签页整理") });
+});
+
+it("受限整理运行禁用浏览器资料、桌面和额外 MCP，只保留交方案工具", () => {
+  const isolated = testApp();
+  isolated.baseUrl = "http://127.0.0.1:1";
+  isolated.config.agents.profiles = app.config.agents.profiles;
+  saveMcpServer(isolated, "docs", { url: "https://example.test/mcp", readOnly: true });
+  setRoleMcp(isolated, "tab-organizer", ["docs"]);
+  const prep = prepareRun(isolated, { actor: { role: "tab-organizer" }, profileId: "fake", spaceId: "personal", runId: null,
+    investigationTools: ["submit_tab_plan"], fullAccess: true, addTools: ["search", "list_skills", "read_skill", "wait_answer"] });
+  try {
+    expect([...prep.tools]).toEqual(["submit_tab_plan"]);
+    expect(prep.extraMcp).toEqual({});
+    expect(prep.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROFILES");
+    expect(prep.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
+    expect(prep.mcp.env).toHaveProperty("OMEM_DESKTOP_TOOLS", "off");
+    expect(prep.allowWrites).toBe(false);
+    expect(prep.acpWritable).toBe(false);
+    expect(prep.fullAccess).toBe(false);
+    expect(prep.modes).toEqual(["read-only", "default", "plan"]);
+  } finally {
+    revokeToolToken(prep.token);
+    isolated.db.close();
+  }
 });
 
 it("假 ACP 先交错方案被打回，再交通过的方案能从接口读到", async () => {
