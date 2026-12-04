@@ -1398,7 +1398,7 @@ function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = 
  * applied is committed there and becomes the new start, so later rounds' diffs (and the next
  * apply) hold only what came after.
  */
-export function applyCodeRun(app: App, runId: string, opts: { keepWorking?: boolean; squash?: string; force?: boolean; spaces?: string[] } = {}) {
+export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?: boolean; squash?: string; force?: boolean; spaces?: string[] } = {}) {
   const r = getRun(app, runId);
   if (isBranchWork(worktreesOf(app, String(r.input.continueFrom ?? r.id)))) {
     // The commits are on the branch already (and in the main directory when it has the branch).
