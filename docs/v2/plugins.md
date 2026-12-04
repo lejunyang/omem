@@ -528,7 +528,7 @@ api.telemetry({
 
 当前 Agent 用量只有上下文占用快照，`run.finished.usage` 是采样次数与末次占用，没有计费 token 合计。ACP 工具标题可能包含命令，因此指标里的 `name` 用工具类别，标题只在内容级别给。汇总来自本轮内存计数，不扫描 `run_events`；中途启用或重启后的统计起点由 `observedFrom` 标出。
 
-插件列表的 `telemetry` 包含 `declared/grant/effective/stats`，统计是最近 24 个小时桶的交出、失败、丢弃条数，重启清零。成员的 `GET /api/me` 返回的 `telemetry` 只显示适用插件的名字、级别与内容类别。服务错误通过 `GET /api/incidents?area=&since=&limit=` 读取，要求服务设置查看权，默认 100 条、最多 500 条。
+插件列表的 `telemetry` 包含 `declared/grant/effective/stats/subscriptions`（`subscriptions` 是订阅的全名，查失败事件时用；成员也能读到这一段，其中授权的空间只留他自己读得到的），统计是最近 24 个小时桶的交出、失败、丢弃条数，重启清零。成员的 `GET /api/me` 返回的 `telemetry` 只显示适用插件的名字、级别与内容类别。服务错误通过 `GET /api/incidents?area=&since=&limit=` 读取，要求服务设置查看权，默认 100 条、最多 500 条。
 
 ## 把评审问题同步到平台
 
