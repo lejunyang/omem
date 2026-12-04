@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：口径条目模板补齐问法
+
+skills/library/data-sources/SKILL.md 的条目模板增加“问法”小节，写法要求把别名和适用问题改成读者的自然提问。对话中直接按技能写条目与 scout 草稿、沉淀批次使用同一结构。
+
 ## 2026-12-05：一次中断取消整次问法补写
 
 手动补写排出多批后，Ctrl+C 同时取消本次所有运行中和排队批次，保留已结束的结果。从 src/cli-main.ts 的 runJob 读起；test/asks-cli.test.ts 用假 ACP 分别覆盖后续批次排队和已经运行的情况。
