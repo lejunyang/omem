@@ -1,3 +1,4 @@
+import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
@@ -520,6 +521,21 @@ export function knowledgeSection(c: Ctx): Section {
     const rr = xs.map(r => ({ id: String(r.id), at: r.at, label: `记忆召回 · ${label}`, link: `#/runs/${r.run_id}`, value: r.used }));
     if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
   }
+  if (!specific) {
+    const funnel = searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.viewer === OWNER ? {} : { userId: c.viewer }) });
+    for (const [kind, label] of [["page", "页面"], ["memory", "记忆"], ["definition", "口径条目"]] as const) {
+      const values = funnel.byKind[kind];
+      if (!values.total) continue;
+      const stages = [["total", "现有"], ["found", "被搜到"], ["opened", "被打开"], ["cited", "被引用"]] as const;
+      const points = stages.map(([key, name]) => metric(c, `knowledge:funnel:${kind}:${key}`, `${label} · ${name}`, values[key], [], undefined, "按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"));
+      s.metrics.push(...points, metric(c, `knowledge:funnel:${kind}:never`, `${label} · 写成超过14天从没被搜到`, values.neverFound, funnel.neverFound.filter(r => r.kind === kind).map(r => ({ id: r.ref, at: r.writtenAt, label: r.title, link: r.ref.startsWith("page:") ? `#/wiki/${r.ref.slice(5)}` : r.ref.startsWith("mem:") ? "#/memory" : `#/sources/${r.ref.slice(4)}` })), undefined, "自启用记录后从没出现在前十；清理检索明细保留首次命中。清单三类合计最多50条。"));
+      s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels: stages.map(([,name]) => name), series: [{ name: label, values: stages.map(([key]) => values[key]) }], points });
+    }
+    if (!c.f.space) {
+      const misses = searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.viewer === OWNER ? {} : { userId: c.viewer }) });
+      if (misses.searches) s.metrics.push(metric(c, "knowledge:searches", "回答类检索", misses.searches, []), metric(c, "knowledge:unopened", "检索后什么都没打开", misses.unopened, []), metric(c, "knowledge:unopenedRate", "检索后什么都没打开的占比", misses.unopenedRate === null ? null : round(misses.unopenedRate * 100), [], "%"), metric(c, "knowledge:unopenedRuns", "整轮什么都没打开", misses.unopenedRuns, []));
+    }
+  }
   const replays = replayRows(c).filter(r => r.skill);
   for (const name of new Set(replays.map(r => r.skill!))) for (const [v, label] of [["all", "尝试"], ["win", "胜"], ["tie", "平"], ["loss", "负"]]) {
     const rs = replays.filter(r => r.skill === name && (v === "all" || r.verdict === v));
@@ -528,7 +544,7 @@ export function knowledgeSection(c: Ctx): Section {
   const ms = s.metrics.filter(m => m.key.startsWith("knowledge:recall:"));
   if (ms.length) s.charts.push({ title: "记忆被召回是为了什么", kind: "hbar", labels: ms.map(m => m.label), series: [{ name: "召回", values: ms.map(m => m.value!) }], points: ms });
   if (!s.metrics.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
-  s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。查不到答案的问题目前没有单独记数。");
+  s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
   return s;
 }
 /**

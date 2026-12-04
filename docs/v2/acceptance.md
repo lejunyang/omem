@@ -4749,6 +4749,21 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
 
+### 检索记录与使用漏斗（学习闭环 B，2026-12-05）
+
+| 编号 | 操作 | 预期 | 验证 |
+| --- | --- | --- | --- |
+| sl-01 | 用假的 ACP 对话搜索；再做后台整理和无运行检索；成员搜索有权原件、无权页面和记忆，并补搜自己的群聊 | 只记录回答类运行；按工具最终返回的前十记录引用、空间、排名和分数，查询限500字；成员不可见命中不进明细或首次命中表，reader 合并后一次工具调用只记一行，空间数取两次检索范围的并集 | `test/search-log.test.ts`、`test/search-log-members.test.ts` |
+| sl-02 | 连续检索后打开结果、整份原件、引用该原件的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份原件；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/search-log.test.ts`、`test/search-log-source-read.test.ts` |
+| sl-03 | 回答引用页面、原件和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/search-log.test.ts` |
+| sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/search-log.test.ts`、`test/pull-complete.test.ts` |
+| sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/search-log-insights.test.ts` |
+| sl-06 | 一轮所有检索没打开，另一轮只部分没打开，关联回扫任务 | 次数、占比和整轮数量分开；经 `reply_outcomes.task_id` 关联不同任务，给未完成、更正、补充的件数 | `test/search-log-insights.test.ts` |
+| sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/search-log-insights.test.ts` |
+| sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/search-log-insights.test.ts` |
+| sl-09 | 本地昨日有一半检索没打开，已有旧页面；次日与无数据日各生成摘要 | 按配置时区的昨日计占比，显示旧页面未搜到数；缺数据的对应行省略 | `test/search-log-digest.test.ts`、`test/learning-digest.test.ts` |
+| sl-10 | 假 ACP 回答只调 recall(query)；再按目录、标签、主题、档案和成员能力收窄记忆，连续 search 后 recall；浏览目录、后台和无运行召回，模拟记录失败 | 查询按最终记忆只记一行，保留规范化查询、空间、原分数与途径，最多十条且排名连续；查询返回二十条时仅前十条记打开，`opened_other` 为0；无查询浏览继续逐条记打开。打开归到 recall 行，回答引用回填，旧记忆退出从没搜到清单。筛完为空仍记一行；无查询浏览、后台和无运行不记检索，记录失败仍返回原记忆 | `test/search-log-recall.test.ts` |
+
 ## 整理标签页：omem 这边（2026-12-05，docs/v2/browser-extension.md 第十节）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
@@ -4762,4 +4777,3 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/browser-tabs-tools.test.ts` |
 | tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/browser-tabs-tools.test.ts` |
 | tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/browser-tabs-tools.test.ts` |
-
