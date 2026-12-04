@@ -65,12 +65,12 @@ describe("search log", () => {
   it("attributes opens to the most recent matching search, and outside reads to the latest search", () => {
     const app = setup(); begin(app);
     searchRun.run("turn", () => recordSearch(app, "一", [], [hit("memory", "m"), hit("chunk", "c", { sourceId: "s" })]));
-    searchRun.run("turn", () => recordSearch(app, "二", [], [hit("memory", "m")]));
+    searchRun.run("turn", () => recordSearch(app, "二", [], [hit("memory", "m"), hit("page", "personal/guide", { path: "guide" })]));
     recordSearchOpen(app, "turn", "mem:m"); recordSearchOpen(app, "turn", "mem:m");
     recordSearchOpen(app, "turn", "page:personal/guide", ["src:s"]);
     recordSearchOpen(app, "turn", "src:other"); recordSearchOpen(app, "turn", "src:other");
     const rows = all<{ opened: string; opened_other: number }>(app.db, "select opened, opened_other from search_log order by rowid");
-    expect(rows.map(r => JSON.parse(r.opened))).toEqual([["src:s"], ["mem:m"]]);
+    expect(rows.map(r => JSON.parse(r.opened))).toEqual([["src:s"], ["mem:m", "page:personal/guide"]]);
     expect(rows.map(r => r.opened_other)).toEqual([0,1]);
     recordSearchOpen(app, "another", "mem:m");
     expect(log(app).opened_other).toBe(1);
@@ -109,6 +109,12 @@ describe("search log", () => {
     expect(all(app.db, "select * from search_seen")).toHaveLength(1);
     searchRun.run("turn", () => recordSearch(app, "新", [], []));
     expect(pruneSearchLog(app)).toBe(0);
+    run(app.db, `with recursive n(x) as (select 1 union all select x + 1 from n where x < 2001)
+      insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces)
+      select 'old-' || x, '2026-10-01T00:00:00.000Z', 'turn', 'owner', 'answer', '', 'hash', 1 from n`);
+    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(2000);
+    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(1);
+    expect(all(app.db, "select * from search_log")).toHaveLength(1);
   });
 
   it("records and completes a real ACP/MCP turn using the fake agent", async () => {
