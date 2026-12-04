@@ -27,3 +27,12 @@
 - **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/根目录指定回归.json"`：6 文件、77 项通过，0 失败、0 跳过。
 - **整理 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts`：1 文件、4 项通过，0 失败、0 跳过。本地重复关闭与找回、整组收起恢复名称和颜色、假 omem 的方案应用、通道提案不执行及 pending。
 - **真实边界**：日常有界面的 Chrome、可选权限弹窗、Windows 真机、真实 omem 的新接口联调未验；e2e 用隔离的无头 Chromium、虚构网页、假 omem 和 fake ACP。
+
+## 2026-12-05 最终边界与测试隔离
+
+- **相关单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/shared/tab-tidy.test.ts src/background/tab-tidy-apply.test.ts src/background/tab-tidy-service.test.ts src/background/bridge-client.test.ts src/background/bridge-service.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/标签页与通道单元.json"`：5 文件、66 项通过，0 失败、0 跳过。
+- **完整检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、99 文件 / 765 项单测、构建通过，0 失败、0 跳过。
+- **自动收起**：先从全部普通窗口筛出闲置且未受保护、未分组的页，再应用 300 页上限，避免新近访问的页挤掉真正闲置的页；超额留在浏览器等待后续每日收起。
+- **取消**：读取清单期间取消，在交回前再次检查；发问的网络阶段结束后，取消返回 false，方案继续通过串行队列提交。
+- **隔离修正前**：整套 e2e 39 文件，108 项通过、4 项失败、0 跳过。四项 Mock 试用的无写入断言收到 `/api/browser/bridge/hello`；用例共用了浏览器资料目录，继承了其他用例的通道授权。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts e2e/mock-trial.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T4/标签页和试用端到端.json"`：2 文件、8 项通过，0 失败、0 跳过。Mock 试用改用现有独立资料目录入口，保留原有无写入断言。
