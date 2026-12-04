@@ -434,7 +434,7 @@ type Handler = (ctx: RunContext) => Promise<Record<string, unknown> | void>;
 const handlers = new Map<string, Handler>();
 const controllers = new Map<string, AbortController>();
 /** Conversations get their own slots so a long background job never delays a reply. */
-const INTERACTIVE = new Set<string>(["ask", "front", "agent", "first-look"]);
+const INTERACTIVE = new Set<string>(["ask", "front", "agent", "first-look", "tab-plan"]);
 /** Kinds that run in the conversation slots (a person waits on them); the rest is background work. */
 export const isInteractiveKind = (kind: string) => INTERACTIVE.has(kind);
 /**
