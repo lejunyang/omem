@@ -4661,7 +4661,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/distill.test.ts` |
 | ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/distill.test.ts` |
 | ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/distill.test.ts`、手动 |
-| ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
+| ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/distill.test.ts` |
 | ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/insights.test.ts` |
 
