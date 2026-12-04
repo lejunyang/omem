@@ -4715,6 +4715,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 验证 |
 | --- | --- | --- |
+| 学习闭环文档状态 | learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 asks.md；B 标为另一件交办推进 | 对照 asks.md 与 evaluation.md 人工核对 |
 | 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/asks-store.test.ts、test/asks-tools.test.ts |
 | add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/asks-tools.test.ts |
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer 获得 add_asks；memory-reviewer 沿用 review_memories 集中交结论；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
