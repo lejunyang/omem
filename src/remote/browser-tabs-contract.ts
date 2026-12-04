@@ -37,6 +37,8 @@ export const tabSnapshotSchema = z.object({
   tabs: z.array(tabInfoSchema).max(TAB_SNAPSHOT_LIMIT),
   /** 因为超过上限没带上的个数。 */
   omitted: z.number().int().nonnegative(),
+  /** 扩展跳过的页面数量；旧版扩展可不带。 */
+  skipped: z.object({ incognito: z.number().int().nonnegative(), nonHttp: z.number().int().nonnegative() }).strict().optional(),
   /** 地址给到什么程度：redacted 是遮盖后的完整地址，origin 是只有站点。 */
   urls: z.enum(["redacted", "origin"]),
 }).strict();
@@ -104,5 +106,7 @@ export const tabApplyResultSchema = z.object({
   }).strict()).max(TAB_SNAPSHOT_LIMIT),
   /** 本人对整份方案的处理：照做、改过再做、没采纳、还没处理。 */
   decision: z.enum(["applied", "edited", "dismissed", "pending"]),
+  /** 扩展的可恢复问题；不含地址，旧版扩展可不带。 */
+  warnings: z.array(z.enum(["tab_groups_permission_required", "stash_full", "stash_group_full", "storage_failed"])).optional(),
 }).strict();
 export type TabApplyResult = z.infer<typeof tabApplyResultSchema>;
