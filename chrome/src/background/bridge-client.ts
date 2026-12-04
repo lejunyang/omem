@@ -19,6 +19,8 @@ export interface TaskControl {
 }
 export interface BridgeConfig {
   identity: BridgeIdentity; owner: string; sites: string[]; version: string; request: BridgeHttp;
+  /** 全部标签页清单独立授权；没有页面站点名单时也可登记这一项能力。 */
+  allowTabs?: boolean;
   endpoint: { base: string; token: string };
 }
 export interface BridgeClientDeps {
@@ -43,12 +45,13 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   function publish(error?: string) { deps.changed(connected, error); }
 
   function configure(next: BridgeConfig | null, mode: CdpMode = "off") {
-    next = next?.sites.length ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
+    next = next && (next.sites.length || next.allowTabs) ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
     // storage 会因别的连接、显示名或默认空间变化而通知；只比较实际通道，不能用新建的 request 闭包判变化。
     if (cdpMode === mode && (config === next || (config && next && config.owner === next.owner &&
       config.endpoint.base === next.endpoint.base && config.endpoint.token === next.endpoint.token &&
       config.identity.id === next.identity.id && config.identity.name === next.identity.name &&
       config.version === next.version &&
+      Boolean(config.allowTabs) === Boolean(next.allowTabs) &&
       JSON.stringify(config.sites) === JSON.stringify(next.sites)))) return false;
     epoch++;
     config = next;
