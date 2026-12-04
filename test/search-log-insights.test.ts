@@ -96,14 +96,20 @@ describe("search log insights", () => {
     } finally { await server.close(); }
   });
   it("queries sixty thousand searches under one second without reading run events", () => {
-    const app = setup(); page(app, "p1"); memory(app, "m1"); definition(app, "d1");
-    const refs = ["page:personal/p1", "mem:m1", "src:d1"];
-    // Ten results per search, including repeated chunks from a whole original.
-    tx(app.db, () => { for (let i = 0; i < 60000; i++) log(app, `s${i}`, `r${Math.floor(i/3)}`, [...refs,...refs,...refs,"src:other"], i % 3 === 0 ? [refs[0]] : [], i % 3 === 0 ? [refs[0]] : []); });
+    const app = setup();
+    tx(app.db, () => {
+      for (let i = 0; i < 2000; i++) page(app, `p${i}`);
+      for (let i = 0; i < 4000; i++) memory(app, `m${i}`);
+      for (let i = 0; i < 1000; i++) definition(app, `d${i}`);
+      for (let i = 0; i < 60000; i++) {
+        const refs = [`page:personal/p${i % 2000}`, `mem:m${i % 4000}`, `src:d${i % 1000}`];
+        log(app, `s${i}`, `r${Math.floor(i/3)}`, [...refs, ...refs, ...refs, `src:other${i % 10000}`], i % 3 === 0 ? [refs[0]] : [], i % 3 === 0 ? [refs[0]] : []);
+      }
+    });
     const start = performance.now(); const funnel = searchFunnel(app, { from, to, spaces: null }); const funnelMs = performance.now() - start;
     const next = performance.now(); const misses = searchMisses(app, { from, to, limit: 50 }); const missesMs = performance.now() - next;
     console.log(`search-log benchmark: 60000 searches, 10 results; funnel=${funnelMs.toFixed(1)}ms, misses=${missesMs.toFixed(1)}ms`);
-    expect(funnel.byKind.page.found).toBe(1); expect(misses.summary.searches).toBe(60000);
+    expect(funnel.byKind.page.found).toBe(2000); expect(misses.summary.searches).toBe(60000);
     expect(funnelMs).toBeLessThan(1000); expect(missesMs).toBeLessThan(1000);
   }, 60000);
 });
