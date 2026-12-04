@@ -19,6 +19,8 @@ import { triggerFor, withFollowUp, type RunTrigger } from "../core/run-trigger.t
 import { offerReviewPublish } from "./review-sync.ts";
 import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
 import { keepPromptTexts } from "./prompt-log.ts";
+import { beginSearchLog, finishSearchLog } from "../search/search-log.ts";
+import { searchRun } from "../search/trace.ts";
 
 import type { RunKind } from "./run-kinds.ts";
 export type { RunKind } from "./run-kinds.ts";
@@ -718,7 +720,8 @@ function kick(app: App) {
     };
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
-    withBot("main", () => handler(ctx))
+    beginSearchLog(app, { ...r, userId: next.user_id ?? "owner" });
+    withBot("main", () => searchRun.run(r.id, () => handler(ctx)))
       .then((out) => {
         flushText(app, r.id);
         if (out) setRunOutput(app, r.id, out);
@@ -773,6 +776,7 @@ function kick(app: App) {
         app.emit({ type: "run", runId: r.id, status: cancelled ? "cancelled" : "failed" });
       })
       .finally(() => {
+        finishSearchLog(app, r.id);
         active[cls]--;
         if (cls === "interactive") {
           const left = (activeBy.get(person) ?? 1) - 1;

@@ -402,7 +402,7 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
   const id = newId("msg");
   run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), now());
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
-  if (role === "assistant") recordCites(app, text, `msg:${id}`);
+  if (role === "assistant") recordCites(app, text, `msg:${id}`, "answer", runId);
   if (role === "assistant" && runId && !meta.command) noteReply(app, { runId, channel: "conversation", conversationId });
   run(
     app.db,
