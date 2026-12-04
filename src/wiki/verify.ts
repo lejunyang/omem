@@ -14,6 +14,7 @@
  *
  * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
  */
+import { cleanAsks } from "../search/asks.ts";
 import { kindBrief } from "../plugins/formats.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
@@ -39,9 +40,9 @@ export const CHECK_ATTEMPTS = 2;
 /** Findings about what the page says (it disagrees with its sources or the code); the others are about how it is written. */
 export const FACT_KINDS = new Set(["cite", "code", "negative", "conflict"]);
 
-export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; overlap?: { pages: string[]; decision: string; reason: string } };
+export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; problem: string; basis: string; fix?: string; question?: string };
-export type Draft = { slug: string; title: string; summary: string; kind: string; body: string; reason?: string; questions?: QuestionInput[] };
+export type Draft = { slug: string; title: string; summary: string; kind: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
   at: string;
@@ -79,7 +80,10 @@ export function saveDraft(app: App, runId: string, draft: Draft) {
   // Questions handed in with an earlier version of the page stay: a revision need not repeat them.
   const merged = new Map<string, QuestionInput>();
   for (const q of [...(draftOf(app, runId)?.questions ?? []), ...(draft.questions ?? [])]) merged.set(q.question, q);
-  draft = { ...draft, questions: [...merged.values()] };
+  const before = draftOf(app, runId);
+  draft = { ...draft, questions: [...merged.values()],
+    asks: cleanAsks([...(draft.replaceAsks ? [] : before?.asks ?? []), ...(draft.asks ?? [])], draft.title, 8),
+    replaceAsks: draft.replaceAsks ?? before?.replaceAsks };
   setRunOutput(app, runId, { draft, drafts: ((getRun(app, runId).output.drafts as number | undefined) ?? 0) + 1 });
 }
 
@@ -276,6 +280,7 @@ export async function writeAndVerify(ctx: RunContext) {
     `页面：${brief.slug}「${brief.title}」（类型：${brief.kind}）`,
     kindBrief(spaceId, brief.kind),
     `用户问题：${brief.question}`,
+    ...(brief.asks?.length ? [`供核对的读者问法：${brief.asks.join("；")}`] : []),
     `讲解路线：${brief.outline}`,
     `调查入口：${(brief.entry_points ?? []).join("、") || "自行调查"}`,
     exists ? "这个页面已经存在：先 read_page，保留仍然正确且有用的内容，在此基础上改进。" : "",
@@ -340,7 +345,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;
   const draft = draftOf(app, ctx.run.id)!;
   const existed = pageExists(app, spaceId, draft.slug);
-  const p = writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind }, body: draft.body }, { actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
+  const p = writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
   appendLog(app, spaceId, `${existed ? "更新" : "新建"} [[${p.slug}]]${draft.reason ? "：" + draft.reason : ""}（核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""}）`);
   app.emit({ type: "run-event", runId: ctx.run.id, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: now() } });
   // What was left out of the page goes to its open questions; answers this run was given to write in are done.
