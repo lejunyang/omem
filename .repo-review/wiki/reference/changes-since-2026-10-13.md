@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：补写问法按近 30 天使用情况排序
+
+页面阅读和记忆作答召回、引用计数只看近 30 天，较早的使用记录不再压低冷知识的补写优先级。日期边界包含 30 天前当天，沿用现有复合索引；页面现存链接计数保持原口径。入口为 src/search/asks-backfill.ts，回归见 test/asks-backfill.test.ts。
+
 ## 2026-12-05：写作和核查角色补齐问法
 
 Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问法。memory-reviewer 保留集中交复核结论的流程。wiki-writing 将案例标题、摘要、问法与适用范围合在“让人搜得到”一节；scout 草稿统一带 asks，口径写作将别名和适用问题转成问法。

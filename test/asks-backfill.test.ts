@@ -48,8 +48,28 @@ describe("question backfill", () => {
     addMemoryAsks(app, known.id, ["按钮没有反应怎么办"]);
     run(app.db, "update memories set status='retracted' where id=?", inactive.id);
     expect(askCandidates(app).map(c => c.target)).toEqual([`page:${page.id}`, `mem:${unread.id}`, `mem:${used.id}`]);
-    run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal','guide','2026-12-01',1)");
+    run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal','guide',date('now'),1)");
     expect(askCandidates(app)[0].target).toBe(`mem:${unread.id}`);
+    app.db.close();
+  });
+
+  it("prioritizes objects unused for 30 days and counts usage on the boundary", () => {
+    const app = testApp();
+    const pages = ["old-page", "recent-page", "boundary-page"].map(slug => writePage(app, "personal", slug,
+      { meta: { title: slug }, body: "检查声明" }, { commit: false }));
+    const mems = seed(app, 3);
+    for (const [i, days] of [31, 1, 30].entries()) {
+      run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal',?,date('now',?),1)", pages[i].slug, `-${days} day`);
+      run(app.db, "insert into memory_recalls(memory_id,at,used,purpose) values(?,strftime('%Y-%m-%dT%H:%M:%fZ','now',?),1,'answer')", mems[i].id, `-${days} day`);
+      // Let recently used objects be newer: only the 30-day window can put cold ones first.
+      run(app.db, "update pages set updated_at=? where id=?", `2026-01-0${i + 1}`, pages[i].id);
+      run(app.db, "update memories set updated_at=? where id=?", `2026-02-0${i + 1}`, mems[i].id);
+    }
+    const candidates = askCandidates(app, "personal");
+    expect(candidates.slice(0, 2).map(c => c.target)).toEqual([`mem:${mems[0].id}`, `page:${pages[0].id}`]);
+    expect(candidates.find(c => c.target === `page:${pages[2].id}`)?.opened).toBe(1);
+    expect(candidates.find(c => c.target === `mem:${mems[0].id}`)).toMatchObject({ opened: 0, cited: 0 });
+    expect(candidates.find(c => c.target === `mem:${mems[1].id}`)).toMatchObject({ opened: 1, cited: 1 });
     app.db.close();
   });
 
