@@ -9504,7 +9504,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
     const linked = await afterToolCall(ctx.app, ctx.runId, ctx.userId, name, parsed.data as Record<string, unknown>, String(text));
     return { text: text + moved + linked + (await steering(ctx)), isError: false, ...(typeof output !== "string" && { image: output.image }) };
   } catch (error) {
-    if (isHostBug(error)) noteToolBug(name, error, ctx.runId);
+    if (isHostBug(error)) noteToolBug(ctx.app, name, error, ctx.runId);
     return { text: (error as Error).message + (await steering(ctx)), isError: true };
   }
 }
