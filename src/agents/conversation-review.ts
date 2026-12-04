@@ -157,7 +157,11 @@ export function conversationReviewContext(app: App, review: ConversationReview, 
   const asOf = turns[0].asOf;
   const query = turns.at(-1)!.answer.slice(0, 6000);
   const missed = missedKnowledge(app, query, asOf, spaces, evidence);
-  const knowledge = `\n\n## 当时库里就有、这几轮未读或未召回的线索（截至 ${localStamp(asOf, app.config.timezone)}）\n${missed.length ? missed.join("\n") : "没有找到可核实的匹配。"}`;
+  // Cases already holding these rounds: say so, so the review does not suggest collecting them again.
+  const cases = all<{ id: string; title: string }>(app.db, `select id, title from eval_cases where user_id = ? and status != 'deleted' and (base_run_id in (select value from json_each(?))
+    or exists (select 1 from json_each(turns) t where json_extract(t.value, '$.runId') in (select value from json_each(?))))`, OWNER, JSON.stringify(turns.map(t => t.id)), JSON.stringify(turns.map(t => t.id)));
+  const collected = cases.length ? `\n\n## 已在评测集里\n${cases.map(c => `- ${c.id} ${compact(c.title, 60)}`).join("\n")}\n不用再收；要改参考答案或评分要点，告诉本人改哪道题。` : "";
+  const knowledge = `\n\n## 当时库里就有、这几轮未读或未召回的线索（截至 ${localStamp(asOf, app.config.timezone)}）\n${missed.length ? missed.join("\n") : "没有找到可核实的匹配。"}${collected}`;
   const budget = PROMPT_MAX - title.length - knowledge.length - 300;
   const headings = turns.map((t, i) => `第 ${i + 1} 轮 ${t.id} · ${localStamp(t.asOf, app.config.timezone)} · 空间 ${t.spaceId}${t.duration === null ? "" : ` · ${t.duration} ms`}`);
   const full: string[] = [];

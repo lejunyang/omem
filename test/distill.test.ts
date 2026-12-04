@@ -117,9 +117,12 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     const row = one<{ kind: string; why: string; refs: string }>(app.db, "select * from distill_nominations")!;
     expect(row).toMatchObject({ kind: "method", why: "先查了数小时，命令超时" });
     expect(JSON.parse(row.refs)).toEqual([`run:${answer}`]);
-    // Skills can be read across spaces, so don't automatically publish evidence to a new audience.
+    // A method is written as entry points and signals, not the material: a member who cannot read the space,
+    // or a personal-space origin, does not send it to the owner.
     createUser(app, { name: "小林", role: "member", spaces: ["other"] } as never);
-    expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${answer}`] })).toMatchObject({ text: expect.stringContaining("要主人看") });
+    expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${answer}`] })).toMatchObject({ text: expect.stringContaining("待写") });
+    const personal = task(app, { id: "rt-p", space: "personal", sweepRun: sweep.id });
+    expect(await callTool(ctx, "nominate_distill", { ...nomination, task: "rt-p", refs: [`run:${personal}`] })).toMatchObject({ text: expect.stringContaining("待写") });
   });
 
   it("查法单独成批，只写技能，结论记录真实的技能名", async () => {
