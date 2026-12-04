@@ -2482,6 +2482,8 @@ def({
   schema: z.object({
     run: z.string().trim().min(1).max(80).describe("原问答的运行 id"),
     scope: z.enum(["session", "turn"]).default("session"),
+    from: z.string().trim().max(80).optional().describe("session 时从这一轮的运行 id 开始收（含）；不填按复盘的范围或这件事的几轮"),
+    to: z.string().trim().max(80).optional().describe("session 时收到这一轮的运行 id 为止（含）"),
     reference: z.string().trim().min(1).max(30000).describe("参考答案"),
     rubric: z.array(z.string().trim().min(1).max(1000)).min(1).max(20).describe("评分要点，一条一个可核对的要求"),
     tags: z.array(z.string().trim().min(1).max(30)).max(12).optional(),
@@ -2499,6 +2501,7 @@ def({
       const review = current ? findThread(ctx.app, current)?.settings.conversationReview : undefined;
       if (review?.conversationId === original.input.conversationId && review.runIds.includes(id))
         bounds = { from: review.runIds[0], to: review.runIds.at(-1) };
+      if (a.from || a.to) bounds = { ...(a.from && { from: a.from.replace(/^run:/, "") }), ...(a.to && { to: a.to.replace(/^run:/, "") }) };
       const turns = conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
       for (const t of turns) space(ctx, t.spaceId);
     }

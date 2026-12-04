@@ -30,7 +30,8 @@ export type Health = { health: "stable" | "frozen" | "drifted"; notes: string[] 
 /** One round of a multi-turn case (src/evals/turns.ts): who asked, when, and what the original answer was. */
 export type EvalTurn = { runId: string; asOf: string; asker: string; question: string; original: { answer: string; ai?: { profile: string; model?: string; effort?: string } | null; said?: string; emoji?: string[]; ms?: number } };
 /** What `GET /api/evals/cases/preview` lists before collecting: the rounds of the segment around a run. */
-export type CasePreview = { kind: "session" | "ask"; runId: string; turns: { runId: string; asOf: string; asker: string; question: string; answer: string }[] };
+/** `turns`: every round that may be picked; `suggested`: the ones collected by default (no long pause between them). */
+export type CasePreview = { kind: "session" | "ask"; runId: string; turns: { runId: string; asOf: string; asker: string; question: string; answer: string }[]; suggested?: { from: number; to: number } };
 export type CaseDetail = {
   case: EvalCase & { context?: string; original: EvalCase["original"] & { answer: string }; turns: EvalTurn[] };
   health: Health;

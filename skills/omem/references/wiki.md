@@ -34,7 +34,7 @@
 
 回扫（outcome-reviewer）判完一件、事项收尾（item-follow）关掉一件时，值得留下的只提名，不写正文；写作由 Wiki 的写作角色按批接手。
 
-- `nominate_distill(task | item, kind, conclusion, why?, space?, refs?, wrong?, object?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项）。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径（回扫记了 `queries` 的和整理结果里 `definition` 的会自动提名）。不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）。同一件同一种再提会替换待写的提名。
+- `nominate_distill(task | item, kind, conclusion, why?, space?, refs?, wrong?, object?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项）。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径（回扫记了 `queries` 的和整理结果里 `definition` 的会自动提名）。不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）；`method` 例外，它只把入口和信号写进技能，直接进写作批次。同一件同一种再提会替换待写的提名。
 - **查法**：`refs` 必须写实际执行查询的 `run:<id>`，宿主校验运行存在且当前调用者有权读。`conclusion` 写现象、入口和参数、识别信号，`why` 写弯路。材料不适合写进可跨空间读取的技能时，提名先给本人看。
 - **本人复盘**：用 `nominate_distill(kind="case")` 提名，`task` 和 `item` 都不填。提名记下复盘会话和原问答运行；移出个人空间的提名还要等本人确认。只报提名 id，页面写完后才有路径。
 - 宿主把同一空间、同一类（页面 / 经验 / 数据 / 查法）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，最多 4 页），再由常规的写作和核对写成（排查类先按 `run:` 用 `read_run` 核对实际查询）；查法由 `wiki-writer` 核实后补进已有技能，没有合适的才新建；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉。

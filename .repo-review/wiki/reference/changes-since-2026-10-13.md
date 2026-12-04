@@ -41,6 +41,14 @@ updated: 2026-12-04
 - **read_item**：一件事项有 118 条时间线、28 条流程日志，结果 9.6 万字，Claude Code 拒收（超出单次工具结果上限）。时间线只给最近 40 条，多的给 `earlierEvents: { count, before }`，用 `events_before` 往前翻；流程日志只给最近 15 条（`earlierLog` 是没列出的条数）。`skills/omem/references/items.md`、`flows.md` 同步。
 - 测试：`test/tool-file.test.ts`、`test/read-item-timeline.test.ts`。
 
+## 收题默认只收这件事的几轮；查法提名不再因来自私聊留给本人；复盘知道哪些已收（2026-12-04）
+
+- **来由**：把一段四轮排查收成题时，同一个群两个半小时后问的另一件事也被划进来，默认收出 6 轮。复盘时 Agent 也把后两轮算进去，最后还建议收一道已经收过的题。
+- **默认范围**（`src/evals/turns.ts`）：可选范围仍是 6 小时内的同一段；不传起止时只取选中这轮前后停顿不超过 1 小时的连续几轮。预览列出可选范围的全部轮次，多给 `suggested`（默认的起止）；收题弹窗的第一个选项改叫“这件事 N 轮”，范围外的标“不收”，“选起止”从默认范围开始。复盘对话不传起止时同样只取这几轮。
+- **`collect_eval_case`** 加 `from` / `to`（运行 id），复盘里也能改范围。复盘的上下文多一节“已在评测集里”，列出含这些轮次的题。
+- **查法提名**（`src/wiki/distill.ts`）：去掉“来自个人空间、私聊或有成员读不到的空间就留给本人”的判断，查法直接进写作批次。技能里只写入口、参数和要看的信号，不抄原始输出、凭据或私人标识（`roles/wiki-writer.md` 原有要求）。
+- 测试：`test/evals.test.ts`、`test/conversation-review.test.ts`、`test/distill.test.ts`。
+
 ## 收题和重答时，提问之后改过的 Wiki 页面按当时的版本给（2026-12-04）
 
 - **来由**：把一段四轮的排查收成整段题时，其中一页案例在第 4 轮之后刚并入这次的结论。收题冻结的是现在的版本，只记了一条“提问之后改过”；重答时直接读这页，拿到的也是最新版（带一句“可能包含提问之后的信息”）。两条路都等于把答案给了重答的 Agent。
@@ -53,7 +61,7 @@ updated: 2026-12-04
 - **整段收题**（`src/evals/turns.ts`、`cases.ts`、`run.ts`）：从任一结束的轮次向两边找同段问答（同一会话、本人的、同空间，相邻间隔不超过 6 小时；唤醒、协调、前台回应、被并进别轮的跳过不断开），`scope: session | turn` 和 `from` / `to`；每轮存提问人、原话、原回答全文、反馈、用时，`questionOf` 不再把同事标成“本人”、前文不再截到 1500 字。重答按轮喂原话，每轮后 `eval-judge` 判是否已得出参考结论（`已查到` / `未查到`），到了就停；`eval_results` 加 `turns`、`resolved_at`、`resolution_checked`，汇总有查到率和平均第几轮。收题时带参考答案会判一次原问答第几轮查到（`original.resolvedAt`）。
 - **命令录全**：`command-gate-watch.ts` 比对 `execute` 工具事件和拦截请求，发现绕过记运行状态、同原因每天提醒一次（`command-gate-bypass`），`omem diag` 用 bash、zsh 的 `-lc` 检查解析；新命令 `omem setup shell-gate`（`src/agents/shell-gate.ts`）在 bash 实际读的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾写带标记的一段，只在设了 `OMEM_COMMAND_GATE` 时把垫片放到 PATH 最前，重复运行原地更新，`--check` / `--remove`。命令写出的文件随录像保存（`tape-files.ts`），重答还原到本配置的临时目录。
 - **插件声明重放**（`packages/plugin-sdk/credential.ts` 的 `replay`）：`ignoreOptions` 只用于和录像比对；`live: [{ match, days }]` 让命中 `readOnly` 的命令在提问后若干天内实时重查（`src/evals/live-command.ts`，一次评测内同参数共用结果，不借登录、不用已有审批、不发卡），结果标“实时查询”。具体命令的规则写在私有插件里。
-- **查法提名**（`src/wiki/distill.ts`）：`kind: method`，`refs` 必须带可读的 `run:`；查法单独成批，`wiki-writer` 只在这批拿到 `save_skill`（不能改挂载、录制），补进领域技能的“现象 → 怎么查”表，结果 `skill:<名>`。来自个人空间、私聊或有成员读不到的空间的查法先留给本人看。
+- **查法提名**（`src/wiki/distill.ts`）：`kind: method`，`refs` 必须带可读的 `run:`；查法单独成批，`wiki-writer` 只在这批拿到 `save_skill`（不能改挂载、录制），补进领域技能的“现象 → 怎么查”表，结果 `skill:<名>`。查法不论来自哪个空间或私聊都直接进写作批次：技能里只写入口、参数和要看的信号，不抄原始输出、凭据或私人标识（`roles/wiki-writer.md`）。
 - **按调用写案例**：`read_run` 本人可见编号调用目录（`src/agents/run-calls.ts`：录像在前，录像没看到的事件调用排在后面并标“记录的输出”），`calls_from` 续列、`call` + `call_offset` 读全文，参数名 `run`（旧 `run_id` 仍可用）。规划和写作角色都拿到它；`wiki-writing` 的案例模板改成每步写入口和要看的值，“交给谁”只在写明排除了什么之后写；`_common.md` 和 `memory.md` 的经验写法改成按机制写、放业务空间、不以“交给某某值班”收尾。
 - **复盘这段对话**（`src/agents/conversation-review.ts`）：`POST /api/conversations/:id/review`（只给本人）或飞书 `/复盘` 开一段复盘会话，划段和收题共用 `caseQuestions`；每轮上下文附原问答的调用、被拒、召回、建议的技能和当时已有却没用上的知识（上限约 24000 字，超了给目录）；内置技能 `conversation-review` 写做法；新工具 `collect_eval_case`；复盘会话可用 `nominate_distill`（来源 review，引用 `conv:`）。
 - 测试：`test/evals.test.ts`、`test/command-replay.test.ts`、`test/shell-gate.test.ts`、`test/distill.test.ts`、`test/read-run-steps.test.ts`、`test/conversation-review.test.ts`；`test/prompt-budget.test.ts` 按合并后重量了 assistant、coder、eval-judge、ingest、triager。

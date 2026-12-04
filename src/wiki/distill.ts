@@ -178,15 +178,10 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (!findSpace(app, space)) { note = `没有空间 ${space}，留在原空间`; space = origin; }
   const readable = accessibleSpaces(app, person);
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
-  const privateChat = (chatId: string | null) => !!chatId && !!one(app.db, "select 1 from lark_cursors where chat_id = ? and kind = 'p2p' limit 1", chatId);
-  const privateMethod = input.kind === "method" && (findSpace(app, origin)?.kind === "personal" || privateChat(task?.chat_id ?? null)
-    || [...locations.values()].some((r) => !r.space_id || findSpace(app, r.space_id)?.kind === "personal" || privateChat(r.chat_id))
-    || all<{ id: string }>(app.db, "select id from users where id != ? and disabled_at is null", OWNER).some(({ id }) => {
-      const reads = accessibleSpaces(app, id);
-      return can(app, id, "agents.view") && !!reads && [origin, space, ...[...locations.values()].map((r) => r.space_id!)].some((s) => !reads.includes(s));
-    }));
-  const owner = privateMethod || widens(app, origin, space, task?.chat_id ?? null)
-    || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id));
+  // A method goes into a skill as entry points and signals, never the material itself (roles/wiki-writer.md
+  // 查法写进技能), so where the conversation happened does not hold it back for the owner.
+  const owner = input.kind !== "method" && (widens(app, origin, space, task?.chat_id ?? null)
+    || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id)));
   const existing = task ? existingWrites(app, { runs: citedRuns }) : item ? existingWrites(app, { item: item.id }) : {};
   const corrected = (task?.corrections ?? 0) > 0 || !!input.wrong?.trim();
   const wrong = input.wrong?.trim() || (corrected && task ? all<{ missing: string | null }>(app.db, "select missing from reply_outcomes where task_id = ? and missing is not null", task.id).map((r) => r.missing).join("；") : "") || null;
@@ -194,8 +189,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
   const refs = [...new Set([...(review ? [`conv:${review.id}`] : []), ...explicit, ...citedRuns.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
   const status: NominationStatus = owner ? "owner" : "pending";
-  if (owner) note = [note, privateMethod ? "技能的读者可能超出材料所在空间，或材料来自私聊：查法留给主人看"
-    : `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
+  if (owner) note = [note, `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
   const at = now();
   const same = input.queryId ? one<{ id: string }>(app.db, "select id from distill_nominations where query_id = ?", input.queryId)
     : input.findingId ? one<{ id: string }>(app.db, "select id from distill_nominations where finding_id = ?", input.findingId)
