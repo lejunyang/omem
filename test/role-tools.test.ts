@@ -124,15 +124,14 @@ describe("the roles that hand in findings and profiles", () => {
   });
 });
 
-it("gives writing and scouting runs add_asks while keeping memory review on its verdict path", () => {
+it("gives all five writing and reviewing roles add_asks alongside memory verdicts", () => {
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";
-  for (const role of ["wiki-writer", "distill-scout", "file-scout", "dreamer"] as const) {
-    const prep = prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat: false, kind: role === "dreamer" ? "dream" : role === "wiki-writer" ? "wiki-write" : role } });
+  for (const role of ["wiki-writer", "distill-scout", "file-scout", "dreamer", "memory-reviewer"] as const) {
+    const prep = prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat: false, kind: role === "dreamer" ? "dream" : role === "wiki-writer" ? "wiki-write" : role === "memory-reviewer" ? "memory-review" : role } });
     expect(prep.tools.has("add_asks"), role).toBe(true);
     revokeToolToken(prep.token);
   }
   expect(loadRole("memory-reviewer", app).tools).toContain("review_memories");
-  expect(loadRole("memory-reviewer", app).tools).not.toContain("add_asks");
   app.db.close();
 });
