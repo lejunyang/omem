@@ -930,6 +930,27 @@ ${JSON.stringify({ check, tools })}`);
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }
+      // 标签页方案走真实 ACP + MCP，故意先交未知编号来检验宿主打回。
+      if (process.env.FAKE_MODE === "tab-plan") {
+        if (prompt.includes("[slow]")) {
+          await say("标签页测试运行开始");
+          await new Promise(r => setTimeout(r, 30000));
+          return { stopReason: "end_turn" as const };
+        }
+        const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+        const client = new Client({ name: "fake-tabs", version: "1" });
+        await client.connect(new StdioClientTransport({ command: server.command, args: server.args,
+          env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+        try {
+          const names = (await client.listTools()).tools.map(t => t.name);
+          const bad = { groups: [], stash: [], close: [{ tabId: 99999, reason: "测试未知编号" }] };
+          const first = await client.callTool({ name: "submit_tab_plan", arguments: bad });
+          await say(JSON.stringify({ names, first: first.content, prompt }));
+          const plan = prompt.includes("两次都错") ? bad : { groups: [{ title: "项目 A", tabIds: [1, 2] }], close: [], stash: [] };
+          await client.callTool({ name: "submit_tab_plan", arguments: plan });
+        } finally { await client.close(); }
+        return { stopReason: "end_turn" as const };
+      }
       // FAKE_MODE=first-look (test/first-look.test.ts): the fast first look hands in what the message asks
       // for — “[answered]”, “[owner]”, else escalate; “[slow]” never answers (the budget runs out), “[none]”
       // ends without a hand-in, “[fail]” fails the turn. Any other task (a deep run, a 关注's batch) answers
