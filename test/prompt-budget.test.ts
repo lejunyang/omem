@@ -147,7 +147,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const [kind, mcpChat, mcpBackground, noneChat, noneBackground] = measured[role];
       for (const chat of [true, false]) {
         const scene = { chat, kind: chat && kind !== "front" ? "ask" as const : kind, awareness: chat };
-        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
+        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "tab-organizer" ? { investigationTools: ["submit_tab_plan"] } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
         revokeToolToken(prep.token);
         const mcp = chat ? mcpChat : mcpBackground;
         const none = chat ? noneChat : noneBackground;
