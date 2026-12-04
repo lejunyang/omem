@@ -1,3 +1,4 @@
+import { recordIncident } from "./incidents.ts";
 import { providerDeviceTables } from "../items/provider-schema.ts";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
@@ -355,7 +356,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       if (!opts.dryRun) for (const q of all<{ id: string }>(db, "select q.id from req_nodes q join r.req_nodes x on x.id = q.id where x.updated_at = q.updated_at")) reindexReq(app, q.id);
       if (opts.dryRun) throw new DryRun();
     });
-  } catch (e) { if (!(e instanceof DryRun)) throw e; }
+  } catch (e) { if (!(e instanceof DryRun)) { recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
   finally { db.exec("detach database r"); }
   if (!opts.dryRun) {
     rewriteLibrary(lib, prepared, paths);

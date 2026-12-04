@@ -1,3 +1,4 @@
+import { recordIncident } from "../core/incidents.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";
 import { commandNames, parseCommand } from "../agents/commands.ts";
@@ -483,9 +484,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   const name = extra ? `飞书机器人 ${ref}` : "飞书机器人";
   let droppedAt = 0;
   const ws = new lark.WSClient({ appId, appSecret, domain: lark.Domain.Feishu, loggerLevel: lark.LoggerLevel.warn,
-    onReconnecting: () => { droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
-    onReconnected: () => { console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
-    onError: (e: Error) => console.warn(`[omem] ${name}的长连接出错：${e.message}`) });
+    onReconnecting: () => { recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
+    onReconnected: () => { recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
+    onError: (e: Error) => { recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
   await ws.start({ eventDispatcher: dispatcher });
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
 }

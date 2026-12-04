@@ -294,6 +294,13 @@ new AgentSideConnection(
         return { stopReason: "end_turn" };
       }
       // FAKE_QUOTA=1: Codex with the plan's quota spent (the message as text, then "Internal error" with codexErrorInfo).
+      if (process.env.FAKE_MODE === "telemetry") {
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "THOUGHT_MARKER" } } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "tele-tool", title: "read_file ARGUMENT_MARKER", kind: "read", status: "in_progress", rawInput: { path: "ARGUMENT_MARKER" } } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "tele-tool", status: "completed", rawOutput: "OUTPUT_MARKER" } });
+        await say("TEXT_MARKER");
+        return { stopReason: "end_turn" };
+      }
       // FAKE_MODE=cancelled: ends the turn as cancelled by itself, as an agent does when a restart signals it.
       if (process.env.FAKE_MODE === "cancelled") {
         await say("改了一半");

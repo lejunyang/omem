@@ -1,3 +1,4 @@
+import { telemetryRunEvent } from "../plugins/telemetry-runs.ts";
 import { cancelBrowserRun } from "../remote/browser-bridge.ts";
 import { noteRunEvent } from "./run-trouble.ts";
 import { noteCommandGateEvent } from "./command-gate-watch.ts";
@@ -370,6 +371,7 @@ function flushText(app: App, runId: string, stream?: string) {
 
 /** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
 export function addRunEvent(app: App, runId: string, type: string, data: unknown) {
+  telemetryRunEvent(app, runId, type, data);
   if (type === "text" || type === "thought") {
     const { text, ...tags } = data as { text: string } & Record<string, unknown>;
     delete tags.type;
@@ -695,6 +697,7 @@ function kick(app: App) {
     const handler = handlers.get(next.kind);
     if (!handler) {
       run(app.db, "update runs set status='failed', error=?, finished_at=? where id=?", `没有处理器：${next.kind}`, now(), next.id);
+      app.emit({ type: "run", runId: next.id, status: "failed" });
       continue;
     }
     // Atomic claim: several processes (server, CLI) may share one library.
