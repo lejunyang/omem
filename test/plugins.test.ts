@@ -77,6 +77,18 @@ describe("plugins", () => {
     await setPluginEnabled(app, "english", true);
     expect(readFileSync(skill("english-item-writing"), "utf8")).toContain("材料题");
     expect(readFileSync(skill("english-speaking"), "utf8")).toBe("my speaking guide\n");
+    // The edited copy is remembered by content, so the next reload does not ask git about it again…
+    const kept = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'plugin_skills_kept:english'")!.value);
+    expect(Object.keys(kept())).toContain("english-speaking");
+    await setPluginEnabled(app, "english", false);
+    await setPluginEnabled(app, "english", true);
+    expect(readFileSync(skill("english-speaking"), "utf8")).toBe("my speaking guide\n");
+    // …and a change to either copy asks again: put back as omem wrote it, the copy follows the plugin.
+    writeFileSync(skill("english-speaking"), "old speaking guide\n");
+    await setPluginEnabled(app, "english", false);
+    await setPluginEnabled(app, "english", true);
+    expect(readFileSync(skill("english-speaking"), "utf8")).not.toBe("old speaking guide\n");
+    expect(Object.keys(kept())).not.toContain("english-speaking");
   });
 
   it("a quiz goes to the page without its answers; a submission is graded, recorded and reaches the tutor", async () => {
