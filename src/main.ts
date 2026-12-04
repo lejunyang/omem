@@ -42,6 +42,8 @@ registerScheduleKind("item-sweep", (app) => {
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
   void import("./agents/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => console.warn("[omem] 编码收尾失败：", e.message));
 });
+// What omem itself learned and changed since the last morning (insights/learning-digest.ts).
+registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`)));
 registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => console.warn("[omem] 事项清点失败：", e.message)));
 registerScheduleKind("profile-review", (app) => {
   void import("./agents/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));

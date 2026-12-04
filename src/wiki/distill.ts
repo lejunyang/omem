@@ -352,8 +352,16 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     const key = `${r.space_id}\u0000${groupOf(r.kind)}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
+  // Take turns: the group written longest ago goes first, then the larger. By size alone the data
+  // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
+  const lastRun = (key: string) => {
+    const [space, group] = key.split("\u0000");
+    return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
+  };
   const ready = [...groups].filter(([, rs]) => rs.length >= READY || at - Date.parse(rs[0].created_at) >= WAIT_MS)
-    .sort((a, b) => b[1].length - a[1].length || a[1][0].created_at.localeCompare(b[1][0].created_at));
+    .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
+    .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at))
+    .map(({ key, rs }) => [key, rs] as const);
   if (!ready.length) return null;
   const [key, rs] = ready[0];
   const [space, group] = key.split("\u0000");
