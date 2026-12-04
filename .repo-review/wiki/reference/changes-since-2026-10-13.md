@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## SDK 把插件上报事件转成 OTLP（2026-12-05）
+
+- **做了什么**：新增纯函数 `toOtlp` 与 `OTLP_ATTRIBUTES`，SDK 主入口和 `/server` 都导出。运行结束、工具调用成 span，日志与内容保留 AnyValue，服务采样按字段含义成 gauge 或 delta sum；未知类型成 log。
+- **从哪读**：`packages/plugin-sdk/otlp.ts`；映射与属性表在 `docs/v2/plugins.md` 的“转成 OTLP/HTTP JSON”，用例在 `test/plugin-otlp.test.ts`。
+- **待做前提**：`telemetry-http` 按默认停用要求暂停。当前内置插件默认启用、直接在宿主运行，清单不允许带连字符的 id，settings 没有密钥字段；`sendsTo` 不跟随 url 设置变化。说明见同页“telemetry-http 的实现前提”。
+
 ## 整理标签页复用通用的受限运行参数（2026-12-05）
 
 - **运行**：`src/remote/browser-tabs-plan.ts` 的 `runTabPlan` 用 `investigationTools: ["submit_tab_plan"]` 限定工具。`src/agents/runner.ts` 删除按整理角色名清空工具的分支，通用入口同时按只读处理，禁用浏览器资料目录、桌面工具和完全访问。

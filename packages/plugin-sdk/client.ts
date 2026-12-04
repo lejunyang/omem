@@ -4,6 +4,8 @@
  * the shell (web/src/views/Plugin.vue) by postMessage, and the shell forwards only paths under
  * /api/plugins/<this plugin>/. The shell also sends the theme and the server events of this plugin.
  */
+export { toOtlp, OTLP_ATTRIBUTES } from "./otlp.ts";
+export type * from "./otlp.ts";
 export type OmemEvent =
   | { type: "plugin"; plugin: string; conversationId: string; blockId?: string; settings?: boolean }
   | { type: "run"; runId: string; status: string };
