@@ -20,7 +20,10 @@ function fixture(tabs = [makeTab(1), makeTab(2)], fail = false, permitted = true
       query: vi.fn(async (q: { windowId?: number }) => [...pages.values()].filter(t => q.windowId === undefined || t.windowId === q.windowId)),
       remove: vi.fn(async (id: number) => { events.push('remove:' + id); pages.delete(id); }),
       create: vi.fn(async (props: Record<string, unknown>) => { events.push('create'); const t = makeTab(next++, { ...props, windowId: props.windowId ?? 1 }); pages.set(t.id!, t); return t; }),
-      group: vi.fn(async () => 7), discard: vi.fn(async () => {}) },
+      group: vi.fn(async ({ tabIds }: { tabIds: number[] }) => { for (const id of tabIds) if (!pages.has(id)) throw Error('gone'); return 7; }),
+      // 模拟 Chromium：未提交导航会丢失；休眠会替换 id，旧 id 无法再分组。
+      discard: vi.fn(async (id: number) => { const old = pages.get(id)!; const tab = { ...old, id: next++, discarded: true };
+        if (!old.url) { tab.url = ''; delete tab.pendingUrl; } pages.delete(id); pages.set(tab.id, tab); return tab; }) },
     tabGroups: { get: vi.fn(async () => ({ id: 7, title: '文档', color: 'blue' })), update: vi.fn(async () => {}) },
     windows: { create: vi.fn(async () => ({ id: 3 })) }, alarms: { get: vi.fn(async () => undefined), create: vi.fn(async () => {}), clear: vi.fn(async () => true) } };
   vi.stubGlobal('chrome', api);
@@ -28,7 +31,7 @@ function fixture(tabs = [makeTab(1), makeTab(2)], fail = false, permitted = true
   const store = createTabTidyStore(local, session, {});
   return { api, pages, events, local, session, record, store, apply: (p = plan, s = selection) => applyTabPlan({ plan: p, snapshotAt: now, selection: s }, record, store, session) };
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('应用和恢复', () => {
   it.each(['gone', 'navigated', 'unchecked', 'protected'] as const)('跳过 %s', async why => {
     const f = fixture(); let s = selection;
@@ -70,10 +73,37 @@ describe('应用和恢复', () => {
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
     const absent = fixture(undefined, false, false); expect((await absent.apply(p, s)).warnings).toEqual(['tab_groups_permission_required']); expect(absent.api.tabGroups.update).not.toHaveBeenCalled();
   });
-  it('恢复原顺序、完整地址和分组；超过十项立即休眠其余页', async () => {
+  it('超过十项先等地址提交再休眠，用休眠的新 id 恢复分组', async () => {
+    vi.useFakeTimers();
     const f = fixture(); const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i + '?token=secret', title: '页面', pinned: false, group: { title: '文档', color: 'blue' as const } }));
-    await openStoredTabs(tabs); expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create.mock.calls.map(c => c[0].url)).toEqual(tabs.map(t => t.url));
+    const create = f.api.tabs.create.getMockImplementation()!;
+    f.api.tabs.create.mockImplementation(async props => { const tab = await create(props);
+      if (!props.active) { tab.pendingUrl = tab.url; tab.url = ''; setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 100); } return tab; });
+    const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); await opened;
+    expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create.mock.calls.map(c => c[0].url)).toEqual(tabs.map(t => t.url));
+    const restored = [...f.pages.values()].filter(t => t.id! >= 100);
+    expect(restored.map(t => t.url)).toEqual(tabs.map(t => t.url)); expect(restored.slice(1).every(t => t.discarded)).toBe(true);
+    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id) });
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
+  });
+  it('地址提交超时继续加载，不调用休眠；discard 没返回标签页时沿用原 id', async () => {
+    vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    f.api.tabs.create.mockImplementation(async props => { const tab = await create(props); if (!props.active) { tab.pendingUrl = tab.url; tab.url = ''; } return tab; });
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false }));
+    const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); expect((await opened).opened).toBe(11);
+    expect(f.api.tabs.discard).not.toHaveBeenCalled(); expect([...f.pages.values()].filter(t => t.pendingUrl)).toHaveLength(10);
+    const fallback = fixture(); fallback.api.tabs.discard.mockResolvedValue(undefined as never);
+    await openStoredTabs(tabs.map(t => ({ ...t, group: { title: '文档', color: 'blue' as const } })));
+    expect(fallback.api.tabs.group).toHaveBeenCalledWith({ tabIds: Array.from({ length: 11 }, (_, i) => 100 + i) });
+  });
+  it('撤销超过十页的收起，所有地址和分组保留，成功后才移除收起记录', async () => {
+    const f = fixture(Array.from({ length: 12 }, (_, i) => makeTab(i + 1, { groupId: 7 })));
+    const tabIds = [...f.pages.keys()]; await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds }] }, { tabIds, explicitTabIds: [] });
+    expect((await f.store.stash())[0].tabs).toHaveLength(12);
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(12);
+    expect([...f.pages.values()].filter(t => t.url?.startsWith('https://example.com/') && t.url !== 'https://example.com/100').map(t => t.url))
+      .toEqual(tabIds.map(id => 'https://example.com/' + id));
+    expect(await f.store.stash()).toEqual([]); expect(f.api.tabs.discard).toHaveBeenCalledTimes(11);
   });
   it('组改名、删除单项、打开默认移除，可保留；最近关掉打开和清空', async () => {
     const f = fixture(); await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });

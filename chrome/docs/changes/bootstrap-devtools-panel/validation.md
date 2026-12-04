@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-05 大组恢复先等地址提交
+
+- **Chrome API**：恢复超过十页的收起组和撤销，先等地址提交再 discard，最多等 5 秒；超时继续加载。分组使用 discard 返回的新 id，避免无地址的休眠页和失效的分组 id。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：100 文件、771 项单元通过，类型和构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/标签页端到端.json"`：7 项通过；十二页慢响应恢复和撤销后逐页激活，完整地址保留。均为 0 失败、0 跳过。
+- **边界**：隔离无头 Chromium 复验，日常 Chrome 界面和 Windows 真机未验。完整记录见 `../tab-tidy/validation.md`。
+
 ## 2026-12-05 整理标签页后台
 
 - **后台**：新增 `omem-tabs:` 消息、普通窗口清单、三条本地规则、归档后应用和恢复、每日收起、助手提案。完整地址只在扩展本地和 session 中。所有存储经过 `extension-storage.ts`，Chrome 读回时重排对象键也能正确核对。
