@@ -22,8 +22,13 @@ export async function loadTabAutoState(): Promise<TabAutoState | null> {
 /** 定时收起不弹窗口、不写图标角标；数量只通过消息和存储给侧边栏读。 */
 export function createTabTidyAuto(store: TabTidyStore, run: () => Promise<TabApplyResult | null>) {
   async function configure() {
-    if ((await store.settings()).autoStash) await chrome.alarms.create(TAB_AUTO_ALARM, { periodInMinutes: 1440 });
-    else await chrome.alarms.clear(TAB_AUTO_ALARM);
+    if (!(await store.settings()).autoStash) {
+      await chrome.alarms.clear(TAB_AUTO_ALARM);
+      return;
+    }
+    // 重建同名 alarm 会重新等一天；后台重启和普通设置保存保留已有截止时间。
+    const alarm = await chrome.alarms.get(TAB_AUTO_ALARM);
+    if (alarm?.periodInMinutes !== 1440) await chrome.alarms.create(TAB_AUTO_ALARM, { periodInMinutes: 1440 });
   }
   async function tick() {
     if (!(await store.settings()).autoStash) return;
