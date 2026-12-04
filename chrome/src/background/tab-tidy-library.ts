@@ -47,7 +47,8 @@ export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Prom
     }
   }
   for (const group of grouped.values()) {
-    const id = await chrome.tabs.group({ tabIds: group.ids });
+    // 恢复期间用户切换窗口也不能把已打开的页搬去当前窗口。
+    const id = await chrome.tabs.group({ tabIds: group.ids, createProperties: { windowId: windowId! } });
     await chrome.tabGroups.update(id, { title: group.title, color: group.color });
   }
   if (placeholder !== undefined) await chrome.tabs.remove(placeholder);

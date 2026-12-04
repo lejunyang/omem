@@ -6,9 +6,9 @@ import { waitCondition } from "./wait-condition.ts";
 import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
-const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo"], void> = async (ctx, scenario) => {
+const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
   const { context } = ctx as unknown as { context: BrowserContext };
-  const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") ? 300 : undefined });
+  const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") || scenario === "restore-window" ? 300 : undefined });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
   async function message<T>(value: object): Promise<T> {
@@ -28,15 +28,36 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
     }, fixture.origin);
     await waitCondition(() => fixture.hellos.length > 0);
     await waitCondition(async () => await count() === 3);
-    if (scenario === "large-stash" || scenario === "large-undo") {
+    if (scenario === "windows") {
+      const before = await ext.evaluate(async origin => {
+        const current = (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)); await chrome.tabs.remove(current[2].id!);
+        await chrome.windows.create({ type: "normal", url: [origin + "/page?doc=window-two-a", origin + "/page?doc=window-two-b"], focused: true });
+        return current.slice(0, 2);
+      }, fixture.origin);
+      await waitCondition(async () => await count() === 4);
+      const originals = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
+      assert.equal(new Set(originals.map(t => t.windowId)).size, 2); assert.equal(originals.filter(t => t.windowId === before[0].windowId).length, 2);
+      const rule = await message<{ plan: TabPlan; snapshot: TabSnapshot }>({ type: "omem-tabs:rule", rule: "site" });
+      const result = await apply(rule.plan, rule.snapshot); assert.equal(result.result.grouped, 4); assert.deepEqual(result.result.skipped, []);
+      const after = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
+      assert.equal(after.length, 4);
+      for (const original of originals) {
+        const tab = after.find(t => t.id === original.id)!; assert.equal(tab.windowId, original.windowId); assert.ok(tab.groupId >= 0);
+        assert.equal((await ext.evaluate(id => chrome.tabGroups.get(id), tab.groupId)).windowId, original.windowId);
+        await ext.evaluate(id => chrome.windows.get(id), original.windowId);
+      }
+      assert.equal(new Set(after.map(t => t.groupId)).size, 2);
+    } else if (scenario === "large-stash" || scenario === "large-undo" || scenario === "restore-window") {
       await ext.evaluate(async origin => { const tabs = (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)); await chrome.tabs.remove(tabs.map(t => t.id!)); }, fixture.origin);
       // 无分组和有分组都覆盖；慢响应确保 create 返回时导航仍未提交。
-      for (const grouped of scenario === "large-stash" ? [false, true] : [false]) {
+      for (const grouped of scenario === "large-stash" ? [false, true] : [scenario === "restore-window"]) {
         const urls = Array.from({ length: 12 }, (_, i) => fixture.origin + "/page?doc=restore-" + i);
         await ext.evaluate(async urls => { for (const url of urls) await chrome.tabs.create({ url, active: false }); }, urls);
         await waitCondition(async () => await count() === 12);
         let snapshot = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
         const tabIds = snapshot.tabs.filter(t => t.url.startsWith(fixture.origin)).map(t => t.tabId);
+        const windowId = snapshot.tabs.find(t => t.tabId === tabIds[0])!.windowId;
+        let restoreWindowId = windowId;
         if (grouped) {
           await apply({ close: [], stash: [], groups: [{ title: "大组文档", color: "blue", tabIds }] }, snapshot);
           snapshot = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
@@ -44,23 +65,41 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
         const stashed = await apply({ close: [], groups: [], stash: [{ name: "十二页", tabIds }] }, snapshot);
         assert.equal(stashed.result.stashed, 12); assert.equal(await count(), 0);
         const list = await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" });
-        if (scenario === "large-undo") await message({ type: "omem-tabs:undo" });
+        let otherWindow: number | undefined;
+        if (scenario === "restore-window") {
+          const opening = message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
+          // 从测试进程观察已创建的页，保证切换发生在恢复循环中，而非恢复完成后。
+          let created: chrome.tabs.Tab[] = [];
+          await waitCondition(async () => { created = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => (t.pendingUrl ?? t.url)?.startsWith(origin)), fixture.origin); return created.length >= 2; });
+          // 恢复锁定首个新页的窗口，并不要求回到归档前的窗口。
+          restoreWindowId = created.sort((a, b) => a.id! - b.id!)[0].windowId;
+          // 无头浏览器不可靠地切换已存在窗口的焦点；新建一个有焦点的窗口可稳定复现当前窗口变化。
+          otherWindow = (await ext.evaluate(() => chrome.windows.create({ type: "normal", url: "about:blank", focused: true }))).id!;
+          assert.notEqual(otherWindow, restoreWindowId);
+          assert.equal((await ext.evaluate(() => chrome.windows.getLastFocused())).id, otherWindow);
+          await opening;
+        } else if (scenario === "large-undo") await message({ type: "omem-tabs:undo" });
         else await message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
         const restored = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
         assert.equal(restored.length, 12); assert.deepEqual(restored.map(t => t.url).sort(), [...urls].sort());
+        assert.ok(restored.every(t => t.windowId === restoreWindowId));
         assert.equal(restored.filter(t => t.discarded).length, 11);
         if (grouped) {
           assert.ok(restored.every(t => t.groupId === restored[0].groupId));
           assert.equal((await ext.evaluate(id => chrome.tabGroups.get(id), restored[0].groupId)).title, "大组文档");
+          assert.equal((await ext.evaluate(id => chrome.tabGroups.get(id), restored[0].groupId)).windowId, restoreWindowId);
         }
-        // 逐页唤醒后仍回到完整原地址，不能只核对 create 的入参或数量。
-        for (const tab of restored) {
-          await ext.evaluate(id => chrome.tabs.update(id, { active: true }), tab.id!);
-          await waitCondition(async () => (await ext.evaluate(id => chrome.tabs.get(id), tab.id!)).status === "complete");
-          assert.equal((await ext.evaluate(id => chrome.tabs.get(id), tab.id!)).url, tab.url);
+        // 大组恢复用例逐页验证唤醒；窗口切换用例保留另一个窗口的焦点，只核对地址、分组和归属。
+        if (scenario !== "restore-window") {
+          for (const tab of restored) {
+            await ext.evaluate(id => chrome.tabs.update(id, { active: true }), tab.id!);
+            await waitCondition(async () => (await ext.evaluate(id => chrome.tabs.get(id), tab.id!)).status === "complete");
+            assert.equal((await ext.evaluate(id => chrome.tabs.get(id), tab.id!)).url, tab.url);
+          }
         }
         assert.deepEqual((await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash, []);
         await ext.evaluate(ids => chrome.tabs.remove(ids), restored.map(t => t.id!));
+        if (otherWindow !== undefined) await ext.evaluate(id => chrome.windows.remove(id), otherWindow);
       }
     } else if (scenario === "alarm") {
       const name = "omem.tabs.auto-stash";
