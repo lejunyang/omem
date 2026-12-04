@@ -567,11 +567,57 @@ const ticketDir = join(home, "plugins", "ticketsync");
 mkdirSync(ticketDir, { recursive: true });
 writeFileSync(join(ticketDir, "plugin.yaml"), ["id: ticketsync", "name: 示例工单同步", "description: 把示例工单系统里分给你的工单同步成事项。", "icon: inbox", "permissions: { write: true }"].join("\n"));
 writeFileSync(join(ticketDir, "server.mjs"), "export default function register() {}\n");
+// 插件上报 (docs/v2/plugin-telemetry.md): a fictional monitoring plugin that declares runs, tools and errors
+// up to the content level, members' runs included; its card shows the grant and the last 24 hours' counts.
+const meterDir = join(home, "plugins", "opsmeter");
+mkdirSync(meterDir, { recursive: true });
+writeFileSync(join(meterDir, "plugin.yaml"), ["id: opsmeter", "name: 示例运行监控", "description: 把运行、工具调用和错误发到团队的示例监控平台。", "icon: activity",
+  "permissions:", "  telemetry:", "    events: [run, tool, usage, error, health, content]", "    level: content", "    content: [session, tool-io]", "    members: true",
+  "    sendsTo: [https://metrics.example.com/v1/ingest]"].join("\n"));
+writeFileSync(join(meterDir, "server.mjs"), `export default function register(api) {
+  api.telemetry({ id: "export", events: ["run.*", "tool.*", "error.*"], batch: { maxItems: 50, maxWaitMs: 500 }, async handle(ctx, events) {
+    if (events.some((e) => e.data && e.data.name === "demo-refused")) throw new Error("示例监控平台暂时不可用");
+  } });
+}
+`);
 await loadPlugins(app);
 await trustPlugin(app, "stagekit", "isolated");
 await trustPlugin(app, "helperkit", "isolated");
 await trustPlugin(app, "acmeauth", "inprocess");
 await trustPlugin(app, "eventhub", "inprocess");
+await trustPlugin(app, "opsmeter", "inprocess");
+{
+  // The owner allowed the overview level for service events and two spaces, members included; a few
+  // batches went out and one was refused (so the card shows failed and dropped counts).
+  const { telemetryGrant } = await import("../src/plugins/telemetry-schema.ts");
+  const { emitTelemetry, flushTelemetry } = await import("../src/plugins/telemetry.ts");
+  app.config.plugins.telemetry.opsmeter = telemetryGrant.parse({ enabled: true, service: true, spaces: ["shop", "refund"], level: "meta", members: true });
+  const call = (name: string) => emitTelemetry(app, "tool.called", { spaceId: "shop", fields: { metrics: { name, kind: name, status: "completed", ms: 120, success: true } } });
+  for (let n = 0; n < 46; n++) call(["read", "search", "edit"][n % 3]);
+  await flushTelemetry(app);
+  for (let n = 0; n < 4; n++) call("demo-refused");
+  await flushTelemetry(app);
+}
+// 最近的错误 (src/core/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
+{
+  const { recordIncident } = await import("../src/core/incidents.ts");
+  const seeds: [import("../src/core/incidents.ts").IncidentInput, number, number][] = [
+    [{ area: "backend", code: "quota-exhausted", severity: "warn", message: "示例 AI 后端额度用完，12 月 8 日恢复；排队的运行换到了别的后端" }, 3, 25],
+    [{ area: "run", code: "failed", severity: "error", message: "运行失败：测试没有通过（refund.test.js 第 3 条断言）", runId: r.id, spaceId: "shop" }, 1, 70],
+    [{ area: "channel", code: "ws-disconnected", severity: "warn", message: "示例聊天渠道的长连接断开，30 秒后重连成功" }, 6, 190],
+    [{ area: "plugin", code: "delivery-paused", severity: "error", message: "插件“示例工单同步”连续 6 次处理失败，这个事项的事件先暂停投递" }, 1, 400],
+    [{ area: "scheduler", code: "job-failed", severity: "error", message: "定时任务“每晚整理记忆”失败：数据库正忙，下次照常运行" }, 2, 900],
+    [{ area: "sync", code: "backup-failed", severity: "warn", message: "备份到设备“家里的电脑”失败：设备不在线" }, 4, 1500],
+    [{ area: "search", code: "stage-timeout", severity: "info", message: "检索的向量阶段超过 3 秒，这次只用了关键词结果" }, 9, 2100],
+    [{ area: "host", code: "unhandled-rejection", severity: "fatal", message: "未处理的异常：读取示例配置时连接被重置" }, 1, 2600],
+  ];
+  for (const [input, times, minutesAgo] of seeds) {
+    let last: { id: string } | undefined;
+    for (let n = 0; n < times; n++) last = recordIncident(app, input);
+    const at = Date.now() - minutesAgo * 60_000;
+    if (last) run(app.db, "update incidents set first_at=?, last_at=? where id=?", new Date(at - (times - 1) * 7 * 60_000).toISOString(), new Date(at).toISOString(), last.id);
+  }
+}
 {
   const secret = createHookSecret(app, "eventhub", "updates");
   checkHookSecret(app, "eventhub", "updates", secret);
