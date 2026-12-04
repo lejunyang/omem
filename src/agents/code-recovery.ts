@@ -17,8 +17,8 @@ export type CodingRecovery = {
   onSession: (attempt: CodingAttempt) => void;
   /**
    * The owner's setting for a spent quota is `switch` (agents.autoAdvance.codeOnQuota): once no backend of
-   * the coder's tier is left because quotas ran out, the round moves on to the other usable models, the
-   * strongest tier first, instead of stopping.
+   * the coder's tier is left because quotas ran out or the queues are full, the round moves on to the other
+   * usable models, the strongest tier first, instead of stopping.
    */
   quotaSwitch?: boolean;
 };
@@ -45,10 +45,13 @@ export type QuotaWait = { since: string; tries: number; until: string };
 
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const modelKey = (model?: string) => model?.trim().toLowerCase();
+/** A model's name as backends spell it differently ("GPT 6.1 Sol", "gpt-6.1-sol"). */
+const modelName = (model?: string) => model?.trim().toLowerCase().replace(/[\s_-]+/g, "");
 const atLeastEffort = (candidate?: string, required?: string) => candidate === required || !required ||
   (!!candidate && efforts.includes(required) && efforts.indexOf(candidate) >= efforts.indexOf(required));
 
-const sameModel = (left: AgentProfile, right: AgentProfile) => left.id === right.id && modelKey(left.model) === modelKey(right.model);
+/** The same model: on the same backend, or by name on another one (traex and codex both serving gpt-6.2-sol). */
+const sameModel = (left: AgentProfile, right: AgentProfile) => left.id === right.id ? modelKey(left.model) === modelKey(right.model) : !!modelName(left.model) && modelName(left.model) === modelName(right.model);
 /** The highest tier (index into `tiers`, cheapest first) a profile is configured in at its effort; -1: in none. */
 export const codingTierRank = (profile: AgentProfile, tiers: AgentProfile[][]) =>
   tiers.findLastIndex(tier => tier.some(member => sameModel(profile, member) && atLeastEffort(profile.effort, member.effort)));

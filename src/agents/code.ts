@@ -795,7 +795,7 @@ ${input.task}
       ctx.output({ quotaWait: null });
       (await import("./code-stops.ts")).noteCodeResumed(app, run, owner);
     };
-    /** A weaker model took the round over for a spent quota (runner.ts `quotaSwitch`): said once per model. */
+    /** A weaker model took the round over for a spent quota or a full queue (runner.ts `quotaSwitch`): said once per model. */
     const switchedTo = new Set<string>();
     const onCoderEvent = (e: import("./types.ts").AgentEvent) => {
       ctx.event(e.type, { ...e, phase: "coder" });
@@ -804,7 +804,8 @@ ${input.task}
       const to = e.type === "status" && e.failover?.belowFloor ? String(e.failover.to ?? "") : "";
       if (to && !switchedTo.has(to)) {
         switchedTo.add(to);
-        void import("./code-stops.ts").then((m) => m.noteCodeSwitched(app, run, owner, to)).catch((error) => console.warn(`[omem] 换模型接着编码的记录没写上：${(error as Error).message}`));
+        const cause = e.type === "status" && e.failover?.belowFloor === "busy" ? "busy" : "quota";
+        void import("./code-stops.ts").then((m) => m.noteCodeSwitched(app, run, owner, to, cause)).catch((error) => console.warn(`[omem] 换模型接着编码的记录没写上：${(error as Error).message}`));
       }
     };
     const attempt = codingAttemptOf(run) ?? (retried ? codingAttemptOf(retried) : undefined);

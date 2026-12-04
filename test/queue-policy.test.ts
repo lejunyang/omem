@@ -200,12 +200,13 @@ describe("provider queue policy", () => {
     const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
     const queued = { ...fake("queued"), model: "m2", effort: "high" };
     const spare = { ...fake(shared ? "queued" : "spare", false), model: "m3", effort: "high" };
-    const cheap = { ...fake("cheap", false), effort: "high" };
+    // Its own model: the same model name on another backend counts as that model (code-recovery.ts).
+    const cheap = { ...fake("cheap", false), model: "m4", effort: "high" };
     const shallow = { ...fake("shallow", false), effort: "low" };
     const denied = { ...fake("denied", false), effort: "high" };
     for (const p of [queued, spare, cheap, shallow, denied]) {
       p.env.FAKE_TRAE = "1";
-      p.env.FAKE_MODEL_EFFORTS = JSON.stringify({ m1: ["low", "high"], m2: ["low", "high"], m3: ["low", "high"] });
+      p.env.FAKE_MODEL_EFFORTS = JSON.stringify({ m1: ["low", "high"], m2: ["low", "high"], m3: ["low", "high"], m4: ["low", "high"] });
     }
     const log = resolve(app.home, "queue-prompts.jsonl");
     queued.env.FAKE_PROMPT_LOG = log;

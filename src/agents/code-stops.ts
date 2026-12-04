@@ -73,7 +73,7 @@ export function quotaPlan(app: App, run: Run, error: unknown, at = Date.now()): 
 
 type Stopped = { rootId: string; runId: string; title: string; round: string; until?: string; to?: string; resumed?: boolean };
 type Group = { id: string; at: string; works: Stopped[] };
-type Kind = "quota" | "busy" | "down" | "quota:wait" | "quota:switched";
+type Kind = "quota" | "busy" | "down" | "quota:wait" | "quota:switched" | "busy:switched";
 
 const stamp = (app: App, iso: string) => localStamp(iso, app.config.timezone, { short: true });
 const groupKey = (userId: string, kind: Kind) => `code-stop:${userId}:${kind}`;
@@ -82,7 +82,7 @@ const saveGroup = (app: App, key: string, group: Group) => exec(app.db, "insert 
 
 /** `noTier`: said of a round a weaker model took over, where only the coder's own tier had nothing left. */
 function why(app: App, cause: Exclude<StopCause, "other">, noTier = false): string {
-  if (cause === "busy") return "AI 后端排队太久没排上，也没有别的不低于原档位的后端可换（不会降档去用更弱的模型）。";
+  if (cause === "busy") return app.config.agents.autoAdvance.codeOnQuota === "switch" ? "AI 后端排队太久没排上，别的可用模型也都没接上。" : "AI 后端排队太久没排上，也没有别的不低于原档位的后端可换（按设置不换更弱的模型）。";
   if (cause === "down") return "AI 后端中途断了，重试和换后端都没接上。";
   const names = spentNow(app).map((e) => `${"model" in e && e.model ? `${e.account} 的 ${e.model}` : e.source}（${stamp(app, e.until)} 恢复）`);
   return `${names.length ? names.join("、") : "AI 后端"}的额度用完了，${!noTier && app.config.agents.autoAdvance.codeOnQuota === "switch" ? "也没有别的可用的模型可换" : "没有别的不低于原档位的后端可换"}。`;
@@ -179,17 +179,18 @@ export function noteCodeResumed(app: App, run: Run, userId: string) {
 }
 
 /**
- * The spent quota left no backend of the coder's tier and a weaker model took the round over inside the
- * run (the owner's setting `switch`): a trace on the web, since the owner did not pick that model.
+ * A spent quota or a full queue left no backend of the coder's tier and a weaker model took the round over
+ * inside the run (the owner's setting `switch`): a trace on the web, since the owner did not pick that model.
  */
-export function noteCodeSwitched(app: App, run: Run, userId: string, to: string) {
+export function noteCodeSwitched(app: App, run: Run, userId: string, to: string, cause: "quota" | "busy" = "quota") {
   const me: Stopped = { rootId: workRootOf(app, run.id), runId: run.id, title: workTitle(app, run.id) || run.title, round: roundText(run), to };
-  tell(app, userId, "quota:switched", me, (works) => ({
-    title: works.length > 1 ? `AI 额度用完，${works.length} 个交办换了模型接着做` : `AI 额度用完，已换成 ${to} 接着做：${me.title}`,
+  const head = cause === "busy" ? "AI 后端排不上" : "AI 额度用完";
+  tell(app, userId, cause === "busy" ? "busy:switched" : "quota:switched", me, (works) => ({
+    title: works.length > 1 ? `${head}，${works.length} 个交办换了模型接着做` : `${head}，已换成 ${to} 接着做：${me.title}`,
     body: [
-      why(app, "quota", true),
+      cause === "busy" ? "原来的 AI 后端排队太久，同档位的后端也没排上。" : why(app, "quota", true),
       works.length > 1 ? `按设置换了别的模型接着这一轮做，进度都留着：\n${listed(app, works, (w) => [w.round, `换成 ${w.to}`].filter(Boolean).join("，"))}` : `按设置换成 ${to} 接着${me.round || "这一轮"}做，进度都留着。`,
-      "换上的模型可能比原来的弱，评审照常把关。不想自动换，在 设置 → 助手 → 推进工作 里把“编码时 AI 额度用完”改成“等额度恢复”。",
+      "换上的模型可能比原来的弱，评审照常把关。不想自动换，在 设置 → 助手 → 推进工作 里把“编码时 AI 额度用完或排不上”改成“等额度恢复”。",
     ].join("\n\n"),
   }), { urgency: "silent" });
 }

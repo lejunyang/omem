@@ -662,7 +662,8 @@ export const configSchema = z.object({
        * `codeOnQuota`: a coding round whose AI ran out of quota with no backend of its tier left to move to
        * (agents/code-stops.ts): `stop` fails the round and waits for the owner; `wait` puts the round back
        * in the queue until the quota resets and goes on by itself; `switch` first moves to the other usable
-       * models, weaker ones included (strongest first), and waits like `wait` when there is none.
+       * models, weaker ones included (strongest first), and waits like `wait` when there is none. `switch`
+       * does the same when the queues of the coder's tier are full (a full queue has no reset to wait for).
        */
       workBoard: z.object({ concurrency: z.number().int().min(1).max(6).default(3), deadlineMinutes: z.number().int().positive().default(30) }).default({ concurrency: 3, deadlineMinutes: 30 }),
       autoAdvance: z.object({ turns: z.number().int().min(0).max(50).default(6), codeRounds: z.number().int().min(1).max(20).default(3), codeRoundsMax: z.number().int().min(1).max(50).default(12), taskLoop: z.boolean().default(true), parallelCoders: z.number().int().min(0).max(8).default(3), preCheck: z.boolean().default(true), codeOnQuota: z.enum(["stop", "wait", "switch"]).default("switch") }).default({ turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" }),
