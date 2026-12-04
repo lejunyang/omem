@@ -107,6 +107,41 @@ describe('应用和恢复', () => {
     expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id), createProperties: { windowId: 1 } });
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
   });
+  it.each(['完整网址', '省略协议的网址', '空标题', '加载完成'] as const)('地址提交后继续等标题（%s）再休眠', async kind => {
+    vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false }));
+    f.api.tabs.create.mockImplementation(async props => {
+      const tab = await create(props);
+      if (!props.active) {
+        tab.pendingUrl = tab.url; tab.url = ''; tab.status = 'loading';
+        tab.title = kind === '空标题' ? '' : kind === '省略协议的网址' ? String(props.url).replace(/^https?:\/\//, '') : String(props.url);
+        setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 100);
+        setTimeout(() => { if (kind === '加载完成') tab.status = 'complete'; else tab.title = '项目 A 文档'; }, 250);
+      }
+      return tab;
+    });
+    const opened = openStoredTabs(tabs);
+    await vi.advanceTimersByTimeAsync(100); expect(f.api.tabs.discard).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync(); expect((await opened).opened).toBe(11);
+    const restored = [...f.pages.values()].filter(t => t.discarded);
+    expect(restored).toHaveLength(10);
+    expect(restored.every(t => kind === '加载完成' ? t.status === 'complete' : t.title === '项目 A 文档')).toBe(true);
+  });
+  it('地址和标题共用五秒期限，标题超时但地址已提交仍休眠', async () => {
+    vi.useFakeTimers(); const startedAt = Date.now(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false }));
+    f.api.tabs.create.mockImplementation(async props => {
+      const tab = await create(props);
+      if (props.url === tabs[1].url) {
+        tab.pendingUrl = tab.url; tab.url = ''; tab.title = String(props.url); tab.status = 'loading';
+        setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 4500);
+      }
+      return tab;
+    });
+    const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); await opened;
+    expect(Date.now() - startedAt).toBe(5000); expect(f.api.tabs.discard).toHaveBeenCalledTimes(10);
+    expect([...f.pages.values()].find(t => t.discarded && t.url === tabs[1].url)).toMatchObject({ title: tabs[1].url });
+  });
   it('地址提交超时继续加载，不调用休眠；discard 没返回标签页时沿用原 id', async () => {
     vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
     f.api.tabs.create.mockImplementation(async props => { const tab = await create(props); if (!props.active) { tab.pendingUrl = tab.url; tab.url = ''; } return tab; });

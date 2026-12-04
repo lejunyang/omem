@@ -6,9 +6,11 @@ import { waitCondition } from "./wait-condition.ts";
 import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
-const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
+const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
   const { context } = ctx as unknown as { context: BrowserContext };
-  const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") || scenario === "restore-window" ? 300 : undefined });
+  const lateTitle = scenario.startsWith("late-title-");
+  const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") || scenario === "restore-window" ? 300 : undefined,
+    pageTitleDelayMs: lateTitle ? 150 : undefined });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
   async function message<T>(value: object): Promise<T> {
@@ -47,13 +49,15 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
         await ext.evaluate(id => chrome.windows.get(id), original.windowId);
       }
       assert.equal(new Set(after.map(t => t.groupId)).size, 2);
-    } else if (scenario === "large-stash" || scenario === "large-undo" || scenario === "restore-window") {
+    } else if (scenario === "large-stash" || scenario === "large-undo" || lateTitle || scenario === "restore-window") {
       await ext.evaluate(async origin => { const tabs = (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)); await chrome.tabs.remove(tabs.map(t => t.id!)); }, fixture.origin);
       // 无分组和有分组都覆盖；慢响应确保 create 返回时导航仍未提交。
-      for (const grouped of scenario === "large-stash" ? [false, true] : [scenario === "restore-window"]) {
+      for (const grouped of scenario === "large-stash" || scenario === "late-title-stash" ? [false, true] : [scenario === "restore-window"]) {
         const urls = Array.from({ length: 12 }, (_, i) => fixture.origin + "/page?doc=restore-" + i);
         await ext.evaluate(async urls => { for (const url of urls) await chrome.tabs.create({ url, active: false }); }, urls);
         await waitCondition(async () => await count() === 12);
+        if (lateTitle) await waitCondition(async () => (await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin))
+          .every(t => t.title === "项目 A 操作页"));
         let snapshot = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
         const tabIds = snapshot.tabs.filter(t => t.url.startsWith(fixture.origin)).map(t => t.tabId);
         const windowId = snapshot.tabs.find(t => t.tabId === tabIds[0])!.windowId;
@@ -78,7 +82,7 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
           assert.notEqual(otherWindow, restoreWindowId);
           assert.equal((await ext.evaluate(() => chrome.windows.getLastFocused())).id, otherWindow);
           await opening;
-        } else if (scenario === "large-undo") await message({ type: "omem-tabs:undo" });
+        } else if (scenario === "large-undo" || scenario === "late-title-undo") await message({ type: "omem-tabs:undo" });
         else await message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
         const restored = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
         assert.equal(restored.length, 12); assert.deepEqual(restored.map(t => t.url).sort(), [...urls].sort());
@@ -90,7 +94,19 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
           assert.equal((await ext.evaluate(id => chrome.tabGroups.get(id), restored[0].groupId)).windowId, restoreWindowId);
         }
         // 大组恢复用例逐页验证唤醒；窗口切换用例保留另一个窗口的焦点，只核对地址、分组和归属。
-        if (scenario !== "restore-window") {
+        if (lateTitle) {
+          assert.ok(restored.filter(t => t.discarded).every(t => t.title === "项目 A 操作页"), JSON.stringify(restored.map(t => ({ url: t.url, title: t.title }))));
+          assert.deepEqual((await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash, []);
+          // 不激活休眠页就再次收起，确认写入的是页面标题，而非浏览器的临时网址标题。
+          const current = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
+          const again = await apply({ close: [], groups: [], stash: [{ name: "再次收起", tabIds: restored.map(t => t.id!) }] }, current);
+          assert.equal(again.result.stashed, 12);
+          const saved = (await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash[0];
+          assert.ok(saved.tabs.every(t => t.title === "项目 A 操作页"));
+          assert.deepEqual(saved.tabs.map(t => t.url).sort(), [...urls].sort());
+          if (grouped) assert.ok(saved.tabs.every(t => t.group?.title === "大组文档" && t.group.color === "blue"));
+          await message({ type: "omem-tabs:stash:remove", id: saved.id });
+        } else if (scenario !== "restore-window") {
           for (const tab of restored) {
             await ext.evaluate(id => chrome.tabs.update(id, { active: true }), tab.id!);
             await waitCondition(async () => (await ext.evaluate(id => chrome.tabs.get(id), tab.id!)).status === "complete");
@@ -98,7 +114,7 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
           }
         }
         assert.deepEqual((await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash, []);
-        await ext.evaluate(ids => chrome.tabs.remove(ids), restored.map(t => t.id!));
+        if (!lateTitle) await ext.evaluate(ids => chrome.tabs.remove(ids), restored.map(t => t.id!));
         if (otherWindow !== undefined) await ext.evaluate(id => chrome.windows.remove(id), otherWindow);
       }
     } else if (scenario === "alarm") {
