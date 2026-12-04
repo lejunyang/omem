@@ -167,16 +167,26 @@ export function scheduleOutcomeReview(app: App, at = Date.now(), finishing = "")
   if (one(app.db, "select 1 from runs where kind = 'outcome-review' and status in ('queued','running') and id != ? limit 1", finishing)) return [];
   if (sweepJob(app) && !jobGoing(app, at)) run(app.db, "delete from kv where key = ?", JOB_KEY);
   const job = sweepJob(app);
-  const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
-  if (today >= Math.max(cfg.review.max, job?.perDay ?? 0)) return [];
-  const picks = nextBatch(app, pendingAnswers(app, at), cfg.review.batch);
-  if (!picks.length) {
-    run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
-    // Nothing waits to be swept: tasks swept before nominating existed are read for nominations, newest
-    // first, a few runs a day, under the same judge (wiki/distill.ts). Quietly skipped when it cannot run.
+  // Tasks swept before a kind of nomination existed are read for nominations (wiki/distill.ts), a few
+  // runs a day under the same judge; quietly skipped when it cannot run.
+  const backfill = () => {
     if (sweepJudge(app).blocked) return [];
     const back = backfillRun(app, at);
     return back ? [back] : [];
+  };
+  const today = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ?", dayStart(app, at))?.n ?? 0;
+  if (today >= Math.max(cfg.review.max, job?.perDay ?? 0)) return backfill();
+  const picks = nextBatch(app, pendingAnswers(app, at), cfg.review.batch);
+  if (!picks.length) {
+    run(app.db, "delete from kv where key = ?", BLOCKED_KEY);
+    return backfill();
+  }
+  // New answers arrive every day, so the sweep would always have something waiting and the backfill
+  // would never start: after a sweep run, the backfill takes a turn while its daily share lasts.
+  const last = one<{ nominate: string | null }>(app.db, "select json_extract(input, '$.nominate') nominate from runs where kind = 'outcome-review' order by created_at desc, rowid desc limit 1");
+  if (last && last.nominate === null) {
+    const back = backfill();
+    if (back.length) return back;
   }
   const judge = sweepJudge(app);
   if (judge.blocked) { judgeBlocked(app, judge, pendingAnswers(app, at).length, at); return []; }

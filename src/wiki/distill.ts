@@ -148,6 +148,9 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (conclusion.length < 4) throw new HttpError(400, "conclusion 写一句结论");
   const task = input.taskId ? one<{ id: string; chat_id: string | null; title: string; type_id: string | null; topics: string; corrections: number; asker: string | null }>(app.db, "select id, chat_id, title, type_id, topics, corrections, asker from reply_tasks where id = ?", input.taskId) : null;
   if (input.taskId && !task) throw new HttpError(404, `没有件 ${input.taskId}`);
+  // A task read again by the backfill (after a new kind such as 查法 was added) only adds kinds it never had.
+  if (task && input.origin === "backfill" && one(app.db, "select 1 from distill_nominations where task_id = ? and kind = ? and coalesce(run_id, '') != ? limit 1", task.id, input.kind, input.runId ?? ""))
+    throw new HttpError(409, `件 ${task.id} 以前已经提名过「${KIND_LABELS[input.kind]}」，这次只补以前没有的类别`);
   const item = input.itemId ? one<{ id: string; space_id: string; user_id: string | null }>(app.db, "select id, space_id, user_id from items where id = ?", input.itemId) : null;
   if (input.itemId && !item) throw new HttpError(404, `没有事项 ${input.itemId}`);
   const review = input.origin === "review" ? reviewOrigin(app, input.runId) : null;
@@ -690,11 +693,13 @@ export function backfillTask(app: App, ids: string[]) {
     const answers = all<{ run_id: string; label: string | null; revised_label: string | null; missing: string | null }>(app.db,
       "select run_id, label, revised_label, missing from reply_outcomes indexed by reply_outcomes_task where task_id = ? order by at", id);
     const queries = one<{ n: number }>(app.db, "select count(*) n from data_queries where task_id = ?", id)?.n ?? 0;
+    const had = all<{ kind: NominationKind }>(app.db, "select distinct kind from distill_nominations where task_id = ?", id).map((r) => KIND_LABELS[r.kind]);
     const ex = existingWrites(app, { runs: answers.map((a) => a.run_id) });
     return [
       `### 件 ${t.id}「${t.title}」`,
       `${t.asker_name || "有人"}问的，${localStamp(t.first_at, tz, { short: true })}–${localStamp(t.last_at, tz, { short: true })}；类型 ${type ?? "（没定）"}；主题 ${json<string[]>(t.topics, []).join("、") || "（没写）"}；结论 ${t.outcome}${t.note ? `：${t.note}` : ""}${t.corrections ? `；被纠正 ${t.corrections} 次` : ""}${queries ? `；已有 ${queries} 条查数记录（会自动进口径整理）` : ""}`,
       `回答：${answers.map((a) => `${a.run_id}（${a.revised_label ?? a.label ?? "没判"}${a.missing ? `：缺 ${a.missing}` : ""}）`).join("、")}`,
+      had.length ? `以前已提名过：${had.join("、")}（这几类不用再提，只看别的，比如查法）` : "",
       ex.memories?.length ? `当时写过的记忆：${ex.memories.map((m) => `mem:${m}`).join(" ")}` : "",
       ex.pages?.length ? `当时写过的页面：${ex.pages.join("、")}` : "",
       ex.files?.length ? `当时写过的工作文件：${ex.files.map((f) => `src:${f}`).join(" ")}` : "",
