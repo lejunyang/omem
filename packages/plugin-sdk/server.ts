@@ -1,3 +1,7 @@
+export { toOtlp, OTLP_ATTRIBUTES } from "./otlp.ts";
+export type * from "./otlp.ts";
+export type { TelemetryEventV1, TelemetryLevel, TelemetryType, TelemetryPattern, TelemetryContent, TelemetryContext, TelemetrySubscription } from "./telemetry.ts";
+import type { TelemetrySubscription } from "./telemetry.ts";
 import type { ZodType } from "zod";
 export type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
 import type { PluginConnection } from "./objects.ts";
@@ -152,6 +156,7 @@ export type StageGate = {
     signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string; evidence?: FlowEvidence[] }>;
 };
 export type ProcessApi = {
+  telemetry(def: TelemetrySubscription): void;
   stageGate(def: StageGate): void;
   stageRunner(def: StageRunner): void;
   flowSignal(def: FlowSignal): void;

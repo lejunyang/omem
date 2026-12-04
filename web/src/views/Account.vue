@@ -16,6 +16,7 @@ import { fmtTime, state, toast } from "../store";
 import { confirmDialog } from "../lib/dialog";
 import { capAnywhere } from "../lib/caps";
 import Icon from "../components/Icon.vue";
+import { LEVEL_HINT, LEVEL_NAME, contents } from "../lib/telemetry";
 
 /**
  * One's own account (src/auth): who I am, the providers I can log in with (binding another one),
@@ -41,6 +42,8 @@ const acc = ref<Account | null>(null);
 type Member = { id: string; name: string; spaceRole: string };
 const managed = computed(() => (state.me && state.me.role !== "owner" ? state.spaces.filter((s) => s.kind !== "personal" && (state.me!.manages ?? []).includes(s.id)) : []));
 const members = ref<Record<string, Member[]>>({});
+/** Plugins that receive a member's runs (GET /api/me `telemetry`); the owner grants these in 设置 → 插件, so it is not repeated for them. */
+const telemetry = computed(() => (state.me && state.me.role !== "owner" ? state.me.telemetry ?? [] : []));
 const spaceRoles = ref<{ id: string; name: string }[]>([]);
 const addForm = ref<Record<string, { user: string; role: string }>>({});
 async function loadManaged() {
@@ -455,6 +458,19 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
       <RunAsConsents />
 
+      <!-- 插件上报 (docs/v2/plugin-telemetry.md): which plugins the owner lets receive this member's runs. -->
+      <template v-if="telemetry.length">
+        <h2 class="section-title">这些插件会收到你的运行数据</h2>
+        <div class="card pad stack tight">
+          <div v-for="t in telemetry" :key="t.name" class="row wrap tele-row">
+            <strong>{{ t.name }}</strong>
+            <span class="badge" :class="{ warn: t.level === 'content' }">{{ LEVEL_NAME[t.level] }}</span>
+            <span class="muted small">{{ t.level === "content" ? `含会话内容：${contents(t.content)}` : LEVEL_HINT[t.level] }}</span>
+          </div>
+          <span class="muted small">{{ state.me?.ownerName ?? "主人" }}打开了这些插件的上报，你在 omem 里的运行（用时、模型、错误{{ telemetry.some((t) => t.level !== "metrics") ? "、标题" : "" }}）会交给它们发到外部系统。有疑问找{{ state.me?.ownerName ?? "主人" }}。</span>
+        </div>
+      </template>
+
       <h2 class="section-title">登录的设备</h2>
       <div v-if="!acc.sessions.length" class="card pad muted small">{{ acc.via === "local" ? "你在运行 omem 的这台机器上，不用登录。" : "没有登录的设备。" }}</div>
       <div v-else class="list">
@@ -590,6 +606,10 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tele-row {
+  gap: 4px 10px;
+  align-items: baseline;
 }
 .prov-sum {
   align-self: flex-start;

@@ -11,7 +11,7 @@
     "./charts": { "types": "./dist/charts.d.ts", "default": "./dist/charts.js" },
     "./service": "./service.mjs"
   },
-  "files": ["dist", "service.mjs", "README.md"],
+  "files": ["dist", "otlp.ts", "telemetry.ts", "service.mjs", "README.md"],
   "scripts": {
     "build": "vite build && tsc -p tsconfig.json"
   },
