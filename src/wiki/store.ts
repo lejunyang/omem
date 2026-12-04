@@ -7,6 +7,7 @@ import { canonicalSourceId } from "../sources/duplicates.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory, git } from "../core/git.ts";
 import { getSpace, spaceDir } from "../core/spaces.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
+import { cleanAsks } from "../search/asks.ts";
 import { indexText } from "../search/tokenize.ts";
 
 export type PageMeta = {
@@ -16,6 +17,8 @@ export type PageMeta = {
   kind?: string;
   order?: number;
   tags?: string[];
+  /** Questions a reader might ask; independent of former paths in aliases. */
+  asks?: string[];
   updated?: string;
   /** Paths the page used to have (set when it is moved), so old links still open it. */
   aliases?: string[];
@@ -56,6 +59,7 @@ export function parsePage(raw: string): { meta: PageMeta; body: string } {
     meta = { title: "未命名" };
   }
   if (!meta.title) meta.title = /^#\s+(.+)$/m.exec(raw.slice(m[0].length))?.[1] ?? "未命名";
+  if (meta.asks !== undefined) meta.asks = cleanAsks(meta.asks, meta.title, 8);
   return { meta, body: raw.slice(m[0].length).replace(/^\n+/, "") };
 }
 
@@ -109,8 +113,8 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
     const was = new Map(keep ? all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [r.source_id, r.hash]) : []);
     run(
       app.db,
-      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at) values(?,?,?,?,?,?,?,?,?)
-       on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at`,
+      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks) values(?,?,?,?,?,?,?,?,?,?)
+       on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at, asks=excluded.asks`,
       id,
       spaceId,
       slug,
@@ -120,11 +124,12 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
       body,
       hash,
       mtime,
+      JSON.stringify(meta.asks ?? []),
     );
     const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
     if (r) run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
     const rowid = r?.rowid ?? Number(run(app.db, "insert into page_rowids(page_id) values(?)", id).lastInsertRowid);
-    run(app.db, "insert into pages_fts(rowid,title,body) values(?,?,?)", rowid, indexText(`${meta.title} ${meta.summary ?? ""} ${slug}`), indexText(body));
+    run(app.db, "insert into pages_fts(rowid,title,body) values(?,?,?)", rowid, indexText(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), indexText(body));
     run(app.db, "delete from page_links where from_id = ?", id);
     for (const to of extractLinks(body)) run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, linkTarget(app, spaceId, to));
     run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
@@ -157,7 +162,7 @@ export function writePage(
   spaceId: string,
   slugInput: string,
   input: { meta: PageMeta; body: string },
-  opts: { actor?: string; message?: string; commit?: boolean; /** The run that wrote it, for the nightly audit (quality/audit.ts). */ runId?: string | null } = {},
+  opts: { actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; /** The run that wrote it, for the nightly audit (quality/audit.ts). */ runId?: string | null } = {},
 ): Page {
   const slug = checkSlug(slugInput);
   // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
@@ -166,9 +171,10 @@ export function writePage(
   mkdirSync(dirname(file), { recursive: true });
   // A rewrite keeps the paths the page used to have (move_page records them): links and memories
   // that point at an old path keep opening it. Writers only send title, summary and kind.
-  const before = existsSync(file) ? aliasesOf(parsePage(readFileSync(file, "utf8")).meta) : [];
-  const aliases = [...new Set([...before, ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-  const meta = { ...input.meta, ...(aliases.length ? { aliases } : {}), updated: now().slice(0, 10) };
+  const before = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta : { title: input.meta.title };
+  const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
+  const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
+  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
   indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now());
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);

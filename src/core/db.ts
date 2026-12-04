@@ -3024,6 +3024,10 @@ export const migrations: readonly string[] = [
    create index distill_leads_open on distill_leads(space_id, created_at) where outcome is null;`,
   // A check run that failed (the AI broke off) does not count as having said nothing about its leads.
   `alter table distill_leads add column failures integer not null default 0;`,
+  // Questions stay in page frontmatter; this column is its searchable cache. Rebuild in bounded batches after startup.
+  `alter table pages add column asks text not null default '[]';
+   alter table memories add column asks text not null default '[]';
+   insert into kv(key,value) values('asks_fts_cursor','');`,
 ];
 
 export type Db = DatabaseSync;
