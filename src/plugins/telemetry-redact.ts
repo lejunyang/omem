@@ -9,7 +9,7 @@ import { REDACTED, sensitiveKey } from "../remote/redact.ts";
 export function telemetryRedactor(app: App) {
   const values = new Set<string>();
   const add = (value: unknown) => {
-    if (typeof value === "string" && value.length >= 8) {
+    if (typeof value === "string" && value.length > 0) {
       values.add(value);
       try { const parsed = JSON.parse(value); if (parsed && typeof parsed === "object") add(parsed); } catch { /* plain secret */ }
     } else if (value && typeof value === "object") Object.values(value).forEach(add);
@@ -45,14 +45,18 @@ export function telemetryRedactor(app: App) {
     return value.replace(/([\w-]+)(["']?\s*[:=]\s*)(["']?)([^\s,"';&}\n]+)/g,
       (whole, key: string, sep: string, quote: string, val: string) => sensitiveKey(key) ? key + sep + quote + REDACTED : whole);
   };
-  const clean = (value: unknown, meta = false): unknown => {
-    if (typeof value === "string") return meta ? troubleSignature(text(value)) : text(value);
-    if (Array.isArray(value)) return value.map(v => clean(v, meta));
+  const clean = (value: unknown, meta = false, metrics = false): unknown => {
+    if (typeof value === "string") return meta ? troubleSignature(text(value)).replace(/~[\\/][^\s"'`]+/g, "~") : text(value);
+    if (Array.isArray(value)) return value.map(v => clean(v, meta, metrics));
     if (!value || typeof value !== "object") return value;
+    // A tool reading a credential file must not export its opaque output either.
+    const record = value as Record<string, unknown>;
+    const credentialRead = [record.input, record.title, record.path, record.file].some(v => v !== undefined &&
+      /(?:^|[\\/\s"'])?(?:\.env(?:[.\s"']|$)|(?:auth|credentials?|secrets?|tokens?)(?:[._-][\w-]+)?\.(?:json|ya?ml|toml|ini)|id_(?:rsa|ed25519)|[^\s"']+\.pem)(?:$|[\s"'])/i.test(typeof v === "string" ? v : JSON.stringify(v)));
     const result: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
       // Token counters and stable error codes are classifications, not credentials.
-      result[key] = sensitiveKey(key) && key !== "code" && typeof v !== "number" ? REDACTED : clean(v, meta && /error|message/i.test(key));
+      result[key] = credentialRead && /^(output|result|stdout|content|text)$/.test(key) ? REDACTED : sensitiveKey(key) && !(metrics && (key === "code" || typeof v === "number")) ? REDACTED : clean(v, meta && /error|message/i.test(key), metrics);
     }
     return result;
   };

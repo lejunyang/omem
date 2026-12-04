@@ -115,7 +115,7 @@ export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact
       actor: { kind: fact.actorKind ?? (!fact.userId ? "system" : fact.userId === OWNER ? "owner" : "member"), ...(fact.userId ? { id: fact.userId } : {}) } };
     for (const { key, entry, grant } of targets) {
       const level = grant!.level;
-      const fields: TelemetryFields = { metrics: clean(fact.fields.metrics) as Record<string, unknown>,
+      const fields: TelemetryFields = { metrics: clean(fact.fields.metrics, false, true) as Record<string, unknown>,
         ...(level !== "metrics" ? { meta: clean(fact.fields.meta ?? {}, true) as Record<string, unknown> } : {}),
         ...(level === "content" && contentCategory[type] ? { content: clean(fact.fields.content ?? {}) as Record<string, unknown> } : {}) };
       const packet: TelemetryPacket = { telemetry: { ...envelope, id: `${id}:${key}`, level }, fields, userId: fact.userId ?? null };
@@ -176,7 +176,9 @@ export async function flushTelemetry(app: App, entry?: TelemetryEntry) {
   if (!events.length) { schedule(entry, state); return; }
   const pendingDropped = state.dropped, pendingSince = state.since;
   if (state.dropped) {
-    events.unshift({ ...events[0], id: newId("te"), type: "telemetry.dropped", at: now(), trace: undefined, entity: undefined,
+    const first = events[0];
+    if (entry.batch.maxItems === 1) { state.queue.unshift(...packets); events.length = 0; }
+    events.unshift({ ...first, id: newId("te"), type: "telemetry.dropped", at: now(), trace: undefined, entity: undefined,
       data: { count: state.dropped, since: state.since } });
     state.dropped = 0; state.since = "";
   }

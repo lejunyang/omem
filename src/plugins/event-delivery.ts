@@ -20,6 +20,7 @@ export async function deliverPluginEvents(app: App) {
   if (!subscriptions.size && !telemetrySubscriptions.size) return;
   for (const [key, entry] of [...subscriptions, ...telemetrySubscriptions]) {
     const telemetry = telemetrySubscriptions.get(key);
+    if (telemetry && app.config.plugins.disabled.includes(entry.plugin)) continue;
     if (telemetry && telemetryBusy(app, telemetry)) continue;
     const rows = all<{ seq: number; body: string; attempts: number; user_id: string }>(app.db, `select d.seq,e.body,e.user_id,d.attempts from plugin_deliveries d
       join plugin_events e on e.seq=d.seq where d.subscriber=? and d.state='pending' and d.due<=? and e.at>=?
