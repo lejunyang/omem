@@ -125,9 +125,10 @@ function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?
   const conv = ensureConversation(app, { spaceId: "personal" });
   const q = addMessage(app, conv, "user", question);
   const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
-  addMessage(app, conv, "assistant", answer, r.id);
+  const reply = addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   run(app.db, "update messages set created_at = ? where id = ?", t, q);
+  run(app.db, "update messages set created_at = ? where id = ?", new Date(Date.parse(t) + 60_000).toISOString(), reply);
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ?, ai = ? where id = ?", t, t, at(-(opts.minutesAgo ?? 60) + 1), JSON.stringify({ answer }), JSON.stringify(opts.ai ?? { profile: "fake", model: "m1", effort: "medium" }), r.id);
   return { runId: r.id, conv, asOf: t };
 }

@@ -206,7 +206,7 @@ function larkScope(t: Thread, userId: string): { chats: string[] | null; draft?:
 }
 
 export function threadActor(app: App, t: Thread): { actor: Actor; label: string } {
-  if (t.settings.spec) {
+  if (!t.settings.conversationReview && t.settings.spec) {
     const spec = findAgentSpec(app, t.settings.spec);
     if (spec && spec.status === "active") return { actor: { spec }, label: spec.name };
   }
@@ -488,10 +488,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const situationReply = situation && getContext(app, situation.contextId)?.knobs.reply;
   // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
-  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
-    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : [])];
-  // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
   const guestSenderId = guestSender(messages);
+  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
+    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []),
+    ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
+  // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
   const guestTurn = guestSenderId !== undefined;
   // Whose agent session this turn continues (person-sessions.ts): never another person's. A colleague
   // is told apart by their Feishu id; several unidentified askers get no session to come back to.
@@ -655,6 +656,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const known = chatId && groupReader ? peopleChatsContext(app, { chats: [chatId], people: speakersOfChat(app, chatId, { limit: 5 }) }, groupReader,
     { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : "";
   const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(known ? [known] : [])];
+  const review = ownerTurn && t.settings.conversationReview && !promptOverride
+    ? (await import("./conversation-review.ts")).conversationReviewContext(app, t.settings.conversationReview, userId, toolContextForToken(app, prep.token)?.spaces ?? null) : "";
   const continuing = canResume || !!liveFor(threadId, person);
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
@@ -749,7 +752,7 @@ ${WAKE_NOTE}`
       ? `宿主已将会话的 AI 设为 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如果本条消息只是要求切换，直接告知结果。如果还交代了任务，接着完成。\n\n`
       : "";
     const between = !fresh && since ? `${since}\n\n---\n\n` : "";
-    return { prompt: `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`, contextChars: context.length };
+    return { prompt: `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`, contextChars: context.length };
   };
   if (tooLong) emit({ type: "status", text: `${who === "本人" ? "" : who + "在"}本会话已进行 ${mine?.turns ?? 0} 轮，换用新的 Agent 会话（带摘要）` });
 

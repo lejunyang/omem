@@ -38,6 +38,10 @@ const providesSchema = z.object({
     loginEnv: loginEnvSchema.optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
     readOnly: z.array(match).max(256).optional(),
+    replay: z.object({
+      ignoreOptions: z.array(z.string().regex(/^--?[\w][\w-]*$/).max(100)).max(128).optional(),
+      live: z.array(z.object({ match, days: z.number().positive().finite() }).strict()).max(128).optional(),
+    }).strict().optional(),
     readOnlyCall: z.custom<NonNullable<CredentialCommand["readOnlyCall"]>>(v => typeof v === "function").optional(),
     resource: z.array(z.object({ match, key: z.string().min(1).max(1024) }).strict()).max(64).optional(),
     outcome: z.custom<NonNullable<CredentialCommand["outcome"]>>(v => typeof v === "function").optional(),

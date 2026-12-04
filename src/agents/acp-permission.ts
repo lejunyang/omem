@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import type { App } from "../core/app.ts";
 import { credentialCommand } from "./credential-outcome.ts";
 import { gateOperation } from "./command-gate.ts";
+import { sawCommandGate } from "./command-gate-watch.ts";
 import { auditOperation, decide, digest, operationWho, type Operation } from "./operation-policy.ts";
 import { under } from "./own-sandbox.ts";
 import { toolContextForToken, type ToolContext } from "./tools.ts";
@@ -78,11 +79,19 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
       const who = operationWho(ctx);
       for (const raw of ops) {
         const op = raw.kind === "command" ? { ...raw, executable: basename(raw.executable) } : raw;
+        const wrapper = opts.guardedDir && op.kind === "command" ? resolve(opts.guardedDir, op.executable) : undefined;
+        if (ctx.view?.tape && wrapper && raw.kind === "command" && existsSync(wrapper)) {
+          // The evaluation gate alone decides replay/live; an ACP request must neither open a card nor authorize a direct executable.
+          if (raw.executable === basename(raw.executable) || resolve(raw.cwd!, raw.executable) === wrapper) continue;
+          allowed = false;
+          message = "评测重答的受管命令只能通过 omem 的命令垫片调用。";
+          sawCommandGate(opts.app, ctx.runId, raw.executable);
+          break;
+        }
         const { rule, action } = decide(opts.app, op, who);
         if (action === "log") auditOperation(opts.app, op, who, rule, action, allowed ? "允许" : "拒绝");
         const judged = !rule && op.kind === "command" && op.argv && credentialCommand(op.executable, op.argv)?.command.judge;
         if (action === "deny" || ((judged || action === "approve") && allowed)) {
-          const wrapper = opts.guardedDir && op.kind === "command" ? resolve(opts.guardedDir, op.executable) : undefined;
           const throughWrapper = wrapper && raw.kind === "command" && existsSync(wrapper)
             && (raw.executable === basename(raw.executable) || resolve(raw.cwd!, raw.executable) === wrapper)
             && options.some(option => option.kind === "allow_once");
@@ -92,6 +101,7 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
           if (gate.decision !== "allow") {
             allowed = false;
             message = gate.message;
+            if (op.kind === "command") sawCommandGate(opts.app, ctx.runId, op.executable);
             break;
           }
         }

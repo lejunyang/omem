@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { json, now } from "../core/util.ts";
+import type { TapeFile } from "./tape-files.ts";
 
 /**
  * The recording of what a question-answering run called (docs/v2/evals.md “工具录像”): every omem
@@ -20,6 +21,8 @@ import { json, now } from "../core/util.ts";
  */
 export type TapeEntry = {
   at: string;
+  /** The original turn (1-based) in a session case. */
+  turn?: number;
   t: "tool" | "command";
   /** The tool's name, or the command's (without its directory). */
   name: string;
@@ -28,6 +31,8 @@ export type TapeEntry = {
   /** What the tool returned, or what the command printed on stdout. */
   text: string;
   stderr?: string;
+  /** Files named in argv and created or changed during the command. */
+  files?: TapeFile[];
   /** A command's exit code. */
   code?: number;
   isError?: boolean;
@@ -78,7 +83,9 @@ function append(app: App, runId: string, entry: TapeEntry) {
     if (size === undefined) size = existsSync(file) ? statSync(file).size : 0;
     let e = entry;
     // Over the run's budget: the call is still listed, its result is not kept.
-    if (size > RUN_MAX && (e.text || e.stderr)) e = { ...e, cut: e.cut ?? e.text.length, text: "", ...(e.stderr ? { stderr: "" } : {}) };
+    if (size >= RUN_MAX && (e.text || e.stderr || e.files?.length)) {
+      e = { ...e, cut: e.cut ?? Math.max(1, e.text.length), text: "", stderr: undefined, files: undefined };
+    }
     const line = JSON.stringify(e) + "\n";
     if (!size) {
       mkdirSync(join(app.runsDir, runId), { recursive: true });
@@ -108,11 +115,12 @@ export function recordTool(app: App, runId: string, name: string, args: unknown,
 }
 
 /** A command that went through the command gate, as its wrapper reports it when it ends. */
-export function recordCommand(app: App, runId: string, c: { command: string; args: string[]; code: number; stdout: string; stderr: string; cut?: boolean; ms?: number }) {
+export function recordCommand(app: App, runId: string, c: { command: string; args: string[]; code: number; stdout: string; stderr: string; files?: TapeFile[]; cut?: boolean; ms?: number }) {
   const out = head(c.stdout, ENTRY_MAX);
   append(app, runId, {
     at: now(), t: "command", name: basename(c.command), args: c.args, text: out.text, code: c.code,
     ...(c.stderr ? { stderr: c.stderr.slice(0, ENTRY_MAX) } : {}),
+    ...(c.files?.length ? { files: c.files } : {}),
     // The wrapper keeps the beginning of a very long output; its exact length is not known then.
     ...(out.cut ? { cut: out.cut } : c.cut ? { cut: c.stdout.length + 1 } : {}),
     ...(c.ms !== undefined ? { ms: c.ms } : {}),
@@ -279,7 +287,8 @@ export const toolKey = (name: string, args: unknown) => `${name} ${JSON.stringif
  * reads as that option's value in both recordings, so the same line always gives the same key; two
  * lines that differ only in where such an operand stands may not match, and then count as a miss.
  */
-export function commandKey(name: string, args: string[]): string {
+export function commandKey(name: string, args: string[], ignoreOptions: readonly string[] = []): string {
+  const ignore = new Set(ignoreOptions);
   const words = args.map((a) => String(a).trim().replace(/\s+/g, " ")).filter(Boolean);
   const operands: string[] = [];
   const options: [string, string][] = [];
@@ -294,45 +303,59 @@ export function commandKey(name: string, args: string[]): string {
       operands.push(w);
       continue;
     }
-    const eq = w.startsWith("--") ? w.indexOf("=") : -1;
-    if (eq > 2) options.push([w.slice(0, eq), w.slice(eq + 1)]);
-    else if (i + 1 < words.length && !isOption(words[i + 1]) && words[i + 1] !== "--") options.push([w, words[++i]]);
-    else options.push([w, ""]);
+    const eq = w.indexOf("=");
+    const flag = eq > 1 ? w.slice(0, eq) : w;
+    if (eq > (w.startsWith("--") ? 2 : 1) && (w.startsWith("--") || ignore.has(flag))) {
+      if (!ignore.has(flag)) options.push([flag, w.slice(eq + 1)]);
+    } else {
+      const value = i + 1 < words.length && !isOption(words[i + 1]) && words[i + 1] !== "--" ? words[++i] : "";
+      if (!ignore.has(w)) options.push([w, value]);
+    }
   }
   options.sort((a, b) => (a[0] + "\0" + a[1] < b[0] + "\0" + b[1] ? -1 : 1));
   return JSON.stringify([basename(name), operands, options]);
 }
 
 export type TapeMiss = { t: "tool" | "command"; name: string; args: unknown; at: string };
+export type TapeCommandResult = { stdout: string; stderr: string; code: number; files?: TapeFile[] };
+export type TapeLiveCall = { name: string; args: string[]; at: string; code: number };
 export const NO_DATA = "当时没有这份数据";
 
 /**
  * A case's recording as an evaluation arm is answered from it: the same tool with the same arguments
- * (toolKey / commandKey) gets what was returned then; anything else is a miss — said so to the model,
- * noted for the result, and never looked up now. A call recorded several times is answered in the
+ * (toolKey / commandKey) gets what was returned then. The caller can first try a plugin-approved
+ * live query for an unmatched command before reporting a miss. A call recorded several times is answered in the
  * order it was made, the last answer repeating.
  */
 export class TapeReplay {
+  private readonly ignore: (name: string, args: string[]) => readonly string[];
   private readonly answers = new Map<string, { list: TapeEntry[]; next: number }>();
   readonly misses: TapeMiss[] = [];
+  readonly live: TapeLiveCall[] = [];
   hits = 0;
 
-  constructor(entries: TapeEntry[]) {
+  constructor(entries: TapeEntry[], ignore: (name: string, args: string[]) => readonly string[] = () => []) {
+    this.ignore = ignore;
     for (const e of entries) {
       if (!replayable(e)) continue;
-      const key = e.t === "tool" ? toolKey(e.name, e.args) : commandKey(e.name, Array.isArray(e.args) ? (e.args as string[]) : []);
+      const key = e.t === "tool" ? toolKey(e.name, e.args) : this.commandKey(e.name, Array.isArray(e.args) ? (e.args as string[]) : []);
       const slot = this.answers.get("" + e.t + ":" + key) ?? { list: [], next: 0 };
       slot.list.push(e);
       this.answers.set("" + e.t + ":" + key, slot);
     }
   }
 
-  private take(t: "tool" | "command", key: string, name: string, args: unknown): TapeEntry | null {
+  private commandKey(name: string, args: string[]) {
+    return commandKey(name, args, this.ignore(name, args));
+  }
+
+  private miss(t: "tool" | "command", name: string, args: unknown) {
+    if (this.misses.length < 200) this.misses.push({ t, name, args, at: now() });
+  }
+
+  private take(t: "tool" | "command", key: string): TapeEntry | null {
     const slot = this.answers.get(t + ":" + key);
-    if (!slot) {
-      if (this.misses.length < 200) this.misses.push({ t, name, args, at: now() });
-      return null;
-    }
+    if (!slot) return null;
     this.hits++;
     const e = slot.list[Math.min(slot.next, slot.list.length - 1)];
     slot.next++;
@@ -340,15 +363,26 @@ export class TapeReplay {
   }
 
   tool(name: string, args: unknown): { text: string; isError: boolean } {
-    const e = this.take("tool", toolKey(name, args), name, args);
-    if (!e) return { text: `${NO_DATA}：原来那次回答没有用这组参数调用过 ${name}，这次重答不会现查。按手头已有的材料回答，缺了什么就如实说明。`, isError: true };
+    const e = this.take("tool", toolKey(name, args));
+    if (!e) {
+      this.miss("tool", name, args);
+      return { text: `${NO_DATA}：原来那次回答没有用这组参数调用过 ${name}，这次重答不会现查。按手头已有的材料回答，缺了什么就如实说明。`, isError: true };
+    }
     return { text: e.text + (e.cut ? `\n（当时的返回共 ${e.cut} 字，录像只留了前 ${e.text.length} 字）` : ""), isError: !!e.isError };
   }
 
-  command(name: string, args: string[]): { stdout: string; stderr: string; code: number } {
-    const e = this.take("command", commandKey(name, args), basename(name), args);
-    if (!e) return { stdout: "", stderr: `[omem] ${NO_DATA}：原来那次回答没有这样执行过 ${basename(name)}，这次重答不会真的执行。按手头已有的材料回答，缺了什么就如实说明。\n`, code: 1 };
-    return { stdout: e.text, stderr: (e.stderr ?? "") + (e.cut ? `[omem] 当时的输出更长，录像只留了前 ${e.text.length} 字。\n` : ""), code: e.code ?? 0 };
+  recordedCommand(name: string, args: string[]): TapeCommandResult | null {
+    const e = this.take("command", this.commandKey(name, args));
+    return e && { stdout: e.text, stderr: (e.stderr ?? "") + (e.cut ? `[omem] 当时的输出更长，录像只留了前 ${e.text.length} 字。\n` : ""), code: e.code ?? 0, ...(e.files?.length ? { files: e.files } : {}) };
+  }
+
+  missedCommand(name: string, args: string[]): TapeCommandResult {
+    this.miss("command", basename(name), args);
+    return { stdout: "", stderr: `[omem] ${NO_DATA}：原来那次回答没有这样执行过 ${basename(name)}，这次重答不会真的执行。按手头已有的材料回答，缺了什么就如实说明。\n`, code: 1 };
+  }
+
+  command(name: string, args: string[]): TapeCommandResult {
+    return this.recordedCommand(name, args) ?? this.missedCommand(name, args);
   }
 }
 

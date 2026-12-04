@@ -275,7 +275,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "command-gate-bypass";
 type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
@@ -381,7 +381,7 @@ const LINK = "#/insights?tab=omem&health=1";
  * stays bad, the hourly verdict updates the same one; `goodFor` fine verdicts in a row close it with a
  * last update saying so. Never to members.
  */
-export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, opts: { update?: boolean } = {}) {
+export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, opts: { update?: boolean; repeatDaily?: boolean } = {}) {
   const open = loadAlerts(app);
   const before = JSON.stringify(open);
   for (const v of verdicts) {
@@ -389,13 +389,13 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
     const base: NotifyInput = { title: v.title, body: v.body, link: LINK, plain: true };
     try {
       if (v.bad) {
-        if (!cur) {
-          const n = notify(app, { ...base, tone: "warning" });
+        if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== dayKey(app, Date.now())) {
+          const n = notify(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
           open[v.kind] = { id: n.id, since: n.at, good: 0, last: v.body };
         } else {
           cur.good = 0;
           // The hourly judgement words the newer state; the minute checks only keep it open.
-          if (opts.update !== false && cur.last !== v.body) {
+          if (!opts.repeatDaily && opts.update !== false && cur.last !== v.body) {
             const n = notify(app, { ...base, body: `${v.body}\n（${localStamp(cur.since, app.config.timezone, { short: true })} 开始提醒，还没好）`, replaces: cur.id, tone: "warning", urgency: "silent" });
             open[v.kind] = { ...cur, id: n.id, last: v.body };
           }
@@ -496,7 +496,7 @@ export function healthLines(app: App, now = Date.now()): string[] {
   const open = loadAlerts(app);
   const titles = Object.values(open).map((a) => one<{ title: string }>(app.db, "select title from notifications where id = ?", a!.id)?.title).filter(Boolean) as string[];
   const [prev, cur] = healthSeries(app, { hours: 2, now });
-  if (!prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）"];
+  if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）"];
   const h = { stalls: prev.stalls + cur.stalls, stallMs: prev.stallMs + cur.stallMs, slow: prev.slow + cur.slow, searches: prev.searches + cur.searches };
   const top = stallSources(app, 2, now)[0];
   return [

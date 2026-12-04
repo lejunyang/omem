@@ -8,7 +8,7 @@ import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { runReadableSpaces } from "../auth/permissions.ts";
 import { DECISION_SCENES } from "../core/decision-scenes.ts";
 import { HttpError, json, localStamp, truncate } from "../core/util.ts";
-import { distillStats } from "../wiki/distill.ts";
+import { distillStats, KIND_LABELS } from "../wiki/distill.ts";
 import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../agents/reply-outcomes.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import type { Breakdown, Metric, RecordRef, Section, Report } from "./types.ts";
@@ -533,36 +533,35 @@ export function knowledgeSection(c: Ctx): Section {
 }
 /**
  * What the sweep and settled items nominated to keep, and what came of it (wiki/distill.ts): written as a
- * page, an experience or a data definition, merged into what was there, turned down, left for the owner;
+ * page, an experience, a skill or a data definition, merged into what was there, turned down, left for the owner;
  * earlier writes sent back after a correction and whether the review changed them; how often what was
  * written was used afterwards; how far the backfill of earlier tasks got.
  */
 export function distillSection(c: Ctx): Section {
-  const s = section("distill", "留下了什么", "回扫和事项收尾提名的值得留下的事，由 Wiki 的写作角色核实后写成页面、经验或口径条目，或者否掉；写成的之后有没有被用上。");
+  const s = section("distill", "留下了什么", "回扫和事项收尾提名的值得留下的事，由 Wiki 的写作角色核实后写成页面、经验、查法技能或口径条目，或者否掉；写成的之后有没有被用上。");
   const specific = c.f.by || c.f.bot || c.f.scene || c.f.profile || c.f.model || c.f.chat;
   if (c.viewer !== OWNER || specific) { s.empty = "提名不按人、场景、模型记，这些筛选下不显示。"; return s; }
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
-  const KIND = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径" } as Record<string, string>;
   const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看" } as Record<string, string>;
-  const ref = (n: { id: string; kind: string; status: string; conclusion: string; created_at: string; result: string; task_id: string | null; batch_run: string | null; write_run: string | null }) => {
+  const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
-    const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
-    return { id: n.id, at: n.created_at, label: `${KIND[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status} · ${truncate(n.conclusion, 60)}`, link };
+    const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
+    return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status} · ${truncate(n.conclusion, 60)}`, link };
   };
   if (st.rows.length) {
     s.metrics.push(metric(c, "distill:nominated", "提名", st.rows.length, st.rows.map(ref)));
-    for (const [kind, label] of [["case", "写成案例"], ["knowledge", "写成知识页"], ["experience", "写成经验"], ["data", "写成口径条目"]] as const) {
+    for (const [kind, label] of [["case", "写成案例"], ["knowledge", "写成知识页"], ["experience", "写成经验"], ["data", "写成口径条目"], ["method", "写成查法技能"]] as const) {
       const xs = st.rows.filter((n) => n.kind === kind && n.status === "written");
-      s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND[kind], col: "已写" }));
+      s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND_LABELS[kind], col: "已写" }));
     }
     for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
     }
     const used = st.used.filter((u) => u.uses > 0);
-    s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。"));
+    s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
     s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), st.used.map((u) => ({ ...ref(u.n), value: u.uses }))));
     const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending"].includes(m.key));
     s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });

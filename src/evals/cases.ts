@@ -1,15 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../core/util.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
 import { sourceText } from "../sources/store.ts";
 import { gatePaths } from "../agents/command-gate.ts";
-import { questionOf, signalOf, SIGNAL_LABEL, type Question } from "../agents/replay.ts";
+import { questionOf, signalOf, SIGNAL_LABEL, type RunRow } from "../agents/replay.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../agents/replay-view.ts";
 import { toolList } from "../agents/tools.ts";
 import { readPage } from "../wiki/store.ts";
+import { answerMessageIds, caseQuestions, originalTurn, resolveCaseRun, type CaseRange, type EvalTurn, type Original } from "./turns.ts";
 import { FrozenPack, type FrozenMemory, type FrozenPage, type FrozenSource } from "./frozen.ts";
 import { parseTape, readTape, replayable, sweepTapes, tapeFromEvents, unreplayable, type TapeEntry } from "./tape.ts";
 
@@ -54,7 +55,8 @@ export type EvalCase = {
   baseRunId: string | null;
   replayId: string | null;
   evolutionId: string | null;
-  original: { answer: string; ai?: { profile: string; model?: string; effort?: string } | null; said?: string; emoji?: string[]; ms?: number };
+  original: Original;
+  turns: EvalTurn[];
   reference: string;
   referenceFrom: string | null;
   rubric: RubricPoint[];
@@ -72,14 +74,14 @@ export type EvalCase = {
 
 type Row = {
   id: string; kind: string; status: string; user_id: string; space_id: string; title: string; question: string; context: string; as_of: string;
-  base_run_id: string | null; replay_id: string | null; evolution_id: string | null; original: string; reference: string; reference_from: string | null;
+  base_run_id: string | null; replay_id: string | null; evolution_id: string | null; original: string; turns: string; reference: string; reference_from: string | null;
   rubric: string; tags: string; added_by: string; signal: string | null; complete: number; missing: string; materials: string; drift_streak: number; pinned: number;
   created_at: string; updated_at: string;
 };
 const EMPTY: Materials = { tape: "none", calls: { live: 0, outside: 0, commands: 0, writes: 0, lost: 0 }, sources: 0, memories: 0, pages: 0, gold: { sources: [], memories: [], pages: [] } };
 const toCase = (r: Row): EvalCase => ({
   id: r.id, kind: r.kind, status: r.status as EvalCase["status"], userId: r.user_id, spaceId: r.space_id, title: r.title, question: r.question, context: r.context, asOf: r.as_of,
-  baseRunId: r.base_run_id, replayId: r.replay_id, evolutionId: r.evolution_id, original: json<EvalCase["original"]>(r.original, { answer: "" }), reference: r.reference, referenceFrom: r.reference_from,
+  baseRunId: r.base_run_id, replayId: r.replay_id, evolutionId: r.evolution_id, original: json<EvalCase["original"]>(r.original, { answer: "" }), reference: r.reference, referenceFrom: r.reference_from, turns: json<EvalTurn[]>(r.turns, []),
   rubric: json<RubricPoint[]>(r.rubric, []), tags: json<string[]>(r.tags, []), addedBy: r.added_by === "assistant" ? "assistant" : "owner", signal: r.signal, complete: !!r.complete,
   missing: json<string[]>(r.missing, []), materials: { ...EMPTY, ...json<Partial<Materials>>(r.materials, {}) }, driftStreak: r.drift_streak, pinned: !!r.pinned, createdAt: r.created_at, updatedAt: r.updated_at,
 });
@@ -142,25 +144,39 @@ function readIn(app: App, tape: TapeEntry[], spaceId: string) {
         addRange(sources, canonicalSourceId(app, ref), from, typeof a.to === "number" ? a.to : from + 399);
       }
     }
+    if (e.name === "recall") for (const m of e.text.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
     if (e.name === "read_page" && typeof a.page === "string") {
       const slug = a.page.replace(/^wiki:/, "");
       const sp = typeof a.space === "string" ? a.space : slug.includes("/") && one(app.db, "select 1 from spaces where id = ?", slug.split("/")[0]) ? slug.split("/")[0] : spaceId;
-      pages.add(`${sp}/${sp !== spaceId && slug.startsWith(sp + "/") ? slug.slice(sp.length + 1) : slug}`);
+      pages.add(`${sp}/${typeof a.space !== "string" && slug.startsWith(sp + "/") ? slug.slice(sp.length + 1) : slug}`);
     }
   }
   return { sources, memories, pages };
 }
 
-function freezeSource(app: App, id: string, ranges: [number, number][], role: "cited" | "read", asOf: string): FrozenSource | string {
+function freezeSource(app: App, id: string, ranges: [number, number][], role: "cited" | "read", asOf: string, citedAt: string, cuts: string[], hideMessages?: ReadonlySet<string>): FrozenSource | string {
   const row = one<{ id: string; space_id: string; kind: string; uri: string; title: string; hash: string; captured_at: string; updated_at: string; deleted_at: string | null }>(
     app.db, "select id, space_id, kind, uri, title, hash, captured_at, updated_at, deleted_at from sources where id = ?", id);
   if (!row) return `引用的原件 ${id} 已经找不到了，没有冻结到`;
   if (row.deleted_at) return `原件《${row.title || row.uri}》已经移除，没有冻结到`;
-  let lines = sourceText(app, id).split("\n");
+  const body = sourceText(app, id);
+  let lines = body.split("\n");
+  let hiddenLines: FrozenSource["hiddenLines"];
   if (TIME_CUT_KINDS.has(row.kind)) {
     // A chat or conversation keeps what had been said by the question's time.
-    const vis = visibleLines(app, { asOf }, id, lines.join("\n"));
+    const vis = visibleLines(app, { asOf, hideMessages }, id, body);
     const last = vis.lastIndexOf(true);
+    if (cuts.length) hiddenLines = Object.fromEntries(cuts.map((at) => {
+      const flags = at === asOf ? vis : visibleLines(app, { asOf: at, hideMessages }, id, body);
+      const ranges: [number, number][] = [];
+      for (let i = 0; i <= last; i++) {
+        if (flags[i] && vis[i]) continue;
+        const prev = ranges.at(-1);
+        if (prev?.[1] === i) prev[1] = i + 1;
+        else ranges.push([i + 1, i + 1]);
+      }
+      return [at, ranges];
+    }));
     lines = lines.slice(0, last + 1).map((l, i) => (vis[i] ? l : ""));
   }
   const text = lines.join("\n");
@@ -175,7 +191,8 @@ function freezeSource(app: App, id: string, ranges: [number, number][], role: "c
   }
   return {
     id, spaceId: row.space_id, uri: row.uri, title: row.title, kind: row.kind, hash: row.hash, updatedAt: row.updated_at, capturedAt: row.captured_at, lines: lines.length, role, ranges: merged, segments, whole,
-    ...(!TIME_CUT_KINDS.has(row.kind) && row.updated_at > asOf ? { changedBeforeFreeze: true } : {}),
+    ...(hiddenLines ? { hiddenLines } : {}),
+    ...(!TIME_CUT_KINDS.has(row.kind) && row.updated_at > citedAt ? { changedBeforeFreeze: true } : {}),
   };
 }
 
@@ -209,42 +226,74 @@ function guardedNames(app: App): Set<string> {
 
 // ------------------------------------------------------------------ collecting
 
-export type CollectInput = { by: "owner" | "assistant"; userId?: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
+export type CollectInput = CaseRange & { by: "owner" | "assistant"; userId?: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
 
-/**
- * Collects one question-answering run as a case: the question and the conversation before it, the
- * evidence the answer cited and the run read (frozen now), and its recording. What cannot be frozen
- * any more is said in `missing` and the case is marked incomplete; it is kept all the same.
- */
-export function collectCase(app: App, runId: string, input: CollectInput): EvalCase {
+export class CaseAlreadyCollected extends HttpError {
+  readonly caseId: string;
+  constructor(caseId: string) {
+    super(409, `这次问答已经在评测集里了（${caseId}）`);
+    this.caseId = caseId;
+  }
+}
+
+export async function collectCase(app: App, runId: string, input: CollectInput): Promise<EvalCase> {
+  return judgeOriginal(app, saveCase(app, runId, input));
+}
+
+/** Save the original turns, evidence and recordings before asking the judge. */
+function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   const userId = input.userId ?? "owner";
-  const r = one<{ id: string; kind: string; space_id: string | null; status: string; input: string; output: string; ai: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null; user_id: string | null }>(
-    app.db, "select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at, user_id from runs where id = ?", runId);
-  if (!r || (r.user_id ?? "owner") !== userId) throw new HttpError(404, `没有这次运行：${runId}`);
-  const q: Question | null = r.kind === "ask" ? questionOf(app, r) : null;
-  if (!q) throw new HttpError(400, "现在只能把本人问助手的一次问答收进评测集（唤醒、协调轮次、群里的批量消息和别的运行类型不行）");
-  if (!["done", "failed"].includes(r.status)) throw new HttpError(400, "这次问答还没结束，结束后再收");
-  const dup = one<{ id: string; status: string }>(app.db, "select id, status from eval_cases where base_run_id = ? and status != 'deleted'", runId);
-  if (dup) throw new HttpError(409, `这次问答已经在评测集里了（${dup.id}）`);
+  const { anchor, questions } = caseQuestions(app, runId, input, userId);
+  const q = questions[0];
+  const turns = questions.map((turn) => originalTurn(app, turn));
+  const session = turns.length > 1;
+  const kind = session ? "session" : "ask";
+  const baseRunId = turns.some((t) => t.runId === anchor.run.id) ? anchor.run.id : q.run.id;
+  const selectedIds = JSON.stringify(turns.map((t) => t.runId));
+  const checkDuplicate = () => {
+    const dup = one<{ id: string }>(app.db, `select c.id from eval_cases c where c.user_id = ? and (c.status != 'deleted' or ? = 'assistant') and (
+      (c.kind = 'session' and exists (select 1 from json_each(c.turns) t where json_extract(t.value, '$.runId') in (select value from json_each(?))))
+      or (c.kind = 'ask' and ? = 'ask' and c.base_run_id = ?)
+      or (c.status = 'deleted' and c.base_run_id in (select value from json_each(?)))) order by c.kind = 'session' desc limit 1`,
+      userId, input.by, selectedIds, kind, baseRunId, selectedIds);
+    if (dup) throw new CaseAlreadyCollected(dup.id);
+  };
+  checkDuplicate();
 
   const missing: string[] = [];
-  // The recording: the run's own, else what its events still say.
   const writes = new Map(toolList().map((t) => [t.name, !!t.write]));
-  let tape = readTape(app, runId);
-  let tapeFrom: Materials["tape"] = "recorded";
-  if (!tape) {
-    tape = tapeFromEvents(app, runId, guardedNames(app), (name) => writes.get(name));
-    tapeFrom = tape.length ? "events" : "none";
+  let tapeFrom: Materials["tape"] = "none";
+  const tape: TapeEntry[] = [];
+  const evidence = () => ({ sources: new Map() as Ranges, memories: new Set<string>(), pages: new Set<string>() });
+  const cited = evidence(), read = evidence();
+  const firstCited = new Map<string, string>();
+  const merge = (dest: typeof cited, part: typeof cited, asOf?: string) => {
+    for (const [id, ranges] of part.sources) dest.sources.set(id, [...(dest.sources.get(id) ?? []), ...ranges]);
+    for (const id of part.memories) dest.memories.add(id);
+    for (const id of part.pages) dest.pages.add(id);
+    if (asOf) for (const id of [...part.sources.keys(), ...part.pages]) if (!firstCited.has(id)) firstCited.set(id, asOf);
+  };
+  const guarded = guardedNames(app);
+  for (const [i, turn] of questions.entries()) {
+    const id = turn.run.id;
+    const recorded = readTape(app, id);
+    const entries = recorded ?? tapeFromEvents(app, id, guarded, (name) => writes.get(name));
+    if (!recorded && entries.length) tapeFrom = "events";
+    else if (recorded && tapeFrom === "none") tapeFrom = "recorded";
+    tape.push(...(session ? entries.map((e) => ({ ...e, turn: i + 1 })) : entries));
+    const lost = entries.filter(unreplayable);
+    if (lost.length) {
+      const names = [...new Set(lost.map((e) => e.name))].slice(0, 6).join("、");
+      const reason = recorded ? `有 ${lost.length} 次外部查询的返回太长，录像没留全（${names}）` : `这次问答早于工具录像，有 ${lost.length} 次外部查询只剩运行记录里的结尾，重跑时查不回来（${names}）`;
+      missing.push(session ? `第 ${i + 1} 轮：${reason}` : reason);
+    }
+    merge(cited, citedIn(app, turn.answer, turn.spaceId), turn.asOf);
+    merge(read, readIn(app, entries, turn.spaceId));
+    for (const m of all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ?", id)) read.memories.add(m.memory_id);
   }
-  const lost = tape.filter(unreplayable);
-  if (lost.length) {
-    const names = [...new Set(lost.map((e) => e.name))].slice(0, 6).join("、");
-    missing.push(tapeFrom === "recorded" ? `有 ${lost.length} 次外部查询的返回太长，录像没留全（${names}）` : `这次问答早于工具录像，有 ${lost.length} 次外部查询只剩运行记录里的结尾，重跑时查不回来（${names}）`);
-  }
-
-  const cited = citedIn(app, q.answer, q.spaceId);
-  const read = readIn(app, tape, q.spaceId);
-  for (const m of all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ?", runId)) read.memories.add(m.memory_id);
+  const lastAsOf = turns.at(-1)!.asOf;
+  const cuts = session ? [...new Set(turns.map((t) => t.asOf))] : [];
+  const hideMessages = session ? answerMessageIds(app, turns.map((t) => t.runId)) : undefined;
 
   const sources: FrozenSource[] = [];
   let chars = 0;
@@ -254,13 +303,13 @@ export function collectCase(app: App, runId: string, input: CollectInput): EvalC
       if (role === "cited") missing.push(`引用的原件太多，${id} 没有冻结`);
       return;
     }
-    const f = freezeSource(app, id, ranges, role, q.asOf);
+    const f = freezeSource(app, id, ranges, role, lastAsOf, firstCited.get(id) ?? lastAsOf, cuts, hideMessages);
     if (typeof f === "string") {
       // A source the run read and then did not use is not worth a note.
       if (role === "cited") missing.push(f);
       return;
     }
-    if (f.capturedAt > q.asOf) return;
+    if (f.capturedAt > lastAsOf) return;
     if (f.changedBeforeFreeze && role === "cited") missing.push(`原件《${f.title || f.uri}》在提问之后改过，冻结的是现在的版本，不一定是当时看到的`);
     chars += f.segments.reduce((n, s) => n + s.text.length, 0);
     sources.push(f);
@@ -272,7 +321,7 @@ export function collectCase(app: App, runId: string, input: CollectInput): EvalC
   const memIds = [...new Set([...cited.memories, ...read.memories])];
   if (memIds.length)
     for (const m of all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where id in (select value from json_each(?))", JSON.stringify(memIds))) {
-      if (m.created_at > q.asOf) continue;
+      if (m.created_at > lastAsOf) continue;
       memories.push({ id: m.id, spaceId: m.space_id, kind: m.kind, subject: m.subject ?? "", content: m.content.replace(/\n（撤回原因：[\s\S]*$/, ""), createdAt: m.created_at, role: cited.memories.has(m.id) ? "cited" : "read" });
     }
   for (const id of cited.memories) if (!memories.some((m) => m.id === id)) missing.push(`引用的记忆 ${id} 已经找不到了`);
@@ -280,7 +329,7 @@ export function collectCase(app: App, runId: string, input: CollectInput): EvalC
   const pages: FrozenPage[] = [];
   for (const id of new Set([...cited.pages, ...read.pages])) {
     const role = cited.pages.has(id) ? "cited" : "read";
-    const f = freezePage(app, id, role, q.asOf);
+    const f = freezePage(app, id, role, firstCited.get(id) ?? lastAsOf);
     if (typeof f === "string") {
       if (role === "cited" && one(app.db, "select 1 from spaces where id = ?", id.split("/")[0])) missing.push(f);
       continue;
@@ -296,7 +345,7 @@ export function collectCase(app: App, runId: string, input: CollectInput): EvalC
       outside: tape.filter((e) => e.t === "tool" && !e.live && !e.write).length,
       commands: tape.filter((e) => e.t === "command").length,
       writes: tape.filter((e) => e.write).length,
-      lost: lost.length,
+      lost: tape.filter(unreplayable).length,
     },
     sources: sources.length, memories: memories.length, pages: pages.length,
     gold: {
@@ -310,25 +359,30 @@ export function collectCase(app: App, runId: string, input: CollectInput): EvalC
   const at = now();
   const rubric = (input.rubric ?? []).map((t) => t.trim()).filter(Boolean).map((text, i) => ({ id: i + 1, text }));
   const reference = (input.reference ?? "").trim();
-  const ms = r.started_at && r.finished_at ? Date.parse(r.finished_at) - Date.parse(r.started_at) : undefined;
-  const original: EvalCase["original"] = { answer: q.answer, ai: json(r.ai, null), ...(q.reaction.said ? { said: q.reaction.said } : {}), ...(q.reaction.emoji.length ? { emoji: q.reaction.emoji } : {}), ...(ms ? { ms } : {}) };
+  const original = turns.at(-1)!.original;
   const dir = caseDir(app, id);
-  mkdirSync(join(dir, "sources"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(dir, "pages"), { recursive: true, mode: 0o700 });
-  for (const s of sources) writeJson(join(dir, "sources", `${s.id}.json`), s);
-  pages.forEach((p, i) => writeJson(join(dir, "pages", `${i + 1}.json`), p));
-  writeJson(join(dir, "memories.json"), memories);
-  writeFileSync(join(dir, "tape.jsonl"), tape.map((e) => JSON.stringify(e)).join("\n") + (tape.length ? "\n" : ""), { mode: 0o600 });
-  run(
-    app.db,
-    `insert into eval_cases(id, kind, status, user_id, space_id, title, question, context, as_of, base_run_id, replay_id, evolution_id, original, reference, reference_from, rubric, tags, added_by, signal, complete, missing, materials, created_at, updated_at)
-     values(?, 'ask', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, userId, q.spaceId, truncate(q.question.replace(/\s+/g, " "), 80), q.question, q.context, q.asOf, runId, input.replayId ?? null, input.evolutionId ?? null, JSON.stringify(original), reference, reference ? "owner" : null,
-    JSON.stringify(rubric), JSON.stringify(cleanTags(input.tags)), input.by, input.signal ?? null, missing.length ? 0 : 1, JSON.stringify(missing), JSON.stringify(materials), at, at,
-  );
-  const c = getCase(app, id, userId);
-  writeJson(join(dir, "case.json"), c);
-  return c;
+  try {
+    tx(app.db, () => {
+      checkDuplicate();
+      mkdirSync(join(dir, "sources"), { recursive: true, mode: 0o700 });
+      mkdirSync(join(dir, "pages"), { recursive: true, mode: 0o700 });
+      for (const s of sources) writeJson(join(dir, "sources", `${s.id}.json`), s);
+      pages.forEach((p, i) => writeJson(join(dir, "pages", `${i + 1}.json`), p));
+      writeJson(join(dir, "memories.json"), memories);
+      writeFileSync(join(dir, "tape.jsonl"), tape.map((e) => JSON.stringify(e)).join("\n") + (tape.length ? "\n" : ""), { mode: 0o600 });
+      run(app.db,
+        `insert into eval_cases(id, kind, status, user_id, space_id, title, question, context, as_of, base_run_id, replay_id, evolution_id, original, turns, reference, reference_from, rubric, tags, added_by, signal, complete, missing, materials, created_at, updated_at)
+         values(?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, kind, userId, q.spaceId, truncate(q.question.replace(/\s+/g, " "), 80), q.question, q.context, q.asOf, baseRunId, input.replayId ?? null, input.evolutionId ?? null, JSON.stringify(original), JSON.stringify(turns), reference, reference ? "owner" : null,
+        JSON.stringify(rubric), JSON.stringify(cleanTags(input.tags)), input.by, input.signal ?? null, missing.length ? 0 : 1, JSON.stringify(missing), JSON.stringify(materials), at, at,
+      );
+      writeJson(join(dir, "case.json"), getCase(app, id, userId));
+    });
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+  return getCase(app, id, userId);
 }
 
 const cleanTags = (tags?: string[]) => [...new Set((tags ?? []).map((t) => t.trim().replace(/\s+/g, " ").slice(0, 30)).filter(Boolean))].slice(0, 12);
@@ -341,7 +395,7 @@ export function getCase(app: App, id: string, userId = "owner"): EvalCase {
   return toCase(r);
 }
 
-export type CaseFilter = { userId?: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; addedBy?: "owner" | "assistant"; limit?: number };
+export type CaseFilter = { userId?: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
 export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
   const where = ["user_id = ?", "status != 'deleted'"];
   const params: (string | number)[] = [f.userId ?? "owner"];
@@ -356,6 +410,13 @@ export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
   if (f.tag) {
     where.push("exists (select 1 from json_each(eval_cases.tags) where value = ?)");
     params.push(f.tag);
+  }
+  if (f.runId) {
+    const userId = f.userId ?? "owner";
+    let id = f.runId;
+    try { id = resolveCaseRun(app, id, userId).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
+    where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");
+    params.push(id, id);
   }
   if (f.q?.trim()) {
     where.push("(question like ? or title like ? or reference like ?)");
@@ -380,13 +441,15 @@ export function resolveSet(app: App, spec: string, userId = "owner"): EvalCase[]
 }
 
 export type CasePatch = { reference?: string; rubric?: string[]; tags?: string[]; pinned?: boolean; status?: "active" };
-export function updateCase(app: App, id: string, patch: CasePatch, userId = "owner"): EvalCase {
+export async function updateCase(app: App, id: string, patch: CasePatch, userId = "owner"): Promise<EvalCase> {
   const c = getCase(app, id, userId);
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
-  if (patch.reference !== undefined) {
-    sets.push("reference = ?", "reference_from = ?");
-    params.push(patch.reference.trim(), patch.reference.trim() ? "owner" : null);
+  const reference = patch.reference?.trim();
+  if (reference !== undefined && reference !== c.reference) {
+    const { resolvedAt: _old, ...original } = c.original;
+    sets.push("reference = ?", "reference_from = ?", "original = ?");
+    params.push(reference, reference ? "owner" : null, JSON.stringify(original));
   }
   if (patch.rubric !== undefined) {
     sets.push("rubric = ?");
@@ -405,10 +468,26 @@ export function updateCase(app: App, id: string, patch: CasePatch, userId = "own
     if (c.status === "retired" && !existsSync(join(caseDir(app, id), "tape.jsonl"))) throw new HttpError(400, "这道题淘汰时冻结的材料已经清掉了，放不回来；可以从原来那次问答重新收");
     sets.push("status = 'active'", "drift_streak = 0");
   }
-  if (!sets.length) return c;
-  run(app.db, `update eval_cases set ${sets.join(", ")}, updated_at = ? where id = ?`, ...params, now(), id);
+  if (sets.length) run(app.db, `update eval_cases set ${sets.join(", ")}, updated_at = ? where id = ?`, ...params, now(), id);
   const next = getCase(app, id, userId);
-  try { writeJson(join(caseDir(app, id), "case.json"), next); } catch {}
+  if (sets.length) writeCaseFile(app, next);
+  return patch.reference !== undefined ? judgeOriginal(app, next) : next;
+}
+
+function writeCaseFile(app: App, c: EvalCase) {
+  try { writeJson(join(caseDir(app, c.id), "case.json"), c); } catch {}
+}
+
+async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
+  if (c.kind !== "session" || !c.reference || c.original.resolvedAt !== undefined) return c;
+  const { originalResolution } = await import("./run.ts");
+  const resolvedAt = await originalResolution(app, c);
+  if (resolvedAt === undefined) return getCase(app, c.id, c.userId);
+  // A second edit may have replaced the reference while the judge was running.
+  run(app.db, `update eval_cases set original = ?, updated_at = ? where id = ? and reference = ? and status != 'deleted' and json_type(original, '$.resolvedAt') is null`,
+    JSON.stringify({ ...c.original, resolvedAt }), now(), c.id, c.reference);
+  const next = getCase(app, c.id, c.userId);
+  writeCaseFile(app, next);
   return next;
 }
 
@@ -446,7 +525,7 @@ export function caseMaterials(app: App, id: string, userId = "owner") {
     sources: [...pack.sources.values()].map((s) => ({ id: s.id, title: s.title || s.uri, uri: s.uri, kind: s.kind, role: s.role, lines: s.lines, whole: s.whole, ranges: s.ranges, updatedAt: s.updatedAt, changedBeforeFreeze: !!s.changedBeforeFreeze, standing: pack.sourceStanding(app, s.id), chars: s.segments.reduce((n, x) => n + x.text.length, 0) })),
     memories: [...pack.memories.values()].map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: truncate(m.content, 300), role: m.role, standing: pack.memoryStanding(app, m.id) })),
     pages: [...pack.pages.values()].map((p) => ({ id: p.id, title: p.title, role: p.role, updatedAt: p.updatedAt, changedBeforeFreeze: !!p.changedBeforeFreeze, standing: pack.pageStanding(app, p.id) })),
-    calls: tape.map((e) => ({ at: e.at, t: e.t, name: e.name, args: truncate(e.t === "command" ? (Array.isArray(e.args) ? (e.args as string[]).join(" ") : "") : JSON.stringify(e.args ?? {}), 400), size: e.cut ?? e.text.length, preview: truncate(e.text, 300), how: e.write ? "write" : e.live ? "live" : replayable(e) ? "replay" : "lost", ...(e.isError || (e.code ?? 0) !== 0 ? { failed: true } : {}) })),
+    calls: tape.map((e) => ({ at: e.at, turn: e.turn, t: e.t, name: e.name, args: truncate(e.t === "command" ? (Array.isArray(e.args) ? (e.args as string[]).join(" ") : "") : JSON.stringify(e.args ?? {}), 400), size: e.cut ?? e.text.length, preview: truncate(e.text, 300), how: e.write ? "write" : e.live ? "live" : replayable(e) ? "replay" : "lost", ...(e.isError || (e.code ?? 0) !== 0 ? { failed: true } : {}) })),
   };
 }
 
@@ -547,11 +626,12 @@ export function noteHealth(app: App, c: EvalCase, health: Health["health"]) {
  */
 export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}) {
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
-  const rows = all<{ id: string; kind: string; space_id: string | null; status: string; input: string; output: string; ai: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null }>(
+  const rows = all<RunRow>(
     app.db,
     `select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
       where kind = 'ask' and status = 'done' and quiet = 0 and created_at > ? and coalesce(user_id, 'owner') = 'owner'
         and id not in (select base_run_id from eval_cases where base_run_id is not null)
+        and id not in (select json_extract(t.value, '$.runId') from eval_cases c, json_each(c.turns) t where c.kind = 'session')
       order by created_at desc limit 300`,
     since,
   );
@@ -565,9 +645,10 @@ export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}
   }
   // Negative reactions first, then corrections; the newest of each.
   picked.sort((a, b) => (a.signal === b.signal ? 0 : a.signal === "negative" ? -1 : 1));
-  for (const p of picked.slice(0, opts.max ?? NIGHTLY_MAX)) {
-    try { added.push(collectCase(app, p.runId, { by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
-    catch (e) { console.warn(`[omem] 评测集：没能收进 ${p.runId}：${(e as Error).message}`); }
+  for (const p of picked) {
+    if (added.length >= (opts.max ?? NIGHTLY_MAX)) break;
+    try { added.push(saveCase(app, p.runId, { by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
+    catch (e) { if (!(e instanceof CaseAlreadyCollected)) console.warn(`[omem] 评测集：没能收进 ${p.runId}：${(e as Error).message}`); }
   }
   const extra = all<{ id: string }>(
     app.db,

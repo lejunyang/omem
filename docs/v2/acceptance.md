@@ -4668,3 +4668,23 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/pull-snapshot-abort.test.ts` |
 | hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/node-levels-pass.test.ts` |
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/node-levels-pass.test.ts` |
+
+## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| se-01 | 三轮问答中间夹一次唤醒和一次前台回应，在中间一轮的运行页打开收题预览 | 三轮都在，唤醒和前台回应不算轮次也不把这段切开；补充消息并进运行中那一轮后不多出一轮；群里同事和本人显示各自的名字 | `test/evals.test.ts` |
+| se-02 | 上一轮答完后刚好 6 小时再问、和超过 6 小时再问 | 前者同段，后者另起一段 | `test/evals.test.ts` |
+| se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/evals.test.ts` |
+| se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/evals.test.ts` |
+| cr-01 | 假受管命令经 `bash -lc` 执行、没有经过拦截 | 运行状态指出哪条命令没被拦截，修法是运行 `omem setup shell-gate`；同一天服务提醒只发一次 | `test/command-replay.test.ts` |
+| cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/shell-gate.test.ts`；本机实测 |
+| cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/command-replay.test.ts` |
+| cr-04 | 插件给命令声明 `replay.ignoreOptions` 和 `replay.live`，重答时改了输出格式、改了区域 | 改格式仍命中录像；改区域的只读查询在期限内实跑一次，两个配置共用结果，标“实时查询”；超期、写操作、要审批的只记“当时没有这份数据”，不发卡 | `test/command-replay.test.ts` |
+| md-01 | 回扫用 `nominate_distill(kind="method")` 提名，`refs` 不带 `run:`、带不存在或读不到的运行 | 拒绝；带上可读的运行后提名成功 | `test/distill.test.ts` |
+| md-02 | 同一空间有查法、案例和经验提名 | 查法单独成批，只有这一批给 `save_skill`，不能改档案挂载和录制；写成后结果是 `skill:<名>`，数据页计入“写进技能” | `test/distill.test.ts` |
+| md-03 | 本人 `read_run` 一次有录像的运行和一次只有事件的运行 | 调用目录按编号列出，录像在前、只有事件的标“记录的输出”；`call` 读全文，超长按 `call_offset` 续读；成员读不到原始参数和输出 | `test/read-run-steps.test.ts` |
+| rv-01 | 在会话页点“复盘这段对话”，再从中间一轮的运行页点 | 新开一段“复盘：…”的本人会话，默认选这段问答；成员调用 403，起止跨段 400 | `test/conversation-review.test.ts` |
+| rv-02 | 飞书里引用助手的旧回答发 `/复盘` | 不经模型，回一条网页链接 | `test/conversation-review.test.ts` |
+| rv-03 | 在复盘会话里连问两句 | 每轮上下文都带原问答各轮的提问人、用时、调用、被拒的命令、召回、建议的技能，以及当时已存在却没用上的记忆 | `test/conversation-review.test.ts` |
+| rv-04 | 复盘里本人确认后让助手改技能、写记忆、提名案例、收题 | 技能和记忆照常保存；案例返回提名 id；`collect_eval_case` 收整段题，成员和访客的运行不能用 | `test/conversation-review.test.ts` |

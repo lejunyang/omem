@@ -2991,6 +2991,15 @@ export const migrations: readonly string[] = [
      state text not null, created_at text not null, updated_at text not null
    );
    create index command_trouble_proposals_plugin on command_trouble_proposals(plugin, created_at);`,
+  // A case can keep a whole conversation segment; existing single-turn cases remain independent.
+  `alter table eval_cases add column turns text not null default '[]';
+   drop index eval_cases_run;
+   create unique index eval_cases_run on eval_cases(base_run_id) where kind = 'ask' and base_run_id is not null and status != 'deleted';
+   create index runs_eval_conversation on runs(json_extract(input, '$.conversationId'), created_at);
+   alter table eval_results add column turns integer not null default 1;
+   update eval_results set turns = 0 where run_id is null;
+   alter table eval_results add column resolved_at integer;
+   alter table eval_results add column resolution_checked integer not null default 0;`,
 ];
 
 export type Db = DatabaseSync;

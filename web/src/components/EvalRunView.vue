@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get } from "../api";
-import { HEALTH, RESULT, RUN_STATUS, VERDICT, pct, took, type Compare, type CompareRow, type EvalDetail, type EvalRow, type ResultView } from "../lib/evals";
+import { HEALTH, LIVE_NOTE, RESULT, RUN_STATUS, VERDICT, liveLine, pct, resolvedText, took, type Compare, type CompareRow, type EvalDetail, type EvalRow, type ResultView } from "../lib/evals";
 import { relTime } from "../store";
 import Markdown from "./Markdown.vue";
 import Skeleton from "./Skeleton.vue";
@@ -80,6 +80,12 @@ function toggle(id: string) {
   if (!next.delete(id)) next.add(id);
   open.value = next;
 }
+const configs = computed(() => detail.value?.summary?.configs ?? []);
+const anyResolution = computed(() => configs.value.some((c) => c.resolutionCases));
+const anyLive = computed(() => configs.value.some((c) => c.live));
+/** "答了 3 轮": shown for multi-turn answers, and whenever the reaching of the reference was judged (then with 第几轮查到). */
+const roundsShown = (r: ResultView | undefined) => !!r && ((!!r.turns && r.turns > 1) || !!r.resolutionChecked);
+const liveTitle = (r: ResultView) => [...(r.live ?? []).map(liveLine), LIVE_NOTE].join("\n");
 const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value: c.key, label: `${c.key} · ${c.label}` })));
 </script>
 
@@ -104,14 +110,16 @@ const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value
       <div class="table-wrap">
         <table class="totals">
           <thead>
-            <tr><th>配置</th><th>要点达成</th><th>跑完</th><th title="重答时想做、但原来那次没做过的外部查询：只会得到“当时没有这份数据”">当时没有数据的查询</th><th>用了冻结副本</th><th>总用时</th></tr>
+            <tr><th>配置</th><th>要点达成</th><th v-if="anyResolution" title="有参考答案的多轮题里，各轮重答中查到参考结论的题占多少；平均轮次只算查到的题">查到率</th><th>跑完</th><th title="重答时想做、但原来那次没做过的外部查询：只会得到“当时没有这份数据”">当时没有数据的查询</th><th v-if="anyLive" :title="LIVE_NOTE">实时查询</th><th>用了冻结副本</th><th>总用时</th></tr>
           </thead>
           <tbody>
             <tr v-for="c in detail.summary?.configs ?? []" :key="c.key">
               <td><strong>{{ c.key }}</strong> {{ c.label }}</td>
               <td>{{ c.scored ? `${pct(c.mean)}（${c.scored} 题）` : "—" }}</td>
+              <td v-if="anyResolution">{{ c.resolutionCases ? `${pct(c.resolutionRate)}（${c.resolutionCases} 题）` : "—" }}<template v-if="typeof c.meanResolvedAt === 'number'"><br /><span class="muted">平均第 {{ c.meanResolvedAt }} 轮</span></template></td>
               <td>{{ c.done }}<template v-if="c.failed"> · {{ c.failed }} 题没跑完</template><template v-if="c.void"> · {{ c.void }} 题作废</template></td>
               <td>{{ c.misses || "—" }}</td>
+              <td v-if="anyLive" :title="c.live ? LIVE_NOTE : ''">{{ c.live ? `${c.live} 次` : "—" }}</td>
               <td>{{ c.frozen ? `${c.frozen} 题` : "—" }}</td>
               <td>{{ took(c.ms) }}</td>
             </tr>
@@ -128,6 +136,7 @@ const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value
         <span class="spacer" />
         <button type="button" class="btn ghost sm" :aria-pressed="only === 'differ'" @click="only = only === 'differ' ? 'all' : 'differ'">{{ only === "differ" ? "看全部题" : "只看分出高下的" }}</button>
       </div>
+      <p v-if="anyLive" class="muted small">有配置用了实时查询：插件允许的只读命令在重答时现查，结果可能包含提问之后的数据。</p>
       <p v-if="detail.configs.length >= 2" class="muted small">这几个配置是同一时间在同一份知识库上跑的，可以互相比。别拿它们和另一天的评测比分数：要和旧配置比，把旧配置放进同一次评测再跑。</p>
 
       <p v-if="!lines.length" class="muted small">{{ waiting ? "还没有跑完的题。" : "没有分出高下的题。" }}</p>
@@ -139,7 +148,7 @@ const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value
               <button type="button" class="linkish q" :disabled="l.row.deleted" :title="l.row.deleted ? '这道题已经从评测集删掉' : '打开这道题'" @click="emit('openCase', l.row.caseId)">{{ l.row.title }}</button>
             </div>
             <div class="muted small scores">
-              <span v-for="k in shownKeys" :key="k"><strong>{{ k }}</strong> {{ resultText(l.row.results[k]) }}<template v-if="l.row.results[k]?.misses.length"> · {{ l.row.results[k].misses.length }} 次查询当时没有数据</template></span>
+              <span v-for="k in shownKeys" :key="k"><strong>{{ k }}</strong> {{ resultText(l.row.results[k]) }}<template v-if="roundsShown(l.row.results[k])"><template v-if="l.row.results[k].turns"> · 答了 {{ l.row.results[k].turns }} 轮</template><template v-if="resolvedText(l.row.results[k])"> · <span :class="typeof l.row.results[k].resolvedAt === 'number' ? 'ok' : 'warn'">{{ resolvedText(l.row.results[k]) }}</span></template></template><template v-if="l.row.results[k]?.misses.length"> · {{ l.row.results[k].misses.length }} 次查询当时没有数据</template><template v-if="l.row.results[k]?.live?.length"> · <span class="badge live" tabindex="0" :title="liveTitle(l.row.results[k])">实时查询 {{ l.row.results[k].live!.length }} 次</span></template></span>
               <span class="badge" :class="{ warn: health(l.row) === 'drifted', accent: health(l.row) === 'frozen' }" :title="healthNote(l.row)">{{ HEALTH[health(l.row)] }}</span>
               <span v-if="l.cmp?.by === 'score'">按要点分数比</span>
             </div>
@@ -161,6 +170,10 @@ const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value
                     <li v-for="p in l.row.results[k].points" :key="p.id"><span :class="{ ok: p.verdict === 'met', warn: p.verdict === 'missed' }">{{ VERDICT[p.verdict] }}</span> {{ p.text }}<span v-if="p.reason" class="muted">（{{ p.reason }}）</span></li>
                   </ul>
                   <Markdown v-if="l.row.results[k].answer" :source="l.row.results[k].answer" compact />
+                  <div v-if="l.row.results[k].live?.length" class="live-list small">
+                    <span class="warn">实时查询 · 可能包含提问之后的数据</span>
+                    <code v-for="(c, i) in l.row.results[k].live" :key="i">{{ liveLine(c) }}</code>
+                  </div>
                   <p v-if="l.row.results[k].misses.length" class="muted small">当时没有数据的查询：{{ l.row.results[k].misses.slice(0, 5).map((m) => `${m.name} ${m.args}`).join("；") }}</p>
                 </template>
                 <p v-else class="muted small">还没跑到。</p>
@@ -232,6 +245,21 @@ h3 {
 }
 .tally {
   font-weight: 600;
+}
+.badge.live {
+  background: var(--warn-soft);
+  color: var(--warn);
+  cursor: help;
+}
+.live-list {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.live-list code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: normal;
 }
 .line {
   display: grid;

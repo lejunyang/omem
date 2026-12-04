@@ -62,7 +62,7 @@ export type CheckRecord = {
 
 // ---------------------------------------------------------------- drafts
 
-type WriteRunInput = { brief: PageBrief; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
+type WriteRunInput = { brief: PageBrief; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
 
 const verifyOn = (app: App, spaceId: string, input: { verify?: boolean }) => input.verify !== false && (findSpace(app, spaceId)?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
 
@@ -114,7 +114,7 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 
 // ---------------------------------------------------------------- one page
 
-async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean }) {
+async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean }) {
   const { runRole } = await import("../agents/runner.ts");
   const r = await runRole(ctx.app, {
     role: name,
@@ -129,6 +129,7 @@ async function role(ctx: RunContext, name: RoleName, spaceId: string, task: stri
     userId: one<{ user_id: string | null }>(ctx.app.db, "select user_id from runs where id = ?", ctx.run.id)?.user_id ?? undefined,
     reuseSession: opts.reuse,
     ownAI: opts.ownAI,
+    ...(opts.distillEvidence ? { addTools: ["read_run"], denyTools: ["list_skills", "save_skill"] } : {}),
   });
   run(ctx.app.db, "update runs set profile_id = coalesce(profile_id, ?) where id = ?", r.profileId, ctx.run.id);
   return r;
@@ -289,7 +290,7 @@ export async function writeAndVerify(ctx: RunContext) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const writer = (t: string) => role(ctx, "wiki-writer", spaceId, t, { spaces: [spaceId], readSpaces, reuse: true });
+  const writer = (t: string) => role(ctx, "wiki-writer", spaceId, t, { spaces: [spaceId], readSpaces, reuse: true, distillEvidence: input.distillEvidence });
   let reply = (await writer(task)).text;
   if (!verify) {
     if (!pageExists(app, spaceId, brief.slug)) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);

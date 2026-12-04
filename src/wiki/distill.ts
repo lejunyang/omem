@@ -1,9 +1,11 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
-import { accessibleSpaces, OWNER } from "../core/users.ts";
+import { accessibleSpaces, OWNER, scopeFor } from "../core/users.ts";
+import { can, canReadRun } from "../auth/permissions.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
 import { createRun, getRun, registerHandler, type Run, type RunContext } from "../agents/runs.ts";
+import { findSkill } from "../agents/specs.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../data/definitions.ts";
 import { listPages, pageExists } from "./store.ts";
 
@@ -12,7 +14,7 @@ import { listPages, pageExists } from "./store.ts";
  *
  * The sweep (agents/outcome-review.ts) reads every answered task with a model chosen to be cheap and
  * steady, not strong. It may say a task is worth keeping and as what — an investigation case, a piece of
- * knowledge for a page, an experience for next time, a data definition — with a one-line conclusion,
+ * knowledge for a page, an experience for next time, a data definition or a query method — with a one-line conclusion,
  * where it belongs and on what grounds (`nominate_distill`). The item role does the same when an item is
  * settled. It never writes the thing itself. Data lookups the sweep recorded (`data_queries`) and
  * documents 整理 found defining a data object (findings of kind `definition`) become data nominations
@@ -21,8 +23,8 @@ import { listPages, pageExists } from "./store.ts";
  * The writing is the Wiki roles' (whatever AI the owner gives them): the host gathers nominations of one
  * space and one sort into a batch and runs it (`distill`): pages are planned by `wiki-planner` (merge into
  * which page, a new case page, or not at all) and written by `wiki-writer` through the usual checked
- * writing run; experiences become experience memories and data definitions become entries under
- * `数据/口径/`, both by `wiki-writer`. Each nomination ends written, merged into what was there, rejected
+ * writing run; experiences become memories, methods go into skills, and data definitions become entries
+ * under `数据/口径/`, all by `wiki-writer`. Each nomination ends written, merged into what was there, rejected
  * (with a reason) or left for the owner, and points at what it became.
  *
  * Where a run that answered had already written a memory or a page, and the task was later corrected,
@@ -30,12 +32,14 @@ import { listPages, pageExists } from "./store.ts";
  * memory review, pages to a checked rewrite.
  */
 
-export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data"] as const;
+export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "method"] as const;
 export type NominationKind = (typeof NOMINATION_KINDS)[number];
-export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径" };
+export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法" };
+const METHOD_TOOLS = ["list_skills", "read_skill", "save_skill"];
+const NO_METHOD_TOOLS = ["list_skills", "save_skill"];
 export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner";
 export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "要主人看" };
-type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest";
+type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review";
 type Existing = { memories?: string[]; pages?: string[]; files?: string[] };
 
 export type NominationRow = {
@@ -102,6 +106,7 @@ function widens(app: App, origin: string, target: string, chatId: string | null)
 export function nominatorOf(app: App, runId: string, o: { task?: string; item?: string }): Origin {
   const me = one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId);
   const input = json<{ nominate?: string[]; checks?: { id: string }[] }>(me?.input, {});
+  if (!o.task && !o.item && reviewOrigin(app, runId)) return "review";
   if (me?.kind === "outcome-review" && o.task) {
     if (input.nominate?.includes(o.task)) return "backfill";
     if (one(app.db, "select 1 from reply_tasks where id = ? and run_id = ?", o.task, runId)) return "sweep";
@@ -111,13 +116,25 @@ export function nominatorOf(app: App, runId: string, o: { task?: string; item?: 
     if ((input.checks ?? []).some((c) => c.id === o.item)) return "item";
     throw new HttpError(403, `事项 ${o.item} 不在这次收尾的事项里`);
   }
-  throw new HttpError(403, "nominate_distill 只在回扫（task）和事项收尾（item）的运行里用");
+  throw new HttpError(403, "nominate_distill 只在回扫（task）、事项收尾（item）或本人复盘的运行里用");
+}
+
+function reviewOrigin(app: App, runId: string | null | undefined) {
+  if (!runId) return null;
+  const row = one<{ id: string; space_id: string; settings: string }>(app.db, `select c.id, c.space_id, c.settings from runs r join conversations c on c.id = json_extract(r.input,'$.conversationId')
+    where r.id = ? and r.kind = 'ask' and coalesce(r.user_id,'owner') = 'owner' and c.user_id = 'owner' and c.channel = 'web'`, runId);
+  const review = json<import("../agents/threads.ts").ThreadSettings>(row?.settings, {}).conversationReview;
+  return row && review ? { id: row.id, space: row.space_id, review } : null;
 }
 
 export type NominateInput = {
   kind: NominationKind; conclusion: string; why?: string; space?: string; refs?: string[]; wrong?: string; object?: string; topic?: string;
-  taskId?: string; itemId?: string; findingId?: string; queryId?: string; origin: Origin; by?: string; runId?: string | null; userId?: string;
+  taskId?: string; itemId?: string; findingId?: string; queryId?: string; origin: Origin; by?: string; runId?: string | null; userId?: string; readScope?: string[] | null;
 };
+
+const evidenceRunId = (ref: string) => ref.startsWith("run:") ? ref.slice(4) : null;
+const runLocation = (app: App, id: string) => one<{ space_id: string | null; chat_id: string | null }>(app.db,
+  "select r.space_id, o.chat_id from runs r left join reply_outcomes o on o.run_id = r.id where r.id = ?", id);
 
 /**
  * Record a nomination. One per task (or item) and kind while it waits: a second one for the same replaces
@@ -133,8 +150,27 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (input.taskId && !task) throw new HttpError(404, `没有件 ${input.taskId}`);
   const item = input.itemId ? one<{ id: string; space_id: string; user_id: string | null }>(app.db, "select id, space_id, user_id from items where id = ?", input.itemId) : null;
   if (input.itemId && !item) throw new HttpError(404, `没有事项 ${input.itemId}`);
-  const runs = task ? runsOf(app, task.id) : [];
-  const origin = input.origin === "queries" || input.origin === "ingest" ? input.space! : task ? taskSpace(app, runs) : item ? item.space_id : (input.space ?? "personal");
+  const review = input.origin === "review" ? reviewOrigin(app, input.runId) : null;
+  if (input.origin === "review" && !review) throw new HttpError(403, "没有本人的复盘会话");
+  const runs = task ? runsOf(app, task.id) : review?.review.runIds.slice(-20) ?? [];
+  const explicit = [...new Set((input.refs ?? []).map((r) => r.trim()).filter(Boolean))];
+  const explicitRuns = explicit.map(evidenceRunId).filter((id): id is string => id !== null);
+  if (input.kind === "method" && !explicitRuns.length) throw new HttpError(400, "查法的 refs 要写明实际执行查询的 run:<id>");
+  const user = input.userId ?? OWNER;
+  const scope = scopeFor(app, user, input.readScope ?? null);
+  const locations = new Map<string, NonNullable<ReturnType<typeof runLocation>>>();
+  const mayRead = (id: string) => {
+    const r = runLocation(app, id);
+    if (!r || (r.space_id && scope && !scope.includes(r.space_id)) || !canReadRun(app, user, id)) return false;
+    locations.set(id, r);
+    return true;
+  };
+  // Legacy host-generated data rows may outlive the run they recorded. Agent-supplied refs must resolve.
+  if (input.origin !== "queries" && input.origin !== "ingest") {
+    for (const id of explicitRuns) if (!mayRead(id)) throw new HttpError(404, `运行不存在或本次任务不能读取：run:${id}`);
+  }
+  const citedRuns = runs.filter(mayRead);
+  const origin = review?.space ?? (input.origin === "queries" || input.origin === "ingest" ? input.space! : task ? taskSpace(app, runs) : item ? item.space_id : (input.space ?? "personal"));
   // Whose material it is: a member's conversation or item stays in what they may read.
   const person = task?.asker?.startsWith("user:") ? task.asker.slice(5) : item?.user_id ?? OWNER;
   let space = input.space?.trim() || origin;
@@ -142,15 +178,24 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (!findSpace(app, space)) { note = `没有空间 ${space}，留在原空间`; space = origin; }
   const readable = accessibleSpaces(app, person);
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
-  const owner = widens(app, origin, space, task?.chat_id ?? null);
-  const existing = task ? existingWrites(app, { runs }) : item ? existingWrites(app, { item: item.id }) : {};
+  const privateChat = (chatId: string | null) => !!chatId && !!one(app.db, "select 1 from lark_cursors where chat_id = ? and kind = 'p2p' limit 1", chatId);
+  const privateMethod = input.kind === "method" && (findSpace(app, origin)?.kind === "personal" || privateChat(task?.chat_id ?? null)
+    || [...locations.values()].some((r) => !r.space_id || findSpace(app, r.space_id)?.kind === "personal" || privateChat(r.chat_id))
+    || all<{ id: string }>(app.db, "select id from users where id != ? and disabled_at is null", OWNER).some(({ id }) => {
+      const reads = accessibleSpaces(app, id);
+      return can(app, id, "agents.view") && !!reads && [origin, space, ...[...locations.values()].map((r) => r.space_id!)].some((s) => !reads.includes(s));
+    }));
+  const owner = privateMethod || widens(app, origin, space, task?.chat_id ?? null)
+    || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id));
+  const existing = task ? existingWrites(app, { runs: citedRuns }) : item ? existingWrites(app, { item: item.id }) : {};
   const corrected = (task?.corrections ?? 0) > 0 || !!input.wrong?.trim();
   const wrong = input.wrong?.trim() || (corrected && task ? all<{ missing: string | null }>(app.db, "select missing from reply_outcomes where task_id = ? and missing is not null", task.id).map((r) => r.missing).join("；") : "") || null;
   const typeName = task?.type_id ? one<{ name: string }>(app.db, "select name from task_types where id = ?", task.type_id)?.name : null;
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
-  const refs = [...new Set([...(input.refs ?? []), ...runs.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
+  const refs = [...new Set([...(review ? [`conv:${review.id}`] : []), ...explicit, ...citedRuns.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
   const status: NominationStatus = owner ? "owner" : "pending";
-  if (owner) note = [note, `建议放进 ${space}，但材料来自 ${origin}（个人空间或私聊），放过去会让更多人读到：留给主人看`].filter(Boolean).join("；");
+  if (owner) note = [note, privateMethod ? "技能的读者可能超出材料所在空间，或材料来自私聊：查法留给主人看"
+    : `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
   const at = now();
   const same = input.queryId ? one<{ id: string }>(app.db, "select id from distill_nominations where query_id = ?", input.queryId)
     : input.findingId ? one<{ id: string }>(app.db, "select id from distill_nominations where finding_id = ?", input.findingId)
@@ -335,7 +380,7 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   const next = nextBatch(app, at);
   if (!next) return [];
   if (await writerBlocked(app)) return [];
-  const label = next.group === "page" ? "案例和知识页" : next.group === "experience" ? "经验" : "数据口径";
+  const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : "数据口径";
   const r = createRun(app, { kind: "distill", spaceId: next.space, userId: OWNER, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
   run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
   return [r];
@@ -391,6 +436,24 @@ function experienceTask(app: App, space: string, list: NominationRow[]) {
   ].join("\n");
 }
 
+function methodTask(app: App, space: string, list: NominationRow[]) {
+  return [`空间 ${space} 有 ${list.length} 条查法提名。按角色说明的“查法写进技能”核实和处理。`, "", "## 提名", ...list.map((n) => nominationText(app, n))].join("\n");
+}
+
+/** Keep writes to this space; only the evidence spaces are added for reads. */
+function readSpacesFor(app: App, space: string, list: NominationRow[]) {
+  const spaces = new Set([space]);
+  for (const n of list) {
+    if (n.origin_space) spaces.add(n.origin_space);
+    for (const ref of json<string[]>(n.refs, [])) {
+      const id = evidenceRunId(ref);
+      const r = id && runLocation(app, id);
+      if (r && r.space_id) spaces.add(r.space_id);
+    }
+  }
+  return [...spaces];
+}
+
 function dataTask(app: App, space: string, list: NominationRow[]) {
   const defs = listDefinitions(app, [space]);
   const catalog = catalogOf(app, space);
@@ -418,12 +481,11 @@ registerHandler("distill", async (ctx: RunContext) => {
   const list = rowsOf(app, ids).filter((n) => n.status === "pending");
   if (!list.length) return { quiet: true, summary: "这批提名都已经有结论了" };
   const { runRole } = await import("../agents/runner.ts");
-  const origins = [...new Set(list.map((n) => n.origin_space).filter((s): s is string => !!s))];
-  const readSpaces = [...new Set([space, ...origins])];
+  const readSpaces = readSpacesFor(app, space, list);
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
   if (group === "page") {
-    const r = await runRole(app, { role: "wiki-planner", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"] });
+    const r = await runRole(app, { role: "wiki-planner", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
     summary = r.text.trim();
     // Pages the plan names, each written and checked by the usual writing run, with the nominations settled into it.
     const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
@@ -437,13 +499,15 @@ registerHandler("distill", async (ctx: RunContext) => {
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId: OWNER,
-        input: { brief: b, readSpaces, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名：把下面这些结论（核实后）写进页面，正文引用对话里用过的原件；回答本身不是依据。被纠正过的写纠正后的结论，常犯的误判在对应步骤旁写一句“注意：……”。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+        input: { brief: b, readSpaces: readSpacesFor(app, space, material), distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到原件核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else {
-    const task = group === "data" ? dataTask(app, space, list) : experienceTask(app, space, list);
-    const tools = group === "data" ? ["settle_nominations", "read_run", "write_file"] : ["settle_nominations", "read_run", "remember", "supersede", "recall", "list_memory_folders"];
-    const r = await runRole(app, { role: "wiki-writer", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools });
+    const method = group === "method";
+    const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : experienceTask(app, space, list);
+    const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : group === "data" ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
+    const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
+    const r = await runRole(app, { role: "wiki-writer", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
     summary = r.text.trim();
   }
   // What the batch left without a word goes back to wait once more, then to the owner.
@@ -502,8 +566,9 @@ export type Settlement = { id: string; decision: "page" | "written" | "merged" |
 /**
  * A writing role's word on the nominations of its batch (`settle_nominations`): the planner names the page
  * one goes into (`page`), or says it is already covered (`merged`, with the page), not worth it
- * (`rejected`) or for the owner; the writer of experiences and data says what it wrote (`written` /
- * `merged`, with the memory or entry). What it points at must exist and be in the batch's space.
+ * (`rejected`) or for the owner; the writer of experiences, methods and data says what it wrote (`written` /
+ * `merged`, with the memory or entry). What it points at must exist in the batch's space, or be a skill
+ * for a method batch.
  */
 export function settleNominations(app: App, runId: string, items: Settlement[]) {
   const me = one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
@@ -532,7 +597,11 @@ export function settleNominations(app: App, runId: string, items: Settlement[]) 
       continue;
     }
     const result = (s.result ?? []).map((x) => x.trim()).filter(Boolean);
-    const bad = result.find((x) => !pointsInto(app, x, space));
+    if (group === "method" && (result.length !== 1 || !/^skill:[a-z0-9][a-z0-9-]{0,47}$/.test(result[0]) || !findSkill(app, result[0].slice(6)))) {
+      out.push(`${s.id}：result 要写一个已存在的技能 skill:<名称>`);
+      continue;
+    }
+    const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
     if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
     run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
     out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
@@ -561,7 +630,8 @@ export function distillStats(app: App, o: { from: string; to: string; spaces: st
   const rows = all<NominationRow>(app.db, "select * from distill_nominations where created_at >= ? and created_at < ?", o.from, o.to).filter((n) => !o.spaces || o.spaces.includes(n.space_id));
   const done = rows.filter((n) => n.status === "written" || n.status === "merged");
   const results = done.flatMap((n) => json<string[]>(n.result, []).map((r) => ({ n, r })));
-  const used = results.map(({ n, r }) => {
+  // We do not track the use of a specific skill edit.
+  const used = results.filter(({ r }) => !r.startsWith("skill:")).map(({ n, r }) => {
     const after = n.written_at ?? n.updated_at;
     if (r.startsWith("page:")) {
       const [space, ...slug] = r.slice(5).split("/");

@@ -236,6 +236,14 @@ new AgentSideConnection(
       if (process.env.FAKE_MODE === "eval") {
         if (prompt.includes("# 这次做哪一种")) {
           // The role's own text names both kinds of task: read only the task, which starts at the question.
+          const mode = prompt.slice(prompt.lastIndexOf("# 这次做哪一种"));
+          if (mode.includes("判原问答最早") || mode.includes("判最后一轮")) {
+            const turns = prompt.split(/^## 第 \d+ 轮$/m).slice(1);
+            const solved = (turn: string) => turn.split("\n\n助理：").at(-1)?.includes("已确认出库");
+            const first = turns.findIndex(solved);
+            await say(mode.includes("判原问答最早") ? (first < 0 ? "未查到" : String(first + 1)) : solved(turns.at(-1) ?? "") ? "已查到" : "未查到");
+            return { stopReason: "end_turn" };
+          }
           const task = prompt.slice(prompt.lastIndexOf("# 问题（"));
           const section = (title: string) => task.split(`# ${title}\n\n`)[1]?.split(/\n\n# /)[0] ?? "";
           const good = (text: string) => text.includes("新做法");
@@ -244,8 +252,11 @@ new AgentSideConnection(
             const answer = section("要判的回答");
             await say(JSON.stringify({ points: ids.map((id, i) => ({ id, verdict: good(answer) ? "met" : i === 0 ? "partial" : "missed", reason: good(answer) ? "用了新做法" : "没有用新做法" })), note: "" }));
           } else {
-            const [a, b] = [good(section("甲的回答")), good(section("乙的回答"))];
-            await say(JSON.stringify({ better: a === b ? "平" : a ? "甲" : "乙", reason: a === b ? "两份差不多" : "这一份用了新做法" }));
+            const [first, second] = [section("甲的回答"), section("乙的回答")];
+            const round = (text: string) => Number(/共答了 \d+ 轮，第 (\d+) 轮查到/.exec(text)?.[1] ?? Infinity);
+            const [x, y] = [round(first), round(second)];
+            const [a, b] = [good(first), good(second)];
+            await say(JSON.stringify(x !== y ? { better: x < y ? "甲" : "乙", reason: "这一份更早查到" } : { better: a === b ? "平" : a ? "甲" : "乙", reason: a === b ? "两份差不多" : "这一份用了新做法" }));
           }
           return { stopReason: "end_turn" };
         }
@@ -268,6 +279,9 @@ new AgentSideConnection(
           const r = await new Promise<string>((done) => execFile("acmectl", args, { encoding: "utf8", env: { ...process.env } }, (e, stdout, stderr) => done(`${(e as { code?: number } | null)?.code ?? 0}:${stdout.trim()}${stderr.trim() ? ` !${stderr.trim()}` : ""}`)));
           out.push(`acmectl ${args.join(" ")}=${r}`);
         }
+        const turn = /这是第 (\d+) 轮。/.exec(prompt)?.[1];
+        const solveOn = /在第 (\d+) 轮得出结论/.exec(prompt)?.[1];
+        if (turn && turn === solveOn) out.push("已确认出库");
         await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${prompt.includes("用新做法回答") ? "\n新做法" : ""}`);
         return { stopReason: "end_turn" };
       }
@@ -483,9 +497,11 @@ new AgentSideConnection(
           // FAKE_WIKI_WRITE_FILE=long: the first version is far too long; questions: it hands in one question it left out.
           const writeMode = control("FAKE_WIKI_WRITE_FILE", "write");
           const body = planner ? "- [[overview|概览]]" : writeMode === "long" ? "这一段讲退款的一个步骤。".repeat(700) : "示例正文";
-          const target = writeMode === "corrections" ? /^页面：([^「]+)「/m.exec(prompt)?.[1] ?? "overview" : "overview";
+          const evidenceRun = !planner && /run:(r[a-z0-9]+)/.exec(prompt)?.[1];
+          const evidence = evidenceRun && names.includes("read_run") ? await call("read_run", { run_id: evidenceRun, call: 1 }) : undefined;
+          const target = writeMode === "corrections" || evidenceRun ? /^页面：([^「]+)「/m.exec(prompt)?.[1] ?? "overview" : "overview";
           const written = await call("write_page", { page: planner ? "index" : target, title: planner ? "目录" : "概览", kind: planner ? "index" : "guide", summary: "示例说明", body, ...(writeMode === "questions" && !planner ? { questions: ["退款是原路退回还是退到余额？"] } : {}) });
-          await say(JSON.stringify({ prompt, read, blockedRead, blockedWrite, written }));
+          await say(JSON.stringify({ prompt, read, blockedRead, blockedWrite, written, ...(evidenceRun ? { evidence, names } : {}) }));
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }

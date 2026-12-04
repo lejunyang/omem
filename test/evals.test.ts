@@ -14,11 +14,13 @@ import { commandRuleSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { caseDir, caseHealth, caseMaterials, collectCase, collectNightly, defaultSet, deleteCase, getCase, loadFrozen, noteHealth, resolveSet, STALE_AFTER, updateCase } from "../src/evals/cases.ts";
 import { evalRetrieval } from "../src/evals/retrieval.ts";
-import { compareConfigs, evalTools, NEVER, parseConfig, scoringPoints } from "../src/evals/run.ts";
+import { compareConfigs, evalTools, getEval, NEVER, parseConfig, scoringPoints } from "../src/evals/run.ts";
 import { canonical, commandKey, HEAD_KEEP, LIVE_TOOLS, NO_DATA, parseTape, plainCommand, readTape, recordCommand, recordTool, sweepTapes, tapeFromEvents, tapePath, TapeReplay, toolKey, type TapeEntry } from "../src/evals/tape.ts";
+import { answerMessageIds, previewCase } from "../src/evals/turns.ts";
 import { remember } from "../src/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { deleteSource, upsertSource } from "../src/sources/store.ts";
+import { deletePage, writePage } from "../src/wiki/store.ts";
 import { testApp as makeTestApp } from "./helpers.ts";
 
 // File writes without creating library Git history.
@@ -41,15 +43,17 @@ const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOStr
 const FAKE = { id: "fake", transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 600_000 };
 
 /** An answered question an hour ago (or `minutesAgo`), as the conversation and the run record it. */
-function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number } = {}) {
-  const conv = ensureConversation(app, { spaceId: "personal" });
-  const q = addMessage(app, conv, "user", question);
+function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; conv?: string; meta?: Record<string, unknown> } = {}) {
+  const conv = opts.conv ?? ensureConversation(app, { spaceId: "personal" });
+  const q = addMessage(app, conv, "user", question, null, opts.meta);
   const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
-  addMessage(app, conv, "assistant", answer, r.id);
+  const reply = addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   run(app.db, "update messages set created_at = ? where id = ?", t, q);
-  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ?, ai = ? where id = ?", t, t, at(-(opts.minutesAgo ?? 60) + 1), JSON.stringify({ answer }), JSON.stringify({ profile: "fake", model: "m1", effort: "medium" }), r.id);
-  return { runId: r.id, conv, asOf: t };
+  const answeredAt = new Date(Date.parse(t) + 60_000).toISOString();
+  run(app.db, "update messages set created_at = ? where id = ?", answeredAt, reply);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ?, ai = ? where id = ?", t, t, answeredAt, JSON.stringify({ answer }), JSON.stringify({ profile: "fake", model: "m1", effort: "medium" }), r.id);
+  return { runId: r.id, conv, asOf: t, messageId: q };
 }
 /** A source that was in the library well before the questions. */
 function oldSource(app: App, uri: string, title: string, text: string) {
@@ -171,7 +175,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     return { ctx: { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", view: { asOf: c.asOf, cache: new Map(), frozen: pack, tape: new TapeReplay(tape) } }, pack, tape, c };
   };
 
-  it("keeps the question, the cited evidence with its version, and the recording, under a stable id", () => {
+  it("keeps the question, the cited evidence with its version, and the recording, under a stable id", async () => {
     sourceId = oldSource(app, "plan.md", "同步约定", text);
     const mem = remember(app, { spaceId: "personal", kind: "fact", content: "小林负责项目 A 的会议纪要。" });
     memId = mem.id;
@@ -182,7 +186,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     recordTool(app, base.runId, "lark_read", { command: ["calendar", "+agenda", "--day", "thu"] }, { text: "周四 15:00 项目 A 周会", isError: false }, 300, false);
     recordCommand(app, base.runId, { command: "acmectl", args: ["oncall", "--team", "a"], code: 0, stdout: "小王\n", stderr: "" });
 
-    const c = collectCase(app, base.runId, { by: "owner", reference: "每周四下午三点。", rubric: ["说出每周四下午三点", "引用了约定原文"], tags: ["项目 A"] });
+    const c = await collectCase(app, base.runId, { by: "owner", reference: "每周四下午三点。", rubric: ["说出每周四下午三点", "引用了约定原文"], tags: ["项目 A"] });
     caseId = c.id;
     expect(c.id).toMatch(/^ec[0-9a-z]+$/);
     expect(c).toMatchObject({ kind: "ask", status: "active", spaceId: "personal", baseRunId: base.runId, asOf: base.asOf, addedBy: "owner", complete: true, missing: [], tags: ["项目 A"], reference: "每周四下午三点。" });
@@ -202,9 +206,9 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(JSON.parse(readFileSync(join(dir, "case.json"), "utf8")).id).toBe(c.id);
 
     // The same answer is one case; other kinds of runs are refused in plain words.
-    expect(() => collectCase(app, base.runId, { by: "owner" })).toThrow(/已经在评测集里/);
+    await expect(collectCase(app, base.runId, { by: "owner" })).rejects.toThrow(/已经在评测集里/);
     const other = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", input: {} });
-    expect(() => collectCase(app, other.id, { by: "owner" })).toThrow(/只能把本人问助手的一次问答/);
+    await expect(collectCase(app, other.id, { by: "owner" })).rejects.toThrow(/只能把助手回答过的问答/);
   });
 
   it("while the library still has the evidence as it was, a re-run reads the library", async () => {
@@ -265,7 +269,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(tape.misses.map((m) => m.name)).toEqual(["lark_read", "list_rules"]);
   });
 
-  it("a case that keeps drifting leaves the default set, unless the owner pinned it; edits and deletion are the owner's", () => {
+  it("a case that keeps drifting leaves the default set, unless the owner pinned it; edits and deletion are the owner's", async () => {
     let c = getCase(app, caseId);
     for (let i = 0; i < STALE_AFTER; i++) {
       noteHealth(app, c, "drifted");
@@ -274,7 +278,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(c).toMatchObject({ status: "stale", driftStreak: STALE_AFTER });
     expect(defaultSet(app).map((x) => x.id)).not.toContain(caseId);
     expect(resolveSet(app, "all").map((x) => x.id)).toContain(caseId);
-    c = updateCase(app, caseId, { status: "active", pinned: true, rubric: ["说出每周四下午三点"], reference: "" });
+    c = await updateCase(app, caseId, { status: "active", pinned: true, rubric: ["说出每周四下午三点"], reference: "" });
     expect(c).toMatchObject({ status: "active", driftStreak: 0, pinned: true, reference: "", rubric: [{ id: 1, text: "说出每周四下午三点" }] });
     for (let i = 0; i < STALE_AFTER; i++) noteHealth(app, getCase(app, caseId), "drifted");
     expect(getCase(app, caseId).status).toBe("active");
@@ -286,22 +290,133 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(existsSync(caseDir(app, caseId))).toBe(false);
     expect(() => getCase(app, caseId)).toThrow(/没有这道评测题/);
     // The answer can be collected again; the deleted one keeps its id for old results.
-    expect(collectCase(app, base.runId, { by: "owner" }).id).not.toBe(caseId);
+    expect((await collectCase(app, base.runId, { by: "owner" })).id).not.toBe(caseId);
   });
 
-  it("says what could not be frozen instead of refusing: the case is kept and marked incomplete", () => {
+  it("says what could not be frozen instead of refusing: the case is kept and marked incomplete", async () => {
     const gone = oldSource(app, "gone.md", "旧排期", "项目 A 在三月发布。");
     const q = pastAsk(app, "项目 A 什么时候发布", `三月，见 [旧排期](src:${gone}#L1-L1)。`, { minutesAgo: 90 });
     addRunEvent(app, q.runId, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["docs", "+fetch", "--doc", "d9"] } });
     addRunEvent(app, q.runId, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "completed", output: `…${"正文".repeat(1500)}` });
     deleteSource(app, gone);
-    const c = collectCase(app, q.runId, { by: "owner" });
+    const c = await collectCase(app, q.runId, { by: "owner" });
     expect(c.complete).toBe(false);
     expect(c.missing).toEqual([expect.stringContaining("早于工具录像"), expect.stringContaining("《旧排期》已经移除")]);
     expect(c.materials).toMatchObject({ tape: "events", calls: { lost: 1 }, sources: 0 });
     const { pack, tape } = loadFrozen(app, c.id);
     expect(caseHealth(app, c, pack, tape).health).toBe("drifted");
     expect(scoringPoints(c)).toEqual([]);
+  });
+});
+
+describe("collecting a session", () => {
+  it("walks both ways from the middle, respects gaps, steps over background runs, and includes absorbed messages", async () => {
+    const app = testApp();
+    const earlier = pastAsk(app, "前一段的话", `前一段的长回答${"甲".repeat(1800)}末尾`, { minutesAgo: 600, meta: { asker: "小林" } });
+    const first = pastAsk(app, "查一下出库状态", "还缺时间。", { conv: earlier.conv, minutesAgo: 100, meta: { asker: "小林" } });
+    const middle = pastAsk(app, "继续查一下", "读到了处理记录。", { conv: earlier.conv, minutesAgo: 80 });
+    const joined = pastAsk(app, "这张图也请看看 [图片1]", "", { conv: earlier.conv, minutesAgo: 79, meta: { asker: "小王", attachments: [{ label: "图片1", filename: "示例.png", name: "aabbccddeeff0011.png", kind: "image" }] } });
+    run(app.db, "delete from messages where run_id = ?", joined.runId);
+    run(app.db, "update messages set run_id = ? where id = ?", middle.runId, joined.messageId);
+    run(app.db, "update runs set status = 'cancelled', output = ? where id = ?", JSON.stringify({ steeredInto: middle.runId }), joined.runId);
+    run(app.db, "update runs set output = json_set(output, '$.steered', json(?)) where id = ?", JSON.stringify([joined.messageId]), middle.runId);
+    run(app.db, "insert into feedback(id, channel, message_id, run_id, actor_id, actor_kind, emoji, polarity, at) values('fb-session', 'lark', 'om_demo', ?, 'owner', 'owner', 'ThumbsDown', 'negative', ?)", first.runId, at(-90));
+    const lastAnswer = `原回答全文：${"乙".repeat(2000)}末尾`;
+    const last = pastAsk(app, "再看一下凭据", lastAnswer, { conv: earlier.conv, minutesAgo: 60 });
+    const wake = createRun(app, { kind: "ask", title: "唤醒", input: { conversationId: earlier.conv, wake: true } });
+    run(app.db, "update runs set status = 'done', created_at = ? where id = ?", at(-50), wake.id);
+    const next = pastAsk(app, "另一个问题", "另一个答案", { conv: earlier.conv, minutesAgo: 40 });
+
+    const preview = previewCase(app, middle.runId, {}, "owner");
+    expect(preview.kind).toBe("session");
+    // The wake between the last two questions is not a question: the stretch goes on past it.
+    expect(preview.turns.map((t) => [t.runId, t.asker])).toEqual([[first.runId, "小林"], [middle.runId, "本人"], [last.runId, "本人"], [next.runId, "本人"]]);
+    expect(preview.turns[2].answer).toBe(lastAnswer.slice(0, 200));
+    expect(previewCase(app, joined.runId, { from: joined.runId, to: last.runId }, "owner").turns.map((t) => t.runId)).toEqual([middle.runId, last.runId]);
+    expect(previewCase(app, next.runId, {}, "owner").turns.map((t) => t.runId)).toEqual([first.runId, middle.runId, last.runId, next.runId]);
+    expect(previewCase(app, earlier.runId, {}, "owner").kind).toBe("ask");
+    expect(() => previewCase(app, middle.runId, { from: earlier.runId }, "owner")).toThrow(/起止运行/);
+    expect(() => previewCase(app, middle.runId, { from: last.runId, to: first.runId }, "owner")).toThrow(/起止运行/);
+    expect(() => previewCase(app, middle.runId, {}, "another-user")).toThrow(/没有这次运行/);
+
+    const single = await collectCase(app, middle.runId, { by: "owner", scope: "turn" });
+    const c = await collectCase(app, middle.runId, { by: "owner" });
+    expect(c).toMatchObject({ kind: "session", question: "查一下出库状态", asOf: first.asOf, baseRunId: middle.runId });
+    expect(c.context).toContain("小林（");
+    expect(c.context).toContain("前一段的长回答" + "甲".repeat(1800) + "末尾");
+    expect(c.context).not.toContain("查一下出库状态");
+    expect(c.turns[1].question).toContain("小王：这张图也请看看 [图片1]");
+    expect(c.turns[1].question).toContain("示例.png");
+    expect(c.turns[0].original).toMatchObject({ said: "继续查一下", emoji: ["ThumbsDown"], ms: 60_000, ai: { profile: "fake", model: "m1" } });
+    expect(c.turns[2].original.answer).toBe(lastAnswer);
+    expect(getCase(app, single.id).kind).toBe("ask");
+    await expect(collectCase(app, last.runId, { by: "owner", scope: "turn" })).rejects.toMatchObject({ status: 409, caseId: c.id });
+  });
+
+  it("includes a follow-up exactly six hours after the answer, but not one after that gap", () => {
+    const app = testApp();
+    const first = pastAsk(app, "第一个问题", "第一个回答", { minutesAgo: 900 });
+    const second = pastAsk(app, "跟上一轮", "第二个回答", { conv: first.conv, minutesAgo: 539 });
+    const third = pastAsk(app, "另起一段", "第三个回答", { conv: first.conv, minutesAgo: 100 });
+    const edge = new Date(Date.parse(first.asOf) + 361 * 60_000).toISOString();
+    run(app.db, "update messages set created_at = ? where id = ?", edge, second.messageId);
+    expect(previewCase(app, first.runId, {}, "owner").turns.map((t) => t.runId)).toEqual([first.runId, second.runId]);
+    expect(previewCase(app, third.runId, {}, "owner").turns.map((t) => t.runId)).toEqual([third.runId]);
+  });
+
+  it("does not give a configuration the original answers through the indexed conversation", async () => {
+    const app = testApp();
+    const first = pastAsk(app, "物流查询", "这一句是原回答，不能给重答看。\n原回答续行。", { minutesAgo: 90 });
+    const second = pastAsk(app, "再查仓库", "原答二", { conv: first.conv, minutesAgo: 30 });
+    const source = one<{ id: string }>(app.db, "select id from sources where uri = ?", `conversation:${first.conv}`)!;
+    run(app.db, "update sources set captured_at = ? where id = ?", at(-120), source.id);
+    const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", view: { asOf: second.asOf, hideMessages: answerMessageIds(app, [first.runId, second.runId]) } };
+    const read = await callTool(ctx, "read_source", { source: source.id });
+    expect(read.text).toContain("物流查询");
+    expect(read.text).not.toContain("原回答续行");
+    const [id] = ctx.view.hideMessages;
+    expect((await callTool(ctx, "read_source", { source: `msg:${id}` })).text).toContain("重答时不提供");
+  });
+
+  it("unites the recordings and evidence without exposing later frozen content to an early round", async () => {
+    const app = testApp();
+    const before = oldSource(app, "stock.md", "库存", "最初的库存记录");
+    const first = pastAsk(app, "货发出去了吗", `还要查 [库存](src:${before}#L1)。`, { minutesAgo: 120 });
+    const later = oldSource(app, "shipped.md", "发货", "发货记录");
+    run(app.db, "update sources set captured_at = ?, updated_at = ? where id = ?", at(-90), at(-90), later);
+    const chat = upsertSource(app, { spaceId: "personal", kind: "conversation", uri: "demo-conversation", title: "出库对话", text: `[${at(-130).slice(0, 16).replace("T", " ")}] 已拣货\n[${at(-90).slice(0, 16).replace("T", " ")}] 已出库\n这一行跟随第二条消息` });
+    run(app.db, "update sources set captured_at = ?, updated_at = ? where id = ?", at(-150), at(-80), chat.id);
+    const mem = remember(app, { spaceId: "personal", kind: "fact", content: "这个批次已送到站点。" });
+    run(app.db, "update memories set created_at = ? where id = ?", at(-90), mem.id);
+    writePage(app, "personal", "outbound", { meta: { title: "出库纪要" }, body: "这一批已经送到站点。" });
+    run(app.db, "update pages set updated_at = ? where id = 'personal/outbound'", at(-90));
+    const second = pastAsk(app, "中午那次呢", `已发货 [发货](src:${later}#L1) [聊天](src:${chat.id}#L2-L3)，见 mem:${mem.id}。`, { conv: first.conv, minutesAgo: 60 });
+    recordTool(app, first.runId, "read_source", { source: before }, { text: "库存记录", isError: false }, 10, false);
+    recordTool(app, second.runId, "list_rules", {}, { text: "该时段已出库", isError: false }, 10, false);
+    recordTool(app, second.runId, "read_page", { page: "personal/outbound" }, { text: "出库纪要", isError: false }, 10, false);
+    const c = await collectCase(app, second.runId, { by: "owner" });
+    const { pack, tape } = loadFrozen(app, c.id);
+    expect(c.materials.gold.sources.map((s) => s.id)).toEqual([before, later, chat.id]);
+    expect([...pack.memories.keys()]).toEqual([mem.id]);
+    expect([...pack.pages.keys()]).toEqual(["personal/outbound"]);
+    expect(caseMaterials(app, c.id).calls.map((t) => [t.name, t.turn])).toEqual([["read_source", 1], ["list_rules", 2], ["read_page", 2]]);
+    expect(new TapeReplay(tape).tool("list_rules", {}).text).toBe("该时段已出库");
+    deleteSource(app, later);
+    deleteSource(app, chat.id);
+    run(app.db, "delete from memories where id = ?", mem.id);
+    deletePage(app, "personal", "outbound");
+    const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", view: { frozen: pack, asOf: first.asOf, cutFrozen: true as const } };
+    const early = await callTool(ctx, "read_source", { source: chat.id });
+    expect(early.text).toContain("已拣货");
+    expect(early.text).not.toContain("已出库");
+    expect((await callTool(ctx, "read_source", { source: later })).text).not.toContain("发货记录");
+    expect((await callTool(ctx, "read_source", { source: `mem:${mem.id}` })).text).not.toContain("这个批次已送到站点");
+    expect((await callTool(ctx, "read_page", { page: "outbound" })).text).not.toContain("这一批已经送到站点");
+    const late = { ...ctx, view: { ...ctx.view, asOf: second.asOf } };
+    expect((await callTool(late, "read_source", { source: chat.id })).text).toContain("这一行跟随第二条消息");
+    expect((await callTool(late, "read_source", { source: later })).text).toContain("发货记录");
+    expect((await callTool(late, "read_source", { source: `mem:${mem.id}` })).text).toContain("这个批次已送到站点");
+    expect((await callTool(late, "read_page", { page: "outbound" })).text).toContain("这一批已经送到站点");
   });
 });
 
@@ -441,9 +556,9 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
         default: "fake",
         roles: { "eval-judge": "fake-judge" },
         profiles: [
-          { id: "fake", ...agent, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile } },
+          { id: "fake", ...agent, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile, FAKE_PROMPT_LOG: join(home, "eval-prompts.jsonl") } },
           { id: "fake-other", ...agent, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN: plan([["oncall", "--team", "b"]]), FAKE_PROMPT_LOG: join(home, "other-prompts.jsonl") } },
-          { id: "fake-judge", ...agent, env: { FAKE_MODE: "eval" } },
+          { id: "fake-judge", ...agent, env: { FAKE_MODE: "eval", FAKE_PROMPT_LOG: join(home, "judge-prompts.jsonl") } },
         ],
       },
     }),
@@ -570,7 +685,8 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
     const [last, plain] = [prompts.slice(-2).find((x) => x.includes("## 评测专用说明"))!, prompts.slice(-2).find((x) => !x.includes("## 评测专用说明"))!];
     expect(last).toContain("回答前先说明依据。");
     expect(last).toContain("这次多给你一份做法（技能「checklist」）。适用就照着做，不适用就忽略：\n\n先核对原文再回答。");
-    expect(last).toContain("只会给出当时查到过的结果");
+    expect(last).toContain("这次重答优先用外部查询的录像");
+    expect(last).toContain("“实时查询”可能查到提问之后的数据");
     expect(last).not.toContain("旧的同步约定查法");
     // The other arm, on the same backend at the same time, ran on the assistant's own instructions with the skill in its list.
     expect(plain).toContain("旧的同步约定查法");
@@ -608,6 +724,71 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
     expect(ran()).toBe(before);
   }, 60000);
 
+  it("replays a session with each configuration's own answers, then stops when the judge confirms the conclusion", async () => {
+    const first = pastAsk(app, "出库了吗？", "原答一：未查到记录", { minutesAgo: 70, meta: { asker: "小林" } });
+    const second = pastAsk(app, "请按上午十点查。", "原答二：暂时无法确定", { conv: first.conv, minutesAgo: 55 });
+    const third = pastAsk(app, "再看这条凭据。", "原答三：已确认出库", { conv: first.conv, minutesAgo: 40 });
+    const ids = [first.runId, second.runId, third.runId];
+    const preview = await api<ReturnType<typeof previewCase>>("GET", `/api/evals/cases/preview?runId=${second.runId}`);
+    expect(preview).toMatchObject({ kind: "session", runId: second.runId });
+    expect(preview.turns.map((t) => t.runId)).toEqual(ids);
+    const before = await api<{ cases: unknown[] }>("GET", `/api/evals/cases?run=${first.runId}`);
+    expect(before.cases).toEqual([]);
+    recordTool(app, second.runId, "list_rules", {}, { text: "录于第二轮", isError: false }, 10, false);
+    recordTool(app, third.runId, "list_rules", {}, { text: "录于第三轮", isError: false }, 10, false);
+    writeFileSync(planFile, JSON.stringify({ calls: [{ tool: "list_rules" }] }));
+    const c = await api<Awaited<ReturnType<typeof collectCase>>>("POST", "/api/evals/cases", { runId: second.runId });
+    expect(c.original.resolvedAt).toBeUndefined();
+    const listed = await api<{ cases: { id: string; turnCount: number }[] }>("GET", `/api/evals/cases?run=${third.runId}`);
+    expect(listed.cases.map((x) => [x.id, x.turnCount])).toEqual([[c.id, 3]]);
+    const conflict = await fetch(`${app.baseUrl}/api/evals/cases`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: first.runId }) });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ caseId: c.id });
+
+    const runEval = async (configs: { label: string; note?: string }[]) => {
+      const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", { caseIds: [c.id], configs });
+      expect((await waitForRun(app, started.runId)).status).toBe("done");
+      return { ...started, evaluation: getEval(app, started.id), children: listRuns(app, { parentId: started.runId }) };
+    };
+    const full = await runEval([{ label: "无参考" }]);
+    expect(full.evaluation.rows[0].results.A).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: false });
+    expect(full.children.filter((r) => r.kind === "eval-arm")).toHaveLength(3);
+    expect(full.children.filter((r) => r.input.mode === "resolution")).toHaveLength(0);
+    const checked = await api<Awaited<ReturnType<typeof updateCase>>>("PATCH", `/api/evals/cases/${c.id}`, { reference: "已确认出库" });
+    expect(checked.original.resolvedAt).toBe(3);
+    expect(listRuns(app, { kind: "eval-judge" }).filter((r) => r.input.caseId === c.id && r.input.mode === "original-resolution")).toHaveLength(1);
+    expect((await api<{ case: typeof c }>("GET", `/api/evals/cases/${c.id}`)).case).toMatchObject({ original: { resolvedAt: 3 }, turns: ids.map((runId) => ({ runId })) });
+    writeFileSync(join(home, "eval-prompts.jsonl"), "");
+    const rated = await runEval([{ label: "两轮", note: "在第 2 轮得出结论" }, { label: "一轮", note: "在第 1 轮得出结论" }, { label: "还没查到" }]);
+    const row = rated.evaluation.rows[0];
+    expect(row.results.A).toMatchObject({ status: "done", turns: 2, resolvedAt: 2, resolutionChecked: true, answer: expect.stringContaining("录于第三轮") });
+    expect(row.results.B).toMatchObject({ status: "done", turns: 1, resolvedAt: 1, resolutionChecked: true, answer: expect.stringContaining("录于第二轮") });
+    expect(row.results.C).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: true });
+    expect(row.pairs.find((p) => p.a === "A" && p.b === "B")).toMatchObject({ verdict: "b", agree: true });
+    expect(rated.evaluation.summary?.configs.map((x) => [x.meanResolvedAt, x.resolutionRate, x.resolutionCases])).toEqual([[2, 1, 1], [1, 1, 1], [null, 0, 1]]);
+    expect(compareConfigs(app, rated.id, "A", "B")).toMatchObject({ a: { meanResolvedAt: 2, resolutionRate: 1 }, b: { meanResolvedAt: 1, resolutionRate: 1 }, rows: [{ a: { turns: 2, resolvedAt: 2 }, b: { turns: 1, resolvedAt: 1 } }] });
+    expect(rated.children.filter((r) => r.kind === "eval-arm").map((r) => [r.input.turn, r.input.asOf, r.input.baseRunId])).toEqual(expect.arrayContaining([[1, first.asOf, first.runId], [2, second.asOf, second.runId], [3, third.asOf, third.runId]]));
+    expect(rated.children.filter((r) => r.kind === "eval-arm")).toHaveLength(6);
+    expect(rated.children.filter((r) => r.input.mode === "resolution")).toHaveLength(6);
+    const prompts = readFileSync(join(home, "eval-prompts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string);
+    const secondA = prompts.find((p) => p.includes("这是第 2 轮。") && p.includes("在第 2 轮得出结论"))!;
+    expect(secondA).toContain("# 到目前为止的对话");
+    expect(secondA).toContain("小林：出库了吗？");
+    expect(secondA).toContain("list_rules=录于第二轮");
+    expect(secondA).toContain("请按上午十点查。");
+    expect(secondA).not.toContain("原答一");
+    expect(secondA).not.toContain("再看这条凭据。");
+  }, 180000);
+
+  it("judges the original sequence at collection when a reference is supplied, then clears a removed reference", async () => {
+    const first = pastAsk(app, "发货了吗", "已确认出库", { minutesAgo: 60 });
+    const second = pastAsk(app, "几点？", "十点。", { conv: first.conv, minutesAgo: 30 });
+    const c = await api<Awaited<ReturnType<typeof collectCase>>>("POST", "/api/evals/cases", { runId: second.runId, reference: "已确认出库" });
+    expect(c.original.resolvedAt).toBe(1);
+    const edited = await updateCase(app, c.id, { reference: "" });
+    expect(edited.original.resolvedAt).toBeUndefined();
+  }, 30000);
+
   it("refuses to start without a judge, and keeps the routes to the owner", async () => {
     const roles = app.config.agents.roles;
     app.config.agents.roles = {};
@@ -615,6 +796,6 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
     app.config.agents.roles = roles;
     const { ROUTE_RULES } = await import("../src/auth/routes.ts");
     for (const [route, rule] of Object.entries(ROUTE_RULES)) if (route.includes("/api/evals")) expect(rule, route).toBe("owner");
-    expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(13);
+    expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(14);
   });
 });

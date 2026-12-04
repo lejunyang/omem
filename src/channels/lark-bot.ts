@@ -951,7 +951,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   const handle = async (m: Inbound, approved?: { by: string }) => {
     let ruled: Promise<void> | null = null;
     let supervisorThreadId: string | undefined;
-    const asksBot = m.mentionsBot || m.followsAsk;
+    // A quoted /复盘 is addressed to the bot even without an @. It must skip rule-driven answers.
+    const reviewCommand = !m.fromApp && who(m) === OWNER && parseCommand(spoken(m))?.name === "复盘";
+    const quotedReview = reviewCommand && m.quote?.messageId && one(app.db,
+      "select 1 from lark_sent where message_id=? and chat_id=? and bot=? and purpose='answer' and run_id is not null", m.quote.messageId, m.chatId, ref);
+    const asksBot = m.mentionsBot || m.followsAsk || !!quotedReview;
     // Someone the owner added by email or name, talking to the bot for the first time: the account
     // takes this open_id now (lark-identity.ts), so the answer is a user's, not a guest's.
     if (!extra && !m.fromApp && (m.mentionsBot || m.chatType === "p2p") && !who(m)) {
@@ -980,7 +984,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           const { endSituationSignal } = await import("../situations/instances.ts");
           await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
         }
-        if (asksBot && !m.fromApp) {
+        if (asksBot && !reviewCommand && !m.fromApp) {
           const { claimSituationQuestion } = await import("../situations/chat.ts");
           if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
             markAddressed(app, `lark:${m.messageId}`);
@@ -989,7 +993,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           }
         }
         supervisorThreadId = supervisorTopic(m);
-        const addressed = asksBot || !!supervisorThreadId;
+        const addressed = asksBot || !!supervisorThreadId || (reviewCommand && keeps && !m.quote?.messageId && !m.mentions.length);
         // A person @-ing the bot asks it directly, and it answers (a user, or a guest when allowed):
         // the rules (waits, silent checks) are for what nobody asked and step aside.
         // The same goes for a watch on the chat: one answer, from the conversation the question was asked in.

@@ -15,7 +15,17 @@ import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";
 import { currentSpace, relTime, state, toast } from "../store";
 
-type Conversation = { user_id: string; id: string; space_id: string; channel: string; title: string; updated_at: string; status?: string; external_id?: string | null; summary?: string };
+type Conversation = { user_id: string; id: string; space_id: string; channel: string; title: string; updated_at: string; status?: string; external_id?: string | null; summary?: string; settings?: string | null };
+/** 复盘这段对话 (src/agents/conversation-review.ts): the conversation this one looks back on, from its settings (a JSON string). */
+function reviewOf(c: Pick<Conversation, "settings"> | null | undefined): { conversationId: string; runIds: string[] } | null {
+  if (!c?.settings) return null;
+  try {
+    const r = (JSON.parse(c.settings) as { conversationReview?: { conversationId?: unknown; runIds?: unknown } }).conversationReview;
+    return r && typeof r.conversationId === "string" ? { conversationId: r.conversationId, runIds: Array.isArray(r.runIds) ? r.runIds.filter((x): x is string => typeof x === "string") : [] } : null;
+  } catch {
+    return null;
+  }
+}
 /** A file pasted, dropped or picked into the box (src/agents/attachments.ts); the text refers to it as [label]. */
 type Attachment = { name: string; filename: string; kind: "image" | "file"; label: string; size: number };
 type Message = {
@@ -62,6 +72,8 @@ const conversationSpace = ref<string | null>(null);
 const asks = ref<AskItem[]>([]);
 const stoppingFollow = ref<string | null>(null);
 const conversationOwner = ref<string | null>(null);
+/** Set when this conversation is a 复盘 of another one: where the original is. */
+const reviewing = ref<{ conversationId: string; runIds: string[] } | null>(null);
 async function detachFollow(taskId: string) {
   stoppingFollow.value = taskId;
   try {
@@ -126,6 +138,7 @@ async function loadConversation() {
     // without it that run would look unanswered and its output would show a second time below.
     messages.value = r.messages.map((m) => (m.runId || typeof m.meta?.runId !== "string" ? m : { ...m, runId: m.meta.runId }));
     conversationOwner.value = "conversation" in r ? r.conversation?.user_id ?? null : null;
+    reviewing.value = "conversation" in r ? reviewOf(r.conversation) : null;
     conversationSpace.value = "conversation" in r ? r.conversation?.space_id ?? null : null;
   } finally {
     if (seq === convSeq) convLoading.value = false;
@@ -190,6 +203,7 @@ onMounted(() => {
 });
 watch(id, () => {
   evolution.value = "";
+  reviewing.value = null;
   conversationSpace.value = null;
   messages.value = [];
   views.value = [];
@@ -326,6 +340,18 @@ function channelLabel(c: Conversation) {
   const key = c.external_id ?? "";
   return `${name}${key.includes("#") ? " · 话题" : /group|^oc_|^-/.test(key) ? " · 群" : ""}`;
 }
+/** Only the owner looks back on their own conversations, once one has an answer to look at. */
+const reviewable = computed(() => !!id.value && !reviewing.value && (!state.me || (state.me.role === "owner" && conversationOwner.value === state.me.id)) && messages.value.some((m) => m.role === "assistant" && m.runId && !m.meta?.interim && !m.meta?.front));
+async function reviewConversation() {
+  if (!id.value) return;
+  try {
+    const r = await post<{ conversationId: string }>(`/api/conversations/${encodeURIComponent(id.value)}/review`, {});
+    void loadList();
+    await router.push(`/ask/${r.conversationId}`);
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
 async function cancel(runId: string) {
   await post(`/api/runs/${runId}/cancel`);
 }
@@ -357,7 +383,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
         <router-link v-for="c in conversations" :key="c.id" :to="`/ask/${c.id}`" class="li conv" :class="{ active: c.id === id }">
           <div class="grow">
             <div class="clamp2" :title="c.title || ''">{{ c.title || "新对话" }}</div>
-            <div class="muted small" :title="c.summary || ''">{{ relTime(c.updated_at) }}<span v-if="c.channel !== 'web'"> · {{ channelLabel(c) }}</span><span v-if="c.status === 'archived'"> · 已归档</span></div>
+            <div class="muted small" :title="c.summary || ''"><span v-if="reviewOf(c)" class="badge review" title="复盘另一段对话的会话">复盘</span>{{ relTime(c.updated_at) }}<span v-if="c.channel !== 'web'"> · {{ channelLabel(c) }}</span><span v-if="c.status === 'archived'"> · 已归档</span></div>
           </div>
           <button class="btn ghost sm icon del" title="删除" @click.prevent="remove(c)"><Icon name="trash" :size="14" /></button>
         </router-link>
@@ -369,7 +395,10 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
     <section class="chat">
       <div class="chat-head row">
         <button class="btn ghost sm icon only-narrow" aria-label="对话列表" @click="showList = !showList"><Icon name="menu" /></button>
-        <span class="muted small">空间：{{ (state.spaces.find(s => s.id === conversationSpace)?.name ?? currentSpace()?.name) }}（助理可按需查阅其他空间）</span>
+        <span class="muted small head-space">空间：{{ (state.spaces.find(s => s.id === conversationSpace)?.name ?? currentSpace()?.name) }}（助理可按需查阅其他空间）</span>
+        <span class="spacer" />
+        <router-link v-if="reviewing" class="btn ghost sm" :to="`/ask/${reviewing.conversationId}`" :title="`这是一次复盘，看的是原对话里的 ${reviewing.runIds.length} 轮`"><Icon name="left" :size="13" />原对话</router-link>
+        <button v-else-if="reviewable" type="button" class="btn ghost sm" title="另开一个只有你看得到的会话，和助手逐轮看这段问答：用了哪些工具、哪里被拒、漏看了什么" @click="reviewConversation"><Icon name="history" :size="13" />复盘这段对话</button>
       </div>
       <div ref="scroller" class="scroll">
         <div class="thread">
@@ -511,6 +540,15 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+.badge.review {
+  margin-right: 6px;
+}
+.head-space {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-head {
   padding: 8px 20px;
