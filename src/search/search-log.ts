@@ -8,7 +8,7 @@ import type { Hit } from "./search.ts";
 import { searchRun } from "./trace.ts";
 
 export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[] };
-type Entry = { id: string; refs: Set<string>; opened: Set<string> };
+type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
 type Turn = { userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string> };
 const turns = new WeakMap<App, Map<string, Turn>>();
 const warn = (e: unknown) => console.warn("[omem] 检索使用记录失败：", (e as Error).message);
@@ -47,7 +47,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
     const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via }));
     run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
       values(?,?,?,?, 'answer',?,?,?,?,?)`, id, now(), runId, turn.userId, query.slice(0, 500), createHash("sha256").update(query).digest("hex"), spaces?.length ?? turn.spaces, JSON.stringify(results), hits[0]?.score ?? null);
-    turn.recent.push({ id, refs: new Set(results.map(h => h.ref)), opened: new Set() });
+    turn.recent.push({ id, refs: new Set(results.map(h => h.ref)), opened: new Set(), other: new Set() });
     if (turn.recent.length > 30) turn.recent.shift();
   } catch (e) { warn(e); }
 }
@@ -58,13 +58,23 @@ export function recordSearchOpen(app: App, runId: string | null, ref: string, re
   if (!turn?.recent.length) return;
   try {
     const refs = [ref, ...related];
-    const entry = turn.recent.findLast(e => refs.some(r => e.refs.has(r)));
-    if (entry) {
-      const matched = refs.filter(r => entry.refs.has(r));
-      if (matched.every(r => entry.opened.has(r))) return;
-      for (const r of matched) entry.opened.add(r);
-      run(app.db, "update search_log set opened = ? where id = ?", JSON.stringify([...entry.opened]), entry.id);
-    } else run(app.db, "update search_log set opened_other = opened_other + 1 where id = ?", turn.recent.at(-1)!.id);
+    const matches = new Map<Entry, string[]>();
+    for (const r of new Set(refs)) {
+      const entry = turn.recent.findLast(e => e.refs.has(r));
+      if (entry) { const found = matches.get(entry) ?? []; found.push(r); matches.set(entry, found); }
+    }
+    for (const [entry, matched] of matches) {
+      if (matched.every(r => entry.opened.has(r))) continue;
+      const opened = new Set([...entry.opened, ...matched]);
+      run(app.db, "update search_log set opened = ? where id = ?", JSON.stringify([...opened]), entry.id);
+      entry.opened = opened;
+    }
+    if (!matches.size) {
+      const latest = turn.recent.at(-1)!;
+      if (latest.other.has(ref)) return;
+      run(app.db, "update search_log set opened_other = opened_other + 1 where id = ?", latest.id);
+      latest.other.add(ref);
+    }
   } catch (e) { warn(e); }
 }
 

@@ -68,7 +68,7 @@ describe("search log", () => {
     searchRun.run("turn", () => recordSearch(app, "二", [], [hit("memory", "m")]));
     recordSearchOpen(app, "turn", "mem:m"); recordSearchOpen(app, "turn", "mem:m");
     recordSearchOpen(app, "turn", "page:personal/guide", ["src:s"]);
-    recordSearchOpen(app, "turn", "src:other");
+    recordSearchOpen(app, "turn", "src:other"); recordSearchOpen(app, "turn", "src:other");
     const rows = all<{ opened: string; opened_other: number }>(app.db, "select opened, opened_other from search_log order by rowid");
     expect(rows.map(r => JSON.parse(r.opened))).toEqual([["src:s"], ["mem:m"]]);
     expect(rows.map(r => r.opened_other)).toEqual([0,1]);
