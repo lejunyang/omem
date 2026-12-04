@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 内置运行数据导出 telemetryexport（2026-12-05）
+
+插件默认启用、上报授权默认关闭。获准概况事件写到 `plugin-data/telemetryexport/` 的 UTC 日文件，按大小续序号、每小时最多清一次过期文件；可同时发送 JSONL 或 SDK 转换的 OTLP，带密钥鉴权，远端 10 秒超时，失败交宿主重试，最近一批 id 避免重复写本地。进程内插件新增 `api.dataDir` 路径，加载时不创建目录；发布清单加入 `otlp.js`。先读 `plugins/telemetryexport/plugin.yaml`、`server.ts` 和 `test/telemetryexport.test.ts`，设置与格式见 `docs/v2/plugins.md`。
+
 ## 上报接收地址引用插件设置（2026-12-05）
 
 `sendsTo` 支持 `setting:<键名>`，视图解析本插件的本人设置，未填显示“还没填地址”；`sendsToDeclared` 保留原条目，信任比较不随设置改变。修改地址写审计，已打开的内容级别授权关闭并通知本人重新打开；其他级别保持授权。先读 `src/plugins/telemetry-destinations.ts`、`settings.ts`、`telemetry.ts`、`http.ts` 和 `test/plugin-telemetry-destinations.test.ts`。
@@ -24,7 +28,7 @@ updated: 2026-12-05
 
 - **做了什么**：新增纯函数 `toOtlp` 与 `OTLP_ATTRIBUTES`，SDK 主入口和 `/server` 都导出。运行结束、工具调用成 span，日志与内容保留 AnyValue，服务采样按字段含义成 gauge 或 delta sum；未知类型成 log。
 - **从哪读**：`packages/plugin-sdk/otlp.ts`；映射与属性表在 `docs/v2/plugins.md` 的“转成 OTLP/HTTP JSON”，用例在 `test/plugin-otlp.test.ts`。
-- **待做前提**：`telemetry-http` 按默认停用要求暂停。当前内置插件默认启用、直接在宿主运行，清单不允许带连字符的 id，settings 没有密钥字段；`sendsTo` 不跟随 url 设置变化。说明见同页“telemetry-http 的实现前提”。
+- **内置导出**：`telemetryexport` 已实现，默认启用而上报授权默认关闭；密钥设置和动态地址由宿主提供，按现状在宿主进程运行。设置、格式和文件位置见同页“内置的运行数据导出 telemetryexport”。
 
 ## 整理标签页复用通用的受限运行参数（2026-12-05）
 

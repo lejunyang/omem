@@ -944,6 +944,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 验收点 | 操作与预期 | 自动验证 |
 | --- | --- | --- |
 | 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
+| 内置导出 | 内置加载默认启用但授权关；关闭时无文件、请求和定时器。授权后收持久及尽力批，文件按天分组、按字节换序号、小时清过期；假 HTTP 验证 JSONL、OTLP 三端点、鉴权、10 秒期限；503 抛错，宿主持久重试保持 id 且本地一份。 | `test/telemetryexport.test.ts` |
 | 动态接收地址 | setting 引用只读本插件的本人设置，空值显示未填，原文参与信任比较；值改变写审计，已打开的内容级别授权关闭并通知，其他级别保持授权；内容确认 400 列实际地址。 | `test/plugin-telemetry-destinations.test.ts` |
 | 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
 | 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
@@ -958,7 +959,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/plugin-telemetry-producers.test.ts`、`test/plugin-telemetry-channel.test.ts`、`test/peer-backup.test.ts`、`test/federation.test.ts` |
 | 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/pull-complete.test.ts`、`test/pull.test.ts`、`test/permissions.test.ts` |
 
-完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js`。
+完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js` 和内置导出使用的 `otlp.js`。
 
 2026-12-05 验证：24 个相关测试文件各自的最近结果合计 211 项通过，0 失败，0 跳过；类型检查、宿主构建、SDK 构建及发布清单检查通过。运行用假 ACP，渠道用假客户端。
 

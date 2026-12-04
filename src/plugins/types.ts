@@ -258,6 +258,8 @@ export type PluginSlotView = { title?: string; components: unknown[] };
 export type * from "../../packages/plugin-sdk/server.ts";
 export type PluginApi = import("../../packages/plugin-sdk/server.ts").ProcessApi & {
   id: string;
+  /** This plugin's local files, under plugin-data/<id>; the plugin creates it when first needed. */
+  dataDir: string;
   /** A stateful object, named <plugin id>:<kind> by the host; its actions are the plugin's own tools. */
   object(def: PluginObject): void;
   /** A callback from outside: `POST /api/hooks/<plugin id>/<name>/<secret>`. */
