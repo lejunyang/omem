@@ -53,7 +53,7 @@
 | `snapshot` | 无 | `snapshot: TabSnapshot` |
 | `rule` | `rule: "duplicates" \| "idle" \| "site"`, `snapshotAt?`；不带时取新清单 | `plan: TabPlan`, `snapshot` |
 | `ask` | `instruction?`（最多 2000 字符） | `proposal`, `snapshot`；等待方案完成 |
-| `ask:cancel` | 无 | `cancelled: boolean` |
+| `ask:cancel` | 无 | `cancelled: boolean`；方案已取回、正在提交时为 false |
 | `proposal:get` | 无 | `proposal \| null`, `snapshot?`, `pendingCount: 0 \| 1`, `lastApply \| null`, `auto \| null` |
 | `proposal:dismiss` | `id`（方案 id） | `pendingCount: 0` |
 | `apply` | `plan`, `snapshotAt`, `selection`, `proposalId?` | `result: TabApplyResult` |
