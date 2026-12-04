@@ -1,4 +1,5 @@
 import { bridgeHttpCommands } from "./bridge-http-command.ts";
+import { tabTidyCommands } from "./tab-tidy-command.ts";
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
 import { replayBridgeCommands } from "./bridge-replay-command.ts";
 import { realReplayCommands } from "./bridge-replay-real-command.ts";
@@ -144,6 +145,7 @@ interface PanelHarnessRequest {
 }
 
 export const bridgeCommands = {
+  ...tabTidyCommands,
   ...replayBridgeCommands,
   ...realReplayCommands,
   ...bridgeBrowserCommands,
