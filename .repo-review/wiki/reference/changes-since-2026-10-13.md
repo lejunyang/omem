@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 成员读到正文也计入检索打开（2026-12-05）
+
+- **打开统计**：`read_source` 在权限核对和群历史过滤后统一记打开。可读全部历史的群聊和借阅文档进入使用统计；请求区间全被挡时仍提前返回。
+- **从哪读起**：`src/agents/tools.ts` 的 `read_source`；`test/search-log-source-read.test.ts` 覆盖三种群历史范围、借阅文档、最近匹配归属与未打开候选统计。
+
 ## 插件上报的网页（2026-12-05）
 
 - **插件卡片**：`web/src/components/PluginTelemetry.vue` 在 设置 → 插件 的卡片正面常显一行上报状态（级别、域、范围、24 小时交出 / 失败 / 丢弃），内容级别带“含会话内容”标记；“上报设置”展开授权，每次改动整份 `PUT /api/plugins/:id/telemetry`。升到内容级、重新打开内容级或多勾类别时先 `confirmDialog`，再带 `confirmContent: true`；服务端仍返回 400 时把原因写在设置下面。信任弹窗的权限清单加了声明（`lib/telemetry.ts` 的 `declaredLine`）。
@@ -26,8 +31,8 @@ updated: 2026-12-05
 
 ## 原件打开记录统一入口（2026-12-05）
 
-- **打开归属**：`src/agents/tools.ts` 的 `read_source` 先生成借用群身份可见的正文，再经过唯一的 `recordSearchOpen` 调用。普通阅读记录；借用群身份仅在限定历史且请求区间返回了可见行时记录。
-- **沿用的边界**：借用群身份的 `lines=null`（可读全部历史）、请求区间全被历史起点挡住、借用文档身份、重答和影子运行都不记录。
+- **打开归属**：`src/agents/tools.ts` 的 `read_source` 先生成借用群身份可见的正文，再经过唯一的 `recordSearchOpen` 调用。普通阅读和通过权限核对的借用身份阅读均在返回正文时记录，包含全部群历史、部分可见行和借阅文档。
+- **沿用的边界**：请求区间全被历史起点挡住、重答和影子运行不记录。
 - **验证入口**：`test/search-log-source-read.test.ts` 通过成员上下文验证四种借用身份阅读；`test/search-log.test.ts` 覆盖普通原件、页面、记忆打开与引用回填。
 
 ## 回答类检索记录、知识使用漏斗与未打开候选（2026-12-05）
