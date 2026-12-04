@@ -3074,6 +3074,7 @@ export const migrations: readonly string[] = [
           where not exists (select 1 from ask_vectors v where v.target_type='${type}' and v.target_id=new.id and v.ask=q.value);
       end;`;
   })).join("\n"),
+  `create index page_links_to on page_links(to_id);`,
 ];
 
 export type Db = DatabaseSync;
