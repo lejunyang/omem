@@ -18,7 +18,7 @@
 | `background/tab-tidy-assistant.ts` | 当前连接凭据、发问、轮询、取消及方案校验 |
 | `background/tab-tidy-service.ts` | 统一队列、清单与唯一提案、消息处理、通道等待和广播 |
 
-通道在 `background.ts` 路由到服务；`bridge-client.ts` 声明 `TABS_CAPABILITY`。两种无页面动作的任务独立等待，使新方案能替换旧方案。其他任务沿用原队列。
+通道在 `background.ts` 路由到服务；`bridge-client.ts` 声明 `TABS_CAPABILITY`。两种无页面动作的任务独立等待，使新方案能替换旧方案。其他任务沿用原队列。标签页独立开关打开时，空站点名单也可登记通道；页面读取和操作仍受原站点名单约束。
 
 ## 清单和规则
 

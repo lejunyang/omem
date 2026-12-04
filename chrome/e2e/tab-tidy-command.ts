@@ -53,7 +53,9 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel"], void> 
     } else {
       // 两种任务在关着开关时都拒绝；通道不能绕开扩展消息去应用。
       const refused = await fixture.waitResult(fixture.task("tabs-overview")); assert.equal(refused.result?.refused, "not_allowed");
+      await ext.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": [] }));
       await message({ type: "omem-tabs:settings:set", settings: { allowAssistant: true } });
+      await waitCondition(() => (fixture.hellos.at(-1) as { sites: string[] })?.sites.length === 0);
       const overview = await fixture.waitResult(fixture.task("tabs-overview")); const snapshot = overview.result as unknown as TabSnapshot;
       const target = snapshot.tabs.find(t => t.url.startsWith(fixture.origin))!;
       const p: TabPlan = { groups: [], close: [{ tabId: target.tabId, reason: "暂时不用" }], stash: [] };

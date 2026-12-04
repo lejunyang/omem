@@ -41,7 +41,7 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
       { title: "盯住", text: "你建的盯住任务按设定的间隔检查，把检查结果、变化前后的文字和页面地址发过去，并定时核对任务清单。" },
       // background/bridge-service.ts：名单为空不连；bridge-client.ts hello { browserId, name, version, sites } 和 poll { presence }；
       // bridge-gate.ts judge { method, url, 遮盖后的 body, page { url, title } }；任务结果经 /result 交回
-      { title: "助手通道", text: "只在你把站点加进“允许助手使用的站点”以后：报上这台浏览器的名字、扩展版本、站点名单和你在不在电脑前，等助手的任务；任务里读到的页面内容和执行结果、要在名单站点上发的写请求（方法、地址、遮住密钥的请求体、所在页面的地址和标题）会发过去，写请求由 omem 判断能不能发。" }
+      { title: "助手通道", text: "在你把站点加进“允许助手使用的站点”，或打开“允许助手查看全部标签页”以后：报上这台浏览器的名字、扩展版本、站点名单和你在不在电脑前，等助手的任务；任务里读到的页面内容和执行结果、要在名单站点上发的写请求（方法、地址、遮住密钥的请求体、所在页面的地址和标题）会发过去，写请求由 omem 判断能不能发。" }
     ]
   },
   {

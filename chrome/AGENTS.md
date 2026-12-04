@@ -78,7 +78,7 @@
 
 ## 助手浏览器通道
 
-- `background/bridge-service.ts` 在启动时同步安装消息、alarm、连接与在场监听；页面开着用 `shared/bridge-side.ts` 保持长连接。名单为空不登记、不 poll。
+- `background/bridge-service.ts` 在启动时同步安装消息、alarm、连接与在场监听；页面开着用 `shared/bridge-side.ts` 保持长连接。站点名单为空、也没打开“允许助手查看全部标签页”时不登记、不 poll。标签页开关只启用独立的清单和提案能力，页面操作仍按站点名单检查。
 - `actuator-service.ts` 的 runSteps 是步骤执行入口，回放复用它。只关闭自己开的标签页；任务恢复只交中断结果，不重放。
 - 页面钩子固定按“写请求判定 → Mock → 录制和采样”执行。批准保留到真实发送入口，进入 Mock 和调用原生网络前重查任务范围与截止时间。正常收尾等已登记请求完成 Mock 和发送，再释放任务范围；页面以原请求 id 和 epoch 交完成结果，后台按原文档核对。原文档离开时撤销未发送许可；
 - 原生发送入口先经 `omem:gate-sending` / `omem-bridge:request-sending` 登记并等确认；Mock 中的批准不参与网络归属。已发送请求按 documentId、frameId、方法、URL 唯一关联 webRequest 的 requestId，最多再等 2.5 秒核对响应头，无法核对就报告“已发出、结果未知”，不继续下一步。同址无法唯一对应报告“发送状态未核对”，未到发送入口且已撤销报告“请求未发出”。
