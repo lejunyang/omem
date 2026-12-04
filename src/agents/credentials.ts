@@ -701,7 +701,8 @@ function viewOf(app: App, id: string, m: CredentialMethod, s: Hold) {
   const login = id === OWNER ? !!m.ownerLogin : sandboxSupport().ok;
   return { kind: m.kind, plugin: m.plugin, name: m.name, describe: m.describe ?? "", required: !!m.required, state,
     user: s.user, expiresAt: renewable ? undefined : s.expiresAt, checkedAt: s.checkedAt, error: s.error, sharing: s.sharing,
-    backends: m.provides.backends, commands: m.provides.commands.map(c => c.name), supplied: s.provision !== undefined, login,
+    // What the page lists: `git push`, not five times `git` for a login that declares git's remote subcommands one by one.
+    backends: m.provides.backends, commands: [...new Set(m.provides.commands.map(c => [c.name, ...c.subcommand ?? []].join(" ")))], supplied: s.provision !== undefined, login,
     machine: id === OWNER, url: p?.url, code: p?.code, text: p?.text,
     input: p?.question && { id: p.question.id, label: p.question.prompt.label, hint: p.question.prompt.hint, placeholder: p.question.prompt.placeholder,
       secret: !!p.question.prompt.secret, choices: p.question.prompt.choices },
