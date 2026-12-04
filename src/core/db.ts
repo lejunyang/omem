@@ -3028,6 +3028,40 @@ export const migrations: readonly string[] = [
   `alter table pages add column asks text not null default '[]';
    alter table memories add column asks text not null default '[]';
    insert into kv(key,value) values('asks_fts_cursor','');`,
+  // Derived question vectors follow their owners through ordinary writes, imports and deletes.
+  `create table ask_vectors (
+     id integer primary key, target_type text not null, target_id text not null, space_id text not null,
+     ask text not null, embedding blob, unique(target_type,target_id,ask)
+   );
+   create index ask_vectors_pending on ask_vectors(space_id,id) where embedding is null;
+   create index ask_vectors_embedded on ask_vectors(space_id,target_type,target_id) where embedding is not null;
+   create trigger asks_pages_insert after insert on pages begin
+     delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_pages_update after update of asks,space_id on pages begin
+     delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_pages_delete after delete on pages begin
+     delete from ask_vectors where target_type='page' and target_id=old.id;
+   end;
+   create trigger asks_memories_insert after insert on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_memories_update after update of asks,space_id on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_memories_delete after delete on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=old.id;
+   end;
+   insert or replace into kv(key,value) values('asks_fts_cursor','');`,
 ];
 
 export type Db = DatabaseSync;
