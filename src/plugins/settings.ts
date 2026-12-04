@@ -41,7 +41,7 @@ function coerce(f: SettingField, v: unknown): PluginSettings[string] | null {
   }
   if (typeof v !== "string") return null;
   if (f.type === "select") return optionValues(f).includes(v) ? v : null;
-  return v.slice(0, 2000);
+  return f.secret ? v : v.slice(0, 2000);
 }
 
 export function resolveSettings(fields: SettingField[], stored: Record<string, unknown>): PluginSettings {
