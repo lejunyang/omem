@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 凭据登录可以在账号页问人；插件可以给成员的 git 登录代码主机（2026-12-04）
+
+- **来由**：成员的 git 要用自己的身份推送公司代码主机。那边的 SSH 公钥和个人访问令牌只能在网页上创建，原来的 `show({ url, code })` 只能给链接，没法让成员贴令牌或选方式。
+- **SDK**：`show(step)` 加 `text`（公钥这类要复制的内容）和 `input`（`CredentialPrompt`：一行文字、密码框或 1–8 个选项）。带 `input` 时 `show` 返回 `Promise<string>`；不带时和以前一样，旧插件不用改。
+- **宿主**：
+  - **谁能答**：答案经 `POST /api/credentials/:kind/login/input` 提交，只认这个人自己的网页会话（`auth.via` 为 session 或 local），每题只收一次。登录结束（11 分钟、取消、退出）或下一步替换时失效。
+  - **存在哪**：答案只交给插件的 `show`，不写库、日志、审计、运行事件、`asks` 和飞书。
+  - **飞书**：带 `text` 或 `input` 的步骤，私聊只发账号页链接。
+  - **账号页**：`CredentialList.vue` 在登录中的那一行显示要复制的文字、选项按钮或输入框。
+- **git**：`command-gate.ts` 加 `remoteOnlyGit`。插件只登记 git 的远端子命令（clone、fetch、pull、push、ls-remote，不带 judge）时，垫片里本地 git 照旧当场运行；登记整个 git 或带 judge 时仍全部经宿主。远端调用照旧走执行器（只读挂 git 登录文件，本人的照样有 git-ssh-proxy）和操作规则，不加审批。
+- **测试**：`test/credential-input.test.ts`、`test/credential-git.test.ts`。
+
 ## 成员运行里 aad 报“no backend provides”；read_item 太长读不进来（2026-12-04）
 
 - **来由**：成员用自己的 TraeX 账号让助手登测试账号复现，`aad probe` 和 `aad omem-browser open` 的远程登记都报 `osdk-shim: no backend provides aad`，助手回答“需要恢复桌面与浏览器控制”；本人追问时用的是本人自己的运行，所以显得又正常了。12-03 之前成员的 aad 能用。
