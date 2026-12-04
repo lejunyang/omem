@@ -134,6 +134,12 @@ export const manifestSchema = z.object({
 }).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {
+    for (const entry of m.permissions.telemetry?.sendsTo ?? []) {
+      if (!entry.startsWith("setting:")) continue;
+      const field = m.settings.find(f => f.key === entry.slice(8));
+      if (!field || field.secret || !["text", "select"].includes(field.type))
+        ctx.addIssue({ code: "custom", path: ["permissions", "telemetry", "sendsTo"], message: `${entry} 须引用本插件的非密钥字符串设置` });
+    }
     const spaces = pluginSpaces(m);
     if (new Set(spaces.map((s) => s.id)).size !== spaces.length) ctx.addIssue({ code: "custom", message: "space 和 spaces 的空间 id 不能重复" });
     for (const s of spaces) for (const skill of s.skills ?? [])
@@ -277,7 +283,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
       sourceSetting: manifest.settings.find(f => f.type === "source-spaces")?.key,
       def: (kind) => blocks.get(kind),
       settings: (app, userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
-      saveSettings: (app, userId, patch) => savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch),
+      saveSettings: (app, userId, patch) => savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest),
       sessionFor: (spec) => {
         const s = p.specs.find((x) => x.name === spec) ?? p.specs[0];
         return s ? { agent: s.name, spaceId: s.space ?? manifest.space?.id ?? "personal" } : null;
@@ -501,7 +507,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     connected: connectedTo(manifest.id),
     settings: (userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
     saveSettings: (userId, patch) => {
-      const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch);
+      const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest);
       app.emit({ type: "plugin", plugin: manifest.id, conversationId: "", settings: true });
       return values;
     },

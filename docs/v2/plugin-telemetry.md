@@ -88,11 +88,11 @@ permissions:
     level: meta                                  # metrics | meta | content，不写是 metrics
     content: [session, messages]                 # level 为 content 时必填：session（提示词、输出、思考）、tool-io（工具参数和结果）、messages（会话消息）
     members: false                               # 要不要成员的运行，不写是只要本人的和服务级的
-    sendsTo: ["https://telemetry.example.com"]   # 数据发去哪，给本人看的说明
+    sendsTo: ["setting:url"]                     # 引用本插件的非密钥字符串设置，也可写静态地址
 ```
 
 - `events` 里没有的域，订阅时直接拒绝。`content` 域必须 `level: content` 且列出要哪几类。
-- `sendsTo` 现在只用于展示：隔离运行的插件网络不受限，宿主核对不了它实际发去哪，插件页上会写明这一点。
+- `sendsTo` 可引用 `setting:<键名>`，插件视图解析本人在本插件的非密钥字符串设置，未填显示“还没填地址”，`sendsToDeclared` 保留原条目。信任比较看清单原文；设置地址改变写审计，已打开的内容级别授权关闭并通知本人重新打开，其他级别只写审计。它只用于展示：隔离运行的插件网络不受限，宿主核对不了它实际发去哪，插件页上会写明这一点。
 - 声明变宽（多了域、级别升高、多了内容类别、`members` 从否到是）算一次权限变化，要本人重新确认；`sendsTo` 改变也算权限变化。永久信任继续有效，但声明变宽会关闭该插件的上报授权，并通知本人重新查看声明。
 
 ## 五、本人怎么授权

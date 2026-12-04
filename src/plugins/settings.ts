@@ -5,6 +5,8 @@ import { accessibleSpaces } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { readSettingsRecord, writeSettingsRecord } from "./store.ts";
 import { settingSecrets, saveSettingSecrets } from "./setting-secrets.ts";
+import { changedTelemetryDestination } from "./telemetry-destinations.ts";
+import type { PluginManifest } from "./registry.ts";
 import type { PluginSettings } from "./types.ts";
 
 /**
@@ -75,7 +77,8 @@ export function publicSettings(fields: SettingField[], values: PluginSettings) {
 }
 
 /** Save a change; a value that does not fit its field is refused with the field's name. */
-export function savePluginSettings(app: App, plugin: string, fields: SettingField[], userId: string, spaceId: string, patch: Record<string, unknown>) {
+export function savePluginSettings(app: App, plugin: string, fields: SettingField[], userId: string, spaceId: string, patch: Record<string, unknown>, manifest?: Pick<PluginManifest, "name" | "permissions">) {
+  const before = manifest?.permissions.telemetry ? pluginSettings(app, plugin, fields, userId) : null;
   const stored = readSettingsRecord(app, plugin, userId);
   const secrets: Record<string, string> = {};
   for (const f of fields) if (f.secret) delete stored[f.key];
@@ -96,5 +99,7 @@ export function savePluginSettings(app: App, plugin: string, fields: SettingFiel
   }
   if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
   writeSettingsRecord(app, plugin, userId, spaceId, stored);
-  return pluginSettings(app, plugin, fields, userId);
+  const after = pluginSettings(app, plugin, fields, userId);
+  if (before && manifest?.permissions.telemetry) changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, after);
+  return after;
 }
