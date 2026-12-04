@@ -8,7 +8,7 @@ import { askCandidates } from "../src/search/asks-backfill.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
-it("upgrades page backlinks and uses the index in scoped and unscoped backfill queries", () => {
+it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
   const path = join(home, "omem.db");
   // Stop at this migration's predecessor even after later migrations are appended.
@@ -39,19 +39,19 @@ it("upgrades page backlinks and uses the index in scoped and unscoped backfill q
     return statement;
   });
   try {
-    for (const slug of ["target", "other", "uncited"]) {
-      writePage(app, "personal", slug, { meta: { title: slug }, body: "协议说明" }, { commit: false });
+    for (const [i, slug] of ["target", "other", "uncited"].entries()) {
+      const page = writePage(app, "personal", slug, { meta: { title: slug }, body: "协议说明" }, { commit: false });
+      prepare("update pages set updated_at=? where id=?").run(`2026-01-0${i + 1}`, page.id);
     }
     const scoped = askCandidates(app, "personal");
     expect(scoped.map(c => [c.target, c.cited])).toEqual([
-      ["page:personal/uncited", 0], ["page:personal/other", 1], ["page:personal/target", 2],
+      ["page:personal/uncited", 0], ["page:personal/other", 0], ["page:personal/target", 0],
     ]);
     expect(askCandidates(app)).toEqual(scoped);
-    expect(plans.length).toBeGreaterThanOrEqual(2);
-    for (const plan of plans) {
-      expect(plan.some(detail => detail.includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)")), plan.join("\n")).toBe(true);
-      expect(plan.some(detail => detail.includes("SCAN page_links")), plan.join("\n")).toBe(false);
-    }
+    expect(plans).toEqual([]);
+    const plan = prepare("explain query plan select count(*) from page_links where to_id=?").all("personal/target");
+    expect(plan.some(row => String(row.detail).includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
+    expect(plan.some(row => String(row.detail).includes("SCAN page_links"))).toBe(false);
   } finally {
     spy.mockRestore();
     app.db.close();
