@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { tabPlanSchema as contractTabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabPlan, type TabSnapshot } from "../../../src/remote/browser-tabs-contract.ts";
+import { tabPlanSchema as contractTabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabInfo, type TabPlan, type TabSnapshot } from "../../../src/remote/browser-tabs-contract.ts";
 export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanProblems, tabNeedsExplicitChoice } from "../../../src/remote/browser-tabs-contract.ts";
 export type { TabInfo, TabSnapshot, TabPlan, TabApplyResult, TabGroupColor } from "../../../src/remote/browser-tabs-contract.ts";
 
@@ -87,8 +87,11 @@ export function tabStashName(at: number): string {
   const date = new Date(at); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} 收起的`;
 }
 /** 未知最后访问时间不算很久没看；受保护的默认不收起。 */
+export function tabIsIdle(tab: Pick<TabInfo, "pinned" | "active" | "audible" | "idleMinutes">, settings: TabSettings): boolean {
+  return !tabNeedsExplicitChoice(tab) && tab.idleMinutes !== undefined && tab.idleMinutes > settings.idleDays * 1440;
+}
 export function idleTabPlan(snapshot: TabSnapshot, settings: TabSettings): TabPlan {
-  const tabIds = snapshot.tabs.filter(t => !tabNeedsExplicitChoice(t) && t.idleMinutes !== undefined && t.idleMinutes > settings.idleDays * 1440).map(t => t.tabId);
+  const tabIds = snapshot.tabs.filter(t => tabIsIdle(t, settings)).map(t => t.tabId);
   return { ...emptyPlan(), stash: tabIds.length ? [{ name: tabStashName(snapshot.takenAt), tabIds }] : [] };
 }
 export function siteTabPlan(snapshot: TabRuleSnapshot, _settings: TabSettings): TabPlan {
