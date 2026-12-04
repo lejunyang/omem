@@ -1733,11 +1733,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
-    const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string() }), req.body);
+    const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
     const kind = b.kind ?? (pageExists(app, space, slug) ? readPage(app, space, slug).meta.kind : undefined);
     const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
     if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
-    return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind }, body: b.body }, { actor: "user" });
+    return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { actor: "user", replaceAsks: b.replaceAsks });
   });
   server.delete("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
@@ -1911,18 +1911,18 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return { memory: getMemory(app, id), history: memoryHistory(app, id) };
   });
   server.post("/api/memories", async (req) => {
-    const b = q(z.object({ space: z.string().default("personal"), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]), subject: z.string().optional(), content: z.string().min(1), tags: z.array(z.string()).optional(), folder: z.string().optional() }), req.body);
+    const b = q(z.object({ space: z.string().default("personal"), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]), subject: z.string().optional(), content: z.string().min(1), tags: z.array(z.string()).optional(), folder: z.string().optional(), asks: z.array(z.string()).optional() }), req.body);
     const folder = normalizeFolder(b.folder);
-    const m = remember(app, { spaceId: b.space, kind: b.kind, subject: b.subject, content: b.content, tags: b.tags, folder, createdBy: "user" });
+    const m = remember(app, { spaceId: b.space, kind: b.kind, subject: b.subject, content: b.content, tags: b.tags, asks: b.asks, folder, createdBy: "user" });
     if (folder) ensureFolder(app, b.space, folder, "", "user");
     return m;
   });
   server.post("/api/memories/:id/supersede", async (req) => {
-    const b = q(z.object({ content: z.string().min(1), reason: z.string().optional() }), req.body);
-    return supersede(app, (req.params as { id: string }).id, { content: b.content, reason: b.reason, createdBy: "user" });
+    const b = q(z.object({ content: z.string().min(1), reason: z.string().optional(), asks: z.array(z.string()).optional() }), req.body);
+    return supersede(app, (req.params as { id: string }).id, { content: b.content, reason: b.reason, asks: b.asks, createdBy: "user" });
   });
   server.patch("/api/memories/:id", async (req) => {
-    const b = q(z.object({ content: z.string().optional(), subject: z.string().optional(), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]).optional(), tags: z.array(z.string()).optional() }), req.body);
+    const b = q(z.object({ content: z.string().optional(), subject: z.string().optional(), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]).optional(), tags: z.array(z.string()).optional(), asks: z.array(z.string()).optional() }), req.body);
     return updateMemoryText(app, (req.params as { id: string }).id, b);
   });
   server.delete("/api/memories/:id", async (req) => retract(app, (req.params as { id: string }).id, ((req.query as { reason?: string }).reason ?? "本人撤回").slice(0, 200)));
