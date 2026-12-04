@@ -68,3 +68,10 @@ it("isolated plugins receive the real secret through the existing settings IPC",
   expect(result.isError).toBeFalsy();
   expect(result.text).toContain("opaque-fixture-value");
 });
+
+it("keeps long secret values intact", async () => {
+  const p = await load();
+  const value = "opaque-fixture-value-" + "x".repeat(3000);
+  savePluginSettings(app, "probe", p.manifest.settings, "owner", "personal", { value });
+  expect(p.env.settings(app, "owner").value).toBe(value);
+});
