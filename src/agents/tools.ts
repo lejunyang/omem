@@ -2796,6 +2796,7 @@ def({
       writeSpace(ctx, old.spaceId);
       const { addMemoryAsks } = await import("../memory/store.ts");
       const m = addMemoryAsks(ctx.app, old.id, a.asks);
+      if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "memory", id: m.id }, at: now() } });
       return JSON.stringify({ target: a.target, asks: m.asks });
     }
     const page = /^page:([^/]+)\/(.+)$/.exec(a.target);
@@ -2803,6 +2804,7 @@ def({
     const spaceId = wikiSpace(ctx, page[1]);
     const { addPageAsks } = await import("../wiki/store.ts");
     const p = addPageAsks(ctx.app, spaceId, page[2], a.asks, a.reason);
+    if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: now() } });
     return JSON.stringify({ target: `page:${p.id}`, asks: p.meta.asks });
   },
 });
