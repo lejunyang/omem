@@ -49,10 +49,11 @@ it.each(["metrics", "meta", "content"] as const)("clips and redacts %s with inde
     content: { text: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" },
   } });
   emitTelemetry(app, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" } } });
-  emitTelemetry(app, "content.tool", { spaceId: "personal", fields: { metrics: {}, content: { input: { argument: "ARGUMENT_MARKER", password: "SECRET_MARKER_password" }, output: 'token=SECRET_MARKER_assignment' } } });
+  emitTelemetry(app, "content.tool", { spaceId: "personal", fields: { metrics: {}, content: { input: { argument: "ARGUMENT_MARKER", password: "SECRET_MARKER_password", code: "SECRET_MARKER_code", otp: 123456 }, output: 'token=SECRET_MARKER_assignment' } } });
   await deliverPluginEvents(app); await flushTelemetry(app);
   const serialized = JSON.stringify(seen);
   expect(serialized).not.toContain("SECRET_MARKER");
+  expect(serialized).not.toContain("123456");
   if (level === "metrics") { expect(serialized).not.toContain("TITLE_MARKER"); expect(serialized).not.toContain("ERROR_MARKER"); }
   else { expect(serialized).toContain("TITLE_MARKER"); expect(serialized).not.toContain("example"); }
   if (level !== "content") { expect(serialized).not.toContain("PROMPT_MARKER"); expect(serialized).not.toContain("ARGUMENT_MARKER"); }
@@ -91,6 +92,17 @@ it("reduces queued fields when authorization is lowered", async () => {
   app.config.plugins.telemetry.sample.level = "metrics";
   await deliverPluginEvents(app);
   expect(JSON.stringify(seen)).not.toContain("TITLE_MARKER");
+});
+it("preserves persistent progress while a plugin is disabled", async () => {
+  const { seen } = subscribe();
+  emitTelemetry(app, "run.started", { fields: { metrics: {} } });
+  app.config.plugins.disabled = ["sample"];
+  await deliverPluginEvents(app);
+  expect(seen).toHaveLength(0);
+  expect(one(app.db, "select state,attempts from plugin_deliveries")).toEqual({ state: "pending", attempts: 0 });
+  app.config.plugins.disabled = [];
+  await deliverPluginEvents(app);
+  expect(seen).toHaveLength(1);
 });
 it("batches by item count and wait time without writing best effort events", async () => {
   vi.useFakeTimers(); const { seen } = subscribe("metrics", undefined, { maxItems: 2, maxWaitMs: 500 });
@@ -157,8 +169,8 @@ it("isolated plugins receive the same batches and only a telemetry context", asy
     await ctx.store.put('batches', 'seen', [...previous, events]);
   } });`);
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
-  await trustPlugin(app, "teleprobe", "isolated");
   undo.push(() => forgetPlugin("teleprobe"));
+  await trustPlugin(app, "teleprobe", "isolated");
   app.config.plugins.telemetry.teleprobe = telemetryGrant.parse({ enabled: true, service: true });
   emitTelemetry(app, "run.started", { fields: { metrics: { kind: "ask" } } });
   emitTelemetry(app, "tool.called", { fields: { metrics: { name: "search" } } });
@@ -198,4 +210,16 @@ it("HTTP grants require owner and content confirmation; members see only applica
     expect((await server.inject({ url: "/api/incidents", headers })).statusCode).toBe(403);
     expect((await server.inject("/api/incidents?limit=9999")).statusCode).toBe(400);
   } finally { await server.close(); }
+});
+
+it("loss notices respect a batch size of one and credential-file output stays hidden", async () => {
+  const seen: TelemetryEventV1[][] = []; let fail = true;
+  subscribe("content", async (_, events) => { if (fail) { fail = false; throw Error("offline"); } seen.push([...events]); }, { maxItems: 1 });
+  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } });
+  await flushTelemetry(app);
+  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } });
+  await flushTelemetry(app); await flushTelemetry(app);
+  expect(seen.map(batch => batch.length)).toEqual([1, 1]);
+  expect(seen[0][0].type).toBe("telemetry.dropped");
+  expect(JSON.stringify(seen)).not.toContain("SECRET_MARKER");
 });

@@ -128,9 +128,9 @@ export function setTrustPermanent(app: App, id: string, permanent: boolean) {
 /** Permanent trust permits new code, but never silently widens the separate data grant. */
 export function checkTelemetryTrust(app: App, id: string, name: string, telemetry?: TelemetryDeclaration) {
   const records = read(app), record = records[id];
-  if (!record?.permanent || !telemetryWidened(record.telemetry, telemetry)) return;
+  if (!record?.permanent || JSON.stringify(record.telemetry) === JSON.stringify(telemetry)) return;
   const grant = app.config.plugins.telemetry[id];
-  if (grant?.enabled) {
+  if (grant?.enabled && telemetryWidened(record.telemetry, telemetry)) {
     grant.enabled = false;
     saveConfig(app.config, app.home);
     notify(app, { title: `${name} 的上报授权已关闭`, body: "插件新增了上报范围、提高了数据级别或更改了接收地址。永久信任继续有效，请查看新声明后重新打开上报授权。", link: "/settings/plugins" });
