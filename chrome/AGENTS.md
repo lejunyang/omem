@@ -94,9 +94,11 @@
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-tabs:`（整理标签页的清单、规则、方案、应用、恢复、设置与广播，类型在 `shared/tab-tidy-messages.ts`）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.bridge.identity`（local，稳定浏览器 id / 名字）；`omem.bridge.session`（session，任务领取、结果待发和最近 50 条记录）；`omem.bridge.ownedTabs`（session，助手开的标签页）；`omem.bridge.leases`（session，操作窗口的标签页 id）
+  - `omem.tabs.settings`（local：`{ idleDays: 7, autoStash: false, urls: "redacted", allowAssistant: false }`）、`omem.tabs.stash`（local：完整地址、标题、固定状态及分组的收起记录；200 组 / 每组 300）、`omem.tabs.closed`（local：最近关掉的，7 天 / 500 条）、`omem.tabs.auto`（local：`{ at, count }`，最近自动收起数量）
+  - `omem.tabs.proposal`（session：`{ id, plan, snapshotAt, from, taskId? }`，唯一待处理方案）、`omem.tabs.snapshots`（session：最近清单与 `tabId → 完整地址`，只在扩展内核对）、`omem.tabs.lastApply`（session：最近结果和撤销所需的完整地址，均不发给 omem）
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台（按标签页；界面里用 `src/shared/use-mock-tab.ts`，popup、侧边栏、DevTools 读的是同一份），监听 `omem-mock:changed`；管理页的集清单（不跟标签页）走 `omem-mock:library`（`background/mock-library-service.ts`）。类型在 `src/shared/mock-messages.ts`，三处界面共用的纯函数在 `shared/mock-view.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）

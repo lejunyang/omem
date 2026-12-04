@@ -48,6 +48,9 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
     id: "on-click",
     title: "你点了才发的",
     items: [
+      // background/tab-tidy-assistant.ts askTabPlan → POST /api/browser/tabs/plan；
+      // background/tab-tidy-service.ts execute(tabs-overview) → 通道清单结果
+      { title: "整理标签页", text: "点「让助手整理」时，或打开「允许助手查看全部标签页」后助手调用时，发送全部普通标签页的标题、遮盖后的地址（可改成只发站点）和分组、闲置状态。不发无痕窗口、页面内容或收起来的完整地址。" },
       // sidepanel/use-clip-send.ts → use-omem.ts send() POST /api/clips（shared/pick-clip.ts 定内容）
       { title: "选择", text: "点发送时，选中的元素的内容和样式、截图和你写的话。" },
       // sidepanel/use-recording.ts → use-omem.ts importRecording() POST /api/remote/recordings/import
