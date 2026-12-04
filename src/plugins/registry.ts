@@ -1,3 +1,4 @@
+import { describeTelemetry, telemetrySubscriptions } from "./telemetry.ts";
 import { telemetryDeclaration } from "./telemetry-schema.ts";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
@@ -34,7 +35,7 @@ import { htmlToMarkdown } from "../sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./blocks.ts";
 import { ensureService, serviceSchema, stopPluginServices, streamSchema } from "./services.ts";
 import { pluginSettings, savePluginSettings, settingFieldSchema } from "./settings.ts";
-import { acceptCredentialDeclarations, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
+import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
@@ -248,6 +249,7 @@ export const hasCode = (dir: string, m: PluginManifest) => m.backends.length > 0
 /** Tools and blocks are process-wide (like the host's own tools); register a plugin once. */
 async function register(app: App, dir: string, manifest: PluginManifest, source: LoadedPlugin["source"], linked = false): Promise<LoadedPlugin> {
   declarePluginBackends(manifest.id, manifest.name, manifest.backends.map(({env, ...e}) => ({...e, envNames: env})));
+  checkTelemetryTrust(app, manifest.id, manifest.name, manifest.permissions.telemetry);
   const own: LoadedPlugin["tools"] = [];
   const blocks = new Map<string, PluginBlock>();
   for (const st of manifest.streams) if (!manifest.services.some((x) => x.name === st.service)) throw new Error(`流 ${st.name} 用的服务 ${st.service} 没有在 services 里声明`);
@@ -255,7 +257,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
     manifest,
     dir,
     source,
-    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential) : "none",
+    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential, manifest.permissions.telemetry) : "none",
     linked,
     enabled: !app.config.plugins.disabled.includes(manifest.id),
     specs: [],
@@ -299,6 +301,8 @@ async function loadCode(app: App, p: LoadedPlugin) {
   await loadPluginCode(app, p);
   if (p.trust === "changed") return;
   replaceSubscriptions(app, p.manifest.id, [...subscriptions.values()].filter(s => s.plugin === p.manifest.id).map(s => s.def));
+  for (const [key, entry] of telemetrySubscriptions) if (entry.plugin === p.manifest.id)
+    for (const type of entry.types) run(app.db, "insert into plugin_subscriptions(plugin,subscriber,type) values(?,?,?)", entry.plugin, key, type);
   rememberGateScopes(app, p.manifest.id);
 }
 async function loadPluginCode(app: App, p: LoadedPlugin) {
@@ -543,7 +547,7 @@ export async function trustPlugin(app: App, id: string, mode: RunMode = "isolate
     audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
   }
   if (p.trust !== "trusted" || before !== mode) {
-    setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent);
+    setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent, p.manifest.permissions.telemetry);
     if (permanent !== undefined) audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
     unloadCode(p);
     p.trust = "trusted";
@@ -920,7 +924,9 @@ export function describePlugin(p: LoadedPlugin) {
     voice: p.manifest.voice,
     // What it may do, for the owner deciding to trust or keep it.
     // Before its code runs, what the manifest declares.
+    telemetry: host ? describeTelemetry(host, p.manifest) : null,
     permissions: {
+      telemetry: p.manifest.permissions.telemetry,
       tools: p.tools.filter((t) => !t.name.startsWith("plugin_")).map((t) => ({ name: t.name, write: t.write, approval: t.approval })),
       writes: p.tools.some((t) => t.write) || (!codeRuns(p) && p.manifest.permissions.write),
       flow: p.manifest.permissions.flow,

@@ -127,6 +127,14 @@ export function connectionSecrets(app: App, id: string): Secrets | null {
   return r ? open(app, r.secret) : null;
 }
 
+/** Secret values for outbound telemetry redaction, read together without per-connection queries. */
+export function telemetrySecrets(app: App): Secrets[] {
+  if (!existsSync(join(app.home, "secrets", "vault.db"))) return [];
+  const rows = db(app).prepare("select secret from connections limit 20001").all() as { secret: string }[];
+  if (rows.length > 20000) throw new Error("连接密钥超过上报遮盖上限");
+  return rows.map(row => open(app, row.secret));
+}
+
 const at = (seconds: number | undefined) => (seconds ? new Date(Date.now() + seconds * 1000).toISOString() : null);
 
 /** One connection per person and provider: a new authorization replaces the tokens and adds its scopes. */

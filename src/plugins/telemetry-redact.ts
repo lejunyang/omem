@@ -1,4 +1,6 @@
-import { readKeys } from "../core/ai-keys.ts";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { telemetrySecrets } from "../auth/vault.ts";
+import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { troubleSignature } from "../core/incident-text.ts";
 import { REDACTED, sensitiveKey } from "../remote/redact.ts";
@@ -9,10 +11,21 @@ export function telemetryRedactor(app: App) {
   const add = (value: unknown) => {
     if (typeof value === "string" && value.length >= 8) {
       values.add(value);
-      try { const parsed = JSON.parse(value); if (parsed && typeof parsed === "object") Object.values(parsed).forEach(add); } catch { /* plain secret */ }
+      try { const parsed = JSON.parse(value); if (parsed && typeof parsed === "object") add(parsed); } catch { /* plain secret */ }
+    } else if (value && typeof value === "object") Object.values(value).forEach(add);
+  };
+  // Host-managed secret files include provider keys and channel credentials. Read values,
+  // including whole opaque files, rather than assuming a token's spelling or JSON key.
+  const collectFiles = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, file.name);
+      if (file.isDirectory()) collectFiles(path);
+      else if (file.isFile() && !/\.db(?:-wal|-shm)?$/.test(file.name)) add(readFileSync(path, "utf8").trim());
     }
   };
-  Object.values(readKeys(app.home)).forEach(add);
+  collectFiles(join(app.home, "secrets"));
+  add(telemetrySecrets(app));
   add(app.config.token); add(app.internalToken);
   for (const [key, value] of Object.entries(process.env)) if (sensitiveKey(key)) add(value);
   const collect = (value: unknown) => {
