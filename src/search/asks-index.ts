@@ -31,6 +31,7 @@ export function rebuildAsksIndexBatch(app: App, batch = 100): number {
     "select m.id,r.rowid,m.subject,m.content,m.asks,m.tags from memories m join memory_rowids r on r.memory_id=m.id where m.id > ? order by m.id limit ?", after, limit);
   tx(app.db, () => {
     for (const r of rows) {
+      run(app.db, "update memories set asks=asks where id=?", r.id);
       run(app.db, "delete from memories_fts where rowid=?", r.rowid);
       run(app.db, "insert into memories_fts(rowid,subject,content) values(?,?,?)", r.rowid,
         indexText([r.subject, ...json<string[]>(r.asks, []), ...json<string[]>(r.tags, [])].join(" ")), indexText(r.content));

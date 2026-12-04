@@ -56,21 +56,25 @@ function count(app: App, sql: string, spaces?: readonly string[]) {
 export function pendingVectorCount(app: App, spaces?: readonly string[]) {
   const scope = spaceFilter(spaces);
   return count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
-    + count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + scope, spaces);
+    + count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + scope, spaces)
+    + count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces);
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export function embeddedVectorCounts(app: App) {
   const chunks = count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'");
   const memories = count(app, "memories indexed by memories_embedded where status='active' and embedding is not null");
-  return { chunks, memories, total: chunks + memories };
+  const asks = count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null");
+  return { chunks, memories, asks, total: chunks + memories + asks };
 }
 export function vectorCounts(app: App, spaces?: readonly string[]) {
   const pending = pendingVectorCount(app, spaces);
   const scope = spaceFilter(spaces);
   const clear = count(app, "chunks indexed by chunks_vector_space where embedding is not null")
-    + count(app, "memories indexed by memories_embedded where embedding is not null");
+    + count(app, "memories indexed by memories_embedded where embedding is not null")
+    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null");
   const rebuild = pending + count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'" + scope, spaces)
-    + count(app, "memories indexed by memories_embedded where status='active' and embedding is not null" + scope, spaces);
+    + count(app, "memories indexed by memories_embedded where status='active' and embedding is not null" + scope, spaces)
+    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces);
   return { pending, clear, rebuild };
 }
 
@@ -105,6 +109,7 @@ export function replaceIndex(app: App, id: string) {
   tx(app.db, () => {
     run(app.db, "update chunks set embedding=null where embedding is not null");
     run(app.db, "update memories set embedding=null where embedding is not null");
+    run(app.db, "update ask_vectors set embedding=null where embedding is not null");
     run(app.db, "insert or replace into kv(key,value) values('vector_log_floor',(select coalesce(max(seq),0) from vector_log))");
     run(app.db, "delete from vector_log");
     run(app.db, "delete from kv where key='embedding_dimensions'");

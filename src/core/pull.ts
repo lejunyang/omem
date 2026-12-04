@@ -159,6 +159,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
         }
         run(db, "update chunks set embedding = null where embedding is not null");
         run(db, "update memories set embedding = null where embedding is not null");
+        run(db, "update ask_vectors set embedding = null where embedding is not null");
         for (const s of all<{ id: string; root_path: string }>(db, "select id, root_path from spaces where root_path is not null"))
           run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
         // The old checkouts moved to the backup. Only checkouts restored here confer access.

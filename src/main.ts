@@ -12,7 +12,7 @@ import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
-import { embedPending, embedPendingMemories } from "./search/embeddings.ts";
+import { embedPending, embedPendingMemories, embedPendingAsks } from "./search/embeddings.ts";
 import { readProcess } from "./search/read-process.ts";
 import { startMemoryWatch } from "./core/memory-watch.ts";
 import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
@@ -379,6 +379,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         try {
           while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
           while ((await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          while ((await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }
