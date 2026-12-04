@@ -216,6 +216,12 @@ it("HTTP grants require owner and content confirmation; members see only applica
     expect((await server.inject({ method: "PUT", url, payload: { ...payload, confirmContent: true } })).statusCode).toBe(200);
     expect(one(app.db, "select id from audit_events where action='plugins.telemetry'")).toBeTruthy();
     expect((await server.inject({ url: "/api/me", headers })).json().telemetry).toEqual([{ name: "上报探针", level: "content", content: ["session"] }]);
+    // 成员在插件列表里也看得到这个插件会收到什么，授权的空间只剩他读得到的。
+    app.config.plugins.telemetry.teleprobe = { ...app.config.plugins.telemetry.teleprobe!, spaces: ["personal"] };
+    const forMember = (await server.inject({ url: "/api/plugins", headers })).json().find((x: { id: string }) => x.id === "teleprobe").telemetry;
+    expect(forMember.declared.level).toBe("content"); expect(forMember.grant.spaces).toEqual([]);
+    const forOwner = (await server.inject("/api/plugins")).json().find((x: { id: string }) => x.id === "teleprobe").telemetry;
+    expect(forOwner.grant.spaces).toEqual(["personal"]); expect(forOwner.subscriptions).toEqual([]);
     recordIncident(app, { area: "host", code: "test", severity: "error", message: "示例故障" });
     expect((await server.inject("/api/incidents?area=host&limit=1")).json()).toHaveLength(1);
     expect((await server.inject({ url: "/api/incidents", headers })).statusCode).toBe(403);
