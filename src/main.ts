@@ -350,6 +350,18 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./search/vectors.ts").then((m) => m.pruneVectorLog(app)).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
+    // Rebuild question/tag FTS rows after an upgrade, independently of the vector provider.
+    void import("./search/asks-index.ts").then((m) => {
+      const step = () => {
+        try {
+          if (m.rebuildAsksIndexBatch(app) > 0) setTimeout(step, 1000).unref();
+        } catch (e) {
+          console.warn("[omem] 问法全文索引重建失败：", (e as Error).message);
+          setTimeout(step, 60_000).unref();
+        }
+      };
+      setTimeout(step, 3000).unref();
+    });
     // Vectors stored as float32 values are stored packed, a small batch a second, until none are left (search/vectors.ts).
     void import("./search/vectors.ts").then((m) => {
       const step = () => {
