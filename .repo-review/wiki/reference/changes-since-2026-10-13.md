@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 插件字符串密钥设置（2026-12-05）
+
+字符串设置支持 `secret: true`。读写接口只返回是否已填，插件仍读真实值；密钥留在本机 `secrets/plugin-settings.json`，不进普通设置和场景包，写入立即使遮盖缓存失效。网页密码框留空保留，明确清除发送空串。先读 `src/plugins/settings.ts`、`setting-secrets.ts`、`http.ts`、`pack.ts` 和 `test/plugin-setting-secrets.test.ts`。
+
 ## 插件上报的网页（2026-12-05）
 
 - **插件卡片**：`web/src/components/PluginTelemetry.vue` 在 设置 → 插件 的卡片正面常显一行上报状态（级别、域、范围、24 小时交出 / 失败 / 丢弃），内容级别带“含会话内容”标记；“上报设置”展开授权，每次改动整份 `PUT /api/plugins/:id/telemetry`。升到内容级、重新打开内容级或多勾类别时先 `confirmDialog`，再带 `confirmContent: true`；服务端仍返回 400 时把原因写在设置下面。信任弹窗的权限清单加了声明（`lib/telemetry.ts` 的 `declaredLine`）。
