@@ -8,6 +8,6 @@ export const runKinds = [
   "triage", "digest", "peer-agent", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "kb-scout",
   "req-split", "design", "speaking-review", "mention", "work-state", "quality-audit", "wiki-sweep",
   "listen-coach", "outcome-review", "distill", "distill-scout", "file-scout", "asks-backfill", "problem-follow", "item-deadline-check",
-  "first-look", "probe", "supervise",
+  "first-look", "probe", "supervise", "tab-plan",
 ] as const;
 export type RunKind = (typeof runKinds)[number];

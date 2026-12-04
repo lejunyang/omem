@@ -121,6 +121,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
   // 实测 2026-12-02：answered 的 text 怎么写（短、不带内部编号、不替本人做主）之后。
+// 实测 2026-12-05：整理标签页只给交结果工具。
+"tab-organizer": ["tab-plan", 2614, 2561, 1896, 1843],
 "first-look": ["first-look", 5512, 5459, 2916, 2863],
 };
 
@@ -147,7 +149,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const [kind, mcpChat, mcpBackground, noneChat, noneBackground] = measured[role];
       for (const chat of [true, false]) {
         const scene = { chat, kind: chat && kind !== "front" ? "ask" as const : kind, awareness: chat };
-        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
+        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "tab-organizer" ? { investigationTools: ["submit_tab_plan"] } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
         revokeToolToken(prep.token);
         const mcp = chat ? mcpChat : mcpBackground;
         const none = chat ? noneChat : noneBackground;
