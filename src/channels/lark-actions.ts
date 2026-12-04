@@ -1,4 +1,5 @@
 import { receive } from "../agents/inbox.ts";
+import type { Execution } from "../agents/execution.ts";
 import { addMessage, findThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
@@ -540,12 +541,35 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
 /** Starts the agent that posted a card again with the click as its next step; null when the card has no such run. */
 async function resumeAgentFromCard(app: App, inter: { id: string; runId: string | null }, messageId: string, desc: string, opName: string, operator: string) {
   if (!inter.runId) return null;
-  const { createRun, getRun } = await import("../agents/runs.ts");
+  const { createRun, getRun, addRunEvent } = await import("../agents/runs.ts");
   let prev;
   try { prev = getRun(app, inter.runId); } catch { return null; }
-  const input = prev.input as { spec?: string; task?: string; triggers?: unknown; moreTriggers?: unknown; resumeSessionId?: unknown };
+  const input = prev.input as { spec?: string; task?: string; triggers?: unknown; moreTriggers?: unknown; resumeSessionId?: unknown; execution?: Execution; rule?: { id: string }; silent?: unknown; handoff?: { from: string } };
   if (prev.kind !== "agent" || !input.spec) return null;
-  const { triggers: _t, moreTriggers: _m, resumeSessionId: _s, ...rest } = input;
+  const { triggers: _t, moreTriggers: _m, resumeSessionId: _s, execution: oldExecution, ...rest } = input;
+  let execution = oldExecution;
+  let originalTask = input.task ?? "";
+  if (input.rule) {
+    const { findRule } = await import("../rules/store.ts");
+    const { ruleAI } = await import("../rules/actions.ts");
+    const rule = findRule(app, input.rule.id);
+    const action = rule?.actions.find(a => a.type === "agent" && a.spec === (input.handoff?.from ?? input.spec) && (a.reply === "silent") === !!input.silent);
+    execution = rule && action?.type === "agent" ? ruleAI(rule, action).execution : undefined;
+    // Full access only narrows: turning it off on the rule (or deleting the rule) also stops old cards from using it.
+    if (!(rule && action?.type === "agent" && action.fullAccess)) delete (rest as { fullAccess?: unknown }).fullAccess;
+    if (rule && action?.type === "agent") originalTask = [
+      `# 现行规则「${rule.name}」`,
+      "",
+      `本人的规则：${rule.description}`,
+      action.task ? `\n# 要你做的\n\n${action.task}` : "",
+      "\n本轮以现行规则原话和动作任务为准，AI 由宿主按现行动作选择；历史任务里的旧规则要求和 AI 指定已作废。保留原来的回复方式和权限限制，沿着卡片上的选择接着办理，不重做已完成的操作。",
+      "\n# 历史任务（事件与办理背景）",
+      "",
+      originalTask,
+    ].filter(x => x !== "").join("\n");
+  }
+  const { resumeExecution } = await import("../agents/execution.ts");
+  const continued = resumeExecution(app, execution, OWNER);
   const task = [
     "# 卡片操作",
     "",
@@ -553,9 +577,10 @@ async function resumeAgentFromCard(app: App, inter: { id: string; runId: string 
     "",
     "# 原来的任务",
     "",
-    input.task ?? "",
+    originalTask,
   ].join("\n");
-  const next = createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：处理卡片上的选择`, input: { ...rest, task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: OWNER });
+  const next = createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：处理卡片上的选择`, input: { ...rest, ...(continued.execution ? { execution: continued.execution } : {}), task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: OWNER });
+  if (continued.note) addRunEvent(app, next.id, "status", { text: continued.note });
   run(app.db, "update card_interactions set handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
   return { toast: { type: "info" as const, content: `已收到，${input.spec} 接着处理（运行 ${next.id}）` } };
 }

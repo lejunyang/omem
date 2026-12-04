@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
 import { effortsFor, probeFor, userProbe } from "./probe.ts";
 import { isAiMember, memberAccountPlan } from "./accounts.ts";
-import { allProfiles } from "../core/config.ts";
+import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
 import { resolveModelOption } from "./models.ts";
 import { excluded, excludedReason } from "./capacity.ts";
@@ -19,6 +19,23 @@ export const executionSchema = z.object({
   reason: z.string().min(1).max(1000).describe("本人指定的要求，或为什么这个任务适合此 AI"),
 });
 export type Execution = z.infer<typeof executionSchema>;
+
+function executionContext(app: App, backend: AgentProfile, e: Execution, userId?: string, ownAccountOnly = false) {
+  const candidate = { ...backend, model: e.model ?? backend.model };
+  const plan = userId && isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
+  const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile) : null : userProbe(app, userId, e.profile);
+  const model = e.model && probe?.models.length ? resolveModelOption(e.model, probe.models) : { matched: true, value: e.model };
+  return { candidate, plan, probe, model };
+}
+
+/** Only continuations may drop a model removed since the original run; other validation stays strict. */
+export function resumeExecution(app: App, execution?: Execution, userId?: string): { execution?: Execution; note?: string } {
+  if (!execution?.model) return { execution };
+  const backend = allProfiles(app.config).find(p => p.id === execution.profile);
+  if (!backend || executionContext(app, backend, execution, userId).model.matched) return { execution };
+  const { model, effort: _effort, ...rest } = execution;
+  return { execution: rest, note: `原指定模型 ${model} 已不在 ${execution.profile} 的检测结果中，去掉模型和思考强度指定，改用后端默认模型。` };
+}
 
 /** A member's group can still use a backend after the owner's quota runs out. */
 export function memberLoginGroupPick(app: App, id: string, userId: string, scope?: PolicyScope) {
@@ -42,14 +59,9 @@ export function validateExecution(app: App, choice?: Execution, userId?: string,
   }
   const backend = allProfiles(app.config).find((p) => p.id === e.profile);
   if (!backend || (!recorded && !backendAvailable(backend, app.home))) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
-  const candidate = { ...backend, model: e.model ?? backend.model };
-  const plan = userId && isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
-  const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile) : null : userProbe(app, userId, e.profile);
-  if (e.model && probe?.models.length) {
-    const resolved = resolveModelOption(e.model, probe.models);
-    if (!resolved.matched) throw new HttpError(400, `模型 ${e.model} 不在 ${e.profile} 的检测结果中`);
-    e.model = resolved.value;
-  }
+  const { candidate, plan, probe, model } = executionContext(app, backend, e, userId, ownAccountOnly);
+  if (!model.matched) throw new HttpError(400, `模型 ${e.model} 不在 ${e.profile} 的检测结果中`);
+  if (e.model) e.model = model.value;
   const effective = plan?.kind === "ready" ? { ...plan.profile, model: e.model ?? backend.model } : candidate;
   const reason = policyReason(scope ?? undefined, { ...effective, model: e.model ?? effective.model, effort: e.effort ?? effective.effort });
   if (reason && !ownerNamed) throw new HttpError(400, "所选 AI 不符合规则：" + reason);
