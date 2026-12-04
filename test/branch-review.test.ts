@@ -159,7 +159,7 @@ describe("reviewing an existing branch", () => {
       expect(done.indexedSpaces).toHaveLength(1);
       expect((await search(app, "legacyRefundRule", { spaces: ["shop-api", ...done.indexedSpaces] })).filter((h) => h.uri === "legacy.ts")).toEqual([]);
 
-      expect(() => applyCodeRun(app, r.id)).toThrow(/分支评审/);
+      await expect(applyCodeRun(app, r.id)).rejects.toThrow(/分支评审/);
       const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop-api", spaces: null, tools: null, actor: "agent" };
       // The review itself has no coder: words for a round in progress are refused (fixing it is a new
       // delegation on the branch, continue_code_run with fix / task, tested below).
@@ -492,7 +492,7 @@ describe("reviewing an existing branch", () => {
       expect(branchStatus(app, next.id)[0].commits).toHaveLength(2);
 
       // Confirming squashes when asked; with no origin it stays local. The workspace is given back.
-      const res = applyCodeRun(app, next.id, { squash: "退款只按未发货的行计算" }) as ReturnType<typeof applyCodeRun> & { notes: string[] };
+      const res = await applyCodeRun(app, next.id, { squash: "退款只按未发货的行计算" }) as Awaited<ReturnType<typeof applyCodeRun>> & { notes: string[] };
       expect(res.notes.join("\n")).toMatch(/2 个提交压缩成一个[\s\S]*没有 origin/);
       expect(git("log", "-1", "--format=%s").trim()).toBe("退款只按未发货的行计算");
       expect(status()).toBe("");

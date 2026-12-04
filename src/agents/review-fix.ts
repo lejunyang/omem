@@ -366,7 +366,7 @@ export async function startFix(app: App, runId: string, req: { findingIds: numbe
       return accepted(next ?? tasks.lastRound(app, rootId));
     }
     // “先应用到原分支，再接着改”: the owner gets what is done now; the next round goes on in the same worktree.
-    if (req.applyFirst) (await import("./code.ts")).applyCodeRun(app, into.id, { keepWorking: true });
+    if (req.applyFirst) await (await import("./code.ts")).applyCodeRun(app, into.id, { keepWorking: true });
     const { codeChainFor, queueNextCodeRound } = await import("./code-chain.ts");
     const chain = codeChainFor(app, into) ?? (into.output as { codeChain?: import("./code-chain.ts").CodeChain }).codeChain ?? null;
     // Work on the branch that landed after this delegation started (another delegation applied):

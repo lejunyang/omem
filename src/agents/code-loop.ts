@@ -524,7 +524,7 @@ export async function deliverWork(app: App, rootId: string, opts: { force?: bool
   const seq = opts.checkpoint;
   if (seq !== undefined && opts.force) throw new HttpError(400, "中途交付不能强制覆盖远端历史");
   if (seq === undefined && !coding) assertStageCoverage(app, last);
-  const res = deliverBranchWork(app, last.id, { force: opts.force, ...(seq !== undefined ? { exact: true, ...offeredHeads(app, rootId, seq) } : coding && reviewed ? { heads: reviewed.heads } : {}) });
+  const res = await deliverBranchWork(app, last.id, { force: opts.force, ...(seq !== undefined ? { exact: true, ...offeredHeads(app, rootId, seq) } : coding && reviewed ? { heads: reviewed.heads } : {}) });
   if (res.pushed.length) {
     setWorkState(app, rootId, { delivered: [...(w.delivered ?? []), { at: new Date().toISOString(), branches: res.pushed.map((p) => ({ space: p.space, branch: p.branch, head: p.head })) }] });
     (await import("../flows/delivery.ts")).recordFlowPush(app, last.id, "owner");

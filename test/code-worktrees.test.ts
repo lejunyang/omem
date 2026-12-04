@@ -58,7 +58,7 @@ function finishedRun(changes: Record<string, Record<string, string>>) {
 }
 
 describe("delegated coding across repositories", () => {
-  it("checks that every repository is a Git repository", () => {
+  it("checks that every repository is a Git repository", async () => {
     expect(codeRepos(app, "shop", ["shop-web", "shop-api"]).map((s) => s.id)).toEqual(["shop-web", "shop-api"]);
     expect(() => codeRepos(app, "shop")).toThrow(/没有关联 Git 仓库/);
   });
@@ -84,31 +84,31 @@ describe("delegated coding across repositories", () => {
     expect(refused.text).toMatch(/只能读/);
 
     expect(codePatches(app, id).map((p) => p.space)).toEqual(["shop-web", "shop-api"]);
-    expect(applyCodeRun(app, id).spaces).toEqual(["shop-web", "shop-api"]);
+    expect((await applyCodeRun(app, id)).spaces).toEqual(["shop-web", "shop-api"]);
     expect(readFileSync(join(web, "badge.ts"), "utf8")).toContain("退款中");
     expect(readFileSync(join(api, "orders.ts"), "utf8")).toContain("refundStatus");
     expect(worktrees.every((w) => !existsSync(w.path))).toBe(true);
     expect(worktreeSpacesOf(app, id)).toEqual([]);
     expect(await search(app, "refundBadge", { spaces })).toEqual([]);
-    expect(() => applyCodeRun(app, id)).toThrow(/已经应用过/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/已经应用过/);
     sh(web, "reset", "-q", "--hard");
     sh(web, "clean", "-qfd");
     sh(api, "reset", "-q", "--hard");
   });
 
-  it("applies nothing when one repository cannot take its change", () => {
+  it("applies nothing when one repository cannot take its change", async () => {
     const { id } = finishedRun({
       "shop-web": { "app.ts": "export function showOrder() {\n  return 2;\n}\n" },
       "shop-api": { "orders.ts": "export function listOrders() {\n  return [1];\n}\n" },
     });
     writeFileSync(join(api, "orders.ts"), "// rewritten locally\n");
-    expect(() => applyCodeRun(app, id)).toThrow(/shop-api：无法干净应用/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/shop-api：无法干净应用/);
     expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("return 1");
     sh(api, "reset", "-q", "--hard");
     discardCodeRun(app, id);
   });
 
-  it("applies a legacy second round to the original remote-only branch without switching the main checkout", () => {
+  it("applies a legacy second round to the original remote-only branch without switching the main checkout", async () => {
     const original = sh(api, "branch", "--show-current").trim();
     sh(api, "update-ref", "refs/remotes/origin/feature/refund", "HEAD");
     const { id, worktrees } = finishedRun({
@@ -126,7 +126,7 @@ describe("delegated coding across repositories", () => {
     expect(target.branch).toBe("feature/refund");
     expect(existsSync(target.path)).toBe(false);
     expect(sh(api, "branch", "--list", "feature/refund")).toBe("");
-    const result = applyCodeRun(app, next.id);
+    const result = await applyCodeRun(app, next.id);
     expect(result.targets).toMatchObject(preview);
     expect(sh(api, "status", "--porcelain")).toBe(before);
     expect(sh(api, "branch", "--show-current").trim()).toBe(original);
@@ -138,7 +138,7 @@ describe("delegated coding across repositories", () => {
     const kept = getRun(app, id).output.appliedTo as { base?: string }[];
     expect(kept).toMatchObject(preview);
     expect(kept.every((t) => /^[0-9a-f]{40}$/.test(t.base ?? ""))).toBe(true);
-    expect(() => applyCodeRun(app, id)).toThrow(/已经应用过/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/已经应用过/);
     sh(web, "reset", "--hard", "HEAD");
     sh(api, "worktree", "remove", "--force", target.path);
     sh(api, "branch", "-D", "feature/refund");
@@ -150,7 +150,7 @@ describe("delegated coding across repositories", () => {
     const { id } = finishedRun({ "shop-web": { "app.ts": "export const changed = true;\n" } });
     sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "feature/existing" }), id);
     writeFileSync(join(target, "local-note.txt"), "keep this");
-    expect(applyCodeRun(app, id).targets[0].path).toBe(target);
+    expect((await applyCodeRun(app, id)).targets[0].path).toBe(target);
     expect(readFileSync(join(target, "app.ts"), "utf8")).toContain("changed");
     expect(readFileSync(join(target, "local-note.txt"), "utf8")).toBe("keep this");
     expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("showOrder");
@@ -163,17 +163,17 @@ describe("delegated coding across repositories", () => {
     sh(web, "branch", "-D", "feature/existing");
   });
 
-  it("checks out an existing local target branch in a separate receiving worktree", () => {
+  it("checks out an existing local target branch in a separate receiving worktree", async () => {
     sh(web, "branch", "feature/local");
     const { id, worktrees } = finishedRun({ "shop-web": { "app.ts": "export const local = true;\n" } });
     setRunOutput(app, id, { worktrees: worktrees.map(w => ({ ...w, targetBranch: "feature/local" })) });
-    const target = applyCodeRun(app, id).targets[0];
+    const target = (await applyCodeRun(app, id)).targets[0];
     expect(sh(target.path, "branch", "--show-current").trim()).toBe("feature/local");
     sh(web, "worktree", "remove", "--force", target.path);
     sh(web, "branch", "-D", "feature/local");
   });
 
-  it("cleans newly prepared destinations when another repository fails preflight", () => {
+  it("cleans newly prepared destinations when another repository fails preflight", async () => {
     sh(web, "update-ref", "refs/remotes/origin/feature/new-target", "HEAD");
     const { id, worktrees } = finishedRun({
       "shop-web": { "app.ts": "export const changed = true;\n" },
@@ -182,7 +182,7 @@ describe("delegated coding across repositories", () => {
     sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "origin/feature/new-target" }), id);
     const target = codeApplyTargets(app, id)[0];
     writeFileSync(join(api, "orders.ts"), "// local changes\n");
-    expect(() => applyCodeRun(app, id)).toThrow(/无法干净应用/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/无法干净应用/);
     expect(existsSync(target.path)).toBe(false);
     expect(sh(web, "branch", "--list", "feature/new-target")).toBe("");
     expect(worktrees.every(w => existsSync(w.path))).toBe(true);

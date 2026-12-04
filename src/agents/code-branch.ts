@@ -459,9 +459,13 @@ function releaseWorktree(root: string, first: string, wt: WorktreeRef) {
   git(root, ["worktree", "prune"]);
 }
 
-/** Push one work branch to origin as its upstream; a remote that moved on is refused unless `force` (with a lease). */
-function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, before: { branch: string }[], rev?: string, batchBase?: string) {
-  const fetched = fetchBranch(root, wt.branch);
+/**
+ * Push one work branch to origin as its upstream; a remote that moved on is refused unless `force` (with a lease).
+ * The fetch and the push go over the network (each took over ten seconds on a slow remote): they run without
+ * holding the main thread, the quick local checks in between stay synchronous.
+ */
+async function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, before: { branch: string }[], rev?: string, batchBase?: string) {
+  const fetched = await fetchBranchAsync(root, wt.branch);
   const tip = rev ?? tipOf(root, wt.branch)!;
   const known = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).stdout.trim();
   const publishedBase = batchBase && !known && (wt.cutFrom ?? wt.targetBranch)
@@ -472,10 +476,21 @@ function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, before: {
     throw new HttpError(409, `origin/${wt.branch} 有本地没有的提交：先在分支面板“合并到”origin/${wt.branch}，或者确认要覆盖时选“强制推送”`);
   const forced = !!known && !ancestor(root, known, tip);
   const lease = batchBase || forced ? [`--force-with-lease=refs/heads/${wt.branch}:${known}`] : [];
-  const r = git(root, ["-c", "remote.origin.mirror=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", ...lease, "origin", `${rev ?? `refs/heads/${wt.branch}`}:refs/heads/${wt.branch}`]);
+  const r = await gitAsync(root, ["-c", "remote.origin.mirror=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", ...lease, "origin", `${rev ?? `refs/heads/${wt.branch}`}:refs/heads/${wt.branch}`], { timeoutMs: 300_000 });
   if (!r.ok) throw new HttpError(409, `${before.length ? `${before.map((p) => p.branch).join("、")} 已推送；` : ""}推送 ${wt.space} 的 ${wt.branch} 失败：${(r.stderr || r.stdout).trim().slice(0, 800)}`);
   git(root, ["branch", `--set-upstream-to=origin/${wt.branch}`, wt.branch]);
   return { space: wt.space, branch: wt.branch, at: new Date().toISOString(), head: tip, ...(forced ? { forced: true } : {}) };
+}
+
+/**
+ * One confirmation or push per delegation at a time: with the network steps awaited, a second click (or a
+ * card and the page together) could otherwise start while the first is still pushing.
+ */
+const pushing = new Set<string>();
+async function onePush<T>(first: string, work: () => Promise<T>): Promise<T> {
+  if (pushing.has(first)) throw new HttpError(409, "这次交办正在推送，等这一次结束");
+  pushing.add(first);
+  try { return await work(); } finally { pushing.delete(first); }
 }
 
 /**
@@ -486,6 +501,9 @@ function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, before: {
  */
 export function deliverBranchWork(app: App, runId: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> } = {}) {
   const first = String(getRun(app, runId).input.continueFrom ?? runId);
+  return onePush(first, () => deliverBranchWorkNow(app, runId, first, opts));
+}
+async function deliverBranchWorkNow(app: App, runId: string, first: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> }) {
   const firstRun = getRun(app, first);
   if (firstRun.output.appliedAt || firstRun.output.discardedAt) throw new HttpError(409, "这次交办已经确认或丢弃了");
   const coding = rounds(app, first).some((r) => ["queued", "running"].includes(r.status));
@@ -504,14 +522,14 @@ export function deliverBranchWork(app: App, runId: string, opts: { force?: boole
       if (!git(root, ["remote", "get-url", "origin"]).ok) throw new HttpError(409, `${wt.space} 没有 origin，不能推送检查点`);
     }
   }
-  const pushed: ReturnType<typeof pushWorkBranch>[] = [];
+  const pushed: Awaited<ReturnType<typeof pushWorkBranch>>[] = [];
   const notes: string[] = [];
   for (const wt of wts) {
     const rev = opts.heads?.[wt.space];
     if (wt.pending && !rev) throw new HttpError(409, `${wt.space} 有一轮的提交没能放回分支 ${wt.branch}（${wt.pending.slice(0, 8)}，在工作区里）：等下一轮合并进来再推送`);
     const t = targetOf(app, runId, wt.space, { idle: !opts.heads });
     if (!git(t.root, ["remote", "get-url", "origin"]).ok) { notes.push(`${wt.space}：没有 origin，只在本地`); continue; }
-    pushed.push(pushWorkBranch(t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]));
+    pushed.push(await pushWorkBranch(t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]));
   }
   return { pushed, notes };
 }
@@ -581,6 +599,10 @@ export function behindLanding(app: App, runId: string, spaces?: string[]): { spa
  * `spaces`: only these repositories are squashed and pushed; the others' branches stay exactly as they are (kept, not pushed).
  */
 export function confirmBranchRun(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] } = {}) {
+  const first = String(getRun(app, runId).input.continueFrom ?? runId);
+  return onePush(first, () => confirmBranchRunNow(app, runId, opts));
+}
+async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] }) {
   const run = getRun(app, runId);
   const first = String(run.input.continueFrom ?? run.id);
   const firstRun = getRun(app, first);
@@ -629,8 +651,11 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
       notes.push(`${wt.space}：${landLocally(t.root, wt, landingBranch(app, first, wt))}`);
       continue;
     }
-    pushed.push(pushWorkBranch(t.root, wt, force, pushed));
+    pushed.push(await pushWorkBranch(t.root, wt, force, pushed));
   }
+  // Pushing took a while: a round queued meanwhile (a 续一轮 from the card) would code in a workspace about to go back.
+  if (rounds(app, first).some((round) => round.status === "queued" || round.status === "running"))
+    throw new HttpError(409, `${pushed.map((p) => p.branch).join("、") || "分支"} 已推送；推送时又开始了一轮编码，这次先不确认，等这一轮结束再确认`);
   // Every workspace goes back, the repositories left alone too: their branches stay where they are.
   for (const wt of every) {
     const root = getSpace(app, wt.space).rootPath!;
