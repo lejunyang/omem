@@ -1,18 +1,10 @@
-import { tabNeedsExplicitChoice, TAB_LAST_APPLY_KEY, normalizeStoredTabs, type TabPlan, type TabApplyResult, type StoredTab, type TabStash } from "../shared/tab-tidy.ts";
+import { tabNeedsExplicitChoice, TAB_LAST_APPLY_KEY, normalizeStoredTabs, type TabApplyInput, type TabApplyProgress, type TabApplyResult, type StoredTab, type TabStash } from "../shared/tab-tidy.ts";
 import { getStorageItems, setStorageItems, type StorageAreaLike } from "../shared/extension-storage.ts";
 import { tabApplyResultSchema } from "../../../src/remote/browser-tabs-contract.ts";
 import { tabUrlIdentity, type TabSnapshotRecord } from "./tab-tidy-snapshot.ts";
 import { archiveTabStash, openStoredTabs, TabTidyError } from "./tab-tidy-library.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
-export interface TabSelection {
-  tabIds: number[];
-  /** 本人亲自勾过的受保护标签页，不能用默认勾选代替。 */
-  explicitTabIds: number[];
-  groupTitles?: Record<number, string>;
-  stashNames?: Record<number, string>;
-}
-export interface TabApplyInput { plan: TabPlan; snapshotAt: number; selection: TabSelection; proposalId?: string }
-export interface TabApplyProgress { phase: "group" | "stash" | "close" | "done"; done: number; total: number }
+export type { TabSelection, TabApplyInput, TabApplyProgress } from "../shared/tab-tidy.ts";
 export interface TabLastApply { result: TabApplyResult; tabs: StoredTab[]; stashIds: string[] }
 /** worker 重启后仍能显示最近结果和撤销；坏值不写回。 */
 export async function loadTabLastApply(area: StorageAreaLike): Promise<TabLastApply | null> {
@@ -80,7 +72,11 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
   }
   for (const [i, group] of input.plan.stash.entries()) {
     const tabs = new Map<number, StoredTab>();
-    for (const id of group.tabIds) { const tab = await check(id); if (tab) tabs.set(id, await stored(tab)); }
+    const ordered = [...group.tabIds].sort((a, b) => {
+      const first = record.snapshot.tabs.find(t => t.tabId === a)!; const second = record.snapshot.tabs.find(t => t.tabId === b)!;
+      return first.windowId - second.windowId || first.index - second.index;
+    });
+    for (const id of ordered) { const tab = await check(id); if (tab) tabs.set(id, await stored(tab)); }
     if (tabs.size) {
       const archive: TabStash = { id: crypto.randomUUID(), name: input.selection.stashNames?.[i] ?? group.name, createdAt: Date.now(), source, tabs: [...tabs.values()] };
       try {

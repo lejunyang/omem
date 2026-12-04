@@ -16,6 +16,18 @@ export const STASH_TAB_LIMIT = 300;
 export const CLOSED_LIMIT = 500;
 export const CLOSED_TTL = 7 * 24 * 60 * 60 * 1000;
 export interface TabSettings { idleDays: number; autoStash: boolean; urls: "redacted" | "origin"; allowAssistant: boolean }
+export interface TabSelection {
+  tabIds: number[];
+  /** 受保护的页必须本人亲自勾选，不能用默认勾选代替。 */
+  explicitTabIds: number[];
+  groupTitles?: Record<number, string>;
+  stashNames?: Record<number, string>;
+}
+export interface TabApplyInput { plan: TabPlan; snapshotAt: number; selection: TabSelection; proposalId?: string }
+export interface TabApplyProgress { phase: "group" | "stash" | "close" | "done"; done: number; total: number }
+export interface TabAutoState { at: number; count: number }
+export type TabTidyReason = "invalid_message" | "invalid_plan" | "stale_snapshot" | "proposal_changed" | "not_found" | "stash_full" | "stash_group_full" | "storage_failed"
+  | "not_connected" | "old_version" | "timeout" | "failed" | "cancelled";
 export const DEFAULT_TAB_SETTINGS: TabSettings = { idleDays: 7, autoStash: false, urls: "redacted", allowAssistant: false };
 const settingsSchema = z.object({ idleDays: z.number().int().min(1).max(3650).catch(7), autoStash: z.boolean().catch(false),
   urls: z.enum(["redacted", "origin"]).catch("redacted"), allowAssistant: z.boolean().catch(false) });
