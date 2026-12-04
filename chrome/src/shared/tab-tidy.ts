@@ -1,0 +1,76 @@
+import { z } from "zod";
+import { tabPlanSchema, tabGroupColorSchema, tabNeedsExplicitChoice, type TabPlan, type TabSnapshot } from "../../../src/remote/browser-tabs-contract.ts";
+export { TABS_CAPABILITY, TAB_SNAPSHOT_LIMIT, tabPlanSchema, tabPlanProblems, tabNeedsExplicitChoice } from "../../../src/remote/browser-tabs-contract.ts";
+export type { TabInfo, TabSnapshot, TabPlan, TabApplyResult, TabGroupColor } from "../../../src/remote/browser-tabs-contract.ts";
+
+export const TAB_SETTINGS_KEY = "omem.tabs.settings";
+export const TAB_STASH_KEY = "omem.tabs.stash";
+export const TAB_CLOSED_KEY = "omem.tabs.closed";
+export const TAB_PROPOSAL_KEY = "omem.tabs.proposal";
+// 清单对照表和最近一次撤销记录都只在 session；完整地址从不交给通道。
+export const TAB_SNAPSHOTS_KEY = "omem.tabs.snapshots";
+export const TAB_LAST_APPLY_KEY = "omem.tabs.lastApply";
+export const TAB_AUTO_KEY = "omem.tabs.auto";
+export const STASH_LIMIT = 200;
+export const STASH_TAB_LIMIT = 300;
+export const CLOSED_LIMIT = 500;
+export const CLOSED_TTL = 7 * 24 * 60 * 60 * 1000;
+export interface TabSettings { idleDays: number; autoStash: boolean; urls: "redacted" | "origin"; allowAssistant: boolean }
+export const DEFAULT_TAB_SETTINGS: TabSettings = { idleDays: 7, autoStash: false, urls: "redacted", allowAssistant: false };
+const settingsSchema = z.object({ idleDays: z.number().int().min(1).max(3650).catch(7), autoStash: z.boolean().catch(false),
+  urls: z.enum(["redacted", "origin"]).catch("redacted"), allowAssistant: z.boolean().catch(false) });
+/** 缺键和坏数据只在读时归一化，不把默认值写回。 */
+export function normalizeTabSettings(value: unknown): TabSettings { return settingsSchema.parse(value && typeof value === "object" ? value : {}); }
+const httpUrl = z.string().refine(value => { try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; } });
+export const storedTabSchema = z.object({ url: httpUrl, title: z.string(), favIconUrl: z.string().optional(), pinned: z.boolean(),
+  group: z.object({ title: z.string(), color: tabGroupColorSchema }).optional() });
+export type StoredTab = z.infer<typeof storedTabSchema>;
+const stashSchema = z.object({ id: z.string().min(1), name: z.string().min(1), createdAt: z.number().int().nonnegative(),
+  source: z.enum(["manual", "plan", "auto"]), tabs: z.unknown() });
+export interface TabStash extends Omit<z.infer<typeof stashSchema>, "tabs"> { tabs: StoredTab[] }
+export const closedTabSchema = z.object({ id: z.string().min(1), closedAt: z.number().int().nonnegative(), url: httpUrl, title: z.string(),
+  favIconUrl: z.string().optional(), reason: z.string().optional() });
+export type ClosedTab = z.infer<typeof closedTabSchema>;
+export const proposalSchema = z.object({ id: z.string().min(1), plan: tabPlanSchema, snapshotAt: z.number().int(),
+  from: z.enum(["assistant", "ask"]), taskId: z.string().optional() });
+export type TabProposal = z.infer<typeof proposalSchema>;
+/** Chrome 的数字键对象按数字顺序读取，其他对象不当列表。 */
+export function tabStorageList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).filter(([key]) => /^\d+$/.test(key)).sort(([a], [b]) => Number(a) - Number(b)).map(([, item]) => item);
+}
+export function normalizeStoredTabs(value: unknown): StoredTab[] {
+  return tabStorageList(value).flatMap(item => { const parsed = storedTabSchema.safeParse(item); return parsed.success ? [parsed.data] : []; });
+}
+export function normalizeTabStash(value: unknown): TabStash[] {
+  // 已有的合法记录不按容量截掉；容量只在新增时拒绝，避免升级时丢旧组。
+  return tabStorageList(value).flatMap(item => { const parsed = stashSchema.safeParse(item);
+    if (!parsed.success) return []; const tabs = normalizeStoredTabs(parsed.data.tabs); return tabs.length ? [{ ...parsed.data, tabs }] : []; });
+}
+export function normalizeClosedTabs(value: unknown, now = Date.now()): ClosedTab[] {
+  return tabStorageList(value).flatMap(item => { const parsed = closedTabSchema.safeParse(item); return parsed.success && parsed.data.closedAt >= now - CLOSED_TTL ? [parsed.data] : []; })
+    .sort((a, b) => a.closedAt - b.closedAt).slice(-CLOSED_LIMIT);
+}
+export function normalizeTabProposal(value: unknown): TabProposal | null { const p = proposalSchema.safeParse(value); return p.success ? p.data : null; }
+export type TabRule = "duplicates" | "idle" | "site";
+const emptyPlan = (): TabPlan => ({ groups: [], close: [], stash: [] });
+/** 重复关系由遮盖前的地址建立；规则不根据遮盖后的地址重新猜重复。 */
+export function duplicateTabPlan(snapshot: TabSnapshot, _settings: TabSettings): TabPlan {
+  return { ...emptyPlan(), close: snapshot.tabs.filter(t => t.duplicateOf !== undefined).map(t => ({ tabId: t.tabId, reason: "和另一个标签页重复" })) };
+}
+export function tabStashName(at: number): string {
+  const date = new Date(at); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} 收起的`;
+}
+/** 未知最后访问时间不算很久没看；受保护的默认不收起。 */
+export function idleTabPlan(snapshot: TabSnapshot, settings: TabSettings): TabPlan {
+  const tabIds = snapshot.tabs.filter(t => !tabNeedsExplicitChoice(t) && t.idleMinutes !== undefined && t.idleMinutes > settings.idleDays * 1440).map(t => t.tabId);
+  return { ...emptyPlan(), stash: tabIds.length ? [{ name: tabStashName(snapshot.takenAt), tabIds }] : [] };
+}
+export function siteTabPlan(snapshot: TabSnapshot, _settings: TabSettings): TabPlan {
+  const sites = new Map<string, number[]>();
+  for (const t of snapshot.tabs) if (!t.group) { const host = t.host.replace(/^www\./i, ""); const ids = sites.get(host) ?? []; ids.push(t.tabId); sites.set(host, ids); }
+  // 主名用去掉 www 的主机；不猜公共后缀（co.uk 等）的注册域。
+  return { ...emptyPlan(), groups: [...sites].filter(([, ids]) => ids.length > 1).slice(0, 40).map(([host, tabIds]) => ({ title: host.slice(0, 60), tabIds })) };
+}
+export const tabRules = { duplicates: duplicateTabPlan, idle: idleTabPlan, site: siteTabPlan };
