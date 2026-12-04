@@ -6,6 +6,7 @@ import { readerAccess } from "../src/auth/chat-readers.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { beginSearchLog, recordSearch } from "../src/search/search-log.ts";
+import { searchMisses } from "../src/insights/search-funnel.ts";
 import { searchRun } from "../src/search/trace.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -15,10 +16,10 @@ afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
 describe("source opens through a member's reader access", () => {
   it.each([
-    { scene: "chat with all history (lines=null)", range: "all", opened: false },
+    { scene: "chat with all history (lines=null)", range: "all", opened: true },
     { scene: "chat with some visible lines", range: "partial", opened: true },
     { scene: "chat with the requested range fully hidden", range: "hidden", opened: false },
-    { scene: "document read through reader access", range: "doc", opened: false },
+    { scene: "document read through reader access", range: "doc", opened: true },
   ])("preserves open accounting for $scene", async ({ range, opened }) => {
     const app = testApp(); apps.push(app);
     createUser(app, { id: "reader", name: "材料读者" });
@@ -68,5 +69,7 @@ describe("source opens through a member's reader access", () => {
     const rows = all<{ opened: string; opened_other: number }>(app.db, "select opened,opened_other from search_log order by rowid");
     expect(rows.map(row => JSON.parse(row.opened))).toEqual([opened ? [`src:${sourceId}`] : [], []]);
     expect(rows.map(row => row.opened_other)).toEqual([0, 0]);
+    const misses = searchMisses(app, { from: turn.createdAt, to: new Date(Date.now() + 1000).toISOString() });
+    expect(misses.summary).toMatchObject({ searches: 2, unopened: opened ? 1 : 2, unopenedRate: opened ? 0.5 : 1, unopenedRuns: opened ? 0 : 1 });
   });
 });

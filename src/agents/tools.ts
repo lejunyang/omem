@@ -803,7 +803,7 @@ def({
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
       chatText = `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
-    if (!view && !ctx.shadow && (!asReader || chatText)) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
+    if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
     if (chatText) return chatText;
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
