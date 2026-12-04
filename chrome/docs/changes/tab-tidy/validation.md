@@ -1,5 +1,15 @@
 # 验证记录
 
+## 2026-12-05 T14 提交消息脱敏
+
+- **消息修正**：T12 改为 `0e6940ddc`，T13 改为 `074c2d2fa`；只删除内部自动署名，保留原来的 `Omem-Task: T12`、`Omem-Task: T13`。随后合并提交改为 `264ff419d`，第二父提交保持原值。
+- **内容核对**：`git diff --exit-code 924a85064 264ff419d` 通过；逐个对比三个新旧提交的文件树、头部和消息，只有两行署名与后续父指针变化。其他可达提交和 `origin/main` 引用保持原值。
+- **提交检查**：提交前检查 `git diff --cached`；提交和重写提交后，逐个运行 `git show -s --format=%B <提交>` 与 `git show -s --format='%(trailers)' <提交>`。发现内部自动署名时先清理，再重复核对，保留任务标记。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 774 项单元、构建通过，0 失败、0 跳过。
+- **根类型**：`npm run typecheck` 通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T14/根目录指定回归.json"`：6 文件、77 项通过，0 失败、0 跳过。
+- **验证范围**：本项只修正提交消息并补齐交付检查约定，浏览器运行行为沿用 T12、T13；e2e 未重跑，行为验证见对应记录。已有主干提交的署名保留，历史清理由维护者决定。
+
 ## 2026-12-05 T13 分组保留窗口归属
 
 - **应用**：候选标签页最终核对后按最新 windowId 分批，tabs.group 显式传 createProperties.windowId。页面拖到另一个窗口后按新窗口建组；无元数据权限时的无名组同样指定窗口。
