@@ -9,7 +9,7 @@ import { gatePaths } from "../agents/command-gate.ts";
 import { questionOf, signalOf, SIGNAL_LABEL, type RunRow } from "../agents/replay.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../agents/replay-view.ts";
 import { toolList } from "../agents/tools.ts";
-import { readPage } from "../wiki/store.ts";
+import { pageAsOf, readPage } from "../wiki/store.ts";
 import { answerMessageIds, caseQuestions, originalTurn, resolveCaseRun, type CaseRange, type EvalTurn, type Original } from "./turns.ts";
 import { FrozenPack, type FrozenMemory, type FrozenPage, type FrozenSource } from "./frozen.ts";
 import { parseTape, readTape, replayable, sweepTapes, tapeFromEvents, unreplayable, type TapeEntry } from "./tape.ts";
@@ -213,6 +213,9 @@ function freezePage(app: App, id: string, role: "cited" | "read", asOf: string):
     const p = readPage(app, spaceId, rest.join("/"));
     const row = one<{ hash: string; updated_at: string }>(app.db, "select hash, updated_at from pages where id = ?", p.id);
     const updatedAt = row?.updated_at ?? p.updatedAt;
+    // Rewritten after the question (often from this very conversation): freeze the version it had then.
+    const then = updatedAt > asOf ? pageAsOf(app, spaceId, p.slug, asOf) : null;
+    if (then) return { id: p.id, spaceId, slug: p.slug, title: String(then.meta.title ?? p.slug), summary: String(then.meta.summary ?? ""), body: then.body, hash: `git:${then.hash}`, updatedAt: then.at, role };
     return { id: p.id, spaceId, slug: p.slug, title: String(p.meta.title ?? p.slug), summary: String(p.meta.summary ?? ""), body: p.body, hash: row?.hash ?? sha256(p.body), updatedAt, role, ...(updatedAt > asOf ? { changedBeforeFreeze: true } : {}) };
   } catch {
     return `Wiki 页面 ${id} 已经不在了，没有冻结到`;

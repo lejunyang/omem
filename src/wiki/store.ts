@@ -243,6 +243,20 @@ export function pageContext(app: App, spaceId: string, slugInput: string, opts: 
   };
 }
 
+/**
+ * The page as it stood at `asOf`, from the library's Git history: the last commit on its file at or
+ * before that time. Null when the page had no committed version then (written later, or no history).
+ * Replays and evaluation cases use it so a page rewritten after a question does not hand back the answer.
+ */
+export function pageAsOf(app: App, spaceId: string, slug: string, asOf: string): { meta: PageMeta; body: string; at: string; hash: string } | null {
+  const rel = relative(app.libraryDir, pageFile(app, spaceId, checkSlug(slug))).split(sep).join("/");
+  const at = Date.parse(asOf);
+  const commit = fileHistory(app.libraryDir, rel, 200).find((c) => Date.parse(c.at) <= at);
+  const raw = commit && fileAt(app.libraryDir, commit.hash, rel);
+  if (!commit || raw == null) return null;
+  return { ...parsePage(raw), at: new Date(commit.at).toISOString(), hash: commit.hash };
+}
+
 export function pageVersion(app: App, spaceId: string, slug: string, hash: string) {
   const rel = relative(app.libraryDir, pageFile(app, spaceId, checkSlug(slug))).split(sep).join("/");
   const raw = fileAt(app.libraryDir, hash, rel);
