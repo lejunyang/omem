@@ -46,7 +46,7 @@ describe('清单和本地规则', () => {
 });
 describe('存储迁移', () => {
   it('所有键的缺键、坏数据和数字键对象安全读取，不回写', async () => {
-    for (const raw of [undefined, null, 1, 'bad', { '0': stash }]) {
+    for (const raw of [undefined, null, 1, 'bad', [], [stash], { '0': stash }]) {
       const local = area({ [TAB_SETTINGS_KEY]: raw, [TAB_STASH_KEY]: raw, [TAB_CLOSED_KEY]: raw }); const session = area({ [TAB_PROPOSAL_KEY]: raw });
       const store = createTabTidyStore(local, session, {});
       await store.settings(); await store.stash(); await store.closed(); await store.proposal(); await store.snapshots();

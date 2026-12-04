@@ -40,7 +40,10 @@ export const DEFAULT_TAB_SETTINGS: TabSettings = { idleDays: 7, autoStash: false
 const settingsSchema = z.object({ idleDays: z.number().int().min(1).max(3650).catch(7), autoStash: z.boolean().catch(false),
   urls: z.enum(["redacted", "origin"]).catch("redacted"), allowAssistant: z.boolean().catch(false) });
 /** 缺键和坏数据只在读时归一化，不把默认值写回。 */
-export function normalizeTabSettings(value: unknown): TabSettings { return settingsSchema.parse(value && typeof value === "object" ? value : {}); }
+export function normalizeTabSettings(value: unknown): TabSettings {
+  const parsed = settingsSchema.safeParse(value);
+  return parsed.success ? parsed.data : { ...DEFAULT_TAB_SETTINGS };
+}
 const httpUrl = z.string().refine(value => { try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; } });
 export const storedTabSchema = z.object({ url: httpUrl, title: z.string(), favIconUrl: z.string().optional(), pinned: z.boolean(),
   group: z.object({ title: z.string(), color: tabGroupColorSchema }).optional() });
