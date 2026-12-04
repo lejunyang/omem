@@ -1,3 +1,4 @@
+import { telemetryDeclaration } from "./telemetry-schema.ts";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { authFetch, loginProvider, registerLoginProvider } from "../auth/providers.ts";
@@ -106,6 +107,7 @@ export const manifestSchema = z.object({
    */
   permissions: z
     .object({
+      telemetry: telemetryDeclaration.optional(),
       events: z.array(z.enum(["item.status", "item.created", "review.finished", "finding.decision", "finding.resolution", "finding.thread"])).default([]),
       flow: z.object({ gate: z.boolean().optional(), run: z.boolean().optional(), signal: z.boolean().optional() }).strict().optional(),
       notify: z.object({ deliver: z.boolean().default(false), ask: z.boolean().default(false) }).optional(),
