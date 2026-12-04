@@ -3000,6 +3000,28 @@ export const migrations: readonly string[] = [
    update eval_results set turns = 0 where run_id is null;
    alter table eval_results add column resolved_at integer;
    alter table eval_results add column resolution_checked integer not null default 0;`,
+  // A nomination says what it changes (an existing entry, page, memory or skill, or new) and how, so the
+  // writer checks and edits instead of investigating again; leads (data lookups recorded before this, and
+  // definitions 整理 found) are looked into by the lead check before anything is nominated (wiki/distill.ts).
+  `alter table distill_nominations add column target text;
+   alter table distill_nominations add column detail text not null default '';
+   create index distill_nominations_target on distill_nominations(target) where target is not null;
+   create table distill_leads (
+     id text primary key,
+     kind text not null,                        -- query (data_queries) / finding (source_findings of kind definition)
+     ref_id text not null,
+     space_id text not null,
+     object text not null default '',
+     created_at text not null,
+     run_id text,                               -- the check run that has it
+     tries integer not null default 0,
+     outcome text,                              -- nominated / covered / not_definition / unclear / skipped
+     note text not null default '',
+     nomination text,
+     settled_at text
+   );
+   create unique index distill_leads_ref on distill_leads(kind, ref_id);
+   create index distill_leads_open on distill_leads(space_id, created_at) where outcome is null;`,
 ];
 
 export type Db = DatabaseSync;
