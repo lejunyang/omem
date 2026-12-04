@@ -11,13 +11,13 @@ export type AskCandidate = { target: string; spaceId: string; title: string; upd
 export function askCandidates(app: App, spaceId?: string): AskCandidate[] {
   const candidates = all<AskCandidate>(app.db, `with candidates as (
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
-      coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug),0) opened,
+      coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
       (select count(*) from page_links where to_id=p.id) cited
     from pages p where p.asks='[]'
     union all
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
-      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer'),
-      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and used=1)
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day') and used=1)
     from memories m where m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
       and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
