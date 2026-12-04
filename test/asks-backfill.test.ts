@@ -5,7 +5,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMemoryAsks, remember } from "../src/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { askCandidates, backfillAsks, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
+import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { getRun, type RunContext } from "../src/agents/runs.ts";
@@ -22,8 +22,11 @@ describe("question backfill", () => {
     seed(app, 105);
     const before = all(app.db, "select * from kv");
     expect(askCandidates(app)).toHaveLength(20);
-    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--dry-run"], { encoding: "utf8" });
-    expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual(askCandidates(app).map(c => c.target));
+    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2", "--dry-run"], { encoding: "utf8" });
+    expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual(planAsksBackfill(app, { batches: 2 }).flat().map(c => c.target));
+    expect(JSON.parse(preview)).toHaveLength(40);
+    const alias = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--limit", "2", "--dry-run"], { encoding: "utf8" });
+    expect(JSON.parse(alias)).toEqual(JSON.parse(preview));
     expect(all(app.db, "select * from kv")).toEqual(before);
     expect(all(app.db, "select id from runs")).toEqual([]);
     const jobs = scheduleAsksBackfill(app);
@@ -31,6 +34,7 @@ describe("question backfill", () => {
     expect(jobs.every(j => (j.input.targets as string[]).length === 20)).toBe(true);
     expect(new Set(jobs.flatMap(j => j.input.targets as string[])).size).toBe(100);
     expect(scheduleAsksBackfill(app, { batches: 1 })).toEqual([]);
+    expect(planAsksBackfill(app, { batches: 2 })).toEqual([]);
     // A different local day resets the count, including time zones ahead of UTC.
     app.config.timezone = "Asia/Tokyo";
     const next = new Date(zoneMidnight(zonedParts(Date.now(), app.config.timezone).date, app.config.timezone).getTime() + 86400000).toISOString();

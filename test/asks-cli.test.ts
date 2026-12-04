@@ -1,0 +1,68 @@
+import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { Command } from "commander";
+import { expect, it, vi } from "vitest";
+import { asksBackfillCommand } from "../src/cli-asks.ts";
+import { all } from "../src/core/db.ts";
+import { ensureDefaultSchedules } from "../src/core/scheduler.ts";
+import { createSpace } from "../src/core/spaces.ts";
+import { remember } from "../src/memory/store.ts";
+import { testApp } from "./helpers.ts";
+
+it("passes the requested batch limit and space through the command, including defaults and daily cap", async () => {
+  const app = testApp();
+  ensureDefaultSchedules(app);
+  createSpace(app, { id: "team", name: "项目 A" });
+  for (let i = 0; i < 105; i++) remember(app, { spaceId: "team", kind: "experience", content: `检查协议第 ${i} 项`, createdBy: "user" });
+  remember(app, { spaceId: "personal", kind: "experience", content: "核对连接协议", createdBy: "user" });
+  const runJobs = vi.fn(async (make: Parameters<Parameters<typeof asksBackfillCommand>[2]>[0]) => make(app));
+  const parse = (args: string[]) => {
+    const command = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+    asksBackfillCommand(command, () => app, runJobs);
+    return command.parseAsync(args, { from: "user" });
+  };
+  await parse(["--space", "team", "--limit", "2"]);
+  expect(runJobs.mock.results).toHaveLength(1);
+  expect(all(app.db, "select space_id from runs where kind='asks-backfill'")).toEqual([{ space_id: "team" }, { space_id: "team" }]);
+  await parse(["--space", "team"]);
+  expect(all(app.db, "select id from runs where kind='asks-backfill'")).toHaveLength(3);
+  await parse(["--space", "team", "--limit", "10"]);
+  expect(all(app.db, "select id from runs where kind='asks-backfill'")).toHaveLength(5);
+  for (const value of ["0", "-1", "1.5", "abc"]) await expect(parse(["--limit", value])).rejects.toThrow("批数须为正整数");
+  expect(runJobs).toHaveBeenCalledTimes(3);
+  app.db.close();
+});
+
+it("reports completion only after every requested batch finishes (fake ACP)", async () => {
+  const app = testApp();
+  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+    port: 0,
+    agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
+      id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "300" },
+    }] },
+    search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
+  }));
+  for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `核对协议第 ${i} 项`, createdBy: "user" });
+  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2"], {
+    encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
+  });
+  const exited = new Promise<void>(done => child.once("exit", () => done()));
+  try {
+    await new Promise<void>((done, fail) => {
+      let output = "";
+      child.stderr!.on("data", text => {
+        output += text;
+        if (output.includes("✓ 补写问法：1 个对象")) done();
+      });
+      child.once("error", fail);
+      child.once("exit", code => fail(new Error(`CLI exited before completing the batches (${code}): ${output}`)));
+    });
+    expect(all(app.db, "select status from runs where kind='asks-backfill'")).toEqual([{ status: "done" }, { status: "done" }]);
+  } finally {
+    // The CLI can keep background cleanup handles after printing; stop only this test's process.
+    child.kill();
+    await exited;
+  }
+  app.db.close();
+}, 60_000);

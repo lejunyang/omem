@@ -8,7 +8,7 @@ export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min
 export type AskCandidate = { target: string; spaceId: string; title: string; updatedAt: string; opened: number; cited: number };
 
 /** Opening/citation counters already exist independently of search logging. */
-export function askCandidates(app: App, spaceId?: string): AskCandidate[] {
+export function askCandidates(app: App, spaceId?: string, exclude: string[] = []): AskCandidate[] {
   const candidates = all<AskCandidate>(app.db, `with candidates as (
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
@@ -23,32 +23,42 @@ export function askCandidates(app: App, spaceId?: string): AskCandidate[] {
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
     left join kv k on k.key='asks_backfill:'||c.target
     where s.kind <> 'worktree' and (? is null or c.spaceId=?)
+      and c.target not in (select value from json_each(?))
       and coalesce(json_extract(k.value,'$.attempts'),0)<2
       and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
-    order by (c.opened=0 and c.cited=0) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null);
-  return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId) : candidates;
+    order by (c.opened=0 and c.cited=0) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+  return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
-/** Each run stays in one writable space; attempts and the daily cap survive restarts. */
-export function scheduleAsksBackfill(app: App, opts: { spaceId?: string; batches?: number; at?: string } = {}) {
+type BackfillOptions = { spaceId?: string; batches?: number; at?: string };
+
+/** Preview and scheduling select the same bounded batches without counting a preview as an attempt. */
+export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandidate[][] {
   const schedule = one<{ config: string }>(app.db, "select config from schedules where id='asks-backfill'");
   const config = asksBackfillConfig.parse(json(schedule?.config, {}));
   const at = opts.at ?? now();
   const since = zoneMidnight(zonedParts(at, app.config.timezone).date, app.config.timezone).toISOString();
-  return tx(app.db, () => {
-    const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since)!.n;
-    const jobs = [];
-    for (let i = 0; i < Math.min(opts.batches ?? config.batchesPerDay, config.batchesPerDay - used); i++) {
-      const candidates = askCandidates(app, opts.spaceId);
-      const first = candidates[0];
-      if (!first) break;
-      const job = createRun(app, { kind: "asks-backfill", spaceId: first.spaceId, title: `补写问法：${candidates.length} 个对象`, userId: "owner", input: { targets: candidates.map(c => c.target), spaces: [first.spaceId] } });
-      for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('attempts',1,'runId',?))
-        on conflict(key) do update set value=json_object('attempts',json_extract(kv.value,'$.attempts')+1,'runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
-      jobs.push(job);
-    }
-    return jobs;
-  });
+  const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since)!.n;
+  const batches: AskCandidate[][] = [];
+  const selected: string[] = [];
+  for (let i = 0; i < Math.min(opts.batches ?? config.batchesPerDay, config.batchesPerDay - used); i++) {
+    const candidates = askCandidates(app, opts.spaceId, selected);
+    if (!candidates.length) break;
+    batches.push(candidates);
+    selected.push(...candidates.map(c => c.target));
+  }
+  return batches;
+}
+
+/** Each run stays in one writable space; attempts and the daily cap survive restarts. */
+export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
+  return tx(app.db, () => planAsksBackfill(app, opts).map(candidates => {
+    const spaceId = candidates[0].spaceId;
+    const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId: "owner", input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
+    for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('attempts',1,'runId',?))
+      on conflict(key) do update set value=json_object('attempts',json_extract(kv.value,'$.attempts')+1,'runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
+    return job;
+  }));
 }
 
 export async function backfillAsks(ctx: RunContext) {
