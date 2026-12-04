@@ -20,6 +20,7 @@ import { initRepository } from "./core/repositories.ts";
 import { listItems, upsertItem } from "./items/store.ts";
 import { listMemories } from "./memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
+import { asksBackfillCommand } from "./cli-asks.ts";
 import { memoriesCommand } from "./cli-memories.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
 import { addRemoteCommands, clientInfo, today } from "./remote-commands.ts";
@@ -57,19 +58,7 @@ async function loadImportFormats(app: App) {
 
 decisionCommands(program, open);
 
-program.command("asks").description("页面和记忆的检索问法").command("backfill")
-  .description("补写一批问法，计入每日上限；默认只补没有问法的对象")
-  .option("-s, --space <id>", "只补这个空间")
-  .option("--dry-run", "只列最多 20 个候选，不创建运行、不调用模型")
-  .action(async (o) => {
-    const { askCandidates, scheduleAsksBackfill } = await import("./search/asks-backfill.ts");
-    if (o.dryRun) {
-      const app = open();
-      try { console.log(JSON.stringify(askCandidates(app, o.space), null, 2)); } finally { app.db.close(); }
-      return;
-    }
-    await runJob(app => scheduleAsksBackfill(app, { spaceId: o.space, batches: 1 })[0] ?? { runId: null, reply: "没有候选，或已到今天的补写上限。" });
-  });
+asksBackfillCommand(program.command("asks").description("页面和记忆的检索问法").command("backfill"), open, runJob);
 
 /** Is an omem service already running on this library? Then let it run the job. */
 async function runningServer(app: App) {
@@ -90,7 +79,7 @@ function printEvent(ev: { type: string; data: { text?: string; title?: string; s
 }
 
 /**
- * Run one job and stream its progress. Uses the running service when there is
+ * Run jobs and stream the first one’s progress. Uses the running service when there is
  * one (it holds the agent tools); otherwise starts a temporary in-process one.
  */
 function abortQuiet(booted: { server: { close(): unknown } } | null) {
@@ -99,12 +88,14 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
   const app = booted?.app ?? local;
-  const created = await make(app);
+  const requested = await make(app);
+  const created = Array.isArray(requested) ? requested[0] : requested;
+  const remaining = Array.isArray(requested) ? requested.slice(1) : [];
   if ("reply" in created && created.reply) {
     console.log(created.reply);
     abortQuiet(booted);
@@ -156,6 +147,11 @@ async function runJob(make: (app: App) => Run | { runId: string | null; reply?: 
       const c = await waitForRun(app, child.id);
       process.stderr.write(`${c.status === "done" ? "✓" : "✗"} ${c.title}${c.error ? "：" + c.error : ""}\n`);
     }
+  }
+  for (const next of remaining) {
+    awaiting = next.id;
+    const batch = await waitForRun(app, next.id);
+    process.stderr.write(`${batch.status === "done" ? "✓" : "✗"} ${batch.title}${batch.error ? "：" + batch.error : ""}\n`);
   }
   process.stdout.write("\n");
   if (r.status === "failed") console.error(`\n运行失败：${r.error}`);
@@ -1306,6 +1302,7 @@ space
   });
 
 const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
+asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
 wiki
   .command("plan <space>")
   .description("调查空间并规划目录，随后逐页写作")
