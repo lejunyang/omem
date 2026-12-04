@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-05 分组指定目标窗口
+
+- **Chrome API**：应用按最后核对的 windowId 分批，tabs.group 显式指定 createProperties.windowId。恢复分组使用首个新标签页锁定的窗口，避免 Chrome 把其他窗口的页面搬到当前窗口。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：100 文件、774 项单元通过，类型和构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/标签页端到端-最终.json"`：9 项通过。均为 0 失败、0 跳过。
+- **窗口验证**：两个窗口各两页，分组后逐页核对窗口不变；十二页恢复过程中创建另一个有焦点的窗口，核对原恢复窗口、分组名、组所属窗口和完整地址。无头窗口焦点与测试校正记录见 `../tab-tidy/validation.md`。日常 Chrome 界面和 Windows 真机未验。
+
 ## 2026-12-05 大组恢复先等地址提交
 
 - **Chrome API**：恢复超过十页的收起组和撤销，先等地址提交再 discard，最多等 5 秒；超时继续加载。分组使用 discard 返回的新 id，避免无地址的休眠页和失效的分组 id。
