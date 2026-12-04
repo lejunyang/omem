@@ -18,7 +18,7 @@ export interface ReplayScene {
   stepNumber: number; step: Omit<ActuatorStep, "value">; actionDone?: boolean; interruptedAfter?: number;
 }
 export interface BrowserTask {
-  taskId: string; runId: string; kind: "tabs" | "read" | "act" | "fetch" | "replay" | "login-state"; skill?: string;
+  taskId: string; runId: string; kind: "tabs" | "read" | "act" | "fetch" | "replay" | "login-state" | "tabs-overview" | "tabs-propose"; skill?: string;
   /** 界面上任务卡的标题（宿主给）；没有时按任务来源写一句。 */
   title?: string;
   runTitle?: string; initiator?: { name?: string; channel?: string; conversationId?: string; conversationTitle?: string };
