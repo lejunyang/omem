@@ -13,8 +13,9 @@ updated: 2026-12-05
 
 ## 原件打开记录统一入口（2026-12-05）
 
-- **打开归属**：`src/agents/tools.ts` 的 `read_source` 将普通阅读和借用群身份阅读合并为一次 `recordSearchOpen` 调用；重答、影子运行和借用文档身份仍不记录。
-- **验证入口**：`test/search-log.test.ts` 覆盖原件、页面、记忆打开与引用回填。
+- **打开归属**：`src/agents/tools.ts` 的 `read_source` 先生成借用群身份可见的正文，再经过唯一的 `recordSearchOpen` 调用。普通阅读记录；借用群身份仅在限定历史且请求区间返回了可见行时记录。
+- **沿用的边界**：借用群身份的 `lines=null`（可读全部历史）、请求区间全被历史起点挡住、借用文档身份、重答和影子运行都不记录。
+- **验证入口**：`test/search-log-source-read.test.ts` 通过成员上下文验证四种借用身份阅读；`test/search-log.test.ts` 覆盖普通原件、页面、记忆打开与引用回填。
 
 ## 回答类检索记录、知识使用漏斗与未打开候选（2026-12-05）
 

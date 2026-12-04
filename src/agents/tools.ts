@@ -794,15 +794,17 @@ def({
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
-    if (!view && !ctx.shadow && (!asReader || asReader.kind === "chat")) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
+    let chatText: string | undefined;
     if (asReader?.kind === "chat" && asReader.lines) {
       const visible = asReader.lines;
       const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => visible.has(x.n));
       const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
       if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-      return `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
+      chatText = `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
+    if (!view && !ctx.shadow && (!asReader || chatText)) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
+    if (chatText) return chatText;
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
     if (view?.asOf && TIME_CUT_KINDS.has(s.kind)) {
