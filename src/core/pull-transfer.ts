@@ -1,3 +1,4 @@
+import { recordIncident } from "./incidents.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,6 +186,7 @@ tar -cf - -C "$T" . -C "$H" "$@"`;
     }
     return fetched;
   } catch (e) {
+    recordIncident(_app, { area: "sync", code: "fetch-remote-failed", severity: "error", message: String(e) });
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
@@ -416,5 +418,5 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
     } else if (!selective(dir)) log("对方版本较旧，发来了全部内容；只合并选中的部分。");
     fetched.fetchedFiles = readdirSync(fetched.filesDir);
     return fetched;
-  } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
+  } catch (e) { recordIncident(app, { area: "sync", code: "fetch-peer-failed", severity: "error", message: String(e) }); rmSync(dir, { recursive: true, force: true }); throw e; }
 }

@@ -1,3 +1,5 @@
+import { emitTelemetry } from "../plugins/telemetry.ts";
+import { telemetryRunScope } from "../plugins/telemetry-context.ts";
 import type { App } from "./app.ts";
 import { plainAgentMarkup } from "./agent-markup.ts";
 import { all, one, run } from "./db.ts";
@@ -293,6 +295,8 @@ export function notify(
     catch (e) { console.warn(`[omem] 知会没有记到事项时间线：${(e as Error).message}`); }
   }
   if (muted) markQuiet(app, n.id, (n.quiet = muted));
+  emitTelemetry(app, "notify.sent", () => ({ ...telemetryRunScope(app, n.runId), userId: n.userId,
+    entity: { kind: "notification", id: n.id }, fields: { metrics: { kind: n.entity, urgency: n.urgency, held, muted: !!muted }, meta: { title: n.title } } }));
   app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
   if (!held && push && !muted) deliver(app, n);
   return n;

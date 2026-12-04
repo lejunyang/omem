@@ -53,6 +53,8 @@ describe("roles and permissions", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-perms-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({}));
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  // These fixtures check access to rows; they must never execute a machine-installed agent.
+  stopWorker();
   afterAll(async () => {
     await server.close();
     stopWorker();
@@ -260,6 +262,7 @@ describe("roles and permissions", async () => {
     tokens[id] = createApiToken(app,id,"test");
     sqlRun(app.db,"insert into conversations(id,space_id,user_id,created_at,updated_at) values('demo-question','team',?,'','')",id);
     const r = createRun(app,{kind:"ask",title:"询问",spaceId:"team",userId:id,input:{conversationId:"demo-question"}});
+    sqlRun(app.db, "update runs set status='done' where id=?", r.id);
     const {createAsk, markAskSent} = await import("../src/agents/asks.ts");
     const ask = (props: Partial<Parameters<typeof createAsk>[1]> = {}) => createAsk(app,{runId:r.id,userId:id,question:"选哪一天？",...props}).id;
     const post = (path: string, body: object = {}) => as(id,path,{method:"POST",body:JSON.stringify(body)});

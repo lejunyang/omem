@@ -937,6 +937,28 @@ rm src/search/bench-baseline.ts
 npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plugin-event-delivery.test.ts test/plugin-process-hooks.test.ts test/plugin-sandbox.test.ts test/plugins*.test.ts test/object-actions.test.ts test/flow-objects.test.ts test/items*.test.ts test/metrics.test.ts test/review*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
 ```
 
+## 插件上报运行数据和错误（2026-12-05） {#plugin-telemetry}
+
+宿主协议见 [插件上报](plugin-telemetry.md)。使用临时库、假插件和 `test/fake-acp-agent.ts`，不启动真实 Agent 或浏览器。
+
+| 验收点 | 操作与预期 | 自动验证 |
+| --- | --- | --- |
+| 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
+| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
+| 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
+| 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
+| 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/plugin-telemetry-producers.test.ts` |
+| 密钥缓存 | 100 个连接、8 个文件，连续 500 条指标或内容事件各只调用一次 telemetrySecrets、读一次 secrets 目录；5 秒后重读文件与环境变量，命中不续期；连接保存、刷新、删除和配置成功写盘即失效；App 互不共用缓存，逐条清洗不复用事件对象，特殊字符与重叠密钥正确遮盖。 | `test/plugin-telemetry-cache.test.ts` |
+| 信任与接口 | 声明变宽要求确认；永久信任保持但关闭授权并只通知一次；成员不能改授权，内容授权缺确认返回 400；账号页只得名字、级别、类别。 | `test/plugin-telemetry.test.ts`、`test/plugin-permanent-trust.test.ts` |
+| 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/plugin-telemetry.test.ts`、`test/plugin-sandbox.test.ts` |
+| 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/incidents.test.ts` |
+| 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/plugin-telemetry-producers.test.ts`、`test/plugin-telemetry-channel.test.ts`、`test/peer-backup.test.ts`、`test/federation.test.ts` |
+| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/pull-complete.test.ts`、`test/pull.test.ts`、`test/permissions.test.ts` |
+
+完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js`。
+
+2026-12-05 验证：24 个相关测试文件各自的最近结果合计 211 项通过，0 失败，0 跳过；类型检查、宿主构建、SDK 构建及发布清单检查通过。运行用假 ACP，渠道用假客户端。
+
 ## 插件回调、对象有更新、omem 内部事件进规则（2026-11-19）
 
 2026-11-26 补充：旧验收项中的 404 改为统一 401；新行为用假插件、Fastify 注入请求和临时 SQLite 验证。
@@ -4710,3 +4732,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/learning-digest.test.ts` |
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
+
+## 整理标签页：omem 这边（2026-12-05，docs/v2/browser-extension.md 第十节）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| tt-01 | 成员调 `POST /api/browser/tabs/plan`；本人交缺字段的清单、超过 500 字的附话；再交一份正常的 | 成员 403，坏请求 400；正常的返回 `runId`，审计 `browser.tabs.plan` 只有数量和有没有附话，不含标题和地址 | `test/browser-tabs-plan.test.ts` |
+| tt-02 | 本人连发两次整理；用别人的、别的类型的运行 id 读方案 | 第一次的运行被取消，读到 `failed`，第二次接着跑；别人的和别的类型的 id 都是 404 | `test/browser-tabs-plan.test.ts` |
+| tt-03 | 整理角色先交一份带清单外编号的方案，再交正确的；另一次连交两次错的 | 第一次收到问题列表后改好，接口返回 `done` 和方案；连错两次以 `failed` 结束，带 `problems` | `test/browser-tabs-plan.test.ts`（假 ACP） |
+| tt-04 | 别的角色调 `submit_tab_plan`；整理运行传受限工具清单，同时配置只读 MCP、请求完全访问和追加工具 | 前者被拒；整理角色只有 `submit_tab_plan`，运行仍只读，无浏览器资料目录、桌面工具或额外 MCP；假 ACP 仍能交出通过的方案 | `test/browser-tabs-plan.test.ts`；`test/prompt-budget.test.ts` 按运行入口传相同的受限清单 |
+| tt-05 | 本人有 25 条进行中事项、几条观察中的和别人的事项，发起整理 | 任务里按最近活动列 20 条本人的，观察中和别人的不在 | `test/browser-tabs-plan.test.ts` |
+| tt-06 | 成员的运行、扩展没声明 `bridge-v1:tabs` 时调两个工具；扩展回 `not_allowed` 后直接提议 | 都说明原因、不派任务；拒绝后旧清单作废，提议要求先看清单 | `test/browser-tabs-tools.test.ts` |
+| tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/browser-tabs-tools.test.ts` |
+| tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/browser-tabs-tools.test.ts` |
+| tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/browser-tabs-tools.test.ts` |
+
