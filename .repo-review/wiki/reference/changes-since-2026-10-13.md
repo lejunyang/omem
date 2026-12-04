@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：一次中断取消整次问法补写
+
+手动补写排出多批后，Ctrl+C 同时取消本次所有运行中和排队批次，保留已结束的结果。从 src/cli-main.ts 的 runJob 读起；test/asks-cli.test.ts 用假 ACP 分别覆盖后续批次排队和已经运行的情况。
+
 ## 2026-12-05：Wiki 功能页统一补写命令说明
 
 site/features/wiki.md 的“给旧知识补问法”改用 wiki asks-backfill，补齐 --limit 的批数、默认值和每日上限说明，候选优先级写明近 30 天。与 site/guide/cli.md、docs/v2/asks.md 保持一致。
