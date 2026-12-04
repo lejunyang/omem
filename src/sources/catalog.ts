@@ -14,7 +14,9 @@ import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels
  * | chats                        | `chat:<type>` → `chat:<chatId>` → each month; images under `chat:<chatId>:images` |
  * | web pages                    | `site:<host>` → `site:<host>/<first path segment>`                 |
  * | meetings, calendar, minutes  | `kind:<kind>` → year → month                                       |
- * | notes, work files, the rest  | `kind:<kind>` → month                                              |
+ * | work files in a folder       | `kind:work` → `work-dir:<a>` → `work-dir:<a/b>` → the file (folders before months) |
+ * | 「关注」's work files          | `work-dir:关注` (top level) → `work-dir:关注/<one>` → the file       |
+ * | notes, other work files, the rest | `kind:<kind>` → month                                         |
  *
  * Knowledge-base nodes come from `wiki_nodes` (lark-wiki.ts `recordWikiNodes`), including nodes nobody
  * captured: they show greyed out and can be captured on click. The tree of a space is built in
@@ -290,10 +292,14 @@ export function buildCatalog(app: App, spaceId: string): Catalog {
         ] : []),
       ]);
       add({ ...leaf, parent, sort: desc(r.date ?? r.captured_at) });
-    } else if (r.kind === "work" && r.uri.startsWith("work/关注/")) {
-      // 「关注」's own files (channels/listen-cases.ts playbookPath): 关注 → each one → its files.
+    } else if (r.kind === "work" && r.uri.startsWith("work/") && r.uri.slice("work/".length).split("/").filter(Boolean).length > 1) {
+      // A work file in a folder (数据/口径/…, 数据/查数, weekly, …) sits in its folders under 工作文件, folders
+      // before the months of the loose ones. 「关注」's own files (channels/listen-cases.ts playbookPath) have
+      // their own top-level folder: 关注 → each one → its files.
       const parts = r.uri.slice("work/".length).split("/").filter(Boolean);
-      parent = chain(parts.slice(0, -1).map((p, i) => ({ key: `work-dir:${parts.slice(0, i + 1).join("/")}`, title: p, kind: "dir" as const, sort: i ? `0${p}` : "6关注" })));
+      const watch = parts[0] === "关注";
+      const dirs = parts.slice(0, -1).map((p, i) => ({ key: `work-dir:${parts.slice(0, i + 1).join("/")}`, title: p, kind: "dir" as const, sort: watch && !i ? "6关注" : `0${p}` }));
+      parent = chain(watch ? dirs : [{ key: "kind:work", title: KIND_GROUPS.work, kind: "group", sort: "7work" }, ...dirs]);
       add({ ...leaf, parent, title: r.title || parts.at(-1)!, sort: `1${parts.at(-1)}` });
     } else if ((r.kind === "code" || r.kind === "doc") && !hasScheme(r.uri) && /[\\/]/.test(r.uri)) {
       const parts = r.uri.replace(/\\/g, "/").split("/").filter(Boolean);
