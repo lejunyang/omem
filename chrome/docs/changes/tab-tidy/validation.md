@@ -10,3 +10,5 @@
 
 - **应用和恢复**：`cd chrome && node node_modules/vitest/vitest.mjs run src/background/tab-tidy-apply.test.ts --maxWorkers=2`：1 文件、13 项通过，0 失败、0 跳过。覆盖四种跳过、API 失败、写入顺序、写失败不关闭、空窗口保留、跨窗口分组、撤销、组管理、上限和自动收起。
 - **类型**：`cd chrome && npm run typecheck` 通过。
+
+- **执行前复查**：`cd chrome && node node_modules/vitest/vitest.mjs run src/background/tab-tidy-apply.test.ts --maxWorkers=2`：1 文件、14 项通过，0 失败、0 跳过。导航尚在 pendingUrl 时跳过；自动收起在执行前再次排除新分组。
