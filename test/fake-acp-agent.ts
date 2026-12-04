@@ -1284,6 +1284,19 @@ ${JSON.stringify({ check, tools })}`);
         await say("queued-ok");
         return { stopReason: "end_turn" };
       }
+      if (process.env.FAKE_MODE === "search-log") {
+        const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+        const client = new Client({ name: "fake-search-log", version: "1" });
+        await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+        try {
+          for (const step of JSON.parse(process.env.FAKE_SEARCH_STEPS ?? "[]")) {
+            const result = await client.callTool(step);
+            if (result.isError) throw new Error(JSON.stringify(result.content));
+          }
+        } finally { await client.close(); }
+        await say(process.env.FAKE_SEARCH_ANSWER ?? "查好了。");
+        return { stopReason: "end_turn" };
+      }
       // FAKE_MODE=gap: a turn that spans a restart of omem (test/agent-host.test.ts). It says a first part,
       // waits for FAKE_GAP_FILE, then (FAKE_GAP_ASK) asks a permission and calls omem's search, and
       // answers with what it got and which process it is.
