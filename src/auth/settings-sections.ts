@@ -32,6 +32,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
   "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [
     "GET /api/lark/doubao-send",

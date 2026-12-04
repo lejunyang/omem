@@ -1,3 +1,4 @@
+import type { TelemetrySubscription } from "../../packages/plugin-sdk/telemetry.ts";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { htmlToMarkdown } from "../sources/html.ts";
@@ -95,6 +96,8 @@ const activeSearch = new Map<number, AbortController>();
 const parsers = new Map<string, import("./types.ts").SourceParser>();
 const kinds = new Map<string, import("./types.ts").WikiPageKind>();
 const reviews = new Map<string, import("./types.ts").ReviewProvider>();
+const telemetryActive = new Set<string>();
+const telemetry = new Map<string, TelemetrySubscription>();
 const subscriptions = new Map<string, import("./types.ts").Subscription>();
 const hooks = new Map<string, PluginHook>();
 
@@ -102,7 +105,7 @@ async function main() {
   const dir = process.env.OMEM_PLUGIN_DIR!;
   const file = process.env.OMEM_PLUGIN_SERVER!;
   const plugin = process.env.OMEM_PLUGIN_ID!;
-  const declared: { gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], retrievers: [], rerankers: [], embedders: [], reviews: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
+  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], retrievers: [], rerankers: [], embedders: [], reviews: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
   const platforms = JSON.parse(process.env.OMEM_PLATFORMS ?? "[]") as PluginPlatform[];
   const api: PluginApi = {
     id: plugin,
@@ -136,6 +139,11 @@ async function main() {
       const { check, ...meta } = def;
       kinds.set(def.kind, def);
       declared.kinds.push({ ...meta, checked: !!check });
+    },
+    telemetry(def) {
+      if (telemetry.has(def.id)) throw new Error("重复的上报订阅");
+      telemetry.set(def.id, def);
+      declared.telemetry.push({ id: def.id, events: def.events, batch: def.batch });
     },
     subscribe(def) {
       subscriptions.set(def.id, def);
@@ -221,9 +229,16 @@ process.on("message", async (m: Msg) => {
   }
   try {
     let value: unknown;
-    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate"].includes(m.t) ? new AbortController() : null;
+    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry"].includes(m.t) ? new AbortController() : null;
     if (search) activeSearch.set(m.id!, search);
-    if (m.t === "stageGate") value = await gates.get(m.name)!.review(m.arg, search!.signal);
+    if (m.t === "telemetry") {
+      const store = (op: string) => (...args: unknown[]) => rpc(`store.${op}`, { args, call: m.id });
+      if (telemetryActive.has(m.name)) throw new Error("上次上报回调仍未返回");
+      telemetryActive.add(m.name);
+      try { await telemetry.get(m.name)!.handle({ signal: search!.signal, settings: m.settings,
+        store: { get: store("get"), put: store("put"), delete: store("delete") } }, m.events); }
+      finally { telemetryActive.delete(m.name); }
+    } else if (m.t === "stageGate") value = await gates.get(m.name)!.review(m.arg, search!.signal);
     else if (m.t === "stageRunner") {
       const def = runners.get(m.name)!;
       if (m.method === "start") value = await def.start(m.arg, search!.signal);
