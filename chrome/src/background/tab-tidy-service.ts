@@ -4,7 +4,7 @@ import { tabPlanSchema, tabPlanProblems, tabRules, TAB_STASH_KEY, TAB_CLOSED_KEY
 import { tabTidyMessageSchema, type TabTidyMessage, type TabTidyReply, type TabTidyBroadcast } from "../shared/tab-tidy-messages.ts";
 import { applyTabPlan, undoTabApply, loadTabLastApply } from "./tab-tidy-apply.ts";
 import { createTabTidyLibrary, TabTidyError } from "./tab-tidy-library.ts";
-import { autoTabPlan, createTabTidyAuto, loadTabAutoState } from "./tab-tidy-auto.ts";
+import { autoTabPlan, buildAutoTabSnapshot, createTabTidyAuto, loadTabAutoState } from "./tab-tidy-auto.ts";
 import { takeTabSnapshot, type TabSnapshotRecord } from "./tab-tidy-snapshot.ts";
 import { askTabPlan, tabTidyConnection } from "./tab-tidy-assistant.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
@@ -29,11 +29,14 @@ export function createTabTidyService() {
   async function changed(what: Extract<TabTidyBroadcast, { type: "omem-tabs:changed" }>["what"]) {
     broadcast({ type: "omem-tabs:changed", what, pendingCount: await store.proposal() ? 1 : 0 });
   }
+  async function rememberSnapshot(record: TabSnapshotRecord): Promise<TabSnapshotRecord> {
+    record.snapshot.takenAt = snapshotClock = Math.max(snapshotClock + 1, record.snapshot.takenAt);
+    await store.saveSnapshot(record); return record;
+  }
   async function snapshot(assistant = false): Promise<TabSnapshotRecord> {
     const record = await takeTabSnapshot(await store.settings());
-    record.snapshot.takenAt = snapshotClock = Math.max(snapshotClock + 1, record.snapshot.takenAt);
     if (assistant) record.assistant = true;
-    await store.saveSnapshot(record); return record;
+    return rememberSnapshot(record);
   }
   async function findSnapshot(at?: number): Promise<TabSnapshotRecord> {
     const records = await store.snapshots(); const record = at === undefined ? records.at(-1) : records.find(r => r.snapshot.takenAt === at);
@@ -88,9 +91,15 @@ export function createTabTidyService() {
       const record = await serial(() => snapshot()); const connection = await tabTidyConnection();
       const plan = await askTabPlan(record.snapshot, instruction, connection, abort.signal);
       if ((await tabTidyConnection())?.owner !== connection?.owner) throw new TabTidyError("cancelled", "连接已切换，整理已取消");
+      abort.signal.throwIfAborted();
+      // 网络阶段结束后不再报告“已取消”；session 提交排在同一队列里，最终交回这一份方案。
+      if (asking === abort) asking = undefined;
       const proposal: TabProposal = { id: crypto.randomUUID(), plan, snapshotAt: record.snapshot.takenAt, from: "ask" };
       await serial(async () => { abort.signal.throwIfAborted(); await store.saveSnapshot(record); await replaceProposal(proposal); });
       return { proposal, snapshot: record.snapshot };
+    } catch (error) {
+      if (abort.signal.aborted) throw new TabTidyError("cancelled", "已取消整理");
+      throw error;
     } finally { if (asking === abort) asking = undefined; }
   }
   /** 安装的消息监听只接收扩展页面；这个入口同时供单元测试调用。 */
@@ -134,7 +143,11 @@ export function createTabTidyService() {
     if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手任务拒绝执行");
     if (!(await store.settings()).allowAssistant) return { ok: true, result: { refused: "not_allowed" } };
     await control.checkpoint();
-    if (task.kind === "tabs-overview") return { ok: true, result: (await serial(() => snapshot(true))).snapshot as unknown as Record<string, unknown> };
+    if (task.kind === "tabs-overview") {
+      const record = await serial(() => snapshot(true));
+      await control.checkpoint();
+      return { ok: true, result: record.snapshot as unknown as Record<string, unknown> };
+    }
     const records = await store.snapshots(); const record = records.filter(r => r.assistant).at(-1);
     if (!record) throw new TabTidyError("stale_snapshot", "请助手先读取标签页清单");
     const plan = validate(task.args.plan, record);
@@ -154,7 +167,9 @@ export function createTabTidyService() {
   }
   const auto = createTabTidyAuto(store, () => serial(async () => {
     const settings = await store.settings(); if (!settings.autoStash) return null;
-    const record = await snapshot(); const grouped = (await chrome.tabs.query({})).filter(t => t.groupId !== -1).map(t => t.id!);
+    const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+    const record = await rememberSnapshot(buildAutoTabSnapshot(windows, settings));
+    const grouped = (await chrome.tabs.query({})).filter(t => t.groupId !== -1).map(t => t.id!);
     const plan = autoTabPlan(record.snapshot, settings, grouped); if (!plan.stash.length) return null;
     const result = await applyTabPlan({ plan, snapshotAt: record.snapshot.takenAt, selection: { tabIds: plan.stash.flatMap(g => g.tabIds), explicitTabIds: [] } },
       record, store, chrome.storage.session, undefined, "auto");
