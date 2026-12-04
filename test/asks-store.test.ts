@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { testApp } from "./helpers.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { cleanAsks } from "../src/search/asks.ts";
+import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
+import { search } from "../src/search/search.ts";
+import { parsePage, readPage, writePage } from "../src/wiki/store.ts";
+import { getMemory, remember, supersede, updateMemoryText } from "../src/memory/store.ts";
+
+const opts = { commit: false };
+describe("retrieval questions in storage", () => {
+  it("silently trims lengths, case/punctuation duplicates and the title", () => {
+    expect(cleanAsks(["  为什么白屏？  ", "“为什么白屏”", "TITLE", "title！", "短", "长".repeat(81), 3, "abcd", "ABCD!"], "Title", 8)).toEqual(["为什么白屏？", "abcd"]);
+    expect(cleanAsks(Array.from({ length: 10 }, (_, i) => `问题应该怎么处理${i}`), "", 5)).toHaveLength(5);
+    expect(cleanAsks(["🙂".repeat(80)], "", 8)).toHaveLength(1);
+    expect(parsePage('---\ntitle: 标题名字\nasks: [标题名字, 为什么白屏, 为什么白屏？]\n---\n正文').meta.asks).toEqual(["为什么白屏"]);
+  });
+
+  it("roundtrips frontmatter and merges questions across page rewrites, with explicit replacement", () => {
+    const app = testApp();
+    writePage(app, "personal", "guide", { meta: { title: "入口校验", aliases: ["old-guide"], asks: ["界面为何一片空白"] }, body: "正文" }, opts);
+    writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白？", "按钮按下毫无反应"] }, body: "更新正文" }, opts);
+    const page = readPage(app, "personal", "guide");
+    expect(page.meta.asks).toEqual(["界面为何一片空白", "按钮按下毫无反应"]);
+    expect(page.meta.aliases).toEqual(["old-guide"]);
+    writePage(app, "personal", "guide", { meta: { title: "入口校验" }, body: "再次更新" }, opts);
+    expect(readPage(app, "personal", "guide").meta.asks).toEqual(page.meta.asks);
+    writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: [] }, body: "再次更新" }, { ...opts, replaceAsks: true });
+    expect(readPage(app, "personal", "guide").meta.asks).toEqual([]);
+    app.db.close();
+  });
+
+  it("stores and inherits memory questions; an explicitly empty list removes them", () => {
+    const app = testApp();
+    const m = remember(app, { spaceId: "personal", kind: "experience", subject: "入口校验", content: "检查服务声明", asks: ["入口校验", "界面为何一片空白"], tags: ["旧版客户端"] });
+    expect(getMemory(app, m.id).asks).toEqual(["界面为何一片空白"]);
+    const next = supersede(app, m.id, { content: "更新检查步骤" });
+    expect(next.asks).toEqual(m.asks);
+    expect(next.tags).toEqual(m.tags);
+    expect(supersede(app, next.id, { content: "新的步骤", asks: [] }).asks).toEqual([]);
+    expect(updateMemoryText(app, m.id, { asks: ["按钮按下毫无反应"] }).asks).toEqual(["按钮按下毫无反应"]);
+    app.db.close();
+  });
+
+  it("indexes page/memory questions and memory tags in their title columns", async () => {
+    const app = testApp();
+    app.config.embeddings.provider = "none";
+    const p = writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白"] }, body: "检查服务声明" }, opts);
+    const m = remember(app, { spaceId: "personal", kind: "fact", subject: "请求转发", content: "检查头部版本", asks: ["按钮按下毫无反应"], tags: ["旧版客户端"] });
+    expect((await search(app, "一片空白", { types: ["page"] }))[0].id).toBe(p.id);
+    expect((await search(app, "毫无反应", { types: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "旧版客户端", { types: ["memory"] }))[0].id).toBe(m.id);
+    app.db.close();
+  });
+
+  it("rebuilds old FTS rows in bounded resumable batches without rewriting bodies or dates", async () => {
+    const app = testApp();
+    app.config.embeddings.provider = "none";
+    for (let i = 0; i < 3; i++) {
+      writePage(app, "personal", `p${i}`, { meta: { title: `主题${i}` }, body: "检查服务声明" }, opts);
+      remember(app, { spaceId: "personal", kind: "fact", content: "检查请求版本", tags: ["旧版客户端"] });
+    }
+    const file = join(app.libraryDir, "personal/wiki/p0.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("title: 主题0", "title: 主题0\nasks: [界面为何一片空白]"));
+    const dates = all(app.db, "select id,updated_at from pages order by id");
+    const memoryDates = all(app.db, "select id,updated_at from memories order by id");
+    run(app.db, "update memories_fts set subject='', content='检查请求版本'");
+    expect(rebuildAsksIndexBatch(app, 2)).toBe(2);
+    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key='asks_fts_cursor'")!.value).after).toBe("personal/p1");
+    let total = 0;
+    while (rebuildAsksIndexBatch(app, 2)) total++;
+    expect(total).toBeLessThan(8);
+    expect(rebuildAsksIndexBatch(app, 2)).toBe(0);
+    expect(all(app.db, "select id,updated_at from pages order by id")).toEqual(dates);
+    expect(all(app.db, "select id,updated_at from memories order by id")).toEqual(memoryDates);
+    expect((await search(app, "一片空白", { types: ["page"] }))[0].id).toBe("personal/p0");
+    expect(await search(app, "旧版客户端", { types: ["memory"] })).toHaveLength(3);
+    app.db.close();
+  });
+});

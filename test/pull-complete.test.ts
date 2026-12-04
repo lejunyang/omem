@@ -228,7 +228,7 @@ describe("complete portable pulls", () => {
     const remote = testApp();
     const a = appendToSource(local, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["共同消息", "本地消息"] });
     const b = appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["共同消息", "远端消息"] });
-    const memory = remember(remote, { spaceId: "personal", kind: "fact", content: "发布在周五", sourceRefs: [`src:${b.id}#L2`] });
+    const memory = remember(remote, { spaceId: "personal", kind: "fact", content: "发布在周五", asks: ["这周什么时候上线"], tags: ["发布安排"], sourceRefs: [`src:${b.id}#L2`] });
     const followed = upsertItem(remote, undefined, { title: "示例退款", sourceRefs: [`src:${b.id}#L2`] });
     run(remote.db, "insert into item_changes(id,item_id,at,type,summary,refs,run_id,updated_at) values('change_demo',?,'2026-11-15','scope','小王提出补退运费',?,'run_demo','2026-11-15')", followed.id, JSON.stringify([`src:${b.id}#L2`]));
     run(remote.db, "insert into source_notes(source_id,line_start,line_end,kind,note,created_at) values(?,2,2,'key','关键依据','2026-01-01')", b.id);
@@ -241,6 +241,7 @@ describe("complete portable pulls", () => {
       mergeLibrary(local, f);
       expect(one<{ text: string }>(local.db, "select text from sources where id = ?", a.id)!.text).toBe("共同消息\n本地消息\n远端消息");
       expect(one<{ source_refs: string }>(local.db, "select source_refs from memories where id = ?", memory.id)!.source_refs).toContain(`src:${a.id}#L3`);
+      expect(one(local.db, "select asks,tags from memories where id=?", memory.id)).toMatchObject({ asks: '["这周什么时候上线"]', tags: '["发布安排"]' });
       expect(one<{ refs: string }>(local.db, "select refs from item_changes where id='change_demo'")!.refs).toContain(`src:${a.id}#L3`);
       expect(one(local.db, "select source_id,line_start,line_end from source_notes")).toMatchObject({ source_id: a.id, line_start: 3, line_end: 3 });
       expect(one(local.db, "select source_id,line from lark_messages")).toMatchObject({ source_id: a.id, line: 3 });

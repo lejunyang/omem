@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
+import { cleanAsks } from "../search/asks.ts";
 import { indexText } from "../search/tokenize.ts";
 
 export type MemoryKind = "fact" | "agreement" | "preference" | "experience" | "person" | "decision";
@@ -27,6 +28,7 @@ export type Memory = {
   /** Agent spec this procedural memory belongs to; null = shared in the space. */
   agent?: string | null;
   tags?: string[];
+  asks?: string[];
   /** Folder path inside the space ("工作/项目A"); "" = not filed yet. */
   folder: string;
   reviewedAt?: string | null;
@@ -54,6 +56,7 @@ type Row = {
   run_id: string | null;
   agent: string | null;
   tags: string | null;
+  asks: string;
   folder: string | null;
   reviewed_at: string | null;
   review_verdict: string | null;
@@ -80,23 +83,24 @@ const toMemory = (r: Row): Memory => ({
   runId: r.run_id,
   agent: r.agent,
   tags: json(r.tags, []),
+  asks: json(r.asks, []),
   folder: r.folder ?? "",
   reviewedAt: r.reviewed_at,
   reviewVerdict: r.review_verdict,
   reviewNote: r.review_note,
 });
 
-function index(app: App, id: string, subject: string, content: string) {
+function index(app: App, id: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
   const existing = one<{ rowid: number }>(app.db, "select rowid from memory_rowids where memory_id = ?", id);
   if (existing) run(app.db, "delete from memories_fts where rowid = ?", existing.rowid);
   const rowid = existing?.rowid ?? Number(run(app.db, "insert into memory_rowids(memory_id) values(?)", id).lastInsertRowid);
-  run(app.db, "insert into memories_fts(rowid, subject, content) values(?,?,?)", rowid, indexText(subject), indexText(content));
+  run(app.db, "insert into memories_fts(rowid, subject, content) values(?,?,?)", rowid, indexText([subject, ...asks, ...tags].join(" ")), indexText(content));
 }
 
 /** Rebuild one stored memory's full-text row (merging libraries). */
 export function reindexMemory(app: App, id: string) {
-  const m = one<{ subject: string; content: string }>(app.db, "select subject, content from memories where id = ?", id);
-  if (m) index(app, id, m.subject, m.content);
+  const m = one<{ subject: string; content: string; asks: string; tags: string }>(app.db, "select subject, content, asks, tags from memories where id = ?", id);
+  if (m) index(app, id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
 }
 
 export function getMemory(app: App, id: string): Memory {
@@ -121,6 +125,7 @@ export type RememberInput = {
   runId?: string | null;
   agent?: string | null;
   tags?: string[];
+  asks?: string[];
   folder?: string;
 };
 
@@ -130,7 +135,7 @@ export function remember(app: App, input: RememberInput): Memory {
   tx(app.db, () => {
     run(
       app.db,
-      "insert into memories(id,space_id,kind,subject,content,status,valid_from,source_refs,created_by,created_at,updated_at,user_id,agent_profile,model,effort,run_id,agent,tags,folder,reviewed_at,review_verdict,reviewed_by) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "insert into memories(id,space_id,kind,subject,content,status,valid_from,source_refs,created_by,created_at,updated_at,user_id,agent_profile,model,effort,run_id,agent,tags,folder,reviewed_at,review_verdict,reviewed_by,asks) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       id,
       input.spaceId,
       input.kind,
@@ -153,8 +158,9 @@ export function remember(app: App, input: RememberInput): Memory {
       input.createdBy === "user" ? at : null,
       input.createdBy === "user" ? "keep" : null,
       input.createdBy === "user" ? "user" : null,
+      JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
     );
-    index(app, id, input.subject ?? "", input.content);
+    reindexMemory(app, id);
   });
   app.emit({ type: "changed", entity: "memory", id, spaceId: input.spaceId });
   return getMemory(app, id);
@@ -194,7 +200,8 @@ export function supersede(app: App, oldId: string, input: Omit<RememberInput, "s
     run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
     if (input.createdBy === "user") run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
     run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
-    index(app, id, input.subject ?? old.subject, input.content);
+    run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
+    reindexMemory(app, id);
   });
   app.emit({ type: "changed", entity: "memory", id, spaceId: old.spaceId });
   return getMemory(app, id);
@@ -211,20 +218,21 @@ export function cleanTags(tags?: string[]) {
   return [...new Set((tags ?? []).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))].slice(0, 12);
 }
 
-export function updateMemoryText(app: App, id: string, patch: { content?: string; subject?: string; kind?: MemoryKind; tags?: string[] }) {
+export function updateMemoryText(app: App, id: string, patch: { content?: string; subject?: string; kind?: MemoryKind; tags?: string[]; asks?: string[] }) {
   const m = getMemory(app, id);
   run(
     app.db,
-    "update memories set content=?, subject=?, kind=?, tags=?, updated_at=?, created_by='user', reviewed_at=?, review_verdict='keep', reviewed_by='user', embedding=null where id=?",
+    "update memories set content=?, subject=?, kind=?, tags=?, asks=?, updated_at=?, created_by='user', reviewed_at=?, review_verdict='keep', reviewed_by='user', embedding=null where id=?",
     patch.content ?? m.content,
     patch.subject ?? m.subject,
     patch.kind ?? m.kind,
     JSON.stringify(patch.tags ? cleanTags(patch.tags) : (m.tags ?? [])),
+    JSON.stringify(cleanAsks(patch.asks ?? m.asks, patch.subject ?? m.subject, 5)),
     now(),
     now(),
     id,
   );
-  index(app, id, patch.subject ?? m.subject, patch.content ?? m.content);
+  reindexMemory(app, id);
   app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
   return getMemory(app, id);
 }
