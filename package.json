@@ -18,7 +18,7 @@
     "build:plugins": "node scripts/build-plugins.ts",
     "start": "node dist/src/cli.js serve",
     "cli": "node src/cli.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p web/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p web/tsconfig.json --allowImportingTsExtensions",
     "test": "vitest run",
     "eval:retrieval": "node scripts/eval-retrieval.ts",
     "check": "npm run typecheck && npm run test && npm run build"
