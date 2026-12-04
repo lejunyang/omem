@@ -105,7 +105,7 @@ function toggleContent(c: TelemetryContent, v: boolean) {
       </button>
     </div>
     <p v-if="s.failed || s.dropped" class="hint tele-why">
-      失败的持久事件（运行、错误）可以用 <code>omem plugin failed-events {{ plugin.id }}:telemetry:&lt;订阅&gt;</code> 查看后重放；丢弃的工具调用、采样这类事件不会补发。
+      失败的持久事件（运行、错误）可以用 <code>omem plugin failed-events {{ telemetry.subscriptions?.[0] ?? `${plugin.id}:telemetry:<订阅>` }}</code> 查看后重放；丢弃的工具调用、采样这类事件不会补发。
     </p>
 
     <div v-if="open" :id="`tele-${plugin.id}`" class="tele-body" :inert="readonly || undefined" :aria-busy="busy">
