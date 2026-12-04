@@ -299,6 +299,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/work-files/records": "owner",
   // The service's own health (core/health.ts).
   "GET /api/health": "owner",
+  "GET /api/incidents": cap("settings.system.view"),
   "GET /api/distill/nominations": "owner",
   "GET /api/distill/backlog": "owner",
   "POST /api/distill/backlog": "owner",
