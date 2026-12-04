@@ -237,6 +237,17 @@ export function updateMemoryText(app: App, id: string, patch: { content?: string
   return getMemory(app, id);
 }
 
+/** Retrieval metadata leaves the version, review verdict and body vector intact. */
+export function addMemoryAsks(app: App, id: string, asks: string[]) {
+  const m = getMemory(app, id);
+  const merged = cleanAsks([...(m.asks ?? []), ...asks], m.subject, 5);
+  if (JSON.stringify(merged) === JSON.stringify(m.asks ?? [])) return m;
+  run(app.db, "update memories set asks=?, updated_at=? where id=?", JSON.stringify(merged), now(), id);
+  reindexMemory(app, id);
+  app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+  return getMemory(app, id);
+}
+
 export function listMemories(app: App, opts: { spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
