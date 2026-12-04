@@ -56,6 +56,14 @@ describe('应用和恢复', () => {
     const f = fixture([makeTab(1)]); await f.apply(); expect(f.events.indexOf('create')).toBeLessThan(f.events.indexOf('remove:1'));
     expect((await undoTabApply(f.store, f.session)).opened).toBe(1); expect((await undoTabApply(f.store, f.session)).opened).toBe(0);
   });
+  it('导航尚在 pendingUrl 时也跳过；自动收起执行前再次保护新分组', async () => {
+    const f = fixture(); Object.assign(f.pages.get(1)!, { pendingUrl: 'https://example.com/new' });
+    expect((await f.apply()).skipped).toEqual([{ tabId: 1, why: 'navigated' }]);
+    const grouped = fixture(); grouped.pages.get(1)!.groupId = 7;
+    const plan = { groups: [], close: [], stash: [{ name: '收起的', tabIds: [1] }] };
+    const result = await applyTabPlan({ plan, snapshotAt: now, selection }, grouped.record, grouped.store, grouped.session, undefined, 'auto');
+    expect(result.skipped).toEqual([{ tabId: 1, why: 'protected' }]); expect(grouped.api.tabs.remove).not.toHaveBeenCalled();
+  });
   it('跨窗口各建一组；无权限仍分组并提示', async () => {
     const p = { groups: [{ title: '文档', color: 'blue' as const, tabIds: [1, 2] }], close: [], stash: [] }; const s = { tabIds: [1, 2], explicitTabIds: [] };
     const f = fixture([makeTab(1), makeTab(2, { windowId: 2 })]); expect((await f.apply(p, s)).grouped).toBe(2); expect(f.api.tabs.group).toHaveBeenCalledTimes(2);

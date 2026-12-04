@@ -31,8 +31,10 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
   async function check(id: number): Promise<chrome.tabs.Tab | undefined> {
     const tab = await chrome.tabs.get(id).catch(() => undefined);
     if (!tab) { skip(id, "gone"); return; }
-    if (!tab.url || tabUrlIdentity(tab.url) !== tabUrlIdentity(record.urls[id])) { skip(id, "navigated"); return; }
+    const url = tab.pendingUrl ?? tab.url;
+    if (!url || tabUrlIdentity(url) !== tabUrlIdentity(record.urls[id])) { skip(id, "navigated"); return; }
     if (!selected.has(id)) { skip(id, "unchecked"); return; }
+    if (source === "auto" && tab.groupId !== -1) { skip(id, "protected"); return; }
     if (tabNeedsExplicitChoice({ pinned: tab.pinned, active: tab.active, audible: tab.audible ?? false }) && !explicit.has(id)) { skip(id, "protected"); return; }
     return tab;
   }
@@ -94,10 +96,12 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
     if (tab) {
       try {
         const saved = await stored(tab);
-        await store.saveClosed([...(await store.closed()), { id: crypto.randomUUID(), closedAt: Date.now(), url: saved.url, title: saved.title,
-          ...(saved.favIconUrl ? { favIconUrl: saved.favIconUrl } : {}), reason: item.reason }]);
+        try {
+          await store.saveClosed([...(await store.closed()), { id: crypto.randomUUID(), closedAt: Date.now(), url: saved.url, title: saved.title,
+            ...(saved.favIconUrl ? { favIconUrl: saved.favIconUrl } : {}), reason: item.reason }]);
+        } catch { throw new TabTidyError("storage_failed", "最近关闭记录没有写成功"); }
         await remove(item.tabId, saved, "closed");
-      } catch { skip(item.tabId, "failed"); }
+      } catch (error) { if (error instanceof TabTidyError && error.reason === "storage_failed") warn("storage_failed"); skip(item.tabId, "failed"); }
     }
     done++; progress({ phase: "close", done, total });
   }
