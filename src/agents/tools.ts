@@ -110,7 +110,7 @@ import { canonicalSourceId } from "../sources/duplicates.ts";
 import { importText, importUrl, isLarkImportUrl, repoFiles, syncDirectorySpace } from "../sources/import.ts";
 import { getSource, listSources, readSource, sourceOutline, sourceText, upsertSource } from "../sources/store.ts";
 import { addWatch, listWatches, removeWatch, syncWatches } from "../plugins/platforms.ts";
-import { checkSlug, confirmPage, folderOf, folderOverview, listPages, movePages, pageContext, pageExists, readPage, writePage, appendLog } from "../wiki/store.ts";
+import { checkSlug, confirmPage, folderOf, folderOverview, listPages, movePages, pageAsOf, pageContext, pageExists, readPage, writePage, appendLog } from "../wiki/store.ts";
 import { keepOwnerSection } from "./work-state.ts";
 import { addRunEvent, cancelRun, createRun, getRun, listRuns, runEvents, runUser, setRunOutput, stopRequested } from "./runs.ts";
 import { latestRound, takeCodeSteering } from "./code-steer.ts";
@@ -2124,9 +2124,12 @@ def({
     // Which pages are actually used: counted for the runs that answer or act (the nightly audit looks at those first).
     if (ctx.actor === "agent" && !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? ""))
       run(ctx.app.db, "insert into page_reads(space_id, slug, day, n) values(?,?,?,1) on conflict(space_id, slug, day) do update set n = n + 1", id, p.slug, new Date().toISOString().slice(0, 10));
+    const asOf = ctx.view?.asOf;
+    // A replay reads the page as it was at the question when the library's history has that version.
+    const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
+    if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
     const c = pageContext(ctx.app, id, p.slug);
     const stale = c.sources.filter((s) => s.stale || s.deleted);
-    const asOf = ctx.view?.asOf;
     // What the page leaves open (wiki/questions.ts): whoever uses the page learns the point is not settled,
     // and a run that can hand an answer in is told how. Not in a replay (it sees the page as it was).
     const may = (t: string) => !ctx.tools || ctx.tools.has(t);
