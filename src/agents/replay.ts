@@ -1,4 +1,5 @@
 import { runAccess } from "./own-sandbox.ts";
+import { attachmentText } from "./attachments.ts";
 import { ownRun } from "./own-run.ts";
 import { toolSections } from "./instruction-sections.ts";
 import { backendCapabilities } from "./capabilities.ts";
@@ -11,7 +12,7 @@ import { allProfiles, DEFAULT_REPLAY_PLAN, REPLAY_AXES, type AgentProfile, type 
 import { modelFamily } from "./families.ts";
 import { all, one, run } from "../core/db.ts";
 import { relatedIds } from "../core/spaces.ts";
-import { OWNER, scopeFor } from "../core/users.ts";
+import { OWNER, scopeFor, userName } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
 import { CORRECTION, NOT_FOUND } from "../memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../memory/passive.ts";
@@ -119,7 +120,7 @@ export function sameFamily(app: App, a: AgentProfile, b: { id: string; model?: s
 
 // ------------------------------------------------------------------ questions
 
-type RunRow = { id: string; kind: string; space_id: string | null; status: string; input: string; output: string; ai: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null };
+export type RunRow = { id: string; kind: string; space_id: string | null; status: string; input: string; output: string; ai: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null };
 export type Question = {
   run: RunRow;
   kind: "ask" | "agent";
@@ -127,7 +128,11 @@ export type Question = {
   spaceId: string;
   asOf: string;
   question: string;
+  asker?: string;
   answer: string;
+  answerAt?: string;
+  /** Earlier turns answered by this configuration, never the original answers. */
+  dialogue?: string;
   /** The conversation before the question (ask runs). */
   context: string;
   conversationId: string | null;
@@ -144,23 +149,51 @@ export function questionOf(app: App, r: RunRow): Question | null {
   if (r.kind === "ask") {
     const ids: string[] = input.messageIds ?? (input.messageId ? [input.messageId] : []);
     if (!ids.length || !input.conversationId) return null;
-    const msgs = all<{ id: string; text: string; meta: string; created_at: string }>(app.db, "select id, text, meta, created_at from messages where id in (select value from json_each(?)) order by created_at", JSON.stringify(ids));
-    if (!msgs.length || msgs.some((m) => { const meta = json<Record<string, unknown>>(m.meta, {}); return typeof meta.speaker === "string" || !!meta.wake || !!meta.command; })) return null;
+    type Message = { role: string; text: string; meta: string; created_at: string };
+    const userMessage = (m: Message) => {
+      const meta = json<Record<string, unknown>>(m.meta, {});
+      return m.role === "user" && !meta.wake && !meta.command && !meta.itemStepApproval && typeof meta.speaker !== "string";
+    };
+    const speaker = (m: Message) => {
+      const meta = json<Record<string, unknown>>(m.meta, {});
+      if (meta.wake) return "唤醒";
+      if (m.role !== "user") return "助理";
+      return (typeof meta.asker === "string" && meta.asker) || (typeof meta.speaker === "string" && meta.speaker) || userName(app, typeof meta.userId === "string" ? meta.userId : null);
+    };
+    const textOf = (m: Message) => m.text + attachmentText(app, json<Record<string, unknown>>(m.meta, {}).attachments).replace("本人随消息", "随消息");
+    const initial = all<Message>(app.db, "select role, text, meta, created_at from messages where conversation_id = ? and id in (select value from json_each(?)) order by created_at, rowid", input.conversationId, JSON.stringify(ids));
+    if (!initial.length || !initial.every(userMessage)) return null;
+    const steered = Array.isArray(output.steered) ? output.steered : [];
+    const msgs = steered.length ? all<Message>(app.db, "select role, text, meta, created_at from messages where conversation_id = ? and id in (select value from json_each(?)) order by created_at, rowid", input.conversationId, JSON.stringify([...ids, ...steered])).filter(userMessage) : initial;
     const asOf = msgs[0].created_at;
-    const before = all<{ role: string; text: string; created_at: string }>(
+    const before = all<Message>(
       app.db,
-      "select * from (select role, text, created_at from messages where conversation_id = ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at desc limit ?) order by created_at",
-      input.conversationId,
-      asOf,
-      CONTEXT_TURNS * 2,
+      "select role, text, meta, created_at from messages where conversation_id = ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at desc, rowid desc limit ?",
+      input.conversationId, asOf, CONTEXT_TURNS * 2,
     );
-    const answer = String(output.answer ?? one<{ text: string }>(app.db, "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", r.id)?.text ?? "");
-    const after = r.finished_at ? one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user' and created_at >= ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at limit 1", input.conversationId, r.finished_at, new Date(Date.parse(r.finished_at) + 6 * 3600_000).toISOString())?.text : undefined;
+    const context: string[] = [];
+    let left = 32_000;
+    for (const m of before) {
+      const label = `${speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
+      const text = textOf(m);
+      if (left <= label.length + 1) break;
+      context.unshift(label + truncate(text, left - label.length - 1));
+      left -= context[0].length + 1;
+    }
+    const reply = one<{ text: string; created_at: string }>(app.db, "select text, created_at from messages where run_id = ? and conversation_id = ? and role = 'assistant' and coalesce(json_extract(meta, '$.interim'), 0) = 0 order by created_at desc, rowid desc limit 1", r.id, input.conversationId);
+    const answer = String(output.answer ?? reply?.text ?? "");
+    const answerAt = reply?.created_at ?? r.finished_at ?? undefined;
+    const after = answerAt ? one<{ text: string; role: string }>(app.db, `select text, role from messages where conversation_id = ? and created_at >= ? and created_at < ?
+      and json_extract(meta, '$.command') is null and json_extract(meta, '$.wake') is null and run_id is not ? and id not in (select value from json_each(?))
+      and ((role = 'assistant' and coalesce(json_extract(meta, '$.interim'), 0) = 0) or (role = 'user' and coalesce(json_extract(meta, '$.userId'), 'owner') = 'owner'
+        and json_extract(meta, '$.asker') is null and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.itemStepApproval') is null))
+      order by created_at, rowid limit 1`, input.conversationId, answerAt, new Date(Date.parse(answerAt) + 6 * 3600_000).toISOString(), r.id, JSON.stringify([...ids, ...steered])) : undefined;
+    const asker = speaker(msgs[0]);
+    const mixed = msgs.some((m) => speaker(m) !== asker);
     return {
-      run: r, kind: "ask", spec: null, spaceId: r.space_id ?? "personal", asOf,
-      question: msgs.map((m) => m.text).join("\n"), answer, conversationId: input.conversationId,
-      context: before.map((m) => `${m.role === "user" ? "本人" : "助理"}（${localStamp(m.created_at, app.config.timezone)}）：${truncate(m.text.replace(/\s+/g, " "), 1500)}`).join("\n"),
-      reaction: { said: after, emoji },
+      run: r, kind: "ask", spec: null, spaceId: r.space_id ?? "personal", asOf, asker,
+      question: msgs.map((m) => mixed ? `${speaker(m)}：${textOf(m)}` : textOf(m)).join("\n"), answer, answerAt, conversationId: input.conversationId,
+      context: context.join("\n"), reaction: { said: after?.role === "user" ? after.text : undefined, emoji },
     };
   }
   if (r.kind === "agent") {
@@ -414,13 +447,13 @@ export type ArmCheck = { ok: boolean; problems: string[]; leaks: string[]; cites
  * answer fails. `other`: when this arm says it found nothing while the other cites lines that exist,
  * this one fails.
  */
-export function checkArm(app: App, asOf: string, answer: string, failed: string | null): ArmCheck {
+export function checkArm(app: App, asOf: string, answer: string, failed: string | null, hideMessages?: ReadonlySet<string>): ArmCheck {
   const problems: string[] = [];
   const leaks: string[] = [];
   const cites: Cite[] = [];
   if (failed) problems.push(`运行失败：${truncate(failed, 160)}`);
   else if (!answer.trim()) problems.push("没有给出回答");
-  const view: RunView = { asOf, cache: new Map() };
+  const view: RunView = { asOf, cache: new Map(), hideMessages };
   for (const m of answer.matchAll(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g)) {
     const ref = m[0];
     if (cites.some((c) => c.ref === ref)) continue;
@@ -446,9 +479,11 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
     }
     if (TIME_CUT_KINDS.has(s.kind)) {
       const vis = visibleLines(app, view, s.id, s.text);
-      if (!lines.slice(from - 1, to).some((_, k) => vis[from - 1 + k])) {
-        leaks.push(`${ref} 引用的是提问之后的聊天`);
-        cites.push({ ref, ok: false, problem: "提问之后的内容" });
+      const visible = lines.slice(from - 1, to).map((_, k) => vis[from - 1 + k]);
+      if (hideMessages ? !visible.every(Boolean) : !visible.some(Boolean)) {
+        const problem = hideMessages ? "包含提问之后的聊天或原问答的回答" : "引用的是提问之后的聊天";
+        leaks.push(`${ref} ${problem}`);
+        cites.push({ ref, ok: false, problem });
         continue;
       }
     }
@@ -466,7 +501,11 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
       cites.push({ ref, ok: false, problem: "提问之后写的" });
     } else cites.push({ ref, ok: true, text: truncate(mem.content.replace(/\n（撤回原因：[\s\S]*$/, ""), 300) });
   }
-  for (const m of answer.matchAll(/msg:(msg[0-9a-z]{6,})/g)) {
+  for (const m of answer.matchAll(/msg:(msg[0-9a-z]{6,}|om_[\w-]+)/g)) {
+    if (hideMessages?.has(m[1])) {
+      leaks.push(`${m[0]} 是原问答的回答`);
+      continue;
+    }
     const msg = one<{ created_at: string }>(app.db, "select created_at from messages where id = ?", m[1]);
     if (msg && msg.created_at >= asOf) leaks.push(`${m[0]} 是提问之后的消息`);
   }
@@ -485,7 +524,7 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-export function childRun(app: App, parentId: string, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge", title: string, spaceId: string, input: Record<string, unknown>) {
+export function childRun(app: App, parentId: string | undefined, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge", title: string, spaceId: string, input: Record<string, unknown>) {
   const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
@@ -539,7 +578,8 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   return [
     head,
     q.context ? `# 会话背景（提问前的最近 ${CONTEXT_TURNS} 轮）\n\n${q.context}` : "",
-    `# 本人新消息\n\n本人（${localStamp(q.asOf, app.config.timezone)}）：${q.question}`,
+    q.dialogue ? `# 到目前为止的对话\n\n${q.dialogue}` : "",
+    `# ${q.asker ?? "本人"}新消息\n\n${q.asker ?? "本人"}（${localStamp(q.asOf, app.config.timezone)}）：${q.question}`,
     note ?? "",
     passive,
   ].filter(Boolean).join("\n\n");
@@ -617,10 +657,10 @@ function judgePrompt(app: App, q: Question, first: { answer: string; check: ArmC
 
 /**
  * One call of a judging role (replay-judge, eval-judge): no tools, read-only, in a directory of its
- * own, as a child run of `parent`. Returns what it said.
+ * own, as a child run when a parent is provided. Returns what it said.
  */
-export async function judgeCall(app: App, parent: RunContext, o: { kind: "replay-judge" | "eval-judge"; role: "replay-judge" | "eval-judge"; title: string; spaceId: string; input: Record<string, unknown>; profile: AgentProfile; prompt: string; output?: (text: string) => Record<string, unknown> }): Promise<{ text: string | null; runId: string; ms: number }> {
-  const id = childRun(app, parent.run.id, o.kind, o.title, o.spaceId, o.input);
+export async function judgeCall(app: App, parent: { run?: { id: string }; signal: AbortSignal }, o: { kind: "replay-judge" | "eval-judge"; role: "replay-judge" | "eval-judge"; title: string; spaceId: string; input: Record<string, unknown>; profile: AgentProfile; prompt: string; output?: (text: string) => Record<string, unknown> }): Promise<{ text: string | null; runId: string; ms: number }> {
+  const id = childRun(app, parent.run?.id, o.kind, o.title, o.spaceId, o.input);
   const profile = o.profile;
   run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile: profile.id, model: profile.model, effort: profile.effort }), profile.id, id);
   const cwd = mkdtempSync(join(tmpdir(), "omem-judge-"));

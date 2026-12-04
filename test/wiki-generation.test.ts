@@ -75,6 +75,26 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
   expect((await callTool(ctx, "read_run", { run_id: plan.id })).text).toContain(`[wiki-write/done]`);
 }, 60000);
 
+it("lets a checked distillation writer read the numbered query evidence over ACP/MCP", async () => {
+  const { recordCommand } = await import("../src/evals/tape.ts");
+  const evidence = createRun(app, { kind: "ask", spaceId: "materials", title: "查退款失败" });
+  app.db.prepare("update runs set status = 'done' where id = ?").run(evidence.id);
+  recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "REFUND_IN_PROGRESS", stderr: "" });
+  const writing = createRun(app, { kind: "wiki-write", spaceId: "project", title: "沉淀：退款查询", input: {
+    brief: { slug: "refund-query", title: "退款查询", kind: "guide", question: "怎么查？", outline: "按查对的路径写", entry_points: [] },
+    distillEvidence: true, readSpaces: ["project", "materials"], instructions: `核实排查的依据 run:${evidence.id}`,
+  } });
+  startWorker(app);
+  const finished = await waitForRun(app, writing.id);
+  expect(finished.status, finished.error ?? "").toBe("done");
+  expect(finished.output.check).toBe("passed");
+  const writer = JSON.parse(String(finished.output.summary));
+  expect(writer.names).toContain("read_run");
+  expect(writer.names).not.toContain("save_skill");
+  expect(writer.evidence.isError).not.toBe(true);
+  expect(JSON.stringify(writer.evidence.content)).toContain("REFUND_IN_PROGRESS");
+}, 60000);
+
 it("supports plan-only HTTP and CLI entry with the same scope defaults", async () => {
   const response = await server.inject({ method: "POST", url: "/api/wiki/project/plan", payload: { focus: "只规划", autoWrite: false } });
   expect(response.statusCode).toBe(200);

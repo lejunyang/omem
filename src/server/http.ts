@@ -90,7 +90,10 @@ import { sameCommandIdentity, executionPermit, pendingExecution } from "../agent
 import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
+import { sawCommandGate } from "../agents/command-gate-watch.ts";
 import { isTaped, recordCommand } from "../evals/tape.ts";
+import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../evals/tape-files.ts";
+import { liveCommand } from "../evals/live-command.ts";
 import { listNotifications, markRead, notificationHistory } from "../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
 import { listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
@@ -407,9 +410,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT).default("") }), req.body);
     return (await import("../agents/command-trouble.ts")).commandFailed(ctx, b);
   });
-  server.post("/api/command-gate/tape", async req => {
+  server.post("/api/command-gate/tape", { bodyLimit: TAPE_BODY_LIMIT, onRequest: async req => { gateCaller(req); } }, async req => {
     const ctx = gateCaller(req);
-    const b = q(z.object({ command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), code: z.number().int(), stdout: z.string().max(400_000).default(""), stderr: z.string().max(400_000).default(""), cut: z.boolean().optional(), ms: z.number().int().nonnegative().optional() }), req.body);
+    const b = q(z.object({ command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), code: z.number().int(), stdout: z.string().max(400_000).default(""), stderr: z.string().max(400_000).default(""), files: tapeFilesSchema.optional(), cut: z.boolean().optional(), ms: z.number().int().nonnegative().optional() }), req.body);
     if (isTaped(app, ctx.runId)) recordCommand(app, ctx.runId, b);
     return { ok: true };
   });
@@ -419,17 +422,27 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const ctx = toolContextForToken(app, bearer(req));
     if (!ctx) throw new HttpError(401, "无效的运行令牌（服务重启后，重启前开的 Agent 会话要重新开始）");
     const b = q(z.object({ desktopPort: z.number().int().min(1).max(65535).optional(), stream: z.boolean().optional(), credentialExecution: z.boolean().optional(), retryDenied: z.boolean().optional(), command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""), approver: z.string().max(200).optional(), reason: z.string().max(2000).optional() }), req.body);
+    sawCommandGate(app, ctx.runId, b.command);
     const burst = gateBurst([ctx.runId ?? digest(bearer(req)), b.command, digest(b.args)].join("\n"));
     if (burst) {
       if (ctx.runId && burst === "first") addRunEvent(app, ctx.runId, "status", { text: `命令 ${b.command} 一分钟内以同样的参数请求了 60 次以上，疑似进程在循环启动自己，已拒绝。` });
       return { decision: "deny", message: "同一条命令一分钟内重复了 60 次以上，疑似在循环启动自己，omem 拒绝执行。" };
     }
-    // An evaluation arm (evals/run.ts): the command is answered from its case's recording, or told
-    // there was no such data then. It is never run, asked about or approved.
+    // No approval or lending during evaluation. Only a declared read-only replay miss can run live.
     if (ctx.view?.tape) {
-      const r = ctx.view.tape.command(b.command, b.args);
+      const { tape, commandReplay } = ctx.view;
+      const token = bearer(req);
+      const active = () => {
+        const current = toolContextForToken(app, token);
+        return !s.destroyed && current?.runId === ctx.runId && current?.view === ctx.view;
+      };
+      const recorded = tape.recordedCommand(b.command, b.args);
+      const queried = recorded ? null : await liveCommand(ctx, b, active, () => reply.raw.writeProcessing?.());
+      const r = queried ?? recorded ?? tape.missedCommand(b.command, b.args);
       const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
-      return { decision: "allow", execution: { stdout: b64(r.stdout), stderr: b64(r.stderr), code: r.code } };
+      return { decision: "allow", execution: queried ?? { ...r, stdout: b64(r.stdout), stderr: b64(r.stderr) },
+        ...(commandReplay && { restore: { root: commandReplay.root, privateTmp: !!ctx.commandSandbox?.workspace.privateTmp } }),
+        ...(queried && { notice: "实时查询：结果可能包含提问之后的数据。" }) };
     }
     const { holder, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
@@ -1603,6 +1616,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const front = runsInLane(app, frontLane(id)).filter(r => r.kind === "front" && canReadRun(app, who(req), r.id))
       .map(r => ({ runId: r.id, startedAt: r.startedAt, status: r.status }));
     return { conversation: c, messages: conversationMessages(app, id), working, front };
+  });
+  server.post("/api/conversations/:id/review", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const runId = z.string().trim().min(1).max(80).optional();
+    const range = q(z.object({ runId, from: runId, to: runId }).strict(), req.body ?? {});
+    const { startConversationReview } = await import("../agents/conversation-review.ts");
+    return { conversationId: startConversationReview(app, who(req), id, range).id };
   });
   server.delete("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
@@ -3538,6 +3558,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   const evalCaseId = z.string().regex(/^ec[0-9a-z]{6,40}$/);
   const evalRunId = z.string().regex(/^ev[0-9a-z]{6,40}$/);
+  const evalSourceRunId = z.string().regex(/^r[0-9a-z]{6,40}$/);
+  const evalRange = { scope: z.enum(["session", "turn"]).optional(), from: evalSourceRunId.optional(), to: evalSourceRunId.optional() };
   server.get("/api/evals/status", async () => {
     const [{ evalStatus }, { collectStatus }] = await Promise.all([import("../evals/run.ts"), import("../evals/cases.ts")]);
     return { ...evalStatus(app), lastCollect: collectStatus(app) };
@@ -3557,13 +3579,22 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/evals/cases", async (req) => {
     const o = q(z.object({ status: z.enum(["active", "stale", "retired", "all"]).default("all"), tag: z.string().max(40).optional(), q: z.string().max(200).optional(), addedBy: z.enum(["owner", "assistant"]).optional(), run: z.string().regex(/^r[0-9a-z]{6,40}$/).optional() }), req.query ?? {});
     const { listCases } = await import("../evals/cases.ts");
-    const cases = listCases(app, { userId: who(req), status: o.status, tag: o.tag, q: o.q, addedBy: o.addedBy });
-    return { cases: (o.run ? cases.filter((c) => c.baseRunId === o.run) : cases).map(({ context: _c, original, ...c }) => ({ ...c, original: { ai: original.ai ?? null, said: original.said ?? null, emoji: original.emoji ?? [] } })) };
+    const cases = listCases(app, { userId: who(req), status: o.status, tag: o.tag, q: o.q, addedBy: o.addedBy, runId: o.run });
+    return { cases: cases.map(({ context: _c, original, turns, ...c }) => ({ ...c, turnCount: turns.length || 1, original: { ai: original.ai ?? null, said: original.said ?? null, emoji: original.emoji ?? [], resolvedAt: original.resolvedAt } })) };
   });
-  server.post("/api/evals/cases", async (req) => {
-    const b = q(z.object({ runId: z.string().regex(/^r[0-9a-z]{6,40}$/), reference: z.string().max(20_000).optional(), rubric: z.array(z.string().max(600)).max(20).optional(), tags: z.array(z.string().max(30)).max(12).optional(), replayId: z.string().regex(/^rp[0-9a-z]{6,40}$/).optional(), evolutionId: z.string().max(80).optional() }), req.body ?? {});
-    const { collectCase } = await import("../evals/cases.ts");
-    return collectCase(app, b.runId, { by: "owner", userId: who(req), reference: b.reference, rubric: b.rubric, tags: b.tags, replayId: b.replayId, evolutionId: b.evolutionId });
+  server.get("/api/evals/cases/preview", async (req) => {
+    const { runId, ...range } = q(z.object({ runId: evalSourceRunId, ...evalRange }), req.query ?? {});
+    return (await import("../evals/turns.ts")).previewCase(app, runId, range, who(req));
+  });
+  server.post("/api/evals/cases", async (req, reply) => {
+    const b = q(z.object({ runId: evalSourceRunId, ...evalRange, reference: z.string().max(20_000).optional(), rubric: z.array(z.string().max(600)).max(20).optional(), tags: z.array(z.string().max(30)).max(12).optional(), replayId: z.string().regex(/^rp[0-9a-z]{6,40}$/).optional(), evolutionId: z.string().max(80).optional() }), req.body ?? {});
+    const { collectCase, CaseAlreadyCollected } = await import("../evals/cases.ts");
+    const { runId, ...input } = b;
+    try { return await collectCase(app, runId, { ...input, by: "owner", userId: who(req) }); }
+    catch (e) {
+      if (!(e instanceof CaseAlreadyCollected)) throw e;
+      return reply.status(409).send({ error: e.message, caseId: e.caseId });
+    }
   });
   server.get("/api/evals/cases/:id", async (req) => (await import("../evals/cases.ts")).caseMaterials(app, q(z.object({ id: evalCaseId }), req.params).id, who(req)));
   server.get("/api/evals/cases/:id/frozen", async (req) => {

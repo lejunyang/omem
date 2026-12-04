@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { del, get, patch } from "../api";
 import { confirmDialog } from "../lib/dialog";
-import { HEALTH, HOW, STANDING, origin, type CaseDetail } from "../lib/evals";
+import { HEALTH, HOW, STANDING, origin, took, type CaseDetail } from "../lib/evals";
 import { modelLabel } from "../lib/model-names";
 import { fmtTime, toast } from "../store";
 import Markdown from "./Markdown.vue";
@@ -93,6 +93,22 @@ async function show(kind: "source" | "page" | "call", ref_: string) {
 const outside = computed(() => (detail.value?.calls ?? []).map((c, i) => ({ ...c, i })).filter((c) => c.how === "replay" || c.how === "lost"));
 const others = computed(() => (detail.value?.calls ?? []).map((c, i) => ({ ...c, i })).filter((c) => c.how === "live" || c.how === "write"));
 const tone = computed(() => (detail.value?.health.health === "drifted" ? "warn" : ""));
+/** Rounds of a multi-turn case; old single-turn cases keep `[]` and the top-level question and answer. */
+const turns = computed(() => detail.value?.case.turns ?? []);
+const resolved = computed(() => {
+  const o = detail.value?.case.original;
+  if (!o || !("resolvedAt" in o) || o.resolvedAt === undefined) return "";
+  return typeof o.resolvedAt === "number" ? `原问答第 ${o.resolvedAt} 轮查到` : "原问答没查到";
+});
+/** Long original answers start folded; the owner opens the ones he wants to read. */
+const LONG = 600;
+const openAnswers = ref(new Set<number>());
+function toggleAnswer(i: number) {
+  const next = new Set(openAnswers.value);
+  if (!next.delete(i)) next.add(i);
+  openAnswers.value = next;
+}
+watch(() => props.id, () => (openAnswers.value = new Set()));
 </script>
 
 <template>
@@ -100,9 +116,11 @@ const tone = computed(() => (detail.value?.health.health === "drifted" ? "warn" 
     <Skeleton v-if="!detail && !failed" :rows="6" variant="text" />
     <p v-else-if="failed" class="muted">{{ failed }}</p>
     <div v-else-if="detail" class="cs">
-      <h2>{{ detail.case.question }}</h2>
+      <h2>{{ turns.length > 1 ? detail.case.title : detail.case.question }}</h2>
       <p class="muted small meta">
         <span>{{ origin(detail.case) }}</span>
+        <span v-if="turns.length > 1"><strong class="ink">共 {{ turns.length }} 轮</strong></span>
+        <span v-if="resolved" :class="typeof detail.case.original.resolvedAt === 'number' ? 'ok' : 'warn'">{{ resolved }}</span>
         <span>提问于 {{ fmtTime(detail.case.asOf) }}</span>
         <RouterLink v-if="detail.case.baseRunId" :to="`/runs/${detail.case.baseRunId}`">原来那次问答</RouterLink>
         <span v-if="detail.case.status === 'stale'" class="badge warn">过期</span>
@@ -138,7 +156,32 @@ const tone = computed(() => (detail.value?.health.health === "drifted" ? "warn" 
         <span>固定这道题 <span class="muted small">材料漂了也留在题集里，照样跑并标出来</span></span>
       </label>
 
-      <section>
+      <section v-if="turns.length" class="turns">
+        <h3>原来的问答 <span class="muted small">{{ turns.length > 1 ? "重答时一轮轮接着问，看哪一轮查到" : "" }}</span></h3>
+        <div v-for="(t, i) in turns" :key="t.runId" class="turn">
+          <div class="turn-head small">
+            <strong>第 {{ i + 1 }} 轮</strong>
+            <span>{{ t.asker }}</span>
+            <span class="muted">{{ fmtTime(t.asOf) }}</span>
+            <span v-if="t.original.ms" class="muted">原回答用时 {{ took(t.original.ms) }}</span>
+            <span v-if="detail.case.original.resolvedAt === i + 1" class="ok">这一轮查到</span>
+            <RouterLink class="muted" :to="`/runs/${t.runId}`">运行</RouterLink>
+          </div>
+          <p class="turn-q">{{ t.question }}</p>
+          <div class="turn-a">
+            <span class="muted small">原回答<template v-if="t.original.ai?.profile"> · {{ [t.original.ai.profile, modelLabel(t.original.ai.model)].filter(Boolean).join(" · ") }}</template></span>
+            <div v-if="t.original.answer.length > LONG && !openAnswers.has(i)" class="clip">
+              <Markdown :source="t.original.answer" :space="detail.case.spaceId" compact />
+            </div>
+            <Markdown v-else :source="t.original.answer || '（没有回答）'" :space="detail.case.spaceId" compact />
+            <button v-if="t.original.answer.length > LONG" type="button" class="btn ghost sm more" :aria-expanded="openAnswers.has(i)" @click="toggleAnswer(i)">{{ openAnswers.has(i) ? "收起" : "展开全部" }}</button>
+            <p v-if="t.original.said" class="muted small">本人随后说：{{ t.original.said }}</p>
+            <p v-if="t.original.emoji?.length" class="muted small">本人加的表情：{{ t.original.emoji.join("、") }}</p>
+          </div>
+        </div>
+      </section>
+
+      <section v-else>
         <button type="button" class="fold" :aria-expanded="answerOpen" @click="answerOpen = !answerOpen">原来的回答<template v-if="detail.case.original.ai?.profile"> · {{ [detail.case.original.ai.profile, modelLabel(detail.case.original.ai.model)].filter(Boolean).join(" · ") }}</template><span class="muted small">{{ answerOpen ? "收起" : "展开" }}</span></button>
         <template v-if="answerOpen">
           <Markdown :source="detail.case.original.answer || '（没有回答）'" :space="detail.case.spaceId" compact />
@@ -169,7 +212,7 @@ const tone = computed(() => (detail.value?.health.health === "drifted" ? "warn" 
         <p v-if="!outside.length" class="muted small">原来那次没有查过知识库以外的东西{{ detail.case.materials.tape === "none" ? "（也没有留下工具记录）" : "" }}。</p>
         <div v-for="c in outside" :key="c.i" class="piece">
           <button type="button" class="linkish name mono" :aria-expanded="piece?.key === `call:${c.i}`" @click="show('call', String(c.i))">{{ c.t === "command" ? "$ " : "" }}{{ c.name }} {{ c.args }}</button>
-          <span class="muted small"><span :class="{ warn: c.how === 'lost' }">{{ HOW[c.how] }}</span> · 返回 {{ c.size }} 字<template v-if="c.failed"> · 当时就失败了</template></span>
+          <span class="muted small"><template v-if="turns.length > 1 && c.turn">第 {{ c.turn }} 轮 · </template><span :class="{ warn: c.how === 'lost' }">{{ HOW[c.how] }}</span> · 返回 {{ c.size }} 字<template v-if="c.failed"> · 当时就失败了</template></span>
         </div>
         <button v-if="others.length" type="button" class="fold" :aria-expanded="callsOpen" @click="callsOpen = !callsOpen">另有 {{ others.length }} 次查知识库和写入<span class="muted small">{{ callsOpen ? "收起" : "展开" }}</span></button>
         <template v-if="callsOpen">
@@ -319,6 +362,55 @@ section {
 }
 .warn {
   color: var(--warn);
+}
+.ok {
+  color: var(--ok);
+}
+.ink {
+  color: var(--ink);
+  font-weight: 600;
+}
+.turns {
+  gap: 0;
+}
+.turns h3 {
+  margin-bottom: 4px;
+}
+.turn {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.turn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.turn-q {
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.turn-a {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+.clip {
+  max-height: 9.5em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+.more {
+  justify-self: start;
 }
 .shown {
   padding: 10px 12px;

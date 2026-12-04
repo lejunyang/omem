@@ -277,6 +277,21 @@ const progressState = ref<"ready" | "empty" | "error" | null>(null);
 watch(id, () => (progressState.value = null));
 const finalText = computed(() => out.value.answer ?? out.value.summary ?? "");
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
+/** 复盘这段对话 (src/agents/conversation-review.ts): a new personal conversation about the segment this round is in. */
+const reviewable = computed(() => {
+  const r = detail.value?.run;
+  return !!r && isOwner.value && r.kind === "ask" && ["done", "failed"].includes(r.status) && typeof r.input?.conversationId === "string";
+});
+async function reviewConversation() {
+  const r = detail.value?.run;
+  if (!r) return;
+  try {
+    const { conversationId } = await post<{ conversationId: string }>(`/api/conversations/${encodeURIComponent(r.input.conversationId)}/review`, { runId: r.id });
+    router.push(`/ask/${conversationId}`);
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
 async function act(action: "cancel" | "retry") {
   if (!detail.value) return;
   try {
@@ -368,6 +383,7 @@ const kindOptions = computed(() => [
             <button v-if="['queued', 'running'].includes(detail.run.status)" class="btn sm" @click="act('cancel')"><Icon name="stop" :size="13" />停止</button>
             <button v-if="['failed', 'cancelled'].includes(detail.run.status)" class="btn sm" @click="act('retry')"><Icon name="refresh" :size="13" />重试</button>
             <EvalCollectButton v-if="isOwner && detail.run.kind === 'ask' && ['done', 'failed'].includes(detail.run.status)" :run-id="detail.run.id" />
+            <button v-if="reviewable" type="button" class="btn sm" title="另开一个只有你看得到的会话，和助手逐轮看这段问答：用了哪些工具、哪里被拒、漏看了什么" @click="reviewConversation"><Icon name="history" :size="13" />复盘这段对话</button>
           </div>
         </header>
 

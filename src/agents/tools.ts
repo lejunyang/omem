@@ -749,7 +749,7 @@ def({
     const study = studyIdLabel(a.source);
     if (study) throw new HttpError(400, `这是研究的${study} id；用 read_ledger，item 填所属研究的事项 id。`);
     // An evaluation arm: a source that is gone or was rewritten since the question is read from the case's frozen copy.
-    const given = ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, (spaceId) => canRead(ctx, spaceId));
+    const given = ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, (spaceId) => canRead(ctx, spaceId), ctx.view.cutFrozen ? ctx.view.asOf : undefined);
     if (given) return given;
     const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
     let id: string;
@@ -766,7 +766,9 @@ def({
     const from = a.from ?? location?.line ?? 1;
     const to = Math.min(a.to ?? (location && a.from === undefined ? location.line : from + 399), from + 399);
     const view = ctx.view;
+    if (messageId && view?.hideMessages?.has(messageId)) throw new HttpError(404, "这条消息是原问答的回答，重答时不提供");
     if (id.startsWith("__msg__:")) {
+      if (view?.hideMessages?.has(id.slice(8))) throw new HttpError(404, "这条消息是原问答的回答，重答时不提供");
       const at = one<{ created_at: string }>(ctx.app.db, "select created_at from messages where id = ?", id.slice(8))?.created_at;
       if (view?.asOf && at && at >= view.asOf) throw new HttpError(404, `消息 ${id.slice(8)} 晚于提问时间，这次不提供`);
       return renderMessageSource(ctx, id.slice(8));
@@ -1993,6 +1995,9 @@ def({
     attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
   }),
   handler: async (ctx, a) => {
+    const methodBatch = ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'distill' and json_extract(input, '$.group') = 'method'", ctx.runId);
+    if (methodBatch && (a.attach === true || a.agent !== undefined || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).some((f) => !/^references\/.+\.md$/.test(f))))
+      throw new HttpError(400, "查法只能改技能正文和 references/ 下的 Markdown，不改档案、录制或操作规则");
     let files = a.files;
     const steps = a.browser_steps ?? files?.[BROWSER_STEPS_FILE];
     if (steps !== undefined) {
@@ -2037,7 +2042,7 @@ def({
     // that spec's frontmatter. Name the target when teaching as the main assistant;
     // inside a spec the new skill defaults onto that spec.
     let attachedTo: string | null = null;
-    if (a.attach !== false) {
+    if (!methodBatch && a.attach !== false) {
       const target = a.agent ?? ownProfile(ctx);
       if (target) {
         checkProfile(ctx, target);
@@ -2102,7 +2107,7 @@ def({
     if (!sp && slug.includes("/") && findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
     if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
     const id = space(ctx, sp);
-    const frozenPage = ctx.view?.frozen?.page(ctx.app, id, slug);
+    const frozenPage = ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
     if (frozenPage) return frozenPage;
     // The page this writing run is drafting: its draft (wiki/verify.ts).
     const wv = await import("../wiki/verify.ts");
@@ -2287,10 +2292,19 @@ function runSteps(events: { type: string; data: unknown }[], status: string): st
 
 def({
   name: "read_run",
-  description: "读取一次运行的当前进展或结果：总结、检查输出、评审结论、diff 摘要和子运行状态（Wiki 规划完成后还须查看各页写作状态）。按任务板报告的续页提示传 offset 读取下一段。",
-  schema: z.object({ run_id: z.string({ error: "run_id 必填，填 list_runs 或 read_item 返回的运行 id" }).describe("运行的 id（r 开头）"), offset: z.number().int().nonnegative().optional().describe("任务板报告的起点，首段为 0，续页用上页给出的值") }),
+  description: "读取一次运行的进展或结果：总结、检查输出、评审结论、diff 和子运行。本人读问答运行时附带编号的调用目录（录像优先）；calls_from 续列目录，call 读某次调用的全文。任务板报告按提示传 offset 续读。",
+  schema: z.object({
+    run: z.string().min(1).optional().describe("运行 id（r 开头，也可传 run:<id>）"),
+    run_id: z.string().min(1).optional().describe("run 的旧参数名"),
+    offset: z.number().int().nonnegative().optional().describe("任务板报告的起点，续页用上页给出的值"),
+    calls_from: z.number().int().positive().optional().describe("只列调用目录，从这个编号开始（首条为 1）"),
+    call: z.number().int().positive().optional().describe("读取该编号的单次调用全文"),
+    call_offset: z.number().int().nonnegative().optional().describe("单次全文的续页起点，按提示与 call 一起传"),
+  }),
   handler: async (ctx, a) => {
-    const id = a.run_id.replace(/^run:/, ""), study = studyIdLabel(id);
+    const run = a.run ?? a.run_id;
+    if (!run || (a.run && a.run_id && a.run !== a.run_id)) throw new HttpError(400, "run（或旧参数 run_id）填同一个运行 id");
+    const id = run.replace(/^run:/, ""), study = studyIdLabel(id);
     if (study) throw new HttpError(400, `run_id 收到的是研究的${study} id。用 read_ledger，item 填研究的事项 id；run_id 只填运行 id（r 开头）。`);
     const r = getRun(ctx.app, id);
     if (r.spaceId) space(ctx, r.spaceId);
@@ -2299,6 +2313,14 @@ def({
     const user = ctx.userId ?? OWNER;
     if ((ctx.role === "front-desk" && user !== OWNER && runUser(ctx.app, r.id) !== user) || !canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
     if (["code", "review"].includes(r.kind) && !canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
+    const ownerCalls = user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);
+    const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
+    if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
+      throw new HttpError(400, "offset、calls_from、call 不能混用；call_offset 只和 call 一起传");
+    if (onlyCalls) {
+      if (!ownerCalls) throw new HttpError(403, "只有本人能读调用详情");
+      return (await import("./run-calls.ts")).runCalls(ctx.app, r.id, a);
+    }
     if (a.offset !== undefined) {
       if (!r.input.boardTaskId || typeof r.output.answer !== "string") throw new HttpError(400, "该运行没有任务板报告");
       return reportPage(r.output.answer, r.id, a.offset);
@@ -2336,7 +2358,11 @@ def({
       const rows = reviews.filter((x) => x.round === round).flatMap((x) => x.findings.map((f) => `- #${f.id} [${SEVERITY_LABEL[f.severity]} · ${x.check_name}] ${f.title}${f.file_path ? ` — ${f.file_path}${f.line ? `:${f.line}` : ""}` : ""}${f.state !== "open" ? ` · 负责人：${f.state}` : ""}${f.decision ? ` · 本人：${DECISION_LABEL[f.decision]}${f.decision_note ? `（${f.decision_note}）` : ""}` : ""}`));
       if (rows.length) findingText = `第 ${round} 轮评审的问题（continue_code_run 的 fix 用这些编号）：\n${rows.join("\n")}\n`;
     }
-    return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${runSteps(events, r.status)}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+    const callDirectory = ownerCalls ? (await import("./run-calls.ts")).runCalls(ctx.app, r.id, {}) : "";
+    const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : one<{ text: string }>(ctx.app.db,
+      "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
+    const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
+    return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
   },
 });
 
@@ -2447,14 +2473,48 @@ def({
 });
 
 def({
+  name: "collect_eval_case",
+  description: "把一次问答或它所在的整段对话收进本人的评测集。本人确认后调用；参考答案和评分要点写纠正后的结论和查法。",
+  write: true,
+  schema: z.object({
+    run: z.string().trim().min(1).max(80).describe("原问答的运行 id"),
+    scope: z.enum(["session", "turn"]).default("session"),
+    reference: z.string().trim().min(1).max(30000).describe("参考答案"),
+    rubric: z.array(z.string().trim().min(1).max(1000)).min(1).max(20).describe("评分要点，一条一个可核对的要求"),
+    tags: z.array(z.string().trim().min(1).max(30)).max(12).optional(),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId || (ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser === null || actingMember(ctx) || runUser(ctx.app, getRun(ctx.app, ctx.runId).id) !== OWNER)
+      throw new HttpError(403, "只有本人的运行可以收进评测集");
+    const id = a.run.replace(/^run:/, "");
+    const original = getRun(ctx.app, id);
+    if (original.spaceId) space(ctx, original.spaceId);
+    let bounds: { from?: string; to?: string } = {};
+    if (a.scope === "session" && original.kind === "ask" && typeof original.input.conversationId === "string") {
+      const { conversationReviewSegment } = await import("./conversation-review.ts");
+      const current = runThread(ctx);
+      const review = current ? findThread(ctx.app, current)?.settings.conversationReview : undefined;
+      if (review?.conversationId === original.input.conversationId && review.runIds.includes(id))
+        bounds = { from: review.runIds[0], to: review.runIds.at(-1) };
+      const turns = conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
+      for (const t of turns) space(ctx, t.spaceId);
+    }
+    const { collectCase } = await import("../evals/cases.ts");
+    const options = { by: "assistant" as const, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
+    const c = await collectCase(ctx.app, id, options);
+    return `已收进评测集：${c.id}${c.missing.length ? `（有材料缺失：${c.missing.join("；")}）` : ""}。`;
+  },
+});
+
+def({
   name: "nominate_distill",
   description:
-    "提名值得留下的（回扫和事项收尾用）：只说值不值得留、留成什么、一句结论和依据，不写正文；写作由 Wiki 的写作角色按批次接手，核实后写成页面、经验记忆或口径条目，或否掉。kind：case 排查案例（怎么查出来的、走过的弯路）/ knowledge 以后会再查的知识点（流程、规则、某个系统怎么回事）/ experience 同类事下次可以照做的做法 / data 数据对象的口径（只在没有查数记录时用：交了 queries 的已经自动提名）。task 是件 id（回扫）或 item 是事项 id（收尾），二选一；conclusion 一句结论（被纠正过的写纠正后的）；why 为什么值得留（以后谁会再问、这次花了多少功夫）；space 应该写进哪个空间（不传就是材料所在的空间；个人空间或私聊的材料写到别处会留给本人看）；refs 依据（src:<id>#L 起-L 止、run:<id>、item:<id>）；wrong 被纠正过时当时错在哪；object 数据对象的叫法。同一件同一种再提一次会替换上一次。",
+    "只提名，不写正文（供回扫、事项收尾和本人复盘用）。kind：case 排查案例 / knowledge 知识点 / experience 可复用的经验 / data 数据口径（交过 queries 的不用再提）/ method 查法。查法的 conclusion 写现象、查询入口和参数、识别信号，why 写弯路，refs 必须带实际执行查询的 run:<id>。task（件）或 item（事项）二选一，本人复盘时两者都不填；space 缺省沿用材料所在空间；refs 还可写原件行引用或 item:<id>；wrong 写当时错在哪；object 写数据对象名。同一件同一种再提会替换待写的提名。",
   write: true,
   schema: z.object({
     task: z.string().max(40).optional(),
     item: z.string().max(40).optional(),
-    kind: z.enum(["case", "knowledge", "experience", "data"]),
+    kind: z.enum(["case", "knowledge", "experience", "data", "method"]),
     conclusion: z.string().trim().min(4).max(240),
     why: z.string().trim().max(300).optional(),
     space: z.string().max(60).optional(),
@@ -2463,12 +2523,23 @@ def({
     object: z.string().trim().max(120).optional(),
   }),
   handler: async (ctx, a) => {
-    if (!ctx.runId) throw new HttpError(400, "nominate_distill 只在回扫和事项收尾的运行里用");
-    if (!!a.task === !!a.item) throw new HttpError(400, "task 和 item 填一个");
+    if (!ctx.runId) throw new HttpError(400, "nominate_distill 只在回扫、事项收尾和本人复盘的运行里用");
+    if (a.task && a.item) throw new HttpError(400, "task 和 item 只能填一个");
     const { nominate, nominatorOf, STATUS_LABELS } = await import("../wiki/distill.ts");
     const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
+    if (origin === "review") {
+      if ((ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser === null || actingMember(ctx)) throw new HttpError(403, "只有本人可以在复盘时提名");
+      wikiSpace(ctx, a.space);
+      const current = runThread(ctx);
+      const automatic = current ? findThread(ctx.app, current)?.settings.conversationReview?.runIds.slice(-20) : undefined;
+      const runs = new Set([...(automatic ?? []), ...(a.refs ?? []).filter(ref => ref.startsWith("run:")).map(ref => ref.slice(4))]);
+      for (const id of runs) {
+        const r = getRun(ctx.app, id);
+        if (r.spaceId) space(ctx, r.spaceId);
+      }
+    }
     const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
-    const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId });
+    const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
     return `已提名 ${r.id}（${STATUS_LABELS[r.status]}）${r.note ? `：${r.note}` : ""}`;
   },
 });
@@ -2476,7 +2547,7 @@ def({
 def({
   name: "settle_nominations",
   description:
-    "给这一批沉淀提名下结论（沉淀运行里的 wiki-planner / wiki-writer 用）。每条：id；decision 是 page（规划：写进这一页，page 填页面路径，已有的页或新页，随后在 submit_plan 里列出这一页）/ written（写成了新的页、记忆或口径条目）/ merged（并进了已有的，或已有的已经写了）/ rejected（不值得写、站不住或不是数据对象）/ owner（要本人拍板，比如两种口径判断不了哪个对、材料不该放到这个空间）；result 写成的 page:<路径>、mem:<id> 或 src:<id>（written / merged 必填，要在这批的空间里）；note 一句话（rejected / owner 必填）。",
+    "给这批沉淀提名下结论。decision：page（规划时填页面路径，再用 submit_plan 交计划）/ written（新写成）/ merged（并进已有的或已有内容已覆盖）/ rejected（不写）/ owner（留给本人）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。rejected / owner 的 note 写原因。",
   write: true,
   schema: z.object({
     items: z.array(z.object({

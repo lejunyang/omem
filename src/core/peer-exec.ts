@@ -115,7 +115,7 @@ export async function diag(app: App) {
   const root = packageRoot();
   const count = (sql: string) => one<{ n: number }>(app.db, sql)?.n ?? 0;
   const kv = (k: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
-  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health] = await Promise.all([
+  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health, commandGate] = await Promise.all([
     part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
     part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), history: memoryHistory() })),
@@ -152,6 +152,7 @@ export async function diag(app: App) {
     part("夜间重放", () => import("../agents/replay.ts").then((m) => { const s = m.replayStatus(app); return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects }; })),
     // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
     part("服务状态", () => import("./health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
+    part("命令拦截", () => import("../agents/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
   ]);
   return {
     node: nodeId(app),
@@ -162,6 +163,7 @@ export async function diag(app: App) {
     searchLatency: searchLatency(app),
     eventLoop,
     health,
+    commandGate,
     now: new Date().toISOString(),
     home: app.home,
     baseUrl: app.baseUrl,

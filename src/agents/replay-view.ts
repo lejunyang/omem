@@ -4,6 +4,7 @@ import type { Hit } from "../search/search.ts";
 import { levelSql, type Level } from "../sources/attention.ts";
 import type { FrozenPack } from "../evals/frozen.ts";
 import type { TapeReplay } from "../evals/tape.ts";
+import type { LiveCommandCache } from "../evals/live-command.ts";
 
 /**
  * What a replay arm sees (agents/replay.ts, docs/v2/replay.md “回到当时”). The tools, the lessons in
@@ -23,7 +24,7 @@ import type { TapeReplay } from "../evals/tape.ts";
  * - `frozen`: its case's frozen evidence, given in place of a source, page or memory that is gone or
  *   was rewritten since (evals/frozen.ts); search results are never filled from it.
  * - `tape`: its case's recording (evals/tape.ts). Every tool that is not a library read, and every
- *   command behind the command gate, is answered from it and never carried out.
+ *   command behind the command gate is answered from it. Plugin-declared command misses can query live.
  * - `hideSkills`: skills this configuration runs without.
  */
 export type MemoryFilter = { exclude?: string[]; all?: boolean; digest?: boolean };
@@ -34,7 +35,12 @@ export type RunView = {
   noPages?: boolean;
   cache?: Map<string, unknown>;
   frozen?: FrozenPack;
+  /** A session pack spans multiple question times; cut its copies as well as live reads. */
+  cutFrozen?: true;
+  /** Indexed messages from the originals being re-answered. */
+  hideMessages?: ReadonlySet<string>;
   tape?: TapeReplay;
+  commandReplay?: { root: string; live: LiveCommandCache };
   hideSkills?: string[];
 };
 
@@ -110,7 +116,7 @@ const MINUTE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})|^\*\*[^*]{1,20}\*\*（(\d{4}-
  * time (a message's continuation) go with the line before them.
  */
 export function visibleLines(app: App, view: RunView, sourceId: string, text: string): boolean[] {
-  const key = `lines|${sourceId}|${view.asOf}`;
+  const key = `lines|${sourceId}|${view.asOf}|${view.hideMessages ? "session" : ""}`;
   const cached = view.cache?.get(key) as { len: number; vis: boolean[] } | undefined;
   const lines = text.split("\n");
   if (cached && cached.len === lines.length) return cached.vis;
@@ -130,7 +136,8 @@ export function visibleLines(app: App, view: RunView, sourceId: string, text: st
     const lid = LARK_ID.exec(l)?.[1];
     const mid = l.startsWith("**") ? MSG_ID.exec(l)?.[1] : undefined;
     const exact = (lid && larkMs.get(lid)) ?? (mid && msgMs.get(mid));
-    if (typeof exact === "number") state = exact < asOf;
+    if ((lid && view.hideMessages?.has(lid)) || (mid && view.hideMessages?.has(mid))) state = false;
+    else if (typeof exact === "number") state = exact < asOf;
     else {
       const m = MINUTE.exec(l);
       if (m) state = Date.parse(`${(m[1] ?? m[2]).replace(" ", "T")}:00Z`) + 60_000 <= asOf;

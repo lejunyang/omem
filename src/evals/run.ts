@@ -20,7 +20,9 @@ import { toolList } from "../agents/tools.ts";
 import { replyOf, type AgentEvent } from "../agents/types.ts";
 import { caseHealth, getCase, loadFrozen, noteHealth, resolveSet, type EvalCase, type Health, type RubricPoint } from "./cases.ts";
 import type { FrozenPack } from "./frozen.ts";
-import { LIVE_TOOLS, TapeReplay, type TapeEntry, type TapeMiss } from "./tape.ts";
+import { answerMessageIds, type EvalTurn } from "./turns.ts";
+import { LIVE_TOOLS, TapeReplay, type TapeEntry, type TapeLiveCall, type TapeMiss } from "./tape.ts";
+import { LiveCommandCache, replayIgnoreOptions } from "./live-command.ts";
 
 /**
  * An evaluation (docs/v2/evals.md): a set of cases answered again under one or more configurations,
@@ -29,7 +31,7 @@ import { LIVE_TOOLS, TapeReplay, type TapeEntry, type TapeMiss } from "./tape.ts
  * Each arm is a replay arm (agents/replay.ts) with two additions. It reads today's library as of the
  * question's time — retrieval, vectors, reranking, the model, the instructions and the skills all take
  * part for real — and (1) everything that is not a library read is answered from the case's recording
- * and never carried out (a call that was not recorded gets “当时没有这份数据”, and is counted), (2) a
+ * unless a trusted plugin permits a fresh read-only command (other misses get “当时没有这份数据”), (2) a
  * piece of evidence that is gone or was rewritten since is read from the case's frozen copy.
  *
  * The configurations of one evaluation run on the same library at the same time (the arms of a case
@@ -162,7 +164,7 @@ export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[]): Eval
 /** What a configuration adds to the task: the skills given with it and its note. */
 function configNote(cfg: EvalConfig) {
   return [
-    "这次重答里，外部查询（内部命令行、飞书、插件、网页这类不在知识库里的）只会给出当时查到过的结果。看到“当时没有这份数据”就不要重试，按手头的材料回答，缺了什么如实说明。",
+    "这次重答优先用外部查询的录像。“实时查询”可能查到提问之后的数据，引用时请说明。看到“当时没有这份数据”就不要重试，缺了什么如实说明。",
     ...(cfg.skills ?? []).filter((s) => s.mode === "add" && s.text).map((s) => `这次多给你一份做法（技能「${s.name}」）。适用就照着做，不适用就忽略：\n\n${s.text!.slice(0, 6000)}`),
     cfg.note ?? "",
   ].filter(Boolean).join("\n\n");
@@ -184,10 +186,10 @@ type PointVerdict = { id: number; verdict: "met" | "partial" | "missed"; reason:
 const POINT_SCORE = { met: 1, partial: 0.5, missed: 0 } as const;
 
 /** The points an answer is scored on: the case's rubric, else one point from its reference answer or the owner's correction; none when there is neither. */
-export function scoringPoints(c: EvalCase): RubricPoint[] {
+export function scoringPoints(c: Pick<EvalCase, "rubric" | "reference" | "original"> & { turns?: EvalTurn[] }): RubricPoint[] {
   if (c.rubric.length) return c.rubric;
   if (c.reference.trim()) return [{ id: 1, text: "结论和参考答案一致，没有和它矛盾的内容" }];
-  if (c.original.said?.trim()) return [{ id: 1, text: "没有重复本人纠正过的错误，结论和本人的纠正一致" }];
+  if (c.original.said?.trim() || c.turns?.some((t) => t.original.said?.trim())) return [{ id: 1, text: "没有重复本人纠正过的错误，结论和本人的纠正一致" }];
   return [];
 }
 
@@ -196,7 +198,14 @@ const citesText = (c: ArmCheck) => (c.cites.length ? c.cites.map((x) => `- ${x.r
 const missText = (misses: TapeMiss[]) => (misses.length ? `\n\n这次重答有 ${misses.length} 次外部查询当时没有数据（${[...new Set(misses.map((m) => m.name))].slice(0, 6).join("、")}）。` : "");
 
 function caseHead(app: App, c: EvalCase, points: RubricPoint[]) {
-  const reaction = [c.original.said ? `本人随后说：${truncate(c.original.said, 600)}` : "", c.original.emoji?.length ? `本人加的表情：${c.original.emoji.join("、")}（OK、DONE、+1 这类只表示收到）` : ""].filter(Boolean).join("\n");
+  const originals = c.kind === "session" ? c.turns.map((t) => t.original) : [c.original];
+  const reaction = originals.flatMap((original, i) => {
+    const prefix = c.kind === "session" ? `第 ${i + 1} 轮：` : "";
+    return [
+      original.said ? `${prefix}本人随后说：${truncate(original.said, 600)}` : "",
+      original.emoji?.length ? `${prefix}本人加的表情：${original.emoji.join("、")}（OK、DONE、+1 这类只表示收到）` : "",
+    ].filter(Boolean);
+  }).join("\n");
   return [
     `# 问题（${localTime(app, c.asOf)}）\n\n${c.question}`,
     c.context ? `# 提问前的会话\n\n${truncate(c.context, 4000)}` : "",
@@ -206,11 +215,59 @@ function caseHead(app: App, c: EvalCase, points: RubricPoint[]) {
   ].filter(Boolean).join("\n\n");
 }
 
-type Arm = { cfg: EvalConfig; runId: string; answer: string; error: string | null; ms: number; peak: number; calls: number; misses: TapeMiss[]; frozenUsed: string[]; check: ArmCheck };
+type ArmTurn = { runId: string; answer: string; error: string | null; ms: number; peak: number; calls: number; check: ArmCheck };
+type Arm = ArmTurn & { cfg: EvalConfig; turns: ArmTurn[]; resolvedAt: number | null; resolutionChecked: boolean; misses: TapeMiss[]; live: TapeLiveCall[]; frozenUsed: string[] };
+
+function turnText(turn: EvalTurn, answer: string, number: number) {
+  return `## 第 ${number} 轮\n\n提问时间：${turn.asOf}\n${turn.asker}：${turn.question}\n\n助理：${answer || "（没有回答）"}`;
+}
+
+function dialogue(turns: EvalTurn[], answers: string[], earlierAnswerLimit?: number) {
+  return answers.map((answer, i) => turnText(turns[i], earlierAnswerLimit && i < answers.length - 1 ? truncate(answer, earlierAnswerLimit) : answer, i + 1)).join("\n\n");
+}
+
+function armText(c: EvalCase, a: Arm) {
+  if (c.kind !== "session") return truncate(a.answer, 8000);
+  const resolved = a.resolvedAt !== null ? `第 ${a.resolvedAt} 轮查到` : a.resolutionChecked ? "没有查到" : "没有查到轮次的判定";
+  return `共答了 ${a.turns.length} 轮，${resolved}。以下是实际答过的轮次，最后一轮是这次的最终回答。\n\n${dialogue(c.turns, a.turns.map((t) => t.answer), 8000)}`;
+}
+
+/** Judge the whole original sequence once, without running the assistant again. */
+export async function originalResolution(app: App, c: EvalCase): Promise<number | null | undefined> {
+  const judge = evalJudge(app);
+  if (!judge.profile) return undefined;
+  const prompt = [
+    c.context ? `# 提问前的会话\n\n${c.context}` : "",
+    `# 参考答案\n\n${c.reference}`,
+    `# 原问答\n\n${dialogue(c.turns, c.turns.map((t) => t.original.answer))}`,
+    "# 这次做哪一种\n\n判原问答最早在哪一轮得出结论。",
+  ].filter(Boolean).join("\n\n");
+  const read = (text: string | null) => {
+    if (text === "未查到") return null;
+    const n = text && /^\d+$/.test(text) ? Number(text) : 0;
+    return n >= 1 && n <= c.turns.length ? n : undefined;
+  };
+  const signal = AbortSignal.timeout(90_000);
+  const result = await judgeCall(app, { signal }, { kind: "eval-judge", role: "eval-judge", title: `原问答查到的轮次：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, mode: "original-resolution" }, profile: judge.profile, prompt, output: (text) => ({ resolvedAt: read(text) }) })
+    .catch((e) => { if (!signal.aborted) throw e; return null; });
+  return read(result?.text ?? null);
+}
+
+async function resolvedThisTurn(app: App, ctx: RunContext, c: EvalCase, cfg: EvalConfig, turns: ArmTurn[], profile: AgentProfile) {
+  const prompt = [
+    `# 参考答案\n\n${c.reference}`,
+    turns.length > 1 ? `# 最初的问题\n\n${c.question}` : "",
+    turnText(c.turns[turns.length - 1], turns.at(-1)!.answer, turns.length),
+    "# 这次做哪一种\n\n判最后一轮的回答是否已经得出参考答案的结论。",
+  ].filter(Boolean).join("\n\n");
+  const read = (text: string | null) => text === "已查到" ? true : text === "未查到" ? false : null;
+  const result = await judgeCall(app, ctx, { kind: "eval-judge", role: "eval-judge", title: `评测判查到（${cfg.label} · 第 ${turns.length} 轮）：${c.title}`, spaceId: c.spaceId, input: { caseId: c.id, config: cfg.key, turn: turns.length, mode: "resolution" }, profile, prompt, output: (text) => ({ resolved: read(text) }) });
+  return read(result.text);
+}
 
 async function scoreArm(app: App, ctx: RunContext, c: EvalCase, points: RubricPoint[], arm: Arm, profile: AgentProfile): Promise<{ points: PointVerdict[]; score: number | null; runId: string | null }> {
   if (!points.length) return { points: [], score: null, runId: null };
-  const prompt = [caseHead(app, c, points), `# 要判的回答\n\n${truncate(arm.answer, 8000)}\n\n回答引用的原文：\n${citesText(arm.check)}${missText(arm.misses)}`, "# 这次做哪一种\n\n逐条判要点。"].join("\n\n");
+  const prompt = [caseHead(app, c, points), `# 要判的回答\n\n${armText(c, arm)}\n\n回答引用的原文：\n${citesText(arm.check)}${missText(arm.misses)}`, "# 这次做哪一种\n\n逐条判要点。"].join("\n\n");
   const read = (text: string): PointVerdict[] | null => {
     const v = jsonIn<{ points?: { id?: unknown; verdict?: unknown; reason?: unknown }[] }>(text);
     if (!Array.isArray(v?.points)) return null;
@@ -234,8 +291,8 @@ type Better = { better: "甲" | "乙" | "平"; reason: string; taskType: null };
 async function compareArms(app: App, ctx: RunContext, c: EvalCase, points: RubricPoint[], a: Arm, b: Arm, profile: AgentProfile) {
   const prompt = (first: Arm, second: Arm) => [
     caseHead(app, c, points),
-    `# 甲的回答\n\n${truncate(first.answer, 8000)}\n\n甲引用的原文：\n${citesText(first.check)}${missText(first.misses)}`,
-    `# 乙的回答\n\n${truncate(second.answer, 8000)}\n\n乙引用的原文：\n${citesText(second.check)}${missText(second.misses)}`,
+    `# 甲的回答\n\n${armText(c, first)}\n\n甲引用的原文：\n${citesText(first.check)}${missText(first.misses)}`,
+    `# 乙的回答\n\n${armText(c, second)}\n\n乙引用的原文：\n${citesText(second.check)}${missText(second.misses)}`,
     "# 这次做哪一种\n\n两份比较。",
   ].join("\n\n");
   const read = (text: string | null): Better | null => {
@@ -257,23 +314,31 @@ async function compareArms(app: App, ctx: RunContext, c: EvalCase, points: Rubri
 
 // ------------------------------------------------------------------ arms
 
-const questionOfCase = (c: EvalCase): Question => ({
-  run: { id: c.baseRunId ?? c.id, kind: "ask", space_id: c.spaceId, status: "done", input: "{}", output: "{}", ai: null, error: null, created_at: c.asOf, started_at: null, finished_at: null },
-  kind: "ask", spec: null, spaceId: c.spaceId, asOf: c.asOf, question: c.question, answer: c.original.answer, context: c.context, conversationId: null,
-  reaction: { said: c.original.said, emoji: c.original.emoji ?? [] },
+const questionOfCase = (c: EvalCase, turn?: EvalTurn): Question => ({
+  run: { id: turn?.runId ?? c.baseRunId ?? c.id, kind: "ask", space_id: c.spaceId, status: "done", input: "{}", output: "{}", ai: null, error: null, created_at: turn?.asOf ?? c.asOf, started_at: null, finished_at: null },
+  kind: "ask", spec: null, spaceId: c.spaceId, asOf: turn?.asOf ?? c.asOf, question: turn?.question ?? c.question, asker: turn?.asker, answer: "", context: c.context, conversationId: null,
+  reaction: { emoji: [] },
 });
 
 /** The references of an answer resolved, a frozen copy standing in where today's source no longer has the lines. */
-function checkAnswer(app: App, c: EvalCase, pack: FrozenPack, answer: string, error: string | null): ArmCheck {
-  const chk = checkArm(app, c.asOf, answer, error);
+function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, error: string | null, hideMessages?: ReadonlySet<string>): ArmCheck {
+  const chk = checkArm(app, asOf, answer, error, hideMessages);
   const fixed: string[] = [];
   for (const cite of chk.cites) {
     const m = /^src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(cite.ref);
     if (!m) continue;
     const id = canonicalSourceId(app, m[1]);
-    if (pack.sourceStanding(app, id) !== "frozen") continue;
     const from = m[2] ? Number(m[2]) : 1;
-    const text = pack.excerpt(id, from, m[3] ? Number(m[3]) : m[2] ? from : from + 5);
+    const to = m[3] ? Number(m[3]) : m[2] ? from : from + 5;
+    if (hideMessages && pack.sourceLater(id, from, to, asOf)) {
+      if (!chk.leaks.some((p) => p.includes(cite.ref))) chk.leaks.push(`${cite.ref} 包含提问之后的材料`);
+      cite.ok = false;
+      cite.problem = "提问之后的内容";
+      delete cite.text;
+      continue;
+    }
+    if (pack.sourceStanding(app, id) !== "frozen") continue;
+    const text = pack.excerpt(id, from, to);
     if (text === null) continue;
     cite.ok = true;
     cite.text = truncate(text, 400);
@@ -283,37 +348,35 @@ function checkAnswer(app: App, c: EvalCase, pack: FrozenPack, answer: string, er
   if (fixed.length) {
     chk.problems = chk.problems.filter((p) => !fixed.some((ref) => p.includes(ref)));
     chk.leaks = chk.leaks.filter((p) => !fixed.some((ref) => p.includes(ref)));
-    chk.ok = !chk.problems.length && !chk.leaks.length;
   }
+  chk.ok = !chk.problems.length && !chk.leaks.length;
   return chk;
 }
 
-async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, shared: { cache: Map<string, unknown>; pack: FrozenPack; tape: TapeEntry[] }): Promise<Arm> {
+async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, live: LiveCommandCache, turn?: number): Promise<ArmTurn> {
   const ai = cfg.ai!;
-  const id = childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: c.asOf, model: ai });
+  const id = childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}${turn ? ` · 第 ${turn} 轮` : ""}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf, model: ai, ...(turn ? { turn, baseRunId: q.run.id } : {}) });
   const cwd = mkdtempSync(join(tmpdir(), "omem-eval-"));
   const started = Date.now();
   let peak = 0;
   let calls = 0;
-  const pack = shared.pack.fork();
-  const tape = new TapeReplay(shared.tape);
-  const hide = (cfg.skills ?? []).filter((s) => s.mode === "off").map((s) => s.name);
-  const view: RunView = { asOf: c.asOf, cache: shared.cache, frozen: pack, tape, ...(hide.length ? { hideSkills: hide } : {}) };
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ARM_MINUTES * 60_000);
-  timer.unref();
-  ctx.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
-  const done = (answer: string, error: string | null): Arm => ({ cfg, runId: id, answer, error, ms: Date.now() - started, peak, calls, misses: [...tape.misses], frozenUsed: [...pack.used], check: checkAnswer(app, c, pack, answer, error) });
+  // Each turn restores recorded command files under its own working directory.
+  const view = { ...base, commandReplay: { root: cwd, live } };
+  const { tape, frozen: pack } = view;
+  const missedBefore = tape.misses.length, liveBefore = tape.live.length;
+  const deadline = AbortSignal.timeout(ARM_MINUTES * 60_000);
+  const signal = AbortSignal.any([deadline, ctx.signal]);
+  const done = (answer: string, error: string | null): ArmTurn => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, check: checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
   try {
-    const q = questionOfCase(c);
-    const task = await armTask(app, q, view, null, null, undefined, configNote(cfg));
+    const note = configNote(cfg) + (turn ? `\n\n这是第 ${turn} 轮。后续的用户原话是他们对当时原回答的反应，可能和你前面给的回答对不上。按实际情况理解；补充的时间、截图等材料照样用。` : "");
+    const task = await armTask(app, q, view, null, null, undefined, note);
     const res = await runRole(app, {
       role: "assistant",
       spaceId: c.spaceId,
       task,
       runId: id,
       cwd,
-      signal: ctrl.signal,
+      signal,
       profileId: ai.profile,
       model: ai.model,
       effort: ai.effort,
@@ -330,37 +393,68 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
     const answer = replyOf(res).trim();
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
     run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, id);
-    finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length, frozenUsed: [...pack.used] });
+    finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length - missedBefore, live: tape.live.length - liveBefore, frozenUsed: [...pack.used] });
     return done(answer, null);
   } catch (e) {
-    const msg = ctrl.signal.aborted && !ctx.signal.aborted ? `超过 ${ARM_MINUTES} 分钟，已停止` : (e as Error).message;
+    const msg = deadline.aborted && !ctx.signal.aborted ? `超过 ${ARM_MINUTES} 分钟，已停止` : (e as Error).message;
     finishChild(app, id, msg, {});
     if (ctx.signal.aborted) throw e;
     return done("", msg);
   } finally {
-    clearTimeout(timer);
     removeLater(cwd);
   }
+}
+
+type Shared = { cache: Map<string, unknown>; pack: FrozenPack; tape: TapeEntry[]; live: LiveCommandCache; hideMessages?: ReadonlySet<string> };
+
+async function runConfig(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, shared: Shared, judge: AgentProfile): Promise<Arm> {
+  const pack = shared.pack.fork();
+  const tape = new TapeReplay(shared.tape, replayIgnoreOptions);
+  const hideSkills = (cfg.skills ?? []).filter((s) => s.mode === "off").map((s) => s.name);
+  const session = c.kind === "session";
+  const turns: ArmTurn[] = [];
+  let resolvedAt: number | null = null;
+  let resolutionChecked = session && !!c.reference.trim();
+  for (const [i, original] of (session ? c.turns : [c.turns[0]]).entries()) {
+    if (ctx.signal.aborted) throw new Error("评测已停止");
+    const q = questionOfCase(c, original);
+    if (i) q.dialogue = dialogue(c.turns, turns.map((t) => t.answer));
+    const view = { asOf: q.asOf, cache: shared.cache, frozen: pack, tape, hideSkills, hideMessages: shared.hideMessages, ...(session ? { cutFrozen: true as const } : {}) };
+    const turn = await runArm(app, ctx, evalId, c, cfg, q, view, shared.live, session ? i + 1 : undefined);
+    turns.push(turn);
+    if (turn.error || turn.check.leaks.length || !turn.answer) break;
+    if (session && c.reference.trim()) {
+      const resolved = await resolvedThisTurn(app, ctx, c, cfg, turns, judge);
+      if (resolved) { resolvedAt = i + 1; break; }
+      if (resolved === null) resolutionChecked = false;
+    }
+  }
+  const last = turns.at(-1)!;
+  return {
+    ...last, cfg, turns, resolvedAt, resolutionChecked: resolutionChecked || resolvedAt !== null, misses: tape.misses, live: [...tape.live], frozenUsed: [...pack.used],
+    ms: turns.reduce((n, t) => n + t.ms, 0), peak: Math.max(...turns.map((t) => t.peak)), calls: turns.reduce((n, t) => n + t.calls, 0),
+    check: { ...last.check, ok: turns.every((t) => t.check.ok), problems: turns.flatMap((t) => t.check.problems), cites: turns.flatMap((t) => t.check.cites) },
+  };
 }
 
 // ------------------------------------------------------------------ one evaluation
 
 type EvalRow = { id: string; user_id: string; title: string; set_spec: string; case_ids: string; configs: string; status: string; task_run_id: string | null; judge: string; summary: string; created_at: string; finished_at: string | null };
-type ResultRow = { id: string; eval_run_id: string; case_id: string; config: string; run_id: string | null; status: string; health: string; health_note: string; answer: string; score: number | null; points: string; misses: string; frozen_used: string; cost: string; error: string | null; at: string };
+type ResultRow = { id: string; eval_run_id: string; case_id: string; config: string; run_id: string | null; status: string; health: string; health_note: string; answer: string; score: number | null; points: string; misses: string; frozen_used: string; cost: string; error: string | null; at: string; turns: number; resolved_at: number | null; resolution_checked: number };
 type PairRow = { id: string; eval_run_id: string; case_id: string; a: string; b: string; verdict: string; agree: number; reason: string; judge: string; at: string };
 
-function saveResult(app: App, evalId: string, caseId: string, config: string, r: { runId?: string | null; status: string; health: Health; answer?: string; score?: number | null; points?: PointVerdict[]; misses?: TapeMiss[]; frozenUsed?: string[]; cost?: Record<string, unknown>; error?: string | null }) {
+function saveResult(app: App, evalId: string, caseId: string, config: string, r: { runId?: string | null; status: string; health: Health; answer?: string; score?: number | null; points?: PointVerdict[]; misses?: TapeMiss[]; frozenUsed?: string[]; cost?: Record<string, unknown>; error?: string | null; turns?: number; resolvedAt?: number | null; resolutionChecked?: boolean }) {
   run(
     app.db,
-    `insert into eval_results(id, eval_run_id, case_id, config, run_id, status, health, health_note, answer, score, points, misses, frozen_used, cost, error, at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `insert into eval_results(id, eval_run_id, case_id, config, run_id, status, health, health_note, answer, score, points, misses, frozen_used, cost, error, at, turns, resolved_at, resolution_checked) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      on conflict(eval_run_id, case_id, config) do update set run_id = excluded.run_id, status = excluded.status, health = excluded.health, health_note = excluded.health_note, answer = excluded.answer, score = excluded.score,
-       points = excluded.points, misses = excluded.misses, frozen_used = excluded.frozen_used, cost = excluded.cost, error = excluded.error, at = excluded.at`,
+       points = excluded.points, misses = excluded.misses, frozen_used = excluded.frozen_used, cost = excluded.cost, error = excluded.error, at = excluded.at, turns = excluded.turns, resolved_at = excluded.resolved_at, resolution_checked = excluded.resolution_checked`,
     newId("er"), evalId, caseId, config, r.runId ?? null, r.status, r.health.health, r.health.notes.join("；"), r.answer ?? "", r.score ?? null, JSON.stringify(r.points ?? []),
-    JSON.stringify((r.misses ?? []).map((m) => ({ t: m.t, name: m.name, args: truncate(typeof m.args === "string" ? m.args : JSON.stringify(m.args ?? null), 300) }))), JSON.stringify(r.frozenUsed ?? []), JSON.stringify(r.cost ?? {}), r.error ?? null, now(),
+    JSON.stringify((r.misses ?? []).map((m) => ({ t: m.t, name: m.name, args: truncate(typeof m.args === "string" ? m.args : JSON.stringify(m.args ?? null), 300) }))), JSON.stringify(r.frozenUsed ?? []), JSON.stringify(r.cost ?? {}), r.error ?? null, now(), r.turns ?? 0, r.resolvedAt ?? null, r.resolutionChecked ? 1 : 0,
   );
 }
 
-async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, configs: EvalConfig[], judge: AgentProfile) {
+async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, configs: EvalConfig[], judge: AgentProfile, live: LiveCommandCache) {
   const { pack, tape } = loadFrozen(app, c.id);
   const health = caseHealth(app, c, pack, tape);
   // A drifted case is not scored: its evidence or its outside data cannot be given back as it was. A pinned one runs anyway and is marked.
@@ -369,9 +463,9 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
     noteHealth(app, c, health.health);
     return;
   }
-  const shared = { cache: new Map<string, unknown>(), pack, tape };
+  const shared = { cache: new Map<string, unknown>(), pack, tape, live, hideMessages: c.kind === "session" ? answerMessageIds(app, c.turns.map((t) => t.runId)) : undefined };
   // The arms of a case start together: the same library, the same moment.
-  const arms = await Promise.all(configs.map((cfg) => runArm(app, ctx, evalId, c, cfg, shared)));
+  const arms = await Promise.all(configs.map((cfg) => runConfig(app, ctx, evalId, c, cfg, shared, judge)));
   const points = scoringPoints(c);
   const usable = (a: Arm) => !a.error && !!a.answer.trim() && !a.check.leaks.length;
   const scores = await Promise.all(arms.map((a) => (usable(a) ? scoreArm(app, ctx, c, points, a, judge) : Promise.resolve({ points: [] as PointVerdict[], score: null, runId: null }))));
@@ -382,11 +476,12 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
       status: a.error ? "failed" : a.check.leaks.length ? "void" : !a.answer.trim() ? "failed" : "done",
       health: frozenNote,
       answer: a.answer,
+      turns: a.turns.length, resolvedAt: a.resolvedAt, resolutionChecked: usable(a) && a.resolutionChecked,
       score: scores[i].score,
       points: scores[i].points,
       misses: a.misses,
       frozenUsed: a.frozenUsed,
-      cost: { ms: a.ms, peak: a.peak, calls: a.calls, judgeRun: scores[i].runId, ...(a.check.problems.length ? { problems: a.check.problems.slice(0, 5) } : {}), ...(a.check.leaks.length ? { leaks: a.check.leaks.slice(0, 5) } : {}) },
+      cost: { ms: a.ms, peak: a.peak, calls: a.calls, live: a.live.map(x => ({ ...x, args: truncate(JSON.stringify(x.args), 300) })), judgeRun: scores[i].runId, ...(a.check.problems.length ? { problems: a.check.problems.slice(0, 5) } : {}), ...(a.check.leaks.length ? { leaks: a.check.leaks.slice(0, 5) } : {}) },
       error: a.error ?? (a.check.leaks.length ? `引用了提问之后的材料：${a.check.leaks[0]}` : !a.answer.trim() ? "没有给出回答" : null),
     });
   });
@@ -420,6 +515,7 @@ registerHandler("eval", async (ctx) => {
   run(app.db, "update eval_runs set status = 'running', task_run_id = ?, judge = ? where id = ?", ctx.run.id, JSON.stringify({ profile: judge.profile.id, model: judge.profile.model, sameFamily: !!assistant && sameFamily(app, judge.profile, { id: assistant.profile, model: assistant.model }) }), evalId);
   try {
     let n = 0;
+    const live = new LiveCommandCache(ctx.signal);
     for (const id of ids) {
       n++;
       if (ctx.signal.aborted) throw new Error("评测已停止");
@@ -429,7 +525,7 @@ registerHandler("eval", async (ctx) => {
       let c: EvalCase;
       try { c = getCase(app, id, row.user_id); } catch { continue; }
       ctx.event("status", { text: `第 ${n}/${ids.length} 题：${c.title}` });
-      await evalCase(app, ctx, evalId, c, configs, judge.profile);
+      await evalCase(app, ctx, evalId, c, configs, judge.profile, live);
     }
     const summary = summarize(app, evalId, configs);
     run(app.db, "update eval_runs set status = 'done', summary = ?, finished_at = ? where id = ?", JSON.stringify(summary), now(), evalId);
@@ -466,7 +562,19 @@ export function startEval(app: App, input: StartInput) {
 
 // ------------------------------------------------------------------ reading the results
 
-export type ConfigSummary = { key: string; label: string; done: number; failed: number; skipped: number; void: number; scored: number; mean: number | null; misses: number; frozen: number; ms: number; peak: number };
+type ResolutionSummary = { meanResolvedAt: number | null; resolutionRate: number | null; resolutionCases: number };
+function resolutionSummary(results: { resolvedAt: number | null; resolutionChecked: boolean }[]): ResolutionSummary {
+  const judged = results.filter((r) => r.resolutionChecked);
+  const resolved = judged.flatMap((r) => r.resolvedAt === null ? [] : [r.resolvedAt]);
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return {
+    meanResolvedAt: resolved.length ? round(resolved.reduce((a, b) => a + b, 0) / resolved.length) : null,
+    resolutionRate: judged.length ? round(resolved.length / judged.length) : null,
+    resolutionCases: judged.length,
+  };
+}
+
+export type ConfigSummary = ResolutionSummary & { key: string; label: string; done: number; failed: number; skipped: number; void: number; scored: number; mean: number | null; misses: number; live: number; frozen: number; ms: number; peak: number };
 export type PairSummary = { a: string; b: string; aWins: number; bWins: number; ties: number; disagreed: number };
 export type EvalSummary = { cases: number; drifted: number; configs: ConfigSummary[]; pairs: PairSummary[]; error?: string };
 
@@ -476,12 +584,14 @@ export function summarize(app: App, evalId: string, configs: EvalConfig[]): Eval
   const byConfig = configs.map((cfg) => {
     const mine = results.filter((r) => r.config === cfg.key);
     const scored = mine.filter((r) => r.status === "done" && r.score !== null);
-    const cost = mine.map((r) => json<{ ms?: number; peak?: number }>(r.cost, {}));
+    const cost = mine.map((r) => json<{ ms?: number; peak?: number; live?: unknown[] }>(r.cost, {}));
     return {
       key: cfg.key, label: cfg.label,
+      ...resolutionSummary(mine.map((r) => ({ resolvedAt: r.resolved_at, resolutionChecked: !!r.resolution_checked }))),
       done: mine.filter((r) => r.status === "done").length, failed: mine.filter((r) => r.status === "failed").length, skipped: mine.filter((r) => r.status === "skipped").length, void: mine.filter((r) => r.status === "void").length,
       scored: scored.length, mean: scored.length ? Math.round((scored.reduce((n, r) => n + r.score!, 0) / scored.length) * 1000) / 1000 : null,
       misses: mine.reduce((n, r) => n + json<unknown[]>(r.misses, []).length, 0), frozen: mine.filter((r) => json<unknown[]>(r.frozen_used, []).length).length,
+      live: cost.reduce((n, x) => n + (x.live?.length ?? 0), 0),
       ms: cost.reduce((n, x) => n + (x.ms ?? 0), 0), peak: Math.max(0, ...cost.map((x) => x.peak ?? 0)),
     };
   });
@@ -501,7 +611,7 @@ const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%
 export function summaryLine(s: EvalSummary) {
   return [
     `${s.cases} 题${s.drifted ? `（${s.drifted} 题已经漂了，没计分）` : ""}`,
-    ...s.configs.map((c) => `${c.key} ${c.label}：${c.scored ? `要点达成 ${pct(c.mean)}（${c.scored} 题）` : "没有可打分的题"}${c.failed ? `，${c.failed} 题没跑完` : ""}${c.misses ? `，${c.misses} 次查询当时没有数据` : ""}`),
+    ...s.configs.map((c) => `${c.key} ${c.label}：${c.scored ? `要点达成 ${pct(c.mean)}（${c.scored} 题）` : "没有可打分的题"}${c.resolutionCases ? `，查到率 ${pct(c.resolutionRate)}${c.meanResolvedAt !== null ? `（平均第 ${c.meanResolvedAt} 轮）` : ""}` : ""}${c.failed ? `，${c.failed} 题没跑完` : ""}${c.misses ? `，${c.misses} 次查询当时没有数据` : ""}${c.live ? `，${c.live} 次实时查询` : ""}`),
     ...s.pairs.map((p) => `${p.a} 对 ${p.b}：${p.aWins} 胜 ${p.ties} 平 ${p.bWins} 负`),
   ].join("；");
 }
@@ -511,9 +621,11 @@ const toItem = (app: App, r: EvalRow): EvalListItem => {
   const configs = json<EvalConfig[]>(r.configs, []);
   const ids = json<string[]>(r.case_ids, []);
   const live = r.status === "running" || r.status === "queued";
+  const summary = live ? summarize(app, r.id, configs) : json<EvalSummary | null>(r.summary, null);
+  if (summary?.configs) summary.configs = summary.configs.map((c) => ({ ...resolutionSummary([]), ...c, live: c.live ?? 0 }));
   return {
     id: r.id, title: r.title, set: r.set_spec, status: r.status, createdAt: r.created_at, finishedAt: r.finished_at, runId: r.task_run_id, cases: ids.length, configs: configs.map((c) => ({ key: c.key, label: c.label })),
-    judge: json(r.judge, {}), summary: live ? summarize(app, r.id, configs) : json<EvalSummary | null>(r.summary, null),
+    judge: json(r.judge, {}), summary,
     progress: one<{ n: number }>(app.db, "select count(distinct case_id) n from eval_results where eval_run_id = ?", r.id)!.n,
   };
 };
@@ -522,7 +634,7 @@ export function listEvals(app: App, opts: { userId?: string; limit?: number } = 
   return all<EvalRow>(app.db, "select * from eval_runs where user_id = ? order by created_at desc limit ?", opts.userId ?? OWNER, Math.min(opts.limit ?? 50, 200)).map((r) => toItem(app, r));
 }
 
-export type ResultView = { config: string; status: string; health: string; healthNote: string; answer: string; score: number | null; points: (PointVerdict & { text: string })[]; misses: { t: string; name: string; args: string }[]; frozenUsed: string[]; runId: string | null; ms: number; peak: number; calls: number; error: string | null };
+export type ResultView = { config: string; status: string; health: string; healthNote: string; answer: string; score: number | null; turns: number; resolvedAt: number | null; resolutionChecked: boolean; points: (PointVerdict & { text: string })[]; misses: { t: string; name: string; args: string }[]; live: (Omit<TapeLiveCall, "args"> & { args: string })[]; frozenUsed: string[]; runId: string | null; ms: number; peak: number; calls: number; error: string | null };
 export type CaseRow = { caseId: string; title: string; question: string; reference: boolean; addedBy: string; deleted: boolean; results: Record<string, ResultView>; pairs: { a: string; b: string; verdict: string; agree: boolean; reason: string }[] };
 
 /** One evaluation with every case's results under each configuration. */
@@ -533,17 +645,17 @@ export function getEval(app: App, id: string, userId = OWNER) {
   const results = all<ResultRow>(app.db, "select * from eval_results where eval_run_id = ?", id);
   const pairs = all<PairRow>(app.db, "select * from eval_pairs where eval_run_id = ?", id);
   const ids = json<string[]>(r.case_ids, []);
-  const cases = new Map(all<{ id: string; title: string; question: string; reference: string; rubric: string; original: string; added_by: string; status: string }>(app.db, "select id, title, question, reference, rubric, original, added_by, status from eval_cases where id in (select value from json_each(?))", JSON.stringify(ids)).map((c) => [c.id, c]));
+  const cases = new Map(all<{ id: string; title: string; question: string; reference: string; rubric: string; original: string; turns: string; added_by: string; status: string }>(app.db, "select id, title, question, reference, rubric, original, turns, added_by, status from eval_cases where id in (select value from json_each(?))", JSON.stringify(ids)).map((c) => [c.id, c]));
   const rows: CaseRow[] = ids.map((caseId) => {
     const c = cases.get(caseId);
-    const rubric = c ? scoringPoints({ rubric: json<RubricPoint[]>(c.rubric, []), reference: c.reference, original: json(c.original, { answer: "" }) } as EvalCase) : [];
+    const rubric = c ? scoringPoints({ rubric: json<RubricPoint[]>(c.rubric, []), reference: c.reference, original: json(c.original, { answer: "" }), turns: json(c.turns, []) }) : [];
     const mine: Record<string, ResultView> = {};
     for (const x of results.filter((x) => x.case_id === caseId)) {
-      const cost = json<{ ms?: number; peak?: number; calls?: number }>(x.cost, {});
+      const cost = json<{ ms?: number; peak?: number; calls?: number; live?: ResultView["live"] }>(x.cost, {});
       mine[x.config] = {
-        config: x.config, status: x.status, health: x.health, healthNote: x.health_note, answer: x.answer, score: x.score,
+        config: x.config, status: x.status, health: x.health, healthNote: x.health_note, answer: x.answer, score: x.score, turns: x.turns, resolvedAt: x.resolved_at, resolutionChecked: !!x.resolution_checked,
         points: json<PointVerdict[]>(x.points, []).map((p) => ({ ...p, text: rubric.find((q) => q.id === p.id)?.text ?? "" })),
-        misses: json(x.misses, []), frozenUsed: json(x.frozen_used, []), runId: x.run_id, ms: cost.ms ?? 0, peak: cost.peak ?? 0, calls: cost.calls ?? 0, error: x.error,
+        misses: json(x.misses, []), live: cost.live ?? [], frozenUsed: json(x.frozen_used, []), runId: x.run_id, ms: cost.ms ?? 0, peak: cost.peak ?? 0, calls: cost.calls ?? 0, error: x.error,
       };
     }
     return { caseId, title: c?.title ?? caseId, question: c?.question ?? "", reference: !!c && (!!c.reference.trim() || json<unknown[]>(c.rubric, []).length > 0), addedBy: c?.added_by ?? "owner", deleted: !c || c.status === "deleted", results: mine, pairs: pairs.filter((p) => p.case_id === caseId).map((p) => ({ a: p.a, b: p.b, verdict: p.verdict, agree: !!p.agree, reason: p.reason })) };
@@ -551,7 +663,8 @@ export function getEval(app: App, id: string, userId = OWNER) {
   return { ...toItem(app, r), configDetails: configs.map(({ role, skills, ...c }) => ({ ...c, ...(role ? { role: { rev: role.rev, source: role.source, custom: !role.rev && !role.source } } : {}), ...(skills ? { skills: skills.map(({ text: _t, ...s }) => s) } : {}) })), rows };
 }
 
-export type CompareRow = { caseId: string; title: string; better: "a" | "b" | "tie" | null; by: "pair" | "score" | null; reason: string; a: { status: string; score: number | null; misses: number } | null; b: { status: string; score: number | null; misses: number } | null; points: { id: number; text: string; a: string; b: string; aReason: string; bReason: string }[] };
+type CompareResult = Pick<ResultView, "status" | "score" | "turns" | "resolvedAt" | "resolutionChecked"> & { misses: number; live: number };
+export type CompareRow = { caseId: string; title: string; better: "a" | "b" | "tie" | null; by: "pair" | "score" | null; reason: string; a: CompareResult | null; b: CompareResult | null; points: { id: number; text: string; a: string; b: string; aReason: string; bReason: string }[] };
 
 /**
  * Two configurations of one evaluation, case by case: who answered better (the blind comparison when
@@ -578,11 +691,12 @@ export function compareConfigs(app: App, id: string, a: string, b: string, userI
       const q = rb?.points.find((x) => x.id === p.id);
       return q && q.verdict !== p.verdict ? [{ id: p.id, text: p.text, a: p.verdict, b: q.verdict, aReason: p.reason, bReason: q.reason }] : [];
     });
-    const brief = (r?: ResultView) => (r ? { status: r.status, score: r.score, misses: r.misses.length } : null);
+    const brief = (r?: ResultView) => (r ? { status: r.status, score: r.score, misses: r.misses.length, live: r.live.length, turns: r.turns, resolvedAt: r.resolvedAt, resolutionChecked: r.resolutionChecked } : null);
     return { caseId: row.caseId, title: row.title, better, by, reason: pair?.reason ?? "", a: brief(ra), b: brief(rb), points };
   });
   const count = (x: CompareRow["better"]) => rows.filter((r) => r.better === x).length;
-  return { id, a: e.configs.find((c) => c.key === a)!, b: e.configs.find((c) => c.key === b)!, tally: { a: count("a"), b: count("b"), tie: count("tie"), none: count(null) }, rows };
+  const config = (key: string) => ({ ...e.configs.find((c) => c.key === key)!, ...resolutionSummary(e.rows.flatMap((r) => r.results[key] ? [r.results[key]] : [])) });
+  return { id, a: config(a), b: config(b), tally: { a: count("a"), b: count("b"), tie: count("tie"), none: count(null) }, rows };
 }
 
 /** For the page and `omem eval`: who judges, and what the assistant collected last night. */

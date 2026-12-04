@@ -10,9 +10,10 @@ import { actorScope, resolveRunProfile } from "./runner.ts";
 import { resolveModelOption } from "./models.ts";
 import { backendAvailable } from "./availability.ts";
 import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
 import { allProfiles, saveConfig, type Config } from "../core/config.ts";
 import { findSpace, listSpaces, relatedIds } from "../core/spaces.ts";
-import { truncate } from "../core/util.ts";
+import { truncate, webBase, webLink } from "../core/util.ts";
 import { upsertItem } from "../items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../learn/cards.ts";
 import { accessibleSpaces, nameForOthers, OWNER, userName } from "../core/users.ts";
@@ -74,7 +75,7 @@ const commands: Record<string, Command> = {
         ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),
         "",
         "**快捷**",
-        ...["remember", "todo", "search", "review", "跟进", "runs", "whoami", "login", "演示", "演示结束"].map(line),
+        ...["remember", "todo", "search", "review", "复盘", "跟进", "runs", "whoami", "login", "演示", "演示结束"].map(line),
         "",
         "其他文字照常交给助理。",
       ].join("\n"),
@@ -160,6 +161,7 @@ const commands: Record<string, Command> = {
     run: ({ app, thread, args }) => {
       const target = findThread(app, args.trim());
       if (!target) return `找不到会话 ${args}。用 /sessions 查看。`;
+      if (target.settings.conversationReview) return "复盘会话只能在网页里继续。";
       if (target.id === thread.id) return "已经在这个会话里了。";
       releaseThreadSession(thread.id);
       if (thread.key) reattachThread(app, target.id, thread.channel, thread.key);
@@ -173,6 +175,7 @@ const commands: Record<string, Command> = {
       const id = args.trim().replace(/^-/, "");
       const target = findThread(app, id);
       if (!target) return `找不到会话 ${id}。`;
+      if (target.settings.conversationReview && !args.trim().startsWith("-")) return "不能把私人复盘会话作为其他会话的背景。";
       const links = new Set(thread.settings.links ?? []);
       args.trim().startsWith("-") ? links.delete(target.id) : links.add(target.id);
       updateThread(app, thread.id, { settings: { links: [...links] } });
@@ -209,6 +212,7 @@ const commands: Record<string, Command> = {
     run: ({ app, thread, args, inb }) => {
       const id = args.trim();
       if (!id) return `当前空间：${thread.spaceId}\n可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
+      if (thread.settings.conversationReview) return "复盘对话保存在个人空间；写知识时可明确指定领域空间。";
       if (!findSpace(app, id)) return `没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
       const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
       if (allowed && !allowed.includes(id)) return `你不能访问空间 ${id}。`;
@@ -477,6 +481,31 @@ const commands: Record<string, Command> = {
         return `已结束复习，本次复习了 ${done} 张。`;
       }
       return nextCard(app, thread, inb.userId ?? OWNER, arg || undefined, 0);
+    },
+  },
+  复盘: {
+    usage: "/复盘",
+    help: "在网页另开一段对话复盘最近问答；在飞书回复某条回答发此指令，可选中那一轮",
+    run: async ({ app, thread, args, inb }) => {
+      const lark = inb.channel === "lark" || inb.channel?.startsWith("lark:");
+      if (inb.userId !== OWNER || inb.asker || inb.speaker || inb.fromAsk || inb.meta) return "只有本人可以复盘对话。";
+      if (args) return "用法：/复盘。要选某一轮，请回复那条助手回答。";
+      if (lark && !webBase(app)) return "请先在设置 → 渠道填写 omem 的网页地址，再发 /复盘。";
+      const { startConversationReview } = await import("./conversation-review.ts");
+      let conversationId = thread.id;
+      let runId: string | undefined;
+      const quote = inb.quote?.messageId;
+      if (lark && quote) {
+        const sent = one<{ run_id: string }>(app.db, "select run_id from lark_sent where message_id = ? and chat_id = ? and purpose = 'answer' and run_id is not null", quote, inb.chatId ?? "");
+        runId = sent?.run_id ?? one<{ run_id: string }>(app.db, `select m.run_id from messages m join conversations c on c.id = m.conversation_id
+          where m.role = 'assistant' and m.run_id is not null and (c.external_id = ? or substr(c.external_id, 1, length(?) + 1) = ? || '#')
+            and json_extract(m.meta,'$.larkMessageId') = ? limit 1`, inb.chatId ?? "", inb.chatId ?? "", inb.chatId ?? "", quote)?.run_id;
+        const origin = runId && one<{ id: string }>(app.db, "select json_extract(input,'$.conversationId') id from runs where id = ? and kind = 'ask'", runId)?.id;
+        if (!origin) return "没找到这条回答的问答记录。请回复要复盘的助手回答，或到运行页打开复盘。";
+        conversationId = origin;
+      }
+      const review = startConversationReview(app, OWNER, conversationId, { runId });
+      return `已新建私人复盘对话。[在网页继续](${webLink(app, `#/ask/${review.id}`)})`;
     },
   },
   watch: {

@@ -124,7 +124,7 @@ const runLine = (r: EvalItem) => {
   const s = r.summary;
   if (!s) return RUN_STATUS[r.status] ?? r.status;
   if (s.error && !s.configs.some((c) => c.scored)) return s.error;
-  return [...s.configs.map((c) => `${c.key} ${c.scored ? pct(c.mean) : "没有打分"}`), ...s.pairs.map((p) => `${p.a} 对 ${p.b}：${p.aWins} 胜 ${p.ties} 平 ${p.bWins} 负`), s.drifted ? `${s.drifted} 题${HEALTH.drifted}` : ""].filter(Boolean).join(" · ");
+  return [...s.configs.map((c) => `${c.key} ${c.scored ? pct(c.mean) : "没有打分"}${c.resolutionCases ? `，查到 ${pct(c.resolutionRate)}` : ""}${c.live ? `，实时查询 ${c.live} 次` : ""}`), ...s.pairs.map((p) => `${p.a} 对 ${p.b}：${p.aWins} 胜 ${p.ties} 平 ${p.bWins} 负`), s.drifted ? `${s.drifted} 题${HEALTH.drifted}` : ""].filter(Boolean).join(" · ");
 };
 </script>
 
@@ -180,6 +180,7 @@ const runLine = (r: EvalItem) => {
             <span class="meta muted small">
               <span>{{ origin(c) }}</span>
               <span>提问于 {{ relTime(c.asOf) }}</span>
+              <span v-if="(c.turnCount ?? 1) > 1" class="badge" title="整段会话收成的题：重答时一轮轮接着问">{{ c.turnCount }} 轮</span>
               <span v-for="t in c.tags" :key="t" class="badge">{{ t }}</span>
               <span v-if="c.reference || c.rubric.length" class="badge ok">有参考答案</span>
               <span v-else class="badge">没有参考答案</span>

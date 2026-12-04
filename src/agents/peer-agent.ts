@@ -38,7 +38,7 @@ export const PEER_DENY = new Set([
   "browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay",
   "browser_login_state", "browser_login_propose", "browser_login_switch",
   "link_site", "ask_user", "wait_answer", "withdraw_ask", "suggest_next", "say", "wake", "cancel_wake",
-  "switch_run_ai", "generate_wiki", "digest_sources",
+  "switch_run_ai", "generate_wiki", "digest_sources", "collect_eval_case",
   "continue_code_run", "stop_code_run", "resplit_change_points", "retry_code_progress",
   "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci",
   "connect_repository", "save_agent", "read_change", "revise_proposal", "save_skill", "organize_skills", "save_rule", "save_situation", "start_situation", "update_situation", "propose_situation", "ignore_notification_rule",

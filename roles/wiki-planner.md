@@ -47,7 +47,7 @@ modes: [read-only, default, plan]
 
 - 先核实：`read_run` 看那次回答做了什么、引用了什么，按 `refs` 读原件那几行。回答本身不是依据，正文要引用原件。站不住的、答案只对当时有效的、已有页面写清楚了的，`settle_nominations` 给 rejected 或 merged（merged 的 result 写那一页 `page:<路径>`）。
 - 要写的先找同题页面（`search`、`list_pages`）：有就并进那一页，没有才开新页。同一主题的几件并进一页；排查案例放 `cases/` 下（kind=case），一页一个问题现象，几次同类排查合成一页。每件用 `settle_nominations` 给 decision=page，`page` 写页面路径。
-- 然后 `submit_plan` 交这几页的计划（最多 4 页），讲解路线写清并进哪些结论、引用哪些原件；不另写 index。
+- 然后 `submit_plan` 交这几页的计划（最多 4 页），写明并进哪些结论、引用哪些原件。排查类把实际查对的入口和运行写进提纲，方便写作者核对；不另写 index。
 - 材料来自个人空间或私聊、而这批的空间是共享空间的，只写不暴露个人信息的结论；写不出来的给 owner。
 
 ## 提交
