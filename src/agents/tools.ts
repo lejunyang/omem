@@ -2556,12 +2556,12 @@ def({
 def({
   name: "settle_leads",
   description:
-    "交口径线索的结论（只给核查线索的角色用）：不提名的线索一条交一项。outcome：covered（已有条目写清了，note 写是哪份 src:<id>）/ not_definition（不是在定义数据对象，比如查日志、查某一单）/ unclear（查了还判断不了，note 写卡在哪）。要提名的用 nominate_distill，leads 写它来自哪几条。",
+    "交线索的结论（只给核查口径线索、核查工作文件的角色用）：不提名的线索一条交一项。outcome：covered（已有的写清了，note 写是哪份）/ not_definition（口径线索不是在定义数据对象，比如查日志、查某一单）/ nothing（工作文件没有要改或要留的，比如一次性的过程记录）/ unclear（查了还判断不了，note 写卡在哪）。要提名的用 nominate_distill，leads 写它来自哪几条。",
   write: true,
   schema: z.object({
     leads: z.array(z.object({
       id: z.string().max(40),
-      outcome: z.enum(["covered", "not_definition", "unclear"]),
+      outcome: z.enum(["covered", "not_definition", "nothing", "unclear"]),
       note: z.string().trim().max(300),
     })).min(1).max(30),
   }),

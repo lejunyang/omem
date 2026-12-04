@@ -130,7 +130,7 @@ export function nominatorOf(app: App, runId: string, o: { task?: string; item?: 
     throw new HttpError(403, `事项 ${o.item} 不在这次收尾的事项里`);
   }
   if (!me) throw new HttpError(404, `没有运行 ${runId}`);
-  return me.kind === "distill-scout" ? "scout" : "run";
+  return me.kind === "distill-scout" || me.kind === "file-scout" ? "scout" : "run";
 }
 
 /** Nominations one run may make: an everyday run mentions a few things it ran into; the lead check one per object. */
@@ -220,7 +220,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if ((input.origin === "run" || input.origin === "scout") && !self) throw new HttpError(400, "提名要在一次运行里做");
   const leads = [...new Set(input.leads ?? [])];
   if (leads.length && input.origin !== "scout") throw new HttpError(400, "leads 只在核查线索的运行里填");
-  for (const l of leads) if (!one(app.db, "select 1 from distill_leads where id = ? and run_id = ? and outcome is null", l, input.runId ?? "")) throw new HttpError(404, `线索 ${l} 不在这次核查里，或已经有结论`);
+  for (const l of leads) if (!one(app.db, "select 1 from distill_leads where id = ? and run_id = ? and (outcome is null or outcome = 'nominated')", l, input.runId ?? "")) throw new HttpError(404, `线索 ${l} 不在这次核查里，或已经交了别的结论`);
   if (input.origin === "scout" && !leads.length) throw new HttpError(400, "核查线索时 leads 写这条提名来自哪几条线索");
   const runs = task ? runsOf(app, task.id) : review?.review.runIds.slice(-20) ?? [];
   const explicit = [...new Set((input.refs ?? []).map((r) => r.trim()).filter(Boolean))];
@@ -299,7 +299,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
     id, input.kind, truncate(conclusion, 240), truncate(input.why?.trim() ?? "", 300), space, origin, task?.id ?? null, item?.id ?? null, input.findingId ?? null, input.queryId ?? null,
     truncate(topic, 60), object, corrected ? 1 : 0, wrong ? truncate(wrong, 240) : null, JSON.stringify(allRefs), JSON.stringify(existing), status, note,
     input.origin, input.by ?? null, input.runId ?? null, target?.ref ?? null, detail, at, at);
-  if (leads.length) run(app.db, "update distill_leads set outcome = 'nominated', nomination = ?, settled_at = ? where id in (select value from json_each(?))", id, at, JSON.stringify(leads));
+  if (leads.length) run(app.db, "update distill_leads set outcome = 'nominated', nomination = coalesce(nomination, ?), settled_at = ? where id in (select value from json_each(?))", id, at, JSON.stringify(leads));
   return { id, status, note };
 }
 
@@ -394,16 +394,28 @@ export async function backlogEstimate(app: App) {
 
 // ---------------------------------------------------------------- leads the lead check looks into
 
-/** Leads one check takes, and checks a day. */
-export const SCOUT_BATCH = 12;
-export const SCOUT_RUNS_PER_DAY = 16;
+/**
+ * The two checks: data leads (lookups and definitions found) and the work files already there. Each takes
+ * so many leads of one space a run, so many runs a day, and runs side by side up to `parallel` while its
+ * AI has room.
+ */
+type Scout = { kind: "distill-scout" | "file-scout"; role: RoleName; leads: string[]; batch: number; perDay: number; parallel: number; title: (n: number) => string };
+export const SCOUTS: Scout[] = [
+  { kind: "distill-scout", role: "distill-scout", leads: ["query", "finding"], batch: 20, perDay: 60, parallel: 3, title: (n) => `核查口径线索（${n} 条）` },
+  { kind: "file-scout", role: "file-scout", leads: ["file"], batch: 8, perDay: 60, parallel: 3, title: (n) => `核查工作文件（${n} 份）` },
+];
+export const SCOUT_BATCH = SCOUTS[0].batch;
 const CUTOVER_KEY = "distill_leads_since";
+const FILES_KEY = "distill_file_leads_at";
+/** A run that failed this often (the AI broke off, not the check saying nothing) gives its leads up. */
+const MAX_FAILURES = 5;
 
 /**
- * Leads nobody with the context has looked into, queued for the lead check rather than nominated as they
- * are: definitions 整理 found in documents (always), and data lookups the sweep recorded before
- * nominations carried a draft (the sweep nominates what it found itself since). The first time, waiting
- * nominations the host had made of them one each go back to leads.
+ * Leads nobody with the context has looked into, queued for the checks rather than nominated as they
+ * are: definitions 整理 found in documents (always), data lookups the sweep recorded before nominations
+ * carried a draft (the sweep nominates what it found itself since), and, once, every work file there was
+ * then (what is written after is written by a run that knows what it is). The first time, waiting
+ * nominations the host had made of lookups one each go back to leads.
  */
 export function queueLeads(app: App) {
   let cutover = kv(app, CUTOVER_KEY);
@@ -417,55 +429,73 @@ export function queueLeads(app: App) {
   const from = backlogStarted(app, "lookups") ? "" : distillSince(app);
   const at = now();
   let n = 0;
+  const add = (kind: string, ref: string, space: string, object: string) =>
+    Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)", newId("dl"), kind, ref, space, truncate(object, 120), at).changes);
   for (const q of all<{ id: string; space_id: string | null; sources: string; question: string }>(app.db,
     `select q.id, q.space_id, q.sources, q.question from data_queries q where q.at >= ? and q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)
        and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
-    n += Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)",
-      newId("dl"), "query", q.id, q.space_id ?? "personal", truncate(json<string[]>(q.sources, [])[0] ?? q.question, 120), at).changes);
+    n += add("query", q.id, q.space_id ?? "personal", json<string[]>(q.sources, [])[0] ?? q.question);
   }
   for (const f of all<{ id: string; space_id: string; topic: string | null }>(app.db,
     `select f.id, s.space_id, f.topic from source_findings f join sources s on s.id = f.source_id where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
        and not exists(select 1 from distill_nominations d where d.finding_id = f.id) and not exists(select 1 from distill_leads l where l.kind = 'finding' and l.ref_id = f.id)`, from)) {
-    n += Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)",
-      newId("dl"), "finding", f.id, f.space_id, truncate(f.topic ?? "", 120), at).changes);
+    n += add("finding", f.id, f.space_id, f.topic ?? "");
+  }
+  if (!kv(app, FILES_KEY)) {
+    tx(app.db, () => {
+      run(app.db, "insert or ignore into kv(key, value) values(?, ?)", FILES_KEY, at);
+      for (const f of all<{ id: string; space_id: string; uri: string }>(app.db, "select id, space_id, uri from sources where kind = 'work' and deleted_at is null")) n += add("file", f.id, f.space_id, f.uri.replace(/^work\//, ""));
+    });
   }
   return n;
 }
 
-/** A check that ended (or is gone) with leads it said nothing about: they wait once more, then are dropped. */
+/**
+ * A check that ended (or is gone) with leads it said nothing about: they wait once more, then are
+ * dropped. A check that failed does not count against its leads, up to a point: the AI may break off
+ * (some do, often), and the next run takes them again.
+ */
 export function settleScouts(app: App) {
-  const stale = all<{ id: string; tries: number }>(app.db, `select id, tries from distill_leads where outcome is null and run_id is not null
-    and not exists(select 1 from runs r where r.id = run_id and r.status in ('queued','running'))`);
+  const stale = all<{ id: string; tries: number; failures: number; status: string | null }>(app.db, `select l.id, l.tries, l.failures, r.status from distill_leads l left join runs r on r.id = l.run_id
+    where l.outcome is null and l.run_id is not null and coalesce(r.status, '') not in ('queued','running')`);
   for (const l of stale) {
-    const tries = l.tries + 1;
-    run(app.db, "update distill_leads set run_id = null, tries = ?, outcome = ?, note = ?, settled_at = ? where id = ?", tries, tries >= MAX_TRIES ? "skipped" : null,
-      tries >= MAX_TRIES ? "核查两次都没有结论" : "", tries >= MAX_TRIES ? now() : null, l.id);
+    const failed = l.status === "failed" || l.status === "cancelled";
+    const tries = l.tries + (failed ? 0 : 1);
+    const failures = l.failures + (failed ? 1 : 0);
+    const out = tries >= MAX_TRIES ? "核查两次都没有结论" : failures >= MAX_FAILURES ? `核查运行失败了 ${failures} 次` : null;
+    run(app.db, "update distill_leads set run_id = null, tries = ?, failures = ?, outcome = ?, note = ?, settled_at = ? where id = ?", tries, failures, out ? "skipped" : null, out ?? "", out ? now() : null, l.id);
   }
 }
 
-/** The next check: the space whose leads waited longest, its leads by object so one object's leads go together. */
+/** The next checks: for each, the space whose leads waited longest, its leads in order so related ones go together. */
 export async function scheduleScout(app: App, at = Date.now()): Promise<Run[]> {
   settleScouts(app);
-  if (one(app.db, "select 1 from runs where kind = 'distill-scout' and status in ('queued','running') limit 1")) return [];
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill-scout' and created_at >= ?", new Date(at - DAY).toISOString())?.n ?? 0) >= SCOUT_RUNS_PER_DAY) return [];
-  const first = one<{ space_id: string }>(app.db, "select space_id from distill_leads indexed by distill_leads_open where outcome is null and run_id is null order by created_at limit 1");
-  if (!first) return [];
-  if (await roleBlocked(app, "distill-scout")) return [];
-  const ids = all<{ id: string }>(app.db, "select id from distill_leads where outcome is null and run_id is null and space_id = ? order by object, created_at limit ?", first.space_id, SCOUT_BATCH).map((r) => r.id);
-  const r = createRun(app, { kind: "distill-scout", spaceId: first.space_id, userId: OWNER, title: `核查口径线索（${ids.length} 条）`, input: { leads: ids } });
-  run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
-  return [r];
+  const made: Run[] = [];
+  for (const s of SCOUTS) {
+    const kinds = JSON.stringify(s.leads);
+    const busy = one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and status in ('queued','running')", s.kind)?.n ?? 0;
+    let today = one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and created_at >= ?", s.kind, new Date(at - DAY).toISOString())?.n ?? 0;
+    for (let i = busy; i < s.parallel && today < s.perDay; i++, today++) {
+      const first = one<{ space_id: string }>(app.db, "select space_id from distill_leads indexed by distill_leads_open where outcome is null and run_id is null and kind in (select value from json_each(?)) order by created_at limit 1", kinds);
+      if (!first || await roleBlocked(app, s.role)) break;
+      const ids = all<{ id: string }>(app.db, "select id from distill_leads where outcome is null and run_id is null and space_id = ? and kind in (select value from json_each(?)) order by object, created_at limit ?", first.space_id, kinds, s.batch).map((r) => r.id);
+      const r = createRun(app, { kind: s.kind, spaceId: first.space_id, userId: OWNER, title: s.title(ids.length), input: { leads: ids } });
+      run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
+      made.push(r);
+    }
+  }
+  return made;
 }
 
-export type LeadSettlement = { id: string; outcome: "covered" | "not_definition" | "unclear"; note: string };
-export const LEAD_OUTCOMES: Record<string, string> = { nominated: "已提名", covered: "已有条目写清了", not_definition: "不是口径", unclear: "查不清", skipped: "两次没有结论" };
+export type LeadSettlement = { id: string; outcome: "covered" | "not_definition" | "nothing" | "unclear"; note: string };
+export const LEAD_OUTCOMES: Record<string, string> = { nominated: "已提名", covered: "已有的写清了", not_definition: "不是口径", nothing: "没有要改或要留的", unclear: "查不清", skipped: "没有结论" };
 
 /** The lead check's word on leads it does not nominate (`settle_leads`). */
 export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
   const out: string[] = [];
   for (const s of items) {
     const note = s.note.trim();
-    if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份条目写了、为什么不是口径、卡在哪）`); continue; }
+    if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份写了、为什么不是口径或没什么要留、卡在哪）`); continue; }
     const done = run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
     out.push(`${s.id}：${Number(done.changes) ? LEAD_OUTCOMES[s.outcome] : "不在这次核查里，或已经有结论"}`);
   }
@@ -485,6 +515,12 @@ function leadText(app: App, l: { id: string; kind: string; ref_id: string }) {
       q.definition ? `  当时用的口径：${q.definition}` : "", `  查了：${json<string[]>(q.sources, []).join("、") || "（没记）"}`, q.result ? `  结果：${truncate(q.result, 200)}` : "",
       `  那次回答：run:${q.run_id}${q.task_id ? `（件 ${q.task_id}）` : ""}`].filter(Boolean).join("\n");
   }
+  if (l.kind === "file") {
+    const w = one<{ uri: string; title: string | null; n: number; updated_at: string; process: number | null; attention: string | null }>(app.db,
+      "select uri, title, length(text) n, updated_at, json_extract(meta, '$.process') process, attention from sources where id = ?", l.ref_id);
+    if (!w) return `- ${l.id} 工作文件 src:${l.ref_id}（已不在）`;
+    return `- ${l.id} 工作文件 src:${l.ref_id} ${w.uri.replace(/^work\//, "")}${w.title ? `「${truncate(w.title, 40)}」` : ""}（${w.n} 字，最后写入 ${localStamp(w.updated_at, tz, { short: true })}${w.process ? "，过程记录" : ""}）`;
+  }
   const f = one<{ source_id: string; summary: string; topic: string | null; refs: string; created_at: string; title: string | null }>(app.db,
     "select f.source_id, f.summary, f.topic, f.refs, f.created_at, s.title from source_findings f left join sources s on s.id = f.source_id where f.id = ?", l.ref_id);
   if (!f) return `- ${l.id} 整理结果 ${l.ref_id}（已不在）`;
@@ -492,23 +528,28 @@ function leadText(app: App, l: { id: string; kind: string; ref_id: string }) {
     `  出处：${json<string[]>(f.refs, []).join(" ") || `src:${f.source_id}`}`].join("\n");
 }
 
-function scoutTask(app: App, space: string, leads: { id: string; kind: string; ref_id: string }[]) {
+function scoutTask(app: App, space: string, leads: { id: string; kind: string; ref_id: string }[], kind: string) {
+  if (kind === "file-scout") return [`空间 ${space} 有 ${leads.length} 份以前写的工作文件要核查。按角色说明逐份读、对照现在的材料：过时或缺东西的、里面有该留到别处（口径条目、页面、记忆、技能）却还没留的，用 nominate_distill 带草稿提名（leads 写这份的线索 id，一份可以提几条）；没有要改或要留的、已有的写清了的、查不清的用 settle_leads 交。`,
+    "", definitionContext(app, space), "", "## 工作文件", ...leads.map((l) => leadText(app, l))].join("\n");
   return [`空间 ${space} 有 ${leads.length} 条口径线索要核查：以前回答里查过的数，和整理材料时读到的数据定义。它们还不是提名。按角色说明逐条核查：已有条目写清了的、不是口径的、查不清的用 settle_leads 交；值得写的用 nominate_distill 提名（leads 写它来自哪几条，同一个对象的几条并成一条提名）。`,
     "", definitionContext(app, space), "", "## 线索", ...leads.map((l) => leadText(app, l))].join("\n");
 }
 
-registerHandler("distill-scout", async (ctx: RunContext) => {
+async function scout(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
   const leads = all<{ id: string; kind: string; ref_id: string }>(app.db, "select id, kind, ref_id from distill_leads where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at", JSON.stringify(ids), ctx.run.id);
   if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
   const { runRole } = await import("../agents/runner.ts");
-  const r = await runRole(app, { role: "distill-scout", spaceId: space, spaces: [space], readScope: [space], task: scoutTask(app, space, leads), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const role = SCOUTS.find((s) => s.kind === ctx.run.kind)!.role;
+  const r = await runRole(app, { role, spaceId: space, spaces: [space], readScope: [space], task: scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
   const after = all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
-  return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
-});
+  return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
+}
+registerHandler("distill-scout", scout);
+registerHandler("file-scout", scout);
 
 // ---------------------------------------------------------------- batches
 

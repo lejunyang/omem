@@ -3008,7 +3008,7 @@ export const migrations: readonly string[] = [
    create index distill_nominations_target on distill_nominations(target) where target is not null;
    create table distill_leads (
      id text primary key,
-     kind text not null,                        -- query (data_queries) / finding (source_findings of kind definition)
+     kind text not null,                        -- query (data_queries) / finding (source_findings of kind definition) / file (a work file)
      ref_id text not null,
      space_id text not null,
      object text not null default '',
@@ -3022,6 +3022,8 @@ export const migrations: readonly string[] = [
    );
    create unique index distill_leads_ref on distill_leads(kind, ref_id);
    create index distill_leads_open on distill_leads(space_id, created_at) where outcome is null;`,
+  // A check run that failed (the AI broke off) does not count as having said nothing about its leads.
+  `alter table distill_leads add column failures integer not null default 0;`,
 ];
 
 export type Db = DatabaseSync;

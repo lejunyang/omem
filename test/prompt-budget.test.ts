@@ -50,7 +50,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-12-03：整理时一起判断归属（classify_source、list_spaces，共同说明“判断材料归哪个空间”和角色的“归属待判断的原件”）之后，
   // 这里按全部工具量；一批里没有待判断的原件时这两个工具不给，两节不出现（下面单独量）。
   // 同日：画像一节改成照抄任务里的 subject、works_on 带事项、同一方面修订不并排、记错过的别再犯之后再量。
-"ingest": ["ingest", 13108, 12964, 5849, 5796],
+  // 实测 2026-12-05：去掉 forget、加 nominate_distill 和“发现缺的或过时的就提名”之后。
+"ingest": ["ingest", 13445, 13301, 5849, 5796],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
   // 实测 2026-12-03：判断标准移进共同说明（和整理共用一段），角色只写交到这里的是哪几种之后。
@@ -113,6 +114,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "outcome-reviewer": ["outcome-review", 7241, 6851, 4709, 4656],
   // 实测 2026-12-04：新角色，核查口径线索。
 "distill-scout": ["distill-scout", 5247, 4857, 2715, 2662],
+  // 实测 2026-12-05：新角色，核查以前写的工作文件。
+"file-scout": ["file-scout", 5652, 5262, 2717, 2664],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。
   // 实测 2026-12-02：answered 的 text 怎么写（短、不带内部编号、不替本人做主）之后。
@@ -167,7 +170,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
       revokeToolToken(prep.token);
       expect(prep.system).not.toContain("判断材料归哪个空间");
-      checkBudget(prep, 11544 + (transport === "doubao-cli" ? 39 : 0), "ingest");
+      checkBudget(prep, 11847 + (transport === "doubao-cli" ? 39 : 0), "ingest");
       // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
       const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
       revokeToolToken(judging.token);
