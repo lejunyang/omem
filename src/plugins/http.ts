@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { OWNER, userForToken } from "../core/users.ts";
+import { accessibleSpaces, OWNER, userForToken } from "../core/users.ts";
 import { HttpError, webBase } from "../core/util.ts";
 import { sameOrigin, trustedLocal } from "../server/origin.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
@@ -58,9 +58,12 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   const pluginView = (p: ReturnType<typeof describePlugin>, req: FastifyRequest) => {
     if (who(req) === OWNER) return p;
     const { id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, channels, voice } = p;
+    // 别人也该看得到这个插件会收到什么；授权的空间只留他自己读得到的。
+    const mine = accessibleSpaces(app, who(req));
+    const telemetry = p.telemetry && { ...p.telemetry, grant: { ...p.telemetry.grant, spaces: p.telemetry.grant.spaces.filter(s => !mine || mine.includes(s)) } };
     const { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify } = p.permissions;
     return {
-      id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, voice,
+      id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, voice, telemetry,
       channels: channels.map(({ id, label, running }) => ({ id, label, running })),
       spaces: [], flows: [], rules: [], mcp: [], services: [], streams: [], hooks: [], connectors: [],
       permissions: { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify, services: [], space: null },

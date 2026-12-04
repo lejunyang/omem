@@ -14,6 +14,8 @@ import Icon from "./Icon.vue";
 import MonoLine from "./MonoLine.vue";
 import Skeleton from "./Skeleton.vue";
 import UiCheckbox from "./UiCheckbox.vue";
+import PluginTelemetry from "./PluginTelemetry.vue";
+import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "../lib/telemetry";
 
 /**
  * Settings → 插件 (docs/v2/plugins.md): installing someone else's plugin (an npm package or a GitHub tag),
@@ -63,7 +65,9 @@ type Plugin = {
   installed: { source: string; version: string; installedAt: string } | null;
   /** AI backends it declares (docs/v2/plugins.md 声明式 ACP 后端): the command is code, read before trusting. */
   backends?: { id: string; name: string; command: string; args: string[] }[];
-  permissions: { flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; uses: string[]; services: string[]; space: string | null };
+  /** 插件上报 (docs/v2/plugin-telemetry.md): null when it declares none; only the owner gets it. */
+  telemetry?: PluginTelemetryState | null;
+  permissions: { telemetry?: TelemetryDeclared; flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; uses: string[]; services: string[]; space: string | null };
 };
 
 const route = useRoute();
@@ -112,7 +116,13 @@ function permissionNotes(p: Plugin, detail = false) {
 /** Everything it may do, for the trust dialog. */
 function permissionLines(p: Plugin) {
   const m = p.permissions;
-  return [toolLine(p), m.hostTools.length ? `它的 Agent 还能用：${m.hostTools.join("、")}` : "", ...permissionNotes(p)].filter(Boolean);
+  return [toolLine(p), m.hostTools.length ? `它的 Agent 还能用：${m.hostTools.join("、")}` : "", ...permissionNotes(p), m.telemetry ? declaredLine(m.telemetry) : ""].filter(Boolean);
+}
+/** The grant is the owner's alone (PUT /api/plugins/:id/telemetry); anyone else sees it as it is. */
+// 改上报授权的接口只给本人；有设置管理权的成员也只能看。
+const telemetryReadonly = () => !!state.me && state.me.role !== "owner";
+function setTelemetry(p: Plugin, t: PluginTelemetryState) {
+  p.telemetry = t;
 }
 
 /** What it brings, counted: “页面 · 2 个档案 · 9 个工具”. */
@@ -508,6 +518,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
           <RouterLink v-else-if="n.to" class="btn ghost sm" :to="n.to">{{ n.actText }}</RouterLink>
         </li>
       </ul>
+      <PluginTelemetry v-if="p.telemetry" :plugin="p" :telemetry="p.telemetry" :readonly="telemetryReadonly()" @changed="(t) => setTelemetry(p, t)" />
       <div class="p-sum">
         <span class="p-brings">{{ summary(p) }}</span>
         <button class="lnk small p-more" :aria-expanded="!!open[p.id]" :aria-controls="`plugin-detail-${p.id}`" @click="setOpen(p, !open[p.id])">
