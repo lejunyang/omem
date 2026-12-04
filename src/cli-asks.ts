@@ -8,14 +8,14 @@ type RunBackfillJobs = (make: (app: App) => Run[] | { runId: null; reply: string
 export function asksBackfillCommand(command: Command, open: () => App, runJobs: RunBackfillJobs) {
   command.description("补写问法，计入每日上限；只补没有问法的对象")
     .option("-s, --space <id>", "只补这个空间")
-    .option("--limit <n>", "最多排多少批，每批最多 20 个（仍受每日上限约束）", value => {
+    .option("--limit <n>", "本次最多处理多少个页面或记忆（仍受每日运行上限约束）", value => {
       const n = Number(value);
-      if (!Number.isSafeInteger(n) || n < 1) throw new InvalidArgumentError("批数须为正整数");
+      if (!Number.isSafeInteger(n) || n < 1) throw new InvalidArgumentError("对象数须为正整数");
       return n;
-    }, 1)
-    .option("--dry-run", "按批数和每日剩余额度列候选，不创建运行、不调用模型")
+    }, 20)
+    .option("--dry-run", "按对象总数和每日剩余额度列候选，不创建运行、不调用模型")
     .action(async (opts) => {
-      const options = { spaceId: opts.space, batches: opts.limit };
+      const options = { spaceId: opts.space, limit: opts.limit };
       if (opts.dryRun) {
         const app = open();
         try { console.log(JSON.stringify(planAsksBackfill(app, options).flat(), null, 2)); }

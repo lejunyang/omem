@@ -39,10 +39,10 @@
 | --- | --- |
 | 定时任务 `asks-backfill` | 默认关闭；打开后按配置时区每天 04:20 运行 |
 | 定时任务配置 `batchesPerDay` | 默认 5，范围 1–50；手动和定时补写共用每日批次上限 |
-| `omem wiki asks-backfill [--space <id>] [--limit <n>]` | 最多排 n 批（默认 1），仍受每日剩余额度限制；每批最多 20 个、同批一个空间；等待所有批次完成 |
-| `omem wiki asks-backfill --limit 2 --dry-run` | 按批数及每日剩余额度列候选，不创建运行、不计次数、不写问法 |
+| `omem wiki asks-backfill [--space <id>] [--limit <n>]` | 本次最多处理 n 个页面或记忆（默认 20），按每日剩余额度截断，再分为每批最多 20 个、同批一个空间；等待所有批次完成 |
+| `omem wiki asks-backfill --limit 5 --dry-run` | 按对象总数及每日剩余额度列候选，不创建运行、不计次数、不写问法 |
 
-旧入口 `omem asks backfill` 保留为兼容命令，参数相同。`--limit` 是批数，正整数；`--limit 2` 最多补 40 个对象。
+旧入口 `omem asks backfill` 保留为兼容命令，参数相同。`--limit` 是本次处理的对象总数，须为正整数；`--limit 5` 最多补 5 个，`--limit 25` 在同空间且额度足够时分成 20＋5。按一次 Ctrl+C 取消本次所有未结束批次。
 
 候选为没有问法的页面，以及有效的事实、经验记忆，排除 worktree 空间。页面按最近 30 天没有被打开优先，记忆按最近 30 天没有被回答引用（used=1）优先，同档按更新时间从新到旧。页面入链、记忆仅被带进回答而未引用，都不降低优先级。计数按 UTC 日期包含 30 天前当天，沿用 page_reads 和 memory_recalls，不依赖检索记录功能。
 

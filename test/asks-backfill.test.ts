@@ -22,23 +22,53 @@ describe("question backfill", () => {
     seed(app, 105);
     const before = all(app.db, "select * from kv");
     expect(askCandidates(app)).toHaveLength(20);
-    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2", "--dry-run"], { encoding: "utf8" });
-    expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual(planAsksBackfill(app, { batches: 2 }).flat().map(c => c.target));
+    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "40", "--dry-run"], { encoding: "utf8" });
+    expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual(planAsksBackfill(app, { limit: 40 }).flat().map(c => c.target));
     expect(JSON.parse(preview)).toHaveLength(40);
-    const alias = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--limit", "2", "--dry-run"], { encoding: "utf8" });
+    const alias = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--limit", "40", "--dry-run"], { encoding: "utf8" });
     expect(JSON.parse(alias)).toEqual(JSON.parse(preview));
     expect(all(app.db, "select * from kv")).toEqual(before);
     expect(all(app.db, "select id from runs")).toEqual([]);
-    const jobs = scheduleAsksBackfill(app);
+    const requested = scheduleAsksBackfill(app, { limit: 40 });
+    expect(requested.flatMap(j => j.input.targets as string[])).toEqual(JSON.parse(preview).map((c: { target: string }) => c.target));
+    const jobs = [...requested, ...scheduleAsksBackfill(app)];
     expect(jobs).toHaveLength(5);
     expect(jobs.every(j => (j.input.targets as string[]).length === 20)).toBe(true);
     expect(new Set(jobs.flatMap(j => j.input.targets as string[])).size).toBe(100);
-    expect(scheduleAsksBackfill(app, { batches: 1 })).toEqual([]);
-    expect(planAsksBackfill(app, { batches: 2 })).toEqual([]);
+    expect(scheduleAsksBackfill(app, { limit: 20 })).toEqual([]);
+    expect(planAsksBackfill(app, { limit: 40 })).toEqual([]);
     // A different local day resets the count, including time zones ahead of UTC.
     app.config.timezone = "Asia/Tokyo";
     const next = new Date(zoneMidnight(zonedParts(Date.now(), app.config.timezone).date, app.config.timezone).getTime() + 86400000).toISOString();
-    expect(scheduleAsksBackfill(app, { at: next, batches: 1 })[0].input.targets).toHaveLength(5);
+    expect(scheduleAsksBackfill(app, { at: next, limit: 20 })[0].input.targets).toHaveLength(5);
+    app.db.close();
+  });
+
+  it.each([{ limit: 5, sizes: [5] }, { limit: 25, sizes: [20, 5] }])("limits all selected objects to $limit and previews the same targets", ({ limit, sizes }) => {
+    const app = testApp();
+    ensureDefaultSchedules(app);
+    seed(app, 45);
+    const before = all(app.db, "select * from kv");
+    const preview = planAsksBackfill(app, { limit });
+    expect(preview.map(batch => batch.length)).toEqual(sizes);
+    expect(all(app.db, "select * from kv")).toEqual(before);
+    expect(all(app.db, "select id from runs")).toEqual([]);
+    const jobs = scheduleAsksBackfill(app, { limit });
+    expect(jobs.map(j => j.input.targets)).toEqual(preview.map(batch => batch.map(c => c.target)));
+    app.db.close();
+  });
+
+  it("truncates the requested total to the remaining daily run capacity", () => {
+    const app = testApp();
+    ensureDefaultSchedules(app);
+    seed(app, 105);
+    expect(scheduleAsksBackfill(app, { limit: 80 })).toHaveLength(4);
+    const preview = planAsksBackfill(app, { limit: 25 });
+    expect(preview.map(batch => batch.length)).toEqual([20]);
+    const jobs = scheduleAsksBackfill(app, { limit: 25 });
+    expect(jobs.map(j => j.input.targets)).toEqual(preview.map(batch => batch.map(c => c.target)));
+    expect(planAsksBackfill(app, { limit: 5 })).toEqual([]);
+    expect(scheduleAsksBackfill(app, { limit: 5 })).toEqual([]);
     app.db.close();
   });
 
@@ -111,7 +141,7 @@ describe("question backfill", () => {
     const [m] = seed(app, 1, "team");
     seed(app, 1);
     for (let i = 0; i < 2; i++) {
-      const jobs = scheduleAsksBackfill(app, { spaceId: "team", batches: 1 });
+      const jobs = scheduleAsksBackfill(app, { spaceId: "team", limit: 20 });
       expect(jobs).toHaveLength(1);
       expect(jobs[0].input.targets).toEqual([`mem:${m.id}`]);
       expect(scheduleAsksBackfill(app, { spaceId: "team" })).toEqual([]);
@@ -129,7 +159,7 @@ describe("question backfill", () => {
   it("runs the reader/writer role in one space and limits add_asks to this batch", async () => {
     const app = testApp();
     const [m] = seed(app, 1);
-    const job = scheduleAsksBackfill(app, { batches: 1 })[0];
+    const job = scheduleAsksBackfill(app, { limit: 20 })[0];
     const [outside] = seed(app, 1);
     const ctx = { app, runId: job.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["add_asks"]), actor: "agent" as const, userId: "owner" };
     vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
