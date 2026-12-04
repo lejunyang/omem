@@ -4519,6 +4519,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 在支持 bubblewrap 网络隔离的 Linux 上运行 `test/desktop-executor.test.ts`。用假显示、假 aad 和假浏览器验证跨调用存活、Agent 无法连接后台、运行令牌回调、远程登记与查看，以及关闭桌面后的拒绝。
 
+PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行器用的是安装目录里的 aad：`test/tool-file.test.ts`；真实环境里成员运行 `aad probe --compact` 返回能力探测结果，不再报 “osdk-shim: no backend provides `aad`”。
+
 成员 A 借用成员 B 的 AI 账号时，假 aad 能读写 A 的资料标记，只收到 A 的浏览器请求规则。执行器看不到 B 的标记，运行结束后 B 的资料保持原样。
 
 ## 整理结果与画像（2026-12-02）

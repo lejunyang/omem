@@ -5,7 +5,7 @@
 
 | 能力 | 状态 | 入口 |
 | --- | --- | --- |
-| 工具参数的报错：参数名写错且认得出本意时拒绝并给出正确名字（`from_line` → `from`、`conversation_id` → `conversation`、`id` → 唯一的 `…_id`），认不出的照常执行、结果后面说明忽略了哪个；zod 自带的英文报错改成中文并写明上限；调用不存在的工具时给出名字相近的那个（`src/agents/tool-args.ts`，`callToolNow`）。`read_item` 没有进行中的流程时 `flow` 只列适用流程的 id 和名字；`lark_read` 带 `--help` / `-h` 时原样返回 lark-cli 的帮助文本；命令执行器的“沙箱命令执行结束”事件带标准输出的前 200 字节（`stdoutHead`） | 已实现（2026-12-04），`test/tool-args.test.ts` | `src/agents/tool-args.ts`、`tools.ts`、`src/channels/lark-cli-tools.ts`、`src/agents/command-executor.ts` |
+| 工具参数的报错：参数名写错且认得出本意时拒绝并给出正确名字（`from_line` → `from`、`conversation_id` → `conversation`、`id` → 唯一的 `…_id`），认不出的照常执行、结果后面说明忽略了哪个；zod 自带的英文报错改成中文并写明上限；调用不存在的工具时给出名字相近的那个（`src/agents/tool-args.ts`，`callToolNow`）。`read_item` 没有进行中的流程时 `flow` 只列适用流程的 id 和名字；`read_item` 的时间线只给最近 40 条（`earlierEvents` 给出更早的条数和 `events_before` 续读的起点），流程日志只给最近 15 条（`test/read-item-timeline.test.ts`）；`lark_read` 带 `--help` / `-h` 时原样返回 lark-cli 的帮助文本；命令执行器的“沙箱命令执行结束”事件带标准输出的前 200 字节（`stdoutHead`） | 已实现（2026-12-04），`test/tool-args.test.ts` | `src/agents/tool-args.ts`、`tools.ts`、`src/channels/lark-cli-tools.ts`、`src/agents/command-executor.ts` |
 | 关掉 Agent 自带的记忆：目录条目的 `ownMemoryOff`（启动参数放子命令前、环境变量垫在档案的 env 下面），ACP（`openAcpOnce`、`withAcpConnection`）和命令行兜底（`codexArgs`、`runCli`）都用；TraeX `-c features.memories=false`，Claude Code `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`；Codex 默认关，不设 | 已实现（2026-12-04），`test/catalog.test.ts`、`test/cli-args.test.ts`；真实 traex 0.218 对比：开着时会话开头带 `memories/MEMORY.md` 的说明，关掉后没有 | `src/agents/catalog.ts`、`acp.ts`、`cli.ts` |
 | 本机登录沙箱的身份 HOME 层和资料视图 | 已实现。缓存随身份层保留；允许清空指定层，网页在 设置 → 安全 → 运行的沙箱 的“主目录的改动”列出各层大小、可清空。跨设备拉取的仓库副本单独登记空间归属。资料按空间、运行及原件授权只读开放，能力不足时记录回退原因。HOME 挂不了层（下面有别的挂载点、受限身份）时，只读的工作目录单独挂一层用完即丢的，自带沙箱的后端才能照常跑命令（2026-12-02）。 | `agents/sandbox-home.ts`、`agents/sandbox-data.ts`、`scripts/sandbox-view.py` |
 | 运行里沙箱和权限问题的通知（`src/agents/run-trouble.ts`） | 已实现（2026-12-02）。写运行事件时检查失败的工具调用和状态：`bwrap:` 报错、只读文件系统、`EROFS`、沙箱起不来或资料视图不可用；这一轮由 omem 套了沙箱（runner 登记，令牌撤销时移除）归“omem 沙箱”，否则归“后端自己的沙箱”。凭据命令的失败没命中插件的 outcomes、输出却像拒绝（HTTP/status/errno 401、403，permission denied 等）时归“插件没认出没权限”。报错去掉 id、哈希、数字和家目录后作签名；同一签名一轮只算一次，第一次等 1 分钟、之后至少隔 10 分钟，经 `notifyRecurring` 24 小时内合成一张卡；后端沙箱的用 `later`。不扫表，没有设置项。 | 通知 |
@@ -640,4 +640,4 @@
 
 ## 沙箱桌面执行器
 
-沙箱内的 aad 与托管浏览器经独立桌面执行器运行，远程查看沿用运行的身份授权。
+沙箱内的 aad 与托管浏览器经独立桌面执行器运行，远程查看沿用运行的身份授权。执行器运行的程序不取 osdk 的 shim（`isOsdkShim`）：沙箱里看不到 osdk 的状态，shim 只会报 “no backend provides”；aad 用 `toolFile` 找到安装目录里的程序（2026-12-04，`test/tool-file.test.ts`）。

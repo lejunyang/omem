@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
-import { toolCommand } from "../core/tools.ts";
+import { isOsdkShim, toolFile } from "../core/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../core/util.ts";
@@ -49,9 +49,10 @@ const standardLoginEnv: ReadonlyMap<string, readonly string[]> = new Map([
 function program(name: string, writable: string[]) {
   if (basename(name) !== name || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(name)) throw new Error("需要命令名");
   if (name === "aad") {
-    const selected = toolCommand("aad")?.[0];
+    const selected = toolFile("aad");
     if (!selected) throw new Error("宿主没有安装 aad");
-    if (isAbsolute(selected)) { const file = realpathSync(selected); return { real: file, path: file }; }
+    const file = realpathSync(selected);
+    return { real: file, path: file };
   }
   if (name === "lark-cli") {
     const file = realpathSync(larkCliInstallation().binary);
@@ -60,7 +61,9 @@ function program(name: string, writable: string[]) {
   for (const dir of (process.env.PATH ?? "").split(":").filter(isAbsolute)) {
     if (writable.some(path => under(canonical(dir), path)) || dir.endsWith("/guarded")) continue;
     const file = join(dir, name);
-    try { accessSync(file, constants.X_OK); return { real: realpathSync(file), path: join(canonical(dir), name) }; } catch { /* next install */ }
+    try { accessSync(file, constants.X_OK); } catch { continue; }
+    // The executor does not see osdk's state, so its shim cannot pick a program there.
+    if (!isOsdkShim(file)) return { real: realpathSync(file), path: join(canonical(dir), name) };
   }
   throw new Error("宿主没有安装命令 " + name);
 }

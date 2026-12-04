@@ -3652,14 +3652,25 @@ def({
  */
 function flowForAgent(v: ReturnType<typeof import("../flows/engine.ts").flowView>) {
   if (!v.flow) return v.suits.length ? { running: null, suits: v.suits.map((d) => ({ id: d.id, name: d.name })), more: "没有进行中的流程；某个流程的阶段和说明用 list_flows(item) 看" } : null;
-  const { suits: _, ...running } = v;
-  return running;
+  const { suits: _, log, ...running } = v;
+  // The log comes newest first; a long-running flow's whole log was most of a read_item.
+  return { ...running, log: log.slice(0, FLOW_LOG_SHOWN), ...(log.length > FLOW_LOG_SHOWN ? { earlierLog: log.length - FLOW_LOG_SHOWN } : {}) };
+}
+const FLOW_LOG_SHOWN = 15;
+const EVENTS_SHOWN = 40;
+
+/** The newest events of an item's timeline (before `before`, an event id, when paging back), and how many are older. */
+function itemTimeline(app: App, id: string, before?: number) {
+  const events = itemEvents(app, id).filter((e) => !before || e.id < before);
+  const shown = events.slice(-EVENTS_SHOWN);
+  return { events: shown, ...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
 }
 
 def({
   name: "read_item",
-  description: "读取一件事项的全貌：完整字段、当前来源、全部时间线、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
-  schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id") }),
+  description: "读取一件事项的全貌：完整字段、当前来源、时间线（最近 40 条，更早的用 events_before 往前翻）、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
+  schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
+    events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
   handler: async (ctx, a) => {
     const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
     const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
@@ -3678,7 +3689,7 @@ def({
     const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
     // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
     const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("./owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../flows/engine.ts")).flowView(ctx.app, item.id)) : null, events: itemEvents(ctx.app, item.id), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+    return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
   },
 });
 def({
