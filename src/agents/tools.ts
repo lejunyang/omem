@@ -2633,6 +2633,8 @@ def({
   schema: z.object({
     page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
     title: z.string(),
+    asks: z.array(z.string()).optional().describe("读者会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
+    replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
     summary: z.string().describe("一两句话：用户读完能得到什么"),
     kind: z.string().min(1).optional().describe("可用 index、guide、concept、howto、reference、topic、person、project、log、case 或本空间已注册的插件类型。case：一个解决过的问题（现象、判断、原因、解法、适用条件），放在 cases/ 下"),
     body: z.string().describe("正文 Markdown，不要再写一级标题"),
@@ -2687,11 +2689,11 @@ def({
     const questions = (a.questions ?? []).map((q) => (typeof q === "string" ? { question: q } : q)).filter((q) => q.question.trim());
     const notes = checked.notes.length ? `\n${checked.notes.map((n) => `- ${n}`).join("\n")}` : "";
     if (draft) {
-      wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, body, reason: a.reason, questions });
+      wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
       setRunOutput(ctx.app, ctx.runId!, { writeNotes: checked.notes });
       return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照原件和代码核对，有问题会交回给你改，通过后发布。${notes}`;
     }
-    const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind }, body }, { actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
+    const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
     appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
     if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: new Date().toISOString() } });
     // What the writer was not sure of: kept as the page's open questions (wiki/questions.ts), not in the page.
@@ -2784,12 +2786,35 @@ def({
 });
 
 def({
+  name: "add_asks",
+  description: "给已有页面或记忆追加读者会问的话，只改问法，不改正文。每条 4–80 字，页面最多 8 条、记忆最多 5 条，自动去重修剪。记忆不生成新版本、不重新复核。",
+  write: true,
+  schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional() }),
+  handler: async (ctx, a) => {
+    if (a.target.startsWith("mem:")) {
+      const old = getMemory(ctx.app, a.target.slice(4));
+      writeSpace(ctx, old.spaceId);
+      const { addMemoryAsks } = await import("../memory/store.ts");
+      const m = addMemoryAsks(ctx.app, old.id, a.asks);
+      return JSON.stringify({ target: a.target, asks: m.asks });
+    }
+    const page = /^page:([^/]+)\/(.+)$/.exec(a.target);
+    if (!page) throw new HttpError(400, "target 应为 page:<space>/<slug> 或 mem:<id>");
+    const spaceId = wikiSpace(ctx, page[1]);
+    const { addPageAsks } = await import("../wiki/store.ts");
+    const p = addPageAsks(ctx.app, spaceId, page[2], a.asks, a.reason);
+    return JSON.stringify({ target: `page:${p.id}`, asks: p.meta.asks });
+  },
+});
+
+def({
   name: "remember",
   description:
     "保存一条新记忆：一句可复用的结论（事实、约定、偏好、做法、人物信息、决定），写清主语、对象、时间和数字。不记事件经过、材料摘要、你这次做了什么，也不记“无法确认/不能证明”式的不确定内容（那是事项）。写入前会自动检查：太长、免责式、无来源、与已有记忆重复的会被拒绝并说明原因。已有同主题记忆要更正时用 supersede。",
   write: true,
   schema: z.object({
     content: z.string(),
+    asks: z.array(z.string()).optional().describe("读者会怎样问这条记忆；每条 4–80 字，最多 5 条，自动修剪；经验和知识建议 0–3 条"),
     kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]),
     subject: z.string().optional().describe("主题/对象，如“项目A 预算”“张三”"),
     source_refs: refs,
@@ -2851,6 +2876,7 @@ def({
       createdBy: ctx.actor,
       ...provenance(ctx),
       tags: a.tags,
+      asks: a.asks,
       folder,
       agent: agentForMemory,
       // Preferences belong to the person who stated them; facts are shared knowledge of the space.
@@ -2873,6 +2899,7 @@ def({
   schema: z.object({
     memory_id: z.string(),
     content: z.string(),
+    asks: z.array(z.string()).optional().describe("不填沿用旧版本问法；填了则替换，[] 清空；最多 5 条，每条 4–80 字"),
     reason: z.string().optional(),
     source_refs: refs,
     valid_from: z.string().optional(),
@@ -2889,7 +2916,7 @@ def({
       logRejection(ctx.app, old.spaceId, { tool: "supersede", kind: old.kind, content: a.content }, problems, provenance(ctx));
       throw new HttpError(422, formatProblems(problems));
     }
-    const m = supersede(ctx.app, a.memory_id, { content: a.content, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
+    const m = supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
     if (folder !== undefined && folder !== m.folder) moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
     return `已更正：${a.memory_id} → ${m.id}`;
   },
@@ -7717,6 +7744,7 @@ def({
           slug: z.string(),
           title: z.string(),
           kind: z.string().min(1).describe("和 write_page 的 kind 相同；目录说明页用 index，解决过的问题用 case"),
+          asks: z.array(z.string()).optional().describe("这页的 3–6 条读者问法，交给写作者核对后写入"),
           question: z.string().describe("这页要回答的用户问题"),
           outline: z.string().describe("计划的讲解路线：用哪个真实例子、按什么顺序讲"),
           entry_points: z.array(z.string()).describe("调查入口：文件路径、符号或文档"),

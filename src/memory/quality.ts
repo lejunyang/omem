@@ -15,6 +15,8 @@ import { getMemory, type Memory, type MemoryKind } from "./store.ts";
  *    (turn uncertainty into an item, cite the source, supersede the duplicate),
  *    so the model corrects itself in the same run. Every rejection is logged
  *    with the model that produced it.
+ *    Retrieval questions are optional metadata: store.ts silently normalizes them
+ *    with cleanAsks; missing, repeated or oversized questions never reject the content.
  * 2. Review (`memory-review` runs, roles/memory-reviewer.md): a batch of new
  *    agent memories is read by a reviewer — configurable to a different backend
  *    or model than the writer, so one model's habits are not graded by itself —
