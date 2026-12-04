@@ -1,3 +1,4 @@
+import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
@@ -30,48 +31,49 @@ registerScheduleKind("work-state", (app) => {
 });
 registerScheduleKind("dream", (app) => createRun(app, { kind: "dream", spaceId: "personal", title: "整理记忆与页面" }));
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
-registerScheduleKind("repo-sync", (app) => void import("./sources/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`)));
+registerScheduleKind("repo-sync", (app) => void import("./sources/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
 registerScheduleKind("memory-review", (app) => scheduleMemoryReview(app));
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
-registerScheduleKind("wiki-resolve", (app) => void import("./wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`)));
-registerScheduleKind("digest", (app) => void import("./agents/digest.ts").then((m) => m.tickDigestJobs(app)));
+registerScheduleKind("wiki-resolve", (app) => void import("./wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
+registerScheduleKind("digest", (app) => import("./agents/digest.ts").then((m) => m.tickDigestJobs(app)));
 registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
-  void sweepItems(app).catch((e) => console.warn("[omem] 事项收尾失败：", e.message));
+  void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
-  void import("./agents/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => console.warn("[omem] 编码收尾失败：", e.message));
+  void import("./agents/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
 // What omem itself learned and changed since the last morning (insights/learning-digest.ts).
-registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`)));
-registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => console.warn("[omem] 事项清点失败：", e.message)));
+registerScheduleKind("learning-digest", (app) => void import("./insights/learning-digest.ts").then((m) => m.learningDigestDue(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`); }));
+registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
-  void import("./agents/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
+  const reviews = import("./agents/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
-  void import("./agents/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`));
+  void import("./agents/proposals.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
+  return reviews;
 });
 // Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
-registerScheduleKind("replay", (app) => void import("./agents/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`)));
+registerScheduleKind("replay", (app) => void import("./agents/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
 // The evaluation set's nightly collection (evals/cases.ts): no model, the questions the owner corrected or reacted badly to.
-registerScheduleKind("eval-collect", (app) => void import("./evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => console.warn(`[omem] 评测集收题失败：${(e as Error).message}`)));
+registerScheduleKind("eval-collect", (app) => void import("./evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 评测集收题失败：${(e as Error).message}`); }));
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
-registerScheduleKind("outcome-review", (app) => void import("./agents/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`)));
-registerScheduleKind("rule", (app, s) => void import("./rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
+registerScheduleKind("outcome-review", (app) => void import("./agents/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
+registerScheduleKind("rule", (app, s) => import("./rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
 registerScheduleKind("learn", (app) => learningTick(app));
 registerScheduleKind("activity", (app) => {
-  import("./sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => console.warn("[omem] 记录代码活动失败：", e.message));
+  import("./sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });
 registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: "personal", title: "简报" }));
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
-registerScheduleKind("weekly-report", (app) => void import("./agents/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => console.warn(`[omem] 周报排队失败：${(e as Error).message}`)));
+registerScheduleKind("weekly-report", (app) => void import("./agents/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
 registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate", spaceId: "personal", title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } }));
 // Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
-registerScheduleKind("lark-readers", (app) => void import("./auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message)));
+registerScheduleKind("lark-readers", (app) => void import("./auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
 registerScheduleKind("lark-poll", (app) => {
-  import("./channels/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => console.warn("[omem] 飞书消息采集失败：", e.message));
+  import("./channels/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
   // Then the people who connected their own Feishu (src/auth/connections.ts), and connections nobody used lately kept alive.
-  import("./channels/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => console.warn("[omem] 成员的飞书采集失败：", e.message));
-  import("./auth/connections.ts").then((m) => m.renewConnections(app)).catch((e) => console.warn("[omem] 续期飞书连接失败：", e.message));
+  import("./channels/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 成员的飞书采集失败：", e.message); });
+  import("./auth/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
 });
 
 // Other servers' spaces this one mirrors (core/federation.ts).
@@ -121,6 +123,7 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = App.open(home);
+  installIncidentHandlers(app);
   useProcessZone(app.config.timezone);
   ensurePersonalSpace(app);
   ensureDefaultSchedules(app);

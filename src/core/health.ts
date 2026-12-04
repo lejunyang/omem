@@ -1,3 +1,6 @@
+import { recordIncident } from "./incidents.ts";
+import { emitTelemetry } from "../plugins/telemetry.ts";
+import { cleanupIncidents } from "./incidents.ts";
 import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "./app.ts";
@@ -392,6 +395,8 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
         if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== dayKey(app, Date.now())) {
           const n = notify(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
           open[v.kind] = { id: n.id, since: n.at, good: 0, last: v.body };
+          recordIncident(app, { area: "host", code: `health-${v.kind}`, severity: "warn", message: v.body, fingerprint: v.kind });
+          if (!cur) emitTelemetry(app, "health.alert.opened", () => ({ fields: { metrics: { kind: v.kind }, meta: { title: v.title, message: v.body } } }));
         } else {
           cur.good = 0;
           // The hourly judgement words the newer state; the minute checks only keep it open.
@@ -402,6 +407,7 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
         }
       } else if (cur && ++cur.good >= goodFor) {
         notify(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
+        emitTelemetry(app, "health.alert.closed", () => ({ fields: { metrics: { kind: v.kind, durationMs: Date.now() - Date.parse(cur.since) }, meta: { title: v.title } } }));
         delete open[v.kind];
       }
     } catch (e) {
@@ -432,6 +438,8 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
   const flush = (to: number) => {
     const points = collect(app, last, to, peak);
     addPoints(app, last, points);
+    emitTelemetry(app, "health.sample", () => ({ fields: { metrics: { from: new Date(last).toISOString(), to: new Date(to).toISOString(),
+      points: points.filter(p => !["omem.health.loop_source", "omem.health.tools"].includes(p.metric)) } } }));
     last = to;
     peak = { mainRss: 0, heap: 0, searchRss: 0 };
   };
@@ -443,6 +451,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       const newHour = hourKey(t) !== hourKey(last);
       if (newHour || t - last >= FLUSH_MS) flush(t);
       if (newHour) {
+        cleanupIncidents(app, t);
         // Hourly points of two weeks ago go; the daily ones stay.
         run(app.db, "delete from metric_points where metric_id like 'omem.health.%' and length(at) > 10 and at < ?", hourKey(t - KEEP_HOURS_DAYS * 86400_000));
         applyVerdicts(app, judgeHours(app, t), GOOD_HOURS);
@@ -453,6 +462,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
     } catch (e) {
       // The numbers themselves cannot be had: after a few minutes of that, the owner hears of it.
       failures++;
+      recordIncident(app, { area: "host", code: "health-collect", severity: "error", message: (e as Error).message });
       console.warn(`[omem] 记录服务状态失败：${(e as Error).message}`);
       if (failures === 5) applyVerdicts(app, [{ kind: "collect", bad: true, title: "omem 记不下自己的服务状态", body: `最近 5 分钟每次记录服务状态都失败（${(e as Error).message.slice(0, 200)}），卡顿和慢检索暂时看不到。` }], 1);
       return;

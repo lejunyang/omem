@@ -294,6 +294,13 @@ new AgentSideConnection(
         return { stopReason: "end_turn" };
       }
       // FAKE_QUOTA=1: Codex with the plan's quota spent (the message as text, then "Internal error" with codexErrorInfo).
+      if (process.env.FAKE_MODE === "telemetry") {
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "THOUGHT_MARKER" } } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "tele-tool", title: "read_file ARGUMENT_MARKER", kind: "read", status: "in_progress", rawInput: { path: "ARGUMENT_MARKER" } } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "tele-tool", status: "completed", rawOutput: "OUTPUT_MARKER" } });
+        await say("TEXT_MARKER");
+        return { stopReason: "end_turn" };
+      }
       // FAKE_MODE=cancelled: ends the turn as cancelled by itself, as an agent does when a restart signals it.
       if (process.env.FAKE_MODE === "cancelled") {
         await say("改了一半");
@@ -927,6 +934,27 @@ ${JSON.stringify({ tools, error: res.isError ? res.content : null })}`);
           await client.callTool({ name: "submit_review", arguments: { verdict: asks ? "changes_requested" : "approved", summary: `${check}评审${prompt.includes("## 所属事项") ? "（读了事项材料）" : ""}${rereview && prompt.includes("增量 diff") ? "（看了增量）" : ""}`, findings, change_points: changePoints, ...(prior ? { prior } : {}) } });
           await say(`结论：${asks ? "需要修改" : "通过"}
 ${JSON.stringify({ check, tools })}`);
+        } finally { await client.close(); }
+        return { stopReason: "end_turn" as const };
+      }
+      // 标签页方案走真实 ACP + MCP，故意先交未知编号来检验宿主打回。
+      if (process.env.FAKE_MODE === "tab-plan") {
+        if (prompt.includes("[slow]")) {
+          await say("标签页测试运行开始");
+          await new Promise(r => setTimeout(r, 30000));
+          return { stopReason: "end_turn" as const };
+        }
+        const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+        const client = new Client({ name: "fake-tabs", version: "1" });
+        await client.connect(new StdioClientTransport({ command: server.command, args: server.args,
+          env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+        try {
+          const names = (await client.listTools()).tools.map(t => t.name);
+          const bad = { groups: [], stash: [], close: [{ tabId: 99999, reason: "测试未知编号" }] };
+          const first = await client.callTool({ name: "submit_tab_plan", arguments: bad });
+          await say(JSON.stringify({ names, first: first.content, prompt }));
+          const plan = prompt.includes("两次都错") ? bad : { groups: [{ title: "项目 A", tabIds: [1, 2] }], close: [], stash: [] };
+          await client.callTool({ name: "submit_tab_plan", arguments: plan });
         } finally { await client.close(); }
         return { stopReason: "end_turn" as const };
       }

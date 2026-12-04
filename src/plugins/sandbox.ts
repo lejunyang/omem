@@ -1,3 +1,4 @@
+import type { TelemetryContext, TelemetrySubscription } from "../../packages/plugin-sdk/telemetry.ts";
 import { fork, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,6 +29,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const runner = () => ["sandbox-runner.js", "sandbox-runner.ts"].map((f) => join(here, f)).find((f) => existsSync(f))!;
 
 type Declared = {
+  telemetry: Omit<TelemetrySubscription, "handle">[];
   gates: Omit<import("./types.ts").StageGate, "review">[];
   runners: (Omit<import("./types.ts").StageRunner, "start" | "check" | "cancel"> & { checks: boolean; cancels: boolean })[];
   signals: Omit<import("./types.ts").FlowSignal, "check">[];
@@ -45,7 +47,7 @@ type Declared = {
   tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
-type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("./types.ts").CallContext; timer: NodeJS.Timeout };
+type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("./types.ts").CallContext; telemetryCtx?: TelemetryContext; timer: NodeJS.Timeout };
 
 export type Sandbox = { tools: Declared["tools"]; platforms: string[]; stop(): void };
 
@@ -60,7 +62,7 @@ export async function startSandbox(
   mkdirSync(data, { recursive: true });
   const child: ChildProcess = fork(runner(), [], {
     // omem's code and packages only, not the whole checkout: a development data directory can sit inside it.
-    execArgv: ["--permission", `--allow-fs-read=${plugin.dir}`, ...["src", "dist", "node_modules", "package.json"].flatMap((x) => { const path = join(opts.packageRoot, x); return [...new Set([path, ...(existsSync(path) ? [realpathSync(path)] : [])])].map((p) => `--allow-fs-read=${p}`); }), `--allow-fs-read=${data}`, `--allow-fs-write=${data}`],
+    execArgv: ["--permission", `--allow-fs-read=${plugin.dir}`, ...["src", "dist", "node_modules", "package.json", "packages/plugin-sdk/telemetry.ts"].flatMap((x) => { const path = join(opts.packageRoot, x); return [...new Set([path, ...(existsSync(path) ? [realpathSync(path)] : [])])].map((p) => `--allow-fs-read=${p}`); }), `--allow-fs-read=${data}`, `--allow-fs-write=${data}`],
     // Nothing of omem's environment (tokens, keys) goes in.
     env: { OMEM_PLUGIN_ID: plugin.id, OMEM_PLUGIN_DIR: plugin.dir, OMEM_PLUGIN_SERVER: plugin.server, OMEM_PLUGIN_DATA: data, OMEM_PLATFORMS: JSON.stringify(platformList()), NODE_ENV: process.env.NODE_ENV ?? "production" },
     cwd: plugin.dir,
@@ -75,18 +77,18 @@ export async function startSandbox(
     call.connections.set(handle, connection);
     return { handle, account: connection.account, scopes: connection.scopes, base: connection.base };
   }
-  const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("./types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection) =>
+  const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("./types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext) =>
     new Promise<any>((ok, fail) => {
       if (dead) return fail(new Error(`插件 ${plugin.id} 的进程已经退出：${dead}`));
       const id = ++seq;
       const callMs = msg.t === "hook.accept" ? HOOK_ACCEPT_IPC_MS :
-        String(msg.t).startsWith("object.") || (msg.t === "hook" || msg.t === "event" || msg.t === "review" || msg.t === "item" || msg.t === "parse" || msg.t === "check") ? 15000 : CALL_MS;
+        String(msg.t).startsWith("object.") || (msg.t === "hook" || msg.t === "event" || msg.t === "telemetry" || msg.t === "review" || msg.t === "item" || msg.t === "parse" || msg.t === "check") ? 15000 : CALL_MS;
       const timer = setTimeout(() => {
         pending.delete(id);
         fail(new Error(`插件 ${plugin.id} 超过 ${callMs / 1000} 秒没有回应`));
       }, callMs);
       const eventCtx = scope instanceof AbortSignal ? undefined : scope;
-      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate"].includes(String(msg.t))
+      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry"].includes(String(msg.t))
         ? (scope instanceof AbortSignal ? scope : scope?.signal) : undefined;
       const cancel = () => {
         clearTimeout(timer);
@@ -98,7 +100,7 @@ export async function startSandbox(
       const call: Pending = {
         ok: value => { signal?.removeEventListener("abort", cancel); ok(value); },
         fail: error => { signal?.removeEventListener("abort", cancel); fail(error); },
-        ctx, eventCtx, timer, connections: new Map(),
+        ctx, eventCtx, telemetryCtx, timer, connections: new Map(),
       };
       pending.set(id, call);
       child.send({ ...msg, id, ...(readerConnection ? { conn: connectionHandle(call, readerConnection) } : {}) });
@@ -106,6 +108,14 @@ export async function startSandbox(
   /** What the process asks back, answered as the call in progress. */
   async function answer(op: string, a: Record<string, any>) {
     const call = pending.get(a.call);
+    const telemetryCtx = call?.telemetryCtx;
+    if (telemetryCtx) {
+      telemetryCtx.signal.throwIfAborted();
+      if (op === "store.get") return telemetryCtx.store.get(a.args[0], a.args[1]);
+      if (op === "store.put") return telemetryCtx.store.put(a.args[0], a.args[1], a.args[2]);
+      if (op === "store.delete") return telemetryCtx.store.delete(a.args[0], a.args[1]);
+      throw new Error("上报回调只有插件存储权限");
+    }
     const eventCtx = call?.eventCtx;
     if (eventCtx) {
       eventCtx.signal.throwIfAborted();
@@ -257,6 +267,9 @@ export async function startSandbox(
         readThread: (ctx, ref) => invoke(ctx, "readThread", ref),
         resolve: def.resolves ? (ctx, ref, note) => invoke(ctx, "resolve", ref, note) : undefined });
     }
+    for (const sub of declared.telemetry ?? []) opts.telemetry({ ...sub,
+      handle: (ctx, events) => ask({ t: "telemetry", name: sub.id, events, settings: ctx.settings }, undefined, ctx.signal, undefined, ctx),
+    });
     for (const sub of declared.subscriptions ?? []) opts.subscribe({
       ...sub,
       handle: (ctx, event) => ask({ t: "event", name: sub.id, event, userId: ctx.userId, spaceId: ctx.spaceId }, undefined, ctx),
