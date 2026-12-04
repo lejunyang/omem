@@ -1,3 +1,5 @@
+import { emitTelemetry } from "../plugins/telemetry.ts";
+import { telemetryRunScope } from "../plugins/telemetry-context.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "./app.ts";
@@ -18,7 +20,9 @@ export const INCIDENT_LIMIT = 20_000;
 /** Logging must never replace the failure the caller is handling. */
 export function recordIncident(app: App, input: IncidentInput): Incident | undefined {
   try {
-    return withinTx(app.db, () => {
+    const scope = input.runId ? telemetryRunScope(app, input.runId) : {};
+    input = { ...scope, ...input };
+    const incident = withinTx(app.db, () => {
       const at = new Date().toISOString();
       const fingerprint = input.fingerprint ?? createHash("sha256").update(troubleSignature(input.message)).digest("hex");
       const previous = one<{ id: string; count: number; first_at: string }>(app.db,
@@ -36,6 +40,10 @@ export function recordIncident(app: App, input: IncidentInput): Incident | undef
       }
       return incident;
     });
+    emitTelemetry(app, `error.${input.area}`, () => ({ ...scope, spaceId: input.spaceId, userId: input.userId,
+      fields: { metrics: { area: input.area, code: input.code, severity: input.severity, count: incident.count, firstAt: incident.firstAt, lastAt: incident.lastAt },
+        meta: { message: input.message, fingerprint: createHash("sha256").update(incident.fingerprint).digest("hex") } } }));
+    return incident;
   } catch (error) { console.error("[omem] 记录错误失败", error); }
 }
 
