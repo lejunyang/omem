@@ -782,10 +782,13 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ### 接口和工具
 
-- `POST /api/browser/tabs/plan`：`{ snapshot, instruction?, browser? }` → `{ runId }`；`GET /api/browser/tabs/plan/:runId` → `{ status: "running" | "done" | "failed", plan?, problems?, error? }`。只有本人（扩展用的是本人的令牌）。清单存成这次运行的材料，不另存原件。
-- 角色 `tab-organizer`：只读，工具只有交结果的 `submit_tab_plan`（放 `ROLE_TOOLS`）和读工作项标题用的只读工具；用便宜的那一组 AI。
-- 通道新能力 `bridge-v1:tabs`，两种任务：`tabs-overview`（交回清单）、`tabs-propose`（把方案放进侧边栏，等本人处理，最多等 2 分钟，超时回 `decision: "pending"`，方案留在侧边栏）。
-- 工具（分组 `browser`）：`browser_tabs_overview`、`browser_tabs_propose`。扩展没声明这个能力或本人没打开“允许助手查看全部标签页”时，返回原因，不派任务。
+- `POST /api/browser/tabs/plan`：`{ snapshot, instruction?, browser? }` → `{ runId }`；`GET /api/browser/tabs/plan/:runId` → `{ status: "running" | "done" | "failed", plan?, problems?, error? }`。只有本人（扩展用的是本人的令牌），请求体上限 4 MB。清单和附话存成这次运行（`runs.kind = tab-plan`）的材料，不另存原件；每次请求写审计 `browser.tabs.plan`，只记数量和有没有附话。
+- 同一时间只出一份方案：运行都排在本人的 `tab-plan:<本人>` 这条队列里，新请求先取消还没完的旧运行，旧 `runId` 读到的是 `failed`。
+- 角色 `tab-organizer`：运行入口用 `investigationTools: ["submit_tab_plan"]` 限定为只读，只给交结果工具（放 `ROLE_TOOLS`），禁用浏览器资料目录和桌面工具。额外 MCP 始终不挂载，包括本人给角色配置的只读 MCP；用前台那一组便宜的 AI（`quickRoleAI`）。工作项标题由宿主放进任务：本人进行中（open / waiting / snoozed，不含观察中）的事项按最近活动取 20 条，只给 id 和标题。
+- 交方案：`submit_tab_plan` 按本次清单用 `tabPlanProblems` 核对，不通过就把问题交回给角色改；第二次还不通过，运行以失败结束，接口返回 `problems`。
+- 通道新能力 `bridge-v1:tabs`，两种任务：`tabs-overview`（交回清单）、`tabs-propose`（把方案放进侧边栏，等本人处理，最多等 2 分钟，超时回 `decision: "pending"`，方案留在侧边栏；宿主这边任务期限 150 秒）。`tabs-overview` 的结果字段上限是 4 MB（300 个标签页的长地址会超过普通任务的 200 KB），其他任务不变。
+- 工具（分组 `browser`）：`browser_tabs_overview`、`browser_tabs_propose`，只给本人在对话里的主助手（和别的浏览器工具一样，后台角色、访客和配对设备都没有）。扩展没声明这个能力或本人没打开“允许助手查看全部标签页”时（扩展回 `{ refused: "not_allowed" }`），返回原因，不派任务。
+- 提议前必须本轮在同一台浏览器上看过清单：`browser_tabs_overview` 每次先作废上一份，读到的清单存在本轮运行里；`browser_tabs_propose` 用它核对方案，对不上就让助手改，不派任务。每次派出提议写审计 `browser.tabs.propose`，只记分组、关掉、收起的数量。
 - 执行结果 `TabApplyResult` 只有数量和跳过的原因，不带地址。
 
 ### 扩展这边
@@ -799,7 +802,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 | 步 | 内容 |
 | --- | --- |
-| 1 | omem：角色、`submit_tab_plan`、两个接口、通道任务和两个工具 |
+| 1 | omem：角色、`submit_tab_plan`、两个接口、通道任务和两个工具（已做，2026-12-05） |
 | 2 | 扩展后台：清单、本地规则、应用、收起和恢复、最近关掉的、自动收起、通道任务、披露项 |
 | 3 | 界面：侧边栏「标签页」页、popup 入口、管理页里的设置；隐私政策页和商店的权限说明 |
 
