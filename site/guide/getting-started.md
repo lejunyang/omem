@@ -22,7 +22,7 @@
 | **其他 20+ 种 Agent** | Cursor、Kimi、goose、Cline、TraeX 等，运行 `omem agents --all` 查看 | 同名 |
 | **原生 CLI 兜底** | `claude`、`codex` 或 `traex` 在 PATH 中（无 ACP 时的后备） | `claude-cli` / `codex-cli` / `traex-cli` |
 
-> **登录提示**：每个 Agent 第一次使用前需要登录一次。Codex、Claude Code、TraeX、Copilot、豆包 CLI 和 Antigravity 都支持直接在 omem 网页的 **设置 → 后端与模型** 里点“登录”（通过链接+验证码或粘贴授权码完成，不用登到服务器终端）；也可以直接在 **设置 → 后端与模型 → API key** 里填 API Key 生成按量计费的后端。
+> **登录提示**：每个 Agent 第一次使用前需要登录一次。Codex、Claude Code、TraeX、Copilot、豆包 CLI 和 Antigravity 都支持直接在 omem 网页的 **设置 → 后端与模型** 里点“登录”（通过链接+验证码或粘贴授权码完成，不用登到服务器终端）。登录后账号提供方如果还要求先验证账号（比如 Google 确认 Antigravity 的使用资格），卡片上会给出那个链接并通知你，打开处理完点“检查”即可；也可以直接在 **设置 → 后端与模型 → API key** 里填 API Key 生成按量计费的后端。
 
 ## 2. 安装 omem
 

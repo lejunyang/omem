@@ -32,6 +32,8 @@ type Backend = {
   checkedAt?: string;
   expiresAt?: string;
   error?: string;
+  /** The last check failed with a link to open first (e.g. verifying the account). */
+  verifyUrl?: string;
   url?: string;
   code?: string;
   /** The login waits for the code the authorization page shows (Claude Code). */
@@ -201,7 +203,7 @@ function reveal(kind: string) {
               <UiSelect v-if="b.methods.length > 1" :model-value="picked[b.id] ?? ''" size="sm" width="180px" :aria-label="`${b.name} 的登录方式`" :options="b.methods.map((m) => ({ value: m.id, label: m.label }))" @change="(v) => (picked[b.id] = v)" />
               <button v-if="canLogin(b)" class="btn sm" :class="{ primary: b.state !== 'logged-in' }" :disabled="!!busy" @click="login(b)">{{ busy === `${b.id}:login` ? "正在启动…" : b.state === "logged-in" ? "重新登录" : "登录" }}</button>
               <button v-if="b.token" class="btn sm" :class="{ primary: !canLogin(b) && b.state !== 'logged-in' }" :disabled="!!busy" @click="pasteToken(b)">粘贴令牌</button>
-              <button v-if="b.state !== 'none'" class="btn ghost sm" :disabled="!!busy" @click="check(b)">{{ busy === `${b.id}:check` ? "检查中…" : "检查" }}</button>
+              <button v-if="b.state !== 'none' || b.verifyUrl" class="btn ghost sm" :disabled="!!busy" @click="check(b)">{{ busy === `${b.id}:check` ? "检查中…" : "检查" }}</button>
               <button v-if="b.state !== 'none'" class="btn ghost sm danger" :disabled="!!busy" @click="logout(b)">退出</button>
             </template>
             <button v-else class="btn ghost sm danger" :disabled="!!busy" @click="logout(b)">取消</button>
@@ -230,7 +232,15 @@ function reveal(kind: string) {
             <button class="btn ghost sm" :disabled="!!busy" @click="readQuota(b)">{{ busy === `${b.id}:quota` ? "读取中…" : "重新读取" }}</button>
           </div>
           <span class="muted small">{{ POLICY[b.policy] }}{{ b.methodLabel && b.state !== "none" && !source(b) ? ` · 用${b.methodLabel}登录` : "" }}{{ b.expiresAt && b.state === "logged-in" ? ` · ${fmtTime(b.expiresAt)} 到期，到期前自动续` : "" }}{{ b.checkedAt ? ` · 上次检查 ${fmtTime(b.checkedAt)}` : "" }}</span>
-          <span v-if="b.error && b.state !== 'logging-in'" class="small warn-text err">{{ b.error }}</span>
+          <div v-if="b.verifyUrl && b.state !== 'logging-in'" class="stack tight login" role="alert">
+            <span class="small"><strong>还要你打开一个链接处理。</strong>登录检查没通过，{{ b.name }} 给了这个链接（常见的是账号提供方要求先验证账号）。用登录时的同一个账号打开，处理完点“检查”。</span>
+            <span v-if="b.error" class="small muted err">它说：{{ b.error }}</span>
+            <span class="row wrap tight-row">
+              <a :href="b.verifyUrl" target="_blank" rel="noopener noreferrer" class="mono small ellipsis link" :title="b.verifyUrl">{{ b.verifyUrl }}</a>
+              <button class="btn ghost sm" @click="copy(b.verifyUrl!)">复制链接</button>
+            </span>
+          </div>
+          <span v-else-if="b.error && b.state !== 'logging-in'" class="small warn-text err">{{ b.error }}</span>
           <div v-if="conflict[b.id]" class="conflict" role="alert">
             <Markdown :source="conflict[b.id]" compact breaks :linkify="false" />
             <button class="btn ghost sm" @click="delete conflict[b.id]">知道了</button>
