@@ -3045,6 +3045,8 @@ export const migrations: readonly string[] = [
    create trigger pages_created_at after insert on pages when new.created_at is null begin
      update pages set created_at = new.updated_at where id = new.id;
    end;`,
+  `create index sources_definitions on sources(space_id, captured_at, id, title)
+     where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%';`,
 ];
 
 export type Db = DatabaseSync;
