@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 检索记录跟随调用者最终可见结果（2026-12-05）
+
+- **记录时机**：从 `src/search/search.ts` 出口移到 `src/agents/tools.ts` 的 `search` 工具最终列表。成员能力过滤和 reader 补检索合并后，一次工具调用只记一行，隐藏的页面和记忆不进入 `search_log` 或 `search_seen`。
+- **空间与排序**：记录实际返回前十条的顺序，空间数取主检索与 reader 补检索范围的并集。底层检索的运行诊断仍照常记录。
+- **验证入口**：`test/search-log-members.test.ts` 覆盖权限过滤、reader 合并、返回条数限制和打开归属；`test/search-log.test.ts` 覆盖假 ACP/MCP 与记录失败隔离。
+
 ## 原件打开记录统一入口（2026-12-05）
 
 - **打开归属**：`src/agents/tools.ts` 的 `read_source` 将普通阅读和借用群身份阅读合并为一次 `recordSearchOpen` 调用；重答、影子运行和借用文档身份仍不记录。

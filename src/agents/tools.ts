@@ -1,4 +1,4 @@
-import { recordSearchOpen } from "../search/search-log.ts";
+import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
 import { checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
@@ -662,9 +662,10 @@ def({
   handler: async (ctx, a) => {
     const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
     const underSpace = a.under ? space(ctx, a.space && a.space !== "*" ? a.space : undefined) : null;
+    let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? spacesFor(ctx, a.space));
     const hits = await viewSearch(ctx, a.query, {
       sourceSpaces: await querySourceSpaces(ctx),
-      spaces: underSpace ? [underSpace] : (onBranch?.spaces ?? spacesFor(ctx, a.space)),
+      spaces: searchedSpaces,
       types: sourceKinds[a.scope ?? "all"],
       limit: a.limit ?? 12,
       sourceKinds: a.source_kind ? [a.source_kind] : undefined,
@@ -676,6 +677,7 @@ def({
     if (reader) {
       const extra = readerSources(ctx.app, reader);
       if (extra.ids.length) {
+        if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
         const more = (await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }))
           .flatMap((h) => {
             const access = h.sourceId ? readerAccess(ctx.app, reader, h.sourceId) : null;
@@ -697,6 +699,7 @@ def({
       }
     }
     const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : "";
+    recordSearch(ctx.app, a.query, searchedSpaces, hits);
     if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
     // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
     const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));

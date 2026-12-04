@@ -45,6 +45,11 @@ describe("search log", () => {
     const without = await search(app, "报销制度", { routes: { vector: false, plugins: false } });
     const withLog = await searchRun.run("turn", () => search(app, "报销制度", { routes: { vector: false, plugins: false } }));
     expect(withLog).toEqual(without);
+    expect(all(app.db, "select * from search_log")).toHaveLength(1);
+    const ctx = { app, runId: "turn", spaceId: "personal", userId: "owner", actor: "agent" as const, spaces: null, tools: null };
+    const returned = await searchRun.run("turn", () => callTool(ctx, "search", { query: "报销制度" }));
+    expect(returned.isError).toBe(false);
+    expect(returned.text).toContain(without[0].sourceId);
     expect(all(app.db, "select * from search_log")).toHaveLength(2);
   });
 
@@ -52,9 +57,10 @@ describe("search log", () => {
     const app = setup();
     for (const kind of ["ingest", "dream", "wiki-write", "outcome-review", "mention", "code", "agent", "replay-arm"]) {
       begin(app, kind, kind);
-      await searchRun.run(kind, () => search(app, "空查询"));
+      await searchRun.run(kind, () => callTool({ app, runId: kind, spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" }));
     }
     await search(app, "空查询");
+    await callTool({ app, runId: null, spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" });
     expect(all(app.db, "select * from search_log")).toEqual([]);
     for (const kind of ["ask", "front", "first-look", "guest", "lark-command"]) expect(isSearchAnswer(kind)).toBe(true);
     expect(isSearchAnswer("agent", { mention: {} })).toBe(true);
@@ -100,7 +106,9 @@ describe("search log", () => {
     const app = setup(); begin(app);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     app.db.exec("create trigger fail_log before insert on search_log begin select raise(fail, 'fixture failure'); end");
-    expect(await searchRun.run("turn", () => search(app, "空查询"))).toEqual([]);
+    const result = await searchRun.run("turn", () => callTool({ app, runId: "turn", spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" }));
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("没有命中");
     expect(warn).toHaveBeenCalled();
     app.db.exec("drop trigger fail_log");
     searchRun.run("turn", () => recordSearch(app, "旧", [], [hit("memory", "m")]));
