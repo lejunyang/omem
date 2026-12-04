@@ -3062,6 +3062,18 @@ export const migrations: readonly string[] = [
      delete from ask_vectors where target_type='memory' and target_id=old.id;
    end;
    insert or replace into kv(key,value) values('asks_fts_cursor','');`,
+  // An owner's UPSERT overrides OR IGNORE inside its triggers. Only insert missing questions.
+  ["pages", "memories"].flatMap(table => ["insert", "update"].map(event => {
+    const type = table === "pages" ? "page" : "memory";
+    return `drop trigger asks_${table}_${event};
+      create trigger asks_${table}_${event} after ${event === "insert" ? "insert" : "update of asks,space_id"} on ${table} begin
+        delete from ask_vectors where target_type='${type}' and target_id=new.id and ask not in (select value from json_each(new.asks));
+        update ask_vectors set space_id=new.space_id where target_type='${type}' and target_id=new.id;
+        insert into ask_vectors(target_type,target_id,space_id,ask)
+          select '${type}',new.id,new.space_id,value from json_each(new.asks) q
+          where not exists (select 1 from ask_vectors v where v.target_type='${type}' and v.target_id=new.id and v.ask=q.value);
+      end;`;
+  })).join("\n"),
 ];
 
 export type Db = DatabaseSync;
