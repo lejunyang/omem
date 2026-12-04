@@ -8,8 +8,8 @@ import UiCheckbox from "./UiCheckbox.vue";
 import UiSelect from "./UiSelect.vue";
 
 /** A plugin's settings (docs/v2/plugins.md): one form for every plugin, built from its manifest. Saves each change. */
-type Field = { key: string; label: string; description: string; type: "select" | "number" | "text" | "boolean" | "source-spaces"; options: (string | { value: string; label: string })[]; min?: number; max?: number; default: string | number | boolean | string[] };
-type Value = string | number | boolean | string[];
+type Field = { secret?: boolean; key: string; label: string; description: string; type: "select" | "number" | "text" | "boolean" | "source-spaces"; options: (string | { value: string; label: string })[]; min?: number; max?: number; default: string | number | boolean | string[] };
+type Value = string | number | boolean | string[] | { set: boolean };
 
 const props = defineProps<{ plugin: string; title: string }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
@@ -30,6 +30,16 @@ async function save(key: string, value: unknown) {
   } catch (e) {
     toast((e as Error).message, "error");
   }
+}
+function saveInput(f: Field, e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (f.secret && !input.value) return;
+  void save(f.key, input.value);
+  if (f.secret) input.value = "";
+}
+function secretSet(key: string) {
+  const value = values.value[key];
+  return typeof value === "object" && !Array.isArray(value) && !!value?.set;
 }
 function close() {
   emit("close");
@@ -72,18 +82,24 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
             <template v-else>
               <span>{{ f.label }}</span>
               <UiSelect v-if="f.type === 'source-spaces'" :model-value="(values[f.key] as string[]) ?? []" multiple width="100%" :aria-label="f.label" placeholder="不选：照原来的范围" :options="options(f)" @change="(v) => save(f.key, v)" />
-              <UiSelect v-else-if="f.type === 'select'" :model-value="String(values[f.key])" width="100%" :aria-label="f.label" :options="options(f)" @change="(v) => save(f.key, v)" />
+              <UiSelect v-else-if="f.type === 'select' && !f.secret" :model-value="String(values[f.key])" width="100%" :aria-label="f.label" :options="options(f)" @change="(v) => save(f.key, v)" />
               <input
                 v-else
                 class="input"
-                :type="f.type === 'number' ? 'number' : 'text'"
+                :type="f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'"
                 :min="f.min"
                 :max="f.max"
-                :value="values[f.key] as string | number"
+                :value="f.secret ? '' : values[f.key] as string | number"
+                :placeholder="f.secret && secretSet(f.key) ? '已填，留空不改' : undefined"
+                :autocomplete="f.secret ? 'new-password' : undefined"
                 :aria-label="f.label"
-                @change="save(f.key, ($event.target as HTMLInputElement).value)"
+                @change="saveInput(f, $event)"
               />
             </template>
+            <div v-if="f.secret && secretSet(f.key)" class="row small">
+              <span class="muted">已填，留空不改</span>
+              <button class="btn ghost sm" @click="save(f.key, '')">清除</button>
+            </div>
             <span v-if="f.description" class="muted small">{{ f.description }}</span>
           </div>
         </div>
