@@ -125,6 +125,20 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(await callTool(ctx, "nominate_distill", { ...nomination, task: "rt-p", refs: [`run:${personal}`] })).toMatchObject({ text: expect.stringContaining("待写") });
   });
 
+  it("各类提名轮流成批：数据口径再多，也不会占满一天的批次", () => {
+    const app = fresh();
+    const exp = [0, 1, 2].map((i) => { task(app, { id: `re${i}` }); return distill.nominate(app, { kind: "experience", conclusion: `退款失败先核对售后单的第 ${i + 1} 种情况`, taskId: `re${i}`, origin: "backfill" }).id; });
+    for (let i = 0; i < 40; i++) { task(app, { id: `rd${i}` }); distill.nominate(app, { kind: "data", conclusion: `退款表第 ${i + 1} 个字段的口径`, object: `refund_field_${i}`, taskId: `rd${i}`, origin: "backfill" }); }
+    run(app.db, "update distill_nominations set created_at = ?", ago(30));
+    // The larger group goes first while neither has been written.
+    expect(distill.nextBatch(app)!.group).toBe("data");
+    const batch = createRun(app, { kind: "distill", spaceId: "shop", title: "沉淀数据口径", input: { ids: [], group: "data" } });
+    run(app.db, "update runs set status = 'done' where id = ?", batch.id);
+    const next = distill.nextBatch(app)!;
+    expect(next.group).toBe("experience");
+    expect(next.ids.sort()).toEqual(exp.sort());
+  });
+
   it("查法单独成批，只写技能，结论记录真实的技能名", async () => {
     const app = fresh();
     const method = [0, 1, 2].map(i => {
