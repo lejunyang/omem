@@ -7,7 +7,7 @@ import "./agents/jobs.ts";
 import { ask, scheduleIngest, scheduleSpaceSync, type PageBrief } from "./agents/jobs.ts";
 import { createMcpServer } from "./agents/mcp-server.ts";
 import { listAgentProfiles } from "./agents/runner.ts";
-import { createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
+import { cancelRun, createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
 import { callTool, contextToolNames, mcpTools, toolSchemas } from "./agents/tools.ts";
 import { toolArgs } from "./agents/tool-cli.ts";
 import { ROLE_TOOLS } from "./agents/tool-help.ts";
@@ -135,9 +135,12 @@ async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; 
       if (e.type === "run-event" && e.runId === runId) printEvent(e.event as never, stream, state);
     });
   let awaiting = runId;
-  process.on("SIGINT", () => {
-    import("./agents/runs.ts").then((m) => m.cancelRun(app, awaiting));
-  });
+  const cancelRequested = () => {
+    for (const id of new Set([runId, awaiting, ...remaining.map(r => r.id)])) {
+      if (["queued", "running"].includes(getRun(app, id).status)) cancelRun(app, id);
+    }
+  };
+  process.on("SIGINT", cancelRequested);
   const r = opts.answer ? await waitForAnswerRun(app, runId, id => { awaiting = id; }) : await waitForRun(app, runId);
   if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);
   if (opts.children) {
@@ -153,6 +156,7 @@ async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; 
     const batch = await waitForRun(app, next.id);
     process.stderr.write(`${batch.status === "done" ? "✓" : "✗"} ${batch.title}${batch.error ? "：" + batch.error : ""}\n`);
   }
+  process.off("SIGINT", cancelRequested);
   process.stdout.write("\n");
   if (r.status === "failed") console.error(`\n运行失败：${r.error}`);
   abortSse?.abort();

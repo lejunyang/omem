@@ -66,3 +66,35 @@ it("reports completion only after every requested batch finishes (fake ACP)", as
   }
   app.db.close();
 }, 60_000);
+
+it.skipIf(process.platform === "win32").each([1, 2])("one SIGINT cancels all requested batches with concurrency %i (fake ACP)", async concurrency => {
+  // Windows process.kill cannot deliver a catchable SIGINT to this CLI subprocess.
+  const app = testApp();
+  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+    port: 0, concurrency,
+    agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
+      id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "30000" },
+    }] },
+    search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
+  }));
+  for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `检查协议第 ${i} 项`, createdBy: "user" });
+  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2"], {
+    encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
+  });
+  const exited = new Promise<void>(done => child.once("exit", () => done()));
+  try {
+    await vi.waitFor(() => {
+      const statuses = all<{ status: string }>(app.db, "select status from runs where kind='asks-backfill'").map(r => r.status);
+      expect(statuses.filter(s => s === "running")).toHaveLength(concurrency);
+      expect(statuses.filter(s => s === "queued")).toHaveLength(2 - concurrency);
+    }, { timeout: 25_000, interval: 100 });
+    child.kill("SIGINT");
+    await vi.waitFor(() => {
+      expect(all(app.db, "select status from runs where kind='asks-backfill'")).toEqual([{ status: "cancelled" }, { status: "cancelled" }]);
+    }, { timeout: 10_000, interval: 100 });
+  } finally {
+    child.kill();
+    await exited;
+    app.db.close();
+  }
+}, 60_000);
