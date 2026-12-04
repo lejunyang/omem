@@ -607,3 +607,49 @@ describe("工作文件：成果和过程记录", () => {
     expect(fileWorkRecordsOnce(app, true)).toBeNull();
   });
 });
+
+describe("核查以前写的工作文件", () => {
+  it("已有的工作文件一次排进核查：几份并排跑，一份能提几条；运行失败不算没结论，失败太多次才放下", async () => {
+    const app = fresh();
+    const plan = writeWorkFile(app, { spaceId: "shop", path: "plans/退款改造.md", text: "# 退款改造\n\n- 第一步：改状态机（负责人小王）\n- 退款单表 refund_orders 按 refund_id 去重\n" });
+    for (let i = 0; i < 20; i++) writeWorkFile(app, { spaceId: "shop", path: `oncall/2026-11-${String(i + 1).padStart(2, "0")} 值班.md`, text: `# 值班 ${i}\n\n没有告警。\n` });
+    distill.queueLeads(app);
+    expect(one(app.db, "select count(*) n from distill_leads where kind = 'file'")).toEqual({ n: 21 });
+    // Written after: a run that knows what it is wrote it, not a lead.
+    writeWorkFile(app, { spaceId: "shop", path: "plans/新计划.md", text: "# 新计划\n" });
+    expect(distill.queueLeads(app)).toBe(0);
+    // Side by side, so many leads each.
+    const runs = await distill.scheduleScout(app);
+    const spec = distill.SCOUTS.find((s) => s.kind === "file-scout")!;
+    expect(runs.map((r) => r.kind)).toEqual(Array(3).fill("file-scout"));
+    expect((runs[0].input.leads as string[]).length).toBe(spec.batch);
+    expect(await distill.scheduleScout(app)).toEqual([]);
+    const leadOf = (src: string) => one<{ id: string; run_id: string }>(app.db, "select id, run_id from distill_leads where kind = 'file' and ref_id = ?", src)!;
+    const planLead = leadOf(plan.id);
+    const mine = runs.find((r) => r.id === planLead.run_id)!;
+    act = async (_app, call, tool) => {
+      expect(call.role).toBe("file-scout");
+      expect(call.task).toContain(`src:${plan.id} plans/退款改造.md`);
+      // One file, two nominations: the plan itself, and a definition it holds.
+      expect(await tool("nominate_distill", { kind: "file", target: `src:${plan.id}`, conclusion: "第一步已做完", detail: "第一步改状态机已上线，计划改成第二步：迁移历史退款单", refs: [`src:${plan.id}#L3-L3`], leads: [planLead.id] })).toContain("待写");
+      expect(await tool("nominate_distill", { kind: "data", object: "refund_orders", conclusion: "退款单表按 refund_id 去重", detail: "系统：数仓；种类：表；按 refund_id 去重，一单多次退款各算一条", refs: [`src:${plan.id}#L4-L4`], leads: [planLead.id] })).toContain("待写");
+      const rest = all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", mine.id).map((l) => ({ id: l.id, outcome: "nothing", note: "值班流水，没有告警，没什么要留" }));
+      expect(await tool("settle_leads", { leads: rest })).toContain("这次的线索都有结论了");
+    };
+    const size = (mine.input.leads as string[]).length;
+    expect(await handle(app, "file-scout", mine.id)).toMatchObject({ leads: size, nominated: 1, nothing: size - 1 });
+    expect(all(app.db, "select kind, origin from distill_nominations order by kind")).toEqual([{ kind: "data", origin: "scout" }, { kind: "file", origin: "scout" }]);
+    // The other two broke off: their leads wait again without counting as said nothing.
+    for (const r of runs.filter((r) => r !== mine)) run(app.db, "update runs set status = 'failed' where id = ?", r.id);
+    run(app.db, "update runs set status = 'done' where id = ?", mine.id);
+    distill.settleScouts(app);
+    expect(one(app.db, "select count(*) n, max(tries) tries, max(failures) failures from distill_leads where outcome is null and run_id is null")).toEqual({ n: 21 - size, tries: 0, failures: 1 });
+    // Failing again and again gives up.
+    const failed = runs.find((r) => r !== mine)!.id;
+    for (let i = 0; i < 4; i++) {
+      run(app.db, "update distill_leads set run_id = ? where outcome is null", failed);
+      distill.settleScouts(app);
+    }
+    expect(one(app.db, "select count(*) n, max(note) note from distill_leads where outcome = 'skipped'")).toEqual({ n: 21 - size, note: "核查运行失败了 5 次" });
+  });
+});

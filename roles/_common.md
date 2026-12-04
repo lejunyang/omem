@@ -103,7 +103,7 @@
 
 ## 发现缺的或过时的就提名
 <!-- tools: nominate_distill -->
-<!-- when: !outcome-review !distill-scout -->
+<!-- when: !outcome-review !distill-scout !file-scout -->
 
 - 这次用到的页面、口径条目、工作文件、记忆或技能缺了这次查清的东西，或写的已经过时、不对，用 `nominate_distill` 提名，由更强的写作模型复核后写入。自己能直接改的（口径条目、自己写的工作文件）照常直接改，不用再提名。
 - 提名前先 `search` 找现成的：有就 `target` 指向那一份，`detail` 写要改哪里、改成什么；确实没有才当新的提。`detail` 写成草稿，复核的一方只需核对和润色；`refs` 给依据（原件行引用、`run:<id>`）。

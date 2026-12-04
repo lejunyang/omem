@@ -35,7 +35,9 @@
 上下文在谁手里谁提名，提名要带草稿；更强的写作角色按批复核、定稿、写入。
 
 - **谁提名**：主助手回答时用到的页面、口径条目、工作文件、记忆或技能缺了这次查清的东西或已经过时；回扫（outcome-reviewer）判完一件；事项收尾（item-follow）关掉一件；本人复盘；口径线索核查（distill-scout）。提名的一方不改正文。
-- **口径线索**：以前回扫记下的查数记录、整理读到的数据定义（`definition` 整理结果）不直接成提名，排进核查队列（每批 12 条，每天最多 16 批，用 `distill-scout` 自己的 AI）。核查对照已有条目，用 `read_run`、`read_source`、`search` 深查，值得写的带草稿提名（`leads` 写来自哪几条），其余用 `settle_leads(leads: [{ id, outcome: covered | not_definition | unclear, note }])` 交结论；没给结论的再等一次，两次都没有就放下。
+- **口径线索**：以前回扫记下的查数记录、整理读到的数据定义（`definition` 整理结果）不直接成提名，排进核查（`distill-scout`，每批 20 条、每天最多 60 批、同时最多 3 个）。核查对照已有条目，用 `read_run`、`read_source`、`search` 深查，值得写的带草稿提名（`leads` 写来自哪几条），其余用 `settle_leads` 交结论。
+- **以前写的工作文件**：上线时已有的工作文件每份一条线索，由 `file-scout` 核查（每批 8 份、每天最多 60 批、同时最多 3 个）：过时或缺东西的、里面该留到口径条目、页面、记忆、技能却还没留的，带草稿提名（一份可以提几条）。之后新写的不排。
+- **`settle_leads(leads: [{ id, outcome, note }])`**：`covered`（已有的写清了）/ `not_definition`（口径线索不是在定义数据对象）/ `nothing`（工作文件没有要改或要留的）/ `unclear`（判断不了）。没给结论的线索再等一次，两次都没有就放下；运行失败不算没结论，失败 5 次才放下。两种核查用的 AI 各自在角色上设。
 
 - `nominate_distill(kind, conclusion, detail, target?, task?, item?, why?, space?, refs?, wrong?, object?, leads?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项），别的运行都不填。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径、`file` 工作文件（目录、计划、说明）。
   - **`target`**：要改的那一份。`data`、`file` 写 `src:<工作文件 id>`，`case`、`knowledge` 写 `page:<路径>`，`experience` 写 `mem:<id>` 或 `page:`，`method` 写 `skill:<名>`。宿主核对它存在、调用者读得到，提名写进它所在的空间。是新的才不填；`data` 不填 `target` 时要写 `object`，这个对象已有口径条目就被拒，返回那份的 `src:`。

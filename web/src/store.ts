@@ -122,6 +122,7 @@ export const runKindLabel: Record<string, string> = {
   "outcome-review": "复查回复结果",
   distill: "沉淀提名",
   "distill-scout": "核查口径线索",
+  "file-scout": "核查工作文件",
   external: "外部 Agent",
   ask: "问答",
   ingest: "整理新材料",

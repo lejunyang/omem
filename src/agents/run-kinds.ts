@@ -7,7 +7,7 @@ export const runKinds = [
   "profile-review", "rule-fire", "rule-script", "guest", "lark-command", "lark-resource-parse", "wake",
   "triage", "digest", "peer-agent", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "kb-scout",
   "req-split", "design", "speaking-review", "mention", "work-state", "quality-audit", "wiki-sweep",
-  "listen-coach", "outcome-review", "distill", "distill-scout", "problem-follow", "item-deadline-check",
+  "listen-coach", "outcome-review", "distill", "distill-scout", "file-scout", "problem-follow", "item-deadline-check",
   "first-look", "probe", "supervise",
 ] as const;
 export type RunKind = (typeof runKinds)[number];

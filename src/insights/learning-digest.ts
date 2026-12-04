@@ -47,6 +47,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   const queued = all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where status = 'pending' group by kind order by n desc");
   // The lead check: data lookups and definitions found, looked into before anything is nominated.
   const leads = all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
+  const files = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind = 'file' and settled_at >= ? and settled_at < ?", ...between)?.n ?? 0;
   const leadsLeft = one<{ n: number }>(app.db, "select count(*) n from distill_leads where outcome is null")?.n ?? 0;
   counts.swept = swept;
   counts.nominated = nominated.reduce((n, r) => n + r.n, 0);
@@ -55,7 +56,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
     const head = [
       swept && `回扫读了 ${swept} 次回答`,
       backfilled && `补扫了 ${backfilled} 件以前的问答`,
-      leads.length && `核查口径线索 ${leads.reduce((n, r) => n + r.n, 0)} 条（${leads.map((r) => `${LEAD_OUTCOMES[r.outcome] ?? r.outcome} ${r.n}`).join("、")}${leadsLeft ? `，还有 ${leadsLeft} 条等核查` : ""}）`,
+      leads.length && `核查线索 ${leads.reduce((n, r) => n + r.n, 0)} 条${files ? `（其中工作文件 ${files} 份）` : ""}（${leads.map((r) => `${LEAD_OUTCOMES[r.outcome] ?? r.outcome} ${r.n}`).join("、")}${leadsLeft ? `，还有 ${leadsLeft} 条等核查` : ""}）`,
       counts.nominated && `提名 ${counts.nominated} 条（${nominated.map((r) => `${KIND_LABELS[r.kind]} ${r.n}`).join("、")}）`,
       (settled.length || rejected) && `写成或并入 ${settled.length} 条${rejected ? `，否掉 ${rejected} 条` : ""}`,
       queued.length && `还在等写的：${queued.map((r) => `${KIND_LABELS[r.kind]} ${r.n}`).join("、")}`,
