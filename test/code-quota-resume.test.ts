@@ -72,7 +72,7 @@ describe("a coder whose quota is spent: the other models (agents.autoAdvance.cod
       expect(t.backend.mock.calls[1][2]).toMatchObject({ resumeSessionId: undefined, prompt: expect.stringContaining("已有提交和修改项状态") });
       const moved = t.events.filter(e => e.type === "status" && e.failover);
       expect(moved).toHaveLength(1);
-      expect(moved[0]).toMatchObject({ failover: { belowFloor: true, to: expect.stringContaining("beta") } });
+      expect(moved[0]).toMatchObject({ failover: { belowFloor: "quota", to: expect.stringContaining("beta") } });
       expect(t.events.some(e => e.type === "status" && e.text.includes("按设置改用其余可用的模型"))).toBe(true);
 
       // The next turn finds the named AI still spent: straight on, nothing sent to it.
@@ -101,6 +101,35 @@ describe("a coder whose quota is spent: the other models (agents.autoAdvance.cod
       expect(error.quotaBackAt).toBeTruthy();
       // By tier, then what is in none.
       expect(t.backend.mock.calls.map(([, p]) => p.id)).toEqual(["alpha", "beta", "gamma", "loose"]);
+    } finally { t.close(); }
+  });
+
+  it("moves on the same way when the queues of the coder's tier are full, and not without the setting", async () => {
+    const t = setup([]);
+    try {
+      t.backend.mockImplementation(async (_app, profile) => {
+        if (profile.id === "alpha") throw agentRunError("TraeX (ACP) · alpha 排队第 190 位 / 已等 300 秒，换备选", "queue");
+        return { text: "继续完成", agent: profile.id, stopReason: "end_turn" };
+      });
+      await expect(t.code(true)).resolves.toMatchObject({ profileId: "beta" });
+      expect(t.backend.mock.calls.map(([, p]) => p.id)).toEqual(["alpha", "beta"]);
+      expect(t.events.find(e => e.type === "status" && e.failover)).toMatchObject({ failover: { belowFloor: "busy" } });
+      expect(t.events.some(e => e.type === "status" && e.text.startsWith("排队太久，没有不低于原编码档位的后端可换"))).toBe(true);
+      t.backend.mockClear();
+      const error = await t.code(false).catch(e => e);
+      expect(error).toBeInstanceOf(CodingStopped);
+      expect(error.message).toContain("不降档");
+    } finally { t.close(); }
+  });
+
+  it("counts the same model on another backend as the coder's own tier", async () => {
+    const t = setup(["alpha"]);
+    try {
+      // Another backend serving alpha's model, spelled its own way: it is not weaker, so it takes over without the setting.
+      t.app.config.agents.profiles.push(agentProfileSchema.parse({ id: "relay", transport: "acp", command: process.execPath, model: "ALPHA" }));
+      t.app.config.agents.fallback = [{ profile: "relay" }];
+      await expect(t.code(false)).resolves.toMatchObject({ profileId: "relay" });
+      expect(t.events.find(e => e.type === "status" && e.failover)).not.toMatchObject({ failover: { belowFloor: expect.anything() } });
     } finally { t.close(); }
   });
 

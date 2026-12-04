@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 编码排队太久时换模型接着做，别的后端上的同名模型算同一档（2026-12-04）
+
+- **来由**：一轮编码指定 traex · gpt-6.2-sol · high，排队第 190 位等了 300 秒，换后端链里没有别的，这一轮停下，提示“不会降档去用更弱的模型”。档位组里 traex 的成员没写模型（落到 profile 默认的 gpt-6.1-sol），gpt-6.2-sol 不在任何档位，`codingCandidateFloor` 的最低档是 -1，除了原模型什么都不算“确认不低于”；档位以下的候选（`spare`）又只在额度用完时放进链。
+- **同名模型**：`code-recovery.ts` 的 `sameModel` 在后端不同时按模型名比（小写，去掉空格、下划线、连字符），`codingTierRank` 和 `codingCandidateFloor` 都用它。“GPT 6.1 Sol”和“gpt-6.1-sol”同档；Codex 上的 gpt-6.2-sol 接得住 TraeX 上的 gpt-6.2-sol，不算降档。
+- **排队太久也换**：`runner.ts` 链里最后一个因 `isRetryableAgentError`（排队、限流）离开时，`codeOnQuota = switch` 同样 `takeSpare("busy")`；`failover.belowFloor` 从布尔改成 `"quota" | "busy"`，`code.ts` 据此让 `noteCodeSwitched` 写“AI 后端排不上，已换成 X 接着做”（`busy:switched` 一组）。`wait` / `stop` 时排队太久仍停下，`why("busy")` 按设置说明。
+- 设置项标签改为“编码时 AI 额度用完或排不上”，各档提示写明排队时的做法。
+- 测试：`test/code-quota-resume.test.ts` 加两例；`test/queue-policy.test.ts` 的 cheap 假后端改用自己的模型名（原来与 standard 里的 shallow 同名 m1，现在会被认成同一模型）。
+
 ## 飞书里转个不停的思考气泡、编码卡片和进度卡片的写法（2026-12-04）
 
 - **来由**：一个群里出现几个一直显示“Working”的思考气泡；一次只读分支评审的卡片标题是“编码交办”，被当成直接改代码；多 Agent 工作话题里的“进度 ·”卡片写着“第 6 轮 assistant：失败”。

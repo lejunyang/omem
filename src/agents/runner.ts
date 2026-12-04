@@ -1197,7 +1197,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   if (primaryIndex >= 0 && (single || execution || chosen || specified || memberOrder)) options.unshift(...options.splice(primaryIndex, 1));
   if (single) options.splice(1);
   // Coding with `quotaSwitch` (the owner's setting for a spent quota): what the floor leaves out is kept
-  // aside for when spent quotas leave nothing of the coder's tier (takeSpare below).
+  // aside for when spent quotas or full queues leave nothing of the coder's tier (takeSpare below).
   let spare: AgentProfile[] = [];
   /** Backends this run may use that are set aside for a spent quota now: when the first is due back is how long a stopped round waits. */
   const spentUntil: string[] = [];
@@ -1302,12 +1302,15 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   let quotaLeft = false;
   /** From this index on the chain holds what the coder's floor left out (`quotaSwitch`). */
   let belowFrom = Infinity;
-  const takeSpare = () => {
+  /** What made the coder's tier run out when the weaker models were taken. */
+  let belowWhy: "quota" | "busy" = "quota";
+  const takeSpare = (why: "quota" | "busy") => {
     const usable = spare.splice(0).filter(p => !excluded(app, p));
     if (!usable.length) return false;
     belowFrom = chain.length;
+    belowWhy = why;
     chain.push(...usable);
-    emit({ type: "status", text: "额度用完后没有不低于原编码档位的后端可换，按设置改用其余可用的模型（可能比原来的弱）" });
+    emit({ type: "status", text: `${why === "quota" ? "额度用完后" : "排队太久，"}没有不低于原编码档位的后端可换，按设置改用其余可用的模型（可能比原来的弱）` });
     return true;
   };
   /** When the first of this run's backends is due back from a spent quota, by the host's records. */
@@ -1352,7 +1355,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       const retry = retrySame?.index === i ? retrySame : undefined;
       retrySame = undefined;
       // The named AI is out of quota or past the owner's daily cap: go straight to the next.
-      if (!retry && pinned && i === 0 && chain.length === 1 && outOfQuotaUntil(app, chain[0]) && !networkReason(app, chain[0])) takeSpare();
+      if (!retry && pinned && i === 0 && chain.length === 1 && outOfQuotaUntil(app, chain[0]) && !networkReason(app, chain[0])) takeSpare("quota");
       if (!retry && pinned && i === 0 && chain.length > 1) {
         const until = outOfQuotaUntil(app, chain[0]);
         if (until && !networkReason(app, chain[0])) quotaLeft = true;
@@ -1451,7 +1454,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
             : nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）`
             : `${firstWho}的模型已满`;
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
-          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: true } : {}) } });
+          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
         }
         if (profile.transport !== "doubao-cli" || doubaoFeatures(profile).acp)
           emit({ type: "status", text: aiUsageText(profile, prep.fullAccess ? "完全访问" : undefined, req.selection) });
@@ -1516,8 +1519,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         const movable = e instanceof SandboxStartError || (pinned && i === 0 ? busy || down || resumeLost : busy || untouched || down);
         if (e instanceof ResumeRunAt || (e as Error).message === "CANCELLED" || input.signal?.aborted || !movable) throw e;
         if (spent) quotaLeft = true;
-        // Nothing of the coder's tier is left and a spent quota is why: the models kept aside take over, when the owner's setting says so.
-        if (i === chain.length - 1 && quotaLeft) takeSpare();
+        // Nothing of the coder's tier is left and a spent quota or a full queue is why: the models kept aside take over, when the owner's setting says so.
+        if (i === chain.length - 1 && (quotaLeft || busy)) takeSpare(quotaLeft ? "quota" : "busy");
         if (i === chain.length - 1) {
           if (!supervising && scope?.strict && untouched && (busy || down)) await waitForPolicy(app, scope, input.runId);
           if (recovery) throw new recovery.CodingStopped(`${belowFrom < Infinity ? "没有可用的后端可换（其余可用的模型也试过了），已停止" : "没有可用且确认不低于原编码档位的后端，已停止，不降档"}：${(e as Error).message}`, e, quotaLeft ? quotaBackAt() ?? new Date(Date.now() + 3_600_000).toISOString() : undefined);
