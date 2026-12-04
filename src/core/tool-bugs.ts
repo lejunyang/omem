@@ -1,3 +1,5 @@
+import type { App } from "./app.ts";
+import { recordIncident } from "./incidents.ts";
 import { HttpError } from "./util.ts";
 
 /**
@@ -32,8 +34,9 @@ export function bugSignature(message: string) {
   return message.replace(/\b[a-z]{1,4}0[0-9a-z]{12,}\b/g, "<id>").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
-export function noteToolBug(tool: string, error: Error, runId: string | null | undefined, now = Date.now()) {
+export function noteToolBug(app: App, tool: string, error: Error, runId: string | null | undefined, now = Date.now()) {
   const bug: Bug = { tool, sig: `${tool}: ${bugSignature(error.message)}`, message: error.message.slice(0, 300), runId: runId ?? null, at: now };
+  recordIncident(app, { area: "tool", code: "host-bug", severity: "error", message: error.message, fingerprint: bug.sig, runId, detail: { tool, stack: error.stack } });
   window.push(bug);
   recent.push(bug);
   if (recent.length > 2000) recent = recent.slice(-1000);

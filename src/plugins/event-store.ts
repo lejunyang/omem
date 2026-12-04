@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, run, tx } from "../core/db.ts";
+import { all, run, tx, withinTx } from "../core/db.ts";
 import { newId, now } from "../core/util.ts";
 import type { PluginEventV1, Subscription } from "./types.ts";
 
@@ -21,8 +21,16 @@ export function enqueuePluginEvent(app: App, type: PluginEventV1["type"], spaceI
   if (!targets.length) return;
   const { userId, ...body } = fact();
   const event: PluginEventV1 = { v: 1, id: newId("pe"), type, at: now(), spaceId, ...body };
-  const seq = run(app.db, "insert into plugin_events(id,at,user_id,body) values(?,?,?,?)", event.id, event.at, userId, JSON.stringify(event)).lastInsertRowid;
-  for (const { subscriber } of targets) run(app.db, "insert into plugin_deliveries(subscriber,seq,entity) values(?,?,?)", subscriber, seq, event.entity.kind + ":" + event.entity.id);
+  storePluginEvent(app, event, userId, targets.map(t => t.subscriber));
+}
+
+/** The caller has checked its own grants; service facts need no space or entity. */
+export function storePluginEvent(app: App, event: { id: string; at: string; entity?: { kind: string; id: string } }, userId: string, subscribers: string[], body: unknown = event) {
+  withinTx(app.db, () => {
+    const seq = run(app.db, "insert into plugin_events(id,at,user_id,body) values(?,?,?,?)", event.id, event.at, userId, JSON.stringify(body)).lastInsertRowid;
+    for (const subscriber of subscribers) run(app.db, "insert into plugin_deliveries(subscriber,seq,entity) values(?,?,?)",
+      subscriber, seq, event.entity ? event.entity.kind + ":" + event.entity.id : "subscription");
+  });
 }
 
 export function findingEvent(app: App, type: "finding.decision" | "finding.resolution", r: { id: string; spaceId: string | null; userId: string }, finding: { id: number; file_path: string | null; line: number | null }, decision: string | null, reason: string, actor: "user" | "agent" | "host" = "host") {

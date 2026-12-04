@@ -1,3 +1,4 @@
+import { registerTelemetry } from "./telemetry.ts";
 import { untilAbort } from "../core/util.ts";
 import { z } from "zod";
 import { run } from "../core/db.ts";
@@ -97,6 +98,7 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
       const interactive = manifest.permissions.notify.ask;
       add(notifiers, { ...def, ask: interactive ? def.ask : undefined, retract: interactive ? def.retract : undefined });
     },
+    telemetry(def) { registerTelemetry(manifest, def, undo); },
     subscribe(def) {
       if (!def.events.length || !def.events.every(t => manifest.permissions.events.includes(t))) throw new Error("订阅未在 permissions.events 声明");
       add(subscriptions, def);
