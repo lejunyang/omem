@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../core/app.ts";
 import { run as runSql, one } from "../core/db.ts";
 import { HttpError, now } from "../core/util.ts";
-import { accountEntry, clean, cliOf, type AccountEntry } from "./accounts.ts";
+import { accountEntry, checkFailure, clean, cliOf, type AccountEntry } from "./accounts.ts";
 import { forgetAvailability } from "./availability.ts";
 import { canAddLogin, slotEntry, slotProfile } from "./login-slots.ts";
 import { launch, stop } from "./spawn.ts";
@@ -27,6 +27,8 @@ export type MachineLogin = {
   state: "unknown" | "logged-in" | "none";
   user?: string;
   error?: string;
+  /** The last check failed with a link the owner has to open first, e.g. the account provider asking to verify the account (checkFailure). */
+  verifyUrl?: string;
   checkedAt?: string;
   pending: { url: string; code?: string; input: boolean; startedAt: string; sent?: boolean } | null;
   /** Another login of the owner's can be added for this backend (agents/login-slots.ts). */
@@ -37,7 +39,7 @@ export type MachineLogin = {
 
 type Pending = { child: ChildProcessWithoutNullStreams; url: string; code?: string; input: boolean; startedAt: string; sent?: boolean };
 const pending = new Map<string, Pending>();
-const known = new Map<string, Pick<MachineLogin, "state" | "user" | "error" | "checkedAt">>();
+const known = new Map<string, Pick<MachineLogin, "state" | "user" | "error" | "verifyUrl" | "checkedAt">>();
 const key = (app: App, backend: string) => `${app.home}|${backend}`;
 
 function entryOf(app: App, backend: string): AccountEntry {
@@ -67,8 +69,11 @@ export function machineLogin(app: App, backend: string): MachineLogin {
   };
 }
 
-/** Run the backend's status command here; exit 0 is logged in. */
-export async function checkMachineLogin(app: App, backend: string): Promise<MachineLogin> {
+/**
+ * Run the backend's status command here; exit 0 is logged in. `tell`: nobody is looking at the page (the
+ * check after a login closes), so a newly asked verification goes to the owner as a notification too.
+ */
+export async function checkMachineLogin(app: App, backend: string, tell = false): Promise<MachineLogin> {
   const e = entryOf(app, backend);
   const spec = e.account.status;
   if (!spec) return machineLogin(app, backend);
@@ -89,11 +94,27 @@ export async function checkMachineLogin(app: App, backend: string): Promise<Mach
     child.once("close", (code) => (clearTimeout(timer), resolve({ code, out: clean(out) })));
   });
   const user = r.code === 0 && spec.user ? new RegExp(spec.user, "i").exec(r.out)?.[1] : undefined;
-  known.set(key(app, backend), r.code === 0
-    ? { state: "logged-in", ...(user ? { user } : {}), checkedAt: now() }
-    : { state: "none", error: r.out.replace(/\s+/g, " ").trim().slice(-300) || `退出码 ${r.code}`, checkedAt: now() });
+  const before = known.get(key(app, backend));
+  const next = r.code === 0 ? { state: "logged-in" as const, ...(user ? { user } : {}), checkedAt: now() } : { state: "none" as const, ...checkFailure(r.out, r.code), checkedAt: now() };
+  known.set(key(app, backend), next);
   rememberUser(app, backend, r.code === 0 ? user : undefined);
-  return machineLogin(app, backend);
+  const view = machineLogin(app, backend);
+  if (tell && view.verifyUrl && !before?.verifyUrl) void tellVerify(app, view);
+  return view;
+}
+
+async function tellVerify(app: App, m: MachineLogin) {
+  try {
+    const { notify } = await import("../core/notify.ts");
+    notify(app, {
+      title: `${m.name} 要你先打开一个链接处理`,
+      body: [`${m.name} 登录完了，但登录检查没通过：它给了一个要你本人打开的链接（常见的是账号提供方要求先验证账号）。用刚才登录的同一个账号打开，处理完到 设置 → AI 点“检查”。`, `它说：${m.error ?? ""}`, `链接：${m.verifyUrl}`].join("\n\n"),
+      link: "#/settings?tab=agents",
+      urgency: "normal",
+    });
+  } catch (e) {
+    console.warn(`[omem] 把 ${m.name} 的验证链接发给本人失败：${(e as Error).message}`);
+  }
 }
 
 const USER_KV = (backend: string) => `machine_login_user:${backend}`;
@@ -149,7 +170,7 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
           if (mine) known.set(k, exit === 0 ? { state: "logged-in", checkedAt: now() } : { state: "none", error: `登录没有完成（退出码 ${exit}）`, checkedAt: now() });
           return;
         }
-        void checkMachineLogin(app, backend).catch(() => {});
+        void checkMachineLogin(app, backend, true).catch(() => {});
       });
       resolve(machineLogin(app, backend));
     };

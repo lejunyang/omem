@@ -13,7 +13,7 @@ import { fmt } from "../lib/time";
  */
 type Info = {
   backend: string; name: string; canLogin: boolean; canCheck: boolean;
-  state: "unknown" | "logged-in" | "none"; user?: string; error?: string; checkedAt?: string;
+  state: "unknown" | "logged-in" | "none"; user?: string; error?: string; verifyUrl?: string; checkedAt?: string;
   pending: { url: string; code?: string; input: boolean; startedAt: string; sent?: boolean } | null;
   /** Another login of the owner's can be added (src/agents/login-slots.ts); this one is such a login. */
   canAdd?: boolean; extra?: boolean;
@@ -42,6 +42,7 @@ function follow() {
   if (p) timer = setTimeout(() => void load(), 3000);
   else if (wasPending) timer = setTimeout(() => void load(), 2500);
   if (wasPending && !p && info.value?.state === "logged-in") toast(`${info.value.name} 已登录${info.value.user ? `：${info.value.user}` : ""}`, "ok");
+  else if (wasPending && !p && info.value?.verifyUrl) toast(`${info.value.name} 还要你打开一个链接处理，见下方`, "info");
   wasPending = p;
 }
 onMounted(() => void load(true));
@@ -113,7 +114,15 @@ const when = (iso: string) => fmt(iso, { hour12: false, month: "2-digit", day: "
       </template>
       <button v-else class="btn ghost sm" :disabled="!!busy" @click="cancel">取消登录</button>
     </div>
-    <p v-if="info.state === 'none' && info.error && !info.pending" class="small muted ell" :title="info.error">{{ info.error }}</p>
+    <div v-if="info.state === 'none' && info.verifyUrl && !info.pending" class="stack tight login" role="alert">
+      <span class="small"><strong>还要你打开一个链接处理。</strong>登录检查没通过，{{ info.name }} 给了这个链接（常见的是账号提供方要求先验证账号）。用登录时的同一个账号打开，处理完点“检查”。</span>
+      <span v-if="info.error" class="small muted said">它说：{{ info.error }}</span>
+      <span class="row wrap tight-row">
+        <a :href="info.verifyUrl" target="_blank" rel="noopener noreferrer" class="mono small ell link" :title="info.verifyUrl">{{ info.verifyUrl }}</a>
+        <button class="btn ghost sm" @click="copy(info.verifyUrl!)">复制链接</button>
+      </span>
+    </div>
+    <p v-else-if="info.state === 'none' && info.error && !info.pending" class="small muted ell" :title="info.error">{{ info.error }}</p>
     <div v-if="info.pending" class="stack tight login">
       <span class="small">在打开的页面里登录{{ info.pending.code ? "，验证码是" : "" }}<strong v-if="info.pending.code" class="mono">{{ info.pending.code }}</strong>。{{ info.pending.input ? "页面最后会给出一段授权码，粘贴到下面提交。" : "" }}{{ info.extra ? "登录的是这个后端的另一个账号，登录状态只放在它自己的目录里。" : "登录的是这台机器上 omem 用的账号：没有自己账号的运行都用它。" }}</span>
       <span class="row wrap tight-row">
@@ -145,4 +154,5 @@ const when = (iso: string) => fmt(iso, { hour12: false, month: "2-digit", day: "
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .link { flex: 1 1 0; }
 .grow { flex: 1 1 200px; min-width: 0; }
+.said { overflow-wrap: anywhere; }
 </style>

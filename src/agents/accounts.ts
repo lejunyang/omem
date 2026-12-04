@@ -42,6 +42,8 @@ type Stored = {
   user?: string;
   checkedAt?: string;
   error?: string;
+  /** The last check failed with a link the person has to open first (checkFailure). */
+  verifyUrl?: string;
   /** How they logged in: the backend's own login (`native`, also a pasted token) or a plugin's method (`<plugin>:<id>`). */
   method?: string;
   /** A plugin login's credentials stop working then (ms); refreshed 10 minutes before. */
@@ -464,6 +466,34 @@ export function recordedAccount<P extends AgentProfile>(app: App, userId: string
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 export const clean = (s: string) => s.replace(ANSI, "");
 
+/**
+ * What a failed status check said, for the page. A CLI that answers in JSON (`--output-format json`)
+ * puts its message in `error`; otherwise the output's tail. A https link in the message is something the
+ * person has to open before the login counts (the account provider asking to verify the account, say:
+ * the login went through but every check fails until then), so it is kept apart as `verifyUrl` and the
+ * message is kept from its start, where the reason is.
+ */
+export function checkFailure(out: string, code: number | null): { error: string; verifyUrl?: string } {
+  const text = out.trim();
+  let message: string | undefined;
+  for (const line of text.split("\n").reverse()) {
+    const l = line.trim();
+    if (!l.startsWith("{") || !l.endsWith("}")) continue;
+    try {
+      const e = (JSON.parse(l) as { error?: unknown }).error;
+      const m = typeof e === "string" ? e : e && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : undefined;
+      if (m?.trim()) { message = m.trim(); break; }
+    } catch { /* not JSON */ }
+  }
+  const verifyUrl = /https:\/\/[^\s"'<>\\]+/.exec(message ?? text)?.[0];
+  if (verifyUrl) {
+    const rest = (message ?? text).replace(verifyUrl, " ").replace(/\s+/g, " ").trim();
+    return { error: rest.slice(0, 500) || `退出码 ${code}`, verifyUrl };
+  }
+  const said = (message ?? text).replace(/\s+/g, " ").trim();
+  return { error: (message ? said.slice(0, 500) : said.slice(-300)) || `退出码 ${code}` };
+}
+
 export function cliOf(entry: AccountEntry) {
   const c = entry.account.cli ?? entry.command;
   return /[~$/]/.test(c) ? expandPath(c) : c;
@@ -513,11 +543,12 @@ async function checkNative(app: App, userId: string, entry: AccountEntry): Promi
     if (r.code === 0) {
       const user = spec.status.user ? new RegExp(spec.status.user, "i").exec(r.out)?.[1] : undefined;
       next = { state: "logged-in", ...(user ? { user } : {}) };
-    } else next = { state: before.state === "logged-in" || before.state === "expired" ? "expired" : "none", error: r.out.trim().slice(-300) || `退出码 ${r.code}` };
+    } else next = { state: before.state === "logged-in" || before.state === "expired" ? "expired" : "none", ...checkFailure(r.out, r.code) };
   }
   next.method = "native";
   next.checkedAt = now();
   save(app, userId, backend, next);
+  if (next.verifyUrl && !before.verifyUrl) void tellVerify(app, userId, entry, next);
   if (next.state === "logged-in" && before.state !== "logged-in") afterLogin(app, userId, backend);
   return next;
 }
@@ -889,6 +920,22 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
   return job;
 }
 
+/** A check found the account has to be verified on a page first: the link goes to them, not only to a page they may not have open. */
+async function tellVerify(app: App, userId: string, entry: AccountEntry, s: Stored) {
+  try {
+    const { notify } = await import("../core/notify.ts");
+    notify(app, {
+      userId,
+      title: `${entry.name} 要你先打开一个链接处理`,
+      body: [`${entry.name} 的登录检查没通过，它给了一个要你本人打开的链接（常见的是账号提供方要求先验证账号）。用登录时的同一个账号打开，处理完到 ${MY_AI_ACCOUNTS} 点“检查”。`, `它说：${s.error ?? ""}`, `链接：${s.verifyUrl}`].join("\n\n"),
+      link: "#/account",
+      urgency: "normal",
+    });
+  } catch (e) {
+    console.warn(`[omem] 把 ${entry.name} 的验证链接发给 ${userId} 失败：${(e as Error).message}`);
+  }
+}
+
 async function tellExpired(app: App, userId: string, entry: AccountEntry, why: string) {
   try {
     const { notify } = await import("../core/notify.ts");
@@ -1060,6 +1107,8 @@ export type AccountBackendView = {
   checkedAt?: string;
   expiresAt?: string;
   error?: string;
+  /** The last check failed with a link to open first (checkFailure). */
+  verifyUrl?: string;
   url?: string;
   code?: string;
   /** The login waits for the code the authorization page shows (`sendLoginInput`). */
@@ -1098,7 +1147,7 @@ function viewOf(app: App, userId: string, e: AccountEntry, withQuota = false): A
     ...(s.user ? { user: s.user } : {}),
     ...(s.checkedAt ? { checkedAt: s.checkedAt } : {}),
     ...(s.expiresAt ? { expiresAt: new Date(s.expiresAt).toISOString() } : {}),
-    ...(s.error && state !== "logged-in" ? { error: s.error } : {}),
+    ...(s.error && state !== "logged-in" ? { error: s.error, ...(s.verifyUrl ? { verifyUrl: s.verifyUrl } : {}) } : {}),
     ...(withQuota && pending?.url ? { url: pending.url, ...(pending.code ? { code: pending.code } : {}), ...(pending.input ? { input: true } : {}) } : {}),
     ...(withQuota && pending?.qr ? { qr: pending.qr } : {}),
     ...(quota ? { quota } : {}),
