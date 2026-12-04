@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyTabPlan, undoTabApply, type TabSelection } from "./tab-tidy-apply.ts";
+import { archiveTabStash, createTabTidyLibrary, openStoredTabs } from "./tab-tidy-library.ts";
+import { autoTabPlan, createTabTidyAuto } from "./tab-tidy-auto.ts";
+import { buildTabSnapshot } from "./tab-tidy-snapshot.ts";
+import { createTabTidyStore } from "../shared/tab-tidy-store.ts";
+import { DEFAULT_TAB_SETTINGS as settings, TAB_STASH_KEY, TAB_CLOSED_KEY, type TabPlan, type TabStash } from "../shared/tab-tidy.ts";
+import type { StorageItems } from "../shared/extension-storage.ts";
+const now = Date.now();
+const makeTab = (id: number, extra = {}) => ({ id, url: `https://example.com/${id}`, title: `页面 ${id}`, windowId: 1, index: id,
+  pinned: false, active: false, audible: false, discarded: false, groupId: -1, lastAccessed: now - 8 * 86400000, ...extra }) as chrome.tabs.Tab;
+const plan: TabPlan = { groups: [], stash: [], close: [{ tabId: 1, reason: '不用了' }] };
+const selection: TabSelection = { tabIds: [1], explicitTabIds: [] };
+function area(events: string[], data: StorageItems = {}, fail = false) { return { data, async get() { return data; }, async set(items: StorageItems) {
+  events.push('save:' + Object.keys(items)[0]); if (fail) throw Error('quota'); Object.assign(data, structuredClone(items)); } }; }
+function fixture(tabs = [makeTab(1), makeTab(2)], fail = false, permitted = true) {
+  const events: string[] = []; const local = area(events, {}, fail); const session = area(events); const pages = new Map(tabs.map(t => [t.id!, t])); let next = 100;
+  const api = { runtime: {}, storage: { local, session }, permissions: { contains: vi.fn(async () => permitted) },
+    tabs: { get: vi.fn(async (id: number) => { if (!pages.has(id)) throw Error('gone'); return { ...pages.get(id)! }; }),
+      query: vi.fn(async (q: { windowId?: number }) => [...pages.values()].filter(t => q.windowId === undefined || t.windowId === q.windowId)),
+      remove: vi.fn(async (id: number) => { events.push('remove:' + id); pages.delete(id); }),
+      create: vi.fn(async (props: Record<string, unknown>) => { events.push('create'); const t = makeTab(next++, { ...props, windowId: props.windowId ?? 1 }); pages.set(t.id!, t); return t; }),
+      group: vi.fn(async () => 7), discard: vi.fn(async () => {}) },
+    tabGroups: { get: vi.fn(async () => ({ id: 7, title: '文档', color: 'blue' })), update: vi.fn(async () => {}) },
+    windows: { create: vi.fn(async () => ({ id: 3 })) }, alarms: { create: vi.fn(async () => {}), clear: vi.fn(async () => true) } };
+  vi.stubGlobal('chrome', api);
+  const record = buildTabSnapshot([{ id: 1, type: 'normal', tabs } as chrome.windows.Window], settings, [], now);
+  const store = createTabTidyStore(local, session, {});
+  return { api, pages, events, local, session, record, store, apply: (p = plan, s = selection) => applyTabPlan({ plan: p, snapshotAt: now, selection: s }, record, store, session) };
+}
+afterEach(() => vi.unstubAllGlobals());
+describe('应用和恢复', () => {
+  it.each(['gone', 'navigated', 'unchecked', 'protected'] as const)('跳过 %s', async why => {
+    const f = fixture(); let s = selection;
+    if (why === 'gone') f.pages.delete(1); if (why === 'navigated') f.pages.get(1)!.url = 'https://example.com/changed';
+    if (why === 'unchecked') s = { ...selection, tabIds: [] }; if (why === 'protected') f.pages.get(1)!.pinned = true;
+    expect((await f.apply(plan, s)).skipped).toEqual([{ tabId: 1, why }]); expect(f.api.tabs.remove).not.toHaveBeenCalled();
+  });
+  it('片段变化可关，明确勾选可操作保护项；写最近关闭后再关', async () => {
+    const f = fixture([makeTab(1, { pinned: true }), makeTab(2)]); f.pages.get(1)!.url += '#part';
+    expect((await f.apply(plan, { ...selection, explicitTabIds: [1] })).closed).toBe(1);
+    expect(f.events.indexOf('save:' + TAB_CLOSED_KEY)).toBeLessThan(f.events.indexOf('remove:1')); expect((await f.store.closed())[0].url).toContain('#part');
+  });
+  it('收起写成功才关，写失败一个都不关', async () => {
+    const p = { groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }; const f = fixture();
+    expect((await f.apply(p, { tabIds: [1, 2], explicitTabIds: [] })).stashed).toBe(2);
+    expect(f.events.indexOf('save:' + TAB_STASH_KEY)).toBeLessThan(f.events.indexOf('remove:1'));
+    const failed = fixture(undefined, true); const r = await failed.apply(p, { tabIds: [1, 2], explicitTabIds: [] });
+    expect(r.warnings).toContain('storage_failed'); expect(r.skipped.every(s => s.why === 'failed')).toBe(true); expect(failed.api.tabs.remove).not.toHaveBeenCalled();
+  });
+  it('关闭 API 和最近关闭写失败都返回 failed，写失败不关闭', async () => {
+    const f = fixture(); f.api.tabs.remove.mockRejectedValueOnce(Error('busy')); expect((await f.apply()).skipped).toEqual([{ tabId: 1, why: 'failed' }]);
+    const broken = fixture(undefined, true); expect((await broken.apply()).closed).toBe(0); expect(broken.api.tabs.remove).not.toHaveBeenCalled();
+  });
+  it('窗口关空之前开替代页，撤销重新打开并只消费一次', async () => {
+    const f = fixture([makeTab(1)]); await f.apply(); expect(f.events.indexOf('create')).toBeLessThan(f.events.indexOf('remove:1'));
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(1); expect((await undoTabApply(f.store, f.session)).opened).toBe(0);
+  });
+  it('跨窗口各建一组；无权限仍分组并提示', async () => {
+    const p = { groups: [{ title: '文档', color: 'blue' as const, tabIds: [1, 2] }], close: [], stash: [] }; const s = { tabIds: [1, 2], explicitTabIds: [] };
+    const f = fixture([makeTab(1), makeTab(2, { windowId: 2 })]); expect((await f.apply(p, s)).grouped).toBe(2); expect(f.api.tabs.group).toHaveBeenCalledTimes(2);
+    expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
+    const absent = fixture(undefined, false, false); expect((await absent.apply(p, s)).warnings).toEqual(['tab_groups_permission_required']); expect(absent.api.tabGroups.update).not.toHaveBeenCalled();
+  });
+  it('恢复原顺序、完整地址和分组；超过十项立即休眠其余页', async () => {
+    const f = fixture(); const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i + '?token=secret', title: '页面', pinned: false, group: { title: '文档', color: 'blue' as const } }));
+    await openStoredTabs(tabs); expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create.mock.calls.map(c => c[0].url)).toEqual(tabs.map(t => t.url));
+    expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
+  });
+  it('组改名、删除单项、打开默认移除，可保留；最近关掉打开和清空', async () => {
+    const f = fixture(); await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });
+    const lib = createTabTidyLibrary(f.store); const id = (await f.store.stash())[0].id;
+    await lib.stashCommand({ action: 'rename', id, name: '项目 A' }); expect((await f.store.stash())[0].name).toBe('项目 A');
+    await lib.stashCommand({ action: 'open', id, tabIndex: 0, keep: true }); expect((await f.store.stash())[0].tabs).toHaveLength(2);
+    await lib.stashCommand({ action: 'remove', id, tabIndex: 0 }); expect((await f.store.stash())[0].tabs).toHaveLength(1);
+    await lib.stashCommand({ action: 'open', id }); expect(await f.store.stash()).toEqual([]);
+    await f.store.saveClosed([{ id: 'closed', closedAt: now, url: 'https://example.com', title: '页面' }]); await lib.closedCommand({ action: 'open', id: 'closed' });
+    await lib.closedCommand({ action: 'clear' }); expect(await f.store.closed()).toEqual([]);
+  });
+  it('200 组和每组 300 的上限拒绝，不丢旧组', async () => {
+    const f = fixture(); const group: TabStash = { id: 'one', name: '文档', createdAt: now, source: 'manual', tabs: [{ url: 'https://example.com', title: '页面', pinned: false }] };
+    await f.store.saveStash(Array.from({ length: 200 }, () => group)); await expect(archiveTabStash(f.store, group)).rejects.toMatchObject({ reason: 'stash_full' }); expect(await f.store.stash()).toHaveLength(200);
+    await f.store.saveStash([]); await expect(archiveTabStash(f.store, { ...group, tabs: Array.from({ length: 301 }, () => group.tabs[0]) })).rejects.toMatchObject({ reason: 'stash_group_full' });
+  });
+  it('自动收起不动保护项或已有组，空结果不建组；默认关，打开后每天', async () => {
+    const f = fixture([makeTab(1), makeTab(2, { active: true }), makeTab(3, { pinned: true }), makeTab(4, { audible: true }), makeTab(5, { groupId: 7 })]);
+    expect(autoTabPlan(f.record.snapshot, settings, [5]).stash[0].tabIds).toEqual([1]); expect(autoTabPlan({ ...f.record.snapshot, tabs: [] }, settings, []).stash).toEqual([]);
+    const run = vi.fn(async () => null); const auto = createTabTidyAuto(f.store, run); await auto.configure(); await auto.tick(); expect(run).not.toHaveBeenCalled(); expect(f.api.alarms.clear).toHaveBeenCalled();
+    await f.store.saveSettings({ ...settings, autoStash: true }); await auto.configure(); await auto.tick(); expect(f.api.alarms.create).toHaveBeenCalledWith('omem.tabs.auto-stash', { periodInMinutes: 1440 }); expect(run).toHaveBeenCalledOnce();
+  });
+});
