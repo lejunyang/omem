@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { checkFailure } from "../src/agents/accounts.ts";
 import { cancelMachineLogin, checkMachineLogin, machineLogin, machineLoginUser, sendMachineLoginInput, startMachineLogin } from "../src/agents/machine-login.ts";
 import { runAccount } from "../src/agents/run-account.ts";
 import { run } from "../src/core/db.ts";
@@ -41,6 +42,42 @@ app.config.agents.profiles = [...app.config.agents.profiles, {
   id: "devicecli", name: "Device (ACP)", transport: "acp", command: "device-cli-acp", args: [], env: {}, idleTimeoutMs: 600_000,
   account: { cli: process.execPath, env: {}, owns: [], login: { args: [device], url: "https://[^\\s\"'<>]+", code: "\\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\\b" } },
 } as any];
+
+// A login that went through, but whose check fails until the account is verified on a page (as Antigravity's
+// eligibility check): the status command answers JSON with the message and the link, exit 1.
+const verify = join(dir, "verify-cli.mjs");
+const verifyMarker = join(dir, "verified");
+writeFileSync(verify, `
+import { existsSync } from "node:fs";
+if (existsSync(${JSON.stringify(verifyMarker)})) { console.log(JSON.stringify({ status: "OK", error: "" })); process.exit(0); }
+const error = "Eligibility check failed: verify your account to continue.\\n\\nPlease verify your account in your browser to continue:\\nhttps://accounts.example.test/verify?plt=abc&continue=https://example.test/ok";
+console.error("error: " + error);
+console.log(JSON.stringify({ status: "ERROR", response: "", error, usage: { total_tokens: 0 } }));
+process.exit(1);
+`);
+app.config.agents.profiles = [...app.config.agents.profiles, {
+  id: "verifycli", name: "Verify (ACP)", transport: "acp", command: "verify-cli-acp", args: [], env: {}, idleTimeoutMs: 600_000,
+  account: { cli: process.execPath, env: {}, owns: [], login: { args: [verify, "login"], url: "https://[^\\s\"'<>]+" }, status: { args: [verify, "status"] } },
+} as any];
+
+describe("a check that wants a link opened first", () => {
+  it("takes the message from a JSON reply and keeps the link apart, whole", () => {
+    const out = 'error: x\n{"status":"ERROR","error":"Not eligible. Verify:\\nhttps://a.example.test/v?x=1\\u0026y=2","usage":{}}';
+    expect(checkFailure(out, 1)).toEqual({ error: "Not eligible. Verify:", verifyUrl: "https://a.example.test/v?x=1&y=2" });
+    expect(checkFailure("Not logged in", 1)).toEqual({ error: "Not logged in" });
+    expect(checkFailure("", 2)).toEqual({ error: "退出码 2" });
+  });
+
+  it("shows the link on the machine login until the check passes", async () => {
+    const m = await checkMachineLogin(app, "verifycli");
+    expect(m).toMatchObject({ state: "none", verifyUrl: "https://accounts.example.test/verify?plt=abc&continue=https://example.test/ok" });
+    expect(m.error).toMatch(/^Eligibility check failed: verify your account/);
+    writeFileSync(verifyMarker, "1");
+    const after = await checkMachineLogin(app, "verifycli");
+    expect(after.state).toBe("logged-in");
+    expect(after.verifyUrl).toBeUndefined();
+  }, 30_000);
+});
 
 describe("this machine's own login from settings", () => {
   it("takes a clean exit of a login without a status command as logged in", async () => {
