@@ -37,6 +37,7 @@ export const PEER_DENY = new Set([
   "set_chat_watch", "set_lark_backfill", "set_lark_capture_policy", "set_lark_subscription", "refresh_item_notification", "notify",
   "browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay",
   "browser_login_state", "browser_login_propose", "browser_login_switch",
+  "browser_tabs_overview", "browser_tabs_propose",
   "link_site", "ask_user", "wait_answer", "withdraw_ask", "suggest_next", "say", "wake", "cancel_wake",
   "switch_run_ai", "generate_wiki", "digest_sources", "collect_eval_case",
   "continue_code_run", "stop_code_run", "resplit_change_points", "retry_code_progress",

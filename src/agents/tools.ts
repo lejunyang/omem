@@ -9,6 +9,8 @@ import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-p
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
+import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
+import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
 import { loginProposeTool, loginStateTool, loginSwitchTool } from "../remote/browser-login-tools.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
 import { linkSiteTool } from "../mocks/sites.ts";
@@ -1872,10 +1874,13 @@ def({
 
 def(linkSiteTool);
 def(tabsTool);
+def(tabsOverviewTool);
+def(tabsProposeTool);
 def(readTool);
 def(actTool);
 def(fetchTool);
 def(waitTool);
+def(submitTabPlanTool);
 def(loginStateTool);
 def(loginProposeTool);
 def(loginSwitchTool);
