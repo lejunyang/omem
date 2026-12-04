@@ -29,7 +29,7 @@
 | `POST /api/memories/:id/supersede` | 接受 `asks`，省略继承、数组替换 |
 | `PATCH /api/memories/:id` | 接受 `asks` 以替换；沿用本人编辑记忆的复核和正文向量更新行为 |
 
-`add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、两个 scout 和 dreamer 也可补问法。memory-reviewer 仍只通过 `review_memories` 集中交复核结论：它混合处理真实记忆和未入库的对比提案，补问法交给写作或整理角色。
+`add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、两个 scout、dreamer 和 memory-reviewer 都可补问法。memory-reviewer 先用 `review_memories` 集中交结论，再为保留、改写或拆出的真实记忆补问法；改写或拆分使用返回的新 id，未入库的 `sw` 提案不补。
 
 界面可从页面 `meta.asks`、记忆 `asks` 读回已有问法，用上述编辑接口保存；完整编辑问法列表时，页面须带 `replaceAsks: true`。搜索列表可将 `matchedAsk` 展示为命中提示，并继续用原对象打开详情与引用抽屉。网页表单和命中提示的呈现留给界面配套改动。
 
