@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：手动补写上限改为对象总数
+
+wiki asks-backfill 与兼容入口 asks backfill 的 --limit 统一指本次最多处理的页面和记忆总数，默认 20。候选受剩余每日运行额度约束，每批最多 20 个；25 个可分为 20＋5。预览与执行共用规划。入口为 src/cli-asks.ts、src/search/asks-backfill.ts；验收覆盖小批、跨批、额度截断和预览一致性。
+
 ## 2026-12-05：记忆首句后说明适用范围
 
 roles/_common.md 与 skills/omem/references/memory.md 同步要求经验、知识类记忆在首句后写适用范围，可带 0–3 条问法。保留来源、宁可不记等原有要求；按 test/prompt-budget.test.ts 实测更新受影响的角色预算。

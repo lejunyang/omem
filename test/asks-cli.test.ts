@@ -10,7 +10,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/memory/store.ts";
 import { testApp } from "./helpers.ts";
 
-it("passes the requested batch limit and space through the command, including defaults and daily cap", async () => {
+it("passes the object limit and space through the command, including the default 20 and daily cap", async () => {
   const app = testApp();
   ensureDefaultSchedules(app);
   createSpace(app, { id: "team", name: "项目 A" });
@@ -22,14 +22,17 @@ it("passes the requested batch limit and space through the command, including de
     asksBackfillCommand(command, () => app, runJobs);
     return command.parseAsync(args, { from: "user" });
   };
-  await parse(["--space", "team", "--limit", "2"]);
+  await parse(["--space", "team", "--limit", "5"]);
   expect(runJobs.mock.results).toHaveLength(1);
-  expect(all(app.db, "select space_id from runs where kind='asks-backfill'")).toEqual([{ space_id: "team" }, { space_id: "team" }]);
+  expect(all(app.db, "select space_id from runs where kind='asks-backfill'")).toEqual([{ space_id: "team" }]);
+  expect(all(app.db, "select json_array_length(json_extract(input, '$.targets')) n from runs where kind='asks-backfill' order by rowid")).toEqual([{ n: 5 }]);
   await parse(["--space", "team"]);
-  expect(all(app.db, "select id from runs where kind='asks-backfill'")).toHaveLength(3);
-  await parse(["--space", "team", "--limit", "10"]);
+  expect(all(app.db, "select id from runs where kind='asks-backfill'")).toHaveLength(2);
+  expect(all(app.db, "select json_array_length(json_extract(input, '$.targets')) n from runs where kind='asks-backfill' order by rowid")).toEqual([{ n: 5 }, { n: 20 }]);
+  await parse(["--space", "team", "--limit", "1000"]);
   expect(all(app.db, "select id from runs where kind='asks-backfill'")).toHaveLength(5);
-  for (const value of ["0", "-1", "1.5", "abc"]) await expect(parse(["--limit", value])).rejects.toThrow("批数须为正整数");
+  expect(all(app.db, "select json_array_length(json_extract(input, '$.targets')) n from runs where kind='asks-backfill' order by rowid")).toEqual([{ n: 5 }, { n: 20 }, { n: 20 }, { n: 20 }, { n: 20 }]);
+  for (const value of ["0", "-1", "1.5", "abc", "Infinity", "9007199254740992"]) await expect(parse(["--limit", value])).rejects.toThrow("对象数须为正整数");
   expect(runJobs).toHaveBeenCalledTimes(3);
   app.db.close();
 });
@@ -44,7 +47,7 @@ it("reports completion only after every requested batch finishes (fake ACP)", as
     search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
   }));
   for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `核对协议第 ${i} 项`, createdBy: "user" });
-  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2"], {
+  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "21"], {
     encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
   });
   const exited = new Promise<void>(done => child.once("exit", () => done()));
@@ -78,7 +81,7 @@ it.skipIf(process.platform === "win32").each([1, 2])("one SIGINT cancels all req
     search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
   }));
   for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `检查协议第 ${i} 项`, createdBy: "user" });
-  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "2"], {
+  const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "21"], {
     encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
   });
   const exited = new Promise<void>(done => child.once("exit", () => done()));

@@ -30,7 +30,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
   return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
-type BackfillOptions = { spaceId?: string; batches?: number; at?: string };
+type BackfillOptions = { spaceId?: string; limit?: number; at?: string };
 
 /** Preview and scheduling select the same bounded batches without counting a preview as an attempt. */
 export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandidate[][] {
@@ -39,10 +39,12 @@ export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandi
   const at = opts.at ?? now();
   const since = zoneMidnight(zonedParts(at, app.config.timezone).date, app.config.timezone).toISOString();
   const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since)!.n;
+  const available = Math.max(0, config.batchesPerDay - used);
+  const limit = Math.min(opts.limit ?? available * 20, available * 20);
   const batches: AskCandidate[][] = [];
   const selected: string[] = [];
-  for (let i = 0; i < Math.min(opts.batches ?? config.batchesPerDay, config.batchesPerDay - used); i++) {
-    const candidates = askCandidates(app, opts.spaceId, selected);
+  for (let i = 0; i < available && selected.length < limit; i++) {
+    const candidates = askCandidates(app, opts.spaceId, selected).slice(0, limit - selected.length);
     if (!candidates.length) break;
     batches.push(candidates);
     selected.push(...candidates.map(c => c.target));
