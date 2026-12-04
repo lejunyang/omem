@@ -89,7 +89,7 @@ onMounted(async () => {
   await loginFromLink();
   if (list.value?.length) await loadPeople();
 });
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => { clearTimeout(timer); typed.value = {}; });
 defineExpose({ reload: load });
 
 const nameOf = (id: string) => people.value?.find((p) => p.value === id)?.label ?? id;
@@ -99,12 +99,31 @@ const missing = computed(() => (list.value ?? []).filter(needsAction).length);
 async function login(c: Credential, openPage = true) {
   busy.value = `${c.kind}:login`;
   try {
-    const r = await post<{ url?: string; code?: string; done?: boolean }>(`/api/credentials/${encodeURIComponent(c.kind)}/login`);
-    if (r.url && openPage) window.open(r.url, "_blank", "noopener,noreferrer");
+    const r = await post<{ url?: string; code?: string; done?: boolean; page?: boolean }>(`/api/credentials/${encodeURIComponent(c.kind)}/login`);
+    // `page`: the login goes on in this row (something to copy or fill in), not on another site.
+    if (r.url && openPage && !r.page) window.open(r.url, "_blank", "noopener,noreferrer");
     else if (r.done) {
       toast(`${c.name} 已登录`, "ok");
       emit("changed");
     }
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    busy.value = null;
+    pollUntil = Date.now() + POLL_FOR;
+    await load();
+  }
+}
+/** What the person typed into a login's question, by question (a new question starts empty). */
+const typed = ref<Record<string, string>>({});
+/** Hands the login its answer: a choice, or what was typed (a token never goes anywhere but this request). */
+async function answer(c: Credential, value: string) {
+  const q = c.input;
+  if (!q || !value.trim()) return;
+  busy.value = `${c.kind}:input`;
+  try {
+    await post(`/api/credentials/${encodeURIComponent(c.kind)}/login/input`, { id: q.id, value });
+    typed.value = {};
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -203,13 +222,32 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join("  ") }}</dd></template>
         </dl>
         <div v-if="c.state === 'logging-in'" class="cred-login small">
-          <template v-if="c.url">
-            <span>在打开的页面里完成授权{{ c.code ? "，验证码是" : "" }}<strong v-if="c.code" class="mono code">{{ c.code }}</strong>。完成后这里会自动变成“有效”。</span>
-            <span class="cred-link">
+          <template v-if="c.url || c.text || c.input">
+            <span v-if="c.url && !c.text && !c.input">在打开的页面里完成授权{{ c.code ? "，验证码是" : "" }}<strong v-if="c.code" class="mono code">{{ c.code }}</strong>。完成后这里会自动变成“有效”。</span>
+            <span v-if="c.url" class="cred-link">
               <a :href="c.url" target="_blank" rel="noopener noreferrer" class="mono ellipsis" :title="c.url">{{ c.url }}</a>
               <button class="btn ghost sm" @click="copy(c.url!)">复制链接</button>
               <button v-if="c.code" class="btn ghost sm" @click="copy(c.code!)">复制验证码</button>
             </span>
+            <span v-if="c.text" class="cred-copy">
+              <code class="mono cred-text">{{ c.text }}</code>
+              <button class="btn ghost sm" @click="copy(c.text!)">复制</button>
+            </span>
+            <form v-if="c.input" class="cred-ask" @submit.prevent="answer(c, typed[c.input.id] ?? '')">
+              <label class="cred-ask-label" :for="!c.input.choices ? `${credAnchor(c.kind)}-input` : undefined">{{ c.input.label }}</label>
+              <span v-if="c.input.hint" class="muted">{{ c.input.hint }}</span>
+              <span v-if="c.input.choices" class="cred-choices">
+                <span v-for="o in c.input.choices" :key="o.value" class="cred-choice">
+                  <button type="button" class="btn sm" :class="{ primary: c.input.choices.length === 1 }" :disabled="!!busy" @click="answer(c, o.value)">{{ o.label }}</button>
+                  <span v-if="o.hint" class="muted">{{ o.hint }}</span>
+                </span>
+              </span>
+              <span v-else class="cred-link">
+                <input :id="`${credAnchor(c.kind)}-input`" v-model="typed[c.input.id]" class="input sm mono" :type="c.input.secret ? 'password' : 'text'"
+                  maxlength="8192" autocomplete="off" spellcheck="false" :placeholder="c.input.placeholder ?? ''" />
+                <button class="btn sm primary" type="submit" :disabled="!!busy || !(typed[c.input.id] ?? '').trim()">{{ busy === `${c.kind}:input` ? "提交中…" : "提交" }}</button>
+              </span>
+            </form>
           </template>
           <span v-else>正在准备授权链接…</span>
           <span v-if="!canCancel(c)" class="muted">11 分钟内没完成会自动取消，原来的登录保留。</span>
@@ -354,6 +392,43 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
   background: var(--warn-soft);
   min-width: 0;
 }
+.cred-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.cred-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.cred-ask {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.cred-ask-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cred-choices {
+  display: grid;
+  gap: 6px;
+}
+.cred-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
 .code {
   margin-left: 6px;
   letter-spacing: 0.08em;
@@ -365,7 +440,8 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
   gap: 6px;
   min-width: 0;
 }
-.cred-link a {
+.cred-link a,
+.cred-link .input {
   flex: 1 1 200px;
   min-width: 0;
   max-width: 100%;

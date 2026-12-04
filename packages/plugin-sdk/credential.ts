@@ -135,6 +135,36 @@ export type CommandOutcomeVerdict = {
   /** One sentence for the agent and the run record, mainly with `failed` after a report. */
   why?: string;
 };
+/**
+ * Something a login asks the person on their account page (never in Feishu): a value to type, or one of a few
+ * `choices` to pick. With `secret`, a password field: what they type goes only to this login, nowhere else.
+ */
+export type CredentialPrompt = {
+  /** Up to 80 characters. */
+  label: string;
+  /** One or two sentences under it (up to 500 characters). */
+  hint?: string;
+  placeholder?: string;
+  secret?: boolean;
+  /** 1–8 options (value up to 64 characters): the answer is the value picked. */
+  choices?: { value: string; label: string; hint?: string }[];
+};
+/**
+ * One step of a login, shown in the person's row on the account page. At least one of `url`, `text` or `input`.
+ * `text` is something to copy as it is (a public key, a command; up to 4000 characters, never a secret: anyone
+ * looking at the page sees it). A step with `text` or `input` is done on that page, so the Feishu private chat
+ * gets a link to it rather than to `url`. Each call replaces the step before it.
+ */
+export type CredentialStep = { url?: string; code?: string; text?: string; input?: CredentialPrompt };
+/**
+ * `show(step)` with `input` returns what the person entered (only they can, from their own web session); it
+ * rejects when the login ends first (11 minutes, cancelled, logged out) or a later `show` replaces the step.
+ * Each answer is taken once. Without `input`, `show` returns nothing, as it always did.
+ */
+export type CredentialShow = {
+  (step: CredentialStep & { input: CredentialPrompt }): Promise<string>;
+  (step: CredentialStep): void;
+};
 export type CredentialDef = {
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
   id: string;
@@ -142,14 +172,17 @@ export type CredentialDef = {
   describe?: string;
   /** Shown as required in the onboarding list. */
   required?: boolean;
-  /** Call `show` with the link (and code) the person opens; omem puts it on their page and in their Feishu private chat. */
-  login(ctx: CredentialContext, show: (link: { url: string; code?: string }) => void): Promise<{ user: string; expiresAt?: number }>;
+  /**
+   * Call `show` with what the person does next: the link (and code) they open, omem puts it on their page and in
+   * their Feishu private chat. A step can also carry `text` to copy or ask for `input` (see `CredentialShow`).
+   */
+  login(ctx: CredentialContext, show: CredentialShow): Promise<{ user: string; expiresAt?: number }>;
   /**
    * Optional: the owner's own login on this machine, through the tool's official flow (ctx.home is this
    * machine's HOME; ctx.secret cannot be written). Call `show` with the official link, resolve when it is
    * done. Without it, the owner logs in on the machine themselves and omem only checks.
    */
-  ownerLogin?(ctx: CredentialContext, show: (link: { url: string; code?: string }) => void): Promise<{ user: string; expiresAt?: number }>;
+  ownerLogin?(ctx: CredentialContext, show: CredentialShow): Promise<{ user: string; expiresAt?: number }>;
   /**
    * Refreshes a member's access token, starting up to 30 minutes before `expiresAt`.
    * Return null only when a new authorization is required. Throw on temporary failures so omem

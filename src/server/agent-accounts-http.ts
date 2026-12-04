@@ -1,4 +1,5 @@
-import { allCredentials, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "../agents/credentials.ts";
+import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "../agents/credentials.ts";
+import type { RequestAuth } from "../auth/http.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
@@ -20,6 +21,16 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
   const kindOf = (req: FastifyRequest) => (req.params as { kind: string }).kind;
   server.get("/api/credentials", async req => myCredentials(app, who(req)));
   server.post("/api/credentials/:kind/login", async req => startCredentialLogin(app, who(req), kindOf(req)));
+  // What the person typed or picked for their own login's question (a token, which method): only from their
+  // own page (a browser session, or this machine's page for the owner), never with an API token, so a run or a
+  // script holding one cannot answer for them. The value goes to the waiting login and nowhere else.
+  server.post("/api/credentials/:kind/login/input", async req => {
+    const via = (req as FastifyRequest & { auth?: RequestAuth }).auth?.via;
+    if (via !== "session" && via !== "local") throw new HttpError(403, "只能在自己的网页上填写");
+    const body = z.object({ id: z.string().min(1).max(64), value: z.string().max(65_536) }).safeParse(req.body ?? {});
+    if (!body.success) throw new HttpError(400, "要填的内容格式不对");
+    return answerCredentialInput(app, who(req), kindOf(req), body.data.id, body.data.value);
+  });
   server.put("/api/credentials/:kind/sharing", async req => setCredentialSharing(app, who(req), kindOf(req), req.body));
   server.delete("/api/credentials/:kind", async req => {
     await logoutCredential(app, who(req), kindOf(req));

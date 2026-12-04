@@ -136,6 +136,12 @@ const checks: PluginSlotBlock<Checks> = {
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
+`login(ctx, show)` 的每一步调 `show(step)`（类型 `CredentialStep / CredentialPrompt / CredentialShow`）：
+- **链接和验证码**：`{ url, code? }`，和以前一样。
+- **要复制的内容**：`text`，比如一段公钥；不能放秘密。
+- **问这个人**：`input: { label, hint?, placeholder?, secret?, choices? }`，在账号页填一行或选一项，`show` 返回 `Promise<string>`。只有他自己的网页会话能答，每个问题只收一次。答案只交给这次登录，omem 不存、不记、不发飞书。登录结束或下一次 `show` 时，这个 `Promise` 被拒绝。
+- **飞书私聊**：带 `text` 或 `input` 的步骤，私聊里只发账号页的链接。
+
 凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/credentials.md)。
 
 ### 声明评测重放规则

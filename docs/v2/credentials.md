@@ -59,7 +59,7 @@ api.credential({
   name: "公司账号",
   describe: "一次授权，供给 acme 命令行和 ×× 后端",
   required: true,                   // 接入清单里标成必做
-  login(ctx, show): Promise<{ user: string; expiresAt?: number }>,   // show({ url, code? })：给这个人看的授权链接
+  login(ctx, show): Promise<{ user: string; expiresAt?: number }>,   // show({ url, code?, text?, input? })：给这个人看的授权链接；带 input 时在账号页问他，返回他填的或选的
   ownerLogin?(ctx, show): Promise<{ user: string; expiresAt?: number }>,  // 本人在这台机器上的登录，走工具自己的官方流程（ctx.home 是本机 HOME，不能写 secret）；没有它时本人只能在本机登录
   refresh?(ctx): Promise<{ expiresAt?: number } | null>,              // null：确认需要重新登录；临时故障抛异常，宿主自动重试
   check?(ctx): Promise<{ state: "ok" | "expired" | "missing"; user?: string; expiresAt?: number | null }>,  // 只读；expiresAt 不写时沿用已知的，null 清掉
@@ -88,12 +88,25 @@ api.credential({
 });
 ```
 
+- `show(step)` 的一步（`CredentialStep`）：`url`、`code` 照旧；`text` 是要原样复制的内容（公钥、命令，最多 4000 字，不能放秘密，看页面的人都看得到）；`input`（`CredentialPrompt`：`label`、`hint`、`placeholder`、`secret`、1–8 个 `choices`）让这个人在账号页填一行或选一项，这时 `show` 返回 `Promise<string>`。
+  - **只到插件**：答案只交给插件这次登录的 `show` 的返回值，不写数据库、日志、审计、运行事件、`asks` 和飞书。
+  - **谁能答**：只有这个人自己的网页会话能答（`POST /api/credentials/:kind/login/input`，`{ id, value }`；`auth.via` 是 `session` 或 `local`，API 令牌一律 403）。别人的会话、错的 `id`、答过的问题都是 409。
+  - **只收一次**：每个问题只收一次；选项题只认给出的值；答案限一行、8192 字以内。
+  - **失效**：登录结束（11 分钟、取消、退出）或下一次 `show` 时，等着的 `Promise` 被拒绝。
+  - **飞书**：带 `text` 或 `input` 的步骤，飞书私聊只发账号页的链接（`#/account?login=<kind>`），同一个链接和验证码只发一次。`POST /login` 的回复是 `{ url: <账号页>, page: true }`。
+  - `allCredentials`（本人看大家的登录）不带 `text`、`input`。
 - `ctx` 同插件登录方式的上下文：`userId`、`home`、展开后的 `env`、按人保存的 `secret`、`signal`。回调在 omem 进程里执行，只读写这个人的账号目录和 `secret`。
 - 清单声明 `permissions.credential: true`，本人信任插件并选“在 omem 里运行”才生效。声明里的 `install`、`state`、`loginEnv`、匹配规则都进信任指纹。
 - 已有的 `api.agentLogin` 继续可用；新的插件用 `api.credential`，一种凭据供给多个对象。
 - 宿主按 `expiresAt` 在到期前续签（沿用现有的十分钟提前量），续签后调 `provide`；每天对每份持有调一次 `check`。
 
 同一个命令行的不同子命令用不同的登录时（比如某个命令行的 `tracker …` 走项目管理平台自己的登录，其余走云账号），各自登记一条同名的命令，并在要单独分出去的那条上写 `subcommand: ["tracker"]`：宿主按调用的子命令前缀分流（跳过前面的全局选项和它的值），最长的前缀优先，没写 `subcommand` 的那条接其余调用。分流决定这次用哪种凭据：借用、以成员身份执行、结果分类和失效后发起登录都按选中的那条。
+
+**git**：插件给 git 登录某个主机时，只登记远端子命令（`subcommand` 为 `clone`、`fetch`、`pull`、`push`、`ls-remote` 之一，不带 `judge`）。
+- **本地 git 不经宿主**：垫片脚本里的本地 git 照旧当场运行（`command-gate.ts` 的 `remoteOnlyGit`）。
+- **远端调用**：照旧经执行器跑，带 git 的登录文件，本人的照样有 git-ssh-proxy，操作规则照常判定，不新增审批；结局交给插件的 `outcome`。
+- **整个 git 都走宿主的情况**：登记了整个 git、带 `judge` 的 git 声明，或者本人写的 git 受保护命令，本地 git 也要问宿主。
+- **只管某个主机的插件**：`outcome` 对别的主机返回 `null`，或者返回 `failed` 说明不归它管，免得别的主机的失败让这份登录过期。
 
 ## 运行时用谁的
 
