@@ -10,6 +10,7 @@ import { search } from "../src/search/search.ts";
 import { applyNodeLevels, levelCounts, levelOf, reviewNodeLevel, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { catalog, catalogChanged, chainOf, sourcesUnder, treeChildren } from "../src/sources/catalog.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
+import { writeWorkFile } from "../src/sources/work.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";
@@ -218,6 +219,34 @@ describe("the catalog of a space", () => {
     const named = treeChildren(app, "personal", "").nodes.find((n) => n.kind === "wiki-space")!;
     expect(named.title).toBe("模型平台");
     expect(named.unnamed).toBeUndefined();
+  });
+
+  it("files work files by their folders under 工作文件; loose ones by month, 关注 at the top as before", () => {
+    const app = testApp();
+    const def = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/商城/订单表.md", title: "订单表", text: "# 订单表\n口径" }).id;
+    const lookup = writeWorkFile(app, { spaceId: "personal", path: "数据/查数/2026-11-03 退款.md", text: "查了退款笔数" });
+    const loose = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/草稿.md", title: "草稿", text: "x" }).id;
+    const watch = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/关注/退款群/做法.md", title: "做法", text: "x" }).id;
+    catalogChanged(app);
+
+    const cat = catalog(app, "personal");
+    expect(chainOf(cat, def)).toEqual(["kind:work", "work-dir:数据", "work-dir:数据/口径", "work-dir:数据/口径/商城", `src:${def}`]);
+    // A lookup record is a process record (ignored by rule): kept out of search, still in the tree.
+    expect(lookup.process).toBe(true);
+    expect(chainOf(cat, lookup.id)).toEqual(["kind:work", "work-dir:数据", "work-dir:数据/查数", `src:${lookup.id}`]);
+    expect(chainOf(cat, loose)).toEqual(["kind:work", expect.stringMatching(/^kind:work:\d{4}-\d{2}$/), `src:${loose}`]);
+    expect(chainOf(cat, watch)).toEqual(["work-dir:关注", "work-dir:关注/退款群", `src:${watch}`]);
+
+    // Folders come before the months; inside a folder, by name; counts and folder levels as for any folder.
+    const work = treeChildren(app, "personal", "kind:work");
+    expect(work.nodes.map((n) => [n.kind, n.title])).toEqual([["dir", "数据"], ["period", expect.stringMatching(/^\d{4}-\d{2}$/)]]);
+    expect(work.nodes[0].count).toBe(2);
+    expect(treeChildren(app, "personal", "work-dir:数据").nodes.map((n) => n.title)).toEqual(["口径", "查数"]);
+    setNodeLevel(app, "personal", "work-dir:数据/口径", "focus", "owner");
+    expect(levelOf(app, def, true).level).toBe("focus");
+    // The web tree puts the lookup record under 已忽略, where the same folders lead to it.
+    expect(treeChildren(app, "personal", "work-dir:数据", { fold: true }).nodes.map((n) => n.title)).toEqual(["口径"]);
+    expect(treeChildren(app, "personal", "work-dir:数据/查数", { fold: true, level: "ignore" }).nodes.map((n) => n.sourceId)).toEqual([lookup.id]);
   });
 
   it("folds the web tree: ignored originals are counted apart, pages alone in their knowledge base share one folder", () => {
