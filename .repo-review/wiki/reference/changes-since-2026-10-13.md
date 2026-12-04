@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：记忆首句后说明适用范围
+
+roles/_common.md 与 skills/omem/references/memory.md 同步要求经验、知识类记忆在首句后写适用范围，可带 0–3 条问法。保留来源、宁可不记等原有要求；按 test/prompt-budget.test.ts 实测更新受影响的角色预算。
+
 ## 2026-12-05：记忆复核角色可补问法
 
 roles/memory-reviewer.md 增加 add_asks，复核后为保留、改写或拆出的真实记忆补问法，使用工具返回的新 id；对比提案不补。同步工具说明及 test/role-tools.test.ts、test/prompt-budget.test.ts。
