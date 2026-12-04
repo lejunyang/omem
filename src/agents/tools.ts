@@ -2185,9 +2185,12 @@ def({
     const folder = a.folder === undefined ? undefined : a.folder.trim() === "未归档" ? null : normalizeFolder(a.folder) || undefined;
     // A replay arm sees memories as they were at the question's time (replay-view.ts): no history, no later versions.
     const view = ctx.view;
+    // Keep hit metadata for accounting after all recall filters have narrowed the returned memories.
+    const hits = query
+      ? await viewSearch(ctx, query, { spaces: sp, types: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })
+      : [];
     let mems = query
-      ? // A folder or one profile's memories narrow the hits afterwards: search wider so the narrowing still leaves the closest.
-        (await viewSearch(ctx, query, { spaces: sp, types: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })).map((h) => getMemory(ctx.app, h.id))
+      ? hits.map((h) => getMemory(ctx.app, h.id))
       : listMemories(ctx.app, { spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: a.agent ?? ownProfile(ctx) ?? undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
     if (view) {
       const ok = visibleMemories(ctx.app, view, mems.map((m) => m.id));
@@ -2205,6 +2208,10 @@ def({
     const limit = a.limit ?? (folder !== undefined ? 200 : 50);
     const more = !query && mems.length > limit;
     if (more) mems = mems.slice(0, limit);
+    if (query) {
+      const returned = new Set(mems.map((m) => m.id));
+      recordSearch(ctx.app, query, sp, hits.filter((h) => returned.has(h.id)));
+    }
     if (!mems.length) return "没有相关记忆。";
     // Recall accounting (best effort): which memories surfaced for this run, so their value
     // can be measured. Marking "used" happens when the run finishes (see runs worker).
