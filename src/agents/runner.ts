@@ -54,6 +54,7 @@ import { applyOverlay, GUEST_ROLES, isBuiltinRole, overlayEmpty, roleOverlay, ro
 import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
 import { commandGateDir } from "./command-gate.ts";
+import { watchCommandGate } from "./command-gate-watch.ts";
 import { embedQuery } from "../search/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
 import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
@@ -651,6 +652,7 @@ export function prepareRun(
     if (input.reviewCheck) tools.add("submit_change_points");
   }
   for (const t of input.addTools ?? []) tools.add(t);
+  if (guest || input.guestTurn) tools.delete("collect_eval_case");
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
     for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait"]) tools.delete(t);
   // A replay arm reads and nothing else, whatever its role or profile may do elsewhere.
@@ -699,6 +701,9 @@ export function prepareRun(
   const allowWrites = !readOnly && (spec ? spec.writes : role!.writes);
   const guestTurn = !!input.guestTurn || (!spec && GUEST_ROLES.includes(roleName));
   const mounts = (readOnly: boolean) => {
+    // The evaluation creates this private cwd just for this arm, so restoring relative outputs need
+    // not make the library or a repository writable.
+    if (input.replay?.view.commandReplay?.root === cwd) return { ro: [], rw: [canonical(cwd)] };
     const trees = input.worktrees ?? (readOnly ? input.reviewTrees : undefined);
     return trees && (trees.length || input.worktreeAccess === "read") ? workspaceMounts(app, trees,
       input.worktreeAccess === "commit" ? input.runId ?? undefined : undefined,
@@ -800,6 +805,7 @@ export function prepareRun(
     // scratch (TMPDIR) below it, hidden from both.
     commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
   }
+  const gateDir = commandGateDir(app, !!commandSandbox);
   const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
   if (tmp) {
     const off = onToolTokenRevoked(token, () => {
@@ -807,6 +813,8 @@ export function prepareRun(
       tmp.release();
     });
   }
+  if (input.runId && userId === OWNER)
+    watchCommandGate(app, input.runId, !commandSandbox && !profile.peer && capabilities.protectedCommands ? gateDir : null);
   if (commandSandbox && input.runId) {
     const runId = input.runId;
     markSandboxedRun(runId);
@@ -828,7 +836,8 @@ export function prepareRun(
     parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.text.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.text.length },
     token,
     mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
-      ...agentToolEnv(app.home, toolBase, token, commandGateDir(app, !!commandSandbox)),
+      ...agentToolEnv(app.home, toolBase, token, gateDir),
+      ...(input.replay?.view.tape ? { OMEM_EVAL_REPLAY: "1" } : {}),
       ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
       ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),
       // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).

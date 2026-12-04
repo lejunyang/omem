@@ -49,6 +49,8 @@ export type ThreadSettings = {
   group?: boolean;
   /** /topic explicitly keeps this topic independent, even when the chat uses mode=chat. */
   isolatedTopic?: boolean;
+  /** Original conversation and completed turns selected for the owner’s private review. */
+  conversationReview?: import("./conversation-review.ts").ConversationReview;
   /** An in-chat review session (/review): the card being asked and whether its answer was shown. */
   review?: { cardId: string; stage: "front" | "rate"; goalId?: string; done: number } | null;
   /** Feishu chats this thread's agent may post into, and whether posts are drafts for the owner. */
@@ -275,6 +277,7 @@ export function archiveThread(app: App, id: string) {
 /** Make an earlier thread the active one for a chat key (/resume). */
 export function reattachThread(app: App, id: string, channel: string, key: string) {
   const t = getThread(app, id);
+  if (t.settings.conversationReview) throw new HttpError(403, "复盘会话只能在网页里继续。");
   run(app.db, "update conversations set status = 'archived' where channel = ? and external_id = ? and status = 'active' and id != ?", channel, key, id);
   run(app.db, "update conversations set status = 'active', channel = ?, external_id = ?, updated_at = ? where id = ?", channel, key, now(), id);
   return { ...t, status: "active" as const, channel, key };
@@ -294,7 +297,7 @@ export function updateThread(
       (["profile", "model", "effort"] as const).some(k => settings[k] !== t.settings[k])) delete settings.ownerNamedAi;
   const next = {
     title: patch.title ?? t.title,
-    space_id: patch.spaceId ?? t.spaceId,
+    space_id: t.settings.conversationReview ? t.spaceId : patch.spaceId ?? t.spaceId,
     settings: JSON.stringify(settings),
     summary: patch.summary ?? t.summary,
     summary_at: patch.summaryAt ?? t.summaryAt,

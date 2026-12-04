@@ -272,7 +272,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const seenUnknown = new Set<string>();
   // The active prompt registers queue handling here so sessionUpdate can switch watchdogs.
   let promptQueue: { enter: (position?: number, message?: string) => void; exit: () => void } | null = null;
-  const tools = new Map<string, { title: string; kind?: string; status?: string; startedAt?: number }>();
+  const tools = new Map<string, { title: string; kind?: string; status?: string; startedAt?: number; input?: unknown }>();
   // What each tool call said it touches, for a permission request that names the call by id only (withKnownCall).
   const callShapes = new Map<string, Partial<RequestPermissionRequest["toolCall"]>>();
   const rememberShape = (u: RequestPermissionRequest["toolCall"]) => {
@@ -406,7 +406,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           case "tool_call": {
             gotOutput = true;
             cutSegment(segments, update.title);
-            const t = { title: update.title, kind: update.kind ?? undefined, status: update.status ?? "pending", startedAt: Date.now() };
+            const t = { title: update.title, kind: update.kind ?? undefined, status: update.status ?? "pending", startedAt: Date.now(), input: update.rawInput };
             tools.set(update.toolCallId, t);
             rememberShape(update);
             emit({ type: "tool", id: update.toolCallId, title: t.title, kind: t.kind, status: t.status, input: update.rawInput });
@@ -414,15 +414,15 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           }
           case "tool_call_update": {
             const prev = tools.get(update.toolCallId) ?? { title: update.title ?? "tool" };
-            const t = { ...prev, title: update.title ?? prev.title, status: update.status ?? prev.status };
+            const t = { ...prev, kind: update.kind ?? prev.kind, title: update.title ?? prev.title, status: update.status ?? prev.status, input: update.rawInput ?? prev.input };
             tools.set(update.toolCallId, t);
             if (update.status === "completed" || update.status === "failed") callShapes.delete(update.toolCallId);
             else rememberShape(update);
             // How long the call took (diag reports the p90; slow omem tools show up there).
-            const { startedAt, ...shown } = t;
+            const { startedAt, input, ...shown } = t;
             if (update.status === "completed" || update.status === "failed") {
               const output = toolOutput(update.content, update.rawOutput);
-              emit({ type: "tool", id: update.toolCallId, ...shown, ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
+              emit({ type: "tool", id: update.toolCallId, ...shown, ...(t.kind === "execute" && input !== undefined ? { input } : {}), ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
             }
             break;
           }

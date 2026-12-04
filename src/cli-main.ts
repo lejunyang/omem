@@ -2,7 +2,7 @@ import { localStamp, slugify, useProcessZone } from "./core/util.ts";
 import { generateWiki } from "./wiki/generate.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import "./agents/jobs.ts";
 import { ask, scheduleIngest, scheduleSpaceSync, type PageBrief } from "./agents/jobs.ts";
 import { createMcpServer } from "./agents/mcp-server.ts";
@@ -1652,17 +1652,20 @@ evals
   });
 evals
   .command("add")
-  .description("把一次问答收进评测集：冻结它引用的证据和外部查询的返回")
-  .requiredOption("--run <id>", "那次问答的运行 id")
+  .description("把一段会话收进评测集：冻结每一轮的证据和外部查询返回")
+  .requiredOption("--run <id>", "段内任一已结束问答的运行 id")
+  .addOption(new Option("--scope <scope>", "收整段会话，或只收这一轮").choices(["session", "turn"]).default("session"))
+  .option("--from <id>", "从段内这一轮开始收（含这一轮）")
+  .option("--to <id>", "收到段内这一轮为止（含这一轮）")
   .option("--reference <text>", "参考答案")
   .option("--point <text...>", "评分要点，可以写多条")
   .option("--tag <tags...>", "标签")
   .action(async (o) => {
     const local = open();
-    const body = { runId: o.run, reference: o.reference, rubric: o.point, tags: o.tag };
+    const input = { scope: o.scope, from: o.from, to: o.to, reference: o.reference, rubric: o.point, tags: o.tag };
     const { collectCase } = await import("./evals/cases.ts");
-    const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", body)) ?? collectCase(local, o.run, { by: "owner", reference: o.reference, rubric: o.point, tags: o.tag });
-    console.log(`已收进评测集：${c.id} ${c.title}\n  冻结了 ${c.materials.sources} 份原件、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
+    const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner" });
+    console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份原件、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
     for (const m of c.missing) console.log(`  · 材料不全：${m}`);
   });
 evals
@@ -1695,7 +1698,7 @@ evals
     const local = open();
     const patch = { ...(o.reference !== undefined ? { reference: o.reference } : {}), ...(o.point ? { rubric: o.point } : {}), ...(o.tag ? { tags: o.tag } : {}), ...(o.pin ? { pinned: true } : o.unpin ? { pinned: false } : {}), ...(o.restore ? { status: "active" as const } : {}) };
     const { updateCase } = await import("./evals/cases.ts");
-    const c = (await evalApi<ReturnType<typeof updateCase>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? updateCase(local, id, patch);
+    const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch);
     console.log(`已更新 ${c.id}：${c.reference ? "有参考答案" : "没有参考答案"}，${c.rubric.length} 条评分要点${c.pinned ? "，已固定" : ""}`);
   });
 evals
@@ -1763,7 +1766,7 @@ evals
       console.log(`${c.a.key} ${c.a.label}  对  ${c.b.key} ${c.b.label}\n${c.a.key} 更好 ${c.tally.a} 题 · 持平 ${c.tally.tie} 题 · ${c.b.key} 更好 ${c.tally.b} 题${c.tally.none ? ` · ${c.tally.none} 题没比出来` : ""}`);
       const word = { met: "达到", partial: "部分", missed: "没达到" } as Record<string, string>;
       for (const r of c.rows)
-        console.log(`\n${r.better === "a" ? `${c.a.key} 更好` : r.better === "b" ? `${c.b.key} 更好` : r.better === "tie" ? "持平" : "没比"}  ${r.title}  （${c.a.key} ${r.a ? (r.a.status === "done" ? pctOf(r.a.score) : r.a.status) : "—"} / ${c.b.key} ${r.b ? (r.b.status === "done" ? pctOf(r.b.score) : r.b.status) : "—"}）${r.reason ? `\n  ${r.reason}` : ""}${r.points.map((p) => `\n  · 要点 ${p.id}「${p.text}」：${c.a.key} ${word[p.a]}，${c.b.key} ${word[p.b]}`).join("")}`);
+        console.log(`\n${r.better === "a" ? `${c.a.key} 更好` : r.better === "b" ? `${c.b.key} 更好` : r.better === "tie" ? "持平" : "没比"}  ${r.title}  （${c.a.key} ${r.a ? (r.a.status === "done" ? pctOf(r.a.score) : r.a.status) : "—"} / ${c.b.key} ${r.b ? (r.b.status === "done" ? pctOf(r.b.score) : r.b.status) : "—"}）${r.a?.live || r.b?.live ? ` · 实时查询：${c.a.key} ${r.a?.live ?? 0} 次 / ${c.b.key} ${r.b?.live ?? 0} 次` : ""}${r.reason ? `\n  ${r.reason}` : ""}${r.points.map((p) => `\n  · 要点 ${p.id}「${p.text}」：${c.a.key} ${word[p.a]}，${c.b.key} ${word[p.b]}`).join("")}`);
       return;
     }
     const e = m.getEval(app, id);
@@ -1771,7 +1774,7 @@ evals
     console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${[e.judge.profile, e.judge.model].filter(Boolean).join(" · ") || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
     if (e.summary) console.log(m.summaryLine(e.summary));
     for (const r of e.rows)
-      console.log(`\n${r.title}${r.deleted ? "（题已删除）" : ""}${Object.values(r.results).map((x) => `\n  ${x.config} [${{ done: "完成", failed: "没跑完", skipped: "已经漂了，没计分", void: "作废" }[x.status] ?? x.status}${x.health === "frozen" ? "，用了冻结副本" : ""}] ${x.status === "done" ? `要点 ${pctOf(x.score)}` : x.error ?? x.healthNote}${x.misses.length ? `，${x.misses.length} 次查询当时没有数据` : ""}`).join("")}${r.pairs.map((p) => `\n  ${p.a} 对 ${p.b}：${p.verdict === "tie" ? "持平" : `${p.verdict === "a" ? p.a : p.b} 更好`}${p.reason ? `（${p.reason}）` : ""}`).join("")}`);
+      console.log(`\n${r.title}${r.deleted ? "（题已删除）" : ""}${Object.values(r.results).map((x) => `\n  ${x.config} [${{ done: "完成", failed: "没跑完", skipped: "已经漂了，没计分", void: "作废" }[x.status] ?? x.status}${x.health === "frozen" ? "，用了冻结副本" : ""}] ${x.status === "done" ? `要点 ${pctOf(x.score)}` : x.error ?? x.healthNote}${x.misses.length ? `，${x.misses.length} 次查询当时没有数据` : ""}${x.live.length ? `，${x.live.length} 次实时查询（${[...new Set(x.live.map(call => call.name))].join("、")}）` : ""}`).join("")}${r.pairs.map((p) => `\n  ${p.a} 对 ${p.b}：${p.verdict === "tie" ? "持平" : `${p.verdict === "a" ? p.a : p.b} 更好`}${p.reason ? `（${p.reason}）` : ""}`).join("")}`);
   });
 evals
   .command("retrieval")
@@ -2011,7 +2014,7 @@ program
 
 program
   .command("setup [component]")
-  .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | ffmpeg")
+  .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | ffmpeg | shell-gate")
   .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）")
   .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
   .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
@@ -2019,6 +2022,8 @@ program
   .option("--off", "rerank：关闭重排")
   .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
   .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
+  .option("--check", "shell-gate：只检查，不改启动文件")
+  .option("--remove", "shell-gate：从启动文件里删掉 omem 写的那段")
   .action(async (component: string | undefined, o) => {
     const app = open();
     const { saveConfig } = await import("./core/config.ts");
@@ -2088,6 +2093,25 @@ program
       if (probe) console.log([`环境检查：${probe.line}`, ...probe.notes.map((n) => `  · ${n}`)].join("\n"));
       return;
     }
+    if (component === "shell-gate") {
+      // Agent shells (bash -lc / zsh -lc …) re-read the owner's startup files; keep omem's command wrappers first there.
+      if (process.platform === "win32") return console.log("Windows 不需要：命令垫片按 PATH 生效，没有登录 shell 的启动文件。");
+      const { applyShellGate, gateFiles, probeShellGate } = await import("./agents/shell-gate.ts");
+      const { gatePaths } = await import("./agents/command-gate.ts");
+      const { homedir } = await import("node:os");
+      const files = gateFiles(homedir());
+      if (!files.length) return console.log("这台机器上没有找到 bash 或 zsh。");
+      const word = { added: "已加上", updated: "已更新", unchanged: "已经有了", removed: "已删掉", absent: "没有这段" } as const;
+      if (!o.check) for (const c of applyShellGate(homedir(), !o.remove, files)) console.log(`${word[c.action]}  ${c.file.replace(homedir(), "~")}（${c.why}）`);
+      if (o.remove) return;
+      const probes = probeShellGate(gatePaths(app.home).guarded, files);
+      for (const p of probes) console.log(`${p.ok ? "✓" : "✗"} ${p.shell} ${p.mode}：PATH 第一项 ${p.first ? p.first.replace(homedir(), "~") : "（没读到）"}`);
+      if (probes.some((p) => !p.ok)) {
+        process.exitCode = 1;
+        console.log(o.check ? "有 shell 会绕过 omem 的命令规则和录像。运行 omem setup shell-gate 写入启动文件。" : "写入后仍有 shell 没把 omem 的命令垫片放在最前：检查对应启动文件末尾是否还有别的 PATH 改动。");
+      } else console.log("Agent 起的 bash、zsh 都会先找到 omem 的命令垫片。普通终端不受影响。");
+      return;
+    }
     if (component === "ffmpeg") {
       // Non-interactive: install ffmpeg through osdk for compressing stored media (settings → 占用).
       if (!setup.installFfmpeg()) throw new Error("没有装好 ffmpeg");
@@ -2107,7 +2131,7 @@ program
       console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
       return;
     }
-    throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup ffmpeg");
+    throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
   });
 
 program.addCommand(memoriesCommand);

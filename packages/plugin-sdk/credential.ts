@@ -74,7 +74,7 @@ export type CredentialCommand = {
   /**
    * Optional: only invocations whose subcommand starts with these words belong to this credential
    * (after global options, as in readOnly matches). Two credentials can then share one executable —
-   * `bytedcli meego …` for one login, the rest of `bytedcli` for another; the longest prefix wins.
+   * `demo-cli tickets …` for one login, the rest of `demo-cli` for another; the longest prefix wins.
    */
   subcommand?: string[];
   /** Install directories mounted read-only into members' sandboxes (`~` is this machine's HOME). */
@@ -86,6 +86,13 @@ export type CredentialCommand = {
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   readOnly?: CommandMatch[];
+  /** Optional rules for replaying this command during an evaluation. */
+  replay?: {
+    /** Flag spellings (e.g. "--limit", "-o") ignored when comparing with a recording. */
+    ignoreOptions?: string[];
+    /** On a miss, allow a fresh query for up to `days` after the question. Also requires a `readOnly` match and no approval. */
+    live?: { match: CommandMatch; days: number }[];
+  };
   /**
    * Optional: decides when a call comes in that this exact invocation only reads, for calls `readOnly` cannot
    * list (a generic RPC judged by its method name, a SQL statement, a command tree too large to enumerate).

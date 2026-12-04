@@ -24,6 +24,7 @@ import { decide, digest, operationWho } from "./operation-policy.ts";
 import { ownRun } from "./own-run.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import { sandboxSupport } from "./sandbox.ts";
+import { captureTapeFiles, watchTapeFiles } from "../evals/tape-files.ts";
 import { launch, stop } from "./spawn.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -60,7 +61,8 @@ export async function collect(child: ChildProcess & Pick<ChildProcessWithoutNull
   try {
     if (signal.aborted) abort();
     const [code] = await once(child, "close");
-    const err = cut ? Buffer.concat([stderr(), Buffer.from(`\n[omem] 输出超过 ${Math.round(limit / 1024 / 1024)} MB，前面的部分没有保留；把结果写进文件再读\n`)]) : stderr();
+    const size = limit < 1024 * 1024 ? `${Math.round(limit / 1000)} KB` : `${Math.round(limit / 1024 / 1024)} MB`;
+    const err = cut ? Buffer.concat([stderr(), Buffer.from(`\n[omem] 输出超过 ${size}，前面的部分没有保留；把结果写进文件再读\n`)]) : stderr();
     const execution: Execution = { code: signal.aborted ? 1 : code ?? 1, stdout: stdout().toString("base64"), stderr: err.toString("base64") };
     return { execution, output };
   } finally { signal.removeEventListener("abort", abort); }
@@ -156,6 +158,46 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
   } catch {
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+}
+
+/** The gate already decided this call without using approvals or lending. The agent's cwd never mounts here. */
+export async function evaluationExecution(ctx: Caller, entry: Entry, args: string[], eligible: () => boolean, runSignal: AbortSignal) {
+  const { app, runId } = ctx, { method, command } = entry;
+  const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
+  const allowed = () => !signal.aborted && eligible() && availableLogin(app, OWNER, method.kind);
+  if (!allowed()) return null;
+  const scratch = mkdtempSync(join(tmpdir(), "omem-eval-command-"));
+  try {
+    const cwd = realpathSync(scratch);
+    const files = watchTapeFiles(args, cwd);
+    const profile = catalogProfile({ id: method.kind, name: method.name, command: command.name });
+    const check = (cwd: string) => {
+      const { action } = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, operationWho(ctx));
+      if (!allowed() || (action !== "allow" && action !== "log")) throw new Error("操作规则或登录已变化");
+    };
+    let child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">;
+    if (app.config.agents.ownSandbox.mode !== "off") {
+      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command.state }).box;
+      if (!own) return null;
+      const commandSandbox = { profile, own, workspace: { rw: [cwd], ro: [] } };
+      child = (await collectedExecution({ ...ctx, commandSandbox }, { command: command.name, args, cwd }, command, method, signal, check)).child;
+      child.stdin?.end();
+    } else {
+      const baseEnv = commandEnv(true, gatePaths(app.home).guarded);
+      baseEnv.TMPDIR = baseEnv.TEMP = baseEnv.TMP = cwd;
+      for (const key of command.loginEnv ?? []) if (process.env[key] !== undefined) baseEnv[key] = process.env[key];
+      child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal }, () => {
+        check(cwd);
+        return launch(command.name, args, { cwd, baseEnv, directOnly: true, stdin: "ignore" });
+      });
+    }
+    const { execution } = await collect(child, signal, 200_000);
+    if (signal.aborted) return null;
+    const captured = captureTapeFiles(files);
+    return { ...execution, ...(captured.length ? { files: captured } : {}) };
+  } catch {
+    return null;
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
 /**

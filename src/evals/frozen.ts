@@ -27,6 +27,8 @@ export type FrozenSource = {
   /** The text kept: all of it (`whole`), or the parts around `ranges` of a very long source. */
   segments: { from: number; text: string }[];
   whole: boolean;
+  /** Lines hidden at each original question time, including continuation lines. */
+  hiddenLines?: Record<string, [number, number][]>;
   /** It had already changed between the question and the freeze: this copy is not what the answer saw. */
   changedBeforeFreeze?: boolean;
 };
@@ -82,16 +84,18 @@ export class FrozenPack {
    * What read_source gives instead of today's source, or null when today's is to be read: the frozen
    * lines of a source that is gone or was rewritten, the frozen text of a memory that no longer exists.
    */
-  read(app: App, ref: string, from: number | undefined, to: number | undefined, canRead: (spaceId: string) => boolean): string | null {
+  read(app: App, ref: string, from: number | undefined, to: number | undefined, canRead: (spaceId: string) => boolean, asOf?: string): string | null {
     const clean = ref.replace(/^src:/, "").replace(/#.*$/, "");
     if (clean.startsWith("mem:")) {
       const m = this.memories.get(clean.slice(4));
-      if (!m || !canRead(m.spaceId) || this.memoryStanding(app, m.id) !== "frozen") return null;
+      if (!m || !canRead(m.spaceId) || (asOf && m.createdAt > asOf) || this.memoryStanding(app, m.id) !== "frozen") return null;
       this.used.add(`mem:${m.id}`);
       return `记忆 ${m.id} · ${m.spaceId}:${m.kind}${m.subject ? ` · ${m.subject}` : ""} · ${m.createdAt.slice(0, 10)}\n注意：这条记忆现在已经不在库里，这里是收进评测集时留下的那一份。\n引用格式：[文字](mem:${m.id})\n\n${m.content}`;
     }
     const f = this.sources.get(clean);
     if (!f || !canRead(f.spaceId) || this.sourceStanding(app, f.id) !== "frozen") return null;
+    if (asOf && (f.capturedAt > asOf || (!APPENDED.has(f.kind) && f.updatedAt > asOf))) return null;
+    const hidden = asOf ? f.hiddenLines?.[asOf] ?? [] : [];
     this.used.add(`src:${f.id}`);
     const start = Math.max(1, from ?? 1);
     const end = Math.min(to ?? start + 399, start + 399, f.lines);
@@ -102,7 +106,7 @@ export class FrozenPack {
       const segLines = seg.text.split("\n");
       for (let i = 0; i < segLines.length; i++) {
         const n = seg.from + i;
-        if (n < start || n > end) continue;
+        if (n < start || n > end || hidden.some(([a, b]) => n >= a && n <= b)) continue;
         lines.push(`${String(n).padStart(5)}│${segLines[i]}`);
         first ||= n;
         last = n;
@@ -115,11 +119,18 @@ export class FrozenPack {
   }
 
   /** What read_page gives instead of today's page, or null when today's is to be read. */
-  page(app: App, spaceId: string, slug: string): string | null {
+  page(app: App, spaceId: string, slug: string, asOf?: string): string | null {
     const f = this.pages.get(`${spaceId}/${slug}`);
-    if (!f || this.pageStanding(app, f.id) !== "frozen") return null;
+    if (!f || (asOf && f.updatedAt > asOf) || this.pageStanding(app, f.id) !== "frozen") return null;
     this.used.add(`page:${f.id}`);
     return `页面 ${f.id} · 更新于 ${f.updatedAt.slice(0, 10)}\n注意：这页在提问之后改过或已经不在了，这里是收进评测集时冻结的那一份${f.changedBeforeFreeze ? "（冻结时它已经在提问之后改过一次）" : ""}。\n---\n# ${f.title}\n${f.summary ? "> " + f.summary + "\n" : ""}\n${f.body}`;
+  }
+
+  /** Whether the cited material from the pack was still in the future for this turn. */
+  sourceLater(id: string, from: number, to: number, asOf: string) {
+    const f = this.sources.get(id);
+    return !!f && (f.capturedAt > asOf || (!APPENDED.has(f.kind) && f.updatedAt > asOf)
+      || !!f.hiddenLines?.[asOf]?.some(([a, b]) => a <= to && b >= from));
   }
 
   /** The frozen lines a reference points at (for the judge, when today's source no longer has them). */

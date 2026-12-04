@@ -93,6 +93,8 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     thread = createThread(app, { spaceId: inb.spaceId ?? personalSpaceId(userId), channel: inb.channel ?? "web", userId });
     started = "new";
   }
+  if (thread.settings.conversationReview && (userId !== OWNER || (inb.channel && inb.channel !== "web") || inb.asker || inb.speaker))
+    throw new HttpError(403, "复盘会话只能由本人在网页里继续。");
   if (inb.externalMessageId) thread = updateThread(app, thread.id, { settings: { ...thread.settings, lastMessageId: inb.externalMessageId, ...(inb.chatId ? { lastTopicId: inb.topicId ?? null } : {}), ...(inb.chatId && inb.isGroup !== undefined ? { group: inb.isGroup } : {}) } });
 
   const ownerOrigin = inb.ownerText && thread.channel === "listen"

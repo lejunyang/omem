@@ -134,8 +134,28 @@ const checks: PluginSlotBlock<Checks> = {
 - `judge(call, ctx)`：调用前判定放行、审批或拒绝；`readOnly` / `readOnlyCall`：哪些调用只读（借用和兜底只用于只读）；`resource`：调用碰的是哪个资源。
 - `outcome(call, ctx)`：每次执行结束后判断它为什么失败，返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }`，或 `null` 表示没意见。输出是纯文字、跨行 JSON 还是链接放在自定义字段里，都由你的代码读。助手报告这条命令为什么失败时会再调一次，`call.reported` 里是助手的说法：可以确认、改判、换链接，或返回 `failed` 说不是登录问题，omem 按你的答复办。
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
+- `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
 凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/credentials.md)。
+
+### 声明评测重放规则
+
+在 `provides.commands` 里加声明，不用写回调。例如 `demo-cli logs get` 保留最近三天的日志：
+
+```ts
+{
+  name: "demo-cli",
+  readOnly: [{ subcommand: ["logs", "get"] }],
+  replay: {
+    ignoreOptions: ["--limit", "--format", "--output-file"],
+    live: [{ match: { subcommand: ["logs", "get"] }, days: 3 }],
+  },
+}
+```
+
+- **`ignoreOptions`**：只列不改变查询对象或条件的选项。长短写法分别列（如 `--format`、`-o`）。比对会跳过选项及其值；无值开关尽量放末尾或其他选项前，避免其后的操作数被当成值。返回和输出文件沿用录像，不重新格式化或更名。
+- **`live`**：只有录像没对上，原始参数同时命中 `readOnly` 和这一条的 `match`，且提问距今不超过 `days`，才用本人的登录查询。`readOnlyCall` 不算声明命中。确保匹配到的完整调用不会改外部数据；有改变操作性质的选项时要在匹配中排除。遇到拒绝或要审批的命令都不执行。
+- **本地文件**：实时查询在临时工作目录启动。可用相对路径写输出文件，不接收绝对路径或跳出临时目录的参数。同一次评测会复用同命令、同参数的查询结果；结果会标“实时查询”，可能包含提问之后的数据。
 
 ## 场景包与聊天渠道
 

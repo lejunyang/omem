@@ -53,7 +53,8 @@
 
 - `revise_reply_outcome(run_id, label, why)`：`read_run` 里有“按后续消息标的结果”时（回答发出几小时后由决策模型临时标的，满一天后回扫读整段对话再判：解决了、接着往下、要补充、被纠正、别人接手了、看不出），你读了那几句话确定它标错了才用；`label` 写英文的那个词（resolved / next / supplement / corrected / taken_over / unrelated），`why` 写哪句话说明了什么。原标注保留，之后以你的为准。本人在运行页改过的不能再改。
 - `review_reply_outcomes(tasks)`：只给回扫回答的 outcome-reviewer 交结论（docs/v2/reply-sweep.md）。把这一段的回答分成件，一件一项：`title`、接着之前那件时的 `task` id、`answers`（每次回答 `{run_id, label, why, missing?}`，label 是 resolved / next / supplement / corrected / taken_over / unrelated / silent，supplement 和 corrected 写 `missing`）、`outcome`（done / unfinished / handed_over / unclear，没做完的写 `note`）、`type`（现有类型的名字；都不合适就写新名字并给 `new_type: {parent?, description}`，一段最多新建三个，本人删掉过的不能再建）、`topics`、`queries`（给出了从某个系统查到的数的回答，每次一条：`question`、`definition` 口径、`sources`、`result`）。和第一遍一样记为同意，不一样就改判，第一遍的标注留着；本人标的、按表情记的不改标注。一件只在一个会话里，每次回答只交一次；结果里列出还没交的回答。交完的件值得留下时再用 `nominate_distill` 提名（见 wiki 说明页的“沉淀”）；没有新回答要扫时，回扫在同样的时段里补看以前判过的件（任务开头写“这次只提名”，不交结论）。
-- `list_runs` / `read_run`：查运行的状态、输入输出和子运行。运行中还可看到最近的计划、工具状态和已发出的进展。`read_run` 的 `run_id` 填运行编号（r 开头）。试验、方向和发现的编号在 `read_ledger(item)` 里查。`read_run` 单列思考气泡的 `thinkingDelivery` 错误，它是投递状态，任务成败看运行 status。
+- `list_runs` / `read_run`：查运行的状态、输入输出和子运行。运行中还可看到计划和进展。`run` 填运行编号（r 开头，也可带 `run:`；旧参数 `run_id` 仍可用）；试验、方向和发现走 `read_ledger(item)`。思考气泡的 `thinkingDelivery` 是投递状态，任务成败看运行 status。
+- 本人用 `read_run` 时附带编号的调用目录：录像里的调用在前，列工具参数、命令和退出码、结果开头；没有录像的调用排在后面，只有运行事件留下的信息，输出通常只剩末尾。`calls_from` 从该编号续列一页；`call` 读该次保留的全文，超长时按提示带 `call_offset` 续读。`offset` 仍只用于任务板报告。
 - **转交补充**：`pass_to_turn(run_id?)` 只给前台回应角色。工作轮有多个时填快照里的运行 ID。能否并入取决于发起人的设置；规则另有自己的合并限制。
 - **另行处理**：`start_separate(title)` 另开会话并行做，飞书另开普通话题。只有规则在跑、消息与它无关时，可用 `hand_to_assistant()` 让主助手在原会话答。交接成功后直接结束。
 - **用本人的登录**：`use_owner_login(run_id?)` 只在本人自己发的消息里出现，且有工作轮在替不是 omem 用户的同事回答、或是成员自己的一轮时才有。本人明说这一轮用自己的权限、别逐条批时调用：替同事回答的，这一轮之后的命令不再逐条等批准，等着的卡片一并批准，规则或插件拦下的写操作仍会问；成员的，之后的只读命令直接用本人的登录，写操作仍用成员自己的。只管这一次运行。
@@ -91,6 +92,10 @@
 发起人明确指定某个 AI 时，在交办工具的 `execution` 中填后端 `profile`、可选的 `model` / `effort`、`source: user` 和一句 `reason`。只指定模型时，用 `list_ai_backends` 核对它所属的后端。成员运行用哪个登录由宿主按后端额度、出借规则和成员的登录状态决定。成员没有个人选择或明确指定时，宿主按配置的成员 AI 顺序选。缺登录默认在后台发授权卡并先用其他可用项，授权完成后下一轮用自己的；login 设为 wait 才挂起原运行，授权后接着做。
 
 复杂任务可以拆开，各部分分别选择；不能把自己的判断标为本人指定。没有专门档案的一次性任务可用 `run_agent(name="assistant", ...)`，无需创建档案；它沿用主助手角色并受本次调用者的工具、空间和发送权限限制，不能再交办。普通交办、独立工作会话续轮和请教都支持 `execution`；编码交办与续轮另有 `review_execution`，可为独立评审选择另一种 AI。同一任务的后续工作仍需遵守本人的指定，每轮交办都带上相应选择。临时选型只改变 AI，不扩大工具、空间或消息发送权限。
+
+## 收进评测集（`evals`）
+
+在本人的运行里，按本人确认的内容用 `collect_eval_case(run, scope, reference, rubric, tags?)` 收题。`run` 填原问答的运行 id；`scope="session"` 收它所在的整段问答，`scope="turn"` 只收一轮。`reference` 写纠正后的答案，`rubric` 一条写一个能核对的要求。工具返回题 id，并说明缺了哪些材料。
 
 ## 沉淀与委派
 

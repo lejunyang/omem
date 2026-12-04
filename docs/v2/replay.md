@@ -106,7 +106,17 @@ M1 的“碰过”：原运行 `memory_recalls` 里的记忆（`recall` 和被�
 - runRole 新参数 `replay: { view, tools }`，`view` 含 `asOf`、`sourceLevels`、`memoryFilter`、`noPages`、`cache`。档案 frontmatter 加 `traits`；MCP 条目加 `readOnly`。
 - 角色：`replay-judge`（新增）；coach、dreamer 的说明各加一段“读复盘证据”。
 
-## 九 还没做
+## 九 本人发起的对话复盘
+
+`POST /api/conversations/:id/review` 只允许本人调用，返回 `{ conversationId }`。请求体可省略，也可带 `runId`、`from`、`to`（运行 id，起止均包含）。默认选择最近一段已结束的问答；传 `runId` 时从它向两边划段。相邻轮的上一轮结束到下一轮提问超过 6 小时即断开，划段时跳过唤醒、协调等宿主轮次和已取消的运行。起止必须在同一段内，并包含选中的运行。
+
+新会话是个人空间里的网页会话，标题 `复盘：<原会话标题>`。`settings.conversationReview` 保存 `{ conversationId, runIds }`，其中 `conversationId` 指原会话，`runIds` 按轮次正序排列。飞书 `/复盘` 走宿主命令，引用回答时用投递记录定位原运行，回的是网页链接；不在原聊天里接着复盘。入口不启动 Agent。
+
+- **每轮证据**：主助手收到原提问人、原话、回答、耗时和运行错误，以及调用目录、审批、记忆召回和技能建议。调用优先看录像，缺的补运行事件。`read_run(run, call)` 按从 1 开始的编号读取已保存的参数和返回；部分记录会注明。超出约 2.4 万字时只带目录和最终回答节选，可再用 `read_run` 和 `read_conversation` 补读。
+- **当时可能漏用的知识**：按原段最后一轮回答在本机检索，各取最多 4 条记忆、页面和技能。记忆按段首提问时间筛当时有效的版本；页面和技能只用能确认在段首时间前的现存版本，后来改过的跳过。排除已有召回、建议、读取或引用记录的匹配。历史记录缺失时，线索只供核实。
+- **改动**：主助手先读 `conversation-review`。案例走 `nominate_distill`，记为 `review` 来源，保留复盘会话和问答运行；由 Wiki 角色接手写作。`collect_eval_case` 复用评测集的收题入口，完整问答段可按 `session` 收录，单轮用 `turn`。
+
+## 十 还没做
 
 - coach 按近 28 天的汇总证据（某题型某变体 n≥8，降级时胜 + 平 ≥75%、升级时胜 ≥60%）提 `routing.candidates` 的设置建议。
 - 复盘的题自动进评测集。评测集已经有了（[evals.md](evals.md)）：本人在运行页收题，助手每晚按纠正和负面表情这两种信号自己挑（`eval-collect`）。复盘判出胜负的题还不会顺手收进去，`eval_cases.replay_id` 留着这个关联。

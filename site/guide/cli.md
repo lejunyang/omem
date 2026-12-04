@@ -102,6 +102,7 @@ omem setup embeddings --model bge-small-zh              # 开启本地向量检�
 omem setup rerank [--threads 16]                        # 开启本地重排模型 bge-reranker-v2-m3（--off 关闭）
 omem setup desktop                                      # 安装或更新桌面与浏览器控制组件（aad）
 omem setup ffmpeg [--concurrency 4 --auto lossy]        # 安装 ffmpeg 并配置附件自动压缩
+omem setup shell-gate [--check | --remove]              # 让 Agent 起的 bash、zsh 先找到 omem 的命令垫片（命令规则和录像才生效）
 
 # 插件与场景包
 omem plugin list|install|remove|enable|disable          # 管理插件（支持本地目录、npm:包@版本、github:owner/repo#tag）
@@ -111,7 +112,8 @@ omem plugin failed-events | replay                      # 查看或重放失败�
 
 # 夜间复盘、决策评测与云端只读探测
 omem replay [list] | omem replay run [--run <id>] [--axis K1] # 查看夜间复盘结论或立即对某题回放盲评
-omem eval [list] | omem eval add --run <id>              # 评测集：看题和最近的评测；把一次问答收成一道题
+omem eval [list] | omem eval add --run <id>              # 看题和最近的评测；默认收整段会话
+omem eval add --run <id> --scope turn                   # 只收这一轮；收整段时可用 --from <id> --to <id> 改起止
 omem eval run --set default --config "" --config "ai=<后端>,<模型>" # 同一批题在几个配置下并排重答（配置还可写 role=、skill=、note=）
 omem eval show <评测id> --compare A,B                    # 逐题对照两个配置；omem eval case <题id> 看冻结的材料
 omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
@@ -142,7 +144,7 @@ omem peer add <配对码> [--via <中间设备>]                 # 在另一台�
 omem peer back <设备> on|off                             # 开启反向连接：让连不到本机的常驻服务器也能反过来调用本机
 omem peer open <设备>                                    # 在本机浏览器免令牌打开对方网页（并按原端口号转发交办预览）
 omem link                                               # 打印带令牌的局域网访问链接
-omem diag [<设备>]                                       # 查看本机或配对设备的健康诊断、耗时与事件循环卡顿
+omem diag [<设备>]                                       # 查看健康诊断、耗时、卡顿和 bash 登录后的命令拦截
 omem peer call <设备> <命令> ['{"参数":…}']               # 在配对设备上执行白名单远程命令（如 update、logs、sql 等）
 omem tool --peer <设备> <工具名> [参数…]                  # 用本机的 Agent 模型读写和整理配对设备上的知识库（mcp 同样支持 --peer）
 

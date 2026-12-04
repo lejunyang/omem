@@ -227,6 +227,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/voice/sessions": "self",
   "GET /api/conversations": cap("conversations.view", "global"),
   "GET /api/conversations/:id": cap("conversations.view", "global"),
+  "POST /api/conversations/:id/review": "owner",
   "DELETE /api/conversations/:id": "self",
   "GET /api/asks": "self",
   "GET /api/asks/:id": "self",
@@ -479,7 +480,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
   "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner", "POST /api/evolution/:id/:action": "owner",
   // 评测集 (src/evals): the owner's cases, their frozen material, evaluations and the retrieval measure.
-  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
+  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/preview": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
   "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner", "GET /api/evals/runs/:id": "owner",
   "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",

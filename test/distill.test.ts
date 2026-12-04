@@ -1,21 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../src/core/app.ts";
+import type { RoleName } from "../src/core/config.ts";
 
 /**
  * The fake roles: each run's role and task are kept, and `act` decides which tools it calls (through the
  * real tool layer, under the run's token) before it answers.
  */
-type Call = { role: string; runId: string; task: string; addTools?: string[]; denyTools?: string[] };
+type Call = { role: RoleName; runId: string; task: string; addTools?: string[]; denyTools?: string[]; tools?: Set<string>; system?: string; investigationTools?: string[] };
 const calls: Call[] = [];
 let act: (app: App, call: Call, tool: (name: string, args: unknown) => Promise<string>) => Promise<void> = async () => {};
 vi.mock("../src/agents/runner.ts", async (orig) => ({
   ...(await orig<typeof import("../src/agents/runner.ts")>()),
   runRole: vi.fn(async (app: App, input: Call & { spaceId: string; spaces?: string[] | null; alsoRead?: string[] }) => {
-    calls.push({ role: input.role, runId: input.runId, task: input.task, addTools: input.addTools, denyTools: input.denyTools });
-    const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
+    const { callTool, issueToolToken, revokeToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
+    const { getRun } = await import("../src/agents/runs.ts");
+    const kind = getRun(app, input.runId).kind;
+    const prep = kind === "distill" ? (await orig<typeof import("../src/agents/runner.ts")>()).prepareRun(app, {
+      ...input, actor: { role: input.role }, scene: { kind, chat: false },
+    }) : undefined;
     const spaces = [...new Set([input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])])];
-    const ctx = toolContextForToken(app, issueToolToken({ runId: input.runId, actor: "agent", role: input.role, spaceId: input.spaceId, spaces, tools: null, agentProfile: "strong", model: "model-x" }))!;
-    await act(app, calls[calls.length - 1], async (name, args) => (await callTool(ctx, name, args as never)).text);
+    const token = prep?.token ?? issueToolToken({ runId: input.runId, actor: "agent", role: input.role, spaceId: input.spaceId, spaces, tools: null, agentProfile: "strong", model: "model-x" });
+    const ctx = toolContextForToken(app, token)!;
+    const call = { ...input, tools: prep?.tools, system: prep?.system };
+    calls.push(call);
+    try { await act(app, call, async (name, args) => (await callTool(ctx, name, args)).text); }
+    finally { revokeToolToken(token); }
     return { text: "好了", profileId: "fake", agent: "fake", ai: { profile: "fake" } };
   }),
 }));
@@ -25,6 +34,7 @@ const { all, one, run } = await import("../src/core/db.ts");
 const { createSpace } = await import("../src/core/spaces.ts");
 const { createUser } = await import("../src/core/users.ts");
 const { remember } = await import("../src/memory/store.ts");
+const { recordCommand } = await import("../src/evals/tape.ts");
 const { writePage } = await import("../src/wiki/store.ts");
 const { agentProfileSchema } = await import("../src/core/config.ts");
 const { search } = await import("../src/search/search.ts");
@@ -42,6 +52,7 @@ const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString()
 afterEach(() => { act = async () => {}; calls.length = 0; for (const app of apps.splice(0)) app.db.close(); });
 const fresh = () => {
   const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
   apps.push(app);
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
   app.config.agents.default = "strong";
@@ -88,6 +99,67 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(await callTool(asker, "nominate_distill", { task: "rt1", kind: "case", conclusion: "随便提一个试试" })).toMatchObject({ isError: true });
   });
 
+  it("查法要求显式引用本次能读的运行；权限不足或运行不存在时不落库", async () => {
+    const app = fresh();
+    const sweep = createRun(app, { kind: "outcome-review", spaceId: "personal", title: "回扫" });
+    const answer = task(app, { id: "rt1", sweepRun: sweep.id });
+    createSpace(app, { id: "other", name: "项目 B" });
+    const outside = createRun(app, { kind: "ask", spaceId: "other", title: "另一空间" });
+    const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
+    const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
+    const nomination = { task: "rt1", kind: "method", conclusion: "退款停在提交页 → 售后后台按订单号查 → 看 status=OPEN" };
+    expect(await callTool(ctx, "nominate_distill", nomination)).toMatchObject({ isError: true, text: expect.stringContaining("实际执行查询的 run:<id>") });
+    for (const id of ["r-missing", outside.id]) {
+      expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${id}`] })).toMatchObject({ isError: true, text: expect.stringContaining("运行不存在或本次任务不能读取") });
+    }
+    expect(one(app.db, "select count(*) n from distill_nominations")).toEqual({ n: 0 });
+    expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${answer}`], why: "先查了数小时，命令超时" })).toMatchObject({ isError: false, text: expect.stringContaining("待写") });
+    const row = one<{ kind: string; why: string; refs: string }>(app.db, "select * from distill_nominations")!;
+    expect(row).toMatchObject({ kind: "method", why: "先查了数小时，命令超时" });
+    expect(JSON.parse(row.refs)).toEqual([`run:${answer}`]);
+    // Skills can be read across spaces, so don't automatically publish evidence to a new audience.
+    createUser(app, { name: "小林", role: "member", spaces: ["other"] } as never);
+    expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${answer}`] })).toMatchObject({ text: expect.stringContaining("要主人看") });
+  });
+
+  it("查法单独成批，只写技能，结论记录真实的技能名", async () => {
+    const app = fresh();
+    const method = [0, 1, 2].map(i => {
+      const id = task(app, { id: `rt${i}` });
+      return distill.nominate(app, { kind: "method", conclusion: `退款失败查售后后台的第 ${i + 1} 个字段`, taskId: `rt${i}`, refs: [`run:${id}`], origin: "backfill" }).id;
+    });
+    distill.nominate(app, { kind: "case", conclusion: "退款失败的排查过程", taskId: "rt0", origin: "backfill" });
+    distill.nominate(app, { kind: "experience", conclusion: "退款需要先核对售后单", taskId: "rt1", origin: "backfill" });
+    const [batch] = await distill.scheduleDistill(app);
+    expect(batch.input).toMatchObject({ group: "method", ids: expect.arrayContaining(method) });
+    expect(batch.input.ids).toHaveLength(3);
+    act = async (_app, call, tool) => {
+      expect(call.role).toBe("wiki-writer");
+      expect([...call.tools!]).toEqual(expect.arrayContaining(["list_skills", "read_skill", "save_skill", "read_run", "settle_nominations"]));
+      expect(call.tools!.has("write_page")).toBe(false);
+      expect(call.tools!.has("remember")).toBe(false);
+      expect(call.system).toContain("## 查法写进技能");
+      expect(call.system).not.toContain("## 口径条目");
+      expect(await tool("settle_nominations", { items: [{ id: method[0], decision: "written", result: ["skill:missing"] }] })).toContain("已存在的技能");
+      const skill = { name: "refund-diagnosis", description: "怎么查退款失败", body: "退款失败时用订单号查售后后台。", change_effect: "下次先查售后单", change_reason: "这条入口已经核实" };
+      expect(await tool("save_skill", { ...skill, attach: true })).toContain("不改档案");
+      expect(await tool("save_skill", { ...skill, files: { "references/clues.md": "看 status=OPEN" } })).toContain("已保存技能 refund-diagnosis");
+      await tool("settle_nominations", { items: [
+        { id: method[0], decision: "written", result: ["skill:refund-diagnosis"] },
+        { id: method[1], decision: "merged", result: ["skill:refund-diagnosis"] },
+        { id: method[2], decision: "rejected", note: "录像里没查到结果" },
+      ] });
+    };
+    expect(await handle(app, "distill", batch.id)).toMatchObject({ written: 1, merged: 1, rejected: 1 });
+    const row = (id: string) => one<{ status: string; result: string }>(app.db, "select status, result from distill_nominations where id = ?", id);
+    expect(row(method[0])).toEqual({ status: "written", result: '["skill:refund-diagnosis"]' });
+    expect(row(method[1])).toEqual({ status: "merged", result: '["skill:refund-diagnosis"]' });
+    expect(one(app.db, "select count(*) n from runs where kind = 'wiki-write'")).toEqual({ n: 0 });
+    const { insights } = await import("../src/insights/insights.ts");
+    const section = insights(app, "owner", { from: ago(24).slice(0, 10), to: ago(-24).slice(0, 10) }).sections.find(s => s.id === "distill")!;
+    expect(section.metrics.find(m => m.key === "distill:written:method")?.value).toBe(1);
+  });
+
   it("个人空间或私聊的材料要放进业务空间时留给本人；放进材料的人读不到的空间时留在原空间", () => {
     const app = fresh();
     createSpace(app, { id: "other", name: "别的业务" });
@@ -106,9 +178,12 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
 
   it("同一空间同一类的提名攒成一批：页面由 wiki-planner 规划、wiki-write 写，写完提名指向页面", async () => {
     const app = fresh();
+    createSpace(app, { id: "logs", name: "示例日志" });
+    const evidence = createRun(app, { kind: "ask", spaceId: "logs", title: "核对售后单状态" });
+    recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "status=OPEN", stderr: "" });
     for (const [i, t] of ["退款失败排查", "退款失败排查", "退款单状态"].entries()) {
       task(app, { id: `rt${i}`, corrections: i === 0 ? 1 : 0, type: t });
-      distill.nominate(app, { kind: "case", conclusion: `退款失败的第 ${i + 1} 种原因`, taskId: `rt${i}`, origin: "backfill", space: "shop" });
+      distill.nominate(app, { kind: "case", conclusion: `退款失败的第 ${i + 1} 种原因`, taskId: `rt${i}`, origin: "backfill", space: "shop", refs: [`run:${evidence.id}`] });
     }
     distill.nominate(app, { kind: "experience", conclusion: "查退款先看售后单", taskId: "rt0", origin: "backfill", space: "shop" });
     const [batch] = await distill.scheduleDistill(app);
@@ -121,7 +196,9 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     act = async (_app, call, tool) => {
       if (call.role !== "wiki-planner") return;
       expect(call.addTools).toContain("settle_nominations");
+      expect(call.tools!.has("save_skill")).toBe(false);
       expect(call.task).toContain("被纠正过");
+      expect(await tool("read_run", { run_id: `run:${evidence.id}`, call: 1 })).toContain("status=OPEN");
       await tool("settle_nominations", { items: [
         { id: ids[0], decision: "page", page: "cases/退款失败" },
         { id: ids[1], decision: "page", page: "cases/退款失败" },
@@ -134,7 +211,9 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(out).toMatchObject({ rejected: 1, writing: 2 });
     const write = all<{ id: string; kind: string; input: string }>(app.db, "select id, kind, input from runs where kind = 'wiki-write'");
     expect(write).toHaveLength(1);
+    expect(JSON.parse(write[0].input)).toMatchObject({ distillEvidence: true, instructions: expect.stringContaining("用 read_run 核对") });
     expect(JSON.parse(write[0].input).distill.sort()).toEqual([ids[0], ids[1]].sort());
+    expect(JSON.parse(write[0].input).readSpaces).toContain("logs");
     // The checked write finished: the nominations are written and point at the page.
     writePage(app, "shop", "cases/退款失败", { meta: { title: "退款失败", kind: "case" } as never, body: "正文" }, { runId: write[0].id });
     run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ page: "cases/退款失败" }), write[0].id);
@@ -171,6 +250,8 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     act = async (app, call, tool) => {
       expect(call.role).toBe("wiki-writer");
       expect(call.addTools).toEqual(expect.arrayContaining(["remember", "settle_nominations"]));
+      expect(call.tools!.has("save_skill")).toBe(false);
+      expect(call.system).not.toContain("## 查法写进技能");
       const m = remember(app, { spaceId: "shop", kind: "experience", content: "查退款先看售后单", runId: call.runId });
       expect(await tool("settle_nominations", { items: [{ id: ids[0], decision: "written", result: ["mem:nope"] }] })).toContain("不在空间");
       await tool("settle_nominations", { items: [{ id: ids[0], decision: "written", result: [`mem:${m.id}`] }, { id: ids[1], decision: "rejected", note: "已经有人记过" }] });
@@ -306,6 +387,7 @@ describe("数据口径条目", () => {
     act = async (_app, call, tool) => {
       expect(call.role).toBe("wiki-writer");
       expect(call.task).toContain("按日期追加的补充");
+      expect(call.tools!.has("save_skill")).toBe(false);
       expect(call.task).toContain("11 月 27 日取数核验补充");
       const r = await tool("write_file", { path: "数据/口径/埋点平台/refund_apply.md", content: "# refund_apply\n\n- 系统：埋点平台\n- 种类：事件\n- 最近确认：2026-12-03\n" });
       const id = /src:(\S+?)（/.exec(r)![1];

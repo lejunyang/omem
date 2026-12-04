@@ -30,13 +30,15 @@
 
 - `submit_level_check` 只在夜间抽检的定级核对步骤开放给 Wiki 核对角色：`verdict` 为 `ok`（对）、`wrong`（不对）或 `unchecked`（看不出来），附 `reason`；不对时必须给 `suggestedLevel`（focus / normal / reference / ignore）。只记录建议，不修改级别，由本人在原件 → 待复核选择采纳或保持。
 
-## 沉淀：提名和写作（`distill` 分组，只给对应角色）
+## 沉淀：提名和写作（`distill` 分组，按运行授予）
 
 回扫（outcome-reviewer）判完一件、事项收尾（item-follow）关掉一件时，值得留下的只提名，不写正文；写作由 Wiki 的写作角色按批接手。
 
-- `nominate_distill(task | item, kind, conclusion, why?, space?, refs?, wrong?, object?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项）。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`data` 数据口径（回扫记了 `queries` 的和整理结果里 `definition` 的会自动提名）。不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）。同一件同一种再提会替换上一次。
-- 宿主把同一空间、同一类（页面 / 经验 / 数据）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，最多 4 页），再由常规的写作和核对写成；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉。
-- `settle_nominations(items: [{ id, decision, page?, result?, note }])`：沉淀运行里给每条提名下结论。`page`（规划：写进这一页）、`written` / `merged`（`result` 写 `page:<路径>`、`mem:<id>` 或口径条目的 `src:<id>`，要在这批的空间里）、`rejected` / `owner`（`note` 写原因）。一批里没给结论的回到队列再等一次，两次都没有就留给本人。
+- `nominate_distill(task | item, kind, conclusion, why?, space?, refs?, wrong?, object?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项）。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径（回扫记了 `queries` 的和整理结果里 `definition` 的会自动提名）。不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）。同一件同一种再提会替换待写的提名。
+- **查法**：`refs` 必须写实际执行查询的 `run:<id>`，宿主校验运行存在且当前调用者有权读。`conclusion` 写现象、入口和参数、识别信号，`why` 写弯路。材料不适合写进可跨空间读取的技能时，提名先给本人看。
+- **本人复盘**：用 `nominate_distill(kind="case")` 提名，`task` 和 `item` 都不填。提名记下复盘会话和原问答运行；移出个人空间的提名还要等本人确认。只报提名 id，页面写完后才有路径。
+- 宿主把同一空间、同一类（页面 / 经验 / 数据 / 查法）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，最多 4 页），再由常规的写作和核对写成（排查类先按 `run:` 用 `read_run` 核对实际查询）；查法由 `wiki-writer` 核实后补进已有技能，没有合适的才新建；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉。
+- `settle_nominations(items: [{ id, decision, page?, result?, note }])`：沉淀运行里给每条提名下结论。`page`（规划：写进这一页）、`written` / `merged`（`result` 写 `page:<路径>`、`mem:<id>` 或口径条目的 `src:<id>`，要在这批的空间里；查法填一个已有的 `skill:<技能名>`）、`rejected` / `owner`（`note` 写原因）。一批里没给结论的回到队列再等一次，两次都没有就留给本人。
 - 被纠正过的件：当时那次回答写的记忆退回记忆复核（任务里标“回扫 …后来被纠正”），写的页面按纠正的内容安排一次带核对的重写；各只一次。
 - 本人在网页上看“要主人看”的提名：`GET /api/distill/nominations?status=owner`，`POST /api/distill/nominations/:id`（`status: pending` 让它去写，可改 `space`；`rejected` 否掉）。数据页“知识”一章的“留下了什么”给出提名、写成、否掉、复核改了的、写成后被用上的次数和补提名的进度。
 
