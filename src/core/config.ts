@@ -289,6 +289,7 @@ export const roleNames = [
   "listen-coach",
   "outcome-reviewer",
   "first-look",
+  "tab-organizer",
 ] as const;
 export type RoleName = (typeof roleNames)[number];
 
@@ -297,7 +298,7 @@ export type RoleName = (typeof roleNames)[number];
  * exactly one group (test/role-groups.test.ts); a new role goes into the group of its use.
  */
 export const roleGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },

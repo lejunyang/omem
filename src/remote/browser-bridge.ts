@@ -7,6 +7,7 @@ import { audit } from "../auth/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
+import { TABS_CAPABILITY } from "./browser-tabs-contract.ts";
 import { normalizeReplayResult } from "./browser-replay.ts";
 
 export const writeMethods = ["POST", "PUT", "PATCH", "DELETE"] as const;
@@ -18,7 +19,7 @@ export const helloSchema = z.object({
   capabilities: z.array(z.string().min(1).max(64)).max(64),
 });
 export type BrowserInfo = z.infer<typeof helloSchema>;
-export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay" | "login-state";
+export type TaskKind = "tabs" | "read" | "act" | "fetch" | "replay" | "login-state" | "tabs-overview" | "tabs-propose";
 export interface BrowserTask {
   taskId: string; runId: string; kind: TaskKind; tabId?: number; args: Record<string, unknown>; expiresAt: number; skill?: string;
   /** 界面上任务卡的标题；登录态这类任务靠它显示“切到哪份档案”。 */
@@ -45,11 +46,11 @@ function prefix(text: string, limit: number) {
 }
 
 // Text and structured fields have separate budgets. A partial encoded image is unusable.
-function limited(input: BrowserResult): BrowserResult {
+function limited(input: BrowserResult, dataLimit = 200_000): BrowserResult {
   const { text, screenshot, ...fields } = input.result ?? {};
   const truncated = [...(input.truncated ?? [])];
   const json = JSON.stringify(fields);
-  const data = prefix(json, 200_000);
+  const data = prefix(json, dataLimit);
   const result: Record<string, unknown> = data === json ? fields : { jsonPrefix: data };
   if (data !== json) truncated.push("data");
   if (typeof text === "string") {
@@ -152,7 +153,8 @@ export class BrowserBridge {
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
     if (stopRequested(ctx.runId) || !one(ctx.app.db, "select 1 from runs where id=? and status='running'", ctx.runId))
       return Promise.resolve({ ok: false, error: "运行已结束，请在当前对话重试" });
-    if (!browser.info.capabilities.includes("bridge-v1:" + kind))
+    const capability = kind === "tabs-overview" || kind === "tabs-propose" ? TABS_CAPABILITY : "bridge-v1:" + kind;
+    if (!browser.info.capabilities.includes(capability))
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
     const ms = expiresAt - Date.now();
     if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
@@ -214,7 +216,8 @@ export class BrowserBridge {
   result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
     if (!job?.claimed) throw new HttpError(409, "任务已失效，请丢弃结果");
-    this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value));
+    // 全部标签页快照最多 300 行，字段上限合计可超过普通结果的 200 KB。
+    this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value, job.task.kind === "tabs-overview" ? 4 * 1024 * 1024 : 200_000));
     return { ok: true };
   }
   private end(job: Job, value: BrowserResult) {

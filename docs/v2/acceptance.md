@@ -4721,3 +4721,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；未打开或引用优先、更新时间降序；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
 | 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
+
+## 整理标签页：omem 这边（2026-12-05，docs/v2/browser-extension.md 第十节）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| tt-01 | 成员调 `POST /api/browser/tabs/plan`；本人交缺字段的清单、超过 500 字的附话；再交一份正常的 | 成员 403，坏请求 400；正常的返回 `runId`，审计 `browser.tabs.plan` 只有数量和有没有附话，不含标题和地址 | `test/browser-tabs-plan.test.ts` |
+| tt-02 | 本人连发两次整理；用别人的、别的类型的运行 id 读方案 | 第一次的运行被取消，读到 `failed`，第二次接着跑；别人的和别的类型的 id 都是 404 | `test/browser-tabs-plan.test.ts` |
+| tt-03 | 整理角色先交一份带清单外编号的方案，再交正确的；另一次连交两次错的 | 第一次收到问题列表后改好，接口返回 `done` 和方案；连错两次以 `failed` 结束，带 `problems` | `test/browser-tabs-plan.test.ts`（假 ACP） |
+| tt-04 | 别的角色调 `submit_tab_plan`；整理运行传受限工具清单，同时配置只读 MCP、请求完全访问和追加工具 | 前者被拒；整理角色只有 `submit_tab_plan`，运行仍只读，无浏览器资料目录、桌面工具或额外 MCP；假 ACP 仍能交出通过的方案 | `test/browser-tabs-plan.test.ts`；`test/prompt-budget.test.ts` 按运行入口传相同的受限清单 |
+| tt-05 | 本人有 25 条进行中事项、几条观察中的和别人的事项，发起整理 | 任务里按最近活动列 20 条本人的，观察中和别人的不在 | `test/browser-tabs-plan.test.ts` |
+| tt-06 | 成员的运行、扩展没声明 `bridge-v1:tabs` 时调两个工具；扩展回 `not_allowed` 后直接提议 | 都说明原因、不派任务；拒绝后旧清单作废，提议要求先看清单 | `test/browser-tabs-tools.test.ts` |
+| tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/browser-tabs-tools.test.ts` |
+| tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/browser-tabs-tools.test.ts` |
+| tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/browser-tabs-tools.test.ts` |
