@@ -6,7 +6,7 @@ import { waitCondition } from "./wait-condition.ts";
 import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
-const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel"], void> = async (ctx, scenario) => {
+const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm"], void> = async (ctx, scenario) => {
   const { context } = ctx as unknown as { context: BrowserContext };
   const fixture = await startBridgeFixture();
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
@@ -28,7 +28,22 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel"], void> 
     }, fixture.origin);
     await waitCondition(() => fixture.hellos.length > 0);
     assert.equal(await count(), 3);
-    if (scenario === "local") {
+    if (scenario === "alarm") {
+      const name = "omem.tabs.auto-stash";
+      await message({ type: "omem-tabs:settings:set", settings: { autoStash: true } });
+      assert.equal((await ext.evaluate(name => chrome.alarms.get(name), name))?.periodInMinutes, 1440);
+      // 用真实 Chrome API 预置已运行一段时间的调度，普通设置保存不能把它推回一天后。
+      await ext.evaluate(name => chrome.alarms.create(name, { when: Date.now() + 3600000, periodInMinutes: 1440 }), name);
+      const existing = await ext.evaluate(name => chrome.alarms.get(name), name); assert.ok(existing);
+      await message({ type: "omem-tabs:settings:set", settings: { urls: "origin" } });
+      assert.equal((await ext.evaluate(name => chrome.alarms.get(name), name))?.scheduledTime, existing.scheduledTime);
+      await ext.evaluate(name => chrome.alarms.clear(name), name);
+      await message({ type: "omem-tabs:settings:set", settings: { urls: "redacted" } });
+      assert.equal((await ext.evaluate(name => chrome.alarms.get(name), name))?.periodInMinutes, 1440);
+      await message({ type: "omem-tabs:settings:set", settings: { autoStash: false } });
+      assert.equal(await ext.evaluate(name => chrome.alarms.get(name), name), undefined);
+      assert.equal(await count(), 3);
+    } else if (scenario === "local") {
       const rule = await message<{ plan: TabPlan; snapshot: TabSnapshot }>({ type: "omem-tabs:rule", rule: "duplicates" });
       assert.equal(rule.plan.close.length, 1, JSON.stringify(rule)); const applied = await apply(rule.plan, rule.snapshot); assert.equal(applied.result.closed, 1, JSON.stringify(applied)); assert.equal(await count(), 2);
       const list = await message<{ closed: ClosedTab[] }>({ type: "omem-tabs:closed:list" }); assert.equal(list.closed.length, 1);

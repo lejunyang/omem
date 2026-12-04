@@ -43,3 +43,13 @@
 - **标签页用例**：完整回归中四项均通过：重复关闭和找回、整组恢复名称和颜色、假 omem 方案核对后由 UI 消息应用、通道方案不执行且回 pending。
 - **发布权限**：测试结束后 manifest 已还原；必需权限保持原值，只有可选 `tabGroups`。
 - **范围**：按本项限定更新 `chrome/` 内的设计、任务和验收记录，以及指定隐私页；根状态表、验收和 Wiki 由合并后的整项整理同步。
+
+## 2026-12-05 T11 保留每日执行时间
+
+- **调度**：启用时先读同名 alarm，周期为 1440 分钟则保留原 scheduledTime；缺失或周期变化才创建，关闭时清除。安装和设置保存继续共用 configure。
+- **调度回归**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-auto.test.ts src/background/tab-tidy-apply.test.ts src/background/tab-tidy-service.test.ts --maxWorkers=2`：3 文件、34 项通过，0 失败、0 跳过。新增四项用假时钟和跨后台保留的 alarm，六小时后重新安装后台或保存地址详略，原截止时间不变且到时真实执行归档；另覆盖缺失、周期变化和关闭。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 769 项单测、构建通过，0 失败、0 跳过。
+- **根类型**：`npm run typecheck` 通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T11/根指定回归.json"`：6 文件、77 项通过，0 失败、0 跳过。
+- **浏览器回归**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T11/标签页调度端到端.json"`：1 文件、5 项通过，0 失败、0 跳过。单独运行，新增用例用真实 Chrome alarms API 预置已有执行时间，保存普通设置后保持不变，缺失时补建、关闭后清除。
+- **验证范围**：实际跨天关闭并重开浏览器未实测；跨后台重启和到期执行由假时钟覆盖。按修改项只跑相关浏览器文件，未重跑整套 e2e 和根全量测试。
