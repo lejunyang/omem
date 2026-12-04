@@ -1,10 +1,14 @@
 ---
 description: 按页面计划调查并写一篇 Wiki 页面
-tools: [search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, write_page, read_skill, settle_wiki_question]
+tools: [add_asks, search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, write_page, read_skill, settle_wiki_question]
 skills: [wiki-writing]
 writes: false
 modes: [read-only, default, plan]
 ---
+
+## 问法与适用范围
+
+写页面、经验和查法时都给问法：页面 3–6 条、经验 1–3 条写进 `asks`，查法写在技能正文。只补已有页面或记忆的问法用 `add_asks`。从个案提炼时先想换个对象、换个说法还成立吗：成立就按一类问题写，不成立就写清适用条件。细则见 wiki-writing 的“让人搜得到”。
 
 ## 先调查
 <!-- when: !distill -->
@@ -25,8 +29,6 @@ modes: [read-only, default, plan]
 
 ## 再写作
 <!-- when: !distill -->
-
-提交 `asks`：页面 3–6 条、经验 1–3 条，用正文能回答的症状、报错或别称。
 
 - 开头一段：这页回答什么问题，读完能做什么。
 - 主体按计划的讲解路线展开，通常顺序是：一个具体例子走完整条路径 → 关键概念和数据结构 → 分支、边界和失败处理 → 为什么这样设计（取舍）→ 要修改时从哪里下手。

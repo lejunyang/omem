@@ -61,15 +61,16 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
 "archive-rule-writer": ["archive-rule-draft", 3159, 3106, 2144, 2091],
   // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
   // 实测 2026-12-02：聊天原件先看群画像和整理结果、按引用读那几行之后（wiki-planner、wiki-writer）。
-"wiki-planner": ["wiki-plan", 6160, 6107, 3972, 3919],
-"wiki-writer": ["wiki-write", 6278, 6225, 3974, 3921],
+// 实测 2026-12-05：问法、适用范围与写作角色的 add_asks；只更新受影响角色。
+"wiki-planner": ["wiki-plan", 6292, 6239, 4097, 4044],
+"wiki-writer": ["wiki-write", 6444, 6391, 4133, 4080],
 "wiki-linter": ["wiki-lint", 5145, 5197, 2627, 2574],
 "wiki-organizer": ["wiki-organize", 4646, 4698, 2765, 2712],
 "wiki-checker": ["wiki-write", 6430, 6377, 4126, 4073],
   // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
   // 实测 2026-12-03：加“对着本人和团队在做的事判断、聊天只读标出的新行”一段之后。
 "heartbeat": ["heartbeat", 8565, 8421, 4166, 4113],
-"dreamer": ["dream", 11099, 10850, 5226, 5173],
+"dreamer": ["dream", 11187, 10938, 5269, 5216],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
 "coder": ["code", 7521, 7468, 2968, 2915],
 "reviewer": ["review", 4773, 4720, 2585, 2532],
@@ -113,9 +114,9 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-12-04：提名前先找现成的、写 target 和 detail 草稿，查数记录不再自动提名之后。
 "outcome-reviewer": ["outcome-review", 7241, 6851, 4709, 4656],
   // 实测 2026-12-04：新角色，核查口径线索。
-"distill-scout": ["distill-scout", 5247, 4857, 2715, 2662],
+"distill-scout": ["distill-scout", 5328, 4938, 2796, 2743],
   // 实测 2026-12-05：新角色，核查以前写的工作文件。
-"file-scout": ["file-scout", 5652, 5262, 2717, 2664],
+"file-scout": ["file-scout", 5775, 5385, 2840, 2787],
   // 实测：补问法仅授予读取页面、原件和 add_asks。
 "asks-writer": ["asks-backfill", 3957, 3904, 1762, 1709],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。

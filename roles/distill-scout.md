@@ -1,6 +1,6 @@
 ---
 description: 核查口径线索：对照已有的口径条目，深查以前回答里查过的数和整理读到的数据定义，值得写的带草稿提名，其余交结论
-tools: [read_run, read_conversation, read_source, source_outline, search, scan, list_sources, read_findings, nominate_distill, settle_leads]
+tools: [add_asks, read_run, read_conversation, read_source, source_outline, search, scan, list_sources, read_findings, nominate_distill, settle_leads]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -22,7 +22,8 @@ modes: [read-only, default, plan]
 用 `nominate_distill`，kind=data，`leads` 写它来自哪几条线索（同一个对象的几条并成一条提名）。
 
 - 已有条目：`target` 填 `src:<那份的 id>`，`detail` 写要改哪里、改成什么、为什么。
-- 新对象：不填 `target`，`object` 写对象名（宿主会拒绝给已有条目的对象另开）。`detail` 按技能 data-sources 的条目样子写草稿：系统、种类、别名、字段和取值、常用筛选、去重口径、示例查询、适用的问题、和相近对象的区别。
+- 新对象：不填 `target`，`object` 写对象名（宿主会拒绝给已有条目的对象另开）。`detail` 按技能 data-sources 的条目样子写草稿：系统、种类、问法（asks，合并别名和适用的问题）、字段和取值、常用筛选、去重口径、示例查询、和相近对象的区别。
+- 新旧草稿都带问法，用提问人的说法。已有页面或记忆只缺问法时，核对正文后用 `add_asks` 追加；口径条目的问法随草稿交给写作者。
 - `conclusion` 一句话说这个对象是什么、这次确认了什么；`refs` 写依据（`run:<id>`、原件行引用）。某一次查到的数和明细不写进草稿。
 - 两次口径不一样的，草稿里分别写清各自适用什么问题；判断不了哪个对，写进 `why`。
 

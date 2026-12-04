@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：写作和核查角色补齐问法
+
+Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问法。memory-reviewer 保留集中交复核结论的流程。wiki-writing 将案例标题、摘要、问法与适用范围合在“让人搜得到”一节；scout 草稿统一带 asks，口径写作将别名和适用问题转成问法。
+
+从 roles/wiki-writer.md、roles/distill-scout.md、roles/file-scout.md、src/wiki/distill.ts 和 skills/library/wiki-writing/SKILL.md 读起。角色工具和提示词预算见 test/role-tools.test.ts、test/prompt-budget.test.ts。
+
 ## 2026-12-05：页面和记忆的问法
 
 页面头部和记忆保存 asks，全文索引收录问法及记忆标签，独立问法向量接回所属对象。检索、被动召回和任务经验按最高相似度使用问法；无问法沿用原排序。write_page、remember、supersede 支持问法，add_asks 只追加元数据并检查对应写权限，不新建记忆版本。见 skills/omem/references/wiki.md、memory.md 与 test/asks-*.test.ts。
