@@ -4,6 +4,7 @@ import { all } from "../core/db.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { readSettingsRecord, writeSettingsRecord } from "./store.ts";
+import { settingSecrets, saveSettingSecrets } from "./setting-secrets.ts";
 import type { PluginSettings } from "./types.ts";
 
 /**
@@ -14,13 +15,14 @@ export const settingFieldSchema = z.object({
   key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/),
   label: z.string().min(1),
   description: z.string().default(""),
+  secret: z.boolean().optional(),
   type: z.enum(["select", "number", "text", "boolean", "source-spaces"]),
   /** For select: values, or value + label. */
   options: z.array(z.union([z.string(), z.object({ value: z.string(), label: z.string() })])).default([]),
   min: z.number().optional(),
   max: z.number().optional(),
   default: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).default(""),
-});
+}).refine(f => !f.secret || (["text", "select"].includes(f.type) && f.default === ""), "secret 只用于字符串设置，默认值必须为空");
 export type SettingField = z.infer<typeof settingFieldSchema>;
 
 const optionValues = (f: SettingField) => f.options.map((o) => (typeof o === "string" ? o : o.value));
@@ -57,7 +59,9 @@ export function settingsFields(app: App, fields: SettingField[], userId: string)
 }
 
 export function pluginSettings(app: App, plugin: string, fields: SettingField[], userId: string) {
-  const values = resolveSettings(fields, readSettingsRecord(app, plugin, userId));
+  const stored = readSettingsRecord(app, plugin, userId);
+  const secrets = fields.some(f => f.secret) ? settingSecrets(app.home, plugin, userId) : {};
+  const values = resolveSettings(fields, { ...stored, ...Object.fromEntries(fields.filter(f => f.secret).map(f => [f.key, secrets[f.key] ?? ""])) });
   for (const f of fields) {
     if (f.type !== "source-spaces") continue;
     const ids = values[f.key] as string[];
@@ -66,22 +70,31 @@ export function pluginSettings(app: App, plugin: string, fields: SettingField[],
   return values;
 }
 
+export function publicSettings(fields: SettingField[], values: PluginSettings) {
+  return Object.fromEntries(fields.map(f => [f.key, f.secret ? { set: !!values[f.key] } : values[f.key]]));
+}
+
 /** Save a change; a value that does not fit its field is refused with the field's name. */
 export function savePluginSettings(app: App, plugin: string, fields: SettingField[], userId: string, spaceId: string, patch: Record<string, unknown>) {
   const stored = readSettingsRecord(app, plugin, userId);
+  const secrets: Record<string, string> = {};
+  for (const f of fields) if (f.secret) delete stored[f.key];
   for (const [k, v] of Object.entries(patch)) {
     const f = fields.find((x) => x.key === k);
     if (!f) throw new HttpError(400, `插件 ${plugin} 没有设置项 ${k}`);
+    if (f.secret && (v === "" || v === null)) { secrets[k] = ""; continue; }
     if (v === null) {
       delete stored[k];
       continue;
     }
     const c = coerce(f, v);
-    if (c === null) throw new HttpError(400, `“${f.label}”的值不合适：${JSON.stringify(v)}`);
+    if (c === null) throw new HttpError(400, `“${f.label}”的值不合适：${f.secret ? "密钥格式不合适" : JSON.stringify(v)}`);
     if (Array.isArray(c) && spaceOptions(app, userId, c).length !== c.length)
       throw new HttpError(400, `“${f.label}”含有不可选的空间`);
-    stored[k] = c;
+    if (f.secret) secrets[k] = c as string;
+    else stored[k] = c;
   }
+  if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
   writeSettingsRecord(app, plugin, userId, spaceId, stored);
   return pluginSettings(app, plugin, fields, userId);
 }

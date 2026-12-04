@@ -143,7 +143,10 @@ voice: true                                             # 页面可以开语音�
 settings:                                               # 本人的设置，外壳统一渲染
   - { key: quizSize, label: 每组题数, type: select, options: ["6", "8", "10", "12"], default: "8" }
   - { key: dailyGoal, label: 每天目标题数, type: number, min: 5, max: 300, default: 30 }
+  - { key: authValue, label: 鉴权值, type: text, secret: true }
 ```
+
+字符串设置可标 `secret: true`（默认值须为空）。密钥按插件和用户保存在本机 `secrets/plugin-settings.json`，沿用 API key 文件的目录权限 0700、文件权限 0600；不进入配置、普通设置记录或场景包。`GET` / `PUT /api/plugins/:id/settings` 的 `values` 对密钥只返回 `{ set: true/false }`。保存时不传表示不变，空串表示清除；插件的 `api.settings()` / `ctx.settings()` 和隔离进程仍读取真实值。写入立即使已知密钥遮盖缓存失效。网页密码框已填时提示“已填，留空不改”，清除按钮发送空串。
 
 - `spaces` 每项含 `id`、`name`、`kind`、`description`，`kind` 可用 `project` / `learning` / `topic`（默认 `topic`），`description` 默认空。可选 `skills` 指向本包 `skills` 列出的技能，挂载在空间的 `settings.skills`。原有 `space` 仍可用，也计入本包；它仍是档案没有写 `space` 时的默认空间，`spaces` 列表不隐式指定默认空间。
 - 两种空间声明共用 id 检查：须是规范化后的 id（最长 80 字符，不以下划线开头、不用路径）；重复 id、包外技能都在读清单时拒绝。空间声明与相邻的清单对象一样忽略未知字段，未声明字段不会参与创建。启用时按清单顺序创建（旧 `space` 在 `spaces` 列表之前），按 id 判断是否已存在；已有空间的全部字段均不改动，详情显示“已有同名空间，没有改动”，新建的显示“已创建”。空间本身没有插件来源字段，创建结果保存在插件的安装记录中；停用和卸载都不删除空间。
