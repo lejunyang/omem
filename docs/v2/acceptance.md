@@ -4700,3 +4700,6 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | rv-02 | 飞书里引用助手的旧回答发 `/复盘` | 不经模型，回一条网页链接 | `test/conversation-review.test.ts` |
 | rv-03 | 在复盘会话里连问两句 | 每轮上下文都带原问答各轮的提问人、用时、调用、被拒的命令、召回、建议的技能，以及当时已存在却没用上的记忆 | `test/conversation-review.test.ts` |
 | rv-04 | 复盘里本人确认后让助手改技能、写记忆、提名案例、收题 | 技能和记忆照常保存；案例返回提名 id；`collect_eval_case` 收整段题，成员和访客的运行不能用 | `test/conversation-review.test.ts` |
+| ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/learning-digest.test.ts` |
+| ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/learning-digest.test.ts` |
+| ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
