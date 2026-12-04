@@ -87,6 +87,8 @@ import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } 
 import "../channels/lark-mentions.ts";
 import { helpedCounts, replayDreamText } from "./replay.ts";
 
+registerHandler("tab-plan", async ctx => (await import("../remote/browser-tabs-plan.ts")).runTabPlan(ctx));
+
 registerHandler("supervise", async ctx => (await import("./supervisor.ts")).runSupervisor(ctx));
 registerHandler("lark-resource-parse", async ctx => (await import("../channels/lark-resource-parse.ts")).parseLarkResource(ctx));
 

@@ -68,6 +68,7 @@
   "files": [
     "flows/library/*.yaml",
     "dist/src/**/*.js",
+    "dist/packages/plugin-sdk/telemetry.js",
     "dist/plugins/**/*.js",
     "web/dist",
     "roles",

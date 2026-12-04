@@ -1,3 +1,6 @@
+import { telemetryWidened, type TelemetryDeclaration } from "./telemetry-schema.ts";
+import { saveConfig } from "../core/config.ts";
+import { notify } from "../core/notify.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -47,7 +50,7 @@ export type RunMode = "isolated" | "inprocess";
 type NotifyGrants = { ask: boolean; deliver: boolean };
 type FlowGrants = { [name: string]: boolean | undefined };
 /** `permanent`: the owner trusts this plugin whatever it becomes (its code, declarations and grants change without asking again). */
-type Record = { credentialDeclarations?: string; credentialHash?: string; embedder?: boolean; backends?: string; flow?: FlowGrants; notify?: NotifyGrants; hash: string; at: string; mode?: RunMode; dir?: string; permanent?: boolean };
+type Record = { telemetry?: TelemetryDeclaration; credentialDeclarations?: string; credentialHash?: string; embedder?: boolean; backends?: string; flow?: FlowGrants; notify?: NotifyGrants; hash: string; at: string; mode?: RunMode; dir?: string; permanent?: boolean };
 const file = (app: App) => join(app.home, "secrets", "plugin-trust.json");
 
 function read(app: App): { [id: string]: Record } {
@@ -66,12 +69,13 @@ function write(app: App, all: { [id: string]: Record }) {
 }
 
 /** trusted: confirmed and unchanged; changed: confirmed, but the code is not what was confirmed; required: never confirmed. */
-export function trustState(app: App, id: string, dir: string, linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false): "trusted" | "changed" | "required" {
+export function trustState(app: App, id: string, dir: string, linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, telemetry?: TelemetryDeclaration): "trusted" | "changed" | "required" {
   const r = read(app)[id];
   if (!r) return "required";
   // Trusted for good: later code, declarations and grants load without asking. A linked plugin still
   // only from the directory it was trusted in (another directory is other code).
   if (r.permanent) return !linked || !r.dir || r.dir === dir ? "trusted" : "changed";
+  if (telemetryWidened(r.telemetry, telemetry)) return "changed";
   if (linked && (credential || r.credentialHash) && r.credentialHash !== codeHash(dir)) return "changed";
   if (linked && (backends.length || r.backends && r.backends !== "[]") && r.backends !== JSON.stringify(backends)) return "changed";
   // A trust by directory holds only for that linked directory; a copy (or another directory) is checked by its code.
@@ -99,12 +103,12 @@ export const trustMode = (app: App, id: string): RunMode => {
 };
 
 /** `permanent`: undefined keeps what was chosen before (trusting again after a change does not drop it). */
-export function setTrust(app: App, id: string, dir: string | null, mode: RunMode = "isolated", linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, permanent?: boolean) {
+export function setTrust(app: App, id: string, dir: string | null, mode: RunMode = "isolated", linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, permanent?: boolean, telemetry?: TelemetryDeclaration) {
   const all = read(app);
   const keep = permanent ?? all[id]?.permanent;
   const forGood = keep ? { permanent: true } : {};
-  if (dir && linked) all[id] = { credentialHash: credential ? codeHash(dir) : undefined, hash: "", at: now(), mode, dir, notify, embedder, flow, backends: JSON.stringify(backends), ...forGood };
-  else if (dir) all[id] = { hash: codeHash(dir), at: now(), mode, ...forGood };
+  if (dir && linked) all[id] = { telemetry, credentialHash: credential ? codeHash(dir) : undefined, hash: "", at: now(), mode, dir, notify, embedder, flow, backends: JSON.stringify(backends), ...forGood };
+  else if (dir) all[id] = { telemetry, hash: codeHash(dir), at: now(), mode, ...forGood };
   else delete all[id];
   write(app, all);
 }
@@ -119,4 +123,18 @@ export function setTrustPermanent(app: App, id: string, permanent: boolean) {
   if (permanent) all[id].permanent = true;
   else delete all[id].permanent;
   write(app, all);
+}
+
+/** Permanent trust permits new code, but never silently widens the separate data grant. */
+export function checkTelemetryTrust(app: App, id: string, name: string, telemetry?: TelemetryDeclaration) {
+  const records = read(app), record = records[id];
+  if (!record?.permanent || JSON.stringify(record.telemetry) === JSON.stringify(telemetry)) return;
+  const grant = app.config.plugins.telemetry[id];
+  if (grant?.enabled && telemetryWidened(record.telemetry, telemetry)) {
+    grant.enabled = false;
+    saveConfig(app.config, app.home);
+    notify(app, { title: `${name} 的上报授权已关闭`, body: "插件新增了上报范围、提高了数据级别或更改了接收地址。永久信任继续有效，请查看新声明后重新打开上报授权。", link: "/settings/plugins" });
+  }
+  record.telemetry = telemetry;
+  write(app, records);
 }

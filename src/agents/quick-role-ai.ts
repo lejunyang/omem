@@ -13,7 +13,7 @@ function lowest(efforts: string[]) {
  * owner set one; else the cheap tier at a low effort; else the default backend at its lowest effort.
  * No model is named here: what a backend offers comes from its last detection.
  */
-export async function quickRoleAI(app: App, role: "first-look" | "front-desk"): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
+export async function quickRoleAI(app: App, role: "first-look" | "front-desk" | "tab-organizer"): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
   const { profileFor } = await import("../agents/runner.ts");
   const { cachedProbe, effortsFor } = await import("../agents/probe.ts");
   const a = app.config.agents;

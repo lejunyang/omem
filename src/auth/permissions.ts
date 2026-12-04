@@ -1,3 +1,4 @@
+import { emitTelemetry } from "../plugins/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
 import { capabilityAccess, capabilityKeys, globalCapability, isCapability, type Capability } from "./capabilities.ts";
@@ -233,6 +234,7 @@ export const runReadableSpaces = (app: App, userId: string) => runAudience(app, 
 /** Who changed roles, members, identities, invites, connections or shares (设置 → 成员). */
 export function audit(app: App, actor: string, action: string, target: string, detail: Record<string, unknown> = {}) {
   run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), actor, action, target, JSON.stringify(detail));
+  emitTelemetry(app, "audit.recorded", () => ({ userId: actor, fields: { metrics: { action }, meta: { target } } }));
 }
 export function auditLog(app: App, limit = 200) {
   return all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, "select * from audit_events order by id desc limit ?", limit).map((r) => ({ ...r, detail: json<Record<string, unknown>>(r.detail, {}) }));
