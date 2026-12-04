@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyTabPlan, undoTabApply, type TabSelection } from "./tab-tidy-apply.ts";
 import { archiveTabStash, createTabTidyLibrary, openStoredTabs } from "./tab-tidy-library.ts";
-import { autoTabPlan, createTabTidyAuto } from "./tab-tidy-auto.ts";
+import { autoTabPlan, buildAutoTabSnapshot, createTabTidyAuto } from "./tab-tidy-auto.ts";
 import { buildTabSnapshot } from "./tab-tidy-snapshot.ts";
 import { createTabTidyStore } from "../shared/tab-tidy-store.ts";
 import { DEFAULT_TAB_SETTINGS as settings, TAB_STASH_KEY, TAB_CLOSED_KEY, type TabPlan, type TabStash } from "../shared/tab-tidy.ts";
@@ -95,5 +95,15 @@ describe('应用和恢复', () => {
     expect(autoTabPlan(f.record.snapshot, settings, [5]).stash[0].tabIds).toEqual([1]); expect(autoTabPlan({ ...f.record.snapshot, tabs: [] }, settings, []).stash).toEqual([]);
     const run = vi.fn(async () => null); const auto = createTabTidyAuto(f.store, run); await auto.configure(); await auto.tick(); expect(run).not.toHaveBeenCalled(); expect(f.api.alarms.clear).toHaveBeenCalled();
     await f.store.saveSettings({ ...settings, autoStash: true }); await auto.configure(); await auto.tick(); expect(f.api.alarms.create).toHaveBeenCalledWith('omem.tabs.auto-stash', { periodInMinutes: 1440 }); expect(run).toHaveBeenCalledOnce();
+  });
+  it('自动收起先筛闲置，最近三百页不会挤掉旧页，仍遵守单组上限', () => {
+    const recent = Array.from({ length: 300 }, (_, i) => makeTab(i + 1, { lastAccessed: now }));
+    const old = makeTab(999);
+    const windows = [{ id: 1, type: 'normal', tabs: [...recent, old] }] as chrome.windows.Window[];
+    expect(buildTabSnapshot(windows, settings, [], now).snapshot.tabs.some(t => t.tabId === 999)).toBe(false);
+    expect(buildAutoTabSnapshot(windows, settings, now).snapshot.tabs.map(t => t.tabId)).toEqual([999]);
+    const many = [{ id: 1, type: 'normal', tabs: Array.from({ length: 301 }, (_, i) => makeTab(i + 1)) }] as chrome.windows.Window[];
+    const record = buildAutoTabSnapshot(many, settings, now);
+    expect(record.snapshot.tabs).toHaveLength(300); expect(record.snapshot.omitted).toBe(1);
   });
 });

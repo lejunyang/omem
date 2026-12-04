@@ -1,8 +1,15 @@
-import { idleTabPlan, TAB_SETTINGS_KEY, TAB_AUTO_KEY, type TabAutoState, type TabSettings, type TabSnapshot, type TabPlan, type TabApplyResult } from "../shared/tab-tidy.ts";
+import { idleTabPlan, tabIsIdle, TAB_SETTINGS_KEY, TAB_AUTO_KEY, type TabAutoState, type TabSettings, type TabSnapshot, type TabPlan, type TabApplyResult } from "../shared/tab-tidy.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
+import { buildTabSnapshot, tabIdleMinutes } from "./tab-tidy-snapshot.ts";
 export const TAB_AUTO_ALARM = "omem.tabs.auto-stash";
 export type { TabAutoState } from "../shared/tab-tidy.ts";
+/** 先筛闲置再截断，否则最近访问的三百页会把真正要收起的旧页挤出清单。 */
+export function buildAutoTabSnapshot(windows: chrome.windows.Window[], settings: TabSettings, now = Date.now()) {
+  return buildTabSnapshot(windows.map(window => ({ ...window, tabs: (window.tabs ?? []).filter(tab => tab.groupId === -1 && tabIsIdle({
+    pinned: tab.pinned, active: tab.active, audible: tab.audible ?? false, idleMinutes: tabIdleMinutes(tab, now),
+  }, settings)) })), settings, [], now);
+}
 /** tabGroups 权限没开也不能收起已有组；原始 groupId 由后台单独提供。 */
 export function autoTabPlan(snapshot: TabSnapshot, settings: TabSettings, groupedIds: number[]): TabPlan {
   const grouped = new Set(groupedIds);
