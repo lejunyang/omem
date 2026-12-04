@@ -262,6 +262,7 @@ export const roleNames = [
   "distiller",
   "distill-scout",
   "file-scout",
+  "asks-writer",
   "summarizer",
   "memory-reviewer",
   "note-reviewer",
@@ -300,7 +301,7 @@ export const roleGroups: readonly { id: string; title: string; roles: readonly R
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
-  { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "tutor"] },
+  { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "asks-writer", "tutor"] },
   { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "replay-judge", "eval-judge", "outcome-reviewer", "ai-policy-writer"] },
 ];
@@ -326,7 +327,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  */
 export const upkeepRoles: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
-  "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
+  "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
   "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state",
 ]);
 

@@ -1,3 +1,4 @@
+import { scheduleAsksBackfill } from "./search/asks-backfill.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
@@ -19,6 +20,7 @@ import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
 import { startServer } from "./server/http.ts";
 import { syncWiki } from "./wiki/store.ts";
 
+registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
 registerScheduleKind("wiki-coverage", (app) => { runCoverage(app); });
 registerScheduleKind("heartbeat", (app) => {
   if (!listRuns(app, { kind: "heartbeat", status: "running" }).length && !listRuns(app, { kind: "heartbeat", status: "queued" }).length)

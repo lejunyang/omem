@@ -1,3 +1,4 @@
+import "../search/asks-backfill.ts";
 import "../core/holidays.ts";
 import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";

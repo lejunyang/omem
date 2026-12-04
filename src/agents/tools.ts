@@ -2791,6 +2791,8 @@ def({
   write: true,
   schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional() }),
   handler: async (ctx, a) => {
+    const job = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    if (job?.kind === "asks-backfill" && !(job.input.targets as string[]).includes(a.target)) throw new HttpError(403, "只能补写本批列出的对象");
     if (a.target.startsWith("mem:")) {
       const old = getMemory(ctx.app, a.target.slice(4));
       writeSpace(ctx, old.spaceId);
