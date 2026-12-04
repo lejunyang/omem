@@ -109,6 +109,7 @@ async function main() {
   const platforms = JSON.parse(process.env.OMEM_PLATFORMS ?? "[]") as PluginPlatform[];
   const api: PluginApi = {
     id: plugin,
+    dataDir: process.env.OMEM_PLUGIN_DATA!,
     answerAsk: input => rpc("answerAsk", { input }),
     stageGate(def) {
       if (typeof def.review !== "function") throw new Error("阶段检查缺少 review");

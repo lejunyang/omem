@@ -320,6 +320,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
     id: manifest.id,
+    dataDir: join(app.home, "plugin-data", manifest.id),
     object(def) { p.connectors.push(registerObject(manifest.id, def)); },
     hook(def) { p.connectors.push(registerHook(manifest.id, def)); },
     z,

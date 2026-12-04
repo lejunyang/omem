@@ -69,6 +69,7 @@
     "flows/library/*.yaml",
     "dist/src/**/*.js",
     "dist/packages/plugin-sdk/telemetry.js",
+    "dist/packages/plugin-sdk/otlp.js",
     "dist/plugins/**/*.js",
     "web/dist",
     "roles",
