@@ -944,7 +944,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 验收点 | 操作与预期 | 自动验证 |
 | --- | --- | --- |
 | 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
-| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记，所有级别无密钥标记；凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
+| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
 | 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
 | 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
 | 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/plugin-telemetry-producers.test.ts` |

@@ -45,19 +45,30 @@ it.each(["metrics", "meta", "content"] as const)("clips and redacts %s with inde
   setKey(app.home, "fixture", "SECRET_MARKER_known_value");
   storeConnection(app, { userId: "owner", provider: "fixture", accountId: "demo", accountName: "示例", scopes: [], accessToken: "SECRET_MARKER_vault_value" });
   emitTelemetry(app, "run.finished", { spaceId: "personal", fields: {
-    metrics: { status: "done", tools: 2 }, meta: { title: "TITLE_MARKER", message: "ERROR_MARKER /home/example/secret sk-SECRET_MARKER_shape 123456789" },
+    metrics: { status: "done", tools: 2, token: "SECRET_MARKER_metrics", code: "ERR_MARKER", otp: 123456 },
+    meta: { title: "TITLE_MARKER", message: "ERROR_MARKER /home/example/secret sk-SECRET_MARKER_shape 123456789" },
     content: { text: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" },
   } });
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "ERR_MARKER" }, meta: { message: "ERROR_MARKER" } } });
   emitTelemetry(app, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" } } });
   emitTelemetry(app, "content.tool", { spaceId: "personal", fields: { metrics: {}, content: { input: { argument: "ARGUMENT_MARKER", password: "SECRET_MARKER_password", code: "SECRET_MARKER_code", otp: 123456 }, output: 'token=SECRET_MARKER_assignment' } } });
-  await deliverPluginEvents(app); await flushTelemetry(app);
+  await deliverPluginEvents(app); await deliverPluginEvents(app); await flushTelemetry(app);
   const serialized = JSON.stringify(seen);
   expect(serialized).not.toContain("SECRET_MARKER");
-  expect(serialized).not.toContain("123456");
+  expect(seen[0].data).toMatchObject({ token: "[REDACTED]", code: "ERR_MARKER", otp: 123456 });
+  expect(seen.find(e => e.type === "error.host")?.data.code).toBe("ERR_MARKER");
   if (level === "metrics") { expect(serialized).not.toContain("TITLE_MARKER"); expect(serialized).not.toContain("ERROR_MARKER"); }
-  else { expect(serialized).toContain("TITLE_MARKER"); expect(serialized).not.toContain("example"); }
+  else {
+    expect(serialized).toContain("TITLE_MARKER"); expect(serialized).not.toContain("example");
+    expect(seen[0].data.message).not.toContain("123456");
+  }
   if (level !== "content") { expect(serialized).not.toContain("PROMPT_MARKER"); expect(serialized).not.toContain("ARGUMENT_MARKER"); }
-  else { expect(serialized).toContain("PROMPT_MARKER"); expect(serialized).toContain("ARGUMENT_MARKER"); }
+  else {
+    expect(serialized).toContain("PROMPT_MARKER"); expect(serialized).toContain("ARGUMENT_MARKER");
+    expect(seen.find(e => e.type === "content.tool")?.data.input).toEqual({
+      argument: "ARGUMENT_MARKER", password: "[REDACTED]", code: "[REDACTED]", otp: "[REDACTED]",
+    });
+  }
   expect(seen[0].data.tools).toBe(2);
 });
 it("filters service, spaces, members and content intersections independently of old grants", async () => {
