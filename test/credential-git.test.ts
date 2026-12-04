@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CommandOutcomeCall, CredentialCommand } from "../packages/plugin-sdk/credential.ts";
-import { registerCredential } from "../src/agents/credentials.ts";
+import { myCredentials, registerCredential } from "../src/agents/credentials.ts";
 import { credentialCommand } from "../src/agents/credential-outcome.ts";
 import { gatePaths, remoteOnlyGit, syncCommandGate } from "../src/agents/command-gate.ts";
 import { prepareRun } from "../src/agents/runner.ts";
@@ -36,6 +36,8 @@ it("只登记 git 的远端子命令：远端调用归这份凭据，本地的�
     expect(credentialCommand("git", args)?.method.kind, args.join(" ")).toBe("fixture:git");
   for (const args of [["status"], ["commit", "-m", "push"], ["-C", "repo", "log"], ["remote", "-v"], []])
     expect(credentialCommand("git", args), args.join(" ")).toBeUndefined();
+  // The account page lists each one with its subcommand, not five times “git”.
+  expect(myCredentials(app, "owner").credentials.find(c => c.kind === "fixture:git")?.commands).toEqual(REMOTE.map(w => `git ${w}`));
   expect(remoteOnlyGit({ subcommand: ["push"] })).toBe(true);
   expect(remoteOnlyGit({})).toBe(false);
   expect(remoteOnlyGit({ subcommand: ["commit"] })).toBe(false);
