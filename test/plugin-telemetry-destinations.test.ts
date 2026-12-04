@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { startServer } from "../src/server/http.ts";
 import { all } from "../src/core/db.ts";
-import { forgetPlugin, getPlugin, loadPlugins } from "../src/plugins/registry.ts";
+import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../src/plugins/registry.ts";
 import { describeTelemetry } from "../src/plugins/telemetry.ts";
 import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
 import { trustState, setTrust } from "../src/plugins/trust.ts";
@@ -57,4 +57,9 @@ it("HTTP content confirmation uses the resolved address and settings PUT revokes
     await server.inject({ method: "PUT", url: "/api/plugins/destination/settings", payload: { url: "" } });
     expect(app.config.plugins.telemetry.destination.enabled).toBe(false);
   } finally { await server.close(); }
+});
+
+it("setting destinations reject missing, numeric and secret fields", () => {
+  for (const settings of [[], [{ key: "url", label: "地址", type: "number" }], [{ key: "url", label: "密钥", type: "text", secret: true }]])
+    expect(manifestSchema.safeParse({ id: "sample", name: "示例", settings, permissions: { telemetry: { events: ["run"], sendsTo: ["setting:url"] } } }).success).toBe(false);
 });

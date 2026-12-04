@@ -87,7 +87,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const { confirmContent, ...grant } = parse(telemetryGrant.extend({ confirmContent: z.boolean().optional() }), req.body);
     const before = app.config.plugins.telemetry[id];
     if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
-      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
+      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${describeTelemetry(app, p.manifest)!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
     app.config.plugins.telemetry[id] = grant;
     saveConfig(app.config, app.home);
     audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
@@ -151,7 +151,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.put("/api/plugins/:id/settings", async (req) => {
     const p = plugin(req);
-    const values = savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body));
+    const values = savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body), p.manifest);
     app.emit({ type: "plugin", plugin: p.manifest.id, conversationId: "", settings: true });
     return { fields: settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, values) };
   });

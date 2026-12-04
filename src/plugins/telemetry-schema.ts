@@ -5,7 +5,7 @@ export const telemetryContent = z.enum(["session", "tool-io", "messages"]);
 export const telemetryDeclaration = z.object({
   events: z.array(z.enum(telemetryDomains)).min(1), level: telemetryLevel.default("metrics"),
   content: z.array(telemetryContent).default([]), members: z.boolean().default(false),
-  sendsTo: z.array(z.httpUrl()).default([]),
+  sendsTo: z.array(z.union([z.httpUrl(), z.string().regex(/^setting:[a-zA-Z][a-zA-Z0-9_]{0,39}$/)])).default([]),
 }).strict().refine(v => !(v.events.includes("content") || v.level === "content") || (v.level === "content" && v.content.length > 0),
   "content 域要求 level: content，并列出内容类别");
 export const telemetryGrant = z.object({
