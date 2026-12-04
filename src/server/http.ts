@@ -54,6 +54,7 @@ import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
 import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerSiteRoutes } from "../mocks/sites.ts";
+import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
@@ -2356,6 +2357,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerBrowserWatchRoutes(server, app, who);
   registerSiteRoutes(server, app, who);
   registerMockAssistRoute(server, app, who);
+  registerTabPlanRoutes(server, app, who);
   // Each person's own AI accounts (docs/v2/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);
   registerFlowRoutes(server, app, who);
