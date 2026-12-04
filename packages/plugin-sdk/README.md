@@ -29,6 +29,23 @@ server. Plugins in omem's data directory need not install this package: omem ser
 
 The plugin format: [docs/v2/plugins.md](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md).
 
+## 上报事件转成 OTLP
+
+`toOtlp` 把事件批转成 OTLP/HTTP JSON，插件可以直接发给自己的监控。它不发请求、不保存状态，也不依赖 OpenTelemetry。
+
+```ts
+import { toOtlp, OTLP_ATTRIBUTES } from "@omem-ai/plugin-sdk/server";
+
+const { traces, logs, metrics } = toOtlp(events, {
+  serviceName: "project-a",
+  resource: { "deployment.environment.name": "test" },
+});
+```
+
+- **出口**：运行结束和工具调用转成 span；错误、通知、审计和正文转成 log；上下文占用与服务采样转成 metric。没有对应数据时省略该出口。未知事件转成 log。
+- **链路**：宿主 id 经稳定散列转成 32/16 位十六进制；父子 span 和日志的关联保持一致。只收到 run.started 时不导出 span。
+- **属性**：`OTLP_ATTRIBUTES` 提供统一名字，事件没有的字段不补造。完整的字段表与采样口径见 [映射说明](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md#转成-otlphttp-json)。主入口也导出同样的转换函数和类型。
+
 ## 带状态的对象与信号
 
 服务端由宿主传入的 `api` 支持 `api.object`，本包从主入口导出 `PluginObject / PluginObjectState / PluginObjectContext / PluginObjectApi / PluginSignal / PluginConnection / PluginHook / PluginHookRequest / PluginHookResult` 类型；沿用页面 SDK 的类型导出和声明构建方式，不把宿主的 App 和完整 PluginApi 带进页面包。
