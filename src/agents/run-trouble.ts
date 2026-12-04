@@ -1,5 +1,4 @@
-import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { troubleSignature } from "../core/incident-text.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { notifyRecurring } from "../core/notify.ts";
@@ -26,17 +25,7 @@ export function unmarkSandboxedRun(runId: string) { boxed.delete(runId); }
 const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|Read-only file system|\bEROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/;
 const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
 
-/** The same problem in other runs reads the same: ids, hashes, numbers and the home folder are blanked out. */
-export function troubleSignature(line: string, home = homedir()) {
-  let real = home;
-  try { real = realpathSync(home); } catch { /* a home that is gone reads as given */ }
-  return truncate(line.split(real).join("~").split(home).join("~")
-    .replace(/\br0m[a-z0-9]{10,}\b/g, "<run>")
-    .replace(/\bturn-[A-Za-z0-9]{6}\b/g, "turn-*")
-    .replace(/\b[0-9a-f]{8,}\b/gi, "<id>")
-    .replace(/\d+/g, "N")
-    .replace(/\s+/g, " ").trim(), 200);
-}
+export { troubleSignature } from "../core/incident-text.ts";
 
 function textOf(type: string, data: unknown): { text: string; command?: string } | null {
   const d = (data ?? {}) as { status?: string; output?: unknown; text?: unknown; title?: unknown };

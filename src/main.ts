@@ -1,3 +1,4 @@
+import { installIncidentHandlers } from "./core/incidents.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
@@ -121,6 +122,7 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = App.open(home);
+  installIncidentHandlers(app);
   useProcessZone(app.config.timezone);
   ensurePersonalSpace(app);
   ensureDefaultSchedules(app);
