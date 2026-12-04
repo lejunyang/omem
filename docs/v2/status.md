@@ -5,6 +5,7 @@
 
 | 能力 | 状态 | 入口 |
 | --- | --- | --- |
+| 页面和记忆的问法写入：write_page 默认合并，可替换清空；remember / supersede 支持 asks；add_asks 仅追加元数据，保留正文和记忆版本 | 已实现；写权限、事件、草稿及版本验证见 test/asks-tools.test.ts | src/agents/tools.ts、src/wiki/verify.ts、src/auth/tools.ts |
 | 工具参数的报错：参数名写错且认得出本意时拒绝并给出正确名字（`from_line` → `from`、`conversation_id` → `conversation`、`id` → 唯一的 `…_id`），认不出的照常执行、结果后面说明忽略了哪个；zod 自带的英文报错改成中文并写明上限；调用不存在的工具时给出名字相近的那个（`src/agents/tool-args.ts`，`callToolNow`）。`read_item` 没有进行中的流程时 `flow` 只列适用流程的 id 和名字；`read_item` 的时间线只给最近 40 条（`earlierEvents` 给出更早的条数和 `events_before` 续读的起点），流程日志只给最近 15 条（`test/read-item-timeline.test.ts`）；`lark_read` 带 `--help` / `-h` 时原样返回 lark-cli 的帮助文本；命令执行器的“沙箱命令执行结束”事件带标准输出的前 200 字节（`stdoutHead`） | 已实现（2026-12-04），`test/tool-args.test.ts` | `src/agents/tool-args.ts`、`tools.ts`、`src/channels/lark-cli-tools.ts`、`src/agents/command-executor.ts` |
 | 关掉 Agent 自带的记忆：目录条目的 `ownMemoryOff`（启动参数放子命令前、环境变量垫在档案的 env 下面），ACP（`openAcpOnce`、`withAcpConnection`）和命令行兜底（`codexArgs`、`runCli`）都用；TraeX `-c features.memories=false`，Claude Code `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`；Codex 默认关，不设 | 已实现（2026-12-04），`test/catalog.test.ts`、`test/cli-args.test.ts`；真实 traex 0.218 对比：开着时会话开头带 `memories/MEMORY.md` 的说明，关掉后没有 | `src/agents/catalog.ts`、`acp.ts`、`cli.ts` |
 | 本机登录沙箱的身份 HOME 层和资料视图 | 已实现。缓存随身份层保留；允许清空指定层，网页在 设置 → 安全 → 运行的沙箱 的“主目录的改动”列出各层大小、可清空。跨设备拉取的仓库副本单独登记空间归属。资料按空间、运行及原件授权只读开放，能力不足时记录回退原因。HOME 挂不了层（下面有别的挂载点、受限身份）时，只读的工作目录单独挂一层用完即丢的，自带沙箱的后端才能照常跑命令（2026-12-02）。 | `agents/sandbox-home.ts`、`agents/sandbox-data.ts`、`scripts/sandbox-view.py` |
