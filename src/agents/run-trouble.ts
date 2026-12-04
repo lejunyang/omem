@@ -1,3 +1,4 @@
+import { recordIncident } from "../core/incidents.ts";
 import { troubleSignature } from "../core/incident-text.ts";
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
@@ -108,6 +109,8 @@ export function reportTrouble(app: App, runId: string, trouble: Trouble) {
   let p = byKey.get(trouble.signature);
   if (!p) byKey.set(trouble.signature, (p = { trouble, runs: [], users: new Set(), times: 0, sentAt: 0 }));
   if (p.runs.includes(runId)) return;
+  recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
+    severity: "error", message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
   p.trouble = trouble;
   p.runs.push(runId);
   if (p.runs.length > 20) p.runs.shift();

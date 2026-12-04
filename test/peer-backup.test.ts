@@ -1,3 +1,4 @@
+import { stopWorker } from "../src/agents/runs.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ describe("backing up another device by itself", async () => {
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
   const a = await boot(homeA, { port: 0, quiet: true, background: false });
   const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  stopWorker();
   afterAll(async () => {
     await b.server.close();
     await a.server.close();
@@ -107,6 +109,7 @@ describe("backing up another device by itself", async () => {
     // Twenty minutes have not passed: the next look does not have the device make another snapshot.
     await backupTick(B);
     expect(pulls).toBe(1);
+    expect(all(B.db, "select id from incidents where code='backup-failed'")).toHaveLength(1);
     later();
     await backupTick(B);
     expect(notices().length).toBe(before);

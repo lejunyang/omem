@@ -1,3 +1,4 @@
+import { recordIncident } from "../core/incidents.ts";
 import { callTelemetry, telemetryBusy, telemetryPacketEvent, telemetrySubscriptions, type TelemetryPacket } from "./telemetry.ts";
 import { mark } from "../core/loop-monitor.ts";
 import { DELIVERY_LEASE_MS, DELIVERY_TIMEOUT_MS, retryFailure } from "./delivery-policy.ts";
@@ -54,6 +55,8 @@ export async function deliverPluginEvents(app: App) {
         const failure = retryFailure(row.attempts, err);
         run(app.db, "update plugin_deliveries set state=?,attempts=?,due=?,error=? where subscriber=? and seq=? and due=?",
           failure.state, failure.attempts, failure.due, failure.error, key, row.seq, lease);
+        if (failure.state === "failed") recordIncident(app, { area: "plugin", code: "delivery-paused", severity: "error",
+          message: failure.error, fingerprint: key, detail: { subscriber: key } });
       } finally {
         clearTimeout(timer);
         controller.abort();

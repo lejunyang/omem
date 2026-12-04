@@ -1,3 +1,4 @@
+import { recordIncident } from "./incidents.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "./spaces.ts";
@@ -303,6 +304,7 @@ export async function syncSubscription(app: App, id: string) {
       if (!r.more) break;
     }
   } catch (e) {
+    recordIncident(app, { area: "sync", code: "subscription-failed", severity: "error", message: String(e) });
     run(app.db, "update peer_subscriptions set error = ? where id = ?", (e as Error).message.slice(0, 300), id);
     throw e;
   }
