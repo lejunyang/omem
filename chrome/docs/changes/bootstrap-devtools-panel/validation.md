@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-05 大组恢复等流式标题
+
+- **Chrome API**：打开超过十页的收起组和撤销时，地址提交后继续等加载完成或标题不再是网址。地址和标题共用每页五秒期限；标题超时但地址已提交时照常休眠，地址未提交时继续加载。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 779 项单元、构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts`：11 项通过。均为 0 失败、0 跳过。
+- **标题验证**：假页面先发首段，150ms 后才发 `<title>`。十二页无分组、有分组恢复和撤销后，十一页休眠仍有页面标题；不激活就再次收起，存储标题与完整地址保留。命令、报告和未验范围见 `../tab-tidy/validation.md`。
+
 ## 2026-12-05 分组指定目标窗口
 
 - **Chrome API**：应用按最后核对的 windowId 分批，tabs.group 显式指定 createProperties.windowId。恢复分组使用首个新标签页锁定的窗口，避免 Chrome 把其他窗口的页面搬到当前窗口。

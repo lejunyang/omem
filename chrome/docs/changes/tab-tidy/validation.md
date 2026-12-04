@@ -1,5 +1,16 @@
 # 验证记录
 
+## 2026-12-05 T15 流式标题保留
+
+- **恢复行为**：超过十页时，地址提交后继续等页面加载完成或标题不再是网址。地址和标题共用每页五秒期限；标题超时但地址已提交时休眠，地址尚未提交时继续加载。打开收起组和撤销共用此入口。
+- **单元覆盖**：应用恢复文件 25 项通过，包含完整网址、省略协议的网址、空标题、加载完成四种情况，以及地址在第 4.5 秒提交后仍在第 5 秒休眠。由下面的扩展检查验证。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check > "$OMEM_ARTIFACTS/T15/扩展检查.log" 2>&1`：类型、100 文件 / 779 项单元、构建通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T15/标签页端到端.json" > "$OMEM_ARTIFACTS/T15/标签页端到端.log" 2>&1`：1 文件、11 项通过，0 失败、0 跳过。先发页面首段、150ms 后发标题；覆盖十二页无分组、有分组恢复和撤销，十一页休眠后的标题正确。不激活就再次收起，标题、完整地址和已有组名颜色保留。
+- **根类型**：`npm run typecheck > "$OMEM_ARTIFACTS/T15/根目录类型检查.log" 2>&1`：通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T15/根目录指定回归.json" > "$OMEM_ARTIFACTS/T15/根目录指定回归.log" 2>&1`：6 文件、77 项通过，0 失败、0 跳过。与 e2e 分开运行。
+- **复现与初验**：修复前新增五项单元全部失败（其余 20 项未选中），两项流式标题 e2e 全部失败（其余 9 项未选中），断言记录了休眠页的网址标题。修复后的单元初验 24 项通过、1 项失败：断言取到夹具里原有的同地址页，限定休眠页后由扩展检查全部通过。原始日志与报告随 T15 留档。
+- **验证范围**：使用隔离的无头 Chromium 和假 omem；日常 Chrome 界面、Windows 真机、根目录全量测试及整套 e2e 本轮未跑。按任务只跑相关 e2e 文件。消息、存储、原因码、共用契约和发布权限形状沿用原值，无需界面适配。
+
 ## 2026-12-05 T14 提交消息脱敏
 
 - **消息修正**：T12 改为 `0e6940ddc`，T13 改为 `074c2d2fa`；只删除内部自动署名，保留原来的 `Omem-Task: T12`、`Omem-Task: T13`。随后合并提交改为 `264ff419d`，第二父提交保持原值。
