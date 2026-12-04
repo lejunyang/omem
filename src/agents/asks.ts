@@ -1,3 +1,5 @@
+import { emitTelemetry } from "../plugins/telemetry.ts";
+import { telemetryRunScope } from "../plugins/telemetry-context.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../core/util.ts";
@@ -199,6 +201,8 @@ export function createAsk(
     now(),
   );
   const ask = getAsk(app, id);
+  emitTelemetry(app, "ask.opened", () => ({ ...telemetryRunScope(app, ask.runId), userId: ask.userId,
+    entity: { kind: "ask", id }, fields: { metrics: { kind: ask.kind }, meta: { title: ask.question } } }));
   if (input.context?.notificationOnly) return ask; // Its notification owns visibility and timing.
   app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
   nudgePlugin(app, ask.conversationId);
@@ -566,6 +570,8 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
     ).changes;
   });
   if (!changed) throw new HttpError(409, "这个提问已经回答过了");
+  emitTelemetry(app, "ask.answered", () => ({ ...telemetryRunScope(app, before.runId), userId: before.userId,
+    entity: { kind: "ask", id }, fields: { metrics: { kind: before.kind, approved }, meta: { title: before.question } } }));
   // Whatever the place it was answered in, the person's choice on a proposal is kept in one record (items/choices.ts).
   try { noteChoices(app, getAsk(app, id), context); } catch (e) { console.warn(`[omem] 提问 ${id} 的取舍没有记下：${(e as Error).message}`); }
   // Persist and acknowledge a channel click before running effects that may block on Git.
