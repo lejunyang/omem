@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：补齐问法补写命令的批数和标准入口
+
+手动入口为 omem wiki asks-backfill，兼容 omem asks backfill；--limit 指定最多多少批，默认 1，每批最多 20 个。预览和执行共用候选规划，按同一每日剩余额度选取；执行等待全部批次完成再关闭临时服务。入口为 src/cli-asks.ts、src/cli-main.ts、src/search/asks-backfill.ts；验收见 test/asks-cli.test.ts 和 test/asks-backfill.test.ts。
+
 ## 2026-12-05：学习闭环文档标明问法已实现
 
 learning-loop.md 的六段表、缺口第 1 项、A 节和先后表按已实现的存储、索引、写作、补写与评测更新，并链接 asks.md。第一批分开标出 A 已完成、B 检索记录由另一件交办推进。状态表的对应行命名为“学习闭环 A”。
