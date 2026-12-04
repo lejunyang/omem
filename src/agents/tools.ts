@@ -2515,13 +2515,16 @@ def({
 def({
   name: "nominate_distill",
   description:
-    "只提名，不写正文（供回扫、事项收尾和本人复盘用）。kind：case 排查案例 / knowledge 知识点 / experience 可复用的经验 / data 数据口径（交过 queries 的不用再提）/ method 查法。查法的 conclusion 写现象、查询入口和参数、识别信号，why 写弯路，refs 必须带实际执行查询的 run:<id>。task（件）或 item（事项）二选一，本人复盘时两者都不填；space 缺省沿用材料所在空间；refs 还可写原件行引用或 item:<id>；wrong 写当时错在哪；object 写数据对象名。同一件同一种再提会替换待写的提名。",
+    "提名一处该补或该改的知识，由更强的写作模型复核后写入；自己不改。用到的页面、口径条目、工作文件、记忆或技能缺了东西或过时了，或这次查清了以后还会用到的，就提名。kind：case 排查案例 / knowledge 知识点 / experience 经验 / data 数据口径 / method 查法 / file 工作文件（目录、计划、说明）。target 写要改的那一份（data、file 写 src:<工作文件id>，case、knowledge 写 page:<路径>，experience 写 mem:<id> 或 page:，method 写 skill:<名>），先 search 找有没有，确实没有才不填；已有口径条目的对象不填 target 会被拒。detail 写草稿：要改哪里、改成什么（口径写系统、种类、别名、字段含义、筛选、去重、示例查询和适用的问题；案例写现象、原因、检查步骤；经验写“遇到 X 先看 Y”），让复核的一方只需核对和润色。refs 写依据（原件行引用、run:<id>）；查法的 refs 必须带实际执行查询的 run:<id>。回扫填 task，事项收尾填 item，别的运行都不填；wrong 写当时错在哪；object 写数据对象名。同一份东西已有待写的提名时，这条的草稿和依据会并进去。",
   write: true,
   schema: z.object({
     task: z.string().max(40).optional(),
     item: z.string().max(40).optional(),
-    kind: z.enum(["case", "knowledge", "experience", "data", "method"]),
+    kind: z.enum(["case", "knowledge", "experience", "data", "method", "file"]),
     conclusion: z.string().trim().min(4).max(240),
+    target: z.string().trim().max(200).optional(),
+    detail: z.string().trim().min(20, "detail 写草稿：要改哪里、改成什么，复核的一方只需核对和润色").max(2000),
+    leads: z.array(z.string().max(40)).max(30).optional(),
     why: z.string().trim().max(300).optional(),
     space: z.string().max(60).optional(),
     refs: z.array(z.string().max(200)).max(20).optional(),
@@ -2529,7 +2532,7 @@ def({
     object: z.string().trim().max(120).optional(),
   }),
   handler: async (ctx, a) => {
-    if (!ctx.runId) throw new HttpError(400, "nominate_distill 只在回扫、事项收尾和本人复盘的运行里用");
+    if (!ctx.runId) throw new HttpError(400, "nominate_distill 要在一次运行里用");
     if (a.task && a.item) throw new HttpError(400, "task 和 item 只能填一个");
     const { nominate, nominatorOf, STATUS_LABELS } = await import("../wiki/distill.ts");
     const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
@@ -2545,8 +2548,27 @@ def({
       }
     }
     const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
-    const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
+    const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, target: a.target, detail: a.detail, leads: a.leads, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
     return `已提名 ${r.id}（${STATUS_LABELS[r.status]}）${r.note ? `：${r.note}` : ""}`;
+  },
+});
+
+def({
+  name: "settle_leads",
+  description:
+    "交口径线索的结论（只给核查线索的角色用）：不提名的线索一条交一项。outcome：covered（已有条目写清了，note 写是哪份 src:<id>）/ not_definition（不是在定义数据对象，比如查日志、查某一单）/ unclear（查了还判断不了，note 写卡在哪）。要提名的用 nominate_distill，leads 写它来自哪几条。",
+  write: true,
+  schema: z.object({
+    leads: z.array(z.object({
+      id: z.string().max(40),
+      outcome: z.enum(["covered", "not_definition", "unclear"]),
+      note: z.string().trim().max(300),
+    })).min(1).max(30),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId) throw new HttpError(400, "settle_leads 只在核查线索的运行里用");
+    const { settleLeads } = await import("../wiki/distill.ts");
+    return settleLeads(ctx.app, ctx.runId, a.leads);
   },
 });
 

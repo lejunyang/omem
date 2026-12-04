@@ -30,14 +30,21 @@
 
 - `submit_level_check` 只在夜间抽检的定级核对步骤开放给 Wiki 核对角色：`verdict` 为 `ok`（对）、`wrong`（不对）或 `unchecked`（看不出来），附 `reason`；不对时必须给 `suggestedLevel`（focus / normal / reference / ignore）。只记录建议，不修改级别，由本人在原件 → 待复核选择采纳或保持。
 
-## 沉淀：提名和写作（`distill` 分组，按运行授予）
+## 沉淀：提名和写作（`distill` 分组）
 
-回扫（outcome-reviewer）判完一件、事项收尾（item-follow）关掉一件时，值得留下的只提名，不写正文；写作由 Wiki 的写作角色按批接手。
+上下文在谁手里谁提名，提名要带草稿；更强的写作角色按批复核、定稿、写入。
 
-- `nominate_distill(task | item, kind, conclusion, why?, space?, refs?, wrong?, object?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项）。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径（回扫记了 `queries` 的和整理结果里 `definition` 的会自动提名）。不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）；`method` 例外，它只把入口和信号写进技能，直接进写作批次。同一件同一种再提会替换待写的提名。
+- **谁提名**：主助手回答时用到的页面、口径条目、工作文件、记忆或技能缺了这次查清的东西或已经过时；回扫（outcome-reviewer）判完一件；事项收尾（item-follow）关掉一件；本人复盘；口径线索核查（distill-scout）。提名的一方不改正文。
+- **口径线索**：以前回扫记下的查数记录、整理读到的数据定义（`definition` 整理结果）不直接成提名，排进核查队列（每批 12 条，每天最多 16 批，用 `distill-scout` 自己的 AI）。核查对照已有条目，用 `read_run`、`read_source`、`search` 深查，值得写的带草稿提名（`leads` 写来自哪几条），其余用 `settle_leads(leads: [{ id, outcome: covered | not_definition | unclear, note }])` 交结论；没给结论的再等一次，两次都没有就放下。
+
+- `nominate_distill(kind, conclusion, detail, target?, task?, item?, why?, space?, refs?, wrong?, object?, leads?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项），别的运行都不填。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径、`file` 工作文件（目录、计划、说明）。
+  - **`target`**：要改的那一份。`data`、`file` 写 `src:<工作文件 id>`，`case`、`knowledge` 写 `page:<路径>`，`experience` 写 `mem:<id>` 或 `page:`，`method` 写 `skill:<名>`。宿主核对它存在、调用者读得到，提名写进它所在的空间。是新的才不填；`data` 不填 `target` 时要写 `object`，这个对象已有口径条目就被拒，返回那份的 `src:`。
+  - **`detail`**：草稿（20～2000 字），写要改哪里、改成什么，让复核的一方只需核对和润色。口径写系统、种类、别名、字段含义、筛选、去重、示例查询和适用的问题；案例写现象、原因、检查步骤；经验写“遇到 X 先看 Y”和适用条件。
+  - **合并与上限**：同一份东西（同一 `target`，或同一空间同名的新对象）已有待写的提名时，后来的草稿和依据并进去。主助手这类日常运行一次最多提 5 条，核查一次最多 30 条。
+  - **空间**：不传 `space` 就是材料所在的空间；个人空间或私聊的材料要放到别的空间、或会让更多人读到时，提名留给本人看（“要主人看”）；`method` 例外，它只把入口和信号写进技能，直接进写作批次。
 - **查法**：`refs` 必须写实际执行查询的 `run:<id>`，宿主校验运行存在且当前调用者有权读。`conclusion` 写现象、入口和参数、识别信号，`why` 写弯路。材料不适合写进可跨空间读取的技能时，提名先给本人看。
 - **本人复盘**：用 `nominate_distill(kind="case")` 提名，`task` 和 `item` 都不填。提名记下复盘会话和原问答运行；移出个人空间的提名还要等本人确认。只报提名 id，页面写完后才有路径。
-- 宿主把同一空间、同一类（页面 / 经验 / 数据 / 查法）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，最多 4 页），再由常规的写作和核对写成（排查类先按 `run:` 用 `read_run` 核对实际查询）；查法由 `wiki-writer` 核实后补进已有技能，没有合适的才新建；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉。
+- 宿主把同一空间、同一类（页面 / 经验 / 数据 / 查法 / 工作文件）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，最多 4 页），再由常规的写作和核对写成（排查类先按 `run:` 用 `read_run` 核对实际查询）；查法由 `wiki-writer` 核实后补进已有技能，没有合适的才新建；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉；工作文件由 `wiki-writer` 读出全文、改好后整份写回。带草稿的提名，写作角色复核草稿、对照依据和那一份现在的内容定稿，不从头调查。
 - `settle_nominations(items: [{ id, decision, page?, result?, note }])`：沉淀运行里给每条提名下结论。`page`（规划：写进这一页）、`written` / `merged`（`result` 写 `page:<路径>`、`mem:<id>` 或口径条目的 `src:<id>`，要在这批的空间里；查法填一个已有的 `skill:<技能名>`）、`rejected` / `owner`（`note` 写原因）。一批里没给结论的回到队列再等一次，两次都没有就留给本人。
 - 被纠正过的件：当时那次回答写的记忆退回记忆复核（任务里标“回扫 …后来被纠正”），写的页面按纠正的内容安排一次带核对的重写；各只一次。
 - 本人在网页上看“要主人看”的提名：`GET /api/distill/nominations?status=owner`，`POST /api/distill/nominations/:id`（`status: pending` 让它去写，可改 `space`；`rejected` 否掉）。数据页“知识”一章的“留下了什么”给出提名、写成、否掉、复核改了的、写成后被用上的次数和补提名的进度。

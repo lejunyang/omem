@@ -50,7 +50,7 @@ modes: [read-only, default, plan]
 ## 沉淀提名
 <!-- when: distill -->
 
-任务列的是回扫或事项收尾的提名。先用 `read_run` 和 `read_source` 核实，最后用 `settle_nominations` 逐条交结果；rejected、owner 的 `note` 写原因。
+任务列的是日常运行、回扫、事项收尾或线索核查交来的提名。带草稿的提名，对方已经查过有没有现成的、写了要改哪一份（“要改的”）和打算怎么写：你是复核和定稿的一方，读要改的那一份现在的内容，按依据（`read_run`、`read_source`）核对草稿，对的照写并改顺，错的改正，站不住的否掉；不用从头调查。没有草稿的旧提名才自己从依据里提炼。最后用 `settle_nominations` 逐条交结果；rejected、owner 的 `note` 写原因。
 
 ## 经验记忆
 <!-- when: distill -->

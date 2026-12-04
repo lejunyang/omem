@@ -82,10 +82,10 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     task(app, { id: "rt2" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
     const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
-    const first = await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 要按 user_id 去重，按设备去重会多三成", why: "查了三轮才对" });
+    const first = await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 要按 user_id 去重，按设备去重会多三成", why: "查了三轮才对", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" });
     expect(first.text).toContain("待写");
-    await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 按 user_id 去重；设备去重偏高", why: "查了三轮" });
-    expect(await callTool(ctx, "nominate_distill", { task: "rt2", kind: "knowledge", conclusion: "不是这次交的件" })).toMatchObject({ isError: true, text: expect.stringMatching(/不是这次回扫交的/) });
+    await callTool(ctx, "nominate_distill", { task: "rt1", kind: "case", conclusion: "退款页 UV 按 user_id 去重；设备去重偏高", why: "查了三轮", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" });
+    expect(await callTool(ctx, "nominate_distill", { task: "rt2", kind: "knowledge", conclusion: "不是这次交的件", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" })).toMatchObject({ isError: true, text: expect.stringMatching(/不是这次回扫交的/) });
     const rows = all<{ task_id: string; status: string; space_id: string; conclusion: string; refs: string }>(app.db, "select * from distill_nominations");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ task_id: "rt1", status: "pending", space_id: "shop", conclusion: "退款页 UV 按 user_id 去重；设备去重偏高" });
@@ -93,10 +93,10 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     // Nothing was written: no page, no memory.
     expect(one(app.db, "select count(*) n from page_writes")).toEqual({ n: 0 });
     expect(one(app.db, "select count(*) n from memories")).toEqual({ n: 0 });
-    // A role other than the sweep and the item role cannot nominate.
+    // Only the sweep names a task.
     const other = createRun(app, { kind: "ask", spaceId: "personal", title: "问答" });
     const asker = toolContextForToken(app, issueToolToken({ runId: other.id, actor: "agent", role: "assistant", spaceId: "personal", spaces: ["personal"], tools: null }))!;
-    expect(await callTool(asker, "nominate_distill", { task: "rt1", kind: "case", conclusion: "随便提一个试试" })).toMatchObject({ isError: true });
+    expect(await callTool(asker, "nominate_distill", { task: "rt1", kind: "case", conclusion: "随便提一个试试", detail: "现象：退款页 UV 偏高；原因：按设备去重；检查：改按 user_id 去重后对比" })).toMatchObject({ isError: true });
   });
 
   it("查法要求显式引用本次能读的运行；权限不足或运行不存在时不落库", async () => {
@@ -107,7 +107,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     const outside = createRun(app, { kind: "ask", spaceId: "other", title: "另一空间" });
     const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
     const ctx = toolContextForToken(app, issueToolToken({ runId: sweep.id, actor: "agent", role: "outcome-reviewer", spaceId: "personal", spaces: ["personal", "shop"], tools: null }))!;
-    const nomination = { task: "rt1", kind: "method", conclusion: "退款停在提交页 → 售后后台按订单号查 → 看 status=OPEN" };
+    const nomination = { task: "rt1", kind: "method", conclusion: "退款停在提交页 → 售后后台按订单号查 → 看 status=OPEN", detail: "现象：退款停在提交页；入口：售后后台按订单号查；信号：status=OPEN 表示还没提交成功" };
     expect(await callTool(ctx, "nominate_distill", nomination)).toMatchObject({ isError: true, text: expect.stringContaining("实际执行查询的 run:<id>") });
     for (const id of ["r-missing", outside.id]) {
       expect(await callTool(ctx, "nominate_distill", { ...nomination, refs: [`run:${id}`] })).toMatchObject({ isError: true, text: expect.stringContaining("运行不存在或本次任务不能读取") });
@@ -342,7 +342,7 @@ describe("沉淀：以前回扫过的件补提名", () => {
       expect(call.role).toBe("outcome-reviewer");
       expect(call.denyTools).toContain("review_reply_outcomes");
       expect(call.task).toContain("这次只提名");
-      await tool("nominate_distill", { task: "rt03", kind: "knowledge", conclusion: "退款单状态的含义" });
+      await tool("nominate_distill", { task: "rt03", kind: "knowledge", conclusion: "退款单状态的含义", detail: "OPEN 未提交、PENDING 审核中、DONE 已退款，按退款单表的 status 字段看" });
     };
     const out = await handle(app, "outcome-review", first.id) as Record<string, unknown>;
     expect(out).toMatchObject({ tasks: distill.BACKFILL_BATCH, nominated: 1 });
@@ -411,42 +411,136 @@ describe("数据口径条目", () => {
     expect(findDefinition(app, ["shop"], "Refund_Orders")?.id).toBe(d.id);
   });
 
-  it("只有查过数或建过目录的空间才有口径的说明；查数记录和口径整理结果自动成为数据提名", async () => {
+  it("只有查过数或建过目录的空间才有口径的说明；查数记录和整理读到的定义先进核查线索，核查后带草稿提名，写作复核", async () => {
     const app = fresh();
     expect(dataActive(app, ["shop"])).toBe(false);
     const common = readFileSync(new URL("../roles/_common.md", import.meta.url), "utf8");
     const tools = new Set(["write_file", "search"]);
     expect(toolSections(common, tools, true, sceneWords({ chat: true }, tools))).not.toContain("查数前看口径");
-    run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, 'r1', 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", ago(30), ago(30));
+    const answer = createRun(app, { kind: "ask", spaceId: "shop", title: "退款申请 UV" });
+    run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", answer.id, ago(30), ago(30));
     expect(dataActive(app, ["shop"])).toBe(true);
     expect(dataActive(app, ["personal"])).toBe(false);
     expect(toolSections(common, tools, true, sceneWords({ chat: true, data: true }, tools))).toContain("查数前看口径");
-    // A lookup recorded before nominating first ran here waits for the owner's go; a new one does not.
+    // A lookup recorded before nominating first ran here waits for the owner's go.
     run(app.db, "update data_queries set at = '2026-01-01T00:00:00.000Z' where id = 'dq1'");
-    expect(distill.nominateQueries(app)).toBe(0);
-    expect((await distill.backlogEstimate(app)).lookups).toEqual({ waiting: 1, batches: 1 });
+    // A nomination the host once made of a lookup, one each, goes back to the leads.
+    run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq0', null, ?, 'shop', '退款单数', '', '["数仓 refund_orders"]', '', ?, ?)`, answer.id, ago(50), ago(50));
+    distill.nominate(app, { kind: "data", origin: "queries", queryId: "dq0", space: "shop", conclusion: "退款单数；口径：无", object: "数仓 refund_orders" });
+    expect(distill.queueLeads(app)).toBe(0);
+    expect(one(app.db, "select count(*) n from distill_nominations")).toEqual({ n: 0 });
+    expect((await distill.backlogEstimate(app)).lookups).toEqual({ waiting: 2, batches: 1 });
     distill.startBacklog(app, ["lookups"]);
-    expect(distill.nominateQueries(app)).toBe(1);
-    expect(distill.nominateQueries(app)).toBe(0);
-    expect(one(app.db, "select kind, origin, space_id, query_id from distill_nominations")).toEqual({ kind: "data", origin: "queries", space_id: "shop", query_id: "dq1" });
-    // The data batch goes to the writer, with the catalog's dated sections to fold in.
+    expect(distill.queueLeads(app)).toBe(2);
+    expect(distill.queueLeads(app)).toBe(0);
+    // A lookup recorded after the change is the sweep's to nominate: not a lead.
+    run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq2', null, ?, 'shop', '今天退款数', '', '[]', '', ?, ?)`, answer.id, new Date(Date.now() + 1000).toISOString(), new Date().toISOString());
+    // A definition 整理 found in a document.
+    const doc = writeWorkFile(app, { spaceId: "shop", path: "notes/埋点说明.md", text: "# 埋点说明\n\nrefund_apply：用户点“申请退款”时上报，user_id 必填。\n" });
+    run(app.db, `insert into source_findings(id, source_id, kind, topic, summary, refs, "by", created_at, updated_at) values('sf1', ?, 'definition', 'refund_apply', 'refund_apply 在点申请退款时上报', ?, 'ingest', ?, ?)`, doc.id, JSON.stringify([`src:${doc.id}#L3-L3`]), ago(2), ago(2));
+    expect(distill.queueLeads(app)).toBe(1);
+    const leads = all<{ id: string; kind: string; ref_id: string }>(app.db, "select id, kind, ref_id from distill_leads order by kind, ref_id");
+    expect(leads.map((l) => `${l.kind}:${l.ref_id}`)).toEqual(["finding:sf1", "query:dq0", "query:dq1"]);
+    // An entry already there for one object.
+    writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
+    const entry = findDefinition(app, ["shop"], "refund_orders")!;
+    // The check: one at a time, with the leads, the entries and what each lead was.
+    const [check] = await distill.scheduleDistill(app);
+    expect(check.kind).toBe("distill-scout");
+    expect((await distill.scheduleScout(app)).length).toBe(0);
+    const id = (kind: string, ref: string) => leads.find((l) => l.kind === kind && l.ref_id === ref)!.id;
+    act = async (_app, call, tool) => {
+      expect(call.role).toBe("distill-scout");
+      expect(call.task).toContain(`src:${entry.id}`);
+      expect(call.task).toContain("上周退款申请 UV");
+      expect(call.task).toContain(`run:${answer.id}`);
+      expect(call.task).toContain("refund_apply 在点申请退款时上报");
+      // A new object for something that has an entry is refused with the entry to change.
+      expect(await tool("nominate_distill", { kind: "data", object: "REFUND_ORDERS", conclusion: "退款单表按状态计数", detail: "退款单数按 status != CANCELLED 计数，按 refund_id 去重", leads: [id("query", "dq0")] })).toContain(`target 填 src:${entry.id}`);
+      expect(await tool("nominate_distill", { kind: "data", object: "refund_apply", conclusion: "refund_apply 是申请退款的点击事件", detail: "系统：埋点平台；种类：事件；点“申请退款”时上报；UV 按 user_id 去重", refs: [`src:${doc.id}#L3-L3`] })).toContain("leads 写");
+      expect(await tool("nominate_distill", { kind: "data", object: "refund_apply", conclusion: "refund_apply 是申请退款的点击事件", detail: "系统：埋点平台；种类：事件；点“申请退款”时上报；UV 按 user_id 去重", refs: [`src:${doc.id}#L3-L3`], leads: [id("finding", "sf1"), id("query", "dq1")] })).toContain("待写");
+      expect(await tool("settle_leads", { leads: [{ id: id("query", "dq0"), outcome: "covered", note: `src:${entry.id} 已写清` }] })).toContain("这次的线索都有结论了");
+    };
+    expect(await handle(app, "distill-scout", check.id)).toMatchObject({ leads: 3, nominated: 2, covered: 1 });
+    const nom = one<{ id: string; origin: string; object: string; detail: string; target: string | null }>(app.db, "select id, origin, object, detail, target from distill_nominations")!;
+    expect(nom).toMatchObject({ origin: "scout", object: "refund_apply", target: null });
+    expect(one(app.db, "select count(*) n from distill_leads where nomination = ?", nom.id)).toEqual({ n: 2 });
+    run(app.db, "update runs set status = 'done' where id = ?", check.id);
+    // The data batch goes to the writer with the draft to check, and the catalog's dated sections to fold in.
     writeWorkFile(app, { spaceId: "shop", path: "数据/数据源目录.md", text: "# 目录\n\n## 埋点平台\n\n## 11 月 27 日取数核验补充\n- refund_apply 按 user_id\n" });
     run(app.db, "update distill_nominations set created_at = ?", ago(72));
-    const [batch] = await distill.scheduleDistill(app);
+    const [batch] = (await distill.scheduleDistill(app)).filter((r) => r.kind === "distill");
     expect(batch.input.group).toBe("data");
     act = async (_app, call, tool) => {
       expect(call.role).toBe("wiki-writer");
+      expect(call.task).toContain("你复核");
+      expect(call.task).toContain("提名的一方写的草稿");
       expect(call.task).toContain("按日期追加的补充");
       expect(call.tools!.has("save_skill")).toBe(false);
       expect(call.task).toContain("11 月 27 日取数核验补充");
       const r = await tool("write_file", { path: "数据/口径/埋点平台/refund_apply.md", content: "# refund_apply\n\n- 系统：埋点平台\n- 种类：事件\n- 最近确认：2026-12-03\n" });
-      const id = /src:(\S+?)（/.exec(r)![1];
-      await tool("settle_nominations", { items: [{ id: (batch.input.ids as string[])[0], decision: "written", result: [`src:${id}`] }] });
+      const fid = /src:(\S+?)（/.exec(r)![1];
+      await tool("settle_nominations", { items: [{ id: (batch.input.ids as string[])[0], decision: "written", result: [`src:${fid}`] }] });
     };
     await handle(app, "distill", batch.id);
     expect(one(app.db, "select status from distill_nominations")).toEqual({ status: "written" });
     // An entry is a result: searched.
     expect((await search(app, "refund_apply", { spaces: ["shop"] })).some((h) => h.title?.includes("refund_apply"))).toBe(true);
+  });
+
+  it("核查没给结论的线索再等一次，两次都没有就放下", async () => {
+    const app = fresh();
+    distill.startBacklog(app, ["lookups"]);
+    const answer = createRun(app, { kind: "ask", spaceId: "shop", title: "x" });
+    run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '退款数', '', '[]', '', ?, ?)`, answer.id, ago(30), ago(30));
+    distill.queueLeads(app);
+    for (let i = 0; i < 2; i++) {
+      const [check] = await distill.scheduleScout(app);
+      expect(check.kind).toBe("distill-scout");
+      await handle(app, "distill-scout", check.id);
+      run(app.db, "update runs set status = 'done' where id = ?", check.id);
+    }
+    distill.settleScouts(app);
+    expect(one(app.db, "select outcome, tries from distill_leads")).toEqual({ outcome: "skipped", tries: 2 });
+    expect(await distill.scheduleScout(app)).toEqual([]);
+  });
+});
+
+describe("日常运行发现缺的或过时的就提名", () => {
+  it("要改的那一份必须存在；已有条目的对象不能当新的提；同一份的提名并成一条；一次运行有上限", async () => {
+    const app = fresh();
+    const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
+    const entry = writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
+    const ask = (title: string) => {
+      const r = createRun(app, { kind: "ask", spaceId: "shop", title });
+      return { id: r.id, ctx: toolContextForToken(app, issueToolToken({ runId: r.id, actor: "agent", role: "assistant", spaceId: "shop", spaces: ["shop"], tools: null }))! };
+    };
+    const a = ask("退款单数");
+    const draft = "status 新增 PARTIAL（部分退款），计数时要算进已退款；按 refund_id 去重";
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", conclusion: "退款单数", detail: draft })).text).toContain("object");
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", object: "Refund_Orders", conclusion: "退款单多了部分退款", detail: draft })).text).toContain(`target 填 src:${entry.id}`);
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", target: "src:nope", conclusion: "退款单多了部分退款", detail: draft })).text).toContain("没有工作文件");
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "case", target: `src:${entry.id}`, conclusion: "退款单多了部分退款", detail: draft })).text).toContain("page:");
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "knowledge", target: "page:guides/退款", conclusion: "退款流程", detail: draft })).text).toContain("没有页面");
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", target: `src:${entry.id}`, conclusion: "退款单多了部分退款", detail: "太短" })).text).toContain("detail");
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", target: `src:${entry.id}`, conclusion: "退款单多了部分退款", detail: draft })).text).toContain("待写");
+    const row = one<{ origin: string; target: string; detail: string; refs: string; space_id: string }>(app.db, "select origin, target, detail, refs, space_id from distill_nominations")!;
+    expect(row).toMatchObject({ origin: "run", target: `src:${entry.id}`, detail: draft, space_id: "shop" });
+    expect(JSON.parse(row.refs)).toContain(`run:${a.id}`);
+    // Another run on the same entry: one nomination with both drafts and both runs.
+    const b = ask("退款单数又问");
+    expect((await callTool(b.ctx, "nominate_distill", { kind: "data", target: `src:${entry.id}`, conclusion: "PARTIAL 也算已退款", detail: "PARTIAL 的金额按 refund_amount 算，不按订单金额" })).text).toContain("待写");
+    const merged = all<{ detail: string; refs: string }>(app.db, "select detail, refs from distill_nominations");
+    expect(merged).toHaveLength(1);
+    expect(merged[0].detail).toContain("另一次提名");
+    expect(merged[0].detail).toContain(draft);
+    expect(JSON.parse(merged[0].refs)).toEqual(expect.arrayContaining([`run:${a.id}`, `run:${b.id}`]));
+    // A work file that is not an entry, as kind file; and the cap of one everyday run.
+    const plan = writeWorkFile(app, { spaceId: "shop", path: "plans/退款改造.md", text: "# 退款改造\n\n- 第一步：改状态机\n" });
+    const c = ask("很多");
+    for (let i = 0; i < 5; i++) expect((await callTool(c.ctx, "nominate_distill", { kind: "data", object: `obj_${i}`, conclusion: `对象 ${i}`, detail: `obj_${i} 是一张示例表，按 id 去重，字段 a 表示状态` })).text).toContain("待写");
+    expect((await callTool(c.ctx, "nominate_distill", { kind: "file", target: `src:${plan.id}`, conclusion: "计划过时", detail: "第一步已完成，改成第二步：迁移历史退款单" })).text).toContain("已经提名了 5 条");
+    expect((await callTool(b.ctx, "nominate_distill", { kind: "file", target: `src:${plan.id}`, conclusion: "计划过时", detail: "第一步已完成，改成第二步：迁移历史退款单" })).text).toContain("待写");
   });
 });
 
