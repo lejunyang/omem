@@ -900,7 +900,7 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
         notify(app, { userId: ask.userId, runId: run.id, title: `先同步再确认：${name}`, body, link });
         return;
       }
-      const res = applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
+      const res = await applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
       if (picked === CONFIRM) done([res.pushed?.length ? `已推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
       else done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
       if (picked === CONFIRM && res.pushed?.length) {

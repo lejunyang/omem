@@ -41,7 +41,7 @@ function repo(app: ReturnType<typeof testApp>, id: string) {
 }
 
 describe("confirming a delegation across repositories", () => {
-  it("pushes only the repositories picked and leaves the others' branches as they are", () => {
+  it("pushes only the repositories picked and leaves the others' branches as they are", async () => {
     const app = testApp();
     const web = repo(app, "shop-web");
     const api = repo(app, "shop-api");
@@ -50,10 +50,10 @@ describe("confirming a delegation across repositories", () => {
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     const apiTip = sh(join(app.home, "shop-api"), "rev-parse", "feat/refund");
 
-    expect(() => applyCodeRun(app, r.id, { spaces: ["shop-other"] })).toThrow(/没有改到 shop-other/);
-    expect(() => applyCodeRun(app, r.id, { spaces: [] })).toThrow(/至少选一个/);
+    await expect(applyCodeRun(app, r.id, { spaces: ["shop-other"] })).rejects.toThrow(/没有改到 shop-other/);
+    await expect(applyCodeRun(app, r.id, { spaces: [] })).rejects.toThrow(/至少选一个/);
 
-    const res = applyCodeRun(app, r.id, { spaces: ["shop-web"] }) as ReturnType<typeof applyCodeRun> & { pushed: { space: string }[]; notes: string[] };
+    const res = await applyCodeRun(app, r.id, { spaces: ["shop-web"] }) as Awaited<ReturnType<typeof applyCodeRun>> & { pushed: { space: string }[]; notes: string[] };
     expect(res.pushed.map((p) => p.space)).toEqual(["shop-web"]);
     expect(res.notes.join("\n")).toMatch(/shop-api：没动/);
     expect(sh(join(app.home, "shop-web.git"), "branch", "--list", "feat/refund")).toContain("feat/refund");
@@ -61,5 +61,18 @@ describe("confirming a delegation across repositories", () => {
     // The repository left alone keeps its branch and commit.
     expect(sh(join(app.home, "shop-api"), "rev-parse", "feat/refund")).toBe(apiTip);
     expect(getRun(app, r.id).output.appliedAt).toBeTruthy();
+  });
+
+  // The fetch and push are awaited now: a second confirmation (the card and the page together) must not start beside the first.
+  it("refuses a second confirmation while the first is still pushing", async () => {
+    const app = testApp();
+    const web = repo(app, "shop-web");
+    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
+    setRunOutput(app, r.id, { worktrees: [web] });
+    run(app.db, "update runs set status = 'done' where id = ?", r.id);
+    const first = applyCodeRun(app, r.id);
+    await expect(applyCodeRun(app, r.id)).rejects.toThrow(/正在推送/);
+    expect((await first as { pushed: { space: string }[] }).pushed.map((p) => p.space)).toEqual(["shop-web"]);
+    await expect(applyCodeRun(app, r.id)).rejects.toThrow(/已经确认过/);
   });
 });

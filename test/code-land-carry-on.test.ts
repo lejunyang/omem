@@ -55,11 +55,11 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
   });
   afterEach(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
 
-  it("沿用切出这个分支的交办要合进的分支，确认时快进本地 main", () => {
+  it("沿用切出这个分支的交办要合进的分支，确认时快进本地 main", async () => {
     const wt = (getRun(app, carry.id).output.worktrees as WorktreeRef[])[0];
     expect(landingBranch(app, carry.id, wt)).toBe("main");
     expect(behindLanding(app, carry.id)).toEqual([]);
-    const res = confirmBranchRun(app, carry.id);
+    const res = await confirmBranchRun(app, carry.id);
     expect(res.notes.join("\n")).toContain("已快进合进本地的 main");
     expect(sh("rev-parse", "main")).toBe(sh("rev-parse", "feat/refund"));
   });
@@ -68,7 +68,7 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     commit("other.ts", "别人合进 main 的改动");
     const before = sh("rev-parse", "main");
     expect(behindLanding(app, carry.id)).toEqual([{ space: "project-a", onto: "main" }]);
-    expect(() => confirmBranchRun(app, carry.id)).toThrow(/main 上有这次交办之外的新提交/);
+    await expect(confirmBranchRun(app, carry.id)).rejects.toThrow(/main 上有这次交办之外的新提交/);
     expect(getRun(app, carry.id).output.appliedAt).toBeUndefined();
     const ask = askConfirm(app, getRun(app, carry.id), null, "交办完成", "");
     await answerAsk(app, ask.id, { by: "owner", choice: 0 });

@@ -143,7 +143,7 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     expect(placeOnBranch(root, wt)).toContain("你在分支");
   });
 
-  it("another worktree's sync stash does not keep this one off the branch tip", () => {
+  it("another worktree's sync stash does not keep this one off the branch tip", async () => {
     // A pooled slot left on an old commit; another worktree of the same repository stopped mid-sync.
     const old = sh(wtPath, "rev-parse", "HEAD");
     const other = join(app.home, "other");
@@ -161,7 +161,7 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     expect(hasSyncStash(other)).toBe(true);
   });
 
-  it("keeps this run's commits not yet put back on the branch; a freshly leased workspace starts from the tip", () => {
+  it("keeps this run's commits not yet put back on the branch; a freshly leased workspace starts from the tip", async () => {
     // A peer Agent committed on the detached HEAD while the branch is checked out where the owner runs it.
     const tip = sh(wtPath, "rev-parse", "HEAD");
     sh(wtPath, "checkout", "-q", "--detach");
@@ -310,7 +310,7 @@ describe("applying synced work", { timeout: 60000 }, () => {
     return r.id;
   }
 
-  it.each(["within", "ahead"])("applies when the target advanced %s the synced history", relation => {
+  it.each(["within", "ahead"])("applies when the target advanced %s the synced history", async relation => {
     const shared = commit(root, "shared.txt", "shared\n", "shared update");
     sh(root, "branch", "-f", "feature/refund", shared); sh(root, "checkout", "-q", "feature/refund");
     sh(wtPath, "merge", "--ff-only", shared);
@@ -319,19 +319,19 @@ describe("applying synced work", { timeout: 60000 }, () => {
     if (relation === "ahead") { sh(root, "merge", "--ff-only", synced); expected = commit(root, "later.txt", "later\n", "later target update"); }
     writeFileSync(join(wtPath, "rules.txt"), "new rule\n");
     const id = finished(synced, git(wtPath, ["diff", "--binary", "HEAD"]).stdout);
-    expect(applyCodeRun(app, id).applied).toBe(true);
+    expect((await applyCodeRun(app, id)).applied).toBe(true);
     expect(sh(root, "rev-parse", "HEAD")).toBe(expected);
     expect(readFileSync(join(root, "rules.txt"), "utf8")).toBe("new rule\n");
   });
 
-  it("restores the actual receiving head on preflight failure and preserves pending changes", () => {
+  it("restores the actual receiving head on preflight failure and preserves pending changes", async () => {
     const shared = commit(root, "shared.txt", "shared\n", "shared update");
     sh(root, "branch", "-f", "feature/refund", shared); sh(root, "checkout", "-q", "feature/refund"); sh(wtPath, "merge", "--ff-only", shared);
     const synced = commit(wtPath, "synced.txt", "synced\n", "sync result");
     writeFileSync(join(wtPath, "rules.txt"), "new rule\n");
     const id = finished(synced, git(wtPath, ["diff", "--binary", "HEAD"]).stdout);
     writeFileSync(join(root, "rules.txt"), "user pending change\n");
-    expect(() => applyCodeRun(app, id)).toThrow(/无法干净应用/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/无法干净应用/);
     expect(sh(root, "rev-parse", "HEAD")).toBe(shared);
     expect(readFileSync(join(root, "rules.txt"), "utf8")).toBe("user pending change\n");
     expect(existsSync(join(root, "synced.txt"))).toBe(false);
@@ -355,7 +355,7 @@ describe("applying synced work", { timeout: 60000 }, () => {
       return run.id;
     };
     const id = make();
-    const res = applyCodeRun(app, id);
+    const res = await applyCodeRun(app, id);
     const target = res.targets[0];
     expect(target.branch).toBe("feature/refund");
     expect(sh(target.path, "rev-parse", "HEAD")).toBe(syncHead);
@@ -373,7 +373,7 @@ describe("applying synced work", { timeout: 60000 }, () => {
     const run2 = createRun(app, { kind: "code", spaceId: "shop", title: "第二次", input: { task: "x", repos: ["shop"], fromBranches: { shop: "feature/refund" } } });
     sql(app.db, "update runs set status='done' where id=?", run2.id);
     setRunOutput(app, run2.id, { worktrees: [{ ...wt, syncHead: head2 }], repos: [] });
-    expect(() => applyCodeRun(app, run2.id)).toThrow(/新提交/);
+    await expect(applyCodeRun(app, run2.id)).rejects.toThrow(/新提交/);
   });
 });
 
@@ -472,7 +472,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       expect(readFileSync(join(app.runsDir, r.id, "patches", "shop.patch"), "utf8")).toContain("round = 1");
       expect(sh(root, "merge-base", "--is-ancestor", before, "feature/refund")).toBe("");
       sql(app.db, "update runs set status = 'done' where id = ?", r.id);
-      const res = applyCodeRun(app, r.id) as ReturnType<typeof applyCodeRun> & { pushed: { branch: string }[] };
+      const res = await applyCodeRun(app, r.id) as Awaited<ReturnType<typeof applyCodeRun>> & { pushed: { branch: string }[] };
       expect(res.pushed.map((p) => p.branch)).toEqual(["feature/refund"]);
       expect(sh(remote, "rev-parse", "feature/refund")).toBe(sh(root, "rev-parse", "feature/refund"));
       expect(sh(root, "rev-parse", "--abbrev-ref", "feature/refund@{upstream}")).toBe("origin/feature/refund");
@@ -494,7 +494,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       expect(out.coderSummary).toContain("rules.txt");
       expect(sh(root, "log", "-1", "--format=%P", "feature/refund").split(" ")).toHaveLength(2);
       expect(sh(root, "show", "feature/refund:rules.txt")).toBe("refund: unshipped lines\nrefund: shipped lines");
-      applyCodeRun(app, r.id);
+      await applyCodeRun(app, r.id);
       expect(sh(remote, "rev-parse", "feature/refund")).toBe(sh(root, "rev-parse", "feature/refund"));
     } finally {
       await server.close();
@@ -592,7 +592,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       expect(ask.options.map((o) => o.label)).toEqual(["已解决，继续", "放弃这次同步"]);
       const [w] = worktreesOf(app, r.id);
       expect(ask.question).toContain(w.path);
-      expect(() => applyCodeRun(app, r.id)).toThrow(/冲突/);
+      await expect(applyCodeRun(app, r.id)).rejects.toThrow(/冲突/);
       // The owner resolves it in the worktree.
       writeFileSync(join(w.path, "rules.txt"), "refund: shipped lines only\n");
       sh(w.path, "add", "rules.txt");

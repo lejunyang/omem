@@ -242,7 +242,7 @@ describe("Git 完成信号", () => {
     git(r.path, ["reset", "--hard", r.base]);
     const dir = join(t.app.runsDir, t.work.id, "patches"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${r.space}.patch`), `${patch}\n`);
     setRunOutput(t.app, t.work.id, { worktrees: [{ space: r.space, path: join(t.app.home, "removed-worktree"), branch: "work", base: r.base, targetBranch: r.branch }], repos: [{ space: r.space, diffBytes: patch.length }] });
-    applyCodeRun(t.app, t.work.id);
+    await applyCodeRun(t.app, t.work.id);
     await checkGitSignals(t.app); expect(t.s().state).toBe("doing");
     expect(signals(t.app).at(-1)!.outcome).toContain("没有能核对");
     git(r.path, ["add", "."]); git(r.path, ["commit", "-qm", "owner refund"]); t.push();
@@ -257,7 +257,7 @@ describe("Git 完成信号", () => {
     const wt = getRun(t.app, t.work.id).output.worktrees as Record<string, unknown>[];
     wt[0].path = join(t.app.home, "returned-worktree");
     setRunOutput(t.app, t.work.id, { worktrees: wt });
-    confirmBranchRun(t.app, t.work.id, { push: false });
+    await confirmBranchRun(t.app, t.work.id, { push: false });
     expect((getRun(t.app, t.work.id).output.appliedTo as object[])[0]).toMatchObject({ head: t.repos[0].head, base: t.repos[0].base });
     await checkGitSignals(t.app); expect(t.s().state).toBe("doing");
     t.push(); await checkGitSignals(t.app); expect(t.s().state).toBe("done");

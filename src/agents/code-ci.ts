@@ -414,7 +414,7 @@ export async function afterWorkCompleted(app: App, rootId: string, waitMs = 600_
   try {
     if (followOn) {
       const { applyCodeRun } = await import("./code.ts");
-      const res = applyCodeRun(app, last.id) as { pushed?: { branch: string }[] };
+      const res = await applyCodeRun(app, last.id) as { pushed?: { branch: string }[] };
       addRunEvent(app, last.id, "status", { text: `CI 修好了，按设置自动确认并推送：${(res.pushed ?? []).map((p) => p.branch).join("、") || "没有要推送的"}` });
       audit(app, "host", "code.ci.redeliver", rootId, { mode: "confirm", ciOf: followOn, pushed: res.pushed ?? [] });
       return "confirmed";
