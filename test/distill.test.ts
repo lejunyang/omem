@@ -344,6 +344,39 @@ describe("沉淀：以前回扫过的件补提名", () => {
     run(app.db, "update runs set status = 'done' where kind = 'outcome-review'");
     expect(scheduleOutcomeReview(app)).toEqual([]);
   });
+
+  it("回扫一直有回答要扫时，补提名和回扫轮流排，直到当天的份额用完", () => {
+    const app = fresh();
+    for (let i = 0; i < 40; i++) task(app, { id: `rt${String(i).padStart(2, "0")}`, hours: 40 + i });
+    distill.startBacklog(app, ["tasks"]);
+    // An answer still waiting for the sweep.
+    const waiting = createRun(app, { kind: "ask", spaceId: "shop", title: "新的回答" });
+    run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), waiting.id);
+    run(app.db, "update reply_outcomes set at = ?, due_at = ?, swept_at = null where run_id = ?", ago(30), ago(24), waiting.id);
+    if (!one(app.db, "select 1 from reply_outcomes where run_id = ?", waiting.id))
+      run(app.db, "insert into reply_outcomes(run_id, at, due_at) values(?,?,?)", waiting.id, ago(30), ago(24));
+    const kinds: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const [next] = scheduleOutcomeReview(app);
+      kinds.push(next.input.nominate ? "backfill" : "sweep");
+      run(app.db, "update runs set status = 'done' where id = ?", next.id);
+    }
+    expect(kinds).toEqual(["sweep", "backfill", "sweep", "backfill"]);
+  });
+
+  it("重新补扫的件只补以前没提名过的类别", async () => {
+    const app = fresh();
+    const answer = task(app, { id: "rt1", hours: 40 });
+    distill.nominate(app, { kind: "knowledge", conclusion: "退款单状态的含义", taskId: "rt1", origin: "backfill", runId: "r-old" });
+    // Put back into the backfill (as after a new kind of nomination was added).
+    run(app.db, "update reply_tasks set nominated_at = null where id = 'rt1'");
+    expect(distill.backfillTask(app, ["rt1"])).toContain("以前已提名过：知识点");
+    expect(() => distill.nominate(app, { kind: "knowledge", conclusion: "退款单状态的含义（再提）", taskId: "rt1", origin: "backfill", runId: "r-new" })).toThrow(/以前已经提名过「知识点」/);
+    const method = distill.nominate(app, { kind: "method", conclusion: "退款失败先查售后后台的单据状态", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] });
+    expect(method.status).toBe("pending");
+    // The same run may still replace what it nominated.
+    expect(distill.nominate(app, { kind: "method", conclusion: "退款失败先查售后后台的单据状态和时间", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] }).id).toBe(method.id);
+  });
 });
 
 describe("数据口径条目", () => {
