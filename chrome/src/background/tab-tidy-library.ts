@@ -13,7 +13,17 @@ export async function archiveTabStash(store: TabTidyStore, group: TabStash): Pro
   if (group.tabs.length > STASH_TAB_LIMIT) throw new TabTidyError("stash_group_full", "一组最多收起 300 个标签页");
   await store.saveStash([...old, group]);
 }
-/** 一组按原顺序打开；超过十个时除第一个外立即休眠，失败保留原记录。 */
+/** create 返回时可能只有 pendingUrl；等地址提交后休眠，避免 Chromium 丢掉尚未提交的导航。 */
+async function waitForCommittedUrl(id: number): Promise<boolean> {
+  const deadline = Date.now() + 5000;
+  while (true) {
+    if ((await chrome.tabs.get(id)).url) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await new Promise(resolve => setTimeout(resolve, Math.min(50, remaining)));
+  }
+}
+/** 一组按原顺序打开；超过十个时除第一个外在地址提交后休眠，超时继续加载，失败保留原记录。 */
 export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Promise<{ opened: number; groupMetadata: boolean }> {
   const permitted = await chrome.permissions.contains({ permissions: ["tabGroups"] });
   const grouped = new Map<string, { ids: number[]; title: string; color: TabGroupColor }>();
@@ -26,10 +36,14 @@ export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Prom
     const created = await chrome.tabs.create({ url: stored.url, pinned: stored.pinned, active: i === 0, ...(windowId !== undefined ? { windowId } : {}) });
     // 锁定第一项的窗口，后续不随用户切换窗口而分散。
     windowId ??= created.windowId;
-    if (tabs.length > 10 && i > 0) await chrome.tabs.discard(created.id!);
+    let id = created.id!;
+    if (tabs.length > 10 && i > 0 && await waitForCommittedUrl(id)) {
+      // discard 可能替换标签页；恢复分组必须使用返回的新 id。
+      const discarded = await chrome.tabs.discard(id); id = discarded?.id ?? id;
+    }
     if (permitted && stored.group && !stored.pinned) {
       const key = JSON.stringify(stored.group); const group = grouped.get(key) ?? { ...stored.group, ids: [] };
-      group.ids.push(created.id!); grouped.set(key, group);
+      group.ids.push(id); grouped.set(key, group);
     }
   }
   for (const group of grouped.values()) {

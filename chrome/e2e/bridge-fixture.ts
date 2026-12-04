@@ -25,7 +25,7 @@ async function jsonBody(req: IncomingMessage, allowText = false) {
   const text = Buffer.concat(chunks).toString() || "{}";
   try { return JSON.parse(text); } catch (error) { if (allowText) return text; throw error; }
 }
-export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean; holdWrites?: boolean } = {}) {
+export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; pageDelayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean; holdWrites?: boolean } = {}) {
   const approvals = new EventEmitter();
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
@@ -88,6 +88,7 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
       if (url.pathname === "/save-status") return json({ saved: writes.includes("/write/pending") });
       if (["/", "/page", "/form", "/list"].includes(url.pathname)) {
         if (req.method === "POST") writes.push(url.pathname);
+        if (options.pageDelayMs) await new Promise(resolve => setTimeout(resolve, options.pageDelayMs));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
       }
       if (url.pathname.startsWith("/write/")) {

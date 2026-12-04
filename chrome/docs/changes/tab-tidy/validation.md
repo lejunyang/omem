@@ -1,5 +1,13 @@
 # 验证记录
 
+## 2026-12-05 T12 大组恢复保留完整地址
+
+- **恢复行为**：超过十页时，除第一个外轮询地址提交后才休眠；每页最多等待 5 秒，超时继续正常加载。分组使用 discard 返回的新 id；收起打开和撤销共用此入口。
+- **单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts --maxWorkers=2`：1 文件、17 项通过，0 失败、0 跳过。假 discard 替换 id，并丢弃未提交导航；覆盖延迟提交、超时不休眠、返回空值兼容和十二页撤销。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 771 项单元、构建通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/标签页端到端.json" > "$OMEM_ARTIFACTS/T12/标签页端到端.log" 2>&1`：1 文件、7 项通过，0 失败、0 跳过。用延迟 300ms 的本地网页分别恢复十二页无分组、有分组的收起组，并撤销十二页收起；逐页核对地址、休眠状态和激活后原地址。有分组的同时核对组名恢复。
+- **验证边界**：本项使用隔离的无头 Chromium 和假 omem。日常 Chrome 界面、Windows 真机及整套 e2e 本轮未验。消息、存储、共用契约和权限形状均沿用原值。
+
 ## 2026-12-05 模型与清单
 
 - **规则和迁移**：`cd chrome && node node_modules/vitest/vitest.mjs run src/shared/tab-tidy.test.ts --maxWorkers=2`：1 文件、7 项通过，0 失败、0 跳过。
