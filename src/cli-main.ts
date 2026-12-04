@@ -57,6 +57,20 @@ async function loadImportFormats(app: App) {
 
 decisionCommands(program, open);
 
+program.command("asks").description("页面和记忆的检索问法").command("backfill")
+  .description("补写一批问法，计入每日上限；默认只补没有问法的对象")
+  .option("-s, --space <id>", "只补这个空间")
+  .option("--dry-run", "只列最多 20 个候选，不创建运行、不调用模型")
+  .action(async (o) => {
+    const { askCandidates, scheduleAsksBackfill } = await import("./search/asks-backfill.ts");
+    if (o.dryRun) {
+      const app = open();
+      try { console.log(JSON.stringify(askCandidates(app, o.space), null, 2)); } finally { app.db.close(); }
+      return;
+    }
+    await runJob(app => scheduleAsksBackfill(app, { spaceId: o.space, batches: 1 })[0] ?? { runId: null, reply: "没有候选，或已到今天的补写上限。" });
+  });
+
 /** Is an omem service already running on this library? Then let it run the job. */
 async function runningServer(app: App) {
   try {

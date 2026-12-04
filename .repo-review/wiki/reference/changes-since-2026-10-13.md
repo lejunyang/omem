@@ -1,5 +1,4 @@
 ---
-
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
@@ -9,6 +8,8 @@ updated: 2026-12-05
 ## 2026-12-05：页面和记忆的问法
 
 页面头部和记忆保存 asks，全文索引收录问法及记忆标签，独立问法向量接回所属对象。检索、被动召回和任务经验按最高相似度使用问法；无问法沿用原排序。write_page、remember、supersede 支持问法，add_asks 只追加元数据并检查对应写权限，不新建记忆版本。见 skills/omem/references/wiki.md、memory.md 与 test/asks-*.test.ts。
+
+补写入口为 `omem asks backfill [--dry-run] [--space <id>]`。定时任务 `asks-backfill` 默认关闭，04:20 触发，每批最多 20 个、同空间，默认每天 5 批；配置 `batchesPerDay` 调上限。读取和引用计数优先照顾未使用的对象，同档按更新时间降序；两次没写成的跳过。状态写在 kv，运行及写入照常留事件。后台分类注册了新运行类型。
 
 ## 登录检查要求先验证账号时给出链接（2026-12-05）
 

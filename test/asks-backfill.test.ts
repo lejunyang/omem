@@ -1,0 +1,96 @@
+import { execFileSync } from "node:child_process";
+import { describe, expect, it, vi } from "vitest";
+import { testApp } from "./helpers.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { createSpace } from "../src/core/spaces.ts";
+import { addMemoryAsks, remember } from "../src/memory/store.ts";
+import { writePage } from "../src/wiki/store.ts";
+import { askCandidates, backfillAsks, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { getRun, type RunContext } from "../src/agents/runs.ts";
+import { runRole } from "../src/agents/runner.ts";
+import { zonedParts, zoneMidnight } from "../src/core/util.ts";
+vi.mock("../src/agents/runner.ts", () => ({ runRole: vi.fn() }));
+
+const seed = (app: ReturnType<typeof testApp>, n: number, spaceId = "personal") => Array.from({ length: n }, (_, i) => remember(app, { spaceId, kind: "experience", subject: `协议 ${i}`, content: "核对注册信息", createdBy: "user" }));
+describe("question backfill", () => {
+  it("defaults off, batches at most 20 in one space, and caps all entry points at five batches per local day", () => {
+    const app = testApp();
+    ensureDefaultSchedules(app);
+    expect(listSchedules(app).find(s => s.id === "asks-backfill")?.enabled).toBe(false);
+    seed(app, 105);
+    const before = all(app.db, "select * from kv");
+    expect(askCandidates(app)).toHaveLength(20);
+    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--dry-run"], { encoding: "utf8" });
+    expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual(askCandidates(app).map(c => c.target));
+    expect(all(app.db, "select * from kv")).toEqual(before);
+    expect(all(app.db, "select id from runs")).toEqual([]);
+    const jobs = scheduleAsksBackfill(app);
+    expect(jobs).toHaveLength(5);
+    expect(jobs.every(j => (j.input.targets as string[]).length === 20)).toBe(true);
+    expect(new Set(jobs.flatMap(j => j.input.targets as string[])).size).toBe(100);
+    expect(scheduleAsksBackfill(app, { batches: 1 })).toEqual([]);
+    // A different local day resets the count, including time zones ahead of UTC.
+    app.config.timezone = "Asia/Tokyo";
+    const next = new Date(zoneMidnight(zonedParts(Date.now(), app.config.timezone).date, app.config.timezone).getTime() + 86400000).toISOString();
+    expect(scheduleAsksBackfill(app, { at: next, batches: 1 })[0].input.targets).toHaveLength(5);
+    app.db.close();
+  });
+
+  it("prioritizes unopened/uncited objects then recent updates, excludes existing asks and inactive memories", () => {
+    const app = testApp();
+    const [unread, used, known, inactive] = seed(app, 4);
+    const page = writePage(app, "personal", "guide", { meta: { title: "服务协议" }, body: "检查声明" }, { commit: false });
+    run(app.db, "update memories set updated_at='2026-01-01' where id=?", unread.id);
+    run(app.db, "update pages set updated_at='2026-02-01' where id=?", page.id);
+    run(app.db, "insert into memory_recalls(memory_id,at,used) values(?,?,1)", used.id, new Date().toISOString());
+    addMemoryAsks(app, known.id, ["按钮没有反应怎么办"]);
+    run(app.db, "update memories set status='retracted' where id=?", inactive.id);
+    expect(askCandidates(app).map(c => c.target)).toEqual([`page:${page.id}`, `mem:${unread.id}`, `mem:${used.id}`]);
+    run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal','guide','2026-12-01',1)");
+    expect(askCandidates(app)[0].target).toBe(`mem:${unread.id}`);
+    app.db.close();
+  });
+
+  it("skips after two unsuccessful batches across restarts and respects the configured daily cap and space", () => {
+    const app = testApp();
+    ensureDefaultSchedules(app);
+    run(app.db, "update schedules set config=? where id='asks-backfill'", JSON.stringify({ batchesPerDay: 6 }));
+    createSpace(app, { id: "team", name: "项目 A" });
+    const [m] = seed(app, 1, "team");
+    seed(app, 1);
+    for (let i = 0; i < 2; i++) {
+      const jobs = scheduleAsksBackfill(app, { spaceId: "team", batches: 1 });
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].input.targets).toEqual([`mem:${m.id}`]);
+      expect(scheduleAsksBackfill(app, { spaceId: "team" })).toEqual([]);
+      run(app.db, "update runs set status=? where id=?", i ? "done" : "failed", jobs[0].id);
+    }
+    expect(askCandidates(app, "team")).toEqual([]);
+    expect(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:mem:${m.id}`)?.value).toContain('"attempts":2');
+    app.db.close();
+    const reopened = testApp(app.home);
+    expect(askCandidates(reopened, "team")).toEqual([]);
+    expect(askCandidates(reopened)).toHaveLength(1);
+    reopened.db.close();
+  });
+
+  it("runs the reader/writer role in one space and limits add_asks to this batch", async () => {
+    const app = testApp();
+    const [m] = seed(app, 1);
+    const job = scheduleAsksBackfill(app, { batches: 1 })[0];
+    const [outside] = seed(app, 1);
+    const ctx = { app, runId: job.id, spaceId: "personal", spaces: ["personal"], tools: new Set(["add_asks"]), actor: "agent" as const, userId: "owner" };
+    vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
+      expect(input).toMatchObject({ role: "asks-writer", spaces: ["personal"], readScope: ["personal"] });
+      expect(input.task).toContain(`mem:${m.id}`);
+      expect((await callTool(ctx, "add_asks", { target: `mem:${outside.id}`, asks: ["按钮为何没反应"] })).isError).toBe(true);
+      expect((await callTool(ctx, "add_asks", { target: `mem:${m.id}`, asks: ["按钮为何没反应"] })).isError).toBe(false);
+      return { text: "已补写问法" } as Awaited<ReturnType<typeof runRole>>;
+    });
+    const result = await backfillAsks({ app, run: getRun(app, job.id), signal: new AbortController().signal, event: () => {} } as unknown as RunContext);
+    expect(result).toMatchObject({ quiet: true, written: 1, attempted: 1 });
+    app.db.close();
+  });
+});
