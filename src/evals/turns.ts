@@ -19,7 +19,10 @@ export type EvalTurn = { runId: string; asOf: string; asker: string; question: s
 type CaseRun = RunRow & { user_id: string | null };
 const ended = (r: RunRow) => r.status === "done" || r.status === "failed";
 const joinedInto = (r: RunRow) => r.status === "cancelled" ? json<{ steeredInto?: string }>(r.output, {}).steeredInto : undefined;
+/** Rounds further apart than this are never one case. */
 const GAP = 6 * 3600_000;
+/** The default case: the rounds around the chosen one with no pause longer than this, usually one matter. */
+const PAUSE = 3600_000;
 
 export function resolveCaseRun(app: App, id: string, userId: string): CaseRun {
   const read = (id: string) => one<CaseRun>(app.db, "select * from runs where id = ? and coalesce(user_id, 'owner') = ?", id, userId);
@@ -40,7 +43,7 @@ export function answerMessageIds(app: App, runIds: string[]): Set<string> {
 }
 
 /** Walk in run order, skipping absorbed messages. Any other non-question run is a boundary. */
-export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId = OWNER): { anchor: Question; questions: Question[] } {
+export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId = OWNER): { anchor: Question; questions: Question[]; segment: Question[]; suggested: [number, number] } {
   const r = resolveCaseRun(app, id, userId);
   const spaces = scopeFor(app, userId, null);
   if (spaces && !spaces.includes(r.space_id ?? "personal")) throw new HttpError(404, `没有这次运行：${id}`);
@@ -49,14 +52,15 @@ export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId
   if (!ended(r)) throw new HttpError(400, "这次问答还没结束，结束后再收");
   if (opts.scope === "turn") {
     if (opts.from || opts.to) throw new HttpError(400, "只收这一轮时不用指定起止运行");
-    return { anchor, questions: [anchor] };
+    return { anchor, questions: [anchor], segment: [anchor], suggested: [0, 0] };
   }
   const rows = all<CaseRun>(app.db, `select * from runs where json_extract(input, '$.conversationId') = ?
     or (lane = ? and json_extract(input, '$.conversationId') is null) order by created_at, rowid`, anchor.conversationId, anchor.conversationId);
   const at = rows.findIndex((x) => x.id === r.id);
   const before: Question[] = [];
   const after: Question[] = [];
-  const separated = (prev: Question, next: Question) => Date.parse(next.asOf) - Date.parse(prev.answerAt ?? prev.run.finished_at ?? prev.asOf) > GAP;
+  const pause = (prev: Question, next: Question) => Date.parse(next.asOf) - Date.parse(prev.answerAt ?? prev.run.finished_at ?? prev.asOf);
+  const separated = (prev: Question, next: Question) => pause(prev, next) > GAP;
   for (const step of [-1, 1]) {
     let last = anchor;
     for (let i = at + step; i >= 0 && i < rows.length; i += step) {
@@ -72,17 +76,26 @@ export function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId
     }
   }
   const segment = [...before.reverse(), anchor, ...after];
+  // Without bounds, a case is the rounds around this one with no long pause: a question asked hours
+  // later in the same chat is usually another matter, though it can still be picked within the segment.
+  const here = before.length;
+  let start = here, end = here;
+  while (start > 0 && pause(segment[start - 1], segment[start]) <= PAUSE) start--;
+  while (end < segment.length - 1 && pause(segment[end], segment[end + 1]) <= PAUSE) end++;
   const boundary = (id: string | undefined, fallback: number) => id === undefined ? fallback : segment.findIndex((q) => q.run.id === resolveCaseRun(app, id, userId).id);
-  const from = boundary(opts.from, 0);
-  const to = boundary(opts.to, segment.length - 1);
+  const from = boundary(opts.from, start);
+  const to = boundary(opts.to, end);
   if (from < 0 || to < from) throw new HttpError(400, "起止运行须在同一段会话内，起点不能晚于终点");
-  return { anchor, questions: segment.slice(from, to + 1) };
+  return { anchor, questions: segment.slice(from, to + 1), segment, suggested: [start, end] };
 }
 
 export function previewCase(app: App, id: string, opts: CaseRange, userId: string) {
-  const { anchor, questions } = caseQuestions(app, id, opts, userId);
+  const { anchor, questions, segment, suggested } = caseQuestions(app, id, opts, userId);
   const head = (text: string) => Array.from(text).slice(0, 200).join("");
-  return { kind: questions.length > 1 ? "session" : "ask", runId: anchor.run.id, turns: questions.map((q) => ({ runId: q.run.id, asOf: q.asOf, asker: q.asker ?? "本人", question: head(q.question), answer: head(q.answer) })) };
+  // Bounds given: what would go in. None: every round that may be picked, and which ones go in by default.
+  const listed = opts.from || opts.to || opts.scope === "turn" ? questions : segment;
+  return { kind: questions.length > 1 ? "session" : "ask", runId: anchor.run.id, turns: listed.map((q) => ({ runId: q.run.id, asOf: q.asOf, asker: q.asker ?? "本人", question: head(q.question), answer: head(q.answer) })),
+    ...(listed === segment ? { suggested: { from: suggested[0], to: suggested[1] } } : {}) };
 }
 
 export function originalTurn(app: App, q: Question): EvalTurn {

@@ -329,6 +329,7 @@ describe("collecting a session", () => {
 
     const preview = previewCase(app, middle.runId, {}, "owner");
     expect(preview.kind).toBe("session");
+    expect(preview.suggested).toEqual({ from: 0, to: 3 });
     // The wake between the last two questions is not a question: the stretch goes on past it.
     expect(preview.turns.map((t) => [t.runId, t.asker])).toEqual([[first.runId, "小林"], [middle.runId, "本人"], [last.runId, "本人"], [next.runId, "本人"]]);
     expect(preview.turns[2].answer).toBe(lastAnswer.slice(0, 200));
@@ -353,14 +354,20 @@ describe("collecting a session", () => {
     await expect(collectCase(app, last.runId, { by: "owner", scope: "turn" })).rejects.toMatchObject({ status: 409, caseId: c.id });
   });
 
-  it("includes a follow-up exactly six hours after the answer, but not one after that gap", () => {
+  it("lists a follow-up exactly six hours after the answer, but not one after that gap, and collects it only when asked", () => {
     const app = testApp();
     const first = pastAsk(app, "第一个问题", "第一个回答", { minutesAgo: 900 });
     const second = pastAsk(app, "跟上一轮", "第二个回答", { conv: first.conv, minutesAgo: 539 });
     const third = pastAsk(app, "另起一段", "第三个回答", { conv: first.conv, minutesAgo: 100 });
     const edge = new Date(Date.parse(first.asOf) + 361 * 60_000).toISOString();
     run(app.db, "update messages set created_at = ? where id = ?", edge, second.messageId);
-    expect(previewCase(app, first.runId, {}, "owner").turns.map((t) => t.runId)).toEqual([first.runId, second.runId]);
+    const preview = previewCase(app, first.runId, {}, "owner");
+    expect(preview.turns.map((t) => t.runId)).toEqual([first.runId, second.runId]);
+    // Six hours later is still pickable, but a pause that long usually means another matter.
+    expect(preview.suggested).toEqual({ from: 0, to: 0 });
+    expect(preview.kind).toBe("ask");
+    expect(previewCase(app, first.runId, { to: second.runId }, "owner").turns.map((t) => t.runId)).toEqual([first.runId, second.runId]);
+    expect(previewCase(app, second.runId, {}, "owner").suggested).toEqual({ from: 1, to: 1 });
     expect(previewCase(app, third.runId, {}, "owner").turns.map((t) => t.runId)).toEqual([third.runId]);
   });
 

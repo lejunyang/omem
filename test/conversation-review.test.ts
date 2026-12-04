@@ -54,7 +54,10 @@ describe("owner's conversation review", async () => {
     const c = past(t, "第三问", "第三答", 13);
     const url = `/api/conversations/${t.id}/review`;
     expect((await server.inject({ method: "POST", url, headers: { authorization } })).statusCode).toBe(403);
-    const r = await server.inject({ method: "POST", url, payload: { runId: a } });
+    // Without bounds only this matter: b came six hours later. With bounds the segment still reaches it.
+    const alone = await server.inject({ method: "POST", url, payload: { runId: a } });
+    expect(getThread(app, alone.json().conversationId).settings.conversationReview?.runIds).toEqual([a]);
+    const r = await server.inject({ method: "POST", url, payload: { runId: a, to: b } });
     expect(r.statusCode).toBe(200);
     expect(getThread(app, r.json().conversationId)).toMatchObject({ channel: "web", key: null, userId: "owner", title: "复盘：退款排查",
       settings: { conversationReview: { conversationId: t.id, runIds: [a, b] } } });
@@ -149,7 +152,9 @@ describe("owner's conversation review", async () => {
     }
     const result = await callTool(base, "collect_eval_case", args);
     expect(result.isError, result.text).toBe(false);
-    expect(getCase(app, /ec\w+/.exec(result.text)![0])).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
+    const caseId = /ec\w+/.exec(result.text)![0];
+    expect(getCase(app, caseId)).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
+    expect(conversationReviewContext(app, settings, "owner")).toContain(`## 已在评测集里\n- ${caseId}`);
     const input = { kind: "case", conclusion: "按订单状态排查失败", refs: [`run:${a}`] };
     expect((await callTool({ ...base, runId: a }, "nominate_distill", input)).isError).toBe(true);
     const nomination = await callTool(base, "nominate_distill", input);

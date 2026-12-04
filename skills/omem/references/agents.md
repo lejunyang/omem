@@ -95,7 +95,7 @@
 
 ## 收进评测集（`evals`）
 
-在本人的运行里，按本人确认的内容用 `collect_eval_case(run, scope, reference, rubric, tags?)` 收题。`run` 填原问答的运行 id；`scope="session"` 收它所在的整段问答，`scope="turn"` 只收一轮。`reference` 写纠正后的答案，`rubric` 一条写一个能核对的要求。工具返回题 id，并说明缺了哪些材料。
+在本人的运行里，按本人确认的内容用 `collect_eval_case(run, scope, reference, rubric, tags?, from?, to?)` 收题。`run` 填原问答的运行 id；`scope="session"` 收这件事的几轮（复盘会话里是复盘的那几轮，否则是前后停顿不超过 1 小时的连续问答），`from` / `to` 填运行 id 改起止（6 小时内的同一段），`scope="turn"` 只收一轮。`reference` 写纠正后的答案，`rubric` 一条写一个能核对的要求。工具返回题 id，并说明缺了哪些材料。
 
 ## 沉淀与委派
 

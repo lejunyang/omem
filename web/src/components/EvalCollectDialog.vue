@@ -29,7 +29,8 @@ onMounted(async () => {
   try {
     const p = await get<CasePreview>(`/api/evals/cases/preview?runId=${encodeURIComponent(props.runId)}`);
     preview.value = p;
-    to.value = p.turns.length - 1;
+    from.value = p.suggested?.from ?? 0;
+    to.value = p.suggested?.to ?? p.turns.length - 1;
   } catch (e) {
     failed.value = (e as Error).message;
   }
@@ -39,11 +40,13 @@ const turns = computed(() => preview.value?.turns ?? []);
 const many = computed(() => turns.value.length > 1);
 const here = computed(() => Math.max(0, turns.value.findIndex((t) => t.runId === preview.value?.runId)));
 /** The rounds that would go in, as indexes into the segment. */
-const span = computed<[number, number]>(() => (mode.value === "turn" ? [here.value, here.value] : mode.value === "range" ? [from.value, to.value] : [0, turns.value.length - 1]));
+/** The rounds collected by default: this matter, without the ones asked hours later in the same chat. */
+const suggested = computed<[number, number]>(() => [preview.value?.suggested?.from ?? 0, preview.value?.suggested?.to ?? turns.value.length - 1]);
+const span = computed<[number, number]>(() => (mode.value === "turn" ? [here.value, here.value] : mode.value === "range" ? [from.value, to.value] : suggested.value));
 const inside = (i: number) => i >= span.value[0] && i <= span.value[1];
 const count = computed(() => span.value[1] - span.value[0] + 1);
 const modes = computed(() => [
-  { value: "whole" as const, label: `整段 ${turns.value.length} 轮` },
+  { value: "whole" as const, label: `这件事 ${suggested.value[1] - suggested.value[0] + 1} 轮` },
   { value: "turn" as const, label: "只收这一轮" },
   { value: "range" as const, label: "选起止" },
 ]);
@@ -66,7 +69,7 @@ function setTo(v: number) {
 function body() {
   const p = preview.value!;
   if (mode.value === "turn") return { runId: p.runId, scope: "turn" };
-  if (mode.value === "range" && (from.value > 0 || to.value < turns.value.length - 1)) return { runId: p.runId, scope: "session", from: turns.value[from.value].runId, to: turns.value[to.value].runId };
+  if (mode.value === "range" && (from.value !== suggested.value[0] || to.value !== suggested.value[1])) return { runId: p.runId, scope: "session", from: turns.value[from.value].runId, to: turns.value[to.value].runId };
   return { runId: p.runId, scope: "session" };
 }
 type Collected = { id: string; missing: string[]; materials: { sources: number; memories: number; pages: number; calls: { outside: number; commands: number } } };
