@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-04
 ---
 
+## 连接平台时网络失败：重试一次、说清原因、回到账号页；账号页平台一栏默认收起（2026-12-04）
+
+- **现象**：成员在账号页连 GitHub，授权完回到 omem 显示 `fetch failed`，而且跳到了登录页。日志只有 `登录失败（connect-github）：fetch failed`；事后从这台机器连 github.com，TLS 握手要 2–4 秒，换 token 的请求能通。
+- **重试**：`authFetch`（`src/auth/providers.ts`，换 token、续期、连接的 API 调用都走它）遇到连接没建起来的失败（`ECONNREFUSED`、`UND_ERR_CONNECT_TIMEOUT`、`ENOTFOUND`、`EAI_AGAIN`、主机或网络不可达），且请求体能重发（空、字符串、`URLSearchParams`），隔一秒重发一次；请求已发出去的失败不重发，POST 也不会发两遍。
+- **报错**：网络失败改成“连不上 <主机>（<错误码> <原因>）……”，不再是 undici 的 `fetch failed`。
+- **回到哪**：回调先按 `auth_states.purpose` 看是谁发起的，`connect`、`bind` 失败回 `/account?error=`，登录失败仍回 `/login`。
+- **账号页**：“已连接的应用”每个平台一栏默认收起（`provOpen`，飞书缺权限跳来时自动展开），标题旁标“未连接 / 已连接 / 需要重新授权”，收起时一行写“已打开 M / N 项权限 · 定时同步 K 项”和最近一次错误；收起时点“连接”：没选过功能或要填 key 的先展开，选过的直接去授权。
+- **测试**：`test/connections.test.ts` 的 “connects a feature…”：第一次连接失败、第二次成功仍连上，假接口调了两次；一直连不上时回 `#/account?error=连不上 …（ECONNREFUSED…`。
+
 ## 插件重新加载不再卡住服务 20 秒（2026-12-04）
 
 - **现象**：开发中的插件带几百个技能时，每次改动重新加载，服务的事件循环卡 17–21 秒，日志里是一串 `git log _skills/<名>/…`。

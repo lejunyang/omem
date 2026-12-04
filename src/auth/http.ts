@@ -7,7 +7,7 @@ import type { TLSSocket } from "node:tls";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { all, run, tx } from "../core/db.ts";
+import { all, one, run, tx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { HttpError, now } from "../core/util.ts";
 import { addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../core/users.ts";
@@ -236,6 +236,9 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     const { provider } = req.params as { provider: string };
     const o = parse(z.object({ code: z.string().max(512).optional(), state: z.string().max(128).default(""), error: z.string().max(200).optional() }).passthrough(), req.query);
     const base = baseUrl(app, req);
+    // Connecting or binding started on the account page: a failure goes back there, not to the login page.
+    const purpose = one<{ purpose: string }>(app.db, "select purpose from auth_states where state = ?", o.state)?.purpose;
+    const failPage = purpose === "connect" || purpose === "bind" ? "/account" : "/login";
     try {
       const capture = pendingCapture(app, o.state);
       const r = await completeLogin(app, { provider, state: o.state, code: o.code, error: o.error });
@@ -251,7 +254,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     } catch (e) {
       const msg = (e as Error).message;
       if (!(e instanceof HttpError)) console.warn(`[omem] 登录失败（${provider}）：${msg}`);
-      return back(reply, base, `/login?error=${encodeURIComponent(msg)}`);
+      return back(reply, base, `${failPage}?error=${encodeURIComponent(msg)}`);
     }
   });
 
