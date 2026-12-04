@@ -1,3 +1,5 @@
+import { emitTelemetry } from "../plugins/telemetry.ts";
+import { telemetryMessageScope } from "../plugins/telemetry-context.ts";
 import { captureSpace } from "../core/capture-space.ts";
 import { plainAgentMarkup } from "../core/agent-markup.ts";
 import { noteReply } from "./reply-outcomes.ts";
@@ -401,6 +403,8 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
   if (role === "assistant") text = plainAgentMarkup(text);
   const id = newId("msg");
   run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), now());
+  emitTelemetry(app, "content.message", () => ({ ...telemetryMessageScope(app, conversationId, runId),
+    entity: { kind: "message", id }, fields: { metrics: { role }, content: { text } } }));
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
   if (role === "assistant") recordCites(app, text, `msg:${id}`, "answer", runId);
   if (role === "assistant" && runId && !meta.command) noteReply(app, { runId, channel: "conversation", conversationId });

@@ -1,3 +1,4 @@
+import { recordIncident } from "./incidents.ts";
 import { Cron } from "croner";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
@@ -79,7 +80,7 @@ export function upsertSchedule(app: App, input: Partial<Schedule> & { kind: stri
   return toSchedule(one<Row>(app.db, "select * from schedules where id = ?", id)!);
 }
 
-type Runner = (app: App, s: Schedule) => void;
+type Runner = (app: App, s: Schedule) => unknown;
 const runners = new Map<string, Runner>();
 export function registerScheduleKind(kind: string, runner: Runner) {
   runners.set(kind, runner);
@@ -90,14 +91,17 @@ let watchdog: NodeJS.Timeout | null = null;
 
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
 function fire(app: App, s: Schedule, runner: Runner) {
+  const failed = (e: unknown) => {
+    recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
+    console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
+  };
   try {
     mark(`schedule ${s.kind}`);
     run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
     // Runs the runner creates right away say which schedule fired them.
-    withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => runner(app, s));
-  } catch (e) {
-    console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
-  }
+    const result = withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => runner(app, s));
+    void Promise.resolve(result).catch(failed);
+  } catch (e) { failed(e); }
 }
 
 /** The zone the timers were last made in, and when it last changed: times missed before a change are not made up. */

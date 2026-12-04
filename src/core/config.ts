@@ -1,3 +1,5 @@
+import { telemetryGrant } from "../plugins/telemetry-schema.ts";
+import { markSecretsChanged } from "./secret-revision.ts";
 import { jsonPathPattern } from "./json-path.ts";
 import { emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -514,7 +516,7 @@ export const configSchema = z.object({
    */
   /** Per-plugin choices of the owner that are not the plugin's own settings: the nav icon. */
   /** Plugins: the nav icon the owner chose, and the ones turned off (their code does not load). */
-  plugins: z.object({ eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).default({ eventSpaces: {}, icons: {}, disabled: [] }),
+  plugins: z.object({ telemetry: z.record(z.string(), telemetryGrant).default({}), eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).default({ telemetry: {}, eventSpaces: {}, icons: {}, disabled: [] }),
   remoteGrants: z.object({ defaultHours: z.number().positive().max(8760).default(2), maxHours: z.number().positive().max(8760).default(24) }).default({ defaultHours: 2, maxHours: 24 }),
   shares: z.object({ expiryDays: z.number().int().min(0).max(3650).default(0) }).default({ expiryDays: 0 }),
   /**
@@ -1913,6 +1915,7 @@ export function prepareConfigSave(config: Config, home: string) {
       for (const k of Object.keys(parsed) as (keyof Config)[]) if (!same(config[k], parsed[k])) (config as Record<string, unknown>)[k] = parsed[k];
     }
     loadedAs.set(resolve(home), structuredClone(config));
+    markSecretsChanged(home);
   }
   return { candidate, write };
 }

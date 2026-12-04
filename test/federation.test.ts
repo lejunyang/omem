@@ -1,3 +1,4 @@
+import { stopWorker } from "../src/agents/runs.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ describe("sharing between servers", async () => {
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "server-b" } }));
   const a = await boot(homeA, { port: 0, quiet: true, background: false });
   const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  stopWorker();
   afterAll(() => {
     a.server.close();
     b.server.close();
@@ -92,5 +94,8 @@ describe("sharing between servers", async () => {
     const r = await peerSearch(B, "报销");
     expect(r.hits).toEqual([]);
     expect(r.missed).toEqual(["server-a"]);
+    const subscription = one<{ id: string }>(B.db, "select id from peer_subscriptions where mode='sync' limit 1")!;
+    await expect(syncSubscription(B, subscription.id)).rejects.toThrow();
+    expect(one(B.db, "select id from incidents where code='subscription-failed'")).toBeTruthy();
   });
 });
