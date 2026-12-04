@@ -59,16 +59,18 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
     await chrome.tabs.remove(id); result[kind]++; last.tabs.push(saved); await saveLast();
   }
   for (const [i, group] of input.plan.groups.entries()) {
+    const candidates: number[] = [];
+    for (const id of group.tabIds) if (await check(id)) candidates.push(id);
+    // 最后核对时重取窗口；用户可能在看方案期间把页面拖到另一个窗口。
     const windows = new Map<number, number[]>();
-    for (const id of group.tabIds) { const tab = await check(id); if (tab) { const ids = windows.get(tab.windowId) ?? []; ids.push(id); windows.set(tab.windowId, ids); } }
+    for (const id of candidates) { const tab = await check(id); if (tab) { const ids = windows.get(tab.windowId) ?? []; ids.push(id); windows.set(tab.windowId, ids); } }
     if (windows.size && !permitted) warn("tab_groups_permission_required");
-    for (const ids of windows.values()) {
+    for (const [windowId, current] of windows) {
       try {
-        const current: number[] = []; for (const id of ids) if (await check(id)) current.push(id);
-        if (!current.length) continue;
-        const groupId = await chrome.tabs.group({ tabIds: current }); result.grouped += current.length;
+        // Chrome 默认在当前窗口建新组，会把其他窗口的页搬走；必须指定目标窗口。
+        const groupId = await chrome.tabs.group({ tabIds: current, createProperties: { windowId } }); result.grouped += current.length;
         if (permitted) await chrome.tabGroups.update(groupId, { title: input.selection.groupTitles?.[i] ?? group.title, ...(group.color ? { color: group.color } : {}) });
-      } catch { for (const id of ids) skip(id, "failed"); }
+      } catch { for (const id of current) skip(id, "failed"); }
     }
     done += group.tabIds.length; progress({ phase: "group", done, total });
   }

@@ -20,7 +20,8 @@ function fixture(tabs = [makeTab(1), makeTab(2)], fail = false, permitted = true
       query: vi.fn(async (q: { windowId?: number }) => [...pages.values()].filter(t => q.windowId === undefined || t.windowId === q.windowId)),
       remove: vi.fn(async (id: number) => { events.push('remove:' + id); pages.delete(id); }),
       create: vi.fn(async (props: Record<string, unknown>) => { events.push('create'); const t = makeTab(next++, { ...props, windowId: props.windowId ?? 1 }); pages.set(t.id!, t); return t; }),
-      group: vi.fn(async ({ tabIds }: { tabIds: number[] }) => { for (const id of tabIds) if (!pages.has(id)) throw Error('gone'); return 7; }),
+      group: vi.fn(async ({ tabIds, createProperties }: { tabIds: number[]; createProperties?: { windowId?: number } }) => {
+        for (const id of tabIds) { if (!pages.has(id)) throw Error('gone'); pages.get(id)!.windowId = createProperties?.windowId ?? 99; } return 7; }),
       // 模拟 Chromium：未提交导航会丢失；休眠会替换 id，旧 id 无法再分组。
       discard: vi.fn(async (id: number) => { const old = pages.get(id)!; const tab = { ...old, id: next++, discarded: true };
         if (!old.url) { tab.url = ''; delete tab.pendingUrl; } pages.delete(id); pages.set(tab.id, tab); return tab; }) },
@@ -70,8 +71,28 @@ describe('应用和恢复', () => {
   it('跨窗口各建一组；无权限仍分组并提示', async () => {
     const p = { groups: [{ title: '文档', color: 'blue' as const, tabIds: [1, 2] }], close: [], stash: [] }; const s = { tabIds: [1, 2], explicitTabIds: [] };
     const f = fixture([makeTab(1), makeTab(2, { windowId: 2 })]); expect((await f.apply(p, s)).grouped).toBe(2); expect(f.api.tabs.group).toHaveBeenCalledTimes(2);
+    expect(f.api.tabs.group.mock.calls).toEqual([[{ tabIds: [1], createProperties: { windowId: 1 } }], [{ tabIds: [2], createProperties: { windowId: 2 } }]]);
+    expect([...f.pages.values()].map(t => t.windowId)).toEqual([1, 2]);
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
     const absent = fixture(undefined, false, false); expect((await absent.apply(p, s)).warnings).toEqual(['tab_groups_permission_required']); expect(absent.api.tabGroups.update).not.toHaveBeenCalled();
+    expect(absent.api.tabs.group).toHaveBeenCalledWith({ tabIds: [1, 2], createProperties: { windowId: 1 } });
+  });
+  it('最终核对已拖到另一个窗口的标签页，按最新窗口重新分批', async () => {
+    const f = fixture([makeTab(1), makeTab(2, { windowId: 2 })]); const get = f.api.tabs.get.getMockImplementation()!;
+    let calls = 0; f.api.tabs.get.mockImplementation(async id => { if (++calls === 3) f.pages.get(1)!.windowId = 2; return get(id); });
+    const result = await f.apply({ groups: [{ title: '文档', tabIds: [1, 2] }], close: [], stash: [] }, { tabIds: [1, 2], explicitTabIds: [] });
+    expect(result.grouped).toBe(2); expect(result.skipped).toEqual([]);
+    expect(f.api.tabs.group.mock.calls).toEqual([[{ tabIds: [1, 2], createProperties: { windowId: 2 } }]]);
+  });
+  it.each([false, true])('恢复分组固定打开时的窗口（新窗口：%s），不跟随用户切换', async newWindow => {
+    const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    f.api.tabs.create.mockImplementation(async props => create({ ...props, windowId: props.windowId ?? 5 }));
+    await openStoredTabs(Array.from({ length: 3 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false,
+      group: { title: '文档', color: 'blue' as const } })), newWindow);
+    const windowId = newWindow ? 3 : 5;
+    expect(f.api.tabs.create.mock.calls.slice(1).every(([props]) => props.windowId === windowId)).toBe(true);
+    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: [100, 101, 102], createProperties: { windowId } });
+    expect([...f.pages.values()].filter(t => t.id! >= 100).every(t => t.windowId === windowId)).toBe(true);
   });
   it('超过十项先等地址提交再休眠，用休眠的新 id 恢复分组', async () => {
     vi.useFakeTimers();
@@ -83,7 +104,7 @@ describe('应用和恢复', () => {
     expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create.mock.calls.map(c => c[0].url)).toEqual(tabs.map(t => t.url));
     const restored = [...f.pages.values()].filter(t => t.id! >= 100);
     expect(restored.map(t => t.url)).toEqual(tabs.map(t => t.url)); expect(restored.slice(1).every(t => t.discarded)).toBe(true);
-    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id) });
+    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id), createProperties: { windowId: 1 } });
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
   });
   it('地址提交超时继续加载，不调用休眠；discard 没返回标签页时沿用原 id', async () => {
@@ -94,7 +115,7 @@ describe('应用和恢复', () => {
     expect(f.api.tabs.discard).not.toHaveBeenCalled(); expect([...f.pages.values()].filter(t => t.pendingUrl)).toHaveLength(10);
     const fallback = fixture(); fallback.api.tabs.discard.mockResolvedValue(undefined as never);
     await openStoredTabs(tabs.map(t => ({ ...t, group: { title: '文档', color: 'blue' as const } })));
-    expect(fallback.api.tabs.group).toHaveBeenCalledWith({ tabIds: Array.from({ length: 11 }, (_, i) => 100 + i) });
+    expect(fallback.api.tabs.group).toHaveBeenCalledWith({ tabIds: Array.from({ length: 11 }, (_, i) => 100 + i), createProperties: { windowId: 1 } });
   });
   it('撤销超过十页的收起，所有地址和分组保留，成功后才移除收起记录', async () => {
     const f = fixture(Array.from({ length: 12 }, (_, i) => makeTab(i + 1, { groupId: 7 })));

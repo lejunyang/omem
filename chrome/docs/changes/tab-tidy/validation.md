@@ -1,5 +1,17 @@
 # 验证记录
 
+## 2026-12-05 T13 分组保留窗口归属
+
+- **应用**：候选标签页最终核对后按最新 windowId 分批，tabs.group 显式传 createProperties.windowId。页面拖到另一个窗口后按新窗口建组；无元数据权限时的无名组同样指定窗口。
+- **恢复**：首个新标签页打开后锁定窗口，后续打开和恢复分组都指定它。地址、分组和窗口不随当前窗口变化而搬走。
+- **相关单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts src/background/tab-tidy-auto.test.ts src/background/tab-tidy-service.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/标签页相关单元.json" > "$OMEM_ARTIFACTS/T13/标签页相关单元.log" 2>&1`：3 文件、39 项通过，0 失败、0 跳过。含跨窗口参数、最终核对时移动页面、原窗口和新窗口恢复，以及 T12 地址提交回归。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 774 项单元、构建通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/标签页端到端-最终.json" > "$OMEM_ARTIFACTS/T13/标签页端到端-最终.log" 2>&1`：1 文件、9 项通过，0 失败、0 跳过。两个普通窗口各两页，按站点分组后每页窗口保持原值，各有一组；十二页恢复途中新建有焦点的窗口，全部地址和分组仍留在首个新页锁定的窗口。T12 无分组、有分组恢复和撤销的逐页唤醒回归也通过。
+- **测试校正**：初次完整文件为 8 通过、1 失败；随后三次 `-t '恢复途中切换窗口'` 专项各 1 失败、8 未选中。测试应以首个新页的窗口为准；无头 Chromium 用新建有焦点的窗口模拟切换，窗口用例只核对地址和归属，逐页唤醒由独立恢复用例覆盖。校正后完整文件 9 项通过。四次历史失败日志和 JSON 随 T13 留档。
+- **根类型**：`npm run typecheck > "$OMEM_ARTIFACTS/T13/根目录类型检查.log" 2>&1`：通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/根目录指定回归.json" > "$OMEM_ARTIFACTS/T13/根目录指定回归.log" 2>&1`：6 文件、77 项通过，0 失败、0 跳过。与 e2e 分开运行。
+- **验证范围**：本轮按任务只跑相关 e2e 文件，整套 e2e 和根目录全量测试未跑。日常 Chrome 界面和 Windows 真机未验；隔离无头 Chromium 使用假 omem。消息、存储、原因码、共用契约和发布权限均沿用原值。
+
 ## 2026-12-05 T12 大组恢复保留完整地址
 
 - **恢复行为**：超过十页时，除第一个外轮询地址提交后才休眠；每页最多等待 5 秒，超时继续正常加载。分组使用 discard 返回的新 id；收起打开和撤销共用此入口。
