@@ -1,3 +1,4 @@
+import { telemetryDestinations } from "./telemetry-destinations.ts";
 import { nodeId } from "../core/peers.ts";
 import type { App } from "../core/app.ts";
 import { newId, now } from "../core/util.ts";
@@ -197,5 +198,6 @@ export function describeTelemetry(app: App, manifest: PluginManifest) {
   const grant = app.config.plugins.telemetry[manifest.id] ?? telemetryGrant.parse({});
   // 订阅的全名，本人照它查失败的事件：omem plugin failed-events <全名>
   const subscriptions = [...telemetrySubscriptions.entries()].filter(([, e]) => e.plugin === manifest.id).map(([key]) => key);
-  return { declared, grant, effective: effectiveTelemetry(declared, grant), stats: telemetryStats(app, manifest.id), subscriptions };
+  const view = { ...declared, sendsToDeclared: declared.sendsTo, sendsTo: telemetryDestinations(declared, pluginSettings(app, manifest.id, manifest.settings, OWNER)) };
+  return { declared: view, grant, effective: effectiveTelemetry(declared, grant), stats: telemetryStats(app, manifest.id), subscriptions };
 }

@@ -463,7 +463,7 @@ api.subscribe({
 
 ## 上报运行数据和错误
 
-插件可以接收运行、错误和服务状态，发往自己的监控或日志系统。宿主在发送前按插件声明与本人的授权裁剪字段；默认不发送。协议与完整字段表见 [插件上报](plugin-telemetry.md)。当前提供宿主接口，网页另做。
+插件可以接收运行、错误和服务状态，发往自己的监控或日志系统。宿主在发送前按插件声明与本人的授权裁剪字段；默认不发送。协议与完整字段表见 [插件上报](plugin-telemetry.md)。宿主接口和网页均已实现。
 
 ### 声明和授权
 
@@ -481,7 +481,7 @@ permissions:
 - **内容类别**：`session` 给提示词、输出和思考；`tool-io` 给工具参数与结果；`messages` 给会话消息。未知类别报错。默认类别为空，`members` 为 false，`sendsTo` 为空。
 - **独立授权**：`plugins.telemetry.sample` 默认 `{ enabled: false, service: false, spaces: [], level: "metrics", content: [], members: false }`。级别取声明与授权中的较低值，内容类别取交集。带空间的事件只给获准空间；无空间事件要求 `service: true`；成员运行要求两边的 `members` 都为 true。
 - **声明改变**：新增域、提升级别、增加内容类别、打开成员范围或改变接收地址，都要求重新确认信任。永久信任保留，但宿主关闭上报授权并通知本人重新查看。
-- **接收地址**：`sendsTo` 是告知本人用途的声明，目前不限制插件出网地址。
+- **接收地址**：`sendsTo` 可写静态地址或 `setting:url`，后者须引用本插件的非密钥字符串设置。插件视图的 `declared.sendsTo` 给出本人当前填的地址，空值显示“还没填地址”；`declared.sendsToDeclared` 保留原条目。信任比较始终看清单原文。修改本人填的地址会写 `plugins.telemetry.destination` 审计；已打开的内容级别授权同时关闭，并通知本人查看新地址后重新打开。其他级别只写审计。`sendsTo` 不限制插件出网地址。
 
 本人用 `PUT /api/plugins/:id/telemetry` 提交完整授权对象。改为内容级别、重开内容授权或新增内容类别时，要加 `confirmContent: true`；否则返回 400，并说明类别和接收地址。成功修改写审计，通用设置保存不能改这项授权。
 
