@@ -57,6 +57,32 @@ describe("question backfill", () => {
     app.db.close();
   });
 
+  it("prioritizes an unopened page linked from the homepage over a newer frequently read page", () => {
+    const app = testApp();
+    const cold = writePage(app, "personal", "cold", { meta: { title: "旧协议" }, body: "检查声明" }, { commit: false });
+    const read = writePage(app, "personal", "read", { meta: { title: "常读协议" }, body: "检查声明" }, { commit: false });
+    writePage(app, "personal", "index", { meta: { title: "首页", asks: ["有哪些服务协议"] }, body: "[[cold]]" }, { commit: false });
+    expect(one(app.db, "select to_id from page_links where to_id=?", cold.id)).toBeTruthy();
+    run(app.db, "update pages set updated_at='2026-01-01' where id=?", cold.id);
+    run(app.db, "update pages set updated_at='2026-02-01' where id=?", read.id);
+    run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal','read',date('now'),50)");
+    expect(askCandidates(app, "personal").map(c => c.target)).toEqual([`page:${cold.id}`, `page:${read.id}`]);
+    app.db.close();
+  });
+
+  it("keeps recalled but uncited memories in the priority group", () => {
+    const app = testApp();
+    const [recalled, untouched, cited] = seed(app, 3);
+    for (const [i, memory] of [untouched, recalled, cited].entries())
+      run(app.db, "update memories set updated_at=? where id=?", `2026-01-0${i + 1}`, memory.id);
+    run(app.db, "insert into memory_recalls(memory_id,at,used,purpose) values(?,datetime('now'),0,'answer')", recalled.id);
+    run(app.db, "insert into memory_recalls(memory_id,at,used,purpose) values(?,datetime('now'),1,'answer')", cited.id);
+    const candidates = askCandidates(app, "personal");
+    expect(candidates.map(c => c.target)).toEqual([`mem:${recalled.id}`, `mem:${untouched.id}`, `mem:${cited.id}`]);
+    expect(candidates[0]).toMatchObject({ opened: 1, cited: 0 });
+    app.db.close();
+  });
+
   it("prioritizes objects unused for 30 days and counts usage on the boundary", () => {
     const app = testApp();
     const pages = ["old-page", "recent-page", "boundary-page"].map(slug => writePage(app, "personal", slug,

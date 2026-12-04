@@ -4759,7 +4759,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer 获得 add_asks；memory-reviewer 沿用 review_memories 集中交结论；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
 | 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成读者会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、roles/distill-scout.md、roles/file-scout.md 与 src/wiki/distill.ts |
 | 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/asks-search.test.ts |
-| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；近 30 天未打开或引用优先、更新时间降序（页面现存链接仍计引用）；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
+| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
 | 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
 | 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit（默认 1 批），计入每日上限；dry-run 同口径列候选且无写入；临时服务等完所有批次；一次 Ctrl+C 同时取消运行中和排队批次 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、批数及近 30 天口径 |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |

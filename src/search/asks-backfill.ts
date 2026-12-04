@@ -12,7 +12,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
   const candidates = all<AskCandidate>(app.db, `with candidates as (
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
-      (select count(*) from page_links where to_id=p.id) cited
+      0 cited
     from pages p where p.asks='[]'
     union all
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
@@ -26,7 +26,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
       and c.target not in (select value from json_each(?))
       and coalesce(json_extract(k.value,'$.attempts'),0)<2
       and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
-    order by (c.opened=0 and c.cited=0) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+    order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
   return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
