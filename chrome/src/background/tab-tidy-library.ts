@@ -1,12 +1,11 @@
-import { STASH_LIMIT, STASH_TAB_LIMIT, type StoredTab, type TabStash, type TabGroupColor } from "../shared/tab-tidy.ts";
+import { STASH_LIMIT, STASH_TAB_LIMIT, type TabTidyReason, type StoredTab, type TabStash, type TabGroupColor } from "../shared/tab-tidy.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
 
 export class TabTidyError extends Error {
   readonly reason: TabTidyReason;
   constructor(reason: TabTidyReason, message: string) { super(message); this.reason = reason; }
 }
-export type TabTidyReason = "invalid_message" | "invalid_plan" | "stale_snapshot" | "proposal_changed" | "not_found" | "stash_full" | "stash_group_full" | "storage_failed"
-  | "not_connected" | "old_version" | "timeout" | "failed" | "cancelled";
+export type { TabTidyReason } from "../shared/tab-tidy.ts";
 /** 容量只在新增时检查，绝不为接收新组删除旧组。 */
 export async function archiveTabStash(store: TabTidyStore, group: TabStash): Promise<void> {
   const old = await store.stash();
