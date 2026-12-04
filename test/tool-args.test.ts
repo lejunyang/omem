@@ -88,7 +88,7 @@ describe("omem's own faults in tools", () => {
     expect(recentToolBugs()[0]).toMatchObject({ tool: "read_item", n: 1 });
     // The judging, with faults noted directly.
     const now = Date.now();
-    for (let i = 0; i < TOOL_BUGS_BAD; i++) noteToolBug("read_run", new TypeError(`Provided value cannot be bound to SQLite parameter ${i + 1}.`), `r_${i}`, now);
+    for (let i = 0; i < TOOL_BUGS_BAD; i++) noteToolBug(app, "read_run", new TypeError(`Provided value cannot be bound to SQLite parameter ${i + 1}.`), `r_${i}`, now);
     const v = judgeTools(now);
     expect(v).toMatchObject({ kind: "tool", bad: true, title: "omem 的工具在出错" });
     expect(v.body).toContain(`read_run 最近一小时出错 ${TOOL_BUGS_BAD} 次（${TOOL_BUGS_BAD} 次运行）`);

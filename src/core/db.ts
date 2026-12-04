@@ -3024,6 +3024,14 @@ export const migrations: readonly string[] = [
    create index distill_leads_open on distill_leads(space_id, created_at) where outcome is null;`,
   // A check run that failed (the AI broke off) does not count as having said nothing about its leads.
   `alter table distill_leads add column failures integer not null default 0;`,
+  `create table incidents (
+     id text primary key, area text not null, code text not null, severity text not null,
+     message text not null, fingerprint text not null, run_id text, space_id text, user_id text,
+     detail text, count integer not null default 1, first_at text not null, last_at text not null
+   );
+   create index incidents_fingerprint on incidents(area,code,fingerprint,last_at desc);
+   create index incidents_last on incidents(last_at desc,id);
+   create index incidents_area_last on incidents(area,last_at desc);`,
   // Local observations; the first-hit summary survives the thirty-day detail log.
   `create table search_log (
      id text primary key, at text not null, run_id text not null, user_id text not null,

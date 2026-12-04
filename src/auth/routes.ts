@@ -303,6 +303,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/work-files/records": "owner",
   // The service's own health (core/health.ts).
   "GET /api/health": "owner",
+  "GET /api/incidents": cap("settings.system.view"),
   "GET /api/distill/nominations": "owner",
   "GET /api/distill/backlog": "owner",
   "POST /api/distill/backlog": "owner",
@@ -529,6 +530,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/agents/load": cap("settings.ai.view"),
   // Values are kept per person (plugins/settings.ts): anyone saves their own, as a tool can with ctx.saveSettings.
   "PUT /api/plugins/:id/settings": "self",
+  "PUT /api/plugins/:id/telemetry": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
   "GET /api/skills": cap("agents.view"),

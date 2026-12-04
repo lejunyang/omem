@@ -937,6 +937,42 @@ rm src/search/bench-baseline.ts
 npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plugin-event-delivery.test.ts test/plugin-process-hooks.test.ts test/plugin-sandbox.test.ts test/plugins*.test.ts test/object-actions.test.ts test/flow-objects.test.ts test/items*.test.ts test/metrics.test.ts test/review*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
 ```
 
+## 插件上报运行数据和错误（2026-12-05） {#plugin-telemetry}
+
+宿主协议见 [插件上报](plugin-telemetry.md)。使用临时库、假插件和 `test/fake-acp-agent.ts`，不启动真实 Agent 或浏览器。
+
+| 验收点 | 操作与预期 | 自动验证 |
+| --- | --- | --- |
+| 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
+| 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
+| 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
+| 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
+| 热路径与运行汇总 | 无订阅不调用惰性事实构造、不查运行链；假 ACP 发运行、工具、文字、思考，删除运行事件后汇总仍正确；父子 trace、成员归属与标记裁剪正确。 | `test/plugin-telemetry-producers.test.ts` |
+| 密钥缓存 | 100 个连接、8 个文件，连续 500 条指标或内容事件各只调用一次 telemetrySecrets、读一次 secrets 目录；5 秒后重读文件与环境变量，命中不续期；连接保存、刷新、删除和配置成功写盘即失效；App 互不共用缓存，逐条清洗不复用事件对象，特殊字符与重叠密钥正确遮盖。 | `test/plugin-telemetry-cache.test.ts` |
+| 信任与接口 | 声明变宽要求确认；永久信任保持但关闭授权并只通知一次；成员不能改授权，内容授权缺确认返回 400；账号页只得名字、级别、类别。 | `test/plugin-telemetry.test.ts`、`test/plugin-permanent-trust.test.ts` |
+| 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/plugin-telemetry.test.ts`、`test/plugin-sandbox.test.ts` |
+| 错误留存与退出 | 10 分钟合并、跨域和窗口分开、20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/incidents.test.ts` |
+| 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/plugin-telemetry-producers.test.ts`、`test/plugin-telemetry-channel.test.ts`、`test/peer-backup.test.ts`、`test/federation.test.ts` |
+| 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/pull-complete.test.ts`、`test/pull.test.ts`、`test/permissions.test.ts` |
+
+完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js`。
+
+2026-12-05 验证：24 个相关测试文件各自的最近结果合计 211 项通过，0 失败，0 跳过；类型检查、宿主构建、SDK 构建及发布清单检查通过。运行用假 ACP，渠道用假客户端。
+
+### 网页（2026-12-05）
+
+用 `node scripts/doc-screens.ts --serve` 的演示数据：插件“示例运行监控”声明运行、工具、用量、错误、服务状态和内容（提示词、输出和思考，工具参数和结果），要成员的运行，`sendsTo` 一个示例地址；授权为概况、服务级、两个空间、包含成员；另有八条虚构的错误记录。
+
+| 验收点 | 操作 | 预期 |
+| --- | --- | --- |
+| 卡片一行 | 打开 设置 → 插件，看“示例运行监控” | 常显“上报 · 概况 · 运行、工具、用量、错误、服务状态 · 服务级和 2 个空间”，后面是 24 小时交出、失败、丢弃的条数；有失败或丢弃时下面一行灰字说明怎么用 `omem plugin failed-events` 查看 |
+| 授权控件 | 点“上报设置” | 允许上报、级别（度量 / 概况 / 内容，只到声明的级别）、服务级事件、空间多选、包含成员的运行、发到哪里和“omem 核对不了”的说明；关掉“允许上报”后一行变成“未开启”和插件申请的范围 |
+| 内容确认 | 级别选“内容” | 弹确认，写明会收到的类别和声明的地址；取消则不变，确认后一行带“含会话内容”标记，会话内容两类都勾上；多勾一类再弹一次 |
+| 信任弹窗 | 对一个声明了上报、还没信任的插件点“信任并运行” | 弹窗里有一行“上报运行数据给插件：……你单独打开后才发” |
+| 成员账号页 | 用演示的小林令牌打开 账号 | 有“这些插件会收到你的运行数据”，列出插件名、级别；本人取消“包含成员的运行”后这一节消失 |
+| 最近的错误 | 打开 数据 → omem，看服务状态 | 列出八条，按最后一次倒序：严重程度、来源、代码、次数、时间和一句话；带运行的“看运行”跳到运行页；筛选某个来源只剩那一类，没有记录时写“最近 30 天没有记录错误”，不是加载中 |
+| 宽度与深色 | 1440、390 宽度，浅色和深色 | 没有溢出（`scripts/overflow-check.ts`），确认弹窗在窄屏完整可读 |
+
 ## 插件回调、对象有更新、omem 内部事件进规则（2026-11-19）
 
 2026-11-26 补充：旧验收项中的 404 改为统一 401；新行为用假插件、Fastify 注入请求和临时 SQLite 验证。
