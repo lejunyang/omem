@@ -1,3 +1,4 @@
+import { cleanupIncidents } from "./incidents.ts";
 import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "./app.ts";
@@ -443,6 +444,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       const newHour = hourKey(t) !== hourKey(last);
       if (newHour || t - last >= FLUSH_MS) flush(t);
       if (newHour) {
+        cleanupIncidents(app, t);
         // Hourly points of two weeks ago go; the daily ones stay.
         run(app.db, "delete from metric_points where metric_id like 'omem.health.%' and length(at) > 10 and at < ?", hourKey(t - KEEP_HOURS_DAYS * 86400_000));
         applyVerdicts(app, judgeHours(app, t), GOOD_HOURS);

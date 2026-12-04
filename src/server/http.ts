@@ -3840,6 +3840,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // snapshot for `omem peer pull`, and forwarding to peers this instance can reach.
   server.get("/api/diag", async () => (await import("../core/peer-exec.ts")).diag(app));
   // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
+  server.get("/api/incidents", async (req) => {
+    const { incidentQuery, listIncidents } = await import("../core/incidents.ts");
+    return listIncidents(app, incidentQuery.parse(req.query));
+  });
   server.get("/api/health", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");
     return (await import("../core/health.ts")).healthReport(app);

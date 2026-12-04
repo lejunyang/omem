@@ -105,7 +105,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
   // Share links point at this device's web address, so they stay too; so do remote recordings,
   // whose files are in this device's data directory (src/remote), and this device's bot's document subscriptions, and platform watches (they sync with this device's tokens).
-  const deviceTables = ["api_tokens", "kv", "lark_cursors", "lark_meetings", "lark_meeting_lines", "shares", "session_cleanup", "remote_recordings", "lark_doc_subscriptions", "platform_watches", "flow_signals", "item_follow_cursors", "git_commit_cursors", "plugin_events", "plugin_deliveries", "plugin_subscriptions", "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants", "outlet_deliveries"];
+  const deviceTables = ["incidents", "api_tokens", "kv", "lark_cursors", "lark_meetings", "lark_meeting_lines", "shares", "session_cleanup", "remote_recordings", "lark_doc_subscriptions", "platform_watches", "flow_signals", "item_follow_cursors", "git_commit_cursors", "plugin_events", "plugin_deliveries", "plugin_subscriptions", "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants", "outlet_deliveries"];
   deviceTables.push("plugin_hook_deliveries");
   // What omem learned from failed commands (agents/command-learning.ts): about this device's plugins, logins and repositories.
   deviceTables.push("command_trouble_reports", "learned_command_troubles", "command_trouble_proposals");
