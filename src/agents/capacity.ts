@@ -1,3 +1,4 @@
+import { recordIncident } from "../core/incidents.ts";
 import type { App } from "../core/app.ts";
 import { Cron } from "croner";
 import { all, one, run } from "../core/db.ts";
@@ -263,6 +264,7 @@ export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(
  * one broken stream says little. Returns what was set aside, in words, or null.
  */
 export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transient" | "queue", why: string, now = Date.now()): string | null {
+  recordIncident(app, { area: "backend", code: kind, severity: "error", message: why, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model } });
   const label = `${p.id}${p.model ? ` · ${p.model}` : ""}`;
   if (kind === "crash") {
     markDown(app, p, why, now);
@@ -341,6 +343,7 @@ function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
 }
 /** `until`: when the provider's own words do not say (an API key's relay knows the kind of limit, not the time). */
 export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
+  recordIncident(app, { area: "backend", code: "quota-exhausted", severity: "warn", message, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model, until: until.toISOString() } });
   const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
   st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));

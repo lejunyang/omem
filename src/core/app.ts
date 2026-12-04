@@ -1,3 +1,4 @@
+import { telemetryRunStatus } from "../plugins/telemetry-runs.ts";
 import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -58,6 +59,7 @@ export class App {
   }
 
   emit(event: AppEvent) {
+    if (event.type === "run") telemetryRunStatus(this, event.runId, event.status);
     this.events.emit("event", event);
   }
 
