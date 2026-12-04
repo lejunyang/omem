@@ -2220,7 +2220,7 @@ def({
       try {
         const { recordRecalls } = await import("../memory/recall-stats.ts");
         recordRecalls(ctx.app, mems.map((m) => m.id), { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
-        if (!ctx.shadow) for (const m of mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
+        if (!ctx.shadow) for (const m of query ? mems.slice(0, 10) : mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
       } catch {}
     return mems
       .map((m) => {
