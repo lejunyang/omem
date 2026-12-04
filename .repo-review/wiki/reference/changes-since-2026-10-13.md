@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 插件上报的网页（2026-12-05）
+
+- **插件卡片**：`web/src/components/PluginTelemetry.vue` 在 设置 → 插件 的卡片正面常显一行上报状态（级别、域、范围、24 小时交出 / 失败 / 丢弃），内容级别带“含会话内容”标记；“上报设置”展开授权，每次改动整份 `PUT /api/plugins/:id/telemetry`。升到内容级、重新打开内容级或多勾类别时先 `confirmDialog`，再带 `confirmContent: true`；服务端仍返回 400 时把原因写在设置下面。信任弹窗的权限清单加了声明（`lib/telemetry.ts` 的 `declaredLine`）。
+- **成员账号页**：`views/Account.vue` 读 `/api/me` 的 `telemetry`，列出插件、级别和内容类别；没有就不显示。
+- **最近的错误**：`components/IncidentList.vue` 放在数据页服务状态（`ServiceHealth.vue`）下面，读 `/api/incidents`，按来源筛选、链到运行；403 时自己隐藏，服务状态和错误记录各自判断。
+- **演示数据**：`scripts/doc-screens.ts` 加了虚构插件“示例运行监控”（进程内，授权概况级）和八条错误记录。
+
 ## 整理标签页复用通用的受限运行参数（2026-12-05）
 
 - **运行**：`src/remote/browser-tabs-plan.ts` 的 `runTabPlan` 用 `investigationTools: ["submit_tab_plan"]` 限定工具。`src/agents/runner.ts` 删除按整理角色名清空工具的分支，通用入口同时按只读处理，禁用浏览器资料目录、桌面工具和完全访问。
