@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TAB_SETTINGS as settings, normalizeTabSettings, normalizeTabStash, normalizeClosedTabs, normalizeTabProposal,
+import { DEFAULT_TAB_SETTINGS as settings, normalizeTabSettings, normalizeTabStash, normalizeClosedTabs, normalizeTabProposal, tabPlanSchema,
   duplicateTabPlan, idleTabPlan, siteTabPlan, CLOSED_TTL, TAB_SETTINGS_KEY, TAB_STASH_KEY, TAB_CLOSED_KEY, TAB_PROPOSAL_KEY } from "./tab-tidy.ts";
 import { createTabTidyStore } from "./tab-tidy-store.ts";
 import { buildTabSnapshot } from "../background/tab-tidy-snapshot.ts";
@@ -37,6 +37,12 @@ describe('清单和本地规则', () => {
     expect(siteTabPlan(s, settings).groups[0]).toEqual({ title: 'example.com', tabIds: [1, 2] });
     expect(idleTabPlan({ ...s, tabs: [] }, settings).stash).toEqual([]);
   });
+  it('没有分组元数据权限仍跳过已有组，同名分组重复 id 被拦', () => {
+    const record = buildTabSnapshot([window([tab(1, 'https://example.com/a', { groupId: 7 }), tab(2, 'https://example.com/b'), tab(3, 'https://example.com/c')])], settings, [], now);
+    expect(record.snapshot.tabs[0].group).toBeUndefined();
+    expect(siteTabPlan({ ...record.snapshot, groupedIds: record.groupedIds }, settings).groups[0].tabIds).toEqual([2, 3]);
+    expect(tabPlanSchema.safeParse({ groups: [{ title: '文档', tabIds: [1, 1] }], stash: [], close: [] }).success).toBe(false);
+  });
 });
 describe('存储迁移', () => {
   it('所有键的缺键、坏数据和数字键对象安全读取，不回写', async () => {
@@ -62,5 +68,19 @@ describe('存储迁移', () => {
     expect(await createTabTidyStore(local, area(), {}).closed()).toEqual([]); expect(local.writes).toHaveLength(1);
     const broken = { async get() { return { [TAB_STASH_KEY]: [] }; }, async set() {} };
     await expect(createTabTidyStore(broken, area(), {}).saveStash([stash as never])).rejects.toThrow('核对失败');
+  });
+  it('Chrome 重排对象键仍算写成功，改值才算失败；方案和清单可跨 worker 读取', async () => {
+    const data: StorageItems = {};
+    const sorted = { async get() { return data; }, async set(items: StorageItems) {
+      data[TAB_STASH_KEY] = [{ tabs: [{ title: '页面', url: 'https://example.com/?token=secret', pinned: false }], source: 'manual', name: '项目 A', createdAt: now, id: 'one' }];
+    } };
+    await expect(createTabTidyStore(sorted, area(), {}).saveStash([stash as never])).resolves.toBeUndefined();
+    const session = area(); const store = createTabTidyStore(area(), session, {});
+    const record = buildTabSnapshot([window([tab(1)])], settings, [], now); await store.saveSnapshot({ ...record, assistant: true });
+    const proposal = { id: 'one', plan: { groups: [], close: [], stash: [] }, snapshotAt: now, from: 'assistant' as const, taskId: 'task' };
+    await store.saveProposal(proposal); expect(await createTabTidyStore(area(), session, {}).proposal()).toEqual(proposal);
+    expect((await store.snapshots())[0].assistant).toBe(true);
+    expect(normalizeTabProposal(proposal)).toEqual(proposal);
+    expect(normalizeClosedTabs({ '0': { id: 'one', closedAt: now, url: 'https://example.com', title: '页面' } }, now)).toHaveLength(1);
   });
 });

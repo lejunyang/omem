@@ -1,6 +1,6 @@
 import { TAB_SNAPSHOT_LIMIT, type TabInfo, type TabSnapshot, type TabSettings } from "../shared/tab-tidy.ts";
 import { redactUrl } from "../shared/recording.ts";
-export interface TabSnapshotRecord { snapshot: TabSnapshot; urls: Record<number, string> }
+export interface TabSnapshotRecord { snapshot: TabSnapshot; urls: Record<number, string>; groupedIds: number[]; assistant?: boolean }
 /** 比较地址忽略片段，保留查询和凭据；这个值只留在扩展里。 */
 export function tabUrlIdentity(url: string): string { const parsed = new URL(url); parsed.hash = ""; return parsed.href; }
 /** 纯函数以窗口为准排除无痕，重复代表在截断前选出，再按最近访问截断。 */
@@ -26,7 +26,8 @@ export function buildTabSnapshot(windows: chrome.windows.Window[], settings: Tab
       ...(accessed(tab) ? { idleMinutes: Math.max(0, Math.floor((now - accessed(tab)) / 60000)) } : {}),
       ...(duplicateOf !== undefined ? { duplicateOf } : {}), ...(group ? { group: { id: group.id, title: (group.title ?? "").slice(0, 120), color: group.color } } : {}) };
   });
-  return { snapshot: { takenAt: now, tabs, omitted: Math.max(0, candidates.length - tabs.length), urls: settings.urls, skipped }, urls };
+  return { snapshot: { takenAt: now, tabs, omitted: Math.max(0, candidates.length - tabs.length), urls: settings.urls, skipped }, urls,
+    groupedIds: candidates.slice(0, TAB_SNAPSHOT_LIMIT).filter(t => t.groupId !== undefined && t.groupId !== -1).map(t => t.id!) };
 }
 /** 可选权限只管分组元数据，读全部标签页不受助手站点名单限制。 */
 export async function takeTabSnapshot(settings: TabSettings): Promise<TabSnapshotRecord> {

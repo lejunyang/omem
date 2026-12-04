@@ -22,6 +22,8 @@ export const PENDING_VIEW_TTL_MS = 15_000;
 export interface SidepanelOpenMessage {
   type: typeof SIDEPANEL_OPEN_MESSAGE;
   view?: string;
+  /** 后台提案只通知已经开着的侧边栏换页，不调用需要用户手势的 open。 */
+  onlyIfOpen?: boolean;
   /** 不带时用发消息的标签页所在的窗口 */
   windowId?: number;
 }
