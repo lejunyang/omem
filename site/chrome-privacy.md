@@ -10,7 +10,7 @@ lastUpdated: false
 
 # omem Chrome Extension – Privacy Policy
 
-**Effective date:** 2026-12-02
+**Effective date:** 2026-12-05
 
 This policy covers the omem Chrome extension (shown in Chrome as "omem 助手"), whose source code is in the `chrome/` folder of the [omem repository](https://github.com/lejunyang/omem). The extension's interface is in Chinese; Chinese feature names are given in brackets so you can find them.
 
@@ -53,6 +53,7 @@ Without a signed-in omem connection, nothing is sent anywhere. The local feature
 | **Presence** (part of the row above) | Whether you used the keyboard or mouse in the last minute (`chrome.idle`), whether the Chrome window is focused, which tab is active, whether the side panel is open | Checked locally while the allowlist is not empty | Only the resulting yes/no flag is sent to omem | Leave the allowlist empty |
 | **Login state** ("登录态") | Cookie values (including HttpOnly cookies) and `localStorage` / `sessionStorage` snapshots for the sites you choose. Optional per-profile settings: which cookie and storage keys to keep ("只存这几项"), and an identity check ("怎么看出现在是谁": a same-site read-only address and one field of its JSON response) | Only when you save or switch a profile. The identity check runs a `GET` in the page when you open the Login state page, switch profiles, click "试一下" or refresh, and when the assistant looks at login state; only that one field is returned, as text of up to 200 characters with sensitive patterns masked | Values are stored in this browser only (`chrome.storage.local`, unencrypted) and **never sent to omem**. The panel shows only the length of each value. What the assistant can see is listed in the row above. Settings the assistant proposes are saved only after you confirm them in omem; you can also edit them on the Login state page | Delete profiles on the Login state page of the DevTools omem panel; remove the identity check there |
 | **Device simulation** ("设备模拟") | Device profiles (size, touch, user agent) | When you use it | Stays local. See the permissions table for what the centered simulator changes | Don't use it |
+| **Tab tidying** ("整理标签页") | Titles, redacted URLs (or only scheme, host and port if you choose "只发站点"), grouping and idle status of up to 300 tabs in normal windows | When you click "让助手整理", or when the assistant requests an overview after you enable "允许助手查看全部标签页" (off by default) | Sent to your omem server. Incognito tabs, non-HTTP(S) pages, page contents and the complete URLs in saved stashes are not sent | Use local rules without asking the assistant; leave assistant access off |
 | **DevTools omem panel** (network, resource search) | Requests the inspected page makes, page resources | While DevTools is open on that page | Stays local, unless you add a request to a Mock set you then save to omem | Close DevTools |
 | **CDP enhanced mode** ("CDP 增强") | With the mode on: requests and response bodies, page resources and script sources of the tab being debugged | Off by default. Only after you turn it on, and only while a feature that needs it is active | Stays local, used for disabling cache, network throttling, device emulation on the original page, Mock through Chrome's Fetch interception and request call stacks | Turn the switch off (popup or bottom left of the DevTools panel) |
 
@@ -87,11 +88,14 @@ Watch keeps the original normalized baseline and pending change text in local st
 | Stored data | Where | How long |
 | --- | --- | --- |
 | Connections and tokens, settings, the assistant allowlist, login-state profiles, device profiles, filter presets, watch tasks | `chrome.storage.local` | Until you delete them or uninstall |
+| Tab-tidying settings (`omem.tabs.settings`) and the last automatic-stash count (`omem.tabs.auto`) | `chrome.storage.local` | Until you change them or uninstall |
+| Saved tab stashes (`omem.tabs.stash`): complete URLs, titles, pinned state and group names and colors | `chrome.storage.local` | Until you open or delete them; at most 200 groups, 300 tabs per group. Opening normally removes the stash; you can choose to keep it |
+| Recently closed tabs (`omem.tabs.closed`): complete URLs and titles | `chrome.storage.local` | 7 days, at most 500 entries; oldest entries are removed first |
 | A cached copy of your recent Mock assistant conversations (the conversation id and the last messages read from omem, for the 20 most recent sets or sites) | `chrome.storage.local` | Replaced each time the side panel reads the conversation from omem; the conversations themselves are kept by your omem server |
 | Select records and screenshots | IndexedDB `omem-pick` | Until you delete or clear them |
 | A recording in progress | IndexedDB `omem-record` | Until you upload or discard it |
 | Mock sets kept in this browser, cached copies of omem Mock sets, Mock samples | IndexedDB `omem-mock` | Until you delete them; cached omem copies are cleared when the server refuses access |
-| "This page" results, failed-request lists, Mock hit lists, the assistant's task log | `chrome.storage.session` | Cleared when the browser closes ("This page" results are reused for 15 minutes, at most 200 pages) |
+| "This page" results, failed-request lists, Mock hit lists, the assistant's task log, pending tab plans (`omem.tabs.proposal`), local URL comparison tables (`omem.tabs.snapshots`) and the last tab-tidying undo record (`omem.tabs.lastApply`) | `chrome.storage.session` | Cleared when the browser closes ("This page" results are reused for 15 minutes, at most 200 pages) |
 | Recent page errors | The page's own memory | Until the page is closed or reloaded |
 
 To delete data:
@@ -120,7 +124,8 @@ To delete data:
 | --- | --- |
 | `storage` | Store settings, connections, profiles and the other local data in section 4 |
 | `unlimitedStorage` | Select screenshots, recordings and Mock samples can exceed the default storage quota |
-| `tabs` | Read the current tab's URL and title for "This page", Mock, Watch, Recording and the assistant; open and close the background tabs used by Watch and the assistant |
+| `tabs` | Read the current tab's URL and title for "This page", Mock, Watch, Recording and the assistant; open and close the background tabs used by Watch and the assistant; list all normal-window tabs for tidying, group or archive tabs you approve, and reopen saved tabs |
+| `tabGroups` (optional) | Read and restore tab-group names and colors when you grant permission. Without it, tidying can still create unnamed groups |
 | `activeTab` | Capture a screenshot of the tab you are working on when you use Select |
 | `scripting` | Inject the page tools (Select overlay, recorder, Mock hooks, diagnostics buffer, watch reader, assistant actions) into pages the extension has access to |
 | `sidePanel` | Show the omem side panel |
@@ -129,7 +134,7 @@ To delete data:
 | `declarativeNetRequest` | Two narrow cases. (1) Centered device simulator: in the simulator's own tab only, set the chosen user agent and remove `X-Frame-Options` and `Content-Security-Policy` from framed documents so the page can be shown inside the simulator. Your other tabs are not affected. (2) While the assistant operates a tab: block that tab's requests to sites outside the allowlist, and hold write requests until the page hooks are ready to submit them for approval |
 | `debugger` | Only for CDP enhanced mode, which is off by default and turned on by you: disable cache, throttle the network, emulate devices on the original page, Mock through Chrome's Fetch interception, request call stacks |
 | `offscreen` | Host the sandboxed page that runs Mock scripts |
-| `alarms` | Run Watch checks every minute and keep the assistant connection alive |
+| `alarms` | Run Watch checks every minute, keep the assistant connection alive, and run daily tab stashing if you enable it |
 | `idle` | Tell whether you used the keyboard or mouse in the last minute, to decide whether you are present when the assistant makes a write request |
 | Optional host permissions (`http://*/*`, `https://*/*`, `<all_urls>`) | Requested only when you click to grant them. A single site is requested when you enable Mock, Diagnostics, Watch, the device simulator or login state for it, and your omem server's address when you connect to it. Access to all sites (`<all_urls>`) is requested when you start a recording, and when you choose to use Select from the side panel, because Chrome only allows tab screenshots with `activeTab` or all-site access. Host access is needed to run page tools on a site, to observe its requests, and to reach your omem server |
 
@@ -158,3 +163,5 @@ Changes to this policy are published on this page with a new effective date. The
 - **2026-12-01:** clarified redaction of Watch baseline and change text before sending, while local comparison retains the original normalized text.
 - **2026-12-02:** listed what the assistant sees when it helps with login state (names and lengths, never values), the identity check, and the login-state settings you can edit.
 - **2026-12-02:** login-state approval requests redact the page URL before sending it to omem.
+
+- **2026-12-05:** added tab-tidying disclosure, local stash and closed-tab retention, session-only plans and comparison tables, and optional group metadata permission.
