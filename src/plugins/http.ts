@@ -1,3 +1,7 @@
+import { telemetryGrant } from "./telemetry-schema.ts";
+import { saveConfig } from "../core/config.ts";
+import { audit } from "../auth/permissions.ts";
+import { describeTelemetry } from "./telemetry.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import { connect, type Socket } from "node:net";
@@ -73,6 +77,19 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
   server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body)));
+  server.put("/api/plugins/:id/telemetry", async req => {
+    const p = plugin(req), id = p.manifest.id;
+    const declared = p.manifest.permissions.telemetry;
+    if (!declared) throw new HttpError(400, "插件没有声明上报能力");
+    const { confirmContent, ...grant } = parse(telemetryGrant.extend({ confirmContent: z.boolean().optional() }), req.body);
+    const before = app.config.plugins.telemetry[id];
+    if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
+      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
+    app.config.plugins.telemetry[id] = grant;
+    saveConfig(app.config, app.home);
+    audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
+    return describeTelemetry(app, p.manifest);
+  });
   server.get("/api/plugins/:id", async (req) => pluginView(describePlugin(plugin(req)), req));
   // A callback's secret (hooks.ts): made and shown once, or revoked, by the owner on the plugin's page.
   const hookOf = (req: FastifyRequest) => {

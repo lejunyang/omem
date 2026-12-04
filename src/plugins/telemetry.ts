@@ -1,3 +1,4 @@
+import { nodeId } from "../core/peers.ts";
 import type { App } from "../core/app.ts";
 import { newId, now } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
@@ -22,6 +23,7 @@ type State = { app: App; queue: TelemetryPacket[]; dropped: number; since: strin
 export type TelemetryEntry = { plugin: string; manifest: PluginManifest; declared: TelemetryDeclaration; def: TelemetrySubscription;
   types: Set<TelemetryType>; batch: { maxItems: number; maxWaitMs: number }; lifetime: AbortController; states: Map<App, State> };
 export const telemetrySubscriptions = new Map<string, TelemetryEntry>();
+const counters = new WeakMap<App, Map<string, Map<number, Counts>>>();
 let subscribed = new Set<TelemetryType>();
 const contentCategory: Partial<Record<TelemetryType, TelemetryContent>> = {
   "content.prompt": "session", "content.text": "session", "content.thought": "session", "content.tool": "tool-io", "content.message": "messages",
@@ -52,7 +54,12 @@ export function registerTelemetry(manifest: PluginManifest, def: TelemetrySubscr
 function stateFor(app: App, entry: TelemetryEntry) {
   let state = entry.states.get(app);
   if (!state) {
-    state = { app, queue: [], dropped: 0, since: "", busy: false, closed: false, hours: new Map() };
+    let bySubscription = counters.get(app);
+    if (!bySubscription) counters.set(app, bySubscription = new Map());
+    const key = `${entry.plugin}:telemetry:${entry.def.id}`;
+    let hours = bySubscription.get(key);
+    if (!hours) bySubscription.set(key, hours = new Map());
+    state = { app, queue: [], dropped: 0, since: "", busy: false, closed: false, hours };
     entry.states.set(app, state);
     const captured = state;
     app.events.once("close", () => { captured.closed = true; clearTimeout(captured.timer); captured.queue.length = 0; entry.states.delete(app); });
@@ -67,9 +74,8 @@ function count(state: State, kind: keyof Counts, n: number) {
 }
 export function telemetryStats(app: App, plugin: string): Counts {
   const result = { delivered: 0, failed: 0, dropped: 0 };
-  for (const entry of telemetrySubscriptions.values()) if (entry.plugin === plugin) {
-    const state = entry.states.get(app); if (!state) continue;
-    for (const [hour, c] of state.hours) if (hour > Math.floor(Date.now() / 3600_000) - 24)
+  for (const [key, hours] of counters.get(app) ?? []) if (key.startsWith(`${plugin}:telemetry:`)) {
+    for (const [hour, c] of hours) if (hour > Math.floor(Date.now() / 3600_000) - 24)
       for (const k of ["delivered", "failed", "dropped"] as const) result[k] += c[k];
   }
   return result;
@@ -104,7 +110,7 @@ export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact
       grant: allowed(app, entry, type, fact.spaceId ?? null, fact.userId ?? null) })).filter(t => t.grant);
     if (!targets.length) return;
     const clean = telemetryRedactor(app), at = now(), id = newId("te");
-    const envelope: TelemetryEventV1 = { v: 1, id, at, type, node: String(clean(app.config.node.name)), spaceId: fact.spaceId ?? null,
+    const envelope: TelemetryEventV1 = { v: 1, id, at, type, node: String(clean(nodeId(app))), spaceId: fact.spaceId ?? null,
       trace: fact.trace, entity: fact.entity, level: "metrics", data: {},
       actor: { kind: fact.actorKind ?? (!fact.userId ? "system" : fact.userId === OWNER ? "owner" : "member"), ...(fact.userId ? { id: fact.userId } : {}) } };
     for (const { key, entry, grant } of targets) {
@@ -112,8 +118,8 @@ export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact
       const fields: TelemetryFields = { metrics: clean(fact.fields.metrics) as Record<string, unknown>,
         ...(level !== "metrics" ? { meta: clean(fact.fields.meta ?? {}, true) as Record<string, unknown> } : {}),
         ...(level === "content" && contentCategory[type] ? { content: clean(fact.fields.content ?? {}) as Record<string, unknown> } : {}) };
-      const packet: TelemetryPacket = { telemetry: { ...envelope, level }, fields, userId: fact.userId ?? null };
-      if (durableTelemetry(type)) storePluginEvent(app, packet, fact.userId ?? OWNER, [key], envelope.entity);
+      const packet: TelemetryPacket = { telemetry: { ...envelope, id: `${id}:${key}`, level }, fields, userId: fact.userId ?? null };
+      if (durableTelemetry(type)) storePluginEvent(app, packet.telemetry, fact.userId ?? OWNER, [key], packet);
       else {
         const state = stateFor(app, entry);
         if (state.queue.length >= 5000) {
@@ -127,7 +133,11 @@ export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact
   } catch (error) { console.error("[omem] 上报事件失败", error); }
 }
 function schedule(entry: TelemetryEntry, state: State) {
-  if (state.closed || state.busy || state.timer || !state.queue.length) return;
+  if (state.closed || state.busy || !state.queue.length) return;
+  if (state.timer) {
+    if (state.queue.length < entry.batch.maxItems) return;
+    clearTimeout(state.timer);
+  }
   state.timer = setTimeout(() => { state.timer = undefined; void flushTelemetry(state.app, entry); },
     state.queue.length >= entry.batch.maxItems ? 0 : entry.batch.maxWaitMs).unref();
 }
@@ -164,13 +174,19 @@ export async function flushTelemetry(app: App, entry?: TelemetryEntry) {
   const packets = state.queue.splice(0, Math.max(1, entry.batch.maxItems - (state.dropped ? 1 : 0)));
   const events = packets.map(p => telemetryPacketEvent(app, entry, p)).filter(e => e !== null);
   if (!events.length) { schedule(entry, state); return; }
+  const pendingDropped = state.dropped, pendingSince = state.since;
   if (state.dropped) {
     events.unshift({ ...events[0], id: newId("te"), type: "telemetry.dropped", at: now(), trace: undefined, entity: undefined,
       data: { count: state.dropped, since: state.since } });
     state.dropped = 0; state.since = "";
   }
   try { await callTelemetry(app, entry, events); }
-  catch { /* Best effort: the failed batch is counted and discarded. */ }
+  catch {
+    const lost = events.filter(e => e.type !== "telemetry.dropped");
+    if (!state.dropped) state.since = pendingSince || lost[0].at;
+    state.dropped += pendingDropped + lost.length;
+    count(state, "dropped", lost.length);
+  }
   finally { schedule(entry, state); }
 }
 export function describeTelemetry(app: App, manifest: PluginManifest) {
