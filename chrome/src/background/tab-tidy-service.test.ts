@@ -28,6 +28,15 @@ it('两种通道任务默认拒绝，CDP 开着先拒绝', async () => {
   const f = setup(); for (const kind of ['tabs-overview', 'tabs-propose'] as const) expect(await f.service.execute(task(kind), control())).toEqual({ ok: true, result: { refused: 'not_allowed' } });
   await f.local.set({ 'omem.cdpMode': 'on' }); await expect(f.service.execute(task('tabs-overview'), control())).rejects.toMatchObject({ reason: 'cdp' }); expect(f.api.tabs.remove).not.toHaveBeenCalled();
 });
+it('读取清单期间被取消，交回前再次检查而不返回清单', async () => {
+  const f = setup(); await f.service.message({ type: 'omem-tabs:settings:set', settings: { allowAssistant: true } });
+  let release!: () => void;
+  f.api.windows.getAll.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve; }); return [{ id: 1, type: 'normal', incognito: false, tabs: [...f.tabs.values()] }]; });
+  const abort = new AbortController(); const c = { ...control(), signal: abort.signal, checkpoint: async () => abort.signal.throwIfAborted() };
+  const pending = f.service.execute(task('tabs-overview'), c);
+  await vi.waitFor(() => expect(f.api.windows.getAll).toHaveBeenCalledOnce()); abort.abort(Error('已取消')); release();
+  await expect(pending).rejects.toThrow('已取消');
+});
 it('通道不能触发分组、收起或关闭；期限前五秒 pending，方案留着', async () => {
   vi.useFakeTimers(); const f = setup(); const { pending } = await propose(f, 6000);
   expect(f.api.tabs.remove).not.toHaveBeenCalled(); expect(f.api.tabs.group).not.toHaveBeenCalled(); expect(f.local.data['omem.tabs.stash']).toBeUndefined();
@@ -63,6 +72,23 @@ it('ask 发遮盖清单、browser 和指令，间隔 1500ms 并校验', async ()
   const request = vi.fn().mockResolvedValueOnce({ runId: 'run' }).mockResolvedValueOnce({ status: 'running' }).mockResolvedValueOnce({ status: 'done', plan }); const wait = vi.fn(async (_ms: number, _signal: AbortSignal) => {});
   expect(await askTabPlan(s.snapshot, '只收文档', { request, browser: 'browser', owner: 'owner' }, new AbortController().signal, wait)).toEqual(plan);
   expect(request.mock.calls[0][1].body).toEqual({ snapshot: s.snapshot, instruction: '只收文档', browser: 'browser' }); expect(wait.mock.calls[0][0]).toBe(1500); expect(JSON.stringify(request.mock.calls)).not.toContain('secret');
+});
+it('方案已取回、session 正在提交时不再报告网络取消成功', async () => {
+  vi.useFakeTimers(); const f = setup();
+  await f.local.set({ 'omem.connections': [{ id: 'test', name: '测试', kind: 'local', url: 'https://omem.example.test', token: 'om_fixture', createdAt: 1 }], 'omem.connection.active': 'test' });
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ runId: 'run' })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'done', plan })));
+  vi.stubGlobal('fetch', fetch);
+  const original = f.session.set; let writing = false; let release!: () => void;
+  vi.spyOn(f.session, 'set').mockImplementation(async patch => {
+    if (TAB_PROPOSAL_KEY in patch) { writing = true; await new Promise<void>(resolve => { release = resolve; }); }
+    await original(patch);
+  });
+  const response = f.service.message({ type: 'omem-tabs:ask' });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1)); await vi.advanceTimersByTimeAsync(1500);
+  await vi.waitFor(() => expect(writing).toBe(true));
+  expect(await f.service.message({ type: 'omem-tabs:ask:cancel' })).toEqual({ ok: true, cancelled: false });
+  release(); expect(await response).toMatchObject({ ok: true, proposal: { from: 'ask' } });
 });
 it.each(['not_connected', 'old_version', 'timeout', 'failed', 'invalid_plan', 'cancelled'] as const)('ask 固定原因 %s', async reason => {
   const snapshot: TabSnapshot = { takenAt: Date.now(), tabs: [], urls: 'redacted', omitted: 0 }; const abort = new AbortController(); let now = Date.now();
