@@ -16,7 +16,6 @@ import Skeleton from "./Skeleton.vue";
 import UiCheckbox from "./UiCheckbox.vue";
 import PluginTelemetry from "./PluginTelemetry.vue";
 import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "../lib/telemetry";
-import { settingsKey } from "../lib/caps";
 
 /**
  * Settings → 插件 (docs/v2/plugins.md): installing someone else's plugin (an npm package or a GitHub tag),
@@ -120,7 +119,8 @@ function permissionLines(p: Plugin) {
   return [toolLine(p), m.hostTools.length ? `它的 Agent 还能用：${m.hostTools.join("、")}` : "", ...permissionNotes(p), m.telemetry ? declaredLine(m.telemetry) : ""].filter(Boolean);
 }
 /** The grant is the owner's alone (PUT /api/plugins/:id/telemetry); anyone else sees it as it is. */
-const telemetryReadonly = () => !settingsKey("plugins.telemetry").edit;
+// 改上报授权的接口只给本人；有设置管理权的成员也只能看。
+const telemetryReadonly = () => !!state.me && state.me.role !== "owner";
 function setTelemetry(p: Plugin, t: PluginTelemetryState) {
   p.telemetry = t;
 }

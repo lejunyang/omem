@@ -11,6 +11,8 @@ export type PluginTelemetry = {
   grant: TelemetryGrant;
   effective: { level: TelemetryLevel; content: TelemetryContent[]; events: string[] };
   stats: { delivered: number; failed: number; dropped: number };
+  /** 订阅的全名（<插件>:telemetry:<订阅>）；旧服务没有这一项。 */
+  subscriptions?: string[];
 };
 
 export const LEVELS: TelemetryLevel[] = ["metrics", "meta", "content"];
