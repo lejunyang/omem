@@ -34,6 +34,7 @@ import type { PluginManifest } from "../src/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/agents/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
+import { pairingLine } from "../src/agents/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { networkPolicySchema } from "../src/core/config.ts";
 import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
@@ -1488,7 +1489,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
 // ---- Pair · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
-let pairThread = "";
+let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
 {
   let seed = 11;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -1550,7 +1551,139 @@ let pairThread = "";
   ].join("\n"), turn.id, { replyTo: [q], pairing });
   addMessage(app, th.id, "assistant", "补充：退款金额最多两位小数，分摊后要先按分取整再相加，否则会因为超出精度直接报错（[需求](src:" + prd + "#L10-L10)）。", later.id, { replyTo: [q], pairing, pairFollowup: true, runId: later.id });
   setRunOutput(app, later.id, { pairing, answer: "补充：退款金额最多两位小数……" });
-  run(app.db, "update conversations set updated_at = ? where id = ?", at(82), th.id);
+
+  // A long second question: 帮查 and 交卷检查 held the answer (查完再发 / 先拦), the check found one
+  // unsupported sentence that the revision fixed, and 盯着 looked twice and nudged once.
+  const q2At = 120, q2End = 120 + 11 * 60;
+  const turn2 = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "部分退款后再整单退，优惠怎么算", input: { conversationId: th.id } });
+  const scout2 = createRun(app, { kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "帮查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
+  const check2 = createRun(app, { kind: "pair-check", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: "检查：部分退款后再整单退，优惠怎么算", input: { conversationId: th.id, deliver: "hold" } });
+  const watches = [1, 2].map((n) => createRun(app, { kind: "pair-watch", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn2.id, title: `盯着：第 ${n} 次看进展`,
+    input: { conversationId: th.id, lookNo: n, elapsedMs: n * 5 * 60_000, toolCalls: n === 1 ? 18 : 41, signals: n === 1 ? [] : ["最近 15 次工具调用没有打开新的出处"] } }));
+  const revise2 = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn2.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout2.id } });
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2At), at(q2At), at(q2End - 40), turn2.id);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2At + 1), at(q2At + 1), at(q2At + 70), scout2.id);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2End - 40), at(q2End - 40), at(q2End - 19), check2.id);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2End - 18), at(q2End - 18), at(q2End), revise2.id);
+  watches.forEach((w, i) => run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q2At + (i + 1) * 300), at(q2At + (i + 1) * 300), at(q2At + (i + 1) * 300 + 24), w.id));
+  for (const r of [scout2, check2, ...watches]) addRunEvent(app, r.id, "usage", { input: 9_000 + r.id.length * 13, output: 410, cached: 2_400 });
+  const items = [
+    { item: 1, result: "yes", gap: "", basis: "", severity: null, state: "passed" },
+    { item: 2, result: "no", gap: "“已分摊到退过的行的优惠不再退回”这句没有出处", basis: `回答第二段；[需求](src:${prd}#L8-L10) 只写了部分退款怎么分摊，没写再整单退的情况`, severity: "must", state: "delivered" },
+    { item: 3, result: "yes", gap: "", basis: "", severity: null, state: "passed" },
+    { item: 4, result: "na", gap: "", basis: "", severity: null, state: "passed" },
+    { item: 5, result: "yes", gap: "", basis: "", severity: null, state: "passed" },
+  ];
+  items.forEach((it) => run(app.db, "insert into pair_checks(id,at,run_id,check_run_id,conversation_id,item,result,gap,basis,severity,state,delivered_at,changed) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    `pc_demo_thread_${it.item}`, at(q2End - 25), turn2.id, check2.id, th.id, it.item, it.result, it.gap, it.basis, it.severity, it.state, it.result === "no" ? at(q2End - 18) : null, it.result === "no" ? 1 : null));
+  const looks = [
+    { look_no: 1, at: at(q2At + 300), run_id: turn2.id, watch_run_id: watches[0].id, conversation_id: th.id, elapsed_ms: 300_000, tool_calls: 18, signals: [], verdict: "ok",
+      text: "在按计划核对分摊规则和以前的退款记录，进展正常", suggestion: "", basis: "", options: [], state: "recorded", delivered_at: null, ask_id: null, owner_choice: null, skip_reason: null, skip_detail: null },
+    { look_no: 2, at: at(q2At + 600), run_id: turn2.id, watch_run_id: watches[1].id, conversation_id: th.id, elapsed_ms: 600_000, tool_calls: 41, signals: ["最近 15 次工具调用没有打开新的出处"], verdict: "nudge",
+      text: "一直在换说法搜“整单退 优惠”，搜到的结果都没打开", suggestion: `直接打开退款改造讨论群 10-21 那段和需求的规则一节，再决定还要不要搜`,
+      basis: "最近 6 次检索换了说法，没有打开任何出处", options: [], state: "delivered", delivered_at: at(q2At + 640), ask_id: null, owner_choice: null, skip_reason: null, skip_detail: null },
+  ];
+  looks.forEach((l, i) => run(app.db, "insert into pair_looks(id,at,run_id,look_no,watch_run_id,conversation_id,elapsed_ms,tool_calls,signals,verdict,text,suggestion,basis,options,state,delivered_at,ask_id,owner_choice,skip_reason,skip_detail) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    `pl_demo_thread_${i}`, l.at, l.run_id, l.look_no, l.watch_run_id, l.conversation_id, l.elapsed_ms, l.tool_calls, JSON.stringify(l.signals), l.verdict, l.text, l.suggestion, l.basis, JSON.stringify(l.options), l.state, l.delivered_at, l.ask_id, l.owner_choice, l.skip_reason, l.skip_detail));
+  const watchSum = { looks: 2, nudges: 1, askedOwner: false, watchRunIds: watches.map((w) => w.id), lookSkipped: 0 };
+  const shown2 = { scoutRunId: scout2.id, notes: 2, beforeAnswer: 2, deliver: "hold", holdMs: 38_000,
+    checkRunId: check2.id, checked: true, gaps: 1, must: 1, checkChanged: true, checkRevised: true, checkDeliver: "hold", checkHoldMs: 38_000, items, ...watchSum };
+  const pairing2 = { ...shown2, line: pairingLine(shown2, true) };
+  setRunOutput(app, scout2.id, { pairing: { ...pairing2, states: { delivered: 2, late: 0, seen: 1, dropped: 0 }, elapsedMs: 69_000 } });
+  setRunOutput(app, check2.id, { pairing: { ...pairing2, checkElapsedMs: 21_000 } });
+  watches.forEach((w, i) => setRunOutput(app, w.id, { pairing: { ...watchSum, look: looks[i], watchElapsedMs: 24_000 } }));
+  setRunOutput(app, turn2.id, { personalTurn: 1, pairing: pairing2 });
+  setRunOutput(app, revise2.id, { pairing: pairing2 });
+  pairCheckRun = check2.id;
+  pairWatchRun = watches[1].id;
+  const q2 = addMessage(app, th.id, "user", "如果先部分退款，后来客户又要整单退，之前分摊掉的优惠怎么算？请给出处。", turn2.id);
+  addMessage(app, th.id, "assistant", [
+    "整单退时，**按原来的分摊结果把剩下各行的实付退完**，不重新分摊（[需求](src:" + prd + "#L10-L11)）：",
+    "",
+    "- 第一次部分退款已经按行扣掉了分到的优惠，剩下的行同样按当时分到的金额退。",
+    "- 需求没有写“再整单退”这种情况，群里也没讨论过；要不要把优惠整体退回给用户，需要产品确认。",
+  ].join("\n"), turn2.id, { replyTo: [q2], pairing: pairing2 });
+
+  // A third question, named for 双答: another family answered too, the merge found one difference it
+  // settled from the sources and one it leaves to the owner.
+  const q3At = q2End + 120;
+  const turn3 = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "满减券退款以后，券要不要退回", input: { conversationId: th.id } });
+  const second = createRun(app, { kind: "pair-second", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn3.id, title: "Pair：双答第二答", input: { conversationId: th.id } });
+  const merge = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn3.id, title: "Pair：双答合成", input: { conversationId: th.id, pairMerge: true } });
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, ai = ? where id = ?", at(q3At + 2), at(q3At + 2), at(q3At + 75), JSON.stringify({ profile: "claude", model: "claude-sonnet" }), second.id);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q3At), at(q3At), at(q3At + 70), turn3.id);
+  run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(q3At + 76), at(q3At + 76), at(q3At + 118), merge.id);
+  addRunEvent(app, second.id, "usage", { input: 14_200, output: 980, cached: 3_100 });
+  addRunEvent(app, merge.id, "usage", { input: 8_600, output: 1_150, cached: 5_200 });
+  const double = { secondRunId: second.id, secondAI: { profile: "claude", model: "claude-sonnet" }, mergeRunId: merge.id, result: "merged", reason: null, waitMs: 116_000,
+    summary: { agreed: 4, oneSided: 1, conflicts: 1, resolved: 1, unresolved: 1 } };
+  const pairing3 = { double, line: pairingLine({ double: double as never }, true) };
+  setRunOutput(app, second.id, { answer: "满减券是按订单整体使用的，部分退款时不退券；整单都退了才把券退回……", pairing: { double }, secondElapsedMs: 73_000 });
+  setRunOutput(app, merge.id, { pairing: { double }, answer: "**部分退款不退券；整单都退了才把券退回**，前提是券还在有效期内。两个回答在券过期后退不退上不一致，材料里没有写，需要产品定。" });
+  setRunOutput(app, turn3.id, { personalTurn: 1, pairing: pairing3 });
+  pairDoubleRun = merge.id;
+  const q3 = addMessage(app, th.id, "user", "满减券退款以后，券要不要退回给用户？", turn3.id, { pairDouble: true });
+  addMessage(app, th.id, "assistant", [
+    "**部分退款不退券；整单都退了才把券退回**，前提是券还在有效期内（[群聊](src:" + chat + "#L3-L5)）。",
+    "",
+    "两个回答不一致的地方：",
+    "",
+    "- **券过期了还退不退**：一个回答说过期就不退，另一个说退回后顺延七天。材料里都没有写，需要产品定。",
+  ].join("\n"), merge.id, { replyTo: [q3], pairing: pairing3, runId: turn3.id });
+  run(app.db, "update conversations set updated_at = ? where id = ?", at(q3At + 120), th.id);
+}
+
+// ---- Pair · 交卷检查、盯着、双答 on the month's turns (the data page's block) ---------------------------
+// Beside the 帮查 rounds above: checks on about half the turns since twelve days ago, a few long turns
+// watched, and some named for 双答; failures, skipped looks and runs without usage among them.
+{
+  let seed = 29;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const asks = all<{ id: string; created_at: string; finished_at: string }>(app.db, "select id, created_at, finished_at from runs where id like 'r_demo_insight_%' and kind = 'ask' order by created_at");
+  const since = Date.now() - 12 * 86400_000;
+  const insert = (id: string, kind: string, status: string, parent: string, a: { created_at: string; finished_at: string }, input: object, output: object) =>
+    run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,user_id,parent_id,lane,created_at,started_at,finished_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, kind, "shop", status, "演示", JSON.stringify(input), JSON.stringify(output), "owner", parent, `pair:demo_${parent}`, a.created_at, a.created_at, a.finished_at);
+  const usage = (id: string, base: number) => { if (rnd() < 0.85) addRunEvent(app, id, "usage", { input: base + Math.round(rnd() * base), output: 200 + Math.round(rnd() * 600), cached: Math.round(rnd() * base / 2) }); };
+  for (const a of asks) {
+    if (Date.parse(a.created_at) < since) continue;
+    if (rnd() < 0.55) {
+      const id = `${a.id}_check`, hold = rnd() < 0.3, failed = rnd() < 0.05;
+      insert(id, "pair-check", failed ? "failed" : "done", a.id, a, { deliver: hold ? "hold" : "followup" }, { pairing: { checkHoldMs: hold ? Math.round(9000 + rnd() * 30000) : 0 } });
+      usage(id, 7000);
+      if (!failed) {
+        const gapped = rnd() < 0.35, changed = gapped && rnd() < 0.6;
+        for (let item = 1; item <= 5; item++) {
+          const no = gapped && (item === 2 ? rnd() < 0.7 : rnd() < 0.18);
+          run(app.db, "insert into pair_checks(id,at,run_id,check_run_id,conversation_id,item,result,gap,basis,severity,state,delivered_at,changed) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            `pc_demo_${a.id}_${item}`, a.created_at, a.id, id, `demo_${a.id}`, item, no ? "no" : rnd() < 0.1 ? "na" : "yes", no ? "演示" : "", no ? "演示" : "", no ? (rnd() < 0.5 ? "must" : "minor") : null, no ? "delivered" : "passed", no ? a.created_at : null, no ? (changed ? 1 : 0) : null);
+        }
+      }
+    }
+    if (rnd() < 0.18) {
+      const n = 1 + Math.floor(rnd() * 3);
+      for (let k = 1; k <= n; k++) {
+        const skip = rnd() < 0.12 ? (["no-ai", "capacity", "quota"] as const)[Math.floor(rnd() * 3)] : null;
+        const id = skip ? null : `${a.id}_watch_${k}`;
+        if (id) { insert(id, "pair-watch", "done", a.id, a, { lookNo: k }, {}); usage(id, 12000); }
+        const x = rnd(), verdict = skip ? null : x < 0.68 ? "ok" : x < 0.9 ? "nudge" : "ask-owner";
+        const asked = verdict === "ask-owner", choice = asked ? (["continue", "suggestion", "stop", null] as const)[Math.floor(rnd() * 4)] : null;
+        run(app.db, "insert into pair_looks(id,at,run_id,look_no,watch_run_id,conversation_id,elapsed_ms,tool_calls,signals,verdict,text,state,delivered_at,ask_id,owner_choice,skip_reason) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          `pl_demo_${a.id}_${k}`, a.created_at, a.id, k, id, `demo_${a.id}`, k * 300_000, k * 20, "[]", verdict, "演示", verdict === "nudge" ? "delivered" : "recorded", verdict === "nudge" && rnd() < 0.85 ? a.created_at : null, asked ? `ask_demo_${a.id}_${k}` : null, choice, skip);
+      }
+    }
+    if (rnd() < 0.08) {
+      const x = rnd(), result = x < 0.75 ? "merged" : "first";
+      const reason = result === "first" ? (["no-ai", "timeout", "second-failed", "merge-failed"] as const)[Math.floor(rnd() * 4)] : null;
+      const s = `${a.id}_second`, m = result === "merged" || reason === "merge-failed" ? `${a.id}_merge` : null;
+      if (reason !== "no-ai") { insert(s, "pair-second", reason === "second-failed" ? "failed" : "done", a.id, a, {}, {}); usage(s, 13000); }
+      if (m) { insert(m, "pair-followup", reason === "merge-failed" ? "failed" : "done", a.id, a, { pairMerge: true }, {}); usage(m, 8000); }
+      const conflicts = rnd() < 0.4 ? 1 + Math.floor(rnd() * 2) : 0, oneSided = Math.floor(rnd() * 3);
+      const summary = result === "merged" && rnd() < 0.9 ? { agreed: 3 + Math.floor(rnd() * 4), oneSided, conflicts, resolved: Math.min(conflicts + oneSided, 1), unresolved: Math.max(0, conflicts + oneSided - 1) } : null;
+      const d = { secondRunId: reason === "no-ai" ? null : s, secondAI: null, mergeRunId: m, result, reason, waitMs: reason === "no-ai" ? null : Math.round(60_000 + rnd() * 180_000), summary };
+      run(app.db, "update runs set output = json_set(output, '$.pairing', json(?)) where id = ?", JSON.stringify({ double: d }), a.id);
+    }
+  }
 }
 
 // ---- the search log behind 知识用上了没有 (#/insights, docs/v2/learning-loop.md B) ----------------
@@ -2249,8 +2382,12 @@ let demoEval = "";
     supervise: { use: ["strong"], deny: [], order: "fixed", strict: true, said: [] },
   } };
   app.config.agents.roles = { ...app.config.agents.roles, summarizer: "antigravity" };
-  // Pair · 帮查 switched on (shot settings-pairing); nothing asks during the shots, so it never runs.
-  app.config.pairing.scout = { ...app.config.pairing.scout, enabled: true, channels: ["web", "lark-p2p", "lark-group"] };
+  // Pair under 自定义 with three kinds on (shot settings-pairing); nothing asks during the shots, so none of them runs.
+  app.config.pairing = { ...app.config.pairing, preset: "custom",
+    scout: { ...app.config.pairing.scout, enabled: true, channels: ["web", "lark-p2p", "lark-group"] },
+    check: { ...app.config.pairing.check, enabled: true, deliver: "hold" },
+    watch: { ...app.config.pairing.watch, enabled: true },
+    double: { ...app.config.pairing.double, enabled: false } };
   saveConfig(app.config, home);
   const label = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
   const picks: [import("../src/agents/run-kinds.ts").RunKind, string, { profile: string; model?: string; effort?: string }, number][] = [
@@ -2551,10 +2688,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  // Pair · 帮查: the line under an answer and the 补充 that followed; its card in 自检与复盘; its block on the data page.
+  // Pair: the lines under three answers (帮查 with its 补充, 帮查 + 检查 + 盯着, 双答); its card in 自检与复盘
+  // with the check's fields open; a check run's checklist, a look of 盯着 and a 双答 merge; the data page's block.
   { name: "ask-pairing", path: `/ask/${pairThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.waitForTimeout(1000); } },
-  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.getByRole("heading", { name: "Pair · 帮查" }).scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.getByRole("heading", { name: "Pair · 帮查" }).evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
+  { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.locator('.pair-kind[data-kind="check"] .pair-more > summary').click(); await p.waitForTimeout(1000); } },
+  { name: "runs-pair-check", path: `/runs/${pairCheckRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
+  { name: "runs-pair-watch", path: `/runs/${pairWatchRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
+  { name: "runs-pair-double", path: `/runs/${pairDoubleRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
+  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { const h = p.getByRole("heading", { name: "Pair", exact: true }); await h.scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await h.evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },
