@@ -192,6 +192,81 @@
 - **最终相关 e2e**：`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts bridge-initialize.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/最终相关浏览器回归.json"`：初始化 6 项通过，通道 1 项失败。
 - **导航恢复用例**：通道单独重跑仍在名单外登录接管时遇到导航中断，测试需等 Chromium 的失败导航提交与加载完成后再返回页面。修正等待条件后，`pnpm --filter omem-chrome run test:e2e -- bridge.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/通道导航修正回归.json"`：1 文件 1 项通过。站点拦截与恢复断言保留。
 
+## 无任务页面的握手与保存（2026-12-05）
+
+页面桥首次同步失败后吞掉错误，后续保存只等 MAIN 的七秒超时，没有重新查询后台。单测以首次 `hook-state` 返回 `ok:false`、随后返回当前文档无任务复现：修复前第二次查询断言失败，修复后保存恢复。
+
+后台无租约分支原本就不访问 omem。自动注入依据是 Chrome 的站点授权；录制与采样可补注入，DevTools 单独补注入是观察模式。
+
+原现场还缺首次失败时的站点权限、后台回包和 worker 状态，旧实现未记录错误。首次失败属于哪种原因仍需新诊断核对。新实现记录状态查询、文档编号、启动确认与超时阶段，console 关闭或报错缓冲晚安装时也可读取。
+
+### 握手专项与扩展检查
+
+握手专项 6 文件、38 项通过，0 失败、0 跳过。覆盖七秒无响应、新提示、失败后重查、worker 重建时通知旧文档并撤销旧等待、BFCache 恢复与迟到回包、未握手旧请求离开即失败、坏诊断事件丢弃。
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome exec vitest run \
+  src/inject/gate-bridge.test.ts src/background/bridge-gate.test.ts \
+  src/inject/hook-gate.test.ts src/inject/page-bridge.test.ts \
+  src/inject/diagnostic/buffer.test.ts src/shared/bridge-hook.test.ts \
+  --maxWorkers=2 --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T2/握手专项单测.json"
+```
+
+最终扩展检查：类型、104 文件 839 项单测和构建通过，0 失败、0 跳过。
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run check
+```
+
+### 无头浏览器回归
+
+8 文件、37 项通过，0 失败、0 跳过。无任务 PUT 在未连接和连接离线两种配置均实际收到，judge 为零。任务判定、初始化导航、原文档请求归属、延迟透传、XHR 和重定向保护通过。
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e \
+  e2e/bridge-handshake.e2e.test.ts e2e/bridge.e2e.test.ts \
+  e2e/bridge-initialize.e2e.test.ts e2e/bridge-document.e2e.test.ts \
+  e2e/bridge-observer.e2e.test.ts e2e/bridge-delayed-write.e2e.test.ts \
+  e2e/bridge-xhr.e2e.test.ts e2e/bridge-redirect.e2e.test.ts \
+  --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T2/握手及任务保护回归.json"
+```
+
+最终代码在文档离开时立即撤销仍等握手的旧写请求，完成构建后再次跑文档相关用例：3 文件、10 项通过，0 失败、0 跳过。
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e \
+  e2e/bridge-handshake.e2e.test.ts e2e/bridge-initialize.e2e.test.ts \
+  e2e/bridge-document.e2e.test.ts --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T2/最终文档握手回归.json"
+```
+
+### 宿主通用检查
+
+`npm run typecheck` 通过。六个通用测试文件首轮 76 项通过、3 项拉取用例触及原有 20 秒上限。
+
+```bash
+npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts \
+  test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts \
+  --maxWorkers=2
+```
+
+三项单独复验全部通过，17 项因筛选未运行；未改用例或超时上限。
+
+```bash
+npx vitest run test/pull-complete.test.ts --maxWorkers=1 \
+  -t 'restores branches|preserves local repository changes|已有本地工作区时'
+```
+
+### 运行环境与界面接线
+
+复用主目录依赖，不安装。项目 osdk 配置经审阅后由 `OSDK_TRUSTED_CONFIG_PATHS` 在本轮命令内信任。
+
+pnpm 11 要求任务状态的父目录为真实目录，因此工作区根 `node_modules` 使用真实目录、各依赖条目链接主目录。`verify-deps-before-run=false` 避免运行前触发安装。
+
+侧边栏现有诊断即可显示错误：`omem-diag:summary` 返回 `summary.errorCount`，`omem-diag:snapshot` 返回 `snapshot.diagnostic.errors`。新增记录的 `type` 为 `error`，`message` 带失败阶段和具体原因。权限、连接协议和数据库结构没有变化。
+
 ## 新文档的初始化写请求（2026-11-29）
 
 - **扩展检查**：`pnpm --filter omem-chrome run check`：类型、73 文件 509 项单测、构建通过，0 失败、0 跳过。
