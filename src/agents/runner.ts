@@ -1,3 +1,5 @@
+import { backendEligibilityReason } from "./backend-eligibility.ts";
+
 import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { guardUrlNow } from "../remote/browser-guard.ts";
@@ -151,17 +153,17 @@ export function commonGuide(tools: Set<string>, capabilities = backendCapabiliti
   return capabilities.omemAccess === "shell-bridge" ? DOUBAO_TOOL_NOTE + "\n\n" + body : body;
 }
 
-export function listAgentProfiles(app: App) {
+export function listAgentProfiles(app: App, userId = OWNER) {
   const profiles = allProfiles(app.config);
   const references = new Set(listAgentSpecs(app, { includeDrafts: true }).flatMap(s => s.agent ?? []));
   for (const p of referencedPluginProfiles(references)) if (!profiles.some(e => e.id === p.id)) profiles.push(p);
   return profiles.map((p) => {
     const network = { networkReason: networkReason(app, p), pluginBackend: pluginBackendStatus(p) };
-    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home), install: backendAvailable(p, app.home) ? undefined : "omem doubao login（设备码授权，omem doubao status 查权限）" };
-    if (p.transport === "doubao-cli") return { ...p, ...network, installed: backendAvailable(p, app.home), install: backendAvailable(p, app.home) ? undefined : DOUBAO_CLI_INSTALL };
+    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : "omem doubao auth（设备码授权，omem doubao status 查权限）" };
+    if (p.transport === "doubao-cli") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : DOUBAO_CLI_INSTALL };
     const e = catalogEntry(p.id);
     // `installable`: a catalog npm package settings can install from the page (agents/adapter.ts).
-    return { ...p, ...network, installed: backendAvailable(p, app.home), install: e && e.command === p.command ? installHint(e) : undefined, ...(e?.npm && e.command === p.command && { installable: true }) };
+    return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: e && e.command === p.command ? installHint(e) : undefined, ...(e?.npm && e.command === p.command && { installable: true }) };
   });
 }
 
@@ -483,12 +485,12 @@ export type PreparedRun = {
 };
 
 /** Resolve defaults and one-run overrides without creating a tool token or session. */
-export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string }): AgentProfile {
+export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string; userId?: string }): AgentProfile {
   const spec = "spec" in input.actor ? input.actor.spec : null;
   const roleName = spec ? "assistant" : (input.actor as { role: RoleName }).role;
   const role = !spec;
   // A role on an AI group (`agents.roleGroups`): the group's first usable item, its model and level as the group says.
-  const grouped = role && !input.profileId ? roleGroupProfiles(app, roleName)[0] : undefined;
+  const grouped = role && !input.profileId ? roleGroupProfiles(app, roleName, input.userId)[0] : undefined;
   if (grouped) {
     const profile: AgentProfile = { ...grouped, model: input.model ?? grouped.model, effort: input.effort ?? grouped.effort };
     if (input.model && input.model !== grouped.model && input.effort === undefined) profile.effort = undefined;
@@ -605,6 +607,15 @@ export function protectedCommandsNote(names: string[], tools: ReadonlySet<string
     ? `需要用它们查的，用 ${handOn.join(" 或 ")} 交给别的 Agent 去查（omem 会交给能执行它们的后端），写清要查什么、用哪条命令；交办时不要指定执行不了它们的后端`
     : "这一轮交不了别的 Agent：需要用它们查的，在结果里写明哪一步没查、该用哪条命令查什么";
   return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。${how}。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
+}
+
+/**
+ * The run kind the owner's sandbox filter (`agents.ownSandbox.includeKinds` / `excludeKinds`) judges a run
+ * by: a delegation's review checks and its lead are reviews (`review`), whatever run they take place in,
+ * so reviews can go into the sandbox (and so run on full access there) while coding stays out.
+ */
+export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
+  return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
 }
 
 export function prepareRun(
@@ -732,7 +743,7 @@ export function prepareRun(
       input.worktreeAccess === "read" || readOnly ? "read" : "write") : undefined;
   };
   const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
-    { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? input.scene?.kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+    { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   let workspace: WorkspaceMounts | undefined = isolation.box?.plan ?? (account ? mounts(false) : undefined);
   // An overlapping check can write its host-created detached snapshot, alongside the read-only originals.
@@ -971,6 +982,12 @@ export function breakdownKind(e: unknown): "crash" | "transient" | null {
 export function noteBreakdown(app: App, p: AgentProfile, e: unknown, emit: (e: AgentEvent) => void) {
   const kind = breakdownKind(e) ?? (isAgentRunError(e) && e.kind === "queue" ? "queue" : null);
   if (!kind) return;
+  // Silent inside one tool call (acp.ts `inTool`): that command, or an approval the agent waits on by
+  // itself, not the backend; another backend takes the run, but the others keep this one.
+  if (isAgentRunError(e) && e.kind === "idle" && (e as { inTool?: string }).inTool) {
+    emit({ type: "status", text: "这次是卡在一个工具调用上，不算后端故障，其他运行照常用它" });
+    return;
+  }
   const failedProfile = kind === "queue" && isAgentRunError(e) && e.model ? { ...p, model: e.model } : p;
   const said = noteFailure(app, failedProfile, kind, (e as Error).message);
   if (said) emit({ type: "status", text: said });
@@ -1003,8 +1020,8 @@ export function actorScope(app: App, actor: Actor, kind?: string, declared?: Run
 
 export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own?: AgentProfile, userId?: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
-  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
-  return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId || !excluded(app, p)));
+  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role, userId)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
+  return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId || !excluded(app, p)), false, userId);
 }
 
 /** Whether a failure is worth retrying on a fallback backend/model. */
@@ -1058,7 +1075,7 @@ export function fallbackProfiles(
     const p = make(f.profile, f.model, f.effort);
     if (p && (userId || !excluded(app, p)) && !chain.some((x) => x.id === p.id && x.model === p.model && x.effort === p.effort)) chain.push(p);
   }
-  return scopedProfiles(app, scope ?? undefined, chain);
+  return scopedProfiles(app, scope ?? undefined, chain, false, userId);
 }
 
 /** Run a role-defined agent turn with omem tools attached. */
@@ -1151,7 +1168,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   // every tool this run must hand its result in with is among the tools the owner lets a cloud backend call.
   const overHttp = (profile: AgentProfile) => required.length > 0 && !!input.runId && backendCapabilities(profile).where === "cloud"
     && !!cloudAccess(app, profile).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
-  const supports = (profile: AgentProfile) => (!needsHost || hasHostTools(profile))
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper" });
+  const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile))
     && (!needsAccess || ["mcp", "shell-bridge"].includes(backendCapabilities(profile).omemAccess) || overHttp(profile));
   const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
@@ -1198,7 +1216,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
   else {
-    const current = resolveRunProfile(app, { actor });
+    const current = resolveRunProfile(app, { actor, userId: input.userId });
     chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands });
     const pick = chosen?.pick;
     if (pick) {
@@ -1214,7 +1232,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
     model: input.execution?.model, effort: input.execution?.effort,
-  }) : member && raw ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, member, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
+  }) : member && raw && !eligibility(raw) ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, member, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
     : accountProfile(app, { ...input, actor }));
   const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
@@ -1239,7 +1257,8 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
 
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
-  const single = supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never");
+  const single = !eligibility(primary) && (supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never"));
+  if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
   const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
   const hostable = needsHost && !single ? list.filter(hasHostTools) : list;
@@ -1289,7 +1308,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       return false;
     }
     if (supports(p)) return true;
-    say(needsHost && !hasHostTools(p) ? `跳过后端 ${p.id}：本次运行需要本机工作区或本机命令`
+    say(eligibility(p) ? `跳过后端 ${p.id}：${eligibility(p)}` : needsHost && !hasHostTools(p) ? `跳过后端 ${p.id}：本次运行需要本机工作区或本机命令`
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
@@ -1473,6 +1492,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
         const codingPrompt = coding && `${turnHeader(prep)}\n\n# 任务\n\n${coding.freshTask()}${prep.awareness}`;
         const req = {
           runId: input.runId,
+          userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
           strictSelection: memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined,

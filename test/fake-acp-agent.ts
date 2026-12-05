@@ -66,7 +66,7 @@ const configMode = process.env.FAKE_CONFIG_MODE === "1";
 const permissionOptions = () => [{ id: "permission", name: "Permission", category: "mode", type: "select", currentValue: state.mode,
   options: ["default", "read-only", "autoEdit", ...(process.env.FAKE_CONFIG_NO_FULL ? [] : ["bypass_permissions"])].map(value => ({ value, name: value })) }];
 // FAKE_STALL=before: print the traex skills notice, then never answer (provider not starting).
-// FAKE_STALL=after: answer one chunk, then hang (a stalled turn).
+// FAKE_STALL=after: answer one chunk, then hang (a stalled turn). FAKE_STALL=tool: start a command, then hang inside it.
 const stall = process.env.FAKE_STALL;
 // FAKE_QUEUE=ms: report provider queue_begin, wait, queue_end, then answer.
 const queueMs = Number(process.env.FAKE_QUEUE ?? 0);
@@ -1283,6 +1283,11 @@ ${JSON.stringify({ check, tools })}`);
       }
       if (stall === "after") {
         await say("我先看一下材料。");
+        await new Promise(() => {});
+      }
+      if (stall === "tool") {
+        await say("跑一下测试。");
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-stuck", title: "npx vitest run", kind: "execute", status: "in_progress" } });
         await new Promise(() => {});
       }
       // FAKE_STALL=cancelled: the agent ends the turn as cancelled by itself (as on a stop signal).

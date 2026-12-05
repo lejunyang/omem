@@ -87,6 +87,11 @@ export function ownMounts(box: OwnMountConfig, cwd: string, workspace?: Workspac
   const bindable = (path: string) => path !== "/tmp" && visible(path);
   const readOnly = ro.filter(bindable);
   const writable = [...new Set(rw)].filter(p => bindable(p) && !readOnly.some(r => under(p, r)));
+  // What Git ignores in a read-only worktree (workspaces.ts ignoredDirs) is the one thing writable inside
+  // a read-only folder; never a folder holding HOME, the data folder or the whole root.
+  for (const p of workspace?.ignored ?? []) {
+    if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) writable.push(p);
+  }
   const links = (workspace?.links ?? []).filter(link => visible(link.path) && visible(link.target));
   const pointers = workspace?.pointers?.filter(pointer => visible(pointer.path));
   const workRoots = roots.filter(path => bindable(path) && !state.some(dir => under(path, dir)));

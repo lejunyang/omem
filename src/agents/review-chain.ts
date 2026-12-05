@@ -3,6 +3,7 @@ import { groupItems, policyScope, policyReason } from "./ai-policy.ts";
 import { lessonsText, previousLessonMaterial } from "./code-lessons.ts";
 import type { ViewComponent } from "./ui-blocks.ts";
 import type { App } from "../core/app.ts";
+import { citeFinding } from "../sources/cite-anchors.ts";
 import { allProfiles, type RoleName } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { one } from "../core/db.ts";
@@ -154,7 +155,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
       : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true }) : "",
     decisionsBrief(app, [...workRuns(app, run.id), ...(input.fromReview ? workRuns(app, input.fromReview) : [])]),
     note ? `## 本人确认评审计划时补充\n\n${note}` : "",
-    worktrees.length ? "评审时只读编码工作树。需要写文件的测试请在本轮快照里跑；没有现成快照时，把所需源码复制到临时目录再测。" : "",
+    worktrees.length ? "评审时不改编码工作树里被 Git 跟踪的文件。被 Git 忽略的可以写（依赖、构建产物、测试缓存，比如 vitest 写的 `node_modules/.vite-temp`），所以跑测试、类型检查、构建可以直接在编码工作区里跑；报只读文件系统写不进去时，换到本轮快照或临时目录里跑。要改源码做实验时，在本轮快照里改，或者把所需源码复制到临时目录再测。" : "",
     multi ? `## 涉及的仓库\n\n${worktrees.map((w) => `- ${w.space}：${opts.dirs?.[w.space] ?? w.path}`).join("\n")}\n\n工作目录下每个子目录是一个仓库的 worktree；改过的文件也能用 omem 工具查（space: "*"）。` : "",
     `## ${branchReview ? "要评审的分支" : "编码 Agent 的说明"}\n\n${out.coderSummary ?? ""}`,
     rereview,
@@ -590,7 +591,7 @@ export function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask: strin
   const fmt = (f: ReturnType<typeof roundFindings>[number]) => {
     const info = infos.get(lookBase(f.check_name));
     const blocking = info && blocksAt(f.severity, info.blocks);
-    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${truncate(f.detail, 600)}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
+    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   };
   const now = roundFindings(app, run.id, round);
   const chain = chainOf(app, run);

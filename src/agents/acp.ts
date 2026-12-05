@@ -266,6 +266,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let segments: string[] = [""];
   // Whether the model produced anything real (text, thought, tool call) in the current turn.
   let gotOutput = false;
+  // The tool call the agent last started and has not finished, while nothing came after it: silence
+  // then is that call's (a command that does not end, a backend waiting on an approval of its own).
+  let inTool: string | null = null;
   // The last operation omem refused in the turn under way (codex-family agents end the turn on one).
   let refused: { message: string; files: boolean; at: number } | null = null;
   // Remember unknown session update kinds once per process (for OMEM_DEBUG_ACP).
@@ -381,6 +384,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             break;
           }
           case "agent_message_chunk":
+            inTool = null;
             if (update.content.type === "text") {
               // CLI housekeeping notices (traex: "Skill descriptions were shortened…") are not the answer.
               if (AGENT_NOTICE.test(update.content.text)) {
@@ -401,6 +405,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             break;
           case "agent_thought_chunk":
             gotOutput = true;
+            inTool = null;
             if (update.content.type === "text") emit({ type: "thought", text: update.content.text });
             break;
           case "tool_call": {
@@ -409,6 +414,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const t = { title: update.title, kind: update.kind ?? undefined, status: update.status ?? "pending", startedAt: Date.now(), input: update.rawInput };
             tools.set(update.toolCallId, t);
             rememberShape(update);
+            inTool = t.status === "completed" || t.status === "failed" ? null : t.title;
             emit({ type: "tool", id: update.toolCallId, title: t.title, kind: t.kind, status: t.status, input: update.rawInput });
             break;
           }
@@ -416,8 +422,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const prev = tools.get(update.toolCallId) ?? { title: update.title ?? "tool" };
             const t = { ...prev, kind: update.kind ?? prev.kind, title: update.title ?? prev.title, status: update.status ?? prev.status, input: update.rawInput ?? prev.input };
             tools.set(update.toolCallId, t);
-            if (update.status === "completed" || update.status === "failed") callShapes.delete(update.toolCallId);
-            else rememberShape(update);
+            if (update.status === "completed" || update.status === "failed") {
+              callShapes.delete(update.toolCallId);
+              if (inTool === t.title) inTool = null;
+            } else {
+              rememberShape(update);
+              inTool = t.title;
+            }
             // How long the call took (diag reports the p90; slow omem tools show up there).
             const { startedAt, input, ...shown } = t;
             if (update.status === "completed" || update.status === "failed") {
@@ -771,6 +782,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         contextUsage = undefined;
         segments = [""];
         gotOutput = false;
+        inTool = null;
         // A fresh failure channel for this turn: an earlier exit error has already been consumed.
         failed = new Promise<never>((_, reject) => (fail = reject));
         failed.catch(() => {});
@@ -778,7 +790,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         // (queue/capacity); silence after real output is a stalled turn. Only the former is
         // worth retrying on a fallback backend/model.
         const idleError = () =>
-          gotOutput
+          gotOutput && inTool
+            ? Object.assign(agentRunError(`Agent 卡在工具调用「${inTool.replace(/\s+/g, " ").slice(0, 80)}」上，超过 ${Math.round(profile.idleTimeoutMs / 1000)} 秒没有任何活动（命令没有结束，或在等 Agent 自己的审批），已停止`, "idle"), { inTool })
+          : gotOutput
             ? agentRunError(`Agent 超过 ${Math.round(profile.idleTimeoutMs / 1000)} 秒没有任何活动，已停止`, "idle")
             : agentRunError(`模型 ${Math.round(profile.idleTimeoutMs / 1000)} 秒内没有开始回答（可能在服务端排队），已停止`, "queue", true, profile.model);
         // Two budgets: ordinary idle (any update resets it) and a separate, usually longer

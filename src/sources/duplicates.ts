@@ -4,6 +4,7 @@ import { json, now } from "../core/util.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 import { catalogChanged } from "./catalog.ts";
+import { moveAnchors } from "./cite-anchors.ts";
 
 /**
  * The same Feishu document captured twice: once by its /docx/ link and once as a knowledge-base page
@@ -73,7 +74,7 @@ export function findDuplicateDocs(app: App, space?: string): DuplicatePair[] {
 const RANK: Record<string, number> = { rule: 0, agent: 1, owner: 2 };
 /** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). */
 export function refTables(app: Pick<App, "db">) {
-  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes"]);
+  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors"]);
   return all<{ name: string }>(app.db, "select m.name from sqlite_master m join pragma_table_info(m.name) p on p.name = 'source_id' where m.type = 'table'")
     .map((r) => r.name).filter((n) => !skip.has(n) && !n.includes("_fts"));
 }
@@ -108,6 +109,9 @@ function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "
     notes.push({ id: n.id, from: [n.line_start, n.line_end], to: lines ? [lines.lineStart, lines.lineEnd] : null, ...(stale ? { stale: true } : {}) });
   }
   detail.notes = notes;
+  // Citations of the copy look for their passage in the one kept (sources/cite-anchors.ts).
+  const anchors = moveAnchors(app, p.docx.id, p.wiki.id, w.text);
+  if (anchors) detail.anchors = anchors;
   // The docx copy's level counts when the wiki copy has none from someone as high.
   const rank = (by: string | null, level: string | null) => (level ? (RANK[by ?? "agent"] ?? 0) : -1);
   if (d.attention && rank(d.attention_by, d.attention) > rank(w.attention_by, w.attention)) {

@@ -5,6 +5,8 @@ import { splitPatch } from "./patch";
 /** The reviews of a coding delegation or branch review (GET /api/runs/:id/reviews), shared by the run page's tabs. */
 export type Severity = "blocker" | "major" | "minor" | "nit";
 export type Finding = { id: number; severity: Severity; file_path: string | null; line: number | null; title: string; detail: string; suggestion: string; evidence: string[]; confidence: string; state: string; merged_into: number | null; triage_note: string; decision: Decision | null; decision_note: string; owner_suggestion?: string | null; fixed_by?: string | null; revised?: string | null; task_seq?: number | null;
+  /** Stable across devices; the finding's citations are anchored as `finding:<sync_key>` (docs/v2/cite-anchors.md). */
+  sync_key?: string | null;
   /** What a later re-review found of it (src/agents/rereview.ts), and the comment it was posted as on the review platform (JSON). */
   resolution?: Resolution | null; resolution_note?: string | null; resolved_run?: string | null; checked_run?: string | null; external?: string | null };
 export type Resolution = "fixed" | "still" | "moot" | "unchecked";
@@ -138,3 +140,6 @@ export type LatestState = { fixedBy: Record<string, FixInfo>; newer: NewerWork |
 export const fixLabel = (i: FixInfo) => (i.applied ? "已修改并应用" : ["queued", "running"].includes(i.status) ? "修改中" : i.status === "done" ? "已修改" : "修改没完成");
 
 export { CHECK_STATE, checkRows, type CheckRow, type CheckState } from "./review-checks";
+
+/** A review finding as a material citing originals (src/sources/cite-anchors.ts): its citations open with it. */
+export const findingHolder = (f: { sync_key?: string | null }) => (f.sync_key ? `finding:${f.sync_key}` : undefined);

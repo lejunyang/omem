@@ -1,7 +1,9 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runAcp } from "../src/agents/acp.ts";
-import { isRetryableAgentError } from "../src/agents/runner.ts";
+import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../src/agents/runner.ts";
+import { downReason } from "../src/agents/capacity.ts";
+import { testApp } from "./helpers.ts";
 import { idleTimeoutFor } from "../src/agents/spawn.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
@@ -28,6 +30,22 @@ describe("agent stalls and provider queue", () => {
     const err = await runAcp(fake({ FAKE_STALL: "after" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
     expect(String(err.message)).toMatch(/没有任何活动/);
     expect(isRetryableAgentError(err)).toBe(false);
+  }, 20_000);
+
+  it("names the tool call a turn went silent in, and does not set the backend aside for it", async () => {
+    const err = await runAcp(fake({ FAKE_STALL: "tool" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
+    expect(String(err.message)).toMatch(/卡在工具调用「npx vitest run」上/);
+    expect(isRetryableAgentError(err)).toBe(false);
+    // Another backend still takes the run over; the others keep this one.
+    expect(isBackendDown(err)).toBe(true);
+    const app = testApp();
+    const said: AgentEvent[] = [];
+    noteBreakdown(app, fake({}), err, (e) => said.push(e));
+    expect(said).toEqual([{ type: "status", text: "这次是卡在一个工具调用上，不算后端故障，其他运行照常用它" }]);
+    expect(downReason(app, fake({}))).toBeNull();
+    noteBreakdown(app, fake({}), new Error("Agent 超过 600 秒没有任何活动，已停止"), () => {});
+    expect(downReason(app, fake({}))).toMatch(/没有任何活动/);
+    app.db.close();
   }, 20_000);
 
   it("gives the highest efforts more silence before a turn counts as stalled", async () => {
