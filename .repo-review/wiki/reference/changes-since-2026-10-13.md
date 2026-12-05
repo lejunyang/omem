@@ -12,6 +12,40 @@ updated: 2026-12-06
 - **记录与接口**：本机 `pair_doubles` 留九十天；`pair_merge` 仅给合成轮交摘要，主轮及消息增加 `pairing.double`，显示小字沿用 `pair-labels.ts`。本人统计接口增加 doubles，分别列第二答和合成的用量及缺报，查询在子进程按索引聚合。
 - **从哪里读**：起停与发答在 `src/agents/pair-scout.ts`、`pair-double.ts`；点名在 `pair-double-request.ts` 和 `commands.ts`；选型在 `pair-double-ai.ts`；记录在 `pair-doubles.ts`；统计在 `src/insights/pairing.ts`。实际配置、时序、运行和网页字段见 `docs/v2/pairing.md`，验证见 `test/pair-double*.test.ts`。网页和真实模型待验，评测仍为 off/scout。
 
+## 2026-12-06：引用锚第 3 期，网页上看到原件变了
+
+从材料里打开一处引用时，抽屉把材料带上（`CitationTarget` 的 `holder`：Wiki 页面 `page:<空间>/<路径>`、记忆 `mem:`、方案 `design:<id>@<版本>`、评审意见 `finding:<sync_key>`、整理结果 `sf:`、画像 `pf:`），先按引用的原行号问 `GET /api/sources/:id?holder=` 要 `cite`，再在现在的位置附近读原件。顶部一行状态：挪了位置的说原行号和现在的行号并高亮现在的；记录类改了的默认显示引用时的内容，可切到“现在”；现状类改了的显示现在的内容和引用时的段落开头；删了的显示引用时的内容。原件已被清掉时只显示存下的那段。`Markdown`、`RichText`、`MemoryText` 多了 `holder` 属性，`refAction` 多了第三个参数。记忆列表、方案列表和详情、评审意见上，有引用改了或删了的条目带“引用已变”（`CiteMark`，数据来自新接口 `GET /api/cite-anchors/summary?holders=`，只数本人能读原件的空间，一次一条查询）。设置 → 检索与记忆 多了“引用”卡，选代码引用存原文还是记 Git 引用。从 `web/src/lib/cite-state.ts`、`web/src/lib/cite-marks.ts` 读起。
+
+## 2026-12-06：引用锚第 2 期，页面、记忆、画像跟着被引段落复查
+
+- **Wiki 过期看被引的那几行**：以前页面引用的原件整份哈希一变就过期，大文件、大文档随便改一处，引用它的页面全要巡检。现在有锚的引用只在被引段落改了（`changed`）或原件删了（`gone`）时才算，只挪了位置不算；没有锚的引用（整篇引用、旧页面）仍比哈希。巡检任务里每个过期页面下列出变了的引用：引用时的段落和现在这几行。`confirm_page` 和重写页面会对改过的段落重新建锚。判断写在 `wiki/store.ts` 的 `citeStale`，`listPages`、`pageContext`、`staleDetail` 和 `jobs.ts` 的 `stalePages` 共用。
+- **记忆复查**：复核过的有效记忆，引用的代码或文档段落后来改了或删了，由每小时的 memory-review 调度排进复核（`citedForReview`），24 小时最多 `memory.review.citedPerDay` 条（默认 20），挑中的 id 记在运行的 `input.cited`。复核员看到引用时和现在的内容，照旧 keep / rewrite / retract；keep 后重新建锚，rewrite 走 supersede。
+- **画像**：锚变成 `changed` / `gone` 的画像事实当场记 `stale_at`，`read_profile` 默认不给；同一条再交一次时清掉并重新建锚。
+- 设计和出入见 `docs/v2/cite-anchors.md` 第 11 节，测试 `test/cite-followups.test.ts`。
+
+## 2026-12-06：`omem doubao login` 改名 `omem doubao auth`
+
+这条命令经飞书机器人应用（默认主机器人，`--app` 换别的）拿本人的用户令牌，让豆包 OpenAPI 以本人身份跑，和豆包命令行自己的 `doubao login` 无关。旧名不保留。提示文字、文档和测试一起改了；`src/agents/doubao-cli.ts` 里的 `doubao login` 是豆包命令行自己的命令，没动。
+
+## 2026-12-06：引用锚，原件变了以后引用跟着走
+
+材料里的 `src:<id>#L起-L止` 以前只按写下时的行号存，原件前面加几行就指错地方，交办工作区索引一删评审意见的引用就打不开。现在页面、记忆、画像、方案各版、评审意见、整理结果保存时，宿主把每处带行号的引用记进 `cite_anchors`：段落开头和哈希、代码来自哪次提交；记录类（方案、评审意见、整理结果）还存引用时的原文（每处最多 8 KB），或在本人选了 `citations.codeSnapshot = "git"` 时记 `git:<提交>:<路径>` 并在仓库建 `refs/omem/cited/<提交>`（核对不上就退回存原文）。原件更新时只对有锚的原件重新定位，删除标 gone，重复合并时锚跟到留下的那份。材料正文不改：`read_page`、`read_design`、`read_findings`、`read_profile`、`recall` 和评审意见进提示词时把引用换成现在的行号，标“原件已改 / 原件已删”；`read_source` 的 `as_cited` 读引用时的内容；`GET /api/sources/:id?holder=` 返回 `cite`。聊天类原件不建锚。从 `src/sources/cite-anchors.ts` 读起，设计和本人的决定在 `docs/v2/cite-anchors.md`，回归在 `test/cite-anchors.test.ts`。
+
+## 2026-12-06：评审可以只放进本人沙箱；评审能写被 Git 忽略的文件；卡在工具调用上不算后端故障
+
+起因：评审阶段的后端没有完全访问，在自己的沙箱里跑 vitest 时写不了 `node_modules/.vite-temp`（只读文件系统），于是申请跳出沙箱。有的后端先把这类申请交给本机用户配置的 hook（桌面上的审批面板），omem 收不到，没人点就一直等，直到 600 秒空闲时限把它停掉，还把这个后端记成“刚出故障”，15 分钟内别的运行都绕开它。改了三处：
+
+- 沙箱按运行类型放行时，交办的评审项和评审负责人算 `review`（`runner.ts` 的 `sandboxKind`），`agents.ownSandbox.includeKinds` 里只放 `review` 就能让评审进沙箱、编码留在外面；配合 `agents.fullAccess = "sandboxed"`，评审在沙箱里用后端的完全访问，不再申请跳出沙箱。后端自己的 hook 不动。
+- 评审在沙箱里只读挂载工作树时，被 Git 忽略的目录挂成可写（`workspaces.ts` 的 `ignoredDirs` 用 `git ls-files --others --ignored --directory` 列出，链接进来的按它指向的目录；`own-sandbox.ts` 的 `ownMounts` 让它们越过“只读优先”，但不会是 HOME、数据目录、`/` 或隐藏目录）。没有这一条，HOME 没有写时复制层的机器上，链到主检出的 `node_modules` 在沙箱里仍然只读，vitest 一样写不了 `.vite-temp`。
+- 不能改工作区的运行经 ACP 申请改被 Git 忽略的文件时放行（`acp-permission.ts` 的 `ignoredByGit`：从最近的现有目录找仓库，跨过链接进来的目录，按第一个被忽略的目录算；被跟踪的文件即使匹配忽略规则也不算）。评审说明改成“被 Git 跟踪的不改，被忽略的可以写”（`review-chain.ts`）。
+- ACP 会话停在一个开始了、没结束的工具调用里超过空闲时限时，报错写出调用名（`acp.ts` 的 `inTool`），`noteBreakdown` 照样换后端，但不记“刚出故障”。回归在 `test/stall.test.ts`、`test/acp-permission.test.ts`、`test/own-run.test.ts`。
+
+## 2026-12-06：豆包权限缺哪几项、一次申请的链接
+
+- **命令行**：`checkDoubaoApp` 除了必需的三项（`missing`），还列出应用没开通的可选豆包权限（`optional`：读模型、项目、附件、会话列表等），有缺的就给 `applyLink`：开发者后台一次申请全部缺项（用户身份，`larkScopeLink(..., "user")`）。`omem doubao status` 和 `omem doubao login` 把它们打出来。
+- **设置页**：设置 → 飞书 → 机器人权限与事件，“成员连接飞书”一行缺权限时，显示接口早就返回的 `members.link`（“在开发者后台申请这些权限”）。豆包云端 AI 是成员可开的功能，它的权限在这一行里一起算。
+- **从哪读起**：`src/agents/doubao.ts` 的 `checkDoubaoApp`、`src/cli-main.ts` 的 `doubao status`、`web/src/views/settings/Lark.vue`；测试在 `test/doubao.test.ts` 的“reports which app has the doubao user scopes”。
+
 ## 2026-12-06：分支合进基线后，分支索引里的副本变成仓库文件的别名
 
 方案、记忆、评审意见可能引用分支索引（`br-…`）里的文件。以前分支合并后，刷新时这些文件和基线没有差别，副本被直接删掉，引用就成了“原件不存在”。现在分支的提交已在基线上时，刷新和删除索引都改由 `retireCopies` 把副本并进仓库同路径的文件（`mergeSources`）：指向它的行和标注移过去，旧 id 记成别名（`reason = 'branch-merged'`，`detail` 带副本读自的提交）。没合并的分支、交办工作区索引照旧直接删。从 `src/agents/worktree-index.ts` 的 `retireCopies`、`mergedRepo` 读起，设计在 `docs/v2/code-index.md` 第 5 节，回归在 `test/branch-review.test.ts`。
@@ -48,6 +82,47 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 
 设置与密钥 API 只给本人，密钥存 secrets；用量按 UTC 预留，本机次数和估算花费记录在 web_usage，运行记录增加 web 事件。先读 `src/web/service.ts`、`src/web/providers/`、`src/web/routes.ts`，接口与边界见 `docs/v2/web-research.md`。测试从 `test/web-providers.test.ts`、`test/web-search.test.ts` 读起。
 
+## 清理豆包选型计数临时测试（2026-12-06）
+
+- **测试清理**：删除 `test/tmp-eligibility-count.test.ts`，移除重复场景和调试输出。
+- **从哪读起**：`test/choose-ai.test.ts`；常设用例覆盖未授权豆包被跳过后，本机候选顺序与授权提示保持正确。
+
+## AI 组选型保留豆包授权提示（2026-12-05）
+
+- **资格检查**：组成员先经过统一资格判断，再过滤可用性；豆包未授权或关闭功能时，选型记录的 `excluded` 保留授权原因。旧候选列表的预过滤原因也写入同一记录。
+- **候选顺序**：可用后端沿用组内原有排序。
+- **从哪读起**：`src/agents/choose-ai.ts`；常设回归在 `test/choose-ai.test.ts`，覆盖写作组无令牌、功能关闭和旧候选预过滤。
+
+## 选型记录保留候选跳过的实际原因（2026-12-05）
+
+- **原因**：类别限制、豆包未授权和策略限制沿用资格判断的说明，只有工具约束失败时写“本次任务需要 omem 工具”。当前后端也用同一判断记录原因。
+- **预过滤**：没有豆包授权的候选在可用性过滤时留下授权原因，选型记录的 `left` 可以看到。
+- **从哪读起**：`src/agents/choose-ai.ts`；回归在 `test/choose-ai.test.ts`。
+
+## 豆包资格断言归入常设测试（2026-12-05）
+
+- **策略范围**：`replay-arm`、`eval-arm` 不带策略范围的断言归入 `test/policy-routing.test.ts`。
+- **类别资格**：默认类别拦下豆包、对话类别放行的断言归入 `test/doubao-auth.test.ts` 的类别用例。断言内容沿用原值，删除临时测试文件。
+
+## 豆包 OpenAPI 长运行恢复与产物元数据（2026-12-05）
+
+- **恢复**：回复流按最后 SSE ID 重连，最多五次，失败后每十五秒读取消息。无帧时先查会话状态，仍在生成则继续；后端档案的 `runTimeoutMs` 未设置时为两小时。
+- **冲突**：409 先核对清理账本里的上一轮回复和运行身份；本运行的旧回复先等待，十分钟后中断再发，其他运行的冲突作为可重试错误。
+- **产物**：正文保留链接，审计写入 `doubao.artifact` 元数据，运行详情 `cloudArtifacts` 按索引返回最多 200 条。界面展示另行实现。
+- **从哪读起**：`src/agents/doubao.ts`、`src/server/http.ts`；测试 `test/doubao.test.ts`。一期实现见 `docs/v2/doubao-cloud-backend.md` 第 8 节。
+
+## 豆包云端按人授权和按类别派活（2026-12-05）
+
+- **授权**：账号页新增豆包云端 AI，申请对应权限。运行使用记录里的用户身份；成员只用自己的连接，本人优先独立豆包令牌。访客和无授权者跳过豆包。清理账本保存用户，恢复删除也按创建者令牌执行。
+- **派活**：后端 `allowClasses` 校验已知类别，豆包默认对话、写作、Wiki 巡检、日常整理。自动候选、点名和后备共用硬约束；档案 `cloud: false` 排除云端。角色 AI 组按运行用户检查可用性，成员的云端授权不要求本机沙箱。策略接口带有效类别和默认标记。
+- **从哪读起**：`src/agents/doubao-auth.ts`、`backend-eligibility.ts`；路由在 `choose-ai.ts`、`runner.ts`、`sessions.ts`。
+
+## 豆包 OpenAPI 可选模型、项目和提示附件（2026-12-05）
+
+- **模型**：后端探测返回模型 ID、名称和各模型的思考强度，按令牌主人与应用缓存十分钟。新建与续接传指定模型，强度只传接口列出的值。
+- **会话**：标题截到 60 字，默认放进 omem 项目；`agents.doubao.project` 为空时不放项目。项目 ID 保存在本机文件。长提示上传 Markdown，消息仅留附件和一句阅读说明。
+- **从哪读起**：`src/agents/doubao.ts`、`src/agents/probe.ts`；回归在 `test/doubao.test.ts`。
+
 ## 2026-12-06：Pair 建议排队时同步看运行摘要
 
 - **状态回填**：看运行结束后本人选“照建议改”，建议登记 steering 时立即回填子运行摘要为 queued；确认送达再写 delivered 与送达时间。两个状态沿用同一摘要入口，等待下一次工具返回时摘要与表记录一致。
@@ -70,6 +145,23 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 - **接口与前台**：`/api/insights/pairing` 的 `looks` 只给本人，按时间、父轮、记录与用量索引在子进程聚合；缺报单列。前台只加最近一次有结论的看，没盯着计数时不查新表。设置、回答小字、看运行摘要和数据页需网页接字段。
 - **从哪里读**：起停在 `src/agents/pair-scout.ts`、`pair-watch.ts`；信号在 `live-progress.ts`、`pair-signals.ts`；AI 与账号在 `pair-watch-ai.ts`；记录在 `pair-looks.ts`，角色在 `roles/pair-watcher.md`。实际配置、命令、时序与界面字段见 `docs/v2/pairing.md`。
 
+## 2026-12-06：rowid 规则说明与直接改写实现一致
+
+- **改了什么**：规则表和报告统一写明“普通表补同名 identity 列；整数主键别名由翻译层改写”，和检查结构中的主键记录及翻译层的读别名改写一致。
+- **实测**：合并后的 5,442 个执行点中，PostgreSQL 16.16 预编译通过 4,265，含 899 条语义提醒；无方言候选排除专用操作后通过 3,245/3,267。JSONB 对照仍少通过 47 条，报告日期明确标注 UTC。
+- **从哪读起**：`src/core/sql-dialect/index.ts` 的 rowid 项、`docs/v2/sql-pg-report.md` 的规则表；检查由 `scripts/sql-pg-check.ts` 重新生成。
+
+## 2026-12-06：方言测试校验每条规则的目标 SQL
+
+- **改了什么**：42 条逐规则用例增加完整目标 SQL 的记号断言，仅忽略排版空白，保留字符串内容。索引提示的移除同时校验原提示与索引名已消失，注释仍须保留。
+- **真实数据库覆盖**：PostgreSQL 集成用例增加 unixepoch、date、json_insert、json_object、json_group_object，分别验证 PREPARE 成功及语义提醒分类。
+- **从哪读起**：`test/sql-dialect.test.ts` 的期望 SQL 表与逐规则循环；`test/sql-pg-check.test.ts` 的 additionalRules 样例。
+
+## 2026-12-05：数据库第 2 步第一轮，词法翻译和真实 PostgreSQL 检查
+
+- **结果**：PostgreSQL 16.16 对 5,429 个清单执行点检查，编译通过 4,255，其中 898 条有语义提醒；翻译拒绝 25、PG 报错 364，范围外和 SQLite 专用另计。无方言候选排除专用后通过 3,236/3,258。实测与原 77.4% 估计的口径对照见 `docs/v2/sql-pg-report.md`。
+- **做法**：`src/core/sql-dialect/` 提供词法、参数映射、规则和兼容函数；`scripts/sql-pg-schema.ts` 从全新迁移库的元数据导出检查结构；`scripts/sql-pg-check.ts` 批量 PREPARE，在临时实例中另做 JSONB 对照并保证清理。JSON 文本改成 jsonb 的对照少通过 47 条，正式结构先定类型边界。
+- **从哪读起**：方言层、两个检查脚本及 `test/sql-dialect.test.ts` / `test/sql-pg-check.test.ts`。服务仍走原 SQLite 路径，下一轮先做正式表结构、参数类型和差分回归。SQL 基线增长来自方言层自己的规则和关键词字面量。
 
 ## 2026-12-05：编码交办回到本人指定的 AI，不再一直沿用接手过的后端
 

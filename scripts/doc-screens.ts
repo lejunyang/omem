@@ -305,6 +305,19 @@ const mem = [
   { kind: "preference", subject: "评审", content: "评审退款相关改动时先看金额精度和尾差处理", sourceRefs: [], folder: "工作习惯" },
 ] as const;
 for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent", ...("asks" in m ? { asks: [...m.asks] } : {}) });
+// ---- citation anchors (docs/v2/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
+// and a review finding (a record) whose cited passage changed, for the drawer's status line and the lists' marks.
+{
+  const shareV1 = ["// 订单优惠按已发货行分摊", "export function share(lines, discount) {", "  const paid = lines.reduce((s, l) => s + l.paid, 0);", "  const parts = lines.map((l) => Math.floor((discount * l.paid) / paid));", "  const rest = discount - parts.reduce((s, p) => s + p, 0);", "  parts[parts.length - 1] += rest;", "  return parts;", "}", "", "export function cents(amount) {", "  if (Math.round(amount * 100) !== amount * 100) throw new Error(\"金额超过两位小数\");", "  return Math.round(amount * 100);", "}"];
+  const share = upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV1.join("\n") }).id;
+  remember(app, { spaceId: "shop", kind: "fact", subject: "尾差", content: `分摊尾差加在最后一行（src:${share}#L5-L6）`, sourceRefs: [`src:${share}#L5-L6`], folder: "退款改造/规则", createdBy: "agent" });
+  remember(app, { spaceId: "shop", kind: "fact", subject: "金额精度", content: `超过两位小数的金额直接报错（src:${share}#L10-L13）`, sourceRefs: [`src:${share}#L10-L13`], folder: "退款改造/规则", createdBy: "agent" });
+  const cr = createRun(app, { kind: "code", spaceId: "shop", title: "退款分摊的尾差处理", input: { task: "尾差归最后一行，补测试", repos: ["shop"] } });
+  recordReview(app, { codeRunId: cr.id, round: 1, check: "reviewer", tier: "standard", verdict: "changes_requested", summary: "尾差可能让最后一行变成负数。", findings: [{ severity: "major", file: "src/refund/share.js", line: 6, title: "优惠大于最后一行实付时尾差会让它变负", detail: `尾差整笔加在最后一行（[分摊](src:${share}#L4-L6)），最后一行实付很小时会出现负数。`, suggestion: "尾差超过最后一行实付时往前一行挪", evidence: [`src:${share}#L4-L6`], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.1-sol", effort: "low" } });
+  // Later: two header lines added above, and the rounding changed.
+  const shareV2 = ["// 示例商城 · 退款", "// 改动记录见 CHANGELOG", ...shareV1.slice(0, 3), "  const parts = lines.map((l) => Math.round((discount * l.paid) / paid));", ...shareV1.slice(4, 9), "export function cents(amount) {", "  return Math.round(Number(amount.toFixed(2)) * 100);", "}"];
+  upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV2.join("\n") });
+}
 const item = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款改造周四上线", detail: "部分发货只退已发货行，优惠按比例分摊；上线前回放上月数据", priority: 1, sourceRefs: [`src:${prd}#L1-L14`] }, "agent");
 const requirementPages = saveReqs(app, [
   { op: "add", key: "root", kind: "system", title: "示例商城" },

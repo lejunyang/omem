@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { ownRun, sandboxStatus } from "../src/agents/own-run.ts";
-import { shortPath } from "../src/agents/own-sandbox.ts";
+import { runAccess, shortPath } from "../src/agents/own-sandbox.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { prepareRun } from "../src/agents/runner.ts";
+import { prepareRun, sandboxKind } from "../src/agents/runner.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
@@ -184,6 +184,16 @@ it.skipIf(process.platform === "win32")("checks required state directories and o
   } finally {
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("judges a delegation's review checks and lead as reviews for the sandbox filter, and gives them full access inside", () => {
+  expect(sandboxKind({ scene: { kind: "code" } })).toBe("code");
+  expect(sandboxKind({ scene: { kind: "code" }, reviewCheck: true })).toBe("review");
+  expect(sandboxKind({ scene: { kind: "code" }, reviewLead: true })).toBe("review");
+  expect(sandboxKind({})).toBeUndefined();
+  // In the owner's sandbox a read-only review runs on the backend's full access (no approvals of its own to wait on), still not writable over ACP.
+  expect(runAccess("sandboxed", { owner: true, box: { readOnly: true }, allowWrites: false })).toMatchObject({ fullAccess: true, acpWritable: false });
+  expect(runAccess("sandboxed", { owner: true, allowWrites: false })).toMatchObject({ fullAccess: false });
 });
 
 it.skipIf(process.platform !== "linux")("只让选中的本人运行进沙箱，排除项优先", () => {

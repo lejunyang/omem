@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
+const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid" }];
+const examples: Record<string, string> = {
+  parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
+  "insert-replace": "insert or replace into things(id,label) values (?,?)", "on-conflict": "insert into things(id) values (?) on conflict(id) do nothing",
+  "conflict-qualify": "insert into things(id,count) values (?,1) on conflict(id) do update set count=count+1",
+  "is-value": "select label is not 'a' from things", "scalar-minmax": "select max(count,1) from things", char: "select char(10)",
+  "cross-join-on": "select * from things t cross join things b on t.id=b.id",
+  ifnull: "select ifnull(x,0) from things", instr: "select instr(label,'a') from things", "group-concat": "select group_concat(id) from things",
+  glob: "select * from things where label not glob 'a*'", nocase: "select label from things order by label collate nocase",
+  "indexed-by": "select * from things indexed by things_id", "is-parameter": "select * from things where label is not ?",
+  strftime: "select strftime('%s','now')", julianday: "select julianday('now')", unixepoch: "select unixepoch('now')",
+  datetime: "select datetime('now','-1 day')", date: "select date('now')", json_extract: "select json_extract(label,'$.a') from things",
+  json_each: "select value from json_each('[1,2]')", json_type: "select json_type(label,'$.a') from things",
+  json_valid: "select json_valid(label) from things", json_array_length: "select json_array_length(label) from things",
+  json_set: "select json_set(label,'$.a',1) from things", json_remove: "select json_remove(label,'$.a') from things",
+  json_patch: "select json_patch(label,'{}') from things", json_insert: "select json_insert(label,'$.a',1) from things",
+  json_object: "select json_object('a',1)", json_array: "select json_array(1,2)", json_group_array: "select json_group_array(id) from things",
+  json_group_object: "select json_group_object(id,label) from things", json: "select json(label) from things",
+  "json-arrow": "select label->>'a' from things", rowid: "select rowid from things", "limit-negative": "select * from things limit -1", "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
+  division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
+};
+const expectedSql: Record<string, string> = {
+  parameters: "select $1",
+  "insert-ignore": "insert into things(id) values ($1) on conflict do nothing",
+  "insert-replace": 'insert into things(id,label) values ($1,$2) on conflict ("id") do update set "label"=excluded."label","count"=default',
+  "on-conflict": "insert into things(id) values ($1) on conflict(id) do nothing",
+  "conflict-qualify": 'insert into things(id,count) values ($1,1) on conflict(id) do update set count=things."count"+1',
+  "is-value": "select label is distinct from 'a' from things",
+  "scalar-minmax": "select greatest(count,1) from things",
+  char: "select chr(10)",
+  "cross-join-on": "select * from things t join things b on t.id=b.id",
+  ifnull: "select coalesce(x,0) from things",
+  instr: "select omem_compat.instr(label,'a') from things",
+  "group-concat": "select string_agg((id)::text,',') from things",
+  glob: "select * from things where not omem_compat.glob('a*',label)",
+  nocase: 'select label from things order by lower(label collate "C")',
+  "indexed-by": "select * from things",
+  "is-parameter": "select * from things where label is distinct from $1",
+  strftime: "select floor(extract(epoch from current_timestamp))::bigint::text",
+  julianday: "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5)",
+  unixepoch: "select floor(extract(epoch from current_timestamp))::bigint",
+  datetime: "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
+  date: "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD')",
+  json_extract: "select omem_compat.json_extract(label,'$.a') from things",
+  json_each: "select value from omem_compat.json_each('[1,2]')",
+  json_type: "select omem_compat.json_type(label,'$.a') from things",
+  json_valid: "select omem_compat.json_valid(label) from things",
+  json_array_length: "select omem_compat.json_array_length(label) from things",
+  json_set: "select (jsonb_set((label)::jsonb,array['a']::text[],to_jsonb(1),true))::text from things",
+  json_remove: "select (((label)::jsonb #- array['a']::text[]))::text from things",
+  json_patch: "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text from things",
+  json_insert: "select (omem_compat.json_insert((label)::jsonb,array['a']::text[],to_jsonb(1)))::text from things",
+  json_object: "select jsonb_build_object('a',1)::text",
+  json_array: "select jsonb_build_array(1,2)::text",
+  json_group_array: "select jsonb_agg(id)::text from things",
+  json_group_object: "select jsonb_object_agg(id,label)::text from things",
+  json: "select (label)::jsonb from things",
+  "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') from things",
+  rowid: "select rowid from things",
+  "limit-negative": "select * from things limit all",
+  "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
+  division: "select id / 2 from things",
+  concat: "select id || label from things",
+  "coalesce-types": "select coalesce(id,'') from things",
+};
+// Ignore formatting whitespace while keeping literal contents and every SQL token.
+const sqlTokens = (sql: string) => tokenize(sql).tokens.filter(t => t.kind !== "space").map(t => t.text);
+describe("词法 SQL 方言", () => {
+  for (const rule of RULES) {
+    it(`${rule.name}：识别代码，保护字符串和注释`, () => {
+      const sql = examples[rule.name]; expect(sql).toBeTruthy();
+      const result = translate(sql, "postgres", { tables });
+      expect(result.rules).toContain(rule.name); expect(result.unsupported).toEqual([]);
+      expect(expectedSql[rule.name]).toBeTruthy();
+      expect(sqlTokens(result.sql)).toEqual(sqlTokens(expectedSql[rule.name]));
+      if (rule.name === "indexed-by") {
+        expect(result.sql).not.toMatch(/\bindexed\s+by\b/i);
+        expect(result.sql).not.toContain("things_id");
+      }
+      const literal = `'${sql.replaceAll("'", "''")}'`;
+      const opaque = `select ${literal} as label -- ${sql}\n/* ${sql} */`;
+      const untouched = translate(opaque, "postgres", { tables });
+      expect(untouched.sql).toBe(opaque); expect(untouched.rules).toEqual([]);
+      if (rule.semantic) expect(result.warnings.some(w => w.rule === rule.name)).toBe(true);
+    });
+  }
+  it("连续位置、编号位置与三种命名参数沿 SQLite 槽位重排", () => {
+    const result = translate("select ?2, ?1, ?, :name, @name, $name, :name, ?2, ?", "postgres");
+    expect(result.sql).toBe("select $1, $2, $3, $4, $5, $6, $4, $1, $7");
+    expect(result.parameters).toEqual([
+      { postgres: 1, sqlite: 2 }, { postgres: 2, sqlite: 1 }, { postgres: 3, sqlite: 3 },
+      { postgres: 4, sqlite: 4, name: ":name" }, { postgres: 5, sqlite: 5, name: "@name" },
+      { postgres: 6, sqlite: 6, name: "$name" }, { postgres: 7, sqlite: 7 },
+    ]);
+  });
+  it("字面量、引号标识符和注释均不作参数或规则匹配", () => {
+    const sql = `select '? -- $.a.b', "json_extract", \`rowid\`, [glob], ? /* ?1 */ -- :name\n`;
+    expect(translate(sql, "postgres").sql).toBe(sql.replace(", ? /*", ", $1 /*"));
+    expect(tokenize("select 1.2e-3, 'it''s', ?1").tokens.map(t => t.text).join("")).toBe("select 1.2e-3, 'it''s', ?1");
+  });
+  it("嵌套表达式和规则之间的注释保留", () => {
+    const result = translate("select ifnull /* name */ (json_extract(x, /* path */ '$.a'), 'json_set?') from things indexed /* hint */ by idx", "postgres");
+    expect(result.sql).toContain("coalesce("); expect(result.sql).toContain("omem_compat.json_extract");
+    for (const comment of ["/* name */", "/* path */", "/* hint */"]) expect(result.sql).toContain(comment);
+    expect(result.sql).toContain("'json_set?'");
+    expect(result.sql).not.toMatch(/\bindexed\s*(?:\/\*[\s\S]*?\*\/\s*)?by\b/i);
+    expect(result.sql).not.toMatch(/\bidx\b/);
+  });
+  it("IS 参数比较使用 NULL 安全等价操作", () => {
+    expect(translate("select a is ?, b is not :v, c is null", "postgres").sql).toBe("select a is not distinct from $1, b is distinct from  $2, c is null");
+  });
+  it("REPLACE 的省略列重置默认值；键不确定时返回原因", () => {
+    expect(translate(examples["insert-replace"], "postgres", { tables }).sql).toContain('"count"=default');
+    expect(translate(examples["insert-replace"], "postgres").unsupported[0].code).toBe("replace-key");
+    expect(translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], uniqueKeys: [["label"]] }] }).unsupported[0].code).toBe("replace-key");
+  });
+  it("REPLACE 拒绝条件与表达式唯一键，避免只处理主键冲突", () => {
+    for (const index of [{ unique: 1, partial: 1, columns: [{ name: "label" }] }, { unique: 1, partial: 0, columns: [{ name: null }] }]) {
+      expect(translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], indexes: [index] }] }).unsupported[0].code).toBe("replace-key");
+    }
+  });
+  it.each([
+    ["select json_set(x, ?, 1)", "json-path"], ["select json_set(x, '$[#]', 1)", "json-path"],
+    ["select strftime('%Q','now')", "time-format"], ["select datetime('now', ?)", "time-modifier"],
+    ["insert into things values (?) on conflict do update set label=excluded.label", "conflict-target"],
+    ["select json_extract(x,'$.a','$.b')", "function-arity"], ["select ?0", "parameter-index"], ["insert or replace", "insert-shape"],
+    ["select 'unfinished", "unterminated-quote"], ["select 1 /* unfinished", "unterminated-comment"],
+  ])("无法翻译时保留结构化原因：%s", (sql, code) => expect(translate(sql, "postgres").unsupported.some(e => e.code === code)).toBe(true));
+  it("整数主键的 rowid 读别名按表元数据改写", () => {
+    expect(translate("select t.rowid from things t", "postgres", { tables: [{ ...tables[0], rowid: "id" }] }).sql).toBe('select t."id" from things t');
+  });
+  it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
+});

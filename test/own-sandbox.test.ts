@@ -24,6 +24,17 @@ it.skipIf(process.platform === "win32")("mounts only the assigned workspace, pri
   expect(ownMounts(box, cwd, undefined, "/data/inbox/other").rw).not.toContain("/data/inbox/other");
 });
 
+it.skipIf(process.platform === "win32")("makes what Git ignores writable inside a read-only worktree, never HOME, the data folder or a hidden one", () => {
+  const box = { data: "/data", home: "/home/me", state: [], writable: [], hidden: ["/home/me/private"], runtime: [], secretEnv: [], readOnly: true, snapshot: "/data/runs/r/snap" };
+  const ignored = ["/data/workspaces/shop/1/dist", "/home/me/src/shop/node_modules", "/home/me/private/cache", "/home", "/data", "/"];
+  const plan = ownMounts(box, "/data/runs/r/snap", { ro: ["/data/workspaces/shop/1"], rw: [], ignored });
+  expect(plan.ro).toContain("/data/workspaces/shop/1");
+  expect(plan.rw).toEqual(expect.arrayContaining(["/data/workspaces/shop/1/dist", "/home/me/src/shop/node_modules"]));
+  for (const p of ["/home/me/private/cache", "/home", "/data", "/"]) expect(plan.rw).not.toContain(p);
+  // A folder the run asks to write inside the read-only tree is still refused.
+  expect(ownMounts({ ...box, writable: ["/data/workspaces/shop/1/src"] }, "/data/runs/r/snap", { ro: ["/data/workspaces/shop/1"], rw: [] }).rw).not.toContain("/data/workspaces/shop/1/src");
+});
+
 it("reserves the temporary root and keeps its explicit child mounts", () => {
   const box = { data: "/data", home: "/home/me", state: [], writable: ["/tmp/cache"], hidden: [], runtime: [], secretEnv: [], readOnly: true };
   const plan = ownMounts(box, "/tmp", { ro: ["/tmp", "/tmp/input"], rw: ["/tmp"] });

@@ -29,14 +29,14 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
   });
 }
 
-function available(app: App, p: AgentProfile) {
-  return backendAvailable(p, app.home) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
+function available(app: App, p: AgentProfile, userId?: string) {
+  return backendAvailable(p, app.home, app, userId) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
 }
 
 export function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder, ownOnly = false) {
   return order.flatMap(item => {
     const plan = memberAccountPlan(app, userId, item.profile, ownOnly, false, item.use);
-    return plan.kind === "ready" && available(app, plan.profile) ? [plan.profile] : [];
+    return plan.kind === "ready" && available(app, plan.profile, userId) ? [plan.profile] : [];
   });
 }
 
@@ -126,7 +126,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     const skipped: string[] = [];
     for (const item of o.order) {
       const p = item.profile;
-      if (!backendAvailable(p, app.home)) { skipped.push(p.id + " 后端不可用"); continue; }
+      if (!backendAvailable(p, app.home, app, userId)) { skipped.push(p.id + " 后端不可用"); continue; }
       const plan = memberAccountPlan(app, userId, p, o.ownOnly, false, item.use);
       if (plan.kind === "login") {
         if (disabledReason(app, p) || limitOf(app, p) <= 0) { skipped.push(p.id + " 已停用"); continue; }
@@ -137,7 +137,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
         continue;
       }
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
-      if (!available(app, plan.profile)) { skipped.push(p.id + " 当前无可用额度或空位"); continue; }
+      if (!available(app, plan.profile, userId)) { skipped.push(p.id + " 当前无可用额度或空位"); continue; }
       event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
     }
@@ -145,10 +145,10 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     // on the member's own login where he has one, else borrowing the owner's under the usual quota checks.
     const tried = new Set(o.order.map(item => item.profile.id + "|" + (item.profile.model ?? "")));
     for (const p of [raw, ...(o.alternatives ?? [])]) {
-      if (tried.has(p.id + "|" + (p.model ?? "")) || !backendAvailable(p, app.home)) continue;
+      if (tried.has(p.id + "|" + (p.model ?? "")) || !backendAvailable(p, app.home, app, userId)) continue;
       tried.add(p.id + "|" + (p.model ?? ""));
       const plan = memberAccountPlan(app, userId, p, o.ownOnly, false);
-      if (plan.kind !== "ready" || !available(app, plan.profile)) continue;
+      if (plan.kind !== "ready" || !available(app, plan.profile, userId)) continue;
       event([...skipped, "成员 AI 顺序里的都用不了，改用 " + (p.name ?? p.id), plan.reason].filter(Boolean).join("；"),
         { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
@@ -200,9 +200,9 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if ((!o.pinned || meanwhile && plan.kind === "login") && (o.ownOnly || plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {
-      if (!backendAvailable(fallback, app.home)) continue;
+      if (!backendAvailable(fallback, app.home, app, userId)) continue;
       const next = memberAccountPlan(app, userId, fallback, o.ownOnly);
-      if (next.kind === "ready" && available(app, next.profile)) {
+      if (next.kind === "ready" && available(app, next.profile, userId)) {
         event(plan.reason + "，尝试 " + fallback.id, { account: { profile: raw.id, reason: plan.reason } });
         return next.profile;
       }
@@ -217,16 +217,16 @@ function quietMemberAccount(app: App, raw: AgentProfile, o: Options): AgentProfi
   const { userId, runId } = o;
   const seen = new Set<string>();
   const list = [...(o.order ?? []).map(i => ({ p: i.profile, use: i.use as MemberAccountUse | undefined })), ...[raw, ...(o.alternatives ?? [])].map(p => ({ p, use: undefined }))]
-    .filter(({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k) || !backendAvailable(p, app.home)) return false; seen.add(k); return true; });
+    .filter(({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k) || !backendAvailable(p, app.home, app, userId)) return false; seen.add(k); return true; });
   const say = (text: string, p: AgentProfile) => { if (runId) addRunEvent(app, runId, "status", { text, account: { ...selectedMemberAccount(p), profile: p.id } }); };
   for (const { p } of list) {
     const plan = memberAccountPlan(app, userId, p, true, false);
-    if (plan.kind === "ready" && available(app, plan.profile)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
+    if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
   }
   const skipped: string[] = [];
   if (!o.ownOnly) for (const { p, use } of list) {
     const plan = memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
-    if (plan.kind === "ready" && available(app, plan.profile)) { say(`成员没有能用的自己的登录，${plan.reason}`, plan.profile); return plan.profile; }
+    if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`成员没有能用的自己的登录，${plan.reason}`, plan.profile); return plan.profile; }
     skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
   }
   const reason = `成员自己的登录和${o.ownOnly ? "" : "借用的登录都"}用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}`;

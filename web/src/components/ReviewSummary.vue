@@ -9,10 +9,12 @@ import UiCheckbox from "./UiCheckbox.vue";
 import ReviewSync from "./ReviewSync.vue";
 import { relTime, toast } from "../store";
 import { refAction } from "../lib/refs";
+import { useCiteMarks } from "../lib/cite-marks";
+import CiteMark from "./CiteMark.vue";
 import { findingMarkdown } from "../lib/findingText";
 import { clearFixDraft, clearQuotes, draftReview, fixDraft, quotesOf, quotesText } from "../lib/quotes";
 import NextRoundReview from "./NextRoundReview.vue";
-import { decisionOf, externalBadge, externalOf, findingWhere, fixLabel, pointCount, RESOLUTION, reviewAi, settled, severityCounts, SEV, suggestionOf, type Decision, type External, type Finding, type FixInfo, type LatestState, type Resolution, type Review, type Reviews } from "../lib/reviews";
+import { decisionOf, externalBadge, externalOf, findingHolder, findingWhere, fixLabel, pointCount, RESOLUTION, reviewAi, settled, severityCounts, SEV, suggestionOf, type Decision, type External, type Finding, type FixInfo, type LatestState, type Resolution, type Review, type Reviews } from "../lib/reviews";
 
 /**
  * The run page's “概览” for a coding delegation or branch review: the verdict and review-lead's
@@ -172,6 +174,8 @@ const filter = ref<"open" | "all">("open");
 const openCount = computed(() => allFindings.value.filter((f) => !quiet(f)).length);
 const quietCount = computed(() => allFindings.value.length - openCount.value);
 const filterOptions = computed(() => [{ value: "open" as const, label: `待处理 ${openCount.value}` }, { value: "all" as const, label: `全部 ${allFindings.value.length}` }]);
+/** Findings whose cited originals changed or are gone get a mark (docs/v2/cite-anchors.md §5); opening it shows the finding's citations. */
+const citeMarks = useCiteMarks(() => allFindings.value.map(findingHolder));
 const shown = computed(() => (filter.value === "all" ? allFindings.value : allFindings.value.filter((f) => !quiet(f))));
 const open = ref(new Set<number>());
 const toggle = (id: number) => { const n = new Set(open.value); n.has(id) ? n.delete(id) : n.add(id); open.value = n; };
@@ -400,6 +404,7 @@ async function answer(choice: number | null) {
           <span v-if="STATE[f.state]" class="badge" :class="{ warn: f.state === 'accepted' }">{{ STATE[f.state] }}</span>
           <span v-if="f.task_seq" class="badge mono" :title="`修改项 T${f.task_seq}，在“修改项”里处理`">T{{ f.task_seq }}</span>
           <span v-if="f.owner_suggestion" class="badge accent" title="建议按你改写的执行">建议已改</span>
+          <CiteMark :counts="findingHolder(f) ? citeMarks[findingHolder(f)!] : null" @open="open.has(f.id) || toggle(f.id)" />
           <a v-if="fixOf(f)" href="#" class="badge ok" :title="`交给了「${fixOf(f)!.title}」`" @click.prevent="openWork(fixOf(f)!.rootId)">{{ fixLabel(fixOf(f)!) }}</a>
           <a v-if="f.resolution && f.checked_run" href="#" class="badge" :class="RESOLUTION[f.resolution].cls" :title="f.resolution_note ?? '打开那次复审'" @click.prevent="emit('open', f.checked_run!)">{{ RESOLUTION[f.resolution].text }}</a>
           <component :is="externalBadge(externalOf(f)!).href ? 'a' : 'span'" v-if="externalOf(f)" :href="externalBadge(externalOf(f)!).href ?? undefined" target="_blank" rel="noopener" class="badge" :class="externalBadge(externalOf(f)!).cls" :title="externalBadge(externalOf(f)!).title">{{ externalBadge(externalOf(f)!).text }}</component>
@@ -415,9 +420,9 @@ async function answer(choice: number | null) {
           <span v-if="f.triage_note || f.merged_into || intoTask(f)" class="muted">负责人：{{ f.merged_into ? `合并到 #${f.merged_into}` : intoTask(f) ? `并到 T${f.task_seq}` : "" }}{{ (f.merged_into || intoTask(f)) && f.triage_note ? "；" : "" }}{{ f.triage_note }}</span>
         </div>
         <div v-if="open.has(f.id)" class="more small">
-          <Markdown v-if="f.detail" class="fd" :source="findingMarkdown(f.detail)" :run-id="runOf(f)" breaks />
-          <p v-if="extraEvidence(f).length" class="muted">{{ f.detail ? "其他依据" : "依据" }}：<template v-for="(e, i) in extraEvidence(f)" :key="i"><a v-if="refAction(e, runOf(f))" href="#" class="mono" @click.prevent="refAction(e, runOf(f))!()">{{ e }}</a><span v-else class="mono">{{ e }}</span>{{ i < extraEvidence(f).length - 1 ? "、" : "" }}</template></p>
-          <details v-if="originalOf(f)" class="orig"><summary class="muted">评审原来的描述</summary><p class="muted"><strong>{{ originalOf(f)!.title }}</strong></p><Markdown class="fd muted" :source="findingMarkdown(originalOf(f)!.detail)" :run-id="runOf(f)" breaks /></details>
+          <Markdown v-if="f.detail" class="fd" :source="findingMarkdown(f.detail)" :run-id="runOf(f)" :holder="findingHolder(f)" breaks />
+          <p v-if="extraEvidence(f).length" class="muted">{{ f.detail ? "其他依据" : "依据" }}：<template v-for="(e, i) in extraEvidence(f)" :key="i"><a v-if="refAction(e, runOf(f))" href="#" class="mono" @click.prevent="refAction(e, runOf(f), findingHolder(f))!()">{{ e }}</a><span v-else class="mono">{{ e }}</span>{{ i < extraEvidence(f).length - 1 ? "、" : "" }}</template></p>
+          <details v-if="originalOf(f)" class="orig"><summary class="muted">评审原来的描述</summary><p class="muted"><strong>{{ originalOf(f)!.title }}</strong></p><Markdown class="fd muted" :source="findingMarkdown(originalOf(f)!.detail)" :run-id="runOf(f)" :holder="findingHolder(f)" breaks /></details>
           <div v-if="editingSug === f.id" class="sug-edit">
             <textarea v-model="sugText" class="textarea" rows="4" :aria-label="`改写 #${f.id} 的建议`" placeholder="写清楚要怎么改；下一轮按这段改，不再看评审的原建议" @keydown.esc.stop="editingSug = null" />
             <div class="row wrap">
@@ -428,8 +433,8 @@ async function answer(choice: number | null) {
             </div>
           </div>
           <template v-else>
-            <div v-if="suggestionOf(f)" class="sug"><strong>建议{{ f.owner_suggestion ? "（你改过）" : "" }}：</strong><Markdown class="fd" :source="findingMarkdown(suggestionOf(f))" :run-id="runOf(f)" breaks /></div>
-            <details v-if="f.owner_suggestion && f.suggestion" class="orig"><summary class="muted">评审的原建议</summary><Markdown class="fd muted" :source="findingMarkdown(f.suggestion)" :run-id="runOf(f)" breaks /></details>
+            <div v-if="suggestionOf(f)" class="sug"><strong>建议{{ f.owner_suggestion ? "（你改过）" : "" }}：</strong><Markdown class="fd" :source="findingMarkdown(suggestionOf(f))" :run-id="runOf(f)" :holder="findingHolder(f)" breaks /></div>
+            <details v-if="f.owner_suggestion && f.suggestion" class="orig"><summary class="muted">评审的原建议</summary><Markdown class="fd muted" :source="findingMarkdown(f.suggestion)" :run-id="runOf(f)" :holder="findingHolder(f)" breaks /></details>
           </template>
           <div class="row wrap">
             <button v-if="deciding && editingSug !== f.id" class="btn ghost sm" @click="editSug(f)">{{ suggestionOf(f) ? "改建议" : "写建议" }}</button>
