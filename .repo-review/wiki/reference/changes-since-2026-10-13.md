@@ -11,6 +11,7 @@ updated: 2026-12-05
 
 `run-git-http.ts` 流式转发 smart HTTP 与 gzip 请求。`cloud-tools.ts` 的运行票新增 Git 读写范围，Basic 与 Bearer 只绑定一个活跃运行，核对当前用户和空间；运行结束撤销票、清理交换仓库，启动清理一天前的残留。HTTP 路由在 `src/auth/routes.ts` 登记为独立凭据校验，真实往返见 `test/run-git-http.test.ts`。
 
+`src/remote-commands.ts` 给完整和轻量 CLI 提供共用的 `omem git-credential`，只从 `OMEM_RUN_TICKET` 读取票，不保存票。用法同步到工具说明 `skills/omem/references/code.md`、文档站 CLI 页和外部访问说明；往返测试直接使用轻量 CLI 的助手。
 
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
 

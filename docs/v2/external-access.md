@@ -164,6 +164,6 @@ location / {
 
 在运行页查看工具名、参数和结果状态，对应事件带 `via: cloud-http`，失败时记录截断、脱敏的错误原因。调用名单外的工具会收到本轮工具名和用途；无头 GET 的名单外工具错误和工具返回的参数错误都保留 `next`。凭据签发和作废进审计记录。单个工具结果超过 32 KB 时只保留开头并提示缩小范围。次数用完或授权结束时应停止请求。
 
-按运行的 Git 交换端点是 `<webUrl>/api/runs/<运行id>/git`。`agents.cloudTools.git` 默认关闭；打开后由后端显式开放本次交办工作区，并给运行票指定 `git: read` 或 `write`。Basic 的用户名随意、密码是运行票，也接受 Bearer。没有凭据时返回 401 的 Basic challenge；运行结束后票和交换仓库一起清理。只读票能 clone / fetch，写票只能推交办分支；origin 的确认推送仍由宿主执行。`gitMaxInputMB` 默认 50 MB，修改它时需同步反向代理的请求体上限。详细边界见 [豆包云端后端](doubao-cloud-backend.md#51-代码怎么进沙箱怎么回来)。
+按运行的 Git 交换端点是 `<webUrl>/api/runs/<运行id>/git`。`agents.cloudTools.git` 默认关闭；打开后由后端显式开放本次交办工作区，并给运行票指定 `git: read` 或 `write`。Basic 的用户名随意、密码是运行票，也接受 Bearer。没有凭据时返回 401 的 Basic challenge；运行结束后票和交换仓库一起清理。只读票能 clone / fetch，写票只能推交办分支；origin 的确认推送仍由宿主执行。`gitMaxInputMB` 默认 50 MB，修改它时需同步反向代理的请求体上限。凭据助手用法为 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，票放在 `OMEM_RUN_TICKET`。轻量客户端也支持这个助手。详细边界见 [豆包云端后端](doubao-cloud-backend.md#51-代码怎么进沙箱怎么回来)。
 
 本人可用 `GET /api/cloud-tools` 看地址、各后端最近的探测时间和结论、当前有效凭据数，以及最近 50 个使用记录中的次数和错误。设置页的探测操作调用 `POST /api/cloud-tools/probe`，请求体为 `{"backend":"档案 ID"}`。全部作废用 `POST /api/cloud-tools/revoke`，返回本次撤销的数量。要阻止后续运行签发新凭据，同时关闭总开关。
