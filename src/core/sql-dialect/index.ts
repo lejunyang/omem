@@ -1,7 +1,7 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
 export { tokenize } from "./lexer.ts";
 export type Dialect = "postgres" | "mysql";
-export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string }
+export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; indexes?: Array<{ unique: number; partial: number; columns: Array<{ name: string | null }> }> }
 export interface TranslationContext { tables?: TableShape[] }
 export interface Parameter { postgres: number; sqlite: number; name?: string }
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
@@ -283,7 +283,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       const keys = table ? [table.primaryKey, ...table.uniqueKeys].filter(k => k.length) : [];
       const unique = keys.filter((k, n) => keys.findIndex(x => x.join(",") === k.join(",")) === n);
       const colEnd = parts[i + 5]?.text === "(" ? closing(parts, i + 5) : -1;
-      if (!table || unique.length !== 1 || colEnd < 0) fail("replace-key", "REPLACE 需要显式列清单和唯一确定的主键/唯一键");
+      if (!table || unique.length !== 1 || colEnd < 0 || table.indexes?.some(index => index.unique && (index.partial || index.columns.some(c => c.name === null)))) fail("replace-key", "REPLACE 需要显式列清单和唯一确定的主键/唯一键");
       else {
         const columns = splitArgs(parts.slice(i + 6, colEnd)).map(a => identifier(a[0]));
         const key = unique[0]; const updates = table.columns.filter(c => !key.includes(c) && c !== "rowid").map(c => `${nameSql(c)}=${columns.includes(c) ? `excluded.${nameSql(c)}` : "default"}`);
