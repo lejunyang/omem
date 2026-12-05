@@ -13,6 +13,7 @@ export const SQLITE_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> =
   // SQLite catalogues, driver extensions and remaining documented dialect constructs.
   { name: "other-sqlite", pattern: /\bsqlite_\w+\b|\b(?:dbstat|autoincrement|strict)\b|\binsert\s+or\s+(?:abort|fail|rollback)\b|\b(?:replace\s+into|detach|reindex)\b|\bis\s+(?:\$\{…\}|\?|[:@$]\w+)|\b(?:changes|last_insert_rowid|load_extension|unicode|char|hex|unhex|randomblob|zeroblob|likelihood|likely|unlikely)\s*\(|->>?/ },
 ];
+const SQLITE_FUNCTION_CALL = new RegExp(`(?<![\\w.])(?:${SQLITE_PATTERNS.filter(p => p.pattern.source.endsWith("\\s*\\(")).map(p => p.name).join("|")}|jsonb?_\\w+)\\s*\\(`);
 
 export type SqlKind = "select" | "insert" | "update" | "delete" | "ddl" | "pragma" | "other";
 export interface Location { file: string; line: number; function?: string; embedded?: boolean }
@@ -27,12 +28,21 @@ export interface SqlEntry extends Location {
   fragments: string[];
   unresolved: boolean;
 }
+export interface SqlLiteral extends Location {
+  column: number;
+  sql: string;
+  static: boolean;
+  kind: SqlKind;
+  sqlite: string[];
+}
 export interface Inventory {
-  version: 1;
+  version: 2;
   filesScanned: number;
   sqlExports: string[];
   functions: { sync: number; async: number };
   statements: SqlEntry[];
+  /** SQL-looking literals, counted once at their own source position. */
+  literals: SqlLiteral[];
   connections: Location[];
 }
 const HOLE = "${…}";
@@ -64,6 +74,15 @@ function kindOf(sql: string): SqlKind {
     }
   }
   return "other";
+}
+function looksLikeSql(sql: string): boolean {
+  const text = normalizeSql(sql);
+  return /^(?:select|insert|update|delete|with|create|alter|drop|pragma|attach|detach|reindex|savepoint|release)\s+[\w?"'`${]/.test(text)
+    || /^(?:vacuum|begin|commit|rollback)(?:$|\s+[\w?"'`${])/.test(text)
+    || /^(?:where|and|or|from|join|left join|inner join|order by|group by|having|limit|offset|set|values)\s+/.test(text)
+    || SQLITE_FUNCTION_CALL.test(text)
+    || /\bon\s+conflict\b|\bindexed\s+by\b|\bcollate\s+nocase\b|^returning\s+\w|\b[\w.]+\s+(?:match|glob)\s+[\w?(]|\b[\w.]+\s*->>?|\bis\s+(?:\?|\$\{…\})/.test(text)
+    || (/\browid\b/.test(text) && /[,.(=<>]/.test(text));
 }
 function sourceFiles(root: string): string[] {
   const files: string[] = [];
@@ -102,17 +121,28 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       if (declaration.parameters.some(p => ts.isIdentifier(p.name) && p.name.text === "sql")) sqlExports.push(declaration.name!.text);
     }
   }
-  const result: Inventory = { version: 1, filesScanned: files.length, sqlExports, functions: { sync: 0, async: 0 }, statements: [], connections: [] };
+  const result: Inventory = { version: 2, filesScanned: files.length, sqlExports, functions: { sync: 0, async: 0 }, statements: [], literals: [], connections: [] };
   const symbolOf = (node: ts.Node) => {
     const symbol = checker.getSymbolAtLocation(node);
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
   // Follow SQL parameters through local wrappers and typed worker jobs without executing code.
   const wrappers = new Map<ts.Symbol, number>();
+  const wrapperDeclarations = new Map<ts.SignatureDeclaration | ts.JSDocSignature, number>();
   const jobs = new Map<ts.ObjectLiteralExpression, ts.Expression>();
   const calls: ts.CallExpression[] = [];
   const imports: ts.ImportSpecifier[] = [];
   function registerParameter(value: ts.Expression) {
+    if (ts.isTemplateExpression(value)) {
+      for (const span of value.templateSpans) registerParameter(span.expression);
+      return;
+    }
+    if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      registerParameter(value.left); registerParameter(value.right); return;
+    }
+    if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isNonNullExpression(value) || ts.isSatisfiesExpression(value)) {
+      registerParameter(value.expression); return;
+    }
     if (!ts.isIdentifier(value)) return;
     const symbol = ts.isShorthandPropertyAssignment(value.parent) ? checker.getShorthandAssignmentValueSymbol(value.parent) : symbolOf(value);
     const parameter = symbol?.valueDeclaration;
@@ -120,8 +150,14 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     const fn = parameter.parent;
     const owner = ts.isFunctionDeclaration(fn) ? fn.name : (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isVariableDeclaration(fn.parent) ? fn.parent.name : undefined;
     const callable = owner ? symbolOf(owner) : undefined;
-    if (callable) wrappers.set(callable, fn.parameters.indexOf(parameter));
+    if (callable) {
+      wrappers.set(callable, fn.parameters.indexOf(parameter));
+      wrapperDeclarations.set(fn, fn.parameters.indexOf(parameter));
+    }
   }
+  // Returned/destructured functions keep their original call-signature declaration.
+  const parameterIndex = (call: ts.CallExpression, symbol: ts.Symbol | undefined) => wrappers.get(symbol!)
+    ?? wrapperDeclarations.get(checker.getResolvedSignature(call)?.declaration!);
   for (const file of files) {
     const source = program.getSourceFile(file)!;
     const index = (node: ts.Node) => {
@@ -153,7 +189,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     for (const call of calls) {
       const name = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
       if (!ts.isIdentifier(name) || !names.has(name.text)) continue;
-      const index = wrappers.get(symbolOf(name)!);
+      const index = parameterIndex(call, symbolOf(name));
       if (index !== undefined && call.arguments[index]) registerParameter(call.arguments[index]);
     }
   }
@@ -259,7 +295,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
         const symbol = !embedded && ts.isIdentifier(name) && helperNames.has(name.text) ? symbolOf(name) : undefined;
         const declaration = symbol?.valueDeclaration;
-        const sqlIndex = symbol ? wrappers.get(symbol) : undefined;
+        const sqlIndex = symbol ? parameterIndex(node, symbol) : undefined;
         if (sqlIndex !== undefined && node.arguments[sqlIndex]) add(node.arguments[sqlIndex], declaration?.getSourceFile().fileName === database?.fileName ? "helper" : "forwarded", node);
         if (ts.isPropertyAccessExpression(callee) && ["prepare", "exec"].includes(callee.name.text) && node.arguments[0]) {
           const receiver = callee.expression;
@@ -269,11 +305,16 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         }
       }
       if (ts.isObjectLiteralExpression(node) && jobs.has(node)) add(jobs.get(node)!, "job", node);
-      // Embedded JS sent to workers/SSH: parse literals containing the SQLite import as code.
-      if (!embedded && (literal(node) || ts.isTemplateExpression(node)) && /(?:from\s*|(?:require|getBuiltinModule)\s*\()\s*['"]node:sqlite['"]/.test(node.getText(source))) {
+      // Embedded JS is code, not one large SQL literal; scan its literals separately.
+      const embeddedScript = !embedded && (literal(node) || ts.isTemplateExpression(node)) && /(?:from\s*|(?:require|getBuiltinModule)\s*\()\s*['"]node:sqlite['"]/.test(node.getText(source));
+      if (embeddedScript && (literal(node) || ts.isTemplateExpression(node))) {
         const raw = (part: ts.TemplateLiteralLikeNode) => part.rawText ?? part.text;
         const text = ts.isNoSubstitutionTemplateLiteral(node) ? raw(node) : ts.isStringLiteral(node) ? node.text : raw(node.head) + node.templateSpans.map(s => "undefined" + raw(s.literal)).join("");
         scan(ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS), file, true, source.getLineAndCharacterOfPosition(node.getStart(source)).line);
+      }
+      if (!embeddedScript && (literal(node) || ts.isTemplateExpression(node))) {
+        const sql = skeleton(node);
+        if (looksLikeSql(sql)) result.literals.push({ ...location(node), column: source.getLineAndCharacterOfPosition(node.getStart(source)).character + 1, sql, static: literal(node), kind: kindOf(sql), sqlite: sqliteFeatures(sql).sort() });
       }
       ts.forEachChild(node, visit);
     }
@@ -281,11 +322,12 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
   }
   for (const file of files) scan(program.getSourceFile(file)!, slash(relative(root, file)));
   result.statements.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line);
+  result.literals.sort((a, b) => a.file.localeCompare(b.file, "en") || a.line - b.line || a.column - b.column);
   return result;
 }
 
 export interface BaselineMetric { count: number; files: Record<string, number> }
-export interface Baseline { version: 1; metrics: Record<string, BaselineMetric> }
+export interface Baseline { version: 2; metrics: Record<string, BaselineMetric> }
 export function createBaseline(inventory: Inventory): Baseline {
   const metrics: Baseline["metrics"] = {};
   const put = (name: string, entries: Location[]) => {
@@ -297,8 +339,8 @@ export function createBaseline(inventory: Inventory): Baseline {
   put("direct-prepare", inventory.statements.filter(e => e.origin === "prepare" && e.file !== "src/core/db.ts"));
   put("direct-exec", inventory.statements.filter(e => e.origin === "exec" && e.file !== "src/core/db.ts"));
   put("dynamic", inventory.statements.filter(e => !e.static));
-  for (const { name } of SQLITE_PATTERNS) put(name, inventory.statements.filter(e => e.sqlite.includes(name)));
-  return { version: 1, metrics };
+  for (const { name } of SQLITE_PATTERNS) put(name, inventory.literals.filter(e => e.sqlite.includes(name)));
+  return { version: 2, metrics };
 }
 export function compareBaseline(inventory: Inventory, baseline: Baseline): { errors: string[]; decreases: string[] } {
   const current = createBaseline(inventory);
@@ -324,7 +366,8 @@ export function renderMarkdown(inventory: Inventory): string {
   const percent = (n: number) => `${(entries.length ? 100 * n / entries.length : 0).toFixed(1)}%`;
   const rows: string[] = ["# SQL 清单", "", "由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。", "",
     `共 **${entries.length}** 个 SQL 执行点或迁移项，涉及 **${ranking(entries).length}** 个文件；静态 **${statics}**（${percent(statics)}），动态 **${entries.length - statics}**（${percent(entries.length - statics)}）。扫描 ${inventory.filesScanned} 个文件。SQL 参数入口：${inventory.sqlExports.map(n => `\`${n}\``).join("、")}。`, "",
-    "计数按调用位置和迁移数组元素，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。每种特有写法在同一条内只计一次，多个类别可以重叠。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。", "",
+    "执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。", "",
+    `方言基线按来源计数：共 **${inventory.literals.length}** 个像 SQL 的字符串或模板字面量，涉及 **${ranking(inventory.literals).length}** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。`, "",
     "直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。", "",
     `静态、无已识别方言且为 DML 的“只换占位符”候选 **${standard}**（${percent(standard)}）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。`, "",
     "## 按顶层目录", "", "| 目录 | 语句 | 静态 | 动态 | 文件 |", "| --- | ---: | ---: | ---: | ---: |"];
@@ -332,9 +375,9 @@ export function renderMarkdown(inventory: Inventory): string {
     const group = entries.filter(e => e.file.startsWith(dir + "/"));
     rows.push(`| ${dir} | ${group.length} | ${group.filter(e => e.static).length} | ${group.filter(e => !e.static).length} | ${ranking(group).length} |`);
   }
-  rows.push("", "## SQLite 特有写法", "", "| 写法 | 条数 | 文件数 | 前 5 个文件（条数） |", "| --- | ---: | ---: | --- |");
+  rows.push("", "## SQLite 特有写法", "", "下表和方言基线均按来源字面量计数；执行点 JSON 的 sqlite 字段描述该执行点已展开的写法，用于翻译估算。两种口径不能相加。", "", "| 写法 | 来源字面量数 | 文件数 | 前 5 个文件（字面量数） |", "| --- | ---: | ---: | --- |");
   for (const { name } of SQLITE_PATTERNS) {
-    const group = entries.filter(e => e.sqlite.includes(name)); const files = ranking(group);
+    const group = inventory.literals.filter(e => e.sqlite.includes(name)); const files = ranking(group);
     rows.push(`| ${name} | ${group.length} | ${files.length} | ${files.slice(0, 5).map(([f, n]) => `\`${f}\` (${n})`).join("、") || "—"} |`);
   }
   rows.push("", "## 动态语句按文件排行（前 30）", "", "| 文件 | 动态语句 |", "| --- | ---: |");
@@ -342,12 +385,14 @@ export function renderMarkdown(inventory: Inventory): string {
   rows.push("", `## 直接开连接（${inventory.connections.length} 处）`, "", "| 文件 | 行 | 函数 | 嵌入脚本 |", "| --- | ---: | --- | --- |");
   for (const e of inventory.connections) rows.push(`| ${e.file} | ${e.line} | ${e.function ?? "模块顶层"} | ${e.embedded ? "是" : "否"} |`);
   const migrations = entries.filter(e => e.origin === "migration");
-  rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中的写法，包含表达式索引、触发器体和生成模板；条数仍按迁移项计。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");
+  rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");
   for (const { name } of SQLITE_PATTERNS) {
     const group = migrations.filter(e => e.sqlite.includes(name));
     if (group.length) rows.push(`| ${name} | ${group.length} | ${group.map(e => e.migration).join(", ")} |`);
   }
-  rows.push("", "## 覆盖范围", "", `静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包含 ${entries.filter(e => e.origin === "forwarded").length} 个转发调用点和 ${entries.filter(e => e.origin === "job").length} 个任务对象。未知函数返回值、运行时配置、任意数据流与跨语言脚本不执行、不求值；${entries.filter(e => e.sql === HOLE).length} 个位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。SQLite 识别表在脚本的 SQLITE_PATTERNS 常量中，可继续补充；other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。`, "");
+  rows.push("", "## 覆盖范围", "", `执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 ${entries.filter(e => e.origin === "forwarded").length} 个转发调用点和 ${entries.filter(e => e.origin === "job").length} 个任务对象。${entries.filter(e => e.sql === HOLE).length} 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。`, "",
+    "来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。", "",
+    "执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。", "");
   return rows.join("\n");
 }
 function main(args: string[]) {

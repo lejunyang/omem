@@ -93,6 +93,35 @@ export function search(db: Db) { query(db, \`select rowid from things where thin
     ]);
     expect(inventory.statements.filter(e => e.origin === "job")).toMatchObject([{ file: "src/jobs.ts", static: false }]);
   });
+  it("方言按来源位置计数，覆盖 push、数组 join、对象字段和加前缀的转发", () => {
+    const files = { "src/core/db.ts": database, "src/query.ts": `import { all, type Db } from "./core/db.ts";
+function scoped(db: Db) { const rows = (sql: string) => all(db, \`with scope as (select 1) \${sql}\`); return { rows }; }
+function count(db: Db, table: string) { return all(db, "select count(*) from " + table); }
+function read(db: Db) {
+  const { rows } = scoped(db);
+  const label = "match 和 read；路径 glob；strict-route";
+  const script = "fetch(url).then(response => response.json())";
+  const where = ["id > 0"];
+  where.push("id in (select value from items)");
+  all(db, \`select id from items where \${where.join(" and ")}\`);
+  const parts = ["select value from items"];
+  all(db, parts.join(" "));
+  const queries = { sql: "select value from items" };
+  all(db, queries.sql); all(db, queries.sql);
+  rows("select value from items");
+  count(db, "items indexed by items_id");
+}` };
+    const original = fixture(files);
+    const baseline = createBaseline(original);
+    const changed = fixture({ ...files, "src/query.ts": files["src/query.ts"].replaceAll("select value from items", "select value from json_each(?)") });
+    const sources = changed.literals.filter(e => e.file === "src/query.ts" && e.sqlite.includes("json_each"));
+    expect(sources).toHaveLength(4);
+    expect(new Set(sources.map(e => `${e.line}:${e.column}`)).size).toBe(4);
+    expect(original.literals.some(e => e.sql.startsWith("match 和") || e.sql.startsWith("fetch(url)"))).toBe(false);
+    expect(compareBaseline(changed, baseline).errors.join("\n")).toContain("json_each: 从 1 到 5；新增在 src/query.ts (+4)");
+    const forwarded = changed.statements.filter(e => e.file === "src/query.ts" && e.origin === "forwarded");
+    expect(forwarded).toMatchObject([{ sqlite: ["json_each"] }, { sqlite: ["indexed by"] }]);
+  });
   it("解析嵌入的 SQLite 脚本，保持原文件行号并单列连接", () => {
     const inventory = fixture({ "src/core/db.ts": database, "src/snapshot.ts": `export const script = String.raw\`
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -104,6 +133,9 @@ db.exec('vacuum');
     expect(inventory.connections).toMatchObject([{ file: "src/snapshot.ts", line: 3, embedded: true }]);
     expect(inventory.statements.filter(e => e.embedded)).toMatchObject([
       { line: 5, origin: "prepare", sqlite: ["rowid"] }, { line: 6, origin: "exec", sqlite: ["vacuum"] },
+    ]);
+    expect(inventory.literals.filter(e => e.file === "src/snapshot.ts")).toMatchObject([
+      { line: 5, embedded: true, sqlite: ["rowid"] }, { line: 6, embedded: true, sqlite: ["vacuum"] },
     ]);
   });
   it("写法按语句去重，忽略注释和数据字面量，并分类未知 JSON 写法", () => {
@@ -119,6 +151,7 @@ db.exec('vacuum');
     expect(compareBaseline(inventory, baseline)).toEqual({ errors: [], decreases: [] });
     const changed = structuredClone(inventory);
     changed.statements.push({ file: "src/new.ts", line: 1, origin: "prepare", sql: "select json_each(data) from t", static: true, kind: "select", sqlite: ["json_each"], fragments: [], unresolved: false });
+    changed.literals.push({ file: "src/new.ts", line: 1, column: 1, sql: "select json_each(data) from t", static: true, kind: "select", sqlite: ["json_each"] });
     const comparison = compareBaseline(changed, baseline);
     expect(comparison.errors.join("\n")).toContain("direct-prepare: 从 0 到 1；新增在 src/new.ts (+1)");
     expect(comparison.errors.join("\n")).toContain("json_each: 从 1 到 2");
@@ -126,7 +159,7 @@ db.exec('vacuum');
     expect(comparison.errors.join("\n")).toContain("提交说明写原因");
     delete baseline.metrics.json_each;
     expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("json_each: 从 0 到 1");
-    const smaller = structuredClone(inventory); smaller.statements = [];
+    const smaller = structuredClone(inventory); smaller.statements = []; smaller.literals = [];
     expect(compareBaseline(smaller, createBaseline(inventory)).errors).toEqual([]);
     expect(compareBaseline(smaller, createBaseline(inventory)).decreases.length).toBeGreaterThan(0);
     expect(renderMarkdown(inventory)).toContain("## SQLite 特有写法");

@@ -2,43 +2,47 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **5332** 个 SQL 执行点或迁移项，涉及 **474** 个文件；静态 **4743**（89.0%），动态 **589**（11.0%）。扫描 811 个文件。SQL 参数入口：`all`、`one`、`run`。
+共 **5385** 个 SQL 执行点或迁移项，涉及 **474** 个文件；静态 **4776**（88.7%），动态 **609**（11.3%）。扫描 811 个文件。SQL 参数入口：`all`、`one`、`run`。
 
-计数按调用位置和迁移数组元素，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。每种特有写法在同一条内只计一次，多个类别可以重叠。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
+执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
+
+方言基线按来源计数：共 **5316** 个像 SQL 的字符串或模板字面量，涉及 **482** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **3309**（62.1%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **3311**（61.5%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 5332 | 4743 | 589 | 474 |
+| src | 5385 | 4776 | 609 | 474 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
 ## SQLite 特有写法
 
-| 写法 | 条数 | 文件数 | 前 5 个文件（条数） |
+下表和方言基线均按来源字面量计数；执行点 JSON 的 sqlite 字段描述该执行点已展开的写法，用于翻译估算。两种口径不能相加。
+
+| 写法 | 来源字面量数 | 文件数 | 前 5 个文件（字面量数） |
 | --- | ---: | ---: | --- |
-| json | 31 | 25 | `src/flows/engine.ts` (3)、`src/agents/credential-wait.ts` (2)、`src/agents/runs.ts` (2)、`src/core/db.ts` (2)、`src/sources/work.ts` (2) |
-| json_extract | 656 | 237 | `src/core/db.ts` (43)、`src/agents/tools.ts` (23)、`src/agents/command-gate.ts` (15)、`src/agents/ask-expiry.ts` (12)、`src/agents/behavior-changes.ts` (12) |
-| json_each | 250 | 123 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/auth/chat-readers.ts` (6) |
+| json | 32 | 26 | `src/flows/engine.ts` (3)、`src/agents/credential-wait.ts` (2)、`src/agents/runs.ts` (2)、`src/core/db.ts` (2)、`src/sources/work.ts` (2) |
+| json_extract | 690 | 243 | `src/core/db.ts` (40)、`src/agents/tools.ts` (25)、`src/agents/runs.ts` (17)、`src/agents/behavior-changes.ts` (15)、`src/agents/command-gate.ts` (15) |
+| json_each | 283 | 132 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/agents/conversation-review.ts` (6) |
 | json_tree | 0 | 0 | — |
 | json_group_array | 5 | 5 | `src/agents/turn-focus.ts` (1)、`src/core/db.ts` (1)、`src/core/shares.ts` (1)、`src/remote/grants.ts` (1)、`src/search/search-log.ts` (1) |
 | json_group_object | 0 | 0 | — |
-| json_object | 6 | 6 | `src/agents/long-tasks.ts` (1)、`src/agents/runs.ts` (1)、`src/core/db.ts` (1)、`src/core/notify.ts` (1)、`src/items/work.ts` (1) |
+| json_object | 7 | 7 | `src/agents/long-tasks.ts` (1)、`src/agents/runs.ts` (1)、`src/core/db.ts` (1)、`src/core/notify.ts` (1)、`src/items/work.ts` (1) |
 | json_array | 5 | 3 | `src/flows/blocker-facts.ts` (3)、`src/agents/sessions.ts` (1)、`src/core/message-origins.ts` (1) |
-| json_set | 82 | 43 | `src/agents/command-gate.ts` (8)、`src/core/db.ts` (5)、`src/core/notify.ts` (5)、`src/agents/work-board.ts` (4)、`src/channels/lark-bot.ts` (4) |
+| json_set | 82 | 44 | `src/agents/command-gate.ts` (8)、`src/core/notify.ts` (5)、`src/agents/work-board.ts` (4)、`src/channels/lark-bot.ts` (4)、`src/core/db.ts` (4) |
 | json_patch | 9 | 8 | `src/data/metrics.ts` (2)、`src/agents/asks.ts` (1)、`src/agents/auto-follow.ts` (1)、`src/agents/inbox.ts` (1)、`src/agents/supervisor-report.ts` (1) |
 | json_insert | 3 | 2 | `src/agents/long-tasks.ts` (2)、`src/agents/work-board.ts` (1) |
 | json_replace | 0 | 0 | — |
 | json_remove | 16 | 9 | `src/agents/asks.ts` (3)、`src/core/db.ts` (3)、`src/core/notify.ts` (3)、`src/agents/behavior-changes.ts` (2)、`src/agents/long-tasks.ts` (1) |
 | json_type | 25 | 17 | `src/core/db.ts` (7)、`src/agents/behavior-changes.ts` (2)、`src/agents/session-cleanup.ts` (2)、`src/agents/ai-policy.ts` (1)、`src/agents/egress-run.ts` (1) |
-| json_valid | 2 | 1 | `src/core/db.ts` (2) |
+| json_valid | 3 | 2 | `src/core/db.ts` (2)、`src/data/omem-usage.ts` (1) |
 | json_quote | 0 | 0 | — |
-| json_array_length | 7 | 6 | `src/core/db.ts` (2)、`src/agents/behavior-changes.ts` (1)、`src/agents/code-works.ts` (1)、`src/core/message-origins.ts` (1)、`src/flows/engine.ts` (1) |
+| json_array_length | 8 | 8 | `src/agents/behavior-changes.ts` (1)、`src/agents/code-works.ts` (1)、`src/auth/run-scope.ts` (1)、`src/core/db.ts` (1)、`src/core/message-origins.ts` (1) |
 | json_error_position | 0 | 0 | — |
 | json_pretty | 0 | 0 | — |
 | jsonb | 0 | 0 | — |
@@ -49,49 +53,49 @@
 | jsonb_object | 0 | 0 | — |
 | jsonb_group_array | 0 | 0 | — |
 | jsonb_group_object | 0 | 0 | — |
-| strftime | 12 | 5 | `src/core/db.ts` (8)、`src/channels/listen.ts` (1)、`src/flows/blocker-facts.ts` (1)、`src/server/http.ts` (1)、`src/situations/chat.ts` (1) |
-| julianday | 5 | 5 | `src/agents/drift.ts` (1)、`src/agents/replay.ts` (1)、`src/agents/supervisor.ts` (1)、`src/core/db.ts` (1)、`src/core/health.ts` (1) |
+| strftime | 13 | 6 | `src/core/db.ts` (8)、`src/channels/listen.ts` (1)、`src/flows/blocker-facts.ts` (1)、`src/items/store.ts` (1)、`src/server/http.ts` (1) |
+| julianday | 7 | 7 | `src/agents/drift.ts` (1)、`src/agents/replay.ts` (1)、`src/agents/supervisor.ts` (1)、`src/core/db.ts` (1)、`src/core/health.ts` (1) |
 | unixepoch | 2 | 2 | `src/channels/listen.ts` (1)、`src/situations/chat.ts` (1) |
 | datetime | 7 | 3 | `src/channels/lark-actions.ts` (5)、`src/channels/lark-asks.ts` (1)、`src/sources/import.ts` (1) |
-| date | 4 | 2 | `src/wiki/questions.ts` (3)、`src/search/asks-backfill.ts` (1) |
+| date | 2 | 2 | `src/search/asks-backfill.ts` (1)、`src/wiki/questions.ts` (1) |
 | time | 0 | 0 | — |
 | timediff | 0 | 0 | — |
-| group_concat | 6 | 5 | `src/channels/lark-code-progress.ts` (2)、`src/agents/jobs.ts` (1)、`src/agents/run-scope.ts` (1)、`src/core/db.ts` (1)、`src/situations/teaching.ts` (1) |
+| group_concat | 5 | 5 | `src/agents/jobs.ts` (1)、`src/agents/run-scope.ts` (1)、`src/channels/lark-code-progress.ts` (1)、`src/core/db.ts` (1)、`src/situations/teaching.ts` (1) |
 | bm25 | 7 | 3 | `src/search/search.ts` (4)、`src/agents/conversation-review.ts` (2)、`src/memory/quality.ts` (1) |
 | snippet | 0 | 0 | — |
 | highlight | 0 | 0 | — |
 | ifnull | 0 | 0 | — |
 | iif | 0 | 0 | — |
-| instr | 39 | 30 | `src/core/db.ts` (7)、`src/channels/listen-coach.ts` (2)、`src/core/space-candidates.ts` (2)、`src/sources/work.ts` (2)、`src/agents/behavior-changes.ts` (1) |
+| instr | 45 | 33 | `src/core/db.ts` (7)、`src/sources/attention.ts` (3)、`src/agents/tools.ts` (2)、`src/channels/listen-coach.ts` (2)、`src/core/space-candidates.ts` (2) |
 | printf | 0 | 0 | — |
-| typeof | 2 | 2 | `src/core/db.ts` (1)、`src/core/file-refs.ts` (1) |
+| typeof | 2 | 1 | `src/core/file-refs.ts` (2) |
 | total | 0 | 0 | — |
-| insert or ignore | 56 | 39 | `src/core/db.ts` (5)、`src/wiki/distill.ts` (5)、`src/situations/instances.ts` (4)、`src/memory/folders.ts` (3)、`src/agents/run-scope.ts` (2) |
-| insert or replace | 32 | 23 | `src/core/db.ts` (3)、`src/core/media.ts` (3)、`src/search/embedding-index.ts` (3)、`src/agents/outcome-review.ts` (2)、`src/flows/definitions.ts` (2) |
-| on conflict | 226 | 141 | `src/channels/lark-personal.ts` (11)、`src/sources/homing.ts` (8)、`src/agents/jobs.ts` (5)、`src/auth/lark-readers-sync.ts` (5)、`src/channels/lark-wiki.ts` (5) |
+| insert or ignore | 56 | 39 | `src/wiki/distill.ts` (5)、`src/core/db.ts` (4)、`src/situations/instances.ts` (4)、`src/memory/folders.ts` (3)、`src/agents/run-scope.ts` (2) |
+| insert or replace | 32 | 24 | `src/core/media.ts` (3)、`src/search/embedding-index.ts` (3)、`src/agents/outcome-review.ts` (2)、`src/core/db.ts` (2)、`src/flows/definitions.ts` (2) |
+| on conflict | 226 | 142 | `src/channels/lark-personal.ts` (11)、`src/sources/homing.ts` (7)、`src/agents/jobs.ts` (5)、`src/auth/lark-readers-sync.ts` (5)、`src/channels/lark-wiki.ts` (5) |
 | returning | 8 | 8 | `src/agents/asks.ts` (1)、`src/agents/long-tasks.ts` (1)、`src/agents/review-fix.ts` (1)、`src/browser/watch-results.ts` (1)、`src/data/http.ts` (1) |
-| rowid | 122 | 58 | `src/core/db.ts` (6)、`src/core/pull-data.ts` (6)、`src/search/asks-index.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
-| glob | 28 | 20 | `src/core/db.ts` (4)、`src/items/assigned-sweep.ts` (4)、`src/agents/board-lark-read.ts` (2)、`src/items/chat-follow-state.ts` (2)、`src/agents/accounts.ts` (1) |
+| rowid | 127 | 59 | `src/core/file-refs.ts` (8)、`src/core/pull-data.ts` (6)、`src/search/asks-index.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
+| glob | 26 | 21 | `src/core/db.ts` (3)、`src/agents/board-lark-read.ts` (2)、`src/items/assigned-sweep.ts` (2)、`src/items/chat-follow-state.ts` (2)、`src/agents/accounts.ts` (1) |
 | pragma | 18 | 10 | `src/cli-main.ts` (3)、`src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/pull-data.ts` (2)、`src/core/storage-scan.ts` (2) |
 | match | 7 | 3 | `src/search/search.ts` (4)、`src/agents/conversation-review.ts` (2)、`src/memory/quality.ts` (1) |
 | fts5 | 2 | 1 | `src/core/db.ts` (2) |
-| without rowid | 1 | 1 | `src/core/db.ts` (1) |
-| create trigger | 15 | 1 | `src/core/db.ts` (15) |
-| create view | 4 | 1 | `src/core/db.ts` (4) |
+| without rowid | 1 | 1 | `src/core/file-refs.ts` (1) |
+| create trigger | 15 | 3 | `src/core/db.ts` (13)、`src/core/file-refs.ts` (1)、`src/situations/schema.ts` (1) |
+| create view | 4 | 2 | `src/core/db.ts` (2)、`src/core/file-refs.ts` (2) |
 | attach | 2 | 2 | `src/core/pull-snapshot.ts` (1)、`src/core/pull.ts` (1) |
-| vacuum | 3 | 3 | `src/cli-main.ts` (1)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1) |
-| indexed by | 46 | 19 | `src/agents/outcome-review.ts` (9)、`src/agents/supervisor.ts` (5)、`src/agents/reply-outcomes.ts` (4)、`src/wiki/distill.ts` (4)、`src/agents/progress.ts` (3) |
-| collate nocase | 1 | 1 | `src/core/db.ts` (1) |
-| partial-index | 78 | 1 | `src/core/db.ts` (78) |
-| other-sqlite | 95 | 43 | `src/core/db.ts` (23)、`src/core/pull-snapshot.ts` (7)、`src/core/storage-scan.ts` (4)、`src/flows/follow.ts` (4)、`src/core/media.ts` (3) |
+| vacuum | 4 | 3 | `src/cli-main.ts` (2)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1) |
+| indexed by | 59 | 20 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
+| collate nocase | 3 | 2 | `src/search/browser-context-query.ts` (2)、`src/core/db.ts` (1) |
+| partial-index | 78 | 4 | `src/core/db.ts` (75)、`src/core/file-refs.ts` (1)、`src/plugins/hook-schema.ts` (1)、`src/situations/schema.ts` (1) |
+| other-sqlite | 98 | 44 | `src/core/db.ts` (22)、`src/core/pull-snapshot.ts` (7)、`src/core/file-refs.ts` (5)、`src/core/storage-scan.ts` (4)、`src/core/media.ts` (3) |
 
 ## 动态语句按文件排行（前 30）
 
 | 文件 | 动态语句 |
 | --- | ---: |
 | src/core/db.ts | 26 |
-| src/core/pull.ts | 20 |
-| src/core/pull-data.ts | 16 |
+| src/core/pull.ts | 23 |
+| src/core/pull-data.ts | 18 |
 | src/agents/tools.ts | 13 |
 | src/items/lifecycle.ts | 13 |
 | src/search/search.ts | 11 |
@@ -99,12 +103,14 @@
 | src/agents/runs.ts | 10 |
 | src/agents/code-works.ts | 9 |
 | src/flows/follow.ts | 9 |
+| src/items/pending.ts | 9 |
 | src/channels/lark-knowledge.ts | 8 |
 | src/core/pull-snapshot.ts | 8 |
 | src/agents/evolution.ts | 7 |
 | src/agents/work-board.ts | 7 |
 | src/learn/cards.ts | 7 |
 | src/mentions/reply-learn.ts | 7 |
+| src/search/embedding-index.ts | 7 |
 | src/situations/instances.ts | 7 |
 | src/agents/profile-jobs.ts | 6 |
 | src/core/notify.ts | 6 |
@@ -117,8 +123,6 @@
 | src/channels/listen-assist.ts | 5 |
 | src/channels/listen-http.ts | 5 |
 | src/flows/reconcile.ts | 5 |
-| src/insights/search-funnel.ts | 5 |
-| src/items/assigned-sweep.ts | 5 |
 
 ## 直接开连接（10 处）
 
@@ -137,7 +141,7 @@
 
 ## 迁移中的 DDL（242 项迁移）
 
-一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中的写法，包含表达式索引、触发器体和生成模板；条数仍按迁移项计。
+一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。
 
 | 写法 | 迁移项数 | 迁移序号 |
 | --- | ---: | --- |
@@ -171,4 +175,8 @@
 
 ## 覆盖范围
 
-静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包含 34 个转发调用点和 3 个任务对象。未知函数返回值、运行时配置、任意数据流与跨语言脚本不执行、不求值；20 个位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。SQLite 识别表在脚本的 SQLITE_PATTERNS 常量中，可继续补充；other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。
+执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 87 个转发调用点和 3 个任务对象。26 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。
+
+来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。
+
+执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。
