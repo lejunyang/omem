@@ -12,7 +12,7 @@ import { pageParam } from "../lib/route";
 import Markdown from "../components/Markdown.vue";
 import RunActivity from "../components/RunActivity.vue";
 import PairNoteLine from "../components/PairNoteLine.vue";
-import { isPairMeta } from "../lib/pairing";
+import { isPairMeta, pairRuns } from "../lib/pairing";
 import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";
 import { currentSpace, relTime, state, toast } from "../store";
@@ -38,7 +38,7 @@ type Message = {
     interim?: boolean;
     /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
     front?: boolean;
-    /** The 帮查 partner beside the turn (src/agents/pair-scout.ts `pairMeta`): the line under the answer. */
+    /** Pair beside the turn (src/agents/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
     pairing?: unknown;
     /** The supplement the partner's late notes led to (先发后补): a second message, marked 补充. */
     pairFollowup?: boolean;
@@ -226,6 +226,9 @@ const off = onServerEvent((e) => {
     void loadConversation();
     void loadAsks();
     void loadList();
+  } else if (e.type === "run" && (e.status === "done" || e.status === "failed") && messages.value.some((m) => pairRuns(m.meta?.pairing).includes(e.runId))) {
+    // A Pair run beside an answer already sent ends: the server has filled in the final counts on that message.
+    void loadConversation();
   }
 });
 // Back from a hidden tab: questions, views and the list may have moved; the thread is reloaded
@@ -443,10 +446,10 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
             </div>
             <div v-else class="msg bot">
               <span v-if="m.meta?.front" class="msg-tag muted small" title="上一件事还在处理，这条由前台先回"><Icon name="chat" :size="13" />前台回应</span>
-              <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，帮查 Pair 又查到了材料，助手看过后补的一句"><Icon name="plus" :size="13" />Pair 后来查到的</span>
+              <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，Pair 又查到了材料或复核出缺口，助手看过后补的一句"><Icon name="plus" :size="13" />{{ m.text.trimStart().startsWith("更正：") ? "Pair 复核后的更正" : "Pair 之后补的" }}</span>
               <RunActivity v-if="m.runId && !m.meta?.front && !m.meta?.pairFollowup" :run-id="m.runId" :show-text="false" />
               <Markdown :source="m.text" />
-              <PairNoteLine v-if="!m.meta?.pairFollowup && isPairMeta(m.meta?.pairing)" :pairing="m.meta.pairing" />
+              <PairNoteLine v-if="!m.meta?.pairFollowup && isPairMeta(m.meta?.pairing)" :pairing="m.meta.pairing" :turn-run-id="m.runId" />
               <button v-if="conversationOwner === state.me?.id && m.meta?.autoFollowId" class="btn ghost sm" :disabled="!!stoppingFollow" @click="detachFollow(m.meta.autoFollowId)">不用跟进</button>
               <UiView v-for="v in viewsFor(m.runId)" :key="v.id" :components="v.components" :title="v.title" :space="conversationSpace ?? undefined" />
               <AskCard v-for="a in formsFor(m.runId)" :key="a.id" :ask="a" @answered="loadAsks" />
