@@ -68,6 +68,9 @@ const READY = 3;
 const WAIT_MS = 2 * DAY;
 /** Writing runs a day (each batch is one; a page batch also queues its checked page writes). */
 export const RUNS_PER_DAY = 8;
+/** 这些上限现在都能在设置里改（config.wiki.distill），上面的常量只是默认值。 */
+const limits = (app: App) => app.config.wiki.distill;
+const scoutLimit = (app: App, s: Scout) => ({ batch: s.batch, perDay: s.perDay, parallel: s.parallel, ...(limits(app).scouts as Record<string, Partial<Pick<Scout, "batch" | "perDay" | "parallel">> | undefined>)[s.kind] });
 /** Pages one batch may write: a planner that wants more leaves the rest for the next batch. */
 const PAGES_PER_BATCH = 4;
 /** A nomination a batch left without a word goes back once, then to the owner. */
@@ -385,10 +388,10 @@ export async function backlogEstimate(app: App) {
   const { fileWorkRecords } = await import("../sources/work.ts");
   return {
     since, started: backlogParts(app),
-    lookups: { waiting: lookups, batches: Math.ceil(lookups / SCOUT_BATCH) },
-    tasks: { waiting: tasks, runs: Math.ceil(tasks / BACKFILL_BATCH), days: Math.ceil(tasks / BACKFILL_BATCH / BACKFILL_RUNS_PER_DAY) },
+    lookups: { waiting: lookups, batches: Math.ceil(lookups / scoutLimit(app, SCOUTS[0]).batch) },
+    tasks: { waiting: tasks, runs: Math.ceil(tasks / limits(app).backfill.batch), days: limits(app).backfill.runsPerDay ? Math.ceil(tasks / limits(app).backfill.batch / limits(app).backfill.runsPerDay) : null },
     files: fileWorkRecords(app),
-    writingRunsPerDay: RUNS_PER_DAY,
+    writingRunsPerDay: limits(app).writing.runsPerDay,
   };
 }
 
@@ -475,10 +478,11 @@ export async function scheduleScout(app: App, at = Date.now()): Promise<Run[]> {
     const kinds = JSON.stringify(s.leads);
     const busy = one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and status in ('queued','running')", s.kind)?.n ?? 0;
     let today = one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and created_at >= ?", s.kind, new Date(at - DAY).toISOString())?.n ?? 0;
-    for (let i = busy; i < s.parallel && today < s.perDay; i++, today++) {
+    const cap = scoutLimit(app, s);
+    for (let i = busy; i < cap.parallel && today < cap.perDay; i++, today++) {
       const first = one<{ space_id: string }>(app.db, "select space_id from distill_leads indexed by distill_leads_open where outcome is null and run_id is null and kind in (select value from json_each(?)) order by created_at limit 1", kinds);
       if (!first || await roleBlocked(app, s.role)) break;
-      const ids = all<{ id: string }>(app.db, "select id from distill_leads where outcome is null and run_id is null and space_id = ? and kind in (select value from json_each(?)) order by object, created_at limit ?", first.space_id, kinds, s.batch).map((r) => r.id);
+      const ids = all<{ id: string }>(app.db, "select id from distill_leads where outcome is null and run_id is null and space_id = ? and kind in (select value from json_each(?)) order by object, created_at limit ?", first.space_id, kinds, cap.batch).map((r) => r.id);
       const r = createRun(app, { kind: s.kind, spaceId: first.space_id, userId: OWNER, title: s.title(ids.length), input: { leads: ids } });
       run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
       made.push(r);
@@ -594,7 +598,7 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   const [space, group] = key.split("\u0000");
   // Same topic together, the corrected first in each topic: they are what most needs keeping.
   const sorted = [...rs].sort((a, b) => a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
-  return { space, group, ids: sorted.slice(0, group === "data" ? DATA_BATCH : BATCH).map((r) => r.id) };
+  return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
 
 /**
@@ -608,7 +612,7 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   const scouts = await scheduleScout(app, at);
   if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return scouts;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= RUNS_PER_DAY) return scouts;
+  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return scouts;
   const next = nextBatch(app, at);
   if (!next) return scouts;
   if (await writerBlocked(app)) return scouts;
@@ -741,7 +745,7 @@ registerHandler("distill", async (ctx: RunContext) => {
       const slug = n.note.slice(5).split("\n")[0].trim();
       into.set(slug, [...(into.get(slug) ?? []), n]);
     }
-    const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, PAGES_PER_BATCH);
+    const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
     for (const b of briefs) {
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
@@ -912,7 +916,7 @@ export const BACKFILL_RUNS_PER_DAY = 6;
  * Tasks the sweep handed in before it could nominate (or whose run ended before it did): newest first,
  * each read once. Only tasks someone actually did something for: a task nobody answered is not material.
  */
-export function backfillPending(app: App, limit = BACKFILL_BATCH) {
+export function backfillPending(app: App, limit = limits(app).backfill.batch) {
   return all<{ id: string }>(app.db, "select id from reply_tasks where nominated_at is null and rounds > 0 order by last_at desc limit ?", limit).map((r) => r.id);
 }
 
@@ -927,7 +931,7 @@ export function backfillProgress(app: App) {
 export function backfillRun(app: App, at = Date.now()) {
   if (!backlogStarted(app, "tasks")) return null;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since)?.n ?? 0) >= BACKFILL_RUNS_PER_DAY) return null;
+  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since)?.n ?? 0) >= limits(app).backfill.runsPerDay) return null;
   const ids = backfillPending(app);
   if (!ids.length) return null;
   return createRun(app, { kind: "outcome-review", spaceId: "personal", userId: OWNER, title: `回扫提名（补以前的 ${ids.length} 件）`, input: { nominate: ids } });

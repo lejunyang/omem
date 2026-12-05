@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 提名、核查与写作的批次可以在设置里改（2026-12-05）
+
+- **改了什么**：写作每天几批、一批几条（口径类单独）、一批最多写几页，两个核查角色每天几次、一次几条、同时几次，补提名每天几次、一次几件事，原来都写死在 `src/wiki/distill.ts`，现在是配置 `wiki.distill`（默认值不变）。设成 0 是先停掉那一项，提名照常攒着。
+- **在哪改**：设置 → 检索与记忆 →“提名、核查与写作的批次”（`web/src/components/DistillLimitsSettings.vue`，卡片 `distill-limits`）。
+- **从哪读起**：`src/core/config.ts` 的 `distillLimitsSchema`，`src/wiki/distill.ts` 里 `limits(app)` 和 `scoutLimit` 的几处调用；测试 `test/distill-limits.test.ts`。
+
 ## 换 AI 的命令不再把链接和任务当成模型名；设置里加了命令页（2026-12-05）
 
 - **改了什么**：`/agy neon <链接> 任务` 以前把“neon <链接>”整段当模型名，回“找不到模型”；`/gemini-4-neon …` 被当成 `/gemini` 加模型“-4-neon …”。现在只有第一行里中文和链接之前的词能当模型，取其中能对上模型的最长一段，强度可以跟在后面，剩下的是任务；都对不上时照旧报“找不到模型”（英文任务照旧写在下一行）。后端名后面紧跟 `-`、`_`、`.` 时不算这个后端；整串模型 id、显示名或换了顺序的词（`gemini-neon-4`、`neon 4`）都能找到模型和它的后端；字母和数字连写时拆成两个词（`/neon4`、`/4neon`）。

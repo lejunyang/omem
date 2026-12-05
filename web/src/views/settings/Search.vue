@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import { intIn, useBackends, useSettings, type ModelSource } from "./ctx";
 import AsksBackfillSettings from "../../components/AsksBackfillSettings.vue";
+import DistillLimitsSettings from "../../components/DistillLimitsSettings.vue";
 import EmbeddingSettings from "../../components/EmbeddingSettings.vue";
 import HelpText from "../../components/HelpText.vue";
 import Icon from "../../components/Icon.vue";
@@ -132,6 +133,8 @@ function removeCompare(i: number) {
     </SetCard>
 
     <SetGate :keys="['memory']" owner><AsksBackfillSettings /></SetGate>
+
+    <DistillLimitsSettings />
 
     <SetCard v-if="config.memory" id="set-memory-quality" title="记忆质量" :keys="['memory', 'notes']">
       <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述原件、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后由复核模型逐条保留、改写或撤回（每小时看一次，一个空间攒够一批或等满一段时间才复核，在“定时任务 → 复核新记忆”里改）；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
