@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## SQL 清点补齐结构类型的数据库句柄（2026-12-05）
+
+- **改了什么**：直接 prepare/exec 除 DatabaseSync 外，也识别首参数接收字符串的结构类型及 SQL 关键字开头的字面量参数；RegExp.exec（含交叉类型）排除。模型探测缓存的两处 prepare 入清单，db.ts 外直接 prepare 从 154 到 156；总执行点或迁移项 5,387，静态 4,778，动态 609。
+- **基线**：重建直接调用基线源于补齐遗漏。方言已按来源扫描，saveProbe 的 on conflict 来源此前已计入，来源数量仍为 226。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 databaseCall；`test/sql-inventory.test.ts` 的结构类型与前缀用例；`docs/v2/sql-inventory.md`、`docs/v2/external-services.md`。
+
 ## SQL 方言在来源字面量处计数（2026-12-05）
 
 - **改了什么**：方言基线独立扫描像 SQL 的字面量，每个来源位置计一次；数组 push/join、对象字段和返回值中的片段不再依赖执行点追踪。JSON 增加 literals；模板和相加前缀中的 SQL 参数也认作转发，包含返回对象再解构的 rows。

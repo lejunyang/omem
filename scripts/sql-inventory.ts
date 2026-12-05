@@ -126,6 +126,21 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     const symbol = checker.getSymbolAtLocation(node);
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
+  function databaseCall(call: ts.CallExpression): boolean {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee) || !["prepare", "exec"].includes(callee.name.text) || !call.arguments[0]) return false;
+    const receiver = checker.getTypeAtLocation(callee.expression);
+    const declarations = symbolOf(callee.name)?.declarations ?? [];
+    if (receiver.getSymbol()?.name === "RegExp" || declarations.some(d => ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "RegExp")) return false;
+    if (receiver.getSymbol()?.name === "DatabaseSync") return true;
+    const acceptsString = checker.getTypeAtLocation(callee).getCallSignatures().some(signature => {
+      const parameter = signature.parameters[0];
+      return parameter && checker.isTypeAssignableTo(checker.getStringType(), checker.getTypeOfSymbolAtLocation(parameter, callee));
+    });
+    const argument = call.arguments[0];
+    const prefix = literal(argument) ? argument.text : ts.isTemplateExpression(argument) ? argument.head.text : "";
+    return acceptsString || /^(?:select|insert|update|delete|with|create|alter|drop|pragma|attach|detach|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/.test(normalizeSql(prefix));
+  }
   // Follow SQL parameters through local wrappers and typed worker jobs without executing code.
   const wrappers = new Map<ts.Symbol, number>();
   const wrapperDeclarations = new Map<ts.SignatureDeclaration | ts.JSDocSignature, number>();
@@ -164,8 +179,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       if (ts.isImportSpecifier(node)) imports.push(node);
       if (ts.isCallExpression(node)) {
         calls.push(node);
-        const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && ["prepare", "exec"].includes(callee.name.text) && checker.getTypeAtLocation(callee.expression).getSymbol()?.name === "DatabaseSync" && node.arguments[0]) registerParameter(node.arguments[0]);
+        if (databaseCall(node)) registerParameter(node.arguments[0]);
       }
       if (ts.isObjectLiteralExpression(node) && ts.isCallExpression(node.parent) && node.properties.some(p => "name" in p && p.name?.getText(source) === "sql")) {
         const context = checker.getContextualType(node);
@@ -299,8 +313,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         if (sqlIndex !== undefined && node.arguments[sqlIndex]) add(node.arguments[sqlIndex], declaration?.getSourceFile().fileName === database?.fileName ? "helper" : "forwarded", node);
         if (ts.isPropertyAccessExpression(callee) && ["prepare", "exec"].includes(callee.name.text) && node.arguments[0]) {
           const receiver = callee.expression;
-          const type = embedded ? undefined : checker.getTypeAtLocation(receiver);
-          const sqliteReceiver = embedded ? handles.has(receiver.getText(source)) : type?.getSymbol()?.name === "DatabaseSync";
+          const sqliteReceiver = embedded ? handles.has(receiver.getText(source)) : databaseCall(node);
           if (sqliteReceiver) add(node.arguments[0], callee.name.text as "prepare" | "exec", node);
         }
       }
@@ -392,6 +405,7 @@ export function renderMarkdown(inventory: Inventory): string {
   }
   rows.push("", "## 覆盖范围", "", `执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 ${entries.filter(e => e.origin === "forwarded").length} 个转发调用点和 ${entries.filter(e => e.origin === "job").length} 个任务对象。${entries.filter(e => e.sql === HOLE).length} 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。`, "",
     "来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。", "",
+    "直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。结构相同的其他 API 可能保守计入。", "",
     "执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。", "");
   return rows.join("\n");
 }
