@@ -31,7 +31,19 @@
 
 `add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、两个 scout、dreamer 和 memory-reviewer 都可补问法。memory-reviewer 先用 `review_memories` 集中交结论，再为保留、改写或拆出的真实记忆补问法；改写或拆分使用返回的新 id，未入库的 `sw` 提案不补。
 
-界面可从页面 `meta.asks`、记忆 `asks` 读回已有问法，用上述编辑接口保存；完整编辑问法列表时，页面须带 `replaceAsks: true`。搜索列表可将 `matchedAsk` 展示为命中提示，并继续用原对象打开详情与引用抽屉。网页表单和命中提示的呈现留给界面配套改动。
+## 网页
+
+| 位置 | 做法 |
+| --- | --- |
+| Wiki 页面标题下 | “怎么会被问到”列出 `meta.asks`；有写 Wiki 权限的人可增删改，经 `PUT /api/wiki/:space/page/*` 原样带回标题、摘要、类型和正文，加 `asks` 与 `replaceAsks: true` 整份替换；没有问法时只给写作者一行“加一条” |
+| 记忆行（`MemoryCard`） | 有问法时列在正文下；“问法”按钮打开同一个编辑器，经 `PATCH /api/memories/:id` 只传 `asks` |
+| 搜索面板 | 命中带 `matchedAsk` 时多一行“按问法命中：…”，打开仍是原对象 |
+| 数据页“知识用上了没有” | 从没被搜到的页面和记忆可点“补问法”，在右侧抽屉里用同一个编辑器 |
+| 设置 → 检索与记忆 | “给旧知识补写问法”卡片读写 `asks-backfill` 定时任务的开关和 `config.batchesPerDay`（`PUT /api/schedules/asks-backfill`），只给本人 |
+
+编辑器在提交前按服务端同样的规则提示：4–80 字、不能重复、不能和标题相同、页面最多 8 条、记忆最多 5 条，不让服务端悄悄丢掉。实现在 `web/src/lib/asks.ts` 与 `web/src/components/AsksEditor.vue`。
+
+两处接口的副作用：页面问法经整页 PUT 保存，会记一次本人写页面（`page_writes`、页面 `updated` 和 Git 提交）；记忆问法经 PATCH 保存，沿用本人编辑记忆的行为（`created_by` 变为 user、复核记为保留、正文向量重算）。没有只改问法的 HTTP 接口。
 
 ## 旧知识补写
 
