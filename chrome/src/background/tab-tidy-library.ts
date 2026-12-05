@@ -2,6 +2,8 @@ import { STASH_LIMIT, STASH_TAB_LIMIT, type TabTidyReason, type StoredTab, type 
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
 import { discardRestoredTab } from "./tab-tidy-restore.ts";
 import { saveRestoredTabTitles, type RestoredTabTitle } from "../shared/tab-tidy-restored.ts";
+import { consumeStashedUndo } from "./tab-tidy-history.ts";
+import type { StorageAreaLike } from "../shared/extension-storage.ts";
 
 export class TabTidyError extends Error {
   readonly reason: TabTidyReason;
@@ -49,23 +51,30 @@ export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Prom
   return { opened: tabs.length, groupMetadata: permitted };
 }
 /** 所有修改由服务的全局队列串行调用，避免应用和改名互相覆盖。 */
-export function createTabTidyLibrary(store: TabTidyStore) {
+export function createTabTidyLibrary(store: TabTidyStore, session: StorageAreaLike) {
   async function stashCommand(input: { action: "list" | "rename" | "remove" | "open"; id?: string; tabIndex?: number; name?: string; newWindow?: boolean; keep?: boolean }) {
     const all = await store.stash();
     if (input.action === "list") return { stash: all };
     const group = all.find(g => g.id === input.id);
     if (!group) throw new TabTidyError("not_found", "这组已经不在收起来的里面了");
     if (input.tabIndex !== undefined && !group.tabs[input.tabIndex]) throw new TabTidyError("not_found", "这个标签页已经不在这一组里了");
+    // 旧撤销记录归一化需要修改前的位置；只复制正在修改的组。
+    const original = all.map(g => g === group ? { ...g, tabs: [...g.tabs] } : g);
     let opened: { opened: number; groupMetadata: boolean } | undefined;
     if (input.action === "rename") group.name = input.name!;
     else {
       if (input.action === "open") opened = await openStoredTabs(input.tabIndex === undefined ? group.tabs : [group.tabs[input.tabIndex]], input.newWindow);
+      // 页面已经打开就消费引用，即使随后写列表失败，也不能让撤销再打开一份。
+      if (input.action === "open") await consumeStashedUndo(session, original, group.id, input.tabIndex, false);
       if (input.action === "remove" || !input.keep) {
         if (input.tabIndex === undefined) all.splice(all.indexOf(group), 1);
         else { group.tabs.splice(input.tabIndex, 1); if (!group.tabs.length) all.splice(all.indexOf(group), 1); }
       }
     }
-    await store.saveStash(all); return { stash: all, ...opened };
+    await store.saveStash(all);
+    // 列表写成功后才移动位置；写失败时其他待撤销项仍指向原来的位置。
+    if (input.action === "remove" || input.action === "open" && !input.keep) await consumeStashedUndo(session, original, group.id, input.tabIndex, true);
+    return { stash: all, ...opened };
   }
   async function closedCommand(input: { action: "list" | "open" | "clear"; id?: string }) {
     const all = await store.closed();

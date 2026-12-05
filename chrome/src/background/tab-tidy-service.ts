@@ -20,7 +20,7 @@ const decision = (value: "dismissed" | "pending"): TabApplyResult => ({ grouped:
 /** 一个模块拥有清单、方案和应用；UI 与通道都通过它，通道只能读或提方案。 */
 export function createTabTidyService() {
   const store = createTabTidyStore(chrome.storage.local, chrome.storage.session);
-  const library = createTabTidyLibrary(store); const queue = createTabOperationQueue();
+  const library = createTabTidyLibrary(store, chrome.storage.session); const queue = createTabOperationQueue();
   const serial = <T>(work: () => Promise<T>) => queue(-1, work);
   const waiters = new Map<string, (result: TabApplyResult) => void>();
   const panels = new Map<chrome.runtime.Port, number>();
@@ -68,7 +68,7 @@ export function createTabTidyService() {
     const proposal = await store.proposal();
     const record = proposal ? (await store.snapshots()).find(r => r.snapshot.takenAt === proposal.snapshotAt) : undefined;
     return { proposal, ...(record ? { snapshot: record.snapshot } : {}), pendingCount: (proposal ? 1 : 0) as 0 | 1,
-      lastApply: (await loadTabLastApply(chrome.storage.session))?.result ?? null, auto: await loadTabAutoState() };
+      lastApply: (await loadTabLastApply(chrome.storage.session, await store.stash()))?.result ?? null, auto: await loadTabAutoState() };
   }
   async function apply(input: Extract<TabTidyMessage, { type: "omem-tabs:apply" }>) {
     const record = await findSnapshot(input.snapshotAt); validate(input.plan, record);
@@ -78,7 +78,7 @@ export function createTabTidyService() {
     if (input.proposalId && proposal) {
       if (JSON.stringify(input.plan) !== JSON.stringify(proposal.plan)) {
         result.decision = "edited";
-        const last = await loadTabLastApply(chrome.storage.session);
+        const last = await loadTabLastApply(chrome.storage.session, await store.stash());
         if (last) await setStorageItems(chrome.storage.session, { [TAB_LAST_APPLY_KEY]: { ...last, result } });
       }
       waiters.get(proposal.id)?.(result); await replaceProposal(null);

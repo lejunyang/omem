@@ -171,6 +171,17 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
       await message({ type: "omem-tabs:stash:open", id: list.stash[0].id }); assert.equal(await count(), 3);
       const groups = await ext.evaluate(() => chrome.tabGroups.query({})); assert.ok(groups.some(g => g.title === "项目 A 文档" && g.color === "blue"));
       assert.deepEqual((await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash, []);
+      const openedIds = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)).map(t => t.id), fixture.origin);
+      assert.equal((await message<{ opened: number }>({ type: "omem-tabs:undo" })).opened, 0);
+      assert.deepEqual(await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)).map(t => t.id), fixture.origin), openedIds);
+      // 保留列表副本只影响归档，不保留已打开页面的撤销资格。
+      const again = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
+      await apply({ close: [], groups: [], stash: [{ name: "保留副本", tabIds: openedIds as number[] }] }, again);
+      const kept = (await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash[0];
+      await message({ type: "omem-tabs:stash:open", id: kept.id, keep: true });
+      assert.equal((await message<{ opened: number }>({ type: "omem-tabs:undo" })).opened, 0); assert.equal(await count(), 3);
+      assert.equal((await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" })).stash[0].tabs.length, 3);
+      await message({ type: "omem-tabs:stash:remove", id: kept.id });
     } else if (scenario === "ask") {
       const response = await message<{ proposal: TabProposal; snapshot: TabSnapshot }>({ type: "omem-tabs:ask", instruction: "关掉重复的" });
       assert.equal(response.proposal.from, "ask"); assert.equal(response.proposal.plan.close.length, 1); assert.equal(fixture.tabPlans.length, 1);
