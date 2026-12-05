@@ -1,5 +1,14 @@
 # 验证记录
 
+## 2026-12-05 T20 界面
+
+- **单元**：新增 `src/sidepanel/tabs-view.test.ts`（快捷按钮的数、三块的行、默认不勾、摘要、selection、失败原因、日期、闲置天数输入）和 `use-tabs.test.ts`（规则方案应用只发勾中的、没权限先在点击里请求且拒绝后照样应用、助手方案带 proposalId 和不用了、发问失败原因与取消）：2 文件 17 项通过。
+- **扩展检查**：`vue-tsc --noEmit`、`vitest run`（104 文件 / 828 项）、`vite build` + `build-inject.mjs` 通过（这台机器的 pnpm 垫片拒绝未信任的 osdk.toml，命令按 `check` 脚本的三步分别跑）。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tabs-ui.e2e.test.ts e2e/tab-tidy.e2e.test.ts`：2 文件、15 项通过。`tabs-ui` 在真实扩展上点：「重复的」出方案、取消勾选时摘要全 0 且「应用」不能点、应用后真的关掉一页并记进最近关掉的、撤销打开回来、「让助手整理」带附话且导航角标 1、popup 那一行的蓝点、「不用了」后角标消失、管理页开关写进后台设置；除了应用和撤销，各步标签页数不变。
+- **整套 e2e**：`node chrome/scripts/run-e2e.mjs`：40 文件、123 项，第一遍 8 项失败。其中 7 项（admin、bridge-real、diagnostic-panel、mock-sets ×2、omem-demo、omem-send）都卡在真实 omem 的登录确认页找不到「允许」：worktree 里没有 `web/dist`；给它接上主检出的 `web/dist` 后这 7 个文件重跑，6 个通过。剩下 `mock-ui` 的侧边栏用例在等 409 冲突提示时超时，单独连跑：失败 2 次后通过 3 次，改动前的提交上跑 1 次通过；按偶发记，没改它。
+- **截图**：`scripts/shots-tabs.mjs`（`shots.mjs --only=side-tabs,popup-tabs,admin-tabs`，浅色、深色各一遍）：侧边栏 320 / 400 宽的空的、重复的、等助手、助手的方案（顶部、底部）、应用结果、两个列表，popup 入口，管理页 1440 / 390，溢出检查严格，全部通过。
+- **没验的**：真实的「标签页分组」权限弹窗（e2e 和截图都预先给了权限）；日常 Chrome 的侧边栏面板里（e2e 和截图都把 `sidepanel.html` 当普通标签页打开）；助手在对话里提方案后侧边栏自己切到「标签页」页；真实 omem 的 `tab-organizer` 出方案。
+
 ## 2026-12-05 T19 撤销只恢复剩余记录
 
 - **行为**：关闭页保存独立记录，收起页只记真正关闭成功的组内位置。整组、单页打开和删除都消费对应资格；keep 保留列表副本也消费，改名保留。撤销只恢复尚在列表且仍有资格的项，同址条目各自计数。
