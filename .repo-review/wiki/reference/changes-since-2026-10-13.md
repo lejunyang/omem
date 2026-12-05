@@ -32,6 +32,77 @@ updated: 2026-12-05
 
 场景包扫描插件设置密钥时沿用 AI / MCP 密钥的收集入口：只匹配至少 8 字符的值，JSON 内的值递归展开。短值出现在普通文本时可打包；长密钥及 JSON 展开的长密钥仍拒绝导出，`allow` 不放行密钥。回归在 `test/plugin-pack.test.ts`，验收见 PL4b。
 
+## 2026-12-05：评审临时副本排除版本管理
+
+- **历史清理**：问法分支移除误提交的 `.review-tmp/` 副本及其日志，清除提交消息中的内部署名。其他文件的内容、后续合并结果和任务标记保持不变。
+- **从哪读起**：`.gitignore` 新增 `.review-tmp/`；`docs/v2/acceptance.md` 的交办验收覆盖目录忽略、历史清理和完整提交消息核对。
+
+## 2026-12-05：补写等待和停机中断不计入尝试
+
+问法补写在模型正常返回，或已发出提示词、建立会话后失败时计次。等待后端重排、启动前失败和服务停机中断保留原次数，取消后对象仍可入选。从 src/search/asks-backfill.ts 读起；test/asks-backfill-lifecycle.test.ts 用真实 runRole 验证 strict 范围满载重排，并单独覆盖停机异常。
+
+## 2026-12-05：取消问法补写不消耗尝试次数
+
+补写排队只登记运行，模型正常结束或失败才增加对象的尝试次数。排队后取消和运行中取消均不计次，未写成的对象仍可再次补写；真正尝试两次后仍无问法才跳过。每日批次上限沿用原口径。
+
+从 src/search/asks-backfill.ts 读起；test/asks-backfill.test.ts 覆盖两轮排队取消、运行中取消、正常结束与失败计次，以及重启后的候选保留。
+
+## 2026-12-05：手动补写上限改为对象总数
+
+wiki asks-backfill 与兼容入口 asks backfill 的 --limit 统一指本次最多处理的页面和记忆总数，默认 20。候选受剩余每日运行额度约束，每批最多 20 个；25 个可分为 20＋5。预览与执行共用规划。入口为 src/cli-asks.ts、src/search/asks-backfill.ts；验收覆盖小批、跨批、额度截断和预览一致性。
+
+## 2026-12-05：记忆首句后说明适用范围
+
+roles/_common.md 与 skills/omem/references/memory.md 同步要求经验、知识类记忆在首句后写适用范围，可带 0–3 条问法。保留来源、宁可不记等原有要求；按 test/prompt-budget.test.ts 实测更新受影响的角色预算。
+
+## 2026-12-05：记忆复核角色可补问法
+
+roles/memory-reviewer.md 增加 add_asks，复核后为保留、改写或拆出的真实记忆补问法，使用工具返回的新 id；对比提案不补。同步工具说明及 test/role-tools.test.ts、test/prompt-budget.test.ts。
+
+## 2026-12-05：补写优先级按页面阅读和记忆引用分别判断
+
+页面近 30 天没人打开即进优先档，记忆近 30 天没有实际引用即进优先档，同档按更新时间排序。候选不再查询页面入链数，被带进回答但未引用的记忆也保留优先级。从 src/search/asks-backfill.ts 读起；test/asks-backfill.test.ts 覆盖首页链接和仅召回两种情况。test/asks-backfill-index.test.ts 保留反向链接索引的升级与重复打开检查，同时验证补写候选不再访问 page_links。
+
+## 2026-12-05：口径条目模板补齐问法
+
+skills/library/data-sources/SKILL.md 的条目模板增加“问法”小节，写法要求把别名和适用问题改成读者的自然提问。对话中直接按技能写条目与 scout 草稿、沉淀批次使用同一结构。
+
+## 2026-12-05：一次中断取消整次问法补写
+
+手动补写排出多批后，Ctrl+C 同时取消本次所有运行中和排队批次，保留已结束的结果。src/cli-main.ts 的 runJob 在常驻服务模式下携带配置令牌调用服务的取消接口，由持有运行的进程执行中止；临时服务仍在本进程取消。共用入口的编码运行沿用服务接口的“本人停下”语义，不再自动续轮。
+
+test/asks-cli.test.ts 用假 ACP 覆盖临时服务的不同并发，以及独立 serve 进程下两批全在运行、两批运行一批排队的取消与 CLI 退出。
+
+## 2026-12-05：Wiki 功能页统一补写命令说明
+
+site/features/wiki.md 的“给旧知识补问法”改用 wiki asks-backfill，补齐 --limit 的批数、默认值和每日上限说明，候选优先级写明近 30 天。与 site/guide/cli.md、docs/v2/asks.md 保持一致。
+
+## 2026-12-05：补齐问法补写命令的批数和标准入口
+
+手动入口为 omem wiki asks-backfill，兼容 omem asks backfill；--limit 指定最多多少批，默认 1，每批最多 20 个。预览和执行共用候选规划，按同一每日剩余额度选取；执行等待全部批次完成再关闭临时服务。入口为 src/cli-asks.ts、src/cli-main.ts、src/search/asks-backfill.ts；验收见 test/asks-cli.test.ts 和 test/asks-backfill.test.ts。
+
+## 2026-12-05：学习闭环文档标明问法已实现
+
+learning-loop.md 的六段表、缺口第 1 项、A 节和先后表按已实现的存储、索引、写作、补写与评测更新，并链接 asks.md。第一批分开标出 A 已完成、B 检索记录由另一件交办推进。状态表的对应行命名为“学习闭环 A”。
+
+## 2026-12-05：补写问法按近 30 天使用情况排序
+
+页面阅读和记忆作答召回、引用计数只看近 30 天，较早的使用记录不再压低冷知识的补写优先级。日期边界包含 30 天前当天，沿用现有复合索引；页面现存链接计数保持原口径。入口为 src/search/asks-backfill.ts，回归见 test/asks-backfill.test.ts。
+
+## 2026-12-05：写作和核查角色补齐问法
+
+Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问法。memory-reviewer 保留集中交复核结论的流程。wiki-writing 将案例标题、摘要、问法与适用范围合在“让人搜得到”一节；scout 草稿统一带 asks，口径写作将别名和适用问题转成问法。
+
+从 roles/wiki-writer.md、roles/distill-scout.md、roles/file-scout.md、src/wiki/distill.ts 和 skills/library/wiki-writing/SKILL.md 读起。角色工具和提示词预算见 test/role-tools.test.ts、test/prompt-budget.test.ts。
+
+## 2026-12-05：页面和记忆的问法
+
+页面头部和记忆保存 asks，全文索引收录问法及记忆标签，独立问法向量接回所属对象。检索、被动召回和任务经验按最高相似度使用问法；无问法沿用原排序。write_page、remember、supersede 支持问法，add_asks 只追加元数据并检查对应写权限，不新建记忆版本。见 skills/omem/references/wiki.md、memory.md 与 test/asks-*.test.ts。
+
+补写入口为 `omem asks backfill [--dry-run] [--space <id>]`。定时任务 `asks-backfill` 默认关闭，04:20 触发，每批最多 20 个、同空间，默认每天 5 批；配置 `batchesPerDay` 调上限。读取和引用计数优先照顾未使用的对象，同档按更新时间降序；两次没写成的跳过。状态写在 kv，运行及写入照常留事件。后台分类注册了新运行类型。
+
+现有页面与记忆 HTTP 编辑接口支持 asks，页面用 replaceAsks 显式替换；读取返回已保存问法，搜索可返回 matchedAsk 供界面提示。存储、接口和界面配合见 docs/v2/asks.md。公开集前 100 问全文 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，标题对照不变，口径见 docs/v2/evaluation.md。
+
 ## 记忆查询只为记录的前十条记打开（2026-12-05）
 
 - **统计口径**：`recall(query)` 返回的记忆仍最多二十条，只对写进检索记录的前十条记打开。第十一条起不再增加 `opened_other`，也不归到更早的检索；无查询的目录浏览仍逐条记打开。

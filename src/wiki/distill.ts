@@ -707,7 +707,7 @@ function readSpacesFor(app: App, space: string, list: NominationRow[]) {
 
 function dataTask(app: App, space: string, list: NominationRow[]) {
   return [
-    `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“沉淀提名”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。`,
+    `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“沉淀提名”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。把草稿里的 asks、别名和适用的问题转成人会问的话，写进条目的“问法”小节；别名头部仍保留对象名供识别。写成页面或经验记忆时，把这些问法同时传入 asks。`,
     "草稿和依据对不上、或说的是查日志、查某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，条目里只写站得住的，settle 成 owner 并写清两边各是什么。",
     "用 settle_nominations 给每一条一个结论：written（新建了条目）/ merged（改进了已有条目），result 写条目的 src:<id>。",
     "",
