@@ -1,4 +1,4 @@
-import { backendEligibilityReason } from "./backend-eligibility.ts";
+import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 
 import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
@@ -538,25 +538,6 @@ export function recordRunAI(app: App, runId: string | null, profile: AgentProfil
   run(app.db, replace ? "update runs set ai = ?, profile_id = ? where id = ?" : "update runs set ai = coalesce(ai, ?), profile_id = coalesce(profile_id, ?) where id = ?", ai, profile.id, runId);
 }
 
-/**
- * The repositories a coding run works in: a round's own (`repos`, or the worktrees it made), else
- * those of the round it continues, helps (`helperOf`) or reviews (`codeRunId`).
- */
-function workRepos(app: App, runId: string | null): string[] {
-  let id = runId;
-  for (let i = 0; id && i < 8; i++) {
-    const r = one<{ input: string; output: string }>(app.db, "select input, output from runs where id = ?", id);
-    if (!r) break;
-    const inp = json<Record<string, unknown>>(r.input, {});
-    const out = json<Record<string, unknown>>(r.output, {});
-    if (Array.isArray(inp.repos) && inp.repos.length) return inp.repos.filter((x): x is string => typeof x === "string");
-    if (Array.isArray(out.worktrees) && out.worktrees.length) return [...new Set((out.worktrees as { space?: string }[]).flatMap((w) => (w.space ? [w.space] : [])))];
-    const next = inp.codeRunId ?? inp.helperOf ?? inp.continueFrom;
-    id = typeof next === "string" ? next : null;
-  }
-  return [];
-}
-
 function accountProfile(app: App, input: Parameters<typeof resolveRunProfile>[1] & { userId?: string }) {
   const resolved = resolveRunProfile(app, input);
   return withAccount(app, input.userId ?? OWNER, resolved, () => failoverProfiles(app, input.actor, resolved).slice(1));
@@ -707,8 +688,8 @@ export function prepareRun(
   for (const t of tools) if (!registered.has(t)) tools.delete(t);
   const baseCapabilities = backendCapabilities(profile, app, userId);
   const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile, undefined, userId) : null;
-  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: access.level === 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
-  if (access?.mode && access.level !== 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
+  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
+  if (access?.mode && (access.level ?? 0) < 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
   if (capabilities.omemAccess === "none") tools.clear();
   const spaces =
     input.spaces !== undefined ? input.spaces : spec ? (spec.spaces.includes("*") ? null : [...new Set([space.id, ...spec.spaces])]) : roleName === "assistant" ? null : [space.id];
@@ -807,7 +788,7 @@ export function prepareRun(
   const body = spec
     ? `# 角色：${spec.description}\n\n${render(spec.prompt)}${instructions ? `\n\n## 工作约定（AGENTS.md）\n\n${instructions}` : ""}`
     : `# 角色：${role!.description}\n\n${render(role!.body)}`;
-  const common = commonGuide(tools, capabilities, scene, matched, unavailable) + (access?.mode ? cloudToolGuide(tools, access.mode, access.level === 2) : "");
+  const common = commonGuide(tools, capabilities, scene, matched, unavailable) + (access?.mode ? cloudToolGuide(tools, access.mode, (access.level ?? 0) >= 2) : "");
   // Who else is on the network (core/mesh.ts): for the owner's own assistant and profiles that can ask.
   const mesh = userId === OWNER && tools.has("ask_agent") ? meshNote(app) : "";
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
@@ -1128,8 +1109,12 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     const cloudProfile = cloud && allProfiles(app.config).find(p => p.id === cloud.profileId);
     if (cloud && cloudProfile) {
       takeRestart(app, hostSlot.runId);
-      const result = await runBackend(app, { ...cloudProfile, model: cloud.model, effort: cloud.effort }, { cwd: input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", signal: input.signal, persistSession: input.persistSession }, input.onEvent ?? (() => {}));
-      return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
+      const prep = prepareRun(app, { ...input, actor, profile: { ...cloudProfile, model: cloud.model, effort: cloud.effort } });
+      try {
+        const result = await runBackend(app, prep.profile, { cwd: prep.cwd, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", mcp: prep.mcp,
+          signal: input.signal, persistSession: input.persistSession, codeReview: !!(input.reviewCheck || input.reviewLead || input.preCheck) }, input.onEvent ?? (() => {}));
+        return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
+      } finally { revokeToolToken(prep.mcp.token); }
     }
     const { heldHost, claimHost } = await import("./hosted.ts");
     const held = heldHost(app, hostSlot);
@@ -1219,8 +1204,12 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     && !!cloudAccess(app, profile, undefined, input.userId ?? OWNER).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
   const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) &&
     (input.spec ? input.spec.writes : loadRole(input.role, app).writes));
-  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
-  const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile))
+  const repositoryCount = input.worktrees?.length ?? workRepos(app, input.runId).length;
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
+  const cloudWorkspace = (profile: AgentProfile) => !input.requiresLocal && profile.transport === "doubao" &&
+    ["coding", "review"].includes(scope?.classId ?? "") && cloudAccess(app, profile, undefined, input.userId ?? OWNER).level === 3 && app.config.agents.cloudTools.git;
+  const workspaceBackend = (profile: AgentProfile) => hasHostTools(profile) || cloudWorkspace(profile);
+  const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || workspaceBackend(profile))
     && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes(backendCapabilities(profile, app, input.userId ?? OWNER).omemAccess) || overHttp(profile));
   const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
@@ -1317,7 +1306,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
   const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...failoverProfiles(app, actor, primary, own, member, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home))];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
-  const hostable = needsHost && !single ? list.filter(hasHostTools) : list;
+  const hostable = needsHost && !single ? list.filter(workspaceBackend) : list;
   const allowed = memberOrder ? hostable : supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single);
   const options = input.selectedProfile ? allowed.filter(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort) : chosen && !single ? distinctProfiles([...list.filter(p => !policyReason(scope, p)), ...allowed]) : allowed;
   // An explicit choice (including the chooser's first group) leads the allowed alternatives.
@@ -1364,7 +1353,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       return false;
     }
     if (supports(p)) return true;
-    say(eligibility(p) ? `跳过后端 ${p.id}：${eligibility(p)}` : needsHost && !hasHostTools(p) ? `跳过后端 ${p.id}：本次运行需要本机工作区或本机命令`
+    say(eligibility(p) ? `跳过后端 ${p.id}：${eligibility(p)}` : needsHost && !workspaceBackend(p) ? `跳过后端 ${p.id}：本次运行需要本机工作区或本机命令`
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
@@ -1574,6 +1563,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
           persistSession: input.persistSession ?? !!input.resumeSessionId,
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
           hostSlot: hostSlot?.slot,
+          cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
         };
         if (i > 0 && !retry) {

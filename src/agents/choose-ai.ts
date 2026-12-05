@@ -1,4 +1,4 @@
-import { backendEligibilityReason } from "./backend-eligibility.ts";
+import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 
 import { routeGroups } from "./route-groups.ts";
 import { profilesFor, groupItems, policyScope, policyReason, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
@@ -178,8 +178,9 @@ export async function chooseAI(
   const current = label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
   const rejected: string[] = [];
+  const repositoryCount = workRepos(app, o.runId ?? null).length;
   const rejectReason = (p: AgentProfile) => {
-    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? policyReason(scope, p)
+    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, repositoryCount, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? policyReason(scope, p)
       ?? (o.accepts && !o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
     if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
     return why;

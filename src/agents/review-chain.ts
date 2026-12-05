@@ -20,6 +20,7 @@ import {
 } from "./review.ts";
 import { loadRole, runRole, resolveRunProfile, type Actor } from "./runner.ts";
 import { requireReviewModel, reviewProfileAllowed } from "./models.ts";
+import { backendEligibilityReason, workRepos } from "./backend-eligibility.ts";
 import { reviewerFor } from "./families.ts";
 import { cachedProbe, effortsFor } from "./probe.ts";
 import { backendAvailable } from "./availability.ts";
@@ -307,9 +308,10 @@ export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor):
   const own = resolveRunProfile(app, { actor });
   const profiles = allProfiles(app.config);
   const scope = policyScope(app, "review", undefined, "spec" in actor ? actor.spec : undefined);
+  const repositoryCount = workRepos(app, codeRunId).length;
   const others = !app.config.agents.routing.automatic ? [] : [...(app.config.review.rotation ?? []), ...groupItems(app, "candidates")].flatMap((c) => {
     const p = profiles.find((p) => p.id === c.profile);
-    if (!p || !backendAvailable(p, app.home)) return [];
+    if (!p || !backendAvailable(p, app.home, app, runUser(app, codeRunId))) return [];
     const model = c.model || p.model;
     const wanted = c.effort || (model === p.model ? p.effort : undefined);
     // A level the model's detected list leaves out (or a model detected with none) would refuse the run: its default instead.
@@ -317,7 +319,7 @@ export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor):
     const listed = !!model && !!probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, model);
     const effort = wanted && (levels.length ? levels.includes(wanted) : !listed) ? wanted : undefined;
     const resolved = { ...p, model, effort };
-    if (policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
+    if (backendEligibilityReason(app, resolved, { classId: "review", userId: runUser(app, codeRunId), repositoryCount }) || policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
     return [{ profile: p.id, model, effort }];
   });
   const { pick } = reviewerFor(coderAI(app, codeRunId), { profile: own.id, model: own.model }, others);
