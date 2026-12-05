@@ -133,6 +133,9 @@ it("counts failing turns once and downgrades after three, with one notification"
   confirmProbe(app, profile.id, result.id);
   for (const id of ["turn-a", "turn-a", "turn-b", "turn-c", "turn-c"]) cloudFailure(app, profile, "owner", id, "身份绑定失败");
   expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 1, failures: 0 });
+  app.config.agents.cloudTools.credentialIn = "channel";
+  expect(cloudLevel(app, profile)).toBe(1);
+  expect(cloudAccess(app, profile).reason).toContain("安全凭据通道");
   expect(all(app.db, "select id from notifications where title='豆包云端能力已降级'")).toHaveLength(1);
 });
 
