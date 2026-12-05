@@ -33,6 +33,12 @@ updated: 2026-12-06
 - **新列** `cite_anchors.origin`：`backfill` / `git-backfill` / `git-repair`，保存时建的为空。`addAnchor` 多了按旧提交建锚的选项，`backfillHolder`、`addRepairedAnchor` 是补建用的入口。
 - 补建出的 `changed` 现状类锚会让页面过期、记忆排进复核、画像记 `stale_at`，第一次跑完后这几类会多一批。设计和报告字段见 `docs/v2/cite-anchors.md` 第 13 节，测试 `test/cite-backfill.test.ts`。
 
+## 2026-12-06：豆包兜底回复按原阶段接回
+
+非 ACP 主后端失败后，备用后端沿用主回答、发出前复核或退回重写的槽，发出前保存实际后端的会话归属。豆包接手后重启，即使主后端恢复或兜底配置变化，也按保存的回复 ID 续读；续聊会话归豆包。
+
+从 `src/agents/sessions.ts` 的非 ACP 兜底调用读起。`test/doubao-restart.test.ts` 用两个 App 覆盖三个槽，检查消息只发一次、原回复续读及会话归属。
+
 ## 2026-12-06：引用锚第 3 期，网页上看到原件变了
 
 从材料里打开一处引用时，抽屉把材料带上（`CitationTarget` 的 `holder`：Wiki 页面 `page:<空间>/<路径>`、记忆 `mem:`、方案 `design:<id>@<版本>`、评审意见 `finding:<sync_key>`、整理结果 `sf:`、画像 `pf:`），先按引用的原行号问 `GET /api/sources/:id?holder=` 要 `cite`，再在现在的位置附近读原件。顶部一行状态：挪了位置的说原行号和现在的行号并高亮现在的；记录类改了的默认显示引用时的内容，可切到“现在”；现状类改了的显示现在的内容和引用时的段落开头；删了的显示引用时的内容。原件已被清掉时只显示存下的那段。`Markdown`、`RichText`、`MemoryText` 多了 `holder` 属性，`refAction` 多了第三个参数。记忆列表、方案列表和详情、评审意见上，有引用改了或删了的条目带“引用已变”（`CiteMark`，数据来自新接口 `GET /api/cite-anchors/summary?holders=`，只数本人能读原件的空间，一次一条查询）。设置 → 检索与记忆 多了“引用”卡，选代码引用存原文还是记 Git 引用。从 `web/src/lib/cite-state.ts`、`web/src/lib/cite-marks.ts` 读起。
@@ -92,6 +98,36 @@ updated: 2026-12-06
 结果交回入口先检查接收长任务。已结束或完成时，记录作废时间与原因，保留报告，不再排工作续轮或唤醒跟进助手，也不再计入长任务的在做项。其他交回异常按记录隔离，回滚本条唤醒，登记错误与 60 秒后的重试时间；旧记录等待重试期间，后面的报告继续交回。
 
 从 `src/web/research.ts`、`src/core/db.ts` 的最后一条迁移和 `src/agents/supervisor.ts` 的在做项查询读起。任务列表与详情接口新增 `deliveryCancelledAt`、`deliveryError`、`nextDeliveryAt`，含义见 `docs/v2/web-research.md`。回归在 `test/researcher.test.ts` 使用真实结束接口，在 `test/web-research.test.ts` 覆盖四条交回失败、重启恢复与重试。
+
+## 2026-12-05：收尾提交保留编码 Agent 的新测试
+
+从 `src/agents/code-branch.ts` 的 `roundCommitFiles` 和 `src/agents/code.ts` 的检查前路径快照读起。检查前已存在的未跟踪文件纳入本轮提交，包含编码 Agent 新写但未暂存的测试。`.review-tmp/` 始终排除，检查后出现的文件即使已暂存也留在工作区，状态列出留下的路径。
+
+`test/review-restart.test.ts` 验证新测试进入提交、检查前后的临时目录都排除，以及检查后已暂存的临时测试撤出暂存区并留在工作区。
+
+## 2026-12-05：恢复查询使用普通 SQL 候选
+
+从 `src/agents/code-helpers.ts`、`code-overlap.ts`、`jobs.ts`、`session-cleanup.ts` 读起。助手、未完成复看、Wiki 写作查重及豆包待完成会话保护先查有上限的候选，再在 JavaScript 中比对 JSON。移除重启功能新增的四处 `json_extract` 和一处 `json_each`，保留 SQL 清单基线；助手恢复直接读取运行列表，避免逐条查库。
+
+`test/sql-inventory.test.ts` 检查 SQLite 写法计数；`test/doubao-restart.test.ts` 用两个 App 验证待完成会话保留、已完成及无关会话清理，运行结束后释放原会话。
+
+## 2026-12-05：写作、抽检和对话保留完成阶段
+
+从 `src/agents/stage-results.ts`、`jobs.ts`、`src/wiki/verify.ts` 读起。通用角色批次、初稿、每轮核对及修改保存结果；逐页核查使用独立槽。Wiki 计划和沉淀批次按子运行查重，抽检保存样本、逐页结论和修改批次。梦中整理、工作近况与档案复盘保留准备材料，避免游标推进后跳过原批次。
+
+对话保存回答及最终投递结果，发出前复核保存待完成的提示，回复校验被重启打断时继续该轮；每个阶段用独立槽。流程阶段及试验已经在宿主或云端执行时保留准入。测试从 `test/wiki-restart.test.ts`、`test/answer-restart.test.ts`、`test/agent-host.test.ts` 读起。`docs/v2/restart-hold.md` 的恢复表覆盖 `run-classes.ts` 全部类型，列出脚本、同步请教、搭档和内部评测仍需补的交接协议。
+
+## 2026-12-05：编码评审保留完成的阶段，接回不提交临时文件
+
+从 `src/agents/code-loop.ts` 的 `stageReview`、`review-chain.ts` 的 `reviewRound` 读起。计划按检查点和全部仓库提交保存，同轮已交结论与需求拆分沿用；汇总单独接回，状态写出保留与重跑的检查。提交变化时重新评审，明确重跑某项后重新汇总。
+
+`code.ts` 在检查前捕获待提交路径，`code-branch.ts` 收尾排除 `.review-tmp/` 与未归属的新测试；已经写完代码的恢复不自动提交剩余改动。`code-helpers.ts` 保存助手的上下文与工作树，父轮按子运行接回助手和交付状态。两个 App 的阶段恢复、暂存临时文件及助手原进程接回分别在 `test/review-restart.test.ts`、`test/helper-restart.test.ts`。
+
+## 2026-12-05：接回运行保留原 AI，出网代理和会话接入宿主
+
+从 `src/agents/runner.ts` 的 `runRoleOnce`、`hosted.ts` 读起。选 AI 前按运行和槽查存活宿主，接回原后端、模型和强度，额度、规则及角色设置只影响新轮次。前台对话使用 `conversation` 槽，后台复用会话每轮更新宿主归属。出网代理移到 `agent-host.ts`，网络连接由宿保持有，判定和审批仍交给 omem；断开期间的新判定等待接回。
+
+API key 后端经宿主代理调用中转，接回时校验并恢复原客户端令牌。豆包 OpenAPI 在 `dispatch.ts` 保存会话、请求及回复 ID，恢复时续读原回复；`doubao.ts` 的 `resumeDoubaoReply` 留给流与轮询改造接入。具体范围及仍需补的 CLI、云端工具授权见 `docs/v2/restart-hold.md`。测试从 `test/agent-host.test.ts`、`test/host-network.test.ts`、`test/doubao-restart.test.ts` 读起。
 
 ## 2026-12-05：调研角色与长任务入口
 

@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
-import { addRunEvent, cancelRun, getRun, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "./run-scope.ts";
 import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../items/places.ts";
@@ -36,7 +36,7 @@ const SENDS = new Set(["notify", "lark_send", "lark_card", "request_command_appr
  */
 const BACKGROUND_KINDS = new Set(["ask", "agent", "heartbeat", "ingest", "brief", "item-settle", "item-takeover"]);
 
-type Aware = { seen?: string[]; recheckedAt?: string; recheck?: { by: string; lines: number } };
+type Aware = { seen?: string[]; recheckedAt?: string; recheck?: { by: string; lines: number }; pendingRecheck?: { prompt: string; draft: string } | null };
 const awareOf = (r: Run) => (r.output.awareness ?? {}) as Aware;
 
 function setAware(app: App, runId: string, patch: Aware) {
@@ -221,19 +221,22 @@ export async function preSendCheck(app: App, runId: string | null | undefined, n
  * applies, `rerun` gets one more turn with the owner's words and the draft, and its answer (or its
  * stay_quiet) replaces the draft. `task` is the run's task, for a turn that cannot continue the session.
  */
-export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event">, draft: string, rerun: (prompt: string) => Promise<string>, task?: string): Promise<string> {
+export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event"> & Partial<Pick<RunContext, "signal">>, draft: string, rerun: (prompt: string) => Promise<string>, task?: string): Promise<string> {
   const { app } = ctx;
   const runId = ctx.run.id;
   let r: Run;
   try { r = getRun(app, runId); } catch { return draft; }
-  if (awareOf(r).recheckedAt || quietReason(app, runId) || !isBackground(app, r)) return draft;
+  const pending = awareOf(r).pendingRecheck;
+  const completed = r.output.answerRecheck as { text: string } | undefined;
+  if (completed) return completed.text;
+  if (!pending && (awareOf(r).recheckedAt || quietReason(app, runId) || !isBackground(app, r))) return draft;
   const moves = ownerMoves(app, runId);
   const refs = ((r.input.mention as { refs?: string[] } | undefined)?.refs) ?? [];
   const seenRefs = await alreadySeen(app, refs);
-  if (!moves.length && !seenRefs) return draft;
+  if (!pending && !moves.length && !seenRefs) return draft;
   setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: "answer", lines: moves.length } });
   ctx.event("status", { text: `发出前复核：本人在这次运行开始之后${moves.length ? `说了 ${moves.length} 句相关的话` : "已经看过触发的消息"}，回答先不发，再过一轮` });
-  const prompt = [
+  const prompt = pending?.prompt ?? [
     "# 发出前复核",
     "",
     recheckText(app, r, moves, seenRefs, "你这一轮的回答"),
@@ -247,11 +250,17 @@ export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event
     "",
     "还要说就直接写出最终的回答（它会代替上面那份发出），不要提到这次复核。",
   ].join("\n");
+  draft = pending?.draft ?? draft;
+  setAware(app, runId, { pendingRecheck: { prompt, draft } });
   try {
     const text = await rerun(prompt);
-    if (quietReason(app, runId)) return text;
-    return text.trim() || draft;
+    const answer = quietReason(app, runId) ? text : text.trim() || draft;
+    setAware(app, runId, { pendingRecheck: null });
+    setRunOutput(app, runId, { answerRecheck: { text: answer } });
+    return answer;
   } catch (e) {
+    if (ctx.signal?.aborted || isStopping() || (e as Error).message === "CANCELLED") throw e;
+    setAware(app, runId, { pendingRecheck: null });
     ctx.event("status", { text: `复核那一轮出错（${truncate((e as Error).message, 120)}），按原来的回答发出` });
     return draft;
   }

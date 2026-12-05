@@ -31,12 +31,19 @@ export function relayTokenOk(backend: string, given: string | undefined) {
 
 type RelayActivity = (text: string) => void;
 const clients = new Map<string, { backend: string; activity: RelayActivity }>();
+export function forgetRelayClientsForTests() { clients.clear(); }
 
 /** Tie relay events to the Agent process, so concurrent runs on one backend do not see each other's waits. */
 export function registerRelayClient(backend: string, activity: RelayActivity) {
   const token = "omem-relay-client-" + randomBytes(32).toString("base64url");
   clients.set(token, { backend, activity });
   return { token, close: () => { clients.delete(token); } };
+}
+
+/** Only called after the host's secret and persisted token hash were verified. */
+export function restoreRelayClient(backend: string, token: string, activity: RelayActivity) {
+  clients.set(token, { backend, activity });
+  return () => clients.delete(token);
 }
 
 export function relayActivity(backend: string, token: string | undefined) {

@@ -66,7 +66,7 @@ import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPla
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { addRunEvent, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
+import { addRunEvent, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
@@ -407,6 +407,9 @@ export type RoleRunInput = {
   preCheck?: boolean;
   /** The check's name when it is not the role's or spec's own: a second look by another model (`<check>@复看`, code-overlap.ts). */
   checkName?: string;
+  /** Distinct phases of one role must not claim each other's turns. */
+  hostSlot?: string;
+  stageKey?: string;
   /** Hand-in tools this run gets on top of its role's (and after a review run is cut to read-only): a task-driven delegation's plan_tasks, verify_tasks… */
   addTools?: string[];
   /** Running as review-lead of a delegation round: read-only tools plus rule_review. */
@@ -1100,6 +1103,14 @@ export function handInTools(input: Pick<RoleRunInput, "reviewLead" | "reviewChec
 }
 
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
+  if (!input.stageKey || !input.runId) return runRoleOnce(app, input);
+  const { stageResult } = await import("./stage-results.ts");
+  return stageResult({ app, run: getRun(app, input.runId), signal: input.signal ?? new AbortController().signal,
+    event: (type, data) => input.onEvent ? input.onEvent({ ...data as AgentEvent, type } as AgentEvent) : addRunEvent(app, input.runId!, type, data),
+  }, input.stageKey, input.spec?.name ?? input.role, () => runRoleOnce(app, { ...input, hostSlot: input.hostSlot ?? input.stageKey }));
+}
+
+async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
   await refreshForRun(app);
   const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
@@ -1108,6 +1119,40 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
     runKind === "code" || runKind === "review" || runKind === "study-trial" || runKind === "peer-trial");
   const actor: Actor = input.spec ? { spec: input.spec } : { role: input.role };
+  const hostSlot = input.runId && !input.shadow && !input.replay ? { runId: input.runId, slot: input.hostSlot ?? input.checkName ?? input.spec?.name ?? input.role } : undefined;
+  if (hostSlot) {
+    const { pendingCloudTurn } = await import("./dispatch.ts");
+    const cloud = pendingCloudTurn(app, hostSlot.runId, hostSlot.slot);
+    const cloudProfile = cloud && allProfiles(app.config).find(p => p.id === cloud.profileId);
+    if (cloud && cloudProfile) {
+      takeRestart(app, hostSlot.runId);
+      const result = await runBackend(app, { ...cloudProfile, model: cloud.model, effort: cloud.effort }, { cwd: input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", signal: input.signal, persistSession: input.persistSession }, input.onEvent ?? (() => {}));
+      return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
+    }
+    const { heldHost, claimHost } = await import("./hosted.ts");
+    const held = heldHost(app, hostSlot);
+    const profile = held && allProfiles(app.config).find(p => p.id === held.profile_id);
+    if (held && profile) {
+      const ai = held.ai ? JSON.parse(held.ai) as { model: string | null; effort: string | null } : { model: profile.model, effort: profile.effort };
+      const prep = prepareRun(app, { ...input, actor, profile: { ...profile, model: ai.model ?? undefined, effort: ai.effort ?? undefined } });
+      const attached = await claimHost(app, hostSlot, held.profile_id, prep.cwd, prep.mcp.token);
+      if (attached) {
+        takeRestart(app, hostSlot.runId);
+        const { openAcp } = await import("./acp.ts");
+        try {
+          const handle = await openAcp(prep.profile, {
+            app, host: hostSlot, attached, cwd: prep.cwd, mcp: prep.mcp, workspace: prep.workspace,
+            ownSandbox: prep.isolation.box, signal: input.signal,
+          }, input.onEvent ?? (() => {}));
+          try {
+            const result = await handle.prompt("", input.onEvent ?? (() => {}), input.signal);
+            return { ...result, profileId: profile.id, ai: { profile: profile.id, model: ai.model ?? undefined, effort: ai.effort ?? undefined } };
+          } finally { handle.close(); }
+        } finally { revokeToolToken(prep.token); }
+      }
+      revokeToolToken(prep.token);
+    }
+  }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
   const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; ownAccountOnly?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
@@ -1524,7 +1569,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           resumeSessionId,
           persistSession: input.persistSession ?? !!input.resumeSessionId,
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
-          hostSlot: input.runId && !input.shadow && !input.replay ? input.checkName ?? input.spec?.name ?? input.role : undefined,
+          hostSlot: hostSlot?.slot,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
         };
         if (i > 0 && !retry) {

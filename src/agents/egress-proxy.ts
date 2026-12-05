@@ -13,7 +13,7 @@ export type Destination = { url: URL; method: string; tunnel: boolean; private: 
 export type HostUsage = { host: string; count: number; bytes: number; denied: number; backend: boolean; lastDeniedAt?: number; error?: string };
 export type ProxyOptions = {
   check: (d: Destination) => Promise<{ allowed: boolean; reason?: string; backend?: boolean }>;
-  needsBody: (url: URL) => boolean;
+  needsBody: (url: URL) => boolean | Promise<boolean>;
   callback?: { origin: string; token: string; target?: string };
   inspect?: (host: string) => Promise<https.ServerOptions | undefined>;
   resolve?: (host: string) => Promise<string>;
@@ -130,7 +130,7 @@ export async function startProxy(listen: string | { host: string; port: number }
     if (!callback) {
       r = row(url);
       if (servicePort(url, ip)) refuse(r, "宿主入口需要本次运行令牌");
-      if (opts.needsBody(url)) {
+      if (await opts.needsBody(url)) {
         if (req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity") refuse(r, "无法检查压缩的请求体");
         const chunks: Buffer[] = [];
         let n = 0;
