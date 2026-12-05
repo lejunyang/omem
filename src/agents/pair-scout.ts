@@ -1,3 +1,8 @@
+import { until } from "./pair-wait.ts";
+import { startPairDouble } from "./pair-double.ts";
+import { doubleRequestAllowed } from "./pair-double-request.ts";
+import type { Actor } from "./runner.ts";
+import type { AgentProfile, PairDoubleSettings } from "../core/config.ts";
 import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import type { PairScoutSettings, PairCheckSettings, PairWatchSettings } from "../core/config.ts";
@@ -21,7 +26,7 @@ import { PAIR_LABELS, pairingLine } from "./pair-labels.ts";
 export const PAIR_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_note"] as const;
 export const CHECK_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_verdict"] as const;
 type Reader = { id: string; controller: AbortController; done: Promise<void>; elapsedMs: number; error?: string };
-type PairTurn = { watcher?: ReturnType<typeof startPairWatch>; app: App; rec: PairRecord; scoutSettings: PairScoutSettings | null; checkSettings: PairCheckSettings | null;
+type PairTurn = { double?: ReturnType<typeof startPairDouble>; watcher?: ReturnType<typeof startPairWatch>; app: App; rec: PairRecord; scoutSettings: PairScoutSettings | null; checkSettings: PairCheckSettings | null;
   scout?: Reader; check?: Reader; controller: AbortController; holdMs: number; deliver: "hold" | "followup";
   error?: string; incident: boolean; stopped: boolean; answered: boolean; messages: ThreadMessage[];
   recent: ThreadMessage[]; delivery: Promise<void>; sent: () => void; watch: (e: AppEvent) => void; revisionId?: string };
@@ -54,6 +59,18 @@ export const checkSettings = (app: App, thread: Thread, kind: string, input: Rec
 export const watchSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
   settings(app, thread, kind, input, messages, userId, "watch") as PairWatchSettings | null;
 
+export function doubleSettings(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string): PairDoubleSettings | null {
+  if (!doubleRequestAllowed(app, thread, userId) || !messages.some(m => m.meta.pairDouble === true)) return null;
+  if (kind !== "ask" || !isSearchAnswer(kind, input) || input.mention || input.fromAsk || input.itemStepApproval) return null;
+  if (messages.some(m => m.role !== "user" || m.meta.asker || m.meta.speaker || m.meta.wake)) return null;
+  return app.config.pairing.double;
+}
+export function pairWorkerPrompt(app: App, runId: string, prompt: string) { pairForRun(app, runId)?.double?.start(prompt); }
+export function pairHistory(app: App, runId: string) {
+  const p = pairForRun(app, runId);
+  return p?.double?.fresh ? truncate(renderMessages(p.recent, app), 4000) : undefined;
+}
+
 function failed(p: PairTurn, reason: string) {
   p.error = reason;
   if (p.incident || p.stopped) return;
@@ -65,7 +82,8 @@ export function pairMeta(p: PairTurn) {
   const scout = p.scout ? { scoutRunId: p.scout.id, ...pairSummary(p.app, p.rec), deliver: p.deliver, holdMs: p.holdMs } : {};
   const check = p.check ? { checkRunId: p.check.id, ...checkSummary(p.app, p.rec.runId), checkDeliver: p.deliver, checkHoldMs: p.holdMs } : {};
   const watch = p.watcher?.meta() ?? {};
-  return { ...scout, ...check, ...watch, line: pairingLine({ ...scout, ...check, ...watch }, true) };
+  const double = p.double?.meta() ?? {};
+  return { ...scout, ...check, ...watch, ...double, line: pairingLine({ ...scout, ...check, ...watch, ...double }, true) };
 }
 function saveSummary(p: PairTurn) {
   const pairing = pairMeta(p);
@@ -79,6 +97,7 @@ function saveSummary(p: PairTurn) {
 function close(p: PairTurn) {
   if (p.rec.closed) return;
   p.controller.abort();
+  p.double?.stop();
   p.watcher?.close();
   if (p.scout) run(p.app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
   if (p.check) run(p.app.db, "update pair_checks set state='dropped' where run_id=? and state='late' and result='no'", p.rec.runId);
@@ -138,7 +157,7 @@ function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", task: str
 }
 
 /** Called with the worker's issued token, after its actual identity and read scope are known. */
-export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, scoutSettings: PairScoutSettings | null, checkSettings: PairCheckSettings | null = null, watchSettings: PairWatchSettings | null = null) {
+export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, scoutSettings: PairScoutSettings | null, checkSettings: PairCheckSettings | null = null, watchSettings: PairWatchSettings | null = null, doubleSettings: PairDoubleSettings | null = null, actor?: Actor, worker?: AgentProfile) {
   const app = ctx.app;
   if (tool.sourceSpaces || tool.view || tool.peer || tool.userId === undefined || tool.spaces?.length === 0) return;
   if (pairForRun(app, ctx.run.id)) return;
@@ -150,15 +169,16 @@ export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessa
   if (!/^lark(?::|$)/.test(thread.channel)) sent();
   const history = threadMessages(app, thread.id, { limit: 12 });
   const ownIds = new Set(history.filter(m => m.role === "user" && (m.meta.userId ?? "owner") === rec.userId).map(m => m.id));
-  const recent = history.filter(m => !messages.some(n => n.id === m.id) && !m.meta.asker && !m.meta.speaker &&
+  const recent = history.filter(m => !messages.some(n => n.id === m.id) && !m.meta.asker && !m.meta.speaker && !m.meta.command &&
     (m.role === "user" ? ownIds.has(m.id) : Array.isArray(m.meta.replyTo) && m.meta.replyTo.some(id => ownIds.has(String(id)))));
   const p: PairTurn = { app, rec, scoutSettings, checkSettings, controller: new AbortController(), holdMs: 0,
-    deliver: scoutSettings?.deliver === "hold" || checkSettings?.deliver === "hold" ? "hold" : "followup",
+    deliver: doubleSettings || scoutSettings?.deliver === "hold" || checkSettings?.deliver === "hold" ? "hold" : "followup",
     incident: false, stopped: false, answered: false, messages, recent, delivery, sent, watch: () => {} };
   p.watch = e => { if (e.type === "run" && e.runId === rec.runId && (e.status === "failed" || e.status === "cancelled")) close(p); };
   app.events.on("event", p.watch);
   let runs = byRun.get(app); if (!runs) byRun.set(app, runs = new Map()); runs.set(ctx.run.id, p);
   let map = active.get(app); if (!map) active.set(app, map = new Map()); map.set(thread.id, p);
+  if (doubleSettings) p.double = startPairDouble(app, rec, doubleSettings, actor!, worker!, p.controller, () => saveSummary(p));
   if (watchSettings) p.watcher = startPairWatch(app, rec, watchSettings, messages, recent, () => saveSummary(p));
   if (scoutSettings) startReader(p, "pair-scout", `# 帮查任务\n你是 ${PAIR_LABELS.name}，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(recent, app), 4000)}\n\n# 这一轮的提问原文\n${renderMessages(messages, app)}`);
 }
@@ -196,15 +216,6 @@ function revisionRun(p: PairTurn, original: string) {
   p.revisionId = r.id;
   return r;
 }
-// Reject promptly even if a backend is slow to acknowledge cancellation.
-function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(new Error("超过回答等待时限"));
-    if (signal.aborted) return abort();
-    signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
-}
 const budget = (p: PairTurn) => Math.max(p.scoutSettings?.budgetSeconds ?? 0, p.checkSettings?.budgetSeconds ?? 0);
 export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: string): Promise<string> {
   if (p.answered || p.stopped) return original;
@@ -212,6 +223,14 @@ export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: s
   p.watcher?.close();
   finishPairWork(p.rec);
   if (quietReason(p.app, ctx.run.id)) { close(p); return original; }
+  if (p.double) {
+    const started = Date.now();
+    try {
+      const answer = await p.double.finish(ctx, original, p.messages);
+      recordSearchCites(p.app, p.rec.runId, answer, p.rec.spaceId);
+      return answer;
+    } finally { p.holdMs = Date.now() - started; close(p); }
+  }
   if (p.checkSettings && [...original.trim()].length >= p.checkSettings.minAnswerChars) {
     recordSearchCites(p.app, p.rec.runId, original, p.rec.spaceId);
     startReader(p, "pair-checker", `# 交卷检查\n按角色的固定清单核对下面的材料，一次交 pair_verdict。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(p.recent, p.app), 4000)}\n\n# 提问（材料）\n${renderMessages(p.messages, p.app)}\n\n# 回答（材料）\n${original}\n\n# 回答用到的出处\n${[...p.rec.cited].join("\n")}`);

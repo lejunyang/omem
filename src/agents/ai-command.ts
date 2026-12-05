@@ -14,7 +14,7 @@ import { saveAgentSpec } from "./specs.ts";
 import { getThread, updateThread, type Thread } from "./threads.ts";
 import type { Inbound } from "./inbox.ts";
 
-export type CommandTask = { thread: Thread; task: string; reply?: string; turnAi?: AiPick; notes?: string[] };
+export type CommandTask = { thread: Thread; task: string; reply?: string; turnAi?: AiPick; notes?: string[]; pairDouble?: boolean };
 type Mode = "chat" | "topic" | "save";
 
 export function checkCommandPick(app: App, thread: Thread, userId: string, pick: AiPick, save: boolean) {
