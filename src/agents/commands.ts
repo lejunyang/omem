@@ -1,3 +1,4 @@
+import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair-labels.ts";
 import { stopPair } from "./pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
@@ -71,13 +72,13 @@ const commands: Record<string, Command> = {
     ].join("\n") : [
         "/<后端或组名> [模型] [强度] [任务] — 换 AI。后端名、启动命令名、你加的别名都能当命令。",
         "**会话**",
-        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "搭档"].map(line),
+        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", PAIR_COMMAND_ALIASES.name].map(line),
         "",
         "**路由**",
         ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),
         "",
         "**快捷**",
-        ...["remember", "todo", "search", "review", "复盘", "跟进", "runs", "whoami", "login", "演示", "演示结束"].map(line),
+        ...["remember", "todo", "search", "review", "复盘", "跟进", "调研", "runs", "whoami", "login", "演示", "演示结束"].map(line),
         "",
         ...((s) => s.length ? ["**我的命令**", ...s.map(c => `/${c.name} — ${c.description || c.text}`), ""] : [])(app.config.commands?.shortcuts ?? []),
         "其他文字照常交给助理。",
@@ -538,18 +539,43 @@ const commands: Record<string, Command> = {
       return `已设置：${chatId} 的${on === "all" ? "新消息" : on === "mention" ? " @ 消息" : `匹配 ${onArg.slice(8)} 的消息`}交给 ${spec}，回复方式 ${reply}${reply === "auto" ? "（机器人需要在群里）" : ""}。`;
     },
   },
-  搭档: {
-    usage: "/搭档 [帮查|查完再发|先发后补|关]",
-    help: "查看或设置这个会话的帮查搭档，单独打开可越过总开关",
+  [PAIR_COMMAND_ALIASES.name]: {
+    usage: pairUsage(),
+    help: `查看或设置这个会话的 ${PAIR_LABELS.name}，单独打开可越过总开关`,
     run: ({ app, thread, args, inb }) => {
-      if (inb.asker || inb.speaker) return "搭档只跟本人和成员自己的提问。";
-      const prior = thread.settings.pairing?.scout;
-      if (args && !["帮查", "查完再发", "先发后补", "关"].includes(args)) return "用法：/搭档 [帮查|查完再发|先发后补|关]";
-      const scout = args ? { enabled: args !== "关", deliver: args === "查完再发" ? "hold" as const : args === "先发后补" ? "followup" as const : prior?.deliver } : prior;
-      if (args) updateThread(app, thread.id, { settings: { pairing: { scout: scout! } } });
-      const enabled = scout?.enabled ?? app.config.pairing.scout.enabled;
-      const deliver = scout?.deliver ?? app.config.pairing.scout.deliver;
-      return `本会话搭档：${enabled ? `帮查 · ${deliver === "hold" ? "查完再发" : "先发后补"}` : "关"}（${scout ? "会话设置" : "跟随总设置"}）。`;
+      if (inb.asker || inb.speaker) return `${PAIR_LABELS.name} 只跟本人和成员自己的提问。`;
+      const action = PAIR_COMMAND_ALIASES.actions[args.trim().replace(/\s+/g, " ") as keyof typeof PAIR_COMMAND_ALIASES.actions];
+      if (args && !action) return `用法：${pairUsage()}`;
+      const pairing = { ...thread.settings.pairing };
+      if (action === "off" || action === "steady" || action === "frugal") {
+        pairing.scout = { ...pairing.scout, enabled: action !== "off" };
+        pairing.check = { ...pairing.check, enabled: action === "steady" };
+        pairing.watch = { enabled: false };
+      } else if (action === "watch" || action === "watch-off") {
+        pairing.watch = { enabled: action === "watch" };
+      } else if (action?.startsWith("scout")) {
+        pairing.scout = { enabled: true, deliver: action === "scout-hold" ? "hold" : action === "scout-followup" ? "followup" : pairing.scout?.deliver };
+      } else if (action?.startsWith("check")) {
+        pairing.check = { enabled: true, deliver: action === "check-hold" ? "hold" : action === "check-followup" ? "followup" : pairing.check?.deliver };
+      }
+      if (action) updateThread(app, thread.id, { settings: { pairing } });
+      const status = (part: "scout" | "check") => {
+        const cfg = app.config.pairing[part], override = pairing[part];
+        const enabled = override?.enabled ?? cfg.enabled, deliver = override?.deliver ?? cfg.deliver;
+        return `${enabled ? `${PAIR_LABELS[part]} · ${deliver === "hold" ? part === "check" ? PAIR_LABELS.checkHold : PAIR_LABELS.hold : PAIR_LABELS.followup}` : "关"}（${override ? "会话设置" : "跟随总设置"}）`;
+      };
+      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）。`;
+    },
+  },
+  调研: {
+    usage: "/调研 <问题>",
+    help: "开长任务交给调研角色，核对来源后把结论交回当前会话",
+    run: async ({ app, thread, args, inb }) => {
+      if (inb.asker || inb.speaker) return "请在本人或成员自己的会话里发起调研。";
+      if (!args) return "用法：/调研 <问题>";
+      const { startResearchLongTask } = await import("../web/command.ts");
+      const { task } = startResearchLongTask(app, thread, inb.userId ?? OWNER, args);
+      return `已交给调研角色，[查看进度](${webLink(app, `#/ask/${task.threadId}`)})。结论和报告会回到本会话。`;
     },
   },
   whoami: {

@@ -1,3 +1,6 @@
+import { doubaoRunCredential } from "./doubao-auth.ts";
+import { runUser } from "./runs.ts";
+
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { App } from "../core/app.ts";
@@ -8,7 +11,7 @@ import { PluginBackendUnavailable, requirePluginBackend, referencedPluginProfile
 import { cleanupAcpSession } from "./acp.ts";
 import { disposableChildren } from "./session-children.ts";
 import { deleteDoubaoCliSession, doubaoFeatures } from "./doubao-cli.ts";
-import { deleteDoubaoSession, doubaoAppFor, doubaoApps, doubaoSessionStatus, doubaoTokenExists } from "./doubao.ts";
+import { deleteDoubaoSession, doubaoAppFor, doubaoApps, doubaoSessionStatus } from "./doubao.ts";
 import type { AgentEvent, AgentRequest, SessionCleanup } from "./types.ts";
 import { MENTION_FOLLOW_MS } from "../mentions/channel.ts";
 import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPolicy } from "./network-policy.ts";
@@ -20,7 +23,7 @@ import type { CloudTurn } from "./dispatch.ts";
 type Pending = {
   backend_key: string; session_id: string; transport: string; profile_id: string | null;
   fingerprint: string | null; app_id: string | null; cwd: string; run_id: string | null;
-  owner_pid: number; ready: number; retry_at: string; attempts: number;
+  user_id: string; owner_pid: number; ready: number; retry_at: string; attempts: number;
 };
 type Key = Pick<Pending, "backend_key" | "session_id">;
 type Emit = (e: AgentEvent) => void;
@@ -48,11 +51,11 @@ export function sessionMatchesAccount(app: App, sessionId: string, profile: Agen
 }
 
 /** One lifecycle for temporary turns, pooled ACP sessions and explicitly replaced sessions. */
-export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<AgentRequest, "cwd" | "runId" | "persistSession" | "resumeSessionId">, emit: Emit): Promise<SessionCleanup> {
+export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<AgentRequest, "cwd" | "runId" | "persistSession" | "resumeSessionId" | "userId"> & { doubaoAppId?: string }, emit: Emit): Promise<SessionCleanup> {
   const acp = profile.transport === "acp";
   // A Doubao CLI with `doubao delete` deletes its own conversations, under whichever account made them.
   const cli = profile.transport === "doubao-cli" && doubaoFeatures(profile).delete;
-  const appId = acp || cli ? null : (profile.env.DOUBAO_APP_ID ?? doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config))?.appId ?? null);
+  const appId = acp || cli ? null : (req.doubaoAppId ?? profile.env.DOUBAO_APP_ID ?? doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config))?.appId ?? null);
   // Runtime proxy variables are derived from the network policy, not a change of backend identity.
   const configured = allProfiles(app.config).find((p) => p.id === profile.id);
   const original = configured && fingerprint(networkProfile(app, configured)) === fingerprint(profile) ? configured : profile;
@@ -61,10 +64,11 @@ export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<
   const account = accountOf(profile);
   // Without `doubao delete`, the CLI's conversations are deleted through the owner's OpenAPI login, which cannot reach a member's own.
   if (account && !acp && !cli) return { created() {}, active() {}, async children() {}, async discard() {} };
-  const backend = acp || cli ? `${acp ? "acp" : "doubao-cli"}:${hash}${account ? `@acct:${account.userId}` : ""}` : `doubao:${appId ?? ""}`;
+  const userId = profile.transport === "doubao-cli" ? "owner" : req.runId ? runUser(app, req.runId) : req.userId ?? "owner";
+  const backend = acp || cli ? `${acp ? "acp" : "doubao-cli"}:${hash}${account ? `@acct:${account.userId}` : ""}` : `doubao:${appId ?? ""}${profile.transport === "doubao" && userId !== "owner" ? `@user:${userId}` : ""}`;
   const record = (id: string, ready: number) => {
-    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at) values(?,?,?,?,?,?,?,?,?,?,?)
-      on conflict(backend_key,session_id) do update set run_id = coalesce(excluded.run_id, session_cleanup.run_id), owner_pid = excluded.owner_pid, ready = excluded.ready`, backend, id, profile.transport, profile.id, hash, appId, req.cwd, req.runId ?? null, process.pid, ready, now());
+    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?)
+      on conflict(backend_key,session_id) do update set run_id = coalesce(excluded.run_id, session_cleanup.run_id), owner_pid = excluded.owner_pid, ready = excluded.ready`, backend, id, profile.transport, profile.id, hash, appId, req.cwd, req.runId ?? null, process.pid, ready, now(), userId);
   };
   return {
     created(id, retain = req.persistSession || id === req.resumeSessionId) { record(id, retain ? -1 : 0); },
@@ -163,17 +167,16 @@ async function perform(app: App, p: Pending, recovering: boolean): Promise<boole
     await cleanDoubaoCli(app, recordedProfile(app, p), p.session_id, existsSync(p.cwd) ? p.cwd : app.home);
     return true;
   }
-  if (!doubaoTokenExists(app.home)) throw new Error("豆包 OpenAPI 没有在这台机器上授权，会话留在豆包历史里（omem doubao login 后重试）");
-  const apps = await doubaoApps(app.home, app.config);
-  const da = p.app_id ? apps.find(a => a.appId === p.app_id) : doubaoAppFor(app.home, { env: {} }, apps);
-  if (!da) throw new Error("找不到创建时选用的豆包应用，等待应用恢复后重试");
+  const credential = await doubaoRunCredential(app, p.user_id, { env: p.app_id ? { DOUBAO_APP_ID: p.app_id } : {} });
+  if (!credential) throw new Error("创建会话的人没有授权豆包云端 AI，重新授权后重试清理");
+  const da = { appId: credential.appId, secret: "" };
   if (!p.app_id) update(app, p, "app_id = ?", da.appId);
   if (recovering) {
-    const status = await doubaoSessionStatus(app.home, da, p.session_id);
+    const status = await doubaoSessionStatus(app.home, da, p.session_id, credential.token);
     if (status !== null && status !== "idle") return false;
     if (status === null) return true;
   }
-  await deleteDoubaoSession(app.home, da, p.session_id);
+  await deleteDoubaoSession(app.home, da, p.session_id, credential.token);
   return true;
 }
 

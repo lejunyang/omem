@@ -300,7 +300,7 @@ export function importText(app: App, spaceId: string, input: { title?: string; t
   return upsertSource(app, { spaceId, kind: input.kind ?? "note", uri: input.uri ?? `note/${newId()}`, title, text: input.text, meta: input.meta });
 }
 
-function htmlToText(html: string) {
+export function htmlToText(html: string) {
   const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
   const body = html
     .replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, "")

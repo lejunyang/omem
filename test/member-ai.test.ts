@@ -455,7 +455,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
         expect(getRun(app, id).status).toBe("queued");
       }, { timeout: 8000 });
       await changeLongTask(app, task.id, { action: "supplement", text: "保留原示例" });
-      expect(getRun(app, id).input.events).toContainEqual({ drift: false, note: "保留原示例" });
+      expect(getRun(app, id).input.events).toContainEqual({ drift: false, note: "保留原示例", owner: true });
       expect(all(app.db, "select text from messages where conversation_id=? and text like '%我的 AI 账号%'", task.threadId)).toHaveLength(1);
       backendLoginReady(app, "bob", "codex");
       backendLoginReady(app, userId, "alternate");

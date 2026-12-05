@@ -3,7 +3,7 @@ import { decisionOrder, type DecisionQuestion, type DecisionResult } from "../co
 import { decideScene, sceneThreshold } from "../core/decision-log.ts";
 import { runClasses, type RunClass } from "./run-classes.ts";
 
-type Group = { id: string; name: string; items: { note?: string }[] };
+type Group = { id: string; name: string; items: { note?: string; status?: string }[] };
 type Routing = { order: string[]; reason: string; by: "decision" | "static" };
 
 /** Apply the same confidence and lead to live choices and to offline replays. */
@@ -29,7 +29,8 @@ export async function routeGroups(app: App, o: {
   const material = { 类别: `${category.name}：${category.description}`, 任务: o.task.slice(0, 1500), ...(guidance && { 本人的总体偏好: guidance }), ...(o.guidance && { 成员的选型偏好: o.guidance }) };
   const options = Object.fromEntries(groups.map(g => {
     const notes = [...new Set(g.items.map(item => item.note?.trim()).filter(Boolean))].join("；");
-    return [g.id, notes ? `${g.name}：${notes.slice(0, 500)}` : g.name];
+    const status = g.items.map(item => item.status).filter(Boolean).join("；");
+    return [g.id, (notes ? `${g.name}：${notes.slice(0, 500)}` : g.name) + (status ? `（${status}）` : "")];
   }));
   const question: DecisionQuestion = { type: "choice", instructions: "按任务类别、任务内容、各组的用途和本人的偏好，选择最适合的一组。", options };
   const threshold = sceneThreshold(app, "route");
