@@ -158,7 +158,7 @@ async function checkNow(app: App) {
   const rows = all<{ item_id: string; stage_id: string; signal: string }>(app.db, `select s.item_id,s.stage_id,
     json_extract(d.value,'$.done.signal') as signal from item_stages s join item_flows f on f.item_id=s.item_id,
     json_each(f.definition,'$.stages') d where s.state='doing' and f.ended_at is null and json_extract(d.value,'$.id')=s.stage_id
-    and signal is not null order by s.item_id,s.stage_id`);
+    and json_extract(d.value,'$.done.signal') is not null order by s.item_id,s.stage_id`);
   checkPluginSignals(app, rows.filter(row => row.signal.includes(":")));
   for (const row of rows) {
     if (row.signal.includes(":")) continue;

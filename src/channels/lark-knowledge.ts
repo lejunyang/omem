@@ -1074,7 +1074,7 @@ export function knowledgeOverview(app: App) {
 
 /** “From the knowledge bases since <since>: N docs (space X a, Y b)”, for the brief; empty when nothing was read. */
 export function readsSince(app: App, since: string) {
-  const rows = all<{ space_id: string; n: number }>(app.db, "select space_id, sum(read) n from lark_kb_reads where at > ? group by 1 having n > 0 order by n desc", since);
+  const rows = all<{ space_id: string; n: number }>(app.db, "select space_id, sum(read) n from lark_kb_reads where at > ? group by 1 having sum(read) > 0 order by n desc", since);
   const total = rows.reduce((n, r) => n + r.n, 0);
   if (!total) return "";
   return `从飞书知识库读了 ${total} 篇（${rows.map((r) => `${findSpace(app, r.space_id)?.name ?? r.space_id} ${r.n} 篇`).join("、")}）`;

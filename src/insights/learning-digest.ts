@@ -109,7 +109,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   const pages = all<{ space_id: string; slug: string; first: number; title: string | null }>(app.db,
     `select w.space_id, w.slug, not exists (select 1 from page_writes e where e.space_id = w.space_id and e.slug = w.slug and e.at < ?) first, p.title
        from page_writes w left join pages p on p.id = w.space_id || '/' || w.slug
-      where w.actor = 'agent' and w.at >= ? and w.at < ? group by w.space_id, w.slug order by max(w.at) desc`, since, ...between);
+      where w.actor = 'agent' and w.at >= ? and w.at < ? group by w.space_id, w.slug, p.title order by max(w.at) desc`, since, ...between);
   counts.pages = pages.length;
   if (pages.length) {
     const fresh = pages.filter((p) => p.first);

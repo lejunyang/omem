@@ -16,8 +16,8 @@ begin
       result := array_append(result,part); rest := substr(rest,length(part)+1);
     elsif left(rest,1) = '[' then
       stop := strpos(rest,']'); part := substr(rest,2,stop-2);
-      if stop < 3 or part !~ '^[0-9]+$' then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
-      result := array_append(result,part); rest := substr(rest,stop+1);
+      if stop < 3 or part !~ '^(?:[0-9]+|#(?:-[1-9][0-9]*)?)$' then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+      result := array_append(result,case when part like '#-%' then substr(part,2) else part end); rest := substr(rest,stop+1);
     else raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
   end loop;
   return result;
@@ -29,6 +29,17 @@ language sql immutable strict as $$
 $$;
 create function omem_compat.json_extract(doc text, path text) returns text
 language sql immutable strict as $$ select omem_compat.json_scalar(doc::jsonb #> omem_compat.json_path(path)) $$;
+create function omem_compat.json_numeric(doc text, path text) returns numeric
+language sql immutable strict as $$
+  select case jsonb_typeof(value) when 'number' then value::text::numeric
+    when 'boolean' then case when value='true'::jsonb then 1 else 0 end else null end
+  from (select doc::jsonb #> omem_compat.json_path(path) value) v
+$$;
+create function omem_compat.json_value(doc text, path text) returns jsonb
+language sql immutable strict as $$
+ select case jsonb_typeof(value) when 'boolean' then to_jsonb(case when value='true'::jsonb then 1 else 0 end) else value end
+ from (select doc::jsonb #> omem_compat.json_path(path) value) v
+$$;
 create function omem_compat.json_kind(value jsonb) returns text
 language sql immutable strict as $$
   select case jsonb_typeof(value) when 'string' then 'text' when 'boolean' then value::text
@@ -83,6 +94,51 @@ begin
 end $$;
 create function omem_compat.json_insert(target jsonb, path text[], value jsonb) returns jsonb
 language sql immutable as $$ select case when target #> path is null then jsonb_set(target,path,value,true) else target end $$;
+create function omem_compat.json_write(target jsonb, path text[], value jsonb, mode text) returns jsonb
+language plpgsql immutable strict as $$
+declare key text := path[1]; child jsonb; n integer; size integer; changed jsonb;
+begin
+  if cardinality(path)=0 then return case when mode='insert' then target when mode='remove' then null else value end; end if;
+  if jsonb_typeof(target)='array' then
+    size := jsonb_array_length(target);
+    if key='#' then n:=size;
+    elsif key ~ '^-?[0-9]+$' then n:=key::integer; if n<0 then n:=size+n; end if;
+    else return target; end if;
+    if n<0 or n>size then return target; end if;
+    key:=n::text;
+  elsif jsonb_typeof(target)<>'object' then return target;
+  end if;
+  child := target #> array[key];
+  if cardinality(path)=1 then
+    if mode='remove' then return target #- array[key]; end if;
+    if mode='insert' and child is not null then return target; end if;
+    return jsonb_set(target,array[key],value,true);
+  end if;
+  if child is null then
+    if mode='remove' then return target; end if;
+    child:=case when path[2] ~ '^(?:[0-9]+|#)$' then '[]'::jsonb else '{}'::jsonb end;
+  end if;
+  changed:=omem_compat.json_write(child,path[2:],value,mode);
+  return jsonb_set(target,array[key],changed,true);
+end $$;
+create function omem_compat.json_mutate(target jsonb, path text, value jsonb, mode text) returns jsonb
+language sql immutable strict as $$ select omem_compat.json_write(target,omem_compat.json_path(path),value,mode) $$;
+
+create function omem_compat.table_info(table_name text)
+returns table(name text, type text, notnull integer, pk integer)
+language sql stable strict as $$
+ select a.attname::text,format_type(a.atttypid,a.atttypmod),a.attnotnull::integer,
+   (exists(select 1 from pg_index i where i.indrelid=c.oid and i.indisprimary and a.attnum=any(i.indkey)))::integer
+ from pg_class c join pg_namespace n on n.oid=c.relnamespace join pg_attribute a on a.attrelid=c.oid
+ where n.nspname=current_schema() and c.relname=table_name and a.attnum>0 and not a.attisdropped order by a.attnum
+$$;
+create function omem_compat.catalogue()
+returns table(type text, name text, tbl_name text, rootpage bigint, sql text)
+language sql stable as $$
+ select case c.relkind when 'r' then 'table' when 'v' then 'view' when 'i' then 'index' end,
+ c.relname::text,c.relname::text,0::bigint,null::text from pg_class c join pg_namespace n on n.oid=c.relnamespace
+ where n.nspname=current_schema() and c.relkind in ('r','v','i')
+$$;
 create function omem_compat.glob(pattern text, value text) returns boolean
 language plpgsql immutable strict as $$
 declare rx text := '^'; c text; pos integer := 1; stop integer; bracket text;
