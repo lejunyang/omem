@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：交办活动页不再列“0 步”的会话
+
+宿主给选 AI、等模型空位、已连接这类准备行打了会话的标签，所以会话卡在调用第一个工具之前时（豆包超时、排队时被取消、角色文件出错、重启），活动页会多出一行“0 步”。现在这样的行写“准备中”（这一段还在跑）、“没调用工具”（交了结论或写了文字）或“没开始干活”，后面跟它最后一条准备行，清理后端会话的行不算在内。宿主记录 omem 工具调用的 `tool-call` 事件也带 `phase`（start / end），之前被当成两行没有名字的会话，现在不算会话；需求拆分会话显示中文名。改动在 `web/src/components/RoundPhases.vue` 和 `web/src/lib/round-phases.ts` 的 `sessionOf`，回归在 `test/web-code-work.test.ts`。
+
 ## 2026-12-06：`web_read` 的宿主抓取只读公网地址
 
 没有正文提供方时 `web_read` 由宿主直接抓取，成员默认也能用。现在先解析域名，解析到本机、内网、云元数据等保留地址就拒绝，重定向改为逐跳跟随并重新检查，避免借它读到本机的 omem 接口或局域网服务。内网页面照旧用 `import_url` 或浏览器工具（`import_url` 的抓取没有加这道检查）。从 `src/web/http.ts` 的 `publicFetch` 读起，回归在 `test/web-search.test.ts`。
