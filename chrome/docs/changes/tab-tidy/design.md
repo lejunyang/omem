@@ -2,7 +2,7 @@
 
 本人可用三条本地规则生成方案，也可把清单交给 omem。方案先展示，本人在扩展里勾选、改名后点应用。分组、收起、关掉都由扩展执行；自动收起是本人另行打开的每日设置。
 
-共用契约在 `src/remote/browser-tabs-contract.ts`，产品设计见 `docs/v2/browser-extension.md` 第十节。界面由另一项交办实现，本项交付后台服务和共享消息。
+共用契约在 `src/remote/browser-tabs-contract.ts`，产品设计见 `docs/v2/browser-extension.md` 第十节。后台服务和共享消息先交付，界面（侧边栏「标签页」页、popup 入口、管理页设置）随后接上，见「界面」一节。
 
 ## 模块
 
@@ -142,6 +142,25 @@ CDP 开着时沿用通道拒绝规则。通道任务不调用应用，不发写�
 - **中块**：用 `proposal:get` 或本地规则返回的 `plan` 展示分组、收起、关掉。组名可改、逐页可勾，保护项默认不勾。本人点击应用时发 `apply`；提案必须带 `proposalId`。关闭提案发 `proposal:dismiss`。监听 `progress` 显示进度，`lastApply` 显示最近结果并提供 `undo`。页面导航角标直接用 `pendingCount`。
 - **下块**：`stash:list` 和 `closed:list`。收起组改名、删除、打开使用对应消息，单项用当前列表的 `tabIndex`；最近关闭提供单个打开和清空。`proposal:get.auto` 显示最近自动收起数量。
 - **权限与设置**：分组前读 `permission:state`。授权请求必须在本人点击时调用 `chrome.permissions.request({ permissions: ["tabGroups"] })`；后台不请求。设置用 `settings:get|set`，助手开关默认关，并显示披露文字。
+
+## 界面（已做，2026-12-05）
+
+三处界面只经上面的消息读写，不碰存储、不改后台。
+
+| 地方 | 文件 | 内容 |
+| --- | --- | --- |
+| 侧边栏「标签页」页 | `sidepanel/TabsPanel.vue`（页面 id `tabs`，导航第七格，常驻） | 打开侧边栏就读一次 `proposal:get`，导航角标是 `pendingCount`；`snapshot`、`settings:get`、两个列表等这一页第一次看得见时才读（IntersectionObserver），之后只在点刷新、应用、撤销后重取清单，不轮询 |
+| 方案 | `TabsPlan.vue`、`TabsRow.vue` | 来源标签（本地规则 · 名字 / 你让助手整理的 / 助手在对话里提的）、`plan.note`；分组（组名就地改、Chrome 分组色的点）、收起（名字可改、整组理由）、关掉三块，每块一个整块勾选（保护项不跟着全勾）；摘要“分组 N · 关掉 N · 收起 N”按勾中的标签页数；「应用」「不用了」贴在方案卡底部 |
+| 结果 | `TabsOutcome.vue` | 刚应用完用这次的清单写出跳过的每一页和原因；没勾的只数一下；`warnings` 换成大白话；关掉侧边栏再打开时用 `proposal:get.lastApply` 显示“上一次整理”和按原因的数；「撤销上一次」 |
+| 两个列表 | `TabsLibrary.vue` | 收起来的：名字、个数、日期、来源（手动 / 方案 / 自动），展开看每一页（点了单个打开、× 删掉），「全部打开」带“在新窗口打开”“打开后列表里留一份”两个选项，改名用 `promptDialog`，删整组和清空最近关掉的用 `confirmDialog`；最近关掉的按时间倒序，一次显示 50 条；`proposal:get.auto` 显示最近一次自动收起 |
+| 数据和动作 | `use-tabs.ts`、纯函数 `tabs-view.ts` | 广播 `changed` 按 `what` 重读对应的一份，`progress` 只在应用中显示；本地规则的方案正在看时来了助手的方案，不替换，先出一条“看看”的提示 |
+| popup | `popup/PopupTabs.vue` | 开关区最后一行“标签页 · N 个开着”（`chrome.tabs.query` 普通窗口的数），有待处理方案时蓝点和一句话，「整理」经 `openSidepanel(windowId, "tabs")` 打开 |
+| 管理页 | `options/TabsSection.vue`（分类 `#tabs`，在“助手”组） | 多久算没看（1–3650 的整数，回车或离开时存）、每天自动收起、发给助手的地址（分段）、允许助手查看全部标签页，每项改了就 `settings:set` |
+
+- **权限**：`permission:state` 在打开时读，并跟着 `chrome.permissions.onAdded / onRemoved` 更新。勾中的里有分组、又没权限时，「应用」的点击处理第一步就调 `chrome.permissions.request({ permissions: ["tabGroups"] })`（之前不能有别的 await，否则丢了用户手势）；本人不给也照样发 `apply`，结果里写“分组没有名字和颜色”。方案底部在应用前就有一句说明。
+- **selection**：`tabIds` 是勾中的；`explicitTabIds` 是勾中的里 `tabNeedsExplicitChoice` 为真的（默认不勾，勾上一定是本人点的）；组名、收起名只带改过的、去掉首尾空白后 1–60 字的，键是序号字符串。`plan` 原样发回，助手方案带 `proposalId`。
+- **「让助手整理」**：没有连接时按钮置灰；连接在、`/api/me` 暂时失败时仍能点，后台回什么原因就照 `failureText` 说。等待时每秒更新已等几秒，「取消」发 `ask:cancel`，取消不当成错误。
+- **截图**：`scripts/shots-tabs.mjs`（由 `shots.mjs` 调，名字 `side-tabs-*`、`popup-tabs`、`admin-tabs-*`）另起一个浏览器，manifest 预授 `tabGroups`，虚构的 `*.example.test` 网页用 route 接住，多久没看在 service worker 里按地址补 `lastAccessed`。
 
 ## 共用契约追加
 

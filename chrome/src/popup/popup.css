@@ -171,6 +171,14 @@ body {
 }
 
 /* Mock 一行：没有集时一句话 + 去侧边栏 */
+/* 「标签页」那一行：助手有待处理的方案时，在“N 个开着”后面一个蓝点和一句话 */
+.pop-tabs-pending {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: 8px;
+  color: var(--accent);
+}
 .pop-mock-none {
   display: flex;
   gap: 8px;
