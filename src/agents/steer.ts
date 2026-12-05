@@ -11,6 +11,27 @@ import { findThread, guestSender } from "./threads.ts";
 import { messagesById } from "./live-progress.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "./turn-others.ts";
 
+type RunNote = { text: string; delivered: () => void; injecting?: boolean };
+const runNotes = new WeakMap<App, Map<string, RunNote[]>>();
+/** Host notes share the normal steering transports without inventing a user message. */
+export function queueRunSteering(app: App, runId: string, text: string, delivered: () => void) {
+  let map = runNotes.get(app);
+  if (!map) runNotes.set(app, map = new Map());
+  const list = map.get(runId) ?? [];
+  const note = { text, delivered };
+  list.push(note);
+  map.set(runId, list);
+  return () => { const at = list.indexOf(note); if (at >= 0) list.splice(at, 1); if (!list.length) map.delete(runId); };
+}
+function claimRunNotes(app: App, runId: string) {
+  const list = runNotes.get(app)?.get(runId);
+  const notes = list?.filter(n => !n.injecting);
+  if (!notes?.length) return null;
+  return { text: notes.map(n => n.text).join("\n\n"), lock: (value: boolean) => { for (const n of notes) n.injecting = value; },
+    commit: () => { for (const n of notes) { const at = list!.indexOf(n); if (at >= 0) { list!.splice(at, 1); n.delivered(); } }
+      if (!list!.length) runNotes.get(app)?.delete(runId); } };
+}
+
 /**
  * Messages sent to a conversation while its turn is running (and wake notes landing there) reach that turn at its next tool call
  * (after the tool's result), the way one adds a note to a coding agent mid-task: the turn takes
@@ -22,14 +43,23 @@ export function takeSteering(app: App, runId: string, hasSay = true): string | n
   const r = one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (r?.kind === "agent" && r.status === "running" && r.lane?.startsWith("rule:")) return takeTriggers(app, runId, r.lane, JSON.parse(r.input));
   const claim = claimSteering(app, runId, hasSay);
-  return claim && claim.commit() ? claim.text : null;
+  const notes = claimRunNotes(app, runId);
+  if (notes) notes.commit();
+  return [claim && claim.commit() ? claim.text : null, notes?.text].filter(Boolean).join("\n\n") || null;
 }
 
 // A tool call before the steering acknowledgement must not take the same messages again.
 const injecting = new Set<string>();
 export async function injectSteering(app: App, runId: string, deliver: AcpHandle["steer"], hasSay = true) {
+  const notes = claimRunNotes(app, runId);
+  let delivered = false;
+  if (notes) {
+    notes.lock(true);
+    try { if (await deliver(notes.text) === "injected") { notes.commit(); delivered = true; } }
+    finally { notes.lock(false); }
+  }
   const claim = claimSteering(app, runId, hasSay);
-  if (!claim) return false;
+  if (!claim) return delivered;
   injecting.add(runId);
   try {
     claim.recordDelivery();

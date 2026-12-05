@@ -3106,6 +3106,17 @@ export const migrations: readonly string[] = [
       end;`;
   })).join("\n"),
   `create index page_links_to on page_links(to_id);`,
+  `create table pair_notes (
+    id text primary key, at text not null, run_id text not null, scout_run_id text not null,
+    conversation_id text not null, ref text not null, why text not null,
+    state text not null check(state in ('delivered','late','seen','dropped')),
+    delivered_at text, opened integer not null default 0, cited integer not null default 0,
+    changed integer not null default 0,
+    unique(run_id, ref)
+  );
+  create index pair_notes_at on pair_notes(at);
+  create index pair_notes_scout on pair_notes(scout_run_id);
+  create index pair_notes_conversation on pair_notes(conversation_id, at);`,
 ];
 
 export type Db = DatabaseSync;
