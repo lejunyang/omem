@@ -12,6 +12,7 @@ import { pairNotes } from "../src/agents/pair-notes.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
+import { recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { boot } from "../src/main.ts";
 import { testApp } from "./helpers.ts";
 
@@ -108,6 +109,22 @@ describe("paired conversation through ACP and MCP", async () => {
     if (!quiet) expect(messages(r.conversationId)[1].text).toBe("补充：退款需要七天。");
     expect(pairNotes(app, r.runId!)[0]).toMatchObject({ state: "late", changed: quiet ? 0 : 1 });
     expect((messages(r.conversationId)[0].meta as { pairing?: unknown }).pairing).toMatchObject({ notes: 1, beforeAnswer: 0 });
+  });
+  it("waits for the original Feishu send receipt before queuing a supplement", async () => {
+    const r = await ask(app, { channel: "lark", text: `核对项目 A 的退款 @pair sent @ref src:${source.id}` });
+    threads.push(r.conversationId);
+    await waitForRun(app, r.runId!); await ready("sent"); go("sent");
+    await waitForRun(app, children(r.runId!)[0].id);
+    expect(children(r.runId!, "pair-followup")).toHaveLength(0);
+    expect(pairForRun(app, r.runId!)).toBeDefined();
+    const send = vi.fn(async (..._args: unknown[]) => {});
+    const remove = registerThreadSender("lark", send);
+    try {
+      recordLarkSent(app, { messageId: "original-answer", runId: r.runId!, conversationId: r.conversationId, purpose: "answer", bot: "main" });
+      await settled(r.runId!);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][1]).toBe("补充：退款需要七天。");
+    } finally { remove(); }
   });
   it("hold waits for the scout and sends only the revised complete answer", async () => {
     app.config.pairing.scout.deliver = "hold";

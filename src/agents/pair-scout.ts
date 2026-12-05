@@ -18,10 +18,15 @@ import { closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pair
 export const PAIR_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_note"] as const;
 type Scout = { app: App; rec: PairRecord; settings: PairScoutSettings; controller: AbortController; done: Promise<void>;
   started: number; elapsedMs: number; holdMs: number; error?: string; incident: boolean; stopped: boolean; answered: boolean;
-  messages: ThreadMessage[]; watch: (e: AppEvent) => void; revisionId?: string };
+  messages: ThreadMessage[]; delivery: Promise<void>; sent: () => void; watch: (e: AppEvent) => void; revisionId?: string };
 const active = new WeakMap<App, Map<string, Scout>>();
 const byRun = new WeakMap<App, Map<string, Scout>>();
 export function pairForRun(app: App, runId: string) { return byRun.get(app)?.get(runId); }
+/** The Feishu send receipt, so a fast supplement never overtakes the original answer. */
+export function pairAnswerSent(app: App, runId: string, conversationId: string | null) {
+  const p = pairForRun(app, runId);
+  if (p?.rec.conversationId === conversationId) p.sent();
+}
 
 /** Pure gate: the disabled path does not read a table, start a promise or allocate a timer. */
 export function pairSettings(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) {
@@ -57,6 +62,7 @@ function saveSummary(p: Scout) {
 }
 function close(p: Scout) {
   if (p.rec.closed) return;
+  run(p.app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
   saveSummary(p);
   closePairRecord(p.app, p.rec);
   byRun.get(p.app)?.delete(p.rec.runId);
@@ -73,7 +79,6 @@ export function stopPair(app: App, threadId: string, userId?: string, exceptRun?
     // The queued/internal revision is in this turn's own lane and never represents a user's message.
     run(app.db, "update runs set status='cancelled',finished_at=? where id=? and status='queued'", now(), revisionId);
   }
-  run(app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
   close(p);
   return true;
 }
@@ -91,8 +96,11 @@ export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessa
   const controller = new AbortController();
   const rec = openPairRecord(app, { runId: ctx.run.id, scoutRunId: child.id, conversationId: thread.id, userId: tool.userId,
     spaceId: tool.spaceId, spaces: tool.spaces ?? null, maxNotes: settings.maxNotes });
+  let sent!: () => void;
+  const delivery = new Promise<void>(resolve => { sent = resolve; });
+  if (!/^lark(?::|$)/.test(thread.channel)) sent();
   const p: Scout = { app, rec, settings, controller, done: Promise.resolve(), started: Date.now(), elapsedMs: 0, holdMs: 0,
-    incident: false, stopped: false, answered: false, messages, watch: () => {} };
+    incident: false, stopped: false, answered: false, messages, delivery, sent, watch: () => {} };
   p.watch = e => {
     if (e.type === "run" && e.runId === rec.runId && (e.status === "failed" || e.status === "cancelled")) {
       finishPairWork(rec);
@@ -113,7 +121,7 @@ export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessa
   p.done = searchRun.run(child.id, async () => {
     try {
       const a = app.config.agents;
-      const chosen = a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length || rec.userId !== "owner"
+      const chosen = a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length || (rec.userId !== "owner" && a.members.order.length > 0)
         ? {} : await quickRoleAI(app, "pair-scout");
       controller.signal.throwIfAborted();
       await runRole(app, { role: "pair-scout", runId: child.id, userId: rec.userId, spaceId: rec.spaceId, spaces: rec.spaces,
@@ -125,7 +133,7 @@ export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessa
     finally {
       clearTimeout(timer); untrack(); releaseRun(child.id);
       p.elapsedMs = Date.now() - p.started;
-      const status = p.stopped ? "cancelled" : p.error ? "failed" : "done";
+      const status = p.stopped || (controller.signal.aborted && !p.error) ? "cancelled" : p.error ? "failed" : "done";
       run(app.db, "update runs set status=?,finished_at=?,error=? where id=?", status, now(), p.error ?? null, child.id);
       setRunOutput(app, child.id, { pairing: summary(p) });
       app.emit({ type: "run", runId: child.id, status });
@@ -176,7 +184,10 @@ export async function finishPairAnswer(ctx: RunContext, p: Scout, original: stri
       await p.done;
       const worker = await waitForRun(p.app, p.rec.runId);
       if (p.stopped || worker.status !== "done") return close(p);
-      if (pairNotes(p.app, p.rec.runId).some(n => n.state === "late")) revisionRun(p, original);
+      if (pairNotes(p.app, p.rec.runId).some(n => n.state === "late")) {
+        await until(p.delivery, AbortSignal.any([p.controller.signal, AbortSignal.timeout(p.settings.budgetSeconds * 1000)]));
+        if (!p.stopped) revisionRun(p, original);
+      }
       else close(p);
     })().catch(e => { failed(p, (e as Error).message); close(p); });
     return original;
@@ -190,6 +201,7 @@ export async function finishPairAnswer(ctx: RunContext, p: Scout, original: stri
   let untrack: (() => void) | undefined;
   try {
     ctx.event("status", { text: "在补查" });
+    ctx.event("thought-delta", { text: "\n在补查。\n" });
     await until(p.done, signal);
     if (!p.error && pairNotes(p.app, p.rec.runId).some(n => n.state === "late")) {
       child = revisionRun(p, original);
@@ -219,9 +231,9 @@ registerHandler("pair-followup", async ctx => {
   try {
     const answer = await revise(p, { ...ctx, signal: AbortSignal.any([ctx.signal, p.controller.signal]) }, original);
     if (answer === original || p.stopped) return { quiet: true };
-    const { deliverToThread } = await import("./inbox.ts");
+    const { deliverToThread, replyAddress } = await import("./inbox.ts");
     ctx.output({ pairing: pairMeta(p) });
-    await deliverToThread(ctx.app, p.rec.conversationId, answer, { runId: ctx.run.id, pairing: pairMeta(p), replyTo: p.messages.map(m => m.id), pairFollowup: true });
+    await deliverToThread(ctx.app, p.rec.conversationId, answer, { runId: ctx.run.id, pairing: pairMeta(p), replyTo: p.messages.map(m => m.id), pairFollowup: true, ...replyAddress(p.messages) });
     return { answer };
   } catch (e) { failed(p, (e as Error).message); return { quiet: true }; }
   finally { clearTimeout(timer); close(p); }
