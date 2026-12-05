@@ -836,7 +836,13 @@ export const configSchema = z.object({
         limits: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), max: z.number().int().min(0).max(32), perDay: z.number().int().min(0).max(100000).optional() })).max(100).default([]),
         quotaAvoidAbove: z.number().min(50).max(100).default(90),
         quotaPerDayBelow: z.number().min(0).max(100).default(0),
-        quotaBySource: z.record(z.string(), z.object({ avoidAbove: z.number().min(50).max(100).optional(), perDayBelow: z.number().min(0).max(100).optional() })).default({}),
+        loadMaxAgeMinutes: z.number().positive().max(60).optional(),
+        softQuotaLoadBelow: z.number().nonnegative().max(1000).optional(),
+        loadAvoidAbove: z.number().positive().max(1000).optional(),
+        quotaBySource: z.record(z.string(), z.object({
+          avoidAbove: z.number().min(50).max(100).optional(), perDayBelow: z.number().min(0).max(100).optional(),
+          loadMaxAgeMinutes: z.number().positive().max(60).optional(), softQuotaLoadBelow: z.number().nonnegative().max(1000).optional(), loadAvoidAbove: z.number().positive().max(1000).optional(),
+        })).default({}),
       }).default(() => ({ perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} })),
       routing: z.object({
         automatic: z.boolean().default(true),
@@ -1095,6 +1101,16 @@ export const configSchema = z.object({
       }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 })),
     }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
   }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
+  /**
+   * Citation anchors (sources/cite-anchors.ts, docs/v2/cite-anchors.md). `codeSnapshot`: how records
+   * (design versions, review findings, chat findings) keep the code they cite. "text" stores the
+   * passage (first 8 KB); "git" stores the commit it was read from (`git:<commit>:<path>`) and pins it
+   * with `refs/omem/cited/<commit>`, falling back to text when the file at that commit is not exactly
+   * the text cited (a delegation's worktree, uncommitted changes). Other sources always keep text.
+   */
+  citations: z.object({
+    codeSnapshot: z.enum(["text", "git"]).default("text"),
+  }).default(() => ({ codeSnapshot: "text" as const })),
   notes: z.object({
     /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
     review: z.object({
@@ -1134,8 +1150,14 @@ export const configSchema = z.object({
           /** The hourly firing waits for this many in a space, or `maxWaitHours` since its last review (or its oldest waiting one). */
           minBatch: z.number().int().min(1).max(100).default(10),
           maxWaitHours: z.number().min(1).max(168).default(24),
+          /**
+           * Memories sent back to review because a passage they cite in code or a document changed
+           * (or its source went; sources/cite-anchors.ts citedForReview): at most this many in 24 hours,
+           * reviewed with the new ones. 0 turns it off.
+           */
+          citedPerDay: z.number().int().min(0).max(500).default(20),
         })
-        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }),
+        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }),
       /**
        * Shadow runs: each ingest also runs with these backends/models; their writes are
        * recorded, not applied, and graded by the same checks and reviewer for comparison.
@@ -1153,7 +1175,7 @@ export const configSchema = z.object({
         })
         .default({ enabled: true, threshold: 0.6, limit: 5 }),
     })
-    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
+    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
   embeddings: z
     .object({
       provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),

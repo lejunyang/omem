@@ -8,6 +8,9 @@ import { sha256 } from "../core/util.ts";
  * starts with the quote. Not found: the note is stale (left out of ranking, listed for review).
  */
 
+/** Sources that only grow (chats, conversations, activity, meetings): their lines never move, so citations of them need no anchor. */
+export const APPEND_ONLY = new Set(["chat", "conversation", "activity", "meeting"]);
+
 const norm = (line: string) => line.trim().replace(/\s+/g, " ");
 
 /** Lines a..b (1-based, inclusive) of a text. */

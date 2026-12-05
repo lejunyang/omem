@@ -6,6 +6,7 @@ import { itemAccess } from "../items/access.ts";
 import { validateItemRefs } from "../items/evidence.ts";
 import { findItem } from "../items/store.ts";
 import { canWrite } from "../core/users.ts";
+import { anchorHolder } from "./cite-anchors.ts";
 
 /**
  * 整理结果 (docs/v2/source-findings.md): what a few lines of one source said, written once by the
@@ -171,6 +172,7 @@ function insertRow(app: App, input: FindingInput, refs: LineRef[], w: Writer, ex
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, first.sourceId, chatId, threadId, input.kind, input.itemId ?? null, input.topic?.trim() || null, input.summary.trim(),
     JSON.stringify(refs.map((r) => r.ref)), JSON.stringify(people(app, input.people ?? [])), w.runId, w.by, extra.reason ?? null, extra.retracted ? 1 : 0, extra.revises ?? null, at, at);
+  anchorHolder(app, `sf:${id}`);
   return id;
 }
 

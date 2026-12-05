@@ -11,6 +11,7 @@ import UiSegmented from "../components/UiSegmented.vue";
 import UiSelect from "../components/UiSelect.vue";
 import VirtualList from "../components/VirtualList.vue";
 import type { DesignOrigin, DesignSummary } from "../lib/designs";
+import { useCiteMarks } from "../lib/cite-marks";
 import { pageParam } from "../lib/route";
 import { state } from "../store";
 
@@ -57,6 +58,8 @@ onBeforeUnmount(() => { ++seq; off(); clearTimeout(timer); });
 const shown = computed(() => (origin.value ? designs.value.filter((d) => d.origin === origin.value) : designs.value));
 const originOptions = [{ value: "" as const, label: "全部" }, { value: "own" as const, label: "自己的" }, { value: "external" as const, label: "别人的" }, { value: "derived" as const, label: "变更说明" }];
 const spaceOptions = computed(() => [{ value: "", label: "所有空间" }, ...state.spaces.filter((s) => s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name, indent: !!s.parentId }))]);
+/** Designs whose latest version cites originals that changed or are gone get a mark (docs/v2/cite-anchors.md §5). */
+const citeMarks = useCiteMarks(() => shown.value.map((d) => (d.revision ? `design:${d.id}@${d.revision}` : null)));
 const itemOf = (d: DesignSummary) => (d.itemId ? { id: d.itemId, title: items.value.get(d.itemId) ?? d.itemId } : null);
 </script>
 
@@ -76,7 +79,7 @@ const itemOf = (d: DesignSummary) => (d.itemId ? { id: d.itemId, title: items.va
         <p v-else-if="!shown.length" class="muted small none">{{ designs.length ? "没有这一类的方案。" : "还没有方案。交办时助手会按需要先写方案；别人写的技术方案点右上角的 + 跟进。" }}</p>
         <VirtualList v-else :items="shown" :item-key="(d) => d.id" :estimate="64">
           <template #default="{ item: d }">
-            <DesignRow :design="d" :item="itemOf(d)" :show-space="!space" :active="d.id === id" />
+            <DesignRow :design="d" :item="itemOf(d)" :cites="citeMarks[`design:${d.id}@${d.revision}`]" :show-space="!space" :active="d.id === id" />
           </template>
         </VirtualList>
       </div>

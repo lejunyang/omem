@@ -14,7 +14,7 @@ import { probeFor } from "./probe.ts";
 import { isAiMember, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { jsonIn } from "./oneshot.ts";
-import { quotaAvoid, quotaView } from "./quota.ts";
+import { loadOf, quotaAvoid, quotaView, refreshLoads } from "./quota.ts";
 import { protectedFirst, runsProtectedCommands } from "./capabilities.ts";
 
 /**
@@ -139,6 +139,12 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
 function state(app: App, p: AgentProfile) {
   const parts = [`正在用 ${usedOf(app, p)}/${limitOf(app, p)}`];
   const q = quotaView(app, p);
+  const load = loadOf(app, p);
+  const spent = q?.windows.some(w => w.used >= 100 && (!w.model || p.model?.toLowerCase().includes(w.model)));
+  if (q?.soft && spent) parts.push("额度用完");
+  if (load) parts.push([load.loadPercent !== undefined && `负载 ${load.loadPercent}%`, load.queueSize !== undefined && `排队 ${load.queueSize} 人`,
+    load.outQpm !== undefined && `输出 QPM ${load.outQpm}`, load.totalQpm !== undefined && `总 QPM ${load.totalQpm}`].filter(Boolean).join("·"));
+  else if (q?.soft || q?.loadReadAt) parts.push("负载未知");
   if (q?.windows.length) parts.push(`额度 ${q.windows.map((w) => `${w.name}${w.model ? `(${w.model})` : ""} 已用 ${w.used}%${w.perDayLeft !== undefined ? `、每天约 ${w.perDayLeft}%` : ""}`).join("；")}`);
   if (q?.avoid) parts.push(`快用完了：${q.avoid}`);
   const cap = perDayOf(app, p);
@@ -185,24 +191,32 @@ export async function chooseAI(
   };
   const configuredGroups = scope && !scope.use.length ? unrestrictedGroups(app, scope, o.current) : [];
   if (scope && (scope.use.length || scope.deny.length || scope.order === "fixed" || configuredGroups.length || ["coding", "review"].includes(scope.classId))) {
-    const candidates = [o.current, ...candidateProfiles(app, rejected, o.userId)];
-    candidates.forEach(rejectReason);
+    const listedAll = [o.current, ...candidateProfiles(app, rejected, o.userId)];
+    listedAll.forEach(rejectReason);
     const catalog = allProfiles(app.config);
     const member = o.userId && isAiMember(app, o.userId) ? o.userId : undefined;
-    const usable = (p: AgentProfile) => !rejectReason(p) && (!member || memberAccountPlan(app, member, p).kind === "ready");
+    const usable = (p: AgentProfile): AgentProfile[] => {
+      if (rejectReason(p)) return [];
+      const plan = member ? memberAccountPlan(app, member, p) : null;
+      return plan ? plan.kind === "ready" ? [plan.profile] : [] : [p];
+    };
+    const candidates = listedAll.flatMap(usable);
     const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
-      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId).filter(x => usable(x.p)).filter(x => x.available);
+      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId)
+        // Reasons first: an item left out for authorization or class is recorded even when it is not available.
+        .flatMap(x => { const ps = usable(x.p); return x.available ? ps.map(p => ({ ...x, p })) : []; });
       return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
     });
+    await refreshLoads(app, [...candidates, ...eligible.flatMap(g => g.profiles)]);
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {
-      classId: scope.classId, groups: eligible.slice(0, 3), task: o.task, conversation: o.scene === "conversation",
+      classId: scope.classId, groups: eligible.slice(0, 3).map(g => ({ ...g, items: g.items.map((item, i) => ({ ...item, status: state(app, g.profiles[i]) })) })), task: o.task, conversation: o.scene === "conversation",
       runId: o.runId, signal: o.signal, guidance: memberAi(app, member).guidance,
     }) : undefined;
     const ordered = [...(ranking?.order ?? []).flatMap(id => eligible.filter(g => g.id === id)),
       ...eligible.filter(g => !ranking?.order.includes(g.id))].flatMap(g => g.profiles);
-    const rest = scopedProfiles(app, scope, candidates, true, o.userId).filter(usable);
+    const rest = scopedProfiles(app, scope, candidates, true, o.userId).flatMap(usable);
     const seen = new Set<string>();
     const listed = [...ordered, ...rest];
     const order = (o.protectedCommands ? protectedFirst(listed, app, o.userId, !o.protectedCommandWrite) : listed).filter(p => {
@@ -239,18 +253,21 @@ export async function chooseAI(
     const effective = plan?.profile ?? p;
     return [selectedMemberAccount(effective)?.reason, state(app, effective)].filter(Boolean).join("，");
   };
-  const others = candidateProfiles(app, left, o.userId).filter((c) => {
-    if (same({ profile: c.id, model: c.model, effort: c.effort })) return false;
+  const candidates = candidateProfiles(app, left, o.userId).flatMap((c) => {
+    if (same({ profile: c.id, model: c.model, effort: c.effort })) return [];
     const rejectedFor = rejectReason(c);
     if (rejectedFor) {
       left.push(`${label(pickOf(c))}：${rejectedFor}`);
-      return false;
+      return [];
     }
     const plan = member ? memberAccountPlan(app, member, c) : null;
-    if (plan && plan.kind !== "ready") return false;
-    const effective = plan?.profile ?? c;
-    const down = downReason(app, effective);
-    const why = quotaAvoid(app, effective) ?? (down ? `刚出过故障：${truncate(down, 60)}` : null);
+    return plan ? plan.kind === "ready" ? [plan.profile] : [] : [c];
+  });
+  const currentPlan = member ? memberAccountPlan(app, member, o.current) : null;
+  await refreshLoads(app, [...(currentPlan ? currentPlan.kind === "ready" ? [currentPlan.profile] : [] : [o.current]), ...candidates]);
+  const others = candidates.filter((c) => {
+    const down = downReason(app, c);
+    const why = quotaAvoid(app, c) ?? (down ? `刚出过故障：${truncate(down, 60)}` : null);
     if (why) left.push(`${label({ profile: c.id, model: c.model, effort: c.effort })}：${why}`);
     return !why;
   });

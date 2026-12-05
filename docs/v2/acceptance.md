@@ -42,7 +42,19 @@
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
 3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
-5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+5. 第 0 步初始清单的估计留作对照：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数；最新实际编译率与分母见第 2 步实测报告。
+
+## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
+
+1. `npx vitest run test/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
+3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
+4. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
+5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
+6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；主结构和 JSONB 对照分别装入隔离 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，动态、FTS、触发器不计通过或失败。
+7. 报告应给 PostgreSQL 版本、日期及其时区（脚本以 UTC 记录）、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
+8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
+
 
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
@@ -537,6 +549,8 @@
 20. 宿主设置模拟 `GH_TOKEN`，本人档案配置 `NPM_TOKEN`，用户 `.npmrc` 用 `${NPM_TOKEN}` 认证。Agent 环境中两者均为空；调用 gh 和受规则保护的 npm 时，两条命令各用自己的模拟令牌认证，审计记录 argv 和 cwd。用声明了登录变量的插件命令核对成员只取得本账号配置的值。
 
 20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。
+
+21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
 
 自动验证见 `test/command-executor.test.ts`、`test/own-sandbox.test.ts`、`test/own-sandbox-linux.test.ts`、`test/own-run.test.ts`、`test/workspace-mounts.test.ts`、`test/doubao-cli.test.ts`、`test/full-access.test.ts` 和 `test/agent-accounts.test.ts`。
 
@@ -1437,8 +1451,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 12h2-identity | 假插件声明云端身份，执行 whoami 并重复使用探测 ID；传错来源、失效凭据或只有票 | 返回 authenticator、用户和有效期；ID 仅用一次，错误凭据拒绝，宿主不执行插件命令 | `test/cloud-identity.test.ts` |
 | 12h2 | 选豆包 OpenAPI 的模型与有效 / 无效思考强度，创建后续聊；设项目名或空字符串；发送超过 60,000 字提示；用旧授权运行 | 建会话顶层和续聊事件携带模型 ID，仅发送模型支持的强度；项目先列后建并在本机复用 ID；长提示为 Markdown 文件和一句说明；缺模型或项目权限时提示重新授权并继续回答 | `test/doubao.test.ts` |
 | 12h1 | 豆包聊天第二轮恢复已失效的会话；临时任务恢复失效后分别让新会话成功和读流失败；另在创建或恢复请求发出后取消 | 聊天的新会话收到背景、历史和本轮消息，轮数从 1 开始。对提供完整私聊材料且要求保留会话的调用，恢复失败后重发常驻说明及私聊材料，返回的新会话可接着使用。临时任务结束时只删除新建的会话。恢复请求立即取消。创建请求发出后取消，30 秒请求期限内若收到 ID，立即中断并清理该会话，删除失败由队列重试。回执超时可按运行里的创建请求 UUID 核对 | `test/doubao.test.ts` |
-| 12h | `omem doubao status` 显示「助理机器人」有豆包权限未授权，`omem doubao login` 飞书确认后再查为已授权；用 doubao 后端问“1+1”得到回复，同一会话追问能记得上文；令牌过期自动刷新 | 2026-10-21 在一台设备机器上真机通过（授权 + 两轮对话 4 秒/轮、续聊记忆、刷新单测） |
-| 12h-scopes | 飞书应用只开通了部分豆包权限时运行 `omem doubao status`、`omem doubao login`，再打开 设置 → 飞书 → 机器人权限与事件 点“检查” | 命令分别列出缺的必需权限和可选权限（选模型、项目、附件、会话列表要用），给出一条开发者后台链接，一次申请全部缺的豆包权限（用户身份）；设置页“成员连接飞书”一行在缺的权限下面有“在开发者后台申请这些权限”链接；开通并发布后再查不再列出 | 测试覆盖（假开放平台接口）；真机待验 |
+| 12h | `omem doubao status` 显示「助理机器人」有豆包权限未授权，`omem doubao auth` 飞书确认后再查为已授权；用 doubao 后端问“1+1”得到回复，同一会话追问能记得上文；令牌过期自动刷新 | 2026-10-21 在一台设备机器上真机通过（授权 + 两轮对话 4 秒/轮、续聊记忆、刷新单测） |
+| 12h-scopes | 飞书应用只开通了部分豆包权限时运行 `omem doubao status`、`omem doubao auth`，再打开 设置 → 飞书 → 机器人权限与事件 点“检查” | 命令分别列出缺的必需权限和可选权限（选模型、项目、附件、会话列表要用），给出一条开发者后台链接，一次申请全部缺的豆包权限（用户身份）；设置页“成员连接飞书”一行在缺的权限下面有“在开发者后台申请这些权限”链接；开通并发布后再查不再列出 | 测试覆盖（假开放平台接口）；真机待验 |
 | 12g | Agent 页对 TraeX 点“检测模型”，再分别选 gpt-6.1-sol 和 Doubao-Seed-Evolving | gpt-6.1-sol 列出 low/medium/high/xhigh；Doubao-Seed-Evolving 显示没有思考强度设置；服务端排队时飞书思考气泡显示“模型排队中，前方约 N 位”，排完显示等待时长，排队时间不触发空闲超时 | 2026-10-21 真实 TraeX 探测通过（22 个模型）；排队用假 Agent 测试，真机待遇到排队时验证 |
 | 12j | 记忆页左侧点目录树上的整理按钮（或等每两小时的“整理记忆目录”） | 运行把未归档的记忆按领域放进目录，新目录都有一句说明，不按日期、来源群或记忆类型建目录；目录树显示条数，“未归档”只剩拿不准的 | 测试覆盖；真实模型待验 |
 | 12k | 在问答里说“记住：项目 A 每周二发布”，之后打开记忆页 | 记忆直接落在已有的项目 A 目录下（或新建了带说明的目录）；把它拖到别的目录、在目录头部改名为已有目录（合并）、删除目录（记忆上移一层），列表和目录树随之更新，记忆的演变记录跟着移动 | 测试覆盖；真机待验 |
@@ -3239,6 +3253,17 @@ TraeX 与其他 ACP 的清理补验：
 - **编码同档接手**：标准组配置 A、B，思考强度相同，编码指定 A；假 ACP 排队触发 A 的每日避让后，由 B 带已有进展接手，A 的提示日志和放弃次数保持不变。分别覆盖两个后端、同一后端的两个模型；B 也不可用时结束尝试，低档模型、强度不足的同档模型和规则排除的模型均不收到提示。
 - **编码排队直接换备选**：设置 `dailyAfter` 大于 1，让原模型首次排队超限；原会话仅收到一次提示、放弃次数为 1，备选接手。后端断开和原会话丢失的恢复用例仍通过。
 - **接口**：`PUT /api/settings` 保存完整 `agents.queue` 数组，空数组清除。`GET /api/agents/load.queue` 返回当天次数、until、message；`DELETE /api/agents/quota/<编码后的 source|model>` 同时清除次数和模型停用，之后恢复选型。
+
+软额度与模型负载（2026-12-05，`npx vitest run test/quota-command.test.ts`，规则见 [ai-models.md](ai-models.md#软额度与模型负载2026-12-05)）：
+
+- **负载读取**：假命令输出带负载的模型目录。负载 133%、队列 0 都原样保留，没有额度窗口的模型也有负载；同一账号同时刷新只跑一次命令；3 分钟后额度视图里负载为 `null`、`loadStale` 为真；`quotaBySource` 改成 5 分钟后同一读数又算数。读取失败保留上次额度和 `loadReadAt`，过一个新鲜度间隔能再读到。
+- **选型候选刷新**：未限定 `use` 的自定义强/标准组，以及 `use` 指定的同一组各跑一次。先缓存 4 分钟前的 133% 负载，假命令改回 33%；决策请求的组说明显示新鲜的 33% 和备选的 10%，没有“负载未知”，额度视图的 `loadStale` 为假。
+- **软额度**：每日额度用完、声明 `soft`。负载 33% 时不避让；90% 时原因是“额度用完·负载 90%”；负载为空或读数过期时是“额度用完·负载未知”。
+- **硬额度不变**：去掉 `soft`，同样用完、负载 33%，仍按“已用 100%”避让，`quotaPressure` 报已用完。
+- **高负载换备选**：负载 133% 的模型和一个负载 10% 的模型一起排队取空位，拿到的是后者；只有前者时照常拿到；分组顺序里前者排第二、仍可用。把 `loadAvoidAbove` 调到 150 后不再避让。
+- **压力级与对话兜底**：`test/quota-command.test.ts` 核对共用压力级 0/1/2/3，以及分组的时段 1、不可用 4。`test/choose-ai.test.ts` 让首选假 ACP 崩溃，备选依次为负载 133% 和 10%，由低负载模型接手；只剩高负载、或后面候选被停用时，高负载仍接手。核对只记录一次实际换后端。
+- **排队冷却**：排队超时前的低负载读数不解除冷却；超时后读到 10% 立即解除；再超时后读到 120%，冷却延到读数后 15 分钟；后端崩溃的冷却不因低负载解除。
+- **界面字段**：`GET /api/ai/policy` 的 `backends[].quota` 与额度视图一致，带 `soft`、`loads`、`loadReadAt`、`loadStale`。
 - **额度适配**：目录或受信任插件的 `quota` 命令输出规范窗口，或按清单字段映射解析模型、比例和重置时间；只避开窗口指定模型。错误、超时和取消保留错误读数，测试只启动 Node 假命令。
 
 
@@ -3769,7 +3794,7 @@ TraeX 与其他 ACP 的清理补验：
 
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
-| 19a | `omem doubao status` 后 `omem doubao send-test`（或 设置 → 代你回复 → 有人找你，私聊“以你的身份回”选“经豆包发送”，点“给自己发一条测试私聊”） | 没授权、缺权限、授权过期时不发，直接说原因（缺哪几个权限、要 `omem doubao login`）；能用时在飞书里收到自己发给自己的一条测试消息，结尾带署名；命令输出“已在私聊里核对”或说明没核对上的原因和豆包的原话；豆包的会话历史里没有留下这次会话；审计有 `lark.doubao-send.test` | 测试覆盖（假豆包接口、假 lark-cli）；真机待验：豆包能否给自己发、能否按邮箱或 user_id 找到人 |
+| 19a | `omem doubao status` 后 `omem doubao send-test`（或 设置 → 代你回复 → 有人找你，私聊“以你的身份回”选“经豆包发送”，点“给自己发一条测试私聊”） | 没授权、缺权限、授权过期时不发，直接说原因（缺哪几个权限、要 `omem doubao auth`）；能用时在飞书里收到自己发给自己的一条测试消息，结尾带署名；命令输出“已在私聊里核对”或说明没核对上的原因和豆包的原话；豆包的会话历史里没有留下这次会话；审计有 `lark.doubao-send.test` | 测试覆盖（假豆包接口、假 lark-cli）；真机待验：豆包能否给自己发、能否按邮箱或 user_id 找到人 |
 | 19b | 私聊回复设为“草稿”、以你的身份、经豆包发送；同事私聊你一个问题，等草稿卡片，改一句后点发送 | 卡片马上变成“正在经豆包发送”；一两分钟内收到“已回复 某某”的提醒，正文是改过的内容和“已在私聊里核对”；对方私聊里出现这条带署名的消息，和卡片里的一字不差；审计 `lark.mention-reply` 里 `via` 为 `doubao`、`actor` 为 owner，记着豆包会话 id | 测试覆盖；真机待验 |
 | 19c | 同上设为“自动”，分诊认为不用你拍板的私聊问题 | 处理运行的提醒里写清回了什么、经豆包发的、已核对；没有另一条“已回复”通知；分诊认为要你拍板时仍是草稿卡片 | 测试覆盖；真机待验 |
 | 19d | 制造一次失败：临时在开发者后台去掉豆包权限，或让对方是豆包找不到的人 | 不算回复成功：单独收到“回复 某某 没有成功”，写着原因（豆包的回报或核对结果）和要发的全文；处理运行的提醒写“回复对方没有成功”；这次处理不会再发第二次；审计里 `ok` 为 false | 测试覆盖（失败、回答解析不出、核对不一致、读不到私聊记为未核对）；真机待验 |
@@ -4993,3 +5018,43 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
 
 真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。
+
+## 引用锚：原件变了以后引用怎么跟（第 1 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 前面插行 | 记忆引用的代码段前面加了几行：锚为 `moved`、记下现在的行号；存下的记忆正文不变，`read_source mem:` 和 `recall` 输出的是现在的行号；`GET /api/sources/:id?holder=mem:…` 的 `cite` 给出原行号和现在的行号 | test/cite-anchors.test.ts |
+| 段落改了 | 评审意见引用的段落被改：锚为 `changed`，读材料时引用后标“原件已改”并提示用 `as_cited` 读；`read_source as_cited` 返回引用时的原文；改回去后恢复 `same`；删原件后为 `gone` | test/cite-anchors.test.ts |
+| 交办索引删掉 | 评审意见引用交办工作区副本，删工作区索引后副本被清掉：锚为 `gone`，`as_cited` 和接口仍能给出存下的原文（记在仓库空间名下） | test/cite-anchors.test.ts |
+| git 模式 | `citations.codeSnapshot = "git"`：基线文件核对一致时只记 `git:<提交>:<路径>`、不存原文，仓库里有 `refs/omem/cited/<提交>`，原件删了也能从 Git 读回；文本和提交对不上（没提交的改动）时退回存原文 | test/cite-anchors.test.ts |
+| 上限 | 记录类引用的原文超过 8 KB 只存开头 8 KB，标截断 | test/cite-anchors.test.ts |
+| 页面重存 | 页面再保存时没变的引用保留原来的段落和状态，新加的引用另建，删掉的引用连锚一起删 | test/cite-anchors.test.ts |
+| 不建锚的 | 聊天类原件、不带行号的整篇引用不建锚 | test/cite-anchors.test.ts |
+| 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/cite-anchors.test.ts |
+| 列表标记的计数（第 3 期） | `GET /api/cite-anchors/summary?holders=` 按材料给出 moved / changed / gone 的处数，只数本人能读原件的空间里的引用，全都没变的材料不出现；一次请求一条查询 | test/cite-anchors.test.ts |
+| 抽屉的状态行（第 3 期） | 从材料里打开引用：挪了位置的显示“位置已更新：原 L…，现 L…”并高亮现在的行；记录类改了的显示“原件已改”，默认是引用时的内容，可切到“现在”；现状类改了的显示“原件已改，等复查”和引用时的段落开头；删了的显示“原件已删”和引用时的内容（代码注明提交，截断的注明）；原件已被清掉（`gone: true`）也能打开 | test/web-cite-state.test.ts；1440 / 390 宽截图检查 |
+| 列表上的标记（第 3 期） | 记忆列表、方案列表和方案详情、评审意见上，有引用改了或删了的条目带“引用已变”，悬停说明几处；只挪了位置的不标 | 截图检查 |
+| 设置（第 3 期） | 设置 → 检索与记忆 → 引用：代码引用“存原文 / 记 Git 引用”，保存时整块发 `citations` | 截图检查 |
+
+## 引用锚：现状类材料的后续（第 2 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 只挪了位置 | 页面引用的代码前面加了几行：整份文件的哈希变了，但页面不算过期（`staleSources` 为 0、`pageContext` 的 `stale` 为假、自动巡检不挑它） | test/cite-followups.test.ts |
+| 段落改了 | 被引的那几行改了：页面过期、进自动巡检；巡检任务里这一页下列出 `src:<id>#L起-L止`、引用时的段落和现在这几行 | test/cite-followups.test.ts |
+| 核对和重写 | `confirm_page` 后锚回到 `same`、页面不再过期；被引段落改了以后重写页面（行号没变）也不再过期 | test/cite-followups.test.ts |
+| 没有锚的旧页面 | 引用没有锚时仍按整份原件的哈希判断，原件任何改动都让页面过期 | test/cite-followups.test.ts |
+| 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/cite-followups.test.ts |
+| 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/cite-followups.test.ts |
+
+## 引用锚：补建已有材料（第 4 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 非代码引用 | 第 1 期以前写下的页面和记忆按现在的原件建锚，`state = same`，`origin = backfill` | test/cite-backfill.test.ts |
+| 代码按当时的提交 | 一月写下的记忆引用的文件二月在前面加了三行：锚按一月的提交建（`git:<一月的提交>:<路径>`，`origin = git-backfill`），状态 `moved`、现在的行号往后三行，读材料时引用换成新行号；二月以后写的同一位置是 `same`；记录类存一月的原文；报告里 `oldCommit` 计数、偏移中位数和最大值都是 3 | test/cite-backfill.test.ts |
+| 补回失效引用 | 交办工作区索引删掉以后：评审员读过那份副本的评审意见按运行记录找到路径、按 `reviewed_head` 读回原文；只写了文件的评审意见按 `file_path` 读回；分支索引过期后的方案按运行记录里印的分支提交读回；都是 `gone`、`origin = git-repair`，`read_source as_cited` 和 `GET /api/sources/:id?holder=` 显示引用时的内容；什么线索都没有的列进“补不回”并写原因 | test/cite-backfill.test.ts |
+| 反复跑 | 再跑一遍不新增任何锚，只有还没锚的材料会再走一次 | test/cite-backfill.test.ts |
+| 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
+| 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
+
