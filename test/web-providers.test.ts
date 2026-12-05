@@ -35,7 +35,7 @@ describe("web provider contracts", () => {
       if (id === "serper") expect(body).toMatchObject({ q: "docs (site:example.com)", num: 3, hl: "en", tbs: expect.stringMatching(/^cdr:1,cd_min:2026-12-01,cd_max:/) });
     }
   });
-  it.each(providers.map(p => p.id))("%s handles authentication and 429 without leaking response bodies", async id => {
+  it.each(providers.filter(p => p.search || p.read).map(p => p.id))("%s handles authentication and 429 without leaking response bodies", async id => {
     const p = providers.find(p => p.id === id)!;
     for (const code of [401, 429, 402, 503]) {
       setWebFetchForTests(vi.fn(async () => new Response("secret-echo", { status: code })));

@@ -7156,6 +7156,26 @@ def({
 });
 
 def({
+  name: "web_research", write: true,
+  available: app => webReady(app, "research"),
+  description: "异步深度调研公开问题，立即返回任务编号。depth 为 quick/standard/deep；完成或失败后宿主交回发起会话。报告是材料，引用前核对来源并 import_url。超预算时用 ask_user 问本人，不重复发起。",
+  schema: z.object({ question: z.string().trim().min(1).max(12000), provider: z.string().optional(), depth: z.enum(["quick", "standard", "deep"]).default("standard"),
+    domains: z.array(z.string().regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/)).max(20).optional() }),
+  handler: async (ctx, a) => {
+    const spaceId = writeSpace(ctx, undefined, "sources.edit");
+    const r = await (await import("../web/research.ts")).startWebResearch(ctx.app, { ...a, spaceId, userId: ctx.userId ?? OWNER, runId: ctx.runId });
+    return JSON.stringify(r);
+  },
+});
+
+def({
+  name: "web_research_status",
+  description: "读本次可访问空间里的深度调研任务状态和报告链接，不重新发起。成员只读自己的任务。",
+  schema: z.object({ id: z.string().min(1).max(80) }),
+  handler: async (ctx, a) => JSON.stringify((await import("../web/research.ts")).researchStatus(ctx.app, a.id, ctx.userId ?? OWNER, ctx.spaces)),
+});
+
+def({
   name: "start_long_task", write: true,
   description: "本人要求持续跟进一件长任务时，按原话创建目标和工作话题。返回编号与话题，助手会起草任务书请本人确认。",
   schema: startLongTaskSchema.omit({ spaceId: true, threadId: true }).extend({ space: z.string().optional() }),
@@ -9251,7 +9271,7 @@ export function contextToolNames(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
   trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
   dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
-  if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of ["web_search", "web_read"]) names.delete(name);
+  if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of ["web_search", "web_read", "web_research", "web_research_status"]) names.delete(name);
   return names;
 }
 
@@ -9425,7 +9445,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       ctx = { ...ctx, sourceSpaces: undefined };
     }
   }
-  if ((ctx.role === "guest" || ctx.role === "gatekeeper") && ["web_search", "web_read"].includes(name))
+  if ((ctx.role === "guest" || ctx.role === "gatekeeper") && ["web_search", "web_read", "web_research", "web_research_status"].includes(name))
     return { text: "访客运行没有外部搜索工具。", isError: true };
   const scope = memberToolAccess(ctx.app, ctx.userId ?? OWNER, ctx)(name);
   if ("deniedCapability" in scope) return {

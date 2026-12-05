@@ -1,6 +1,6 @@
 # 外部搜索与调研 Agent
 
-状态：第 1 期已做，第 2 期在做（2026-12-05）。
+状态：第 1 期与第 2 期异步调研已做，调研角色和命令入口在做（2026-12-05）。
 
 ## 一、现状和缺口
 
@@ -75,11 +75,31 @@
 | `web_search` | `query`，可选 `provider`、`purpose`、`since`、`domains`、`limit` | 标题、链接、日期、摘要，来自哪个提供方 |
 | `web_read` | `url`，可选 `provider` | 正文（最多 60,000 字符，截断时写明）；插件认领留到第 3 期 |
 | `web_research` | `question`，可选 `provider`、`depth`、`domains` | 立即返回任务 id；完成后报告存成工作文件，叫醒发起的运行或会话 |
+| `web_research_status` | `id` | 状态、时间、估算、报告和错误 |
 
 - **结果只是线索**：工具说明里写明。要引用的网页照旧用 `import_url` 收进空间。
 - **运行事件**：每次调用记一条 `web` 事件（提供方、查询、条数、耗时、估算花费），运行页能看到。
 - **深度调研是异步的**：后台按提供方的接口轮询，完成后写 `work/research/<任务 id>.md`，用现有的唤醒把结果交回。等太久（默认 30 分钟）记失败并告诉发起人。
 - **没配任何提供方时**：搜索和深度调研工具不出现；`web_read` 例外，没有提供方时用宿主自己抓取（同 `import_url` 的抓取，不入库）。
+
+### 深度调研的实际接口
+
+`web_research(question, provider?, depth?, domains?)` 返回本机任务编号，`web_research_status(id)` 读取状态和报告链接。`depth` 是 quick / standard / deep，默认 standard。
+
+| 提供方 | 接口与深度映射 | 域名与预算 |
+| --- | --- | --- |
+| Parallel | `/v1/tasks/runs`，quick/standard 用 pro，deep 用 ultra；先取状态，再取 result | source_policy 硬过滤；分别预留 $0.10 / $0.30 |
+| Tavily | `/research`，quick 用 mini，其余用 pro；`GET /research/:id` | include_domains 是偏好；按官方最高 credits 预留 $0.88 / $2.00 |
+| Exa | `/agent/runs`，quick/standard/deep 用 low/medium/high 固定 effort | systemPrompt 表达来源偏好；分别预留 $0.025 / $0.10 / $0.50 |
+| Gemini | `/v1beta/interactions`，`deep-research-preview-04-2026`，background=true，API revision 2026-05-20 | 不支持 domains。每任务预留 $5 估算；实际 token/搜索账单可能超过估算 |
+
+Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 Gemini 专属 kind：在 AI 提供方按 OpenAI 兼容服务配置 `https://generativelanguage.googleapis.com/v1beta/openai`；`research.geminiKeyRef` 可选该提供方 id，空着使用第一个。密钥仍留在 ai-keys，不另存一份。
+
+- **预算**：`research.perTaskUsd` 默认 $1，`monthlyUsd` 默认 $10，按估算花费预留。超预算时不发请求，提示 Agent 用 ask_user 问本人。失败预留保留，提供方控制台的其他调用不计入。
+- **恢复**：web_research_tasks 是本机表，按状态/下次轮询时间建索引，每批最多 4 条。正常后台服务每 5 秒调度，任务默认每 15 秒轮询，超时默认 30 分钟；间隔和总时长可配。
+- **报告**：复用工作文件，路径 `work/research/<id>.md`，报告正文最多 300,000 字符，来源最多 100 条。报告按固定路径更新，完成状态登记后交回发起会话或续发起运行；交回与 delivered_at 在同一事务里。
+- **中断**：拿到外部编号的继续轮询。发起时中断、尚无外部编号的标失败，先核对控制台再重试，避免重复付费。网络和 429 错误继续轮询已有任务；超时停止本机轮询，外部任务可能仍在提供方运行。
+- **查询接口**：`GET /api/web/research?before=<ISO>&limit=50` 和 `GET /api/web/research/:id`，返回状态、空间、时间、估算、报告原件 id/链接、错误、发起运行/会话、交回时间。成员只读自己的任务与当前可访问空间。
 
 ## 五、往外发什么
 
@@ -89,7 +109,7 @@
 - **谁能用**：访客模式没有这组工具。成员能不能用由 `web.search.members` 定：`off` / `search`（只能搜和读，默认）/ `all`。深度调研默认只给本人。
 - 每次调用都在运行事件里，必要时可审计到人。
 
-## 六、插件提供方
+## 六、插件提供方（第 3 期，未实现）
 
 - 插件清单声明 `permissions.webSearch: true`，用 `api.webSearchProvider({ id, scope, search?, read?, research?, claims? })` 登记。
   - `scope: "internal"`：内部来源。只在插件声明的空间可读的运行里出现；不经拦词；结果里标“内部”。
@@ -127,6 +147,8 @@
 ## 十、官方接口依据
 
 第 1 期核对：AnySearch [Search API](https://anysearch.com/docs/api-endpoints/v1-search) 与 [价格](https://anysearch.com/pricing)、Exa [Search](https://docs.exa.ai/reference/search) / [Contents](https://docs.exa.ai/reference/get-contents)、Tavily [Search](https://docs.tavily.com/documentation/api-reference/endpoint/search) / [Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract) / [credits](https://docs.tavily.com/documentation/api-credits)、Brave [Web Search](https://api-dashboard.search.brave.com/app/documentation/web-search/query)、[Serper](https://serper.dev)、[Jina Reader](https://jina.ai/reader)。
+
+第 2 期核对：[Parallel Task Run](https://docs.parallel.ai/api-reference/tasks/create-task-run) / [结果](https://docs.parallel.ai/api-reference/tasks/retrieve-task-run-result) / [价格](https://docs.parallel.ai/getting-started/pricing)、Tavily [Research](https://docs.tavily.com/documentation/api-reference/endpoint/research) / [状态](https://docs.tavily.com/documentation/api-reference/endpoint/research-get)、Exa [Agent Runs](https://exa.ai/docs/reference/create-a-run) / [价格](https://exa.ai/docs/admin/pricing)、[Gemini Deep Research](https://ai.google.dev/gemini-api/docs/deep-research)。
 
 ## 十一、验证
 
