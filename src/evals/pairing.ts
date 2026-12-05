@@ -1,8 +1,28 @@
+import { z } from "zod";
+import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
+import { json } from "../core/util.ts";
 import type { AgentEvent } from "../agents/types.ts";
 
-export type EvalPairing = { mode: "off" | "scout"; ai?: { profile: string; model?: string; effort?: string } };
+export const evalPairingSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("off") }).strict(),
+  z.object({ mode: z.literal("scout"), ai: z.object({ profile: z.string().min(1).max(80), model: z.string().max(120).optional(), effort: z.string().max(20).optional() }).optional() }).strict(),
+]);
+export type EvalPairing = z.infer<typeof evalPairingSchema>;
+export type EvalUsage = { input: number; output: number; cached: number | null; reported: number; missing: number };
+export const emptyUsage = (): EvalUsage => ({ input: 0, output: 0, cached: 0, reported: 0, missing: 0 });
+export function sumUsage(usages: EvalUsage[]): EvalUsage {
+  return usages.reduce((a, u) => ({ input: a.input + u.input, output: a.output + u.output, cached: a.cached === null || u.cached === null ? null : a.cached + u.cached, reported: a.reported + u.reported, missing: a.missing + u.missing }), emptyUsage());
+}
+/** One indexed row, shared with the live usage statistics; no scan of the event history. */
+export function latestUsage(app: App, runId: string) {
+  const row = one<{ seq: number; data: string }>(app.db, `select seq,data from run_events indexed by progress_tokens where run_id=? and type='usage'
+    and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, runId);
+  const data = json<{ input: number; output: number; cached?: number }>(row?.data, { input: 0, output: 0 });
+  return { seq: row?.seq ?? 0, usage: { input: data.input, output: data.output, cached: data.cached ?? null, reported: row ? 1 : 0, missing: row ? 0 : 1 } satisfies EvalUsage };
+}
 export type EvalNote = { ref: string; why: string; quote?: string; delivered: boolean; beforeAnswer: boolean; opened: boolean; cited: boolean };
-export type PairCost = { runId: string; status: "done" | "failed" | "timeout"; error?: string; ms: number; peak: number; calls: number; notes: EvalNote[]; revised: boolean; changed: boolean };
+export type PairCost = { runId: string; status: "done" | "failed" | "timeout"; error?: string; ms: number; peak: number; calls: number; usage: EvalUsage; notes: EvalNote[]; revised: boolean; changed: boolean };
 
 const refOf = (ref: string) => ref.replace(/#.*$/, "").replace(/^src:(mem:)/, "$1");
 
@@ -95,4 +115,16 @@ export class EvalSlots {
 export function costEvent(cost: { peak: number; calls: number }, e: AgentEvent) {
   if (e.type === "usage") cost.peak = Math.max(cost.peak, e.used);
   if (e.type === "tool" && e.status !== "completed" && e.status !== "failed") cost.calls++;
+}
+
+export function pairingSummary(costs: PairCost[]) {
+  const notes = costs.flatMap(c => c.notes);
+  return {
+    runs: costs.length, usage: sumUsage(costs.map(c => c.usage)),
+    ms: costs.reduce((n, c) => n + c.ms, 0), peak: Math.max(0, ...costs.map(c => c.peak)), calls: costs.reduce((n, c) => n + c.calls, 0),
+    notes: notes.length, beforeAnswer: notes.filter(n => n.beforeAnswer).length,
+    opened: notes.filter(n => n.opened).length, cited: notes.filter(n => n.cited).length, adopted: notes.filter(n => n.opened || n.cited).length,
+    revised: costs.filter(c => c.revised).length, changed: costs.filter(c => c.changed).length,
+    failed: costs.filter(c => c.status === "failed").length, timeout: costs.filter(c => c.status === "timeout").length,
+  };
 }
