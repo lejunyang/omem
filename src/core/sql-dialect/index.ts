@@ -27,7 +27,7 @@ export const RULES: readonly Rule[] = [
   ...["json_extract", "json_each", "json_type", "json_valid", "json_array_length"].map(name => ({ name, match: `${name}(…)`, rewrite: `omem_compat.${name}(…)`, semantic: "JSON 文本边界；取值和展开返回 text，SQLite 动态标量类型需回归" })),
   ...["json_set", "json_remove", "json_patch", "json_insert", "json_object", "json_array", "json_group_array", "json_group_object", "json"].map(name => ({ name, match: `${name}(…)`, rewrite: "jsonb 原生操作/构造/聚合；结果按 JSON 文本边界返回", semantic: "JSON 子类型、参数类型、嵌套路径、空聚合与空值行为需回归" })),
   { name: "json-arrow", match: "x -> / ->> key/path", rewrite: "jsonb 路径操作", semantic: "text 转 jsonb，JSON 标量的动态类型和路径要回归" },
-  { name: "rowid", match: "隐含 rowid", rewrite: "检查结构用同名 identity 列；整数主键别名由视图保留", semantic: "现有游标需迁入原 rowid；删除重插与整数主键别名要回归" },
+  { name: "rowid", match: "隐含 rowid", rewrite: "普通表补同名 identity 列；整数主键别名由翻译层改写", semantic: "现有游标需迁入原 rowid；删除重插与整数主键别名要回归" },
   { name: "limit-negative", match: "limit -1", rewrite: "limit all" },
   { name: "boolean-arithmetic", match: "布尔表达式参与 + / SUM", rewrite: "保留，交给 PostgreSQL 诊断", semantic: "SQLite 布尔值是整数，PostgreSQL 是 boolean" },
   { name: "division", match: "a / b", rewrite: "保留", semantic: "SQLite 按运行时类型选择整数除法；PostgreSQL 按列类型" },

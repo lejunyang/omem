@@ -185,7 +185,7 @@ export function renderReport(report: FullReport): string {
   const categories = Object.keys(label) as Category[], passes = results.filter(r => ["placeholders", "translated", "semantic"].includes(r.category));
   const candidates = results.filter(r => r.candidate), eligible = candidates.filter(r => !["out-of-scope", "sqlite-only"].includes(r.category));
   const cp = eligible.filter(r => passes.includes(r));
-  const lines = ["# PostgreSQL SQL 预编译实测", "", `检查日期：${report.date}；${report.version}。用时 ${(report.durationMs / 1000).toFixed(1)} 秒。只对新建临时实例做 PREPARE；没有执行应用 DML，也没有接入运行时。`, "",
+  const lines = ["# PostgreSQL SQL 预编译实测", "", `检查日期：${report.date}（UTC）；${report.version}。用时 ${(report.durationMs / 1000).toFixed(1)} 秒。只对新建临时实例做 PREPARE；没有执行应用 DML，也没有接入运行时。`, "",
     `本轮共 ${results.length} 个清单执行点。通过 ${passes.length} 个，其中 ${passes.filter(r => r.category === "semantic").length} 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。`, "", "## 总表", "", "| 类别 | 执行点 | 文件数 |", "| --- | ---: | ---: |"];
   for (const category of categories) { const group = results.filter(r => r.category === category); lines.push(`| ${label[category]} | ${group.length} | ${files(group)} |`); }
   lines.push("", `“只换占位符”语法候选当前 ${candidates.length} 条（旧清单 3,312 条）；排除 SQLite 专用后 ${eligible.length} 条，实际编译通过 ${cp.length} 条（${(100 * cp.length / eligible.length).toFixed(1)}%），其中 ${cp.filter(r => r.category === "semantic").length} 条带语义提醒。`, "",

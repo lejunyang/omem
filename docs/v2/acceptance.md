@@ -11,12 +11,12 @@
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
 
 1. `npx vitest run test/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
-2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
 3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
 4. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
 5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
 6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；主结构和 JSONB 对照分别装入隔离 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，动态、FTS、触发器不计通过或失败。
-7. 报告应给 PostgreSQL 版本、日期、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
+7. 报告应给 PostgreSQL 版本、日期及其时区（脚本以 UTC 记录）、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
 8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
 
 
