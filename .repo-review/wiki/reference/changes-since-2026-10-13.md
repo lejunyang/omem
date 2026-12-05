@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## SQL 入口分类兼容 Windows 路径（2026-12-05）
+
+- **改了什么**：入口所属文件与 TypeScript 的数据库文件名比较，避免 Windows 反斜杠把 all、one、run 的调用误记为转发。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 helper/forwarded 分类，`test/sql-inventory.test.ts` 的入口别名与命名空间用例。
+
 ## 数据库通用化先清点 SQL，数量只减不增（2026-12-05）
 
 - **改了什么**：新增 TypeScript AST 清点工具，汇总 5,332 个 SQL 调用点、任务对象或迁移项（静态 4,743、动态 589），支持逐条 JSON 导出。SQL 参数沿转发函数追到调用方，含快照的嵌入脚本；共 10 处连接，`db.ts` 外直接 prepare 154、exec 43。
