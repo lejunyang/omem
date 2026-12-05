@@ -78,11 +78,12 @@ export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolC
   const access = cloudAccess(app, profile);
   if (!ctx.runId || !access.mode) throw new HttpError(403, access.reason ?? "缺少对应的云端运行");
   if (!one(app.db, "select 1 from runs where id=? and status='running'", ctx.runId)) throw new HttpError(403, "运行已结束");
-  if (runUser(app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "凭据与运行身份不匹配");
+  const git = options.git ?? "none";
+  if (git !== "none" && runUser(app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "凭据与运行身份不匹配");
   const cfg = app.config.agents.cloudTools;
   const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
     runId: ctx.runId, profile, access, hash: "", expires: Date.now() + cfg.ttlMinutes * 60000, limit: cfg.maxCalls,
-    session: options.session, git: options.git ?? "none" };
+    session: options.session, git };
   if (!watched.has(app)) {
     watched.add(app);
     app.events.on("event", event => {
@@ -91,6 +92,7 @@ export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolC
     });
   }
   const secret = rotate(g);
+  audit(app, ctx.userId ?? OWNER, "cloud-tools.issue", g.runId, { backend: profile.id, tools: [...g.ctx.tools!], spaces: ctx.spaces, expires: g.expires, git: g.git });
   return { secret, grant: g, release: () => revoke(g, "本轮结束") };
 }
 
@@ -117,9 +119,15 @@ export function authorizeCloudGit(app: App, secret: string, runId: string, write
     revoke(g, "运行结束");
     throw new HttpError(401, "这是之前一次运行的凭据，运行已结束");
   }
-  current(g);
-  validateCloudGitIdentity(app, g, space);
-  if (g.git === "none" || (write && g.git !== "write")) throw new HttpError(403, write ? "本轮凭据不允许 push" : "本轮凭据不允许 clone / fetch");
+  try {
+    current(g);
+    validateCloudGitIdentity(app, g, space);
+    if (g.git === "none" || (write && g.git !== "write")) throw new HttpError(403, write ? "本轮凭据不允许 push" : "本轮凭据不允许 clone / fetch");
+  } catch (error) {
+    addRunEvent(app, runId, "tool", { id: randomUUID(), kind: "git", via: "git-http", title: write ? "云端 push" : "云端 clone / fetch",
+      status: "failed", output: sanitized((error as Error).message).slice(0, 500) });
+    throw error;
+  }
   return g;
 }
 
@@ -140,7 +148,6 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
   const stop = () => revoke(g, "取消运行");
   req.signal?.addEventListener("abort", stop, { once: true });
   try {
-    audit(app, ctx.userId ?? OWNER, "cloud-tools.issue", g.runId, { backend: profile.id, tools: [...g.ctx.tools!], spaces: ctx.spaces, expires: g.expires });
     const channel = access.mode === "url" ? { url: signedPath(g, secret) } : {
       url: access.url + "/api/tools", headers: { Authorization: "Bearer " + secret },
     };
