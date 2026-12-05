@@ -8,6 +8,12 @@
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
 
+## 数据库通用化第 2 步：词法方言层（2026-12-05）
+
+1. `npx vitest run test/sql-dialect.test.ts --maxWorkers=2`：每项规则识别代码，字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写。
+3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
+
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
 1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。

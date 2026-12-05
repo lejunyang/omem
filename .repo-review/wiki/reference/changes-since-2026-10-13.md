@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：数据库第 2 步词法翻译骨架
+
+从 `src/core/sql-dialect/index.ts` 和 `lexer.ts` 读起。纯函数返回参数重排、规则、语义提醒和无法翻译的原因；规则不匹配字符串、引号标识符或注释。JSON、时间、冲突、字符串、rowid 的首版映射由 `test/sql-dialect.test.ts` 覆盖，执行路径仍只走 SQLite。
+
+SQL 来源基线增加的是词法关键词和方言规则说明中的字面量，业务 SQL 执行点数量不变。实际 PostgreSQL 预编译与检查结构在后续检查工具中完成。
+
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
 - **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
