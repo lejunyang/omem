@@ -47,7 +47,7 @@ onMounted(() => {
 
 /** A short name for each kind; the full description is a hover and the opened row away. */
 const SHORT: Record<string, string> = {
-  activity: "记录仓库活动", "archive-sweep": "个人空间材料归档", brief: "工作日早上的简报", digest: "整理存量材料", dream: "整理记忆与页面",
+  activity: "记录仓库活动", "asks-backfill": "补写问法", "archive-sweep": "个人空间材料归档", brief: "工作日早上的简报", digest: "整理存量材料", dream: "整理记忆与页面",
   heartbeat: "巡检", "item-digest": "事项清点", "item-sweep": "事项收尾", "lark-curate": "筛选值得关注的群", "lark-docs-watch": "检查飞书文档更新",
   "lark-kb-discover": "发现飞书知识库", "lark-kb-read": "读飞书知识库", "lark-poll": "采集飞书消息", learn: "学习卡片", "memory-organize": "整理记忆目录",
   "memory-review": "复核新记忆", "note-review": "复核原件标注", "outcome-review": "复查回复结果", "peer-backup": "备份别的设备", "platform-sync": "同步盯着的平台",
@@ -56,7 +56,7 @@ const SHORT: Record<string, string> = {
 };
 const GROUPS: { id: string; label: string; kinds: string[] }[] = [
   { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "repo-sync", "activity"] },
-  { id: "organize", label: "整理", kinds: ["digest", "dream", "memory-organize", "work-state", "wiki-coverage", "wiki-resolve", "archive-sweep"] },
+  { id: "organize", label: "整理", kinds: ["digest", "dream", "memory-organize", "work-state", "wiki-coverage", "wiki-resolve", "asks-backfill", "archive-sweep"] },
   { id: "items", label: "事项与流程", kinds: ["heartbeat", "item-sweep", "item-digest", "brief", "weekly-report", "rule"] },
   { id: "review", label: "复盘与质量", kinds: ["memory-review", "note-review", "quality-audit", "outcome-review", "replay", "eval-collect", "profile-review"] },
 ];
