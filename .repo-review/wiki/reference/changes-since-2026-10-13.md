@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：恢复查询使用普通 SQL 候选
+
+从 `src/agents/code-helpers.ts`、`code-overlap.ts`、`jobs.ts`、`session-cleanup.ts` 读起。助手、未完成复看、Wiki 写作查重及豆包待完成会话保护先查有上限的候选，再在 JavaScript 中比对 JSON。移除重启功能新增的四处 `json_extract` 和一处 `json_each`，保留 SQL 清单基线；助手恢复直接读取运行列表，避免逐条查库。
+
+`test/sql-inventory.test.ts` 检查 SQLite 写法计数；`test/doubao-restart.test.ts` 用两个 App 验证待完成会话保留、已完成及无关会话清理，运行结束后释放原会话。
+
 ## 2026-12-05：写作、抽检和对话保留完成阶段
 
 从 `src/agents/stage-results.ts`、`jobs.ts`、`src/wiki/verify.ts` 读起。通用角色批次、初稿、每轮核对及修改保存结果；逐页核查使用独立槽。Wiki 计划和沉淀批次按子运行查重，抽检保存样本、逐页结论和修改批次。梦中整理、工作近况与档案复盘保留准备材料，避免游标推进后跳过原批次。
