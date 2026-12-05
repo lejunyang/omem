@@ -35,7 +35,7 @@ describe("SQL 入口", () => {
     const queries = records.filter(r => r.kind === "sql");
     expect(new Set(queries.map(r => r.sql)).size).toBe(queries.length);
     expect(queries.filter(r => r.sql === "select id from things where value=?")).toHaveLength(1);
-    expect(new Set(records.filter(r => r.kind === "site").map(r => r.entry))).toEqual(new Set(["all", "one", "run", "stmt", "iterate", "exec"]));
+    expect(new Set(records.filter(r => r.kind === "site").map(r => r.entry))).toEqual(new Set(["all", "one", "run", "stmt", "exec"]));
   });
   it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-entry-")); dirs.push(dir);

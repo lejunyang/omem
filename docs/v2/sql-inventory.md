@@ -2,7 +2,7 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **5536** 个 SQL 执行点或迁移项，涉及 **491** 个文件；静态 **4908**（88.7%），动态 **628**（11.3%）。扫描 850 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **5536** 个 SQL 执行点或迁移项，涉及 **491** 个文件；静态 **4908**（88.7%），动态 **628**（11.3%）。扫描 851 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
@@ -47,7 +47,7 @@
 | json_pretty | 0 | 0 | — |
 | jsonb | 0 | 0 | — |
 | jsonb_extract | 0 | 0 | — |
-| jsonb_set | 1 | 1 | `src/core/sql-dialect/index.ts` (1) |
+| jsonb_set | 0 | 0 | — |
 | jsonb_patch | 0 | 0 | — |
 | jsonb_array | 0 | 0 | — |
 | jsonb_object | 0 | 0 | — |
@@ -84,7 +84,7 @@
 | create view | 4 | 2 | `src/core/db.ts` (2)、`src/core/file-refs.ts` (2) |
 | attach | 2 | 2 | `src/core/pull-snapshot.ts` (1)、`src/core/pull.ts` (1) |
 | vacuum | 5 | 5 | `src/cli-main.ts` (1)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1)、`src/core/sql-dialect/index.ts` (1)、`src/core/sqlite-file.ts` (1) |
-| indexed by | 65 | 26 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
+| indexed by | 64 | 25 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
 | collate nocase | 4 | 3 | `src/search/browser-context-query.ts` (2)、`src/core/db.ts` (1)、`src/core/sql-dialect/index.ts` (1) |
 | partial-index | 81 | 4 | `src/core/db.ts` (78)、`src/core/file-refs.ts` (1)、`src/plugins/hook-schema.ts` (1)、`src/situations/schema.ts` (1) |
 | other-sqlite | 101 | 45 | `src/core/db.ts` (22)、`src/core/pull-snapshot.ts` (7)、`src/core/file-refs.ts` (5)、`src/core/pull-data.ts` (4)、`src/core/storage-scan.ts` (4) |
@@ -128,7 +128,7 @@
 
 | 文件 | 行 | 函数 | 嵌入脚本 |
 | --- | ---: | --- | --- |
-| src/core/db.ts | 3196 | openSqliteFile | 否 |
+| src/core/db.ts | 3197 | openSqliteFile | 否 |
 | src/core/pull-snapshot.ts | 34 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 68 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 71 | 模块顶层 | 是 |

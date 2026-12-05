@@ -11,7 +11,7 @@ it("录制去重；按调用位置和骨架分开计数，不把完全未知模�
   try {
     const rows = [
       { kind: "sql", id: "a", sql: "select id from things where id in (?,?)" },
-      { kind: "site", id: "a", entry: "all", frames: [{ file: "src/build.ts", line: 10, column: 1 }] },
+      { kind: "site", id: "a", entry: "all", frames: [{ file: "src/build.ts", line: 10, column: 1 }, { file: "src/build.ts", line: 30, column: 1 }] },
       { kind: "sql", id: "a", sql: "select id from things where id in (?,?)" },
       { kind: "sql", id: "b", sql: "update things set ready=1 where id=?" },
       { kind: "site", id: "b", entry: "run", frames: [{ file: "src/build.ts", line: 50, column: 1 }] },

@@ -120,6 +120,12 @@ describe("词法 SQL 方言", () => {
     expect(translate(sql, "postgres").sql).toBe(sql.replace(", ? /*", ", $1 /*"));
     expect(tokenize("select 1.2e-3, 'it''s', ?1").tokens.map(t => t.text).join("")).toBe("select 1.2e-3, 'it''s', ?1");
   });
+  it("输出参数重排也保护 SQLite 方括号标识符，原生 ARRAY 内的槽位仍重排", () => {
+    const result = translate("select [$9], ?2, ?1, min(?1,?2)", "postgres");
+    expect(result.sql).toBe("select [$9], $1, $2, (case when array_position(array[$2,$1],null) is not null then null else least($2,$1) end)");
+    expect(result.parameters).toEqual([{ postgres: 1, sqlite: 2 }, { postgres: 2, sqlite: 1 }]);
+    expect(translate("select array[$9], ?", "postgres").sql).toBe("select array[$9], $1");
+  });
   it("嵌套表达式和规则之间的注释保留", () => {
     const result = translate("select ifnull /* name */ (json_extract(x, /* path */ '$.a'), 'json_set?') from things indexed /* hint */ by idx", "postgres");
     expect(result.sql).toContain("coalesce("); expect(result.sql).toContain("omem_compat.json_extract");
