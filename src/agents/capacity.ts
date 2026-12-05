@@ -4,7 +4,7 @@ import { Cron } from "croner";
 import { all, one, run } from "../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
-import { quotaAvoid, quotaOf } from "./quota.ts";
+import { quotaAvoid, quotaOf, quotaPressure } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
 import { probeFor } from "./probe.ts";
@@ -419,14 +419,14 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
  * is nearly used (quota.ts quotaAvoid) goes after the others, and a backend that just broke down (markDown) after those. Excluded options (limit 0) are skipped; when every option is excluded — the run was pinned to one by the owner — the first
  * runs anyway, uncounted against anything else. Daily queue avoidance still applies to this fallback.
  */
-export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number }) {
-  const allowed = options.filter((p) => !excluded(app, p));
+export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number; noWait?: boolean }) {
+  const allowed = options.filter((p) => !excluded(app, p) && (!opts.noWait || (!quotaPressure(app, p).reason && !downReason(app, p))));
   // Healthy first, then accounts whose plan is nearly used, then backends that just broke down.
   const rank = (p: AgentProfile) => (downReason(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
   const usable = [0, 1, 2].flatMap((r) => allowed.filter((p) => rank(p) === r));
   if (!usable.length) {
     const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
-    if (index < 0) throw new ModelUnavailableError(app, options);
+    if (index < 0 || opts.noWait) throw new ModelUnavailableError(app, options);
     const reason = networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
     return { index, release: take(app, options[index], opts.runId) };
@@ -441,6 +441,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
       if (!candidates.length) throw new ModelUnavailableError(app, usable);
       const free = candidates.find((p) => hasRoom(app, p));
       if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId) };
+      if (opts.noWait) throw new Error("模型没有空位，跳过本次运行");
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {
         s.slots.add(marker);
