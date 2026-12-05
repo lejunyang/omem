@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTabPlan, undoTabApply, type TabSelection } from "./tab-tidy-apply.ts";
+import { applyTabPlan, undoTabApply, loadTabLastApply, type TabSelection } from "./tab-tidy-apply.ts";
 import { archiveTabStash, createTabTidyLibrary, openStoredTabs } from "./tab-tidy-library.ts";
 import { autoTabPlan, buildAutoTabSnapshot, createTabTidyAuto } from "./tab-tidy-auto.ts";
 import { buildTabSnapshot } from "./tab-tidy-snapshot.ts";
@@ -59,6 +59,64 @@ describe('应用和恢复', () => {
   it('窗口关空之前开替代页，撤销重新打开并只消费一次', async () => {
     const f = fixture([makeTab(1)]); await f.apply(); expect(f.events.indexOf('create')).toBeLessThan(f.events.indexOf('remove:1'));
     expect((await undoTabApply(f.store, f.session)).opened).toBe(1); expect((await undoTabApply(f.store, f.session)).opened).toBe(0);
+  });
+  it.each([false, true])('收起整组打开后撤销不开新页（保留副本：%s）', async keep => {
+    const f = fixture(); await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });
+    const id = (await f.store.stash())[0].id; const lib = createTabTidyLibrary(f.store, f.session);
+    await lib.stashCommand({ action: 'open', id, keep }); const count = f.api.tabs.create.mock.calls.length;
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(0);
+    expect(f.api.tabs.create).toHaveBeenCalledTimes(count);
+    expect(await f.store.stash()).toHaveLength(keep ? 1 : 0);
+  });
+  it.each(['open', 'remove'] as const)('收起整组%s消耗撤销记录，关掉的页仍恢复', async action => {
+    const f = fixture([makeTab(1), makeTab(2), makeTab(3), makeTab(4)]);
+    await f.apply({ groups: [], close: [{ tabId: 3, reason: '不用了' }], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2, 3], explicitTabIds: [] });
+    const id = (await f.store.stash())[0].id;
+    const before = await loadTabLastApply(f.session, await f.store.stash());
+    expect(before?.closedTabs.map(t => t.url)).toEqual(['https://example.com/3']); expect(before?.stashedTabs).toHaveLength(2);
+    await createTabTidyLibrary(f.store, f.session).stashCommand({ action, id }); f.api.tabs.create.mockClear();
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(1);
+    expect(f.api.tabs.create.mock.calls.map(([props]) => props.url)).toEqual(['https://example.com/3']);
+  });
+  it.each([{ action: 'open' as const, keep: false }, { action: 'open' as const, keep: true }, { action: 'remove' as const }])('单页操作只消耗对应位置（%j），相同地址的其他记录仍恢复', async operation => {
+    const f = fixture([makeTab(1), makeTab(2, { url: 'https://example.com/1' }), makeTab(3), makeTab(4)]);
+    await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2, 3] }] }, { tabIds: [1, 2, 3], explicitTabIds: [] });
+    const id = (await f.store.stash())[0].id;
+    await createTabTidyLibrary(f.store, f.session).stashCommand({ ...operation, id, tabIndex: 0 }); f.api.tabs.create.mockClear();
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(2);
+    expect(f.api.tabs.create.mock.calls.map(([props]) => props.url)).toEqual(['https://example.com/1', 'https://example.com/3']);
+    expect((await f.store.stash()).flatMap(g => g.tabs).map(t => t.title)).toEqual(operation.keep ? ['页面 1'] : []);
+  });
+  it('打开保留单页后再删除前项，剩余索引跟随移动；改名不消费，其他组保留', async () => {
+    const f = fixture([makeTab(1), makeTab(2), makeTab(3), makeTab(4)]);
+    await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2, 3] }] }, { tabIds: [1, 2, 3], explicitTabIds: [] });
+    const group = (await f.store.stash())[0]; const lib = createTabTidyLibrary(f.store, f.session);
+    await f.store.saveStash([group, { ...group, id: 'other' }]);
+    await lib.stashCommand({ action: 'rename', id: group.id, name: '项目 A' });
+    await lib.stashCommand({ action: 'open', id: group.id, tabIndex: 1, keep: true });
+    await lib.stashCommand({ action: 'remove', id: group.id, tabIndex: 0 }); f.api.tabs.create.mockClear();
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(1);
+    expect(f.api.tabs.create.mock.calls.map(([props]) => props.url)).toEqual(['https://example.com/3']);
+    expect((await f.store.stash()).map(g => [g.name, g.tabs.map(t => t.title)])).toEqual([['项目 A', ['页面 2']], ['文档', ['页面 1', '页面 2', '页面 3']]]);
+  });
+  it('归档后没有真正关闭的页不进撤销，归档项仍保留', async () => {
+    const f = fixture(); f.api.tabs.remove.mockRejectedValueOnce(Error('busy'));
+    await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });
+    f.api.tabs.create.mockClear(); expect((await undoTabApply(f.store, f.session)).opened).toBe(1);
+    expect(f.api.tabs.create.mock.calls.map(([props]) => props.url)).toEqual(['https://example.com/2']);
+    expect((await f.store.stash())[0].tabs.map(t => t.url)).toEqual(['https://example.com/1']);
+  });
+  it('删除写失败不消费撤销；打开成功但列表写失败仍消费已打开的页', async () => {
+    const f = fixture([makeTab(1), makeTab(2), makeTab(3)]);
+    await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });
+    const group = (await f.store.stash())[0]; const save = f.store.saveStash;
+    f.store.saveStash = vi.fn().mockRejectedValue(Error('quota')); const lib = createTabTidyLibrary(f.store, f.session);
+    await expect(lib.stashCommand({ action: 'remove', id: group.id, tabIndex: 0 })).rejects.toThrow('quota');
+    expect((await loadTabLastApply(f.session, await f.store.stash()))?.stashedTabs).toHaveLength(2);
+    await expect(lib.stashCommand({ action: 'open', id: group.id, tabIndex: 0 })).rejects.toThrow('quota');
+    f.store.saveStash = save; f.api.tabs.create.mockClear();
+    expect((await undoTabApply(f.store, f.session)).opened).toBe(1);
+    expect(f.api.tabs.create.mock.calls.map(([props]) => props.url)).toEqual(['https://example.com/2']);
   });
   it('导航尚在 pendingUrl 时也跳过；自动收起执行前再次保护新分组', async () => {
     const f = fixture(); Object.assign(f.pages.get(1)!, { pendingUrl: 'https://example.com/new' });
@@ -223,7 +281,7 @@ describe('应用和恢复', () => {
   });
   it('组改名、删除单项、打开默认移除，可保留；最近关掉打开和清空', async () => {
     const f = fixture(); await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds: [1, 2] }] }, { tabIds: [1, 2], explicitTabIds: [] });
-    const lib = createTabTidyLibrary(f.store); const id = (await f.store.stash())[0].id;
+    const lib = createTabTidyLibrary(f.store, f.session); const id = (await f.store.stash())[0].id;
     await lib.stashCommand({ action: 'rename', id, name: '项目 A' }); expect((await f.store.stash())[0].name).toBe('项目 A');
     await lib.stashCommand({ action: 'open', id, tabIndex: 0, keep: true }); expect((await f.store.stash())[0].tabs).toHaveLength(2);
     await lib.stashCommand({ action: 'remove', id, tabIndex: 0 }); expect((await f.store.stash())[0].tabs).toHaveLength(1);
