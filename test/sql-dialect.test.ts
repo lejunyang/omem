@@ -21,12 +21,64 @@ const examples: Record<string, string> = {
   "json-arrow": "select label->>'a' from things", rowid: "select rowid from things", "limit-negative": "select * from things limit -1", "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
+const expectedSql: Record<string, string> = {
+  parameters: "select $1",
+  "insert-ignore": "insert into things(id) values ($1) on conflict do nothing",
+  "insert-replace": 'insert into things(id,label) values ($1,$2) on conflict ("id") do update set "label"=excluded."label","count"=default',
+  "on-conflict": "insert into things(id) values ($1) on conflict(id) do nothing",
+  "conflict-qualify": 'insert into things(id,count) values ($1,1) on conflict(id) do update set count=things."count"+1',
+  "is-value": "select label is distinct from 'a' from things",
+  "scalar-minmax": "select greatest(count,1) from things",
+  char: "select chr(10)",
+  "cross-join-on": "select * from things t join things b on t.id=b.id",
+  ifnull: "select coalesce(x,0) from things",
+  instr: "select omem_compat.instr(label,'a') from things",
+  "group-concat": "select string_agg((id)::text,',') from things",
+  glob: "select * from things where not omem_compat.glob('a*',label)",
+  nocase: 'select label from things order by lower(label collate "C")',
+  "indexed-by": "select * from things",
+  "is-parameter": "select * from things where label is distinct from $1",
+  strftime: "select floor(extract(epoch from current_timestamp))::bigint::text",
+  julianday: "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5)",
+  unixepoch: "select floor(extract(epoch from current_timestamp))::bigint",
+  datetime: "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
+  date: "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD')",
+  json_extract: "select omem_compat.json_extract(label,'$.a') from things",
+  json_each: "select value from omem_compat.json_each('[1,2]')",
+  json_type: "select omem_compat.json_type(label,'$.a') from things",
+  json_valid: "select omem_compat.json_valid(label) from things",
+  json_array_length: "select omem_compat.json_array_length(label) from things",
+  json_set: "select (jsonb_set((label)::jsonb,array['a']::text[],to_jsonb(1),true))::text from things",
+  json_remove: "select (((label)::jsonb #- array['a']::text[]))::text from things",
+  json_patch: "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text from things",
+  json_insert: "select (omem_compat.json_insert((label)::jsonb,array['a']::text[],to_jsonb(1)))::text from things",
+  json_object: "select jsonb_build_object('a',1)::text",
+  json_array: "select jsonb_build_array(1,2)::text",
+  json_group_array: "select jsonb_agg(id)::text from things",
+  json_group_object: "select jsonb_object_agg(id,label)::text from things",
+  json: "select (label)::jsonb from things",
+  "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') from things",
+  rowid: "select rowid from things",
+  "limit-negative": "select * from things limit all",
+  "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
+  division: "select id / 2 from things",
+  concat: "select id || label from things",
+  "coalesce-types": "select coalesce(id,'') from things",
+};
+// Ignore formatting whitespace while keeping literal contents and every SQL token.
+const sqlTokens = (sql: string) => tokenize(sql).tokens.filter(t => t.kind !== "space").map(t => t.text);
 describe("词法 SQL 方言", () => {
   for (const rule of RULES) {
     it(`${rule.name}：识别代码，保护字符串和注释`, () => {
       const sql = examples[rule.name]; expect(sql).toBeTruthy();
       const result = translate(sql, "postgres", { tables });
       expect(result.rules).toContain(rule.name); expect(result.unsupported).toEqual([]);
+      expect(expectedSql[rule.name]).toBeTruthy();
+      expect(sqlTokens(result.sql)).toEqual(sqlTokens(expectedSql[rule.name]));
+      if (rule.name === "indexed-by") {
+        expect(result.sql).not.toMatch(/\bindexed\s+by\b/i);
+        expect(result.sql).not.toContain("things_id");
+      }
       const literal = `'${sql.replaceAll("'", "''")}'`;
       const opaque = `select ${literal} as label -- ${sql}\n/* ${sql} */`;
       const untouched = translate(opaque, "postgres", { tables });
@@ -53,6 +105,8 @@ describe("词法 SQL 方言", () => {
     expect(result.sql).toContain("coalesce("); expect(result.sql).toContain("omem_compat.json_extract");
     for (const comment of ["/* name */", "/* path */", "/* hint */"]) expect(result.sql).toContain(comment);
     expect(result.sql).toContain("'json_set?'");
+    expect(result.sql).not.toMatch(/\bindexed\s*(?:\/\*[\s\S]*?\*\/\s*)?by\b/i);
+    expect(result.sql).not.toMatch(/\bidx\b/);
   });
   it("IS 参数比较使用 NULL 安全等价操作", () => {
     expect(translate("select a is ?, b is not :v, c is null", "postgres").sql).toBe("select a is not distinct from $1, b is distinct from  $2, c is null");
