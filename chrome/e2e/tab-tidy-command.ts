@@ -6,11 +6,11 @@ import { waitCondition } from "./wait-condition.ts";
 import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
-const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
+const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "late-title-active" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
   const { context } = ctx as unknown as { context: BrowserContext };
   const lateTitle = scenario.startsWith("late-title-");
   const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") || scenario === "restore-window" ? 300 : undefined,
-    pageTitleDelayMs: lateTitle ? 150 : undefined });
+    pageTitleDelayMs: lateTitle ? scenario === "late-title-active" ? 800 : 150 : undefined });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
   async function message<T>(value: object): Promise<T> {
@@ -52,7 +52,7 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
     } else if (scenario === "large-stash" || scenario === "large-undo" || lateTitle || scenario === "restore-window") {
       await ext.evaluate(async origin => { const tabs = (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)); await chrome.tabs.remove(tabs.map(t => t.id!)); }, fixture.origin);
       // 无分组和有分组都覆盖；慢响应确保 create 返回时导航仍未提交。
-      for (const grouped of scenario === "large-stash" || (lateTitle && scenario.endsWith("stash")) ? [false, true] : [scenario === "restore-window"]) {
+      for (const grouped of scenario === "large-stash" || (lateTitle && scenario.endsWith("stash")) ? [false, true] : [scenario === "restore-window" || scenario === "late-title-active"]) {
         const urls = Array.from({ length: 12 }, (_, i) => {
           if (scenario.startsWith("late-title-encoded-")) {
             const paths = ["/page?q=%E9%A1%B9%E7%9B%AE", "/page/%E9%A1%B9%E7%9B%AE?doc=path", "/page?q=a%20b"];
@@ -76,7 +76,18 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
         assert.equal(stashed.result.stashed, 12); assert.equal(await count(), 0);
         const list = await message<{ stash: TabStash[] }>({ type: "omem-tabs:stash:list" });
         let otherWindow: number | undefined;
-        if (scenario === "restore-window") {
+        let activated: number | undefined;
+        if (scenario === "late-title-active") {
+          const opening = message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
+          // 第二页首段已经提交、标题仍在等待时激活，验证真实 Chrome 不会被随后休眠。
+          await waitCondition(async () => {
+            const tab = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url), urls[1]);
+            if (!tab || tab.status !== "loading" || tab.title === "项目 A 操作页") return false;
+            activated = tab.id!; return true;
+          });
+          await ext.evaluate(id => chrome.tabs.update(id, { active: true }), activated!);
+          await opening;
+        } else if (scenario === "restore-window") {
           const opening = message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
           // 从测试进程观察已创建的页，保证切换发生在恢复循环中，而非恢复完成后。
           let created: chrome.tabs.Tab[] = [];
@@ -93,7 +104,12 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
         const restored = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
         assert.equal(restored.length, 12); assert.deepEqual(restored.map(t => t.url).sort(), [...urls].sort());
         assert.ok(restored.every(t => t.windowId === restoreWindowId));
-        assert.equal(restored.filter(t => t.discarded).length, 11);
+        assert.equal(restored.filter(t => t.discarded).length, activated === undefined ? 11 : 10);
+        if (activated !== undefined) {
+          const reading = restored.find(t => t.id === activated)!;
+          assert.equal(reading.active, true); assert.equal(reading.discarded, false);
+          assert.equal(reading.status, "complete"); assert.equal(reading.title, "项目 A 操作页");
+        }
         if (grouped) {
           assert.ok(restored.every(t => t.groupId === restored[0].groupId));
           assert.equal((await ext.evaluate(id => chrome.tabGroups.get(id), restored[0].groupId)).title, "大组文档");

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { commands } from "vitest/browser";
-declare module "vitest/browser" { interface BrowserCommands { runTabTidy(scenario: "local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "windows" | "restore-window"): Promise<void> } }
+declare module "vitest/browser" { interface BrowserCommands { runTabTidy(scenario: "local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "late-title-active" | "windows" | "restore-window"): Promise<void> } }
 test("本地重复规则应用、最近关掉打开回来", () => commands.runTabTidy("local"));
 test("收起后整组重新打开，恢复分组名和颜色", () => commands.runTabTidy("stash"));
 test("假 omem 方案核对后由 UI 消息应用", () => commands.runTabTidy("ask"));
@@ -14,3 +14,4 @@ test("两个窗口按站点分组，每页仍在原窗口且各建一组", () =>
 test("恢复途中切换窗口，十二页和分组仍留在打开时锁定的窗口", () => commands.runTabTidy("restore-window"));
 test("编码中文查询、中文路径和空格的流式页面恢复后休眠，再收起保留标题", () => commands.runTabTidy("late-title-encoded-stash"));
 test("编码中文查询、中文路径和空格的流式页面撤销后休眠，再收起保留标题", () => commands.runTabTidy("late-title-encoded-undo"));
+test("等待流式标题时激活新页保持加载，其余页休眠且分组恢复", () => commands.runTabTidy("late-title-active"));
