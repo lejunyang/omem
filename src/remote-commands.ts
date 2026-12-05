@@ -24,6 +24,18 @@ export const today = () => new Date().toLocaleDateString("sv");
 
 /** `omem remote …`, `omem login`, `omem open`. */
 export function addRemoteCommands(program: Command) {
+  program.command("whoami").description("让远程 omem 的 authenticator 识别当前身份")
+    .requiredOption("--url <url>", "omem 服务地址")
+    .option("--probe <id>", "这次身份探测的一次性 ID")
+    .option("--auth-cmd <command>", "输出身份凭据的命令（默认 OMEM_AUTH_CMD）")
+    .option("--credential <credential>", "直接提供身份凭据")
+    .action(async (o: { url: string; probe?: string; authCmd?: string; credential?: string }) => {
+      const target = resolveRemote({ url: o.url })!;
+      if (o.credential) target.credential = { kind: "token", value: o.credential };
+      else if (o.authCmd || process.env.OMEM_AUTH_CMD) target.credential = { kind: "cmd", command: o.authCmd ?? process.env.OMEM_AUTH_CMD! };
+      const result = await remoteApi(target).json("/api/auth/whoami", { body: { probe: o.probe } });
+      console.log(JSON.stringify(result));
+    });
   program.command("git-credential <action>").description("Git 凭据助手：从 OMEM_RUN_TICKET 读取本轮运行票，不保存凭据")
     .action((action: string) => { process.stdout.write(gitCredential(action)); });
   const remoteCmd = program.command("remote").description("远程 omem 的地址（本机记一份，不配对）：omem tool / omem mcp 用 --remote <名字> 或默认地址连过去");

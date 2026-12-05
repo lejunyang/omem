@@ -339,6 +339,8 @@ export type RoleRunInput = {
   scene?: InstructionScene;
   /** Confine a comparison to omem tools, including when a profile has read-only extra servers. */
   noExtraMcp?: boolean;
+  /** The task includes a command write that requires the host gate. */
+  protectedCommandWrite?: boolean;
   borrow?: { device: string; backend: string };
   boardAccess?: "read" | "write";
   itemTakeoverRead?: boolean;
@@ -703,10 +705,10 @@ export function prepareRun(
   // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
   const registered = new Set(toolList().map(t => t.name));
   for (const t of tools) if (!registered.has(t)) tools.delete(t);
-  const baseCapabilities = backendCapabilities(profile);
-  const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile) : null;
-  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: "http", cloudHttp: access.mode } : baseCapabilities;
-  if (access?.mode) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
+  const baseCapabilities = backendCapabilities(profile, app, userId);
+  const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile, undefined, userId) : null;
+  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: access.level === 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
+  if (access?.mode && access.level !== 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
   if (capabilities.omemAccess === "none") tools.clear();
   const spaces =
     input.spaces !== undefined ? input.spaces : spec ? (spec.spaces.includes("*") ? null : [...new Set([space.id, ...spec.spaces])]) : roleName === "assistant" ? null : [space.id];
@@ -805,7 +807,7 @@ export function prepareRun(
   const body = spec
     ? `# 角色：${spec.description}\n\n${render(spec.prompt)}${instructions ? `\n\n## 工作约定（AGENTS.md）\n\n${instructions}` : ""}`
     : `# 角色：${role!.description}\n\n${render(role!.body)}`;
-  const common = commonGuide(tools, capabilities, scene, matched, unavailable) + (access?.mode ? cloudToolGuide(tools, access.mode) : "");
+  const common = commonGuide(tools, capabilities, scene, matched, unavailable) + (access?.mode ? cloudToolGuide(tools, access.mode, access.level === 2) : "");
   // Who else is on the network (core/mesh.ts): for the owner's own assistant and profiles that can ask.
   const mesh = userId === OWNER && tools.has("ask_agent") ? meshNote(app) : "";
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
@@ -1154,7 +1156,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
-  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; ownAccountOnly?: boolean }>(row?.input ?? "{}", {});
+  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
   const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId!) ? input.userId : undefined;
   const login = aiLoginWait(app, input.runId);
@@ -1214,10 +1216,12 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   // A cloud backend reaches omem's tools over HTTP (cloud-tools.ts) when its probe is confirmed: enough when
   // every tool this run must hand its result in with is among the tools the owner lets a cloud backend call.
   const overHttp = (profile: AgentProfile) => required.length > 0 && !!input.runId && backendCapabilities(profile).where === "cloud"
-    && !!cloudAccess(app, profile).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
-  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper" });
+    && !!cloudAccess(app, profile, undefined, input.userId ?? OWNER).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
+  const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) &&
+    (input.spec ? input.spec.writes : loadRole(input.role, app).writes));
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
   const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile))
-    && (!needsAccess || ["mcp", "shell-bridge"].includes(backendCapabilities(profile).omemAccess) || overHttp(profile));
+    && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes(backendCapabilities(profile, app, input.userId ?? OWNER).omemAccess) || overHttp(profile));
   const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
   // Nothing pins the AI (no execution, no caller's pick, not a session being continued, not a coding
@@ -1264,7 +1268,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
   else {
     const current = resolveRunProfile(app, { actor, userId: input.userId });
-    chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands });
+    chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands, protectedCommandWrite: commandWrite });
     const pick = chosen?.pick;
     if (pick) {
       own = current;
@@ -1364,7 +1368,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       : `跳过后端 ${p.id}：本次运行需要 ${requirement}，该后端没有 omem 工具通道`);
     return false;
   });
-  if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain));
+  if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain, app, input.userId ?? OWNER, !commandWrite));
   // The strongest tier first among what is kept aside (the order they came in within a tier; in no tier, last).
   spare = spare.filter(supports);
   if (recovery) spare.sort((a, b) => recovery.codingTierRank(b, tierMembers) - recovery.codingTierRank(a, tierMembers));
@@ -1410,7 +1414,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     if (ordered || chain.length - from < 2) return;
     ordered = true;
     const r = await fallbackOrder(app, { scene, scope, who: input.spec?.name ?? input.role, from: chain[0], why, options: chain.slice(from), userId: member, signal: input.signal });
-    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order) : r.order));
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, input.userId ?? OWNER, !commandWrite) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
   };
@@ -1515,7 +1519,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       const moved = slot.index > 0;
       i += slot.index;
       const profile = chain[i];
-      if (needsCommands && !commandsMissingSaid && !runsProtectedCommands(profile)) {
+      if (needsCommands && !commandsMissingSaid && !runsProtectedCommands(profile, app, input.userId ?? OWNER, !commandWrite)) {
         commandsMissingSaid = true;
         say(protectedCommandsMissing(profile, !steerCommands));
       }

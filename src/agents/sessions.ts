@@ -547,7 +547,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const turnClass = unattendedTurn && !(sessionOn && t.settings.autoClass && t.settings.autoClass !== "watch") ? "watch" as const : undefined;
   const scope = actorScope(app, actor, ctx.run.kind, turnClass);
   const classNow = scope?.classId ?? "chat";
-  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn });
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true, protectedCommands: prefersProtectedCommands(app, { classId: classNow, situation: !!situation, parentRunId: ctx.run.parentId }) });
   const accepts = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile));
   const classChanged = t.channel === "listen" && !pinned && !!mine?.session && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
   const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
@@ -567,14 +567,14 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // again once one can.
   const needsCommands = !guestTurn && prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
   const steerCommands = needsCommands && !pinned && !memberOrder && !login;
-  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
-  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }))
+  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
+  const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }), app, userId, !ctx.run.input.protectedCommandWrite)
     && failoverProfiles(app, actor, resolveRunProfile(app, { actor, userId }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
   // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
   const rolledOver = !!mine?.session && mine.turns >= maxTurns;
   if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged || keptWithoutCommands)) {
     const current = resolveRunProfile(app, { actor, userId });
-    chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands });
+    chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true });
     const pick = chosen?.pick;
     auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
     if (previousAuto && auto && JSON.stringify(auto) !== JSON.stringify(previousAuto)) {
@@ -614,7 +614,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     raw = next;
     Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
   }
-  if (steerCommands && !runsProtectedCommands(raw)) {
+  if (steerCommands && !runsProtectedCommands(raw, app, userId, !ctx.run.input.protectedCommandWrite)) {
     const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, member ? userId : undefined, scope ?? null)]).find(commandsReady);
     if (next) {
       ctx.event("status", { text: `本次需要内部命令行，${aiLabel(pickOf(raw))} 执行不了，改用 ${aiLabel(pickOf(next))}` });
@@ -668,7 +668,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     return `${p.id}|${label}|${cwd}|${model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
   };
   const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
-  const cloudKey = (selected: typeof prep) => selected.capabilities.omemAccess === "http"
+  const cloudKey = (selected: typeof prep) => ["http", "cloud-cli"].includes(selected.capabilities.omemAccess)
     ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
   const sessionKey = keyOf(prep) + cloudKey(prep);
   const tooLong = (mine?.turns ?? 0) >= maxTurns;
@@ -720,7 +720,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const addedTasks = handoff?.kind === "code-tasks" && handoff.workId && !messages.some(m => m.meta.codeTasks) &&
     listTasks(app, handoff.workId).some(t => t.state === "assistant") ? `\n\n${waitingText(app, handoff.workId)}` : "";
   const turnMessage = (selected: typeof prep, fresh: boolean, carry = "") => {
-    const withTools = selected.tools.size > 0 && selected.capabilities.omemAccess !== "http";
+    const withTools = selected.tools.size > 0 && !(["http", "cloud-cli"].includes(selected.capabilities.omemAccess));
     const currentBrief = brief && !withTools ? workStateBrief(app, undefined, false) : brief;
     const seen = mine?.state.focusSeen;
     sentFocus = !!focus && (fresh || seen?.hash !== focus.hash || (mine?.turns ?? 0) + 1 - seen.turn >= 20);
@@ -849,10 +849,10 @@ ${WAKE_NOTE}`
     return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
   });
   if (mergeAI || member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);
-  if (steerCommands) chain.splice(1, chain.length - 1, ...protectedFirst(chain.slice(1)));
+  if (steerCommands) chain.splice(1, chain.length - 1, ...protectedFirst(chain.slice(1), app, userId, !ctx.run.input.protectedCommandWrite));
   let commandsMissingSaid = false;
   const noteCommands = (p: AgentProfile) => {
-    if (!needsCommands || commandsMissingSaid || runsProtectedCommands(p)) return;
+    if (!needsCommands || commandsMissingSaid || runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite)) return;
     commandsMissingSaid = true;
     emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
   };
@@ -940,7 +940,7 @@ ${WAKE_NOTE}`
     if (ordered || chain.length - from < 2) return;
     ordered = true;
     const r = await fallbackOrder(app, { scope, scene: "conversation", who: label, from: chain[0], why, options: chain.slice(from), userId: member ? userId : undefined, signal: ctx.signal });
-    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order) : r.order));
+    chain.splice(from, chain.length - from, ...(steerCommands ? protectedFirst(r.order, app, userId, !ctx.run.input.protectedCommandWrite) : r.order));
     orderBy = r.by;
     orderReason = r.reason;
   };

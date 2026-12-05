@@ -199,6 +199,8 @@ export const agentProfileSchema = z.object({
   model: z.string().optional(),
   effort: z.string().optional(),
   allowClasses: z.array(classSchema).optional(),
+  /** Include the probed cloud commands for read-only work; their execution bypasses the host gate. */
+  cloudCommands: z.boolean().optional(),
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),

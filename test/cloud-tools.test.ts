@@ -26,6 +26,8 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   createSpace(app, { id: "team", name: "项目 A" });
   createUser(app, { id: "reader", name: "读者" });
   addMember(app, "team", "reader", "reader");
+  const memberProbe = await probeCloud(app, profile.id, async (_app, _p, req) => ({ text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], mode), agent: "test", stopReason: "end_turn" }), "reader");
+  confirmProbe(app, profile.id, memberProbe.id, "reader");
   const id = createRun(app, { kind: "ask", title: "测试", userId: "reader" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   const data = (spaceId: string) => upsertSource(app, { spaceId, kind: "doc", title: "材料", uri: "doc", text: "项目说明" }).id;
@@ -39,6 +41,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   let first = "";
   const req = { cwd: app.home, prompt: "任务", system: "常驻说明", runId: id };
   const perform = async (choice: "read" | "revoke" | "renew" | "cancel" | "finished" | "large", ctrl = new AbortController()) => cloudTurn(app, profile, ctx, { ...req, signal: ctrl.signal }, e => events.push(e), async (turn, emit) => {
+    if (!turn.prompt.includes("oct_")) return { text: "按已有材料回答", agent: "test", stopReason: "end_turn" };
     first = turn.prompt.match(/oct_[\w-]+/)![0];
     expect(turn.system).toBe(req.system);
     expect(turn.mcp).toBeUndefined();
@@ -73,7 +76,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
       expect(revokeCloud(app)).toBe(1);
       await expect(cloudRequest(app, first, mode)).rejects.toThrow("作废");
     } else {
-      const other = createRun(app, { kind: "ask", title: "另一轮" }).id;
+      const other = createRun(app, { kind: "ask", title: "另一轮", userId: "reader" }).id;
       run(app.db, "update runs set status='running' where id=?", other);
       await cloudTurn(app, profile, { ...ctx, runId: other, tools: new Set() }, { ...req, runId: other }, () => {}, async otherTurn => {
         const otherSecret = otherTurn.prompt.match(/oct_[\w-]+/)![0];

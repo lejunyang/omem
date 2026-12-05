@@ -255,6 +255,19 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
     void import("./plugins/links.ts").then((m) => m.watchLinkedPlugins(app));
     restartScheduler(app);
+    // Per-person cloud probes: check due records hourly, never start a second sweep alongside one.
+    {
+      let checking = false;
+      const tick = async () => {
+        if (checking) return;
+        checking = true;
+        try { await (await import("./agents/cloud-probe.ts")).reprobeCloudDue(app); }
+        catch (e) { console.warn("[omem] 云端重探失败：", (e as Error).message); }
+        finally { checking = false; }
+      };
+      void tick();
+      setInterval(tick, 3600_000).unref();
+    }
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends.
     void import("./agents/quota.ts").then((m) => m.startQuotaWatch(app));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.

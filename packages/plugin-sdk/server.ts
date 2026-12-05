@@ -1,4 +1,5 @@
 export { toOtlp, OTLP_ATTRIBUTES } from "./otlp.ts";
+export type { CloudIdentity } from "./cloud-identity.ts";
 export type * from "./otlp.ts";
 export type { TelemetryEventV1, TelemetryLevel, TelemetryType, TelemetryPattern, TelemetryContent, TelemetryContext, TelemetrySubscription } from "./telemetry.ts";
 import type { TelemetrySubscription } from "./telemetry.ts";
