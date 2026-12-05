@@ -308,18 +308,30 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     return probeReceipt(app, (req.params as { nonce: string }).nonce, req.method, req.headers.authorization, args);
   } });
-  server.get("/api/cloud-tools", async () => {
+  server.get("/api/cloud-tools", async req => {
     const url = cloudAddress(app);
     let addressError = url ? null : cloudAddressHint(app);
     if (url) await checkCloudAddress(app, url).catch(e => { addressError = e.message; });
     return { ...app.config.agents.cloudTools, ...cloudUsage(app), url, addressError,
-      profiles: cloudBackendStatus(app) };
+      profiles: cloudBackendStatus(app, (req.query as { userId?: string }).userId ?? who(req)) };
   });
   server.post("/api/cloud-tools/revoke", async () => ({ revoked: revokeCloud(app) }));
-  server.post("/api/cloud-tools/probe", async req => probeCloud(app, (req.body as { backend: string }).backend));
+  server.post("/api/cloud-tools/probe", async req => {
+    const body = z.object({ backend: z.string(), userId: z.string().optional() }).parse(req.body);
+    return probeCloud(app, body.backend, undefined, body.userId ?? who(req));
+  });
   server.post("/api/cloud-tools/probe/confirm", async req => {
-    const { backend, id } = req.body as { backend: string; id: string };
-    return confirmProbe(app, backend, id);
+    const { backend, id, userId } = z.object({ backend: z.string(), id: z.string(), userId: z.string().optional() }).parse(req.body);
+    return confirmProbe(app, backend, id, userId ?? who(req), who(req));
+  });
+  server.get("/api/me/cloud-tools", async req => ({ profiles: cloudBackendStatus(app, who(req)) }));
+  server.post("/api/me/cloud-tools/probe", async req => {
+    const body = z.object({ backend: z.string() }).strict().parse(req.body);
+    return probeCloud(app, body.backend, undefined, who(req));
+  });
+  server.post("/api/me/cloud-tools/probe/confirm", async req => {
+    const body = z.object({ backend: z.string(), id: z.string() }).strict().parse(req.body);
+    return confirmProbe(app, body.backend, body.id, who(req));
   });
   // ---------------------------------------------------------------- tools/MCP
   // A run's token, or a stand-in for another device's tools (its agent runs here, core/peer-acp.ts).
