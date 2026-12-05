@@ -6,17 +6,23 @@ import { confirmDialog } from "../../lib/dialog";
 import { settingsKey } from "../../lib/caps";
 import { useSettings, type Profile } from "./ctx";
 import SetCard from "../../components/SetCard.vue";
+import SetRow from "../../components/SetRow.vue";
 import Skeleton from "../../components/Skeleton.vue";
+import UiCheckbox from "../../components/UiCheckbox.vue";
+import UiSelect from "../../components/UiSelect.vue";
 
 /**
  * 设置 → 系统 → 命令: every slash command in one place (`GET /api/commands`). The owner's own commands
  * (`commands.shortcuts`) and the backends' aliases are changed here; built-in commands, AI groups and the
- * private-chat commands are listed, with a link to where they are set.
+ * private-chat commands are listed, with a link to where they are set. How loosely words are read
+ * (`commands.match`) and which backend a shared word means (`commands.prefer`) are set here too.
  */
 type Builtin = { group: string; commands: { name: string; usage: string; help: string }[] };
 type Backend = { id: string; name: string; program: string; installed: boolean; models: string[]; modelNames?: Record<string, string>; names: string[]; aliases: string[]; configured: boolean; key?: { id: string; name: string } };
 type Shortcut = { name: string; text: string; description?: string };
-type Listing = { builtin: Builtin[]; backends: Backend[]; groups: { id: string; name: string; size: number }[]; shortcuts: Shortcut[]; privateChat?: { enabled: boolean; ai: string; group: string } };
+type Match = { bareModel: "off" | "exact" | "words" | "prefix"; typo: boolean };
+type Conflict = { word: string; kind: "backend" | "model"; backends: { id: string; name: string }[]; current: string | null; preferred: string | null };
+type Listing = { builtin: Builtin[]; backends: Backend[]; groups: { id: string; name: string; size: number }[]; shortcuts: Shortcut[]; match?: Match; prefer?: Record<string, string>; conflicts?: Conflict[]; privateChat?: { enabled: boolean; ai: string; group: string } };
 
 const { config, profiles, saveConfig } = useSettings();
 const owner = computed(() => !state.me || state.me.role === "owner");
@@ -31,6 +37,37 @@ onMounted(load);
 const q = computed(() => filter.value.trim().toLowerCase().replace(/^\//, ""));
 const hit = (...texts: (string | undefined)[]) => !q.value || texts.some((t) => t?.toLowerCase().includes(q.value));
 
+/** Saves a part of `commands`; the server checks the names and backends again. */
+async function saveCommands(patch: Record<string, unknown>, note: string) {
+  const r = await saveConfig({ commands: { ...(config.value?.commands ?? {}), ...patch } }, note);
+  if (r) await load();
+  return !!r;
+}
+
+// ---- how loosely words are read, and which backend a shared word means
+const match = computed<Match>(() => data.value?.match ?? config.value?.commands?.match ?? { bareModel: "prefix", typo: true });
+const bareModelOptions = [
+  { value: "off", label: "不当命令" },
+  { value: "exact", label: "完整名字" },
+  { value: "words", label: "名字里的词，顺序随意" },
+  { value: "prefix", label: "词的开头也认（默认）" },
+];
+const bareModelHint: Record<Match["bareModel"], string> = {
+  off: "只写模型名不算命令，要带后端：/agy gemini-4-neon。",
+  exact: "要写完整的模型 id 或名字：/gemini-4-neon、/claude-opus-5-5。",
+  words: "名字里的词都写上、顺序随意，字母和数字可以连写：/neon4、/4neon、/gemini-neon-4。只有一两个字母的词（g1 的 g）不算。",
+  prefix: "再加上模型名里某个词的开头：/opus、/deepseek、/opus5.5。最省事，也最容易和别的写法撞上。",
+};
+const conflicts = computed(() => (data.value?.conflicts ?? []).filter((c) => hit(c.word, ...c.backends.map((b) => b.name))));
+const prefer = computed<Record<string, string>>(() => data.value?.prefer ?? config.value?.commands?.prefer ?? {});
+const backendName = (c: Conflict, id: string | null) => c.backends.find((b) => b.id === id)?.name ?? id ?? "没有可用的";
+const preferOptions = (c: Conflict) => [{ value: "", label: "自动" }, ...c.backends.map((b) => ({ value: b.id, label: b.name === b.id ? b.id : `${b.name}（${b.id}）` }))];
+function setPrefer(word: string, id: string) {
+  const next = { ...prefer.value };
+  if (id) next[word] = id; else delete next[word];
+  void saveCommands({ prefer: next }, id ? `/${word} 以后用 ${id}` : `/${word} 恢复自动选择`);
+}
+
 // ---- the owner's own commands
 const shortcuts = computed<Shortcut[]>(() => data.value?.shortcuts ?? config.value?.commands?.shortcuts ?? []);
 const shownShortcuts = computed(() => shortcuts.value.map((s, i) => ({ ...s, i })).filter((s) => hit(s.name, s.text, s.description)));
@@ -39,11 +76,7 @@ function edit(i: number) {
   const s = shortcuts.value[i];
   Object.assign(draft, { open: true, index: i, name: s?.name ?? "", text: s?.text ?? "", description: s?.description ?? "" });
 }
-async function saveShortcuts(list: Shortcut[], note: string) {
-  const r = await saveConfig({ commands: { ...(config.value?.commands ?? {}), shortcuts: list } }, note);
-  if (r) await load();
-  return !!r;
-}
+const saveShortcuts = (list: Shortcut[], note: string) => saveCommands({ shortcuts: list }, note);
 async function saveDraft() {
   const name = draft.name.trim().replace(/^\/+/, "");
   const text = draft.text.trim();
@@ -155,6 +188,33 @@ const canEdit = (keys: string[]) => owner.value || keys.every((k) => settingsKey
       </div>
     </SetCard>
 
+    <SetCard id="set-command-match" title="怎么认命令" :keys="['commands']">
+      <template #help>发来的 <code>/词</code> 先看是不是内置命令和“我的命令”，再看是不是后端名或组名，最后看是不是模型名。这里调后两步认得多宽。</template>
+      <SetRow label="只写模型名" :hint="bareModelHint[match.bareModel]">
+        <UiSelect :model-value="match.bareModel" size="sm" width="180px" aria-label="只写模型名时怎么认" :options="bareModelOptions" @change="(v) => saveCommands({ match: { ...match, bareModel: v } }, '已保存')" />
+      </SetRow>
+      <SetRow label="后端名拼错一个字母时纠正" hint="例如 /claudee 按 /claude 理解，并在回复里说一声。只纠正五个字母以上、只有一个候选的。">
+        <UiCheckbox :model-value="match.typo" switch aria-label="后端名拼错一个字母时纠正" @change="(v) => saveCommands({ match: { ...match, typo: v } }, '已保存')" />
+      </SetRow>
+    </SetCard>
+
+    <SetCard v-if="conflicts.length || q === ''" id="set-command-conflicts" title="同一个词对着几个后端" :keys="['commands']">
+      <template #help>几个后端都认的命令名（比如 gemini 既是 Gemini CLI，也是 Antigravity 的简称），和几个后端都有的模型。默认先用已登录的、再按设置里的顺序；这里可以指定用哪个。同一个程序的 ACP 和命令行版算一个，不列。</template>
+      <div class="set-pad">
+        <p v-if="!conflicts.length" class="small muted">现在没有重名的命令。</p>
+        <ul v-else class="cmd-list">
+          <li v-for="c in conflicts" :key="`${c.kind}-${c.word}`" class="cmd-row cmd-conflict">
+            <code class="cmd-name">/{{ c.word }}</code>
+            <div class="cmd-body small">
+              <span class="muted">{{ c.kind === "model" ? "模型" : "命令名" }} · {{ c.backends.map((b) => b.name).join("、") }}</span>
+              <div>现在用 <strong>{{ backendName(c, c.current) }}</strong></div>
+            </div>
+            <UiSelect :model-value="prefer[c.word] ?? ''" size="sm" width="220px" :aria-label="`/${c.word} 用哪个后端`" :options="preferOptions(c)" @change="(v) => setPrefer(c.word, String(v ?? ''))" />
+          </li>
+        </ul>
+      </div>
+    </SetCard>
+
     <SetCard v-if="groups.length" id="set-group-commands" title="AI 组" :keys="['agents']">
       <template #help>组名也能当命令：<code>/组名 [任务]</code> 从这一组里挑现在能用的一个。</template>
       <div class="set-pad">
@@ -227,6 +287,8 @@ const canEdit = (keys: string[]) => owner.value || keys.every((k) => settingsKey
 .linkish { border: 0; padding: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; }
 @media (max-width: 640px) {
   .cmd-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cmd-conflict { grid-template-columns: minmax(0, 1fr); }
+  .cmd-conflict > :last-child { grid-column: 1; grid-row: 3; }
   .cmd-row .cmd-body { grid-column: 1 / -1; grid-row: 2; }
   .cmd-actions { grid-column: 2; grid-row: 1; }
 }
