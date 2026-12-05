@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { one, run, withinTx } from "../core/db.ts";
 import { HttpError, now } from "../core/util.ts";
-import { keyHint } from "../core/ai-keys.ts";
+import { keyHint, keyOf } from "../core/ai-keys.ts";
 import { providers } from "./providers/index.ts";
 import { webKey } from "./keys.ts";
 import { boundedText, WebError, webFetch } from "./http.ts";
@@ -14,7 +14,12 @@ export function checkBlockTerms(app: App, text: string) {
   if (app.config.web.search.blockTerms.some(term => text.toLowerCase().includes(term.toLowerCase())))
     throw new HttpError(403, "查询触发拦词，请换通用说法后再搜。内容没有发往外部提供方。");
 }
-export function providerKey(app: App, p: WebProvider) { return webKey(app.home, p.id); }
+export function providerKey(app: App, p: WebProvider) {
+  if (p.id !== "gemini") return webKey(app.home, p.id);
+  const ref = app.config.web.search.research.geminiKeyRef;
+  const google = app.config.ai.providers.find(x => (!ref || x.id === ref) && x.baseUrl && new URL(x.baseUrl).hostname === "generativelanguage.googleapis.com");
+  return google ? keyOf(google.id, app.home) : "";
+}
 export function webReady(app: App, capability: Capability) {
   return providers.some(p => p.capabilities.includes(capability) && app.config.web.search.providers.some(x => x.id === p.id && x.enabled) && !!providerKey(app, p));
 }
@@ -41,16 +46,23 @@ export function recordWebError(app: App, id: string, error: string) {
     on conflict(provider,date) do update set last_error=excluded.last_error,error_at=excluded.error_at`, id, new Date().toISOString().slice(0, 10), error, now());
 }
 export function webSettings(app: App) {
-  return { settings: app.config.web.search, providers: providers.map(p => {
+  return { settings: app.config.web.search, researchBudget: { ...researchMonth(app), perTaskUsd: app.config.web.search.research.perTaskUsd, monthlyUsd: app.config.web.search.research.monthlyUsd }, providers: providers.map(p => {
     const usage = webUsage(app, p.id);
     const amount = p.free.period === "day" ? usage.today : usage.month;
     // One-time credits require lifetime usage; this provider has only a few thousand daily rows.
     const total = p.free.period === "once" ? one<{ calls: number }>(app.db, "select coalesce(sum(calls),0) calls from web_usage where provider=?", p.id)!.calls : amount;
     return { id: p.id, name: p.name, capabilities: p.capabilities, supports: p.supports, prices: p.prices, free: p.free, docs: p.docs,
       keyHint: keyHint(providerKey(app, p)), ready: app.config.web.search.providers.some(x => x.id === p.id && x.enabled) && !!providerKey(app, p), usage,
-      freeRemaining: p.free.requests === undefined ? p.free.usd === undefined ? null : { unit: "USD", amount: Math.max(0, p.free.usd - usage.estimatedUsd) }
+      ...(p.research ? { researchDomains: p.research.domains } : {}),
+      freeRemaining: p.free.credits !== undefined ? { unit: "credits", amount: Math.max(0, p.free.credits - usage.estimatedUsd / p.free.usdPerCredit!) } : p.free.requests === undefined ? p.free.usd === undefined ? null : { unit: "USD", amount: Math.max(0, p.free.usd - usage.estimatedUsd) }
         : { unit: "requests", amount: Math.max(0, p.free.requests - total) } };
   }) };
+}
+
+export function researchMonth(app: App) {
+  const month = new Date().toISOString().slice(0, 7);
+  const usage = one<{ usd: number; tasks: number }>(app.db, "select coalesce(sum(estimated_usd),0) usd,count(*) tasks from web_research_tasks where created_at>=? and created_at<?", month + "-01", month + "-32")!;
+  return { estimatedUsd: usage.usd, tasks: usage.tasks, remainingUsd: Math.max(0, app.config.web.search.research.monthlyUsd - usage.usd) };
 }
 
 export function selectProviders(app: App, capability: Capability, id?: string, purpose: SearchInput["purpose"] = "general") {
@@ -71,7 +83,7 @@ export async function webSearch(app: App, input: SearchInput & WebCall) {
   let provider = input.provider ?? "", count = 0, cost = 0;
   const switched: string[] = [];
   try {
-    checkBlockTerms(app, input.query);
+    checkBlockTerms(app, [input.query, ...(input.domains ?? [])].join("\n"));
     for (const p of selectProviders(app, "search", input.provider, input.purpose)) {
       provider = p.id;
       if ((input.since && !p.supports.since) || (input.domains?.length && !p.supports.domains) || (input.language && !p.supports.language)) {
@@ -79,8 +91,9 @@ export async function webSearch(app: App, input: SearchInput & WebCall) {
         switched.push(`${p.name} 不支持过滤参数`); continue;
       }
       try {
-        reserveUsage(app, p, p.prices.search!);
-        cost += p.prices.search!;
+        const estimate = p.prices.search! + Math.max(0, Math.min(input.limit, p.supports.limit) - 10) * (p.prices.additionalResult ?? 0);
+        reserveUsage(app, p, estimate);
+        cost += estimate;
         const results = await p.search!(providerKey(app, p), { ...input, limit: Math.min(input.limit, p.supports.limit) });
         count = results.length;
         return { results, provider, estimatedUsd: cost, ...(switched.length ? { note: `已换提供方：${switched.join("；")}，使用 ${p.name}` } : {}) };
@@ -122,8 +135,8 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
       if (candidates.length) throw new HttpError(409, "已配置的正文提供方均不可用");
       const r = await webFetch(input.url, { headers: { "user-agent": "omem/0.2 (+personal knowledge capture)" } });
       const raw = await boundedText(r);
-      const x = r.headers.get("content-type")?.includes("html") ? htmlToText(raw) : { title: input.url, body: raw };
-      result = { title: x.title || input.url, url: input.url, text: x.body, provider: "host" };
+      const x = r.headers.get("content-type")?.includes("html") ? htmlToText(raw.text) : { title: input.url, body: raw.text };
+      result = { title: x.title || input.url, url: input.url, text: x.body, truncated: raw.truncated, provider: "host" };
     }
     count = 1;
     return { ...result, ...(switched.length ? { note: `已换提供方：${switched.join("；")}，使用 ${provider}` } : {}), text: result.text.slice(0, READ_LIMIT), ...(result.text.length > READ_LIMIT ? { truncated: true } : {}) };
@@ -135,6 +148,7 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
 export async function testWebProvider(app: App, id: string) {
   const p = providers.find(x => x.id === id);
   if (!p) throw new HttpError(404, "没有这个提供方");
+  if (!p.search && !p.read) return { ok: false, detail: "该提供方只支持异步调研，请用 web_research 发起小任务验证（会计费）" };
   const result = p.search ? await webSearch(app, { provider: id, query: "TypeScript official documentation", limit: 1 })
     : await webRead(app, { provider: id, url: "https://example.com" });
   return { ok: true, detail: p.search ? "搜索可用（已计入用量）" : "正文读取可用（已计入用量）", result };

@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testApp } from "./helpers.ts";
+import { App } from "../src/core/app.ts";
+import { run, one } from "../src/core/db.ts";
+import { setWebFetchForTests } from "../src/web/http.ts";
+import { setWebKey } from "../src/web/keys.ts";
+import { setKey } from "../src/core/ai-keys.ts";
+import { webReady, webSettings } from "../src/web/service.ts";
+import { startWebResearch, researchStatus, pollWebResearch } from "../src/web/research.ts";
+import { createRun, getRun } from "../src/agents/runs.ts";
+import { createThread } from "../src/agents/threads.ts";
+import { sourceText } from "../src/sources/store.ts";
+import { createUser, addMember } from "../src/core/users.ts";
+import { createSpace } from "../src/core/spaces.ts";
+import { memberToolAccess } from "../src/auth/tools.ts";
+import { callTool } from "../src/agents/tools.ts";
+const apps: App[] = [];
+function setup(provider = "exa") {
+  const app = testApp(); apps.push(app); app.config.web.search.providers = [{ id: provider, enabled: true }]; setWebKey(app.home, provider, "fake-key");
+  const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+  const origin = createRun(app, { kind: "agent", title: "research", spaceId: "personal", input: { spec: "assistant", threadId: thread.id } });
+  return { app, thread, origin };
+}
+const input = (id: string) => ({ question: "Compare databases", depth: "standard" as const, spaceId: "personal", userId: "owner", runId: id });
+const due = (app: App, id: string) => run(app.db, "update web_research_tasks set next_poll_at='2000-01-01T00:00:00Z' where id=?", id);
+afterEach(() => { setWebFetchForTests(null); apps.splice(0).forEach(app => app.db.close()); });
+
+describe("persistent research tasks", () => {
+  it("starts, polls, writes work source and wakes only once", async () => {
+    const { app, origin } = setup(); const f = vi.fn(async () => Response.json({ id: "remote-1" })); setWebFetchForTests(f);
+    const task = await startWebResearch(app, input(origin.id)); expect(task).toMatchObject({ status: "pending", estimatedUsd: 0.1 });
+    const wake = vi.fn(); due(app, task.id);
+    f.mockImplementation(async () => Response.json({ status: "running" })); await pollWebResearch(app, { wake }); expect(wake).not.toHaveBeenCalled();
+    due(app, task.id); f.mockImplementation(async () => Response.json({ status: "completed", output: { text: "# Comparison\nDatabases differ. [Official](https://example.com)", grounding: [{ citations: [{ title: "Official", url: "https://example.com" }] }] } }));
+    await pollWebResearch(app, { wake }); const done = researchStatus(app, task.id); expect(done).toMatchObject({ status: "completed", reportId: expect.any(String), deliveredAt: expect.any(String) });
+    expect(sourceText(app, done.reportId!)).toContain("## 来源"); expect(sourceText(app, done.reportId!)).toContain("https://example.com");
+    expect(one<{ uri: string }>(app.db, "select uri from sources where id=?", done.reportId!)!.uri).toBe(`work/research/${task.id}.md`);
+    expect(wake).toHaveBeenCalledTimes(1); expect(wake.mock.calls[0][1]).toMatchObject({ conversationId: task.threadId });
+    await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+  });
+  it("queues the existing wake mechanism atomically without starting an agent", async () => {
+    const { app, origin, thread } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
+    const task = await startWebResearch(app, input(origin.id)); due(app, task.id);
+    setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Report", grounding: [] } }));
+    await pollWebResearch(app);
+    const wake = one<{ id: string }>(app.db, "select id from runs where kind='wake' and parent_id=?", origin.id)!;
+    expect(getRun(app, wake.id)).toMatchObject({ status: "queued", input: { target: { conversationId: thread.id } } });
+    await pollWebResearch(app);
+    expect(one<{ n: number }>(app.db, "select count(*) n from runs where kind='wake' and parent_id=?", origin.id)!.n).toBe(1);
+  });
+  it("survives reopening the database without resubmitting", async () => {
+    let { app, origin } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id)); due(app, task.id);
+    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = App.open(home); apps.push(app);
+    const f = vi.fn(async (_url: RequestInfo | URL) => Response.json({ status: "completed", output: { text: "Report", grounding: [] } })); setWebFetchForTests(f);
+    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(researchStatus(app, task.id).status).toBe("completed");
+    expect(f.mock.calls[0][0]).toBe("https://api.exa.ai/agent/runs/remote-1"); expect(wake).toHaveBeenCalledTimes(1);
+  });
+  it("times out and wakes on provider failures", async () => {
+    const { app, origin } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id));
+    run(app.db, "update web_research_tasks set expires_at='2000-01-01',next_poll_at='2000-01-01' where id=?", task.id);
+    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(researchStatus(app, task.id).status).toBe("timeout"); expect(wake.mock.calls[0][3]).toContain("超时");
+    const second = await startWebResearch(app, input(origin.id)); due(app, second.id); setWebFetchForTests(async () => Response.json({ status: "failed" }));
+    await pollWebResearch(app, { wake }); expect(researchStatus(app, second.id).status).toBe("failed"); expect(wake).toHaveBeenCalledTimes(2);
+  });
+  it("retains transient failures and retries polling instead of creating a second remote job", async () => {
+    const { app, origin } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id)); due(app, task.id);
+    const f = vi.fn(async () => new Response("rate", { status: 429 })); setWebFetchForTests(f); const wake = vi.fn(); await pollWebResearch(app, { wake });
+    expect(researchStatus(app, task.id)).toMatchObject({ status: "pending", error: "提供方返回 HTTP 429" }); expect(wake).not.toHaveBeenCalled();
+  });
+  it("rejects task and monthly budget before sending, including concurrent starts", async () => {
+    const { app, origin } = setup(); const f = vi.fn(async () => Response.json({ id: "remote-1" })); setWebFetchForTests(f);
+    app.config.web.search.research.perTaskUsd = 0.01;
+    await expect(startWebResearch(app, input(origin.id))).rejects.toThrow("ask_user"); expect(f).not.toHaveBeenCalled();
+    app.config.web.search.research.perTaskUsd = 1; app.config.web.search.research.monthlyUsd = 0.1;
+    const result = await Promise.allSettled([startWebResearch(app, input(origin.id)), startWebResearch(app, input(origin.id))]);
+    expect(result.map(x => x.status).sort()).toEqual(["fulfilled", "rejected"]); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it("blocks questions, members' defaults and guests; status cannot cross space/user", async () => {
+    const { app, origin } = setup(); const f = vi.fn(async () => Response.json({ id: "remote-1" })); setWebFetchForTests(f);
+    app.config.web.search.blockTerms = ["private-token"]; await expect(startWebResearch(app, { ...input(origin.id), question: "PRIVATE-TOKEN" })).rejects.toThrow("通用说法"); expect(f).not.toHaveBeenCalled();
+    const task = await startWebResearch(app, input(origin.id)); await expect(Promise.resolve().then(() => researchStatus(app, task.id, "owner", []))).rejects.toThrow("找不到");
+    createUser(app, { id: "member-a", name: "User A", role: "member" }); createSpace(app, { id: "project-a", name: "Project A" }); addMember(app, "project-a", "member-a", "editor");
+    for (const members of ["off", "search", "all"] as const) {
+      app.config.web.search.members = members;
+      expect("deniedCapability" in memberToolAccess(app, "member-a")("web_research")).toBe(members !== "all");
+    }
+    expect(() => researchStatus(app, task.id, "member-a")).toThrow("找不到");
+    const ctx = { app, runId: origin.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    for (const role of ["guest", "gatekeeper"]) expect((await callTool({ ...ctx, role }, "web_research", { question: "q" })).isError).toBe(true);
+  });
+  it("estimates Tavily's remaining credits from research cost", async () => {
+    const { app, origin } = setup("tavily"); app.config.web.search.research.perTaskUsd = 2;
+    setWebFetchForTests(async () => Response.json({ request_id: "remote-1" }));
+    await startWebResearch(app, input(origin.id));
+    expect(webSettings(app).providers.find(p => p.id === "tavily")!.freeRemaining).toEqual({ unit: "credits", amount: 750 });
+  });
+  it("requires Gemini's existing AI key and rejects unsupported domain constraints", async () => {
+    const { app, origin } = setup("gemini"); expect(webReady(app, "research")).toBe(false);
+    app.config.ai.providers.push({ id: "google-ai", name: "Google AI", kind: "openai-compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", backends: [] });
+    setKey(app.home, "google-ai", "fake-google-key"); expect(webReady(app, "research")).toBe(true);
+    app.config.web.search.research.perTaskUsd = 5;
+    await expect(startWebResearch(app, { ...input(origin.id), domains: ["example.com"] })).rejects.toThrow("域名");
+    setWebFetchForTests(async () => Response.json({ id: "google-1" })); expect((await startWebResearch(app, input(origin.id))).provider).toBe("gemini");
+  });
+  it("does not reissue an ambiguous creation after restart; failed deliveries remain pending", async () => {
+    const { app, origin } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id));
+    run(app.db, "update web_research_tasks set status='starting',remote_id=null,next_poll_at='2000-01-01' where id=?", task.id);
+    const f = vi.fn(async () => Response.json({ id: "wrong" })); setWebFetchForTests(f);
+    await expect(pollWebResearch(app, { wake: () => { throw new Error("delivery failed"); } })).rejects.toThrow("delivery failed");
+    expect(researchStatus(app, task.id)).toMatchObject({ status: "failed", deliveredAt: null }); expect(f).not.toHaveBeenCalled();
+    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+  });
+});

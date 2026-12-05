@@ -1,5 +1,19 @@
 # v2 验收清单
 
+## 异步深度调研第 2 期（2026-12-05）
+
+| 验收项 | 步骤 | 预期 |
+| --- | --- | --- |
+| web-p2-adapter | 用假 fetch 发起 Parallel / Tavily / Exa / Gemini，返回 pending、completed、failed、401、429 | 请求路径、密钥头、深度映射和来源解析正确；不启动真实 Agent |
+| web-p2-life | 发起后分次轮询，完成时用桩接唤醒；重复轮询 | 工作原件路径固定且含来源，完成与交回各登记一次 |
+| web-p2-restart | 发起后重开数据库；另测发起尚无外部编号、报告交回失败 | 已知编号继续 GET，不重发 POST；未知编号标失败；交回失败可重试 |
+| web-p2-timeout | 令任务超过等待时限；令提供方失败 | 状态为 timeout/failed，发起会话收到说明 |
+| web-p2-budget | 单次超过上限、并发发起使月预算超上限 | 请求前事务拦截；返回 ask_user 提示 |
+| web-p2-scope | 拦词、成员 off/search/all、访客、跨用户与跨空间查状态 | 拦词不外发；只有 all 档成员可发起；任务与报告范围不扩大 |
+| web-p2-manual | 本人填真实搜索密钥；Gemini 复用 Google AI 密钥；发起一项小调研后重启服务 | 真实报告落工作原件并交回；在提供方控制台对照账单，Gemini 的本机 $5 仅为估算 |
+
+自动用例：`test/web-research-providers.test.ts`、`test/web-research.test.ts`。真实密钥、真实报告质量和实际账单待手动核验。
+
 ## 外部搜索与读取第 1 期（2026-12-05）
 
 | 验收项 | 步骤 | 预期 |

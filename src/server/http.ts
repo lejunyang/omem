@@ -265,7 +265,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
   registerWorkHoursRoutes(server, app);
-  (await import("../web/routes.ts")).registerWebRoutes(server, app);
+  (await import("../web/routes.ts")).registerWebRoutes(server, app, who);
   registerRunGitRoutes(server, app);
   // Plugin callbacks from outside (plugins/hooks.ts): the secret in the path, no login.
   await registerHookRoutes(server, app);

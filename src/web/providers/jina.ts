@@ -8,6 +8,7 @@ export const jina: WebProvider = {
   docs: "https://jina.ai/reader",
   async read(key, url) {
     const r = await webFetch(`https://r.jina.ai/${url}`, { headers: { authorization: `Bearer ${key}`, "X-Return-Format": "markdown", "X-Token-Budget": "20000" } });
-    return { title: url, url, text: await boundedText(r), provider: "jina" };
+    const body = await boundedText(r);
+    return { title: url, url, ...body, provider: "jina" };
   },
 };

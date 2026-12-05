@@ -8,6 +8,7 @@ import { can, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.
 const toolCapabilities: Record<string, ToolCapability> = {
   // Asking a member for the owner (items/member-progress.ts): only the owner's runs, the handler checks again.
   ask_member_progress: "owner",
+  web_research: "sources.edit",
   propose_mock_change: "sources.edit", link_site: "owner",
   add_users: "owner", attention_rules: "owner", save_flow: "owner",
   // Members may ask for people to be added: the owner approves on a card (or the bot adds them to the group they are talking in).
@@ -94,7 +95,7 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     const cap = toolCapability(name);
     const denied = { deniedCapability: cap, reason: "在本次范围内没有这项权限" };
     if (!access.active) return { ...denied, reason: "成员账号未启用" };
-    if (name.startsWith("web_") && userId !== OWNER && app.config.web.search.members === "off")
+    if (name.startsWith("web_") && userId !== OWNER && (app.config.web.search.members === "off" || (name === "web_research" && app.config.web.search.members !== "all")))
       return { ...denied, reason: "外部搜索已对成员关闭" };
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
       return { ...denied, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };

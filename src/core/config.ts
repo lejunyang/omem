@@ -533,8 +533,9 @@ export const webSearchSchema = z.object({
   blockTerms: z.array(z.string().trim().min(1).max(200)).max(200).default([]),
   members: z.enum(["off", "search", "all"]).default("search"),
   research: z.object({ perTaskUsd: z.number().nonnegative().default(1), monthlyUsd: z.number().nonnegative().default(10),
+    geminiKeyRef: z.string().max(32).default(""),
     pollSeconds: z.number().int().min(5).max(300).default(15), timeoutMinutes: z.number().int().min(1).max(120).default(30) })
-    .default(() => ({ perTaskUsd: 1, monthlyUsd: 10, pollSeconds: 15, timeoutMinutes: 30 })),
+    .default(() => ({ perTaskUsd: 1, monthlyUsd: 10, geminiKeyRef: "", pollSeconds: 15, timeoutMinutes: 30 })),
 }).strict();
 
 export const configSchema = z.object({
