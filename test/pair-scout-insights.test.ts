@@ -52,7 +52,7 @@ it("serves the date-filtered endpoint only to the owner", async () => {
   expect((await server.inject("/api/insights/pairing?from=not-a-date")).statusCode).toBe(400);
 });
 it("adds pairing counts to the existing Feishu answer footer", () => {
-  expect(answerNote(app, "a")).toContain("搭档提醒 2 条，回答前送到 1 条");
+  expect(answerNote(app, "a")).toContain("Pair 提醒 2 条，回答前送到 1 条");
   expect(answerNote(app, "d")).toBe("id d");
   expect(answerNote(app, null)).toBeUndefined();
 });

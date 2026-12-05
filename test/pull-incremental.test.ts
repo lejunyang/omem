@@ -227,4 +227,38 @@ describe("the snapshot a pull takes", async () => {
     expect(all<{ id: string; space_id: string }>(B.db, "select id, space_id from sources where id in (?, 's0newdutyroster000001') and deleted_at is null order by title", duty.id)).toEqual([{ id: duty.id, space_id: "ops" }, { id: "s0newdutyroster000001", space_id: "handbook" }]);
     expect(all<{ source_id: string }>(B.db, "select source_id from source_routes where source_id in (?, 's0newdutyroster000001') order by source_id", duty.id).map((r) => r.source_id).sort()).toEqual([duty.id, "s0newdutyroster000001"].sort());
   }, 60_000);
+
+  it("does not take a copy the other side merged away and purged for the one captured again at its address", async () => {
+    const kept = importText(A, "handbook", { title: "门禁说明", text: "# 门禁说明\n\n工牌刷卡进门。", kind: "doc" });
+    const stray = importText(A, "handbook", { title: "门禁说明（旧链接）", text: "# 门禁说明\n\n工牌刷卡进门，访客登记。", kind: "doc" });
+    const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
+    let taken = "";
+    try {
+      taken = readManifest(first.dbDir)!.takenAt!;
+      mergeLibrary(B, first);
+    } finally {
+      cleanupFetched(first);
+    }
+    expect(getSource(B, stray.id).deletedAt ?? null).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    // The server merges the stray copy away and later purges its row; the same address is captured
+    // again under a new id, and merged away the same way.
+    const uri = one<{ uri: string }>(A.db, "select uri from sources where id = ?", stray.id)!.uri;
+    expect(mergeSources(A, stray.id, kept.id, "same-doc")).toBeTruthy();
+    run(A.db, "delete from sources where id = ?", stray.id);
+    const again = importText(A, "handbook", { title: "门禁说明（又一次）", text: "# 门禁说明\n\n工牌刷卡进门，访客登记。", kind: "doc" });
+    run(A.db, "update sources set uri = ? where id = ?", uri, again.id);
+    expect(mergeSources(A, again.id, kept.id, "same-doc")).toBeTruthy();
+    const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: taken } });
+    try {
+      mergeLibrary(B, fetched);
+    } finally {
+      cleanupFetched(fetched);
+    }
+    // Both are aliases of the kept one; the stray copy here is a tombstone like the server's was.
+    expect(all<{ alias_id: string; source_id: string }>(B.db, "select alias_id, source_id from source_aliases where alias_id in (?, ?) order by alias_id", stray.id, again.id))
+      .toEqual([stray.id, again.id].sort().map((alias_id) => ({ alias_id, source_id: kept.id })));
+    expect(one<{ deleted_at: string | null }>(B.db, "select deleted_at from sources where id = ?", stray.id)!.deleted_at).toBeTruthy();
+    expect(one<{ n: number }>(B.db, "select count(*) n from chunks where source_id = ?", stray.id)!.n).toBe(0);
+  }, 60_000);
 });

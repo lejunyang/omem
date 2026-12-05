@@ -1,5 +1,5 @@
 /**
- * 搭档 · 帮查 (docs/v2/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
+ * Pair · 帮查 (docs/v2/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
  * `output.pairing` of the turn) and on the scout's own run (`output.pairing` with `states`), in words.
  */
 export type PairMeta = { scoutRunId: string; notes: number; beforeAnswer: number; deliver: "hold" | "followup"; holdMs: number };
@@ -22,7 +22,7 @@ export function secondsText(ms: number) {
 
 /** The quiet line under an answer: how many the partner sent, how many arrived before it was written. */
 export function pairLine(p: PairMeta) {
-  const parts = [`搭档提醒了 ${p.notes} 条，回答前送到 ${p.beforeAnswer} 条`];
+  const parts = [`Pair 提醒了 ${p.notes} 条，回答前送到 ${p.beforeAnswer} 条`];
   if (p.deliver === "hold" && p.holdMs >= 1000) parts.push(`回答多等了 ${secondsText(p.holdMs)}`);
   return parts.join(" · ");
 }

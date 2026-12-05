@@ -44,9 +44,9 @@ describe("a coder whose quota is spent: the other models (agents.autoAdvance.cod
     });
     const events: AgentEvent[] = [];
     /** `session`: the session and AI the round's last turn ran in (code.ts keeps them for the next). */
-    const code = (quotaSwitch: boolean, session?: { id: string; profile: string }) => runRole(app, { role: "coder", task: "这一轮的任务", runId: root.id, spaceId: "personal", onEvent: e => events.push(e),
+    const code = (quotaSwitch: boolean, session?: { id: string; profile: string; model?: string }) => runRole(app, { role: "coder", task: "这一轮的任务", runId: root.id, spaceId: "personal", onEvent: e => events.push(e),
       ...(session ? { resumeSessionId: session.id } : {}),
-      codingRecovery: { freshTask: () => "已有提交和修改项状态", onSession: () => {}, quotaSwitch, ...(session ? { resumeAI: { profile: session.profile, model: session.profile } } : {}) }, execution: { profile: named, source: "user", reason: "本人指定" } });
+      codingRecovery: { freshTask: () => "已有提交和修改项状态", onSession: () => {}, quotaSwitch, ...(session ? { resumeAI: { profile: session.profile, model: session.model ?? session.profile } } : {}) }, execution: { profile: named, source: "user", reason: "本人指定" } });
     return { app, backend, events, code, close: () => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } };
   }
 
@@ -130,6 +130,26 @@ describe("a coder whose quota is spent: the other models (agents.autoAdvance.cod
       t.app.config.agents.fallback = [{ profile: "relay" }];
       await expect(t.code(false)).resolves.toMatchObject({ profileId: "relay" });
       expect(t.events.find(e => e.type === "status" && e.failover)).not.toMatchObject({ failover: { belowFloor: expect.anything() } });
+    } finally { t.close(); }
+  });
+
+  it("goes back to the named AI once it can take the round, though the one that took over serves the same model", async () => {
+    const t = setup(["alpha"]);
+    try {
+      t.app.config.agents.profiles.push(agentProfileSchema.parse({ id: "relay", transport: "acp", command: process.execPath, model: "ALPHA" }));
+      t.app.config.agents.fallback = [{ profile: "relay" }];
+      await expect(t.code(false)).resolves.toMatchObject({ profileId: "relay" });
+      // While the named one's quota is out, the next round goes on in the session that took over.
+      t.backend.mockClear();
+      await expect(t.code(false, { id: "relay-session", profile: "relay", model: "ALPHA" })).resolves.toMatchObject({ profileId: "relay" });
+      expect(t.backend.mock.calls.map(([, p, req]) => [p.id, req.resumeSessionId])).toEqual([["relay", "relay-session"]]);
+      // It is back: the named AI in a new session, said so in the run.
+      clearOutOfQuota(t.app, "alpha");
+      t.backend.mockClear();
+      t.backend.mockImplementation(async (_app, profile) => ({ text: "继续完成", agent: profile.id, stopReason: "end_turn" }));
+      await expect(t.code(false, { id: "relay-session", profile: "relay", model: "ALPHA" })).resolves.toMatchObject({ profileId: "alpha" });
+      expect(t.backend.mock.calls.map(([, p, req]) => [p.id, req.resumeSessionId])).toEqual([["alpha", undefined]]);
+      expect(t.events.some(e => e.type === "status" && e.text.includes("回到本人指定的 AI"))).toBe(true);
     } finally { t.close(); }
   });
 

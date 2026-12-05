@@ -1747,7 +1747,7 @@ evals
   .command("run")
   .description("跑一次评测：一个题集 × 一个或几个配置，同一时间并排跑")
   .option("--set <题集>", "default（在用的题）、all、tag:<标签>，或用逗号分开的题 id", "default")
-  .option("--config <config...>", "每个 --config 是一套配置，字段用 ; 分开：ai=<后端>[,<模型>[,<档位>]]；role=source|@<提交>|file:<路径>；skill=+<名字>[@<提交>]|-<名字>|<名字>@<提交>；note=<补充说明>；label=<名字>。不写就是现在的设置")
+  .option("--config <config...>", "每个 --config 是一套配置，字段用 ; 分开：ai=<后端>[,<模型>[,<档位>]]；role=source|@<提交>|file:<路径>；skill=+<名字>[@<提交>]|-<名字>|<名字>@<提交>；pairing=off|scout；pair-ai=<帮查后端>[,<模型>[,<档位>]]；note=<补充说明>；label=<名字>。不写就是现在的设置")
   .option("--title <text>", "这次评测的名字")
   .option("--no-wait", "排上队就返回，不等结果")
   .action(async (o) => {
