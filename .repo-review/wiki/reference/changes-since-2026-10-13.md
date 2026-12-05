@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：改问法使用专用接口
+
+- **保存问法**：新增 `PUT /api/wiki/:space/asks/*` 与 `PUT /api/memories/:id/asks`，只传数组、整组替换或清空，返回修剪后的问法。页面保留日期、写入记录和引用复核状态，Git 提交说明为“改问法”；记忆保留作者、复核、正文向量和版本链。成功保存记录调用者、对象与前后条数的审计。
+- **补写设置**：`GET /api/schedules` 增加可见空间里的 `pending` 总数，查询使用部分索引。无调度行时显示关闭、每日 5 批，保存时才建行。数量包含所有现行有效记忆，补写候选仍只取事实和经验。
+- **从哪读起**：`src/server/http.ts` 的 Wiki、记忆与 schedules 路由，`src/auth/routes.ts` 的权限登记，`src/wiki/store.ts` 和 `src/memory/store.ts` 的问法保存；网页入口是 `web/src/lib/asks.ts` 与 `web/src/components/AsksBackfillSettings.vue`。说明见 `docs/v2/asks.md`，回归见 `test/asks-http.test.ts`、`test/asks-settings-http.test.ts`、`test/web-asks.test.ts`。
+
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
 
 - **改了什么**：AI 规则里的类别多了“Wiki 巡检”（`lint`：`wiki-lint` 运行、`wiki-linter` 角色），从“写作”里拆出来。写作类的规则（只用哪些、排除哪些、要不要只在范围里换）不再管巡检；巡检没有自己的规则时不受限，照角色的设置和省的那一组走。
