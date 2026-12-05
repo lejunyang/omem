@@ -569,7 +569,7 @@ describe("doubao backend", () => {
 
   it("says how to authorize when there is no token, and classifies rate limits as retryable", async () => {
     const app = testApp();
-    await expect(runDoubao(profile, { cwd: app.home, prompt: "hi" }, () => {}, { home: app.home, app: botApp })).rejects.toThrow(/omem doubao login/);
+    await expect(runDoubao(profile, { cwd: app.home, prompt: "hi" }, () => {}, { home: app.home, app: botApp })).rejects.toThrow(/omem doubao auth/);
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: future(), savedAt: "" });
     setDoubaoFetchForTests(async () => new Response(JSON.stringify({ code: 429001, msg: "rate limited", data: null }), { status: 429 }));
     const err = await runDoubao(profile, { cwd: app.home, prompt: "hi" }, () => {}, { home: app.home, app: botApp }).catch((e) => e);
