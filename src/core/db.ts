@@ -3186,6 +3186,9 @@ export const migrations: readonly string[] = [
     primary key (holder, source_id, line_start, line_end)
   );
   create index cite_anchors_source on cite_anchors(source_id);`,
+  // Anchors made afterwards for materials written before anchors existed (sources/cite-backfill.ts):
+  // backfill | git-backfill | git-repair; null for those made when the material was saved.
+  `alter table cite_anchors add column origin text;`,
 ];
 
 export type Db = DatabaseSync;

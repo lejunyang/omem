@@ -1094,6 +1094,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const holders = o.holders.split(",").map((h) => h.trim()).filter(Boolean).slice(0, 300);
     return { holders: anchorSummary(app, holders, spacesWithCapability(app, who(req), "sources.view")) };
   });
+  // Anchors for materials written before anchors existed (docs/v2/cite-anchors.md §13): what the last run did; run it (again).
+  server.get("/api/cite-anchors/backfill", async () => (await import("../sources/cite-backfill.ts")).citeBackfillReport(app));
+  server.post("/api/cite-anchors/backfill", async (req) => {
+    const o = q(z.object({ fresh: z.boolean().optional() }), req.body ?? {});
+    const m = await import("../sources/cite-backfill.ts");
+    const { started } = m.startCiteBackfill(app, o);
+    return { started, ...m.citeBackfillReport(app) };
+  });
   server.get("/api/sources/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     // `window`: that many lines to start with, a chat's latest and anything else's first.

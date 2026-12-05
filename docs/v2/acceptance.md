@@ -5042,3 +5042,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 没有锚的旧页面 | 引用没有锚时仍按整份原件的哈希判断，原件任何改动都让页面过期 | test/cite-followups.test.ts |
 | 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/cite-followups.test.ts |
 | 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/cite-followups.test.ts |
+
+## 引用锚：补建已有材料（第 4 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 非代码引用 | 第 1 期以前写下的页面和记忆按现在的原件建锚，`state = same`，`origin = backfill` | test/cite-backfill.test.ts |
+| 代码按当时的提交 | 一月写下的记忆引用的文件二月在前面加了三行：锚按一月的提交建（`git:<一月的提交>:<路径>`，`origin = git-backfill`），状态 `moved`、现在的行号往后三行，读材料时引用换成新行号；二月以后写的同一位置是 `same`；记录类存一月的原文；报告里 `oldCommit` 计数、偏移中位数和最大值都是 3 | test/cite-backfill.test.ts |
+| 补回失效引用 | 交办工作区索引删掉以后：评审员读过那份副本的评审意见按运行记录找到路径、按 `reviewed_head` 读回原文；只写了文件的评审意见按 `file_path` 读回；分支索引过期后的方案按运行记录里印的分支提交读回；都是 `gone`、`origin = git-repair`，`read_source as_cited` 和 `GET /api/sources/:id?holder=` 显示引用时的内容；什么线索都没有的列进“补不回”并写原因 | test/cite-backfill.test.ts |
+| 反复跑 | 再跑一遍不新增任何锚，只有还没锚的材料会再走一次 | test/cite-backfill.test.ts |
+| 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
+| 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
+
