@@ -1,5 +1,6 @@
 ---
 title: 2026-12-05 下半天的变化
+summary: 从最近变化页移出的 12 月 5 日记录，正文保持原样。
 kind: reference
 updated: 2026-12-06
 ---

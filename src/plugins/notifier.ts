@@ -43,7 +43,7 @@ async function reach(def: Notifier, user: ReturnType<typeof recipient>, signal: 
 }
 /** Handler-free questions age out after the same staleDays window used by sweepStaleAsks. */
 function expiry(app: App, a: Ask) {
-  const deadline = one<{ at: string | null; grant: number | null }>(app.db, "select json_extract(context,'$.expiresAt') at, json_extract(context,'$.operationGrant.expiresAt') as 'grant' from asks where id=?", a.id);
+  const deadline = one<{ at: string | null; grant: number | null }>(app.db, `select json_extract(context,'$.expiresAt') at, json_extract(context,'$.operationGrant.expiresAt') as "grant" from asks where id=?`, a.id);
   return deadline?.at ?? (deadline?.grant ? new Date(deadline.grant).toISOString() : null) ?? (!a.handler && staleDays(app) ? new Date(Date.parse(a.createdAt) + staleDays(app) * 86400000).toISOString() : null);
 }
 const live = (ask: Ask, deadline: string | null) => ask.status === "pending" && (!deadline || deadline > now());

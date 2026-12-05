@@ -85,7 +85,7 @@ export function sqliteFeatures(sql: string): string[] {
   if (unknownJson && !found.includes("other-sqlite")) found.push("other-sqlite");
   return found;
 }
-function kindOf(sql: string): SqlKind {
+export function kindOf(sql: string): SqlKind {
   const word = normalizeSql(sql).split(" ")[0];
   if (["select", "insert", "update", "delete", "pragma"].includes(word)) return word as SqlKind;
   if (["create", "alter", "drop"].includes(word)) return "ddl";
