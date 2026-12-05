@@ -33,17 +33,26 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
   const rows = () => pairLooks(app, rec.runId);
   const summary = () => lookSummary(app, rec.runId);
   const meta = () => summary();
+  const saveLook = (id: string, elapsedMs?: number) => {
+    const row = rows().find(r => r.id === id)!;
+    const child = getRun(app, row.watch_run_id!);
+    const previous = child.output.pairing as { watchElapsedMs?: number } | undefined;
+    setRunOutput(app, child.id, { pairing: { ...previous, ...summary(),
+      look: { ...row, signals: JSON.parse(row.signals), options: JSON.parse(row.options) },
+      ...(elapsedMs === undefined ? {} : { watchElapsedMs: elapsedMs }) } });
+  };
   const nudge = async (row: PairLook, owner = false) => {
     if (!live()) return "这一轮已结束，建议只保留记录。";
-    const nudges = rows().filter(r => r.state === "queued" || r.delivered_at);
+    const nudges = rows().filter(r => r.verdict === "nudge" && (r.state === "queued" || r.delivered_at));
     const last = nudges.at(-1);
     const lookedBetween = !last || rows().some(r => r.watch_run_id && r.look_no > last.look_no && r.look_no < row.look_no);
-    if (nudges.length >= 2 || !lookedBetween) return "本轮提醒已满，或两条之间还没再看一次；只记录。";
+    if (!owner && (nudges.length >= 2 || !lookedBetween)) return "本轮提醒已满，或两条之间还没再看一次；只记录。";
     run(app.db, "update pair_looks set state='queued' where id=?", row.id);
     const text = `${PAIR_LABELS.name} 看进展后的${owner ? "建议（本人选择照建议改）" : "建议（可以不采纳）"}：${row.text}\n建议：${row.suggestion}\n依据：${row.basis}`;
     rec.pending.push(queueRunSteering(app, rec.runId, text, () => {
       if (!live()) return;
       run(app.db, "update pair_looks set state='delivered',delivered_at=? where id=?", now(), row.id);
+      saveLook(row.id);
       updated();
     }));
     await steerLiveTurn(app, rec.conversationId);
@@ -137,8 +146,7 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
     finally {
       timeout(); untrack(); releaseRun(child.id);
       const status = stopped || !rec.active ? "cancelled" : controller.signal.aborted || error ? "failed" : "done";
-      const row = rows().find(r => r.id === id);
-      setRunOutput(app, child.id, { pairing: { ...summary(), look: row, watchElapsedMs: clock.now() - at } });
+      saveLook(id, clock.now() - at);
       run(app.db, "update runs set status=?,finished_at=?,error=? where id=?", status, now(), error ?? (status === "failed" ? "看进展超过时限" : null), child.id);
       current = undefined;
       if (!rec.closed) updated();
@@ -150,6 +158,7 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
     const row = rows().find(r => r.id === lookId);
     if (!row?.ask_id) throw new HttpError(404, "没有这次方向确认");
     run(app.db, "update pair_looks set owner_choice=? where id=?", ["continue", "suggestion", "stop"][choice], row.id);
+    saveLook(row.id);
     if (choice === 1) await nudge(row, true);
     else if (choice === 2) cancelRun(app, rec.runId);
     if (!rec.closed) updated();
