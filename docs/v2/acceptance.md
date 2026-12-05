@@ -10,7 +10,7 @@
 
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
-1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。借出的驱动方法包括属性访问、对象解构、重命名解构和 `Db` 类型的函数参数解构。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
+1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。借出的驱动方法包括属性访问、对象解构、重命名解构和函数参数解构。匿名属性类型、`Pick<Db, …>`、`T extends Db`、字符串字面量及字符串常量计算键均应报出文件、行与替代入口；同名自定义类的数值参数方法应排除。`catch` 的 `unknown/any` 无法静态溯源，保留为识别边界。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
 2. 运行 `npx vitest run test/db-entry.test.ts test/db-entry-transactions.test.ts --maxWorkers=2`。位置与命名参数的结果保持一致，循环 100 次只编译一次；取行绑定参数的时机与裸句柄相同，提前结束和未读取即关闭都释放游标。编译、执行、列信息和迭代计时，消费者停留时间不计入 SQL。`inTx` 不读取时钟，`openSqliteFile` 仍记录打开耗时。
 3. 同一测试验证五处事务：交回消息失败回滚链状态；备注交付失败回滚新轮次，提交后关闭询问失败保留新轮次；插件规则登记失败回滚新规则并继续其他规则；向量游标失败回滚整个批次；文件引用进度写入失败回滚当前批，重试正常结束。普通 BEGIN 与 BEGIN IMMEDIATE 各自保留，提前返回提交，withinTx 加入已有事务。
 4. 运行 `npm run typecheck`、`npm run build`，以及 threads、pull*、stored-file-access、vectors*、search*、code-chain、review-fix、plugin-pack 和共同回归。只使用假 ACP、假客户端和临时数据库，不启动真实 Agent 或浏览器。

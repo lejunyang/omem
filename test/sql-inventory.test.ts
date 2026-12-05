@@ -72,6 +72,32 @@ const { prepare: otherPrepare, exec: otherExec } = { prepare(n: number) {}, exec
       expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
     }
   });
+  it("沿 SQLite 方法声明识别匿名、映射、泛型及计算键解构", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import type { Db } from "./core/db.ts"; declare const db: Db;
+function anonymous({ prepare }: { prepare: Db["prepare"] }) {}
+function mapped({ exec }: Pick<Db, "exec">) {}
+function generic<T extends Db>({ prepare, exec }: T) {}
+const { ["prepare"]: p } = db;
+const key = "exec"; const { [key]: execute } = db;
+declare const app: { db: Db }; const { db: { prepare } } = app;
+for (const { exec } of [db]) {}
+const { prepare: fallback = db.prepare } = db;
+try {} catch ({ prepare, exec }) {}
+class DatabaseSync { prepare(n: number) {} exec(n: number) {} }
+declare const other: DatabaseSync; const { prepare: otherPrepare, exec: otherExec } = other;`,
+    });
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses.map(({ line, kind, scope }) => ({ line, kind, scope }))).toEqual([
+      { line: 2, kind: "prepare", scope: "other" }, { line: 3, kind: "exec", scope: "other" },
+      { line: 4, kind: "prepare", scope: "other" }, { line: 4, kind: "exec", scope: "other" },
+      { line: 5, kind: "prepare", scope: "other" }, { line: 6, kind: "exec", scope: "other" },
+      { line: 7, kind: "prepare", scope: "other" }, { line: 8, kind: "exec", scope: "other" },
+      { line: 9, kind: "prepare", scope: "other" }, { line: 9, kind: "prepare", scope: "other" },
+    ]);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    for (const { line, kind } of accesses) expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
+  });
   it("专用模块与例外清单有明确理由，新增文件或转移直接调用仍失败", () => {
     expect(new Set(SQLITE_FILE_MODULES.map(e => e.file)).size).toBe(SQLITE_FILE_MODULES.length);
     expect(SQLITE_FILE_MODULES.every(e => e.reason.trim())).toBe(true);
