@@ -3140,6 +3140,7 @@ export const migrations: readonly string[] = [
    create index web_research_user_created on web_research_tasks(user_id,created_at);
    create index web_research_month on web_research_tasks(created_at);
    create index web_research_delivery on web_research_tasks(updated_at) where delivered_at is null and status in ('completed','failed','timeout');`,
+  `create index web_research_run_delivery on web_research_tasks(run_id,delivered_at);`,
 ];
 
 export type Db = DatabaseSync;

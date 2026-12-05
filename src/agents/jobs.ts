@@ -38,6 +38,7 @@ import { runCodeTask } from "./code.ts";
 import { deliverToThread, receive, replyAddress } from "./inbox.ts";
 import { homeFor } from "./home.ts";
 import { resolveRunProfile, runRole } from "./runner.ts";
+import { delegatableRole, isBuiltinRole } from "./builtin-roles.ts";
 import { replyOf } from "./types.ts";
 import { quietReason } from "./quiet.ts";
 import { recheckAnswer } from "./awareness.ts";
@@ -415,7 +416,9 @@ async function runAgentTask(ctx: RunContext) {
   if ((ctx.run.input as { helperOf?: string }).helperOf) throw new Error("编码助手在服务重启时中断，它的项由下一轮接着做");
   // So does a second look at a stage of a delegation (code-overlap.ts); the delegation starts it again.
   if ((ctx.run.input as { secondLookOf?: string }).secondLookOf) throw new Error("复看在服务重启时中断，交办会重新开始复看");
-  const spec = name === "assistant" ? undefined : readAgentSpec(ctx.app, name);
+  if (isBuiltinRole(name) && !delegatableRole(name)) throw new Error("这个内置角色只用于宿主流程，不能作为独立任务运行");
+  const role = delegatableRole(name) ? name : "assistant";
+  const spec = isBuiltinRole(name) ? undefined : readAgentSpec(ctx.app, name);
   if (!spec && !assistantScope) throw new Error("临时助手任务缺少调用者权限范围");
   // A round of multi-agent work: the agent continues its own session from its last round in this
   // work, and is told what happened in the work since (the owner's words, other agents' reports).
@@ -439,7 +442,7 @@ async function runAgentTask(ctx: RunContext) {
     if (work) {
       const prev = [...work.rounds].reverse().find((x) => x.agent === name && x.runId !== ctx.run.id && x.status === "done");
       const previous = prev ? getRun(ctx.app, prev.runId) : undefined;
-      const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role: "assistant" }, ...executionArgs(execution) });
+      const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role }, ...executionArgs(execution) });
       const ai = { profile: expected.id, model: expected.model, effort: expected.effort };
       const compatible = previous?.output.ai ? JSON.stringify(previous.output.ai) === JSON.stringify(ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
       resumeSessionId = compatible && JSON.stringify(previous?.input.assistantScope) === JSON.stringify(assistantScope) ? previous?.output.sessionId as string | undefined : undefined;
@@ -462,7 +465,7 @@ async function runAgentTask(ctx: RunContext) {
   const device = ctx.run.input.boardDevice as import("./work-device.ts").BoardDevice | undefined;
   const go = (resume?: string, turnTask = fullTask) =>
     runRole(ctx.app, {
-      role: "assistant",
+      role,
       spec,
       ...(device?.mode === "borrow" ? { borrow: { device: device.device, backend: device.backend! }, boardAccess: "read", requiredTools: ["read_source"] } : {}),
       // With no AI named (by the rule, or the assistant handing it on), it is chosen per settings → AI → 任务选型.

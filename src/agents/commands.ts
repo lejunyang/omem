@@ -77,7 +77,7 @@ const commands: Record<string, Command> = {
         ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),
         "",
         "**快捷**",
-        ...["remember", "todo", "search", "review", "复盘", "跟进", "runs", "whoami", "login", "演示", "演示结束"].map(line),
+        ...["remember", "todo", "search", "review", "复盘", "跟进", "调研", "runs", "whoami", "login", "演示", "演示结束"].map(line),
         "",
         ...((s) => s.length ? ["**我的命令**", ...s.map(c => `/${c.name} — ${c.description || c.text}`), ""] : [])(app.config.commands?.shortcuts ?? []),
         "其他文字照常交给助理。",
@@ -550,6 +550,17 @@ const commands: Record<string, Command> = {
       const enabled = scout?.enabled ?? app.config.pairing.scout.enabled;
       const deliver = scout?.deliver ?? app.config.pairing.scout.deliver;
       return `本会话搭档：${enabled ? `帮查 · ${deliver === "hold" ? "查完再发" : "先发后补"}` : "关"}（${scout ? "会话设置" : "跟随总设置"}）。`;
+    },
+  },
+  调研: {
+    usage: "/调研 <问题>",
+    help: "开长任务交给调研角色，核对来源后把结论交回当前会话",
+    run: async ({ app, thread, args, inb }) => {
+      if (inb.asker || inb.speaker) return "请在本人或成员自己的会话里发起调研。";
+      if (!args) return "用法：/调研 <问题>";
+      const { startResearchLongTask } = await import("../web/command.ts");
+      const { task } = startResearchLongTask(app, thread, inb.userId ?? OWNER, args);
+      return `已交给调研角色，[查看进度](${webLink(app, `#/ask/${task.threadId}`)})。结论和报告会回到本会话。`;
     },
   },
   whoami: {
