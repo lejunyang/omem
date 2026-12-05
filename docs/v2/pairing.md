@@ -311,6 +311,20 @@ pairing:
 
 固定预设 off/frugal/steady 不包含双答。单独保存 `double.enabled: true` 会推导为 custom；细项部分保存保留其他设置。
 
+当前可用 `PUT /api/settings` 部分保存，下面的请求体打开双答并自动选另一家。随后在会话里点名；保存设置本身不会起第二答。
+
+```json
+{ "pairing": { "double": { "enabled": true, "ai": "" } } }
+```
+
+第二答用指定后端时，将 `ai` 改成 `{ "profile": "other", "model": "claude-opus" }`，示例值替换成已配置的后端和模型。选 AI 组时填组 id。设置卡的选项沿用现有清单：
+
+| 选项 | 接口与字段 |
+| --- | --- |
+| 后端 | `GET /api/settings?section=assistant` 的 `agents[].id / name` |
+| 模型与思考强度 | 同一响应的 `agents[].probe.models / effortsByModel` |
+| AI 组 | `GET /api/ai/policy` 的 `groups` |
+
 #### 独立作答与发答时序
 
 第二答为 `pair-second`，类别为 pair，父轮指向主答。角色和技能沿用主助手的角色或档案，只在工具准备入口收窄为只读。不给写知识、发消息、运行命令、浏览器动作和审批工具，也不加载额外 MCP。工具中没有本轮进展和运行读取入口。
@@ -359,7 +373,7 @@ pairing:
 
 | 界面位置 | 要呈现什么 | 接口与字段 |
 | --- | --- | --- |
-| **设置卡** | 总开关、第二答 AI、总时限、渠道、成员；固定预设不带双答，开启仍要点名 | `GET /api/settings?section=assistant` 的 `config.pairing.double`、`PUT /api/settings`；名称来自 `/api/pairing/display` 的 `labels.double / doubling / doubleSettingsTitle`，命令来自 `commands.actions` |
+| **设置卡** | 总开关、第二答 AI、总时限、渠道、成员；固定预设不带双答，开启仍要点名 | `GET /api/settings?section=assistant` 的 `config.pairing.double`、`PUT /api/settings`；名称来自 `/api/pairing/display` 的 `labels.double / doubling / doubleSettingsTitle`，命令来自 `commands.actions`；后端及模型取设置响应的 `agents`，AI 组取 `/api/ai/policy.groups` |
 | **回答小字** | 一致、分歧与核对数、待本人条数或回退原因；等待显示“在双答” | `GET /api/conversations/:id` 消息 `meta.pairing.line / double`；`/api/events` 的主轮 status/thought-delta |
 | **运行页** | 主轮下面挂第二答和合成，可打开各自回答、AI 与用量；合成失败仍可打开第二答 | `GET /api/runs/:id` 的 `children`，子运行 `run.kind=pair-second` 或 `pair-followup` 且 `run.input.pairMerge=true`；`run.output.answer / pairing.double / secondElapsedMs` |
 | **数据页** | 轮数、合成和矛盾比例、留给本人条数、回退原因、等待与两段用量及缺报 | `/api/insights/pairing` 的 doubles，只给本人 |
