@@ -37,6 +37,8 @@ const CODE = g("code.delegate");
 const USERS = g("users.manage");
 
 export const ROUTE_RULES: Record<string, RouteRule> = {
+  "GET /api/runs/:id/git/*": "public",
+  "POST /api/runs/:id/git/*": "public",
   "GET /api/situations/:contextId/marks": "owner",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",

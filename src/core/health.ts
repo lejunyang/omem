@@ -14,6 +14,7 @@ import { readCrashes, readProcessPids } from "../search/read-process.ts";
 import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
 import { isInteractiveKind } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
+import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -278,7 +279,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "command-gate-bypass";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "command-gate-bypass";
 type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
@@ -377,6 +378,15 @@ export function judgeTools(now = Date.now()): Verdict {
   };
 }
 
+/** Runs that failed before their agent started, for a reason in omem's own setup (core/run-setup.ts). */
+export function judgeRunSetup(app: App, now = Date.now()): Verdict {
+  const groups = recentSetupFaults(app, now);
+  return {
+    kind: "run-setup", bad: groups.some(setupFaultIsBad), title: "任务还没开始就失败（omem 的配置问题）",
+    body: [...setupFaultLines(groups), "每一次都记在 数据 → omem 自己 → 服务状态 的“最近的错误”里，能点到那次运行。"].join(String.fromCharCode(10)),
+  };
+}
+
 const LINK = "#/insights?tab=omem&health=1";
 
 /**
@@ -458,6 +468,8 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       }
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
       applyVerdicts(app, [...judgeNow(app, mem, crashes + readCrashes.length), judgeTools(t)], 30, { update: false });
+      // Still failing the day after: said again, as a kind of task that never runs is easy to forget.
+      applyVerdicts(app, [judgeRunSetup(app, t)], 30, { repeatDaily: true });
       failures = 0;
     } catch (e) {
       // The numbers themselves cannot be had: after a few minutes of that, the owner hears of it.

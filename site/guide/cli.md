@@ -4,7 +4,7 @@
 
 > **两个安装包的区别**：
 > - `@omem-ai/app`：完整版（含服务端、数据库、网页与全部 CLI 命令）。
-> - `@omem-ai/cli`：单文件零依赖的轻量客户端，只含连接远程 omem 的 5 个命令（`login`、`tool`、`mcp`、`open`、`remote`），适合装在不跑服务端的个人笔记本上。
+> - `@omem-ai/cli`：单文件零依赖的轻量客户端，包含远程连接命令（`login`、`tool`、`mcp`、`open`、`remote`）和运行票的 Git 凭据助手，适合装在不跑服务端的个人笔记本上。
 
 ## 最常用的核心命令
 
@@ -141,6 +141,7 @@ omem login https://omem.example.com                     # 在浏览器确认登�
 omem remote add|list|default|rm                         # 管理已保存的远程服务地址
 omem open [页面]                                         # 用命令行身份直接在浏览器打开远程 omem
 omem mcp --remote <名字> / --url <地址>                   # 以个人身份把远程 omem 作为本机 MCP 服务（tool 同理）
+omem git-credential get|store|erase                    # Git 凭据助手，从 OMEM_RUN_TICKET 读取本轮票，不保存凭据
 
 # 本人多台设备配对与互操作
 omem peer invite --label laptop                         # 在常驻机器打印配对码（含所有网卡地址与令牌）
@@ -158,6 +159,16 @@ omem peer subscribe <设备> <空间> [--sync]               # 订阅别人共�
 omem peer backup <设备> --to <目录> [--at 00:00]         # 后台定时把常驻设备的完整数据备份到本机指定目录
 omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--prefer-remote] [--overwrite]
 ```
+
+### 云端运行的 Git 凭据
+
+收到本轮 Git 地址和运行票后，将票设为 `OMEM_RUN_TICKET`，再连接交换仓库：
+
+```sh
+git -c credential.helper='!omem git-credential' clone <本轮Git地址>
+```
+
+未安装 omem 时可把 helper 换成 `!npx -y @omem-ai/cli git-credential`。读票只能 clone / fetch，写票才能推交办分支。凭据助手不保存票，运行结束后旧票失效。推到项目 origin 仍由宿主按交办的确认推送流程执行。
 
 ### 补充：`omem peer pull` 的合并规则
 
