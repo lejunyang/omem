@@ -60,6 +60,9 @@ describe("the coding work page (web/src/lib)", () => {
       e("session", { phase: "lead" }, 31),
       e("status", { phase: "reviewer", check: "review-business", text: "开始评审：业务" }, 33),
       e("tool", { phase: "reviewer", check: "review-business", id: "r", title: "read" }, 34),
+      // The host's record of an omem tool call: its phase (start / end) is not a session.
+      e("tool-call", { name: "read_source", phase: "start" }, 34),
+      e("tool-call", { name: "read_source", phase: "end", ms: 20, ok: true }, 34),
       e("usage", { input: 10 }, 35),
     ];
     const segs = roundSegments(events);
