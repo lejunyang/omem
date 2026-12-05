@@ -13,6 +13,7 @@
 | `shared/tab-tidy-messages.ts` | 扩展页面消息的参数校验、返回类型和广播 |
 | `background/tab-tidy-snapshot.ts` | 普通窗口清单、地址遮盖、最近访问排序和私有地址对照 |
 | `background/tab-tidy-apply.ts` | 逐项复查、先存后关、窗口保留、应用结果和撤销 |
+| `background/tab-tidy-history.ts` | 关闭记录与收起引用分开保存，打开和删除消费撤销资格，旧记录归一化 |
 | `background/tab-tidy-library.ts` | 收起库和最近关闭库的增删、恢复顺序和分组 |
 | `background/tab-tidy-restore.ts` | 有期限的后台休眠准备、保存标题作为等待依据 |
 | `shared/tab-tidy-restored.ts` | 休眠页的 session 标题元数据，供再次收起或关闭时使用 |
@@ -41,7 +42,7 @@
 | `omem.tabs.closed` | local | `[{ id, closedAt, url, title, favIconUrl?, reason? }]`。7 天、最多 500，超额删最旧的 |
 | `omem.tabs.proposal` | session | `{ id, plan, snapshotAt, from: "assistant" \| "ask", taskId? } \| null`。只留一份，重启浏览器清空 |
 | `omem.tabs.snapshots` | session | `[{ snapshot, urls: { [tabId]: 完整地址 }, groupedIds: number[], assistant?: true }]`。最近八份，加待处理方案及最近助手清单，最多十份；浏览器重启清空 |
-| `omem.tabs.lastApply` | session | `{ result: TabApplyResult, tabs: StoredTab[], stashIds: string[] } \| null`。只留最近一次结果和真正关闭的页，供撤销 |
+| `omem.tabs.lastApply` | session | `{ result: TabApplyResult, closedTabs: StoredTab[], stashIds: string[], stashedTabs: [{ stashId, tabIndex }] } \| null`。关闭页保存完整记录，收起页只记尚未消费的组内位置；只记录真正关闭成功的页 |
 | `omem.tabs.restoredTitles` | session | `[{ tabId, url, title }]`。已恢复休眠页的完整地址与记录标题；恢复时清理已关闭的编号，浏览器重启清空 |
 | `omem.tabs.auto` | local | `{ at, count }`，最近一次自动收起的时间和数量 |
 
@@ -63,8 +64,8 @@
 | `undo` | 无 | `opened`, `groupMetadata?` |
 | `stash:list` | 无 | `stash: TabStash[]` |
 | `stash:rename` | `id`, `name`（1–60 字符） | `stash` |
-| `stash:remove` | `id`, `tabIndex?`；无索引删整组 | `stash` |
-| `stash:open` | `id`, `tabIndex?`, `newWindow?`, `keep?`（默认 false） | `stash`, `opened`, `groupMetadata` |
+| `stash:remove` | `id`, `tabIndex?`；无索引删整组，并消费相应撤销资格 | `stash` |
+| `stash:open` | `id`, `tabIndex?`, `newWindow?`, `keep?`（默认 false）；打开后消费相应撤销资格，keep 只保留列表副本 | `stash`, `opened`, `groupMetadata` |
 | `closed:list` | 无 | `closed: ClosedTab[]` |
 | `closed:open` | `id` | `closed`；打开单个，历史保留到过期或清空 |
 | `closed:clear` | 无 | `closed: []` |
@@ -92,7 +93,7 @@
 | 收起 | 先整组保存并读回确认，再逐项复查和关闭；写失败整组不关闭 |
 | 关掉 | 先写最近关闭记录，再复查和关闭 |
 | 某窗口全部要离开 | 关闭前先在那个窗口开替代页 |
-| 撤销 | 重新打开上一次真正关闭和收起的页面，分组操作不撤销 |
+| 撤销 | 关闭页按最近一次记录恢复；收起页只恢复对应组中尚未打开或删除的项，分组操作不撤销 |
 
 一组按原标签页顺序恢复，有权限时恢复组名和颜色。首个标签页打开后锁定窗口，后续打开和建组均显式指定它，避免用户切窗口时搬走标签页。
 
@@ -100,7 +101,13 @@
 
 休眠时保留已加载的标题；期限到时标题还没到，用保存的标题作为记录元数据。再次收起或关闭同址休眠页时用这份标题；已唤醒或换地址的页用当前标题。这不设置 Chrome 标签栏标题。
 
-等待每次读到当前页就取消这一页的休眠，调用 `discard` 前也重读当前状态。休眠可能替换 tab id，后续分组用返回的新 id；Chrome 拒绝休眠时保留原 id，后续打开和分组照常继续。撤销复用同一恢复入口。整组或单个打开默认移除对应收起记录；`keep: true` 保留。
+等待每次读到当前页就取消这一页的休眠，调用 `discard` 前也重读当前状态。休眠可能替换 tab id，后续分组用返回的新 id；Chrome 拒绝休眠时保留原 id，后续打开和分组照常继续。撤销复用同一恢复入口。
+
+整组或单个打开默认移除对应收起记录；`keep: true` 保留列表副本。两种打开都消费对应撤销资格，删除也消费，改名保留资格。单项删除后，剩余引用跟随组内位置移动，同址条目各自计数。撤销后仅移除实际恢复的列表项，已打开的 keep 副本仍保留。
+
+列表删除写失败时保留资格。页面打开成功后先消费资格，列表写成功后再移动其余引用；列表写失败时仍避免重复打开。旧版混合 `tabs` 记录按旧执行顺序与结果计数拆分，收起部分逐条对应仍在库内的完整记录，读取不写回。
+
+兼容边界：旧版记录没有消费历史，升级前用 keep 打开过的副本无法与未打开的记录区分。新应用使用分开的记录，之后所有打开和删除都会消费对应资格。
 
 自动收起先从全部普通窗口筛出闲置且未受保护、未分组的页，再生成最多 300 页的清单；超出的页留到后续每日收起。启用时复用周期为 1440 分钟的已有 alarm，后台重启和普通设置保存保留其执行时间；缺失或周期变化时才重建，关闭时清除。自动收起不弹窗口或图标通知，只记录数量。
 

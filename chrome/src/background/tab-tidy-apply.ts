@@ -1,19 +1,12 @@
-import { tabNeedsExplicitChoice, TAB_LAST_APPLY_KEY, normalizeStoredTabs, type TabApplyInput, type TabApplyProgress, type TabApplyResult, type StoredTab, type TabStash } from "../shared/tab-tidy.ts";
-import { getStorageItems, setStorageItems, type StorageAreaLike } from "../shared/extension-storage.ts";
-import { tabApplyResultSchema } from "../../../src/remote/browser-tabs-contract.ts";
+import { tabNeedsExplicitChoice, TAB_LAST_APPLY_KEY, type TabApplyInput, type TabApplyProgress, type TabApplyResult, type StoredTab, type TabStash } from "../shared/tab-tidy.ts";
+import { setStorageItems, type StorageAreaLike } from "../shared/extension-storage.ts";
 import { tabUrlIdentity, type TabSnapshotRecord } from "./tab-tidy-snapshot.ts";
 import { archiveTabStash, openStoredTabs, TabTidyError } from "./tab-tidy-library.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
 import { loadRestoredTabTitles } from "../shared/tab-tidy-restored.ts";
+import { loadTabLastApply, type TabLastApply } from "./tab-tidy-history.ts";
+export { loadTabLastApply } from "./tab-tidy-history.ts";
 export type { TabSelection, TabApplyInput, TabApplyProgress } from "../shared/tab-tidy.ts";
-export interface TabLastApply { result: TabApplyResult; tabs: StoredTab[]; stashIds: string[] }
-/** worker 重启后仍能显示最近结果和撤销；坏值不写回。 */
-export async function loadTabLastApply(area: StorageAreaLike): Promise<TabLastApply | null> {
-  const value = (await getStorageItems(area, TAB_LAST_APPLY_KEY))[TAB_LAST_APPLY_KEY] as Partial<TabLastApply> | undefined;
-  const parsed = tabApplyResultSchema.safeParse(value?.result);
-  if (!parsed.success) return null;
-  return { result: parsed.data, tabs: normalizeStoredTabs(value?.tabs), stashIds: Array.isArray(value?.stashIds) ? value.stashIds.filter(id => typeof id === "string") : [] };
-}
 /** 应用入口由 tab-tidy-service 的同一条队列串行调用，通道没有此入口。 */
 export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotRecord, store: TabTidyStore,
   session: StorageAreaLike, progress: (value: TabApplyProgress) => void = () => {}, source: TabStash["source"] = "plan"): Promise<TabApplyResult> {
@@ -23,7 +16,7 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
     stash: input.plan.stash.map((g, i) => ({ ...g, name: input.selection.stashNames?.[i] ?? g.name })) })
     || [...input.plan.groups.flatMap(g => g.tabIds), ...input.plan.stash.flatMap(g => g.tabIds), ...input.plan.close.map(t => t.tabId)].some(id => !selected.has(id));
   const result: TabApplyResult = { grouped: 0, closed: 0, stashed: 0, skipped: [], decision: edited ? "edited" : "applied", warnings: [] };
-  const last: TabLastApply = { result, tabs: [], stashIds: [] };
+  const last: TabLastApply = { result, closedTabs: [], stashIds: [], stashedTabs: [] };
   const leaving = new Set([...input.plan.close.map(t => t.tabId), ...input.plan.stash.flatMap(g => g.tabIds)]);
   const total = leaving.size + input.plan.groups.flatMap(g => g.tabIds).length; let done = 0;
   const skipped = new Set<number>();
@@ -56,12 +49,15 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
     const tabs = await chrome.tabs.query({ windowId: tab.windowId });
     if (tabs.every(t => leaving.has(t.id!) && selected.has(t.id!) && !skipped.has(t.id!))) await chrome.tabs.create({ windowId: tab.windowId, active: false });
   }
-  async function remove(id: number, saved: StoredTab, kind: "closed" | "stashed") {
+  async function remove(id: number, saved: StoredTab, stashRef?: TabLastApply["stashedTabs"][number]) {
     const tab = await check(id); if (!tab) return;
     await preserveWindow(tab);
     // 开替代页和读存储都可能让页面换地址，最后一次核对紧贴关闭入口。
     if (!await check(id)) return;
-    await chrome.tabs.remove(id); result[kind]++; last.tabs.push(saved); await saveLast();
+    await chrome.tabs.remove(id);
+    if (stashRef) { result.stashed++; last.stashedTabs.push(stashRef); }
+    else { result.closed++; last.closedTabs.push(saved); }
+    await saveLast();
   }
   for (const [i, group] of input.plan.groups.entries()) {
     const candidates: number[] = [];
@@ -94,7 +90,9 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
         warn(error instanceof TabTidyError && (error.reason === "stash_full" || error.reason === "stash_group_full") ? error.reason : "storage_failed");
         for (const id of tabs.keys()) skip(id, "failed"); tabs.clear();
       }
-      for (const [id, saved] of tabs) { try { await remove(id, saved, "stashed"); } catch { skip(id, "failed"); } }
+      for (const [tabIndex, [id, saved]] of [...tabs].entries()) {
+        try { await remove(id, saved, { stashId: archive.id, tabIndex }); } catch { skip(id, "failed"); }
+      }
     }
     done += group.tabIds.length; progress({ phase: "stash", done, total });
   }
@@ -107,17 +105,20 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
           await store.saveClosed([...(await store.closed()), { id: crypto.randomUUID(), closedAt: Date.now(), url: saved.url, title: saved.title,
             ...(saved.favIconUrl ? { favIconUrl: saved.favIconUrl } : {}), reason: item.reason }]);
         } catch { throw new TabTidyError("storage_failed", "最近关闭记录没有写成功"); }
-        await remove(item.tabId, saved, "closed");
+        await remove(item.tabId, saved);
       } catch (error) { if (error instanceof TabTidyError && error.reason === "storage_failed") warn("storage_failed"); skip(item.tabId, "failed"); }
     }
     done++; progress({ phase: "close", done, total });
   }
   await saveLast(); progress({ phase: "done", done: total, total }); return result;
 }
-/** 撤销只重新打开真正关掉的页，原分组不回滚。成功后才移除撤销记录。 */
+/** 关掉的按历史恢复；收起的只恢复库中未被打开或删除消费的项，原分组不回滚。 */
 export async function undoTabApply(store: TabTidyStore, session: StorageAreaLike) {
-  const last = await loadTabLastApply(session); if (!last) return { opened: 0 };
-  const opened = await openStoredTabs(last.tabs);
-  const stash = await store.stash(); await store.saveStash(stash.filter(g => !last.stashIds.includes(g.id)));
+  const stash = await store.stash(); const last = await loadTabLastApply(session, stash); if (!last) return { opened: 0 };
+  const restoring = new Map(last.stashIds.map(id => [id, new Set(last.stashedTabs.filter(ref => ref.stashId === id).map(ref => ref.tabIndex))]));
+  const tabs = last.stashIds.flatMap(id => stash.find(g => g.id === id)?.tabs.filter((_, index) => restoring.get(id)!.has(index)) ?? []);
+  const opened = await openStoredTabs([...tabs, ...last.closedTabs]);
+  // keep 副本和未真正关闭的归档项仍留在列表，只移除这次实际恢复的项。
+  await store.saveStash(stash.map(group => ({ ...group, tabs: group.tabs.filter((_, index) => !restoring.get(group.id)?.has(index)) })).filter(group => group.tabs.length));
   await setStorageItems(session, { [TAB_LAST_APPLY_KEY]: null }); return opened;
 }

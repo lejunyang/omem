@@ -1,5 +1,16 @@
 # 验证记录
 
+## 2026-12-05 T19 撤销只恢复剩余记录
+
+- **行为**：关闭页保存独立记录，收起页只记真正关闭成功的组内位置。整组、单页打开和删除都消费对应资格；keep 保留列表副本也消费，改名保留。撤销只恢复尚在列表且仍有资格的项，同址条目各自计数。
+- **相关单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts src/background/tab-tidy-history.test.ts src/background/tab-tidy-service.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T19/撤销消费单元.json"`：3 文件、66 项通过，0 失败、0 跳过。覆盖整组、单页、keep、删除、混合动作、位置移动、改名、旧形状、归档后关闭失败，以及删除和打开后的列表写失败。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check > "$OMEM_ARTIFACTS/T19/扩展检查.log" 2>&1`：类型、102 文件 / 811 项单元、构建通过，0 失败、0 跳过。
+- **根类型**：`npm run typecheck`：通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T19/根目录指定回归.json"`：6 文件、77 项通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T19/标签页端到端.json" > "$OMEM_ARTIFACTS/T19/标签页端到端.log" 2>&1`：1 文件、14 项通过，0 失败、0 跳过，91.32 秒。单独运行；默认整组打开后再撤销，标签页编号保持原值；keep 整组打开后撤销打开数为零，列表仍保留三页副本，原分组名和颜色恢复。
+- **存储与界面**：仅修改 session 的 lastApply 私有形状，新增 closedTabs 与 stashedTabs 引用，原 tabs 混合记录在读取时归一化，不写回。消息、原因码、共用契约和发布权限沿用原值；界面继续用 stash:open/remove 与 undo。完整表在 design.md。
+- **验证范围**：整套 e2e、根全量测试、日常 Chrome 界面和 Windows 真机未跑，按修改项验证相关文件。T16 恢复途中关页的行为保持原状态。旧 session 记录没有升级前 keep 打开的消费历史，无法补认该历史。
+
 ## 2026-12-05 T18 恢复时保护当前页
 
 - **当前页保护**：等待的每次读取和调用休眠前都检查 active；用户点开新页后保持加载。休眠调用被 Chrome 拒绝时沿用原 id，继续打开后续页及恢复分组；成功时使用返回 id。
