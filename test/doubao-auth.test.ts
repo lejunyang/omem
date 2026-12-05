@@ -112,11 +112,16 @@ it("model probe uses the member grant", async () => {
   expect(await probeProfile(cloud, app, "user-a")).toMatchObject({ models: ["ep-a"], modelNames: { "ep-a": "模型 A" } });
 });
 
-it("a member's named cloud task uses their grant under strict local isolation", async () => {
+it.each([false, true])("a member uses their cloud grant under strict local isolation (role group=%s)", async grouped => {
   const app = setup(); createUser(app, { id: "user-a", name: "用户 A" }); connect(app, "user-a");
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [cloud, local]; app.config.agents.default = cloud.id;
   app.config.agents.accountIsolation = "require";
+  if (grouped) {
+    app.config.agents.default = local.id;
+    app.config.agents.groups.push({ id: "member-cloud", name: "成员云端", items: [{ profile: cloud.id }] });
+    app.config.agents.roleGroups.assistant = "member-cloud";
+  }
   const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fake", stopReason: "end_turn" });
   const r = createRun(app, { kind: "ask", title: "成员任务", userId: "user-a" });
   const result = await runRole(app, { role: "assistant", requiredTools: [], spaceId: "personal-user-a", task: "任务", runId: r.id });
