@@ -2,7 +2,7 @@ import { createCodeRound } from "./supervisor-code.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../core/app.ts";
 import { findingEvent } from "../plugins/event-store.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
+import { all, one, run, withinTx, tx } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
 import { isBranchReview, othersReviewOf, worktreesOf } from "./code.ts";
@@ -465,8 +465,7 @@ export function codeHere(app: App, runId: string, userId: string): Run {
 /** Web/CLI work has no conversation to report to, but still owns reusable worktrees. `extraInput`: a round of Git work (code-sync.ts). */
 // `allowRunning`: the round that queues its own successor (a task-driven delegation, code-loop.ts) is still running.
 export function queueStandaloneFix(app: App, rootId: string, expectedLastId: string, task: string, userId: string, extraInput: Record<string, unknown> = {}, opts: { allowRunning?: string } = {}): Run {
-  app.db.exec("BEGIN IMMEDIATE");
-  try {
+  const { next, rounds } = tx(app.db, () => {
     const rounds = workRuns(app, rootId).map(id => getRun(app, id));
     const last = rounds.at(-1)!;
     if (last.id !== expectedLastId || rounds.some(r => r.id !== opts.allowRunning && ["queued", "running"].includes(r.status)))
@@ -501,9 +500,9 @@ export function queueStandaloneFix(app: App, rootId: string, expectedLastId: str
       parentId: last.parentId,
     });
     if (notes.length) markNotesDelivered(app, last.id, notes);
-    app.db.exec("COMMIT");
-    // The work moved on: what the earlier rounds asked the owner (plan, result, a stop) is answered.
-    for (const r of rounds) cancelHostAsks(app, r.id, ROUND_ASKS);
-    return next;
-  } catch (e) { if (app.db.isTransaction) app.db.exec("ROLLBACK"); throw e; }
+    return { next, rounds };
+  });
+  // The work moved on: what the earlier rounds asked the owner (plan, result, a stop) is answered.
+  for (const r of rounds) cancelHostAsks(app, r.id, ROUND_ASKS);
+  return next;
 }
