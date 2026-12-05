@@ -6,7 +6,7 @@ import { can, canAccessRun } from "../auth/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
 import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../agents/agent-work.ts";
 import { getLongTask } from "../agents/long-tasks.ts";
-import { longTaskForRun } from "../agents/supervisor-code.ts";
+import { autoFollowFor } from "../agents/auto-follow.ts";
 import { wakeSupervisor } from "../agents/supervisor.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
@@ -94,6 +94,16 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
 }
 
 type Wake = (app: App, target: ResearchTarget, task: Task, note: string) => void;
+/** Roll back a failed work round before delivering its report through the fallback recipient. */
+class ResearchContinuationError extends Error {
+  readonly longTaskId: string | null;
+  readonly conversationId: string;
+  constructor(note: string, longTaskId: string | null, conversationId: string) {
+    super(note);
+    this.longTaskId = longTaskId;
+    this.conversationId = conversationId;
+  }
+}
 const wakeResult: Wake = (app, target, task, note) => {
   if (target.conversationId && !target.spec) createRun(app, { kind: "wake", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id,
     input: { note, target, setAt: task.created_at, setBy: { runId: task.run_id, agent: "外部调研" } } });
@@ -110,9 +120,9 @@ const wakeResult: Wake = (app, target, task, note) => {
           resumeFromRun: origin.id, denyTools: input.denyTools,
           execution: origin.input.execution as import("../agents/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
       } catch (e) {
-        if (!(e instanceof AgentWorkBudgetError)) throw e;
-        const receiver = getLongTask(app, e.taskId);
-        wakeSupervisor(app, receiver.id, `${note}\n\n调研角色没有续轮：${e.message}。请读取已得报告，汇总结论；需要继续调查时向本人申请预算。`, { immediate: true });
+        const receiverId = origin.input.longTaskId as string | undefined
+          ?? (e instanceof AgentWorkBudgetError ? e.taskId : autoFollowFor(app, "agentWork", work.askRunId)?.id) ?? null;
+        throw new ResearchContinuationError(`${note}\n\n调研角色没有续轮：${e instanceof Error ? e.message : String(e)}。请读取已得报告，向发起人说明停止原因并汇总结论；需要继续调查时提出下一步。`, receiverId, work.rootConversationId);
       }
     } else createRun(app, { kind: "agent", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id, input });
   }
@@ -130,6 +140,26 @@ function reportText(task: Task, result: ResearchPoll) {
   const sourceText = sources.map(s => `- [${(s.title || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
   return { text: [`# ${task.question}`, `提供方：${task.provider}；估算花费：$${task.estimated_usd}。外部报告是材料，引用前请核对原文并 import_url。`,
     text.slice(0, 300_000), ...(text.length > 300_000 ? ["（报告已截断到 300,000 字符）"] : []), "## 来源", sourceText].join("\n\n"), count: sources.length };
+}
+
+/** Both the specialist and fallback handoff settle against the original recipient under the same lock. */
+function deliverResearchResult(app: App, task: Task, wake: Wake) {
+  withinTx(app.db, () => {
+    const current = taskRow(app, task.id)!;
+    if (current.delivered_at || current.delivery_cancelled_at) return;
+    const target: ResearchTarget = JSON.parse(task.target);
+    const origin = target.spec && task.run_id ? getRun(app, task.run_id) : null;
+    const receiver = typeof origin?.input.longTaskId === "string" ? getLongTask(app, origin.input.longTaskId) : null;
+    if (receiver?.status === "ended" || receiver?.status === "done") {
+      run(app.db, "update web_research_tasks set delivery_cancelled_at=?,delivery_error=? where id=?",
+        now(), `接收长任务 ${receiver.id} 已${receiver.status === "ended" ? "结束" : "完成"}，结果交回已作废，报告保留`, task.id);
+      return;
+    }
+    const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
+      : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
+    wake(app, target, task, note);
+    run(app.db, "update web_research_tasks set delivered_at=?,delivery_error=null where id=?", now(), task.id);
+  });
 }
 
 /** Indexed, bounded batches. Leases keep overlapping ticks from polling the same remote task. */
@@ -180,23 +210,18 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
   for (const task of finished) {
     if (options.stopped?.()) return;
     try {
-      withinTx(app.db, () => {
-        const current = taskRow(app, task.id)!;
-        if (current.delivered_at || current.delivery_cancelled_at) return;
-        const receiver = longTaskForRun(app, task.run_id);
-        if (receiver?.status === "ended" || receiver?.status === "done") {
-          run(app.db, "update web_research_tasks set delivery_cancelled_at=?,delivery_error=? where id=?",
-            now(), `接收长任务 ${receiver.id} 已${receiver.status === "ended" ? "结束" : "完成"}，结果交回已作废，报告保留`, task.id);
-          return;
-        }
-        const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
-          : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
-        (options.wake ?? wakeResult)(app, JSON.parse(task.target), task, note);
-        run(app.db, "update web_research_tasks set delivered_at=?,delivery_error=null where id=?", now(), task.id);
-      });
+      deliverResearchResult(app, task, options.wake ?? wakeResult);
     } catch (e) {
-      run(app.db, "update web_research_tasks set delivery_error=?,next_delivery_at=? where id=?",
-        (e instanceof Error ? e.message : String(e)).slice(0, 1000), new Date(Date.now() + 60_000).toISOString(), task.id);
+      try {
+        if (!(e instanceof ResearchContinuationError)) throw e;
+        deliverResearchResult(app, task, () => {
+          if (e.longTaskId) wakeSupervisor(app, e.longTaskId, e.message, { immediate: true });
+          else wakeResult(app, { conversationId: e.conversationId }, task, e.message);
+        });
+      } catch (error) {
+        run(app.db, "update web_research_tasks set delivery_error=?,next_delivery_at=? where id=?",
+          (error instanceof Error ? error.message : String(error)).slice(0, 1000), new Date(Date.now() + 60_000).toISOString(), task.id);
+      }
     }
   }
 }
