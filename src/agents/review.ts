@@ -6,6 +6,7 @@ import { excluded } from "./capacity.ts";
 import { allProfiles, defaultReviewTiers, excludedReviewModelsSchema } from "../core/config.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
+import { anchorHolder, dropReviewAnchors, findingHolder } from "../sources/cite-anchors.ts";
 import { leafMatches } from "../rules/conditions.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
 import { findAgentSpec } from "./specs.ts";
@@ -460,6 +461,7 @@ export function independenceWarnings(app: App, codeRunId: string, round: number)
 export function recordReview(app: App, r: { codeRunId: string; round: number; check: string; tier?: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
   const id = newId("rv");
   tx(app.db, () => {
+    dropReviewAnchors(app, r.codeRunId, r.round, r.check);
     run(app.db, "delete from reviews where code_run_id = ? and round = ? and check_name = ?", r.codeRunId, r.round, r.check);
     const relation = r.ai && !r.ai.profile?.startsWith("peer:") ? independence(coderAI(app, r.codeRunId), r.ai) : null;
     run(app.db, "insert into reviews(id, code_run_id, round, check_name, tier, profile_id, model, effort, verdict, summary, change_points, created_at, independence) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -471,8 +473,9 @@ export function recordReview(app: App, r: { codeRunId: string; round: number; ch
     for (const f of r.findings) {
       const namedRepo = repoSpaces.find(space => f.file?.startsWith(space + "/"));
       bumpLessonRefs(app, namedRepo ? [namedRepo] : repoSpaces, [f.detail, ...f.evidence].join("\n"));
-      run(app.db, "insert into review_findings(review_id, severity, file_path, line, title, detail, suggestion, evidence, confidence, design_decision, reviewed_head, start_line, diff_side) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      const added = run(app.db, "insert into review_findings(review_id, severity, file_path, line, title, detail, suggestion, evidence, confidence, design_decision, reviewed_head, start_line, diff_side) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         id, f.severity, f.file ?? null, f.line ?? null, f.title, f.detail, f.suggestion, JSON.stringify(f.evidence), f.confidence, f.decision ?? null, heads[namedRepo ?? (repoSpaces.length === 1 ? repoSpaces[0] : "")] ?? null, f.startLine ?? null, f.side ?? null);
+      anchorHolder(app, findingHolder(app, Number(added.lastInsertRowid)));
     }
   });
   return id;

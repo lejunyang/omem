@@ -3174,6 +3174,18 @@ export const migrations: readonly string[] = [
    alter table session_cleanup add column reply_run_id text;
    create index session_cleanup_session on session_cleanup(session_id);
    create index audit_events_action_target on audit_events(action,target,id);`,
+  // Citation anchors (sources/cite-anchors.ts): each `src:<id>#La-Lb` a material cites, the passage
+  // it pointed at and where that passage is now. `space_id`: the space the citation answers to (an
+  // index's copies: their repository), kept for reading it after the source is gone.
+  `create table cite_anchors (
+    holder text not null, source_id text not null, line_start integer not null, line_end integer not null,
+    space_id text, quote text not null default '', quote_hash text not null default '',
+    version text, snapshot text, truncated integer not null default 0,
+    cur_start integer, cur_end integer, state text not null default 'same' check(state in ('same','moved','changed','gone')),
+    checked_at text not null, created_at text not null,
+    primary key (holder, source_id, line_start, line_end)
+  );
+  create index cite_anchors_source on cite_anchors(source_id);`,
 ];
 
 export type Db = DatabaseSync;

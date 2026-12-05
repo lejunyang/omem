@@ -538,6 +538,8 @@
 
 20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。
 
+21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
+
 自动验证见 `test/command-executor.test.ts`、`test/own-sandbox.test.ts`、`test/own-sandbox-linux.test.ts`、`test/own-run.test.ts`、`test/workspace-mounts.test.ts`、`test/doubao-cli.test.ts`、`test/full-access.test.ts` 和 `test/agent-accounts.test.ts`。
 
 ## 只读命令没权限、没登录时借用（2026-12-03）
@@ -4989,3 +4991,16 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
 
 真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。
+
+## 引用锚：原件变了以后引用怎么跟（第 1 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 前面插行 | 记忆引用的代码段前面加了几行：锚为 `moved`、记下现在的行号；存下的记忆正文不变，`read_source mem:` 和 `recall` 输出的是现在的行号；`GET /api/sources/:id?holder=mem:…` 的 `cite` 给出原行号和现在的行号 | test/cite-anchors.test.ts |
+| 段落改了 | 评审意见引用的段落被改：锚为 `changed`，读材料时引用后标“原件已改”并提示用 `as_cited` 读；`read_source as_cited` 返回引用时的原文；改回去后恢复 `same`；删原件后为 `gone` | test/cite-anchors.test.ts |
+| 交办索引删掉 | 评审意见引用交办工作区副本，删工作区索引后副本被清掉：锚为 `gone`，`as_cited` 和接口仍能给出存下的原文（记在仓库空间名下） | test/cite-anchors.test.ts |
+| git 模式 | `citations.codeSnapshot = "git"`：基线文件核对一致时只记 `git:<提交>:<路径>`、不存原文，仓库里有 `refs/omem/cited/<提交>`，原件删了也能从 Git 读回；文本和提交对不上（没提交的改动）时退回存原文 | test/cite-anchors.test.ts |
+| 上限 | 记录类引用的原文超过 8 KB 只存开头 8 KB，标截断 | test/cite-anchors.test.ts |
+| 页面重存 | 页面再保存时没变的引用保留原来的段落和状态，新加的引用另建，删掉的引用连锚一起删 | test/cite-anchors.test.ts |
+| 不建锚的 | 聊天类原件、不带行号的整篇引用不建锚 | test/cite-anchors.test.ts |
+| 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/cite-anchors.test.ts |
