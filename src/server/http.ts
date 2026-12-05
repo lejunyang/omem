@@ -232,7 +232,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
       ((req.method === "GET" && route === "/api/tools") || (req.method === "POST" && route === "/api/tools/:name"))))
       throw new HttpError(403, "云端凭据只能用于 GET /api/tools（看工具和参数）和 POST /api/tools/<工具名>（正文是 JSON 参数），请求头 Authorization: Bearer <凭据>");
-    if (req.routeOptions.url === "/api/cloud-tools/challenge/:nonce") return;
+    if (req.routeOptions.url === "/api/cloud-tools/challenge/:nonce" || req.routeOptions.url === "/api/auth/whoami") return;
     // Tool routes check their own (per-run) token.
     // So does the code change notification (its hook token, sources/code-index-http.ts).
     if (req.routeOptions.url === "/api/credentials/outcome" || req.routeOptions.url === "/api/remote/agent-browser") return; // Authenticated by gateCaller.
@@ -264,6 +264,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   const who = (req: FastifyRequest) => (req as FastifyRequest & { userId?: string }).userId ?? OWNER;
   const authOf = (req: FastifyRequest) => (req as FastifyRequest & { auth?: RequestAuth }).auth ?? null;
   registerAuthRoutes(server, app, who, authOf);
+  server.post("/api/auth/whoami", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    const body = z.object({ probe: z.string().uuid().optional() }).parse(req.body ?? {});
+    return (await import("../auth/cloud-identity.ts")).cloudWhoami(app, bearerToken(req), body.probe);
+  });
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
   registerWorkHoursRoutes(server, app);
@@ -304,18 +309,30 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     return probeReceipt(app, (req.params as { nonce: string }).nonce, req.method, req.headers.authorization, args);
   } });
-  server.get("/api/cloud-tools", async () => {
+  server.get("/api/cloud-tools", async req => {
     const url = cloudAddress(app);
     let addressError = url ? null : cloudAddressHint(app);
     if (url) await checkCloudAddress(app, url).catch(e => { addressError = e.message; });
     return { ...app.config.agents.cloudTools, ...cloudUsage(app), url, addressError,
-      profiles: cloudBackendStatus(app) };
+      profiles: cloudBackendStatus(app, (req.query as { userId?: string }).userId ?? who(req)) };
   });
   server.post("/api/cloud-tools/revoke", async () => ({ revoked: revokeCloud(app) }));
-  server.post("/api/cloud-tools/probe", async req => probeCloud(app, (req.body as { backend: string }).backend));
+  server.post("/api/cloud-tools/probe", async req => {
+    const body = z.object({ backend: z.string(), userId: z.string().optional() }).parse(req.body);
+    return probeCloud(app, body.backend, undefined, body.userId ?? who(req));
+  });
   server.post("/api/cloud-tools/probe/confirm", async req => {
-    const { backend, id } = req.body as { backend: string; id: string };
-    return confirmProbe(app, backend, id);
+    const { backend, id, userId } = z.object({ backend: z.string(), id: z.string(), userId: z.string().optional() }).parse(req.body);
+    return confirmProbe(app, backend, id, userId ?? who(req), who(req));
+  });
+  server.get("/api/me/cloud-tools", async req => ({ profiles: cloudBackendStatus(app, who(req)) }));
+  server.post("/api/me/cloud-tools/probe", async req => {
+    const body = z.object({ backend: z.string() }).strict().parse(req.body);
+    return probeCloud(app, body.backend, undefined, who(req));
+  });
+  server.post("/api/me/cloud-tools/probe/confirm", async req => {
+    const body = z.object({ backend: z.string(), id: z.string() }).strict().parse(req.body);
+    return confirmProbe(app, body.backend, body.id, who(req));
   });
   // ---------------------------------------------------------------- tools/MCP
   // A run's token, or a stand-in for another device's tools (its agent runs here, core/peer-acp.ts).
@@ -365,18 +382,23 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       if (ms > 60_000) console.warn(`[omem] 工具 ${label} 用了 ${Math.round(ms / 1000)} 秒${runId ? `（运行 ${runId}）` : ""}`);
     }
   };
+  const cloudCaller = async (req: FastifyRequest) => {
+    const token = req.headers["x-omem-run-ticket"] ? bearerToken(req) : String(req.headers["x-omem-identity"] ?? bearerToken(req));
+    try { return await (await import("../auth/cloud-identity.ts")).authenticateCloudIdentity(app, token); }
+    catch { return undefined; } // The grant's binding check records a failure against this turn.
+  };
   server.get("/api/tools", async (req, reply) => {
-    if (req.headers.authorization?.startsWith("Bearer oct_")) {
+    if (req.headers["x-omem-run-ticket"] || req.headers.authorization?.startsWith("Bearer oct_")) {
       reply.header("cache-control", "no-store");
-      return cloudRequest(app, bearer(req), "header");
+      return cloudRequest(app, String(req.headers["x-omem-run-ticket"] ?? bearer(req)), "header", undefined, undefined, await cloudCaller(req));
     }
     return { tools: await (await toolBackend(req)).list() };
   });
   server.post("/api/tools/:name", async (req, reply) => {
     const { name } = req.params as { name: string };
-    if (req.headers.authorization?.startsWith("Bearer oct_")) {
+    if (req.headers["x-omem-run-ticket"] || req.headers.authorization?.startsWith("Bearer oct_")) {
       reply.header("cache-control", "no-store");
-      return cloudRequest(app, bearer(req), "header", name, req.body);
+      return cloudRequest(app, String(req.headers["x-omem-run-ticket"] ?? bearer(req)), "header", name, req.body, await cloudCaller(req));
     }
     return (await toolBackend(req)).call(name, req.body);
   });
@@ -386,7 +408,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     let args: unknown;
     try { args = JSON.parse((req.query as { args?: string }).args ?? "{}"); }
     catch { throw new HttpError(400, "args 需要 JSON 参数对象"); }
-    return cloudRequest(app, key, "url", name, args);
+    return cloudRequest(app, key, "url", name, args, await cloudCaller(req));
   };
   server.get("/api/tools/turn/:key", signedTool);
   server.get("/api/tools/turn/:key/:name", signedTool);
@@ -4471,8 +4493,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/ai/model-names", async () => ({
     names: Object.assign({}, ...Object.values(readModelCache(app.home)).map((e) => e.endpoints ?? {})) as Record<string, string>,
   }));
-  server.get("/api/ai/policy", async () => ({
-    classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app),
+  server.get("/api/ai/policy", async req => ({
+    classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app, who(req)),
   }));
   // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
@@ -4484,7 +4506,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const owner = who(req) === OWNER;
     return {
       builtin: builtinCommands(),
-      backends: policyBackends(app).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
+      backends: policyBackends(app, who(req)).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
       groups: app.config.agents.groups.map(g => ({ id: g.id, name: g.name, size: g.items.length })),
       shortcuts: app.config.commands.shortcuts,
       match: app.config.commands.match,

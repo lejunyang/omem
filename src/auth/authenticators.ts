@@ -45,8 +45,9 @@ export function registerAuthenticator(a: Authenticator) {
 }
 export const authenticators = () => [...registry.values()];
 
-type Result = { userId: string; provider: string } | null;
-const cache = new Map<string, { result: Result; until: number }>();
+export type BearerIdentity = { userId: string; provider: string; expiresAt: number | null };
+type Result = BearerIdentity | null;
+const cache = new Map<string, { app: App; result: Result; until: number }>();
 const MAX = 2000;
 const OK_MS = 10 * 60_000;
 const BAD_MS = 60_000;
@@ -54,10 +55,10 @@ const BAD_MS = 60_000;
 const foreign = (token: string) => !!token && !token.startsWith("om_") && !token.startsWith("ot_") && !token.startsWith("os_");
 
 /** What an earlier check found for this credential (src/auth/http.ts resolveAuth): the account and the authenticator. */
-export function knownBearer(token: string): Result {
+export function knownBearer(token: string, app: App): Result {
   if (!foreign(token)) return null;
   const hit = cache.get(sha256(token));
-  if (!hit) return null;
+  if (!hit || hit.app !== app) return null;
   if (hit.until <= Date.now()) {
     cache.delete(sha256(token));
     return null;
@@ -74,7 +75,7 @@ export async function checkBearer(app: App, token: string): Promise<void> {
   if (!foreign(token) || !registry.size) return;
   const key = sha256(token);
   const hit = cache.get(key);
-  if (hit && hit.until > Date.now()) return;
+  if (hit && hit.app === app && hit.until > Date.now()) return;
   const a = [...registry.values()].find((x) => {
     try {
       return x.claims(token);
@@ -91,9 +92,9 @@ export async function checkBearer(app: App, token: string): Promise<void> {
   }
   const remember = (result: Result, ms: number) => {
     if (cache.size >= MAX) cache.delete(cache.keys().next().value!);
-    cache.set(key, { result, until: Date.now() + ms });
+    cache.set(key, { app, result, until: Date.now() + ms });
   };
-  if (!who?.externalId) return remember(null, BAD_MS);
+  if (!who?.externalId || who.expiresAt !== undefined && who.expiresAt <= Date.now()) return remember(null, BAD_MS);
   const identity: ProviderIdentity = {
     externalId: String(who.externalId),
     name: who.name || String(who.externalId),
@@ -105,7 +106,7 @@ export async function checkBearer(app: App, token: string): Promise<void> {
   const u = findUser(app, userId);
   if (u?.disabledAt) throw new HttpError(403, "这个 omem 账号已停用");
   const ms = Math.max(0, Math.min(OK_MS, (who.expiresAt ?? Date.now() + OK_MS) - Date.now()));
-  if (ms > 0) remember({ userId, provider: a.id }, ms);
+  if (ms > 0) remember({ userId, provider: a.id, expiresAt: who.expiresAt ?? null }, ms);
 }
 
 /** Tests: start from nothing remembered. */

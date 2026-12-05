@@ -57,6 +57,7 @@ function publicIngress(upstream: string) {
     if (!allow.some(rule => rule.test(`${req.method}:${path}:${authorization}`))) return null;
     const headers: OutgoingHttpHeaders = {};
     if (authorization) headers.authorization = authorization;
+    for (const name of ["x-omem-identity", "x-omem-run-ticket"]) if (req.headers[name]) headers[name] = req.headers[name];
     if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
     return headers;
   });
@@ -152,6 +153,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     } else {
       expect(req.system).toContain("## 云端工具");
       expect(req.system).not.toContain("oct_");
+      // The fake model uses only the connection supplied by the host.
       const conn = req.cloudChannel ?? JSON.parse(req.prompt.split("\n").at(-1)!);
       bearer = JSON.stringify(conn).match(/oct_[\w-]+/)![0];
       expect(req.prompt.includes(bearer)).toBe(credentialIn === "message");
@@ -186,7 +188,8 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
       const invalid = await server.inject({ method, url: "/api/" + path, headers: { authorization: "Bearer invalid" } });
       expect([401, 403]).toContain(invalid.statusCode);
     }
-    expect((await fetch(ingress.base + "/api/tools", { headers: owner })).status).toBe(403);
+    // Identity without a run ticket uses the external client's own tool permissions.
+    expect((await fetch(ingress.base + "/api/tools", { headers: owner })).status).toBe(200);
     expect((await update({}, cfg)).statusCode).toBe(403);
     expect((await update(admin, cfg)).statusCode).toBe(403);
     expect((await update(owner, { ...cfg, tools: ["write_page"] })).statusCode).toBe(400);
@@ -199,11 +202,13 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
       expect(all(app.db, "select 1 from kv where key glob 'cli-probe:*'")).toHaveLength(0);
     }
     const probe = await server.inject({ method: "POST", url: "/api/cloud-tools/probe", headers: owner, payload: { backend: "doubao" } });
-    expect(probe.json()).toMatchObject({ mode, confirmed: false });
+    expect(probe.json()).toMatchObject({ mode, level: 1, identity: null, confirmed: false });
     expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "probe-session", ownerToken);
     const confirmed = await server.inject({ method: "POST", url: "/api/cloud-tools/probe/confirm", headers: owner, payload: { backend: "doubao", id: probe.json().id } });
     expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json().confirmation).toBe("确认后允许该后端调用配置内的云端工具");
     const prep = prepareRun(app, { actor: { role: "assistant" }, runId: id, spaceId: "personal", profileId: "doubao" });
+    expect(prep.system).toContain("## 云端工具");
     try {
       mcpToken = prep.token;
       await runBackend(app, prep.profile, { ...prep, runId: id, prompt: "核对材料" }, e => addRunEvent(app, id, e.type, e));

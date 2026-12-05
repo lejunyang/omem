@@ -109,7 +109,57 @@ create table shares (
 
 云端就跑在同一个内网里时（实测豆包 OpenAPI 的云端沙箱能访问公司内网 IP），本人可以打开“允许内网地址”（`agents.cloudTools.privateAddress`），`webUrl` 用内网的 http 地址，例如 `http://10.0.0.5:4317`。凭据会以明文在内网里传；探测照样要通过、要本人确认。
 
-可选的工具除了读材料的 `search`、`read_source`、`read_page`、`read_item`，还有 `stage_report` 和研究交结果用的 `read_ledger`、`propose_directions`、`trial_report`、`record_finding`、`close_direction`。签发时只选配置和本轮权限都有的工具，写入照样校验事项和空间权限。试验、编码和评审的调度仍仅用本机后端。按运行的 Git 端点已独立实现，供后续云端编码集成使用。
+L1 可选 `search`、`read_source`、`read_page`、`read_item`，以及研究和流程交结果的工具。签发时与本轮角色工具取交集。L2 直接授予本轮角色工具，成员和空间权限照常检查。试验、编码和评审的调度仍用本机后端，Git 交换端点供第 3 期接入。
+
+### 豆包按人探测和运行票
+
+探测按后端档案、用户分别保存，宿主收到回调才判定。固定脚本检查 git、Node、当前版本的轻量 CLI，另检查插件声明的命令名。每个 `cloudIdentity` 来源跑一次 `omem whoami --probe <一次性ID>`，记录 authenticator、用户与凭据到期时间，再和豆包令牌的实际主人核对。
+
+| 级别 | 条件 | 工具和默认任务类别 |
+| --- | --- | --- |
+| L0 | 授权可用，尚无已确认的工具探测 | 提示中的材料；chat、writing、lint、routine |
+| L1 | 宿主收到有效工具回调并经确认 | 原 HTTP 协议、配置与角色共有的工具；类别同 L0 |
+| L2 | 环境完整，插件身份与令牌主人一致并经确认 | cloud-cli 调全部角色工具；默认再加 watch、agents |
+
+本人设了 `allowClasses` 就用所设的类别。编码和评审仍需 L3。`cloudCommands` 是后端档案上的开关，默认关闭；开启后已探测到的命令只用于只读巡检、分诊、取数的候选。命令写操作仍由本机审批。调用方可用 `protectedCommandWrite` 明确标记这类运行，写文件的档案仍需要本机工作区。
+
+L2 每轮提示带这条命令，票按轮次作废：
+
+```sh
+OMEM_URL=<webUrl> OMEM_RUN_TICKET=<票> OMEM_AUTH_CMD='<插件凭据命令>' npx -y @omem-ai/cli@<宿主版本> tool <工具> '<JSON参数>'
+```
+
+L2 的 CLI 分开发送身份和运行票：Authorization 是独立身份，`X-Omem-Run-Ticket` 是票。宿主要求两者认成同一用户，并使用已确认的身份来源。只有票拒绝；只有身份按外部客户端的 `peer-agent` 权限调用。
+
+L1 保留原 HTTP 协议，只凭运行票调用配置与角色共有的工具：带头协议用 Authorization 发票，无头协议用一次性 URL。L1 不要求独立身份，确认说明为“确认后允许该后端调用配置内的云端工具”。各级的票都在回复和运行事件里打码。
+
+连续三轮身份或运行绑定失败自动降一级，同一轮重试只计一次。成功运行清零计数。有效身份请求更新到期时间；到期后仍拿不到新身份就降级。每周重探；会话失败或没有拿到所需回调时保留原授权，通知“这次重探没跑成”，下一小时重试。得到的结果变化时先待确认，升级、降级都由本人或该成员确认后切换。结果未变时沿用已确认记录的 id 和失败计数，正在运行的票继续有效。重探期间授权记录发生变化时保留当前记录，本次结果不覆盖它。地址、授权应用、插件或身份来源变化后重新探测。升级到这版时，旧的单后端探测记录也要重新探测。
+
+| 接口 | 权限和请求 | 返回 |
+| --- | --- | --- |
+| POST /api/auth/whoami | authenticator 凭据；正文 `{probe?}` | authenticator、userId、name、expiresAt、probe；同时记审计 |
+| GET /api/cloud-tools | 本人；可带 userId 查询某人 | 地址、配置、用量和 profiles |
+| POST /api/cloud-tools/probe | 本人；`{backend,userId?}` | 最近探测 Probe |
+| POST /api/cloud-tools/probe/confirm | 本人；`{backend,id,userId?}` | 已确认 Probe 和 confirmation 说明 |
+| GET /api/me/cloud-tools | 已登录成员，只看自己 | profiles |
+| POST /api/me/cloud-tools/probe | 已登录成员；`{backend}` | 自己的最近探测 Probe |
+| POST /api/me/cloud-tools/probe/confirm | 已登录成员；`{backend,id}` | 自己的已确认 Probe 和说明 |
+
+`profiles` 每项含 `backend`、`userId`、生效的 `level`、`reason`、最近 `probe` 和已确认 `active`。Probe 的字段如下：
+
+| 内容 | 字段 |
+| --- | --- |
+| 基本信息和确认 | id、userId、at、url、mode、level、confirmed、confirmation |
+| 身份 | identitySources、identityResults、选用的 identity；记录 source、authenticator、userId、expiresAt、reason |
+| 环境 | environment.git、node、cli 的输出，commands 的命令路径或 null |
+| 失败与降级 | failures、failureReason、lastFailureRun |
+| 探测配置核对 | fingerprint；界面无需显示 |
+
+Agent 页应同时显示生效级别和待确认的探测结果，展示日期、身份来源、有效期、环境与原因。确认按钮提交最近 Probe 的 id。升到 L2 时，提交前必须展示 confirmation 的原话：
+
+> 豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制
+
+`GET /api/runs/:id` 的 `output.cloudExecution` 含 `backend: "doubao"`、`commandsApproved: false` 和 `notice`，运行页据此显示“在豆包云端执行，命令未经 omem 审批”。本期提供字段，网页展示另行接入。
 
 沙箱内的文件用工具交正文。`trial_report`、`stage_report` 和 `record_finding` 的 `evidence_text` 最多 4000 字符，保存为本轮的文本产物。无头 GET 还受请求地址长度限制，长输出请摘录关键部分。
 
@@ -119,8 +169,9 @@ create table shares (
 map "$request_method:$uri:$http_authorization" $cloud_tools_allowed {
     default 0;
     "~^(GET|POST):/api/cloud-tools/challenge/[a-f0-9-]+:(Bearer probe-[a-f0-9-]+)?$" 1;
-    "~^GET:/api/tools:Bearer oct_[A-Za-z0-9_-]+$" 1;
-    "~^POST:/api/tools/[a-z_]+:Bearer oct_[A-Za-z0-9_-]+$" 1;
+    "~^POST:/api/auth/whoami:Bearer .+$" 1;
+    "~^GET:/api/tools:Bearer .+$" 1;
+    "~^POST:/api/tools/[a-z][a-z0-9_]*:Bearer .+$" 1;
     "~^GET:/api/tools/turn/oct_[A-Za-z0-9_-]+(/[a-z_]+)?:$" 1;
     "~^GET:/api/runs/[A-Za-z0-9_-]+/git/info/refs:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)?$" 1;
     "~^POST:/api/runs/[A-Za-z0-9_-]+/git/git-(upload|receive)-pack:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)$" 1;
@@ -132,6 +183,8 @@ location / {
     if ($cloud_tools_allowed = 0) { return 403; }
     proxy_pass_request_headers off;
     proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Omem-Run-Ticket $http_x_omem_run_ticket;
+    proxy_set_header X-Omem-Identity $http_x_omem_identity;
     proxy_set_header Content-Type $content_type;
     proxy_set_header Content-Encoding $http_content_encoding;
     proxy_set_header Git-Protocol $http_git_protocol;
@@ -145,9 +198,13 @@ location / {
 
 全局 HTTP 令牌在本机配置文件中管理。通用设置接口省略该字段，保存其他设置时保留本机的值。
 
-状态、探测、确认、撤销和云端选项的修改需要本人的 API 令牌或已登录的本人会话。本机 CLI 未配置全局令牌时，会在本机库中登记一次性探测凭据的哈希。服务端只在发起探测时接受它，收到请求就核销。CLI 中途退出时，尚未使用的凭据也会在签发后 60 秒失效。从主干库首次升级到云端工具时，原有手工令牌继续有效。升级前已有 `cloud_tool_usage` 表的库会一次性撤销旧探测命令可能遗留的本人 API 令牌。这些库的旧记录只标有名称 `cloud-tools probe` 且客户端为空，手工创建的本人令牌若也符合这两个条件，升级后需重新签发。
+管理接口、撤销和云端选项的修改需要本人的 API 令牌或已登录的本人会话。成员使用上面的自助接口，只能查看和确认自己的探测。
 
-1. 运行 `omem cloud-tools probe <后端档案 ID>`。宿主开一个临时会话，验证后端能带 Authorization 测试头发 GET、POST JSON 并读回回执（`header`）。做不到时，后端可另试无头 GET，沿响应里的 next 地址提交 JSON 查询参数并读回回执（`url`）。两种都失败时返回原因。测试值没有库权限，会话用完即清理。
+本机 CLI 未配置全局令牌时，会在本机库中登记一次性探测凭据的哈希。服务端只在发起探测时接受它，收到请求就核销。CLI 中途退出时，尚未使用的凭据也会在签发后 60 秒失效。
+
+从主干库首次升级到云端工具时，原有手工令牌继续有效。升级前已有 `cloud_tool_usage` 表的库会一次性撤销旧探测命令可能遗留的本人 API 令牌。这些库的旧记录只标有名称 `cloud-tools probe` 且客户端为空，手工创建的本人令牌若也符合这两个条件，升级后需重新签发。
+
+1. 运行 `omem cloud-tools probe <后端档案 ID>`。宿主开一个临时会话，验证后端能带 Authorization 测试头发 GET、POST JSON，宿主收到有效请求即记录通过（`header`）。做不到时，后端可另试无头 GET，沿响应里的 next 地址提交 JSON 查询参数，宿主收到有效参数即记录通过（`url`）。两种都失败时返回原因。测试值没有库权限，会话用完即清理。
 2. 本人核对结果，向 `POST /api/cloud-tools/probe/confirm` 提交 `{"backend":"档案 ID","id":"这次探测的 id"}`。换公网地址或重新探测后需要重新确认。
 3. 在配置的 `agents.cloudTools` 里设置下列选项。通过 API 修改时，在已有设置上更新，使用 `PUT /api/settings` 保存。下一轮生效。
 
@@ -155,15 +212,19 @@ location / {
 | --- | --- | --- |
 | enabled | false | 本人控制总开关 |
 | backends | [] | 逐个填写已探测的后端档案 ID |
-| tools | search、read_source | 前者找线索，后者按行核对原文。可另选 read_page 阅读 Wiki、read_item 阅读事项。每轮只提供角色和成员也有权使用的工具 |
+| tools | search、read_source | L1 与角色工具取交集；L2 使用全部角色工具，成员权限仍会裁剪 |
 | ttlMinutes | 15 | 凭据续期窗口，范围 1–30 分钟。窗口到期后的请求会核对运行状态，仍在运行就续期；运行结束、取消或会话清理时立即作废 |
 | maxCalls | 32 | 同一运行共用的次数上限，范围 1–100。查看参数、调用成功和工具返回错误都计次 |
-| credentialIn | channel | 优先由适配器的安全通道交付。后端缺少安全通道时保持关闭。只有本人选 message 才会把凭据写入当轮消息 |
+| credentialIn | channel | L1 优先走适配器安全通道，message 写入当轮消息；L2 用本轮连接中的 CLI 命令 |
 
 选 **message** 意味着这串凭据会留在云端那次会话的历史里，直到会话被删除。它只限本轮，可调用勾选且本轮有权使用的工具，沿用本轮的空间权限。宿主只保存凭据的哈希。只支持 URL 的后端每请求一次就换一个地址，沿响应的 `next` 继续。对外反向代理应关闭这些工具路径的原始 URL 访问日志。
 
 在运行页查看工具名、参数和结果状态，对应事件带 `via: cloud-http`，失败时记录截断、脱敏的错误原因。调用名单外的工具会收到本轮工具名和用途；无头 GET 的名单外工具错误和工具返回的参数错误都保留 `next`。凭据签发和作废进审计记录。单个工具结果超过 32 KB 时只保留开头并提示缩小范围。次数用完或授权结束时应停止请求。
 
-按运行的 Git 交换端点是 `<webUrl>/api/runs/<运行id>/git`。`agents.cloudTools.git` 默认关闭；打开后由后端显式开放本次交办工作区，并给运行票指定 `git: read` 或 `write`。Basic 的用户名随意、密码是运行票，也接受 Bearer。没有凭据时返回 401 的 Basic challenge；运行结束后票和交换仓库一起清理。只读票能 clone / fetch，写票只能推交办分支；origin 的确认推送仍由宿主执行。`gitMaxInputMB` 默认 50 MB，修改它时需同步反向代理的请求体上限。凭据助手用法为 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，票放在 `OMEM_RUN_TICKET`。轻量客户端也支持这个助手。详细边界见 [豆包云端后端](doubao-cloud-backend.md#51-代码怎么进沙箱怎么回来)。
+按运行的 Git 交换端点是 `<webUrl>/api/runs/<运行id>/git`。`agents.cloudTools.git` 默认关闭；打开后由后端显式开放本次交办工作区，并给运行票指定 `git: read` 或 `write`。Basic 的用户名随意、密码是运行票，也接受 Bearer；独立身份放在 `X-Omem-Identity`，同样核对本轮用户。
+
+没有凭据时返回 401 的 Basic challenge；运行结束后票和交换仓库一起清理。只读票能 clone / fetch，写票只能推交办分支；origin 的确认推送仍由宿主执行。
+
+`gitMaxInputMB` 默认 50 MB，修改它时需同步反向代理的请求体上限。凭据助手用法为 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，票放在 `OMEM_RUN_TICKET`。轻量客户端也支持这个助手。详细边界见 [豆包云端后端](doubao-cloud-backend.md#51-代码怎么进沙箱怎么回来)。
 
 本人可用 `GET /api/cloud-tools` 看地址、各后端最近的探测时间和结论、当前有效凭据数，以及最近 50 个使用记录中的次数和错误。设置页的探测操作调用 `POST /api/cloud-tools/probe`，请求体为 `{"backend":"档案 ID"}`。全部作废用 `POST /api/cloud-tools/revoke`，返回本次撤销的数量。要阻止后续运行签发新凭据，同时关闭总开关。

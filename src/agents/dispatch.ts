@@ -33,10 +33,10 @@ export function pendingCloudTurn(app: App, runId: string, slot: string): CloudTu
 export async function runBackend(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   try {
     const result = await withNetworkPolicy(app, profile, { signal: req.signal, runId: req.runId, stop: () => { if (req.mcp) revokeToolToken(req.mcp.token); } }, (p, signal) => {
-      const turn = { ...req, capabilities: req.capabilities ?? backendCapabilities(p), signal, env: { ...req.env, ...networkEnvironment(app, p) } };
+      const turn = { ...req, capabilities: req.capabilities ?? backendCapabilities(p, app, req.userId ?? runUser(app, req.runId ?? null)), signal, env: { ...req.env, ...networkEnvironment(app, p) } };
       const events = quotaEvents(app, p, emit);
       const run = () => {
-        if (turn.capabilities.omemAccess !== "http") return runOn(app, p, turn, events);
+        if (!["http", "cloud-cli"].includes(turn.capabilities.omemAccess)) return runOn(app, p, turn, events);
         const ctx = req.mcp && toolContextForToken(app, req.mcp.token);
         if (!ctx) throw new Error("缺少本轮的工具权限");
         // Its tool access lives in this process (cloud-tools.ts): such a turn does not outlive a restart.
@@ -131,6 +131,7 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
 
 async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, credential?: DoubaoCredential): Promise<AgentResult> {
   if (profile.transport === "doubao") {
+    if (req.runId) setRunOutput(app, req.runId, { cloudExecution: { backend: "doubao", commandsApproved: false, notice: "在豆包云端执行，命令未经 omem 审批" } });
     const da = credential ? { appId: credential.appId, secret: "" } : doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
     if (!da) throw new Error("豆包需要一个绑定了 App Secret 的飞书应用（omem setup → 飞书机器人），再运行 omem doubao auth 授权");
     if (req.mcp || Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包在云端运行，用不了 omem 的工具；只按提示里给的材料回答" });
