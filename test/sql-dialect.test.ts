@@ -62,6 +62,11 @@ describe("词法 SQL 方言", () => {
     expect(translate(examples["insert-replace"], "postgres").unsupported[0].code).toBe("replace-key");
     expect(translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], uniqueKeys: [["label"]] }] }).unsupported[0].code).toBe("replace-key");
   });
+  it("REPLACE 拒绝条件与表达式唯一键，避免只处理主键冲突", () => {
+    for (const index of [{ unique: 1, partial: 1, columns: [{ name: "label" }] }, { unique: 1, partial: 0, columns: [{ name: null }] }]) {
+      expect(translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], indexes: [index] }] }).unsupported[0].code).toBe("replace-key");
+    }
+  });
   it.each([
     ["select json_set(x, ?, 1)", "json-path"], ["select json_set(x, '$[#]', 1)", "json-path"],
     ["select strftime('%Q','now')", "time-format"], ["select datetime('now', ?)", "time-modifier"],
