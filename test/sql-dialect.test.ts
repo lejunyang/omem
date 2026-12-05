@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
 const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
+  "integer-predicate": "select 1 where 1", typeof: "select typeof(label) from things", miss_knowledge_query: "select miss_knowledge_query(label) from things",
   parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
   "insert-replace": "insert or replace into things(id,label) values (?,?)", "on-conflict": "insert into things(id) values (?) on conflict(id) do nothing",
   "conflict-qualify": "insert into things(id,count) values (?,1) on conflict(id) do update set count=count+1",
@@ -32,6 +33,7 @@ const examples: Record<string, string> = {
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
 const expectedSql: Record<string, string> = {
+  "integer-predicate": "select 1 where (1 <> 0)", typeof: "select omem_compat.typeof(label) from things", miss_knowledge_query: "select omem_compat.miss_knowledge_query(label) from things",
   parameters: "select $1",
   "insert-ignore": "insert into things(id) values ($1) on conflict do nothing",
   "insert-replace": 'insert into things(id,label) values ($1,$2) on conflict ("id") do update set "label"=excluded."label","count"=default',
@@ -166,4 +168,13 @@ describe("词法 SQL 方言", () => {
     expect(repeated.parameters).toEqual([{ postgres: 1, sqlite: 1, name: ":v", encoding: "json" }, { postgres: 2, sqlite: 1, name: ":v" }]);
   });
   it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
+});
+
+it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数", () => {
+  for (const sql of ["select * from t where 1", "select * from t where (0) or 1", "select case when 1 then 2 end", "select * from t where not 1"]) {
+    const out = translate(sql, "postgres"); expect(out.sql).toMatch(/<> 0/); expect(out.rules).toContain("integer-predicate");
+  }
+  expect(translate("select 1, n from t where n between 0 and 1", "postgres").sql).not.toContain("<> 0");
+  expect(translate("select 1 where ?", "postgres").sql).toBe("select 1 where $1");
+  expect(translate("select typeof(name) from t", "postgres").sql).toContain("omem_compat.typeof(name)");
 });
