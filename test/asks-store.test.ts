@@ -58,7 +58,8 @@ describe("retrieval questions in storage", () => {
       body: `新正文 [[new-target]] [依据](src:${newSource.id}#L1-L1)\n`,
     };
     writeFileSync(join(app.libraryDir, "personal/wiki/guide.md"), serializePage(edited.meta, edited.body));
-    const saved = saveAsks(app, "personal", page.slug, ["更新后的协议怎么检查"]);
+    const result = saveAsks(app, "personal", page.slug, ["更新后的协议怎么检查"]);
+    const saved = "page" in result ? result.page : result;
     expect(one(app.db, "select hash from pages where id=?", page.id)).toEqual(before);
     expect(syncWiki(app, "personal").indexed).toBe(1);
     expect(one(app.db, "select title,summary,body,asks from pages where id=?", page.id)).toEqual({ title: "新协议", summary: "新摘要", body: edited.body, asks: JSON.stringify(saved.meta.asks) });

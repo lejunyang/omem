@@ -3119,6 +3119,10 @@ export const migrations: readonly string[] = [
   create index pair_notes_conversation on pair_notes(conversation_id, at);`,
   `create index pages_without_asks on pages(space_id) where asks='[]';
    create index memories_without_asks on memories(space_id,valid_from,valid_to) where asks='[]' and status='active';`,
+  `alter table distill_leads add column miss text not null default '{}';
+   create index distill_leads_kind_created on distill_leads(kind,created_at);
+   create index distill_leads_kind_settled on distill_leads(kind,settled_at);
+   create index search_log_hash_at on search_log(query_hash,at);`,
 ];
 
 export type Db = DatabaseSync;

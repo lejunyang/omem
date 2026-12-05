@@ -1,5 +1,6 @@
 import { one, run } from "./core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "./core/sqlite-file.ts";
+import { missScoutCommand } from "./cli-miss-scout.ts";
 import { localStamp, slugify, useProcessZone } from "./core/util.ts";
 import { generateWiki } from "./wiki/generate.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -90,7 +91,7 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
@@ -1324,6 +1325,7 @@ space
 
 const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
 asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
+missScoutCommand(wiki.command("miss-scout"), open, runJob);
 wiki
   .command("plan <space>")
   .description("调查空间并规划目录，随后逐页写作")
