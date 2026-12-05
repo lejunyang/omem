@@ -109,7 +109,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     addRunEvent(app, runId, "status", { text: `凭据确认：${userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
     if (combined.aborted || !answer || answer.choice !== 0 && answer.choice !== 1 || !eligible()) return false;
     // A task-wide grant still applies to the next command if this one times out waiting for login.
-    if (answer.choice === 1 && !run(app.db, `insert or replace into credential_run_grants
+    if (answer.choice === 1 && !run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
       select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId).changes) return false;
     if (login && !await waitUntilCredentialReady(app, holder, kind, ready, combined)) {
       addRunEvent(app, runId, "status", { text: "持有人同意了，但没有在时限内完成登录。", ...detail });

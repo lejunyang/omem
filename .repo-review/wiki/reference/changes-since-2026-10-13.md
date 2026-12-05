@@ -18,6 +18,38 @@ updated: 2026-12-06
 - **数据页**：`PairingInsights` 改成“Pair”一块，帮查、交卷检查、盯着、双答各一部分，用量缺报单列。
 - **名称**：网页从 `/api/pairing/display` 取名称，取不到用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。演示数据（`scripts/doc-screens.ts`）加了检查、盯着、双答的对话和月度统计，新截图 `runs-pair-check`、`runs-pair-watch`、`runs-pair-double`。
 
+较早记录续见 [[reference/changes-2026-12-05-second-half]]。
+
+## 2026-12-06：交付窗口的八个运行固定按首次推送代表截断
+
+- **改了什么**：补十个运行、每运行两条推送且首次/末次 id 顺序相反的回归，固定按窗口内首次推送代表 id 倒序列出八个运行。文档说明旧 DISTINCT 代表行依赖执行计划，超过八个运行时成员可能不同；确定语义只影响对账报告的截断展示。
+- **从哪读起**：`test/sql-source-equivalence.test.ts` 的 delivery 边界用例、`docs/v2/external-services.md` 的源语句表；查询在 `src/flows/delivery.ts`。
+
+## 2026-12-06：SQL 录制复用清单分类
+
+- **改了什么**：recordedEntry 共用 sql-inventory 的 kindOf，识别 WITH 外层 DML 和 pragma。18 条录制 WITH 进入候选，排除范围外后的录制候选分母 304 → 322；输出 SQL 与检查类别相同。合并后的清单为 5,580，基线重生成至结构版本 258，690 个对象安装成功。
+- **从哪读起**：`scripts/sql-inventory.ts`、`scripts/sql-record-check.ts`、`test/sql-record-check.test.ts`；分母对照在 `docs/v2/external-services.md`，全量结果在 `sql-pg-report.md`。
+
+## 2026-12-06：数据库通用化第二轮实测与接入设计
+
+- **结果**：正式基线 686 个对象安装零错误。5,536 执行点中静态编译通过 4,485，剩 1 条应用函数缺失；历史迁移 267、脚本实执行 2。三批测试 227 用例通过，动态覆盖 202/573，新完整 SQL 范围内通过 300/320，剩整数条件、附件类型与动态分组 20 条。
+- **从哪读起**：`docs/v2/sql-pg-report.md` 与 `sql-pg-uncovered.md`；表结构选择、差分执行通道/种子/比较方式和 MySQL 后续在 external-services.md。服务继续只用 SQLite。
+
+## 2026-12-06：SQL 录制与动态语句检查
+
+- **改了什么**：数据库入口增加默认关闭的 OMEM_SQL_RECORD，只写去重 SQL 文本和仓库内调用位置；检查器接受 --record，增量检查完整 SQL，区分位置确认/骨架估计，输出全部未覆盖点。
+- **从哪读起**：`src/core/sql-record.ts`、`scripts/sql-record-check.ts`、`scripts/sql-pg-check.ts`；用法与误差在 external-services.md，回归在 `test/db-entry.test.ts`、`test/sql-record-check.test.ts`。
+
+## 2026-12-06：PostgreSQL 静态 SQL 类型与脚本检查
+
+- **改了什么**：JSON 数值、绑定值编码、动态路径、布尔聚合、NULL 传播和目录查询补规则；历史迁移由基线替代，运行脚本在隔离 schema 实执行。14 处源语句补 SQLite 改前/改后对照。
+- **从哪读起**：`src/core/sql-dialect/index.ts`、`compat.sql`、`scripts/sql-pg-check.ts`；源语句逐项清单和参数约定在 external-services.md 第 2 步第二轮，回归在 `test/sql-source-equivalence.test.ts`。
+
+## 2026-12-06：PostgreSQL 普通表正式基线
+
+- **改了什么**：从完整迁移库元数据生成 schema/postgres 的建表、兼容函数和延后对象清单。JSON/时间保持 text，整数与整数布尔保持 bigint，隐含 rowid 带唯一索引；随机默认值使用 122 位熵的 UUID。80 个触发器和 4 张 FTS 定义注明职责和模块。
+- **从哪读起**：`scripts/sql-pg-schema.ts`、`schema/postgres/`；取舍和启动版本核对设计在 `docs/v2/external-services.md` 第 3 步。测试逐字节重生成，有 PG 时从空库安装。
+
 ## 2026-12-06：Pair 云端第二答按目录校验严格模型与强度
 
 - **请求前校验**：豆包 OpenAPI 构造请求前检查 `strictSelection`。严格模型不存在或目录不支持指定强度时直接报错，普通调用仍省略不支持的强度。
