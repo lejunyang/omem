@@ -275,6 +275,9 @@ export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeo
     const backend = allProfiles(app.config).find(p => p.id === backendId);
     if (!backend || !app.config.agents.cloudTools.backends.includes(backend.id) || !activeUser(findUser(app, previous.userId)) || !doubaoTokenSource(app, previous.userId, backend)) continue;
     const result = await probeCloud(app, backend.id, execute, previous.userId);
+    // Live turns may renew identity, count failures or downgrade while the probe awaits callbacks.
+    const current = lastProbe(app, backend.id, previous.userId, true);
+    if (JSON.stringify(current) !== JSON.stringify(previous)) continue;
     if (!result.mode || result.identitySources.length && (!result.environment || !result.identity)) {
       notify(app, { userId: previous.userId, title: "豆包云端重探未完成",
         body: `${backend.name ?? backend.id} 这次重探没跑成，保留已确认的 L${previous.level}，下一小时重试。${result.reason}`, urgency: "normal" });
@@ -283,7 +286,8 @@ export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeo
     const changed = result.level !== previous.level || result.identity?.authenticator !== previous.identity?.authenticator || result.identity?.userId !== previous.identity?.userId ||
       result.fingerprint !== previous.fingerprint || result.url !== previous.url || JSON.stringify(result.environment) !== JSON.stringify(previous.environment);
     if (!changed) {
-      const active = { ...result, confirmed: true };
+      const active = { ...result, id: previous.id, confirmed: true, failures: previous.failures,
+        failureReason: previous.failureReason, lastFailureRun: previous.lastFailureRun };
       save(app, backend.id, active, true); save(app, backend.id, active);
     } else save(app, backend.id, { ...previous, at: result.at }, true);
     if (changed) notify(app, { userId: previous.userId, title: "豆包云端重探结果变化",
