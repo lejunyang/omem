@@ -38,3 +38,9 @@ omem 先核对事实，不照你的说法办：
 ## 核对云端身份
 
 `omem whoami --url <服务地址> [--probe <一次性ID>]` 用 `OMEM_AUTH_CMD` 输出的凭据请求 `POST /api/auth/whoami`，返回 authenticator、用户和凭据有效期。也可用 `--auth-cmd` 或 `--credential` 指定凭据。探测 ID 只在对应探测期间有效，每个来源用一次。
+
+## 云端运行票
+
+L2 用本轮提示里的连接命令调用：`OMEM_URL=<地址> OMEM_RUN_TICKET=<票> OMEM_AUTH_CMD='<来源命令>' npx -y @omem-ai/cli@<版本> tool <工具> '<JSON参数>'`。票绑定用户、角色工具和空间，到轮次结束作废。`tool help` 查参数，`omem_call` 调间接工具。
+
+CLI 用 Authorization 发身份、`X-Omem-Run-Ticket` 发票。只有票拒绝；只有身份走外部客户端权限，拿不到本轮角色工具。身份不匹配或运行绑定失败时停止这轮工具调用，由宿主回退已有材料；不要用旧票重试。票和身份凭据不写进回复、工作文件或工具参数。沙箱自己执行的命令未经 omem 审批，cloudCommands 只用于只读派活。

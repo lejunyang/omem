@@ -1431,6 +1431,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 12h3 | 成员在账号页授权豆包后运行，关掉功能再运行；本人分别用两种令牌来源；访客提问；点名不在允许类别内的后端或使用 cloud:false 档案；取消后重启恢复清理 | 成员只使用自己的令牌；本人独立令牌优先；无授权与访客不进入豆包候选；点名同样跳过并记录原因；角色 AI 组使用成员自己的云端授权，不依赖本人的令牌或本机沙箱；清理始终使用创建者令牌 | `test/doubao-auth.test.ts`、`test/policy-routing.test.ts` |
 | 12h3-reason | 候选分别因类别不符、没有豆包授权或缺少工具被跳过；类别和工具限制同时命中；原后端受类别和工具限制时选择备选；写作类别使用 AI 组，豆包未授权或已关闭功能，组内另有两个可用本机后端；另将未授权豆包只放进旧候选列表 | 选型记录 left 或 excluded 保留实际原因；组内本机候选保持原顺序，excluded 显示“没有授权豆包云端 AI”；类别和授权原因优先于工具文案；只有工具约束失败时写“本次任务需要 omem 工具”；被拦下的候选和原后端均不进入模型选项 | `test/choose-ai.test.ts` |
 | 12h3-tests | 检查选型测试目录并运行常设回归 | 计数临时测试 `test/tmp-eligibility-count.test.ts` 已删除；常设用例仍覆盖本机候选顺序及豆包授权提示 | 2026-12-06；`test/choose-ai.test.ts` |
+| 12h2-fixtures | 从编码运行环境执行假豆包 CLI；模拟本机没有 OpenAPI 授权 | 假 CLI 不继承外部运行的令牌和地址；缺创建者授权时提示原因，保留 attempts=1 和 retry_at 的清理队列，等待授权后重试 | `test/doubao-cli.test.ts` |
 | 12h2-ticket | 只给票、只给身份、票与他人身份、票与本人身份；用轻量 CLI whoami/tool、直接工具和 omem_call；到期后拿新身份或拿不到；切换 cloudCommands 并派命令写操作 | 只有票或错人拒绝并记失败；只有身份记 peer-agent；同人可用本轮全部角色工具且记事件，票在输出日志打码；绑定失败本轮退回材料；新身份续期，缺新身份降一级；只读候选按开关变化，需审批的写操作排除云端，运行显示 cloudExecution | `test/doubao-cloud-p2.test.ts`、`test/cloud-http.test.ts`、`test/run-git-http.test.ts` |
 | 12h2-probe | 假沙箱回调环境，逐来源 whoami；分别认成令牌主人、他人和漏环境；本人确认；连续三轮失败及每周重探 | 按后端和用户记录 L0–L2、来源、到期、环境与原因；他人不升 L2；升级需确认，三轮失败降一级且只通知一次；周重探未变化不通知 | `test/doubao-cloud-p2.test.ts`、`test/cloud-probe.test.ts` |
 | 12h2-identity | 假插件声明云端身份，执行 whoami 并重复使用探测 ID；传错来源、失效凭据或只有票 | 返回 authenticator、用户和有效期；ID 仅用一次，错误凭据拒绝，宿主不执行插件命令 | `test/cloud-identity.test.ts` |
