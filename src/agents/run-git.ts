@@ -65,10 +65,10 @@ export function openRunGit(app: App, runId: string): Promise<GitExchange> {
       await exchangeGit(workspace, ["-c", "push.followTags=false", "push", "--no-verify", path, `${head}:refs/heads/${branch}`, `${base}:refs/heads/${BASE}`]);
       await exchangeGit(path, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
       await mkdir(join(path, "hooks"), { recursive: true });
-      await writeFile(join(path, "hooks", "pre-receive.cjs"), runGitHookScript);
+      await writeFile(join(path, "hooks", "pre-receive.mjs"), runGitHookScript);
       const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
       await writeFile(join(path, "hooks", "pre-receive"), "#!/bin/sh\nexec " + quote(process.execPath.replace(/\\/g, "/")) +
-        " " + quote(join(path, "hooks", "pre-receive.cjs").replace(/\\/g, "/")) + " " + quote(`refs/heads/${branch}`) + "\n", { mode: 0o755 });
+        " " + quote(join(path, "hooks", "pre-receive.mjs").replace(/\\/g, "/")) + " " + quote(`refs/heads/${branch}`) + "\n", { mode: 0o755 });
       live(app, runId);
       return exchange;
     } catch (error) {
