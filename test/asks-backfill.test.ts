@@ -8,7 +8,7 @@ import { writePage } from "../src/wiki/store.ts";
 import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { cancelRun, getRun, type RunContext } from "../src/agents/runs.ts";
+import { cancelRun, getRun, ResumeRunAt, type RunContext } from "../src/agents/runs.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { zonedParts, zoneMidnight } from "../src/core/util.ts";
 vi.mock("../src/agents/runner.ts", () => ({ runRole: vi.fn() }));
@@ -172,7 +172,10 @@ describe("question backfill", () => {
       expect(scheduleAsksBackfill(app, { spaceId: "team" })).toEqual([]);
       const ctx = { app, run: jobs[0], signal: new AbortController().signal, event: () => {} } as unknown as RunContext;
       if (i === 0) {
-        vi.mocked(runRole).mockRejectedValueOnce(new Error("model failed"));
+        vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
+          input.onEvent?.({ type: "session", sessionId: "test-session", resumed: false });
+          throw new Error("model failed");
+        });
         await expect(backfillAsks(ctx)).rejects.toThrow("model failed");
       } else {
         vi.mocked(runRole).mockResolvedValueOnce({ text: "无可补充的问法" } as Awaited<ReturnType<typeof runRole>>);
@@ -201,7 +204,8 @@ describe("question backfill", () => {
       run(app.db, "update runs set status='running' where id=?", job.id);
       expect(askCandidates(app)).toEqual([]);
       const controller = new AbortController();
-      vi.mocked(runRole).mockImplementationOnce(async () => {
+      vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
+        input.onEvent?.({ type: "session", sessionId: "test-session", resumed: false });
         controller.abort();
         if (throws) throw new Error("cancelled");
         return { text: "已停止" } as Awaited<ReturnType<typeof runRole>>;
@@ -214,6 +218,40 @@ describe("question backfill", () => {
       run(app.db, "update runs set status='cancelled' where id=?", job.id);
     }
     expect(planAsksBackfill(app).flat().map(c => c.target)).toEqual([`mem:${m.id}`]);
+    app.db.close();
+  });
+
+  it("does not count a failure while waiting for model capacity before a session starts", async () => {
+    const app = testApp();
+    const [m] = seed(app, 1);
+    const job = scheduleAsksBackfill(app)[0];
+    const ctx = { app, run: job, signal: new AbortController().signal, event: vi.fn() } as unknown as RunContext;
+    vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
+      input.onEvent?.({ type: "status", text: "等模型空位" });
+      throw new Error("等待模型空位超时（排队）");
+    });
+    await expect(backfillAsks(ctx)).rejects.toThrow("等待模型空位超时");
+    run(app.db, "update runs set status='failed' where id=?", job.id);
+    expect(askCandidates(app).map(c => c.target)).toEqual([`mem:${m.id}`]);
+    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:mem:${m.id}`)!.value))
+      .toEqual({ runId: job.id });
+    app.db.close();
+  });
+
+  it("does not count a started model that is put back in the queue", async () => {
+    const app = testApp();
+    const [m] = seed(app, 1);
+    const job = scheduleAsksBackfill(app)[0];
+    vi.mocked(runRole).mockImplementationOnce(async (_app, input) => {
+      input.onEvent?.({ type: "prompt", systemSent: true, via: "message", instructions: 0, message: 10 });
+      throw new ResumeRunAt(Date.now() + 30_000);
+    });
+    await expect(backfillAsks({ app, run: job, signal: new AbortController().signal, event: () => {} } as unknown as RunContext))
+      .rejects.toBeInstanceOf(ResumeRunAt);
+    cancelRun(app, job.id);
+    expect(askCandidates(app).map(c => c.target)).toEqual([`mem:${m.id}`]);
+    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:mem:${m.id}`)!.value))
+      .toEqual({ runId: job.id });
     app.db.close();
   });
 
