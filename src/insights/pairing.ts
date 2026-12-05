@@ -4,7 +4,7 @@ import { readProcess } from "../search/read-process.ts";
 // Time-bounded indexed reads run off the HTTP thread. Notes use the scout index; usage uses the
 // existing latest split-token projection, not context-window snapshots or a scan of run events.
 export const pairingSql = `with turns as materialized (
-  select id from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'
+  select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'
     and json_extract(output,'$.personalTurn')=1
     and json_type(input,'$.wake') is null and json_type(input,'$.coordinate') is null
     and json_type(input,'$.handoff') is null and json_type(input,'$.fromAsk') is null
@@ -15,7 +15,17 @@ export const pairingSql = `with turns as materialized (
 ), check_runs as materialized (
   select c.id,c.parent_id,c.status,c.input,c.output from turns t cross join runs c indexed by runs_parent
     on c.parent_id=t.id where c.kind='pair-check'
-), look_runs as materialized (
+), double_turns as materialized (
+  select id,double_info d from turns where json_type(double_info)='object'
+), double_runs as materialized (
+  select r.id,case when r.kind='pair-second' then 'second' else 'merge' end component
+  from turns t cross join runs r indexed by runs_parent on r.parent_id=t.id
+  where r.kind='pair-second' or r.kind='pair-followup' and json_extract(r.input,'$.pairMerge')=1
+), double_reasons as (
+  select json_extract(d,'$.reason') reason,count(*) n from double_turns where json_extract(d,'$.result')='first' group by reason
+), double_held as (select json_extract(d,'$.waitMs') ms from double_turns where json_type(d,'$.waitMs') in ('integer','real')),
+double_ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from double_held),
+look_runs as materialized (
   select w.id,w.parent_id from turns t cross join runs w indexed by runs_parent on w.parent_id=t.id where w.kind='pair-watch'
 ), look_rows as materialized (
   select l.* from turns t cross join pair_looks l on l.run_id=t.id
@@ -31,7 +41,7 @@ check_rows as materialized (
 check_held as (select json_extract(output,'$.pairing.checkHoldMs') ms from check_runs
   where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.checkHoldMs') in ('integer','real')),
 check_ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from check_held),
-readers as (select id,'scout' component from scouts union all select id,'check' component from check_runs union all select id,'watch' component from look_runs),
+readers as (select id,'scout' component from scouts union all select id,'check' component from check_runs union all select id,'watch' component from look_runs union all select id,component from double_runs),
 notes as materialized (
   select n.state,n.opened,n.cited,n.changed from scouts s cross join pair_notes n indexed by pair_notes_scout on n.scout_run_id=s.id
 ), states as (select state,count(*) n from notes group by state),
@@ -86,7 +96,26 @@ select (select count(distinct parent_id) from scouts) withPair,
   (select count(*)-count(run_id) from usage where component='watch') lookMissing,
   (select coalesce(sum(i),0) from usage where component='watch') lookInputTokens,
   (select coalesce(sum(o),0) from usage where component='watch') lookOutputTokens,
-  (select sum(c) from usage where component='watch') lookCachedTokens`;
+  (select sum(c) from usage where component='watch') lookCachedTokens,
+  (select count(*) from double_turns) doubleRounds,
+  (select count(*) from double_turns where json_extract(d,'$.result')='merged') doubleMerged,
+  (select count(*) from double_turns where json_extract(d,'$.result')='merged' and json_type(d,'$.summary')='object') doubleSummarized,
+  (select count(*) from double_turns where json_extract(d,'$.result')='merged' and json_extract(d,'$.summary.conflicts')>0) doubleConflicted,
+  (select coalesce(sum(json_extract(d,'$.summary.unresolved')),0) from double_turns where json_extract(d,'$.result')='merged') doubleUnresolved,
+  (select count(*) from double_turns where json_extract(d,'$.result')='first') doubleFallbacks,
+  (select json_group_object(reason,n) from double_reasons) doubleReasons,
+  (select avg(ms) from double_ordered where pos in ((total+1)/2,(total+2)/2)) doubleMedianMs,
+  (select max(ms) from double_held) doubleMaxMs,
+  (select count(run_id) from usage where component='second') secondReported,
+  (select count(*)-count(run_id) from usage where component='second') secondMissing,
+  (select coalesce(sum(i),0) from usage where component='second') secondInputTokens,
+  (select coalesce(sum(o),0) from usage where component='second') secondOutputTokens,
+  (select sum(c) from usage where component='second') secondCachedTokens,
+  (select count(run_id) from usage where component='merge') mergeReported,
+  (select count(*)-count(run_id) from usage where component='merge') mergeMissing,
+  (select coalesce(sum(i),0) from usage where component='merge') mergeInputTokens,
+  (select coalesce(sum(o),0) from usage where component='merge') mergeOutputTokens,
+  (select sum(c) from usage where component='merge') mergeCachedTokens`;
 
 type Row = { withPair: number; withoutPair: number; total: number; accepted: number; adopted: number; states: string;
   holdRounds: number; medianMs: number | null; maxMs: number | null; reported: number; missing: number;
@@ -96,7 +125,11 @@ type Row = { withPair: number; withoutPair: number; total: number; accepted: num
   checkMissing: number; checkInputTokens: number; checkOutputTokens: number; checkCachedTokens: number | null;
   lookRounds: number; lookTotal: number; lookVerdicts: number; lookDistribution: string; lookNudges: number;
   lookAskedOwner: number; lookChoices: string; lookSkips: string; lookReported: number; lookMissing: number;
-  lookInputTokens: number; lookOutputTokens: number; lookCachedTokens: number | null };
+  lookInputTokens: number; lookOutputTokens: number; lookCachedTokens: number | null;
+  doubleRounds: number; doubleMerged: number; doubleSummarized: number; doubleConflicted: number; doubleUnresolved: number;
+  doubleFallbacks: number; doubleReasons: string; doubleMedianMs: number | null; doubleMaxMs: number | null;
+  secondReported: number; secondMissing: number; secondInputTokens: number; secondOutputTokens: number; secondCachedTokens: number | null;
+  mergeReported: number; mergeMissing: number; mergeInputTokens: number; mergeOutputTokens: number; mergeCachedTokens: number | null };
 export async function pairingInsights(app: App, from: string, to: string) {
   const [r] = await readProcess(app).request<Row[]>({ op: "sql", sql: pairingSql, params: [from, to] });
   const counts = JSON.parse(r.states) as Record<string, number>;
@@ -121,9 +154,16 @@ export async function pairingInsights(app: App, from: string, to: string) {
     ownerChoices: Object.fromEntries(["continue", "suggestion", "stop", "unanswered"].map(v => { const count = choices[v] ?? 0; return [v, { count, share: r.lookAskedOwner ? count / r.lookAskedOwner : null }]; })),
     skipped: { noAI: skipped["no-ai"] ?? 0, capacity: skipped.capacity ?? 0, quota: skipped.quota ?? 0 },
     usage: { input: r.lookInputTokens, output: r.lookOutputTokens, cached: r.lookCachedTokens, reported: r.lookReported, missing: r.lookMissing } };
-  return { from, to, checks, looks, rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
+  const doubles = { rounds: r.doubleRounds, merged: r.doubleMerged, mergeRate: r.doubleRounds ? r.doubleMerged / r.doubleRounds : null,
+    summarized: r.doubleSummarized, missingSummary: r.doubleMerged - r.doubleSummarized,
+    conflicted: r.doubleConflicted, conflictRate: r.doubleSummarized ? r.doubleConflicted / r.doubleSummarized : null,
+    unresolved: r.doubleUnresolved, fallbacks: r.doubleFallbacks, reasons: JSON.parse(r.doubleReasons) as Record<string, number>,
+    wait: { medianMs: r.doubleMedianMs, maxMs: r.doubleMaxMs },
+    usage: { second: { input: r.secondInputTokens, output: r.secondOutputTokens, cached: r.secondCachedTokens, reported: r.secondReported, missing: r.secondMissing },
+      merge: { input: r.mergeInputTokens, output: r.mergeOutputTokens, cached: r.mergeCachedTokens, reported: r.mergeReported, missing: r.mergeMissing } } };
+  return { from, to, checks, looks, doubles, rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },
-    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒、清单和看的记录保留 90 天；看过的轮数与平均次数按子运行计（含失败和取消），结论比例、递话、本人选择及跳过只计留存记录；无结论的看不进入结论比例，未选择单列。通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。" };
+    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒、清单和看的记录保留 90 天；看过的轮数与平均次数按子运行计（含失败和取消），结论比例、递话、本人选择及跳过只计留存记录；无结论的看不进入结论比例，未选择单列。通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。双答按主轮保存的摘要计，合成比例含回退和取消；矛盾比例只计合成成功且有摘要的轮次，没有摘要单列。第二答和合成的用量分别列出，缺报不当零消耗。" };
 }

@@ -1,3 +1,4 @@
+import { consumeDoubleRequest } from "./pair-double-request.ts";
 import type { App } from "../core/app.ts";
 import { requireReadableItem } from "../items/store.ts";
 import { messagePerson } from "./turn-others.ts";
@@ -104,6 +105,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   let freshTask = !!selected;
   let turnAi = selected?.turnAi;
   let commandNotes = selected?.notes;
+  let pairDouble = selected?.pairDouble ?? false;
   // An in-chat review takes plain replies until it ends.
   if (!selected && !text.startsWith("/") && thread.settings.review) {
     const reply = reviewReply(app, thread, text, userId);
@@ -121,6 +123,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     if (reply !== null && typeof reply !== "string") {
       addMessage(app, thread.id, "user", text, null, { ...ownerOrigin, command: true });
       turnAi = reply.turnAi;
+      pairDouble = reply.pairDouble ?? false;
       commandNotes = reply.notes;
       if (thread.id !== reply.thread.id) {
         started = "new";
@@ -217,6 +220,11 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   if (inb.speaker) meta.speaker = inb.speaker;
   if (inb.asker) meta.asker = inb.asker;
   if (inb.asker && inb.askerId) meta.askerId = inb.askerId;
+  if (!inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta) {
+    const pendingDouble = consumeDoubleRequest(app, thread, text, userId);
+    pairDouble ||= pendingDouble;
+  }
+  if (pairDouble) meta.pairDouble = true;
   const messageId = addMessage(app, thread.id, "user", text, null, meta);
   // The owner replying to a message of some work carries that work on here (agents/home.ts).
   if (inb.quote?.messageId && userId === OWNER && !inb.speaker && !inb.asker) followQuoted(app, inb.quote.messageId, thread.id, inb.externalMessageId);
@@ -224,7 +232,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   const trigger = { via: "chat" as const, by: inb.asker ? larkBy(inb.askerId ?? null, inb.asker) : inb.speaker ? larkBy(null, inb.speaker) : userBy(app, userId), where: thread.channel === "web" ? "网页" : thread.title || thread.channel };
   const messages = [{ id: messageId, text, meta }];
   const opts = { userId, trigger, mergeMs, fixedWindow: inb.fixedWindow };
-  if (!inb.speaker && !inb.fromAsk && !inb.meta && !freshTask && !turnAi && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
+  if (!inb.speaker && !inb.fromAsk && !inb.meta && !freshTask && !turnAi && !pairDouble && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
     const { frontWork } = await import("./front-desk.ts");
     const work = frontWork(app, thread, inb, messagePerson(messages));
     if (work.length) {
