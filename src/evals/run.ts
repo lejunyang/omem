@@ -402,22 +402,25 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
     const task = await armTask(app, q, view, null, null, undefined, note);
     scout = pair ? (async () => {
       const scoutId = childRun(app, id, "pair-scout", `评测帮查：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf });
-      const scoutDeadline = AbortSignal.timeout(app.config.pairing.scout.budgetSeconds * 1000);
-      const scoutSignal = AbortSignal.any([signal, scoutDeadline]);
+      let scoutSignal = signal;
       const cost: PairCost = { runId: scoutId, status: "done", ms: 0, peak: 0, calls: 0, usage: emptyUsage(), notes: pair.notes, revised: false, changed: false };
       const scoutStarted = Date.now();
       try {
         const a = app.config.agents;
         const chosen = cfg.pairing?.mode === "scout" && cfg.pairing.ai ? { profileId: cfg.pairing.ai.profile, model: cfg.pairing.ai.model, effort: cfg.pairing.ai.effort }
           : a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length ? {} : await quickRoleAI(app, "pair-scout");
-        const res = await slots.run(scoutSignal, () => runRole(app, {
-          role: "pair-scout", runId: scoutId, userId: OWNER, spaceId: c.spaceId,
-          ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false, cwd,
-          investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
-          replay: { view: { ...view, tape: new TapeReplay(shared.tape, replayIgnoreOptions), frozen: pack.fork(), evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
-          task: `# 帮查任务\n你是搭档，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate([q.context, q.dialogue].filter(Boolean).join("\n\n"), 4000)}\n\n# 这一轮的提问原文\n${q.question}`,
-          signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
-        }));
+        const res = await slots.run(signal, () => {
+          const scoutDeadline = AbortSignal.timeout(app.config.pairing.scout.budgetSeconds * 1000);
+          scoutSignal = AbortSignal.any([signal, scoutDeadline]);
+          return runRole(app, {
+            role: "pair-scout", runId: scoutId, userId: OWNER, spaceId: c.spaceId,
+            ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false, cwd,
+            investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
+            replay: { view: { ...view, tape: new TapeReplay(shared.tape, replayIgnoreOptions), frozen: pack.fork(), evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
+            task: `# 帮查任务\n你是搭档，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate([q.context, q.dialogue].filter(Boolean).join("\n\n"), 4000)}\n\n# 这一轮的提问原文\n${q.question}`,
+            signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
+          });
+        });
         run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, scoutId);
       } catch (e) {
         cost.status = scoutSignal.aborted ? "timeout" : "failed";
