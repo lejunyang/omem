@@ -107,7 +107,7 @@ export function registerRunGitRoutes(server: FastifyInstance, app: App) {
         throw error;
       }
       const exchange = await runGitExchange(app, id);
-      validateCloudGitIdentity(app, grant, exchange.space, identity);
+      validateCloudGitIdentity(app, grant, exchange.probe ? undefined : exchange.space, identity);
       reply.hijack();
       const operation = req.method === "POST";
       const title = write ? "云端 push" : "云端 clone / fetch";
