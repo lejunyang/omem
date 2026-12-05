@@ -5,12 +5,13 @@ import { delimiter, join, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { syncCommandGate } from "../src/agents/command-gate.ts";
+import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { REPLAY_TOOLS } from "../src/agents/replay.ts";
 import { addRunEvent, createRun, getRun, listRuns, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { callTool, issueToolToken, toolList } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
-import { commandRuleSchema } from "../src/core/config.ts";
+import { commandRuleSchema, migrateCommands } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { caseDir, caseHealth, caseMaterials, collectCase, collectNightly, defaultSet, deleteCase, getCase, loadFrozen, noteHealth, resolveSet, STALE_AFTER, updateCase } from "../src/evals/cases.ts";
 import { evalRetrieval } from "../src/evals/retrieval.ts";
@@ -496,7 +497,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
     counter = join(realDir, "ran.log");
     writeFileSync(join(realDir, "acmectl"), `#!/bin/sh\necho "$@" >> "${counter}"\necho REAL "$@"\necho warn >&2\nexit 3\n`);
     chmodSync(join(realDir, "acmectl"), 0o755);
-    app.config.security.commandRules = [commandRuleSchema.parse({ command: "acmectl", args: "^deploy", action: "approve", waitSeconds: 5 })];
+    saveOperationRules(app, migrateCommands([commandRuleSchema.parse({ command: "acmectl", args: "^deploy", action: "approve", waitSeconds: 5 })]));
     server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   });
   afterAll(async () => { await server?.close(); });
@@ -506,7 +507,7 @@ describe.skipIf(win)("guarded commands: recorded when run, replayed without runn
     const token = issueToolToken({ runId: asked.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
     const live = await exec(["status", "--env", "prod"], token);
     // The agent may see one [omem] line after a failure (command-trouble.ts); the recording keeps the command's own output.
-    expect(live).toMatchObject({ code: 3, out: "REAL status --env prod\n" });
+    expect(live, live.err).toMatchObject({ code: 3, out: "REAL status --env prod\n" });
     expect(live.err).toMatch(/^warn\n(\[omem\] .*\n)?$/);
     expect(ran()).toBe(1);
     // The wrapper reports after the command ends.

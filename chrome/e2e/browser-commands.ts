@@ -9,6 +9,7 @@ import { bridgeDocumentCommands } from "./bridge-document-command.ts";
 import { bridgeRedirectCommands } from "./bridge-redirect-command.ts";
 import { bridgeXhrCommands } from "./bridge-xhr-command.ts";
 import { bridgeInitializeCommands } from "./bridge-initialize-command.ts";
+import { bridgeHandshakeCommands } from "./bridge-handshake-command.ts";
 import { realBridgeCommands } from "./bridge-real-browser-command.ts";
 import { bridgeBrowserCommands } from "./bridge-browser-commands.ts";
 import { runMockTrial } from "./mock-trial-browser-command.ts";
@@ -160,6 +161,7 @@ export const bridgeCommands = {
   ...bridgeRedirectCommands,
   ...bridgeXhrCommands,
   ...bridgeInitializeCommands,
+  ...bridgeHandshakeCommands,
   ...realBridgeCommands,
 };
 
