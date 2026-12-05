@@ -1,6 +1,6 @@
 # PostgreSQL 同数据只读差分回归
 
-日期：2026-12-05（UTC）。测试：`test/miss-scout.test.ts`、`test/pending.test.ts`、`test/rules.test.ts`、`test/sql-pg-diff-cases.test.ts`。快照 58 份，用时 85.2 秒。不同的范围内读查询 98 条，读候选 1436 次，实际回放 1378 次。
+日期：2026-12-05（UTC）。测试：`test/miss-scout.test.ts`、`test/pending.test.ts`、`test/rules.test.ts`、`test/sql-pg-diff-cases.test.ts`。快照 58 份，用时 86.5 秒。不同的范围内读查询 98 条，读候选 1436 次，实际回放 1378 次。
 
 同一份测试结束前快照导入 PostgreSQL，SQLite 也在该快照重新执行原语句与原参数。调用时录下的结果摘要供排查时点变化；不把测试中的中间状态当作终态快照的基准。每条回放都只读，写调用只录影响行数。
 
@@ -125,7 +125,7 @@ select distinct o.run_id runId,t.id,t.title,t.outcome,t.corrections,t.supplement
     order by o.run_id,t.id
 ```
 
-原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazi0vg524e060f3e"}],"missing":["runid"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazi0vg524e060f3e"}],"missing":["runId"]}。
+原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazx7pu454840c3fc"}],"missing":["runid"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazx7pu454840c3fc"}],"missing":["runId"]}。
 
 - **规则**：parameters, parameter-null, json_each, indexed-by, boolean-arithmetic, json_extract, json-numeric, coalesce-types, miss_knowledge_query, json_group_array；位置 omem · src/wiki/miss-leads.ts:86；入口 stmt/all；参数形状 命名参数 {recent:string,week:string,month:string,at:string,space:null,limit:number}。
 
@@ -155,7 +155,7 @@ with
     group by run_id, space_id, user_id order by bad desc, repeated desc, at desc, run_id limit :limit
 ```
 
-原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazhxswf28a974b8a","spaceId":"personal","userId":"owner","wholeRun":1,"eligibleIds":"[\"r0mxazhxswf28a974b8a-0\"]"}],"missing":["runid","spaceid","userid","wholerun","eligibleids"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazhxswf28a974b8a","spaceid":"personal","userid":"owner","wholerun":1,"eligibleids":{"json":["r0mxazhxswf28a974b8a-0"]}}],"missing":["runId","spaceId","userId","wholeRun","eligibleIds"]}。
+原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazx4m4bd098ddc53","spaceId":"personal","userId":"owner","wholeRun":1,"eligibleIds":"[\"r0mxazx4m4bd098ddc53-0\"]"}],"missing":["runid","spaceid","userid","wholerun","eligibleids"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazx4m4bd098ddc53","spaceid":"personal","userid":"owner","wholerun":1,"eligibleids":{"json":["r0mxazx4m4bd098ddc53-0"]}}],"missing":["runId","spaceId","userId","wholeRun","eligibleIds"]}。
 
 - **规则**：json_extract, json-numeric；位置 测试夹具；入口 all/all；参数形状 。
 
@@ -221,3 +221,26 @@ select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null 
 ## 范围与后续
 
 普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数、SQLite 元数据和非基线夹具另列。写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。
+
+## 验收记录（2026-12-06，Asia/Shanghai）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 合并及新增读测试后通过 |
+| `npm run build` | 应用、网页及插件构建通过 |
+| 指定 SQL/入口九文件批次 | 144 通过、0 失败、0 跳过 |
+| 共同回归六文件批次 | 79 通过、0 失败、0 跳过 |
+| 合并后受影响模块与覆盖测试十文件批次 | 115 通过、0 失败、0 跳过 |
+| 当前 itemRuns 直接读测试所在文件复验 | 8 通过、0 失败、0 跳过 |
+| `node scripts/sql-inventory.ts --check` | 通过，5,587 执行点：静态 4,955、动态 632、连接 4 |
+| 全量 `node scripts/sql-pg-check.ts --record <临时文件> --json <临时结果>` | 27.1 秒；静态 PG 错误 0；录制新编译失败 38，见编译报告 |
+| `node scripts/sql-pg-diff.ts --json <临时结果>` | 四文件 68 用例通过，整链路 86.5 秒；五类结果见开头 |
+
+测试批次有重复用例，按各批命令报告，不相加为不同用例。以下命令的 JSON 输出路径省略；录制、测试 JSON、参数、快照和 CSV 都放系统临时目录。
+
+```sh
+npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-record-check.test.ts test/sql-source-equivalence.test.ts test/sql-inventory.test.ts test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts test/db-entry-transactions.test.ts --maxWorkers=2
+npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+OMEM_SQL_RECORD=<系统临时文件> npx vitest run test/db-entry.test.ts test/miss-scout.test.ts test/pending.test.ts test/sql-source-equivalence.test.ts test/sql-record-check.test.ts test/sql-record-coverage.test.ts test/sql-dynamic-coverage.test.ts test/sql-dynamic-navigation.test.ts test/sql-dynamic-read-gaps.test.ts test/sql-dynamic-read-lists.test.ts --maxWorkers=2
+OMEM_SQL_RECORD=<系统临时文件> npx vitest run test/sql-dynamic-coverage.test.ts --maxWorkers=2
+```

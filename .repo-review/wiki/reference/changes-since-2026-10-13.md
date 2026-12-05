@@ -7,7 +7,7 @@ updated: 2026-12-06
 
 ## 2026-12-06：第三轮实测对照与后续接入判断
 
-静态 PostgreSQL 编译错误清零，只读差分量出返回列形状 557 次和 JSON 实际值 3 次差异。总报告保留第二轮动态覆盖基准，新覆盖项合入后统一复验。先读 `docs/v2/sql-pg-report.md`、`sql-pg-diff-report.md` 和 `external-services.md`：写差分按用例分段、同步驱动先试工作线程、MySQL 另量类型和排序，接入仍需检索、一致性及正式初始化。
+动态覆盖合并复验达到 466/577（80.8%），剩余点均有原因。当前 itemRuns 直接读测试替换合并前的旧 SQL 记录；扩大录制后新暴露 38 条编译缺口，静态错误为 0。只读差分回放 1,378 次，量出返回列形状 557 次和 JSON 实际值 3 次差异。先读 `docs/v2/sql-pg-report.md`、`sql-pg-diff-report.md`、`sql-pg-uncovered.md` 和 `external-services.md`；写差分按用例分段，同步驱动先量工作线程等待，MySQL 独立检查。验证命令及结果见差分报告的验收记录。
 
 ## 2026-12-06：同数据只读差分回归首版
 

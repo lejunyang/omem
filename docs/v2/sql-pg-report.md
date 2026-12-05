@@ -1,25 +1,29 @@
 # PostgreSQL SQL 预编译实测
 
-检查日期：2026-12-05（UTC）；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 16.6 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
+检查日期：2026-12-05（UTC）；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 27.1 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
 
 本轮共 5587 个清单执行点。通过 4529 个，其中 1036 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
 
 ## 第二轮与第三轮对照
 
-| 项目 | 第二轮 | 第三轮当前实测 |
+| 项目 | 第二轮 | 第三轮合并实测 |
 | --- | ---: | ---: |
 | 清单执行点 | 5,580 | 5,587 |
 | 静态 / 动态 | 4,952 / 628 | 4,955 / 632 |
 | 静态编译通过 | 4,525 | 4,529 |
 | 其中语义待复核 | 1,035 | 1,036 |
 | 静态 PG 报错 | 1 | 0 |
-| 静态翻译拒绝 | 0 | 0 |
+| 非 SQLite 专用动态覆盖 | 202/573（35.3%） | 466/577（80.8%） |
+| 录制新增 SQL 范围内编译通过 | 302/322（93.8%） | 1,067/1,105（96.6%） |
+| 录制新增 SQL 编译报错 | 20 | 38 |
 | 同数据范围内不同读 SQL | 未执行 | 98 |
 | 同数据实际回放调用 | 未执行 | 1,378 |
 
-`miss_knowledge_query`、整数谓词、布尔聚合和 `typeof` 已有兼容实现与真实 PG 测试。源 SQL 只改两处：miss 分组加空间和用户；itemRuns 聚合 via，明确 item 优先。后者把旧任意代表收敛为固定优先级，SQLite 同数据回归与边界说明见 external-services.md。
+源 SQL 两处改动：`wiki/miss-leads.ts` 分组增加空间和用户；`items/places.ts` 聚合 via，明确 item 优先。后者将旧任意代表收敛为固定优先级，SQLite 同数据等价与边界见 external-services.md。函数、整数谓词和 typeof 的编译收尾有真实 PG 回归。
 
-同数据回放结果：相同 790、只有类型表示不同 28、不同 560、PG 报错 0；另有范围外 58 次。不同中 rowid 混进 SELECT * 487、默认表达式列名 27、别名大小写 43，JSON 数值文本条件、聚合标量类型、空聚合各 1。列形状差异也会改变接口字段，继续计为不同；完整规则覆盖与例子见 [差分报告](sql-pg-diff-report.md)。
+新增录制失败来自扩大测试范围，逐类处理见下表。合并前的三个旧 itemRuns 完整 SQL 已被当前实现替换，旧语句只留历史检查结果；当前函数通过直接调用补录，不再用旧记录计当前错误。其余未改源码的录制继续合并使用。覆盖扩测六批与合并补录测试合计 29.0 分钟，每批 --maxWorkers=2。
+
+同数据回放：相同 790、类型表示不同 28、不同 560、PG 错误 0；另有范围外 58。不同中返回列形状 557 次、JSON 实际值 3 次；规则覆盖与例子见 [差分报告](sql-pg-diff-report.md)。
 
 ## 总表
 
@@ -37,7 +41,7 @@
 
 ## 第一轮到第三轮的静态检查对照
 
-第一轮是 2026-12-05 UTC 的 5,442 个执行点。本分支改前清单已是 5,536 个，原检查器实测 PG 报错 375（DDL/事务 206、歧义 50，类型仍为 73）。清单新增来自合并后的源码；第三轮增加 7 个清单位置：类型规则说明和录制支路等工具入口，不是新增业务查询。
+第一轮是 2026-12-05 UTC 的 5,442 个执行点。本分支改前清单已是 5,536 个，原检查器实测 PG 报错 375（DDL/事务 206、歧义 50，类型仍为 73）。清单新增来自合并后的源码；第三轮清单增加 7 个来源/入口位置，业务查询没有新增。
 
 | 分类 | 第一轮 | 当前静态清单 | 当前去处 |
 | --- | ---: | ---: | --- |
@@ -54,11 +58,74 @@
 | reserved-identifier | 2 | 0 | 规则或 SQLite 等价源 SQL 已处理 |
 | update-conflict-mode | 1 | 0 | 规则或 SQLite 等价源 SQL 已处理 |
 | join-without-condition | 2 | 0 | 规则或 SQLite 等价源 SQL 已处理 |
-| missing-function（第二轮新暴露） | 0 | 0 | 查询形状函数已有真实 SQL 兼容实现，应用函数与 PG 实执行对照 |
+| missing-function（第二轮新暴露） | 0 | 0 | 查询形状函数已有真实 SQL 兼容实现，应用与 PG 实执行对照 |
 | 翻译拒绝 | 25 | 0 | JSON 路径 8、时间 2、REPLACE 1 已补；SQLite DDL 11 与管理 3 单列历史/专用操作 |
 | 编译通过 | 4265 | 4529 | 含语义待复核：899 → 1036 |
 | 历史迁移 | 未单列 | 271 | 含动态历史初始化，FTS 与触发器定义仍交后续步骤 |
 | 运行脚本实执行 | 未单列 | 2 | 不计为 DML 编译通过 |
+
+## 动态语句录制覆盖
+
+非 SQLite 专用动态执行点 577（含历史初始化 23）；出现过完整 SQL 的 466，覆盖率 80.8%。调用位置或入口确认 448，同文件骨架估计 18。SQLite 专用动态点 55 单列。
+
+静态片段 26 个，已对应完整录制 SQL 23 个。未覆盖点全部列在 [待补清单](sql-pg-uncovered.md)。
+
+录制比静态清单新增 1883 条不同 SQL；范围内 1105，通过 1067（96.6%）。仅从测试夹具调用、没有应用调用位置的 830 条不混入应用 SQL 检查。
+
+| 录制新增 SQL 分类 | 条数 |
+| --- | ---: |
+| 通过：只换占位符 | 446 |
+| 通过：翻译规则 | 26 |
+| 通过：语义需复核 | 595 |
+| 运行脚本实执行 | 0 |
+| 历史迁移（基线替代） | 0 |
+| 翻译层拒绝 | 0 |
+| PostgreSQL 报错 | 38 |
+| 本轮范围外 | 11 |
+| SQLite 专用（单独计数） | 767 |
+
+定位先用直接 SQL 调用的文件和行，再用同文件的 SQL 骨架。入口只确认 db.ts 自己的对应包装函数。骨架估计会合并同文件的相同生成器；完全未知模板只按直接位置确认；转发/对象定义只在祖先调用栈里且没有可匹配骨架时，计为未覆盖。记录的是入口收到的 SQL，不含绑定值，也不代表所有参数组合都执行成功。
+
+| 新增 SQL 仍失败的执行位置 | 原因 | 去处 |
+| --- | --- | --- |
+| src/agents/progress-runs.ts:53（录制 #76） | unsupported-feature | 数据库功能不同；在能力边界提供适配或改源语句 |
+| src/agents/progress.ts:360（录制 #77） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/agents/progress-runs.ts:53（录制 #85） | unsupported-feature | 数据库功能不同；在能力边界提供适配或改源语句 |
+| src/agents/progress-runs.ts:53（录制 #105） | unsupported-feature | 数据库功能不同；在能力边界提供适配或改源语句 |
+| src/agents/progress.ts:360（录制 #106） | missing-column | SELECT 别名在 WHERE/HAVING 中不可见的改源语句，用子查询或复用表达式；历史列先核对结构版本 |
+| src/agents/progress-runs.ts:53（录制 #110） | unsupported-feature | 数据库功能不同；在能力边界提供适配或改源语句 |
+| src/agents/supervisor.ts:184（录制 #255） | recursive-cte | 改源语句：把多个递归 UNION 分支收成一个递归项，保持去重和终止条件；之后核对 SQLite 的 + 去亲和性写法 |
+| src/agents/supervisor.ts:170（录制 #256） | recursive-cte | 改源语句：把多个递归 UNION 分支收成一个递归项，保持去重和终止条件；之后核对 SQLite 的 + 去亲和性写法 |
+| src/agents/supervisor.ts:161（录制 #257） | recursive-cte | 改源语句：把多个递归 UNION 分支收成一个递归项，保持去重和终止条件；之后核对 SQLite 的 + 去亲和性写法 |
+| src/data/omem-usage.ts:74（录制 #1049） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/data/http.ts:54（录制 #1058） | type-mismatch | 先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换 |
+| src/sources/duplicates.ts:123（录制 #1430） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1432） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1434） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1436） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1438） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1440） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1442） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1444） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1446） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1448） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1450） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1452） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1454） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1455） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1457） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1459） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1461） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1463） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1465） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1466） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1468） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/sources/duplicates.ts:123（录制 #1470） | update-conflict-mode | 改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义 |
+| src/agents/quiet-followup.ts:52（录制 #1661） | type-mismatch | 先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换 |
+| src/agents/profile-jobs.ts:76（录制 #1672） | type-mismatch | 先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换 |
+| src/data/http.ts:54（录制 #1730） | type-mismatch | 先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换 |
+| src/flows/blocker-facts.ts:26（录制 #1816） | syntax | 补词法规则处理固定语法；历史 DDL、SQL 片段及 UPDATE/DELETE 扩展需改源写法或正式迁移 |
+| src/core/run-trigger.ts:109（录制 #1865） | type-mismatch | 先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换 |
 
 “只换占位符”语法候选当前 3471 条（旧清单 3,312 条）；排除 SQLite 专用与历史迁移后 3387 条，实际编译通过 3387 条（100.0%），其中 126 条带语义提醒。
 
@@ -66,11 +133,19 @@
 
 同原固定映射筛选口径（静态 DML，排除 rowid、JSON 展开、FTS 和其他可疑方言）：当前候选 4339，本轮范围内 4239，编译通过 4239，失败 0。不带现有语义提醒的全部通过语句共 3493；提醒按规则保守标记，接入前仍需差分回归。
 
-## 动态覆盖基准与剩余核对
+## 扩大录制后新暴露的编译缺口
 
-第二轮非 SQLite 专用动态执行点覆盖 202/573（35.3%），未覆盖 371；静态片段覆盖 23/26。录制新增完整 SQL 335 条，范围内 302/322 编译通过，失败 20（整数谓词 15、typeof 4、分组 1）。这是第二轮原始结果。
+| 原因 | 条数 | 处理办法 |
+| --- | ---: | --- |
+| integer-predicate | 2 | SELECT 布尔组合与 CASE WHEN 的整数条件补边界转换；包括 JSON validity 的 0/1 返回。 |
+| missing-column | 1 | 进度 SELECT 里对 board 别名的后续引用，改为分层投影或重复表达式，并保留输出字段名。 |
+| recursive-cte | 3 | 监督查询合并多个递归分支，种子和递归项分开；用环与重复关系验证 UNION 去重和结果范围。 |
+| syntax | 1 | 阶段信号的 IS NOT 标量子查询，改译为 IS DISTINCT FROM；补两边 NULL、无前一条和相同值的回归。 |
+| type-mismatch | 5 | JSON 真值、布尔 COALESCE 和数字/文本 COALESCE 按字段契约分别兼容；不添加全局隐式转换。 |
+| unsupported-feature | 4 | SQLite 递归项 LIMIT 控制遍历上限；采用有索引和节点预算的遍历接口，保留中间遍历上限。 |
+| update-conflict-mode | 22 | 动态 UPDATE OR IGNORE 覆盖 22 张引用表；按各表唯一键、CHECK/NOT NULL 和外键契约处理冲突，保留冲突行，补逐表写后差分。 |
 
-第三轮静态清单非 SQLite 专用动态分母为 577。扩大测试批次后的覆盖率、未覆盖点原因及上述 20 条的复验，等动态覆盖项合入后用新录制文件统一重算；当前不沿用第二轮分子计算第三轮覆盖率。[待补清单](sql-pg-uncovered.md) 保存动态点明细。
+这 38 条是编译失败，和差分中的 560 次结果不同分别计数。尚需逐条修复后复验；一个失败可能遮住后续类型或聚合问题。
 
 ## 只换占位符候选的失败
 
@@ -455,4 +530,4 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 ## 后续
 
-先处理返回列形状与 JSON 值契约，再扩大同数据差分。写操作按用例分段回放；检索、触发器、启动版本校验和升级脚本完成后再接 stmt/exec 和驱动。同步驱动的取舍与预算见 external-services.md。
+先处理动态新失败、返回列形状与 JSON 值契约，再扩大同数据差分。写操作按用例分段回放；检索、触发器、启动版本校验和升级脚本完成后再接 stmt/exec 与同步驱动。MySQL 的类型、排序与冲突规则独立检查，取舍及预算见 external-services.md。

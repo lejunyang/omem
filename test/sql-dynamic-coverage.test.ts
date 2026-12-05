@@ -14,6 +14,8 @@ import { upsertSource } from "../src/sources/store.ts";
 import { anchorSummary } from "../src/sources/cite-anchors.ts";
 import { existingWrites } from "../src/wiki/distill.ts";
 import { openPrior, judgedIn } from "../src/agents/rereview.ts";
+import { itemRuns } from "../src/items/places.ts";
+import { upsertItem } from "../src/items/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const fixture = () => { const app = testApp(); apps.push(app); return app; };
@@ -23,6 +25,22 @@ function memory(app: ReturnType<typeof testApp>, id: string, kind = "experience"
   run(app.db, `insert into memories(id,space_id,kind,subject,content,status,agent,folder,created_at,updated_at)
     values(?,'personal',?,?,'示例经验',?,'assistant','example',?,?)`, id, kind, id, status, at, at);
 }
+
+it("事项运行在事项、会话和群聊范围重复命中时只返回一行，优先事项来源", () => {
+  const app = fixture();
+  const item = upsertItem(app, undefined, { title: "示例事项" }, "user");
+  run(app.db, "insert into runs(id,kind,status,user_id,title,input,output,created_at) values('example-run','ask','running','owner','示例运行','{}','{}',?)", at);
+  run(app.db, "insert into run_scope(run_id,kind,key,at) values('example-run','item',?,?)", item.id, at);
+  const check = (shared = false) => expect(itemRuns(app, item.id, "owner", shared).map(r => ({ id: r.id, via: r.via }))).toEqual([{ id: "example-run", via: "item" }]);
+  check(); check(true);
+  run(app.db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'conversation','example-conversation',?)", item.id, at);
+  run(app.db, "insert into run_scope(run_id,kind,key,at) values('example-run','conversation','example-conversation',?)", at);
+  check();
+  const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_example", title: "示例群聊", text: "示例消息" });
+  run(app.db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'source',?,?)", item.id, source.id, at);
+  run(app.db, "insert into run_scope(run_id,kind,key,at) values('example-run','chat','oc_example',?)", at);
+  check();
+});
 
 it("经验目录的全空间与限定空间查询返回同一组样本，空范围返回空", () => {
   const app = fixture(); app.config.dream.consolidate.min = 2;
