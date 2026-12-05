@@ -32,6 +32,7 @@ import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 import { git } from "../core/git.ts";
 import { designDigest, designReviewText } from "../designs/work.ts";
 import { reviewCardLinks } from "./review-card.ts";
+import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 
 /**
  * One review round of a coding delegation (docs/v2/review.md §4): the planned checks run in their
@@ -206,6 +207,7 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
   rc.event("status", { text: before.length ? "按要求重新整理需求拆分" : "拆分需求、对上代码" });
   await runRole(app, {
     role: "review-business",
+    hostSlot: "review-split",
     reviewCheck: true,
     spaceId: run.spaceId!,
     spaces,
@@ -239,6 +241,7 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
   rc.event("status", { text: "把分支的改动归到方案的各个决定上" });
   await runRole(app, {
     role: "review-business",
+    hostSlot: "review-split",
     reviewCheck: true,
     spaceId: run.spaceId!,
     spaces: c.spaces,
@@ -321,21 +324,18 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   if (!plan) throw new HttpError(409, "这次交办还没有评审计划");
   // An outside Agent on a paired device already submitted every check (and the split, if it made one).
   const peer = input.peerReviewer;
-  const reviewHeads = Object.fromEntries(worktrees.map(w => {
-    if (w.tip) return [w.space, w.tip];
-    const dir = workDirOf(w);
-    const status = git(dir, ["status", "--porcelain"]);
-    return [w.space, status.ok && !status.stdout.trim() ? git(dir, ["rev-parse", "HEAD"]).stdout.trim() : null];
-  }));
+  const reviewHeads = reviewHeadsOf(worktrees);
+  const resume = sameReviewHeads(run.output.reviewHeads, reviewHeads);
   setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads });
+  if (!resume) setRunOutput(app, run.id, { reviewLeadDraft: null, reviewLead: null });
   // A retry of some checks keeps what the others concluded this round (a check without a usable result runs anyway).
-  const kept = new Map(opts.only && !opts.task && !peer ? plan.checks.flatMap((name) => {
+  const kept = new Map(!peer && (resume || opts.only && !opts.task && !run.output.reviewHeads) ? plan.checks.flatMap((name) => {
     const row = reviewFor(app, run.id, round, name);
-    return !opts.only!.includes(name) && row && row.verdict !== "failed" ? [[name, row] as const] : [];
+    return !opts.only?.includes(name) && row && row.verdict !== "failed" ? [[name, row] as const] : [];
   }) : []);
   const toRun = plan.checks.filter((n) => !kept.has(n));
   rc.event("status", { text: kept.size
-    ? `重新评审没有完成的项：${toRun.map(label).join("、")}（${[...kept.keys()].map(label).join("、")}沿用这一轮的结论）`
+    ? `${toRun.length ? `重新评审没有完成的项：${toRun.map(label).join("、")}` : "评审项已完成，只接着汇总"}（${[...kept.keys()].map(label).join("、")}沿用这一轮的结论）`
     : `独立评审中：「${plan.tierName}」档，${plan.checks.map(label).join("、")}（${plan.reasons.join("；")}）` });
   // The requirement split into change points runs as a session of its own next to the checks, in
   // every tier: left to the business check, a long submission would often come without it.
@@ -344,7 +344,9 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     return false;
   });
   // The owner can leave the split out (“只做最简评审”): the change points stay as the last round had them.
-  const noSplit = !!peer || kept.size > 0 || (run.input as { roundReview?: RoundReview }).roundReview?.split === false || (!!opts.task && !opts.task.split);
+  const splitKept = resume && (run.output.changePoints as { round?: number } | undefined)?.round === round;
+  if (splitKept) rc.event("status", { text: "沿用这一轮已完成的需求拆分" });
+  const noSplit = !!peer || splitKept || (run.input as { roundReview?: RoundReview }).roundReview?.split === false || (!!opts.task && !opts.task.split);
   const split = noSplit ? Promise.resolve(true) : splitOnce();
 
   // Each check is its own session with read-only tools; one failing does not stop the others.
@@ -363,6 +365,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     const named = namedReviewAI(run.input as CodeInput, name);
     const prior = named ?? (opts.task ? null : rotatedExecution(app, round, plan.checks.indexOf(name), (run.input as { roundReview?: RoundReview }).roundReview?.rotate ?? plan.rotateModels)) ?? (name === "reviewer" ? input.reviewExecution : undefined);
     const execution = prior ?? crossFamilyExecution(app, run.id, actor);
+    const before = reviewFor(app, run.id, round, name)?.id;
     const res = await runRole(app, {
       role: (info.builtin ? name : "reviewer") as RoleName,
       ...(spec ? { spec } : {}),
@@ -388,7 +391,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     opts.task?.onSession(name, res.sessionId, res.contextUsage?.used);
     const text = replyOf(res).trim();
     // A check that only wrote text (an older customized prompt) still counts, by its verdict line.
-    if (!reviewFor(app, run.id, round, name)) {
+    if (reviewFor(app, run.id, round, name)?.id === before) {
       const ok = /结论[：:]\s*通过/.test(text) || (!/结论[：:]/.test(text) && /结论[：:]\s*通过/.test(res.text));
       recordReview(app, { codeRunId: run.id, round, check: name, tier: plan.tier, verdict: ok ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
     }
@@ -401,6 +404,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     return Promise.resolve({ name, text: row.summary, ai, profileId: row.profile_id ?? undefined });
   }));
   const splitOk = await split;
+  if (rc.signal.aborted) throw new Error("CANCELLED");
   // A review is worth a second try (a stalled backend, a dropped connection); what fails again goes
   // to the owner, who decides whether to try once more. The split gets its second try alongside.
   const retry = plan.checks.flatMap((name, i) => (outcomes[i].status === "rejected" ? [i] : []));
@@ -427,13 +431,16 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   setRunOutput(app, run.id, { review: reviewText, reviewAI: done[0]?.ai, reviewAgent: done[0]?.profileId });
 
   // ---- ruling: review-lead, or the host's simple merge ----------------------------------------
-  let lead: LeadResult = hostRuling(app, run.id, round, done.map((d) => ({ name: d.name, text: d.text })), single);
-  if (plan.lead) {
-    setRunOutput(app, run.id, { reviewStage: "lead", reviewLeadDraft: null });
+  const priorLead = resume && !toRun.length && (run.output.reviewLead as LeadResult | undefined)?.round === round ? run.output.reviewLead as LeadResult : null;
+  let lead: LeadResult = priorLead ?? hostRuling(app, run.id, round, done.map((d) => ({ name: d.name, text: d.text })), single);
+  if (priorLead) rc.event("status", { text: "沿用这一轮已完成的负责人汇总" });
+  if (plan.lead && !priorLead) {
+    setRunOutput(app, run.id, { reviewStage: "lead", reviewLeadDraft: resume && !toRun.length ? run.output.reviewLeadDraft ?? null : null });
     rc.event("status", { text: "评审负责人汇总各评审项的问题" });
     try {
       await runRole(app, {
         role: "review-lead",
+        hostSlot: "review-summary",
         reviewLead: true,
         addTools: ["propose_repo_lesson"],
         spaceId: run.spaceId!,

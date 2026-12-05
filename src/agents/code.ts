@@ -876,7 +876,7 @@ ${input.task}
     ].join("\n\n") : coderTask;
     // A task-driven round may hand groups of its tasks to helpers coding beside it (code-helpers.ts).
     const helpers = taskMode && app.config.agents.autoAdvance.parallelCoders ? await import("./code-helpers.ts") : null;
-    helpers?.registerRound(run.id, {
+    helpers?.registerRound(app, run.id, {
       signal: ctx.signal,
       event: ctx.event,
       worktrees,
@@ -947,6 +947,8 @@ ${input.task}
   }
 
   const results: RepoResult[] = [];
+  const { roundCommitFiles } = await import("./code-branch.ts");
+  const pendingCommits = worktrees.map(wt => coded ? [] : roundCommitFiles(wt));
   const diffs: string[] = [];
   for (const [i, repo] of repos.entries()) {
     const wt = worktrees[i];
@@ -959,9 +961,10 @@ ${input.task}
     if (wt.commits) {
       // Whatever is left uncommitted becomes this round's last commit; then it goes onto the branch.
       const round = Number(run.input.round ?? 1);
-      const settled = settleRound(repo.rootPath!, wt, `${truncate(run.title, 60)}（第 ${round} 轮没提交的改动）`);
+      const settled = settleRound(repo.rootPath!, wt, `${truncate(run.title, 60)}（第 ${round} 轮没提交的改动）`, { commit: !coded, files: pendingCommits[i] });
       const tell = (text: string) => ctx.event("status", { text: `${multi ? `${repo.id}：` : ""}${text}` });
       if (settled.committed) tell(`把没提交的改动提交为 ${settled.committed.slice(0, 8)}`);
+      if (settled.left?.length) tell(`归属拿不准的剩余改动留在工作区，不自动提交：${settled.left.join("；")}`);
       if (settled.renamed) tell(`分支 ${settled.renamed} 改名为 ${settled.branch}`);
       if (settled.followed) tell(`${settled.followed} 已快进到 ${settled.branch} 的最新提交`);
       if (settled.followError) {
