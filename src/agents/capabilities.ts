@@ -3,9 +3,11 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { one } from "../core/db.ts";
 import { doubaoFeatures } from "./doubao-cli.ts";
+import { cloudAccess, lastProbe } from "./cloud-probe.ts";
+import { OWNER } from "../core/users.ts";
 
 export type BackendCapabilities = {
-  omemAccess: "mcp" | "shell-bridge" | "http" | "none";
+  omemAccess: "mcp" | "shell-bridge" | "http" | "cloud-cli" | "none";
   cloudHttp?: false | "header" | "url";
   credentialChannel?: boolean;
   localTools: boolean;
@@ -28,8 +30,12 @@ const transports = {
 } satisfies Record<AgentProfile["transport"], BackendCapabilities>;
 
 /** The Doubao CLI has omem's tools over MCP once it speaks ACP (`doubao acp serve`); older ones through the shell. */
-export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & Partial<Pick<AgentProfile, "command" | "args" | "peer">>): BackendCapabilities {
+export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER): BackendCapabilities {
   if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };
+  if (profile.transport === "doubao" && app) {
+    const access = cloudAccess(app, profile as AgentProfile, undefined, userId);
+    if (access.mode) return { ...transports.doubao, omemAccess: access.level === 2 ? "cloud-cli" : "http", cloudHttp: access.mode };
+  }
   return transports[profile.transport];
 }
 
@@ -37,8 +43,13 @@ export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & P
 export const hasHostTools = (profile: AgentProfile) => !profile.peer && backendCapabilities(profile).localTools;
 
 /** Whether the backend can run this host's protected commands (another device's AI runs on that device's). */
-export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> & Partial<Pick<AgentProfile, "command" | "args" | "peer">>) =>
-  !profile.peer && backendCapabilities(profile).protectedCommands;
+export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER, readOnly = false) => {
+  if (!profile.peer && backendCapabilities(profile).protectedCommands) return true;
+  if (!app || !readOnly || profile.transport !== "doubao" || !profile.cloudCommands || !profile.id) return false;
+  const access = cloudAccess(app, profile as AgentProfile, undefined, userId);
+  const probe = access.level === 2 ? lastProbe(app, profile.id, userId, true) : null;
+  return !!probe?.environment && probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c]));
+};
 
 /**
  * Whether a run should go to a backend that can run the protected commands first, when this host
@@ -56,8 +67,9 @@ export function prefersProtectedCommands(app: App, o: { classId?: string; situat
 }
 
 /** The backends that can run the protected commands first, each part in its own order. */
-export function protectedFirst<T extends AgentProfile>(list: T[]): T[] {
-  return [...list.filter(p => runsProtectedCommands(p)), ...list.filter(p => !runsProtectedCommands(p))];
+export function protectedFirst<T extends AgentProfile>(list: T[], app?: App, userId = OWNER, readOnly = false): T[] {
+  const can = new Map(list.map(p => [p, runsProtectedCommands(p, app, userId, readOnly)]));
+  return [...list.filter(p => can.get(p)), ...list.filter(p => !can.get(p))];
 }
 
 /** The status line for a run that needs the protected commands and ends up on a backend that cannot run them. */
