@@ -55,6 +55,13 @@ updated: 2026-12-05
 
 `test/memory-recall-scope.test.ts` 用假 ACP 复现：向量通道每次都超时，这一轮照常跑完，共享经验仍在说明里。真实大库重启后的预热没有在开发机上复现过。
 
+## 2026-12-05：无任务页面保存可恢复握手
+
+- **行为**：无租约时后台按 Chrome 的 documentId 直接确认无任务，不等 omem 或站点设置。首次握手失败后，下一笔写请求重新查询，并发请求共用一次握手；未确认的默认 inactive 仍挡写请求。
+- **入口**：先读 `chrome/src/inject/gate-bridge.ts`、`hook-gate.ts`，后台租约判断在 `chrome/src/background/bridge-gate.ts`。页面钩子的自动注册依据是 Chrome 授权站点，见 `page-hook-registration.ts`；录制、采样可补注入，DevTools 单独补注入沿用观察模式。
+- **诊断与恢复**：后台七秒无响应提示刷新页面；状态查询、文档编号、启动确认和超时失败进入现有诊断报错缓冲，console 关闭时也可见。查询 Promise 有七秒上限，下一笔保存能重查。BFCache 恢复重新握手，迟到回包和旧许可不复活。
+- **回归**：`gate-bridge.test.ts` 复现首次回包失败后保存不再查询后台的路径，`bridge-gate.test.ts` 检查无连接、无租约不读连接和站点设置，以及 worker 重启后旧请求撤销和手动请求恢复。`chrome/e2e/bridge-handshake.e2e.test.ts` 用真实扩展验证无任务页面 PUT。有任务、缺文档编号和启动确认失败仍保留原保护。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
