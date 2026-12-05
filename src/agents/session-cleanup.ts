@@ -371,7 +371,11 @@ function releaseRetainedSessions(app: App) {
 /** Recorded disposable sessions only; a live omem process retains ownership, including pool idle time. */
 export async function recoverSessionCleanup(app: App, emit: (runId: string | null, e: AgentEvent) => void) {
   releaseRetainedSessions(app);
-  const pending = all<Pending>(app.db, "select * from session_cleanup where ready >= 0 and failed_at is null and retry_at <= ? order by retry_at", now());
+  const pending = all<Pending>(app.db, `select s.* from session_cleanup s left join runs r on r.id = s.run_id
+    where s.ready >= 0 and s.failed_at is null and s.retry_at <= ? and not
+      (s.transport = 'doubao' and r.status in ('queued','running') and exists
+        (select 1 from json_each(r.output,'$.doubaoTurns') t where json_extract(t.value,'$.sessionId') = s.session_id and coalesce(json_extract(t.value,'$.done'),0) = 0))
+    order by s.retry_at limit 100`, now());
   // One queue per backend, side by side: a slow one (a Doubao CLI delete takes a minute or two) must not
   // hold back the others' sub-second archives. Within a backend, one at a time and at most 20 per sweep.
   const queues = new Map<string, Pending[]>();

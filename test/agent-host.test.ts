@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { detachHostsForShutdown, HostedChild, setHostGraceForTests, sweepAgentHosts, type HostRow } from "../src/agents/hosted.ts";
 import { runRole } from "../src/agents/runner.ts";
-import { addRunEvent, createRun, markRestarted } from "../src/agents/runs.ts";
+import { addRunEvent, createRun, flushRunText, getRun, setRunOutput, markRestarted } from "../src/agents/runs.ts";
 import { forgetToolTokensForTests } from "../src/agents/tools.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
 import type { App } from "../src/core/app.ts";
@@ -14,6 +14,62 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { markOutOfQuota } from "../src/agents/capacity.ts";
+import { createThread, addMessage, threadMessages } from "../src/agents/threads.ts";
+import { threadTurn, releaseAll } from "../src/agents/sessions.ts";
+import { forgetRelayClientsForTests } from "../src/core/ai-relay-addr.ts";
+import { setKey, useKeyHome } from "../src/core/ai-keys.ts";
+import { setRelayFetchForTests } from "../src/core/ai-relay.ts";
+
+it("takes back the original AI even after routing and quota changed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omem-held-ai-"));
+  const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(dir, "go"), FAKE_PROMPT_LOG: join(dir, "prompts") };
+  const first = await startTurn(env);
+  await until(() => first.seen.some(e => e.type === "text"));
+  await first.stop();
+  const app = await comeBack(first.home, first.port, env);
+  app.config.agents.profiles.push(agentProfileSchema.parse({ id: "other", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }));
+  app.config.agents.roles.coder = "other";
+  app.config.agents.restartHold.enabled = false;
+  app.config.agents.policy = policySchema.parse({ classes: { coding: { deny: ["ai:fake"], strict: true } } });
+  markOutOfQuota(app, app.config.agents.profiles[0], "示例额度用完", new Date(), new Date(Date.now() + 60_000), false);
+  writeFileSync(env.FAKE_GAP_FILE, "go");
+  const result = await runRole(app, { role: "coder", runId: first.runId, spaceId: "personal", task: "改功能" });
+  expect(result.profileId).toBe("fake");
+  expect(reply(result.reply).pid).toBe(first.row.agent_pid);
+  expect(reply(result.reply).prompts).toBe(1);
+});
+
+it("takes back an in-progress conversation turn without a second prompt", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-held-chat-"));
+  const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(home, "go"), FAKE_PROMPT_LOG: join(home, "prompts") };
+  const app = omem(home, env);
+  const server = await startServer(app, { port: 0, quiet: true });
+  const port = Number(new URL(app.baseUrl).port);
+  const t = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+  addMessage(app, t.id, "user", "查示例材料");
+  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
+  run(app.db, "update runs set status = 'running' where id = ?", r.id);
+  const ctx = { app, run: r, signal: new AbortController().signal, event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) };
+  void threadTurn(ctx, t.id, threadMessages(app, t.id)).catch(() => {});
+  const host = await until(() => one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id));
+  await until(() => existsSync(env.FAKE_PROMPT_LOG));
+  detachHostsForShutdown();
+  releaseAll();
+  await server.close();
+  forgetToolTokensForTests();
+  cleanups.push(() => { flushRunText(app, r.id); app.db.close(); });
+  const next = await comeBack(home, port, env);
+  writeFileSync(env.FAKE_GAP_FILE, "go");
+  const result = await threadTurn({ ...ctx, app: next, run: getRun(next, r.id), event: (type, data) => { addRunEvent(next, r.id, type, data); } }, t.id, threadMessages(next, t.id));
+  flushRunText(next, r.id);
+  expect(reply(result.text.replace(/^第一段\n?/, "")).pid).toBe(host.agent_pid);
+  expect(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")).toHaveLength(1);
+  expect(result.mode).toBe("resumed");
+  const saved = one<{ agent_session: string; turns: number }>(next.db, "select agent_session,turns from conversation_sessions where conversation_id = ? and person = 'owner'", t.id);
+  expect(saved).toMatchObject({ agent_session: host.session_id, turns: 1 });
+});
 
 /*
  * A turn that lives on through a restart of omem (src/agents/hosted.ts, agent-host.ts). Two App
@@ -25,6 +81,7 @@ import { testApp } from "./helpers.ts";
 const cleanups: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
   setHostGraceForTests(null);
+  setRelayFetchForTests(null);
   for (const f of cleanups.splice(0).reverse()) await f();
 });
 
@@ -52,11 +109,12 @@ function omem(home: string, env: Record<string, string>) {
 }
 
 /** The first omem starts a hosted turn; returns once its host has the turn, with what it reported. */
-async function startTurn(env: Record<string, string>, opts: { persist?: boolean } = {}) {
+async function startTurn(env: Record<string, string>, opts: { persist?: boolean; configure?: (app: App) => void } = {}) {
   const home = mkdtempSync(join(tmpdir(), "omem-host-"));
   const app = omem(home, env);
   const server = await startServer(app, { port: 0, quiet: true });
   const port = Number(new URL(app.baseUrl).port);
+  opts.configure?.(app);
   const r = createRun(app, { kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const seen: AgentEvent[] = [];
@@ -86,6 +144,34 @@ async function comeBack(home: string, port: number | undefined, env: Record<stri
 }
 
 const reply = (text: string | undefined) => JSON.parse(String(text).replace(/^第二段：/, "")) as { pid: number; prompts: number; toolError: boolean; search: string; permission: string; url: string };
+
+it("restores a key relay client's token and uses the host address after a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omem-held-key-"));
+  const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(dir, "go") };
+  const configure = (app: App) => {
+    app.config.ai.providers = [{ id: "example", name: "示例 API", kind: "openai-compatible", baseUrl: "https://api.example.com/v1", model: "example-model", backends: [] }] as never;
+    useKeyHome(app.home);
+    setKey(app.home, "example", "example-api-key");
+    app.config.agents.profiles[0] = { ...app.config.agents.profiles[0], keyRef: "example", keyRelay: true, keyVars: ["OPENAI_API_KEY"],
+      env: { ...app.config.agents.profiles[0].env, FAKE_RELAY_URL: `${app.baseUrl}/api/ai/relay/example/fake/openai/models` } };
+  };
+  const first = await startTurn(env, { configure });
+  await until(() => first.seen.some(e => e.type === "text"));
+  await first.stop();
+  forgetRelayClientsForTests();
+  const next = await comeBack(first.home, first.port, env);
+  configure(next);
+  setRelayFetchForTests(async (_url, init) => {
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer example-api-key");
+    return new Response("relay-ok");
+  });
+  writeFileSync(env.FAKE_GAP_FILE, "go");
+  const result = await runRole(next, { role: "coder", spaceId: "personal", runId: first.runId, task: "改功能" });
+  const out = reply(result.reply) as ReturnType<typeof reply> & { relay: { status: number; body: string } };
+  expect(out.relay).toEqual({ status: 200, body: "relay-ok" });
+  expect(out.pid).toBe(first.row.agent_pid);
+  expect(out.prompts).toBe(1);
+});
 
 it("keeps what an agent said and how it exited for an omem that connects after it quit", async () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-host-early-"));

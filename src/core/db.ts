@@ -3117,6 +3117,8 @@ export const migrations: readonly string[] = [
   create index pair_notes_at on pair_notes(at);
   create index pair_notes_scout on pair_notes(scout_run_id);
   create index pair_notes_conversation on pair_notes(conversation_id, at);`,
+  `alter table agent_hosts add column ai text;`,
+  `alter table agent_hosts add column relay_hash text;`,
 ];
 
 export type Db = DatabaseSync;

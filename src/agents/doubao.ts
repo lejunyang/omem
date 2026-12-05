@@ -265,12 +265,17 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   if (signal?.aborted) throw new Error("CANCELLED");
   const token = await doubaoAccessToken(ctx.home, ctx.app, signal);
   if (!token) throw new Error("豆包还没有授权：在运行 omem 的电脑上执行 omem doubao login（或网页 Agent 页的豆包授权）");
+  if (req.doubaoTurn?.replyId) return resumeDoubaoReply(profile, req, emit, ctx);
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).
   const userMessage = (resumed: boolean) => ({ type: "user.message", contents: [{ type: "text", text: withInstructions({ resumed }, req.system, resumed ? req.prompt : req.freshPrompt ?? req.prompt) }] });
-  let sessionId = req.resumeSessionId;
+  let sessionId = req.doubaoTurn?.sessionId ?? req.resumeSessionId;
   let queryId: string;
-  if (sessionId) {
+  if (req.doubaoTurn) {
+    queryId = req.doubaoTurn.queryId;
+    emit({ type: "status", text: "接着读取重启前的豆包回复" });
+    emit({ type: "session", sessionId: req.doubaoTurn.sessionId, resumed: true });
+  } else if (sessionId) {
     try {
       const d = await api<{ messages: Message[] }>(token, "POST", `/v1/sessions/${sessionId}/events`, { uuid: randomUUID(), events: [userMessage(true)] }, signal);
       queryId = d.messages[0].id;
@@ -301,6 +306,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     queryId = d.messages[0].id;
     sessionPrompt({ resumed: false }, req, req.freshPrompt ?? req.prompt, emit);
   }
+  req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId! });
   emit({ type: "status", text: "已连接 豆包" });
 
   const ctrl = new AbortController();
@@ -359,12 +365,14 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
         }
         case "message.in_progress":
           replyId = d.message?.id ?? d.message_id;
+          req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId });
           break;
         case "message.completed":
         case "message.failed":
         case "message.cancelled":
           status = f.event.slice("message.".length);
           replyId = d.message?.id ?? d.message_id ?? replyId;
+          req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId });
           break;
         case "error":
           throw new Error(`豆包返回错误：${JSON.stringify(d.error ?? d).slice(0, 300)}`);
@@ -402,6 +410,32 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const text = segments.join("\n\n") + links;
   const reply = replyFromSegments(segments);
   return { text, reply: reply ? reply + links : undefined, stopReason: status === "cancelled" ? "cancelled" : "end_turn", sessionId, agent: "豆包" };
+}
+
+/** Read an existing cloud reply. The polling/stream backend can replace this entry independently. */
+export async function resumeDoubaoReply(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, ctx: { home: string; app: DoubaoApp }): Promise<AgentResult> {
+  const turn = req.doubaoTurn!;
+  const token = await doubaoAccessToken(ctx.home, ctx.app, req.signal);
+  if (!token) throw new Error("豆包授权已过期");
+  emit({ type: "status", text: "按已保存的回复 ID 接着读取豆包结果" });
+  const until = Date.now() + profile.idleTimeoutMs;
+  for (;;) {
+    const message = await api<Message>(token, "GET", `/v1/sessions/${turn.sessionId}/messages/${turn.replyId}`, undefined, req.signal);
+    if (message.status === "failed") throw new Error("豆包没有完成这次回答（failed）");
+    if (message.status !== "in_progress") {
+      const items = [...(message.items ?? [])].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      const text = items.map(it => it.type === "text" ? it.text ?? "" : it.type === "artifact" ? artifactLine(it) : "").join("\n\n");
+      emit({ type: "text", text });
+      return { text, stopReason: message.status === "cancelled" ? "cancelled" : "end_turn", sessionId: turn.sessionId, agent: "豆包" };
+    }
+    if (Date.now() >= until) throw agentRunError("豆包回复仍未完成，保留 ID 等待接着读取", "idle");
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => { clearTimeout(timer); reject(new Error("CANCELLED")); };
+      const timer = setTimeout(() => { req.signal?.removeEventListener("abort", abort); resolve(); }, 1000);
+      if (req.signal?.aborted) abort();
+      else req.signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
 }
 
 /**
