@@ -21,6 +21,8 @@ import { isIP } from "node:net";
 export const cloudToolNames = ["search", "read_source", "read_page", "read_item", "read_ledger", "propose_directions", "trial_report", "record_finding", "close_direction", "stage_report"] as const;
 export const cloudToolsSchema = z.object({
   enabled: z.boolean().default(false),
+  git: z.boolean().default(false),
+  gitMaxInputMB: z.number().int().min(1).max(1024).default(50),
   /**
    * The address may be on the internal network over plain http (`webUrl` such as http://10.0.0.5:4317):
    * for a cloud that runs inside the same network. The probe still has to succeed and be confirmed.
