@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：问法分支只保留本次功能提交
+
+- **改了什么**：分支以最新主干为基线，依次重放问法接口、补写设置、文档和未同步页面索引修复。清除旧历史与误收的合并核对临时文件，保留各项 `Omem-Task` 标记；提交消息和 trailers 不带自动署名。
+- **临时文件**：`.merge-review/` 与 `.review-tmp/` 都排除版本管理。SQL 基线保留本功能在合并时补入的计数和索引项。
+- **从哪读起**：`.gitignore`、`docs/v2/acceptance.md` 的 `REPO-01`；功能契约仍见 `docs/v2/asks.md`。
+
 ## 2026-12-05：保存问法保留未同步的文件差异
 
 - **改了什么**：页面 hash 只在它与保存前文件一致时推进。手工改文件后尚未同步，替换或追加问法保留旧 hash，下一次同步会按文件重建标题、摘要、正文、链接、别名和引用索引。已同步页面只改问法仍跳过重建。
@@ -14,6 +20,7 @@ updated: 2026-12-05
 
 - **保存问法**：新增 `PUT /api/wiki/:space/asks/*` 与 `PUT /api/memories/:id/asks`，只传数组、整组替换或清空，返回修剪后的问法。页面保留日期、写入记录和引用复核状态，Git 提交说明为“改问法”；记忆保留作者、复核、正文向量和版本链。成功保存记录调用者、对象与前后条数的审计。
 - **补写设置**：`GET /api/schedules` 增加可见空间里的 `pending` 总数，查询使用部分索引。无调度行时显示关闭、每日 5 批，保存时才建行。数量包含所有现行有效记忆，补写候选仍只取事实和经验。
+- **SQL 基线**：将缺问法计数的两条动态查询、一个 `json_each` 来源和两个部分索引所在的一个迁移项纳入 `scripts/sql-baseline.json`。这部分在 SQL 清点建立基线前并行开发，其他数量限制保持不变。
 - **从哪读起**：`src/server/http.ts` 的 Wiki、记忆与 schedules 路由，`src/auth/routes.ts` 的权限登记，`src/wiki/store.ts` 和 `src/memory/store.ts` 的问法保存；网页入口是 `web/src/lib/asks.ts` 与 `web/src/components/AsksBackfillSettings.vue`。说明见 `docs/v2/asks.md`，回归见 `test/asks-http.test.ts`、`test/asks-settings-http.test.ts`、`test/web-asks.test.ts`。
 
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
