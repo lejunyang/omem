@@ -56,7 +56,11 @@ export async function receiveP2(app: ReturnType<typeof testApp>, prompt: string,
 
 it("uses host receipts for all L2 checks and requires this person's confirmation", async () => {
   const app = await cloudP2App();
-  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
+  const result = await probeCloud(app, profile.id, async (_a, _p, req) => {
+    const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
+    expect(() => probeReceipt(app, nonce, "POST", undefined, { ...environment, commands: { "undeclared-query": "/bin/undeclared-query" } })).toThrow("格式有误");
+    return receiveP2(app, req.prompt);
+  });
   expect(result).toMatchObject({ level: 2, identity: { userId: "owner", authenticator: "sandboxkit-login" }, environment });
   expect(result.confirmation).toContain("能以你的身份操作飞书（建文档、发消息）");
   expect(cloudLevel(app, profile)).toBe(0);
