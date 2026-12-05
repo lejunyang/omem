@@ -1180,13 +1180,13 @@
       }
     },
     "on conflict": {
-      "count": 236,
+      "count": 237,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
         "src/agents/capacity.ts": 3,
         "src/agents/cloud-probe.ts": 1,
-        "src/agents/cloud-tools.ts": 2,
+        "src/agents/cloud-tools.ts": 3,
         "src/agents/code-stops.ts": 1,
         "src/agents/credential-access.ts": 1,
         "src/agents/credential-registry.ts": 2,

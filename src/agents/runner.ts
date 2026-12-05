@@ -1109,12 +1109,18 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     const cloudProfile = cloud && allProfiles(app.config).find(p => p.id === cloud.profileId);
     if (cloud && cloudProfile) {
       takeRestart(app, hostSlot.runId);
-      const prep = prepareRun(app, { ...input, actor, profile: { ...cloudProfile, model: cloud.model, effort: cloud.effort } });
+      const profile = { ...cloudProfile, model: cloud.model, effort: cloud.effort };
+      // Only a turn that saved its tool grant needs the host bridge restored. Older replies
+      // keep reading by their saved IDs, even if cloud tools were enabled after they started.
+      const saved = getRun(app, hostSlot.runId).output.cloudGrants as Record<string, string> | undefined;
+      const prep = saved?.[hostSlot.slot] ? prepareRun(app, { ...input, actor, profile }) : undefined;
       try {
-        const result = await runBackend(app, prep.profile, { cwd: prep.cwd, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", mcp: prep.mcp,
+        if (prep?.capabilities.omemAccess === "none") throw new HttpError(403, "恢复云端轮次的工具权限已结束");
+        const result = await runBackend(app, prep?.profile ?? profile, { cwd: prep?.cwd ?? input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", mcp: prep?.mcp,
+          capabilities: prep?.capabilities ?? backendCapabilities(profile),
           signal: input.signal, persistSession: input.persistSession, codeReview: !!(input.reviewCheck || input.reviewLead || input.preCheck) }, input.onEvent ?? (() => {}));
         return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
-      } finally { revokeToolToken(prep.mcp.token); }
+      } finally { if (prep) revokeToolToken(prep.mcp.token); }
     }
     const { heldHost, claimHost } = await import("./hosted.ts");
     const held = heldHost(app, hostSlot);

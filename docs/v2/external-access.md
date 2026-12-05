@@ -122,7 +122,7 @@ L1 可选 `search`、`read_source`、`read_page`、`read_item`，以及研究和
 | L2 | 环境完整，插件身份与令牌主人一致并经确认 | cloud-cli 调全部角色工具；默认再加 watch、agents |
 | L3 | L2 加 npx 和公开 npm CLI 输出、临时 Git 往返，宿主核对提交与作者并经确认 | 默认再加 coding、review；开启 Git 后编码用写票，评审用只读票 |
 
-本人设了 `allowClasses` 就用所设的类别。编码和评审需已确认的 L3、开启 `agents.cloudTools.git`，且一轮只绑定一个仓库。`cloudCommands` 是后端档案上的开关，默认关闭；开启后已探测到的命令只用于只读巡检、分诊、取数的候选。命令写操作仍由本机审批。调用方可用 `protectedCommandWrite` 明确标记这类运行，写文件的档案仍需要本机工作区。
+本人设了 `allowClasses` 就用所设的类别。编码和评审需已确认的 L3、开启 `agents.cloudTools.git`，且一轮只绑定一个仓库。`cloudCommands` 是后端档案上的开关，默认关闭；开启后已探测到的命令只用于只读巡检、分诊、取数的候选。命令写操作仍由本机审批。调用方可用 `protectedCommandWrite` 明确标记这类运行，除 L3 单仓库编码外，其他写文件的档案仍需要本机工作区。
 
 L2/L3 每轮提示带这条命令，票按轮次作废：
 
@@ -163,7 +163,7 @@ Agent 页应同时显示生效级别和待确认的探测结果，展示日期�
 
 L3 的确认说明另包含：“编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认”。界面使用返回的完整 `confirmation`，不要自行删减。
 
-运行页用 `GET /api/runs/:id` 的 `output.gitExchange` 显示两类结果：
+运行页用 `GET /api/runs/:id` 的 `run.output.gitExchange` 显示两类结果：
 
 | 展示 | 字段与含义 |
 | --- | --- |
@@ -173,7 +173,7 @@ L3 的确认说明另包含：“编码时代码会进入豆包云端沙箱，�
 
 仓库 `closed` 时，`import.status=retained` 表示临时仓库已清理，提交仍保存在工作仓库的独立分支。`via: git-http` 的运行事件记录 push、导回与错误，不显示票和身份。云端 `report_tests` 的 createdBy 带 `cloud:`，note 标“仅供参考”；宿主检查结果仍走现有交办字段。
 
-`GET /api/runs/:id` 的 `output.cloudExecution` 含 `backend: "doubao"`、`commandsApproved: false` 和 `notice`，运行页据此显示“在豆包云端执行，命令未经 omem 审批”。本期提供字段，网页展示另行接入。
+`GET /api/runs/:id` 的 `run.output.cloudExecution` 含 `backend: "doubao"`、`commandsApproved: false` 和 `notice`，运行页据此显示“在豆包云端执行，命令未经 omem 审批”。本期提供字段，网页展示另行接入。
 
 沙箱内的文件用工具交正文。`trial_report`、`stage_report` 和 `record_finding` 的 `evidence_text` 最多 4000 字符，保存为本轮的文本产物。无头 GET 还受请求地址长度限制，长输出请摘录关键部分。
 
