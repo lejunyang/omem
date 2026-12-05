@@ -3,7 +3,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { canWrite, normalEmail, OWNER } from "../core/users.ts";
 import { isOwner } from "../auth/permissions.ts";
-import { anchorHolder } from "./cite-anchors.ts";
+import { anchorHolder, refreshAnchors } from "./cite-anchors.ts";
 import { chatName } from "../agents/run-scope.ts";
 import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../agents/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
@@ -345,7 +345,8 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
   if (same) {
     const merged = [...new Set([...json<string[]>(same.refs, []), ...refs])];
     run(app.db, "update profile_facts set refs = ?, item_id = coalesce(?, item_id), updated_at = ?, stale_at = null where id = ?", JSON.stringify(merged), itemId, at, same.id);
-    anchorHolder(app, `pf:${same.id}`);
+    // Seen again as it is now: a cited passage that had changed is the one it rests on from here.
+    refreshAnchors(app, `pf:${same.id}`);
     return { id: same.id, subject, action: "merged" };
   }
   const there = rivals(app, subjects, input.aspect, topic, itemId, w)[0];

@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：引用锚第 2 期，页面、记忆、画像跟着被引段落复查
+
+- **Wiki 过期看被引的那几行**：以前页面引用的原件整份哈希一变就过期，大文件、大文档随便改一处，引用它的页面全要巡检。现在有锚的引用只在被引段落改了（`changed`）或原件删了（`gone`）时才算，只挪了位置不算；没有锚的引用（整篇引用、旧页面）仍比哈希。巡检任务里每个过期页面下列出变了的引用：引用时的段落和现在这几行。`confirm_page` 和重写页面会对改过的段落重新建锚。判断写在 `wiki/store.ts` 的 `citeStale`，`listPages`、`pageContext`、`staleDetail` 和 `jobs.ts` 的 `stalePages` 共用。
+- **记忆复查**：复核过的有效记忆，引用的代码或文档段落后来改了或删了，由每小时的 memory-review 调度排进复核（`citedForReview`），24 小时最多 `memory.review.citedPerDay` 条（默认 20），挑中的 id 记在运行的 `input.cited`。复核员看到引用时和现在的内容，照旧 keep / rewrite / retract；keep 后重新建锚，rewrite 走 supersede。
+- **画像**：锚变成 `changed` / `gone` 的画像事实当场记 `stale_at`，`read_profile` 默认不给；同一条再交一次时清掉并重新建锚。
+- 设计和出入见 `docs/v2/cite-anchors.md` 第 11 节，测试 `test/cite-followups.test.ts`。
+
 ## 2026-12-06：`omem doubao login` 改名 `omem doubao auth`
 
 这条命令经飞书机器人应用（默认主机器人，`--app` 换别的）拿本人的用户令牌，让豆包 OpenAPI 以本人身份跑，和豆包命令行自己的 `doubao login` 无关。旧名不保留。提示文字、文档和测试一起改了；`src/agents/doubao-cli.ts` 里的 `doubao login` 是豆包命令行自己的命令，没动。

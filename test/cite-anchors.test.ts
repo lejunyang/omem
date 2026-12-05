@@ -165,7 +165,7 @@ describe("citation anchors", () => {
     expect(long.startsWith(a.snapshot!)).toBe(true);
   });
 
-  it("keeps a page's original anchor across re-saves, and drops what the page no longer cites", () => {
+  it("re-anchors a changed passage when the page is saved again, keeps what is unchanged, and drops what the page no longer cites", () => {
     const id = code("src/page-cited.ts", refund);
     const other = code("src/page-other.ts", "export const a = 1;\nexport const b = 2;\n");
     writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `已支付才退款，见 [退款](src:${id}#L2-L4)。` }, { commit: false });
@@ -175,7 +175,8 @@ describe("citation anchors", () => {
     code("src/page-cited.ts", refund.replace("order.paid", "order.status === 'paid'"));
     expect(anchor("page:shop/refund", id).state).toBe("changed");
     writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `已支付才退款，见 [退款](src:${id}#L2-L4)，另见 [常量](src:${other}#L1-L2)。` }, { commit: false });
-    expect(anchor("page:shop/refund", id)).toMatchObject({ state: "changed", quote: first.quote, quote_hash: first.quote_hash, created_at: first.created_at });
+    // A save that is a re-check (cite-anchors.md §11): the changed passage is anchored again at the lines the page names.
+    expect(anchor("page:shop/refund", id)).toMatchObject({ state: "same", line_start: 2, line_end: 4, quote: "if (order.status === 'paid') { return issueRefund(order.id); }" });
     expect(anchor("page:shop/refund", other)).toMatchObject({ state: "same" });
 
     writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `另见 [常量](src:${other}#L1-L2)。` }, { commit: false });

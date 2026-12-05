@@ -1,6 +1,6 @@
 # 引用的锚定：原件变了以后
 
-状态：2026-12-06 本人定了第 9 节的四件事；第 1 期已实现（见第 10 节），第 2–4 期未做。
+状态：2026-12-06 本人定了第 9 节的四件事；第 1、2 期已实现（见第 10、11 节），第 3、4 期未做。
 
 `src:<原件 id>#L起-L止` 是 omem 里所有派生材料回到原件的方式。原件只保留最新版（代码随基线前进、文档重新采集、叠加索引会删），引用却按写下时的行号存着。原件一变，引用可能出三种问题：
 
@@ -159,3 +159,13 @@
 - **原件变化**：`upsertSource` 在原件已有锚时重新定位（总是按引用时存的段落哈希找，改回去会变回 `same`）；`deleteSource`、`purgeSource(s)` 标 `gone`；`mergePair`（含 `retireCopies` 的分支合并）把锚移到留下的那份再定位，`refTables` 不再照搬这张表。
 - **读**：`GET /api/sources/:id?holder=…&from=&to=` 多返回 `cite`（状态、原行号、现在的行号、版本、引用时的内容、是否截断）；原件已经被清掉时返回 `{ gone: true, cite }`（只有本人走得到这里，别人在权限检查处就是 404）。网页这一期没改。Agent：`read_page`、`read_design`、`read_findings`、`read_profile`、`recall`、`read_source mem:`，以及修改任务、评审负责人、复审提示里的评审意见正文，输出前翻译行号、标“原件已改 / 原件已删”；`read_source` 加 `as_cited`。
 - **和方案的出入**：现状类只在代码版本能免费核对时记 `version`，不存原文（3.2 写的是只存哈希，一致）；`read_item` 和检索结果里的记忆这一期没翻译；已有材料没有锚，要等第 4 期补建；评审意见所在运行被删除时它的锚不会跟着删（只是多几行，不影响读）。
+
+## 11. 第 2 期实现了什么（2026-12-06）
+
+- **Wiki 过期看锚**：`page_cites` 的每一行有锚时看锚，`changed` / `gone` 才算过期，只 `moved` 不算；没有锚的行（整篇引用、第 1 期以前写的页面）仍比整篇哈希。原件被删照旧算过期。`listPages` 的 `staleSources`、`pageContext` 的 `stale`、`staleDetail`（自动巡检 `pagesToCheck`、Wiki 接口的 `stalePages`）和 `jobs.ts` 的 `stalePages`（巡检任务、同步后要不要巡检）共用 `wiki/store.ts` 里的同一个判断（`citeStale`）。
+- **巡检任务带上变了的引用**：wiki-lint 的任务里，每个过期页面下列出它 `changed` / `gone` 的引用：引用时的段落（现状类不存原文：代码能从 Git 取回时给全文，否则给段落开头）和原件现在这几行（各截到 800 字）。`roles/wiki-linter.md` 第 1 步让它先对照这些。
+- **核对和重写后重新建锚**：`confirm_page` 和非机械的页面保存（写作、巡检改写、手改后同步）对 `changed` 的锚按页面里写的行号重新建（`refreshAnchors`），之后是 `same`，被引段落再改才会又过期；`gone` 的留着。移动页面、移出一节这类机械改动沿用原来的锚，和 `page_cites` 的哈希一致。
+- **记忆复查**：有效记忆里引用代码或文档（`code`、`doc`、`note`、`web`）的锚变成 `changed` / `gone`，且变化晚于这条记忆上次复核的，由每小时的 memory-review 调度挑出（`citedForReview`，按变化时间从早到晚），24 小时内最多 `memory.review.citedPerDay` 条（默认 20，0 为关闭）。挑中的记忆 id 写在那次 memory-review 运行的 `input.cited` 里，额度按最近 24 小时这类运行里的条数算，同时排出的几个空间不会超额。这类记忆和新记忆一起复核（照 `minBatch` / `maxWaitHours` 等批），任务里注明“复核过，现在送回来是因为引用的原件变了”并列出引用时和现在的内容、照现在的原件怎么判（写在任务里，不进角色说明，角色说明的长度有上限）。keep 后 `review_memories` 对它重新建锚；rewrite / split 走 supersede，新版本按现在的原件建锚；retract 照旧。没给结论的照旧记成 unclear。复核时间晚于锚的变化，所以同一条要等引用的段落再变才会再排进来。`upsertSource` 里不做这件事。
+- **画像**：原件更新、删除或重复合并时，锚变成 `changed` / `gone` 的画像事实（还没被修订的）当场记 `stale_at`（一条 update，代价很小），`read_profile` 默认不给。同一条事实再被交一次（合并）时清掉 `stale_at` 并重新建锚。
+- **和方案的出入**：记忆复查的“每天”按最近 24 小时算，不按本人时区的自然日；“文档”包括笔记和网页。设置页上还没有 `citedPerDay` 的输入框（网页第 3 期一起做）。
+

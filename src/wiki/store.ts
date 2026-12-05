@@ -5,7 +5,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
 import { APPEND_ONLY } from "../sources/anchor.ts";
-import { anchorHolder, dropHolder, holderAnchors, inheritAnchors } from "../sources/cite-anchors.ts";
+import { anchorHolder, dropHolder, holderAnchors, inheritAnchors, refreshAnchors } from "../sources/cite-anchors.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory, git } from "../core/git.ts";
 import { getSpace, spaceDir } from "../core/spaces.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
@@ -33,6 +33,19 @@ export type Page = { id: string; spaceId: string; slug: string; meta: PageMeta; 
  */
 export { APPEND_ONLY };
 const APPEND_ONLY_SQL = [...APPEND_ONLY].map((k) => `'${k}'`).join(",");
+
+/** The anchor (sources/cite-anchors.ts) of one citation row `c` of page_cites. */
+const ANCHOR_OF = "select 1 from cite_anchors a where a.holder = 'page:' || c.page_id and a.source_id = c.source_id and a.line_start = c.line_start and a.line_end = c.line_end";
+/**
+ * Whether citation row `c` of a page, joined to its source `s`, is out of date: the source is gone;
+ * the cited passage changed or its source went (its anchor says `changed` / `gone`; a passage that
+ * only moved is not a change); or, for a citation without an anchor (a whole-source citation, a page
+ * written before anchors), the source's hash differs from when the page was written. `grew`: whether
+ * a chat that only grew counts (it has no anchors: its lines never move).
+ */
+const citeStale = (grew: boolean) => `(s.deleted_at is not null
+  or exists(${ANCHOR_OF} and a.state in ('changed','gone'))
+  or (s.hash != c.hash${grew ? "" : ` and s.kind not in (${APPEND_ONLY_SQL})`} and not exists(${ANCHOR_OF})))`;
 
 /** `stale`: changed since the page was written (an original that only grew is `grew` instead). */
 export type PageCite = { sourceId: string; uri: string; title: string; lineStart: number | null; lineEnd: number | null; stale: boolean; grew?: boolean; deleted: boolean };
@@ -146,7 +159,9 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
       const s = resolveSourceRef(app, spaceId, c.ref);
       if (s) run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash) values(?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(s.id) ?? s.hash);
     }
-    anchorHolder(app, `page:${id}`);
+    // A save that is a re-check (written, edited) counts what it cites as it is now, as page_cites does above.
+    if (keep) anchorHolder(app, `page:${id}`);
+    else refreshAnchors(app, `page:${id}`);
   });
   app.emit({ type: "changed", entity: "page", id, spaceId });
   return true;
@@ -261,16 +276,22 @@ export function pageContext(app: App, spaceId: string, slugInput: string, opts: 
     "select p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id where l.to_id = ? order by p.title",
     id,
   );
-  const cites = all<{ source_id: string; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null }>(
+  const cites = all<{ source_id: string; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
-    `select c.source_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at from page_cites c join sources s on s.id = c.source_id where c.page_id = ?`,
+    `select c.source_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
+     from page_cites c join sources s on s.id = c.source_id where c.page_id = ?`,
     id,
   );
   const sources = new Map<string, PageCite>();
   for (const c of cites) {
-    if (sources.has(c.source_id)) continue;
-    const changed = c.hash !== c.cur, grew = changed && !c.deleted_at && APPEND_ONLY.has(c.kind);
-    sources.set(c.source_id, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale: changed && !grew, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
+    const had = sources.get(c.source_id);
+    // A source is stale for the page when any of its citations is (see citeStale); a chat that only grew is `grew`.
+    const grew = !!c.stale && !c.deleted_at && APPEND_ONLY.has(c.kind), stale = !!c.stale && !grew;
+    if (had) {
+      had.stale ||= stale;
+      continue;
+    }
+    sources.set(c.source_id, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
   }
   const missing = all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id).map((r) => r.to_id);
   return {
@@ -309,7 +330,7 @@ export function listPages(app: App, spaceId: string): PageSummary[] {
   const rows = all<{ slug: string; title: string; summary: string; kind: string; updated_at: string; stale: number }>(
     app.db,
     `select p.slug, p.title, p.summary, p.kind, p.updated_at,
-      (select count(distinct c.source_id) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and (s.deleted_at is not null or (s.hash != c.hash and s.kind not in (${APPEND_ONLY_SQL})))) stale
+      (select count(distinct c.source_id) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and ${citeStale(false)}) stale
      from pages p where p.space_id = ? order by p.slug`,
     spaceId,
   );
@@ -696,17 +717,24 @@ export function confirmPage(app: App, spaceId: string, slugInput: string) {
   if (!slug) throw new HttpError(404, `页面不存在：${spaceId}/${slugInput}`);
   const id = `${spaceId}/${slug}`;
   run(app.db, "update page_cites set hash = (select s.hash from sources s where s.id = page_cites.source_id) where page_id = ? and source_id in (select id from sources)", id);
+  // Its anchors too: a passage that had changed is now the one the page vouches for.
+  refreshAnchors(app, `page:${id}`);
   const gone = all<{ uri: string }>(app.db, "select distinct s.uri from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.deleted_at is not null", id).map((r) => r.uri);
   app.emit({ type: "changed", entity: "page", id, spaceId });
   return { id, deleted: gone };
 }
 
-/** Pages whose cited originals changed since they were written, with what changed. */
+/**
+ * Pages whose cited originals changed since they were written, with what changed: a cited passage
+ * changed or its source went (citation anchors), or, for citations without an anchor, the source's
+ * hash differs. A passage that only moved does not count. Chats that only grew are included (callers
+ * leave them out by `kind`).
+ */
 export function staleDetail(app: App, spaceId: string) {
   const rows = all<{ page_id: string; source_id: string; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
     app.db,
     `select distinct c.page_id, c.source_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at from page_cites c join sources s on s.id = c.source_id
-     join pages p on p.id = c.page_id where p.space_id = ? and (s.hash != c.hash or s.deleted_at is not null)`,
+     join pages p on p.id = c.page_id where p.space_id = ? and ${citeStale(true)}`,
     spaceId,
   );
   const by = new Map<string, { slug: string; sources: { id: string; uri: string; title: string; kind: string; updatedAt: string; deleted: boolean }[] }>();
