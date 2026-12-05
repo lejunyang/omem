@@ -71,6 +71,21 @@ function opaque() { return "runtime data"; }` });
     expect(entries[2].sql).toBe("select ${…} from things");
     expect(entries[4]).toMatchObject({ sql: "${…}", unresolved: true, kind: "other" });
   });
+  it("沿 SQL 参数追踪转发函数、导入别名和工作进程的任务对象", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/jobs.ts": `import { one, type Db } from "./core/db.ts";
+type Job = { op: "sql"; sql: string } | { op: "other"; text: string };
+declare function request(job: Job): void;
+export function rows(db: Db, sql: string) { request({ op: "sql", sql }); }
+export function local(db: Db, sql: string) { return one(db, sql); }`,
+      "src/query.ts": `import { rows as query, local } from "./jobs.ts"; import type { Db } from "./core/db.ts";
+export function search(db: Db) { query(db, \`select rowid from things where things match ? order by bm25(things)\`); local(db, "select json_each(data) from things"); }`,
+    });
+    expect(inventory.statements.filter(e => e.file === "src/query.ts")).toMatchObject([
+      { origin: "forwarded", sqlite: ["bm25", "match", "rowid"] }, { origin: "forwarded", sqlite: ["json_each"] },
+    ]);
+    expect(inventory.statements.filter(e => e.origin === "job")).toMatchObject([{ file: "src/jobs.ts", static: false }]);
+  });
   it("解析嵌入的 SQLite 脚本，保持原文件行号并单列连接", () => {
     const inventory = fixture({ "src/core/db.ts": database, "src/snapshot.ts": `export const script = String.raw\`
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
