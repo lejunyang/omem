@@ -55,7 +55,8 @@ import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
 import { commandGateDir } from "./command-gate.ts";
 import { watchCommandGate } from "./command-gate-watch.ts";
-import { embedQuery } from "../search/embeddings.ts";
+import { askVectorMatches, memoryScore } from "../search/ask-vectors.ts";
+import { embeddingSpaces, embedQuery } from "../search/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
 import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
@@ -284,16 +285,14 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);
   const q = shared.length || exp.length > OWN_WHOLE ? await embedQuery(app, about.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
+  const questionScores = q ? new Map((await askVectorMatches(app, q, { types: ["memory"], ids: rows.map(r => r.id), spaces: embeddingSpaces(app, null) ?? undefined, includeHistory: !!view, limit: rows.length })).map(h => [h.id, h.score])) : new Map<string, number>();
   const floor = app.config.memory.lessonFloor;
   /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
   const closest = (list: Lesson[], n: number, whole: number) => {
     if (list.length <= whole || !q) return list.slice(0, n);
     const scored = list.flatMap((r) => {
-      if (!r.embedding) return [];
-      const v = new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4);
-      if (v.length !== q.length) return [];
-      let s = 0;
-      for (let i = 0; i < v.length; i++) s += v[i] * q[i];
+      const s = Math.max(memoryScore(r.embedding, q), questionScores.get(r.id) ?? -Infinity);
+      if (s === -Infinity) return [];
       return [{ r, s }];
     });
     // No vectors yet (just written, or the model changed): the newest, as without a model.

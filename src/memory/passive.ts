@@ -1,5 +1,7 @@
 import type { App } from "../core/app.ts";
-import { all } from "../core/db.ts";
+import { readProcess } from "../search/read-process.ts";
+import type { MemoryVectorHit } from "../search/ask-vectors.ts";
+import { all, one } from "../core/db.ts";
 import { embedQuery, embeddingSpaces } from "../search/embeddings.ts";
 import { rerankScores } from "../search/rerank.ts";
 import { similarity } from "./quality.ts";
@@ -10,7 +12,7 @@ import { getMemory, type Memory } from "./store.ts";
  * Used three ways: passive recall before a chat turn, the existing memories handed to ingest with
  * new material, and the near-neighbour check before `remember` writes.
  */
-export type PassiveHit = { memory: Memory; score: number };
+export type PassiveHit = { memory: Memory; score: number; matchedAsk?: string };
 
 type NearInput = {
   text: string;
@@ -36,24 +38,17 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (spaces && !spaces.length) return [];
   const q = await embedQuery(app, text, input.kind ?? "query", spaces, input.sourceSpaces);
   if (!q) return [];
-  const where = ["status = 'active'", "embedding is not null"];
+  const hasAsks = one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null and target_type='memory' limit 1");
+  const where = ["status = 'active'", hasAsks ? "(embedding is not null or exists (select 1 from ask_vectors a where a.target_type='memory' and a.target_id=memories.id and a.embedding is not null))" : "embedding is not null"];
   const params: (string | number)[] = [];
   if (input.vettedLessons) where.push("(kind not in ('preference', 'experience') or created_by = 'user' or review_verdict = 'keep')");
   if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
-  const rows = all<{ id: string; embedding: Uint8Array }>(app.db, `select id, embedding from memories where ${where.join(" and ")}`, ...params);
-  const scored: { id: string; score: number }[] = [];
-  for (const r of rows) {
-    if (input.exclude?.has(r.id)) continue;
-    const v = new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4);
-    if (v.length !== q.length) continue;
-    let s = 0;
-    for (let i = 0; i < v.length; i++) s += v[i] * q[i];
-    if (s >= input.threshold) scored.push({ id: r.id, score: s });
-  }
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, input.limit).map((h) => ({ memory: getMemory(app, h.id), score: h.score }));
+  if (input.exclude?.size) { where.push("id not in (select value from json_each(?))"); params.push(JSON.stringify([...input.exclude])); }
+  const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
+    sql: `select id, embedding from memories where ${where.join(" and ")}`, params, threshold: input.threshold, limit: input.limit }, 30_000);
+  return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
 }
 
 /** With reranking, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */

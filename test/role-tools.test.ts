@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { applyProposal, createProposal } from "../src/agents/proposals.ts";
 import { skillCandidates } from "../src/agents/replay-skills.ts";
 import { roleState, roleTools, setRoleTools } from "../src/agents/builtin-roles.ts";
-import { loadRole } from "../src/agents/runner.ts";
+import { loadRole, prepareRun } from "../src/agents/runner.ts";
 import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus, skillHeld } from "../src/agents/specs.ts";
 import { expandTools } from "../src/agents/tool-help.ts";
+import { revokeToolToken } from "../src/agents/tools.ts";
 import { testApp } from "./helpers.ts";
 
 describe("picking tools by group", () => {
@@ -121,4 +122,16 @@ describe("the roles that hand in findings and profiles", () => {
     expect(loadRole("ingest", app).tools).not.toContain("propose_item_update");
     expect(loadRole("work-state", app).tools).toContain("update_profile");
   });
+});
+
+it("gives all five writing and reviewing roles add_asks alongside memory verdicts", () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  for (const role of ["wiki-writer", "distill-scout", "file-scout", "dreamer", "memory-reviewer"] as const) {
+    const prep = prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat: false, kind: role === "dreamer" ? "dream" : role === "wiki-writer" ? "wiki-write" : role === "memory-reviewer" ? "memory-review" : role } });
+    expect(prep.tools.has("add_asks"), role).toBe(true);
+    revokeToolToken(prep.token);
+  }
+  expect(loadRole("memory-reviewer", app).tools).toContain("review_memories");
+  app.db.close();
 });

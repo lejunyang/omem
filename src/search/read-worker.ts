@@ -43,6 +43,10 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => db.prepare(job.sql).all(...job.params));
+      else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
+        const { scanAskVectors, scanMemoryVectors } = await import("./ask-vectors.ts");
+        result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);
+      }
       else if (job.op === "browser-context") {
         const { queryBrowserContext } = await import("./browser-context-worker.ts");
         result = await queryBrowserContext(db, job);
