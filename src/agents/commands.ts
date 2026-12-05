@@ -1,3 +1,4 @@
+import { stopPair } from "./pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
 import { parseAiSpec } from "./ai-spec.ts";
@@ -43,7 +44,8 @@ import {
 export function stopConversationRuns(app: App, threadId: string, runId?: string) {
   const runs = runsInLane(app, threadId).filter(r => !runId || r.id === runId);
   for (const r of runs) cancelRun(app, r.id);
-  return runs.length;
+  const paired = stopPair(app, threadId);
+  return runs.length + (paired ? 1 : 0);
 }
 
 /**
@@ -69,7 +71,7 @@ const commands: Record<string, Command> = {
     ].join("\n") : [
         "/<后端或组名> [模型] [强度] [任务] — 换 AI。后端名、启动命令名、你加的别名都能当命令。",
         "**会话**",
-        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact"].map(line),
+        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "搭档"].map(line),
         "",
         "**路由**",
         ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),
@@ -142,8 +144,9 @@ const commands: Record<string, Command> = {
       const { isTurnAuthor, turnPerson } = await import("./turn-others.ts");
       const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
       const lane = runsInLane(app, thread.id);
+      const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
       const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
-        .map(r => cancelRun(app, r.id)).length;
+        .map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
       if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
       return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
     },
@@ -533,6 +536,20 @@ const commands: Record<string, Command> = {
       const on = onArg.startsWith("keyword:") ? "keyword" : (onArg as "all" | "mention");
       await watchChat(app, chatId, { spec, on, pattern: on === "keyword" ? onArg.slice(8) : undefined, reply });
       return `已设置：${chatId} 的${on === "all" ? "新消息" : on === "mention" ? " @ 消息" : `匹配 ${onArg.slice(8)} 的消息`}交给 ${spec}，回复方式 ${reply}${reply === "auto" ? "（机器人需要在群里）" : ""}。`;
+    },
+  },
+  搭档: {
+    usage: "/搭档 [帮查|查完再发|先发后补|关]",
+    help: "查看或设置这个会话的帮查搭档，单独打开可越过总开关",
+    run: ({ app, thread, args, inb }) => {
+      if (inb.asker || inb.speaker) return "搭档只跟本人和成员自己的提问。";
+      const prior = thread.settings.pairing?.scout;
+      if (args && !["帮查", "查完再发", "先发后补", "关"].includes(args)) return "用法：/搭档 [帮查|查完再发|先发后补|关]";
+      const scout = args ? { enabled: args !== "关", deliver: args === "查完再发" ? "hold" as const : args === "先发后补" ? "followup" as const : prior?.deliver } : prior;
+      if (args) updateThread(app, thread.id, { settings: { pairing: { scout: scout! } } });
+      const enabled = scout?.enabled ?? app.config.pairing.scout.enabled;
+      const deliver = scout?.deliver ?? app.config.pairing.scout.deliver;
+      return `本会话搭档：${enabled ? `帮查 · ${deliver === "hold" ? "查完再发" : "先发后补"}` : "关"}（${scout ? "会话设置" : "跟随总设置"}）。`;
     },
   },
   whoami: {

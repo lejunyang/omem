@@ -1320,6 +1320,52 @@ ${JSON.stringify({ check, tools })}`);
         await say("\n第二段：" + JSON.stringify({ pid: process.pid, prompts: gapPrompts, toolError: !!found.isError, search: found.content?.[0]?.text?.slice(0, 80) ?? "", permission, url: server.env.find((e) => e.name === "OMEM_URL")?.value ?? "" }));
         return { stopReason: "end_turn" };
       }
+      if (process.env.FAKE_PAIR_HOME) {
+        const home = process.env.FAKE_PAIR_HOME;
+        const key = [...prompt.matchAll(/@pair ([a-z-]+)/g)].at(-1)?.[1] ?? "default";
+        const scout = prompt.includes("# 帮查任务");
+        const revision = prompt.includes("# 搭档补查");
+        const gate = async (part: string) => {
+          const path = join(home, `${key}.${part}`);
+          writeFileSync(path + ".ready", "");
+          const until = Date.now() + 30_000;
+          while (!existsSync(path + ".go")) {
+            if (Date.now() > until) throw Error("假搭档门闩未放行");
+            await new Promise(r => setTimeout(r, 15));
+          }
+        };
+        const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+        const client = new Client({ name: "fake-pair", version: "1" });
+        await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+        const call = async (name: string, args: Record<string, unknown> = {}) => {
+          const result = await client.callTool({ name, arguments: args });
+          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, revision, name, result }) + "\n");
+          return result;
+        };
+        const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
+        try {
+          if (scout) {
+            await call("pair_progress");
+            const outside = /@outside (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
+            if (outside) { await call("read_source", { source: outside }); await call("pair_note", { ref: outside, why: "范围外材料" }); }
+            await gate("scout");
+            if (prompt.includes("@scout-fail")) throw Error("假帮查失败");
+            if (ref) await call("pair_note", { ref, why: "这条规则限定退款需要七天" });
+            await say("帮查结束");
+          } else if (revision) {
+            if (prompt.includes("@revision-fail")) throw Error("假补答失败");
+            if (prompt.includes("@quiet")) await call("stay_quiet", { reason: "原回答已经包括这个限制" });
+            else await say(prompt.includes("改好的完整回答") ? "退款需要七天。" : "补充：退款需要七天。");
+          } else {
+            inTurn.add(p.sessionId);
+            if (ref && prompt.includes("@seen")) await call("read_source", { source: ref });
+            if (prompt.includes("@work-gate")) await gate("work");
+            if (prompt.includes("@next-tool")) await call("search", { query: "项目 A 退款" });
+            await say("原回答：退款需三天。");
+          }
+        } finally { inTurn.delete(p.sessionId); await client.close(); }
+        return { stopReason: "end_turn" };
+      }
       if (threadMode) {
         const front = frontGate && prompt.includes("# 这次的新消息");
         if (front) {
