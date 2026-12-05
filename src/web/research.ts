@@ -4,7 +4,9 @@ import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
 import { can, canAccessRun } from "../auth/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
-import { queueAgentRound, refreshWork } from "../agents/agent-work.ts";
+import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../agents/agent-work.ts";
+import { getLongTask } from "../agents/long-tasks.ts";
+import { wakeSupervisor } from "../agents/supervisor.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
 import { writeWorkFile } from "../sources/work.ts";
@@ -99,9 +101,16 @@ const wakeResult: Wake = (app, target, task, note) => {
       denyTools: [...new Set([...(origin.input.denyTools as string[] | undefined ?? []), ...(target.denyTools ?? [])])], assistantScope };
     const work = typeof origin.input.agentWorkId === "string" ? refreshWork(app, origin.input.agentWorkId) : null;
     if (work) {
-      queueAgentRound(app, work, { agent: target.spec!, task: note, spaceId: task.space_id, assistantScope, queuedBy: origin.id,
-        resumeFromRun: origin.id, denyTools: input.denyTools,
-        execution: origin.input.execution as import("../agents/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
+      try {
+        queueAgentRound(app, work, { agent: target.spec!, task: note, spaceId: task.space_id, assistantScope, queuedBy: origin.id,
+          resumeFromRun: origin.id, denyTools: input.denyTools,
+          execution: origin.input.execution as import("../agents/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
+      } catch (e) {
+        if (!(e instanceof AgentWorkBudgetError)) throw e;
+        const receiver = getLongTask(app, e.taskId);
+        if (receiver.status === "ended" || receiver.status === "done") throw e;
+        wakeSupervisor(app, receiver.id, `${note}\n\n调研角色没有续轮：${e.message}。请读取已得报告，汇总结论；需要继续调查时向本人申请预算。`, { immediate: true });
+      }
     } else createRun(app, { kind: "agent", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id, input });
   }
 };

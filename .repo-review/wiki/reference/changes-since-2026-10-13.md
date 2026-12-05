@@ -7,7 +7,7 @@ updated: 2026-12-05
 
 ## 2026-12-05：调研角色与长任务入口
 
-researcher 按 research 技能调查，run_agent 可直接交办这个内置角色，工具与空间继承调用者的范围。/调研 创建长任务和首个调研轮，由既有跟进助手接手；最终报告只交回发起会话一次。异步服务交回时续原角色，保留权限范围并登记工作轮数；外部任务未交回时跟进不能提前标完成。报告链接使用网页的 hash 路由。
+researcher 按 research 技能调查，run_agent 可直接交办这个内置角色，工具与空间继承调用者的范围。/调研 创建长任务和首个调研轮，由既有跟进助手接手；最终报告只交回发起会话一次。异步服务交回时续原角色，保留权限范围，创建续轮才登记工作轮数。工作轮数或时长耗尽时，报告链接和停止原因持久交给跟进助手，由它汇总结果或申请预算；暂停期间保留结果。外部任务交回后退出在做项统计。报告链接使用网页的 hash 路由。
 
 从 `roles/researcher.md`、`src/web/command.ts`、`src/agents/jobs.ts` 读起；最终交回在 `src/agents/supervisor-report.ts`。网页设置、用量、任务详情与运行事件的字段在 `docs/v2/web-research.md` 的“网页接入清单”。回归见 `test/researcher.test.ts`、`test/web-research.test.ts` 和指令预算测试。
 
