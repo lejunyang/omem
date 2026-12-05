@@ -2640,6 +2640,17 @@ TraeX 与其他 ACP 的清理补验：
 11. 在含 GET、HEAD、埋点及两个不同订单号的录制中，要求取消订单须审批。核对一张草稿，显示所选请求、步骤、泛化后的接口和命中次数。选择不用后规则列表和 aad 的 `watch` 保持原样。再起草并点启用，规则排在覆盖该接口的放行规则前，`watch` 出现该主机和方法。成员调用工具或回答启用卡片应被拒绝。用例见 `test/recording-rule.test.ts`。
 12. 将 `POST ^/api/` 下正文含 `state=open` 的请求设为放行。录制取消订单，正文同时含 `state=open` 和 `intent=cancel`。分别启用不限正文的取消审批草稿、只限 `intent=cancel` 的草稿。两次重放取消请求都应得到 `approve`。在第二种配置下，去掉 `intent` 再发，仍应命中原放行规则。
 
+### 按运行的 Git 交换仓库（2026-12-05）
+
+- 临时工作区另建分支、标签和远端引用。开放交换仓库后只看到交办分支与 `omem-exchange-base`，没有 origin 配置；默认包上限 50 MB，可改为 1 MB。
+- 用真实 Git 提交并推送交办分支，工作区快进，运行事件写“云端推回 N 个提交”。推其他分支、标签、删除、强推、含 `.review-tmp/` 的历史和含 `Co-authored-by` 的提交均拒收。
+- 工作区有未提交内容或历史分叉时保留原 HEAD 和文件，记录原因；detached HEAD 干净且可快进时能导回。超过一天的残留目录在启动清理。
+- 真实 HTTP clone / fetch 用 Basic 凭据助手或 Bearer。缺票返回 401 并带 Basic challenge；只读票和默认 `none` 票不能 push，错运行、身份变化和空间越界返回 403。网页登录和 API 令牌不授予 Git 访问。
+- 关闭 `agents.cloudTools.git` 时返回 404。成功、失败、取消后交换仓库消失，旧票返回 401 并提示“之前一次运行”；每次读写有 `via: git-http` 事件，记录中不含票。
+- gzip 的 upload-pack 请求原样转发，收到真实 PACK 数据；拒收的 push 记失败，工作分支保持原值。
+- 完整 CLI 与轻量 CLI 的 `git-credential get` 只输出 `username=omem` 和 `OMEM_RUN_TICKET`，`store` / `erase` 不输出、不保存；没有票时不借用 `OMEM_TOKEN`。用轻量 CLI 的真实凭据助手完成 clone 和 push。
+- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`、`test/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
+
 ## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
 
 - 用有成员管理权限的账号读取 `GET /api/capabilities`。给测试账号分配一个项目的 reader，再向 `PUT /api/members/:id/capabilities` 提交 `{"preset":"observer","overrides":[]}`。
