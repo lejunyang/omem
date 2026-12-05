@@ -206,7 +206,7 @@ describe("doubao backend", () => {
     try { await doubaoModels(app.home, c); expect(reads).toBe(4); } finally { now.mockRestore(); }
   });
 
-  it.each([undefined, "low", "invalid"])("pins the model on create and resume with effort %s", async effort => {
+  it.each([[undefined, false], ["low", false], ["invalid", false], ["low", true]] as const)("pins the model on create and resume with effort %s (strict=%s)", async (effort, strict) => {
     const app = authorizedApp();
     const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
     const bodies: any[] = [];
@@ -219,11 +219,28 @@ describe("doubao backend", () => {
       return stream([["message.completed", {}]]);
     });
     const selected = { ...profile, model: "endpoint-a", effort };
-    await runDoubao(selected, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp, credential: c, project: "" });
-    await runDoubao(selected, { cwd: app.home, prompt: "继续", resumeSessionId: "S1" }, () => {}, { home: app.home, app: botApp, credential: c });
+    const req = { cwd: app.home, strictSelection: strict ? { model: true, effort: true } : undefined };
+    await runDoubao(selected, { ...req, prompt: "任务" }, () => {}, { home: app.home, app: botApp, credential: c, project: "" });
+    await runDoubao(selected, { ...req, prompt: "继续", resumeSessionId: "S1" }, () => {}, { home: app.home, app: botApp, credential: c });
     const expected = { model_config: { model: "endpoint-a", ...(effort === "low" ? { reasoning_effort: "low" } : {}) } };
     expect(bodies[0].agent_config).toEqual(expected);
     expect(bodies[1].events[0].agent_config).toEqual(expected);
+  });
+
+  it.each(["model", "effort"] as const)("rejects unavailable strict %s before creating or resuming a cloud session", async key => {
+    const app = authorizedApp();
+    const credential = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
+    const fakeFetch = vi.fn<typeof fetch>(async () => ok({ models: [{ id: "endpoint-a", name: "模型 A", reasoning_efforts: ["low"] }] }));
+    setDoubaoFetchForTests(fakeFetch);
+    const selected = { ...profile, model: key === "model" ? "missing-model" : "endpoint-a", effort: "high" };
+    try {
+      for (const resumeSessionId of [undefined, "S1"]) {
+        await expect(runDoubao(selected, { cwd: app.home, prompt: "任务", resumeSessionId, strictSelection: { model: true, effort: true } },
+          () => {}, { home: app.home, app: botApp, credential })).rejects.toThrow(key === "model" ? /指定模型 missing-model 不可用/ : /不支持指定思考强度 high/);
+      }
+      expect(fakeFetch).toHaveBeenCalledTimes(1);
+      expect(String(fakeFetch.mock.calls[0][0])).toContain("/v1/models");
+    } finally { app.db.close(); }
   });
 
   it.each([true, false])("lists projects before creating one, then reuses its local ID (exists=%s)", async exists => {
