@@ -32,7 +32,8 @@
 | 日常整理 `routine` | ingest、archive、thread-summary、memory-review、item-settle、item-follow、commit-claim、learn-feed、note-review | 每来一批材料就跑，次数多、量大，要省、要稳 |
 | 巡检与分诊 `watch` | heartbeat、triage、mention、first-look、digest、problem-follow | 频繁，要快 |
 | 对话 `chat` | ask、lark-command、guest | 本人在等 |
-| 写作 `writing` | wiki-plan / write / organize / resolve / lint、brief、dream、work-state | 输出长 |
+| 写作 `writing` | wiki-plan / write / organize / resolve、distill、brief、dream、work-state | 输出长，要强 |
+| Wiki 巡检 `lint` | wiki-lint | 次数多，用省的就行；和写作分开配（2026-12-05 从写作里拆出） |
 | 编码 `coding` | code、design、req-split | 现在不进选型，按编码角色的设置 |
 | 评审 `review` | review、quality-audit、outcome-review、flow-review、profile-review | 同上，另有换家评审 |
 | 调查与交办 `agents` | agent（Agent 档案）、peer-agent | 内容差别大 |
