@@ -1,22 +1,37 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import Icon from "./Icon.vue";
-import { pairLine, DELIVER_LABEL, type PairMeta } from "../lib/pairing";
+import { loadPairDisplay, pairDisplay, pairIcon, pairLine, pairLineShown, pairLink, pairParts, type PairMetaAll } from "../lib/pairing";
 
 /**
- * The one quiet line under an answer the 帮查 partner ran beside (docs/v2/pairing.md): how many notes
- * it sent and how many reached the answer in time, linked to the partner's own run. Nothing at all when
- * it sent none. Which notes they were is on that run's page.
+ * The one quiet line under an answer Pair ran beside (docs/v2/pairing.md): what 帮查 sent, what the
+ * check found, what 盯着 said while it worked, how 双答 ended. The words are the server's (`line`);
+ * nothing at all when no kind has anything to say. It links to the one Pair run that spoke, or to the
+ * answer's own run (`turnRunId`), which lists every Pair run under it.
  */
-const props = defineProps<{ pairing: PairMeta }>();
+const props = defineProps<{ pairing: PairMetaAll; turnRunId?: string | null }>();
+onMounted(() => void loadPairDisplay());
+const shown = computed(() => pairLineShown(props.pairing));
 const text = computed(() => pairLine(props.pairing));
-const title = computed(() => `${DELIVER_LABEL[props.pairing.deliver] ?? ""}：Pair 在旁边查干活的没看到的材料，提醒送到时干活的自己决定用不用。点开看 Pair 这一轮查了什么。`);
+const to = computed(() => pairLink(props.pairing, props.turnRunId));
+const icon = computed(() => pairIcon(props.pairing));
+const title = computed(() => {
+  const parts = pairParts(props.pairing), name = pairDisplay.labels.name;
+  const said = [
+    parts.scout ? `${pairDisplay.labels.scout}：查干活的没看到的材料，提醒送到时干活的自己决定用不用` : "",
+    parts.check ? "交卷检查：按五项清单读了一遍回答，有要紧的缺口就补一轮" : "",
+    parts.watch ? `${pairDisplay.labels.watch}：长的一轮里隔一段看进展，必要时递一句建议或问你` : "",
+    parts.double ? `${pairDisplay.labels.double}：另一家的模型独立答一遍，助手核对分歧后合成` : "",
+  ].filter(Boolean);
+  return `${name} 在旁边做了这些——${said.join("；")}。点开看 ${name} 这一轮的运行。`;
+});
 </script>
 
 <template>
-  <router-link v-if="pairing.notes > 0" class="pair-line small" :to="`/runs/${pairing.scoutRunId}`" :title="title">
-    <Icon name="search" :size="13" /><span>{{ text }}</span><Icon name="right" :size="12" class="go" />
+  <router-link v-if="shown && to" class="pair-line small" :to="`/runs/${to}`" :title="title">
+    <Icon :name="icon" :size="13" /><span>{{ text }}</span><Icon name="right" :size="12" class="go" />
   </router-link>
+  <span v-else-if="shown" class="pair-line small" :title="title"><Icon :name="icon" :size="13" /><span>{{ text }}</span></span>
 </template>
 
 <style scoped>
@@ -35,11 +50,11 @@ const title = computed(() => `${DELIVER_LABEL[props.pairing.deliver] ?? ""}：Pa
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pair-line:hover,
-.pair-line:focus-visible {
+a.pair-line:hover,
+a.pair-line:focus-visible {
   color: var(--ink-2);
 }
-.pair-line:hover span {
+a.pair-line:hover span {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
