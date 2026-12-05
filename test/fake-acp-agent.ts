@@ -1300,6 +1300,20 @@ ${JSON.stringify({ check, tools })}`);
       // FAKE_MODE=gap: a turn that spans a restart of omem (test/agent-host.test.ts). It says a first part,
       // waits for FAKE_GAP_FILE, then (FAKE_GAP_ASK) asks a permission and calls omem's search, and
       // answers with what it got and which process it is.
+      if (process.env.FAKE_MODE === "host-network") {
+        const { request } = await import("node:http");
+        const read = (path: string) => new Promise<string>((resolve, reject) => {
+          const req = request({ socketPath: process.env.FAKE_NETWORK_SOCKET, path: process.env.FAKE_NETWORK_URL + path }, res => {
+            let text = "";
+            res.on("data", d => text += String(d)); res.on("end", () => resolve(text)); res.on("error", reject);
+          });
+          req.on("error", reject); req.end();
+        });
+        const first = await read("/stream");
+        const second = await read("/after");
+        await say(JSON.stringify({ first, second, pid: process.pid }));
+        return { stopReason: "end_turn" as const };
+      }
       if (process.env.FAKE_MODE === "gap") {
         gapPrompts++;
         await say("第一段：读过材料。");
@@ -1307,6 +1321,11 @@ ${JSON.stringify({ check, tools })}`);
         const until = Date.now() + 120_000;
         while (process.env.FAKE_GAP_FILE && !existsSync(process.env.FAKE_GAP_FILE) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
         let permission = "";
+        let relay: { status: number; body: string } | undefined;
+        if (process.env.FAKE_RELAY_URL) {
+          const result = await fetch(process.env.FAKE_RELAY_URL, { headers: { authorization: "Bearer " + process.env.OPENAI_API_KEY } });
+          relay = { status: result.status, body: await result.text() };
+        }
         if (process.env.FAKE_GAP_ASK) {
           const { outcome } = await conn.requestPermission({ sessionId: p.sessionId, toolCall: { toolCallId: "g0", kind: "other", title: "看一眼" }, options: [{ kind: "allow_once", optionId: "yes", name: "allow" }, { kind: "reject_once", optionId: "no", name: "reject" }] });
           permission = outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
@@ -1317,7 +1336,7 @@ ${JSON.stringify({ check, tools })}`);
         const found = (await client.callTool({ name: "search", arguments: { query: "虚构测试材料" } })) as { isError?: boolean; content?: { text?: string }[] };
         await client.close();
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" } });
-        await say("\n第二段：" + JSON.stringify({ pid: process.pid, prompts: gapPrompts, toolError: !!found.isError, search: found.content?.[0]?.text?.slice(0, 80) ?? "", permission, url: server.env.find((e) => e.name === "OMEM_URL")?.value ?? "" }));
+        await say("\n第二段：" + JSON.stringify({ pid: process.pid, prompts: gapPrompts, toolError: !!found.isError, search: found.content?.[0]?.text?.slice(0, 80) ?? "", permission, ...(relay ? { relay } : {}), url: server.env.find((e) => e.name === "OMEM_URL")?.value ?? "" }));
         return { stopReason: "end_turn" };
       }
       if (process.env.FAKE_PAIR_HOME) {
