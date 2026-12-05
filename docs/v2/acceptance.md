@@ -2640,7 +2640,8 @@ TraeX 与其他 ACP 的清理补验：
 - 真实 HTTP clone / fetch 用 Basic 凭据助手或 Bearer。缺票返回 401 并带 Basic challenge；只读票和默认 `none` 票不能 push，错运行、身份变化和空间越界返回 403。网页登录和 API 令牌不授予 Git 访问。
 - 关闭 `agents.cloudTools.git` 时返回 404。成功、失败、取消后交换仓库消失，旧票返回 401 并提示“之前一次运行”；每次读写有 `via: git-http` 事件，记录中不含票。
 - gzip 的 upload-pack 请求原样转发，收到真实 PACK 数据；拒收的 push 记失败，工作分支保持原值。
-- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`，真实 Git 与 HTTP；未安装 Git 时跳过。
+- 完整 CLI 与轻量 CLI 的 `git-credential get` 只输出 `username=omem` 和 `OMEM_RUN_TICKET`，`store` / `erase` 不输出、不保存；没有票时不借用 `OMEM_TOKEN`。用轻量 CLI 的真实凭据助手完成 clone 和 push。
+- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`、`test/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
 
 ## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
 

@@ -146,6 +146,7 @@ Git 端点与交换仓库已实现（2026-12-05，`src/agents/run-git.ts`）。�
 
 推到 origin 仍由宿主按现有的确认推送流程执行，交换仓库不带 origin 凭据。
 
+完整与轻量 CLI 共用 `omem git-credential`，`get` 输出用户名 `omem` 和环境变量 `OMEM_RUN_TICKET` 的票；`store` / `erase` 不保存任何信息。连接时用 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，未安装时可用 `!npx -y @omem-ai/cli git-credential`。
 
 推上来以后照现有交办流程走：宿主在工作区里运行相关检查，再交评审。沙箱自报的测试结果只作参考。
 

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { authorizeCloudGit, issueCloudCredential } from "../src/agents/cloud-tools.ts";
@@ -36,10 +36,9 @@ async function httpFixture() {
   const url = app.baseUrl + `/api/runs/${id}/git`;
   const clone = join(app.home, "clone");
   // Same executable used for CGI hooks; shell quoting is handled by Git's helper shell on Windows too.
-  const helper = join(app.home, "credential.cjs");
-  writeFileSync(helper, "if(process.argv[2]==='get') process.stdout.write('username=omem\\npassword='+process.env.OMEM_RUN_TICKET+'\\n\\n');");
+  const helper = resolve("packages/cli/src/main.ts");
   const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
-  const helperCmd = "!" + quote(process.execPath.replace(/\\/g, "/")) + " " + quote(helper.replace(/\\/g, "/"));
+  const helperCmd = "!" + quote(process.execPath.replace(/\\/g, "/")) + " " + quote(helper.replace(/\\/g, "/")) + " git-credential";
   const command = async (ticket: string, cwd: string, args: string[]) => promisify(execFile)("git", ["-c", "credential.helper=", "-c", "credential.helper=" + helperCmd, ...args],
     { cwd, windowsHide: true, env: { ...process.env, OMEM_RUN_TICKET: ticket, GIT_TERMINAL_PROMPT: "0" } });
   const stop = async () => { read.release(); write.release(); none.release(); await closeRunGit(app, id); await server.close(); app.db.close(); };
