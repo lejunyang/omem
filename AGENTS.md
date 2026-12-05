@@ -1,6 +1,6 @@
 # omem v2：开发约定
 
-先读 README.md 和 docs/v2/architecture.md。每项能力做到哪一步在 docs/v2/status.md，验收步骤在 docs/v2/acceptance.md：这两份都很长，按关键词搜对应的行，不要整份读。docs/archive 是 v1 的历史资料，其中的“当前”“进度”只对应当时。本仓库的 Wiki 在 `.repo-review/wiki/`（主体生成于 2026-10-13；之后的改动列在 `reference/changes-since-2026-10-13.md`，它只留最近的，更早的在同目录的 `changes-2026-10.md`、`changes-2026-11-first-half.md`、`changes-2026-11-15-to-17.md`、`changes-2026-11-18.md`、`changes-2026-11-19.md`、`changes-2026-11-20.md`、`changes-2026-11-21-first-half.md`、`changes-2026-11-21-second-half.md`、`changes-2026-11-22.md`、`changes-2026-11-23.md`、`changes-2026-11-24.md`、`changes-2026-11-25.md`、`changes-2026-11-26.md`、`changes-2026-11-27.md`、`changes-2026-11-28.md`、`changes-2026-11-29-first-half.md`、`changes-2026-11-29-second-half.md`、`changes-2026-11-30.md`、`changes-2026-12-01.md`、`changes-2026-12-02.md`，找旧改动按关键词搜；记忆、渠道、参考三页已同步到 10-18，其他页面以代码为准）。
+先读 README.md 和 docs/v2/architecture.md。每项能力做到哪一步在 docs/v2/status.md，验收步骤在 docs/v2/acceptance.md：这两份都很长，按关键词搜对应的行，不要整份读。docs/archive 是 v1 的历史资料，其中的“当前”“进度”只对应当时。本仓库的 Wiki 在 `.repo-review/wiki/`（主体生成于 2026-10-13；之后的改动列在 `reference/changes-since-2026-10-13.md`，它只留最近的，更早的在同目录的 `changes-2026-10.md`、`changes-2026-11-first-half.md`、`changes-2026-11-15-to-17.md`、`changes-2026-11-18.md`、`changes-2026-11-19.md`、`changes-2026-11-20.md`、`changes-2026-11-21-first-half.md`、`changes-2026-11-21-second-half.md`、`changes-2026-11-22.md`、`changes-2026-11-23.md`、`changes-2026-11-24.md`、`changes-2026-11-25.md`、`changes-2026-11-26.md`、`changes-2026-11-27.md`、`changes-2026-11-28.md`、`changes-2026-11-29-first-half.md`、`changes-2026-11-29-second-half.md`、`changes-2026-11-30.md`、`changes-2026-12-01.md`、`changes-2026-12-02.md`、`changes-2026-12-03.md`、`changes-2026-12-04.md`，找旧改动按关键词搜；记忆、渠道、参考三页已同步到 10-18，其他页面以代码为准）。
 
 ## 仓库里的几类说明
 
@@ -28,6 +28,7 @@
 - 后端优先走 ACP（src/agents/acp.ts）。各家 Agent 的启动命令在 `src/agents/catalog.ts`；新增 Agent 只加目录条目，不在运行时按 Agent 名特判。差异按能力处理：session config options 与旧式 `session.models`、resume / load、HTTP 或 stdio MCP、权限模式别名（`pickMode`）。
 - `claude-cli` / `codex-cli` 是无 ACP 时的后备，能力是子集。
 - 会话（threads.ts / sessions.ts / inbox.ts）：每会话串行、会话间并行；对话与后台任务分开的并发槽；斜杠命令（commands.ts）不经过模型。改这里要保持 test/threads.test.ts 通过。
+- 搭档帮查（`pair-scout.ts`）默认关，给普通回答补遗漏出处；前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/pairing.md`。
 
 ## 渠道
 
