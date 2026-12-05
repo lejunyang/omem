@@ -26,6 +26,7 @@ it("registers assistant settings and a separate upkeep role and policy category"
   expect(upkeepRoles.has("pair-scout")).toBe(true);
   expect(recallPurpose("pair-scout")).toBe("upkeep");
   expect(runClass("pair-scout", "pair-scout")).toBe("pair");
+  expect(runClass("pair-followup", "assistant")).toBe("chat");
   expect(isSearchAnswer("pair-scout")).toBe(false);
 });
 it.each(["web", "lark"])("handles conversation overrides through %s commands without an agent", async channel => {
