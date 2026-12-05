@@ -673,6 +673,10 @@ export function prepareRun(
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/auth/tools.ts), nor what needs something they lack.
   dropUnavailable(app, userId, tools);
+  // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
+  // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
+  const registered = new Set(toolList().map(t => t.name));
+  for (const t of tools) if (!registered.has(t)) tools.delete(t);
   const baseCapabilities = backendCapabilities(profile);
   const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile) : null;
   const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: "http", cloudHttp: access.mode } : baseCapabilities;
