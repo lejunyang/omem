@@ -3187,9 +3187,7 @@ export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immed
 }
 
 export function inTx(db: Db): boolean {
-  const start = performance.now();
-  try { return db.isTransaction; }
-  finally { noteSync("sql transaction state", start); }
+  return db.isTransaction;
 }
 
 export type SqlRow = Record<string, SQLOutputValue>;
