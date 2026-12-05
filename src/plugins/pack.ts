@@ -4,6 +4,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { readSettingSecrets } from "./setting-secrets.ts";
+import { readWebKeys } from "../web/keys.ts";
 import { readKeys } from "../core/ai-keys.ts";
 import { HttpError } from "../core/util.ts";
 import { findSpace, getSpace, listSpaces } from "../core/spaces.ts";
@@ -54,6 +55,7 @@ function secretValues(app: App) {
     } else if (v && typeof v === "object") Object.values(v).forEach(add);
   };
   Object.values(readKeys(app.home)).forEach(add);
+  Object.values(readWebKeys(app.home)).forEach(add);
   for (const record of Object.values(readSettingSecrets(app.home)))
     for (const value of Object.values(record)) add(value);
   return [...values];

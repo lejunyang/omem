@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：外部搜索与读取第 1 期
+
+新增六个公开提供方适配器和 web_search / web_read。搜索按用途顺序选择，网络、限流、额度错误换下一个；明确指定时只调用它。拦词先拒绝，访客拿不到工具，成员按设置裁剪。正文上限 60,000 字符，没有正文提供方时复用 HTML 提取，不入库。
+
+设置与密钥 API 只给本人，密钥存 secrets；用量按 UTC 预留，本机次数和估算花费记录在 web_usage，运行记录增加 web 事件。先读 `src/web/service.ts`、`src/web/providers/`、`src/web/routes.ts`，接口与边界见 `docs/v2/web-research.md`。测试从 `test/web-providers.test.ts`、`test/web-search.test.ts` 读起。
+
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
 - **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。

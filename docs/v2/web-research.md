@@ -1,13 +1,13 @@
 # 外部搜索与调研 Agent
 
-状态：方案（2026-12-05），第 1、2 期在做。
+状态：第 1 期已做，第 2 期在做（2026-12-05）。
 
 ## 一、现状和缺口
 
 - **有的**：内置技能 `research`（`skills/library/research`）写了调研的做法：拆问题、库里查、外部搜、核对、写报告。
-- **外部搜索靠什么**：只能靠档案上挂的 MCP（`mcpServers`），或者后端自带的服务端工具（Claude Code 的 WebSearch、Codex 的 `web_search`，换了不支持的提供方就失败，见 `ai-models.md`）。设置里没有地方填搜索服务的密钥，网页上也看不到这项能力。
+- **外部搜索**：宿主提供 `web_search` / `web_read`，统一密钥、参数、用量和运行记录。档案上挂的 MCP（`mcpServers`）和后端自带的搜索作补充；网页入口留到后续界面改动。
 - **插件召回**（`search.retrievers`）只返回库内 id，不能接外部网页搜索。
-- **没有调研角色**：调研由主助手按技能做，没有专门的角色、长任务入口和预算。
+- **第 2 期接入前没有调研角色**：调研由主助手按技能做，没有专门的角色、长任务入口和预算。
 
 ## 二、做成什么样
 
@@ -24,7 +24,7 @@
 
 ### 1. 内置适配器
 
-第一批选有免费额度、接口简单的。价格和额度按 2026-12-05 官网，实施时再核对一次。
+第一批选有免费额度、接口简单的。请求和返回字段按实施时官方文档核对；价格是本机估算，免费余额只扣本机记录，账号实际额度以提供方控制台为准。
 
 | 提供方 | 类型 | 免费额度 | 适合 |
 | --- | --- | --- | --- |
@@ -47,9 +47,22 @@
 - **换下一个的条件**：网络错误、429、额度用完（宿主自己的计数超了也算）。换了的在结果里写一句。
 - 指定了 `provider` 就只用它，失败照实报错。
 
-### 3. 用量
+### 3. 设置与用量接口
 
-- 表 `web_usage`（提供方、日期、次数、估算花费）。花费用适配器声明的单价估算，不追求和账单一致。
+设置、密钥写入和连通测试都只给本人：
+
+| 接口 | 内容 |
+| --- | --- |
+| `GET /api/web/settings` | `settings` 和提供方能力、参数、美元估算单价、免费额度说明、`keyHint`、`ready`、本日/本月用量、估算剩余额度、最近错误 |
+| `PUT /api/web/settings` | 完整 `web.search` 设置；密钥不在配置里 |
+| `PUT /api/web/providers/:id/key` | `{ key }`；传 null 删除，值只写 `secrets/web-keys.json` |
+| `POST /api/web/providers/:id/test` | 搜一次通用问题；只有读取能力的提供方读 example.com，计入用量 |
+
+未填用途顺序时按已配置的提供方顺序选择。不支持的过滤条件会跳过该提供方；明确指定时返回参数提示。AnySearch 通用搜索只支持语言和结果数，暂不支持发布日期和域名过滤。
+
+### 4. 用量
+
+- 表 `web_usage`（提供方、日期、次数、估算花费）。花费用适配器声明的美元单价估算，不追求和账单一致。外部请求发出前在事务里预留次数与花费，失败请求保留预留。按 UTC 日/月计数；本机以外的调用不在统计里。
 - 每个提供方可设 `dailyCap`、`monthlyCap`。超了当作不可用，换下一个。
 - 设置页每个提供方一行：本月用了多少、免费额度还剩多少、最近一次出错。
 
@@ -60,13 +73,13 @@
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `web_search` | `query`，可选 `provider`、`purpose`、`since`、`domains`、`limit` | 标题、链接、日期、摘要，来自哪个提供方 |
-| `web_read` | `url`，可选 `provider` | 正文（截断到上限，写明截断）；网址能被插件认领的交给插件 |
+| `web_read` | `url`，可选 `provider` | 正文（最多 60,000 字符，截断时写明）；插件认领留到第 3 期 |
 | `web_research` | `question`，可选 `provider`、`depth`、`domains` | 立即返回任务 id；完成后报告存成工作文件，叫醒发起的运行或会话 |
 
 - **结果只是线索**：工具说明里写明。要引用的网页照旧用 `import_url` 收进空间。
 - **运行事件**：每次调用记一条 `web` 事件（提供方、查询、条数、耗时、估算花费），运行页能看到。
 - **深度调研是异步的**：后台按提供方的接口轮询，完成后写 `work/research/<任务 id>.md`，用现有的唤醒把结果交回。等太久（默认 30 分钟）记失败并告诉发起人。
-- **没配任何提供方时**：三个工具不出现（同 `generate_image`）；`web_read` 例外，没有提供方时用宿主自己抓取（同 `import_url` 的抓取，不入库）。
+- **没配任何提供方时**：搜索和深度调研工具不出现；`web_read` 例外，没有提供方时用宿主自己抓取（同 `import_url` 的抓取，不入库）。
 
 ## 五、往外发什么
 
@@ -111,7 +124,11 @@
 | — | 设置页“外部搜索”卡、运行页 `web` 事件、长任务入口 | 本机写 |
 | 4 | 前沿跟踪 | 以后 |
 
-## 十、验证
+## 十、官方接口依据
+
+第 1 期核对：AnySearch [Search API](https://anysearch.com/docs/api-endpoints/v1-search) 与 [价格](https://anysearch.com/pricing)、Exa [Search](https://docs.exa.ai/reference/search) / [Contents](https://docs.exa.ai/reference/get-contents)、Tavily [Search](https://docs.tavily.com/documentation/api-reference/endpoint/search) / [Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract) / [credits](https://docs.tavily.com/documentation/api-credits)、Brave [Web Search](https://api-dashboard.search.brave.com/app/documentation/web-search/query)、[Serper](https://serper.dev)、[Jina Reader](https://jina.ai/reader)。
+
+## 十一、验证
 
 - 适配器用假 `fetch` 测请求和解析；每个提供方留一条带真实密钥的手动检查（`omem web test <提供方>`），不进自动测试。
 - 用真实 Agent 跑两三个调研问题，看它是否先库里查、再外部搜、读原文、核对后写报告。

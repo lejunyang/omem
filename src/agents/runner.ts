@@ -673,6 +673,8 @@ export function prepareRun(
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/auth/tools.ts), nor what needs something they lack.
   dropUnavailable(app, userId, tools);
+  if (GUEST_ROLES.includes(roleName) || input.guestTurn)
+    for (const name of ["web_search", "web_read"]) tools.delete(name);
   // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
   // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
   const registered = new Set(toolList().map(t => t.name));

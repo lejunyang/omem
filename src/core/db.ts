@@ -3123,6 +3123,11 @@ export const migrations: readonly string[] = [
    create index distill_leads_kind_created on distill_leads(kind,created_at);
    create index distill_leads_kind_settled on distill_leads(kind,settled_at);
    create index search_log_hash_at on search_log(query_hash,at);`,
+  `create table web_usage (
+     provider text not null, date text not null, calls integer not null default 0,
+     estimated_usd real not null default 0, last_error text, error_at text,
+     primary key (provider,date)
+   );`,
 ];
 
 export type Db = DatabaseSync;

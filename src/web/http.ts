@@ -1,0 +1,50 @@
+import { HttpError } from "../core/util.ts";
+
+let fetcher: typeof fetch = (...args) => fetch(...args);
+export function setWebFetchForTests(f: typeof fetch | null) {
+  fetcher = f ?? ((...args) => fetch(...args));
+}
+
+export class WebError extends HttpError {
+  readonly fallback: boolean;
+  constructor(status: number, message: string, fallback = false) {
+    super(status, message);
+    this.fallback = fallback;
+  }
+}
+
+/** Never include remote response bodies or fetch error messages: they can echo credentials. */
+export async function webFetch(url: string, init: RequestInit = {}) {
+  let r: Response;
+  try { r = await fetcher(url, { ...init, signal: init.signal ?? AbortSignal.timeout(30_000) }); }
+  catch { throw new WebError(502, "网络连接失败或请求超时", true); }
+  if (!r.ok) {
+    await r.body?.cancel();
+    throw new WebError(502, `提供方返回 HTTP ${r.status}`, r.status === 402 || r.status === 429 || r.status >= 500);
+  }
+  return r;
+}
+
+export async function webJson<T>(url: string, keyHeaders: Record<string, string>, body?: unknown): Promise<T> {
+  const r = await webFetch(url, { headers: { "content-type": "application/json", ...keyHeaders },
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
+  try { return JSON.parse(await boundedText(r)) as T; }
+  catch { throw new WebError(502, "提供方返回的不是 JSON", true); }
+}
+
+/** Bound both download and returned text, including the host's unauthenticated reader. */
+export async function boundedText(r: Response, maxBytes = 2_000_000) {
+  const reader = r.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < maxBytes) {
+      const next = await reader.read();
+      if (next.done) break;
+      chunks.push(next.value.subarray(0, maxBytes - size));
+      size += next.value.length;
+    }
+  } finally { await reader.cancel(); }
+  return Buffer.concat(chunks).toString("utf8");
+}

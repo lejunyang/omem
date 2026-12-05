@@ -1,0 +1,22 @@
+import type { WebProvider } from "../types.ts";
+import { WebError, webJson } from "../http.ts";
+
+type Result = { title: string; url: string; highlights?: string[]; text?: string; publishedDate?: string; author?: string };
+export const exa: WebProvider = {
+  id: "exa", name: "Exa", capabilities: ["search", "read"],
+  supports: { since: true, domains: true, language: false, limit: 100 }, prices: { search: 0.007, read: 0.001 },
+  free: { description: "每月 $10 credits，新账号另有 $10 奖励", period: "month", usd: 10 }, docs: "https://docs.exa.ai/reference/search",
+  async search(key, input) {
+    const r = await webJson<{ results: Result[] }>("https://api.exa.ai/search", { "x-api-key": key }, {
+      query: input.query, type: "auto", numResults: input.limit, contents: { highlights: true },
+      ...(input.since ? { startPublishedDate: input.since } : {}), ...(input.domains?.length ? { includeDomains: input.domains } : {}),
+    });
+    return r.results.map(x => ({ title: x.title, url: x.url, snippet: x.highlights?.join("\n") ?? "", published: x.publishedDate, provider: "exa", extra: { author: x.author } }));
+  },
+  async read(key, url) {
+    const r = await webJson<{ results: Result[] }>("https://api.exa.ai/contents", { "x-api-key": key }, { urls: [url], text: true });
+    const x = r.results[0];
+    if (!x?.text) throw new WebError(502, "Exa 没有返回正文");
+    return { title: x.title, url: x.url, text: x.text, provider: "exa" };
+  },
+};
