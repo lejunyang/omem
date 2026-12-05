@@ -17,6 +17,7 @@ import { all, run } from "../src/core/db.ts";
 import { cloudTurn, cloudRequest, holdCloudGrants, authorizeCloudGit, issueCloudCredential } from "../src/agents/cloud-tools.ts";
 import { getRun, setRunOutput, runEvents, stopRun } from "../src/agents/runs.ts";
 import { runRole } from "../src/agents/runner.ts";
+import { updateRoleMeta } from "../src/agents/builtin-roles.ts";
 import { backendEligibilityReason, doubaoAllowedClasses } from "../src/agents/backend-eligibility.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
 import { policyScope } from "../src/agents/ai-policy.ts";
@@ -158,6 +159,71 @@ it.skipIf(!hasGit)("runs the coder through role selection and fake OpenAPI, then
   expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", import: { status: "imported", commits: 1 } });
   expect((await fetch(sent!.url + "/info/refs?service=git-upload-pack", { headers: { authorization: "Bearer " + sent!.ticket } })).status).toBe(401);
   expect(JSON.stringify(runEvents(f.app, f.id))).not.toContain(sent!.ticket);
+}, 60000);
+
+it.skipIf(!hasGit).each(["designer", "business-analyst"] as const)("gives the read-only coding role %s a read-only workspace ticket", async role => {
+  const f = await fixture(); await promote(f);
+  f.app.config.agents.fallback = [];
+  fakeApi(async prompt => {
+    expect(prompt).toContain("只读票允许 clone/fetch，禁止 push");
+    expect(prompt).not.toContain("调用 finish_task 或结束前先把提交推回");
+    expect(prompt).not.toContain("提交评审结论");
+    const sent = await cloudClone(f, prompt);
+    commit(sent.clone, "云端只读阶段的改动");
+    await expect(sent.command(["push", "origin", "HEAD:feat/task"])).rejects.toThrow();
+  });
+  const result = await runRole(f.app, { role, profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+    cwd: f.workspace, worktrees: getRun(f.app, f.id).output.worktrees as never, worktreeAccess: "read",
+    preCheck: role === "business-analyst", task: "只读调查并交结果", signal: new AbortController().signal });
+  expect(result.profileId).toBe(profile.id);
+  expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
+  expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", deferred: false });
+}, 60000);
+
+it.skipIf(!hasGit).each(["req-splitter", "designer"] as const)("runs %s without a workspace or Git ticket", async role => {
+  const f = await fixture(); await promote(f);
+  f.app.config.agents.fallback = [];
+  run(f.app.db, "update runs set kind=?,output='{}' where id=?", role === "req-splitter" ? "req-split" : "design", f.id);
+  fakeApi(async prompt => {
+    expect(prompt).toContain("OMEM_RUN_TICKET=");
+    expect(prompt).not.toContain("git-credential");
+    expect(prompt).not.toContain("调用 finish_task 或结束前先把提交推回");
+    const ticket = prompt.match(/OMEM_RUN_TICKET='([^']+)'/)![1];
+    expect(() => authorizeCloudGit(f.app, ticket, f.id, false, "repo",
+      { provider: "sandboxkit-login", userId: "owner", expiresAt: Date.now() + 3600000 })).toThrow("本轮凭据不允许 clone / fetch");
+  });
+  const result = await runRole(f.app, { role, profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+    task: "调查材料并交结果", signal: new AbortController().signal });
+  expect(result.profileId).toBe(profile.id);
+  expect(getRun(f.app, f.id).output.gitExchange).toBeUndefined();
+  expect(existsSync(join(f.app.home, "git-exchange", `${f.id}.git`))).toBe(false);
+}, 60000);
+
+it.skipIf(!hasGit)("does not select the cloud workspace backend for an unbound local directory", async () => {
+  const f = await fixture(); await promote(f);
+  f.app.config.agents.fallback = [];
+  run(f.app.db, "update runs set kind='design',output='{}' where id=?", f.id);
+  const created = fakeApi(async () => { throw new Error("不应启动云端轮次"); });
+  await expect(runRole(f.app, { role: "designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+    cwd: f.workspace, task: "只读调查", signal: new AbortController().signal })).rejects.toThrow("没有可交付这次任务的后端");
+  expect(created()).toBe(0);
+  expect(getRun(f.app, f.id).output.gitExchange).toBeUndefined();
+}, 60000);
+
+it.skipIf(!hasGit)("gives an explicitly writable coding role a write ticket", async () => {
+  const f = await fixture(); await promote(f);
+  f.app.config.agents.fallback = [];
+  updateRoleMeta(f.app, "designer", meta => ({ ...meta, writes: true }), "user");
+  let accepted = "";
+  fakeApi(async prompt => {
+    expect(prompt).toContain("只推交办分支");
+    const sent = await cloudClone(f, prompt);
+    accepted = commit(sent.clone, "允许写入的角色改动");
+    await sent.command(["push", "origin", "HEAD:feat/task"]);
+  });
+  await runRole(f.app, { role: "designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+    cwd: f.workspace, task: "实现功能", signal: new AbortController().signal });
+  expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
 }, 60000);
 
 it.skipIf(!hasGit).each(["clean", "dirty", "fork", "switched", "cancelled", "failed"])("imports or retains received commits when the coding turn ends (%s)", async state => {
