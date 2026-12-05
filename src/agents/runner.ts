@@ -46,7 +46,7 @@ import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedC
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "./doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, revokeToolToken, toolList } from "./tools.ts";
 import { runSetupFault } from "../core/run-setup.ts";
-import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
+import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentRequest, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
 import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { pluginSourceSpaces } from "../plugins/registry.ts";
 import { trimTools } from "../auth/tools.ts";
@@ -356,6 +356,8 @@ export type RoleRunInput = {
   noQueue?: boolean;
   /** An observer already resolved identity, AI policy and capacity without waiting. */
   selectedProfile?: AgentProfile;
+  /** Require the backend to honor this turn's selected model and thinking level. */
+  strictSelection?: AgentRequest["strictSelection"];
   /** Which choice setting applies when nothing pins the AI (choose-ai.ts): a rule's run, or any other task (the default). */
   choose?: ChooseScene;
   role: RoleName;
@@ -1495,7 +1497,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
-          strictSelection: memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined,
+          strictSelection: input.strictSelection ?? (memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
           cwd: prep.cwd,
           workspace,
           ownSandbox: prep.isolation.box,
@@ -1559,6 +1561,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           result = { text: "", stopReason: "end_turn", agent: prep.profile.name ?? prep.profile.id };
         }
         revokeToolToken(prep.token);
+        if (result.model) {
+          ai.model = result.model;
+          if (!input.shadow) recordRunAI(app, input.runId, { ...prep.profile, model: result.model }, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+        }
         clearDown(app, prep.profile, result.model ?? prep.profile.model);
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {

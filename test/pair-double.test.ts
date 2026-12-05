@@ -12,7 +12,7 @@ import { agentSpecSchema } from "../src/agents/specs.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { SECOND_TOOLS } from "../src/agents/pair-double.ts";
 import { toolList, revokeToolToken } from "../src/agents/tools.ts";
-import { addRunEvent, createRun, setRunOutput, waitForRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput, waitForRun } from "../src/agents/runs.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { conversationMessages, createThread, getThread, type ThreadMessage } from "../src/agents/threads.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -48,7 +48,7 @@ it("second allowlist contains registered read tools and strips extra MCP and app
 
 describe("double through fake ACP and the real MCP bridge", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-double-"));
-  const profile = (id: string, model: string) => ({ id, model, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home } });
+  const profile = (id: string, model: string) => ({ id, model, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home, FAKE_REVIEW_MODELS: model } });
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "first", profiles: [profile("first", "gpt-6.1-sol"), profile("second", "claude-opus")],
     groups: [{ id: "standard", name: "标准", items: [{ profile: "first", model: "gpt-6.1-sol" }, { profile: "second", model: "claude-opus" }] }] },
     sessions: { mergeMs: 0, liveMinutes: 5 }, pairing: { double: { enabled: true, ai: { profile: "second", model: "claude-opus" } } } }));
@@ -107,6 +107,71 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     expect(result.output.answer).toContain("原回答："); expect(messages(r.conversationId)).toHaveLength(1);
     expect((result.output.pairing as { line: string }).line).toContain(mode === "merge" ? "合成失败" : "没等到");
     expect(pairDouble(app, r.runId!).reason).toBe(mode === "second" ? "second-failed" : mode === "merge" ? "merge-failed" : "timeout"); go(key); go(key, "merge");
+  });
+  it.each(["config", "legacy"])("falls back without merging when the second's %s catalog only offers GPT", async catalog => {
+    const second = app.config.agents.profiles.find(p => p.id === "second")!;
+    const env = second.env;
+    second.env = { ...env, FAKE_REVIEW_MODELS: "gpt-6.1-sol", ...(catalog === "legacy" ? { FAKE_LEGACY: "1", FAKE_LEGACY_MODELS: '["gpt-6.1-sol"]', FAKE_DEFAULT_MODEL: "gpt-6.1-sol" } : {}) };
+    try {
+      const key = `unavailable-${catalog}`, r = await begin(key);
+      const result = await waitForRun(app, r.runId!);
+      expect(result.output.answer).toContain("原回答：");
+      expect(messages(r.conversationId)).toHaveLength(1);
+      expect((result.output.pairing as { line: string }).line).toContain("第二个回答没等到，这是第一个的回答");
+      const record = pairDouble(app, r.runId!);
+      expect(record).toMatchObject({ result: "first", reason: "second-failed", merge_run_id: null });
+      expect(record.detail).toContain("claude-opus"); expect(record.detail).toContain("gpt-6.1-sol");
+      const child = children(r.runId!, "pair-second")[0];
+      expect(child.status).toBe("failed"); expect(getRun(app, child.id).error).toContain("不可用");
+      expect(children(r.runId!, "pair-followup")).toEqual([]);
+      expect(turns(key).every(t => !t.second && !t.merge)).toBe(true);
+    } finally { second.env = env; }
+  });
+  it("records the second's backend-confirmed model ID in both the run and Pair summary", async () => {
+    const second = app.config.agents.profiles.find(p => p.id === "second")!;
+    const env = second.env;
+    second.env = { ...env, FAKE_REVIEW_MODELS: "anthropic/claude-opus" };
+    try {
+      const r = await begin("confirmed-second", "@agree"); await ready("confirmed-second"); go("confirmed-second");
+      await waitForRun(app, r.runId!);
+      const record = pairDouble(app, r.runId!);
+      expect(record.result).toBe("merged");
+      expect(getRun(app, record.second_run_id!).ai).toMatchObject({ profile: "second", model: "anthropic/claude-opus" });
+      expect(JSON.parse(record.second_ai!)).toMatchObject({ profile: "second", model: "anthropic/claude-opus" });
+      expect((messages(r.conversationId)[0].meta.pairing as { double: { secondAI: object } }).double.secondAI).toMatchObject({ model: "anthropic/claude-opus" });
+    } finally { second.env = env; }
+  });
+  it("checks actual model families before merging when the first backend uses a default", async () => {
+    const first = app.config.agents.profiles.find(p => p.id === "first")!;
+    const env = first.env;
+    first.env = { ...env, FAKE_REVIEW_MODELS: "claude-opus" };
+    try {
+      const r = await begin("same-actual"); await ready("same-actual"); go("same-actual");
+      const result = await waitForRun(app, r.runId!);
+      expect(getRun(app, r.runId!).ai).toMatchObject({ profile: "first", model: "claude-opus" });
+      expect(getRun(app, children(r.runId!, "pair-second")[0].id).ai).toMatchObject({ profile: "second", model: "claude-opus" });
+      expect(pairDouble(app, r.runId!)).toMatchObject({ result: "first", reason: "no-ai", merge_run_id: null });
+      expect(result.output.answer).toContain("原回答："); expect(messages(r.conversationId)).toHaveLength(1);
+      expect((result.output.pairing as { line: string }).line).toContain("这次只答了一遍");
+      expect(children(r.runId!, "pair-followup")).toEqual([]);
+    } finally { first.env = env; }
+  });
+  it("keeps the first session when its confirmed model ID differs from the requested name", async () => {
+    const first = app.config.agents.profiles.find(p => p.id === "first")!;
+    const env = first.env;
+    first.env = { ...env, FAKE_REVIEW_MODELS: "openai/gpt-6.1-sol" };
+    try {
+      const r = await begin("confirmed-first", "@agree"); await ready("confirmed-first"); go("confirmed-first");
+      await waitForRun(app, r.runId!);
+      expect(getRun(app, r.runId!).ai).toMatchObject({ profile: "first", model: "openai/gpt-6.1-sol" });
+      expect(pairDouble(app, r.runId!).result).toBe("merged");
+      const ts = turns("confirmed-first"), firstTurn = ts.find(t => !t.second && !t.merge), merge = ts.find(t => t.merge);
+      expect(merge.sessionId).toBe(firstTurn.sessionId); expect(merge.pid).toBe(firstTurn.pid);
+      const next = await ask(app, { conversationId: r.conversationId, text: "继续核对普通订单 @pair confirmed-first-next" });
+      await waitForRun(app, next.runId!);
+      expect(turns("confirmed-first-next")[0].sessionId).toBe(firstTurn.sessionId);
+      expect(children(next.runId!, "pair-second")).toEqual([]);
+    } finally { first.env = env; }
   });
   it("no other maker skips the second without running a check; missing summary still delivers", async () => {
     app.config.pairing.double.ai = { profile: "first", model: "gpt-6.1-sol" }; app.config.pairing.check.enabled = true;

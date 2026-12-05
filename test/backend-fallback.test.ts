@@ -4,7 +4,7 @@ import { threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import "../src/agents/jobs.ts";
-import { __testHandlers, createRun } from "../src/agents/runs.ts";
+import { __testHandlers, createRun, getRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { remember } from "../src/memory/store.ts";
 import { one, run } from "../src/core/db.ts";
@@ -14,6 +14,23 @@ import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
 import { testApp } from "./helpers.ts";
+
+it.each(["model", "effort"] as const)("a role caller can require its selected %s at the backend request boundary", async key => {
+  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  app.config.agents.profiles = [{ id: "selected", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
+    model: key === "model" ? "claude-opus" : "gpt-6.1-sol", ...(key === "effort" ? { effort: "high" } : {}),
+    env: { FAKE_MODE: "echo", FAKE_REVIEW_MODELS: "gpt-6.1-sol" }, idleTimeoutMs: 20_000 }];
+  app.config.agents.default = "selected";
+  const selected = app.config.agents.profiles[0], r = createRun(app, { kind: "ask", title: "核对材料" });
+  const input = { role: "summarizer" as const, spaceId: "personal", runId: r.id, task: "核对项目 A", selectedProfile: selected, fixedAI: true, requiredTools: [] };
+  try {
+    await expect(runRole(app, { ...input, strictSelection: { model: true, effort: true } })).rejects.toThrow(key === "model" ? /claude-opus.*不可用/ : /无法使用指定值 high/);
+    // Existing callers without the requirement still use the backend's defaults and record its actual model.
+    const result = await runRole(app, input);
+    expect(result.model).toBe("gpt-6.1-sol"); expect(result.ai.model).toBe("gpt-6.1-sol");
+    expect(getRun(app, r.id).ai).toMatchObject({ profile: "selected", model: "gpt-6.1-sol" });
+  } finally { app.db.close(); }
+});
 
 it("moves a role run to the next backend when the first fails before doing anything", async () => {
   const app = testApp();
