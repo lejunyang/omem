@@ -1,3 +1,4 @@
+import { all } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import type { Db } from "../core/db.ts";
 import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
@@ -9,7 +10,7 @@ export async function queryBrowserContext(db: Db, job: BrowserContextJob) {
   const result = queryBrowserSources(db, job.url, job.scope);
   if (!job.skills) return result;
   const query = browserSkillQuery(job.url, job.scope.userId);
-  const candidates = db.prepare(query.sql).all(...query.params) as { name: string }[];
+  const candidates = all(db, query.sql, ...query.params) as { name: string }[];
   if (!candidates.length) return result;
   const { readRaw, splitFrontmatter } = await import("../agents/specs.ts");
   const outside = new Set(job.outsideSkills);

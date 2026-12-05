@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
+import { all, one, run, withinTx, stmt } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
@@ -123,7 +123,7 @@ async function publish(app: App, id: string, user: string, object: string, ids: 
   const selected = all<FindingRow>(app.db, `select f.* from review_findings f join reviews r on r.id=f.review_id
     where r.code_run_id=? and f.id in (select value from json_each(?)) order by f.id`, id, JSON.stringify(ids)).filter(eligible);
   // Recheck this row and its attachment at the write boundary: a previous network call yielded control.
-  const current = app.db.prepare(`select 1 from review_findings f, item_materials m where f.id=? and f.external is ?
+  const current = stmt(app.db, `select 1 from review_findings f, item_materials m where f.id=? and f.external is ?
     and f.state in ('open','accepted') and coalesce(f.decision,'')!='wontfix' and coalesce(f.resolution,'') not in ('fixed','moot')
     and m.item_id=? and m.kind='object' and m.ref=?`);
   for (const f of selected) await exclusive(app, f.id, async () => {
