@@ -4,7 +4,7 @@ const PAIR_NAME = "Pair";
 const PAIR_COMMAND = "pair";
 const PAIR_COMMAND_LEGACY = ["搭档"] as const;
 export const PAIR_LABELS = {
-  name: PAIR_NAME, watch: "盯着", watchSettingsTitle: `${PAIR_NAME}：盯着`, watchChoices: ["继续", "照建议改", "停下这一轮"], scout: "帮查", check: "检查", checking: "在复核", scouting: "在补查",
+  name: PAIR_NAME, watch: "盯着", watchVerdicts: { ok: "正常", nudge: "建议", "ask-owner": "请本人定" }, watchSkipped: { "no-ai": "没有合适 AI", capacity: "名额已满", quota: "额度不足" }, watchSettingsTitle: `${PAIR_NAME}：盯着`, watchChoices: ["继续", "照建议改", "停下这一轮"], scout: "帮查", check: "检查", checking: "在复核", scouting: "在补查",
   followup: "先发后补", hold: "查完再发", checkHold: "先拦", supplement: "补充：", correction: "更正：",
   revision: `核对 ${PAIR_NAME} 补查`, settingsTitle: `${PAIR_NAME}：帮查`, checkSettingsTitle: `${PAIR_NAME}：交卷检查`,
   presets: { off: "关", frugal: "省", steady: "稳", custom: "自定义" },
@@ -21,6 +21,6 @@ export function pairingLine(p: PairDisplay, web = false) {
   const lines: string[] = [];
   if (p.notes !== undefined) lines.push(`${PAIR_LABELS.name} 提醒${web ? "了" : ""} ${p.notes} 条，回答前送到 ${p.beforeAnswer ?? 0} 条`);
   if (p.checked) lines.push(p.gaps ? `复核出 ${p.gaps} 处${p.checkChanged ? "，已补" : ""}` : "复核：通过");
-  if (p.nudges || p.askedOwner) lines.push(`看了 ${p.looks ?? 0} 次进展，提醒 ${p.nudges ?? 0} 条${p.askedOwner ? "，请本人定了方向" : ""}`);
+  if (p.nudges || p.askedOwner) lines.push(`看了 ${p.looks ?? 0} 次进展，提醒 ${p.nudges ?? 0} 条${p.askedOwner ? "，问了本人" : ""}`);
   return lines.join(" · ");
 }

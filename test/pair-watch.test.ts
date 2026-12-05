@@ -146,9 +146,22 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     expect(getAsk(app, row.ask_id!).options.map(o => o.label)).toEqual(["继续", "照建议改", "停下这一轮"]);
     await answerAsk(app, row.ask_id!, { choice, by: "owner" });
     expect(pairLooks(app, r.runId)[0].owner_choice).toBe(["continue", "suggestion", "stop"][choice]);
+    expect(getRun(app, row.watch_run_id!).output.pairing).toMatchObject({ look: {
+      owner_choice: ["continue", "suggestion", "stop"][choice], delivered_at: choice === 1 ? expect.any(String) : null,
+    }, watchElapsedMs: expect.any(Number) });
     if (choice === 2) expect((await waitForRun(app, r.runId)).status).toBe("cancelled");
     else { expect(getRun(app, r.runId).status).toBe("running"); expect(!!pairLooks(app, r.runId)[0].delivered_at).toBe(choice === 1); }
     if (choice === 0) { time.advance(300_000); await finishLook(key, r.runId, 2); expect(pairLooks(app, r.runId).filter(r => r.ask_id)).toHaveLength(1); }
+  });
+  it("owner-directed steering still acts after the automatic nudge budget is spent", async () => {
+    app.config.pairing.watch.askOwner = true;
+    const r = await begin("owner-budget"); verdict("owner-budget", "nudge");
+    for (let n = 1; n <= 3; n++) { time.advance(300_000); await finishLook("owner-budget", r.runId, n); }
+    verdict("owner-budget", "ask-owner"); time.advance(300_000); await finishLook("owner-budget", r.runId, 4);
+    const row = pairLooks(app, r.runId).at(-1)!;
+    await answerAsk(app, row.ask_id!, { choice: 1, by: "owner" });
+    expect(pairLooks(app, r.runId).filter(r => r.verdict === "nudge" && r.delivered_at)).toHaveLength(2);
+    expect(pairLooks(app, r.runId).at(-1)?.delivered_at).toBeTruthy();
   });
   it.each(["answer", "stop", "new"])("cancels an unfinished look on %s and never delivers it later", async mode => {
     const key = `end-${mode}`, r = await begin(key); time.advance(300_000); await ready(key, "watch-1");

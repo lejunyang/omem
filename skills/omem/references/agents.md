@@ -173,6 +173,6 @@
 
 `pair-watcher` 用 `pair_progress` 读本轮计划、近期工具与检索、打开和引用的出处、宿主信号及此前看的结论。只读，只跟普通回答；默认关闭，不跟编码、课题或多 Agent 工作。
 
-`pair_look(verdict, text, suggestion?, basis?, options?)` 每次看只交一次。`ok` 一句话解释正常；`nudge` 必须具体指出哪一步、换成什么和依据；`ask-owner` 写一句要本人定什么，带建议、依据和两三个 `{label,effect}` 方案。拿不准交 `ok`。宿主最多递两条建议，中间至少再看一次；只有 `pairing.watch.askOwner` 开启才通知本人，一轮最多问一次。
+`pair_look(verdict, text, suggestion?, basis?, options?)` 每次看只交一次。`ok` 一句话解释正常；`nudge` 必须具体指出哪一步、换成什么和依据；`ask-owner` 写一句要本人定什么，带建议、依据和两三个 `{label,effect}` 方案。拿不准交 `ok`。宿主最多自动递两条建议，中间至少再看一次；只有 `pairing.watch.askOwner` 开启才通知本人，一轮最多问一次。
 
 `/pair 盯着` 打开，`/pair 盯着 关` 只关盯着；固定预设和 `/pair 关` 都关闭盯着。角色指定和 AI 规则优先，其余按工作轮 AI 找同档或更强的模型，优先不同厂商。名额或额度不足跳过当次，不排队。只有本人选“停下这一轮”才会停；结束、新轮、`/stop` 会停掉未完成的看和未送达的建议。

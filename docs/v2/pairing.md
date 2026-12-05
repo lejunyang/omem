@@ -241,7 +241,7 @@ pairing:
 | **nudge** | `text` 指哪一步，`suggestion` 写具体换法，`basis` 给依据。经 steering 递给干活的，可以不采纳；确认送达才记 `delivered_at` |
 | **ask-owner** | 同样写建议与依据，`options` 带两三个 `{label,effect}` 方案。`askOwner` 关闭只记录；开启时通知本人，一轮最多问一次 |
 
-一轮最多递两条建议，两个递话检查点之间必须另有一次实际的看；排入 steering 的建议也占名额。本人在通知中选“继续”维持当前做法，“照建议改”把推荐做法递进原工作轮，“停下这一轮”才会停止。选择通过现有 `/api/asks/:id/answer`，网页与飞书私聊沿用通知卡；不选就继续工作。
+一轮最多自动递两条建议，两个递话检查点之间必须另有一次实际的看；排入 steering 的建议也占名额。本人在通知中选“继续”维持当前做法，“照建议改”按本人的明确指示递进原工作轮，不受自动建议的节奏与条数限制，“停下这一轮”才会停止。选择通过现有 `/api/asks/:id/answer`，网页与飞书私聊沿用通知卡；不选就继续工作。
 
 主轮结束、新轮开始、`/stop` 会取消未完成的看、未送出的建议和待选问题。旧按钮不能改变后来的轮次。角色只有只读工具和 `pair_look`，没有停止、派活或写知识库的工具。
 
@@ -259,6 +259,30 @@ pairing:
 `pair_looks` 是本机表，与提醒、清单一起保留 90 天。每个检查点记 `id, at, run_id, look_no, watch_run_id, conversation_id, elapsed_ms, tool_calls, signals, verdict, text, suggestion, basis, options, state, delivered_at, ask_id, owner_choice, skip_reason, skip_detail`。跳过没有子运行与结论；看失败或取消可以没有结论。`state` 为 recorded/queued/delivered，`owner_choice` 为 continue/suggestion/stop。
 
 主轮 `output.pairing` 和回答 `meta.pairing` 增加 `looks, nudges, askedOwner, watchRunIds, lookSkipped`，分别表示实际起看的次数、送达建议数、是否问过本人、看的子运行及跳过数。只看正常时小字不显示；出手时由 `pair-labels.ts` 拼“看了 N 次进展，提醒 M 条”。子运行 `output.pairing.look` 是这一次的记录，`watchElapsedMs` 是看的耗时。前两种的字段并列保留。
+
+#### 盯着统计、前台与网页接入
+
+`GET /api/insights/pairing?from=YYYY-MM-DD&to=YYYY-MM-DD` 增加 `looks`，仍只给本人，默认近三十天、最多一百八十天。沿用只读子进程聚合，按主轮开始日、父轮索引、记录的运行索引和完整用量索引取数。
+
+| `looks` 字段 | 口径 |
+| --- | --- |
+| `rounds / total / averagePerRound` | 实际起过看的主轮数 / 看运行数（含失败、取消与未交结论） / total ÷ rounds |
+| `verdicts.<ok\|nudge\|ask-owner>.count / share` | 留存结论的数与占比，分母为有结论的看 |
+| `nudges / askedOwner` | 确认送达的建议数（含本人选择照建议改） / 发过方向通知的次数 |
+| `ownerChoices.<continue\|suggestion\|stop\|unanswered>.count / share` | 本人的选择或未选择；占全部方向通知的比例 |
+| `skipped.noAI / capacity / quota` | 没有合适 AI、名额满、额度不足或规则要求的额度报数缺失时跳过的检查点数 |
+| `usage.input / output / cached / reported / missing` | 看运行的最后完整 token 用量与缺报；失败、取消也计，缺报不当零消耗 |
+
+无分母时比例为 null。90 天前的明细清理后，实际运行次数与用量仍保留，结论、建议、选择和跳过只统计留存记录。普通前台能看本轮进展时，快照加最近一次有结论的看及建议（一两行）；没有盯着计数时不查新表。前台仍负责接话。
+
+| 界面位置 | 要呈现什么 | 接口与字段 |
+| --- | --- | --- |
+| **设置卡** | 盯着开关、首次分钟/工具数、间隔、检查点上限、每次时限、允许问本人、渠道与成员；固定预设不带出盯着，用哪个 AI 链到 pair-watcher | `GET /api/settings?section=assistant` 的 `config.pairing.watch`，`PUT /api/settings` 部分保存；`GET /api/pairing/display` 的 `labels.watch / watchSettingsTitle / watchVerdicts / watchSkipped / watchChoices` 与 `commands.actions` |
+| **回答小字** | 只在有送达建议或问过本人时显示；与帮查、检查的小字并列，可链到看的运行 | `GET /api/conversations/:id` 消息 `meta.pairing.line / looks / nudges / askedOwner / watchRunIds / lookSkipped`；主轮 `output.pairing` 同字段 |
+| **运行页** | 看第几次、主轮当时用时与工具数、信号、结论、具体建议和依据、送达与本人选择、看自身耗时；父轮挂所有看运行 | `GET /api/runs/:id` 的 `kind=pair-watch`，`input.lookNo / elapsedMs / toolCalls / signals`，`output.pairing.look / watchElapsedMs`；`look` 的其余字段沿用表列名，`signals` 与 `options` 已解为数组 |
+| **数据页** | 轮数、平均次数、结论比例、建议与本人选择、跳过原因、用量与缺报 | `/api/insights/pairing` 的 `looks`；只给本人 |
+
+`web/` 沿用现有界面，本期只备好后端字段。方向通知使用现有通知与问题卡；回答小字、设置卡、看运行摘要和数据块需网页接入。
 
 ### 后续的开关和定制（其余未实现）
 
