@@ -115,18 +115,32 @@ function liveWindows(snap: QuotaSnapshot | null, model?: string | null, now = Da
  */
 export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
   if (!app.db || !quotaKind(p)) return null;
+  const busy = loadAvoid(app, p, now);
+  if (busy) return busy;
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)] ?? {};
   const quotaAvoidAbove = own.avoidAbove ?? cap.quotaAvoidAbove ?? 90;
   const quotaPerDayBelow = own.perDayBelow ?? cap.quotaPerDayBelow ?? 0;
+  const kind = quotaKind(p);
+  const soft = typeof kind === "object" && kind.soft === true;
+  const load = loadOf(app, p, now);
+  const low = load?.loadPercent !== undefined && load.loadPercent < loadSettings(app, p).softBelow;
   for (const w of liveWindows(quotaOf(app, p), p.model, now)) {
     // A grouped limit cannot choose a backend's unspecified default model for it.
     if (w.models && !p.model) continue;
+    if (soft && low) continue;
+    if (soft && w.usedPercent >= 100) return `额度用完·${load?.loadPercent === undefined ? "负载未知" : `负载 ${load.loadPercent}%`}`;
     if (quotaAvoidAbove < 100 && w.usedPercent >= quotaAvoidAbove) return `${w.name} 已用 ${Math.round(w.usedPercent)}%`;
     const perDay = perDayLeft(w, now);
     if (quotaPerDayBelow > 0 && perDay !== null && perDay < quotaPerDayBelow) return `${w.name} 剩 ${Math.round(100 - w.usedPercent)}%，距重置 ${days(w, now)} 天，每天约 ${perDay.toFixed(1)}%`;
   }
   return null;
+}
+
+/** Automatic turns preserve hard-quota pressure even when early avoidance is disabled. */
+export function selectionPressure(app: App, p: AgentProfile) {
+  const kind = quotaKind(p);
+  return typeof kind === "object" && kind.soft ? quotaAvoid(app, p) : loadAvoid(app, p) ?? quotaPressure(app, p).reason;
 }
 
 /** A known window for this model, including a spent window even when early avoidance is disabled. */
