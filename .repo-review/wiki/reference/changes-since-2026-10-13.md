@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：自定义搭档档位随独立开关保存
+
+从 `src/auth/settings-sections.ts` 的 `settingsPatch` 读起。明确提交 `preset: custom` 时保留自定义档，包括已有预设也是 custom 的情况；分别切换帮查和检查不再切成固定档。旧客户端回传未变固定预设时仍按开关推导。`test/pair-check-settings.test.ts` 覆盖四种初始开关组合和连续单独保存，规则与验收同步到搭档文档。
+
 ## 2026-12-05：检查统计和网页接入约定
 
 从 `src/insights/pairing.ts` 读起：原接口增加 `checks`，列检查轮数、完整清单通过率、五项缺口分布、must 占比、改答、实际等待与用量。查询在只读子进程按索引聚合，缺报单列；`src/server/http.ts` 的 `/api/pairing/display` 从统一模块提供名称与命令别名。网页的设置、消息小字、检查运行摘要和数据块字段写在 `docs/v2/pairing.md`。
