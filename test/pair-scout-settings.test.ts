@@ -44,7 +44,5 @@ it.each(["web", "lark"])("handles conversation overrides through %s commands wit
   expect(await command("/pair 关")).toContain("关（会话设置）");
   expect(await command("/pair")).toContain("关（会话设置）");
   expect(await command("/pair 其他")).toContain("用法：/pair [");
-  // The earlier name still works.
-  expect(await command("/搭档")).toContain("本会话 Pair：");
   expect(app.db.prepare("select count(*) n from runs").get()).toEqual({ n: 0 });
 });

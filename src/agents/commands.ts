@@ -721,7 +721,6 @@ export async function runCommand(app: App, thread: Thread, text: string, inb: In
   }
 }
 
-for (const alias of PAIR_COMMAND_ALIASES.legacy) commands[alias] = commands[PAIR_COMMAND_ALIASES.name];
 export const commandNames = Object.keys(commands);
 
 /**
@@ -749,7 +748,7 @@ export const builtinCommands = () => {
     ["快捷", ["remember", "todo", "search", "review", "复盘", "跟进", "演示", "演示结束", "runs", "whoami", "login", "help"]],
   ];
   const listed = new Set(groups.flatMap(([, names]) => names));
-  const others = commandNames.filter(n => !listed.has(n) && !(PAIR_COMMAND_ALIASES.legacy as readonly string[]).includes(n));
+  const others = commandNames.filter(n => !listed.has(n));
   if (others.length) groups.push(["其他", others]);
   return groups.map(([group, names]) => ({ group, commands: names.filter(n => commands[n]).map(name => ({ name, usage: commands[name].usage, help: commands[name].help })) }));
 };

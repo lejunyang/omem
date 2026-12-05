@@ -22,9 +22,9 @@ updated: 2026-12-05
 
 从 `src/insights/pairing.ts` 的 `check_runs` 与 `check_stats` 读起。检查运行状态随候选进入聚合，completed/passed 只计成功结束且留有五项清单的运行；交齐通过清单后失败、取消或仍在运行都排除，rounds 与用量继续保留。`test/pair-check-insights.test.ts` 覆盖这些状态、成功但缺项及完整成功对照；统计口径与验收已同步。
 
-## 2026-12-05：自定义搭档档位随独立开关保存
+## 2026-12-05：自定义 Pair 档位随独立开关保存
 
-从 `src/auth/settings-sections.ts` 的 `settingsPatch` 读起。明确提交 `preset: custom` 时保留自定义档，包括已有预设也是 custom 的情况；分别切换帮查和检查不再切成固定档。旧客户端回传未变固定预设时仍按开关推导。`test/pair-check-settings.test.ts` 覆盖四种初始开关组合和连续单独保存，规则与验收同步到搭档文档。
+从 `src/auth/settings-sections.ts` 的 `settingsPatch` 读起。明确提交 `preset: custom` 时保留自定义档，包括已有预设也是 custom 的情况；分别切换帮查和检查不再切成固定档。旧客户端回传未变固定预设时仍按开关推导。`test/pair-check-settings.test.ts` 覆盖四种初始开关组合和连续单独保存，规则与验收同步到 Pair 文档。
 
 ## 2026-12-05：检查统计和网页接入约定
 
@@ -32,13 +32,47 @@ updated: 2026-12-05
 
 类型只由事后回扫写进 `reply_tasks` 并关联旧回答，提问入口没有当前类型绑定；本期暂缓自动开，不增加提问前模型调用，不自动改名单。实际模型与飞书手工验收步骤在 `docs/v2/acceptance.md`。
 
-## 2026-12-05：搭档第二期清单检查共用一次补答
+## 2026-12-05：Pair 第二期清单检查共用一次补答
 
 从 `src/agents/pair-scout.ts` 的 `startReader` 与 `finishPairAnswer` 读起：检查在答案生成后起，和帮查共享进展、停止、发送回执及一次 `pair-followup`。任一先拦时等待取较长上限，包含补答；先发后补只在 must 或晚到提醒需要时排补答。`roles/pair-checker.md` 用固定五项清单，`pair_verdict` 只给该角色；`pair-checks.ts` 记录各项、依据、严重程度和是否改答，新增本机表保留 90 天。短回答、主动不回、关闭及成员渠道限制均在入口处理。
 
-## 2026-12-05：搭档检查配置、预设和会话命令
+## 2026-12-05：Pair 检查配置、预设和会话命令
 
 先从 `src/core/config.ts` 的 `pairingSchema` 读起，再看 `src/auth/settings-sections.ts` 的部分保存规则和 `src/agents/commands.ts`。新增检查设置、关/省/稳/自定义；旧配置按开关推导，改变预设的请求优先；旧网页回传未变预设并改开关时重新推导。会话可独立开检查、选发法或切预设。宿主展示名称集中到 `src/agents/pair-labels.ts`，飞书小字使用同一入口。
+
+## 2026-12-05：评测帮查等到并发席位后才开始自己的计时
+
+帮查等评测并发席位时，只受工作轮的 30 分钟时限约束。拿到席位后开始计算 scout 时限，多个帮查配置同时跑时，后面的帮查也有完整执行时间。四轮并发上限和排队取消保持原有约束。
+
+从 `src/evals/run.ts` 的 `runArm` 读起。`test/eval-pairing.test.ts` 用四个配置、三个帮查的受控运行验证等待加执行超过 scout 时限仍正常完成。
+
+## 2026-12-05：评测帮查的出处记录支持长标注原件
+
+评测从工具完整返回中的独立“引用格式”行记录已读出处。原件带长标注时，帮查读过仍可交提醒；工作轮读过同一出处时继续去重，不受引用行位置影响。原件返回的展示顺序保持不变。
+
+从 `src/evals/pairing.ts` 的 `EvalPair.read` 读起，长标注原件回归见 `test/eval-pairing.test.ts`。
+
+## 2026-12-05：Pair 分期标明已完成的评测 off/scout
+
+`docs/v2/pairing.md` 的“怎么知道值不值”说明已支持 off/scout 对照，链接到 `docs/v2/evals.md` 的配置与用量口径。分期表标明评测 off/scout 已于 2026-12-05 实现，交卷检查等待第二期接入；检查、长对话的盯着与双答仍未实现。
+
+从 `docs/v2/pairing.md` 的价值评测和分期表读起，配置取值与成本统计以 `docs/v2/evals.md` 为准。
+
+## 2026-12-05：评测帮查与工作轮各自消费录像、记录冻结材料
+
+帮查与工作轮继续共用提问时刻、检索缓存和可读材料。帮查单独创建录像回放和冻结包视图，录像未命中、答案消费顺序与冻结材料使用记录各自计算，工作轮结果和判分提示只包含工作轮自己的读取记录。
+
+从 `src/evals/run.ts` 的 `runArm` 读起。`test/eval-pairing.test.ts` 用假 ACP 覆盖未录制的 `read_profile`、同参数的两份录像答案与帮查独自读取冻结原件；配置与结果口径见 `docs/v2/evals.md`。
+
+## 2026-12-05：评测集对比独立帮查，查完再判最终回答
+
+评测配置新增 off / scout 与独立帮查 AI，CLI 使用 `pairing` / `pair-ai`，API 使用 `pairing.mode` / `pairing.ai`。默认单助手重答保留原有结果字段。
+
+每道题的 scout 配置并行启动一次 `pair-scout`，多轮题只在第一轮启动。帮查复用该轮时间截断、冻结证据与回放工具范围。正常结束后才递出处；晚到提醒最多触发一次补答，最终回答进入判分、盲比和多轮查到判定。提醒留在评测结果，不写 `pair_notes`。
+
+帮查与工作轮、等待、补答共用每轮 30 分钟和同题 4 次 Agent 调用上限，帮查另受 scout 时限和提醒条数限制。结果单列帮查用量，并计入总 token；上下文占用只用于 peak，完整用量缺报单列。评判成本不含在臂的总用量里。
+
+实现入口为 `src/evals/pairing.ts`、`run.ts`，工具回传接在 `src/agents/tools.ts` 的回放视图。假 ACP 验证见 `test/eval-pairing.test.ts`，时间与冻结范围沿用回放测试。配置例子、成本口径和后续交卷检查入口见 `docs/v2/evals.md`；网页配置与真实模型另验。
 
 ## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
 
@@ -143,13 +177,13 @@ updated: 2026-12-05
 - **在哪改**：设置 → 检索与记忆 →“提名、核查与写作的批次”（`web/src/components/DistillLimitsSettings.vue`，卡片 `distill-limits`）。
 - **从哪读起**：`src/core/config.ts` 的 `distillLimitsSchema`，`src/wiki/distill.ts` 里 `limits(app)` 和 `scoutLimit` 的几处调用；测试 `test/distill-limits.test.ts`。
 
-## 搭档 · 帮查接上网页（2026-12-05）
+## Pair · 帮查接上网页（2026-12-05）
 
-- **设置**：设置 → 自检与复盘 加一张“搭档：帮查”卡（`#/settings?card=pairing`，`keys: ['pairing']`，助手区域）：开关、先发后补 / 查完再发、帮查时限、查完再发时的等待上限（只在选了查完再发时出现，不超过时限；时限改小时等待跟着改小）、每轮条数、渠道多选、成员。用哪个 AI 不在这里选，链到 Agent 页的 `pair-scout`。
-- **对话和运行页**：回答消息带 `meta.pairing` 且提醒数大于 0 时，正文下一行“搭档提醒了 N 条，回答前送到 M 条”，链到帮查运行；`meta.pairFollowup` 的消息顶上标“补充 · 搭档后来查到的”。`pair-scout` 运行页按 `output.pairing.states` 列四种去向；父轮的“后续任务”给 `pair-scout`、`pair-followup` 写中文名（`runKindLabel` 也补了 `front`）。
-- **数据页**：omem 自己 → 回答 一节下多一块“搭档 · 帮查”，读 `/api/insights/pairing`，只给本人；从没开过时是空状态并链到设置卡。
+- **设置**：设置 → 自检与复盘 加一张“Pair：帮查”卡（`#/settings?card=pairing`，`keys: ['pairing']`，助手区域）：开关、先发后补 / 查完再发、帮查时限、查完再发时的等待上限（只在选了查完再发时出现，不超过时限；时限改小时等待跟着改小）、每轮条数、渠道多选、成员。用哪个 AI 不在这里选，链到 Agent 页的 `pair-scout`。
+- **对话和运行页**：回答消息带 `meta.pairing` 且提醒数大于 0 时，正文下一行“Pair 提醒了 N 条，回答前送到 M 条”，链到帮查运行；`meta.pairFollowup` 的消息顶上标“补充 · Pair 后来查到的”。`pair-scout` 运行页按 `output.pairing.states` 列四种去向；父轮的“后续任务”给 `pair-scout`、`pair-followup` 写中文名（`runKindLabel` 也补了 `front`）。
+- **数据页**：omem 自己 → 回答 一节下多一块“Pair · 帮查”，读 `/api/insights/pairing`，只给本人；从没开过时是空状态并链到设置卡。
 - **没有的**：逐条提醒没有网页接口，页面只有计数。
-- **从哪读起**：`web/src/components/PairScoutSettings.vue`、`PairNoteLine.vue`、`PairScoutSummary.vue`、`PairingInsights.vue`、`web/src/lib/pairing.ts`；演示数据在 `scripts/doc-screens.ts` 的“搭档 · 帮查”一段，截图 `ask-pairing`、`settings-pairing`、`insights-pairing`。
+- **从哪读起**：`web/src/components/PairScoutSettings.vue`、`PairNoteLine.vue`、`PairScoutSummary.vue`、`PairingInsights.vue`、`web/src/lib/pairing.ts`；演示数据在 `scripts/doc-screens.ts` 的“Pair · 帮查”一段，截图 `ask-pairing`、`settings-pairing`、`insights-pairing`。
 
 ## 数据库方言层估算排除隐含 rowid 依赖（2026-12-05）
 
@@ -186,7 +220,7 @@ updated: 2026-12-05
 - **匹配方式可调**：`commands.match.bareModel`（off / exact / words / prefix，默认 prefix）管只写模型名时认得多宽，words 及以上要求每个纯字母的词至少 3 个字母（`/g1` 不认，`/agy g1` 照常）；`commands.match.typo` 关掉拼写纠正；`commands.prefer` 给几个后端同认的命令名或模型指定后端（排在自动顺序之前，选了就不再提示“还有…”），保存时检查后端存在。`commandConflicts` 算出这些词给命令页，同一程序的 ACP 和命令行版算一个。
 - **从哪读起**：`src/agents/ai-spec.ts` 的 `argumentsOf`、`modelOwner`、`sameWords`、`commandConflicts`；`src/agents/commands.ts` 的 `expandShortcut`、`builtinCommands`；`web/src/views/settings/Commands.vue`；`test/ai-spec.test.ts`。
 
-## 搭档第一期：帮查遗漏的材料（2026-12-05）
+## Pair 第一期：帮查遗漏的材料（2026-12-05）
 
 - **行为**：默认关闭。普通回答旁并行运行只读帮查，继承工作轮身份和范围，提醒经现有递话通道送达。先发后补档有变化才补一句；查完再发档在时限内核对，失败仍发原回答。
 - **记录与展示**：本机 `pair_notes` 留九十天，回填打开、引用和改答；回答 meta 与飞书末尾小字带提醒数。本人统计接口 `/api/insights/pairing` 汇总状态占比、采纳率、等待时间与用量。网页设置卡和数据区待接入。
