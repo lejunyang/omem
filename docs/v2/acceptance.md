@@ -5004,3 +5004,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 页面重存 | 页面再保存时没变的引用保留原来的段落和状态，新加的引用另建，删掉的引用连锚一起删 | test/cite-anchors.test.ts |
 | 不建锚的 | 聊天类原件、不带行号的整篇引用不建锚 | test/cite-anchors.test.ts |
 | 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/cite-anchors.test.ts |
+
+## 引用锚：现状类材料的后续（第 2 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 只挪了位置 | 页面引用的代码前面加了几行：整份文件的哈希变了，但页面不算过期（`staleSources` 为 0、`pageContext` 的 `stale` 为假、自动巡检不挑它） | test/cite-followups.test.ts |
+| 段落改了 | 被引的那几行改了：页面过期、进自动巡检；巡检任务里这一页下列出 `src:<id>#L起-L止`、引用时的段落和现在这几行 | test/cite-followups.test.ts |
+| 核对和重写 | `confirm_page` 后锚回到 `same`、页面不再过期；被引段落改了以后重写页面（行号没变）也不再过期 | test/cite-followups.test.ts |
+| 没有锚的旧页面 | 引用没有锚时仍按整份原件的哈希判断，原件任何改动都让页面过期 | test/cite-followups.test.ts |
+| 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/cite-followups.test.ts |
+| 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/cite-followups.test.ts |
