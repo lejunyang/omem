@@ -20,6 +20,7 @@ import { useCdpMode } from "../shared/use-cdp-mode";
 import { useOmem } from "../sidepanel/use-omem";
 import PopupDevice from "./PopupDevice.vue";
 import PopupLoginState from "./PopupLoginState.vue";
+import PopupTabs from "./PopupTabs.vue";
 import { useMockSwitch } from "./use-mock-switch";
 import { formatElapsed, usePopupPage } from "./use-popup-page";
 
@@ -203,6 +204,8 @@ function openManagePage(): void {
           @change="(on) => cdp.setMode(on ? 'on' : 'off')"
         />
       </UiSetRow>
+      <!-- 整理标签页只有一个入口：几个开着、有没有待处理的方案，点了去侧边栏的「标签页」 -->
+      <PopupTabs @open="openSide('tabs')" />
     </section>
 
     <footer class="pop-foot">
