@@ -7,7 +7,7 @@ import "./agents/jobs.ts";
 import { ask, scheduleIngest, scheduleSpaceSync, type PageBrief } from "./agents/jobs.ts";
 import { createMcpServer } from "./agents/mcp-server.ts";
 import { listAgentProfiles } from "./agents/runner.ts";
-import { createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
+import { cancelRun, createRun, getRun, waitForAnswerRun, waitForRun, type Run } from "./agents/runs.ts";
 import { callTool, contextToolNames, mcpTools, toolSchemas } from "./agents/tools.ts";
 import { toolArgs } from "./agents/tool-cli.ts";
 import { ROLE_TOOLS } from "./agents/tool-help.ts";
@@ -20,6 +20,7 @@ import { initRepository } from "./core/repositories.ts";
 import { listItems, upsertItem } from "./items/store.ts";
 import { listMemories } from "./memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
+import { asksBackfillCommand } from "./cli-asks.ts";
 import { memoriesCommand } from "./cli-memories.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
 import { addRemoteCommands, clientInfo, today } from "./remote-commands.ts";
@@ -57,6 +58,8 @@ async function loadImportFormats(app: App) {
 
 decisionCommands(program, open);
 
+asksBackfillCommand(program.command("asks").description("页面和记忆的检索问法").command("backfill"), open, runJob);
+
 /** Is an omem service already running on this library? Then let it run the job. */
 async function runningServer(app: App) {
   try {
@@ -76,7 +79,7 @@ function printEvent(ev: { type: string; data: { text?: string; title?: string; s
 }
 
 /**
- * Run one job and stream its progress. Uses the running service when there is
+ * Run jobs and stream the first one’s progress. Uses the running service when there is
  * one (it holds the agent tools); otherwise starts a temporary in-process one.
  */
 function abortQuiet(booted: { server: { close(): unknown } } | null) {
@@ -85,12 +88,14 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
   const app = booted?.app ?? local;
-  const created = await make(app);
+  const requested = await make(app);
+  const created = Array.isArray(requested) ? requested[0] : requested;
+  const remaining = Array.isArray(requested) ? requested.slice(1) : [];
   if ("reply" in created && created.reply) {
     console.log(created.reply);
     abortQuiet(booted);
@@ -130,9 +135,20 @@ async function runJob(make: (app: App) => Run | { runId: string | null; reply?: 
       if (e.type === "run-event" && e.runId === runId) printEvent(e.event as never, stream, state);
     });
   let awaiting = runId;
-  process.on("SIGINT", () => {
-    import("./agents/runs.ts").then((m) => m.cancelRun(app, awaiting));
-  });
+  const cancelRequested = () => {
+    for (const id of new Set([runId, awaiting, ...remaining.map(r => r.id)])) {
+      if (!["queued", "running"].includes(getRun(app, id).status)) continue;
+      // Running jobs must be stopped by the service that owns their abort controllers.
+      if (remote) void fetch(`${remote}/api/runs/${id}/cancel`, {
+        method: "POST", headers: app.config.token ? { authorization: `Bearer ${app.config.token}` } : {},
+      }).then(async res => {
+        const out = await res.json() as { error?: string };
+        if (!res.ok) throw new Error(out.error ?? res.statusText);
+      }).catch(e => console.error(`取消运行 ${id} 失败：${(e as Error).message}`));
+      else cancelRun(app, id);
+    }
+  };
+  process.on("SIGINT", cancelRequested);
   const r = opts.answer ? await waitForAnswerRun(app, runId, id => { awaiting = id; }) : await waitForRun(app, runId);
   if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);
   if (opts.children) {
@@ -143,6 +159,12 @@ async function runJob(make: (app: App) => Run | { runId: string | null; reply?: 
       process.stderr.write(`${c.status === "done" ? "✓" : "✗"} ${c.title}${c.error ? "：" + c.error : ""}\n`);
     }
   }
+  for (const next of remaining) {
+    awaiting = next.id;
+    const batch = await waitForRun(app, next.id);
+    process.stderr.write(`${batch.status === "done" ? "✓" : "✗"} ${batch.title}${batch.error ? "：" + batch.error : ""}\n`);
+  }
+  process.off("SIGINT", cancelRequested);
   process.stdout.write("\n");
   if (r.status === "failed") console.error(`\n运行失败：${r.error}`);
   abortSse?.abort();
@@ -1292,6 +1314,7 @@ space
   });
 
 const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
+asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
 wiki
   .command("plan <space>")
   .description("调查空间并规划目录，随后逐页写作")
@@ -2038,7 +2061,7 @@ program
       return;
     }
     if (component === "embeddings") {
-      const { embedPending, embedPendingMemories } = await import("./search/embeddings.ts");
+      const { embedPending, embedPendingMemories, embedPendingAsks } = await import("./search/embeddings.ts");
       const named = setup.EMBEDDINGS.find((e) => e.id === (o.model ?? "bge-small-zh"));
       let model = o.model ?? named!.repo;
       if (named) model = o.osdk !== false && setup.osdkAvailable() ? setup.osdkEmbedding(named) : named.repo;
@@ -2055,6 +2078,7 @@ program
         process.stderr.write(`\r已生成 ${n} 个片段的向量…`);
       }
       while (await embedPendingMemories(app, 64)) {}
+      while (await embedPendingAsks(app, 64)) {}
       saveConfig(app.config, app.home);
       console.log(`\n向量检索已开启（${model}）。之后新增的材料由服务在后台补齐向量。`);
       return;

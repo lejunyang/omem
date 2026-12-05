@@ -3055,6 +3055,57 @@ export const migrations: readonly string[] = [
    end;`,
   `create index sources_definitions on sources(space_id, captured_at, id, title)
      where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%';`,
+  // Questions stay in page frontmatter; this column is its searchable cache. Rebuild in bounded batches after startup.
+  `alter table pages add column asks text not null default '[]';
+   alter table memories add column asks text not null default '[]';
+   insert into kv(key,value) values('asks_fts_cursor','');`,
+  // Derived question vectors follow their owners through ordinary writes, imports and deletes.
+  `create table ask_vectors (
+     id integer primary key, target_type text not null, target_id text not null, space_id text not null,
+     ask text not null, embedding blob, unique(target_type,target_id,ask)
+   );
+   create index ask_vectors_pending on ask_vectors(space_id,id) where embedding is null;
+   create index ask_vectors_embedded on ask_vectors(space_id,target_type,target_id) where embedding is not null;
+   create trigger asks_pages_insert after insert on pages begin
+     delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_pages_update after update of asks,space_id on pages begin
+     delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_pages_delete after delete on pages begin
+     delete from ask_vectors where target_type='page' and target_id=old.id;
+   end;
+   create trigger asks_memories_insert after insert on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_memories_update after update of asks,space_id on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));
+     update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
+     insert or ignore into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_each(new.asks);
+   end;
+   create trigger asks_memories_delete after delete on memories begin
+     delete from ask_vectors where target_type='memory' and target_id=old.id;
+   end;
+   insert or replace into kv(key,value) values('asks_fts_cursor','');`,
+  // An owner's UPSERT overrides OR IGNORE inside its triggers. Only insert missing questions.
+  ["pages", "memories"].flatMap(table => ["insert", "update"].map(event => {
+    const type = table === "pages" ? "page" : "memory";
+    return `drop trigger asks_${table}_${event};
+      create trigger asks_${table}_${event} after ${event === "insert" ? "insert" : "update of asks,space_id"} on ${table} begin
+        delete from ask_vectors where target_type='${type}' and target_id=new.id and ask not in (select value from json_each(new.asks));
+        update ask_vectors set space_id=new.space_id where target_type='${type}' and target_id=new.id;
+        insert into ask_vectors(target_type,target_id,space_id,ask)
+          select '${type}',new.id,new.space_id,value from json_each(new.asks) q
+          where not exists (select 1 from ask_vectors v where v.target_type='${type}' and v.target_id=new.id and v.ask=q.value);
+      end;`;
+  })).join("\n"),
+  `create index page_links_to on page_links(to_id);`,
 ];
 
 export type Db = DatabaseSync;

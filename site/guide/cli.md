@@ -51,7 +51,11 @@ omem items                                              # 列出当前事项
 omem todo "交报销单" --remind 2026-10-19T09:00+08:00     # 新建带提醒的待办事项
 omem memories stats|check|prune|rejections              # 按模型统计记忆质量、检查旧记忆、清理或查看被拒写入
 omem digest proj --mode triage --goal "…"               # 批量整理存量材料（triage 分级 / digest 精读）
+omem wiki asks-backfill --limit 5 --dry-run  # 查看最多 5 个候选，不调用模型
+omem wiki asks-backfill --space personal --limit 25 # 最多补 25 个，分为 20＋5，计入每日上限
 ```
+
+`wiki asks-backfill` 的 `--limit` 是本次最多处理的页面和记忆总数，默认 20；执行和 `--dry-run` 都按每日剩余额度截断，每批最多 20 个。执行时等待所有批次完成，按一次 Ctrl+C 取消所有未结束批次。旧入口 `omem asks backfill` 保持兼容，参数相同。
 
 ### 4. 编码交办与分支评审
 

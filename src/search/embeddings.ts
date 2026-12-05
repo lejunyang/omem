@@ -218,6 +218,24 @@ export async function embedPendingMemories(app: App, batch = 32): Promise<number
   return rows.length;
 }
 
+/** One passage vector per question, using the same provider, model gate and batch writer as memories. */
+export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
+  const e = await writer(app);
+  if (!e) return 0;
+  batch = Math.min(batch, e.maxBatch ?? batch);
+  const scope = e.spaces ? ` and a.space_id in (${e.spaces.map(() => "?").join(",")})` : "";
+  const rows = all<{ id: number; ask: string }>(app.db,
+    `select a.id,a.ask from ask_vectors a indexed by ask_vectors_pending
+     left join memories m on a.target_type='memory' and m.id=a.target_id
+     where a.embedding is null and (a.target_type='page' or m.status='active')${scope} limit ?`, ...(e.spaces ?? []), batch);
+  if (!rows.length) return 0;
+  const vecs = await encode(app, e, rows.map(r => r.ask), "passage", true);
+  if (!vecs || !stillSelected(app, e)) return 0;
+  const upd = app.db.prepare("update ask_vectors set embedding=? where id=? and ask=?");
+  tx(app.db, () => rows.forEach((r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id, r.ask)));
+  return rows.length;
+}
+
 function stillSelected(app: App, e: EmbeddingProvider) {
   const current = storedModel(app);
   return (testEmbedder || embeddingId(app.config) === e.id) && (!current || current === e.id);
