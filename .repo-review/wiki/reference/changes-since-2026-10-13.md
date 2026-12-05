@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：豆包权限缺哪几项、一次申请的链接
+
+- **命令行**：`checkDoubaoApp` 除了必需的三项（`missing`），还列出应用没开通的可选豆包权限（`optional`：读模型、项目、附件、会话列表等），有缺的就给 `applyLink`：开发者后台一次申请全部缺项（用户身份，`larkScopeLink(..., "user")`）。`omem doubao status` 和 `omem doubao login` 把它们打出来。
+- **设置页**：设置 → 飞书 → 机器人权限与事件，“成员连接飞书”一行缺权限时，显示接口早就返回的 `members.link`（“在开发者后台申请这些权限”）。豆包云端 AI 是成员可开的功能，它的权限在这一行里一起算。
+- **从哪读起**：`src/agents/doubao.ts` 的 `checkDoubaoApp`、`src/cli-main.ts` 的 `doubao status`、`web/src/views/settings/Lark.vue`；测试在 `test/doubao.test.ts` 的“reports which app has the doubao user scopes”。
+
 ## 2026-12-06：分支合进基线后，分支索引里的副本变成仓库文件的别名
 
 方案、记忆、评审意见可能引用分支索引（`br-…`）里的文件。以前分支合并后，刷新时这些文件和基线没有差别，副本被直接删掉，引用就成了“原件不存在”。现在分支的提交已在基线上时，刷新和删除索引都改由 `retireCopies` 把副本并进仓库同路径的文件（`mergeSources`）：指向它的行和标注移过去，旧 id 记成别名（`reason = 'branch-merged'`，`detail` 带副本读自的提交）。没合并的分支、交办工作区索引照旧直接删。从 `src/agents/worktree-index.ts` 的 `retireCopies`、`mergedRepo` 读起，设计在 `docs/v2/code-index.md` 第 5 节，回归在 `test/branch-review.test.ts`。

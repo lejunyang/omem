@@ -556,6 +556,13 @@ describe("doubao backend", () => {
     });
     const before = await checkDoubaoApp(app.home, botApp);
     expect(before).toMatchObject({ name: "小王的助理", granted: ["doubao:session:write", "doubao:session.event:write"], missing: ["doubao:session.message.stream:read"], authorized: false });
+    // The optional ones too, and one developer-console link that applies for all of them as user scopes.
+    expect(before.optional).toContain("doubao:model:read");
+    expect(before.optional).not.toContain("doubao:session:write");
+    const link = new URL(before.applyLink!);
+    expect(link.pathname).toBe("/app/cli_bot/auth");
+    expect(link.searchParams.get("token_type")).toBe("user");
+    expect(link.searchParams.get("q")!.split(",").sort()).toEqual([...before.missing, ...before.optional].sort());
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: future(), savedAt: "" });
     expect((await checkDoubaoApp(app.home, botApp)).authorized).toBe(true);
   });
