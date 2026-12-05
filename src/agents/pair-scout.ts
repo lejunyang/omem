@@ -1,5 +1,6 @@
+import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../core/app.ts";
-import type { PairScoutSettings, PairCheckSettings } from "../core/config.ts";
+import type { PairScoutSettings, PairCheckSettings, PairWatchSettings } from "../core/config.ts";
 import { run } from "../core/db.ts";
 import { now, truncate } from "../core/util.ts";
 import { recordIncident } from "../core/incidents.ts";
@@ -20,7 +21,7 @@ import { PAIR_LABELS, pairingLine } from "./pair-labels.ts";
 export const PAIR_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_note"] as const;
 export const CHECK_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_verdict"] as const;
 type Reader = { id: string; controller: AbortController; done: Promise<void>; elapsedMs: number; error?: string };
-type PairTurn = { app: App; rec: PairRecord; scoutSettings: PairScoutSettings | null; checkSettings: PairCheckSettings | null;
+type PairTurn = { watcher?: ReturnType<typeof startPairWatch>; app: App; rec: PairRecord; scoutSettings: PairScoutSettings | null; checkSettings: PairCheckSettings | null;
   scout?: Reader; check?: Reader; controller: AbortController; holdMs: number; deliver: "hold" | "followup";
   error?: string; incident: boolean; stopped: boolean; answered: boolean; messages: ThreadMessage[];
   recent: ThreadMessage[]; delivery: Promise<void>; sent: () => void; watch: (e: AppEvent) => void; revisionId?: string };
@@ -34,7 +35,7 @@ export function pairAnswerSent(app: App, runId: string, conversationId: string |
 }
 
 /** Pure gate: the disabled path does not read a table, start a promise or allocate a timer. */
-function settings<K extends "scout" | "check">(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string, part: K) {
+function settings<K extends "scout" | "check" | "watch">(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string, part: K) {
   const cfg = app.config.pairing[part], override = thread.settings.pairing?.[part];
   if (!(override?.enabled ?? cfg.enabled)) return null;
   if (kind !== "ask" || !isSearchAnswer(kind, input) || input.mention || input.fromAsk || input.itemStepApproval) return null;
@@ -43,12 +44,15 @@ function settings<K extends "scout" | "check">(app: App, thread: Thread, kind: s
   if ([...text].length < 6 || text.startsWith("/") || (userId !== "owner" && !cfg.members)) return null;
   const channel = thread.channel === "web" ? "web" : /^lark(?::|$)/.test(thread.channel) ? thread.settings.group ? "lark-group" : "lark-p2p" : null;
   if (!channel || !cfg.channels.includes(channel)) return null;
-  return { ...cfg, enabled: true, deliver: override?.deliver ?? cfg.deliver };
+  return part === "watch" ? { ...cfg, enabled: true } : { ...cfg, enabled: true, deliver: (override as { deliver?: "hold" | "followup" })?.deliver ?? (cfg as PairScoutSettings).deliver };
 }
 export const pairSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
   settings(app, thread, kind, input, messages, userId, "scout") as PairScoutSettings | null;
 export const checkSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
   settings(app, thread, kind, input, messages, userId, "check") as PairCheckSettings | null;
+
+export const watchSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
+  settings(app, thread, kind, input, messages, userId, "watch") as PairWatchSettings | null;
 
 function failed(p: PairTurn, reason: string) {
   p.error = reason;
@@ -60,7 +64,8 @@ function failed(p: PairTurn, reason: string) {
 export function pairMeta(p: PairTurn) {
   const scout = p.scout ? { scoutRunId: p.scout.id, ...pairSummary(p.app, p.rec), deliver: p.deliver, holdMs: p.holdMs } : {};
   const check = p.check ? { checkRunId: p.check.id, ...checkSummary(p.app, p.rec.runId), checkDeliver: p.deliver, checkHoldMs: p.holdMs } : {};
-  return { ...scout, ...check, line: pairingLine({ ...scout, ...check }, true) };
+  const watch = p.watcher?.meta() ?? {};
+  return { ...scout, ...check, ...watch, line: pairingLine({ ...scout, ...check, ...watch }, true) };
 }
 function saveSummary(p: PairTurn) {
   const pairing = pairMeta(p);
@@ -74,6 +79,7 @@ function saveSummary(p: PairTurn) {
 function close(p: PairTurn) {
   if (p.rec.closed) return;
   p.controller.abort();
+  p.watcher?.close();
   if (p.scout) run(p.app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
   if (p.check) run(p.app.db, "update pair_checks set state='dropped' where run_id=? and state='late' and result='no'", p.rec.runId);
   saveSummary(p);
@@ -132,13 +138,13 @@ function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", task: str
 }
 
 /** Called with the worker's issued token, after its actual identity and read scope are known. */
-export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, scoutSettings: PairScoutSettings | null, checkSettings: PairCheckSettings | null = null) {
+export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, scoutSettings: PairScoutSettings | null, checkSettings: PairCheckSettings | null = null, watchSettings: PairWatchSettings | null = null) {
   const app = ctx.app;
   if (tool.sourceSpaces || tool.view || tool.peer || tool.userId === undefined || tool.spaces?.length === 0) return;
   if (pairForRun(app, ctx.run.id)) return;
   stopPair(app, thread.id);
   const rec = openPairRecord(app, { runId: ctx.run.id, scoutRunId: ctx.run.id, conversationId: thread.id, userId: tool.userId,
-    spaceId: tool.spaceId, spaces: tool.spaces ?? null, maxNotes: scoutSettings?.maxNotes ?? 0 });
+    spaceId: tool.spaceId, spaces: tool.spaces ?? null, maxNotes: scoutSettings?.maxNotes ?? 0, watchSignals: !!watchSettings, clock: watchSettings ? pairWatchClock(app).now : undefined });
   let sent!: () => void;
   const delivery = new Promise<void>(resolve => { sent = resolve; });
   if (!/^lark(?::|$)/.test(thread.channel)) sent();
@@ -153,11 +159,12 @@ export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessa
   app.events.on("event", p.watch);
   let runs = byRun.get(app); if (!runs) byRun.set(app, runs = new Map()); runs.set(ctx.run.id, p);
   let map = active.get(app); if (!map) active.set(app, map = new Map()); map.set(thread.id, p);
+  if (watchSettings) p.watcher = startPairWatch(app, rec, watchSettings, messages, recent, () => saveSummary(p));
   if (scoutSettings) startReader(p, "pair-scout", `# 帮查任务\n你是 ${PAIR_LABELS.name}，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(recent, app), 4000)}\n\n# 这一轮的提问原文\n${renderMessages(messages, app)}`);
 }
 
 /** The first answer ended: later tool-free reminders belong to the single revision. */
-export function pairAnswered(app: App, runId: string, text: string) { const p = pairForRun(app, runId); if (p) { recordSearchCites(app, runId, text, p.rec.spaceId); finishPairWork(p.rec); } }
+export function pairAnswered(app: App, runId: string, text: string) { const p = pairForRun(app, runId); if (p) { p.watcher?.close(); recordSearchCites(app, runId, text, p.rec.spaceId); finishPairWork(p.rec); } }
 const lateNotes = (p: PairTurn) => p.scout && !p.scout.error ? pairNotes(p.app, p.rec.runId).filter(n => n.state === "late") : [];
 const mustGaps = (p: PairTurn) => p.check && !p.check.error ? pairChecks(p.app, p.rec.runId).filter(g => g.result === "no" && g.severity === "must") : [];
 const needsRevision = (p: PairTurn) => lateNotes(p).length > 0 || mustGaps(p).length > 0;
@@ -202,6 +209,7 @@ const budget = (p: PairTurn) => Math.max(p.scoutSettings?.budgetSeconds ?? 0, p.
 export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: string): Promise<string> {
   if (p.answered || p.stopped) return original;
   p.answered = true;
+  p.watcher?.close();
   finishPairWork(p.rec);
   if (quietReason(p.app, ctx.run.id)) { close(p); return original; }
   if (p.checkSettings && [...original.trim()].length >= p.checkSettings.minAnswerChars) {

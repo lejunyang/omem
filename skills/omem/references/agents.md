@@ -168,3 +168,11 @@
 - **交清单**：`pair_verdict({items})` 一次交五项，每项 `item: 1..5`、`result: yes/no/na`；`no` 必须带 `gap`（200 字内）、`basis`（提问点或出处，500 字内）、`severity: must/minor`。每轮只收一次；没有否记通过。
 - **补答**：仅 must 触发，和帮查晚到的提醒合并到一次 `pair-followup`；回答助手可以不采纳，必须逐条解释 must。minor 单独不触发。先拦共用较长的等待上限，包含补答；失败与超时保留原回答。
 - **设置与命令**：`pairing.check` 配置检查；`pairing.preset` 为 off/frugal/steady/custom。`/pair 检查`、`/pair 检查 先拦`、`/pair 检查 先发后补` 开检查，`/pair 稳` 两个都开，`/pair 省` 只帮查，`/pair 关` 两个都关。
+
+### Pair 盯着
+
+`pair-watcher` 用 `pair_progress` 读本轮计划、近期工具与检索、打开和引用的出处、宿主信号及此前看的结论。只读，只跟普通回答；默认关闭，不跟编码、课题或多 Agent 工作。
+
+`pair_look(verdict, text, suggestion?, basis?, options?)` 每次看只交一次。`ok` 一句话解释正常；`nudge` 必须具体指出哪一步、换成什么和依据；`ask-owner` 写一句要本人定什么，带建议、依据和两三个 `{label,effect}` 方案。拿不准交 `ok`。宿主最多递两条建议，中间至少再看一次；只有 `pairing.watch.askOwner` 开启才通知本人，一轮最多问一次。
+
+`/pair 盯着` 打开，`/pair 盯着 关` 只关盯着；固定预设和 `/pair 关` 都关闭盯着。角色指定和 AI 规则优先，其余按工作轮 AI 找同档或更强的模型，优先不同厂商。名额或额度不足跳过当次，不排队。只有本人选“停下这一轮”才会停；结束、新轮、`/stop` 会停掉未完成的看和未送达的建议。

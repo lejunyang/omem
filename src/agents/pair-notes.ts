@@ -1,3 +1,4 @@
+import { prunePairLooks, pairLooks, type PairLookInput } from "./pair-looks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
@@ -13,20 +14,21 @@ import { PAIR_LABELS } from "./pair-labels.ts";
 
 export type PairNote = { id: string; at: string; run_id: string; scout_run_id: string; conversation_id: string; ref: string; why: string;
   state: "delivered" | "late" | "seen" | "dropped"; delivered_at: string | null; opened: number; cited: number; changed: number };
-export type PairBinding = { runId: string; scoutRunId: string; conversationId: string; userId: string; spaceId: string; spaces: string[] | null; maxNotes: number };
+export type PairBinding = { runId: string; scoutRunId: string; conversationId: string; userId: string; spaceId: string; spaces: string[] | null; maxNotes: number; watchSignals?: boolean; clock?: () => number };
 export type PairRecord = PairBinding & { active: boolean; closed: boolean; queries: string[]; opened: Set<string>; cited: Set<string>;
-  progress: ReturnType<typeof trackLiveProgress>; unsubscribe: () => void; pending: (() => void)[] };
+  progress: ReturnType<typeof trackLiveProgress>; unsubscribe: () => void; pending: (() => void)[]; look?: (runId: string, input: PairLookInput) => Promise<string> };
 const records = new WeakMap<App, Map<string, PairRecord>>();
 
 export function openPairRecord(app: App, binding: PairBinding): PairRecord {
   let map = records.get(app);
   if (!map) records.set(app, map = new Map());
   const rec: PairRecord = { ...binding, active: true, closed: false, queries: [], opened: new Set(), cited: new Set(),
-    progress: trackLiveProgress(app, binding.runId), unsubscribe: () => {}, pending: [] };
+    progress: trackLiveProgress(app, binding.runId, { signals: binding.watchSignals, now: binding.clock }), unsubscribe: () => {}, pending: [] };
   rec.unsubscribe = observeSearchRun(app, binding.runId, {
     search(query) { rec.queries.push(query.slice(0, 500)); if (rec.queries.length > 10) rec.queries.shift(); },
     open(refs) {
       for (const ref of refs) rec.opened.add(ref);
+      rec.progress.opened(refs);
       if (rec.maxNotes) run(app.db, "update pair_notes set opened=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", binding.runId, JSON.stringify(refs));
     },
     cite(refs) {
@@ -58,14 +60,14 @@ export function closePairRecord(app: App, rec: PairRecord) {
   for (const [id, r] of records.get(app) ?? []) if (r === rec) records.get(app)!.delete(id);
 }
 export function bindPairReader(app: App, rec: PairRecord, runId: string) { records.get(app)!.set(runId, rec); }
-export function pairToolRecord(ctx: { app: App; runId: string | null; userId?: string; role?: string }, role?: "pair-scout" | "pair-checker") {
+export function pairToolRecord(ctx: { app: App; runId: string | null; userId?: string; role?: string }, role?: "pair-scout" | "pair-checker" | "pair-watcher") {
   const rec = ctx.runId && records.get(ctx.app)?.get(ctx.runId);
-  if (!(role ? ctx.role === role : ctx.role === "pair-scout" || ctx.role === "pair-checker") || !rec || rec.closed || rec.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, `只有本轮 ${PAIR_LABELS.name} 可以交结果或读进展`);
+  if (!(role ? ctx.role === role : ctx.role === "pair-scout" || ctx.role === "pair-checker" || ctx.role === "pair-watcher") || !rec || rec.closed || rec.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, `只有本轮 ${PAIR_LABELS.name} 可以交结果或读进展`);
   return rec;
 }
 export const pairNotes = (app: App, runId: string) => all<PairNote>(app.db, "select * from pair_notes where run_id=? order by at limit 64", runId);
 export function pairProgress(app: App, rec: PairRecord) {
-  return { queries: [...rec.queries], opened: [...rec.opened], cited: [...rec.cited], ...rec.progress.read(), notes: rec.maxNotes ? pairNotes(app, rec.runId) : [] };
+  return { queries: [...rec.queries], opened: [...rec.opened], cited: [...rec.cited], ...rec.progress.read(), notes: rec.maxNotes ? pairNotes(app, rec.runId) : [], ...(rec.watchSignals ? { looks: pairLooks(app, rec.runId) } : {}) };
 }
 
 async function checkedRef(app: App, rec: PairRecord, raw: string) {
@@ -128,5 +130,6 @@ export function pairSummary(app: App, rec: PairRecord) {
 }
 export function prunePairNotes(app: App, at = Date.now()) {
   prunePairChecks(app, at);
+  prunePairLooks(app, at);
   return Number(run(app.db, "delete from pair_notes where id in (select id from pair_notes where at<? order by at limit 2000)", new Date(at - 90 * 86400_000).toISOString()).changes);
 }
