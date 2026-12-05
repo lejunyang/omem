@@ -1,5 +1,6 @@
 import { bridgeHttpCommands } from "./bridge-http-command.ts";
 import { tabTidyCommands } from "./tab-tidy-command.ts";
+import { tabsUiCommands } from "./tabs-ui-command.ts";
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
 import { replayBridgeCommands } from "./bridge-replay-command.ts";
 import { realReplayCommands } from "./bridge-replay-real-command.ts";
@@ -148,6 +149,7 @@ export const bridgeCommands = {
   // Mock 试用要核对没有写入；独立资料目录避免继承其他用例的通道授权而额外发 hello。
   runMockTrial,
   ...tabTidyCommands,
+  ...tabsUiCommands,
   ...replayBridgeCommands,
   ...realReplayCommands,
   ...bridgeBrowserCommands,
