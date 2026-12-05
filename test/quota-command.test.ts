@@ -7,7 +7,7 @@ import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaPressure, quotaView, 
 import { policyBackends, profilesFor } from "../src/agents/ai-policy.ts";
 import { acpCatalog } from "../src/agents/catalog.ts";
 import { pluginBackendSchema } from "../src/plugins/backends.ts";
-import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, queueReport, releaseRun } from "../src/agents/capacity.ts";
+import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, pressureRank, queueReport, releaseRun } from "../src/agents/capacity.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { saveProbe } from "../src/agents/probe.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
@@ -223,6 +223,29 @@ describe("soft quota and load in selection", () => {
       expect(order.map(x => [x.p.model, x.available, x.rank])).toEqual([["sample-small", true, 0], ["sample-pro", true, 2]]);
       app.config.agents.capacity.quotaBySource[p.id] = { loadAvoidAbove: 150 };
       expect(loadAvoid(app, p)).toBeNull();
+    } finally { app.db.close(); }
+  });
+
+  it("shares pressure ranks across capacity and group ordering without changing hours or availability", async () => {
+    const app = setup(true);
+    try {
+      app.config.timezone = "UTC";
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T12:00:00Z"));
+      const small = { ...p, model: "sample-small" };
+      await refreshQuota(app, withLoad(90, 10), 0);
+      expect([pressureRank(app, small), pressureRank(app, p)]).toEqual([0, 1]);
+      await refreshQuota(app, withLoad(133, 10), 0);
+      expect(pressureRank(app, p)).toBe(2);
+      markDown(app, p, "崩溃");
+      expect(pressureRank(app, p)).toBe(3);
+      expect(profilesFor(app, [{ profile: p.id }], app.config.agents.profiles)[0].rank).toBe(3);
+      const hours = "13:00-14:00";
+      expect(profilesFor(app, [{ profile: p.id, model: "sample-small", hours }], app.config.agents.profiles)[0].rank).toBe(3);
+      const missing = { ...small, id: "missing", source: "missing", command: "/nonexistent/sample-agent" };
+      expect(profilesFor(app, [{ profile: "missing" }], [missing])[0].rank).toBe(4);
+      const clean = { ...small, id: "clean", source: "clean" };
+      expect(profilesFor(app, [{ profile: "clean", hours }], [clean])[0].rank).toBe(1);
     } finally { app.db.close(); }
   });
 

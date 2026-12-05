@@ -423,6 +423,11 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
   return d && ok(d) ? d : fallback ?? new Date(at.getTime() + 3_600_000);
 }
 
+/** Healthy, quota pressure, heavy load, then recent failures. */
+export function pressureRank(app: App, p: AgentProfile) {
+  return downReason(app, p) ? 3 : loadAvoid(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0;
+}
+
 /**
  * Take a slot on the first option with room (options in order of preference: the run's own choice
  * first, then its alternatives). With none free, wait until one frees up. An account whose plan limit
@@ -431,9 +436,7 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
  */
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number }) {
   const allowed = options.filter((p) => !excluded(app, p));
-  // Healthy first, then accounts whose plan is nearly used, then backends that just broke down.
-  const rank = (p: AgentProfile) => (downReason(app, p) ? 3 : loadAvoid(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
-  const usable = [0, 1, 2, 3].flatMap((r) => allowed.filter((p) => rank(p) === r));
+  const usable = [0, 1, 2, 3].flatMap((r) => allowed.filter((p) => pressureRank(app, p) === r));
   if (!usable.length) {
     const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
     if (index < 0) throw new ModelUnavailableError(app, options);
