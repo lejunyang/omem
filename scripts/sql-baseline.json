@@ -15,11 +15,12 @@
       }
     },
     "direct-prepare": {
-      "count": 154,
+      "count": 156,
       "files": {
         "src/agents/code-loop.ts": 7,
         "src/agents/code-steer.ts": 1,
         "src/agents/drift.ts": 1,
+        "src/agents/probe.ts": 2,
         "src/agents/review-sync.ts": 1,
         "src/auth/chat-readers.ts": 3,
         "src/auth/vault.ts": 11,

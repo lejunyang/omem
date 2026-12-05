@@ -40,7 +40,7 @@ import * as store from "./core/db.ts";
 const db = new Connection(":memory:");
 export function read() { query(db, "select id from things"); store.one(db, \`select id from things\`); db.prepare("select 1"); db.exec("pragma foreign_keys = on"); }
 function unrelated(all: (x: string) => void) { all("hello"); /select/.exec("select 1"); const re = new RegExp("pragma"); re.exec("select 1"); }
-const other = { prepare(s: string) {}, exec(s: string) {} }; other.exec("select 1");`,
+const other = { prepare(s: number) {}, exec(s: number) {} }; other.exec(1);`,
       "src/query.test.ts": `new DatabaseSync("ignored");`,
       "plugins/example/query.ts": `import { run } from "../../src/core/db.ts"; import type { Db } from "../../src/core/db.ts"; export function insert(db: Db) { run(db, "insert into things values (?)"); }`,
       "packages/example/test/fixture.ts": `new DatabaseSync("ignored");`,
@@ -57,6 +57,24 @@ const other = { prepare(s: string) {}, exec(s: string) {} }; other.exec("select 
     expect(migrations[0]).toMatchObject({ static: false, kind: "ddl", sqlite: ["partial-index"] });
     expect(migrations[1].sql).toContain("create trigger t");
     expect(migrations[1].sqlite).toEqual(["create trigger", "json_each"]);
+  });
+  it("结构类型和 SQL 前缀识别直接调用，正则 exec 始终排除", () => {
+    const original = fixture({ "src/core/db.ts": database });
+    const inventory = fixture({ "src/core/db.ts": database, "src/probe.ts": `
+type Store = { db: { prepare(sql: string): { get(): unknown }; exec(sql: string): void } };
+function read(app: Store) { return app.db.prepare("select value from json_each(?)").get(); }
+function write(app: Store, sql: string) { app.db.exec(sql); }
+declare const untyped: any;
+untyped.prepare(\`select json_each(\${input})\`);
+untyped.exec("pragma user_version");
+const nonSql = { exec(value: number) {} }; nonSql.exec(1);
+const regex = /select/; regex.exec("select json_each(?)");
+declare const taggedRegex: RegExp & { tag: string }; taggedRegex.exec("select json_each(?)");
+` });
+    expect(inventory.statements.filter(e => e.file === "src/probe.ts").map(e => e.origin)).toEqual(["prepare", "exec", "prepare", "exec"]);
+    const errors = compareBaseline(inventory, createBaseline(original)).errors.join("\n");
+    expect(errors).toContain("direct-prepare: 从 0 到 2；新增在 src/probe.ts (+2)");
+    expect(errors).toContain("direct-exec: 从 0 到 2；新增在 src/probe.ts (+2)");
   });
   it("保留动态骨架、追加和分支片段，不把数据参数里的文字当方言", () => {
     const inventory = fixture({ "src/core/db.ts": database, "src/query.ts": `import { all, run, type Db } from "./core/db.ts";
