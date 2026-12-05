@@ -29,6 +29,9 @@ export type Anchor = {
   holder: string; source_id: string; line_start: number; line_end: number; space_id: string | null;
   quote: string; quote_hash: string; version: string | null; snapshot: string | null; truncated: number;
   cur_start: number | null; cur_end: number | null; state: CiteState; checked_at: string; created_at: string;
+  /** Made by the backfill (cite-backfill.ts), not when the material was saved: `backfill` (the passage as it is now),
+   * `git-backfill` (the passage at the commit of the material's time), `git-repair` (a dead citation read back from Git). */
+  origin?: string | null;
 };
 
 /** The longest passage kept as text for one citation; longer ones keep their beginning and are marked truncated. */
@@ -151,7 +154,7 @@ export const gitBlobId = (text: string) => {
 };
 
 type SourceRow = { id: string; space_id: string; kind: string; uri: string; text: string; meta: string; deleted_at: string | null };
-type CodeAt = { space: string; root: string; commit: string; path: string; verified: boolean };
+export type CodeAt = { space: string; root: string; commit: string; path: string; verified: boolean };
 
 /**
  * Where a code source's text came from in Git: a repository space's baseline (`codeIndexState.commit`,
@@ -179,6 +182,9 @@ function anchorSpace(app: App, s: SourceRow) {
   return sp?.kind === "worktree" ? (json<{ repo?: string }>(sp.settings, {}).repo ?? s.space_id) : s.space_id;
 }
 
+/** Keep a commit from being collected: a ref of omem's own points at it. */
+const pin = (root: string, commit: string) => git(root, ["update-ref", `refs/omem/cited/${commit}`, commit]).ok;
+
 /** Pin the commit (so Git keeps it) once its file is checked to hold exactly the text cited. */
 function pinned(c: CodeAt, text: string) {
   if (!existsSync(c.root)) return false;
@@ -186,7 +192,7 @@ function pinned(c: CodeAt, text: string) {
     const r = git(c.root, ["rev-parse", "--verify", "--quiet", `${c.commit}:./${c.path}`]);
     if (!r.ok || r.stdout.trim() !== gitBlobId(text)) return false;
   }
-  return git(c.root, ["update-ref", `refs/omem/cited/${c.commit}`, c.commit]).ok;
+  return pin(c.root, c.commit);
 }
 
 function capped(passage: string) {
@@ -195,24 +201,44 @@ function capped(passage: string) {
   return { snapshot: buf.subarray(0, SNAPSHOT_BYTES).toString("utf8").replace(/�$/, ""), truncated: 1 };
 }
 
-function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string, a: number, b: number) {
+/**
+ * The backfill's way to the passage as it was when the material was written (cite-backfill.ts): the
+ * text of a repository file at the commit of that time, or null when it cannot be read.
+ */
+export type AsOf = (code: CodeAt) => { commit: string; text: string } | null;
+/** What became of one citation: anchored (where its passage is now; `old`: read at an older commit, `tried`: one was looked for), or why not. */
+export type Added = { state: CiteState; start: number | null; end: number | null; tried: boolean; old: boolean };
+export type Skipped = { skip: "missing" | "deleted" | "append-only" | "beyond" };
+
+function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string, a: number, b: number, opts: { backfill?: boolean; asOf?: AsOf } = {}): Added | Skipped {
   const s = one<SourceRow>(app.db, "select id, space_id, kind, uri, text, meta, deleted_at from sources where id = ?", sourceId);
-  if (!s || s.deleted_at || APPEND_ONLY.has(s.kind)) return false;
+  if (!s) return { skip: "missing" };
+  if (s.deleted_at) return { skip: "deleted" };
+  if (APPEND_ONLY.has(s.kind)) return { skip: "append-only" };
   const text = s.text.replace(/\r\n?/g, "\n");
-  if (b > text.split("\n").length) return false;
-  const passage = passageOf(text, a, b);
   const code = codeAt(app, s);
-  let version = code?.verified ? `git:${code.commit}:${code.path}` : null;
+  // Backfill: a repository's own file is read at the commit of the material's time (an index's copies are not).
+  const tried = !!(opts.asOf && code && code.space === s.space_id);
+  const found = tried ? opts.asOf!(code!) : null;
+  const oldText = found ? found.text.replace(/\r\n?/g, "\n") : null;
+  const old = oldText !== null && b <= oldText.split("\n").length;
+  if (!old && b > text.split("\n").length) return { skip: "beyond" };
+  const passage = passageOf(old ? oldText! : text, a, b);
+  const from = old ? found!.commit : code?.commit;
+  let version = old || code?.verified ? `git:${from}:${code!.path}` : null;
   let kept: { snapshot: string | null; truncated: number } = { snapshot: null, truncated: 0 };
   if (cls === "record") {
-    if (code && app.config.citations.codeSnapshot === "git" && pinned(code, text)) version = `git:${code.commit}:${code.path}`;
+    if (code && app.config.citations.codeSnapshot === "git" && (old ? existsSync(code.root) && pin(code.root, from!) : pinned(code, text))) version = `git:${from}:${code.path}`;
     else kept = capped(passage);
   }
+  // A passage read at an older commit may have moved or changed since: placed in the text now.
+  const p = old ? place({ holder, line_start: a, line_end: b, quote: quoteOf(passage), quote_hash: hashOf(passage), cur_start: null, state: "same" }, text) : { state: "same" as CiteState, start: a, end: b };
   const at = now();
-  run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at)
-    values(?,?,?,?,?,?,?,?,?,?,?,?,'same',?,?)`,
-    holder, s.id, a, b, code?.space ?? anchorSpace(app, s), quoteOf(passage), hashOf(passage), version, kept.snapshot, kept.truncated, a, b, at, at);
-  return true;
+  const origin = opts.backfill ? (old ? "git-backfill" : "backfill") : null;
+  run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    holder, s.id, a, b, code?.space ?? anchorSpace(app, s), quoteOf(passage), hashOf(passage), version, kept.snapshot, kept.truncated, p.start, p.end, p.state, at, at, origin);
+  return { state: p.state, start: p.start, end: p.end, tried, old };
 }
 
 /**
@@ -243,6 +269,52 @@ export function anchorHolder(app: App, holder: string | null | undefined): numbe
   }
 }
 
+/** One citation of a material the backfill went through: anchored (`added`), or why not (`skip`). `ref`: as written. */
+export type Backfilled = { ref: string; sourceId: string; a: number; b: number } & (Added | Skipped);
+
+/**
+ * Anchor the citations of a material written before anchors existed (cite-backfill.ts, docs/v2/cite-anchors.md §7).
+ * Nothing happens to a material that has anchors already (null): run again, it adds nothing twice. Code
+ * citations are read at the commit `asOf` gives when it can, so a passage that moved or changed since
+ * says so; anything else is anchored as it is now. A profile fact whose passage changed is marked stale
+ * the way a source change would. Citations of sources not here any more come back as `missing`:
+ * the caller may repair them from Git (addRepairedAnchor).
+ */
+export function backfillHolder(app: App, holder: string, asOf?: AsOf): Backfilled[] | null {
+  const h = holderOf(holder);
+  if (!h || one(app.db, "select 1 from cite_anchors where holder = ?", holder)) return null;
+  const held = h.kind.read(app, h.id);
+  if (!held) return null;
+  const resolve = resolver(app, !!h.kind.pageRefs, held.spaceId);
+  const out: Backfilled[] = [];
+  const seen = new Set<string>();
+  for (const c of scan(held.text, !!h.kind.pageRefs)) {
+    const id = resolve(c.ref) ?? canonicalSourceId(app, c.ref);
+    if (seen.has(keyOf(id, c.a, c.b))) continue;
+    seen.add(keyOf(id, c.a, c.b));
+    out.push({ ref: c.ref, sourceId: id, a: c.a, b: c.b, ...addAnchor(app, holder, h.kind.class, id, c.a, c.b, { backfill: true, asOf }) });
+  }
+  if (out.some((o) => "state" in o && o.state === "changed")) staleFacts(app, [holder], now());
+  return out;
+}
+
+/**
+ * A record's citation of a source that is gone, read back from Git (cite-backfill.ts): the file at
+ * `commit` in repository space `space`. The passage is kept the way addAnchor keeps a record's (text,
+ * or in git mode the commit pinned) and the anchor is `gone`, so the reader shows what was cited.
+ */
+export function addRepairedAnchor(app: App, holder: string, sourceId: string, a: number, b: number, r: { space: string; root: string; commit: string; path: string; text: string }) {
+  const text = r.text.replace(/\r\n?/g, "\n");
+  if (b > text.split("\n").length || one(app.db, "select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", holder, sourceId, a, b)) return false;
+  const passage = passageOf(text, a, b);
+  const kept = app.config.citations.codeSnapshot === "git" && pin(r.root, r.commit) ? { snapshot: null, truncated: 0 } : capped(passage);
+  const at = now();
+  run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
+    values(?,?,?,?,?,?,?,?,?,?,null,null,'gone',?,?,'git-repair')`,
+    holder, sourceId, a, b, r.space, quoteOf(passage), hashOf(passage), `git:${r.commit}:${r.path}`, kept.snapshot, kept.truncated, at, at);
+  return true;
+}
+
 /** A material that is gone (a page removed): its anchors go too. */
 export function dropHolder(app: App, holder: string) {
   run(app.db, "delete from cite_anchors where holder = ?", holder);
@@ -259,9 +331,9 @@ export const holderAnchors = (app: App, holder: string) => all<Anchor>(app.db, "
 /** A material that moved (a page to a new path): what it cited keeps the passages first cited. */
 export function inheritAnchors(app: App, holder: string, rows: Anchor[]) {
   for (const r of rows)
-    run(app.db, `update cite_anchors set quote = ?, quote_hash = ?, version = ?, snapshot = ?, truncated = ?, cur_start = ?, cur_end = ?, state = ?, checked_at = ?, created_at = ?
+    run(app.db, `update cite_anchors set quote = ?, quote_hash = ?, version = ?, snapshot = ?, truncated = ?, cur_start = ?, cur_end = ?, state = ?, checked_at = ?, created_at = ?, origin = ?
       where holder = ? and source_id = ? and line_start = ? and line_end = ?`,
-      r.quote, r.quote_hash, r.version, r.snapshot, r.truncated, r.cur_start, r.cur_end, r.state, r.checked_at, r.created_at, holder, r.source_id, r.line_start, r.line_end);
+      r.quote, r.quote_hash, r.version, r.snapshot, r.truncated, r.cur_start, r.cur_end, r.state, r.checked_at, r.created_at, r.origin ?? null, holder, r.source_id, r.line_start, r.line_end);
 }
 
 // ------------------------------------------------------------------ sources changing

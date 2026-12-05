@@ -15,7 +15,7 @@ import { all, one } from "../core/db.ts";
 import { backendAvailable } from "./availability.ts";
 import { hostToldOwner } from "./code-chain.ts";
 import { listTasks, waitingText } from "./code-tasks.ts";
-import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
+import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pressureRank, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
 import { truncate, localStamp, now } from "../core/util.ts";
@@ -46,7 +46,7 @@ import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from ".
 import { aiLoginWait } from "./credential-wait.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
-import { afterTurn, noteRateLimit, quotaPressure } from "./quota.ts";
+import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "./quota.ts";
 import { workStateBrief, workStateStamp } from "./work-state.ts";
 import { peopleChatsContext, speakersOfChat } from "../sources/run-context.ts";
 import { awarenessNote } from "./awareness.ts";
@@ -835,9 +835,10 @@ ${WAKE_NOTE}`
     commandsMissingSaid = true;
     emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
   };
+  await refreshLoads(app, chain);
   const skip = (p: AgentProfile) => excluded(app, p) || !!downReason(app, p);
   const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home, app, userId) && !quotaPressure(app, p).reason;
-  const quotaWhy = !pinned && !promptOverride && !approvedStep && chain.length > 1 ? quotaPressure(app, prep.profile).reason : null;
+  const quotaWhy = !promptOverride && !approvedStep && chain.length > 1 ? (pinned ? loadAvoid(app, prep.profile) : quotaPressure(app, prep.profile).reason) : null;
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
   let firstReplacement: AgentProfile | undefined;
@@ -923,8 +924,12 @@ ${WAKE_NOTE}`
   let mode: TurnResult["mode"] = "fresh";
   let curPrep = prep;
   let answer: string | null = null;
-  const usable = (i: number) => !queueUnavailableReason(app, queueProfileOf(app, chain[i])) && (avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
-    : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p)));
+  const usable = (i: number): boolean => {
+    if (queueUnavailableReason(app, queueProfileOf(app, chain[i]))) return false;
+    if (pressureRank(app, chain[i]) === 2 && chain.slice(i + 1).some((p, k) => !skip(p) && pressureRank(app, p) < 2 && usable(i + 1 + k))) return false;
+    return avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
+      : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p));
+  };
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
   if (firstFailure && !hasNext(0)) {
