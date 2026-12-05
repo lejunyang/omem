@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "./app.ts";
 import { workDateSchema, type HolidaySource, type NetworkPolicy } from "./config.ts";
-import { all, run, tx } from "./db.ts";
+import { all, run, tx, stmt } from "./db.ts";
 import { HttpError, now, sha256, zonedParts } from "./util.ts";
 import { networkRequest } from "../agents/network-request.ts";
 import { registerScheduleKind } from "./scheduler.ts";
@@ -112,7 +112,7 @@ function fetchYear(app: App, source: HolidaySource, year: number, request: Holid
       const fetched = now();
       tx(app.db, () => {
         run(app.db, "delete from holiday_days where source_key=? and date>=? and date<?", key, `${year}-01-01`, `${year + 1}-01-01`);
-        const insert = app.db.prepare("insert into holiday_days(source_key,date,off,name,fetched_at) values(?,?,?,?,?)");
+        const insert = stmt(app.db, "insert into holiday_days(source_key,date,off,name,fetched_at) values(?,?,?,?,?)");
         for (const d of days.values()) insert.run(key, d.date, d.off ? 1 : 0, d.name ?? null, fetched);
         run(app.db, `insert into holiday_fetches values(?,?,?,?,?,null) on conflict(source_key,year) do update set fetched_at=excluded.fetched_at,count=excluded.count,attempted_at=excluded.attempted_at,error=null`, key, year, fetched, days.size, attempted);
       });

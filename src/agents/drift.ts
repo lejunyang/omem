@@ -1,3 +1,4 @@
+import { all } from "../core/db.ts";
 import { posix } from "node:path";
 import { git } from "../core/git.ts";
 import type { App } from "../core/app.ts";
@@ -8,8 +9,8 @@ import { wakeSupervisor } from "./supervisor.ts";
 export function checkTaskDuration(app: App, task: CodeTask): string | null {
   if (task.origin.deadline && Date.now() > Date.parse(task.origin.deadline)) return `T${task.seq} 超过指定时限 ${task.origin.deadline}`;
   if (!task.origin.startedAt) return null;
-  const durations = app.db.prepare(`select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms
-    from code_tasks where work_id=? and state='done' and id!=? and ms>0 order by ms`).all(task.workId, task.id) as { ms: number }[];
+  const durations = all(app.db, `select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms
+    from code_tasks where work_id=? and state='done' and id!=? and ms>0 order by ms`, task.workId, task.id) as { ms: number }[];
   if (!durations.length) return null;
   const middle = Math.floor(durations.length / 2);
   const median = (durations[middle].ms + durations[Math.floor((durations.length - 1) / 2)].ms) / 2;

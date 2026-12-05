@@ -1,0 +1,94 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { all, exec, inTx, iterate, one, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, stmt, tx, withinTx, type Db } from "../src/core/db.ts";
+import { loopStats, resetLoopStats } from "../src/core/loop-monitor.ts";
+
+const handles: Db[] = [];
+const dirs: string[] = [];
+const memory = () => { const db = openSqliteFile(":memory:"); handles.push(db); return db; };
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const db of handles.splice(0)) db.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  resetLoopStats();
+});
+
+describe("SQL 入口", () => {
+  it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omem-sql-entry-")); dirs.push(dir);
+    const path = join(dir, "copy.db");
+    const db = openSqliteFile(path); handles.push(db);
+    expect(sqliteAll(db, "select name from sqlite_schema")).toEqual([]);
+    expect(sqliteOne(db, "pragma journal_mode")).toMatchObject({ journal_mode: "delete" });
+    exec(db, "create table things(id integer primary key, value text)");
+    run(db, "insert into things values(?, ?)", 1, "A");
+    const reader = openSqliteFile(path, { readOnly: true }); handles.push(reader);
+    expect(one(reader, "select value from things")).toMatchObject({ value: "A" });
+    expect(() => run(reader, "delete from things")).toThrow(/readonly/);
+  });
+  it("预编译只做一次，保留绑定、结果、列信息和迭代提前结束", () => {
+    const db = memory(); exec(db, "create table things(id integer primary key, value text)");
+    const prepare = vi.spyOn(db, "prepare");
+    const write = stmt(db, "insert into things values(?, ?)");
+    for (let i = 1; i <= 100; i++) expect(write.run(i, `A${i}`)).toMatchObject({ changes: 1, lastInsertRowid: i });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    const read = stmt(db, "select id, value from things where id >= :from order by id");
+    expect(read.get({ from: 99 })).toMatchObject({ id: 99, value: "A99" });
+    expect(read.all({ from: 99 })).toHaveLength(2);
+    expect(read.columns().map(c => c.name)).toEqual(["id", "value"]);
+    for (const row of read.iterate({ from: 1 })) { expect(row.id).toBe(1); break; }
+    expect(read.all({ from: 100 })).toHaveLength(1);
+    const params = { from: 99 };
+    const cursor = read.iterate(params);
+    params.from = 100;
+    expect(cursor.next().value).toMatchObject({ id: 99 });
+    cursor.return!();
+    const unused = read.iterate({ from: 1 });
+    unused.return!();
+    expect(read.get({ from: 100 })).toMatchObject({ id: 100 });
+    expect([...iterate(db, "select id from things where id >= ? order by id", 99)]).toEqual([{ id: 99 }, { id: 100 }]);
+    expect(all(db, "select value from things where id = ?", 1)).toEqual([{ value: "A1" }]);
+    expect(one(db, "select value from things where id = :id", { id: 1 })).toMatchObject({ value: "A1" });
+    expect(all(db, "select id from things where id = :id", { id: 2 })).toEqual([{ id: 2 }]);
+    expect(run(db, "update things set value=:value where id=:id", { id: 1, value: "B" }).changes).toBe(1);
+  });
+  it.each(["immediate", "deferred"] as const)("%s 事务异常回滚，提前返回提交，withinTx 加入已有事务", mode => {
+    const db = memory(); exec(db, "create table things(id integer)");
+    const execute = vi.spyOn(db, "exec");
+    expect(() => tx(db, () => {
+      expect(inTx(db)).toBe(true);
+      withinTx(db, () => run(db, "insert into things values(?)", 1));
+      throw new Error("stop");
+    }, { mode })).toThrow("stop");
+    expect(execute.mock.calls[0][0]).toBe(mode === "deferred" ? "begin" : "begin immediate");
+    expect(inTx(db)).toBe(false);
+    expect(all(db, "select * from things")).toEqual([]);
+    expect(tx(db, () => { run(db, "insert into things values(?)", 2); return "done"; }, { mode })).toBe("done");
+    expect(all(db, "select * from things")).toEqual([{ id: 2 }]);
+  });
+  it("入口与句柄执行计时，迭代不计消费者停留时间", () => {
+    const db = memory(); exec(db, "create table things(id integer); insert into things values(1),(2)");
+    sqliteFunction(db, "identity_value", { deterministic: true }, v => v);
+    expect(sqliteOne(db, "select identity_value(1) n")).toMatchObject({ n: 1 });
+    sqliteExec(db, "pragma query_only = off");
+    expect(sqliteRun(db, "insert into things values(?)", 3).changes).toBe(1);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock += 101);
+    const read = stmt(db, "select id from things order by id");
+    read.get(); read.all(); read.columns(); [...read.iterate()];
+    exec(db, "create table more(id integer)"); one(db, "select id from things"); all(db, "select id from things"); run(db, "insert into more values(1)");
+    expect(loopStats().slowestSync.some(s => s.name === "sql select id from things order by id" && s.n >= 8)).toBe(true);
+    const now = vi.mocked(performance.now);
+    now.mockClear();
+    expect(inTx(db)).toBe(false);
+    expect(now).not.toHaveBeenCalled();
+    openSqliteFile(":memory:").close();
+    expect(loopStats().slowestSync.some(s => s.name === "sqlite open file")).toBe(true);
+    resetLoopStats();
+    vi.mocked(performance.now).mockImplementation(() => clock);
+    for (const row of read.iterate()) { clock += 1000; expect(row.id).toBeGreaterThan(0); }
+    expect(loopStats().slowestSync).toEqual([]);
+  });
+});

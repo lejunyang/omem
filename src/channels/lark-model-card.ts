@@ -1,3 +1,4 @@
+import { one } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles } from "../core/config.ts";
 import { findThread, updateThread } from "../agents/threads.ts";
@@ -14,7 +15,7 @@ import { effortsFor, type ProbeInfo } from "../agents/probe.ts";
 type Probe = ProbeInfo;
 
 function probeOf(app: App, profileId: string): Probe | null {
-  const row = app.db.prepare("select value from kv where key = ?").get(`probe:${profileId}`) as { value: string } | undefined;
+  const row = one(app.db, "select value from kv where key = ?", `probe:${profileId}`) as { value: string } | undefined;
   if (!row) return null;
   try {
     return JSON.parse(row.value) as Probe;
