@@ -11,7 +11,7 @@ import { unmerged, resolveConflicts } from "./code-sync.ts";
 import { identity } from "./code-branch.ts";
 import { commitsByTask, commitTaskNumbers, getTask, taskLabel, taskText, updateTask, workRootOf, type CodeTask } from "./code-tasks.ts";
 import { runRole } from "./runner.ts";
-import { addRunEvent, createRun, flushRunText, getRun, isStopping, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, flushRunText, getRun, isStopping, listRuns, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
 import { getSpace, type Space } from "../core/spaces.ts";
 import { replyOf } from "./types.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
@@ -49,9 +49,9 @@ const HELPER_FOLLOW_UPS = 2;
 export function registerRound(app: App, runId: string, ctx: RoundContext) {
   const round = { ...ctx, helpers: [] as Helper[] };
   rounds.set(runId, round);
-  const children = all<{ id: string }>(app.db, "select id from runs where parent_id = ? and json_extract(input,'$.helperOf') = ? order by created_at,id limit 100", runId, runId);
-  for (const child of children) {
-    const r = getRun(app, child.id);
+  const children = listRuns(app, { parentId: runId, limit: 100 }).filter(r => r.input.helperOf === runId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  for (const r of children) {
     if (r.output.helperJoined) continue;
     const saved = r.output.helperContext as HelperContext | undefined;
     const h: Helper = { runId: r.id, n: saved?.n ?? round.helpers.length + 1, tasks: r.input.tasks as number[], worktrees: r.output.worktrees as WorktreeRef[] ?? [], done: Promise.resolve() };
