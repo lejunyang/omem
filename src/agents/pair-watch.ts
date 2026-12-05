@@ -94,9 +94,10 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
     if (!live() || busy || attempts >= cfg.maxLooks) return;
     const progress = rec.progress.read(), elapsed = clock.now() - started;
     const signals = progress.signals ?? [], calls = progress.toolCalls ?? 0;
-    const due = lastAt !== null ? clock.now() - lastAt >= cfg.everyMinutes * 60_000
-      : elapsed >= cfg.afterMinutes * 60_000 || calls >= cfg.afterToolCalls || elapsed >= 2 * 60_000 && signals.length > 0;
-    if (!due) {
+    if (lastAt !== null) {
+      const next = lastAt + cfg.everyMinutes * 60_000;
+      if (clock.now() < next) { schedule(next); return; }
+    } else if (elapsed < cfg.afterMinutes * 60_000 && calls < cfg.afterToolCalls && (elapsed < 2 * 60_000 || signals.length === 0)) {
       const first = started + cfg.afterMinutes * 60_000;
       const planDue = progress.planAt == null ? first : Math.max(started + 2 * 60_000, progress.planAt + 5 * 60_000);
       schedule(Math.min(first, planDue, ...(elapsed < 2 * 60_000 ? [started + 2 * 60_000] : []))); return;
