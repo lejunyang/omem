@@ -222,6 +222,7 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 | `src/core/incidents.ts`、`src/main.ts` | `uncaughtExceptionMonitor` 观察异常及 Node 默认 fatal rejection；分别记 host/uncaught（fatal）和 host/unhandled-rejection（error），不接管异常、不改退出码。测试进程不安装。 |
 | `src/plugins/telemetry-runs.ts`、`src/core/app.ts` | 运行状态 failed 且有错误时记 run/failed；运行事件从 `src/agents/runs.ts` 汇入。 |
 | `src/core/tool-bugs.ts` | 宿主工具实现异常：tool/host-bug。 |
+| `src/core/run-setup.ts`、`src/agents/runner.ts` | 运行在 Agent 启动前因配置失败：run/setup-missing-tools、run/setup-no-backend，按角色、运行类型和原因归并。 |
 | `src/agents/run-trouble.ts` | 现有每轮去重后记 sandbox 或 command，保留原通知。 |
 | `src/agents/capacity.ts` | 后端故障与 quota-exhausted；使用成员自己的账号时带成员归属。 |
 | `src/core/health.ts` | 服务状态警报、采样失败；提醒打开、关闭及五分钟采样另发 health 事件。 |
