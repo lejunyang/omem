@@ -8,6 +8,8 @@
   - Wiki 写作运行里写计划中的那一页时，提交的是草稿，由 `wiki-checker` 核对后才发布；问题会交回写作者。超过 6000 字的页面每轮都会被退回去拆。
   - mermaid 图在写入时用 mermaid 的解析器检查，画不出来的拒写（返回第几张图、正文第几行）；节点或连线文字里有括号、以 `/` 开头的，用双引号包起来。
   - 拿不准的内容不写进页面，也不写“待确认”小节：放进 `questions`，每条可以是一句话，或 `{question, why, refs}`（为什么拿不准、相关引用）。它们记成这页的未决问题，不在正文里；之后由 Agent 再查，材料里查不到的留在这页上，不会拿去问本人，以后有人用到这页时再确认（见下面的 `answer_wiki_question`）。
+- `write_page` 可传 `asks`（每条 4–80 字，最多 8 条）：默认合并旧问法，`replace_asks: true` 替换，配合 `asks: []` 清空。规划的 `submit_plan.pages[].asks` 交给写作者核对后写入。
+- `add_asks(target, asks, reason?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。
 - `generate_wiki(space?, focus?, source_spaces?, auto_write?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。
   - `focus` 传完整要求、资料优先级和草稿线索，每页都会收到。
   - `source_spaces` 指定额外只读材料空间，默认读取目标的相关空间。写入限于目标空间，须有写权限。

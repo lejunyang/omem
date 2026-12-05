@@ -10,6 +10,8 @@ import { searchPhases, searchStage } from "./trace.ts";
 import type { BrowserContextJob } from "./browser-context-worker.ts";
 
 export type ReadJob =
+  | { op: "ask-vectors"; vector: Float32Array; options: import("./ask-vectors.ts").AskVectorOptions }
+  | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
   | { op: "watch-origins"; runId: string; granted?: readonly string[] }
