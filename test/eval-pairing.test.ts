@@ -4,11 +4,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../src/core/app.ts";
 import { one, run } from "../src/core/db.ts";
-import { createRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { collectCase } from "../src/evals/cases.ts";
-import { compareConfigs, getEval, startEval } from "../src/evals/run.ts";
-import { EvalPair, EvalSlots } from "../src/evals/pairing.ts";
+import { compareConfigs, getEval, startEval, parseConfig, resolveConfigs } from "../src/evals/run.ts";
+import { EvalPair, EvalSlots, latestUsage } from "../src/evals/pairing.ts";
 import { startServer } from "../src/server/http.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
@@ -56,12 +56,20 @@ describe("evaluation scouts over fake ACP", () => {
   beforeAll(async () => {
     app = testApp(); planFile = join(app.home, "pair-plan.json");
     writeFileSync(planFile, "{}");
-    const fake = { transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], idleTimeoutMs: 60_000, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile } };
-    app.config.agents.profiles = [{ id: "fake", ...fake }];
+    const fake = { transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], idleTimeoutMs: 60_000, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile, FAKE_EVAL_USAGE: "1" } };
+    app.config.agents.profiles = [{ id: "fake", ...fake }, { id: "fake-scout", ...fake }];
     app.config.agents.default = "fake";
     app.config.agents.roles["eval-judge"] = "fake";
     app.config.agents.roles["pair-scout"] = "fake";
     server = await startServer(app, { port: 0, quiet: true });
+    // Billing hooks report complete token totals separately from ACP context occupancy.
+    app.events.on("event", event => {
+      if (event.type !== "run-event" || event.event.type !== "usage") return;
+      const data = event.event.data as { used?: number; input?: number };
+      if ((data.used !== 30 && data.used !== 50) || data.input !== undefined) return;
+      const scout = data.used === 30;
+      addRunEvent(app, event.runId, "usage", { input: scout ? 20 : 100, output: scout ? 5 : 10, cached: scout ? 4 : 10 });
+    });
     startWorker(app);
     const old = new Date(Date.now() - 3600_000).toISOString();
     source = upsertSource(app, { spaceId: "personal", uri: "pair-plan.md", title: "项目 A 约定", kind: "doc", text: "按新做法处理。" }).id;
@@ -91,6 +99,9 @@ describe("evaluation scouts over fake ACP", () => {
     const b = e.rows[0].results.B;
     expect(b).toMatchObject({ status: "done", score: 1, pairing: [{ status: "done", revised: true, changed: true, notes: [{ delivered: true, beforeAnswer: false, cited: true }] }] });
     expect(b.answer).toContain("新做法");
+    expect(b.pairing?.[0].usage).toEqual({ input: 20, output: 5, cached: 4, reported: 1, missing: 0 });
+    expect(b.usage).toEqual({ input: 220, output: 25, cached: 24, reported: 3, missing: 0 });
+    expect(e.summary?.configs[1]).toMatchObject({ usage: b.usage, pairing: { notes: 1, beforeAnswer: 0, cited: 1, adopted: 1, changed: 1, usage: b.pairing?.[0].usage } });
     expect(compareConfigs(app, e.id, "A", "B").tally.b).toBe(1);
     expect(one<{ n: number }>(app.db, "select count(*) n from pair_notes")!.n).toBe(0);
     expect(one(app.db, "select id from runs where parent_id=? and kind='pair-scout'", b.runId)).toBeTruthy();
@@ -102,6 +113,39 @@ describe("evaluation scouts over fake ACP", () => {
   it("still scores the original answer when the scout fails", async () => {
     const e = await evaluate({ fail: true });
     expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "failed", notes: [], revised: false }] });
+  }, 60_000);
+  it("keeps every default result field identical to an explicit off configuration", async () => {
+    writeFileSync(planFile, "{}");
+    const started = startEval(app, { caseIds: [caseId], configs: [{ label: "默认" }, { label: "关闭", pairing: { mode: "off" } }] });
+    await waitForRun(app, started.runId);
+    const e = getEval(app, started.id);
+    const { runId: _a, ms: _b, config: _c, ...plain } = e.rows[0].results.A;
+    const { runId: _d, ms: _e, config: _f, usage: _g, ...off } = e.rows[0].results.B;
+    expect(plain).toEqual(off);
+    expect(Object.keys(e.rows[0].results.A)).not.toContain("pairing");
+    expect(Object.keys(e.rows[0].results.A)).not.toContain("usage");
+    expect(e.summary?.configs[0]).not.toHaveProperty("pairing");
+    expect(e.summary?.configs[0]).not.toHaveProperty("usage");
+  }, 60_000);
+  it("parses pairing in either field order and rejects unsupported modes and unavailable AIs", async () => {
+    expect(parseConfig("pairing=scout;pair-ai=fake,m1,low")).toEqual(parseConfig("pair-ai=fake,m1,low;pairing=scout"));
+    expect(parseConfig("pairing=off")).toEqual({ label: "", pairing: { mode: "off" } });
+    expect(() => parseConfig("pairing=check")).toThrow(/off 或 scout/);
+    expect(() => parseConfig("pairing=off;pair-ai=fake")).toThrow(/只用于/);
+    expect(() => resolveConfigs(app, [{ label: "", pairing: { mode: "scout", ai: { profile: "missing" } } }])).toThrow(/没有这个帮查后端/);
+    const rejected = await server.inject({ method: "POST", url: "/api/evals/runs", payload: { caseIds: [caseId], configs: [{ pairing: { mode: "check" } }] } });
+    expect(rejected.statusCode).toBe(400);
+  });
+  it("accepts the pairing API field and uses the scout AI override", async () => {
+    writeFileSync(planFile, JSON.stringify({ pair: { read: source, delay: 1500 } }));
+    const response = await server.inject({ method: "POST", url: "/api/evals/runs", payload: { caseIds: [caseId], configs: [{ label: "", pairing: { mode: "scout", ai: { profile: "fake-scout" } } }] } });
+    expect(response.statusCode).toBe(200);
+    const started = response.json();
+    await waitForRun(app, started.runId);
+    const e = getEval(app, started.id);
+    const scout = e.rows[0].results.A.pairing![0];
+    expect(one<{ profile_id: string }>(app.db, "select profile_id from runs where id=?", scout.runId)?.profile_id).toBe("fake-scout");
+    expect(e.configDetails[0].pairing).toEqual({ mode: "scout", ai: { profile: "fake-scout" } });
   }, 60_000);
   it("uses the same historical cutoff for the scout and worker", async () => {
     const later = upsertSource(app, { spaceId: "personal", uri: "later.md", title: "后来的约定", kind: "doc", text: "提问之后才有。" }).id;
@@ -126,6 +170,27 @@ describe("evaluation scouts over fake ACP", () => {
     const e = getEval(app, started.id);
     expect(e.rows[0].results.A).toMatchObject({ turns: 2 });
     expect(e.rows[0].results.A.pairing).toHaveLength(1);
+    expect(e.summary?.configs[0].pairing?.runs).toBe(1);
+  }, 60_000);
+  it("counts missing complete usage separately from zero consumption", () => {
+    const r = createRun(app, { kind: "eval-arm", title: "缺报" });
+    addRunEvent(app, r.id, "usage", { used: 51, size: 1000 });
+    expect(latestUsage(app, r.id).usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 1 });
+    addRunEvent(app, r.id, "usage", { input: 0, output: 0, cached: 0 });
+    expect(latestUsage(app, r.id).usage).toEqual({ input: 0, output: 0, cached: 0, reported: 1, missing: 0 });
+    run(app.db, "update runs set status='done' where id=?", r.id);
+  });
+  it("totals missing usage for the worker, scout and late revision", async () => {
+    const env = app.config.agents.profiles[0].env!;
+    const usageFlag = env.FAKE_EVAL_USAGE;
+    env.FAKE_EVAL_USAGE = "";
+    try {
+      const e = await evaluate({ delay: 1500 });
+      const b = e.rows[0].results.B;
+      expect(b.pairing?.[0]).toMatchObject({ revised: true, usage: { reported: 0, missing: 1 } });
+      expect(b.usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 3 });
+      expect(e.summary?.configs[1].usage).toEqual(b.usage);
+    } finally { env.FAKE_EVAL_USAGE = usageFlag; }
   }, 60_000);
   it("enforces the scout time budget and still scores", async () => {
     const budget = app.config.pairing.scout.budgetSeconds;
