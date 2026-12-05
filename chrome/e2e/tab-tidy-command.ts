@@ -158,7 +158,7 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
       const rule = await message<{ plan: TabPlan; snapshot: TabSnapshot }>({ type: "omem-tabs:rule", rule: "duplicates" });
       assert.equal(rule.plan.close.length, 1, JSON.stringify(rule)); const applied = await apply(rule.plan, rule.snapshot); assert.equal(applied.result.closed, 1, JSON.stringify(applied)); assert.equal(await count(), 2);
       const list = await message<{ closed: ClosedTab[] }>({ type: "omem-tabs:closed:list" }); assert.equal(list.closed.length, 1);
-      await message({ type: "omem-tabs:closed:open", id: list.closed[0].id }); assert.equal(await count(), 3);
+      await message({ type: "omem-tabs:closed:open", id: list.closed[0].id }); await waitCondition(async () => await count() === 3);
     } else if (scenario === "stash") {
       const snapshot = (await message<{ snapshot: TabSnapshot }>({ type: "omem-tabs:snapshot" })).snapshot;
       const tabIds = snapshot.tabs.filter(t => t.url.startsWith(fixture.origin)).map(t => t.tabId);
