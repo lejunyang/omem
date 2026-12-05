@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：引用锚，原件变了以后引用跟着走
+
+材料里的 `src:<id>#L起-L止` 以前只按写下时的行号存，原件前面加几行就指错地方，交办工作区索引一删评审意见的引用就打不开。现在页面、记忆、画像、方案各版、评审意见、整理结果保存时，宿主把每处带行号的引用记进 `cite_anchors`：段落开头和哈希、代码来自哪次提交；记录类（方案、评审意见、整理结果）还存引用时的原文（每处最多 8 KB），或在本人选了 `citations.codeSnapshot = "git"` 时记 `git:<提交>:<路径>` 并在仓库建 `refs/omem/cited/<提交>`（核对不上就退回存原文）。原件更新时只对有锚的原件重新定位，删除标 gone，重复合并时锚跟到留下的那份。材料正文不改：`read_page`、`read_design`、`read_findings`、`read_profile`、`recall` 和评审意见进提示词时把引用换成现在的行号，标“原件已改 / 原件已删”；`read_source` 的 `as_cited` 读引用时的内容；`GET /api/sources/:id?holder=` 返回 `cite`。聊天类原件不建锚。从 `src/sources/cite-anchors.ts` 读起，设计和本人的决定在 `docs/v2/cite-anchors.md`，回归在 `test/cite-anchors.test.ts`。
+
 ## 2026-12-06：评审可以只放进本人沙箱；评审能写被 Git 忽略的文件；卡在工具调用上不算后端故障
 
 起因：评审阶段的后端没有完全访问，在自己的沙箱里跑 vitest 时写不了 `node_modules/.vite-temp`（只读文件系统），于是申请跳出沙箱。有的后端先把这类申请交给本机用户配置的 hook（桌面上的审批面板），omem 收不到，没人点就一直等，直到 600 秒空闲时限把它停掉，还把这个后端记成“刚出故障”，15 分钟内别的运行都绕开它。改了三处：

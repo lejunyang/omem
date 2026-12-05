@@ -3,6 +3,7 @@ import { groupItems, policyScope, policyReason } from "./ai-policy.ts";
 import { lessonsText, previousLessonMaterial } from "./code-lessons.ts";
 import type { ViewComponent } from "./ui-blocks.ts";
 import type { App } from "../core/app.ts";
+import { citeFinding } from "../sources/cite-anchors.ts";
 import { allProfiles, type RoleName } from "../core/config.ts";
 import { notify } from "../core/notify.ts";
 import { one } from "../core/db.ts";
@@ -590,7 +591,7 @@ export function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask: strin
   const fmt = (f: ReturnType<typeof roundFindings>[number]) => {
     const info = infos.get(lookBase(f.check_name));
     const blocking = info && blocksAt(f.severity, info.blocks);
-    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${truncate(f.detail, 600)}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
+    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   };
   const now = roundFindings(app, run.id, round);
   const chain = chainOf(app, run);
