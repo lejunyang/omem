@@ -1,0 +1,117 @@
+-- 只供预编译与语义实验；应用运行时尚未安装或调用这些函数。
+create schema omem_compat;
+create function omem_compat.instr(haystack text, needle text) returns integer
+language sql immutable strict as $$ select strpos(haystack, needle) $$;
+
+create function omem_compat.json_path(path text) returns text[]
+language plpgsql immutable strict as $$
+declare rest text; part text; result text[] := '{}'; stop integer;
+begin
+  if left(path,1) <> '$' then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+  rest := substr(path,2);
+  while rest <> '' loop
+    if left(rest,1) = '.' then
+      rest := substr(rest,2); part := substring(rest from '^[a-zA-Z0-9_-]+');
+      if part is null then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+      result := array_append(result,part); rest := substr(rest,length(part)+1);
+    elsif left(rest,1) = '[' then
+      stop := strpos(rest,']'); part := substr(rest,2,stop-2);
+      if stop < 3 or part !~ '^[0-9]+$' then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+      result := array_append(result,part); rest := substr(rest,stop+1);
+    else raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+  end loop;
+  return result;
+end $$;
+create function omem_compat.json_scalar(value jsonb) returns text
+language sql immutable strict as $$
+  select case jsonb_typeof(value) when 'null' then null when 'boolean' then case when value='true'::jsonb then '1' else '0' end
+    when 'string' then value #>> '{}' else value::text end
+$$;
+create function omem_compat.json_extract(doc text, path text) returns text
+language sql immutable strict as $$ select omem_compat.json_scalar(doc::jsonb #> omem_compat.json_path(path)) $$;
+create function omem_compat.json_kind(value jsonb) returns text
+language sql immutable strict as $$
+  select case jsonb_typeof(value) when 'string' then 'text' when 'boolean' then value::text
+    when 'number' then case when value::text ~ '^-?[0-9]+$' then 'integer' else 'real' end else jsonb_typeof(value) end
+$$;
+create function omem_compat.json_type(doc text, path text default '$') returns text
+language sql immutable strict as $$ select omem_compat.json_kind(doc::jsonb #> omem_compat.json_path(path)) $$;
+create function omem_compat.json_valid(doc text) returns integer
+language plpgsql immutable as $$
+begin
+  if doc is null then return null; end if;
+  perform doc::jsonb; return 1;
+exception when data_exception then return 0;
+end $$;
+create function omem_compat.json_array_length(doc text, path text default '$') returns bigint
+language sql immutable strict as $$
+  select case when value is null then null when jsonb_typeof(value)='array' then jsonb_array_length(value) else 0 end
+  from (select doc::jsonb #> omem_compat.json_path(path) value) v
+$$;
+create function omem_compat.json_each(doc text, path_arg text default '$')
+returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text)
+language plpgsql immutable strict as $$
+declare data jsonb; entry record; n bigint := 0;
+begin
+  data := doc::jsonb #> omem_compat.json_path(path_arg);
+  if data is null then return; end if;
+  for entry in
+    select e.key k, e.value v from jsonb_each(case when jsonb_typeof(data)='object' then data else '{}'::jsonb end) e
+    union all
+    select (a.ord-1)::text, a.value from jsonb_array_elements(case when jsonb_typeof(data)='array' then data else '[]'::jsonb end) with ordinality a(value,ord)
+    union all
+    select null::text,data where jsonb_typeof(data) not in ('array','object')
+  loop
+    n := n+1; key := entry.k; value := omem_compat.json_scalar(entry.v); type := omem_compat.json_kind(entry.v);
+    atom := case when type in ('array','object') then null else value end;
+    id := n; parent := null; path := path_arg;
+    fullkey := path_arg || case when key is null then '' when jsonb_typeof(data)='array' then '['||key||']' else '.'||key end;
+    return next;
+  end loop;
+end $$;
+create function omem_compat.json_patch(target jsonb, patch jsonb) returns jsonb
+language plpgsql immutable as $$
+declare entry record; result jsonb;
+begin
+  if jsonb_typeof(patch) <> 'object' then return patch; end if;
+  result := case when jsonb_typeof(target)='object' then target else '{}'::jsonb end;
+  for entry in select * from jsonb_each(patch) loop
+    if entry.value='null'::jsonb then result := result - entry.key;
+    else result := jsonb_set(result,array[entry.key],omem_compat.json_patch(result->entry.key,entry.value),true); end if;
+  end loop;
+  return result;
+end $$;
+create function omem_compat.json_insert(target jsonb, path text[], value jsonb) returns jsonb
+language sql immutable as $$ select case when target #> path is null then jsonb_set(target,path,value,true) else target end $$;
+create function omem_compat.glob(pattern text, value text) returns boolean
+language plpgsql immutable strict as $$
+declare rx text := '^'; c text; pos integer := 1; stop integer; bracket text;
+begin
+  while pos <= length(pattern) loop
+    c := substr(pattern,pos,1);
+    if c='*' then rx := rx || '.*';
+    elsif c='?' then rx := rx || '.';
+    elsif c='[' then
+      stop := strpos(substr(pattern,pos+1),']');
+      if stop > 0 then
+        bracket := substr(pattern,pos,stop+1); rx := rx || bracket; pos := pos+stop;
+      else rx := rx || '\['; end if;
+    elsif strpos('.^$+(){}|\',c)>0 then rx := rx || '\' || c;
+    else rx := rx || c; end if;
+    pos := pos+1;
+  end loop;
+  return value ~ (rx || '$');
+end $$;
+
+-- JSONB 对照用的边界重载；读结果仍为 text，不提供全局隐式转换。
+create function omem_compat.json_extract(doc jsonb, path text) returns text
+language sql immutable strict as $$ select omem_compat.json_extract(doc::text,path) $$;
+create function omem_compat.json_type(doc jsonb, path text default '$') returns text
+language sql immutable strict as $$ select omem_compat.json_type(doc::text,path) $$;
+create function omem_compat.json_valid(doc jsonb) returns integer
+language sql immutable as $$ select case when doc is null then null else 1 end $$;
+create function omem_compat.json_array_length(doc jsonb, path text default '$') returns bigint
+language sql immutable strict as $$ select omem_compat.json_array_length(doc::text,path) $$;
+create function omem_compat.json_each(doc jsonb, path_arg text default '$')
+returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text)
+language sql immutable strict as $$ select * from omem_compat.json_each(doc::text,path_arg) $$;

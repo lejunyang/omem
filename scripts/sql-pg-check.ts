@@ -1,0 +1,285 @@
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { openDb } from "../src/core/db.ts";
+import { translate, RULES, type Translation } from "../src/core/sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
+import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
+export const PG_NOT_FOUND = 78;
+export interface PgTools { initdb: string; pg_ctl: string; psql: string }
+export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | undefined {
+  const dirs = [...(env.PATH ?? "").split(delimiter), ...(env.OMEM_PG_BIN ? [env.OMEM_PG_BIN] : [])];
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  const tools = Object.fromEntries(["initdb", "pg_ctl", "psql"].map(name => [name, dirs.map(dir => join(dir, name + suffix)).find(existsSync)]));
+  return tools.initdb && tools.pg_ctl && tools.psql ? tools as unknown as PgTools : undefined;
+}
+export interface PgInstance { dir: string; pid: number; useSchema: (name: string) => void; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
+export interface PgError { code: string; message: string }
+export function splitStatements(sql: string): string[] {
+  const result: string[] = []; let start = 0;
+  const tokens = tokenize(sql).tokens;
+  for (const t of tokens) if (t.kind === "punctuation" && t.text === ";") {
+    const part = sql.slice(start, t.start); if (tokenize(part).tokens.some(isCode)) result.push(part); start = t.end;
+  }
+  const tail = sql.slice(start); if (tokenize(tail).tokens.some(isCode)) result.push(tail);
+  return result;
+}
+/** Owns a new cluster and private socket, never connects to an existing server. */
+export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance) => Promise<T>): Promise<T> {
+  if (process.platform === "win32") throw new Error("临时检查使用 Unix socket；Windows 跳过此实验");
+  const dir = mkdtempSync(join(tmpdir(), "omem-pg-")), data = join(dir, "data"), socket = dir;
+  const children = new Set<ChildProcess>(); let cleaned = false;
+  const pgEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PG")));
+  const cleanup = () => {
+    if (cleaned) return;
+    if (existsSync(join(data, "postmaster.pid"))) execFileSync(tools.pg_ctl, ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"], { stdio: "pipe", timeout: 20000 });
+    rmSync(dir, { recursive: true, force: true }); cleaned = true;
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const handlers = signals.map((signal, n) => {
+    const handler = () => { for (const child of children) child.kill("SIGTERM"); try { cleanup(); } finally { process.exit([130, 143, 129][n]); } };
+    process.on(signal, handler); return handler;
+  });
+  try {
+    execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
+    writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", "fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"].join("\n") + "\n");
+    execFileSync(tools.pg_ctl, ["-D", data, "-l", join(dir, "server.log"), "-w", "-t", "15", "start"], { stdio: "pipe", timeout: 20000 });
+    const pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]);
+    let batch = 0, namespace = "public";
+    const useSchema = (name: string) => { if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error("检查 schema 名字无效"); namespace = name; };
+    const psql = (sql: string, strict = false): Promise<{ stdout: string; stderr: string }> => new Promise((resolveResult, reject) => {
+      const file = join(dir, `batch-${batch++}.sql`); writeFileSync(file, sql);
+      const child = spawn(tools.psql, ["-X", "--no-password", "-h", socket, "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"] });
+      children.add(child); let stdout = "", stderr = "";
+      child.stdout.on("data", data => { stdout += data; }); child.stderr.on("data", data => { stderr += data; });
+      child.on("error", reject);
+      child.on("close", code => { children.delete(child); if (code) reject(new Error(`psql 退出 ${code}：${stderr}`)); else resolveResult({ stdout, stderr }); });
+    });
+    const prepare: PgInstance["prepare"] = async statements => {
+      let script = "\\set VERBOSITY verbose\n", line = 2;
+      const ends = new Map<number, number>();
+      for (const entry of statements) {
+        for (const [sub, sql] of splitStatements(entry.sql).entries()) {
+          const command = `PREPARE omem_${entry.id}_${sub} AS ${sql}\n;\n`;
+          const lines = command.split("\n").length - 1;
+          ends.set(line + lines - 1, entry.id); script += command; line += lines;
+        }
+      }
+      script += "\\echo OMEM_BATCH_COMPLETE\n";
+      const output = await psql(script), errors = new Map<number, PgError>();
+      if (!output.stdout.includes("OMEM_BATCH_COMPLETE")) throw new Error("psql 没有完成整批 PREPARE");
+      const records = [...output.stderr.matchAll(/^psql:.*?:(\d+): ERROR:\s+([0-9A-Z]{5}): ([\s\S]*?)(?=^psql:|$(?![\s\S]))/gm)];
+      for (const record of records) {
+        const id = ends.get(Number(record[1]));
+        if (id === undefined) throw new Error(`PREPARE 错误行无法对回清单：${record[1]}`);
+        if (!errors.has(id)) errors.set(id, { code: record[2], message: record[3].trim() });
+      }
+      if ((output.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`未识别的 PostgreSQL 报错：${output.stderr}`);
+      return errors;
+    };
+    return await callback({ dir, pid, psql, prepare, useSchema });
+  } finally {
+    for (const child of children) child.kill("SIGTERM");
+    try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
+  }
+}
+export type Category = "placeholders" | "translated" | "semantic" | "unsupported" | "pg-error" | "out-of-scope" | "sqlite-only";
+export interface Result { id: number; entry: SqlEntry; category: Category; reason: string; translation?: Translation; error?: PgError; candidate: boolean }
+export const ACTIONS: Record<string, string> = {
+  "type-mismatch": "先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换",
+  "missing-function": "有固定契约的加兼容函数/翻译规则；动态类型和多态参数先明确类型",
+  syntax: "补词法规则处理固定语法；历史 DDL、SQL 片段及 UPDATE/DELETE 扩展需改源写法或正式迁移",
+  "missing-table": "核对最终结构与历史迁移顺序；缺失视图先修视图，临时表按运行阶段提供",
+  "missing-column": "SELECT 别名在 WHERE/HAVING 中不可见的改源语句，用子查询或复用表达式；历史列先核对结构版本",
+  ambiguity: "明确命名、查询作用域和绑定参数的类型；JSON 写入的多态参数需调用者类型契约",
+  grouping: "改源语句：补 GROUP BY 或把取任意行改成明确的排序/聚合",
+  "duplicate-object": "历史迁移/初始化重复建对象；第 3 步从基线导出，不重复重放",
+  "recursive-cte": "改源语句：把多个递归 UNION 分支收成一个递归项，保持去重和终止条件；之后核对 SQLite 的 + 去亲和性写法",
+  "join-without-condition": "加翻译规则：SQLite 省略 ON 的 JOIN 按 CROSS JOIN 输出；需按查询层级定位",
+  "quoted-alias": "改源语句：字符串形式的列别名改用双引号标识符；词法层不改字符串字面量",
+  "update-conflict-mode": "改源语句：UPDATE OR IGNORE 的逐行约束忽略没有固定映射，需明确冲突合并和删除语义",
+  "distinct-order": "改源语句：先按排序取代表行，再去重；PostgreSQL 要求 DISTINCT 的排序列在输出中",
+  "incomplete-sql": "清单转发点只是 SET/WHERE 等静态片段；在动态生成完整语句后检查，不应修改这段有效的源片段",
+  "reserved-identifier": "加带引号的标识符规则，或在源语句把别名改为普通名称",
+  "conflict-target": "核对唯一键和条件索引；正式结构需提供相应约束或改源冲突目标",
+  "unsupported-preparation": "PREPARE 只支持 DML；DDL/事务由独立脚本转换入口检查，不能按 DML 预编译",
+  "invalid-cast": "默认值/常量无法转目标类型；先决定正式列类型再改源值",
+  "unsupported-feature": "数据库功能不同；在能力边界提供适配或改源语句",
+};
+export function errorKind(error: PgError): string {
+  if (/could not determine.*type|polymorphic type/.test(error.message)) return "ambiguity";
+  if (["42804", "42846"].includes(error.code) || error.code === "42883" && /operator does not exist|cannot be matched|boolean/.test(error.message)) return "type-mismatch";
+  if (error.code === "42883") return "missing-function";
+  if (error.code === "42601") return /syntax error at or near "(?:create|alter|drop|begin|commit|rollback)"/i.test(error.message) ? "unsupported-preparation" : "syntax";
+  if (error.code === "42P01") return "missing-table";
+  if (error.code === "42703") return "missing-column";
+  if (["42702", "42P08", "42P18", "42725"].includes(error.code)) return "ambiguity";
+  if (error.code === "42P19") return "recursive-cte";
+  if (error.code === "42803") return "grouping";
+  if (["42P07", "42710", "42701"].includes(error.code)) return "duplicate-object";
+  if (error.code === "42P10") return /SELECT DISTINCT/.test(error.message) ? "distinct-order" : "conflict-target";
+  if (error.code === "0A000") return "unsupported-feature";
+  if (error.code.startsWith("22")) return "invalid-cast";
+  return `sqlstate-${error.code}`;
+}
+export function scopeReason(entry: SqlEntry, schema: CheckSchema, inventory?: Inventory): string | undefined {
+  if (SQLITE_FILE_MODULES.some(m => m.file === entry.file)) return "SQLite 文件专用模块";
+  if (inventory?.entryCalls.some(c => c.file === entry.file && c.line === entry.line && c.name.startsWith("sqlite"))) return "sqlite 专用入口";
+  if (!entry.static) return "动态拼接";
+  if (entry.sqlite.includes("create trigger") || tokenize(entry.sql).tokens.filter(isCode).some((t, n, code) => word(t) === "trigger" && ["create", "drop", "alter"].includes(word(code[n - 1])))) return "触发器";
+  const identifiers = tokenize(entry.sql).tokens.filter(isCode).map(t => word(t) || (t.kind === "quoted" ? t.text.slice(1, -1).toLowerCase() : ""));
+  if (entry.sqlite.some(f => ["fts5", "match", "bm25", "snippet", "highlight"].includes(f)) || schema.tables.filter(t => t.virtual).some(t => identifiers.includes(t.name.toLowerCase()))) return "全文检索";
+  return undefined;
+}
+export async function checkEntries(pg: PgInstance, entries: SqlEntry[], schema: CheckSchema, inventory?: Inventory): Promise<Result[]> {
+  const results: Result[] = entries.map((entry, id) => {
+    const candidate = entry.static && !entry.sqlite.length && ["select", "insert", "update", "delete"].includes(entry.kind);
+    const scope = scopeReason(entry, schema, inventory);
+    if (scope) return { id, entry, candidate, category: scope.startsWith("SQLite") || scope.startsWith("sqlite") ? "sqlite-only" : "out-of-scope", reason: scope };
+    const translation = translate(entry.sql, "postgres", { tables: schema.tables });
+    return { id, entry, candidate, translation, category: "unsupported", reason: translation.unsupported.map(e => e.code).join(",") };
+  });
+  const pending = results.filter(r => r.translation && !r.translation.unsupported.length);
+  const errors = await pg.prepare(pending.map(r => ({ id: r.id, sql: r.translation!.sql })));
+  for (const r of pending) {
+    const error = errors.get(r.id);
+    if (error) { r.category = "pg-error"; r.error = error; r.reason = errorKind(error);
+      if (r.reason === "syntax" && !["select", "insert", "update", "delete", "ddl"].includes(r.entry.kind)) r.reason = "incomplete-sql";
+      if (r.reason === "syntax") {
+        const code = tokenize(r.entry.sql).tokens.filter(isCode);
+        if (/syntax error at or near "right"/.test(error.message) || code.some((t, n) => word(t) === "right" && word(code[n + 1]) !== "join")) r.reason = "reserved-identifier";
+        else if (code.some((t, n) => word(t) === "as" && code[n + 1]?.kind === "string")) r.reason = "quoted-alias";
+        else if (word(code[0]) === "update" && word(code[1]) === "or") r.reason = "update-conflict-mode";
+        else if (/syntax error at or near "where"/.test(error.message) && code.some(t => word(t) === "join")) r.reason = "join-without-condition";
+      } }
+    else { r.category = r.translation!.warnings.length ? "semantic" : r.translation!.rules.some(n => n !== "parameters") ? "translated" : "placeholders"; r.reason = r.category; }
+  }
+  return results;
+}
+export interface SchemaResult { object: SchemaObject; error?: PgError; unsupported?: string[] }
+export async function installSchema(pg: PgInstance, objects: SchemaObject[]): Promise<SchemaResult[]> {
+  // DDL is executed on this empty disposable cluster, separately from application PREPAREs.
+  let sql = "\\set VERBOSITY verbose\n", line = 2; const ends = new Map<number, number>();
+  const results: SchemaResult[] = objects.map(object => ({ object, ...(object.unsupported.length ? { unsupported: object.unsupported } : {}) }));
+  for (let i = 0; i < objects.length; i++) if (!objects[i].unsupported.length) {
+    const command = objects[i].sql + "\n;\n", lines = command.split("\n").length - 1;
+    ends.set(line + lines - 1, i); sql += command; line += lines;
+  }
+  sql += "\\echo OMEM_SCHEMA_COMPLETE\n";
+  const out = await pg.psql(sql);
+  if (!out.stdout.includes("OMEM_SCHEMA_COMPLETE")) throw new Error("检查结构安装未完成");
+  const records = [...out.stderr.matchAll(/^psql:.*?:(\d+): ERROR:\s+([0-9A-Z]{5}): ([\s\S]*?)(?=^psql:|$(?![\s\S]))/gm)];
+  for (const m of records) { const index = ends.get(Number(m[1])); if (index === undefined) throw new Error("表结构错误无法对回对象"); results[index].error = { code: m[2], message: m[3].trim() }; }
+  if ((out.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`表结构安装有未识别报错：${out.stderr}`);
+  return results;
+}
+const label: Record<Category, string> = { placeholders: "通过：只换占位符", translated: "通过：翻译规则", semantic: "通过：语义需复核", unsupported: "翻译层拒绝", "pg-error": "PostgreSQL 报错", "out-of-scope": "本轮范围外", "sqlite-only": "SQLite 专用（单独计数）" };
+const escape = (s: string) => s.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("\r", "");
+const files = (results: Result[]) => new Set(results.map(r => r.entry.file)).size;
+export interface FullReport { version: string; date: string; results: Result[]; schema: CheckSchema; schemaResults: SchemaResult[]; jsonb?: { columns: number; before: number; after: number; gained: number; lost: number; schemaErrors: number; results: Result[]; schemaResults: SchemaResult[] }; durationMs: number }
+export function renderReport(report: FullReport): string {
+  const { results, schema } = report;
+  const categories = Object.keys(label) as Category[], passes = results.filter(r => ["placeholders", "translated", "semantic"].includes(r.category));
+  const candidates = results.filter(r => r.candidate), eligible = candidates.filter(r => !["out-of-scope", "sqlite-only"].includes(r.category));
+  const cp = eligible.filter(r => passes.includes(r));
+  const lines = ["# PostgreSQL SQL 预编译实测", "", `检查日期：${report.date}；${report.version}。用时 ${(report.durationMs / 1000).toFixed(1)} 秒。只对新建临时实例做 PREPARE；没有执行应用 DML，也没有接入运行时。`, "",
+    `本轮共 ${results.length} 个清单执行点。通过 ${passes.length} 个，其中 ${passes.filter(r => r.category === "semantic").length} 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。`, "", "## 总表", "", "| 类别 | 执行点 | 文件数 |", "| --- | ---: | ---: |"];
+  for (const category of categories) { const group = results.filter(r => r.category === category); lines.push(`| ${label[category]} | ${group.length} | ${files(group)} |`); }
+  lines.push("", `“只换占位符”语法候选当前 ${candidates.length} 条（旧清单 3,312 条）；排除 SQLite 专用后 ${eligible.length} 条，实际编译通过 ${cp.length} 条（${(100 * cp.length / eligible.length).toFixed(1)}%），其中 ${cp.filter(r => r.category === "semantic").length} 条带语义提醒。`, "",
+    `原“77.4% 可自动翻译”估计为 4,171 / 5,387。本次全部编译通过为 ${passes.length} / ${results.length}（${(100 * passes.length / results.length).toFixed(1)}%）；限定本轮可检查静态语句后为 ${passes.length} / ${results.filter(r => !["out-of-scope", "sqlite-only"].includes(r.category)).length}。这些口径有迁移、范围和版本差异，不等同于语义兼容率。`);
+  const excluded = new Set(["rowid", "json_each", "json_tree", "fts5", "match", "bm25", "snippet", "highlight", "other-sqlite", "pragma", "attach", "vacuum", "create view", "create trigger"]);
+  const fixed = results.filter(r => r.entry.static && ["select", "insert", "update", "delete"].includes(r.entry.kind) && r.entry.sqlite.every(f => !excluded.has(f)));
+  const fixedEligible = fixed.filter(r => !["out-of-scope", "sqlite-only"].includes(r.category));
+  const fixedPassed = fixedEligible.filter(r => passes.includes(r));
+  lines.push("", `同原固定映射筛选口径（静态 DML，排除 rowid、JSON 展开、FTS 和其他可疑方言）：当前候选 ${fixed.length}，本轮范围内 ${fixedEligible.length}，编译通过 ${fixedPassed.length}，失败 ${fixedEligible.length - fixedPassed.length}。不带现有语义提醒的全部通过语句共 ${passes.filter(r => r.category !== "semantic").length}；提醒按规则保守标记，接入前仍需差分回归。`);
+  const candidateFailures = eligible.filter(r => !passes.includes(r));
+  lines.push("", "## 只换占位符候选的失败", "", "| 原因 | 条数 | 文件数 | 处理办法 |", "| --- | ---: | ---: | --- |");
+  for (const reason of [...new Set(candidateFailures.map(r => r.reason))].sort()) {
+    const members = candidateFailures.filter(r => r.reason === reason);
+    lines.push(`| ${reason} | ${members.length} | ${files(members)} | ${ACTIONS[reason] ?? unsupportedAction(reason)} |`);
+  }
+  const dynamic = results.filter(r => !r.entry.static);
+  lines.push("", `动态执行点总数 ${dynamic.length}；其中 SQLite 专用 ${dynamic.filter(r => r.category === "sqlite-only").length}，其余 ${dynamic.filter(r => r.category !== "sqlite-only").length}。静态 SQL 片段与动态完整语句可以同属一条执行链，清单不把它们去重。`, "",
+    "SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。这些片段的 PREPARE 失败归 incomplete-sql，后续应完善生成骨架检查。", "");
+  for (const category of categories) {
+    const group = results.filter(r => r.category === category); if (!group.length) continue;
+    lines.push("", `## ${label[category]}`, "", "| 原因 / 规则 | 条数 | 文件数 | 处理办法 |", "| --- | ---: | ---: | --- |");
+    const keys = [...new Set(group.flatMap(r => category === "translated" || category === "semantic" ? category === "semantic" ? r.translation!.warnings.map(w => w.rule) : r.translation!.rules.filter(n => n !== "parameters") : category === "unsupported" ? r.translation!.unsupported.map(e => e.code) : [r.reason]))].sort();
+    const examples: string[] = [];
+    for (const key of keys) {
+      const members = group.filter(r => category === "translated" || category === "semantic" ? r.translation!.rules.includes(key) : category === "unsupported" ? r.translation!.unsupported.some(e => e.code === key) : r.reason === key);
+      const action = ACTIONS[key] ?? RULES.find(r => r.name === key)?.semantic ?? (category === "unsupported" ? unsupportedAction(key) : category === "out-of-scope" ? "后续按运行阶段/能力适配检查" : "保留此范围和参数映射");
+      lines.push(`| ${key} | ${members.length} | ${files(members)} | ${escape(action)} |`);
+      examples.push(...members.slice(0, 2).map(r => `\n- ${key}：\`${r.entry.file}:${r.entry.line}\`（#${r.id}）：\`${escape(r.entry.sql.slice(0, 200)).replaceAll('`', '\\`')}\`。${r.error ? `PostgreSQL：\`${escape(r.error.message.split("\n")[0]).replaceAll('`', '\\`')}\`（${r.error.code}）` : category === "unsupported" ? r.translation!.unsupported.find(e => e.code === key)!.message : ""}`));
+    }
+    lines.push("", ...examples);
+    if (category === "semantic" || category === "translated" || category === "unsupported") lines.push("", "同一句可含多个规则/原因，分列条数不相加。逐条结果用 --json 导出。");
+  }
+  lines.push("", "## 检查结构与第 3 步取舍", "", ...schema.notes.map(n => `- ${n}`), "",
+    `读取 ${schema.tables.length} 个表（虚拟占位 ${schema.tables.filter(t => t.virtual).length} 个），最终触发器 ${schema.triggers.length} 个。结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
+  for (const r of report.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} | ${r.error ? ACTIONS[errorKind(r.error)] ?? "正式结构需逐项决定" : "补翻译规则后重新导出"} |`);
+  if (report.jsonb) lines.push("", `JSONB 对照实验：将有 '{}' / '[]' 默认值的 ${report.jsonb.columns} 个 text 列改为 jsonb（只覆盖这些明确 JSON 列）。原 text 结构通过 ${report.jsonb.before}，jsonb 通过 ${report.jsonb.after}；新增通过 ${report.jsonb.gained}，减少通过 ${report.jsonb.lost}，结构安装错误 ${report.jsonb.schemaErrors}。其他无默认值的 JSON 列仍需第 3 步清点。兼容读函数提供 text/jsonb 边界重载；这份对照保持翻译器不变，用于揭示类型边界，不能外推到完整 JSONB 适配后的收益。`);
+  if (report.jsonb) {
+    const success = (r: Result) => ["placeholders", "translated", "semantic"].includes(r.category);
+    const lost = report.jsonb.results.filter((r, n) => !success(r) && success(results[n]));
+    lines.push("", "| JSONB 对照中减少通过的原因 | 条数 | 处理办法 |", "| --- | ---: | --- |");
+    for (const reason of [...new Set(lost.map(r => r.reason))].sort()) lines.push(`| ${reason} | ${lost.filter(r => r.reason === reason).length} | ${ACTIONS[reason] ?? unsupportedAction(reason)} |`);
+    lines.push("", "| JSONB 结构安装问题 | 对象 |", "| --- | --- |");
+    for (const r of report.jsonb.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message.split("\n")[0] ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} |`);
+  }
+  lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
+  for (const r of RULES) lines.push(`| ${r.name} | ${escape(r.match)} | ${escape(r.rewrite)} | ${escape(r.semantic ?? "固定语法映射")} |`);
+  lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396，json_insert 保留已有路径。其他 JSON 写入、构造、聚合和时间用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
+    "## 下一轮", "", "先定 bigint、JSON text/jsonb、rowid 迁入、唯一键和视图的正式结构，再处理类型报错与需要改源语句的聚合/布尔算术。兼容函数首版的动态标量、嵌套 JSON 写入、JSON 子类型、GLOB 和时间输入须做 SQLite/PostgreSQL 同数据差分回归。之后才能把翻译点接进 stmt 和 exec。", "",
+    "MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。", "",
+    "MySQL 另需占位符、NULL 安全比较、JSON_TABLE、写入冲突和 RETURNING 适配；条件/表达式索引先定生成列方案。同步驱动并不会解决本次暴露的类型与语义差异。动态语句应记录真实生成骨架及参数类型，按输入组合跑，而非把插值当作固定 SQL。", "");
+  return lines.join("\n");
+}
+function unsupportedAction(code: string): string {
+  if (code.startsWith("json")) return "补路径/参数类型契约和兼容函数；动态标量按用途决定，需差分回归";
+  if (code.startsWith("time")) return "加格式/修饰符规则及 UTC、精度回归";
+  if (code.startsWith("replace") || code.startsWith("conflict") || code.startsWith("insert")) return "先决定主键/唯一键和删除重插语义，再改翻译或源冲突写法";
+  if (code.startsWith("sqlite")) return "历史 DDL/文件管理保持单列，第 3 步导出正式基线";
+  if (code.startsWith("rowid")) return "加按查询作用域的别名解析，核对游标迁入";
+  return "按明确的词法/表达式错误补解析规则或改源语句";
+}
+export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = true): Promise<FullReport> {
+  const start = performance.now(), inventory = collectInventory(root);
+  return withPostgres(tools, async pg => {
+    const db = openDb(join(pg.dir, "fresh.sqlite")); let schema: CheckSchema;
+    try { schema = inspectSchema(db); } finally { db.close(); }
+    await pg.psql(readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), true);
+    const schemaResults = await installSchema(pg, schema.objects);
+    // Missing base tables would invalidate the type experiment; don't hide that failure.
+    const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
+    if (baseErrors.length) throw new Error(`检查表安装失败：${JSON.stringify(baseErrors)}`);
+    const results = await checkEntries(pg, inventory.statements, schema, inventory);
+    const version = (await pg.psql("select version();", true)).stdout.trim();
+    const report: FullReport = { version, date: new Date().toISOString().slice(0, 10), results, schema, schemaResults, durationMs: 0 };
+    if (jsonbExperiment) {
+      await pg.psql("create schema omem_jsonb_check;", true);
+      pg.useSchema("omem_jsonb_check");
+      const objects = [...schemaObjects(schema, true), ...schema.objects.filter(o => o.kind === "view")];
+      const installed = await installSchema(pg, objects), alt = await checkEntries(pg, inventory.statements, schema, inventory);
+      const success = (r: Result) => ["placeholders", "translated", "semantic"].includes(r.category);
+      report.jsonb = { columns: schema.jsonColumns.length, before: results.filter(success).length, after: alt.filter(success).length,
+        gained: alt.filter((r, n) => success(r) && !success(results[n])).length, lost: alt.filter((r, n) => !success(r) && success(results[n])).length,
+        schemaErrors: installed.filter(r => r.error || r.unsupported).length, results: alt, schemaResults: installed };
+    }
+    report.durationMs = performance.now() - start; return report;
+  });
+}
+async function main(args: string[]) {
+  const tools = findPostgres();
+  if (!tools) { console.error("没找到 PostgreSQL：需要 PATH 上的 initdb / pg_ctl / psql，或设置 OMEM_PG_BIN"); process.exitCode = PG_NOT_FOUND; return; }
+  if (process.platform === "win32") { console.error("临时 PostgreSQL 检查要求 Unix socket；Windows 不运行此实验"); process.exitCode = PG_NOT_FOUND; return; }
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const report = await fullCheck(tools, root, !args.includes("--no-jsonb"));
+  writeFileSync(join(root, "docs/v2/sql-pg-report.md"), renderReport(report));
+  const jsonAt = args.indexOf("--json"); if (jsonAt >= 0) { if (!args[jsonAt + 1]) throw new Error("--json 需要路径"); writeFileSync(args[jsonAt + 1], JSON.stringify(report, null, 2)); }
+  console.log(JSON.stringify({ version: report.version, date: report.date, durationMs: report.durationMs, total: report.results.length, categories: Object.fromEntries(Object.keys(label).map(c => [c, report.results.filter(r => r.category === c).length])), jsonb: report.jsonb ? { columns: report.jsonb.columns, before: report.jsonb.before, after: report.jsonb.after, gained: report.jsonb.gained, lost: report.jsonb.lost, schemaErrors: report.jsonb.schemaErrors } : undefined }, null, 2));
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main(process.argv.slice(2)).catch(error => { console.error(error); process.exitCode = 1; });
