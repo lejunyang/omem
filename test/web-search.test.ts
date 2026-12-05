@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";
-import { setWebFetchForTests } from "../src/web/http.ts";
+import { setWebFetchForTests, setWebResolverForTests } from "../src/web/http.ts";
 import { setWebKey } from "../src/web/keys.ts";
 import { webRead, webSearch, webSettings, webUsage } from "../src/web/service.ts";
 import { registerWebRoutes } from "../src/web/routes.ts";
@@ -22,7 +22,8 @@ function appWith(...ids: string[]) {
   for (const id of ids) setWebKey(app.home, id, "fake-secret-key"); return app;
 }
 const exaResult = { results: [{ title: "Guide", url: "https://example.com", highlights: ["Summary"] }] };
-afterEach(() => { setWebFetchForTests(null); apps.splice(0).forEach(app => app.db.close()); });
+beforeEach(() => setWebResolverForTests(async host => host.endsWith(".internal") ? ["10.0.0.5"] : ["93.184.215.14"]));
+afterEach(() => { setWebFetchForTests(null); setWebResolverForTests(null); apps.splice(0).forEach(app => app.db.close()); });
 
 describe("web selection and boundaries", () => {
   it("uses purpose order, falls back on 429, and reports the switch", async () => {
@@ -66,6 +67,19 @@ describe("web selection and boundaries", () => {
     expect(await webRead(app, { url: "https://example.com" })).toMatchObject({ title: "Guide", provider: "host", truncated: true, text: expect.not.stringContaining("navigation") });
     expect((await webRead(app, { url: "https://example.com" })).text.length).toBe(60000);
     await expect(webRead(app, { url: "file:///etc/passwd" })).rejects.toThrow("HTTP(S)");
+  });
+  it("host reader refuses this machine, the LAN and redirects into them", async () => {
+    const app = appWith(); const f = vi.fn(async (url: string | URL | Request) => String(url).startsWith("https://example.com/hop")
+      ? new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } })
+      : new Response("<title>Ok</title><p>public</p>", { headers: { "content-type": "text/html" } })); setWebFetchForTests(f);
+    for (const url of ["http://127.0.0.1:4317/api/settings", "http://[::1]/", "http://wiki.internal/page"])
+      await expect(webRead(app, { url })).rejects.toThrow("公网地址");
+    expect(f).not.toHaveBeenCalled();
+    await expect(webRead(app, { url: "https://example.com/hop" })).rejects.toThrow("公网地址");
+    expect(f).toHaveBeenCalledTimes(1);
+    f.mockImplementationOnce(async () => new Response(null, { status: 301, headers: { location: "/final" } }));
+    expect(await webRead(app, { url: "https://example.com/start" })).toMatchObject({ title: "Ok", provider: "host" });
+    expect(String(f.mock.calls.at(-1)![0])).toBe("https://example.com/final");
   });
   it("hides disabled search and denies guest/gatekeeper including direct calls", async () => {
     const app = appWith(); const ctx = { app, spaceId: "personal", spaces: null, runId: null, tools: null, actor: "agent" as const };
