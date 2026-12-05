@@ -468,12 +468,12 @@ export type PreparedRun = {
 };
 
 /** Resolve defaults and one-run overrides without creating a tool token or session. */
-export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string }): AgentProfile {
+export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: string; model?: string; effort?: string; userId?: string }): AgentProfile {
   const spec = "spec" in input.actor ? input.actor.spec : null;
   const roleName = spec ? "assistant" : (input.actor as { role: RoleName }).role;
   const role = !spec;
   // A role on an AI group (`agents.roleGroups`): the group's first usable item, its model and level as the group says.
-  const grouped = role && !input.profileId ? roleGroupProfiles(app, roleName)[0] : undefined;
+  const grouped = role && !input.profileId ? roleGroupProfiles(app, roleName, input.userId)[0] : undefined;
   if (grouped) {
     const profile: AgentProfile = { ...grouped, model: input.model ?? grouped.model, effort: input.effort ?? grouped.effort };
     if (input.model && input.model !== grouped.model && input.effort === undefined) profile.effort = undefined;
@@ -982,7 +982,7 @@ export function actorScope(app: App, actor: Actor, kind?: string, declared?: Run
 
 export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own?: AgentProfile, userId?: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
-  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
+  const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role, userId)), ...roleAlternatives(app, role, first), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
   return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId || !excluded(app, p)), false, userId);
 }
 
@@ -1156,7 +1156,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
   else {
-    const current = resolveRunProfile(app, { actor });
+    const current = resolveRunProfile(app, { actor, userId: input.userId });
     chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands });
     const pick = chosen?.pick;
     if (pick) {

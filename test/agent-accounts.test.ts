@@ -246,7 +246,8 @@ describe("accounts of members", async () => {
         pinned: new Set(), configs: [], file: process.execPath, args: ["-e", "console.error('bwrap: mount failed'); process.exit(1)"], env: {},
       }));
       await expect(start("bob", fake.id).result).rejects.toThrow(/不能隔离成员的运行.*mount failed/);
-      expect(accountBlocked(app, "bob", { ...fake, transport: "doubao" })).toContain("云端");
+      // Cloud token ownership is checked by eligibility, independently of the local process sandbox.
+      expect(accountBlocked(app, "bob", { ...fake, transport: "doubao" })).toBeNull();
       expect(accountBlocked(app, "bob", { ...fake, peer: { id: "device", agent: "other" } })).toContain("设备代跑");
     } finally {
       app.config.security.egress.mode = "strict-only";
