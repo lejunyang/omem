@@ -159,7 +159,7 @@ export function listAgentProfiles(app: App, userId = OWNER) {
   for (const p of referencedPluginProfiles(references)) if (!profiles.some(e => e.id === p.id)) profiles.push(p);
   return profiles.map((p) => {
     const network = { networkReason: networkReason(app, p), pluginBackend: pluginBackendStatus(p) };
-    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : "omem doubao login（设备码授权，omem doubao status 查权限）" };
+    if (p.transport === "doubao") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : "omem doubao auth（设备码授权，omem doubao status 查权限）" };
     if (p.transport === "doubao-cli") return { ...p, ...network, installed: backendAvailable(p, app.home, app, userId), install: backendAvailable(p, app.home, app, userId) ? undefined : DOUBAO_CLI_INSTALL };
     const e = catalogEntry(p.id);
     // `installable`: a catalog npm package settings can install from the page (agents/adapter.ts).

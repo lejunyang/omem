@@ -1,4 +1,5 @@
 import type { App } from "../core/app.ts";
+import { citeFinding } from "../sources/cite-anchors.ts";
 import { offerReviewResolve, reviewResolutionChanged } from "./review-sync.ts";
 import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run as exec, withinTx } from "../core/db.ts";
@@ -83,7 +84,7 @@ export function rereviewText(app: App, runId: string, worktrees: { space: string
       const owner = f.decision === "later" ? "；本人定为“暂不改”" : f.decision === "fix" ? "；本人定为“要改”" : "";
       const last = f.resolution === "still" ? `；上次复审：仍在${f.resolution_note ? `（${truncate(f.resolution_note, 200)}）` : ""}` : f.resolution === "unchecked" ? "；上次复审没人复核" : "";
       const posted = ext ? `；已发到评审平台（${ext.state}）${ext.url}` : "";
-      return `- #${f.id} [${f.severity}] ${f.title} —— ${where}（${f.check_name}${owner}${last}${posted}）\n  ${truncate(f.detail.replace(/\s+/g, " "), 400)}`;
+      return `- #${f.id} [${f.severity}] ${f.title} —— ${where}（${f.check_name}${owner}${last}${posted}）\n  ${citeFinding(app, f.id, truncate(f.detail.replace(/\s+/g, " "), 400))}`;
     }).join("\n")
     : "（没有：之前提的问题都已结束）";
   return [

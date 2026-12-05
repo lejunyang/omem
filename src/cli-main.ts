@@ -662,18 +662,18 @@ doubao
     const { doubaoStatus } = await import("./agents/doubao.ts");
     const s = await doubaoStatus(app.home, app.config);
     for (const a of s.apps) {
-      const state = a.authorized ? "已授权，可用" : a.missing.length ? `缺权限：${a.missing.join("、")}` : "有权限，未授权（omem doubao login）";
+      const state = a.authorized ? "已授权，可用" : a.missing.length ? `缺权限：${a.missing.join("、")}` : "有权限，未授权（omem doubao auth）";
       console.log(`${a.authorized ? "✓" : "·"} ${a.name ?? a.appId}（${a.appId}）${state}${a.error ? `  ${a.error}` : ""}`);
       if (a.optional.length) console.log(`  还没开通的可选权限（选模型、项目、附件、会话列表要用）：${a.optional.join("、")}`);
-      if (a.applyLink) console.log(`  在开发者后台一次申请（开通后发布新版本，再 omem doubao login 重新授权）：${a.applyLink}`);
+      if (a.applyLink) console.log(`  在开发者后台一次申请（开通后发布新版本，再 omem doubao auth 重新授权）：${a.applyLink}`);
     }
     if (s.larkCliApp) console.log(`· lark-cli 的应用（${s.larkCliApp.appId}）：${s.larkCliApp.note}`);
     if (!s.apps.length) console.log("omem 还没有绑定带 App Secret 的飞书应用：omem setup → 渠道 → 飞书机器人");
   });
 doubao
-  .command("login")
-  .description("以本人身份授权豆包（设备码：在飞书里打开链接确认）")
-  .option("--app <appId>", "用哪个应用授权（默认 omem 的机器人）")
+  .command("auth")
+  .description("经飞书机器人应用拿本人的用户令牌，让豆包 OpenAPI 以本人身份跑（设备码：在飞书里打开链接确认）")
+  .option("--app <appId>", "经哪个机器人应用授权（默认 omem 的主机器人；只影响本人自己的令牌）")
   .action(async (o) => {
     const app = open();
     const { authorizeDoubao, checkDoubaoApp, doubaoApps } = await import("./agents/doubao.ts");
@@ -1866,7 +1866,7 @@ agents
       console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
     const missing = all.filter((p) => !p.installed);
     if (o.all) for (const p of missing) {
-      if (p.transport === "doubao") { console.log(`· ${p.id.padEnd(12)} 豆包 OpenAPI：omem doubao login 授权后可用`); continue; }
+      if (p.transport === "doubao") { console.log(`· ${p.id.padEnd(12)} 豆包 OpenAPI：omem doubao auth 授权后可用`); continue; }
       if (p.install && !catalogEntry(p.id)) { console.log(`· ${p.id.padEnd(12)} ${p.command}  安装：${p.install}`); continue; }
       const e = catalogEntry(p.id);
       console.log(`· ${p.id.padEnd(12)} ${p.command} ${p.args.join(" ")}${e ? `  安装：${installHint(e) || "见官网"}` : ""}`);
