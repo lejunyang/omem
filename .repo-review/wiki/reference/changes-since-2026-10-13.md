@@ -12,6 +12,28 @@ updated: 2026-12-05
 - **现在**：本人指定了编码的 AI（`execution.source = user`）时，上一轮的会话在指定范围以外的后端上，只有指定的那个额度还没恢复才沿用；否则这一轮回到指定的 AI、开新会话从工作分支接着做，运行里写一句“回到本人指定的 AI”。指定的又排满时照常换备选。
 - **从哪读起**：`src/agents/runner.ts` 里 `coding.resumeAI` 那段；`test/code-quota-resume.test.ts` 的“goes back to the named AI”。
 
+## 2026-12-05：检查通过率仅计成功结束的完整清单
+
+从 `src/insights/pairing.ts` 的 `check_runs` 与 `check_stats` 读起。检查运行状态随候选进入聚合，completed/passed 只计成功结束且留有五项清单的运行；交齐通过清单后失败、取消或仍在运行都排除，rounds 与用量继续保留。`test/pair-check-insights.test.ts` 覆盖这些状态、成功但缺项及完整成功对照；统计口径与验收已同步。
+
+## 2026-12-05：自定义搭档档位随独立开关保存
+
+从 `src/auth/settings-sections.ts` 的 `settingsPatch` 读起。明确提交 `preset: custom` 时保留自定义档，包括已有预设也是 custom 的情况；分别切换帮查和检查不再切成固定档。旧客户端回传未变固定预设时仍按开关推导。`test/pair-check-settings.test.ts` 覆盖四种初始开关组合和连续单独保存，规则与验收同步到搭档文档。
+
+## 2026-12-05：检查统计和网页接入约定
+
+从 `src/insights/pairing.ts` 读起：原接口增加 `checks`，列检查轮数、完整清单通过率、五项缺口分布、must 占比、改答、实际等待与用量。查询在只读子进程按索引聚合，缺报单列；`src/server/http.ts` 的 `/api/pairing/display` 从统一模块提供名称与命令别名。网页的设置、消息小字、检查运行摘要和数据块字段写在 `docs/v2/pairing.md`。
+
+类型只由事后回扫写进 `reply_tasks` 并关联旧回答，提问入口没有当前类型绑定；本期暂缓自动开，不增加提问前模型调用，不自动改名单。实际模型与飞书手工验收步骤在 `docs/v2/acceptance.md`。
+
+## 2026-12-05：搭档第二期清单检查共用一次补答
+
+从 `src/agents/pair-scout.ts` 的 `startReader` 与 `finishPairAnswer` 读起：检查在答案生成后起，和帮查共享进展、停止、发送回执及一次 `pair-followup`。任一先拦时等待取较长上限，包含补答；先发后补只在 must 或晚到提醒需要时排补答。`roles/pair-checker.md` 用固定五项清单，`pair_verdict` 只给该角色；`pair-checks.ts` 记录各项、依据、严重程度和是否改答，新增本机表保留 90 天。短回答、主动不回、关闭及成员渠道限制均在入口处理。
+
+## 2026-12-05：搭档检查配置、预设和会话命令
+
+先从 `src/core/config.ts` 的 `pairingSchema` 读起，再看 `src/auth/settings-sections.ts` 的部分保存规则和 `src/agents/commands.ts`。新增检查设置、关/省/稳/自定义；旧配置按开关推导，改变预设的请求优先；旧网页回传未变预设并改开关时重新推导。会话可独立开检查、选发法或切预设。宿主展示名称集中到 `src/agents/pair-labels.ts`，飞书小字使用同一入口。
+
 ## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
 
 - **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
