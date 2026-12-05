@@ -1,7 +1,9 @@
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { all, run } from "../src/core/db.ts";
+import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
 import { runBackend, pendingCloudTurn } from "../src/agents/dispatch.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { setDoubaoFetchForTests, saveDoubaoToken } from "../src/agents/doubao.ts";
@@ -54,5 +56,39 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
     expect(sends).toBe(1);
     expect(reads.some(url => url.endsWith(known ? "/messages/A1" : "/events/Q1"))).toBe(true);
     expect(getRun(next, r.id).output.doubaoTurns).toMatchObject({ assistant: { done: true } });
+  } finally { next.db.close(); }
+});
+
+it("keeps only the sessions of pending cloud replies during restart cleanup", async () => {
+  const first = testApp(), home = first.home;
+  const profile = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "cloud" });
+  first.config.lark.appId = "example-app";
+  saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
+  saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+  const r = createRun(first, { kind: "agent", title: "读材料" });
+  const cleanup = await sessionCleanup(first, profile, { cwd: home, runId: r.id }, () => {});
+  for (const id of ["pending", "completed", "unrelated"]) cleanup.created(id);
+  setRunOutput(first, r.id, { doubaoTurns: {
+    assistant: { sessionId: "pending", queryId: "Q1", profileId: "cloud" },
+    checker: { sessionId: "completed", queryId: "Q2", profileId: "cloud", done: true },
+  } });
+  run(first.db, "update runs set status = 'running' where id = ?", r.id);
+  run(first.db, "update session_cleanup set ready = 1, retry_at = ''");
+  first.db.close();
+  const next = testApp(home);
+  next.config.lark.appId = "example-app";
+  const deleted: string[] = [];
+  setDoubaoFetchForTests(async (input, init) => {
+    if (init?.method === "DELETE") deleted.push(String(input).split("/").at(-1)!);
+    return ok({ session: { status: "idle" } });
+  });
+  try {
+    await recoverSessionCleanup(next, () => {});
+    expect(deleted.sort()).toEqual(["completed", "unrelated"]);
+    expect(all<{ session_id: string }>(next.db, "select session_id from session_cleanup")).toEqual([{ session_id: "pending" }]);
+    run(next.db, "update runs set status = 'done' where id = ?", r.id);
+    await recoverSessionCleanup(next, () => {});
+    expect(deleted).toContain("pending");
+    expect(all(next.db, "select session_id from session_cleanup")).toEqual([]);
   } finally { next.db.close(); }
 });

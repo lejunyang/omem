@@ -1542,7 +1542,8 @@ registerHandler("wiki-plan", async (ctx) => {
   const pages = (submitted ?? []) as PageBrief[];
   if (autoWrite && pages.length) {
     // Pages are written with the AI the plan was given, if any; the generation is settled and reported when the last one ends (wiki/verify.ts).
-    const existingWrites = all<{ id: string; slug: string }>(ctx.app.db, "select id, json_extract(input,'$.brief.slug') slug from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id);
+    const existingWrites = all<{ id: string; input: string }>(ctx.app.db, "select id,input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id)
+      .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, instructions: focus, readSpaces, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
     const { startGeneration } = await import("../wiki/verify.ts");
     startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });

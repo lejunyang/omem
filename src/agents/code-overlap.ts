@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
-import { one, run as sql } from "../core/db.ts";
+import { all, one, run as sql } from "../core/db.ts";
 import { git } from "../core/git.ts";
-import { HttpError, now, truncate } from "../core/util.ts";
+import { HttpError, json, now, truncate } from "../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "./code.ts";
 import { addRoundFeedback, takeRoundFeedback, type RoundReview } from "./code-steer.ts";
 import {
@@ -471,7 +471,8 @@ async function runLook(app: App, rootId: string, look: LookState) {
   const ais = workState(app, rootId).lookAI ?? {};
   const names = look.checks.map((c) => lookName(c.name));
   const title = `复看：${look.checks.map((c) => `${checkLabel(infos, c.name)}（${aiText(ais[c.name])}）`).join("、")}`;
-  const saved = one<{ id: string }>(app.db, "select id from runs where parent_id = ? and json_extract(input,'$.secondLookOf') = ? and status in ('queued','running') order by created_at desc limit 1", reviewed.id, reviewed.id);
+  const saved = all<{ id: string; input: string }>(app.db, "select id,input from runs where parent_id = ? and status in ('queued','running') order by created_at desc limit 100", reviewed.id)
+    .find(r => json<{ secondLookOf?: string }>(r.input, {}).secondLookOf === reviewed.id);
   const child = saved ? getRun(app, saved.id) : createRun(app, {
     kind: "agent",
     spaceId: reviewed.spaceId,
