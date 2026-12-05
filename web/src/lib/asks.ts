@@ -1,4 +1,4 @@
-import { get, patch, put, type Memory } from "../api";
+import { get, put, type Memory } from "../api.ts";
 
 /**
  * 问法 on a Wiki page or a memory (docs/v2/asks.md): the ways someone would ask what it answers. The
@@ -42,9 +42,7 @@ type PageData = { meta: { title: string; summary?: string; kind?: string; asks?:
 export type Loaded = { title: string; asks: string[]; limit: number; save: (asks: string[]) => Promise<string[]> };
 
 /**
- * Reads a page or a memory and returns how to save its 问法. A page is saved through the page's own PUT
- * with its title, summary, kind and body as they are and `replaceAsks`; a memory through PATCH with
- * only `asks`.
+ * Reads a page or a memory and saves only its questions through the dedicated metadata endpoint.
  */
 export async function loadAsks(t: AskTarget): Promise<Loaded> {
   if (t.kind === "memory") {
@@ -55,8 +53,8 @@ export async function loadAsks(t: AskTarget): Promise<Loaded> {
   return { title: page.meta.title, asks: page.meta.asks ?? [], limit: ASK_LIMIT.page, save: (asks) => savePageAsks(t, page, asks) };
 }
 
-export async function savePageAsks(t: { space: string; slug: string }, page: PageData, asks: string[]): Promise<string[]> {
-  const saved = await put<{ meta?: { asks?: string[] } }>(pagePath(t), { title: page.meta.title, summary: page.meta.summary, kind: page.meta.kind, body: page.body, asks, replaceAsks: true });
-  return saved?.meta?.asks ?? asks;
+export async function savePageAsks(t: { space: string; slug: string }, _page: PageData, asks: string[]): Promise<string[]> {
+  const saved = await put<{ asks: string[] }>(`/api/wiki/${encodeURIComponent(t.space)}/asks/${t.slug.split("/").map(encodeURIComponent).join("/")}`, { asks });
+  return saved.asks;
 }
-export const saveMemoryAsks = (id: string, asks: string[]) => patch<Memory>(`/api/memories/${encodeURIComponent(id)}`, { asks });
+export const saveMemoryAsks = (id: string, asks: string[]) => put<{ asks: string[] }>(`/api/memories/${encodeURIComponent(id)}/asks`, { asks });
