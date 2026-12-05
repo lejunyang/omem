@@ -13,7 +13,7 @@ import { all, one } from "../core/db.ts";
 import { backendAvailable } from "./availability.ts";
 import { hostToldOwner } from "./code-chain.ts";
 import { listTasks, waitingText } from "./code-tasks.ts";
-import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pressureRank, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
+import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
 import { truncate, localStamp, now } from "../core/util.ts";
@@ -905,12 +905,8 @@ ${WAKE_NOTE}`
   let mode: TurnResult["mode"] = "fresh";
   let curPrep = prep;
   let answer: string | null = null;
-  const usable = (i: number): boolean => {
-    if (queueUnavailableReason(app, queueProfileOf(app, chain[i]))) return false;
-    if (pressureRank(app, chain[i]) === 2 && chain.slice(i + 1).some((p, k) => !skip(p) && pressureRank(app, p) < 2 && usable(i + 1 + k))) return false;
-    return avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
-      : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p));
-  };
+  const usable = (i: number) => !queueUnavailableReason(app, queueProfileOf(app, chain[i])) && (avoidPrimary && chain.slice(i + 1).some(quotaReady) ? quotaReady(chain[i])
+    : !skip(chain[i]) || !chain.slice(i + 1).some((p) => !skip(p)));
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
   if (firstFailure && !hasNext(0)) {
