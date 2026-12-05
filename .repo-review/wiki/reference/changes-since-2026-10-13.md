@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 设备合并插件设置也检查上报地址（2026-12-05）
+
+从另一台设备合并 `_settings` 后，宿主在数据库事务提交后比较已加载插件的本人接收地址。地址改变写审计，已打开的内容级别授权同时关闭并通知本人重新查看；其他级别保留授权。重复拉取不重复通知，成员设置、旧记录、预演及事务回滚不触发撤回。
+
+先读 `src/core/pull.ts` 和 `src/plugins/telemetry-destinations.ts`。`test/plugin-telemetry-pull.test.ts` 用临时库与假插件验证地址变化、持久化撤权和上述边界；规则见 `docs/v2/plugin-telemetry.md`，验收见 `docs/v2/acceptance.md`。
+
 ## 内置运行数据导出 telemetryexport（2026-12-05）
 
 插件默认启用、上报授权默认关闭。获准概况事件写到 `plugin-data/telemetryexport/` 的 UTC 日文件，按大小续序号、每小时最多清一次过期文件；可同时发送 JSONL 或 SDK 转换的 OTLP，带密钥鉴权，远端 10 秒超时，失败交宿主重试，最近一批 id 避免重复写本地。进程内插件新增 `api.dataDir` 路径，加载时不创建目录；发布清单加入 `otlp.js`。先读 `plugins/telemetryexport/plugin.yaml`、`server.ts` 和 `test/telemetryexport.test.ts`，设置与格式见 `docs/v2/plugins.md`。
