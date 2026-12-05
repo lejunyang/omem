@@ -163,6 +163,10 @@ export type DoubaoAppStatus = {
   /** Doubao user scopes the app has been granted in the developer console. */
   granted: string[];
   missing: string[];
+  /** Scopes the app lacks that only some features use (models, projects, attachments, session list). */
+  optional: string[];
+  /** The developer console page that applies for every missing doubao scope (user identity) at once. */
+  applyLink?: string;
   /** Whether this omem holds a user token for it, and whether that token still works. */
   authorized: boolean;
   tokenScope?: string;
@@ -171,7 +175,7 @@ export type DoubaoAppStatus = {
 
 /** Check one app: its granted doubao scopes (tenant token → application info) and the saved user token. */
 export async function checkDoubaoApp(home: string, app: DoubaoApp): Promise<DoubaoAppStatus> {
-  const out: DoubaoAppStatus = { appId: app.appId, name: app.name, granted: [], missing: [...REQUIRED], authorized: false };
+  const out: DoubaoAppStatus = { appId: app.appId, name: app.name, granted: [], missing: [...REQUIRED], optional: [], authorized: false };
   try {
     const t = (await (await fetchImpl(`${FEISHU}/auth/v3/tenant_access_token/internal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app_id: app.appId, app_secret: app.secret }), signal: AbortSignal.timeout(15_000) })).json()) as { tenant_access_token?: string; code?: number; msg?: string };
     if (!t.tenant_access_token) return { ...out, error: `应用凭据不可用（${t.code}：${t.msg ?? ""}）` };
@@ -180,6 +184,11 @@ export async function checkDoubaoApp(home: string, app: DoubaoApp): Promise<Doub
     out.name ??= info.data?.app?.app_name;
     out.granted = scopes.filter((s) => s.scope.startsWith("doubao:") && (!s.token_types || s.token_types.includes("user"))).map((s) => s.scope);
     out.missing = REQUIRED.filter((s) => !out.granted.includes(s));
+    out.optional = DOUBAO_SCOPES.filter((s) => !REQUIRED.includes(s) && !out.granted.includes(s));
+    if (out.missing.length || out.optional.length) {
+      const { larkScopeLink } = await import("../channels/lark-setup.ts");
+      out.applyLink = larkScopeLink(app.appId, [...out.missing, ...out.optional], undefined, "user");
+    }
   } catch (e) {
     out.error = `连不上飞书开放平台：${(e as Error).message}`;
   }
