@@ -6,6 +6,7 @@ import { can, canAccessRun } from "../auth/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
 import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../agents/agent-work.ts";
 import { getLongTask } from "../agents/long-tasks.ts";
+import { longTaskForRun } from "../agents/supervisor-code.ts";
 import { wakeSupervisor } from "../agents/supervisor.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
@@ -21,13 +22,16 @@ type Task = {
   status: "starting" | "pending" | "completed" | "failed" | "timeout"; estimated_usd: number;
   created_at: string; updated_at: string; expires_at: string; next_poll_at: string;
   report_id: string | null; error: string | null; delivered_at: string | null;
+  delivery_cancelled_at: string | null; delivery_error: string | null; next_delivery_at: string;
 };
 type ResearchTarget = WakeTarget & { denyTools?: string[] };
 const taskRow = (app: App, id: string) => one<Task>(app.db, "select * from web_research_tasks where id=?", id);
 const taskView = (t: Task) => ({ id: t.id, provider: t.provider, question: t.question, depth: t.depth, domains: JSON.parse(t.domains),
   space: t.space_id, status: t.status, estimatedUsd: t.estimated_usd, createdAt: t.created_at, updatedAt: t.updated_at,
   expiresAt: t.expires_at, nextPollAt: t.next_poll_at, reportId: t.report_id, reportUrl: t.report_id ? `#/sources/${t.report_id}` : null,
-  error: t.error, runId: t.run_id, threadId: t.thread_id, deliveredAt: t.delivered_at });
+  error: t.error, runId: t.run_id, threadId: t.thread_id, deliveredAt: t.delivered_at,
+  deliveryCancelledAt: t.delivery_cancelled_at, deliveryError: t.delivery_error,
+  nextDeliveryAt: t.delivered_at || t.delivery_cancelled_at ? null : t.next_delivery_at || null });
 
 export function researchStatus(app: App, id: string, userId = OWNER, spaces: string[] | null = null) {
   const task = taskRow(app, id);
@@ -108,7 +112,6 @@ const wakeResult: Wake = (app, target, task, note) => {
       } catch (e) {
         if (!(e instanceof AgentWorkBudgetError)) throw e;
         const receiver = getLongTask(app, e.taskId);
-        if (receiver.status === "ended" || receiver.status === "done") throw e;
         wakeSupervisor(app, receiver.id, `${note}\n\n调研角色没有续轮：${e.message}。请读取已得报告，汇总结论；需要继续调查时向本人申请预算。`, { immediate: true });
       }
     } else createRun(app, { kind: "agent", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id, input });
@@ -173,14 +176,29 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
       if (task.run_id) addRunEvent(app, task.run_id, "web", { operation: "research-complete", taskId: task.id, provider: task.provider, query: task.question, count: report?.count ?? 0, elapsedMs: Date.now() - Date.parse(task.created_at), pollElapsedMs: Date.now() - start, estimatedUsd: 0, status, reportId: file?.id ?? null });
     });
   }
-  const finished = all<Task>(app.db, "select t.* from web_research_tasks t left join runs r on r.id=t.run_id where t.status in ('completed','failed','timeout') and t.delivered_at is null and (t.thread_id is not null and json_extract(t.target,'$.spec') is null or r.id is null or r.status not in ('queued','running')) order by t.updated_at limit 4");
-  for (const task of finished) withinTx(app.db, () => {
-    if (taskRow(app, task.id)?.delivered_at) return;
-    const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
-      : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
-    (options.wake ?? wakeResult)(app, JSON.parse(task.target), task, note);
-    run(app.db, "update web_research_tasks set delivered_at=? where id=?", now(), task.id);
-  });
+  const finished = all<Task>(app.db, "select t.* from web_research_tasks t indexed by web_research_delivery left join runs r on r.id=t.run_id where t.status in ('completed','failed','timeout') and t.delivered_at is null and t.delivery_cancelled_at is null and t.next_delivery_at<=? and (t.thread_id is not null and json_extract(t.target,'$.spec') is null or r.id is null or r.status not in ('queued','running')) order by t.next_delivery_at,t.updated_at limit 4", now());
+  for (const task of finished) {
+    if (options.stopped?.()) return;
+    try {
+      withinTx(app.db, () => {
+        const current = taskRow(app, task.id)!;
+        if (current.delivered_at || current.delivery_cancelled_at) return;
+        const receiver = longTaskForRun(app, task.run_id);
+        if (receiver?.status === "ended" || receiver?.status === "done") {
+          run(app.db, "update web_research_tasks set delivery_cancelled_at=?,delivery_error=? where id=?",
+            now(), `接收长任务 ${receiver.id} 已${receiver.status === "ended" ? "结束" : "完成"}，结果交回已作废，报告保留`, task.id);
+          return;
+        }
+        const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
+          : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
+        (options.wake ?? wakeResult)(app, JSON.parse(task.target), task, note);
+        run(app.db, "update web_research_tasks set delivered_at=?,delivery_error=null where id=?", now(), task.id);
+      });
+    } catch (e) {
+      run(app.db, "update web_research_tasks set delivery_error=?,next_delivery_at=? where id=?",
+        (e instanceof Error ? e.message : String(e)).slice(0, 1000), new Date(Date.now() + 60_000).toISOString(), task.id);
+    }
+  }
 }
 
 export function startResearchPolling(app: App) {

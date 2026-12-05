@@ -98,6 +98,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 - **预算**：`research.perTaskUsd` 默认 $1，`monthlyUsd` 默认 $10，按估算花费预留。超预算时不发请求，提示 Agent 用 ask_user 问本人。失败预留保留，提供方控制台的其他调用不计入。
 - **恢复**：web_research_tasks 是本机表，按状态/下次轮询时间建索引，每批最多 4 条。正常后台服务每 5 秒调度，任务默认每 15 秒轮询，超时默认 30 分钟；间隔和总时长可配。
 - **报告**：复用工作文件，路径 `work/research/<id>.md`，报告正文最多 300,000 字符，来源最多 100 条。报告按固定路径更新，完成状态登记后交回发起会话或续发起运行；交回与 delivered_at 在同一事务里。
+- **交回生命周期**：交回入口先检查接收长任务。已结束或完成时登记 delivery_cancelled_at 和 delivery_error，保留报告并退出待交回队列。其他交回异常逐条回滚，持久记录错误和 60 秒后的 next_delivery_at；到期才重试，每批最多 4 条，按下次交回时间与完成时间排序。
 - **中断**：拿到外部编号的继续轮询。发起时中断、尚无外部编号的标失败，先核对控制台再重试，避免重复付费。网络和 429 错误继续轮询已有任务；超时停止本机轮询，外部任务可能仍在提供方运行。
 - **查询接口**：`GET /api/web/research?before=<ISO>&limit=50` 和 `GET /api/web/research/:id`，返回状态、空间、时间、估算、报告原件 id/链接、错误、发起运行/会话、交回时间。成员只读自己的任务与当前可访问空间。
 
@@ -131,6 +132,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 - 交回：独立 Agent 发起异步调研时，报告续给同一角色，保留工具与空间范围；普通问答发起时交回原会话。`/调研` 的最终跟进报告在完成事务中登记交回，通过既有 `returnChildReport` 交给发起会话的助理，整理后发出，重复交报告不会重复唤醒。
 - 等待：外部任务还未交回时计入长任务的在做项，跟进不能提前标完成。服务报告续轮走现有 `queueAgentRound`，工作板轮数与预算都记录这次续轮。
 - SQL 清点：外部任务列表使用动态空间过滤与 JSON 展开，结果交回检查会话目标；用量预留和错误记录使用 upsert，待交回任务使用部分索引。T1、T2 新增的这些写法已补入 SQL 基线，驱动直接调用仍为 0；T3 另加按发起运行和交回时间的索引，供长任务检查待交回任务。
+- **交回查询索引**：追加迁移将交回索引改为 next_delivery_at / updated_at，排除已交回与已作废记录。候选查询指定这个索引，避免按报告状态读取历史记录后再排序；新增的部分索引与 indexed by 已登记 SQL 基线。
 - `research` 技能已优先使用 `web_search` / `web_read`，档案上挂的 MCP 作为补充。
 
 ## 网页接入清单
@@ -169,9 +171,11 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 | `GET /api/web/research/:id` | 本机调研编号 | 单个 task；失去权限时 404 |
 | `GET /api/runs/:id` | 可选 `after` 事件序号 | 现有运行详情和 events；选择 `type: web` 展示外部调用 |
 
-每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
+每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`、`deliveryCancelledAt/deliveryError/nextDeliveryAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
 
-`deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；长任务轮数或时长耗尽时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或申请预算。暂停时事件保留在任务状态里，结束或已完成的长任务不作为接收者。
+`deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；长任务轮数或时长耗尽时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或申请预算。暂停时事件保留在任务状态里。
+
+任务列表需要区分报告状态与交回结果：`deliveryCancelledAt` 非空时显示“交回已作废”，原因取 `deliveryError`，报告仍可打开。交回异常时显示错误和 `nextDeliveryAt` 的重试时间；首次交回、交回成功或作废后，重试时间为 null。作废记录的 `deliveredAt` 保持 null，不再计入长任务的在做项。
 
 `web` 事件的数据含 `operation`（search/read/research/research-complete）、`provider/query/count/elapsedMs/estimatedUsd`。搜索可能带 `switched`；异步请求带 `taskId`，完成事件另含 `status/reportId/pollElapsedMs`。完成事件估算金额为 0，避免与发起预留重复相加。
 
