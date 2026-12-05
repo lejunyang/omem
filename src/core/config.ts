@@ -1,7 +1,7 @@
 import { telemetryGrant } from "../plugins/telemetry-schema.ts";
 import { markSecretsChanged } from "./secret-revision.ts";
 import { jsonPathPattern } from "./json-path.ts";
-import { emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
+import { classSchema, emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -198,9 +198,12 @@ export const agentProfileSchema = z.object({
   sessionHistory: z.object({ format: z.literal("codex-rollout"), root: z.string().min(1), env: z.string().optional() }).optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
+  allowClasses: z.array(classSchema).optional(),
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),
+  /** Cloud turn total limit, including reconnects and polling; default two hours. */
+  runTimeoutMs: z.number().int().positive().optional(),
   /**
    * The account behind it: profiles with the same source (an ACP agent and its CLI fallback) share
    * one quota, so they share capacity and are never offered as two separate choices.
@@ -752,6 +755,7 @@ export const configSchema = z.object({
   agents: z
     .object({
       default: z.string().optional(),
+      doubao: z.object({ project: z.string().max(60).default("omem") }).default({ project: "omem" }),
       cloudTools: cloudToolsSchema.default(() => cloudToolsSchema.parse({})),
       groups: groupsSchema.default(emptyGroups),
       policy: policySchema.default(() => policySchema.parse({})),
@@ -946,7 +950,7 @@ export const configSchema = z.object({
         at: z.string().optional(),
       })).default({}),
     })
-    .default(() => ({ roleGroups: {}, disabled: {}, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, members: { order: [], login: "meanwhile" as const }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ roleGroups: {}, disabled: {}, doubao: { project: "omem" }, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, members: { order: [], login: "meanwhile" as const }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.
@@ -1099,6 +1103,16 @@ export const configSchema = z.object({
       }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 })),
     }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
   }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
+  /**
+   * Citation anchors (sources/cite-anchors.ts, docs/v2/cite-anchors.md). `codeSnapshot`: how records
+   * (design versions, review findings, chat findings) keep the code they cite. "text" stores the
+   * passage (first 8 KB); "git" stores the commit it was read from (`git:<commit>:<path>`) and pins it
+   * with `refs/omem/cited/<commit>`, falling back to text when the file at that commit is not exactly
+   * the text cited (a delegation's worktree, uncommitted changes). Other sources always keep text.
+   */
+  citations: z.object({
+    codeSnapshot: z.enum(["text", "git"]).default("text"),
+  }).default(() => ({ codeSnapshot: "text" as const })),
   notes: z.object({
     /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
     review: z.object({
@@ -1138,8 +1152,14 @@ export const configSchema = z.object({
           /** The hourly firing waits for this many in a space, or `maxWaitHours` since its last review (or its oldest waiting one). */
           minBatch: z.number().int().min(1).max(100).default(10),
           maxWaitHours: z.number().min(1).max(168).default(24),
+          /**
+           * Memories sent back to review because a passage they cite in code or a document changed
+           * (or its source went; sources/cite-anchors.ts citedForReview): at most this many in 24 hours,
+           * reviewed with the new ones. 0 turns it off.
+           */
+          citedPerDay: z.number().int().min(0).max(500).default(20),
         })
-        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }),
+        .default({ enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }),
       /**
        * Shadow runs: each ingest also runs with these backends/models; their writes are
        * recorded, not applied, and graded by the same checks and reviewer for comparison.
@@ -1157,7 +1177,7 @@ export const configSchema = z.object({
         })
         .default({ enabled: true, threshold: 0.6, limit: 5 }),
     })
-    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
+    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
   embeddings: z
     .object({
       provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),

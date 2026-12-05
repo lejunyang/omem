@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { countParts, ORIGIN_LABELS, STATUS_CLS, statusText, type DesignSummary } from "../lib/designs";
 import { relTime, state } from "../store";
+import type { CiteCounts } from "../lib/cite-marks";
+import CiteMark from "./CiteMark.vue";
 
 /** One design in a list (an item's designs, the list page): title, origin, status, counts, when. */
 /** `active`: the one open beside the list (编码 → 方案). */
-const props = defineProps<{ design: DesignSummary; item?: { id: string; title: string } | null; showSpace?: boolean; active?: boolean }>();
+const props = defineProps<{ design: DesignSummary; item?: { id: string; title: string } | null; showSpace?: boolean; active?: boolean; /** Its latest version's citations whose originals changed (lib/cite-marks.ts). */ cites?: CiteCounts | null }>();
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 const parts = () => countParts(props.design.counts);
 </script>
@@ -15,6 +17,7 @@ const parts = () => countParts(props.design.counts);
     <span class="row wrap small meta">
       <span class="badge">{{ ORIGIN_LABELS[design.origin] }}<template v-if="design.author"> · {{ design.author }}</template></span>
       <span class="badge" :class="STATUS_CLS[design.status]">{{ statusText(design) }}</span>
+      <CiteMark :counts="cites" still />
       <template v-if="design.revision">
         <span>{{ parts().head }}</span>
         <span v-for="l in parts().levels" :key="l.level" class="badge" :class="l.cls">{{ l.label }} {{ l.n }}</span>

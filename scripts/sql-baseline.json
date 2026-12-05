@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 625,
+      "count": 628,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -293,6 +293,7 @@
         "src/sources/attention.ts": 6,
         "src/sources/catalog.ts": 2,
         "src/sources/chat-brief.ts": 2,
+        "src/sources/cite-anchors.ts": 1,
         "src/sources/code-index.ts": 1,
         "src/sources/duplicates.ts": 4,
         "src/sources/findings.ts": 1,
@@ -310,7 +311,7 @@
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 5,
         "src/wiki/questions.ts": 5,
-        "src/wiki/store.ts": 2,
+        "src/wiki/store.ts": 4,
         "src/wiki/upkeep.ts": 1,
         "src/wiki/verify.ts": 1
       }
@@ -936,8 +937,10 @@
       "files": {}
     },
     "jsonb_set": {
-      "count": 0,
-      "files": {}
+      "count": 1,
+      "files": {
+        "src/core/sql-dialect/index.ts": 1
+      }
     },
     "jsonb_patch": {
       "count": 0,
@@ -1015,10 +1018,10 @@
     "group_concat": {
       "count": 5,
       "files": {
-        "src/agents/jobs.ts": 1,
         "src/agents/run-scope.ts": 1,
         "src/channels/lark-code-progress.ts": 1,
         "src/core/db.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/situations/teaching.ts": 1
       }
     },
@@ -1039,15 +1042,17 @@
       "files": {}
     },
     "ifnull": {
-      "count": 0,
-      "files": {}
+      "count": 1,
+      "files": {
+        "src/core/sql-dialect/index.ts": 1
+      }
     },
     "iif": {
       "count": 0,
       "files": {}
     },
     "instr": {
-      "count": 45,
+      "count": 46,
       "files": {
         "src/agents/behavior-changes.ts": 1,
         "src/agents/own-run.ts": 1,
@@ -1068,6 +1073,7 @@
         "src/core/notify-outcome.ts": 1,
         "src/core/peer-exec.ts": 1,
         "src/core/space-candidates.ts": 2,
+        "src/core/sql-dialect/index.ts": 1,
         "src/data/http.ts": 1,
         "src/flows/follow-evidence.ts": 1,
         "src/items/chat-follow-state.ts": 1,
@@ -1099,7 +1105,7 @@
       "files": {}
     },
     "insert or ignore": {
-      "count": 56,
+      "count": 57,
       "files": {
         "src/agents/attachments.ts": 1,
         "src/agents/inbox.ts": 1,
@@ -1119,6 +1125,7 @@
         "src/core/handling.ts": 1,
         "src/core/pull.ts": 1,
         "src/core/scheduler.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/flows/definitions.ts": 1,
         "src/flows/object-actions.ts": 1,
         "src/flows/plugin-objects.ts": 1,
@@ -1143,7 +1150,7 @@
       }
     },
     "insert or replace": {
-      "count": 32,
+      "count": 33,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1155,6 +1162,7 @@
         "src/core/file-refs.ts": 1,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/core/storage.ts": 1,
         "src/flows/commits.ts": 1,
         "src/flows/definitions.ts": 2,
@@ -1172,7 +1180,7 @@
       }
     },
     "on conflict": {
-      "count": 228,
+      "count": 235,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1249,6 +1257,8 @@
         "src/core/scheduler.ts": 1,
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 2,
+        "src/core/sql-dialect/index.ts": 6,
+        "src/core/sql-dialect/lexer.ts": 1,
         "src/core/users.ts": 3,
         "src/data/metrics.ts": 3,
         "src/data/omem-usage.ts": 2,
@@ -1320,12 +1330,13 @@
       }
     },
     "returning": {
-      "count": 8,
+      "count": 9,
       "files": {
         "src/agents/asks.ts": 1,
         "src/agents/long-tasks.ts": 1,
         "src/agents/review-fix.ts": 1,
         "src/browser/watch-results.ts": 1,
+        "src/core/sql-dialect/lexer.ts": 1,
         "src/data/http.ts": 1,
         "src/items/providers.ts": 1,
         "src/mocks/store.ts": 1,
@@ -1333,7 +1344,7 @@
       }
     },
     "rowid": {
-      "count": 127,
+      "count": 128,
       "files": {
         "src/agents/code-auto-follow.ts": 2,
         "src/agents/code-chain.ts": 1,
@@ -1362,6 +1373,7 @@
         "src/core/pull-data.ts": 6,
         "src/core/pull-snapshot.ts": 1,
         "src/core/pull.ts": 2,
+        "src/core/sql-dialect/lexer.ts": 1,
         "src/designs/store.ts": 3,
         "src/evals/turns.ts": 1,
         "src/flows/follow.ts": 1,
@@ -1397,7 +1409,7 @@
       }
     },
     "glob": {
-      "count": 26,
+      "count": 28,
       "files": {
         "src/agents/accounts.ts": 1,
         "src/agents/board-lark-read.ts": 2,
@@ -1412,6 +1424,8 @@
         "src/core/db.ts": 3,
         "src/core/file-refs.ts": 1,
         "src/core/pull-data.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
+        "src/core/sql-dialect/lexer.ts": 1,
         "src/flows/follow-places.ts": 1,
         "src/flows/follow.ts": 1,
         "src/items/assigned-sweep.ts": 2,
@@ -1451,9 +1465,10 @@
       }
     },
     "without rowid": {
-      "count": 1,
+      "count": 2,
       "files": {
-        "src/core/file-refs.ts": 1
+        "src/core/file-refs.ts": 1,
+        "src/core/sql-dialect/lexer.ts": 1
       }
     },
     "create trigger": {
@@ -1479,16 +1494,17 @@
       }
     },
     "vacuum": {
-      "count": 4,
+      "count": 5,
       "files": {
         "src/cli-main.ts": 1,
         "src/core/pull-data.ts": 1,
         "src/core/pull-snapshot.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/core/sqlite-file.ts": 1
       }
     },
     "indexed by": {
-      "count": 63,
+      "count": 65,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1501,6 +1517,8 @@
         "src/agents/reply-outcomes.ts": 4,
         "src/agents/supervisor.ts": 4,
         "src/core/notify-outcome.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
+        "src/core/sql-dialect/lexer.ts": 1,
         "src/evals/pairing.ts": 1,
         "src/insights/insights.ts": 2,
         "src/insights/pairing.ts": 1,
@@ -1517,9 +1535,10 @@
       }
     },
     "collate nocase": {
-      "count": 3,
+      "count": 4,
       "files": {
         "src/core/db.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/search/browser-context-query.ts": 2
       }
     },
@@ -1533,7 +1552,7 @@
       }
     },
     "other-sqlite": {
-      "count": 100,
+      "count": 101,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1556,6 +1575,7 @@
         "src/core/pull-snapshot.ts": 7,
         "src/core/pull.ts": 2,
         "src/core/spaces.ts": 1,
+        "src/core/sql-dialect/index.ts": 1,
         "src/core/storage-scan.ts": 4,
         "src/core/storage.ts": 1,
         "src/flows/commits.ts": 1,

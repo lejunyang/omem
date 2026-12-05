@@ -14,7 +14,7 @@ export const settingSections = {
   language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai",
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
-  wiki: "knowledge", replies: "assistant", notes: "knowledge", memory: "knowledge", embeddings: "knowledge",
+  wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",
   web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
   lark: "channels", telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",

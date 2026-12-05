@@ -7,13 +7,14 @@ import { openCitation, state, type CitationTarget } from "../store";
  * (a case page is one), `[文字](src:<id>#L1-L9)` and bare `src:` / `mem:` / `msg:` refs. All open in the
  * citation drawer on this page, the way a Wiki page's citations do.
  */
-const props = defineProps<{ text: string; space?: string }>();
+/** `holder`: the material this is (mem:<id>), passed with its `src:` citations so the drawer can follow them. */
+const props = defineProps<{ text: string; space?: string; holder?: string }>();
 
 type Part = { text: string; target?: CitationTarget };
 const RE = /\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\((src:[^)\s]+)\)|\b(src|mem|msg):([\w.-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g;
 
 function src(id: string, from?: string, to?: string): CitationTarget {
-  return { kind: "source", id, from: from ? +from : undefined, to: to ? +to : from ? +from : undefined };
+  return { kind: "source", id, from: from ? +from : undefined, to: to ? +to : from ? +from : undefined, holder: props.holder };
 }
 const parts = computed<Part[]>(() => {
   const out: Part[] = [];

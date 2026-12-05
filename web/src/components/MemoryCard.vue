@@ -5,6 +5,8 @@ import AsksEditor from "./AsksEditor.vue";
 import Icon from "./Icon.vue";
 import { ASK_LIMIT, saveMemoryAsks } from "../lib/asks";
 import MemoryText from "./MemoryText.vue";
+import CiteMark from "./CiteMark.vue";
+import type { CiteCounts } from "../lib/cite-marks";
 import { fmtTime, memoryKindLabel, statusLabel } from "../store";
 
 defineProps<{
@@ -13,6 +15,8 @@ defineProps<{
   compact?: boolean;
   /** Show the “move to folder” action (the memory page). */
   movable?: boolean;
+  /** Its citations that moved, changed or are gone (lib/cite-marks.ts): a mark when an original changed. */
+  cites?: CiteCounts | null;
 }>();
 const emit = defineEmits<{
   (e: "retract", m: Memory): void;
@@ -43,6 +47,7 @@ function verdictClass(v?: string | null) {
       <span v-else-if="m.reviewVerdict && m.createdBy === 'agent'" class="badge" :class="verdictClass(m.reviewVerdict)" :title="m.reviewNote ?? ''">{{ reviewLabel[m.reviewVerdict] ?? m.reviewVerdict }}</span>
       <span v-if="m.agent" class="badge accent" title="只给这个 Agent 档案使用的做法或偏好">{{ m.agent }} 专用</span>
       <span v-if="m.supersedes" class="badge">有更早版本</span>
+      <CiteMark :counts="cites" @open="emit('sources', m)" />
       <span v-for="t in m.tags ?? []" :key="t" class="tag" role="button" tabindex="0" @click="emit('tag', t)" @keydown.enter="emit('tag', t)">#{{ t }}</span>
       <span class="muted">{{ fmtTime(m.validFrom, false) }}{{ m.validTo ? ` → ${fmtTime(m.validTo, false)}` : " 起" }}</span>
       <span v-if="!compact && m.spaceId !== 'personal'" class="muted">· {{ m.spaceId }}</span>
@@ -60,7 +65,7 @@ function verdictClass(v?: string | null) {
     </div>
     <div v-if="$slots.editor" class="edit-slot"><slot name="editor" :m="m" /></div>
     <p v-else class="content">
-      <strong v-if="m.subject" class="subject-line">{{ m.subject }}：</strong><MemoryText :text="m.content" :space="m.spaceId" />
+      <strong v-if="m.subject" class="subject-line">{{ m.subject }}：</strong><MemoryText :text="m.content" :space="m.spaceId" :holder="`mem:${m.id}`" />
     </p>
     <AsksEditor ref="asksEditor" class="mem-asks" :asks="m.asks ?? []" :title="m.subject" :limit="ASK_LIMIT.memory" :editable="m.status === 'active'" :save="saveAsks(m)" label="问法" hide-empty />
     <p v-if="m.reviewNote && m.reviewVerdict && m.reviewVerdict !== 'keep'" class="note small muted">复核：{{ m.reviewNote }}</p>

@@ -26,7 +26,7 @@ export function setMemberAi(app: App, userId: string, patch: unknown): MemberAi 
   const next = { ...memberAi(app, userId), ...result.data };
   if (next.profile && result.data.profile !== undefined) {
     const profile = allProfiles(app.config).find(p => p.id === next.profile);
-    if (!profile || !backendAvailable(profile, app.home)) throw new HttpError(400, "所选后端不可用：" + next.profile);
+    if (!profile || !backendAvailable(profile, app.home, app, userId)) throw new HttpError(400, "所选后端不可用：" + next.profile);
   }
   if (next.profile || next.model || next.effort) {
     const effective = resolveRunProfile(app, { actor: { role: "assistant" }, profileId: next.profile, model: next.model, effort: next.effort });

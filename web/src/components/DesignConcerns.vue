@@ -7,7 +7,8 @@ import { LEVEL_CLS, LEVEL_LABELS, STATE_LABELS, type Concern, type ConcernState 
  * A design's concerns (on one decision or on the whole design): level, text, where, grounds and state.
  * `editable`: the current version, where each can be marked resolved / not taken / reopened.
  */
-defineProps<{ concerns: Concern[]; editable: boolean; space: string; runId?: string }>();
+/** `holder`: the design version these concerns are in (design:<id>@<版本>), passed with their citations. */
+defineProps<{ concerns: Concern[]; editable: boolean; space: string; runId?: string; holder?: string }>();
 const emit = defineEmits<{ mark: [concern: Concern, state: ConcernState] }>();
 const byText = (by?: string) => (!by ? "" : by === "owner" ? "你" : by);
 </script>
@@ -28,10 +29,10 @@ const byText = (by?: string) => (!by ? "" : by === "owner" ? "你" : by);
           <button v-else class="lnk small" @click="emit('mark', c, 'open')">重新打开</button>
         </template>
       </div>
-      <Markdown class="small" :source="c.text" :space="space" :run-id="runId" />
+      <Markdown class="small" :source="c.text" :space="space" :run-id="runId" :holder="holder" />
       <div v-if="c.where?.length || c.refs?.length" class="small muted where">
-        <template v-if="c.where?.length">位置：<template v-for="(w, i) in c.where" :key="w"><a v-if="refAction(w, runId)" href="#" class="mono" @click.prevent="refAction(w, runId)!()">{{ w }}</a><span v-else class="mono">{{ w }}</span>{{ i < c.where.length - 1 ? "、" : "" }}</template></template>
-        <template v-if="c.refs?.length"><span v-if="c.where?.length"> · </span>依据：<template v-for="(r, i) in c.refs" :key="r"><a v-if="refAction(r, runId)" href="#" class="mono" @click.prevent="refAction(r, runId)!()">{{ r }}</a><span v-else class="mono">{{ r }}</span>{{ i < c.refs.length - 1 ? "、" : "" }}</template></template>
+        <template v-if="c.where?.length">位置：<template v-for="(w, i) in c.where" :key="w"><a v-if="refAction(w, runId, holder)" href="#" class="mono" @click.prevent="refAction(w, runId, holder)!()">{{ w }}</a><span v-else class="mono">{{ w }}</span>{{ i < c.where.length - 1 ? "、" : "" }}</template></template>
+        <template v-if="c.refs?.length"><span v-if="c.where?.length"> · </span>依据：<template v-for="(r, i) in c.refs" :key="r"><a v-if="refAction(r, runId, holder)" href="#" class="mono" @click.prevent="refAction(r, runId, holder)!()">{{ r }}</a><span v-else class="mono">{{ r }}</span>{{ i < c.refs.length - 1 ? "、" : "" }}</template></template>
       </div>
       <p v-if="c.note" class="small muted note">说明：{{ c.note }}</p>
     </div>
