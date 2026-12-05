@@ -20,10 +20,25 @@ import { all } from "../src/core/db.ts";
 function manualClock() {
   let at = Date.now(); const jobs = new Set<{ at: number; fn: () => void }>();
   const clock: WatchClock = { now: () => at, timer(fn, ms) { const job = { at: at + ms, fn }; jobs.add(job); return () => jobs.delete(job); } };
-  return { clock, count: () => jobs.size, advance(ms: number) {
-    at += ms; for (const job of [...jobs]) if (job.at <= at) { jobs.delete(job); job.fn(); }
+  return { clock, count: () => jobs.size, delays: () => [...jobs].map(job => job.at - at), advance(ms: number) {
+    const target = at + ms;
+    let callbacksAtSameTime = 0;
+    while (jobs.size) {
+      const job = [...jobs].sort((a, b) => a.at - b.at)[0];
+      if (job.at > target) break;
+      callbacksAtSameTime = job.at === at ? callbacksAtSameTime + 1 : 1;
+      if (callbacksAtSameTime > 100) throw new Error("定时回调在同一时间反复重排");
+      at = job.at; jobs.delete(job); job.fn();
+    }
+    at = target;
   } };
 }
+it("manual clock detects callbacks rescheduled at the same time", () => {
+  const time = manualClock();
+  const spin = () => time.clock.timer(spin, 0);
+  spin();
+  expect(() => time.advance(0)).toThrow("定时回调在同一时间反复重排");
+});
 it("watch disabled does not query, create timers or runs", () => {
   const app = testApp(), t = createThread(app, { spaceId: "personal", channel: "web" });
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const count = vi.getTimerCount();
@@ -89,6 +104,22 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     const r = await begin("calls");
     for (let i = 0; i < 40; i++) { addRunEvent(app, r.runId, "tool-call", { name: `read_${i}`, phase: "start" }); addRunEvent(app, r.runId, "tool-call", { name: `read_${i}`, phase: "end", ok: true }); }
     await finishLook("calls", r.runId, 1); expect(children(r.runId)).toHaveLength(1); expect(pairLooks(app, r.runId)[0].tool_calls).toBe(40);
+  });
+  it("worker tool and plan events keep the next look in the future after the first look", async () => {
+    const r = await begin("interval"); time.advance(300_000); await finishLook("interval", r.runId, 1);
+    await vi.waitFor(() => expect(time.delays()).toEqual([300_000]));
+    time.advance(60_000);
+    noteLiveToolInput(app, r.runId, "search", { query: "退款生效时间" });
+    addRunEvent(app, r.runId, "tool-call", { name: "search", phase: "start" });
+    expect(time.delays()).toEqual([240_000]);
+    addRunEvent(app, r.runId, "tool-call", { name: "search", phase: "end", ok: true });
+    addRunEvent(app, r.runId, "plan", { entries: [{ content: "核对退款生效时间", status: "in_progress" }] });
+    expect(time.delays()).toEqual([240_000]);
+    time.advance(239_999);
+    expect(children(r.runId)).toHaveLength(1); expect(time.delays()).toEqual([1]);
+    time.advance(1); await finishLook("interval", r.runId, 2);
+    expect(pairLooks(app, r.runId)[1]).toMatchObject({ elapsed_ms: 600_000, tool_calls: 1 });
+    await vi.waitFor(() => expect(time.delays()).toEqual([300_000]));
   });
   it("signals advance the first look to two minutes, never earlier", async () => {
     const r = await begin("early");
