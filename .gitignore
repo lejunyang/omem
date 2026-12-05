@@ -24,6 +24,7 @@ docs/archive/2026-10-01-baseline/implementation/screenshots/*.png
 .repo-review/model-outputs/
 .repo-review/embeddings/
 .review-tmp/
+.merge-review/
 
 .DS_Store
 # Local npm release artifacts

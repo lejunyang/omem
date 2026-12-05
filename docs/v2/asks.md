@@ -25,9 +25,19 @@
 | `submit_plan` | `pages[].asks` 交给写作者读原文后核对 |
 | `add_asks` | `target: page:<space>/<slug>` 或 `mem:<id>`，以及 `asks`、可选 `reason`；追加检索元数据，保留正文、记忆版本、复核状态和正文向量 |
 | `PUT /api/wiki/:space/page/*` | 现有标题和正文参数外接受 `asks`、`replaceAsks`；读取页面的 `meta.asks` 返回当前值 |
+| `PUT /api/wiki/:space/asks/*` | `*` 为完整页面 slug（可带目录）；`{ asks: string[] }` 整组替换，可清空，返回 `{ asks: string[] }` |
 | `POST /api/memories` | 接受 `asks`，返回记忆的 `asks` |
 | `POST /api/memories/:id/supersede` | 接受 `asks`，省略继承、数组替换 |
 | `PATCH /api/memories/:id` | 接受 `asks` 以替换；沿用本人编辑记忆的复核和正文向量更新行为 |
+| `PUT /api/memories/:id/asks` | `{ asks: string[] }` 整组替换，可清空，返回 `{ asks: string[] }`；只更新问法元数据与索引 |
+
+两个专用 PUT 接口沿用问法的长度、条数、去重和标题排除规则，返回修剪后的数组。缺少 `asks`、传入非数组或数组里有非字符串时返回 400。写权限与对应页面或记忆相同；可读但不可写时返回 403，看不到目标时返回 404。每次成功保存留一条审计，记录调用者、对象和保存前后的条数。
+
+页面专用保存写回 frontmatter，更新 `pages.asks` 和全文索引。库里的 hash 与保存前文件一致时，才更新为保存后的 hash。`meta.updated`、`pages.updated_at`、引用复核状态和原有核对记录保留。Git 留下“改问法”的提交；相同数组不重复写文件或提交。文件修改时间会随写回变化。
+
+文件已被手工修改、还没同步时，保存问法保留库里的旧 hash。下一次 `syncWiki` 会按文件重建标题、摘要、正文、链接、别名和引用索引。专用接口和 `add_asks` 使用同一个保存入口。
+
+这条路径跳过整页保存的类型检查、`page_writes` 本人编辑记录、页面日期更新，以及链接、别名和引用状态的重建。整页 PUT 本身没有另排后台运行；夜间抽检依赖的本人纠正信号也不会因改问法产生。记忆专用保存保留作者、复核结论、正文向量和版本链，仅随问法更新 `updated_at` 供数据同步使用。问法向量行仍由现有数据库触发器增删。
 
 `add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、两个 scout、dreamer 和 memory-reviewer 都可补问法。memory-reviewer 先用 `review_memories` 集中交结论，再为保留、改写或拆出的真实记忆补问法；改写或拆分使用返回的新 id，未入库的 `sw` 提案不补。
 
@@ -35,15 +45,17 @@
 
 | 位置 | 做法 |
 | --- | --- |
-| Wiki 页面标题下 | “怎么会被问到”列出 `meta.asks`；有写 Wiki 权限的人可增删改，经 `PUT /api/wiki/:space/page/*` 原样带回标题、摘要、类型和正文，加 `asks` 与 `replaceAsks: true` 整份替换；没有问法时只给写作者一行“加一条” |
-| 记忆行（`MemoryCard`） | 有问法时列在正文下；“问法”按钮打开同一个编辑器，经 `PATCH /api/memories/:id` 只传 `asks` |
+| Wiki 页面标题下 | “怎么会被问到”列出 `meta.asks`；有写 Wiki 权限的人可增删改，经 `PUT /api/wiki/:space/asks/*` 只传 `asks` 整组替换；没有问法时只给写作者一行“加一条” |
+| 记忆行（`MemoryCard`） | 有问法时列在正文下；“问法”按钮打开同一个编辑器，经 `PUT /api/memories/:id/asks` 只传 `asks` |
 | 搜索面板 | 命中带 `matchedAsk` 时多一行“按问法命中：…”，打开仍是原对象 |
 | 数据页“知识用上了没有” | 从没被搜到的页面和记忆可点“补问法”，在右侧抽屉里用同一个编辑器 |
-| 设置 → 检索与记忆 | “给旧知识补写问法”卡片读写 `asks-backfill` 定时任务的开关和 `config.batchesPerDay`（`PUT /api/schedules/asks-backfill`），只给本人 |
+| 设置 → 检索与记忆 | “给旧知识补写问法”卡片从 `GET /api/schedules` 读取开关、每日批数和 `pending`，显示“还有 N 个页面、M 条记忆没有问法”；没有调度行也显示关闭、每天最多 5 批，保存时通过 `PUT /api/schedules/asks-backfill` 建行 |
 
 编辑器在提交前按服务端同样的规则提示：4–80 字、不能重复、不能和标题相同、页面最多 8 条、记忆最多 5 条，不让服务端悄悄丢掉。实现在 `web/src/lib/asks.ts` 与 `web/src/components/AsksEditor.vue`。
 
-两处接口的副作用：页面问法经整页 PUT 保存，会记一次本人写页面（`page_writes`、页面 `updated` 和 Git 提交）；记忆问法经 PATCH 保存，沿用本人编辑记忆的行为（`created_by` 变为 user、复核记为保留、正文向量重算）。没有只改问法的 HTTP 接口。
+`savePageAsks` 和 `saveMemoryAsks` 统一走专用接口，Wiki、记忆行及数据页抽屉沿用原调用方式。服务端响应没有 `pending` 时，卡片省略数量一行。
+
+`GET /api/schedules` 顶层的 `pending: { pages, memories }` 统计调用者可见空间里没有问法的页面，以及 active 且在当前有效期内的记忆。两个聚合查询分别使用 `pages_without_asks` 和 `memories_without_asks` 部分索引。数量包含所有记忆类型、工作区空间及已尝试两次的对象；补写任务仍按下节的候选规则选取，数量表示缺问法总数。
 
 ## 旧知识补写
 
@@ -62,6 +74,6 @@
 
 ## 验证
 
-存储、向量、工具权限、补写和 HTTP 编辑接口分别由 `test/asks-store.test.ts`、`asks-search.test.ts`、`asks-tools.test.ts`、`asks-backfill.test.ts`、`asks-http.test.ts` 覆盖。提示词预算使用原角色预算，新角色单独登记基线。
+存储、向量、工具权限、补写和 HTTP 编辑接口分别由 `test/asks-store.test.ts`、`asks-search.test.ts`、`asks-tools.test.ts`、`asks-backfill.test.ts`、`asks-http.test.ts` 覆盖。补写状态与计数见 `test/asks-settings-http.test.ts`，网页请求和卡片渲染见 `test/web-asks.test.ts`（Node 中的 Vue SSR）。提示词预算使用原角色预算，新角色单独登记基线。
 
 公开集与合成集的口径、前后指标和复现命令见 [评测记录](evaluation.md)。公开集检查没有问法时的回归；合成集检查全文索引对改写问法的帮助，真实模型的问法向量质量仍需另测。

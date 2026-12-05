@@ -3117,6 +3117,8 @@ export const migrations: readonly string[] = [
   create index pair_notes_at on pair_notes(at);
   create index pair_notes_scout on pair_notes(scout_run_id);
   create index pair_notes_conversation on pair_notes(conversation_id, at);`,
+  `create index pages_without_asks on pages(space_id) where asks='[]';
+   create index memories_without_asks on memories(space_id,valid_from,valid_to) where asks='[]' and status='active';`,
 ];
 
 export type Db = DatabaseSync;
