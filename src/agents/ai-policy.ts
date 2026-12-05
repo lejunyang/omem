@@ -97,11 +97,11 @@ export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentPr
  * A role set to run on a group (`agents.roleGroups`): the group's items in the order to try them now,
  * the usable ones only; empty when the role has none or none is usable (the role's own backend then).
  */
-export function roleGroupProfiles(app: App, role: string): AgentProfile[] {
+export function roleGroupProfiles(app: App, role: string, userId?: string): AgentProfile[] {
   const id = app.config.agents.roleGroups?.[role];
   if (!id) return [];
   const group = app.config.agents.groups.find(g => g.id === id);
-  return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread).filter(x => x.available).map(x => x.p);
+  return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId).filter(x => x.available).map(x => x.p);
 }
 export function groupPick(app: App, id: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean): PickAI | undefined {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);

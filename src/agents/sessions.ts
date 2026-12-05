@@ -553,11 +553,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const steerCommands = needsCommands && !pinned && !memberOrder && !login;
   const commandsReady = (p: AgentProfile) => runsProtectedCommands(p) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
   const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }))
-    && failoverProfiles(app, actor, resolveRunProfile(app, { actor }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
+    && failoverProfiles(app, actor, resolveRunProfile(app, { actor, userId }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
   // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
   const rolledOver = !!mine?.session && mine.turns >= maxTurns;
   if (!pinned && !memberOrder && ((!mine?.session || rolledOver) && !liveFor(threadId, person) || classChanged || keptWithoutCommands)) {
-    const current = resolveRunProfile(app, { actor });
+    const current = resolveRunProfile(app, { actor, userId });
     chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands });
     const pick = chosen?.pick;
     auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
@@ -571,7 +571,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   } else if (pinned && !promptOverride && (!mine?.session || specified || turnAi)) {
     const p = resolveRunProfile(app, { actor, profileId: choice.profile, model: choice.model, effort: choice.effort });
     ctx.event("status", choiceEvent({ ai: pickOf(p), class: scope?.classId, scope: scope?.groups.map(g => g.name), scene: "conversation", outcome: "skipped", current: aiLabel({ profile: p.id, model: p.model, effort: p.effort }), reason: login ? "继续等待登录前的 AI 选择" : specified ? "成员指定了 AI" : turnAi ? "本人为这一轮指定了 AI" : "这个会话用 /model 或会话设置指定了 AI" }));
-  } else if (auto) own = resolveRunProfile(app, { actor });
+  } else if (auto) own = resolveRunProfile(app, { actor, userId });
   const watched = messages.some((m) => typeof m.meta.speaker === "string");
   const coordinate = (ctx.run.input as { coordinate?: { workId: string } }).coordinate;
   const handoff = (ctx.run.input as { handoff?: { kind: string; runId?: string; workId?: string } }).handoff;
@@ -579,7 +579,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const woken = messages.every((m) => !!m.meta.wake);
   const awareness = promptOverride ? "" : awarenessNote(app, ctx.run.id, true, resolved, guestTurn);
   const scene = { kind: ctx.run.kind, chat: !coordinate && !handoff && !woken && !watched, awareness: !promptOverride, situation: awareness.includes("# 正在进行的跟进\n") };
-  const profileArgs = { actor, profileId: choice.profile ?? auto?.profile, model: choice.model ?? auto?.model, effort: choice.effort ?? auto?.effort };
+  const profileArgs = { actor, userId, profileId: choice.profile ?? auto?.profile, model: choice.model ?? auto?.model, effort: choice.effort ?? auto?.effort };
   let raw = resolveRunProfile(app, profileArgs);
   const conflict = policyReason(scope, raw);
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
