@@ -1427,6 +1427,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 17 | 运行页“交办”，或问答里说“在 omem 仓库里实现……” | 独立 worktree 编码 → 检查命令 → 独立评审 → 运行页显示 diff 和结论 → “应用到仓库”后变成未提交改动 | 演示仓库云端已验 |
+| REPO-01 | 在本仓库运行 `git check-ignore .review-tmp/run.log`、`git ls-files .review-tmp/`、`git log HEAD -- .review-tmp/`；清理历史后比对备份的文件树、合并关系及完整消息和 trailers | 临时目录被忽略，跟踪列表和分支历史均无该目录；除明确清理的文件及内部署名外，内容、合并结果和任务标记均保留 | 2026-12-05 问法分支实测；清理前 bundle 校验通过 |
 | IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/improve.test.ts` |
 | IMP-02 | 改善后交 `improve_round`，再交没有改善的多个提交 | 改善留下；无效新增 revert 提交，原提交仍可查，树与最佳版本一致；Checks 保留在运行页 | 同上 |
 | IMP-03 | 改 `test/**`（含改了又还原）、检查失败、度量失败、不提交，以及两个方向的不足最小增益 | 分别 protected / broken / nothing / reverted，空轮也计预算和停滞；测试用临时 Git 仓库 | 同上 |
