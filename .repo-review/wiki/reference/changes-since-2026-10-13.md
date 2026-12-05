@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：引用锚第 4 期，补建已有材料的锚
+
+第 1 期以前写下的材料没有锚，失效的评审意见和方案引用点开就是“原件不存在”。新的后台任务 `src/sources/cite-backfill.ts` 按评审意见、方案各版、记忆、画像、整理结果、页面的顺序逐条补：已有锚的跳过，每条和进度（`kv` 的 `cite_anchors_backfill`）同一个事务，按约 150 ms 一片让出主线程，重启接着走。服务启动一分钟后，从没跑完就自动开始或继续；本人用 `GET` / `POST /api/cite-anchors/backfill` 看报告、再跑。
+
+- **代码引用按当时的提交**：仓库自己的文件，取材料写下时主干第一父历史上最后一个提交，读那时的被引行建锚，再在现在的文件里定位；行号移位和段落改动第一次有了实际统计（报告里的 `drift`）。读不到就按现在的文本建。非代码原件按现在的段落建，`same`。
+- **补回失效引用**：评审意见和方案引用的副本已不在时，从墓碑、运行记录里 `read_source` 的标题行和检索结果、或评审意见的 `file_path` 找到路径和仓库，从运行记录印的分支索引提交、`reviewed_head`、交办的 `reviewHeads` 读回原文，建 `gone` 锚。补不回的连原因列在报告里（前 200 处）。
+- **新列** `cite_anchors.origin`：`backfill` / `git-backfill` / `git-repair`，保存时建的为空。`addAnchor` 多了按旧提交建锚的选项，`backfillHolder`、`addRepairedAnchor` 是补建用的入口。
+- 补建出的 `changed` 现状类锚会让页面过期、记忆排进复核、画像记 `stale_at`，第一次跑完后这几类会多一批。设计和报告字段见 `docs/v2/cite-anchors.md` 第 13 节，测试 `test/cite-backfill.test.ts`。
+
 ## 2026-12-06：引用锚第 3 期，网页上看到原件变了
 
 从材料里打开一处引用时，抽屉把材料带上（`CitationTarget` 的 `holder`：Wiki 页面 `page:<空间>/<路径>`、记忆 `mem:`、方案 `design:<id>@<版本>`、评审意见 `finding:<sync_key>`、整理结果 `sf:`、画像 `pf:`），先按引用的原行号问 `GET /api/sources/:id?holder=` 要 `cite`，再在现在的位置附近读原件。顶部一行状态：挪了位置的说原行号和现在的行号并高亮现在的；记录类改了的默认显示引用时的内容，可切到“现在”；现状类改了的显示现在的内容和引用时的段落开头；删了的显示引用时的内容。原件已被清掉时只显示存下的那段。`Markdown`、`RichText`、`MemoryText` 多了 `holder` 属性，`refAction` 多了第三个参数。记忆列表、方案列表和详情、评审意见上，有引用改了或删了的条目带“引用已变”（`CiteMark`，数据来自新接口 `GET /api/cite-anchors/summary?holders=`，只数本人能读原件的空间，一次一条查询）。设置 → 检索与记忆 多了“引用”卡，选代码引用存原文还是记 Git 引用。从 `web/src/lib/cite-state.ts`、`web/src/lib/cite-marks.ts` 读起。
