@@ -103,7 +103,7 @@ const CARDS: Record<string, Tab> = {
   "agent-accounts": "members", "credential-holds": "members", desktop: "peers", "web-url": "peers", "accept-work": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
   timezone: "schedules",
-  shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands",
+  shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
   "operation-rules": "security", "rule-packs": "security", sandbox: "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
 /** Cards that were renamed: the old link lands on the new card. */
