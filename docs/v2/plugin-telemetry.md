@@ -93,7 +93,8 @@ permissions:
 
 - `events` 里没有的域，订阅时直接拒绝。`content` 域必须 `level: content` 且列出要哪几类。
 - `sendsTo` 可引用 `setting:<键名>`，插件视图解析本人在本插件的非密钥字符串设置，未填显示“还没填地址”，`sendsToDeclared` 保留原条目。信任比较看清单原文；设置地址改变写审计，已打开的内容级别授权关闭并通知本人重新打开，其他级别只写审计。它只用于展示：隔离运行的插件网络不受限，宿主核对不了它实际发去哪，插件页上会写明这一点。
-- 从另一台设备合并插件设置时，数据库事务提交后比较已加载插件的本人接收地址，沿用同一套审计、内容授权撤回和通知。按插件设置记录的主键读取；预演、事务回滚、成员设置变化及未胜出的旧记录都不触发撤回，重复拉取相同地址不重复通知。
+- **设备合并**：从内置、数据和链接目录只解析清单，不加载插件代码或播种技能、空间。数据库事务提交后比较本人的接收地址，沿用同一套审计、内容授权撤回和通知。设置按记录主键读取；预演、回滚、成员设置变化及旧记录不触发撤回，重复拉取不重复通知。
+- **运行中的服务**：`omem peer pull` 合并后调用本人专用的 `POST /api/plugins/telemetry/reload`，让同一数据目录的服务读入已保存的上报授权，随后才报告合并完成。刷新失败会报错；后续事件和排队批次都按刷新后的授权裁剪。
 - 声明变宽（多了域、级别升高、多了内容类别、`members` 从否到是）算一次权限变化，要本人重新确认；`sendsTo` 改变也算权限变化。永久信任继续有效，但声明变宽会关闭该插件的上报授权，并通知本人重新查看声明。
 
 ## 五、本人怎么授权
@@ -210,6 +211,7 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 | --- | --- |
 | `GET /api/plugins`（及单个插件接口） | 插件视图新增 `telemetry: { declared, grant, effective: { level, content, events }, stats: { delivered, failed, dropped } }`；未声明返回 null。成员的插件列表沿用权限视图裁剪。 |
 | `PUT /api/plugins/:id/telemetry` | 只有本人可改，提交完整授权对象，省略字段取默认值。升为内容级、重开内容授权或增加内容类别时带 `confirmContent: true`；缺少时返回 400，说明类别和 `sendsTo`。每次成功修改写 `plugins.telemetry` 审计。通用设置保存不能绕过这个接口。 |
+| `POST /api/plugins/telemetry/reload` | 只有本人可用，供本机 CLI 合并后同步服务。只从服务自己的配置文件重读 `plugins.telemetry`，不接受授权值或文件路径，返回 `{ ok: true }`。 |
 | `GET /api/me` | `telemetry` 数组只含适用于该账号的插件 `{ name, level, content }`，不暴露地址、配置和其他人的范围。 |
 | `GET /api/incidents?area=&since=&limit=` | 本人及 `settings.system.view` 可读。area 为错误域，since 为带时区的 ISO 时间；默认 100，最多 500。按 lastAt 倒序，返回错误字段、计数与首末时间；detail 是存储的 JSON 字符串或 null。 |
 
