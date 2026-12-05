@@ -78,7 +78,7 @@
 
 ## 助手浏览器通道
 
-- `background/bridge-service.ts` 在启动时同步安装消息、alarm、连接与在场监听；页面开着用 `shared/bridge-side.ts` 保持长连接。名单为空不登记、不 poll。
+- `background/bridge-service.ts` 在启动时同步安装消息、alarm、连接与在场监听；页面开着用 `shared/bridge-side.ts` 保持长连接。站点名单为空、也没打开“允许助手查看全部标签页”时不登记、不 poll。标签页开关只启用独立的清单和提案能力，页面操作仍按站点名单检查。
 - `actuator-service.ts` 的 runSteps 是步骤执行入口，回放复用它。只关闭自己开的标签页；任务恢复只交中断结果，不重放。
 - 页面钩子固定按“写请求判定 → Mock → 录制和采样”执行。批准保留到真实发送入口，进入 Mock 和调用原生网络前重查任务范围与截止时间。正常收尾等已登记请求完成 Mock 和发送，再释放任务范围；页面以原请求 id 和 epoch 交完成结果，后台按原文档核对。原文档离开时撤销未发送许可；
 - 原生发送入口先经 `omem:gate-sending` / `omem-bridge:request-sending` 登记并等确认；Mock 中的批准不参与网络归属。已发送请求按 documentId、frameId、方法、URL 唯一关联 webRequest 的 requestId，最多再等 2.5 秒核对响应头，无法核对就报告“已发出、结果未知”，不继续下一步。同址无法唯一对应报告“发送状态未核对”，未到发送入口且已撤销报告“请求未发出”。
@@ -94,9 +94,13 @@
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-tabs:`（整理标签页的清单、规则、方案、应用、恢复、设置与广播，类型在 `shared/tab-tidy-messages.ts`）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.bridge.identity`（local，稳定浏览器 id / 名字）；`omem.bridge.session`（session，任务领取、结果待发和最近 50 条记录）；`omem.bridge.ownedTabs`（session，助手开的标签页）；`omem.bridge.leases`（session，操作窗口的标签页 id）
+  - `omem.tabs.settings`（local：`{ idleDays: 7, autoStash: false, urls: "redacted", allowAssistant: false }`）、`omem.tabs.stash`（local：完整地址、标题、固定状态及分组的收起记录；200 组 / 每组 300）、`omem.tabs.closed`（local：最近关掉的，7 天 / 500 条）、`omem.tabs.auto`（local：`{ at, count }`，最近自动收起数量）
+  - `omem.tabs.proposal`（session：`{ id, plan, snapshotAt, from, taskId? }`，唯一待处理方案）、`omem.tabs.snapshots`（session：最近清单与 `tabId → 完整地址`，只在扩展内核对）
+  - `omem.tabs.lastApply`（session：`{ result, closedTabs, stashIds, stashedTabs: [{ stashId, tabIndex }] }`；关闭页存完整记录，收起页只记剩余位置，均不发给 omem）。收起项打开和删除后消费撤销资格，keep 只保留列表副本；位置随单页删除更新，改名不消费。旧形状只在读时归一化。
+  - `omem.tabs.restoredTitles`（session：`[{ tabId, url, title }]`，恢复休眠页的标题元数据，完整地址只在扩展里）
   - `omem.filterPresets`
   - Mock 集的界面通过 `omem-mock:command` 调后台（按标签页；界面里用 `src/shared/use-mock-tab.ts`，popup、侧边栏、DevTools 读的是同一份），监听 `omem-mock:changed`；管理页的集清单（不跟标签页）走 `omem-mock:library`（`background/mock-library-service.ts`）。类型在 `src/shared/mock-messages.ts`，三处界面共用的纯函数在 `shared/mock-view.ts`。页面桥使用单独的只读配置查询和有界的材料事件。
   - `omem.mock.tab.<tabId>`（session，标签页组合、流程、草稿和采样开关）、`omem.mock.site.<连接与站点>`（session，同站点继承）、`omem.mock.hits.<tabId>`（session，最近 200 条）
@@ -139,5 +143,6 @@
 
 - 按仓库根目录的约定：功能切片检查通过后在本地提交，不 push。
 - 提交前先运行验证命令，并用 `git status --short` 确认只提交本轮相关文件。
+- 提交和重写提交后，用 `git show -s --format=%B <提交>` 和 `git show -s --format='%(trailers)' <提交>` 逐一检查待交付提交；清除工具自动附加的内部署名，保留 `Omem-Task` 标记，再交付。
 - 不要回滚用户未授权的变更；遇到非本轮意外改动必须先询问。
 - 文档与代码同改：新增能力要更新 `tasks.md`，重要验证和已知边界要更新 `validation.md`。
