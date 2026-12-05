@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { cliLogin, normalizeUrl, openBrowser, readClient, remoteApi, resolveRemote, writeClient, type ClientInfo } from "./remote-client.ts";
+import { cliLogin, gitCredential, normalizeUrl, openBrowser, readClient, remoteApi, resolveRemote, writeClient, type ClientInfo } from "./remote-client.ts";
 
 /**
  * The commands for using a remote omem that both CLIs have: the full app (src/cli-main.ts) and the
@@ -24,6 +24,8 @@ export const today = () => new Date().toLocaleDateString("sv");
 
 /** `omem remote …`, `omem login`, `omem open`. */
 export function addRemoteCommands(program: Command) {
+  program.command("git-credential <action>").description("Git 凭据助手：从 OMEM_RUN_TICKET 读取本轮运行票，不保存凭据")
+    .action((action: string) => { process.stdout.write(gitCredential(action)); });
   const remoteCmd = program.command("remote").description("远程 omem 的地址（本机记一份，不配对）：omem tool / omem mcp 用 --remote <名字> 或默认地址连过去");
   remoteCmd
     .command("add <name> <url>")
