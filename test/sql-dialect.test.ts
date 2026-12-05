@@ -174,7 +174,12 @@ it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数
   for (const sql of ["select * from t where 1", "select * from t where (0) or 1", "select case when 1 then 2 end", "select * from t where not 1"]) {
     const out = translate(sql, "postgres"); expect(out.sql).toMatch(/<> 0/); expect(out.rules).toContain("integer-predicate");
   }
+  expect(translate("select n from t where n between coalesce(x,y,z) and 1", "postgres").sql).not.toContain("<> 0");
   expect(translate("select 1, n from t where n between 0 and 1", "postgres").sql).not.toContain("<> 0");
   expect(translate("select 1 where ?", "postgres").sql).toBe("select 1 where $1");
   expect(translate("select typeof(name) from t", "postgres").sql).toContain("omem_compat.typeof(name)");
+});
+
+it("嵌套条件的数值谓词只改一次", () => {
+  expect(sqlTokens(translate("select * from (select 1 as n where 1 and 1 order by n) q", "postgres").sql)).toEqual(sqlTokens("select * from (select 1 as n where (1 <> 0) and (1 <> 0) order by n) q"));
 });

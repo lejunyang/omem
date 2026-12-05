@@ -66,6 +66,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
         "create table accidental(id integer); insert into accidental values(1)",
       ];
       const additionalRules = [
+        { rule: "integer-predicate", sql: "select * from (select 1 as n where 1 and 1 order by n) q" },
         { rule: "unixepoch", sql: "select unixepoch('now')" },
         { rule: "date", sql: "select date('now')" },
         { rule: "json_insert", sql: "select json_insert(label,'$.a',1) from things" },
