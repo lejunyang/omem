@@ -271,7 +271,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
       let connection = `\n\n## 本轮连接（仅用于请求，不要复述）\nOMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} tool <工具> '<参数>'`;
       if (exchange) connection += `\n先设置环境：export OMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)}\n` +
         `独立身份：OMEM_IDENTITY=$(sh -c "$OMEM_AUTH_CMD")；Git 每次请求都带它：git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='!npx -y @omem-ai/cli@${packageVersion()} git-credential' clone ${quote(access.url + `/api/runs/${ctx.runId}/git`)}\n` +
-        `提示中的宿主工作区路径用于宿主检查，在 clone 的仓库目录编码和评审。本轮交办分支：${exchange.branch}。${git === "write" ? "只推交办分支；提交信息不要带 Co-authored-by，不要提交 .review-tmp/。调用 finish_task 或结束前先把提交推回本轮 Git 地址；宿主随后在工作区跑检查、交评审，沙箱自报测试仅作参考。" : "只读票允许 clone/fetch，禁止 push。用本轮工具提交评审结论。"}\n` +
+        `提示中的宿主工作区路径用于宿主检查，请在 clone 的仓库目录完成本轮任务。本轮交办分支：${exchange.branch}。${git === "write" ? "只推交办分支；提交信息不要带 Co-authored-by，不要提交 .review-tmp/。调用 finish_task 或结束前先把提交推回本轮 Git 地址；宿主随后在工作区跑检查、交评审，沙箱自报测试仅作参考。" : "只读票允许 clone/fetch，禁止 push。用本轮角色的工具提交结果。"}\n` +
         "云端沙箱里的 origin 是本轮交换仓库；项目原 origin 由宿主按本人确认推送，不给沙箱原 origin 凭据。后续 fetch/push 同样使用凭据助手和独立身份头；身份过期时重新执行身份命令。";
       turn.prompt += connection;
       if (turn.freshPrompt) turn.freshPrompt += connection;

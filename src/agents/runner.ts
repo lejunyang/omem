@@ -1,4 +1,5 @@
 import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
+import { runGitWorktrees } from "./run-git.ts";
 
 import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
@@ -1211,8 +1212,9 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) &&
     (input.spec ? input.spec.writes : loadRole(input.role, app).writes));
   const repositoryCount = input.worktrees?.length ?? workRepos(app, input.runId).length;
+  const cloudTrees = input.runId && ["coding", "review"].includes(scope?.classId ?? "") ? await runGitWorktrees(app, input.runId) : [];
   const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
-  const cloudWorkspace = (profile: AgentProfile) => !input.requiresLocal && profile.transport === "doubao" &&
+  const cloudWorkspace = (profile: AgentProfile) => !input.requiresLocal && cloudTrees.length === 1 && profile.transport === "doubao" &&
     ["coding", "review"].includes(scope?.classId ?? "") && cloudAccess(app, profile, undefined, input.userId ?? OWNER).level === 3 && app.config.agents.cloudTools.git;
   const workspaceBackend = (profile: AgentProfile) => hasHostTools(profile) || cloudWorkspace(profile);
   const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || workspaceBackend(profile))
@@ -1569,7 +1571,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
           persistSession: input.persistSession ?? !!input.resumeSessionId,
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
           hostSlot: hostSlot?.slot,
-          cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" ? "write" as const : "read" as const : undefined,
+          cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
         };
         if (i > 0 && !retry) {
