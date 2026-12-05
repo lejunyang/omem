@@ -1,7 +1,8 @@
 import { linkSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { run as sql } from "../src/core/db.ts";
+import { exec, sqliteOne, run as sql } from "../src/core/db.ts";
+import { sqliteFreeBytes } from "../src/core/sqlite-file.ts";
 import { dbModule, mediaType, scanStorage } from "../src/core/storage-scan.ts";
 import { startStorageScan, storageStatus } from "../src/core/storage.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -66,6 +67,15 @@ describe("storage", () => {
     expect(dbModule("memories_fts_idx")).toBe("fts");
     expect(dbModule("lark_meeting_lines")).toBe("lark");
     expect(dbModule("run_events")).toBe("runs");
+  });
+
+  it("reports exactly the free page count multiplied by page size", () => {
+    exec(app.db, "create table storage_spare(payload blob); insert into storage_spare values(zeroblob(65536)); drop table storage_spare;");
+    const free = sqliteOne<{ freelist_count: number }>(app.db, "pragma freelist_count")!.freelist_count;
+    const pageSize = sqliteOne<{ page_size: number }>(app.db, "pragma page_size")!.page_size;
+    expect(free).toBeGreaterThan(0);
+    expect(sqliteFreeBytes(app.db)).toBe(free * pageSize);
+    expect(scanStorage(app.home).db.freeBytes).toBe(free * pageSize);
   });
 
   it("runs in a child process and keeps the report", async () => {

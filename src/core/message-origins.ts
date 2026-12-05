@@ -1,7 +1,7 @@
 import { sha256 } from "./util.ts";
 import type { Thread } from "../agents/threads.ts";
 import type { App } from "./app.ts";
-import { all, one, run, withinTx } from "./db.ts";
+import { all, one, run, withinTx, iterate } from "./db.ts";
 
 /** A message can have archived copies in several spaces. Look up only the incoming message ids. */
 export function archivedMessageSpaces(app: Pick<App, "db">, messageIds: string[]) {
@@ -117,9 +117,9 @@ export function watchRunSourceSpaces(app: Pick<App, "db">, runId: string, grante
   }
   // Meeting actions are transcript entries only. Summaries and cold starts omit commands.
   // An explicit read of such an entry records the material on the turn that received it.
-  for (const row of app.db.prepare(`select meta from messages where conversation_id=? and created_at<=? and role='user'
+  for (const row of iterate(app.db, `select meta from messages where conversation_id=? and created_at<=? and role='user'
       and not (run_id is null and meta ->> '$.command' is 1 and meta ->> '$.transcriptOnly' is 1)
-      order by created_at desc`).iterate(turn.conversation, last.at)) {
+      order by created_at desc`, turn.conversation, last.at)) {
     batch.push({ meta: JSON.parse(String(row.meta)) });
     if (batch.length === 200 && !includeBatch()) return null;
   }

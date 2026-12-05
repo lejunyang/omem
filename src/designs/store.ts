@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, inTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import {
   CODE_LINES_MAX, CONCERN_LEVELS, DECISION_FIELDS, DERIVED_FIELD, designBodySchema, EXPANDED_FIELDS, KIND_LABELS, emptyBody,
@@ -262,7 +262,7 @@ export function submitRevision(app: App, id: string, input: unknown, opts: { run
 }
 
 /** In a transaction of its own, or in the caller's. */
-const atomic = <T>(app: App, fn: () => T): T => (app.db.isTransaction ? fn() : tx(app.db, fn));
+const atomic = <T>(app: App, fn: () => T): T => (inTx(app.db) ? fn() : tx(app.db, fn));
 
 /** Changes to the current version in place (a concern's state, an answer): the version kept for it too. */
 function rewriteCurrent(app: App, d: Design, body: DesignBody) {

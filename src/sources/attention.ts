@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, stmt } from "../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "./anchor.ts";
@@ -151,7 +151,7 @@ export function applyNodeLevels(app: App, spaceId: string) {
   for (const r of cat.rows.values()) seen.set(r.id, placeOf(spaceId, r));
   let changed = 0;
   tx(app.db, () => {
-    const up = app.db.prepare("update sources set node_level = ?, node_level_by = ? where id = ?");
+    const up = stmt(app.db, "update sources set node_level = ?, node_level_by = ? where id = ?");
     for (const r of cat.rows.values()) {
       let found: NodeLevel | undefined;
       if (levels.size)
@@ -554,7 +554,7 @@ export function reviewLevelAudit(app: App, spaceId: string, auditId: string, dec
 export function countNoteHits(app: App, ids: number[]) {
   if (!ids.length) return;
   const at = now();
-  const up = app.db.prepare("insert into source_note_hits(note_id, n, at) values(?, 1, ?) on conflict(note_id) do update set n = n + 1, at = excluded.at");
+  const up = stmt(app.db, "insert into source_note_hits(note_id, n, at) values(?, 1, ?) on conflict(note_id) do update set n = n + 1, at = excluded.at");
   for (const id of new Set(ids)) up.run(id, at);
 }
 

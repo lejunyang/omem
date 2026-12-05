@@ -97,7 +97,8 @@ import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../evals/tape-files.ts";
 import { liveCommand } from "../evals/live-command.ts";
 import { listNotifications, markRead, notificationHistory } from "../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
-import { listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
+import { defaultSchedule, listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
+import { asksBackfillConfig, pendingAsks } from "../search/asks-backfill.ts";
 import { businessOf, createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, slugify, useProcessZone, validZone } from "../core/util.ts";
 import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
@@ -140,7 +141,7 @@ import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
 import { MAX_INPUT, parserList, kindList, checkKind } from "../plugins/formats.ts";
-import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
 import { upkeepStatus } from "../wiki/upkeep.ts";
 import { mark } from "../core/loop-monitor.ts";
 import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../core/ai-keys.ts";
@@ -1638,9 +1639,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!c || (who(req) !== OWNER && c.user_id !== who(req))) throw new HttpError(404, "对话不存在");
     const src = one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", `conversation:${id}`);
     if (src) deleteSource(app, src.id);
-    app.db.prepare("delete from conversations where id = ?").run(id);
+    run(app.db, "delete from conversations where id = ?", id);
     // Its people's agent sessions are no longer referenced: the sweep retires them (session-cleanup.ts).
-    app.db.prepare("delete from conversation_sessions where conversation_id = ?").run(id);
+    run(app.db, "delete from conversation_sessions where conversation_id = ?", id);
     return { ok: true };
   });
 
@@ -1738,6 +1739,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const space = (req.params as { space: string }).space;
     const { correctionInput, createCorrection } = await import("../wiki/corrections.ts");
     return createCorrection(app, space, q(correctionInput, req.body), { userId: who(req) });
+  });
+  server.put("/api/wiki/:space/asks/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const before = readPage(app, space, slug);
+    const saved = replacePageAsks(app, space, slug, b.asks);
+    audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
+    return { asks: saved.meta.asks ?? [] };
   });
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
@@ -1928,6 +1937,15 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/memories/:id/supersede", async (req) => {
     const b = q(z.object({ content: z.string().min(1), reason: z.string().optional(), asks: z.array(z.string()).optional() }), req.body);
     return supersede(app, (req.params as { id: string }).id, { content: b.content, reason: b.reason, asks: b.asks, createdBy: "user" });
+  });
+  server.put("/api/memories/:id/asks", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const before = getMemory(app, id);
+    const { replaceMemoryAsks } = await import("../memory/store.ts");
+    const saved = replaceMemoryAsks(app, id, b.asks);
+    audit(app, who(req), "memory.asks", saved.id, { before: (before.asks ?? []).length, after: (saved.asks ?? []).length });
+    return { asks: saved.asks ?? [] };
   });
   server.patch("/api/memories/:id", async (req) => {
     const b = q(z.object({ content: z.string().optional(), subject: z.string().optional(), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]).optional(), tags: z.array(z.string()).optional(), asks: z.array(z.string()).optional() }), req.body);
@@ -3417,14 +3435,16 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/schedules", async req => {
     const visible = accessibleSpaces(app, who(req));
-    const schedules = listSchedules(app).filter(s => !s.spaceId || !visible || visible.includes(s.spaceId));
+    const stored = listSchedules(app);
+    if (!stored.some(s => s.id === "asks-backfill")) stored.push({ ...defaultSchedule("asks-backfill")!, config: asksBackfillConfig.parse({}) });
+    const schedules = stored.filter(s => !s.spaceId || !visible || visible.includes(s.spaceId));
     const next = nextRuns(app);
     return { schedules: schedules.map(s => who(req) === OWNER ? s : { ...s, config: undefined }),
-      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id]])), labels: scheduleLabels };
+      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: pendingAsks(app, visible) };
   });
   server.put("/api/schedules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const existing = listSchedules(app).find((s) => s.id === id);
+    const existing = listSchedules(app).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
     if (!existing) throw new HttpError(404, "定时任务不存在");
     const b = q(z.object({ cron: z.string().optional(), enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() }), req.body);
     if (who(req) !== OWNER) {
@@ -4193,6 +4213,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const o = q(insightFilters.pick({ from: true, to: true }).extend({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
     const f = normalizeFilters(app, o);
     return searchMisses(app, { from: f.start, to: f.end, limit: o.limit });
+  });
+  server.get("/api/insights/knowledge-gaps", async (req) => {
+    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { knowledgeGaps } = await import("../wiki/miss-leads.ts");
+    const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
+    return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
   server.get("/api/insights/records", async (req) => {
     const { insightRecords, insightFilters } = await import("../insights/insights.ts");
