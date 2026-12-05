@@ -14,6 +14,7 @@
 | web-p2-role | 加载 researcher；通过 run_agent 派给它；尝试派宿主专用角色 | research 技能与 web/read 工具齐全；按调用者工具、空间和成员权限裁剪；专用角色不独立交办 |
 | web-p2-command | /调研 问题；执行工作轮并完成跟进报告；重复提交报告 | 创建 active 长任务与 researcher 工作轮，进度链接有效；最终报告只交回发起会话一次 |
 | web-p2-resume-role | researcher 调 web_research 后结束；完成轮询；等待期间尝试交完成报告 | 续给 researcher 并继承工具与空间范围；工作板记录续轮与预算；外部任务未交回时长任务不能提前完成 |
+| web-p2-result-budget | 最后一个工作轮发起异步调研；另测工作时长耗尽后报告完成 | 报告链接和停止原因持久交给跟进助手，登记 deliveredAt；工作轮与预算不增加，在做项归零，跟进助手可完成任务并交回原会话 |
 | web-p2-command-fail | 缺问题、替别人说话、只读成员、缺跟进 AI | 返回原因；创建失败不留发起运行、事项或长任务 |
 | web-p2-manual | 本人填真实搜索密钥；Gemini 复用 Google AI 密钥；发起一项小调研后重启服务 | 真实报告落工作原件并交回；在提供方控制台对照账单，Gemini 的本机 $5 仅为估算 |
 

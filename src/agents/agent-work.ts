@@ -168,6 +168,15 @@ export function queueSupervisedAgent(app: App, runId: string, round: AgentRoundI
   });
 }
 
+/** A finished external result can still be received by this task's follow-up. */
+export class AgentWorkBudgetError extends Error {
+  readonly taskId: string;
+  constructor(taskId: string, reason: string) {
+    super(reason);
+    this.taskId = taskId;
+  }
+}
+
 /** Queue the next agent round inside an existing work conversation. */
 export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, longTaskId?: string): string {
   return withinTx(app.db, () => {
@@ -176,7 +185,7 @@ export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, l
     const task = longTaskId ? getLongTask(app, longTaskId) : autoFollowFor(app, "agentWork", work.askRunId);
     if (task) {
       const stop = workBudgetStop(app, task);
-      if (stop) throw new Error(stop);
+      if (stop) throw new AgentWorkBudgetError(task.id, stop);
     }
     const r = createRun(app, {
       kind: "agent",

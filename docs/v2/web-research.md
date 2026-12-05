@@ -171,6 +171,8 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 
 每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
 
+`deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；长任务轮数或时长耗尽时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或申请预算。暂停时事件保留在任务状态里，结束或已完成的长任务不作为接收者。
+
 `web` 事件的数据含 `operation`（search/read/research/research-complete）、`provider/query/count/elapsedMs/estimatedUsd`。搜索可能带 `switched`；异步请求带 `taskId`，完成事件另含 `status/reportId/pollElapsedMs`。完成事件估算金额为 0，避免与发起预留重复相加。
 
 ### 调研长任务入口
