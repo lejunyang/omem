@@ -1,3 +1,4 @@
+import { pairAnswerSent } from "../agents/pair-scout.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, now, sha256, truncate } from "../core/util.ts";
@@ -45,7 +46,10 @@ export function recordLarkSent(app: App, s: SentRecord) {
     s.bot,
     now(),
   );
-  if (s.purpose === "answer" && s.runId) noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
+  if (s.purpose === "answer" && s.runId) {
+    noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
+    pairAnswerSent(app, s.runId, conversationId);
+  }
 }
 
 /** Later knowledge about a sent message: the progress card that became the answer, the run behind it. */

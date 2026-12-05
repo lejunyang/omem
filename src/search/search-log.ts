@@ -13,6 +13,16 @@ type Turn = { userId: string; spaceId: string | null; spaces: number; recent: En
 const turns = new WeakMap<App, Map<string, Turn>>();
 const warn = (e: unknown) => console.warn("[omem] 检索使用记录失败：", (e as Error).message);
 
+type SearchObserver = { search(query: string): void; open(refs: string[]): void; cite(refs: string[]): void };
+const observers = new WeakMap<App, Map<string, SearchObserver>>();
+/** Only paired turns subscribe; disabled pairing adds no queries or retained records. */
+export function observeSearchRun(app: App, runId: string, observer: SearchObserver) {
+  let map = observers.get(app);
+  if (!map) observers.set(app, map = new Map());
+  map.set(runId, observer);
+  return () => map.delete(runId);
+}
+
 /** Answering scenes only; a mention's triage run is followed by an agent with input.mention. */
 export function isSearchAnswer(kind: string, input: Record<string, unknown> = {}) {
   if (recallPurpose(typeof input.spec === "string" ? input.spec : null) !== "answer") return false;
@@ -41,6 +51,7 @@ export function searchResultRef(hit: Hit) {
 /** Called after retrieval: never reads the database or changes a result. */
 export function recordSearch(app: App, query: string, spaces: string[] | undefined, hits: Hit[]) {
   const runId = searchRun.getStore();
+  if (runId) observers.get(app)?.get(runId)?.search(query);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
   if (!runId || !turn) return;
   try {
@@ -55,6 +66,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
 
 /** A page can open evidence returned as chunks: related contains its already loaded source refs. */
 export function recordSearchOpen(app: App, runId: string | null, ref: string, related: string[] = []) {
+  if (runId) observers.get(app)?.get(runId)?.open([ref, ...related]);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
   if (!turn?.recent.length) return;
   try {
@@ -82,13 +94,17 @@ export function recordSearchOpen(app: App, runId: string | null, ref: string, re
 /** Shares the assistant-message citation extraction, also used for a run's final output. */
 export function recordSearchCites(app: App, runId: string | null | undefined, text: string, spaceId?: string | null) {
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
-  if (!turn) return;
+  const observer = runId ? observers.get(app)?.get(runId) : undefined;
+  if (!turn && !observer) return;
   try {
-    for (const m of text.matchAll(/\b(src|mem):([A-Za-z0-9_-]+)/g)) turn.cited.add(`${m[1]}:${m[2]}`);
+    const cited = new Set<string>();
+    for (const m of text.matchAll(/\b(src|mem):([A-Za-z0-9_-]+)/g)) cited.add(`${m[1]}:${m[2]}`);
     for (const link of extractLinks(text)) {
-      const target = link.includes(":") ? link.replace(":", "/") : `${spaceId ?? turn.spaceId}/${link}`;
-      turn.cited.add(`page:${target}`);
+      const target = link.includes(":") ? link.replace(":", "/") : `${spaceId ?? turn?.spaceId}/${link}`;
+      cited.add(`page:${target}`);
     }
+    for (const ref of cited) turn?.cited.add(ref);
+    observer?.cite([...cited]);
   } catch (e) { warn(e); }
 }
 

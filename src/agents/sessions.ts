@@ -1,3 +1,5 @@
+import { recordIncident } from "../core/incidents.ts";
+import { pairSettings, startPair, stopPair } from "./pair-scout.ts";
 import type { BrowserOrigin } from "../remote/browser-tools.ts";
 import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
@@ -468,6 +470,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const app = ctx.app;
   await refreshForRun(app);
   const t = getThread(app, threadId);
+  if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
   const situation = t.channel === "listen" && userId === "owner" ? instanceOfThread(app, t.id) : null;
   const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
   const resolved = contextForTurn(ctx, t, messages, userId);
@@ -613,6 +616,16 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, order: memberOrder };
   const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)) }) : undefined;
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+  if (!promptOverride) {
+    const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    if (pair) {
+      const tool = toolContextForToken(app, prep.token);
+      if (tool) try { startPair(ctx, t, messages, tool, pair); }
+      catch (e) {
+        recordIncident(app, { area: "run", code: "pair-failed", severity: "warn", message: `帮查启动失败，继续原回答：${(e as Error).message}`, runId: ctx.run.id });
+      }
+    }
+  }
   // The account's plan limits a turn reports go to the numbers kept per account (agents/quota.ts), not the run.
   const limitFor = { profile: prep.profile };
   const emit = (e: AgentEvent) => {
