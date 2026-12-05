@@ -251,7 +251,7 @@ async function api<T>(token: string, method: string, path: string, body?: unknow
     const code = v?.code ?? r.status;
     const msg = `豆包接口 ${method} ${path.replace(/\/\d{6,}/g, "/…")}：${code} ${v?.msg ?? r.statusText}`;
     if (code === 429001 || r.status === 429) throw agentRunError(msg, "rate-limit");
-    if (code === 401001 || r.status === 401 || code === 99991663 || code === 99991668) throw Object.assign(new Error(`${msg}（重新授权豆包：账号页或 omem doubao login）`), { code, status: r.status });
+    if (code === 401001 || r.status === 401 || code === 99991663 || code === 99991668) throw Object.assign(new Error(`${msg}（重新授权豆包：账号页或 omem doubao auth）`), { code, status: r.status });
     throw Object.assign(new Error(msg), { code, status: r.status });
   }
   return v.data;
@@ -262,7 +262,7 @@ export type DoubaoModel = { id: string; name: string; description?: string; reas
 const modelCache = new Map<string, { until: number; value: Promise<DoubaoModel[]> }>();
 const projectPending = new Map<string, Promise<string | undefined>>();
 const credentialKey = (home: string, c: DoubaoCredential) => JSON.stringify([home, c.userId, c.appId]);
-const reauthorize = (emit: (e: AgentEvent) => void) => emit({ type: "status", text: "重新授权豆包可启用模型列表和项目：在账号页打开豆包云端 AI，或运行 omem doubao login" });
+const reauthorize = (emit: (e: AgentEvent) => void) => emit({ type: "status", text: "重新授权豆包可启用模型列表和项目：在账号页打开豆包云端 AI，或运行 omem doubao auth" });
 const hasScopes = (c: DoubaoCredential, scopes: string[]) => scopes.every(s => c.scope?.split(/\s+/).includes(s));
 const permissionError = (e: unknown) => (e as { status?: number }).status === 403 || [99991663, 99991668].includes((e as { code?: number }).code ?? 0);
 
@@ -406,7 +406,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const signal = req.signal;
   if (signal?.aborted) throw new Error("CANCELLED");
   const accessToken = ctx.credential?.token ?? await doubaoAccessToken(ctx.home, ctx.app, signal);
-  if (!accessToken) throw new Error("豆包还没有授权：在运行 omem 的电脑上执行 omem doubao login（或网页 Agent 页的豆包授权）");
+  if (!accessToken) throw new Error("豆包还没有授权：在运行 omem 的电脑上执行 omem doubao auth（或网页 Agent 页的豆包授权）");
   let token = accessToken;
   const credential = ctx.credential ?? { token, appId: ctx.app.appId, userId: "owner", scope: readDoubaoTokens(ctx.home)[ctx.app.appId]?.scope };
   const refreshToken = async () => {

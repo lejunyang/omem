@@ -82,6 +82,7 @@ import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
+import { anchorsOf, citedPassage, citeText, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
@@ -363,7 +364,28 @@ function renderMemorySource(ctx: ToolContext, id: string): string {
   );
   if (!r) throw new HttpError(404, `记忆不存在：${id}`);
   const refs = r.source_refs ? (JSON.parse(r.source_refs) as string[]) : [];
-  return `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${refs.join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${r.content}`;
+  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${refs.join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${r.content}`);
+}
+
+/** read_source `as_cited`: the passage a material cited, as it was then (sources/cite-anchors.ts), even when the source is gone. */
+async function asCitedText(ctx: ToolContext, holder: string, source: string, from?: number, to?: number) {
+  const rows = anchorsOf(ctx.app, holder.trim(), source, from, to);
+  if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类原件和不带行号的引用不记；早于引用锚的材料也没有）`);
+  const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+  const out: string[] = [];
+  for (const r of rows) {
+    const live = one<{ space_id: string }>(ctx.app.db, "select space_id from sources where id = ?", r.source_id);
+    const sp = live?.space_id ?? r.space_id;
+    if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `原件不存在：${source}`);
+    if (live) await requireReadable(ctx.app, ctx.userId ?? OWNER, r.source_id);
+    const passage = citedPassage(ctx.app, r);
+    const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "原件已改，现在找不到这一段" : "原件已删";
+    const from_ = r.version ? `来自 ${r.version}` : passage !== null ? "存下的原文" : "";
+    const body = passage === null ? "（没有存下引用时的内容：这类材料只记了段落的哈希。看现在的内容用 read_source，不带 as_cited）"
+      : passage.split("\n").map((l, i) => `${String(r.line_start + i).padStart(5)}│${l}`).join("\n");
+    out.push(`原件 ${r.source_id} 第 ${r.line_start}-${r.line_end} 行，${holder} 引用时的内容${from_ ? `（${from_}${r.truncated ? "，只存了开头 8 KB" : ""}）` : ""}\n现在：${state}\n\n${body}`);
+  }
+  return out.join("\n\n---\n\n");
 }
 
 async function larkMessageSource(ctx: ToolContext, messageId: string, requested?: string) {
@@ -744,14 +766,16 @@ function noteRead(ctx: ToolContext, r: ReadRange) {
 
 def({
   name: "read_source",
-  description: "读取一个来源的内容：原件 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。",
+  description: "读取一个来源的内容：原件 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“原件已改 / 原件已删”的引用，带 as_cited 读引用时的内容。",
   schema: z.object({
     source: z.string({ error: "source 必填，填 search 返回的原件 id 或 msg:<消息 id>" }),
     from: z.number().int().min(1).optional(),
     to: z.number().int().min(1).optional(),
     space: z.string().optional(),
+    as_cited: z.string().max(300).optional().describe("读某份材料引用这个原件时的内容（原件后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>；from/to 填引用写的行"),
   }),
   handler: async (ctx, a) => {
+    if (a.as_cited) return asCitedText(ctx, a.as_cited, a.source, a.from, a.to);
     const messageId = /^msg:(om_[\w-]+)$/.exec(a.source)?.[1];
     if (/^om_[\w-]+$/.test(a.source)) throw new HttpError(400, "这是飞书消息 id；source 填 msg:<消息 id> 读取采集到的原文。");
     if (/^(?:run:)?r[a-z0-9]{9}[0-9a-f]{10}$/.test(a.source)) throw new HttpError(400, "这是运行 id；用 read_run 的 run_id 参数读取。");
@@ -1363,11 +1387,11 @@ def({
       now: `${new Intl.DateTimeFormat("zh-CN", { timeZone: tz, dateStyle: "full", timeStyle: "short" }).format(new Date())}（${tz}）`,
       routing: ctx.app.config.agents.routing,
       devices: await (await import("./work-device.ts")).workDevices(ctx.app,ctx.userId ?? OWNER),
-      note: "limit 为 0 的模型本人不想自动使用，不要选；带 unavailable 的模型现在用不了（额度用完、到了每天的上限、刚出过故障），也不要选；today 是今天已用/本人设的每天上限。modelNotes 是后端对各模型的说明（可能写着限额）。quota 是账号的套餐额度：windows 里 used 是已用百分比，resetsIn 是多久后重置，perDayLeft 是周额度剩下的平均到距重置的每一天（%/天）；有 avoid 的账号快用完了，同样合适时选别的。doubao 没有 omem 工具，只用于把材料原文写进任务的纯调研和写作。只需更多模型空位时，dispatch_work 指定 device 用 borrow；需要对方的仓库、目录或登录时用 remote。devices 只列在线设备的后端空位和仓库空间名称。候选说明里写了时段的，按 now 对照。replay28d 是夜间复盘近 28 天的单变量对比（type 题型，vs 对照的模型，w/t/l 胜/平/负，tokens 上下文峰值之比），样本小，只作参考。",
+      note: "limit 为 0 的模型本人不想自动使用，不要选；带 unavailable 的模型现在用不了（额度用完、到了每天的上限、刚出过故障），也不要选；today 是今天已用/本人设的每天上限。modelNotes 是后端对各模型的说明（可能写着限额）。quota 是账号的套餐额度：windows 里 used 是已用百分比，resetsIn 是多久后重置，perDayLeft 是周额度剩下的平均到距重置的每一天（%/天）；有 avoid 的账号快用完了，同样合适时选别的。soft 为真表示额度用完后仍能用、只是排队靠后；loads 是各模型的负载，loadStale 为真或数值为 null 表示读数过期、负载未知，负载高同样合适时选别的。doubao 没有 omem 工具，只用于把材料原文写进任务的纯调研和写作。只需更多模型空位时，dispatch_work 指定 device 用 borrow；需要对方的仓库、目录或登录时用 remote。devices 只列在线设备的后端空位和仓库空间名称。候选说明里写了时段的，按 now 对照。replay28d 是夜间复盘近 28 天的单变量对比（type 题型，vs 对照的模型，w/t/l 胜/平/负，tokens 上下文峰值之比），样本小，只作参考。",
       backends: backends.filter((p) => p.installed && choosable.has(p.id) && (!a.profile || p.id === a.profile)).map((p) => {
         const probe = probeFor(ctx.app, mine(p));
         const q = quota.quotaView(ctx.app, mine(p));
-        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
+        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: q } : {}) };
       }),
     });
   },
@@ -2158,7 +2182,7 @@ def({
       `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
       asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
       stale.length ? `注意：${stale.length} 个引用原件在写作后已变化：${stale.map((s) => s.uri).join(", ")}` : "",
-      `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${p.body}`,
+      `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${citeText(ctx.app, `page:${id}/${p.slug}`, p.body)}`,
       c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
       unsettled,
     ]
@@ -2228,9 +2252,9 @@ def({
     return mems
       .map((m) => {
         const chain = a.include_history && (m.supersedes || m.supersededBy) ? memoryHistory(ctx.app, m.id) : [];
-        return `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${m.sourceRefs.join(", ") || "无"}${
+        return citeText(ctx.app, `mem:${m.id}`, `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${m.sourceRefs.join(", ") || "无"}${
           chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${truncate(c.content, 60)}`).join(" → ") : ""
-        }`;
+        }`);
       })
       .join("\n") + (more ? `\n还有记忆，用相同条件和 offset=${(a.offset ?? 0) + limit} 继续读。` : "");
   },
@@ -3094,6 +3118,8 @@ def({
           out.push(`${m.id} 已撤回`);
         } else {
           markReviewed(ctx.app, m.id, "keep", v.reason, reviewer);
+          // Kept against the sources as they are now: a cited passage that had changed is the one it rests on from here.
+          refreshAnchors(ctx.app, `mem:${m.id}`);
           out.push(`${m.id} 保留`);
         }
       } catch (e) {
@@ -4001,7 +4027,7 @@ def({
     const list = listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
     if (!list.length) return "没有整理结果（或你看不到它们引用的原件）。";
     return list.map((f) => {
-      const line = findingLine(f, ctx.app.config.timezone);
+      const line = citeText(ctx.app, `sf:${f.id}`, findingLine(f, ctx.app.config.timezone));
       if (!a.include_revised || !f.revises) return line;
       const chain = findingChain(ctx.app, f.id, userId, ctx.spaces);
       const reason = chain.find((x) => x.id === f.id)?.reason;
@@ -4074,7 +4100,7 @@ def({
     const p = readProfile(ctx.app, ctx.userId ?? OWNER, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
     const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
     if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
-    return `${head}\n${p.facts.map((f) => `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`).join("\n")}`;
+    return `${head}\n${p.facts.map((f) => citeText(ctx.app, `pf:${f.id}`, `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`)).join("\n")}`;
   },
 });
 
@@ -8859,9 +8885,9 @@ def({
       const list = s.designsOfItem(ctx.app, item.id).filter((x) => canRead(ctx, x.spaceId));
       if (!list.length) throw new HttpError(404, `事项 ${item.id} 上没有方案`);
       d = list[0];
-      if (list.length > 1) return `${designMarkdown(ctx.app, d, { revision: a.revision, mode: a.brief ? "brief" : "full" })}\n\n---\n\n事项上还有：${list.slice(1).map((x) => `${x.id}《${x.title}》（${x.origin}，${x.status}）`).join("、")}`;
+      if (list.length > 1) return `${citeText(ctx.app, `design:${d.id}@${a.revision ?? d.revision}`, designMarkdown(ctx.app, d, { revision: a.revision, mode: a.brief ? "brief" : "full" }))}\n\n---\n\n事项上还有：${list.slice(1).map((x) => `${x.id}《${x.title}》（${x.origin}，${x.status}）`).join("、")}`;
     } else throw new HttpError(400, "给 design_id、run_id 或 item_id 之一");
-    return designMarkdown(ctx.app, d, { revision: a.revision, mode: a.brief ? "brief" : "full" });
+    return citeText(ctx.app, `design:${d.id}@${a.revision ?? d.revision}`, designMarkdown(ctx.app, d, { revision: a.revision, mode: a.brief ? "brief" : "full" }));
   },
 });
 

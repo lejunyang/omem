@@ -167,7 +167,7 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, u
   }
   if (profile.transport === "doubao") {
     const credential = app && await doubaoRunCredential(app, userId, profile, signal);
-    if (!app || !credential) return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "重新授权豆包：账号页或 omem doubao login" };
+    if (!app || !credential) return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "重新授权豆包：账号页或 omem doubao auth" };
     const models = await doubaoModels(app.home, credential, undefined, signal);
     const effortsByModel = Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts]));
     return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: models.map(m => m.id), efforts: [...new Set(models.flatMap(m => m.reasoning_efforts))], effortsByModel, modelNames: Object.fromEntries(models.map(m => [m.id, m.name])), modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])), ...(!models.length ? { error: "重新授权豆包以读取模型列表" } : {}) };

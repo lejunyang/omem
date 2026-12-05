@@ -7,12 +7,12 @@ import { builtinGroups, type AiGroup, type Policy } from "../core/ai-policy-sche
 import { HttpError } from "../core/util.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { backendAvailable } from "./availability.ts";
-import { downReason, excluded, hasRoom, limitOf, usedOf } from "./capacity.ts";
+import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "./capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "./backend-names.ts";
 import { pairedIn } from "../core/peers.ts";
 import { cachedProbe } from "./probe.ts";
 import { modelFamily } from "./families.ts";
-import { quotaAvoid, quotaPressure } from "./quota.ts";
+import { quotaPressure, quotaView } from "./quota.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -87,10 +87,10 @@ export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentPr
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
   return itemProfiles(items, profiles).map(({ p, item, index }) => {
-    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.reason; })();
+    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.plan; })();
     const available = ample && backendAvailable(p, app.home, app, userId) && !excluded(app, p);
-    const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p) || !!downReason(app, p);
-    return { p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
+    const rank = !available ? 4 : Math.max(pressureRank(app, p), Number(!inHours(item.hours, time) || !hasRoom(app, p)));
+    return { p, item, available, rank, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
   }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
 }
 /**
@@ -198,6 +198,7 @@ export function policyBackends(app: App, userId = "owner") {
     return {
       id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app),
       allowClasses: backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
+      quota: quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),

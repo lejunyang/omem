@@ -339,6 +339,13 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     import("./sources/cites.ts")
       .then((m) => m.backfillCites(app))
       .catch((e) => console.warn("[omem] 统计原件被引用次数失败：", e.message));
+    // Citations written before anchors existed get theirs, once, in slices; one cut short by a restart
+    // continues (sources/cite-backfill.ts). A minute after start, when the start's own work has settled.
+    setTimeout(() => {
+      import("./sources/cite-backfill.ts")
+        .then((m) => { if (m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); })
+        .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
+    }, 60_000).unref();
     import("./channels/lark-wiki.ts")
       .then((m) => m.resumeCrawls(app))
       .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));

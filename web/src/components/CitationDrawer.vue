@@ -8,8 +8,11 @@ import CodeView from "./CodeView.vue";
 import Icon from "./Icon.vue";
 import Markdown from "./Markdown.vue";
 import MemoryText from "./MemoryText.vue";
+import Skeleton from "./Skeleton.vue";
+import UiSegmented from "./UiSegmented.vue";
 import { readsAsDocument } from "../lib/sources";
 import { citedDocumentParts } from "../lib/cited-document";
+import { citeCommit, citeNotice, citeSpan, type CiteView } from "../lib/cite-state";
 
 const router = useRouter();
 const top = computed<CitationTarget | undefined>(() => state.trail[state.trail.length - 1]);
@@ -33,11 +36,26 @@ const raw = ref(false);
 const asDocument = computed(() => !!source.value && !raw.value && readsAsDocument(source.value.source));
 // A chat reads as a chat (senders, replies, images), as on its original's page.
 const asChat = computed(() => !!source.value && !raw.value && source.value.source.kind === "chat");
+/**
+ * A citation opened from a material (`holder`): where its passage is now (docs/v2/cite-anchors.md §5).
+ * `purged`: the original is gone from the index altogether, only what was cited is left.
+ */
+const cite = ref<CiteView | null>(null);
+const purged = ref(false);
+/** A record whose original changed: the passage as cited (default) or the original now. */
+const citeShown = ref<"cited" | "now">("cited");
+const notice = computed(() => (cite.value ? citeNotice(cite.value) : null));
+/** The lines set off: where the cited passage is now (moved), else the lines the citation names. */
+const hl = computed(() => {
+  const t = top.value as { from?: number; to?: number } | undefined;
+  return citeSpan(cite.value, t?.from, t?.to);
+});
+/** Show the passage as it was cited instead of the original now. */
+const showCited = computed(() => !!cite.value && (purged.value || cite.value.state === "gone" || (cite.value.state === "changed" && cite.value.class === "record" && citeShown.value === "cited")));
 const docParts = computed(() => {
   const s = source.value;
-  const t = top.value as { from?: number; to?: number } | undefined;
   if (!s) return null;
-  return citedDocumentParts(String(s.text), s.lineStart, t?.from, t?.to);
+  return citedDocumentParts(String(s.text), s.lineStart, hl.value.from, hl.value.to);
 });
 // Documents (wide tables, screenshots) get a wider drawer; the owner can switch, and it is remembered.
 const WIDE_KEY = "omem.drawerWide";
@@ -54,16 +72,30 @@ let opener: Element | null = null;
 async function load() {
   const t = top.value;
   error.value = "";
-  source.value = memory.value = message.value = page.value = file.value = null;
-  raw.value = false;
+  source.value = memory.value = message.value = page.value = file.value = cite.value = null;
+  raw.value = purged.value = false;
+  citeShown.value = "cited";
   if (!t) return;
   loading.value = true;
   try {
     if (t.kind === "source") {
       const id = t.id ?? (await get<{ id: string }>(`/api/sources/resolve?uri=${encodeURIComponent(t.uri!)}${t.space ? `&space=${t.space}` : ""}`)).id;
-      const from = t.from ? Math.max(1, t.from - 30) : 1;
-      const to = t.to ? t.to + 30 : 200;
-      source.value = { ...(await get(`/api/sources/${id}?from=${from}&to=${to}`)), id };
+      // From a material: ask where the cited passage is now first (exact lines pick the citation), then read around it.
+      if (t.holder && t.from) {
+        const r = await get<{ gone?: boolean; cite?: CiteView }>(`/api/sources/${encodeURIComponent(id)}?from=${t.from}&to=${t.to ?? t.from}&holder=${encodeURIComponent(t.holder)}`);
+        if (top.value !== t) return;
+        cite.value = r.cite ?? null;
+        if (r.gone) {
+          purged.value = true;
+          return;
+        }
+      }
+      const at = citeSpan(cite.value, t.from, t.to);
+      const from = at.from ? Math.max(1, at.from - 30) : 1;
+      const to = at.to ? at.to + 30 : 200;
+      const read = await get(`/api/sources/${encodeURIComponent(id)}?from=${from}&to=${to}`);
+      if (top.value !== t) return;
+      source.value = { ...read, id };
     } else if (t.kind === "memory") memory.value = await get(`/api/memories/${t.id}`);
     else if (t.kind === "message") message.value = await get(`/api/messages/${t.id}`);
     else if (t.kind === "page") page.value = await get(`/api/wiki/${t.space}/page/${t.slug}`);
@@ -110,7 +142,8 @@ async function more(dir: "up" | "down") {
 }
 function openFull() {
   const t = top.value as Extract<CitationTarget, { kind: "source" }>;
-  router.push({ path: `/sources/${source.value.id}`, query: t.from ? { from: String(t.from), to: String(t.to ?? t.from) } : {} });
+  const at = citeSpan(cite.value, t.from, t.to);
+  router.push({ path: `/sources/${source.value.id}`, query: at.from ? { from: String(at.from), to: String(at.to ?? at.from) } : {} });
   close();
 }
 function parseRef(ref: string): CitationTarget | null {
@@ -120,10 +153,11 @@ function parseRef(ref: string): CitationTarget | null {
   if ((m = /^msg:(\S+)/.exec(ref))) return { kind: "message", id: m[1] };
   return null;
 }
+const withHolder = (t: CitationTarget, holder: string): CitationTarget => (t.kind === "source" ? { ...t, holder } : t);
 const title = computed(() => {
   const t = top.value;
   if (!t) return "";
-  if (t.kind === "source") return source.value?.source.uri ?? t.uri ?? "原件";
+  if (t.kind === "source") return source.value?.source?.uri ?? t.uri ?? t.label ?? "原件";
   if (t.kind === "memory") return "记忆";
   if (t.kind === "message") return "对话消息";
   if (t.kind === "file") return t.path;
@@ -143,10 +177,28 @@ const title = computed(() => {
       </header>
       <!-- Text here can be quoted into a run page's question or next fix (Runs.vue). -->
       <div class="body" data-quotable data-lines :data-ask-label="title">
-        <div v-if="loading" class="muted">读取中…</div>
-        <div v-else-if="error" class="err"><Icon name="alert" /> {{ error }}</div>
+        <!-- Before the chain below (its own v-if). The citation's passage when the original changed or is gone: what was cited (docs/v2/cite-anchors.md §5). -->
+        <template v-if="!loading && !error && cite && notice">
+          <div class="cite-note" :class="notice.tone" role="status">
+            <Icon :name="notice.tone === 'info' ? 'info' : 'alert'" :size="15" />
+            <span class="cite-text">{{ notice.text }}</span>
+            <UiSegmented v-if="cite.state === 'changed' && cite.class === 'record' && !purged" v-model="citeShown" size="sm" aria-label="看哪一版" :options="[{ value: 'cited', label: '引用时' }, { value: 'now', label: '现在' }]" />
+          </div>
+          <template v-if="showCited">
+            <div class="muted small cite-meta">
+              引用时的内容（{{ cite.lines[0] === cite.lines[1] ? `L${cite.lines[0]}` : `L${cite.lines[0]}–${cite.lines[1]}` }}）<template v-if="citeCommit(cite.version)"> · 来自提交 <code>{{ citeCommit(cite.version) }}</code></template><template v-if="cite.truncated"> · 已截断，只存了开头 8 KB</template>
+            </div>
+            <CodeView v-if="cite.snapshot !== null" :text="cite.snapshot" :start="cite.lines[0]" :path="source?.source?.uri ?? (top as any).uri ?? ''" wrap />
+            <p v-else class="muted small">引用时的内容没有存下来，也取不回了。段落开头是：“{{ cite.quote }}”</p>
+          </template>
+          <div v-else-if="cite.state === 'changed' && cite.class !== 'record' && cite.quote" class="cite-quote small">
+            <span class="muted">引用时的段落开头：</span>{{ cite.quote }}
+          </div>
+        </template>
 
-        <template v-else-if="source">
+        <Skeleton v-if="loading" variant="lines" :rows="8" />
+        <div v-else-if="error" class="err"><Icon name="alert" /> {{ error }}</div>
+        <template v-else-if="source && !showCited">
           <div class="meta row wrap">
             <span class="badge">{{ source.source.kind }}</span>
             <span class="badge">{{ source.source.spaceId }}</span>
@@ -154,16 +206,16 @@ const title = computed(() => {
             <span class="spacer" />
             <button v-if="readsAsDocument(source.source) || source.source.kind === 'chat'" class="btn ghost sm" @click="raw = !raw">{{ raw ? (source.source.kind === "chat" ? "聊天视图" : "排版视图") : "原文行号" }}</button>
           </div>
-          <div v-if="source.source.deletedAt" class="err">这份原件已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
+          <div v-if="source.source.deletedAt && !cite" class="err">这份原件已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
           <template v-else>
             <button v-if="source.lineStart > 1" class="btn ghost sm more" @click="more('up')">向上展开</button>
-            <ChatView v-if="asChat" :source-id="source.id" :text="source.text" :start="source.lineStart" :space="source.source.spaceId" :from="(top as any).from" :to="(top as any).to" />
+            <ChatView v-if="asChat" :source-id="source.id" :text="source.text" :start="source.lineStart" :space="source.source.spaceId" :from="hl.from" :to="hl.to" />
             <div v-else-if="asDocument && docParts" class="doc">
               <Markdown v-if="docParts.before.trim()" :source="docParts.before" :space="source.source.spaceId" />
               <div v-if="docParts.cited.trim()" ref="citedEl" class="cited-lines"><Markdown :source="docParts.cited" :space="source.source.spaceId" /></div>
               <Markdown v-if="docParts.after.trim()" :source="docParts.after" :space="source.source.spaceId" />
             </div>
-            <CodeView v-else :text="source.text" :start="source.lineStart" :path="source.source.uri" :from="(top as any).from" :to="(top as any).to" wrap />
+            <CodeView v-else :text="source.text" :start="source.lineStart" :path="source.source.uri" :from="hl.from" :to="hl.to" wrap />
             <button v-if="source.lineEnd < source.source.lines" class="btn ghost sm more" @click="more('down')">向下展开</button>
             <div class="row actions">
               <button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整原件</button>
@@ -173,6 +225,10 @@ const title = computed(() => {
               <a v-for="p in source.citedBy" :key="p.page_id" href="#" class="li" @click.prevent="openCitation({ kind: 'page', space: p.page_id.split('/')[0], slug: p.page_id.split('/').slice(1).join('/') })">{{ p.title }}</a>
             </div>
           </template>
+        </template>
+
+        <template v-else-if="source && showCited">
+          <div class="row actions"><button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整原件</button></div>
         </template>
 
         <template v-else-if="file">
@@ -193,13 +249,13 @@ const title = computed(() => {
               <span v-if="memory.memory.status !== 'active'" class="badge warn">{{ statusLabel[memory.memory.status] }}</span>
               <span class="muted">{{ memory.memory.subject }}</span>
             </div>
-            <p><MemoryText :text="memory.memory.content" :space="memory.memory.spaceId" /></p>
+            <p><MemoryText :text="memory.memory.content" :space="memory.memory.spaceId" :holder="`mem:${memory.memory.id}`" /></p>
             <div class="muted small">有效期：{{ fmtTime(memory.memory.validFrom, false) || "?" }} → {{ memory.memory.validTo ? fmtTime(memory.memory.validTo, false) : "至今" }} · {{ memory.memory.createdBy === "user" ? "本人" : "助理" }}记录</div>
           </div>
           <div v-if="memory.memory.sourceRefs.length" class="refs">
             <div class="section-title">来源</div>
             <template v-for="r in memory.memory.sourceRefs" :key="r">
-              <a v-if="parseRef(r)" href="#" class="ref mono small" @click.prevent="openCitation(parseRef(r)!)">{{ r }}</a>
+              <a v-if="parseRef(r)" href="#" class="ref mono small" @click.prevent="openCitation(withHolder(parseRef(r)!, `mem:${memory.memory.id}`))">{{ r }}</a>
               <span v-else class="mono small muted">{{ r }}</span>
             </template>
           </div>
@@ -222,7 +278,7 @@ const title = computed(() => {
 
         <template v-else-if="page">
           <p v-if="page.meta.summary" class="muted">{{ page.meta.summary }}</p>
-          <Markdown :source="page.body" :space="page.spaceId" />
+          <Markdown :source="page.body" :space="page.spaceId" :holder="`page:${page.spaceId}/${page.slug}`" />
           <router-link :to="`/wiki/${page.spaceId}/${page.slug}`" class="btn sm" @click="close">在 Wiki 中打开</router-link>
         </template>
       </div>
@@ -278,6 +334,22 @@ header {
   gap: 12px;
   align-content: start;
 }
+.cite-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--sunken);
+  color: var(--text);
+}
+.cite-note.warn { background: var(--warn-soft, var(--sunken)); color: var(--warn, var(--text)); }
+.cite-note.danger { background: var(--danger-soft); color: var(--danger); }
+.cite-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cite-meta { overflow-wrap: anywhere; }
+.cite-quote { padding: 8px 12px; border-left: 3px solid var(--line); background: var(--sunken); border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
 .file-image { display: block; max-width: 100%; height: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; background: repeating-conic-gradient(var(--sunken) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .meta {
   gap: 6px;
