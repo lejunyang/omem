@@ -66,6 +66,8 @@ it("availability and candidates follow the run's user even without an owner toke
 it("cloud classes have known defaults, explicit empty means none, and local profiles remain unrestricted", () => {
   const app = setup(); ownerToken(app);
   expect(doubaoAllowedClasses(cloud)).toEqual(["chat", "writing", "lint", "routine"]);
+  expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: policyScope(app, "replay-arm")?.classId })).toBeTruthy();
+  expect(backendEligibilityReason(app, cloud, { userId: "owner", classId: "chat" })).toBeUndefined();
   expect(backendEligibilityReason(app, cloud, { classId: "watch" })).toContain("不接");
   expect(backendEligibilityReason(app, cloud, { classId: "writing" })).toBeUndefined();
   expect(backendEligibilityReason(app, { ...cloud, allowClasses: [] }, { classId: "chat" })).toContain("不接");
