@@ -12,6 +12,12 @@ updated: 2026-12-05
 - **现在**：本人指定了编码的 AI（`execution.source = user`）时，上一轮的会话在指定范围以外的后端上，只有指定的那个额度还没恢复才沿用；否则这一轮回到指定的 AI、开新会话从工作分支接着做，运行里写一句“回到本人指定的 AI”。指定的又排满时照常换备选。
 - **从哪读起**：`src/agents/runner.ts` 里 `coding.resumeAI` 那段；`test/code-quota-resume.test.ts` 的“goes back to the named AI”。
 
+## 2026-12-05：拉取不再把对方合并掉的副本认成同地址的新原件
+
+- **出过的事**：备份拉取报 `UNIQUE constraint failed: source_aliases.alias_id`，整次回滚。对方把一份重复的副本合并掉（`source_aliases` 记一行）并已彻底删掉它的行，之后同一地址又采集到一份新原件、再被合并掉；本机还留着旧副本，拉取按地址把新原件对到旧副本的 id，对方两行别名改写成同一个 `alias_id`。
+- **怎么改的**：`prepareData` 认原件时，本机原件的 id 出现在对方的 `source_aliases` 里，就当它在对方是另一份，不拿来对应对方同地址的原件（和“对方有同 id 的原件”同样处理）。合并时对方合并掉的副本在本机还活着（对方的墓碑已删、传不过来），本机改成墓碑并清掉索引。
+- **从哪读起**：`src/core/pull-data.ts` 的 `taken`，`src/core/pull.ts` 里“Copies the other side has since merged”那段；`test/pull-incremental.test.ts` 的最后一条。
+
 ## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
 
 - **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
