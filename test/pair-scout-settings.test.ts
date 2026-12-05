@@ -34,15 +34,17 @@ it.each(["web", "lark"])("handles conversation overrides through %s commands wit
   const thread = createThread(app, { spaceId: "personal", channel });
   const other = createThread(app, { spaceId: "personal", channel });
   const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel, userId: "owner" });
-  expect(await command("/搭档")).toContain("关（跟随总设置）");
-  expect(await command("/搭档 帮查")).toContain("帮查 · 先发后补");
+  expect(await command("/pair")).toContain("关（跟随总设置）");
+  expect(await command("/pair 帮查")).toContain("帮查 · 先发后补");
   expect(getThread(app, other.id).settings.pairing).toBeUndefined();
   expect(app.config.pairing.scout.enabled).toBe(false);
-  expect(await command("/搭档 查完再发")).toContain("查完再发");
-  expect(await command("/搭档 先发后补")).toContain("先发后补");
+  expect(await command("/pair 查完再发")).toContain("查完再发");
+  expect(await command("/pair 先发后补")).toContain("先发后补");
   app.config.pairing.scout.enabled = true;
-  expect(await command("/搭档 关")).toContain("关（会话设置）");
-  expect(await command("/搭档")).toContain("关（会话设置）");
-  expect(await command("/搭档 其他")).toContain("用法");
+  expect(await command("/pair 关")).toContain("关（会话设置）");
+  expect(await command("/pair")).toContain("关（会话设置）");
+  expect(await command("/pair 其他")).toContain("用法：/pair [");
+  // The earlier name still works.
+  expect(await command("/搭档")).toContain("本会话 Pair：");
   expect(app.db.prepare("select count(*) n from runs").get()).toEqual({ n: 0 });
 });

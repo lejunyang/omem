@@ -443,7 +443,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
             </div>
             <div v-else class="msg bot">
               <span v-if="m.meta?.front" class="msg-tag muted small" title="上一件事还在处理，这条由前台先回"><Icon name="chat" :size="13" />前台回应</span>
-              <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，帮查搭档又查到了材料，助手看过后补的一句"><Icon name="plus" :size="13" />搭档后来查到的</span>
+              <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，帮查 Pair 又查到了材料，助手看过后补的一句"><Icon name="plus" :size="13" />Pair 后来查到的</span>
               <RunActivity v-if="m.runId && !m.meta?.front && !m.meta?.pairFollowup" :run-id="m.runId" :show-text="false" />
               <Markdown :source="m.text" />
               <PairNoteLine v-if="!m.meta?.pairFollowup && isPairMeta(m.meta?.pairing)" :pairing="m.meta.pairing" />

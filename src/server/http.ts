@@ -4193,6 +4193,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { insights, insightFilters } = await import("../insights/insights.ts");
     return insights(app, who(req), q(insightFilters, req.query));
   });
+  server.get("/api/pairing/display", async () => {
+    const { PAIR_LABELS, PAIR_COMMAND_ALIASES } = await import("../agents/pair-labels.ts");
+    return { labels: PAIR_LABELS, commands: PAIR_COMMAND_ALIASES };
+  });
   server.get("/api/insights/pairing", async (req) => {
     const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
     const { pairingInsights } = await import("../insights/pairing.ts");

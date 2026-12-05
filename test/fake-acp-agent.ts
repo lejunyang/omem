@@ -1326,7 +1326,8 @@ ${JSON.stringify({ check, tools })}`);
         const home = process.env.FAKE_PAIR_HOME;
         const key = [...prompt.matchAll(/@pair ([a-z-]+)/g)].at(-1)?.[1] ?? "default";
         const scout = prompt.includes("# 帮查任务");
-        const revision = prompt.includes("# 搭档补查");
+        const check = prompt.includes("# 交卷检查");
+        const revision = prompt.includes("# Pair 补查");
         const gate = async (part: string) => {
           const path = join(home, `${key}.${part}`);
           writeFileSync(path + ".ready", "");
@@ -1341,10 +1342,13 @@ ${JSON.stringify({ check, tools })}`);
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
         const call = async (name: string, args: Record<string, unknown> = {}) => {
           const result = await client.callTool({ name, arguments: args });
-          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, revision, name, result }) + "\n");
+          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, revision, name, result }) + "\n");
           return result;
         };
+        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, revision, sessionId: p.sessionId, pid: process.pid }) + "\n");
         const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
+        const answer = "原回答：退款需三天。" + (prompt.includes("@long") ? "退款时间按工作日计算，处理范围包含普通订单和取消订单；申请时需要提供订单号，并核对款项状态及收款账户。遇到金额不一致时要联系人工处理，跨月退款仍以申请日为起点。" : "");
+        if (revision) appendFileSync(join(home, "pair-revisions.jsonl"), JSON.stringify({ key, prompt }) + "\n");
         try {
           if (scout) {
             await call("pair_progress");
@@ -1354,16 +1358,30 @@ ${JSON.stringify({ check, tools })}`);
             if (prompt.includes("@scout-fail")) throw Error("假帮查失败");
             if (ref) await call("pair_note", { ref, why: "这条规则限定退款需要七天" });
             await say("帮查结束");
+          } else if (check) {
+            await call("pair_progress");
+            if (ref) await call("read_source", { source: ref });
+            await gate("check");
+            if (prompt.includes("@check-fail")) throw Error("假检查失败");
+            const pass = prompt.includes("@check-pass");
+            await call("pair_verdict", { items: [1, 2, 3, 4, 5].map(item => ({
+              item, result: item === 2 && !pass ? "no" : "yes",
+              ...(item === 2 && !pass ? { gap: "退款天数与规则不一致", basis: ref ?? "提问要求退款天数", severity: prompt.includes("@check-minor") ? "minor" : "must" } : {}),
+            })) });
+            await say("检查结束");
           } else if (revision) {
+            if (prompt.includes("@revision-gate")) await gate("revision");
             if (prompt.includes("@revision-fail")) throw Error("假补答失败");
-            if (prompt.includes("@quiet")) await call("stay_quiet", { reason: "原回答已经包括这个限制" });
+            if (prompt.includes("@same")) await say(answer);
+            else if (prompt.includes("@quiet")) { await say("清单 2 的 must 不采纳：这个规则不适用于提问的订单类型。"); await call("stay_quiet", { reason: "原回答已经包括这个限制" }); }
             else await say(prompt.includes("改好的完整回答") ? "退款需要七天。" : "补充：退款需要七天。");
           } else {
             inTurn.add(p.sessionId);
             if (ref && prompt.includes("@seen")) await call("read_source", { source: ref });
             if (prompt.includes("@work-gate")) await gate("work");
             if (prompt.includes("@next-tool")) await call("search", { query: "项目 A 退款" });
-            await say("原回答：退款需三天。");
+            if (prompt.includes("@work-quiet")) await call("stay_quiet", { reason: "这一轮选择不回" });
+            await say(answer);
           }
         } finally { inTurn.delete(p.sessionId); await client.close(); }
         return { stopReason: "end_turn" };
