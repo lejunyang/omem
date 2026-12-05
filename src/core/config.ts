@@ -598,19 +598,7 @@ export const configSchema = z.object({
       text: z.string().trim().min(1).max(4000),
       description: z.string().trim().max(200).optional(),
     })).max(200).default([]),
-    /**
-     * How loosely a command word is read (agents/ai-spec.ts). `bareModel`: what `/模型名` alone may be —
-     * off; `exact` the whole id or name (/gemini-4-neon); `words` also its words in any order, letters and
-     * digits apart (/neon4), each word of letters at least 3 long; `prefix` also a name a model's word
-     * begins with (/opus, /deepseek). `typo`: a backend name one letter off is read as that backend.
-     */
-    match: z.object({
-      bareModel: z.enum(["off", "exact", "words", "prefix"]).default("prefix"),
-      typo: z.boolean().default(true),
-    }).default({ bareModel: "prefix", typo: true }),
-    /** A word several backends answer to (gemini, codex…): the backend it means, before the automatic order. */
-    prefer: z.record(z.string(), z.string()).default({}),
-  }).default({ shortcuts: [], match: { bareModel: "prefix", typo: true }, prefer: {} }),
+  }).default({ shortcuts: [] }),
   language: z.string().default("zh-CN"),
   /** Background runs (ingest, wiki, dream…) at the same time; each model's own limit is agents.capacity. */
   concurrency: z.number().int().min(1).max(32).default(2),
@@ -997,6 +985,11 @@ export const configSchema = z.object({
   backups: z.array(z.object({ peer: z.string().min(1), to: z.string().min(1), everyHours: z.number().int().min(1).max(720).default(12), /** Once a day from this time on (HH:mm, the configured timezone) instead of every `everyHours`. */ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), parts: z.array(z.enum(["library", "files", "repos", "runs"])).default(["library", "files", "repos"]) })).default([]),
   /** Memory quality: write-time checks, cross-model review, side-by-side comparison. */
   wiki: z.object({
+    /**
+     * 提名、核查和写作各自的批次上限（wiki/distill.ts）。默认值就是原来写死的数；
+     * 本人在 设置 → 检索与记忆 → “提名、核查与写作的批次” 里改。
+     */
+    distill: distillLimitsSchema.default(() => distillLimitsSchema.parse({})),
     coverage: z.object({ nightly: z.number().int().min(0).default(3), perSpace: z.number().int().min(0).default(2) }).default(() => ({ nightly: 3, perSpace: 2 })),
     corrections: z.object({ sweep: z.number().int().min(0).default(15) }).default(() => ({ sweep: 15 })),
     questions: z.object({ nightly: z.number().int().min(0).default(20), expireDays: z.number().int().min(1).default(45) }).default(() => ({ nightly: 20, expireDays: 45 })),
@@ -1009,11 +1002,6 @@ export const configSchema = z.object({
       enabled: z.boolean().default(true),
       afterHours: z.number().min(1).max(72).default(6),
       threshold: z.number().min(0).max(1).default(0.6),
-    /**
-     * 提名、核查和写作各自的批次上限（wiki/distill.ts）。默认值就是原来写死的数；
-     * 本人在 设置 → 检索与记忆 → “提名、核查与写作的批次” 里改。
-     */
-    distill: distillLimitsSchema.default(() => distillLimitsSchema.parse({})),
       /**
        * The sweep (agents/outcome-review.ts, docs/v2/reply-sweep.md): every answer a day old, up to `days`
        * days back, is read again by the role outcome-reviewer with its conversation, `batch` answers to a
