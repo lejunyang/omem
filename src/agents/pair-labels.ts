@@ -1,8 +1,7 @@
 /** User-facing names and command aliases; storage and role ids stay stable. */
 const PAIR_NAME = "Pair";
-/** The command people type; the earlier Chinese name stays as an alias and is not listed in help. */
+/** The command people type. */
 const PAIR_COMMAND = "pair";
-const PAIR_COMMAND_LEGACY = ["搭档"] as const;
 export const PAIR_LABELS = {
   name: PAIR_NAME, watch: "盯着", watchVerdicts: { ok: "正常", nudge: "建议", "ask-owner": "请本人定" }, watchSkipped: { "no-ai": "没有合适 AI", capacity: "名额已满", quota: "额度不足" }, watchSettingsTitle: `${PAIR_NAME}：盯着`, watchChoices: ["继续", "照建议改", "停下这一轮"], scout: "帮查", check: "检查", checking: "在复核", scouting: "在补查",
   followup: "先发后补", hold: "查完再发", checkHold: "先拦", supplement: "补充：", correction: "更正：",
@@ -10,7 +9,7 @@ export const PAIR_LABELS = {
   presets: { off: "关", frugal: "省", steady: "稳", custom: "自定义" },
 } as const;
 export const PAIR_COMMAND_ALIASES = {
-  name: PAIR_COMMAND, legacy: PAIR_COMMAND_LEGACY,
+  name: PAIR_COMMAND,
   actions: { "帮查": "scout", "查完再发": "scout-hold", "先发后补": "scout-followup",
     "盯着": "watch", "盯着 关": "watch-off", "检查": "check", "检查 先拦": "check-hold", "检查 先发后补": "check-followup",
     "稳": "steady", "省": "frugal", "关": "off" },

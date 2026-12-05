@@ -246,8 +246,12 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
     // another of theirs that now sits at its place: they moved it elsewhere and something new came
     // there, and matched by place the two would become one source here (and collide wherever a table
     // holds one row per source).
-    const theirs = stmt(remote, `select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""} limit 1`);
-    const taken = (s: Source, id: string) => s.id !== id && !!theirs.get(...(named ? [s.id, s.id] : [s.id]));
+    // The same holds for a copy they merged into another source (sources/duplicates.ts) and may since
+    // have purged: their alias names it, and a document captured there again at its address is a new
+    // one (their two aliases would become one here).
+    const aliased = !!sqliteOne(remote, "select 1 from sqlite_master where name = 'source_aliases'");
+    const theirs = stmt(remote, `select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""}${aliased ? " union all select 1 from source_aliases where alias_id = ?" : ""} limit 1`);
+    const taken = (s: Source, id: string) => s.id !== id && !!theirs.get(...[s.id, ...(named ? [s.id] : []), ...(aliased ? [s.id] : [])]);
     const find = (id: string, space: string, uri: string) => {
       const here = lookup.get(space, uri) as Source | undefined;
       if (here && !taken(here, id)) return here;
