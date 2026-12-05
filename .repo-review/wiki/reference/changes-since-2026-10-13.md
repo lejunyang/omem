@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：任务还没开始就失败时提醒本人
+
+从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
+
 ## 2026-12-05：收窄过工具的运行不再被要求带着被拿走的交结果工具
 
 从 `src/agents/runner.ts` 的 `handInTools` 读起。一次运行必须带着的工具，原来是角色声明的全部交结果工具；用 `investigationTools` 收窄的运行（沉淀里“查法”那一批只留技能工具）把角色平时用的 `settle_wiki_question` 拿走了，却仍被要求带着它，于是每次都以“本次运行缺少必需工具”失败。现在被收窄拿走的不再要求。`test/distill.test.ts` 的假角色直接调 `prepareRun`、绕过了这项检查，所以以前没测出来；新测试在 `test/role-tools.test.ts`。

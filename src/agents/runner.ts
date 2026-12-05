@@ -43,6 +43,7 @@ import { cloudToolGuide } from "./cloud-tools.ts";
 import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands, type BackendCapabilities } from "./capabilities.ts";
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "./doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, revokeToolToken, toolList } from "./tools.ts";
+import { runSetupFault } from "../core/run-setup.ts";
 import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
 import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { pluginSourceSpaces } from "../plugins/registry.ts";
@@ -1280,8 +1281,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       ...(actual && (scope?.use.length || scope?.deny.length) && { picked: aiLabel(pickOf(actual)), order: chain.map(p => aiLabel(pickOf(p))) })
     });
   }
-  if (!chain.length && scope?.deny.length) throw new Error(policyReason(scope, primary) ?? "范围内没有可用后端");
-  if (!chain.length) throw new Error(`没有可交付这次任务的后端：需要 ${[needsHost && "能访问本机工作区或本机命令的后端", needsAccess && requirement].filter(Boolean).join("、")}${codeReview && app.config.review.excludedModels?.length ? "，且模型须符合编码评审的限制" : ""}`);
+  // Neither is the agent's failure: the owner hears of a kind of task nothing may take (core/run-setup.ts).
+  const setupAt = { runId: input.runId, role: input.spec?.name ?? input.role, kind: runKind ?? "" };
+  if (!chain.length && scope?.deny.length) throw runSetupFault(app, "no-backend", policyReason(scope, primary) ?? "范围内没有可用后端", setupAt);
+  if (!chain.length) throw runSetupFault(app, "no-backend", `没有可交付这次任务的后端：需要 ${[needsHost && "能访问本机工作区或本机命令的后端", needsAccess && requirement].filter(Boolean).join("、")}${codeReview && app.config.review.excludedModels?.length ? "，且模型须符合编码评审的限制" : ""}`, setupAt);
   const primaryKept = primary === chain[0];
   const pinned = !!(execution || specified || login) && primaryKept;
   const base = prepare(chain[0]);
@@ -1290,7 +1293,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     revokeToolToken(base.token);
     const reason = `本次运行缺少必需工具：${missing.join("、")}`;
     say(reason);
-    throw new Error(reason);
+    throw runSetupFault(app, "missing-tools", reason, setupAt);
   }
   if (!primaryKept && !input.shadow) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
   let orderBy: OrderSource = chosen ? chosen.by : "static";
