@@ -65,7 +65,7 @@
 - 豆包 OpenAPI 在创建会话后、拿到回复 ID 后分别模拟重启：发送次数都为 1，接回时读取原请求或回复；未完成轮次的会话保留（`test/doubao-restart.test.ts`）。
 - 恢复查询使用普通 SQL 缩小候选，在 JavaScript 中比对保存的 JSON：`test/sql-inventory.test.ts` 通过。用两个 App 模拟豆包清理恢复，同一运行中待完成回复的会话保留，已完成与无关会话清理；运行结束后原待完成会话也可清理（`test/doubao-restart.test.ts`）。
 - 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/review-restart.test.ts`、`test/code-loop.test.ts`）。
-- 编码检查后留下 `.review-tmp/` 与新建测试，含已暂存的临时文件：收尾提交只包含检查前的编码路径，临时文件留在工作区。已完成编码的恢复不再自动提交（`test/review-restart.test.ts`）。
+- 编码 Agent 检查前新建但未暂存的测试随本轮提交；`.review-tmp/` 在检查前后都排除。检查后新建的测试即使已暂存也留在工作区，收尾后暂存区不含它；已完成编码的恢复不再自动提交（`test/review-restart.test.ts`）。
 - 编码助手的一轮正在执行时重启：保存的工作树、作用域不变，接回同一进程，只发一次提示；父轮取回原子运行结果，合并完成的助手不再次拣选（`test/helper-restart.test.ts`、`test/code-loop.test.ts` 的并行助手用例）。
 - Wiki 初稿完成、核对中断后恢复：初稿只写一次，只接核对；一个批次核完第一页、第二页中断后，第一页不再核对（`test/wiki-restart.test.ts`）。抽检样本和修复批次保留，见 `test/quality-audit-run.test.ts`。
 - 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/agent-host.test.ts`、`test/answer-restart.test.ts`）。

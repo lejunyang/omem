@@ -95,20 +95,25 @@ it("plans and reviews again when the repository commit changes", async () => {
   } finally { app.db.close(); }
 }, 60_000);
 
-it("leaves reviewer scratch and unclaimed tests in the worktree, including already staged scratch", () => {
+it("commits the coder's unstaged new test and leaves files introduced by checks in the worktree", () => {
   const { app, dir, wt } = setup();
   try {
     writeFileSync(join(dir, "app.ts"), "export const value = 2;\n");
-    const files = roundCommitFiles(wt);
-    mkdirSync(join(dir, ".review-tmp"));
     mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test", "feature.test.ts"), "export const expected = 2;\n");
+    mkdirSync(join(dir, ".review-tmp"));
+    writeFileSync(join(dir, ".review-tmp", "before-check.ts"), "temporary\n");
+    const files = roundCommitFiles(wt);
+    expect(files.sort()).toEqual(["app.ts", "test/feature.test.ts"]);
     writeFileSync(join(dir, ".review-tmp", "probe.ts"), "temporary\n");
     writeFileSync(join(dir, "test", "review-probe.test.ts"), "temporary\n");
-    git(dir, ["add", ".review-tmp"]);
+    git(dir, ["add", ".review-tmp", "test/review-probe.test.ts"]);
     const out = settleRound(dir, wt, "提交实现", { files });
     expect(out.committed).toBeTruthy();
-    expect(git(dir, ["show", "--format=", "--name-only", "HEAD"]).stdout.trim()).toBe("app.ts");
+    expect(git(dir, ["show", "--format=", "--name-only", "HEAD"]).stdout.trim().split("\n")).toEqual(["app.ts", "test/feature.test.ts"]);
+    expect(git(dir, ["show", "HEAD:test/feature.test.ts"]).stdout).toContain("expected = 2");
     expect(existsSync(join(dir, "test", "review-probe.test.ts"))).toBe(true);
+    expect(git(dir, ["diff", "--cached", "--quiet"]).ok).toBe(true);
     expect(out.left).toHaveLength(2);
     writeFileSync(join(dir, "app.ts"), "export const value = 3;\n");
     expect(settleRound(dir, wt, "接回", { commit: false }).committed).toBeNull();
