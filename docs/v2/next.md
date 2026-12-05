@@ -199,6 +199,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 | 学到的东西有没有被用上：问法、检索记录、没搜到的回头补、题库和回归 | [learning-loop.md](learning-loop.md) | 第一批（问法、检索记录）在做，其余等数据和本人定参数 |
 | 搭档：一轮对话里两个 Agent 一起跑（帮查、交卷检查、盯着、双答） | [pairing.md](pairing.md) | 方案，等本人定先做哪种 |
 | 外部服务：备份到对象存储、文件 / 向量 / 运行事件拆到可换的接口、数据库的几条路线 | [external-services.md](external-services.md) | 方案，等本人定目标 |
+| 外部搜索与调研 Agent：搜索提供方、`web_search` / `web_read` / `web_research`、`researcher` 角色、插件提供方 | [web-research.md](web-research.md) | 第 1、2 期在做（2026-12-05 交办），插件和网页没做 |
 
 ## 先后和依赖
 
