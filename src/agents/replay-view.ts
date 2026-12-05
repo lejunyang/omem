@@ -42,6 +42,12 @@ export type RunView = {
   tape?: TapeReplay;
   commandReplay?: { root: string; live: LiveCommandCache };
   hideSkills?: string[];
+  /** In-memory evaluation delivery, after normal tool authorization. */
+  evalTools?: {
+    result(name: string, args: unknown, out: { text: string; isError: boolean }): void;
+    delivery?(): string;
+    pairTool?(name: string, args: unknown): { text: string; isError: boolean } | undefined;
+  };
 };
 
 /** Levels seen when the view does not say: everything but ignore (what search does by default). */

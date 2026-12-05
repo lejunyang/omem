@@ -393,7 +393,7 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
               </div>
             </template>
           </div>
-          <!-- 搭档 · 帮查 has its own interface, only the owner's (GET /api/insights/pairing). -->
+          <!-- Pair · 帮查 has its own interface, only the owner's (GET /api/insights/pairing). -->
           <div v-if="c.id === 'answers' && data.owner !== false" class="sec">
             <PairingInsights :from="data.from" :to="data.to" />
           </div>
