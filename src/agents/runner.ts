@@ -605,6 +605,15 @@ export function protectedCommandsNote(names: string[], tools: ReadonlySet<string
   return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。${how}。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
 }
 
+/**
+ * The run kind the owner's sandbox filter (`agents.ownSandbox.includeKinds` / `excludeKinds`) judges a run
+ * by: a delegation's review checks and its lead are reviews (`review`), whatever run they take place in,
+ * so reviews can go into the sandbox (and so run on full access there) while coding stays out.
+ */
+export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
+  return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
+}
+
 export function prepareRun(
   app: App,
   input: { actor: Actor; browser?: import("../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: WorktreeRef[]; reviewTrees?: WorktreeRef[]; worktreeAccess?: "read" | "commit"; inbox?: string },
@@ -730,7 +739,7 @@ export function prepareRun(
       input.worktreeAccess === "read" || readOnly ? "read" : "write") : undefined;
   };
   const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
-    { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? input.scene?.kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+    { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   let workspace: WorkspaceMounts | undefined = isolation.box?.plan ?? (account ? mounts(false) : undefined);
   // An overlapping check can write its host-created detached snapshot, alongside the read-only originals.
@@ -969,6 +978,12 @@ export function breakdownKind(e: unknown): "crash" | "transient" | null {
 export function noteBreakdown(app: App, p: AgentProfile, e: unknown, emit: (e: AgentEvent) => void) {
   const kind = breakdownKind(e) ?? (isAgentRunError(e) && e.kind === "queue" ? "queue" : null);
   if (!kind) return;
+  // Silent inside one tool call (acp.ts `inTool`): that command, or an approval the agent waits on by
+  // itself, not the backend; another backend takes the run, but the others keep this one.
+  if (isAgentRunError(e) && e.kind === "idle" && (e as { inTool?: string }).inTool) {
+    emit({ type: "status", text: "这次是卡在一个工具调用上，不算后端故障，其他运行照常用它" });
+    return;
+  }
   const failedProfile = kind === "queue" && isAgentRunError(e) && e.model ? { ...p, model: e.model } : p;
   const said = noteFailure(app, failedProfile, kind, (e as Error).message);
   if (said) emit({ type: "status", text: said });

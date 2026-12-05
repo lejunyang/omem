@@ -113,6 +113,8 @@ export const pullTables: Table[] = [
   { name: "source_node_levels", key: ["space_id", "node_key"], newer: "updated_at" },
   { name: "source_cites", key: ["source_id", "ref"] },
   { name: "source_aliases", key: ["alias_id"] },
+  // Citation anchors (sources/cite-anchors.ts): the passages records cited cannot be read again once their source is gone.
+  { name: "cite_anchors", key: ["holder", "source_id", "line_start", "line_end"], newer: "checked_at" },
   // Compressed media: the variant file travels with files/, this row says which reference it answers.
   { name: "stored_file_uploads", key: ["name", "user_id"] },
   { name: "file_variants", key: ["original"], newer: "created_at" },

@@ -3,6 +3,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { indexText } from "../search/tokenize.ts";
+import { anchorHolder } from "../sources/cite-anchors.ts";
 
 export type MemoryKind = "fact" | "agreement" | "preference" | "experience" | "person" | "decision";
 export type Memory = {
@@ -161,6 +162,7 @@ export function remember(app: App, input: RememberInput): Memory {
       JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
     );
     reindexMemory(app, id);
+    anchorHolder(app, `mem:${id}`);
   });
   app.emit({ type: "changed", entity: "memory", id, spaceId: input.spaceId });
   return getMemory(app, id);
@@ -202,6 +204,7 @@ export function supersede(app: App, oldId: string, input: Omit<RememberInput, "s
     run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
     run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
     reindexMemory(app, id);
+    anchorHolder(app, `mem:${id}`);
   });
   app.emit({ type: "changed", entity: "memory", id, spaceId: old.spaceId });
   return getMemory(app, id);
@@ -233,6 +236,7 @@ export function updateMemoryText(app: App, id: string, patch: { content?: string
     id,
   );
   reindexMemory(app, id);
+  anchorHolder(app, `mem:${id}`);
   app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
   return getMemory(app, id);
 }
