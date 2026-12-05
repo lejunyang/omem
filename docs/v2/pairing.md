@@ -333,6 +333,10 @@ pairing:
 
 自动选型按主答在已配置强/标准/省组中的档位，严格选同档且厂商不同的候选。厂商未知、档位不明或只有同一家时退回第一答。显式后端或 AI 组也必须来自另一家。选型沿用账号、AI 规则、时间段、名额和额度判断；起跑时再次检查名额，不排队。
 
+第二答在 `runRole` 的请求边界通过 `strictSelection` 锁定已经选定的模型和思考强度。后端无法满足时按第二答失败处理，发第一答并说明。后端确认的实际模型回填到运行 `ai.model`；合成前用主答和第二答的实际模型再次核对厂商，同一家或厂商未知时退回第一答。
+
+会话的 `state.model` 保存后端确认的模型，原选择名继续作为会话标识的一部分。续轮指定确认后的模型 id 时仍能匹配原会话，其余身份、工具、账号和强度条件照常核对。
+
 | 情况 | 发答 |
 | --- | --- |
 | **两边完成** | 主助手续一轮 `pair-followup`（`input.pairMerge=true`），核对并合成；发完整最终回答 |
@@ -350,6 +354,8 @@ pairing:
 `pair_merge({agreed, oneSided, conflicts, resolved, unresolved})` 只临时给本轮合成。五个数分别为一致、只有一边有、矛盾、已核对、留给本人；后两项不能超过不一致要点总数。每轮只收一份。没交摘要仍发最终回答，记为没有摘要。
 
 本机表 `pair_doubles` 与另外三张 Pair 表一起保留 90 天。列为 `run_id, at, conversation_id, second_run_id, second_ai, merge_run_id, result, reason, detail, agreed, one_sided, conflicts, resolved, unresolved, wait_ms`。`run_id` 主键，每轮一条；时间、第二答和合成列有索引。
+
+`second_ai` 起跑时记录选择的 AI，第二答成功返回后更新为后端确认的实际模型。消息与运行摘要里的 `secondAI` 读取这份记录。合成前厂商核对失败记 `no-ai`；指定模型或强度不可用记 `second-failed`，具体原因保存在 `detail` 和第二答运行的错误里。
 
 `result` 为 running/merged/first/cancelled；回退原因 `reason` 为 no-ai/capacity/quota/second-failed/timeout/merge-failed，停止记 cancelled。`wait_ms` 从第二答起跑计到合成或回退；起跑前跳过为空。
 

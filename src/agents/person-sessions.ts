@@ -18,6 +18,8 @@ import type { Thread } from "./threads.ts";
 export const MAX_PEOPLE = 3;
 
 export type PersonState = {
+  /** Actual model confirmed by this session's backend, alongside its original selection key. */
+  model?: string;
   /** The instruction scenes the session was last given (sessions.ts sends an update when they change). */
   scene?: string;
   /** The focus block the session last saw, and at which of its turns. */

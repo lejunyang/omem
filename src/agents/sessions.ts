@@ -648,7 +648,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // A member's own account (agents/accounts.ts) is part of the key: a session never continues under another account.
   const keyOf = ({ profile: p, cwd }: typeof prep) => {
     const use = selectedCredential(p);
-    return `${p.id}|${label}|${cwd}|${p.model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
+    // A continuation on the confirmed model still belongs to the session opened with its input name.
+    const model = mine?.state.model && mine.state.model === p.model && mine.key.split("|")[0] === p.id ? mine.key.split("|")[3] : p.model;
+    return `${p.id}|${label}|${cwd}|${model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
   };
   const liveKey = (selected: typeof prep) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
   const cloudKey = (selected: typeof prep) => selected.capabilities.omemAccess === "http"
@@ -784,12 +786,12 @@ ${WAKE_NOTE}`
   if (tooLong) emit({ type: "status", text: `${who === "本人" ? "" : who + "在"}本会话已进行 ${mine?.turns ?? 0} 轮，换用新的 Agent 会话（带摘要）` });
 
   /** Keep this person's session for their next turn; more than MAX_PEOPLE people push out the least recently used. */
-  const save = (sessionId: string | undefined, turns: number, selected = prep) => {
+  const save = (sessionId: string | undefined, turns: number, selected = prep, model?: string) => {
     if (!person) return;
     const focusSeen = sentFocus && focus ? { hash: focus.hash, turn: turns } : turns > 1 ? mine?.state.focusSeen : undefined;
     const lastMessageAt = messages.at(-1)?.createdAt ?? mine?.state.lastMessageAt;
     const evicted = savePersonSession(app, threadId, { person, key: keyOf(selected) + cloudKey(selected), session: sessionId ?? null, cwd: selected.cwd, turns,
-      state: { scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } });
+      state: { model, scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } });
     for (const e of evicted) retireEntry(e);
   };
   // A session that is not coming back (replaced, or pushed out by other people): remove it from the
@@ -883,7 +885,8 @@ ${WAKE_NOTE}`
         r = await run(false);
         mode = "fresh";
       }
-      save(r.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1);
+      if (r.model) recordRunAI(app, ctx.run.id, { ...prep.profile, model: r.model }, true);
+      save(r.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, prep, r.model);
       retireReplaced(r.sessionId);
       return { text: replyOf(r), agent: r.agent, profileId: prep.profile.id, mode };
     } catch (e) {
@@ -981,10 +984,11 @@ ${WAKE_NOTE}`
           },
           emit,
         );
+        if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
         answer = replyOf(r);
         mode = "fresh";
         if (member) {
-          save(r.sessionId, 1, curPrep);
+          save(r.sessionId, 1, curPrep, r.model);
           retireReplaced(r.sessionId);
         }
         break;
@@ -1060,8 +1064,9 @@ ${WAKE_NOTE}`
           const turn = turnMessage(curPrep, true);
           r = await l.handle.prompt(sessionPrompt(l.handle, { ...curPrep, ...turn }, turn.prompt, emit), emit, networkAttempt.signal);
         }
+        if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
         credentialSucceeded(app, curPrep.profile);
-        save(l.handle.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep);
+        save(l.handle.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
         retireReplaced(l.handle.sessionId);
         answer = replyOf(r);
         done = true;
