@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：Pair 点名双答后核对分歧，合成一条回答
+
+- **点名与选型**：新增默认关闭的 `pairing.double`，直接问或留下一问；固定预设不含双答。第二答严格来自另一家，自动按同档选，沿用账号、规则、名额和额度判断。
+- **时序与权限**：第二答沿用主答角色和技能，在独立会话里只读同一范围、同一提问与历史。主答结束后继续其会话合成；不再起交卷检查，帮查和盯着只跟第一答。失败或超时保留第一答并说明，新轮及 stop 共用取消入口。
+- **记录与接口**：本机 `pair_doubles` 留九十天；`pair_merge` 仅给合成轮交摘要，主轮及消息增加 `pairing.double`，显示小字沿用 `pair-labels.ts`。本人统计接口增加 doubles，分别列第二答和合成的用量及缺报，查询在子进程按索引聚合。
+- **从哪里读**：起停与发答在 `src/agents/pair-scout.ts`、`pair-double.ts`；点名在 `pair-double-request.ts` 和 `commands.ts`；选型在 `pair-double-ai.ts`；记录在 `pair-doubles.ts`；统计在 `src/insights/pairing.ts`。实际配置、时序、运行和网页字段见 `docs/v2/pairing.md`，验证见 `test/pair-double*.test.ts`。网页和真实模型待验，评测仍为 off/scout。
+
 ## 2026-12-06：分支合进基线后，分支索引里的副本变成仓库文件的别名
 
 方案、记忆、评审意见可能引用分支索引（`br-…`）里的文件。以前分支合并后，刷新时这些文件和基线没有差别，副本被直接删掉，引用就成了“原件不存在”。现在分支的提交已在基线上时，刷新和删除索引都改由 `retireCopies` 把副本并进仓库同路径的文件（`mergeSources`）：指向它的行和标注移过去，旧 id 记成别名（`reason = 'branch-merged'`，`detail` 带副本读自的提交）。没合并的分支、交办工作区索引照旧直接删。从 `src/agents/worktree-index.ts` 的 `retireCopies`、`mergedRepo` 读起，设计在 `docs/v2/code-index.md` 第 5 节，回归在 `test/branch-review.test.ts`。
