@@ -5,10 +5,15 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：检查统计和网页接入约定
+
+从 `src/insights/pairing.ts` 读起：原接口增加 `checks`，列检查轮数、完整清单通过率、五项缺口分布、must 占比、改答、实际等待与用量。查询在只读子进程按索引聚合，缺报单列；`src/server/http.ts` 的 `/api/pairing/display` 从统一模块提供名称与命令别名。网页的设置、消息小字、检查运行摘要和数据块字段写在 `docs/v2/pairing.md`。
+
+类型只由事后回扫写进 `reply_tasks` 并关联旧回答，提问入口没有当前类型绑定；本期暂缓自动开，不增加提问前模型调用，不自动改名单。实际模型与飞书手工验收步骤在 `docs/v2/acceptance.md`。
+
 ## 2026-12-05：搭档第二期清单检查共用一次补答
 
 从 `src/agents/pair-scout.ts` 的 `startReader` 与 `finishPairAnswer` 读起：检查在答案生成后起，和帮查共享进展、停止、发送回执及一次 `pair-followup`。任一先拦时等待取较长上限，包含补答；先发后补只在 must 或晚到提醒需要时排补答。`roles/pair-checker.md` 用固定五项清单，`pair_verdict` 只给该角色；`pair-checks.ts` 记录各项、依据、严重程度和是否改答，新增本机表保留 90 天。短回答、主动不回、关闭及成员渠道限制均在入口处理。
-
 
 ## 2026-12-05：搭档检查配置、预设和会话命令
 
