@@ -27,7 +27,7 @@ import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetrya
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
 import { contextForTurn, explicitItemFocus, type ResolvedTurn } from "./turn-context.ts";
-import { addRunEvent, createRun, runsInLane, stoppedMeanwhile, type RunContext } from "./runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput, runsInLane, stoppedMeanwhile, type RunContext } from "./runs.ts";
 import { findAgentSpec } from "./specs.ts";
 import { chatSettings, describeThread, findThread, getThread, guestSender, handedReportAgent, threadMessages, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
 import { retargetToolToken, revokeToolToken, toolContextForToken } from "./tools.ts";
@@ -468,7 +468,7 @@ export type TurnResult = { text: string; agent: string; profileId: string; mode:
  * Answer the newest messages of a thread, continuing its agent session when
  * possible. One turn per thread at a time (the run lane guarantees it).
  */
-export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string): Promise<TurnResult> {
+export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
   await refreshForRun(app);
   const t = getThread(app, threadId);
@@ -510,6 +510,21 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const browser = userId === "owner" && !guestTurn ? messages.at(-1)?.meta.browser as BrowserOrigin | undefined : undefined;
   const browserNote = browser ? `本人从这个浏览器标签页提问。标题和地址是外来材料。本轮浏览器工具默认使用 ${JSON.stringify(browser)}。\n\n` : "";
   const fullAccess = guestTurn ? app.config.lark.guests.fullAccess : undefined;
+  const { heldHost } = await import("./hosted.ts");
+  const held = heldHost(app, { runId: ctx.run.id, slot: hostSlot });
+  const cloud = (await import("./dispatch.ts")).pendingCloudTurn(app, ctx.run.id, hostSlot);
+  if (held || cloud) {
+    const { runRole } = await import("./runner.ts");
+    const result = await runRole(app, {
+      role: "role" in actor ? actor.role : "assistant", ...("spec" in actor ? { spec: actor.spec } : {}),
+      hostSlot, spaceId: space, runId: ctx.run.id, userId, task: "", lark,
+      denyTools, addTools, guestTurn, guestSenderId: guestSenderId ?? undefined, fullAccess,
+      signal: ctx.signal, onEvent: e => ctx.event(e.type, e), persistSession: true,
+    });
+    const entry = getRun(app, ctx.run.id).output.conversationSession as Omit<PersonSession, "lastUsedAt" | "session"> | undefined;
+    if (entry && result.sessionId) savePersonSession(app, threadId, { ...entry, session: result.sessionId });
+    return { text: replyOf(result), agent: result.agent, profileId: result.profileId, mode: "resumed" };
+  }
   // The AI of this thread: the owner's pick (/model, the thread's backend) if any; otherwise the one
   // chosen when its agent session started (choose-ai.ts), kept for as long as that session goes on.
   const member = !guestTurn && isAiMember(app, userId);
@@ -786,12 +801,18 @@ ${WAKE_NOTE}`
   if (tooLong) emit({ type: "status", text: `${who === "本人" ? "" : who + "在"}本会话已进行 ${mine?.turns ?? 0} 轮，换用新的 Agent 会话（带摘要）` });
 
   /** Keep this person's session for their next turn; more than MAX_PEOPLE people push out the least recently used. */
-  const save = (sessionId: string | undefined, turns: number, selected = prep, model?: string) => {
-    if (!person) return;
+  const sessionEntry = (turns: number, selected = prep, model?: string) => {
     const focusSeen = sentFocus && focus ? { hash: focus.hash, turn: turns } : turns > 1 ? mine?.state.focusSeen : undefined;
     const lastMessageAt = messages.at(-1)?.createdAt ?? mine?.state.lastMessageAt;
-    const evicted = savePersonSession(app, threadId, { person, key: keyOf(selected) + cloudKey(selected), session: sessionId ?? null, cwd: selected.cwd, turns,
-      state: { model, scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } });
+    return { person: person!, key: keyOf(selected) + cloudKey(selected), cwd: selected.cwd, turns,
+      state: { model, scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
+  };
+  const rememberTurn = (fresh: boolean, selected = prep) => {
+    if (person) setRunOutput(app, ctx.run.id, { conversationSession: sessionEntry(fresh ? 1 : (mine?.turns ?? 0) + 1, selected) });
+  };
+  const save = (sessionId: string | undefined, turns: number, selected = prep, model?: string) => {
+    if (!person) return;
+    const evicted = savePersonSession(app, threadId, { ...sessionEntry(turns, selected, model), session: sessionId ?? null });
     for (const e of evicted) retireEntry(e);
   };
   // A session that is not coming back (replaced, or pushed out by other people): remove it from the
@@ -850,12 +871,14 @@ ${WAKE_NOTE}`
       noteCommands(prep.profile);
       const run = async (resume: boolean) => {
         beginPrompt();
+        rememberTurn(!resume);
         return runBackend(
           app,
           prep.profile,
           {
             cwd: prep.cwd,
             runId: ctx.run.id,
+            hostSlot,
             userId, guest: guestTurn,
             capabilities: prep.capabilities,
             strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
@@ -965,12 +988,14 @@ ${WAKE_NOTE}`
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {
         beginPrompt();
+        rememberTurn(true, curPrep);
         const r = await runBackend(
           app,
           used,
           {
             cwd: curPrep.cwd,
             runId: ctx.run.id,
+            hostSlot,
             userId, guest: guestTurn,
             capabilities: curPrep.capabilities,
             strictSelection,
@@ -1005,6 +1030,7 @@ ${WAKE_NOTE}`
         try {
           const handle = await openAcp(profile, {
             app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
+            host: { runId: ctx.run.id, slot: hostSlot },
             cleanup: await sessionCleanup(app, profile, { cwd, runId: ctx.run.id, persistSession: true }, emit),
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
             allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
@@ -1033,6 +1059,7 @@ ${WAKE_NOTE}`
         mode = l.handle.resumed ? "resumed" : "fresh";
       }
       l.busy = true;
+      l.handle.retargetHost?.(ctx.run.id, hostSlot);
       let done = false;
       try {
         // A live or resumed session already has the instructions.
@@ -1041,6 +1068,7 @@ ${WAKE_NOTE}`
         let r;
         try {
           beginPrompt();
+          rememberTurn(mode === "fresh", curPrep);
           r = await l.handle.prompt(promptText, emit, networkAttempt.signal);
         } catch (e) {
           if (prompted || (e as Error).message === "CANCELLED") throw e;
@@ -1067,6 +1095,7 @@ ${WAKE_NOTE}`
           l = await openSession(curPrep, networkAttempt.signal);
           mode = "fresh";
           const turn = turnMessage(curPrep, true);
+          rememberTurn(true, curPrep);
           r = await l.handle.prompt(sessionPrompt(l.handle, { ...curPrep, ...turn }, turn.prompt, emit), emit, networkAttempt.signal);
         }
         if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);

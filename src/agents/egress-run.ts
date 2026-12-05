@@ -37,7 +37,7 @@ function mergedHosts(groups: HostUsage[][]) {
   return [...rows.values()];
 }
 
-function summarize(app: App, runId: string, hosts: HostUsage[]) {
+export function summarize(app: App, runId: string, hosts: HostUsage[]) {
   const previous = one<{ data: string; seq: number }>(app.db,
     "select e.seq,e.data from egress_runs r join run_events e using(run_id,seq) where r.run_id=?", runId);
   const summary = mergedHosts([previous ? JSON.parse(previous.data).hosts : [], hosts]);
@@ -56,7 +56,7 @@ function summarize(app: App, runId: string, hosts: HostUsage[]) {
 }
 
 export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: AgentProfile,
-  req: { app?: App; ownSandbox?: OwnSandbox; source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; runId?: string | null; signal?: AbortSignal }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T) {
+  req: { app?: App; ownSandbox?: OwnSandbox; source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; runId?: string | null; signal?: AbortSignal; hostLaunch?: import("./hosted.ts").HostLaunch }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T) {
   const account = accountOf(profile);
   const app = req.app;
   // Tool-less model calls still use the guarded entry points, which require a token.
@@ -87,6 +87,10 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     const callback = req.mcp && { target: app.baseUrl ?? req.mcp.baseUrl, origin: new URL(req.mcp.baseUrl).origin, token: req.mcp.token };
     if (callback && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(callback.origin)) throw new Error("出网隔离需要本机 HTTP 工具入口");
     const envProxy = { ...profile.env, ...networkEnvironment(app, profile) };
+    if (req.hostLaunch) {
+      req.hostLaunch.egress = { socket, dir, home: app.home, inspect, env: envProxy, callback: callback && { origin: callback.origin, token: callback.token } };
+      return launch({ socket, secrets: join(app.home, "secrets"), bundle: tls?.bundle, callbackPort: callback ? Number(new URL(callback.origin).port || 80) : undefined });
+    }
     function upstreamProxy(protocol: string) {
       const key = protocol === "https:" ? "HTTPS_PROXY" : "HTTP_PROXY";
       const value = envProxy[key.toLowerCase()] ?? envProxy[key] ?? envProxy.all_proxy ?? envProxy.ALL_PROXY;

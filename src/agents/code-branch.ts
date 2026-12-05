@@ -272,27 +272,41 @@ export function placeOnBranch(root: string, wt: WorktreeRef, opts: { fresh?: boo
   return `${note}这是临时名字，请按仓库惯例和改动用途命名。${how}`;
 }
 
-export type Settled = { committed: string | null; branch: string; renamed?: string; followed?: string; followError?: string };
+export type Settled = { committed: string | null; branch: string; renamed?: string; followed?: string; followError?: string; left?: string[] };
+
+/** Take the coder's pending paths before checks start, including new tests. */
+export function roundCommitFiles(wt: WorktreeRef) {
+  const dir = workDirOf(wt);
+  const tracked = git(dir, ["diff", "HEAD", "--name-only", "-z"]).stdout.split("\0").filter(Boolean);
+  const untracked = git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0").filter(Boolean);
+  return [...new Set([...tracked, ...untracked])].filter(p => !p.split("/").includes(".review-tmp"));
+}
 
 /**
  * End of a round: what the coding Agent (or the checks) left uncommitted becomes a commit, a
  * rename is read back, commits made on a detached HEAD go onto the branch (fast-forwarding the
  * checkout that has it), and the worktree is detached again.
  */
-export function settleRound(root: string, wt: WorktreeRef, message: string): Settled {
+export function settleRound(root: string, wt: WorktreeRef, message: string, opts: { commit?: boolean; files?: string[] } = {}): Settled {
   if (!existsSync(wt.path)) {
     const missing = wt.slot ? "工作区被收回或已移除" : "工作区已缺失";
     throw new Error(`${wt.space} 的${missing}，无法提交剩下的改动；请重试这一轮`);
   }
   const dir = workDirOf(wt);
-  git(dir, ["add", "-A"]);
+  if (opts.commit !== false) {
+    const files = opts.files ?? roundCommitFiles(wt);
+    const staged = git(dir, ["diff", "--cached", "--name-only", "-z"]).stdout.split("\0").filter(p => p && !files.includes(p));
+    if (staged.length) git(dir, ["restore", "--staged", "--", ...staged]);
+    if (files.length) git(dir, ["add", "-A", "--", ...files]);
+  }
   let committed: string | null = null;
-  if (git(dir, ["diff", "--cached", "--quiet"]).ok === false) {
+  if (opts.commit !== false && git(dir, ["diff", "--cached", "--quiet"]).ok === false) {
     const c = git(dir, [...identity(dir), "commit", "-q", "--no-verify", "-m", message]);
     if (!c.ok) throw new Error(`没能提交剩下的改动：${c.stderr.trim().slice(0, 400)}`);
     committed = head(dir);
   }
-  const out: Settled = { committed, branch: wt.branch };
+  const left = git(dir, ["status", "--porcelain"]).stdout.trim().split("\n").filter(Boolean);
+  const out: Settled = { committed, branch: wt.branch, ...(left.length ? { left } : {}) };
   const on = git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
   if (on && on !== wt.branch && !tipOf(root, wt.branch)) {
     out.renamed = wt.branch;
