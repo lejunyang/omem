@@ -52,6 +52,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
   }
   async function state(tabId: number, sender: chrome.runtime.MessageSender): Promise<HookGateState> {
     const lease = leases.get(tabId);
+    // 无租约只凭后台本地事实确认，不等连接、站点设置或 omem 的 /watch；documentId 仍由 sender 绑定。
     if (!lease || lease.control.signal.aborted || lease.task.expiresAt <= Date.now() || lease.control.state.phase === "login") return inactiveGate();
     const sites = await loadAssistantSites(chrome.storage.local);
     if (await loadCdpMode() === "on") return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
