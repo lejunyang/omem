@@ -29,8 +29,15 @@ it("explicit presets win conflicting switches; switch-only saves infer and retai
   expect(save({ pairing: { check: { enabled: false } } }))
     .toMatchObject({ preset: "frugal", scout: { enabled: true, maxNotes: 5 }, check: { enabled: false } });
   expect(save({ pairing: { check: { minAnswerChars: 200 } } }).preset).toBe("steady");
+  expect(save({ pairing: { ...base.pairing, check: { ...base.pairing.check, enabled: false } } }).preset).toBe("frugal");
   expect(save({ pairing: { preset: "custom", scout: { enabled: false } } }))
     .toMatchObject({ preset: "custom", scout: { enabled: false }, check: { enabled: true } });
+});
+it("legacy web saves can toggle scout when they echo an unchanged preset", () => {
+  const base = configSchema.parse({});
+  const next = configSchema.parse(settingsPatch(base, { pairing: { ...base.pairing, scout: { ...base.pairing.scout, enabled: true } } }));
+  expect(next.pairing).toMatchObject({ preset: "frugal", scout: { enabled: true }, check: { enabled: false } });
+  expect(configSchema.parse(settingsPatch(next, { pairing: { preset: "off", scout: { enabled: true } } })).pairing.scout.enabled).toBe(false);
 });
 it("check commands retain the prior delivery and presets affect both switches", async () => {
   const app = testApp(); apps.push(app);
