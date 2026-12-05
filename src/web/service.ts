@@ -4,7 +4,7 @@ import { HttpError, now } from "../core/util.ts";
 import { keyHint, keyOf } from "../core/ai-keys.ts";
 import { providers } from "./providers/index.ts";
 import { webKey } from "./keys.ts";
-import { boundedText, WebError, webFetch } from "./http.ts";
+import { boundedText, isPlainHttpUrl, WebError, webFetch } from "./http.ts";
 import type { Capability, ReadResult, SearchInput, WebProvider } from "./types.ts";
 import { htmlToText } from "../sources/import.ts";
 import { addRunEvent } from "../agents/runs.ts";
@@ -115,8 +115,7 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
   let provider = "host", cost = 0, count = 0;
   const switched: string[] = [];
   try {
-    const url = new URL(input.url);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new HttpError(400, "地址须为不带账号密码的 HTTP(S) URL");
+    if (!isPlainHttpUrl(input.url)) throw new HttpError(400, "地址须为不带账号密码的 HTTP(S) URL");
     checkBlockTerms(app, input.url);
     let result: ReadResult | undefined;
     const candidates = selectProviders(app, "read", input.provider);
