@@ -12,6 +12,8 @@ import { EvalPair, EvalSlots, latestUsage } from "../src/evals/pairing.ts";
 import { recordTool } from "../src/evals/tape.ts";
 import { startServer } from "../src/server/http.ts";
 import { upsertSource } from "../src/sources/store.ts";
+import { addSourceNote } from "../src/sources/attention.ts";
+import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/core/git.ts", async original => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -49,6 +51,31 @@ it("only accepts references read through this arm's view, bounds notes and recor
   pair.cite("[出处](src:s1#L1-L2)");
   expect(pair.notes[0]).toMatchObject({ beforeAnswer: true, opened: true, cited: true });
   expect(pair.deliver()).toBe("");
+});
+
+it("records long-annotated source reads for scout notes and worker deduplication", async () => {
+  const app = testApp();
+  try {
+    const uri = "annotated-plan.md";
+    const id = upsertSource(app, { spaceId: "personal", uri, title: "项目 A 约定", kind: "doc", text: "第一条\n第二条\n第三条\n第四条" }).id;
+    for (let line = 1; line <= 4; line++) addSourceNote(app, { sourceId: id, lineStart: line, lineEnd: line, kind: "key", note: "标注内容".repeat(120), by: "owner" });
+    const context = (pair: EvalPair, scout: boolean): ToolContext => ({
+      app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", userId: "owner",
+      view: { asOf: new Date().toISOString(), evalTools: { result: (name, args, out) => pair.read(name, args, out, scout) } },
+    });
+    const pair = new EvalPair(4);
+    const read = await callTool(context(pair, true), "read_source", { source: uri });
+    expect(read.isError).toBe(false);
+    expect(read.text.indexOf("\n引用格式：")).toBeGreaterThan(1600);
+    expect(pair.tool("pair_note", { ref: `src:${id}#L1-L4`, why: "相关" })).toMatchObject({ isError: false });
+    expect(pair.notes).toHaveLength(1);
+
+    const seen = new EvalPair(4);
+    await callTool(context(seen, false), "read_source", { source: uri });
+    await callTool(context(seen, true), "read_source", { source: id });
+    expect(seen.tool("pair_note", { ref: `src:${id}`, why: "相关" })).toEqual({ text: "干活的已经看过。", isError: false });
+    expect(seen.notes).toEqual([]);
+  } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 describe("evaluation scouts over fake ACP", () => {
