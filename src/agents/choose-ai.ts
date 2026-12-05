@@ -12,7 +12,7 @@ import { probeFor } from "./probe.ts";
 import { isAiMember, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { jsonIn } from "./oneshot.ts";
-import { quotaAvoid, quotaView } from "./quota.ts";
+import { loadOf, quotaAvoid, quotaView, refreshLoads } from "./quota.ts";
 import { protectedFirst, runsProtectedCommands } from "./capabilities.ts";
 
 /**
@@ -132,6 +132,12 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
 function state(app: App, p: AgentProfile) {
   const parts = [`正在用 ${usedOf(app, p)}/${limitOf(app, p)}`];
   const q = quotaView(app, p);
+  const load = loadOf(app, p);
+  const spent = q?.windows.some(w => w.used >= 100 && (!w.model || p.model?.toLowerCase().includes(w.model)));
+  if (q?.soft && spent) parts.push("额度用完");
+  if (load) parts.push([load.loadPercent !== undefined && `负载 ${load.loadPercent}%`, load.queueSize !== undefined && `排队 ${load.queueSize} 人`,
+    load.outQpm !== undefined && `输出 QPM ${load.outQpm}`, load.totalQpm !== undefined && `总 QPM ${load.totalQpm}`].filter(Boolean).join("·"));
+  else if (q?.soft || q?.loadReadAt) parts.push("负载未知");
   if (q?.windows.length) parts.push(`额度 ${q.windows.map((w) => `${w.name}${w.model ? `(${w.model})` : ""} 已用 ${w.used}%${w.perDayLeft !== undefined ? `、每天约 ${w.perDayLeft}%` : ""}`).join("；")}`);
   if (q?.avoid) parts.push(`快用完了：${q.avoid}`);
   const cap = perDayOf(app, p);
@@ -170,6 +176,11 @@ export async function chooseAI(
     if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
     return !why && (!o.accepts || o.accepts(p));
   };
+  const loadCandidates = [o.current, ...candidateProfiles(app, undefined, o.userId), ...(scope?.groups.flatMap(g => profilesFor(app, g.items, allProfiles(app.config)).map(x => x.p)) ?? [])].filter(accept);
+  await refreshLoads(app, loadCandidates.flatMap(p => {
+    const plan = o.userId && isAiMember(app, o.userId) ? memberAccountPlan(app, o.userId, p) : null;
+    return plan ? plan.kind === "ready" ? [plan.profile] : [] : [p];
+  }));
   const record = (x: Omit<ChoiceRecord, "scene" | "current">) => o.onRecord?.({ scene: o.scene, current, ai: pickOf(o.current), ...(scope && { class: scope.classId, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set(rejected)] }), ...x });
   const skip = (reason: string) => {
     record({ outcome: "skipped", reason });
@@ -186,7 +197,7 @@ export async function chooseAI(
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
       const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread).filter(x => x.available && usable(x.p));
-      return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
+      return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => ({ ...x.item, status: state(app, x.p) })), profiles: entries.map(x => x.p) }] : [];
     });
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {
       classId: scope.classId, groups: eligible.slice(0, 3), task: o.task, conversation: o.scene === "conversation",

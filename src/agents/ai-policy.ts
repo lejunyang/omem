@@ -10,7 +10,7 @@ import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamil
 import { pairedIn } from "../core/peers.ts";
 import { cachedProbe } from "./probe.ts";
 import { modelFamily } from "./families.ts";
-import { quotaAvoid, quotaPressure, quotaView } from "./quota.ts";
+import { loadAvoid, quotaAvoid, quotaPressure, quotaView } from "./quota.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -85,10 +85,11 @@ export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentPr
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
   return itemProfiles(items, profiles).map(({ p, item, index }) => {
-    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.reason; })();
+    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.plan; })();
     const available = ample && backendAvailable(p, app.home) && !excluded(app, p);
-    const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p) || !!downReason(app, p);
-    return { p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
+    const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p);
+    const rank = !available ? 4 : downReason(app, p) ? 3 : loadAvoid(app, p) ? 2 : Number(delayed);
+    return { p, item, available, rank, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
   }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
 }
 /**

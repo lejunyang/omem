@@ -36,7 +36,7 @@ import { NetworkUnavailableError, networkReason, refreshForRun } from "./network
 import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, ModelUnavailableError, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import type { RunClass } from "./run-classes.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
-import { quotaAvoid, quotaPressure } from "./quota.ts";
+import { loadAvoid, quotaAvoid, quotaPressure, refreshLoads } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
 import { cloudAccess } from "./cloud-probe.ts";
 import { cloudToolGuide } from "./cloud-tools.ts";
@@ -542,7 +542,7 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const choice = selectedMemberAccount(profile);
   if (choice) {
     if (!isAiMember(app, userId)) throw new Error("成员已停用");
-    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
+    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).plan || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
       throw new MemberOwnerQuotaChanged("本人额度刚变紧张，需要改用成员的 AI 账号");
     if (runId) addRunEvent(app, runId, "status", { text: choice.reason, account: { ...choice, profile: profile.id } });
   }
@@ -1176,6 +1176,11 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     }
   }
   const borrowed = input.borrow;
+  if (!borrowed) {
+    const current = resolveRunProfile(app, { ...input, actor });
+    await refreshLoads(app, failoverProfiles(app, actor, current, own, member, scope ?? null)
+      .filter(p => backendAvailable(p, app.home)).map(p => accountFor(app, input.userId, p)));
+  }
   const raw = member ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
   const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal, order: memberOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
@@ -1399,7 +1404,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       }
       let slot;
       try {
-        slot = await acquire(app, retry || (coding || pinned) && i === 0 ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, onWait: (text) => emit({ type: "status", text }) });
+        slot = await acquire(app, retry || (coding || pinned) && i === 0 && !loadAvoid(app, chain[i]) ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, onWait: (text) => emit({ type: "status", text }) });
       } catch (e) {
         if (i === 0) revokeToolToken(base.token);
         if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {
@@ -1475,8 +1480,9 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
             ? `${leftBecause.first ? firstWho : "上一个后端"}${leftBecause.untouched ? "没有开始工作就失败了" : "中途出错"}（${leftBecause.why}）`
             : failed && !moved ? `${firstWho}不可用（${leftBecause?.why ?? "排队、限流或额度用完"}）`
             : failed ? "重试时原来的模型已满"
-            : nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）`
-            : `${firstWho}的模型已满`;
+            : loadAvoid(app, chain[0]) ?? (nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）` : null)
+            ?? downReason(app, chain[0])
+            ?? `${firstWho}的模型已满`;
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
           emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
         }

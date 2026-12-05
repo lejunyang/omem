@@ -44,7 +44,7 @@ import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from ".
 import { aiLoginWait } from "./credential-wait.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
-import { afterTurn, noteRateLimit, quotaPressure } from "./quota.ts";
+import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "./quota.ts";
 import { workStateBrief, workStateStamp } from "./work-state.ts";
 import { peopleChatsContext, speakersOfChat } from "../sources/run-context.ts";
 import { awarenessNote } from "./awareness.ts";
@@ -818,9 +818,10 @@ ${WAKE_NOTE}`
     commandsMissingSaid = true;
     emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
   };
+  await refreshLoads(app, chain);
   const skip = (p: AgentProfile) => excluded(app, p) || !!downReason(app, p);
   const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home) && !quotaPressure(app, p).reason;
-  const quotaWhy = !pinned && !promptOverride && !approvedStep && chain.length > 1 ? quotaPressure(app, prep.profile).reason : null;
+  const quotaWhy = !promptOverride && !approvedStep && chain.length > 1 ? (pinned ? loadAvoid(app, prep.profile) : quotaPressure(app, prep.profile).reason) : null;
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
   let firstReplacement: AgentProfile | undefined;
