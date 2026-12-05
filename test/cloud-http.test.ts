@@ -122,7 +122,8 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
   const admin = { authorization: "Bearer " + createApiToken(app, "admin-a", "test") };
   const events = vi.spyOn(console, "error");
   vi.spyOn(doubao, "doubaoApps").mockResolvedValue([{ appId: "fake", secret: "unused" }]);
-  vi.spyOn(doubao, "doubaoTokenExists").mockReturnValue(true);
+  const ownerToken = "fake-owner-token";
+  doubao.saveDoubaoToken(app.home, { appId: "fake", accessToken: ownerToken, expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const deleted = vi.spyOn(doubao, "deleteDoubaoSession").mockResolvedValue(undefined);
   const id = createRun(app, { kind: "ask", title: "读资料" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
@@ -199,7 +200,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     }
     const probe = await server.inject({ method: "POST", url: "/api/cloud-tools/probe", headers: owner, payload: { backend: "doubao" } });
     expect(probe.json()).toMatchObject({ mode, confirmed: false });
-    expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "probe-session");
+    expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "probe-session", ownerToken);
     const confirmed = await server.inject({ method: "POST", url: "/api/cloud-tools/probe/confirm", headers: owner, payload: { backend: "doubao", id: probe.json().id } });
     expect(confirmed.statusCode).toBe(200);
     const prep = prepareRun(app, { actor: { role: "assistant" }, runId: id, spaceId: "personal", profileId: "doubao" });
@@ -208,7 +209,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
       await runBackend(app, prep.profile, { ...prep, runId: id, prompt: "核对材料" }, e => addRunEvent(app, id, e.type, e));
     } finally { revokeToolToken(prep.token); }
     expect(fake).toHaveBeenCalledTimes(credentialIn === "channel" ? 3 : 2);
-    expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "task-session");
+    expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "task-session", ownerToken);
     const history = runEvents(app, id);
     expect(JSON.stringify(history)).toContain('"omemAccess":"http"');
     expect(JSON.stringify([history, all(app.db, "select * from audit_events"), events.mock.calls])).not.toContain(bearer);
