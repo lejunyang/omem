@@ -1,6 +1,6 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -148,6 +148,12 @@ it("lets a run that may not change the workspace write what Git ignores, not wha
   expect(await ask("node_modules/.vite-temp/c.mjs", "dist/out.js")).toMatchObject({ optionId: "yes" });
   expect(await ask("node_modules/.vite-temp/c.mjs", "a.ts")).toMatchObject({ optionId: "no" });
   expect(await ask("dist/kept.js")).toMatchObject({ optionId: "no" });
+  // The same folders, as a read-only review's sandbox mounts them writable: a linked one by where it leads.
+  const { ignoredDirs } = await import("../src/agents/workspaces.ts");
+  const real = (p: string) => realpathSync(p);
+  mkdirSync(join(repo, ".cache"));
+  writeFileSync(join(repo, ".gitignore"), ["node_modules", "dist/", "*.log", ".cache/", ""].join("\n"));
+  expect(ignoredDirs(repo).map(real).sort()).toEqual([real(deps), real(join(repo, ".cache"))].sort());
 });
 
 it("judges a file change asked for by id alone with the paths its tool call reported", async () => {

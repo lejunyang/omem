@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { App } from "../core/app.ts";
 import { git, gitAsync } from "../core/git.ts";
@@ -93,8 +93,30 @@ export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "p
     if (trees.length > 1 && tree.slot) links.push({ path: join(realpathSync(dirname(tree.path)), basename(tree.path)), target });
     return target;
   });
-  if (access === "read") return { ro: [...ro, ...workdirs], rw: [], links };
+  if (access === "read") return { ro: [...ro, ...workdirs], rw: [], links, ignored: workdirs.flatMap(ignoredDirs) };
   return { ro: [...ro], rw: [...workdirs, ...metadata], links, ...(pointers.length ? { pointers } : {}) };
+}
+
+/**
+ * The folders Git ignores in a worktree (dependencies, caches, build output), a linked one by the folder it
+ * leads to (a worktree's node_modules linked to the main checkout's): what a read-only review may still
+ * write, as running its tests does (vitest's `node_modules/.vite-temp`). Tracked files stay read-only.
+ */
+export function ignoredDirs(dir: string): string[] {
+  const r = git(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
+  if (!r.ok) return [];
+  const out: string[] = [];
+  for (const entry of r.stdout.split("\n").filter(Boolean).slice(0, 200)) {
+    const path = join(dir, entry.replace(/\/$/, ""));
+    try {
+      const st = lstatSync(path);
+      if (st.isSymbolicLink()) {
+        const target = realpathSync(path);
+        if (statSync(target).isDirectory()) out.push(target);
+      } else if (st.isDirectory()) out.push(path);
+    } catch { /* gone meanwhile, or a link leading nowhere */ }
+  }
+  return [...new Set(out)];
 }
 
 export function managedSlot(app: App, repoId: string, n: number) {
