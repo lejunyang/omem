@@ -94,6 +94,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "pair-scout": ["pair-scout", 4412, 4359, 1814, 1761],
 // 实测：五项清单角色只读核对，和帮查共用进展工具。
 "pair-checker": ["pair-check", 4603, 4550, 2005, 1952],
+// 实测：只读进展角色，使用已算好的信号，不带写入说明。
+"pair-watcher": ["pair-watch", 4745, 4692, 2147, 2094],
 "gatekeeper": ["guest", 3381, 3328, 2366, 2313],
 "guest": ["guest", 3960, 3907, 2056, 2003],
 "review-business": ["review", 4883, 4830, 2309, 2256],

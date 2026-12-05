@@ -1,7 +1,7 @@
 import { backendEligibilityReason } from "./backend-eligibility.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 import { recordIncident } from "../core/incidents.ts";
-import { pairSettings, checkSettings, startPair, stopPair } from "./pair-scout.ts";
+import { pairSettings, checkSettings, watchSettings, startPair, stopPair } from "./pair-scout.ts";
 import type { BrowserOrigin } from "../remote/browser-tools.ts";
 import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
@@ -624,9 +624,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
     const check = checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
-    if (pair || check) {
+    const watch = watchSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    if (pair || check || watch) {
       const tool = toolContextForToken(app, prep.token);
-      if (tool) try { startPair(ctx, t, messages, tool, pair, check); }
+      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch); }
       catch (e) {
         recordIncident(app, { area: "run", code: "pair-failed", severity: "warn", message: `${PAIR_LABELS.name} 启动失败，继续原回答：${(e as Error).message}`, runId: ctx.run.id });
       }
